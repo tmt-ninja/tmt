@@ -182,3 +182,179 @@ func TestLaunchAdmissionWithoutStagedEvidenceDoesNotInventSessionOrActivity(t *t
 		t.Fatalf("launch intent status = %q, %v", status, err)
 	}
 }
+
+func TestLaunchAdmissionCodexLeaseAndChannelAreAtomic(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	enabled := true
+	attempt := ports.LaunchAdmission{
+		Intent: ports.LaunchIntent{
+			Expected: binding, Driver: core.DriverCodex,
+			Owner:       core.ProcessIncarnation{PID: 601, StartIdentity: "owner"},
+			CreatedAtMs: 2500, ExpiresAtMs: 3000,
+		},
+		Runtime:      core.ProcessIncarnation{PID: 602, StartIdentity: "child"},
+		ObservedAtMs: 2700, LeaseSession: savedResumeSession, Channel: &enabled,
+	}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		repo := tx.Bindings()
+		ok, err := repo.CreateLaunchIntent(attempt.Intent)
+		requireBindingChange(t, ok, err, true)
+		for _, lease := range []string{"", "arn", "00000000-0000-0000-0000-000000000000"} {
+			refused := attempt
+			refused.LeaseSession = lease
+			if got, err := repo.AdmitLaunch(refused); err != nil || got != nil {
+				t.Fatalf("lease %q was accepted: %+v, %v", lease, got, err)
+			}
+		}
+		wrong := attempt
+		wrong.Intent.Owner.StartIdentity = "different-owner"
+		if got, err := repo.AdmitLaunch(wrong); err != nil || got != nil {
+			t.Fatalf("lease crossed intent owner: %+v, %v", got, err)
+		}
+		return nil
+	})
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences (identity_id,preferred_harness,channel)
+		VALUES (?,'codex',0)`, bindingOwnerID)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		if got, err := tx.Bindings().AdmitLaunch(attempt); err != nil || got != nil {
+			t.Fatalf("lease crossed the preferences fence: %+v, %v", got, err)
+		}
+		return nil
+	})
+	editResumeFixture(t, store, "DELETE FROM identity_session_preferences WHERE identity_id=?", bindingOwnerID)
+	editResumeFixture(t, store, `CREATE TRIGGER reject_channel_admission BEFORE UPDATE ON launch_observations
+		WHEN NEW.status='admitted' BEGIN SELECT RAISE(ABORT,'fixture channel rollback'); END`)
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		_, err := tx.Bindings().AdmitLaunch(attempt)
+		return err
+	}); err == nil {
+		t.Fatal("channel admission committed despite failure of its final write")
+	}
+	editResumeFixture(t, store, "DROP TRIGGER reject_channel_admission")
+	rolledBack := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	if rolledBack.PreferredDriver != nil || rolledBack.Selected != nil || !matchBinding(rolledBack.PriorBinding, &binding, false) {
+		t.Fatalf("channel admission left partial state: %+v", rolledBack)
+	}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().AdmitLaunch(attempt)
+		if err != nil || got == nil || got.Session.Runtime == nil || *got.Session.Runtime != attempt.Runtime ||
+			got.Session.LaunchOwner == nil || *got.Session.LaunchOwner != attempt.Intent.Owner ||
+			got.Session.ProviderSessionID == nil || *got.Session.ProviderSessionID != attempt.LeaseSession {
+			t.Fatalf("lease did not seed the exact foreground key: %+v, %v", got, err)
+		}
+		repo := tx.Bindings().(bindingRows)
+		stored, err := repo.findLaunchIntent(attempt.Intent)
+		if err != nil || stored == nil || stored.status != "admitted" {
+			t.Fatalf("admitted observation: %+v, %v", stored, err)
+		}
+		digest, err := launchPreferencesFingerprint(repo.records, binding.ID)
+		if err != nil || stored.digest != digest {
+			t.Fatalf("owned channel update did not advance the fingerprint: %+v, %v", stored, err)
+		}
+		return nil
+	})
+	var channel bool
+	if err := store.db.QueryRowContext(t.Context(), "SELECT channel FROM identity_session_preferences WHERE identity_id=?", bindingOwnerID).
+		Scan(&channel); err != nil || !channel {
+		t.Fatalf("selected channel preference = %t, %v", channel, err)
+	}
+	snapshot := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	if snapshot.PreferredDriver == nil || *snapshot.PreferredDriver != core.DriverCodex || snapshot.Selected != nil {
+		t.Fatalf("lease invented a remembered session: %+v", snapshot)
+	}
+}
+
+func TestLaunchAdmissionCodexLeaseRefusesDifferentResumeSession(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
+		VALUES (?,'codex','codex','shared',?,0)`, bindingOwnerID, savedResumeSession)
+	snapshot := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	enabled := true
+	attempt := ports.LaunchAdmission{
+		Intent: ports.LaunchIntent{
+			Expected: binding, Driver: core.DriverCodex,
+			Owner:       core.ProcessIncarnation{PID: 601, StartIdentity: "owner"},
+			CreatedAtMs: 2500, ExpiresAtMs: 3000,
+			Resume: &core.ResumeExpectation{IdentityID: bindingOwnerID, Driver: core.DriverCodex,
+				ProviderSession: savedResumeSession, Fence: snapshot.Fence},
+		},
+		Runtime:      core.ProcessIncarnation{PID: 602, StartIdentity: "child"},
+		ObservedAtMs: 2700, LeaseSession: "72b23c26-ed83-442b-aa98-f903c034d601", Channel: &enabled,
+	}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().CreateLaunchIntent(attempt.Intent)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		_, err := tx.Bindings().AdmitLaunch(attempt)
+		return err
+	})
+	requireResumeFailure(t, err, "RUNTIME_CONFLICT", "resume_drift")
+	refused := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	if refused.Fence != snapshot.Fence || !matchBinding(refused.PriorBinding, &binding, false) {
+		t.Fatalf("conflicting lease changed stored launch evidence: %+v", refused)
+	}
+
+	attempt.LeaseSession = savedResumeSession
+	attempt.Channel = nil
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().AdmitLaunch(attempt)
+		if err != nil || got == nil || got.Session.ProviderSessionID == nil || *got.Session.ProviderSessionID != savedResumeSession ||
+			got.Session.LastTransition == nil || *got.Session.LastTransition != string(core.LaunchTransitionResumed) {
+			t.Fatalf("matching lease did not admit the exact session: %+v, %v", got, err)
+		}
+		return nil
+	})
+	if admitted := resumeFixtureSnapshot(t, store, bindingOwnerID); admitted.Fence != snapshot.Fence {
+		t.Fatalf("nil Channel modified remembered preferences: %+v", admitted)
+	}
+}
+
+func TestLaunchAdmissionChannelKeepsOtherDriverResumeState(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
+		VALUES (?,'claude','claude','default','claude-session',1)`, bindingOwnerID)
+	editResumeFixture(t, store, `INSERT INTO identity_resume_records
+		(identity_id,harness,runtime_mode,provider_session_id,channel)
+		VALUES (?,'codex','shared',?,1)`, bindingOwnerID, savedResumeSession)
+	disabled := false
+	attempt := ports.LaunchAdmission{
+		Intent: ports.LaunchIntent{
+			Expected: binding, Driver: core.DriverCodex,
+			Owner:       core.ProcessIncarnation{PID: 601, StartIdentity: "owner"},
+			CreatedAtMs: 2500, ExpiresAtMs: 3000,
+		},
+		Runtime: core.ProcessIncarnation{PID: 602, StartIdentity: "child"}, ObservedAtMs: 2700, Channel: &disabled,
+	}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		repo := tx.Bindings()
+		ok, err := repo.CreateLaunchIntent(attempt.Intent)
+		requireBindingChange(t, ok, err, true)
+		admitted, err := repo.AdmitLaunch(attempt)
+		if err != nil || admitted == nil || admitted.Session.ProviderSessionID != nil {
+			t.Fatalf("channel-off should admit without an observed session: %+v, %v", admitted, err)
+		}
+		return nil
+	})
+	selected := resumeFixtureSnapshot(t, store, bindingOwnerID).Selected
+	if selected == nil || selected.Driver != core.DriverCodex || selected.ProviderSession != savedResumeSession ||
+		selected.Channel == nil || *selected.Channel {
+		t.Fatalf("did not restore the prior Codex session and set channel off: %+v", selected)
+	}
+	var prior string
+	var priorChannel bool
+	if err := store.db.QueryRowContext(t.Context(), `SELECT provider_session_id,channel FROM identity_resume_records
+		WHERE identity_id=? AND harness='claude'`, bindingOwnerID).Scan(&prior, &priorChannel); err != nil ||
+		prior != "claude-session" || !priorChannel {
+		t.Fatalf("lost the previous driver's exact preference: %q %t, %v", prior, priorChannel, err)
+	}
+}

@@ -89,7 +89,7 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	intent := admission.Intent
 	runtime, now := admission.Runtime, admission.ObservedAtMs
 	if !validLaunchIntent(intent) || !safeTime(runtime.PID) || !validStart(runtime.StartIdentity) ||
-		now < intent.CreatedAtMs || now >= intent.ExpiresAtMs {
+		now < intent.CreatedAtMs || now >= intent.ExpiresAtMs || !validLaunchChannel(admission) {
 		return nil, nil
 	}
 	binding, err := r.FindByIdentity(intent.Expected.IdentityID)
@@ -119,6 +119,19 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	}
 
 	transition := core.LaunchTransitionStarted
+	session := stored.session
+	if admission.LeaseSession != "" {
+		if session != nil && *session != admission.LeaseSession {
+			return nil, nil
+		}
+		if intent.Resume != nil {
+			if intent.Resume.ProviderSession != admission.LeaseSession {
+				return nil, resumeDrift()
+			}
+			transition = core.LaunchTransitionResumed
+		}
+		session = &admission.LeaseSession
+	}
 	if stored.status == "pending" {
 		if !matchesPendingLaunch(*stored, runtime) {
 			return nil, nil
@@ -134,7 +147,7 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state = 'running', last_transition = ?1,
 		runtime_pid = ?2, runtime_start_identity = ?3, observed_provider_session_id = ?4,
 		launch_owner_pid = ?5, launch_owner_start_identity = ?6, runtime_start_refusal = NULL, plain_program = NULL
-		WHERE id = ?7 AND identity_id = ?8`, transition, runtime.PID, runtime.StartIdentity, stored.session,
+		WHERE id = ?7 AND identity_id = ?8`, transition, runtime.PID, runtime.StartIdentity, session,
 		intent.Owner.PID, intent.Owner.StartIdentity, binding.ID, binding.IdentityID))
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "binding changed during launch admission")
@@ -143,17 +156,74 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		now, binding.ID); err != nil {
 		return nil, err
 	}
+	nextDigest := digest
+	if admission.Channel != nil {
+		nextDigest, err = r.selectLaunchChannel(*binding, intent, *admission.Channel)
+		if err != nil {
+			return nil, err
+		}
+	}
 	changed, err = affectedOne(r.exec(`UPDATE launch_observations SET status = 'admitted',
 		provider_pid = NULL, provider_start = NULL, provider_session = NULL, provider_transition = NULL,
 		runtime_mode = NULL, observed_at_ms = NULL, driver_state = NULL, driver_state_version = NULL,
-		step = NULL, reason = NULL, detail = NULL
+		step = NULL, reason = NULL, detail = NULL, preferences_fingerprint = ?6
 		WHERE binding_id = ?1 AND owner_pid = ?2 AND owner_start = ?3
 		  AND status = ?4 AND preferences_fingerprint = ?5`, binding.ID, intent.Owner.PID, intent.Owner.StartIdentity,
-		stored.status, digest))
+		stored.status, digest, nextDigest))
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "launch intent changed during runtime admission")
 	}
 	return r.FindByIdentity(binding.IdentityID)
+}
+
+func validLaunchChannel(admission ports.LaunchAdmission) bool {
+	lease := admission.LeaseSession
+	if lease == "" && admission.Channel == nil {
+		return true
+	}
+	return admission.Intent.Driver == core.DriverCodex &&
+		(lease == "" || core.ValidUUID(lease) && lease != "00000000-0000-0000-0000-000000000000") &&
+		(admission.Channel == nil || !*admission.Channel || lease != "")
+}
+
+// Like native SessionPreferences::launched and set_launch_preferences, select
+// the driver under the original intent fence and advance that fence only for
+// this admission's own preference write. A lease can never create a resume row.
+func (r bindingRows) selectLaunchChannel(binding core.Binding, intent ports.LaunchIntent, channel bool) (string, error) {
+	id, driver := binding.IdentityID, intent.Driver
+	if err := r.retainOtherLaunchDriver(id, driver); err != nil {
+		return "", err
+	}
+	if _, err := r.exec(`INSERT INTO identity_session_preferences
+		(identity_id, preferred_harness, channel, remembered_harness, runtime_mode, provider_session_id,
+		 driver_state, driver_state_version, stale_at_ms, resume_pending_at_ms)
+		SELECT ?1, ?2, ?3, retained.harness, retained.runtime_mode, retained.provider_session_id,
+		       retained.driver_state, retained.driver_state_version, retained.stale_at_ms, retained.resume_pending_at_ms
+		FROM identities LEFT JOIN identity_resume_records retained ON retained.identity_id=?1 AND retained.harness=?2
+		WHERE identities.id=?1
+		ON CONFLICT(identity_id) DO UPDATE SET preferred_harness = excluded.preferred_harness,
+			channel = excluded.channel,
+			remembered_harness = CASE WHEN remembered_harness = ?2 THEN remembered_harness ELSE excluded.remembered_harness END,
+			runtime_mode = CASE WHEN remembered_harness = ?2 THEN runtime_mode ELSE excluded.runtime_mode END,
+			provider_session_id = CASE WHEN remembered_harness = ?2 THEN provider_session_id ELSE excluded.provider_session_id END,
+			driver_state = CASE WHEN remembered_harness = ?2 THEN driver_state ELSE excluded.driver_state END,
+			driver_state_version = CASE WHEN remembered_harness = ?2 THEN driver_state_version ELSE excluded.driver_state_version END,
+			stale_at_ms = CASE WHEN remembered_harness = ?2 THEN stale_at_ms ELSE excluded.stale_at_ms END,
+			resume_pending_at_ms = CASE WHEN remembered_harness = ?2 THEN resume_pending_at_ms ELSE excluded.resume_pending_at_ms END`,
+		id, driver, channel); err != nil {
+		return "", err
+	}
+	if _, err := r.exec("DELETE FROM identity_resume_records WHERE identity_id=? AND harness=?", id, driver); err != nil {
+		return "", err
+	}
+	if intent.Resume == nil {
+		return launchPreferencesFingerprint(r.records, binding.ID)
+	}
+	snapshot, err := r.readResumePreferences(core.Identity{ID: id})
+	if err != nil {
+		return "", err
+	}
+	return encodeResumeFence(snapshot.Fence), nil
 }
 
 func matchesPendingLaunch(stored storedLaunchIntent, runtime core.ProcessIncarnation) bool {
@@ -170,15 +240,7 @@ func (r bindingRows) rememberLaunch(identity core.IdentityID, driver core.Driver
 	if stored.session == nil || stored.mode == nil {
 		return errors.New("pending launch is missing its session")
 	}
-	if _, err := r.exec(`INSERT INTO identity_resume_records (identity_id, harness, runtime_mode, provider_session_id,
-		driver_state, driver_state_version, stale_at_ms, resume_pending_at_ms, channel)
-		SELECT identity_id, remembered_harness, runtime_mode, provider_session_id, driver_state, driver_state_version,
-			stale_at_ms, resume_pending_at_ms, CASE WHEN preferred_harness = remembered_harness THEN channel END
-		FROM identity_session_preferences WHERE identity_id = ?1 AND remembered_harness IS NOT NULL AND remembered_harness <> ?2
-		ON CONFLICT (identity_id, harness) DO UPDATE SET runtime_mode = excluded.runtime_mode,
-			provider_session_id = excluded.provider_session_id, driver_state = excluded.driver_state,
-			driver_state_version = excluded.driver_state_version, stale_at_ms = excluded.stale_at_ms,
-			resume_pending_at_ms = excluded.resume_pending_at_ms, channel = excluded.channel`, identity, driver); err != nil {
+	if err := r.retainOtherLaunchDriver(identity, driver); err != nil {
 		return err
 	}
 	if _, err := r.exec("DELETE FROM identity_resume_records WHERE identity_id = ? AND harness = ?", identity, driver); err != nil {
@@ -194,5 +256,18 @@ func (r bindingRows) rememberLaunch(identity core.IdentityID, driver core.Driver
 			runtime_mode = excluded.runtime_mode, provider_session_id = excluded.provider_session_id,
 			driver_state = excluded.driver_state, driver_state_version = excluded.driver_state_version,
 			stale_at_ms = NULL, resume_pending_at_ms = NULL`, identity, driver, *stored.mode, *stored.session, stored.driverState, stored.version)
+	return err
+}
+
+func (r bindingRows) retainOtherLaunchDriver(identity core.IdentityID, driver core.DriverName) error {
+	_, err := r.exec(`INSERT INTO identity_resume_records (identity_id, harness, runtime_mode, provider_session_id,
+		driver_state, driver_state_version, stale_at_ms, resume_pending_at_ms, channel)
+		SELECT identity_id, remembered_harness, runtime_mode, provider_session_id, driver_state, driver_state_version,
+			stale_at_ms, resume_pending_at_ms, CASE WHEN preferred_harness = remembered_harness THEN channel END
+		FROM identity_session_preferences WHERE identity_id = ?1 AND remembered_harness IS NOT NULL AND remembered_harness <> ?2
+		ON CONFLICT (identity_id, harness) DO UPDATE SET runtime_mode = excluded.runtime_mode,
+			provider_session_id = excluded.provider_session_id, driver_state = excluded.driver_state,
+			driver_state_version = excluded.driver_state_version, stale_at_ms = excluded.stale_at_ms,
+			resume_pending_at_ms = excluded.resume_pending_at_ms, channel = excluded.channel`, identity, driver)
 	return err
 }

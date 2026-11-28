@@ -100,6 +100,10 @@ type LaunchAdmission struct {
 	Intent       LaunchIntent
 	Runtime      core.ProcessIncarnation
 	ObservedAtMs uint64
+	// LeaseSession is the verified Codex lease thread. Empty means no lease evidence.
+	LeaseSession string
+	// Channel changes the selected Codex preference when present. Nil preserves it.
+	Channel *bool
 }
 
 // LaunchEnd carries verified exit evidence for one admitted foreground
