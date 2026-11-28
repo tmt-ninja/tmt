@@ -37,7 +37,13 @@ func TestDirectPaneTalkUsesDurableReceipt(t *testing.T) {
 		}
 	}
 	t.Setenv("HOME", world)
+	// Keep the idle login pane from choosing a user shell that writes history
+	// while the test removes its disposable home.
+	t.Setenv("SHELL", "/bin/sh")
 	server := tmuxtest.Start(t)
+	if shell := strings.TrimSpace(server.Run("show-options", "-gv", "default-shell")); shell != "/bin/sh" {
+		t.Fatalf("private server selected shell %q", shell)
+	}
 	for _, provider := range []string{"claude", "gemini"} {
 		if err := os.WriteFile(filepath.Join(bin, provider), []byte("#!/bin/sh\nexit 97\n"), 0700); err != nil {
 			t.Fatal(err)
