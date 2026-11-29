@@ -3814,7 +3814,8 @@ impl App {
                 return Effect::None;
             }
             KeyCode::Char('x')
-                if matches!(input.compose, Compose::Talk { .. })
+                if key.kind != ratatui::crossterm::event::KeyEventKind::Release
+                    && matches!(input.compose, Compose::Talk { .. })
                     && matches!(key.modifiers, KeyModifiers::CONTROL | KeyModifiers::SUPER) =>
             {
                 let selection = input.text.selection();
@@ -6238,6 +6239,9 @@ pub(crate) mod tests {
             for _ in 0..2 {
                 app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
             }
+            let mut release = cut_key;
+            release.kind = ratatui::crossterm::event::KeyEventKind::Release;
+            assert_eq!(app.key(release), Effect::None);
             assert_eq!(
                 app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT)),
                 Effect::None

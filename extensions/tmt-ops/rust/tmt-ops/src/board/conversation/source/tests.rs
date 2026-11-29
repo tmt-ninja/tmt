@@ -274,6 +274,68 @@ fn read_focus_shift_arrows_and_y_copy_plain_text() {
 }
 
 #[test]
+fn read_focus_mid_line_anchor_extends_by_word_and_line_in_both_directions() {
+    let mut app = fixture("alpha beta gamma\ndelta epsilon zeta");
+    draw(&mut app, 100, 36);
+    app.focus = 1;
+    // Anchor mid-line at 'b' in "beta" ("beta" selected: fixed at 'b', moving after 'a').
+    select_words(&mut app, "beta");
+
+    let selected_text = |app: &App| {
+        app.conversation
+            .borrow()
+            .selection
+            .as_ref()
+            .and_then(|sel| sel.selected())
+    };
+    assert_eq!(selected_text(&app).as_deref(), Some("beta"));
+    // Extend forward by word (Shift+Alt+Right -> end of "gamma").
+    app.key(KeyEvent::new(
+        KeyCode::Right,
+        KeyModifiers::SHIFT | KeyModifiers::ALT,
+    ));
+    assert_eq!(selected_text(&app).as_deref(), Some("beta gamma"));
+    // Extend backward past anchor by word (Shift+Ctrl+Left -> "gamma", "beta", then "alpha").
+    for _ in 0..3 {
+        app.key(KeyEvent::new(
+            KeyCode::Left,
+            KeyModifiers::SHIFT | KeyModifiers::CONTROL,
+        ));
+    }
+    assert_eq!(selected_text(&app).as_deref(), Some("alpha "));
+    // Jump to line end (Shift+Super+Right).
+    app.key(KeyEvent::new(
+        KeyCode::Right,
+        KeyModifiers::SHIFT | KeyModifiers::SUPER,
+    ));
+    assert_eq!(selected_text(&app).as_deref(), Some("beta gamma"));
+    // Jump to line start (Shift+Ctrl+A).
+    app.key(KeyEvent::new(
+        KeyCode::Char('a'),
+        KeyModifiers::SHIFT | KeyModifiers::CONTROL,
+    ));
+    assert_eq!(selected_text(&app).as_deref(), Some("  alpha "));
+    // Jump to end of text (Shift+Ctrl+End).
+    app.key(KeyEvent::new(
+        KeyCode::End,
+        KeyModifiers::SHIFT | KeyModifiers::CONTROL,
+    ));
+    assert_eq!(
+        selected_text(&app).as_deref(),
+        Some("beta gamma\n  delta epsilon zeta")
+    );
+    // Jump to start of text (Shift+Ctrl+Home).
+    app.key(KeyEvent::new(
+        KeyCode::Home,
+        KeyModifiers::SHIFT | KeyModifiers::CONTROL,
+    ));
+    assert_eq!(
+        selected_text(&app).as_deref(),
+        Some(" worker → Owner\n  alpha ")
+    );
+}
+
+#[test]
 #[ignore = "writes task-owned selection/chip evidence, never frozen fixtures"]
 fn capture_rendered_quote_chip_packet() {
     let output = std::env::var_os("TMT_RENDERED_QUOTES_PACKET").expect("task-owned packet path");
