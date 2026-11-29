@@ -517,6 +517,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     native `storage/hook_queue/tests.rs` directory-alias, file-link and
     absent-store assertions and pins last-close sidecars.
 
+- Saved terminal list/get share native `storage/saved_terminal.rs::METADATA`
+  in a read-only storage snapshot. `TestSavedTerminalReadsUseNativePlacementAndExactOutput`
+  pins room/member fallbacks, the terminal ID tie-break, raw output bytes,
+  exact-ID misses, and unchanged cursors. `TestSavedTerminalListReturnsNativeRetentionLimit`
+  maps the 64-row read in `api/shell.rs::the_saved_terminal_limit_refuses_keep_without_writing_a_row`.
+  GO2-20 owns the API composition.
+
 - [ ] GO1-43: Port queued hook usage follow-up from native
   `provider_hook_command::flush_capture_follow_up` before trial. Go leaves the
   row queued and unacknowledged with a content-free diagnostic, pinned by
