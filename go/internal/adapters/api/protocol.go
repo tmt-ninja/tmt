@@ -476,7 +476,7 @@ func capabilities() any {
 		"supported":  supported,
 		"operations": supportedOperations(),
 		"limits":     map[string]int{"inputBytes": InputLimit, "outputBytes": OutputLimit},
-		"commands":   []string{"identity", "list", "x", "reply", "result"},
+		"commands":   []string{"identity", "list", "room", "x", "reply", "result", "notes"},
 		"session":    map[string]any{"framing": "ndjson", "terminalCommandOutput": true},
 	}
 }

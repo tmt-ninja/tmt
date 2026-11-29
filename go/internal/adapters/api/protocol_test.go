@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,11 +80,17 @@ func TestServerDiscoveryAndVersionFaultCreateNoState(t *testing.T) {
 	}
 	var caps struct {
 		Operations []string
+		Commands   []string
 		Limits     struct{ InputBytes, OutputBytes int }
-		Session    struct{ TerminalCommandOutput bool }
+		Session    struct {
+			Framing               string
+			TerminalCommandOutput bool
+		}
 	}
 	if err := json.Unmarshal([]byte(lines[1]), &caps); err != nil || strings.Join(caps.Operations, ",") != strings.Join(append(append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", "dispatch.show", "orchestration.read", "orchestration.write", "orchestration.job.run", opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsRequestsShow}, digestOperations...), usageOperations...), ",") ||
-		!caps.Session.TerminalCommandOutput || caps.Limits.InputBytes != 6_299_648 || caps.Limits.OutputBytes != 12_648_448 {
+		!caps.Session.TerminalCommandOutput || caps.Session.Framing != "ndjson" ||
+		!slices.Equal(caps.Commands, []string{"identity", "list", "room", "x", "reply", "result", "notes"}) ||
+		caps.Limits.InputBytes != 6_299_648 || caps.Limits.OutputBytes != 12_648_448 {
 		t.Fatalf("capabilities = %s, %v", lines[1], err)
 	}
 	var data struct{ DataRoot string }

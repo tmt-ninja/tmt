@@ -920,7 +920,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   final cap. Activity-only and interrupted events must not read an answer.
 
 - [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go.
-  Handoff: startup, references, pane screen and saved-command wire parity are shared. Continue with conversation, usage/tools, and people/workspace in order. Re-run the paired private board after each group.
+  Handoff: startup, references, pane screen, saved-command and board capability wire parity are shared. Continue with conversation, usage/tools, and people/workspace in order. Re-run the paired private board after each group.
   At `7cd27fdb69`, the same main-derived `tmt-ops` binary ran through public
   `tmt ops ui` dispatch against both Core binaries. Each run had a private
   HOME, TMT_HOME, XDG config/cache and exact private tmux socket. The fixture
@@ -1001,9 +1001,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     passthrough, missing request and strict input. The fixture used an
     already-scrubbed native database for expired rows and checked unchanged
     rows and change cursor around the API reads.
-    Kept replies handoff: lead approved the typed `ListKeptReplies`,
-    `ReadKeptReply` and `RemoveKeptReply` port for go-1 after trial
-    storage and lifecycle capture. The wire draft and fixture are backed
+    Kept replies handoff: go-1 landed the typed `ListKeptReplies`,
+    `ReadKeptReply` and `RemoveKeptReply` port in `23d33191c5`.
+    The wire draft and fixture are backed
     up at `52c8172167` on `origin/go-2/kept-replies-draft`. Rebase the
     draft onto the landed port, then coordinate the three registry cases
     and capability fixtures. Decode `keptReplies.list/show/remove` in
@@ -1019,7 +1019,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     as arguments. The fixture seeds native SQLite, clones it into two
     private roots, and pins request precedence, 160-character excerpts,
     time/key cursor, cross-owner refusal and deletion only after the last
-    pin. It passed on native; paired Go verification waits for the port.
+    pin. The private wire fixture passed on native and a Go overlay of
+    that draft and the landed port. Registry integration and its full
+    gates remain.
     Storage implements `ports.KeptReplyStore` on canonical pinned rows.
     `TestKeptReplyPagePreservesNativeSourcePrecedenceAndCursor` maps
     native `storage/requests/kept.rs::PROJECTION` and `list_kept_replies`.
@@ -1129,8 +1131,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     success and refusal frames, explicit zero reply tags, a tagged stale-schema
     exit, revision checks, the 65th-save refusal, and output reread from both
     private databases.
-    `capabilities.session.terminalCommandOutput` is now true. Go's
-    capability command list still omits `room` and `notes`.
+    `capabilities` matches native command order, including `room` and
+    `notes`, and retains NDJSON session framing with
+    `terminalCommandOutput: true`.
+    `TestServerDiscoveryAndVersionFaultCreateNoState` maps the native
+    `api.rs::capabilities` fields and their no-state discovery path.
+    Four paired private Ops runs checked these fields, then rendered
+    Agents, Digest and Orchestration in scoped and unscoped modes and
+    exited zero on both binaries.
   - **CLI launch and recovery.** `host templates --json` differed on the same
     empty fixture. Native tmux launch wraps the command, keeps a shell and
     publishes the opened marker. The Go template omits that wrapper and
