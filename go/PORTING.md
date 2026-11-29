@@ -501,7 +501,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [x] `CLI-16` Scope `talk --room` to the selected member and recheck membership in the request writer.
 - [ ] `CLI-17` Implement `talk --passthrough` through guarded raw paste.
 - [ ] `CLI-18` Apply the validated `talk --expect-name` UUID/name pin on the Remote route (CLI-15).
-- [ ] `CLI-19` Send best-effort reply notifications after durable acceptance.
+- [ ] `CLI-19` Send best-effort reply notifications after durable acceptance. The shared full-reply renderer maps native `delivery/notices.rs::full_reply` to `TestReplyNoticeFullDigestBytes`, preserving optional previews, empty replies, control normalization and the quoted data lines in Digest.
 - [ ] `CLI-20` Deliver the retained Digest checklist from ordinary idle `check`.
 - [x] `CLI-21` Read and rebucket content-free exchange flow. Rust `parser/tests/messaging.rs::exchange_flow_has_a_bounded_window_and_no_identity_selector` → `TestExchangeFlowNativeDurationAndSelectorRules`. Native `exchange_flow_command.rs` JSON name exclusion and UTC human totals → `TestExchangeFlowJSONDoesNotReadCallerOrIdentityNames` and `TestExchangeFlowHumanUsesCurrentNamesAndUTCBucketTotals`. Main Rust and nativecompat Go were cross-checked on independent snapshots of one offline exchange for matching human bytes and JSON rows.
 - [ ] `CLI-22` Resolve historical participant names in `x listen` after identity retirement. Bounded incoming listening and room filtering are ported.

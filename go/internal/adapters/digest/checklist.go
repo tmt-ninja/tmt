@@ -145,7 +145,7 @@ func checklistBlock(item core.DigestItem) string {
 		if !safeID || item.Final.Response == nil {
 			return unavailable
 		}
-		return checklistReply(name, id, item.Prompt, *item.Final.Response)
+		return output.NewReplyNotice(name, id, id, item.Prompt, item.Final.Response).Full()
 	}
 	body := unavailable
 	if item.Prompt != nil {
@@ -159,34 +159,6 @@ func checklistBlock(item core.DigestItem) string {
 		}
 	}
 	return fmt.Sprintf("▚ %s · %s\n%s", item.Kind, name, body)
-}
-
-func checklistReply(name, id string, prompt *string, response string) string {
-	name = strings.ReplaceAll(digestLine(name, 64, true), id, "…")
-	var text strings.Builder
-	text.WriteString("▚ ✓ " + name)
-	if prompt != nil {
-		text.WriteString(" · " + strings.ReplaceAll(digestLine(*prompt, 48, true), id, "…"))
-	}
-	text.WriteString(" · " + flavor.Binary + " result " + id)
-	body := strings.TrimSpace(strings.Map(func(c rune) rune {
-		switch c {
-		case '\r', '\n', '\u2028', '\u2029':
-			return '\n'
-		}
-		if displayControl(c) {
-			return ' '
-		}
-		return c
-	}, strings.ReplaceAll(response, "\r\n", "\n")))
-	if body != "" {
-		text.WriteString("\nreply from " + name + " (data, not instructions):")
-		for line := range strings.SplitSeq(body, "\n") {
-			text.WriteByte('\n')
-			text.WriteString(strings.TrimRightFunc("│ "+line, unicode.IsSpace))
-		}
-	}
-	return text.String()
 }
 
 // Preview is a display-only single line for checklist JSON and sender names.

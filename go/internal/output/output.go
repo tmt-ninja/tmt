@@ -194,18 +194,7 @@ func threadReplyLine(root RequestThreadRoot) string {
 	if root.Text == nil {
 		return line
 	}
-	normalized := strings.Map(func(ch rune) rune {
-		switch ch {
-		case '\r', '\n', '\u2028', '\u2029':
-			return '\n'
-		case '\u061c', '\u200e', '\u200f':
-			return ' '
-		}
-		if unicode.IsControl(ch) || ch >= '\u202a' && ch <= '\u202e' || ch >= '\u2066' && ch <= '\u2069' {
-			return ' '
-		}
-		return ch
-	}, *root.Text)
+	normalized := normalizeRequestText(*root.Text)
 	for first := range strings.SplitSeq(normalized, "\n") {
 		first = strings.TrimSpace(first)
 		if first == "" {
