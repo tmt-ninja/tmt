@@ -196,3 +196,24 @@ fn door_clamps_handler_limits_and_bounds_in_flight_bodies() {
     stop.store(true, Ordering::Release);
     server.join().unwrap();
 }
+
+#[test]
+fn object_http_accepts_one_satisfiable_byte_range() {
+    use super::{ByteRange, byte_range};
+    let range = |offset, len| Some(ByteRange { offset, len });
+    assert_eq!(byte_range("bytes=1-3", 10), range(1, 3));
+    assert_eq!(byte_range("bytes=9-", 10), range(9, 1));
+    assert_eq!(byte_range("bytes=8-999", 10), range(8, 2));
+    assert_eq!(byte_range("bytes=-3", 10), range(7, 3));
+    assert_eq!(byte_range("bytes=-20", 10), range(0, 10));
+    for invalid in [
+        "bytes=9-8",
+        "bytes=10-",
+        "bytes=-0",
+        "bytes=1-2,5-6",
+        "bytes=+1-2",
+    ] {
+        assert_eq!(byte_range(invalid, 10), None, "{invalid}");
+    }
+    assert_eq!(byte_range("bytes=0-", 0), None);
+}

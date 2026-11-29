@@ -8,6 +8,7 @@ import {
   objectOutcome,
   readPolicy,
   uploadPolicy,
+  type AttachmentObjectCall,
 } from '../src/attachment-channel.js';
 
 describe('capacity accounting projection', () => {
@@ -266,5 +267,77 @@ it('a wire error on a read becomes the reason the person can act on, never a gen
     await expect(
       channel.read(selector, descriptor).readCommitted(namespace, key, deadline),
     ).rejects.toMatchObject({ reason });
+  }
+});
+
+it('uses only explicit HTTP capability absence to select authenticated legacy ranges', async () => {
+  const policy = corpus.channelPolicies.find(
+    (entry) => entry.reference.kind === 'document-current',
+  )!;
+  const value = corpus.cases.find((entry) => entry.name === `${policy.name}-asset`)!;
+  const descriptor = attachment.attachmentDescriptor(strictJson(text(value.input), 2048));
+  const raw = binary('payload' in value ? value.payload! : '', attachment.ATTACHMENT_PAYLOAD_BYTES);
+  const namespace = await (
+    await import('../src/attachments.js')
+  ).attachmentNamespace(descriptor.space, descriptor.page);
+  const key = Uint8Array.from(descriptor.objectId.match(/../g)!, (byte) => parseInt(byte, 16));
+  const reference = attachment.attachmentSelector(policy.reference);
+  const signal = new AbortController().signal;
+  const mount = new URL('http://127.0.0.1:1/private/x/colab/');
+  const fetch = vi.fn(() =>
+    Promise.resolve(
+      new Response(raw.slice(), {
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-length': String(raw.length),
+          etag: `"${descriptor.payloadSha256}"`,
+        },
+      }),
+    ),
+  );
+  const reader = (call: AttachmentObjectCall) =>
+    new AttachmentObjectChannel(call, { mount, signal }).read(reference, descriptor);
+  const open = (channel: ReturnType<typeof reader>) =>
+    channel.readCommitted(namespace, key, performance.now() + 5_000);
+  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('location', { origin: mount.origin });
+  try {
+    const denied = vi.fn<AttachmentObjectCall>(async () => ({ error: { code: 'denied' } }));
+    await expect(open(reader(denied))).rejects.toThrow('denied');
+    expect(denied.mock.calls.map(([request]) => request.method)).toEqual(['httpread']);
+    expect(fetch).not.toHaveBeenCalled();
+
+    const legacy = vi.fn<AttachmentObjectCall>(async (request) =>
+      request.method === 'httpread'
+        ? { ok: { result: 'http-unavailable' } }
+        : { ok: { result: 'read', offset: 0, totalBytes: raw.length, bytes: encodeBinary(raw) } },
+    );
+    const legacyReader = reader(legacy);
+    expect(await open(legacyReader)).toEqual(raw);
+    expect(await open(legacyReader)).toEqual(raw);
+    expect(legacy.mock.calls.map(([request]) => request.method)).toEqual([
+      'httpread',
+      'read',
+      'read',
+    ]);
+    expect(fetch).not.toHaveBeenCalled();
+
+    const id = '11111111-1111-4111-8111-111111111111';
+    const proof = '22222222-2222-4222-8222-222222222222';
+    const mint = vi.fn<AttachmentObjectCall>(async () => ({
+      ok: { result: 'minted-read', id, proof },
+    }));
+    expect(await open(reader(mint))).toEqual(raw);
+    expect(mint.mock.calls.map(([request]) => request.method)).toEqual(['httpread']);
+    expect(fetch).toHaveBeenCalledWith(
+      new URL(`objects/read/${id}`, mount),
+      expect.objectContaining({
+        mode: 'same-origin',
+        redirect: 'error',
+        headers: { 'tmt-object-proof': proof },
+      }),
+    );
+  } finally {
+    vi.unstubAllGlobals();
   }
 });
