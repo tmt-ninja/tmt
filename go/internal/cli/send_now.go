@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -73,6 +74,7 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 		return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
 	}
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
+	runner := process.Runner{}
 	var driver ports.Driver
 	switch binding.Server.Host {
 	case "tmux":
@@ -86,8 +88,16 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 			return sendNowUntyped(id, code)
 		}
 	default:
-		// NOT PORTED (CLI-02): Released wake through admitted external hosts.
-		return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
+		probe := sendNowExternalProbe(ctx, root, runner, *binding)
+		if state, _ := core.EvaluateBinding(*recipient, binding, probe); state != core.BindingActive {
+			return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
+		}
+		if binding.Session.PlainProgram != nil {
+			return sendNowUntyped(id, "RECIPIENT_NOT_AGENT")
+		}
+		if !sendNowRuntimeReady(ctx, *binding) {
+			return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
+		}
 	}
 	currentRecipient, currentBinding, err := app.sendNowRecipient(ctx, proof.RecipientID)
 	if err != nil {
@@ -125,19 +135,25 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 	sendCtx, cancel := context.WithTimeout(ctx, 8*time.Second+delay)
 	defer cancel()
 	var delivered ports.DeliveryOutcome
-	if binding.Server.Host == "pty" {
-		delivered, err = pty.DeliverMember(sendCtx, root, *recipient, *binding, delivery.PaneInputText(frame), delay)
-	} else {
+	switch binding.Server.Host {
+	case "tmux":
 		delivered, err = app.live.deliverLiveInput(sendCtx, root,
 			delivery.PasteTarget{Pane: pane, Binding: binding, Identity: *recipient},
 			ports.DeliveryInput{Text: frame, BeforeSubmit: delay, Submit: driver.SubmitPlan(frame)}, driver,
 		)
+	case "pty":
+		delivered, err = pty.DeliverMember(sendCtx, root, *recipient, *binding, delivery.PaneInputText(frame), delay)
+	default:
+		delivered, err = sendNowExternalInput(sendCtx, root, runner, *recipient, *binding, delivery.PaneInputText(frame), delay)
 	}
 	switch {
 	case delivered == ports.DeliveryDelivered && err == nil:
 		outcome = core.WakeSent
 		return sendNowReport{Status: "sent", RequestID: id, State: "delivered"}
 	case delivered == ports.DeliveryNotStarted:
+		if errors.Is(err, host.ErrExternalAwaitingApproval) {
+			return sendNowUntyped(id, "DELIVERY_AWAITING_APPROVAL")
+		}
 		if errors.Is(err, delivery.ErrChannelEvidence) || errors.Is(err, errCodexChannelDelivery) {
 			// NOT PORTED (CLI-02): Wake delivery through the remaining provider channels.
 			return sendNowUntyped(id, "DELIVERY_CHANNEL_UNAVAILABLE")
@@ -147,6 +163,39 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 		outcome = core.WakeUncertain
 		return sendNowUntyped(id, "DELIVERY_UNCERTAIN")
 	}
+}
+
+func sendNowExternalProbe(ctx context.Context, root home.Root, runner ports.Process, binding core.Binding) core.EndpointProbe {
+	server := binding.Server
+	scan, err := host.DiscoverExternal(ctx, root, runner, server.Host, server.Socket, binding.PaneID)
+	if err != nil || scan.Source != "ok" || scan.Socket != server.Socket || scan.Truncated || len(scan.Candidates) != 1 {
+		return core.EndpointProbe{}
+	}
+	pane := scan.Candidates[0]
+	if pane.Reason != "" || pane.Marker == nil || binding.PaneIncarnation == nil {
+		return core.EndpointProbe{}
+	}
+	return core.EndpointProbe{State: core.EndpointProbeLive,
+		Server: core.ServerEvidence{Host: scan.Host, ID: pane.Marker.ServerID, Socket: scan.Socket,
+			PID: scan.Server.PID, StartTime: scan.Server.StartIdentity},
+		Panes: []core.PaneObservation{{ID: pane.ID, PID: pane.PID, Incarnation: &pane.Process.StartIdentity, Marker: pane.Marker}},
+	}
+}
+
+func sendNowExternalInput(ctx context.Context, root home.Root, runner ports.Process, recipient core.Identity, binding core.Binding,
+	text string, delay time.Duration,
+) (ports.DeliveryOutcome, error) {
+	if !sendNowRuntimeReady(ctx, binding) {
+		return ports.DeliveryNotStarted, nil
+	}
+	outcome, err := host.PromptExternal(ctx, root, runner, recipient, binding, text)
+	if outcome != ports.DeliveryNotStarted || !errors.Is(err, host.ErrExternalPromptUnsupported) {
+		return outcome, err
+	}
+	if !sendNowRuntimeReady(ctx, binding) {
+		return ports.DeliveryNotStarted, nil
+	}
+	return host.DeliverExternal(ctx, root, runner, recipient, binding, text, delay)
 }
 
 func sendNowMemberRefusal(ctx context.Context, root home.Root, recipient core.Identity, binding core.Binding) string {

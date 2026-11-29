@@ -32,6 +32,7 @@ func TestExternalDeliveryFencesPromptAndPasteAndNeverReplays(t *testing.T) {
 		{"unsupported", true, driverprotocol.ErrorUnsupported, ports.DeliveryNotStarted, []string{"snapshot", "prompt"}, ErrExternalPromptUnsupported},
 		{"no agent", true, driverprotocol.ErrorNoAgent, ports.DeliveryNotStarted, []string{"snapshot", "prompt"}, ErrExternalPromptUnsupported},
 		{"blocked", true, driverprotocol.ErrorBlocked, ports.DeliveryNotStarted, []string{"snapshot", "prompt"}, ErrExternalAwaitingApproval},
+		{"prompt only", true, "", ports.DeliveryNotStarted, []string{"snapshot"}, ErrDriverUnavailable},
 		{"unknown reply", true, driverprotocol.ErrorFailed, ports.DeliveryUncertain, []string{"snapshot", "prompt"}, nil},
 		{"staged paste and enter", false, "", ports.DeliveryDelivered, []string{"snapshot", "paste", "snapshot", "enter"}, nil},
 		{"canceled after paste", false, "", ports.DeliveryUncertain, []string{"snapshot", "paste"}, context.Canceled},
@@ -40,6 +41,19 @@ func TestExternalDeliveryFencesPromptAndPasteAndNeverReplays(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, entry := fixtureDriverApproval(t)
+			if errors.Is(tc.failure, ErrDriverUnavailable) {
+				var caps driverprotocol.Capabilities
+				if err := json.Unmarshal(entry.Capabilities, &caps); err != nil {
+					t.Fatal(err)
+				}
+				caps.Ops = slices.DeleteFunc(caps.Ops, func(op string) bool { return op == "input" })
+				var err error
+				entry.Capabilities, err = json.Marshal(caps)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFixtureApproval(t, root, entry)
+			}
 			identity := core.Identity{ID: "9cb70dcb-d0ec-45aa-af4c-333177c98940", Name: "Worker", CanonicalName: "worker"}
 			expected := "ps-v1:Sat Jan 1 00:00:01 2000"
 			binding := core.Binding{ID: "c094d147-ccf4-40df-b8b6-32a0d28a9aee", IdentityID: identity.ID,

@@ -30,6 +30,9 @@ func PromptExternal(ctx context.Context, root home.Root, runner ports.Process, i
 	if err != nil {
 		return ports.DeliveryNotStarted, err
 	}
+	if !driver.supports(driverprotocol.OpInput) {
+		return ports.DeliveryNotStarted, ErrDriverUnavailable
+	}
 	if !driver.supports(driverprotocol.OpPrompt) {
 		return ports.DeliveryNotStarted, ErrExternalPromptUnsupported
 	}
