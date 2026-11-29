@@ -81,11 +81,17 @@ test('the served Agents view reads the admitted directory without sending or reo
       expect(served.status(), asset.path).toBe(200);
       let bytes = await served.body();
       if (asset.path === 'index.html') {
-        // The served entry carries exactly one verified mount marker; the rest is the built entry.
+        // Undo the two native entry rewrites before comparing with the packaged template.
         const marker = `<meta name="tmt-colab-mount" content="${mount.pathname}">`;
         const html = bytes.toString('utf8');
         expect(html.split(marker), asset.path).toHaveLength(2);
-        bytes = Buffer.from(html.replace(marker, ''));
+        const digests = [
+          ...new Set([...html.matchAll(/"\.\/assets\/([a-f0-9]{64})\//g)].map((match) => match[1])),
+        ];
+        expect(digests, asset.path).toHaveLength(1);
+        bytes = Buffer.from(
+          html.replace(marker, '').replaceAll(`"./assets/${digests[0]}/`, '"./assets/'),
+        );
       }
       expect(createHash('sha256').update(bytes).digest('hex'), asset.path).toBe(asset.sha256);
     }
