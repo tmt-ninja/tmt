@@ -30,7 +30,8 @@ fn rows(area: Rect, height: u16) -> (Rect, Rect) {
 fn columns(area: Rect, focus: orchestration::Section) -> Columns {
     if area.width >= 200 {
         let (usage, rest) = split(area, area.width * 36 / 100);
-        let (rules, feed) = split(rest, rest.width / 2);
+        let feed_start = area.width * 2 / 3;
+        let (rules, feed) = split(rest, feed_start - (rest.x - area.x) - 1);
         return Columns { usage, rules, feed };
     }
     if area.width >= 120 {
@@ -196,6 +197,17 @@ mod tests {
         assert_eq!(usage.1, rules.1);
         assert_eq!(rules.1, talks.1);
         assert!(usage.0 < rules.0 && rules.0 < talks.0);
+        assert_eq!(buffer[(160, talks.1 as u16)].symbol(), "─");
+        assert_eq!(buffer[(163, talks.1 as u16)].symbol(), "R");
+        for (y, line) in text.iter().enumerate() {
+            if line.contains("── Rules ") || line.contains("── Effective ") {
+                assert_eq!(
+                    buffer[(159, y as u16)].symbol(),
+                    " ",
+                    "panel gutter: {line}"
+                );
+            }
+        }
         assert!(text.iter().any(|row| row.contains("Effective")));
         assert!(text.iter().any(|row| row.contains("Jobs")));
         let mut cycle = Vec::new();

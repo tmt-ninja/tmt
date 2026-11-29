@@ -637,7 +637,7 @@ fn effective(
             frame,
             app,
             line(area, area.y + 1 + index as u16),
-            &format!("{name:<10} {setting}{source}"),
+            &format!("{name:<11} {setting}{source}"),
             Role::Text,
         );
     }
@@ -1333,7 +1333,7 @@ fn receiving_label(member: &Member) -> String {
         .map(|r| r.label())
         .unwrap_or_else(|| "unavailable".into())
 }
-fn sending_word(value: &str) -> &str {
+pub(super) fn sending_word(value: &str) -> &str {
     match value {
         "leads" => "leads only",
         other => other,

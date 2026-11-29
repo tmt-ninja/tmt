@@ -866,7 +866,11 @@ impl Snapshot {
             instants.extend([interval.start_ms, interval.end_ms]);
         }
         for pair in sending.talks.iter().flatten() {
-            instants.extend(pair.last_at_ms);
+            instants.extend(
+                [pair.last_at_ms, pair.window_start_ms]
+                    .into_iter()
+                    .flatten(),
+            );
         }
         for route in sending.routes.iter().flat_map(|r| r.values()) {
             if let RouteSource::Grant { until_ms } = route.source {

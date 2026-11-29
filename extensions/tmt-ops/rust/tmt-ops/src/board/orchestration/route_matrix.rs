@@ -16,6 +16,7 @@ use tmt_cli_style::{
     grid::{self, Align, Truncate},
 };
 use tmt_tui::components::strip;
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Default)]
 pub(in crate::board) struct Selection {
@@ -352,10 +353,13 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         top += 1;
     }
     let matrix = &state.matrix;
-    if matrix.traffic {
-        single(frame, top, "兩個方向合計".into(), Role::Muted);
-        top += 1;
-    }
+    let legend = if matrix.traffic {
+        "Counts are both directions combined"
+    } else {
+        "● direct ◌ auto ◷ batch ▲ urgent only ‖ hold ✕ can't send ✓ allowed until ◆ full"
+    };
+    let show_legend =
+        legend.width() <= usize::from(area.width) && area.height.saturating_sub(top) >= 8;
     let r = members
         .iter()
         .position(|m| m.identity_id == from.identity_id)
@@ -367,7 +371,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
     let details = if area.height >= 13 { 5 } else { 2 };
     let rows = usize::from(
         area.height
-            .saturating_sub(top + details + u16::from(!narrow) * 2),
+            .saturating_sub(top + details + u16::from(!narrow) * 2 + u16::from(show_legend)),
     );
     let fit = |value: &str, width, align| {
         grid::fit(
@@ -382,12 +386,9 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
             frame,
             top,
             format!(
-                "{} · {} ← {}",
+                "{} · {}",
                 from.name,
-                from.effective.sending.value,
-                snapshot
-                    .document
-                    .source_label(&from.effective.sending.source)
+                super::surface::sending_word(&from.effective.sending.value),
             ),
             Role::Muted,
         );
@@ -407,20 +408,43 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                 state.follow_now,
                 matrix.traffic,
             );
-            let (value, _, _) = receiving(member, digest_off);
+            let picked = focused && c == column;
+            let suffix = if matrix.traffic {
+                String::new()
+            } else {
+                let value = match mark.as_str() {
+                    "✕" => super::surface::sending_word(&from.effective.sending.value).into(),
+                    "◆" => "needs a person".into(),
+                    "·" => "self".into(),
+                    "—" => "route unavailable".into(),
+                    "✓" => {
+                        let (value, _, _) = receiving(member, digest_off);
+                        let source = snapshot
+                            .sending
+                            .route(&from.identity_id, &member.identity_id)
+                            .map(|route| &route.source);
+                        if let Some(RouteSource::Grant { until_ms }) = source {
+                            format!("until {} · {value}", snapshot.clock(*until_ms))
+                        } else {
+                            value
+                        }
+                    }
+                    _ => receiving(member, digest_off).0,
+                };
+                format!(" · {value}")
+            };
             let rect = row(area, top);
+            let pointer = if picked { "▸ " } else { "  " };
             strip::paint_left(
                 frame.buffer_mut(),
                 rect,
                 Line::styled(
-                    format!(
-                        " {mark} {} · {value}",
-                        crate::board::notes::sanitize(&member.name)
+                    fit(
+                        &format!("{pointer}{mark} {}{suffix}", member.name),
+                        usize::from(rect.width),
+                        Align::Left,
                     ),
-                    look.selected(
-                        focused && c == column,
-                        look.role(if stale { Role::Dim } else { role }),
-                    ),
+                    look.selected(picked, look.role(if stale { Role::Dim } else { role })),
                 ),
             );
             state
@@ -456,31 +480,33 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                 stride,
                 row(area, top).height,
             );
-            let label = if members.len() > count {
-                (column + 1).to_string()
-            } else {
-                member.name.clone()
+            let label = (column + 1).to_string();
+            let picked = focused && c == column;
+            let header = |frame: &mut Frame, rect: Rect, value: &str, role| {
+                let content = usize::from(stride - 1);
+                strip::paint_left(
+                    frame.buffer_mut(),
+                    Rect {
+                        width: stride - 1,
+                        ..rect
+                    },
+                    Line::styled(
+                        fit(value, content, Align::Center),
+                        look.selected(picked, look.role(role)),
+                    ),
+                );
             };
-            strip::paint_left(
-                frame.buffer_mut(),
-                rect,
-                Line::styled(
-                    fit(&label, usize::from(stride), Align::Center),
-                    look.selected(focused && c == column, look.role(Role::Text)),
-                ),
-            );
+            header(frame, rect, &label, Role::Text);
             let (_, mark, role) = receiving(member, digest_off);
-            strip::paint_left(
-                frame.buffer_mut(),
+            header(
+                frame,
                 Rect {
                     y: rect.y + 1,
                     height: row(area, top + 1).height,
                     ..rect
                 },
-                Line::styled(
-                    fit(mark, usize::from(stride), Align::Center),
-                    look.role(role),
-                ),
+                mark,
+                role,
             );
             state.hits.borrow_mut().push((
                 rect,
@@ -491,14 +517,10 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         let start = r.saturating_sub(rows.saturating_sub(1));
         for (ri, member) in members.iter().enumerate().skip(start).take(rows) {
             let rect = left(top);
-            let source = snapshot
-                .document
-                .source_label(&member.effective.sending.source);
-            let label = format!(
-                "{} · {} ← {source}",
-                fit(&member.name, 10, Align::Left),
-                member.effective.sending.value
-            );
+            let sending = super::surface::sending_word(&member.effective.sending.value);
+            let name_width = usize::from(gutter).saturating_sub(sending.width() + 3);
+            let name = fit(&member.name, name_width, Align::Left);
+            let label = format!("{} · {sending}", name.trim_end());
             strip::paint_left(
                 frame.buffer_mut(),
                 rect,
@@ -532,7 +554,12 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                 });
                 let selected = focused && ri == r && c == ci && matrix.header.is_none();
                 let role = if stale { Role::Dim } else { role };
-                let base = tmt_cli_style::theme::screen::matrix_tile(&look.theme, role, look.depth);
+                let base = if selected {
+                    app.selection_ink_regions.borrow_mut().push(rect);
+                    look.selected(true, look.role(role))
+                } else {
+                    tmt_cli_style::theme::screen::matrix_tile(&look.theme, role, look.depth)
+                };
                 let style = if highlighted {
                     base.add_modifier(Modifier::UNDERLINED)
                 } else {
@@ -541,10 +568,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                 strip::paint_left(
                     frame.buffer_mut(),
                     rect,
-                    Line::styled(
-                        fit(&mark, usize::from(stride), Align::Center),
-                        look.selected(selected, style),
-                    ),
+                    Line::styled(fit(&mark, usize::from(stride), Align::Center), style),
                 );
                 state
                     .hits
@@ -553,6 +577,10 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
             }
             top += 1;
         }
+    }
+    if show_legend {
+        single(frame, top, legend.into(), Role::Muted);
+        top += 1;
     }
     let hidden = members.len().saturating_sub(rows);
     let arrow = if hidden > 0 && !narrow {
@@ -564,6 +592,11 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         Some(Header::Sender) => format!("{} · sends", from.name),
         Some(Header::Recipient) => format!("{} · receives", to.name),
         None => format!("{} → {}", from.name, to.name),
+    };
+    let label = if narrow || matrix.header == Some(Header::Sender) {
+        label
+    } else {
+        format!("▸ {} {} · {label}", c + 1, to.name)
     };
     single(frame, top, format!("{label}{arrow}"), Role::Text);
     for (offset, value) in detail(
@@ -639,7 +672,7 @@ fn detail(
         };
         format!("Receiving {mark} {value} ← {source}")
     };
-    let next = |ms: Option<u64>| ms.map_or_else(|| "—".into(), |ms| snapshot.time(ms));
+    let next = |ms: Option<u64>| ms.map_or_else(|| "—".into(), |ms| snapshot.clock(ms));
     match header {
         Some(Header::Sender) => vec![
             format!(
@@ -660,7 +693,7 @@ fn detail(
                 || "Send —".into(),
                 |route| match &route.source {
                     RouteSource::Grant { until_ms } => {
-                        format!("Send ✓ until {} ← route grant", snapshot.time(*until_ms))
+                        format!("Send ✓ until {} ← route grant", snapshot.clock(*until_ms))
                     }
                     RouteSource::Policy(source) => format!(
                         "Send {} ← {}",
@@ -676,8 +709,10 @@ fn detail(
             let pair = live
                 .then(|| snapshot.sending.pair(&from.identity_id, &to.identity_id))
                 .flatten();
-            let allowed = if pair.is_some_and(|pair| pair.held) {
-                format!("Send ◆ held for this pair · {allowed}")
+            let held = pair.is_some_and(|pair| pair.held)
+                || route.is_some_and(|route| route.verdict == Verdict::NeedsPerson);
+            let allowed = if held {
+                "Send ◆ held · needs a person".into()
             } else {
                 allowed
             };
@@ -864,6 +899,52 @@ impl<'a> Preview<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focused_route_and_headers_share_the_selection_background() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let app = super::super::tests::captures::route_case(
+            "activity-matrix-restricted",
+            crate::look::Look::default(),
+            100,
+        );
+        let (from, to) = selected(&app).unwrap();
+        let visible = members(&app, app.orchestration.snapshot().unwrap());
+        let index = |member: &Member| {
+            visible
+                .iter()
+                .position(|m| m.identity_id == member.identity_id)
+                .unwrap()
+        };
+        let (sender, recipient) = (index(from), index(to));
+        let mut terminal = Terminal::new(TestBackend::new(100, 36)).unwrap();
+        terminal
+            .draw(|frame| crate::board::view::render(frame, &app))
+            .unwrap();
+        let hits = app.orchestration.hits.borrow();
+        let buffer = terminal.backend().buffer();
+        let selection = app.look().selection();
+        for header in [None, Some(Header::Sender), Some(Header::Recipient)] {
+            let rect = hits
+                .iter()
+                .find_map(|(rect, control)| match *control {
+                    Control::MatrixCell(r, c, kind)
+                        if (r, c, kind) == (sender, recipient, header) =>
+                    {
+                        Some(rect)
+                    }
+                    _ => None,
+                })
+                .expect("the focused route and both headers are visible");
+            let cell = buffer[(rect.x, rect.y)].style();
+            if let Some(bg) = selection.bg {
+                assert_eq!(cell.bg, Some(bg), "{header:?}");
+            } else {
+                assert!(cell.add_modifier.contains(Modifier::REVERSED), "{header:?}");
+            }
+        }
+    }
 
     #[test]
     fn traffic_uses_the_same_total_for_both_directions_of_a_held_pair() {
