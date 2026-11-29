@@ -85,3 +85,22 @@ func TestCodexDigestHookAcceptsOnlyUncontinuedStopWithTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexStopBoundsFinalAtScalarBoundary(t *testing.T) {
+	kept := strings.Repeat("x", 16*1024-2)
+	final := kept + "界!"
+	for _, event := range []string{"Stop", "Interrupt"} {
+		input := fmt.Appendf(nil, `{"hook_event_name":%q,"session_id":"fixture","turn_id":"turn","last_assistant_message":%q}`, event, final)
+		got, ok := DecodeActivityHook(input)
+		if !ok {
+			t.Fatalf("%s did not decode", event)
+		}
+		if event == "Stop" {
+			if got.Interrupted || got.Final == nil || got.Final.Text != kept || got.Final.OriginalBytes != uint64(len(final)) {
+				t.Fatal("Stop did not preserve the bounded final and original byte count")
+			}
+		} else if !got.Interrupted || got.Final != nil {
+			t.Fatal("Interrupt imported a final response")
+		}
+	}
+}

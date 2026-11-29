@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -137,6 +138,20 @@ IFS= read -r keep
 			t.Fatalf("%s binding session = %+v", tc.stage, state)
 		}
 	}
+	binding, err := readBinding()
+	if err != nil || binding == nil {
+		t.Fatalf("read Codex binding before activity: %v", err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	assertPrivateCodexActivity(t, ctx, store, db, binding.IdentityID, func(stage string) string {
+		server.Run("send-keys", "-t", pane.PaneID, "-l", stage)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+		return readStage(stage)
+	})
 	server.Run("send-keys", "-t", pane.PaneID, "-l", "quit")
 	server.Run("send-keys", "-t", pane.PaneID, "Enter")
 	if status := readStage("run-exit"); status != "0\n" {
@@ -150,5 +165,56 @@ IFS= read -r keep
 	if state.RuntimeState != "ended" || state.ProviderSessionID == nil || *state.ProviderSessionID != second ||
 		state.Runtime == nil || *state.Runtime != runtime || state.LaunchOwner == nil || *state.LaunchOwner != owner {
 		t.Fatalf("reaped Codex binding session = %+v", state)
+	}
+}
+
+func assertPrivateCodexActivity(t *testing.T, ctx context.Context, store ports.Store, db *sql.DB, identity core.IdentityID,
+	run func(string) string,
+) {
+	t.Helper()
+	for _, tc := range []struct {
+		stage, turn string
+		phase       core.DigestPhase
+		finals      int
+		last        string
+	}{
+		{"turn-start", "turn-one", core.DigestPhaseWorking, 0, ""},
+		{"stale-stop", "turn-one", core.DigestPhaseWorking, 0, ""},
+		{"turn-stop", "turn-one", core.DigestPhaseIdle, 1, "exact private Codex final"},
+		{"continue-stop", "turn-one", core.DigestPhaseIdle, 2, "continued private Codex final"},
+		{"next-turn", "turn-two", core.DigestPhaseWorking, 2, "continued private Codex final"},
+		{"subagent-interrupt", "turn-two", core.DigestPhaseWorking, 2, "continued private Codex final"},
+		{"main-interrupt", "turn-two", core.DigestPhaseIdle, 2, "continued private Codex final"},
+	} {
+		if output := run(tc.stage); output != "" {
+			t.Fatalf("%s callback output = %q", tc.stage, output)
+		}
+		var display *core.RuntimeDisplay
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			display, err = tx.Bindings().ReadRuntimeDisplay(identity)
+			return err
+		})
+		if err != nil || display == nil || display.Activity == nil || display.Activity.Phase != tc.phase ||
+			display.Activity.Turn == nil || *display.Activity.Turn != tc.turn {
+			t.Fatalf("%s activity = %+v, %v", tc.stage, display, err)
+		}
+		if display.ObservedModel == nil || display.ObservedModel.Model != "observed-fixture" {
+			t.Fatalf("%s observed model = %+v", tc.stage, display.ObservedModel)
+		}
+		var count int
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM recent_responses WHERE identity_id=?", identity).Scan(&count); err != nil || count != tc.finals {
+			t.Fatalf("%s final count = %d, %v", tc.stage, count, err)
+		}
+		var inputs int
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM capture_entries WHERE identity_id=? AND kind='input'", identity).Scan(&inputs); err != nil || inputs != 0 {
+			t.Fatalf("%s unexpected input entries = %d, %v", tc.stage, inputs, err)
+		}
+		if count != 0 {
+			var text string
+			if err := db.QueryRowContext(ctx, "SELECT text FROM recent_responses WHERE identity_id=? ORDER BY sequence DESC LIMIT 1", identity).Scan(&text); err != nil || text != tc.last {
+				t.Fatalf("%s final = %q, %v", tc.stage, text, err)
+			}
+		}
 	}
 }

@@ -34,8 +34,7 @@ func classifyCodexLifecycle(body []byte) (codex.LifecycleHook, bool, error) {
 	if event, ok := codex.DecodeLifecycleHook(body); ok {
 		return event, true, nil
 	}
-	// NOT PORTED (GO2-09): correlated turn start/end and continuation end.
-	if _, ok := codex.DecodeActivityHook(body); ok || codex.IsPromptOrTurnEndHook(body) {
+	if codex.IsPromptOrTurnEndHook(body) {
 		return codex.LifecycleHook{}, false, nil
 	}
 	return codex.LifecycleHook{}, false, errCodexHookUnavailable
@@ -111,38 +110,55 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	if !accepted {
 		return hookReport{}
 	}
+	err = app.withCodexHookEvidence(ctx, root, launch, event, func(store ports.Store, evidence codexHookEvidence) error {
+		if evidence.mode == core.ResumeRuntimeShared &&
+			(event.Transition == codex.HookForked ||
+				evidence.expected.Session.RuntimeState != "running" && event.Transition != codex.HookEnded) {
+			return errCodexHookUnavailable
+		}
+		return commitCodexHook(ctx, store, event, evidence)
+	})
+	if err != nil {
+		return codexHookReport{}
+	}
+	return hookReport{}
+}
+
+func (app application) withCodexHookEvidence(ctx context.Context, root home.Root, launch *hookCoordinates,
+	event codex.LifecycleHook, apply func(ports.Store, codexHookEvidence) error,
+) error {
 	if scope, present := channel.ReadCodexHookScope(app.caller.lookup); present {
-		return app.runSharedCodexLifecycle(ctx, root, scope, event)
+		return app.withSharedCodexHook(ctx, root, scope, event.Session, event.Transition != codex.HookEnded, apply)
 	}
 	claim, probe, failure := app.caller.observe(ctx)
 	if failure != nil {
 		if failure.Code == "PANE_NOT_FOUND" {
-			return codexHookReport{}
+			return errCodexHookUnavailable
 		}
-		return hookReport{}
+		return nil
 	}
-
-	store := app.store
-	if store == nil {
-		current, err := openExistingHookStore(ctx, root)
-		if err != nil {
-			return codexHookReport{}
-		}
-		if current == nil {
-			return hookReport{}
-		}
-		defer current.Close()
-		store = current
+	store, closeStore, err := app.openCodexHookStore(ctx, root)
+	if err != nil || store == nil {
+		return err
 	}
+	defer closeStore()
 	observer := runtime.Observer{Process: process.Runner{}}
 	evidence, err := prepareCodexHook(ctx, store, launch, claim, probe, observer, os.Getpid(), event)
-	if err != nil {
-		return codexHookReport{}
+	if err != nil || evidence == nil {
+		return err
 	}
-	if evidence != nil && commitCodexHook(ctx, store, event, *evidence) != nil {
-		return codexHookReport{}
+	return apply(store, *evidence)
+}
+
+func (app application) openCodexHookStore(ctx context.Context, root home.Root) (ports.Store, func(), error) {
+	if app.store != nil {
+		return app.store, func() {}, nil
 	}
-	return hookReport{}
+	store, err := openExistingHookStore(ctx, root)
+	if err != nil || store == nil {
+		return nil, nil, err
+	}
+	return store, func() { _ = store.Close() }, nil
 }
 
 func commitCodexHook(ctx context.Context, store ports.Store, event codex.LifecycleHook, evidence codexHookEvidence) error {
@@ -161,7 +177,6 @@ func commitCodexHook(ctx context.Context, store ports.Store, event codex.Lifecyc
 	case codex.HookForked:
 		kind = core.CodexHookForked
 	default:
-		// NOT PORTED (GO2-09): turn and continuation kinds.
 		return nil
 	}
 	var model string

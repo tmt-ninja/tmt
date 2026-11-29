@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,6 +107,13 @@ IFS= read -r keep
 		}
 		return admitted != nil, err
 	})
+	run := func(stage string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(world, "shared-hook-"+stage), []byte("invoke"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return readOutput("shared-result-" + stage)
+	}
 	const unavailable = flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
 	for _, stage := range []struct{ name, state, transition, output string }{
 		{"clear", "running", "cleared", ""},
@@ -113,10 +121,7 @@ IFS= read -r keep
 		{"end", "unknown", "ended", ""},
 		{"restart", "unknown", "ended", unavailable},
 	} {
-		if err := os.WriteFile(filepath.Join(world, "shared-hook-"+stage.name), []byte("invoke"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if result := readOutput("shared-result-" + stage.name); result != stage.output {
+		if result := run(stage.name); result != stage.output {
 			t.Fatalf("%s output = %q", stage.name, result)
 		}
 		observed, err := readBinding()
@@ -129,6 +134,14 @@ IFS= read -r keep
 			state.Runtime == nil || *state.Runtime != *admitted.Session.Runtime || state.LaunchOwner == nil ||
 			*state.LaunchOwner != *admitted.Session.LaunchOwner {
 			t.Fatalf("%s binding session = %+v", stage.name, state)
+		}
+		if stage.name == "clear" {
+			db, err := sql.Open("sqlite", root.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			assertPrivateCodexActivity(t, ctx, store, db, admitted.IdentityID, run)
 		}
 	}
 	server.Run("send-keys", "-t", pane.PaneID, "C-c")

@@ -5,6 +5,9 @@ import (
 	"encoding/json/v2"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
 const hookInputLimit = 64 * 1024
@@ -72,10 +75,12 @@ const (
 )
 
 type ActivityHook struct {
-	Session string
-	Turn    string
-	Kind    HookActivity
-	Model   string
+	Session     string
+	Turn        string
+	Kind        HookActivity
+	Model       string
+	Interrupted bool
+	Final       *core.HookFinalText
 }
 
 // DecodeActivityHook requires Codex's exact turn identifier. A subagent
@@ -90,6 +95,7 @@ func DecodeActivityHook(input []byte) (ActivityHook, bool) {
 		AgentID      jsontext.Value `json:"agent_id"`
 		AgentType    jsontext.Value `json:"agent_type"`
 		Model        jsontext.Value `json:"model"`
+		Answer       jsontext.Value `json:"last_assistant_message"`
 	}
 	if !decodeHookPayload(input, &wire) || !validHookSession(wire.Session) || !validHookSession(wire.Turn) {
 		return ActivityHook{}, false
@@ -108,11 +114,20 @@ func DecodeActivityHook(input []byte) (ActivityHook, bool) {
 		if active == "true" {
 			event.Kind = HookContinuationEnded
 		}
+		var answer string
+		if len(wire.Answer) != 0 && json.Unmarshal(wire.Answer, &answer) == nil && answer != "" {
+			end := min(16*1024, len(answer))
+			for end < len(answer) && !utf8.RuneStart(answer[end]) {
+				end--
+			}
+			event.Final = &core.HookFinalText{Text: answer[:end], OriginalBytes: uint64(len(answer))}
+		}
 	case "Interrupt":
 		if subagent {
 			return ActivityHook{}, false
 		}
 		event.Kind = HookTurnEnded
+		event.Interrupted = true
 	default:
 		return ActivityHook{}, false
 	}

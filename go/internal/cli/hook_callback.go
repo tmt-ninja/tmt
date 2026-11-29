@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -82,10 +83,14 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 		return hookReport{}
 	}
 	if provider == "codex" {
+		var scope *hookCoordinates
 		if ok {
-			return app.runCodexLifecycle(ctx, root, body, &launch)
+			scope = &launch
 		}
-		return app.runCodexLifecycle(ctx, root, body, nil)
+		if activity, decoded := codex.DecodeActivityHook(body); decoded {
+			return app.runCodexActivity(ctx, root, scope, activity, inv.has("activity-only"))
+		}
+		return app.runCodexLifecycle(ctx, root, body, scope)
 	}
 	if stop, decoded := claude.DecodeStop(body); decoded {
 		var scope *core.HookCaptureLaunch

@@ -45,8 +45,11 @@ func runCodexHookFixture(dir, executable string) error {
 		if stage == "quit" {
 			return nil
 		}
-		payload, ok := payloads[stage]
-		if !ok {
+		payload := payloads[stage]
+		if payload == "" {
+			payload = codexActivityFixturePayload(stage, second)
+		}
+		if payload == "" {
 			return fmt.Errorf("unknown fake Codex callback stage %q", stage)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -106,27 +109,54 @@ func runSharedHookFixture(dir, executable string) {
 		_ = os.WriteFile(filepath.Join(dir, "shared-hook-error"), []byte("missing scoped fixture environment"), 0600)
 		return
 	}
-	for _, stage := range []struct{ name, payload string }{
-		{"clear", `{"hook_event_name":"SessionStart","source":"clear","session_id":"` + threadID + `"}`},
-		{"fork", `{"hook_event_name":"SessionStart","source":"fork","session_id":"` + threadID + `"}`},
-		{"end", `{"hook_event_name":"SessionEnd","session_id":"` + threadID + `"}`},
-		{"restart", `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + threadID + `"}`},
-	} {
-		if _, err := waitFile(filepath.Join(dir, "shared-hook-"+stage.name)); err != nil {
+	lifecycle := map[string]string{
+		"clear":   `{"hook_event_name":"SessionStart","source":"clear","session_id":"` + threadID + `"}`,
+		"fork":    `{"hook_event_name":"SessionStart","source":"fork","session_id":"` + threadID + `"}`,
+		"end":     `{"hook_event_name":"SessionEnd","session_id":"` + threadID + `"}`,
+		"restart": `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + threadID + `"}`,
+	}
+	for _, stage := range []string{"clear", "turn-start", "stale-stop", "turn-stop", "continue-stop", "next-turn",
+		"subagent-interrupt", "main-interrupt", "fork", "end", "restart"} {
+		if _, err := waitFile(filepath.Join(dir, "shared-hook-"+stage)); err != nil {
 			return
+		}
+		payload := lifecycle[stage]
+		if payload == "" {
+			payload = codexActivityFixturePayload(stage, threadID)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		command := exec.CommandContext(ctx, executable, "__hook", "codex")
-		command.Stdin = strings.NewReader(stage.payload)
+		command.Stdin = strings.NewReader(payload)
 		output, err := command.CombinedOutput()
 		cancel()
 		if err != nil {
 			_ = os.WriteFile(filepath.Join(dir, "shared-hook-error"), []byte(err.Error()), 0600)
 			return
 		}
-		path := filepath.Join(dir, "shared-result-"+stage.name)
+		path := filepath.Join(dir, "shared-result-"+stage)
 		if os.WriteFile(path+".tmp", output, 0600) != nil || os.Rename(path+".tmp", path) != nil {
 			return
 		}
+	}
+}
+
+func codexActivityFixturePayload(stage, session string) string {
+	switch stage {
+	case "turn-start":
+		return `{"hook_event_name":"UserPromptSubmit","session_id":"` + session + `","turn_id":"turn-one","model":"observed-fixture","prompt":"private ignored prompt"}`
+	case "stale-stop":
+		return `{"hook_event_name":"Stop","session_id":"` + session + `","turn_id":"stale-turn","stop_hook_active":false,"last_assistant_message":"wrong turn final"}`
+	case "turn-stop":
+		return `{"hook_event_name":"Stop","session_id":"` + session + `","turn_id":"turn-one","stop_hook_active":false,"last_assistant_message":"exact private Codex final"}`
+	case "continue-stop":
+		return `{"hook_event_name":"Stop","session_id":"` + session + `","turn_id":"turn-one","stop_hook_active":true,"last_assistant_message":"continued private Codex final"}`
+	case "next-turn":
+		return `{"hook_event_name":"UserPromptSubmit","session_id":"` + session + `","turn_id":"turn-two"}`
+	case "subagent-interrupt":
+		return `{"hook_event_name":"Interrupt","session_id":"` + session + `","turn_id":"turn-two","agent_id":"other"}`
+	case "main-interrupt":
+		return `{"hook_event_name":"Interrupt","session_id":"` + session + `","turn_id":"turn-two","last_assistant_message":"not a final"}`
+	default:
+		return ""
 	}
 }
