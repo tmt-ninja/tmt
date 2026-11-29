@@ -15,15 +15,17 @@ func (r bindingRows) EndLaunch(end ports.LaunchEnd) (bool, error) {
 		return false, err
 	}
 	session := current.Session
-	if session.RuntimeState != "running" || session.LaunchOwner == nil || *session.LaunchOwner != end.Owner ||
+	providerEnded := session.RuntimeState == "unknown" && session.ProviderSessionID != nil &&
+		session.LastTransition != nil && *session.LastTransition == string(launchTransitionEnded)
+	if (session.RuntimeState != "running" && !providerEnded) || session.LaunchOwner == nil || *session.LaunchOwner != end.Owner ||
 		session.Runtime == nil || *session.Runtime != end.Runtime {
 		return false, nil
 	}
 	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state = 'ended', last_transition = 'ended', plain_program = NULL
-		WHERE id = ? AND identity_id = ? AND runtime_state = 'running'
+		WHERE id = ? AND identity_id = ? AND runtime_state = ?
 			AND launch_owner_pid = ? AND launch_owner_start_identity = ?
 			AND runtime_pid = ? AND runtime_start_identity = ?`,
-		current.ID, current.IdentityID, end.Owner.PID, end.Owner.StartIdentity, end.Runtime.PID, end.Runtime.StartIdentity))
+		current.ID, current.IdentityID, session.RuntimeState, end.Owner.PID, end.Owner.StartIdentity, end.Runtime.PID, end.Runtime.StartIdentity))
 	if err != nil || !changed {
 		return false, err
 	}

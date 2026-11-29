@@ -302,6 +302,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestAdvisoryWakeRechecksHeldAndChangedRoom`. Advisory preserves attempt
     state and never creates a passthrough capture or acknowledges attention.
 
+- [ ] GO1-39: Codex lifecycle and turn persistence beyond the embedded start/resume/end slice.
+  - Native `drivers/codex.rs::provider_end_then_start_turns_over_the_same_embedded_process`
+    maps to `TestCodexHookAdmittedLifecycleKeepsExactKeyAndOwner`.
+  - Native `session_learning.rs` stages the exact early hook and preserves an
+    early provider end through foreground admission. Go covers these paths in
+    `TestCodexHookPendingLifecycleFencesForegroundAdmission` and
+    `TestCodexHookEarlyEndAdmitsUnknownAndKeepsTheThread`.
+  - Shared-channel events, clear/compact/fork, and correlated turn and
+    continuation writes remain open.
+
 ## go-2 (sys, process, tmux, host, drivers, channel)
 
 - [x] GO2-01: Native selected-process start reads on Darwin and Linux before the bounded ps fallback. Rust `process/process_info.rs::stopped_and_exited_owned_children_keep_batch_parity` → `TestNativeProcessStartsForLiveStoppedAndGone` and `TestNativeStartTokenMatchesTheBoundedPSFallback`; Linux stat parsing → `TestNativeLinuxStatKeepsTheStartFieldAfterComplexCommand`. Under concurrent test suites, repeated batched ps reads exhausted the swap budget, including the fresh post-swap check. Native reads preserve the persisted token and remove those subprocesses. Each focus ancestry proof also checks both required links from one snapshot (`TestProcessTreeProvesBothSegmentsFromOneSnapshot`), with fresh rechecks and deadlines intact.

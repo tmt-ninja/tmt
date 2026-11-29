@@ -1,0 +1,185 @@
+package storage
+
+import (
+	"encoding/json"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+const launchTransitionEnded core.LaunchTransition = "ended"
+
+func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, error) {
+	// NOT PORTED (#6938, GO1-39): Shared, clear/compact/fork, turn and continuation callbacks.
+	if event.Mode != core.ResumeRuntimeEmbedded ||
+		(event.Kind != core.CodexHookStarted && event.Kind != core.CodexHookResumed && event.Kind != core.CodexHookEnded) ||
+		!safeTime(event.ObservedAtMs) || !safeTime(event.Owner.PID) || !validStart(event.Owner.StartIdentity) ||
+		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) || !validStart(event.Session) {
+		return false, nil
+	}
+	binding, err := r.FindByIdentity(event.Expected.IdentityID)
+	if err != nil || !matchBinding(binding, &event.Expected, false) || binding.Session.PlainProgram != nil {
+		return false, err
+	}
+	launch, err := r.findLaunchIntent(ports.LaunchIntent{Expected: *binding, Owner: event.Owner})
+	if err != nil || launch == nil || launch.driver != core.DriverCodex || event.ObservedAtMs < launch.starts {
+		return false, err
+	}
+	session := binding.Session
+	switch launch.status {
+	case "intent", "pending":
+		if session.RuntimeState == "running" || session.Runtime != nil && *session.Runtime == event.Runtime ||
+			event.ObservedAtMs >= launch.expires {
+			return false, nil
+		}
+	case "admitted":
+		if session.Runtime == nil || *session.Runtime != event.Runtime ||
+			session.LaunchOwner == nil || *session.LaunchOwner != event.Owner || session.RuntimeState == "ended" {
+			return false, nil
+		}
+	default:
+		return false, nil
+	}
+
+	digest, err := launchPreferencesFingerprint(r.records, binding.ID)
+	if err != nil {
+		return false, err
+	}
+	if digest != launch.digest {
+		ok, err := r.matchingResumeObservation(binding.IdentityID, core.DriverCodex, event.Session, launch.digest)
+		if err != nil || !ok {
+			return false, err
+		}
+	}
+	if launch.status != "admitted" {
+		return r.observePendingCodexHook(event, *launch)
+	}
+	return r.observeAdmittedCodexHook(event, *launch)
+}
+
+func (r bindingRows) observePendingCodexHook(event ports.CodexHookObservation, launch storedLaunchIntent) (bool, error) {
+	if launch.status == "pending" {
+		if !matchesPendingLaunch(launch, event.Runtime) || *launch.session != event.Session ||
+			event.ObservedAtMs < *launch.observedAt || *launch.transition == launchTransitionEnded {
+			return false, nil
+		}
+		if event.Kind != core.CodexHookEnded {
+			return string(*launch.transition) == string(event.Kind), nil
+		}
+		// Foreground admission retains the exact thread and owner in Unknown.
+		return affectedOne(r.exec(`UPDATE launch_observations SET provider_transition='ended', step='storage', reason='launch_ended'
+			WHERE binding_id=? AND owner_pid=? AND owner_start=?`,
+			event.Expected.ID, event.Owner.PID, event.Owner.StartIdentity))
+	}
+	if event.Kind == core.CodexHookEnded {
+		return false, nil
+	}
+	state, version, err := r.codexStartDocument(event)
+	if err != nil {
+		return false, err
+	}
+	return affectedOne(r.exec(`UPDATE launch_observations SET status='pending', provider_pid=?, provider_start=?,
+		provider_session=?, runtime_mode=?, observed_at_ms=?, provider_transition=?, driver_state=?, driver_state_version=?,
+		step='storage', reason='not_admitted', detail=NULL WHERE binding_id=? AND owner_pid=? AND owner_start=?`,
+		event.Runtime.PID, event.Runtime.StartIdentity, event.Session, event.Mode, event.ObservedAtMs, event.Kind,
+		state, version, event.Expected.ID, event.Owner.PID, event.Owner.StartIdentity))
+}
+
+func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, launch storedLaunchIntent) (bool, error) {
+	binding := event.Expected
+	session := binding.Session
+	sameThread := session.ProviderSessionID != nil && *session.ProviderSessionID == event.Session
+	turnover := session.RuntimeState == "unknown" && session.LastTransition != nil && *session.LastTransition == "ended"
+	if event.Kind == core.CodexHookEnded {
+		if session.RuntimeState != "running" || !sameThread {
+			return false, nil
+		}
+		// Native SessionEnd keeps the observed key and owner. Running can
+		// resume only after another verified observation of that process.
+		ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='unknown', last_transition='ended' WHERE id=?`, binding.ID))
+		if err != nil || !ok {
+			return false, err
+		}
+		err = r.closeCodexHookCapture(binding.ID, event.ObservedAtMs)
+		return err == nil, err
+	}
+	if (session.RuntimeState != "running" && !turnover) ||
+		(!turnover && session.ProviderSessionID != nil && !sameThread && event.Kind != core.CodexHookResumed) {
+		return false, nil
+	}
+
+	state, version, err := r.codexStartDocument(event)
+	if err != nil {
+		return false, err
+	}
+	mode := string(event.Mode)
+	launch.mode, launch.session, launch.driverState, launch.version = &mode, &event.Session, &state, &version
+	if err := r.rememberLaunch(binding.IdentityID, core.DriverCodex, launch); err != nil {
+		return false, err
+	}
+	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running', last_transition=?,
+		observed_provider_session_id=?, runtime_start_refusal=NULL WHERE id=?`, event.Kind, event.Session, binding.ID))
+	if err := requiredMutation(ok, err, "binding changed during Codex observation"); err != nil {
+		return false, err
+	}
+	if !sameThread {
+		if err := r.closeCodexHookCapture(binding.ID, event.ObservedAtMs); err != nil {
+			return false, err
+		}
+	}
+	digest, err := launchPreferencesFingerprint(r.records, binding.ID)
+	if err != nil {
+		return false, err
+	}
+	ok, err = affectedOne(r.exec(`UPDATE launch_observations SET preferences_fingerprint=?, step=NULL, reason=NULL, detail=NULL
+		WHERE binding_id=? AND owner_pid=? AND owner_start=?`, digest, binding.ID, event.Owner.PID, event.Owner.StartIdentity))
+	err = requiredMutation(ok, err, "launch changed during Codex observation")
+	return err == nil, err
+}
+
+func (r bindingRows) closeCodexHookCapture(binding core.BindingID, now uint64) error {
+	_, err := r.exec(`UPDATE capture_batches SET closed_ms=MAX(created_ms,?) WHERE binding_id=? AND closed_ms IS NULL`, now, binding)
+	return err
+}
+
+// Codex lifecycle starts report a model but never establish startup idle.
+// Native after_launch_start preserves activity recorded for the same process.
+func (r bindingRows) codexStartDocument(event ports.CodexHookObservation) (string, uint16, error) {
+	var raw *string
+	var version *uint16
+	err := r.one(`SELECT driver_state, driver_state_version FROM identity_session_preferences
+		WHERE identity_id=? AND remembered_harness=?`, event.Expected.IdentityID, core.DriverCodex).Scan(&raw, &version)
+	if err != nil && !isNoRows(err) {
+		return "", 0, err
+	}
+	var previous *decodedDriverState
+	if raw != nil && version != nil {
+		previous = readDriverState(&core.ResumeDriverState{Version: *version, JSON: *raw})
+	}
+
+	document := make(map[string]json.RawMessage)
+	var model *string
+	if previous != nil {
+		model = previous.model
+	}
+	if validHookModel(event.Model) {
+		model = &event.Model
+		observed, err := json.Marshal(map[string]any{"model": event.Model, "observedAtMs": event.ObservedAtMs})
+		if err != nil {
+			return "", 0, err
+		}
+		document["observed"] = observed
+	}
+	if model != nil {
+		encoded, err := json.Marshal(*model)
+		if err != nil {
+			return "", 0, err
+		}
+		document["model"] = encoded
+	}
+	if previous != nil && previous.activity != nil &&
+		previous.activity.PID == event.Runtime.PID && previous.activity.Start == event.Runtime.StartIdentity {
+		return activityDocument(document, *previous.activity)
+	}
+	return suppressStartupIdle(document, event.Session, event.Runtime)
+}

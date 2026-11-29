@@ -119,6 +119,7 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	}
 
 	transition := core.LaunchTransitionStarted
+	runtimeState := "running"
 	session := stored.session
 	if admission.LeaseSession != "" {
 		if session != nil && *session != admission.LeaseSession {
@@ -143,11 +144,14 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 			return nil, err
 		}
 		transition = *stored.transition
+		if transition == launchTransitionEnded {
+			runtimeState = "unknown"
+		}
 	}
-	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state = 'running', last_transition = ?1,
-		runtime_pid = ?2, runtime_start_identity = ?3, observed_provider_session_id = ?4,
-		launch_owner_pid = ?5, launch_owner_start_identity = ?6, runtime_start_refusal = NULL, plain_program = NULL
-		WHERE id = ?7 AND identity_id = ?8`, transition, runtime.PID, runtime.StartIdentity, session,
+	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state = ?, last_transition = ?,
+		runtime_pid = ?, runtime_start_identity = ?, observed_provider_session_id = ?,
+		launch_owner_pid = ?, launch_owner_start_identity = ?, runtime_start_refusal = NULL, plain_program = NULL
+		WHERE id = ? AND identity_id = ?`, runtimeState, transition, runtime.PID, runtime.StartIdentity, session,
 		intent.Owner.PID, intent.Owner.StartIdentity, binding.ID, binding.IdentityID))
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "binding changed during launch admission")
@@ -159,6 +163,14 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	nextDigest := digest
 	if admission.Channel != nil {
 		nextDigest, err = r.selectLaunchChannel(*binding, intent, *admission.Channel)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Learning changed these preferences under the original fence. Preserve
+	// the successor fence for subsequent exact Codex lifecycle observations.
+	if stored.status == "pending" && intent.Driver == core.DriverCodex {
+		nextDigest, err = launchPreferencesFingerprint(r.records, binding.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -227,12 +239,17 @@ func (r bindingRows) selectLaunchChannel(binding core.Binding, intent ports.Laun
 }
 
 func matchesPendingLaunch(stored storedLaunchIntent, runtime core.ProcessIncarnation) bool {
-	return stored.driver == core.DriverClaude &&
-		stored.runtimePID != nil && *stored.runtimePID == runtime.PID &&
+	if stored.mode == nil || (stored.driver != core.DriverClaude || *stored.mode == "") &&
+		(stored.driver != core.DriverCodex || *stored.mode != string(core.ResumeRuntimeEmbedded)) {
+		return false
+	}
+	return stored.runtimePID != nil && *stored.runtimePID == runtime.PID &&
 		stored.runtimeKey != nil && *stored.runtimeKey == runtime.StartIdentity &&
-		stored.session != nil && validStart(*stored.session) && stored.mode != nil && *stored.mode != "" &&
+		stored.session != nil && validStart(*stored.session) &&
 		stored.observedAt != nil && *stored.observedAt >= stored.starts && *stored.observedAt < stored.expires &&
-		stored.transition != nil && (*stored.transition == core.LaunchTransitionStarted || *stored.transition == core.LaunchTransitionResumed)
+		stored.transition != nil && (*stored.transition == core.LaunchTransitionStarted ||
+		*stored.transition == core.LaunchTransitionResumed ||
+		stored.driver == core.DriverCodex && *stored.transition == launchTransitionEnded)
 }
 
 // Remember the admitted session while retaining a previous driver independently.

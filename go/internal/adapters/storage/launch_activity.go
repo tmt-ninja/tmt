@@ -82,7 +82,7 @@ func (r bindingRows) launchObservationMatchesPreferences(observation ports.Launc
 	if err != nil || digest == storedDigest {
 		return err == nil, err
 	}
-	return r.matchingResumeObservation(observation, storedDigest)
+	return r.matchingResumeObservation(observation.Expected.IdentityID, core.DriverClaude, observation.ProviderSession, storedDigest)
 }
 
 // Like native continue_awaiting_session, adoption is restricted to the
@@ -199,6 +199,10 @@ func initialActivityDocument(document map[string]json.RawMessage, observation po
 			SinceMs: observation.ObservedAtMs, LastActivityMs: observation.ObservedAtMs,
 		})
 	}
+	return suppressStartupIdle(document, session, runtime)
+}
+
+func suppressStartupIdle(document map[string]json.RawMessage, session string, runtime core.ProcessIncarnation) (string, uint16, error) {
 	return storeLaunchActivity(document, "noStartupIdle", 6, struct {
 		Session string `json:"session"`
 		PID     uint64 `json:"pid"`

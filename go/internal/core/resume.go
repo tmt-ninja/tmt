@@ -3,6 +3,11 @@ package core
 // ResumeRuntimeMode is a stored provider-owned mode identifier.
 type ResumeRuntimeMode string
 
+const (
+	ResumeRuntimeEmbedded ResumeRuntimeMode = "embedded"
+	ResumeRuntimeShared   ResumeRuntimeMode = "shared"
+)
+
 type ResumeDriverState struct {
 	Version uint16
 	JSON    string

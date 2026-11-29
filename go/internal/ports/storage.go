@@ -49,6 +49,7 @@ type BindingRepo interface {
 	// a read snapshot. Release the transaction before the verified host close.
 	CanClosePane(expected core.Binding, observedAtMs uint64) (bool, error)
 	ObserveLaunchActivity(LaunchActivityObservation) (bool, error)
+	ObserveCodexHook(CodexHookObservation) (bool, error)
 }
 
 // DigestPromptObservation is an exact prompt observed by an admitted provider hook.
@@ -68,6 +69,18 @@ type LaunchActivityObservation struct {
 	Transition      core.LaunchTransition
 	InitialIdle     bool
 	ObservedAtMs    uint64
+}
+
+// CodexHookObservation carries external proof of the exact launch owner and
+// runtime. Only embedded Started, Resumed and Ended are admitted in GO2-09.
+// A false observation leaves storage unchanged; errors retain their cause.
+type CodexHookObservation struct {
+	Expected             core.Binding
+	Owner, Runtime       core.ProcessIncarnation
+	Session, Turn, Model string
+	Kind                 core.CodexHookKind
+	Mode                 core.ResumeRuntimeMode
+	ObservedAtMs         uint64
 }
 
 type RequestRepo interface {

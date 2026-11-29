@@ -207,8 +207,8 @@ func encodeResumeFence(fence core.ResumeFence) string {
 	return hex.EncodeToString(fence.Digest[:])
 }
 
-func (r bindingRows) matchingResumeObservation(observation ports.LaunchActivityObservation, storedDigest string) (bool, error) {
-	identity, err := (identityRows{r.records}).FindByID(observation.Expected.IdentityID)
+func (r bindingRows) matchingResumeObservation(id core.IdentityID, driver core.DriverName, session, storedDigest string) (bool, error) {
+	identity, err := (identityRows{r.records}).FindByID(id)
 	if err != nil || identity == nil {
 		return false, err
 	}
@@ -218,7 +218,7 @@ func (r bindingRows) matchingResumeObservation(observation ports.LaunchActivityO
 	}
 	selected := snapshot.Selected
 	return encodeResumeFence(snapshot.Fence) == storedDigest && selected != nil &&
-		selected.Driver == core.DriverClaude && selected.ProviderSession == observation.ProviderSession &&
+		selected.Driver == driver && selected.ProviderSession == session &&
 		currentResumeRefusal(snapshot) == nil, nil
 }
 
@@ -295,7 +295,7 @@ func supportsResumeMode(session core.ResumeSession) bool {
 	case core.DriverClaude:
 		return session.Mode == "default"
 	case core.DriverCodex:
-		return session.Mode == "shared" || session.Mode == "embedded"
+		return session.Mode == core.ResumeRuntimeShared || session.Mode == core.ResumeRuntimeEmbedded
 	default:
 		return false
 	}
