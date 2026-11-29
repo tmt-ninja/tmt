@@ -34,6 +34,7 @@ beforeAll(() => {
   writeFileSync(path.join(app, 'reader.html'), '<!doctype html>tiny reader\n');
   writeFileSync(path.join(app, 'assets/app.js'), "console.log('embedded fixture');\n");
   writeFileSync(path.join(app, 'assets/app.css'), 'body { color: blue; }\n');
+  writeFileSync(path.join(app, 'assets/colab-module.js'), 'export const fixture = true;\n');
   writeFileSync(path.join(app, 'THIRD-PARTY-NOTICES.txt'), 'Tiny app attribution\n');
   colabFixtureBinary(root);
 }, 30_000);
@@ -197,7 +198,7 @@ describe('relocated native Colab app proof', () => {
     ).rejects.toThrow('embedded skill mismatch');
   });
 
-  it('runs a native fixture with exact embedded HTML, assets and notices through the shared archive proof', async () => {
+  it('proves the digest-versioned owner entry and its assets in archive and public smoke', async () => {
     await verifyNativeRuntime({
       executable: path.join(root, 'colab-fixture'),
       target: nativeHostTarget(),
@@ -217,9 +218,20 @@ describe('relocated native Colab app proof', () => {
     });
   });
 
+  it('still accepts a legacy unversioned entry in public smoke', async () => {
+    await verifyColabApp({
+      executable: path.join(root, 'colab-fixture'),
+      args: ['--fixture-variant', 'LEGACY_INDEX'],
+      notices,
+      version: '0.1.0-alpha.1',
+    });
+  });
+
   it.each([
     ['PLACEHOLDER', 'placeholder or incomplete app'],
     ['CORRUPT_ASSET', 'embedded bytes differ: /assets/app.js'],
+    ['WRONG_DIGEST', 'embedded index differs from the digest-versioned build'],
+    ['MISSING_VERSIONED_ASSET', 'Colab asset unavailable: /assets/3fbb2b730'],
     ['STARTUP_FAILURE', 'COLAB_APP_UNAVAILABLE'],
     ['LEAK_SOCKET', 'did not clean up its socket'],
   ])('fails the %s mutation after the positive control passes', async (variant, message) => {
@@ -254,6 +266,7 @@ describe('declared app entries', () => {
       '/THIRD-PARTY-NOTICES.txt',
       '/assets/app.css',
       '/assets/app.js',
+      '/assets/colab-module.js',
       '/index.html',
       '/reader.html',
       '/renderer.html',

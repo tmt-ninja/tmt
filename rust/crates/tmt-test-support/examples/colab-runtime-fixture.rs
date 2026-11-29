@@ -18,7 +18,10 @@ const RENDERER: &str = "<!doctype html>tiny renderer\n";
 const READER: &str = "<!doctype html>tiny reader\n";
 const JS: &str = "console.log('embedded fixture');\n";
 const CSS: &str = "body { color: blue; }\n";
+const MODULE: &str = "export const fixture = true;\n";
 const NOTICES: &str = "Tiny app attribution\n";
+// Golden version for the CSS, JS and module bytes above, independent of the verifier.
+const ASSET_VERSION: &str = "3fbb2b730689bda89e4c70291f8f0ab9f4cdff08f4aab470da89947b3a3db53a";
 
 fn main() -> io::Result<()> {
     let mut args = env::args().skip(1).collect::<Vec<_>>();
@@ -39,6 +42,9 @@ fn main() -> io::Result<()> {
         "STARTUP_FAILURE",
         "LEAK_SOCKET",
         "REQUEST_BARRIER",
+        "LEGACY_INDEX",
+        "WRONG_DIGEST",
+        "MISSING_VERSIONED_ASSET",
     ]
     .contains(&variant.as_str())
     {
@@ -110,6 +116,13 @@ fn main() -> io::Result<()> {
     );
     io::stdout().flush()?;
     listener.set_nonblocking(true)?;
+    let version = if variant == "WRONG_DIGEST" {
+        "0000000000000000000000000000000000000000000000000000000000000000"
+    } else {
+        ASSET_VERSION
+    };
+    let index = INDEX.replace("\"./assets/", &format!("\"./assets/{version}/"));
+    let versioned_prefix = format!("/assets/{version}/");
     while !stop.load(Ordering::Relaxed) {
         let mut client = match listener.accept() {
             Ok((client, _)) => client,
@@ -141,13 +154,23 @@ fn main() -> io::Result<()> {
         let (status, body, mime) = if !request.contains("tmt-device-context:") {
             (403, "DENIED", "text/plain")
         } else {
-            match route {
+            if route == "/assets/colab-module.js" {
+                write!(
+                    client,
+                    "HTTP/1.1 307 Response\r\nLocation: ./{version}/colab-module.js\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )?;
+                continue;
+            }
+            let versioned = route.strip_prefix(&versioned_prefix);
+            match versioned.unwrap_or(route) {
                 "/" | "/index.html" => (
                     200,
                     if variant == "PLACEHOLDER" {
                         "<html>build the app</html>"
-                    } else {
+                    } else if variant == "LEGACY_INDEX" {
                         INDEX
+                    } else {
+                        &index
                     },
                     "text/html",
                 ),
@@ -163,6 +186,9 @@ fn main() -> io::Result<()> {
                 "/renderer.html" => (200, RENDERER, "text/html"),
                 "/reader.html" => (200, READER, "text/html"),
                 "/assets/app.css" => (200, CSS, "text/css"),
+                "app.js" => (200, JS, "text/javascript"),
+                "app.css" if variant != "MISSING_VERSIONED_ASSET" => (200, CSS, "text/css"),
+                "colab-module.js" => (200, MODULE, "text/javascript"),
                 "/THIRD-PARTY-NOTICES.txt" => (200, NOTICES, "text/plain"),
                 _ => (404, "NOT FOUND", "text/plain"),
             }
