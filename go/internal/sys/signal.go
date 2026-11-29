@@ -8,6 +8,9 @@ import (
 	"syscall"
 )
 
+// TerminationSignal requests orderly process termination on Unix.
+const TerminationSignal = syscall.SIGTERM
+
 // ProcessGone reports only conclusive kernel evidence that a positive PID is absent.
 func ProcessGone(pid int) bool {
 	return pid > 0 && errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)

@@ -57,6 +57,10 @@ func (Runner) NativeProcessStarts(ctx context.Context, pids []int) ([]sys.Proces
 // ErrOutputLimit means the child exceeded its byte budget on one stream.
 var ErrOutputLimit = errors.New("child output limit exceeded")
 
+// ErrChildCleanupUnconfirmed means a started child could not be reliably
+// stopped or reaped. The original run and cleanup errors remain in the chain.
+var ErrChildCleanupUnconfirmed = errors.New("child cleanup unconfirmed")
+
 func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 	if !filepath.IsAbs(spec.Path) {
 		return ports.Bounded{}, errors.New("child executable must be absolute")
@@ -159,7 +163,7 @@ func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded,
 		}
 		// A failed wait no longer proves ownership of the numeric group ID.
 		_ = cmd.Process.Release()
-		return ports.Bounded{}, fmt.Errorf("wait for child: %w", err)
+		return ports.Bounded{}, fmt.Errorf("%w: wait for child: %w", ErrChildCleanupUnconfirmed, err)
 	}
 	return result, nil
 }
@@ -217,7 +221,7 @@ func (r Runner) stop(child *os.Process, cause error) error {
 		signalErr = nil
 	}
 	if cleanupErr := errors.Join(signalErr, waitErr); cleanupErr != nil {
-		return errors.Join(cause, fmt.Errorf("child cleanup unconfirmed: %w", cleanupErr))
+		return errors.Join(cause, fmt.Errorf("%w: %w", ErrChildCleanupUnconfirmed, cleanupErr))
 	}
 	return cause
 }
