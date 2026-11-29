@@ -1036,8 +1036,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     invalid input. The fixture uses fake homes and asserts no storage writes.
     `TestLaunchModelsUsesOnlyListedSlugsInCacheOrder` pins native cache
     order, visibility, deduplication and malformed fallback.
-    Remaining Ops playbook operations include `skills.list`,
-    `skills.install` and `skills.remove`.
+    `skills.list` remains open. Native `api/agent_skills.rs` reads the
+    exact member and remembered driver, then uses cwd from a freshly
+    verified binding to select project roots. Start with the existing
+    `ReadRuntimeDisplay` snapshot and scoped host proof. Coordinate the
+    publication-source reader with the installer owner, then port native
+    `runtime/skills.rs` stamp and bounded walk. An unknown or unsupported
+    driver uses only TMT-published sources, and a matching `ifStamp`
+    skips reading skill files. Pair those cases and a verified
+    project-root case using private fake provider homes.
+    Coordinate `skills.install` and `skills.remove` with the installer
+    owner for consent, receipts and publication.
   - **Terminal and command API.** `pane.screen` now reads the exact verified
     live pane. Native `api/pane.rs` resource, UTF-8 cap and absent-binding
     assertions map to `TestOpsPaneScreenMatchesContract` and
@@ -1083,6 +1092,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `terminal.run`, `terminal.saved.move`, `terminal.saved.remove`,
     `terminal.saved.openShell` and `shell.run` affect
     preview, in-board attach/relaunch, kept terminals and Talk commands.
+    `terminal.close` is storage-free but depends on the auxiliary
+    terminal supervisor. Port `pty/terminal.rs::ask` and its busy/force
+    gate before the API close dispatch, then pin one close control and
+    confirmed socket cleanup on a private PTY.
     `terminal.saved.list/get` use the exact native metadata/output reader.
     Native `api/shell.rs::decode_saved` and `output_document` map to
     `TestOpsSavedTerminalReadsRequireExactInputAndReturnEmptyOrMissing`
