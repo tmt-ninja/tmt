@@ -162,6 +162,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, app.runRequest(ctx, root, invocation, stderr), invocation.json)
 	case "check":
 		return publish(stdout, stderr, app.check(ctx, root, invocation), invocation.json)
+	case "channel":
+		return publish(stdout, stderr, app.runChannel(ctx, root, invocation), invocation.json)
 	case "attach":
 		return app.runAttach(ctx, root, invocation, stdout, stderr)
 	case "focus":

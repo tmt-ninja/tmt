@@ -1,0 +1,405 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+func channelUsage(inv invocation) string {
+	if len(inv.path) == 1 {
+		return fmt.Sprintf("error: '%s channel' requires a subcommand but one was not provided\n  [subcommands: inspect, recover]\n\nUsage: %s channel [OPTIONS] <COMMAND>\n", flavor.Binary, flavor.Binary)
+	}
+	usage := flavor.Binary + " channel " + inv.path[1]
+	var missing []string
+	if inv.path[1] == "recover" {
+		usage += " --generation <generation>"
+		if !inv.has("generation") {
+			missing = append(missing, "--generation <generation>")
+		}
+	}
+	if inv.json {
+		usage += " --json"
+	}
+	const selector = "<target|--binding <binding>>"
+	usage += " " + selector
+	if inv.has("binding") && len(inv.operands) != 0 {
+		return "error: the argument '[target]' cannot be used with '--binding <binding>'\n\nUsage: " + usage + "\n"
+	}
+	if !inv.has("binding") && len(inv.operands) == 0 {
+		missing = append(missing, selector)
+	}
+	if len(missing) != 0 {
+		return "error: the following required arguments were not provided:\n  " + strings.Join(missing, "\n  ") + "\n\nUsage: " + usage + "\n"
+	}
+	for _, option := range []string{"binding", "generation"} {
+		if inv.has(option) && !core.ValidUUID(inv.options[option]) {
+			return fmt.Sprintf("--%s takes the UUID that talk or %s channel inspect printed, not %q.", option, flavor.Binary, inv.options[option])
+		}
+	}
+	return ""
+}
+
+func (app application) runChannel(ctx context.Context, root home.Root, inv invocation) output.Report {
+	binding, generation := inv.options["binding"], inv.options["generation"]
+	if !inv.has("binding") {
+		var failure *output.Failure
+		binding, failure = app.channelTargetBinding(ctx, root, inv.operands[0])
+		if failure != nil {
+			return failure
+		}
+	}
+	runner := process.Runner{}
+	if inv.path[1] == "inspect" {
+		reports, err := channel.InspectEnrollments(ctx, runner, root, binding)
+		if err != nil {
+			return channelRecoveryFailure(binding, generation, err)
+		}
+		return channelInspectReport{binding: binding, reports: reports}
+	}
+	result, err := channel.RecoverEnrollment(ctx, runner, root, binding, generation)
+	if err != nil {
+		return channelRecoveryFailure(binding, generation, err)
+	}
+	return channelRecoverReport{result: result}
+}
+
+func (app application) channelTargetBinding(ctx context.Context, root home.Root, target string) (binding string, failure *output.Failure) {
+	store := app.store
+	if store == nil {
+		opened, err := storage.Open(ctx, root)
+		if errors.Is(err, os.ErrPermission) {
+			return "", identityStorageNotWritable(root, "Nothing changed; retrying the identical command is safe.")
+		}
+		if err != nil {
+			return "", bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1)
+		}
+		defer func() {
+			if err := opened.Close(); err != nil && failure == nil {
+				failure = bindingFailure("CLEANUP_ERROR", "Could not clean up command resources. Effects may already have occurred.", 1)
+			}
+		}()
+		store = opened
+	}
+	var entry bindingEntry
+	var direct bool
+	paneID := core.TargetText(target)
+	host, _ := (core.HostTargets{}).PaneIDHost(paneID)
+	err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		direct, err = core.AddressesPane(tx.Identities(), target)
+		if err != nil {
+			return err
+		}
+		if !direct {
+			entry, err = readBindingEntry(tx, target)
+		} else if host == "pty" {
+			entry, err = readChannelPTYEntry(tx, paneID)
+		}
+		return err
+	})
+	if err != nil {
+		return "", checkIdentityFailure(err)
+	}
+	if direct && host != "pty" {
+		return app.channelPaneBinding(ctx, store, target)
+	}
+	if entry.identity == nil || entry.binding == nil {
+		if direct {
+			return "", bindingPaneMissing(target)
+		}
+		return "", channelMissingTarget(target, entry.identity != nil)
+	}
+	switch entry.binding.Server.Host {
+	case "tmux":
+		if app.tmux == nil {
+			return "", checkEndpointFailure()
+		}
+		client, err := app.tmux()
+		if err != nil {
+			return "", checkEndpointFailure()
+		}
+		probe, err := client.ProbeBindings(ctx, entry.binding.Server, []string{entry.binding.PaneID})
+		if err != nil || probe.State == core.EndpointProbeUnknown {
+			return "", checkEndpointFailure()
+		}
+		state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe)
+		if state != core.BindingActive {
+			return "", channelMissingTarget(target, true)
+		}
+	case "pty":
+		if _, err := pty.ReadTerminalState(ctx, root, *entry.identity, *entry.binding); err != nil {
+			return "", checkEndpointFailure()
+		}
+	default:
+		// NOT PORTED (CLI-24): Approved external host target reconciliation.
+		return "", checkEndpointFailure()
+	}
+	err = store.Read(ctx, func(tx ports.StoreTx) error {
+		var fresh bindingEntry
+		var err error
+		if direct {
+			fresh, err = readChannelPTYEntry(tx, paneID)
+		} else {
+			fresh, err = readBindingEntry(tx, target)
+		}
+		if err == nil && !sameBindingEntryForCLI(entry, fresh) {
+			return channelMissingTarget(target, fresh.identity != nil)
+		}
+		return err
+	})
+	if err != nil {
+		return "", checkIdentityFailure(err)
+	}
+	return string(entry.binding.ID), nil
+}
+
+func readChannelPTYEntry(tx ports.StoreTx, paneID string) (bindingEntry, error) {
+	bindings, err := tx.Bindings().List()
+	if err != nil {
+		return bindingEntry{}, err
+	}
+	var entry bindingEntry
+	for _, binding := range bindings {
+		if binding.Server.Host != "pty" || binding.PaneID != paneID {
+			continue
+		}
+		if entry.binding != nil {
+			return bindingEntry{}, checkEndpointFailure()
+		}
+		entry.binding = &binding
+	}
+	if entry.binding != nil {
+		entry.identity, err = tx.Identities().FindByID(entry.binding.IdentityID)
+	}
+	return entry, err
+}
+
+func (app application) channelPaneBinding(ctx context.Context, store ports.Store, target string) (string, *output.Failure) {
+	if app.tmux == nil {
+		return "", checkEndpointFailure()
+	}
+	client, err := app.tmux()
+	if err != nil {
+		return "", checkEndpointFailure()
+	}
+	var socket string
+	lookup := app.caller.lookup
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	if claim, failure := resolveCallerClaim(ctx, lookup, app.caller.discover); failure == nil {
+		socket = claim.pane.Server
+	}
+	pane, err := client.ResolvePane(ctx, socket, core.TargetText(target))
+	if errors.Is(err, tmux.ErrPaneNotFound) {
+		return "", bindingPaneMissing(target)
+	}
+	if err != nil {
+		return "", checkEndpointFailure()
+	}
+	seen, failure := focusTarget(ctx, store, client, pane.Server, pane.PaneID)
+	if failure != nil {
+		return "", failure
+	}
+	if seen.Pane != pane {
+		return "", checkEndpointFailure()
+	}
+	if seen.Marker == nil {
+		failure := bindingFailure("BINDING_NOT_FOUND", fmt.Sprintf("'%s' has no binding, so it names no channel enrollment.", target), 3)
+		failure.Suggestion = "Use --binding with the binding ID a talk error printed."
+		return "", failure
+	}
+	return string(seen.Marker.BindingID), nil
+}
+
+func channelMissingTarget(target string, inactive bool) *output.Failure {
+	failure := identityMissing(target)
+	if inactive {
+		failure = inactiveCheckTarget(target)
+	}
+	failure.Suggestion = "An enrollment outlives its binding: use --binding with the ID a talk error printed."
+	return failure
+}
+
+type channelInspectReport struct {
+	binding string
+	reports []channel.EnrollmentReport
+}
+
+func (r channelInspectReport) ExitStatus() int            { return 0 }
+func (r channelInspectReport) HumanStream() output.Stream { return output.Stdout }
+
+func (r channelInspectReport) JSON() any {
+	enrollments := make([]map[string]any, 0, len(r.reports))
+	for _, report := range r.reports {
+		var pane any
+		if report.Pane != nil {
+			pane = map[string]any{
+				"host": report.Pane.Host, "serverId": report.Pane.ServerID, "socketPath": report.Pane.SocketPath,
+				"paneId": report.Pane.PaneID, "panePid": report.Pane.PanePID,
+			}
+		}
+		enrollments = append(enrollments, map[string]any{
+			"driver": report.Driver, "record": report.Record, "identityId": report.IdentityID,
+			"generation": report.Generation, "state": report.State, "pane": pane,
+			"processes": report.Processes, "foregroundRecorded": report.ForegroundRecorded, "verification": report.Verification,
+			"removes": report.Removes, "keeps": report.Keeps, "recover": report.Recover,
+		})
+	}
+	return map[string]any{"bindingId": r.binding, "enrollments": enrollments}
+}
+
+func (r channelInspectReport) Human(w io.Writer) error {
+	if len(r.reports) == 0 {
+		_, err := fmt.Fprintf(w, "No channel enrollment is recorded for binding %s.\n", r.binding)
+		return err
+	}
+	for _, report := range r.reports {
+		if err := writeChannelEnrollment(w, r.binding, report); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeChannelEnrollment(w io.Writer, binding string, report channel.EnrollmentReport) error {
+	identity, pane := "-", "not recorded"
+	if report.IdentityID != nil {
+		identity = *report.IdentityID
+	}
+	if report.Pane != nil {
+		pane = fmt.Sprintf("%s on %s (pane process %d)", report.Pane.PaneID, report.Pane.SocketPath, report.Pane.PanePID)
+	}
+	fields := []clistyle.DetailField{
+		{Label: "binding", Value: binding}, {Label: "identity", Value: identity},
+		{Label: "generation", Value: report.Generation}, {Label: "state", Value: string(report.State)},
+		{Label: "pane", Value: pane},
+	}
+	for _, process := range report.Processes {
+		fields = append(fields, clistyle.DetailField{
+			Label: channelRoleLabel(process.Role),
+			Value: fmt.Sprintf("pid %d, started %s: %s", process.PID, process.Start, process.State),
+		})
+	}
+	if !report.ForegroundRecorded {
+		fields = append(fields, clistyle.DetailField{Label: "foreground", Value: "not recorded"})
+	}
+	fields = append(fields, clistyle.DetailField{Label: "record", Value: report.Record})
+	if len(report.Removes) > 1 {
+		fields = append(fields, clistyle.DetailField{Label: "also removes", Value: strings.Join(report.Removes[1:], ", ")})
+	}
+	if len(report.Keeps) != 0 {
+		fields = append(fields, clistyle.DetailField{Label: "keeps", Value: strings.Join(report.Keeps, ", ")})
+	}
+	fields = append(fields, clistyle.DetailField{Label: "verify", Value: report.Verification})
+	term := outputTerminal(w)
+	if err := clistyle.WriteDetail(w, term, report.Driver+" channel enrollment", fields); err != nil {
+		return err
+	}
+	hint := "Retry when its processes can be observed; recovery refuses until then."
+	switch {
+	case report.State == channel.EnrollmentRunning:
+		hint = "It is in use, so there is nothing to recover."
+	case report.State == channel.EnrollmentUnconfirmed && report.Recover != nil:
+		hint = "After checking the pane: " + *report.Recover
+	case report.State == channel.EnrollmentEnded && report.Recover != nil:
+		hint = "Recover it with: " + *report.Recover
+	}
+	return clistyle.WriteHint(w, term, hint)
+}
+
+type channelRecoverReport struct{ result channel.RecoveryResult }
+
+func (r channelRecoverReport) ExitStatus() int            { return 0 }
+func (r channelRecoverReport) HumanStream() output.Stream { return output.Stdout }
+func (r channelRecoverReport) JSON() any                  { return r.result }
+
+func (r channelRecoverReport) Human(w io.Writer) error {
+	result := r.result
+	if !result.Recovered {
+		_, err := fmt.Fprintf(w, "No channel enrollment is recorded for binding %s; nothing to recover.\n", result.BindingID)
+		return err
+	}
+	term := outputTerminal(w)
+	if err := clistyle.WriteSuccess(w, term, fmt.Sprintf("Recovered the %s channel enrollment %s of binding %s", result.Driver, result.Generation, result.BindingID)); err != nil {
+		return err
+	}
+	for _, path := range result.Removed {
+		if _, err := fmt.Fprintf(w, "  removed  %s\n", path); err != nil {
+			return err
+		}
+	}
+	if result.Kept != nil && len(*result.Kept) != 0 {
+		return clistyle.WriteWarning(w, term, "Left in place: "+strings.Join(*result.Kept, ", "),
+			"Nothing proves these unused; remove them yourself only after checking.")
+	}
+	return nil
+}
+
+func channelRoleLabel(role string) string {
+	if role == "launchOwner" {
+		return "launch owner"
+	}
+	return role
+}
+
+func channelRecoveryFailure(binding, generation string, err error) *output.Failure {
+	var invalid *channel.EvidenceError
+	if errors.As(err, &invalid) {
+		return bindingFailure("CHANNEL_ENROLLMENT_INVALID", invalid.Error(), 1)
+	}
+	var refusal *channel.RecoveryRefusal
+	if !errors.As(err, &refusal) || refusal.Report == nil {
+		return bindingFailure("CHANNEL_RECOVERY_FAILED", "Recovery could not finish.", 1)
+	}
+	report := refusal.Report
+	named := fmt.Sprintf("The %s enrollment %s of binding %s", report.Driver, report.Generation, binding)
+	inspect := flavor.Binary + " channel inspect --binding " + binding
+	var failure *output.Failure
+	switch {
+	case refusal.OtherGeneration:
+		failure = bindingFailure("CHANNEL_ENROLLMENT_CHANGED",
+			fmt.Sprintf("Binding %s's %s enrollment is generation %s, not %s. Nothing was removed.", binding, report.Driver, report.Generation, generation), 1)
+		failure.Suggestion = "Check it with: " + inspect
+	case errors.Is(err, channel.ErrEnrollmentChanged):
+		failure = bindingFailure("CHANNEL_ENROLLMENT_CHANGED", named+" changed while it was checked. Nothing was removed.", 1)
+		failure.Suggestion = "Check it again with: " + inspect
+	case errors.Is(err, channel.ErrEnrollmentLive):
+		failure = bindingFailure("CHANNEL_ENROLLMENT_LIVE", named+" is in use: "+channelProcessLabel(*report, "running")+" is running. Nothing was removed.", 1)
+		failure.Suggestion = "Recovery never stops a process; it applies only after that launch has ended."
+	case errors.Is(err, channel.ErrEnrollmentUnverifiable):
+		failure = bindingFailure("CHANNEL_ENROLLMENT_UNVERIFIABLE", named+": "+channelProcessLabel(*report, "unobservable")+" cannot be observed, so it cannot be proven gone. Nothing was removed.", 1)
+		failure.Suggestion = "Retry; recovery refuses until every recorded process can be observed."
+	default:
+		failure = bindingFailure("CHANNEL_RECOVERY_FAILED", fmt.Sprintf("Recovery could not finish at %s.", refusal.Path), 1)
+		failure.Suggestion = "Running the same command again is safe."
+	}
+	return failure
+}
+
+func channelProcessLabel(report channel.EnrollmentReport, state string) string {
+	for _, process := range report.Processes {
+		if process.State == state {
+			return fmt.Sprintf("its %s (pid %d)", channelRoleLabel(process.Role), process.PID)
+		}
+	}
+	return "a recorded process"
+}

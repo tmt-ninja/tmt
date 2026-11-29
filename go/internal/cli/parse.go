@@ -325,6 +325,8 @@ func commandConstraints(parsed invocation) (required []string, conflicts, requir
 
 func validateOperands(parsed invocation) string {
 	switch parsed.path[0] {
+	case "channel":
+		return channelUsage(parsed)
 	case "extension", "driver", "host", "room":
 		if len(parsed.path) == 1 {
 			subcommands := map[string]string{
