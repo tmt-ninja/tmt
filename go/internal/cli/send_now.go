@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -65,14 +69,25 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 	if err != nil {
 		return sendNowFailure(err)
 	}
-	if recipient == nil || binding == nil || binding.Server.Host != "tmux" {
-		// NOT PORTED (CLI-02, CLI-25): Released wake through built-in and external hosts.
+	if recipient == nil || binding == nil {
 		return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
 	}
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
-	driver, failure := app.liveDriver(ctx, *recipient, *binding, pane)
-	if failure != nil {
-		return sendNowUntyped(id, failure.Code)
+	var driver ports.Driver
+	switch binding.Server.Host {
+	case "tmux":
+		var failure *output.Failure
+		driver, failure = app.liveDriver(ctx, *recipient, *binding, pane)
+		if failure != nil {
+			return sendNowUntyped(id, failure.Code)
+		}
+	case "pty":
+		if code := sendNowMemberRefusal(ctx, root, *recipient, *binding); code != "" {
+			return sendNowUntyped(id, code)
+		}
+	default:
+		// NOT PORTED (CLI-02): Released wake through admitted external hosts.
+		return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
 	}
 	currentRecipient, currentBinding, err := app.sendNowRecipient(ctx, proof.RecipientID)
 	if err != nil {
@@ -109,10 +124,15 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 
 	sendCtx, cancel := context.WithTimeout(ctx, 8*time.Second+delay)
 	defer cancel()
-	delivered, err := app.live.deliverLiveInput(sendCtx, root,
-		delivery.PasteTarget{Pane: pane, Binding: binding, Identity: *recipient},
-		ports.DeliveryInput{Text: frame, BeforeSubmit: delay, Submit: driver.SubmitPlan(frame)}, driver,
-	)
+	var delivered ports.DeliveryOutcome
+	if binding.Server.Host == "pty" {
+		delivered, err = pty.DeliverMember(sendCtx, root, *recipient, *binding, delivery.PaneInputText(frame), delay)
+	} else {
+		delivered, err = app.live.deliverLiveInput(sendCtx, root,
+			delivery.PasteTarget{Pane: pane, Binding: binding, Identity: *recipient},
+			ports.DeliveryInput{Text: frame, BeforeSubmit: delay, Submit: driver.SubmitPlan(frame)}, driver,
+		)
+	}
 	switch {
 	case delivered == ports.DeliveryDelivered && err == nil:
 		outcome = core.WakeSent
@@ -127,6 +147,57 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 		outcome = core.WakeUncertain
 		return sendNowUntyped(id, "DELIVERY_UNCERTAIN")
 	}
+}
+
+func sendNowMemberRefusal(ctx context.Context, root home.Root, recipient core.Identity, binding core.Binding) string {
+	state, err := pty.ReadTerminalState(ctx, root, recipient, binding)
+	switch {
+	case err != nil:
+		return "SEND_NOW_UNREACHABLE"
+	case state.Ended != nil || state.Shell:
+		return "MEMBER_ENDED"
+	case binding.Session.PlainProgram != nil:
+		return "RECIPIENT_NOT_AGENT"
+	case state.Paused:
+		return "MEMBER_PAUSED"
+	case !sendNowRuntimeReady(ctx, binding):
+		return "SEND_NOW_UNREACHABLE"
+	default:
+		return ""
+	}
+}
+
+func sendNowRuntimeReady(ctx context.Context, binding core.Binding) bool {
+	session := binding.Session
+	if session.Runtime == nil {
+		// Native permits a legacy binding with no runtime observation.
+		return session.RuntimeState == "unknown"
+	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	live := func(process core.ProcessIncarnation) bool {
+		if process.PID == 0 || process.PID > math.MaxInt32 {
+			return false
+		}
+		expected := runtime.Incarnation{PID: int(process.PID), Start: process.StartIdentity}
+		found, err := observer.Observe(ctx, expected.PID)
+		return err == nil && found.Match(expected) == runtime.Alive
+	}
+	if !live(*session.Runtime) {
+		return false
+	}
+	if session.RuntimeState != "running" {
+		endedSession := session.RuntimeState == "unknown" && session.LastTransition != nil && *session.LastTransition == "ended"
+		if (session.RuntimeState != "ended" && !endedSession) || binding.PanePID == 0 || binding.PanePID > math.MaxInt32 {
+			return false
+		}
+		// Provider session end can leave the same pane runtime alive.
+		pane := int(binding.PanePID)
+		inPane, err := observer.InProcessTree(ctx, int(session.Runtime.PID), pane, pane)
+		if err != nil || !inPane {
+			return false
+		}
+	}
+	return session.LaunchOwner == nil || live(*session.LaunchOwner)
 }
 
 func (app application) sendNowRecipient(ctx context.Context, id core.IdentityID) (*core.Identity, *core.Binding, error) {
@@ -183,6 +254,10 @@ func sendNowUntyped(id core.RequestID, code string) *output.Failure {
 		message = "Could not send now: the agent is waiting for approval on its machine"
 	case "RECIPIENT_NOT_AGENT":
 		message = "Could not send now: the member runs a plain program, not an AI agent"
+	case "MEMBER_PAUSED":
+		message = "Could not send now: the member is paused (Ctrl-Z); continue it with terminal.resume"
+	case "MEMBER_ENDED":
+		message = "Could not send now: the member's agent ended; start it again with terminal.relaunch"
 	case "DELIVERY_CHANNEL_UNAVAILABLE":
 		message = "Could not send now: the agent's channel is not available"
 	case "DELIVERY_UNCERTAIN":

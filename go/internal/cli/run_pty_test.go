@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -118,7 +119,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "resume", "new", "kept"} {
+	for _, resume := range []string{"run", "resume", "new", "kept", "send-now"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -225,6 +226,9 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		t.Fatal(err)
 	}
 	_ = connection.Close()
+	if launch == "send-now" {
+		verifyPTYSendNow(t, ctx, store, cmd, bin, root, *entry.identity, *entry.binding)
+	}
 	if launch == "kept" {
 		entry = verifyKeptPTYRelaunch(t, ctx, root, store, cmd, entry)
 	}
@@ -314,6 +318,37 @@ func seedPrivatePTYRequest(t *testing.T, ctx context.Context, store *storage.Sto
 		t.Fatal(err)
 	}
 	return service, prepared
+}
+
+func verifyPTYSendNow(t *testing.T, ctx context.Context, store *storage.Storage, supervisor *exec.Cmd, bin string,
+	root home.Root, identity core.Identity, binding core.Binding,
+) {
+	t.Helper()
+	const message = "private built-in wake!"
+	_, prepared := seedPrivatePTYRequest(t, ctx, store, identity.ID, message)
+	request := prepared.RequestID
+	send := func() sendNowReport {
+		t.Helper()
+		wake := exec.CommandContext(ctx, bin, "send-now", string(request), "--identity", "Sender", "--json")
+		wake.Dir, wake.Env = supervisor.Dir, supervisor.Env
+		got, err := wake.CombinedOutput()
+		var report sendNowReport
+		if decode := json.Unmarshal(got, &report); err != nil || decode != nil {
+			t.Fatalf("send-now = %q, %v (decode %v)", got, err, decode)
+		}
+		return report
+	}
+	if report := send(); report != (sendNowReport{Status: "sent", RequestID: request, State: "delivered"}) {
+		t.Fatalf("first send-now = %+v", report)
+	}
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		evidence, screen, err := pty.ReadMemberScreen(ctx, root, identity, binding)
+		return evidence == core.BindingActive && strings.Contains(screen, "private built-in wake！") &&
+			strings.Contains(screen, "Report submission errors."), err
+	})
+	if report := send(); report != (sendNowReport{Status: "already", RequestID: request, State: "delivered"}) {
+		t.Fatalf("repeated send-now = %+v", report)
+	}
 }
 
 func privatePTYResumeIdentity(t *testing.T, ctx context.Context, root home.Root, session string) core.IdentityID {
