@@ -691,9 +691,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     Missing `terminal.open`, `terminal.list`, `terminal.close`,
     `terminal.relaunch`, `terminal.run`, `terminal.saved.list`,
     `terminal.saved.get`, `terminal.saved.move`, `terminal.saved.remove`,
-    `terminal.saved.openShell`, `terminal.command.target`,
-    `terminal.command.run`, `terminal.command.keep` and `shell.run` affect
+    `terminal.saved.openShell`, `terminal.command.run`, `terminal.command.keep` and `shell.run` affect
     preview, in-board attach/relaunch, kept terminals and Talk commands.
+    `terminal.command.target` joins the exact scoped host cwd to binding
+    marker and current pane incarnation. It does not truncate the cwd for
+    display. Native `api/shell.rs::member_target` and directory refusal map
+    to `TestObserveCommandDirectoryUsesExactMarkerAndWholePath` and
+    `TestOpsCommandTargetRefusesUnavailableDirectoryAndInvalidInput`.
+    Paired private tmux requests matched exact live directory, missing,
+    offline and changed-marker cases.
     `capabilities.session.terminalCommandOutput` is false in Go and true
     in Rust. Go's capability command list also omits `room` and `notes`.
   - **CLI launch and recovery.** `host templates --json` differed on the same

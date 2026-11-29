@@ -48,6 +48,8 @@ type opsRosterStatus struct {
 
 func (s *requestSession) respondOpsStartup(ctx context.Context, request Request, now uint64) (any, *Fault) {
 	switch request.Operation {
+	case opsTerminalCommandTarget:
+		return s.respondOpsCommandTarget(ctx, request)
 	case opsTerminalStream, opsTerminalResume:
 		return s.respondOpsTerminalMember(ctx, request)
 	case opsPaneScreen:
