@@ -26,6 +26,7 @@ type GuidePublication struct {
 	Skill   string `json:"skill"`
 	Target  string `json:"target"`
 	Changed bool   `json:"changed"`
+	Agent   string `json:"agent,omitempty"`
 }
 
 type GuidanceReport struct {
@@ -41,7 +42,24 @@ var invalidIntent = errors.New("Invalid or oversized skill installation manifest
 
 // InstallGuidance publishes the bundled names beneath one explicitly selected
 // skills directory. The persistent registry records intent, never authority.
-func InstallGuidance(root home.Root, directory string) (report GuidanceReport, err error) {
+func InstallGuidance(root home.Root, directory string) (GuidanceReport, error) {
+	if directory == "" {
+		return GuidanceReport{}, errors.New("Skill installation failed: Use a non-empty --dir without a provider or all.")
+	}
+	return publishGuidance(root, []guidanceTarget{{directory: directory}})
+}
+
+type guidanceTarget struct {
+	agent     string
+	directory string
+}
+
+type checkedGuidanceTarget struct {
+	guidanceTarget
+	actual string
+}
+
+func publishGuidance(root home.Root, selected []guidanceTarget) (report GuidanceReport, err error) {
 	defer func() {
 		if err != nil {
 			message := "Skill installation failed: " + err.Error()
@@ -51,16 +69,8 @@ func InstallGuidance(root home.Root, directory string) (report GuidanceReport, e
 			err = errors.New(message)
 		}
 	}()
-	if directory == "" || !filepath.IsAbs(root.Dir) {
-		return report, errors.New("Use a non-empty --dir without a provider or all.")
-	}
-	targetDir, err := filepath.Abs(directory)
-	if err != nil {
-		return report, err
-	}
-	actualDir, err := resolveExistingAncestors(targetDir)
-	if err != nil {
-		return report, err
+	if !filepath.IsAbs(root.Dir) {
+		return report, errors.New("The skill installation root must be absolute.")
 	}
 	global, err := resolveExistingAncestors(root.Dir)
 	if err != nil {
@@ -71,16 +81,29 @@ func InstallGuidance(root home.Root, directory string) (report GuidanceReport, e
 		return report, err
 	}
 	names := skills.Names()
-	targets := make([]string, 0, len(names))
-	for _, name := range names {
-		target := filepath.Join(actualDir, name)
-		if !utf8.ValidString(targetDir) || containsPath(target, source) || containsPath(source, target) {
-			return report, fmt.Errorf("Skill target overlaps bundled source: %s", filepath.Join(targetDir, name))
-		}
-		if err := rejectExecutableTarget(target); err != nil {
+	directories := make([]checkedGuidanceTarget, 0, len(selected))
+	targets := make([]string, 0, len(selected)*len(names))
+	for _, selection := range selected {
+		targetDir, err := filepath.Abs(selection.directory)
+		if err != nil {
 			return report, err
 		}
-		targets = append(targets, filepath.Join(targetDir, name))
+		actualDir, err := resolveExistingAncestors(targetDir)
+		if err != nil {
+			return report, err
+		}
+		for _, name := range names {
+			target := filepath.Join(actualDir, name)
+			if !utf8.ValidString(targetDir) || containsPath(target, source) || containsPath(source, target) {
+				return report, fmt.Errorf("Skill target overlaps bundled source: %s", filepath.Join(targetDir, name))
+			}
+			if err := rejectExecutableTarget(target); err != nil {
+				return report, err
+			}
+			targets = append(targets, filepath.Join(targetDir, name))
+		}
+		selection.directory = targetDir
+		directories = append(directories, checkedGuidanceTarget{guidanceTarget: selection, actual: actualDir})
 	}
 	if err := os.MkdirAll(global, 0700); err != nil {
 		return report, err
@@ -122,33 +145,48 @@ func InstallGuidance(root home.Root, directory string) (report GuidanceReport, e
 	if err != nil {
 		return report, err
 	}
-	if _, err := os.Lstat(filepath.Join(actualDir, "tmux-team")); err == nil {
-		return report, fmt.Errorf("Unmanaged or modified former skill targets were preserved: %s", filepath.Join(targetDir, "tmux-team"))
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return report, err
+	for _, directory := range directories {
+		if _, err := os.Lstat(filepath.Join(directory.actual, "tmux-team")); err == nil {
+			return report, fmt.Errorf("Unmanaged or modified former skill targets were preserved: %s",
+				filepath.Join(directory.directory, "tmux-team"))
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return report, err
+		}
 	}
 	if err := rememberGuideIntent(state, intent, targets); err != nil {
 		return report, err
 	}
-	if err := os.MkdirAll(actualDir, 0755); err != nil {
-		return report, err
-	}
-	destination, err := os.OpenRoot(actualDir)
-	if err != nil {
-		return report, err
-	}
-	defer destination.Close()
-	for i, name := range names {
-		if err := rejectExecutableTarget(filepath.Join(actualDir, name)); err != nil {
+	for _, directory := range directories {
+		if err := publishGuidanceDirectory(&report, directory, generation, names); err != nil {
 			return report, err
 		}
-		changed, err := publishGuide(destination, name, filepath.Join(generation, name))
-		if err != nil {
-			return report, fmt.Errorf("Could not publish skill at %s: %w", targets[i], err)
-		}
-		report.Installed = append(report.Installed, GuidePublication{Skill: name, Target: targets[i], Changed: changed})
 	}
 	return report, nil
+}
+
+func publishGuidanceDirectory(report *GuidanceReport, directory checkedGuidanceTarget, generation string, names []string) error {
+	if err := os.MkdirAll(directory.actual, 0755); err != nil {
+		return err
+	}
+	destination, err := os.OpenRoot(directory.actual)
+	if err != nil {
+		return err
+	}
+	defer destination.Close()
+	for _, name := range names {
+		if err := rejectExecutableTarget(filepath.Join(directory.actual, name)); err != nil {
+			return err
+		}
+		target := filepath.Join(directory.directory, name)
+		changed, err := publishGuide(destination, name, filepath.Join(generation, name))
+		if err != nil {
+			return fmt.Errorf("Could not publish skill at %s: %w", target, err)
+		}
+		report.Installed = append(report.Installed, GuidePublication{
+			Skill: name, Target: target, Changed: changed, Agent: directory.agent,
+		})
+	}
+	return nil
 }
 
 func resolveExistingAncestors(path string) (string, error) {

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,4 +154,147 @@ func readInstallRegistry(t *testing.T, state, target string) []string {
 		wire.Targets[i] = filepath.Base(wire.Targets[i])
 	}
 	return wire.Targets
+}
+
+func TestInstallAllRetainsProviderOrderForSharedTargets(t *testing.T) {
+	goWorld := t.TempDir()
+	goEnv := installProviderFixture(t, goWorld)
+	for name, value := range goEnv {
+		t.Setenv(name, value)
+	}
+	t.Setenv(flavor.EnvHome, filepath.Join(goWorld, "go-state"))
+	var stdout, stderr bytes.Buffer
+	runGo := func() []install.GuidePublication {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		if status := systemApplication().run(t.Context(), []string{"install", "ALL", "--json"}, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+			t.Fatalf("Go install all: status %d, stdout %s, stderr %s", status, &stdout, &stderr)
+		}
+		return normalizedInstallTargets(t, stdout.Bytes(), goWorld)
+	}
+	first, second := runGo(), runGo()
+	providers := []struct{ name, dir string }{
+		{"claude", "claude/skills"},
+		{"codex", "home/.agents/skills"},
+		{"gemini", "home/.agents/skills"},
+		{"agy", "home/.gemini/config/skills"},
+		{"pi", "pi/skills"},
+		{"opencode", "home/.agents/skills"},
+		{"muse", "home/.agents/skills"},
+		{"cursor-agent", "home/.agents/skills"},
+	}
+	var wantFirst, wantSecond []install.GuidePublication
+	seen := make(map[string]bool)
+	for _, provider := range providers {
+		for _, skill := range skills.Names() {
+			item := install.GuidePublication{Agent: provider.name, Skill: skill, Target: filepath.Join(provider.dir, skill)}
+			item.Changed = !seen[item.Target]
+			wantFirst = append(wantFirst, item)
+			item.Changed = false
+			wantSecond = append(wantSecond, item)
+			seen[item.Target] = true
+		}
+	}
+	if !reflect.DeepEqual(first, wantFirst) || !reflect.DeepEqual(second, wantSecond) {
+		t.Fatalf("all targets: first %+v, repeat %+v", first, second)
+	}
+
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		return
+	}
+	nativeWorld := t.TempDir()
+	nativeEnv := installProviderFixture(t, nativeWorld)
+	for i, want := range [][]install.GuidePublication{first, second} {
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		cmd := exec.CommandContext(ctx, native, "install", "ALL", "--json")
+		cmd.Dir = nativeWorld
+		cmd.Env = tmuxtest.GuardEnv()
+		for name, value := range nativeEnv {
+			cmd.Env = append(cmd.Env, name+"="+value)
+		}
+		body, err := cmd.CombinedOutput()
+		cancel()
+		if err != nil {
+			t.Fatalf("native all %d: %v, %s", i, err, body)
+		}
+		if got := normalizedInstallTargets(t, body, nativeWorld); !reflect.DeepEqual(got, want) {
+			t.Fatalf("native all %d differs: native %+v, Go %+v", i, got, want)
+		}
+	}
+}
+
+func TestInstallDetectsConfigAndPATHWithoutTreatingSharedRootAsProvider(t *testing.T) {
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	env["CODEX_HOME"] = filepath.Join(env["HOME"], ".agents")
+	for name, value := range env {
+		t.Setenv(name, value)
+	}
+	t.Setenv(flavor.EnvHome, filepath.Join(world, "go-state"))
+	if err := os.MkdirAll(env["CODEX_HOME"], 0700); err != nil {
+		t.Fatal(err)
+	}
+	run := func() []install.GuidePublication {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if status := systemApplication().run(t.Context(), []string{"install", "--json"}, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+			t.Fatalf("Go install: status %d, stdout %s, stderr %s", status, &stdout, &stderr)
+		}
+		return normalizedInstallTargets(t, stdout.Bytes(), world)
+	}
+	if got := run(); len(got) != 2 || got[0].Agent != "" || got[0].Target != "home/.agents/skills/tmt" {
+		t.Fatalf("shared fallback: %+v", got)
+	}
+	if err := os.Mkdir(env["OPENCODE_CONFIG_DIR"], 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(env["PATH"], "cursor-agent"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(); len(got) != 4 || got[0].Agent != "opencode" || got[2].Agent != "cursor-agent" || got[0].Changed || got[2].Changed {
+		t.Fatalf("detected targets: %+v", got)
+	}
+}
+
+func installProviderFixture(t *testing.T, world string) map[string]string {
+	t.Helper()
+	env := map[string]string{
+		"HOME": "home", "PATH": "fake-bin", "TMT_HOME": "state", "XDG_CONFIG_HOME": "xdg",
+		"XDG_DATA_HOME": "xdg-data", "XDG_STATE_HOME": "xdg-state", "XDG_CACHE_HOME": "xdg-cache",
+		"CLAUDE_CONFIG_DIR": "claude", "CODEX_HOME": "codex", "GEMINI_CLI_HOME": "gemini",
+		"PI_CODING_AGENT_DIR": "pi", "OPENCODE_CONFIG_DIR": "opencode",
+		"ANTIGRAVITY_APP_DATA_DIR": "agy", "PREFIX": "prefix",
+	}
+	for key, value := range env {
+		env[key] = filepath.Join(world, value)
+	}
+	for _, key := range []string{"HOME", "PATH", "PREFIX"} {
+		if err := os.Mkdir(env[key], 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return env
+}
+
+func normalizedInstallTargets(t *testing.T, body []byte, world string) []install.GuidePublication {
+	t.Helper()
+	var report install.GuidanceReport
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&report); err != nil {
+		t.Fatalf("install report = %s (%v)", body, err)
+	}
+	for i, item := range report.Installed {
+		relative, err := filepath.Rel(world, item.Target)
+		if err != nil || relative == ".." || strings.HasPrefix(relative, "../") {
+			t.Fatalf("target outside install fixture: %s", item.Target)
+		}
+		if _, err := os.Readlink(item.Target); err != nil {
+			t.Fatalf("reported target is not a symlink: %s: %v", item.Target, err)
+		}
+		report.Installed[i].Target = relative
+	}
+	return report.Installed
 }

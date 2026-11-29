@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -29,17 +30,30 @@ func (r guidanceInstallReport) JSON() any                  { return r.GuidanceRe
 func (r guidanceInstallReport) HumanStream() output.Stream { return output.Stdout }
 func (r guidanceInstallReport) ExitStatus() int            { return 0 }
 func (r guidanceInstallReport) Human(w io.Writer) error {
+	pi := false
 	for _, item := range r.Installed {
 		status := "Current"
 		if item.Changed {
 			status = "Installed"
 		}
-		if _, err := fmt.Fprintf(w, "%s shared skill '%s' at %s\n", status, item.Skill, item.Target); err != nil {
+		agent := item.Agent
+		if agent == "" {
+			agent = "shared"
+		}
+		pi = pi || agent == "pi"
+		if _, err := fmt.Fprintf(w, "%s %s skill '%s' at %s\n", status, agent, item.Skill, item.Target); err != nil {
 			return err
 		}
 	}
-	return clistyle.WriteHint(w, outputTerminal(w),
-		"reload or restart your agent to use the current skill; existing conversations can read "+flavor.Binary+" learn --skill")
+	if err := clistyle.WriteHint(w, outputTerminal(w),
+		"reload or restart your agent to use the current skill; existing conversations can read "+flavor.Binary+" learn --skill"); err != nil {
+		return err
+	}
+	if pi {
+		return clistyle.WriteHint(w, outputTerminal(w),
+			"to install the Pi extension non-interactively, run "+flavor.Binary+" install pi --extension --yes")
+	}
+	return nil
 }
 
 func runInstallGuidance(root home.Root, inv invocation) output.Report {
@@ -47,13 +61,29 @@ func runInstallGuidance(root home.Root, inv invocation) output.Report {
 	if explicit && inv.has("extension") {
 		return bindingFailure("INVALID_ARGUMENT", "The --extension option cannot be combined with --dir.", 2)
 	}
-	if !explicit {
-		return bindingFailure("NOT_PORTED", "Installation to provider defaults and Herdr is not yet available.", 2)
+	provider := ""
+	if len(inv.operands) != 0 {
+		provider = strings.ToLower(inv.operands[0])
 	}
-	if len(inv.operands) != 0 || directory == "" {
-		return bindingFailure("ERROR", "Skill installation failed: Use a non-empty --dir without a provider or all.", 1)
+	var report install.GuidanceReport
+	var err error
+	if explicit {
+		if len(inv.operands) != 0 || directory == "" {
+			return bindingFailure("ERROR", "Skill installation failed: Use a non-empty --dir without a provider or all.", 1)
+		}
+		report, err = install.InstallGuidance(root, directory)
+	} else {
+		if provider == "herdr" {
+			return bindingFailure("NOT_PORTED", "Installing the Herdr back key is not yet available.", 2)
+		}
+		if inv.has("extension") {
+			if provider != "" && provider != "all" && provider != "pi" {
+				return bindingFailure("INVALID_ARGUMENT", "Only Pi supports installing a user extension.", 2)
+			}
+			return bindingFailure("NOT_PORTED", "Installing the Pi user extension is not yet available.", 2)
+		}
+		report, err = install.InstallProviderGuidance(root, provider)
 	}
-	report, err := install.InstallGuidance(root, directory)
 	if err != nil {
 		return bindingFailure("ERROR", err.Error(), 1)
 	}

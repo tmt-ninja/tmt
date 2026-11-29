@@ -894,6 +894,8 @@ both runtimes after receiving sync was added.
   `skill-installations.json` intent under a shared lock. Its private
   oracle maps to native `custom_install_uses_exact_target_and_does_not_invent_provider`
   and the repeated no-op assertion. The native-compatible build publishes both
-  exact main Rust entry bodies. Provider targets, managed former-name retirement,
-  Pi and Herdr remain open. Installer refuses a target that resolves to a file.
+  exact main Rust entry bodies. Provider guidance selection matches native
+  `all_install_deduplicates_shared_targets_but_reports_stable_provider_order`
+  and keeps shared directory detection neutral. Former-name retirement,
+  legacy backups, Claude picker diagnostics, Pi extension and Herdr remain open. Installer refuses a target that resolves to a file.
   Its experiment scope is the Go executable and Go home.

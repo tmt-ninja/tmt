@@ -27,7 +27,7 @@ const assets = "skill-assets"
 // Install materializes the current Core guides beneath the tmt-go root.
 // The returned directory is an immutable generation for per-launch injection.
 //
-// NOT PORTED (#6938): provider-global skill installation and owned skill registry.
+// Provider-global publication and its registry belong to the install adapter.
 func Install(root home.Root) (string, error) {
 	if !filepath.IsAbs(root.Dir) {
 		return "", errors.New("managed skills require a resolved " + flavor.Binary + " home")
