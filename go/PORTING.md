@@ -616,6 +616,20 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 - [x] GO2-16: Codex npm launcher evidence. Native `drivers/codex/launch_process.rs` exact package/script and direct executable cases → `TestNpmSelectedPackageAndRunningScriptMustAgree` and `TestNpmDirectLaunchRemainsDistinctFromUnprovedShim`. Native `runtime/evidence.rs` immediate-child and pinned-incarnation cases → `TestSelectedLauncherMustHaveOneExactImmediateForegroundProvider` and `TestNpmForegroundRechecksExactLauncherAndUniqueImmediateChild`. Separate bounded `comm=` and `args=` reads preserve Darwin's absolute Node path and still reject forged argv (long-path and different-executable cases of the same foreground test). CLI launch and exit composition is tracked in CLI-01.
 
+- GO1-42 provider callbacks: Claude and Codex publish the exact prepared
+  capture through the finite queue. Native `provider_hook_command.rs`
+  queue classification and refused Interrupt map to
+  `TestPreparedProviderCaptureReplaysOnlyUnavailableQueue`. Queued
+  admission accepts committed or duplicate even if worker startup
+  fails. An existing receipt decides Recorded, and Unknown never
+  authorizes replay. Only a missing or incompatible pre-append queue
+  takes the same event to direct capture. The native `observe`
+  pre-snapshot drain and the identity-scoped Digest handoff map to
+  `TestPreparedProviderCaptureQueuesOnceAndDrainsByIdentity`. The
+  private Claude and embedded/shared Codex fixtures wait for durable
+  queue completion before asserting the same finals, phases, refusals,
+  continuation confirmation, and reaped runtime. Usage follow-up is
+  tracked separately in GO1-43.
 - [x] GO2-18: Native Digest Stop summary election. After a full item fits, the existing exact-launch writer tries the incoming count-only summary and then the full checklist in one transaction (`storage/digest_hook.rs::claim_digest_for_launch` → `TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull`). The fitted gate remains `TestClaimMeasuresThreadRootAndRefusesOversizeFirstItemForStop`. Private Claude, embedded Codex and shared Codex Stop tests passed on the integrated writer.
 
 - [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go. At

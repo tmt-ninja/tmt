@@ -12,7 +12,7 @@ import (
 )
 
 func (app application) withSharedCodexHook(ctx context.Context, root home.Root, scope channel.CodexHookScope,
-	session string, wait bool, runner ports.Process, apply func(ports.Store, codexHookEvidence) error,
+	session string, wait, drainBeforeSnapshot bool, runner ports.Process, apply func(ports.Store, codexHookEvidence) error,
 ) error {
 	lease, err := channel.FindCodexHookLease(ctx, root, scope, session, wait)
 	if err != nil || lease == nil || app.caller.probe == nil {
@@ -23,6 +23,9 @@ func (app application) withSharedCodexHook(ctx context.Context, root home.Root, 
 		return err
 	}
 	defer closeStore()
+	if drainBeforeSnapshot {
+		app.drainProviderSnapshot(ctx, root, store)
+	}
 	var identity *core.Identity
 	var binding *core.Binding
 	err = store.Read(ctx, func(tx ports.StoreTx) error {

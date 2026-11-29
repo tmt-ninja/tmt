@@ -154,7 +154,9 @@ IFS= read -r keep
 	run := func(stage string) string {
 		server.Run("send-keys", "-t", pane.PaneID, "-l", stage)
 		server.Run("send-keys", "-t", pane.PaneID, "Enter")
-		return readStage(stage)
+		output := readStage(stage)
+		waitPrivateHookCaptures(t, ctx, root)
+		return output
 	}
 	assertPrivateCodexActivity(t, ctx, store, db, binding.IdentityID, run)
 	assertPrivateCodexDigest(t, ctx, store, db, binding.IdentityID, run)

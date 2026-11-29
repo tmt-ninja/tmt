@@ -17,9 +17,10 @@ func (app application) runCodexActivity(ctx context.Context, root home.Root, lau
 	if activityOnly && event.Kind != codex.HookTurnStarted && codex.HasSetupStopObserver() {
 		return hookReport{}
 	}
-	err := app.withCodexHookEvidence(ctx, root, launch, codex.LifecycleHook{Session: event.Session}, process.Runner{},
+	err := app.withCodexHookEvidence(ctx, root, launch, codex.LifecycleHook{Session: event.Session}, event.Kind == codex.HookTurnStarted, process.Runner{},
 		func(store ports.Store, evidence codexHookEvidence) error {
-			return commitCodexActivity(ctx, store, evidence, event, activityOnly)
+			_, err := app.commitCodexActivity(ctx, root, store, evidence, event, activityOnly)
+			return err
 		})
 	// Terminal callbacks, including main Interrupt, are quiet on refusal.
 	if err != nil && event.Kind == codex.HookTurnStarted {
@@ -28,25 +29,28 @@ func (app application) runCodexActivity(ctx context.Context, root home.Root, lau
 	return hookReport{}
 }
 
-func commitCodexActivity(ctx context.Context, store ports.Store, evidence codexHookEvidence,
+func (app application) commitCodexActivity(ctx context.Context, root home.Root, store ports.Store, evidence codexHookEvidence,
 	event codex.ActivityHook, activityOnly bool,
-) error {
+) (bool, error) {
 	if !exactCodexActivitySession(evidence, event.Session) {
-		return nil
+		return false, nil
 	}
 	if event.Kind == codex.HookTurnStarted {
-		return store.Write(ctx, func(tx ports.StoreTx) error {
-			_, err := tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{
+		var observed bool
+		err := store.Write(ctx, func(tx ports.StoreTx) error {
+			var err error
+			observed, err = tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{
 				Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
 				Session: event.Session, Turn: event.Turn, Model: event.Model, Kind: core.CodexHookTurnStarted,
 				Mode: evidence.mode, ObservedAtMs: evidence.observedAt,
 			})
 			return err
 		})
+		return observed && err == nil, err
 	}
 	capture, ok := store.(ports.CaptureStore)
 	if !ok {
-		return errCodexHookUnavailable
+		return false, errCodexHookUnavailable
 	}
 	var model *string
 	if event.Model != "" {
@@ -63,10 +67,9 @@ func commitCodexActivity(ctx context.Context, store ports.Store, evidence codexH
 		Final: final, ObservedAtMs: evidence.observedAt,
 	})
 	if err != nil || prepared == nil {
-		return err
+		return false, err
 	}
-	_, err = capture.CommitCapture(ctx, *prepared)
-	return err
+	return app.publishPreparedProviderCapture(ctx, root, capture, *prepared)
 }
 
 func exactCodexActivitySession(evidence codexHookEvidence, sessionID string) bool {

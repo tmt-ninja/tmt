@@ -119,6 +119,7 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 		defer current.Close()
 		store = current
 	}
+	app.drainProviderSnapshot(ctx, root, store)
 	capture, ok := readHookCapture(ctx, store, &launch, claim, probe)
 	if !ok {
 		return hookReport{}

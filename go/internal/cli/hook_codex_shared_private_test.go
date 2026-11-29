@@ -113,7 +113,9 @@ IFS= read -r keep
 		if err := os.WriteFile(filepath.Join(world, "shared-hook-"+stage), []byte("invoke"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		return readOutput("shared-result-" + stage)
+		output := readOutput("shared-result-" + stage)
+		waitPrivateHookCaptures(t, ctx, root)
+		return output
 	}
 	const unavailable = flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
 	for _, stage := range []struct{ name, state, transition, output string }{

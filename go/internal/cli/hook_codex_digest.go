@@ -93,9 +93,12 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 	return app.withCodexDigestLaunch(ctx, root, event.Session, scope, runner,
 		func(launch core.HookCaptureLaunch, evidence codexHookEvidence) error {
 			if codex.HasSetupStopObserver() {
-				if err := commitCodexActivity(ctx, store, evidence, event, false); err != nil {
+				if accepted, err := app.commitCodexActivity(ctx, root, store, evidence, event, false); err != nil || !accepted {
 					return err
 				}
+			}
+			if err := app.drainHookCapturesForDigest(ctx, root, store, launch.IdentityID); err != nil {
+				return err
 			}
 			claim, err := digest.ClaimChecklist(ctx, store, digest.ClaimInput{
 				IdentityID: launch.IdentityID, Opportunity: core.DigestOpportunityTurnBoundary,
@@ -129,7 +132,7 @@ func (app application) withCodexDigestLaunch(ctx context.Context, root home.Root
 			Owner: core.ProcessIncarnation{PID: scope.OwnerPID, StartIdentity: scope.OwnerStart},
 		}
 	}
-	return app.withCodexHookEvidence(ctx, root, coordinates, codex.LifecycleHook{Session: session}, runner,
+	return app.withCodexHookEvidence(ctx, root, coordinates, codex.LifecycleHook{Session: session}, false, runner,
 		func(_ ports.Store, evidence codexHookEvidence) error {
 			if !exactCodexActivitySession(evidence, session) {
 				return nil

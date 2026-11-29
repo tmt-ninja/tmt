@@ -126,10 +126,13 @@ func (app application) prepareClaudeDigestHandoff(ctx context.Context, root home
 		return err
 	}
 	if claude.HasSetupStopObserver() {
-		committed, err := recordClaudeStop(ctx, store, capture, stop, main)
+		committed, err := app.recordClaudeStop(ctx, root, store, capture, stop, main)
 		if err != nil || !committed {
 			return err
 		}
+	}
+	if err := app.drainHookCapturesForDigest(ctx, root, store, capture.Identity.ID); err != nil {
+		return err
 	}
 	claim, err := digest.ClaimChecklist(ctx, store, digest.ClaimInput{
 		IdentityID: capture.Identity.ID, Opportunity: core.DigestOpportunityTurnBoundary,
@@ -173,7 +176,7 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 		}
 		stop.Final = nil
 	}
-	_, _ = recordClaudeStop(ctx, store, capture, stop, main)
+	_, _ = app.recordClaudeStop(ctx, root, store, capture, stop, main)
 }
 
 func (app application) proveClaudeStop(ctx context.Context, store ports.Store, stop claude.Stop, scope *core.HookCaptureLaunch,
@@ -197,8 +200,8 @@ func (app application) proveClaudeStop(ctx context.Context, store ports.Store, s
 }
 
 // recordClaudeStop verifies the evidence once more against a read snapshot
-// before storage commits the exact event. A changed launch never grants a claim.
-func recordClaudeStop(ctx context.Context, store ports.CaptureStore, capture claude.StartupCapture, stop claude.Stop,
+// before publishing the exact event. A changed launch never grants a claim.
+func (app application) recordClaudeStop(ctx context.Context, root home.Root, store ports.CaptureStore, capture claude.StartupCapture, stop claude.Stop,
 	main core.ProcessIncarnation,
 ) (bool, error) {
 	event, err := store.PrepareHookCapture(ctx, ports.HookCapturePreparation{
@@ -209,8 +212,7 @@ func recordClaudeStop(ctx context.Context, store ports.CaptureStore, capture cla
 	if err != nil || event == nil {
 		return false, err
 	}
-	_, err = store.CommitCapture(ctx, *event)
-	return err == nil, err
+	return app.publishPreparedProviderCapture(ctx, root, store, *event)
 }
 
 func hookNowMs() uint64 { return uint64(time.Now().UnixMilli()) }

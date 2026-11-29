@@ -2,10 +2,14 @@ package cli
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -42,7 +46,12 @@ func TestClaudeContinuedStopCommitsOnlyThePreparedExactCapture(t *testing.T) {
 		if prepared {
 			store.event = &core.HookCaptureEvent{ID: "exact-prepared-event"}
 		}
-		got, err := recordClaudeStop(t.Context(), store, capture, stop, runtime)
+		dir := filepath.Join(t.TempDir(), "state")
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		root := home.Root{Dir: dir, Database: filepath.Join(dir, flavor.DatabaseName)}
+		got, err := (application{}).recordClaudeStop(t.Context(), root, store, capture, stop, runtime)
 		if err != nil || got != prepared || store.input != want {
 			t.Fatalf("capture result = %t, %v, input = %+v, want %+v", got, err, store.input, want)
 		}

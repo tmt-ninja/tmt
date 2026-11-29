@@ -78,6 +78,7 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 			data = raw
 			return err == nil, err
 		})
+		waitPrivateHookCaptures(t, ctx, root)
 		return string(data)
 	}
 	var worker core.IdentityID
