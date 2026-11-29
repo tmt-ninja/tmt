@@ -13,8 +13,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   IMMEDIATE writes as native, `@tmt.` option namespace, restore step on the
   Ben page; binary renamed `tmt` only at merge.
 - [ ] tmt-tui `components/terminal.rs` (vt100 emulator; 18 Rust tests).
-- [ ] Unicode: ICU stream-safe CGJ and final-sigma lookahead; three Unicode 16
-  emoji widths (uniseg 1, Rust 2).
+- [ ] Unicode: three Unicode 16 emoji widths (uniseg 1, Rust 2). Name folding
+  (stream-safe CGJ, final sigma) is GO1-01 and GO1-02.
 
 ## go-1 (core, storage)
 
