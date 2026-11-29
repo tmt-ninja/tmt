@@ -90,6 +90,10 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, failure, invocation.json)
 	}
 	switch invocation.path[0] {
+	case "workspace":
+		if len(invocation.path) == 2 && invocation.path[1] == "ls" && invocation.has("socket") {
+			return publish(stdout, stderr, runWorkspaceInventory(root, invocation), invocation.json)
+		}
 	case "tick":
 		if len(invocation.path) == 2 && invocation.path[1] == "status" {
 			return runTickStatus(root, invocation, stdout, stderr)

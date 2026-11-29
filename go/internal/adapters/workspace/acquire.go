@@ -60,8 +60,7 @@ func Acquire(root home.Root, socket, selector, expect string) (Document, error) 
 	if err != nil {
 		return Document{}, err
 	}
-	filename := "latest.json"
-	var entry *Generation
+	var document Document
 	if catalogue != nil {
 		selected, found := catalogue.Preferred()
 		if selector != "" {
@@ -72,27 +71,33 @@ func Acquire(root home.Root, socket, selector, expect string) (Document, error) 
 		} else if !found {
 			selected = catalogue.Entries[len(catalogue.Entries)-1]
 		}
-		entry = &selected
-		filename = "auto-" + selected.ID[2:] + ".json"
+		document, err = acquireGeneration(store, socket, catalogue, selected)
 	} else if selector != "" {
 		return Document{}, fs.ErrNotExist
+	} else {
+		document, err = acquireSnapshot(store, socket, "latest.json")
 	}
-	document, err := acquireSnapshot(store, socket, filename)
 	if err != nil {
 		return Document{}, err
-	}
-	if entry != nil {
-		if entry.ID != "g:"+document.Digest || entry.CapturedAtMs != document.Snapshot.CapturedAtMs ||
-			int(entry.Panes) != len(document.Snapshot.Panes) || int(entry.Agents) != document.Snapshot.agentCount() {
-			return Document{}, errCatalogue
-		}
-		document.Generation = entry
-		document.Protected = catalogue.Protected != nil && *catalogue.Protected == entry.ID
 	}
 	if expect != "" && document.Digest != expect {
 		return Document{}, ErrSnapshotChanged
 	}
 	setBaseline(&document, catalogue, selector != "" && expect != "")
+	return document, nil
+}
+
+func acquireGeneration(store *os.File, socket string, catalogue *Catalogue, entry Generation) (Document, error) {
+	document, err := acquireSnapshot(store, socket, "auto-"+entry.ID[2:]+".json")
+	if err != nil {
+		return Document{}, err
+	}
+	if entry.ID != "g:"+document.Digest || entry.CapturedAtMs != document.Snapshot.CapturedAtMs ||
+		int(entry.Panes) != len(document.Snapshot.Panes) || int(entry.Agents) != document.Snapshot.agentCount() {
+		return Document{}, errCatalogue
+	}
+	document.Generation = &entry
+	document.Protected = catalogue.Protected != nil && *catalogue.Protected == entry.ID
 	return document, nil
 }
 

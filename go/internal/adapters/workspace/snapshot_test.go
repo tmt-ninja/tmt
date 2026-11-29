@@ -181,4 +181,35 @@ func TestAcquirePinsNativeBytesAndProtectedShrinkSelection(t *testing.T) {
 	if _, err := Acquire(root, socket, "", ""); !errors.Is(err, errCatalogue) {
 		t.Fatalf("invalid committed index fell back to valid legacy bytes: %v", err)
 	}
+	if _, err := Inventory(root, socket); !errors.Is(err, errCatalogue) {
+		t.Fatalf("inventory fell back from invalid committed index: %v", err)
+	}
+}
+
+func TestWorkspaceInventoryBoundsManualNamesAndForeignFiles(t *testing.T) {
+	for _, fixture := range []struct {
+		name, pattern string
+		count         int
+		want          string
+	}{
+		{"manual", "saved-%03d.json", 17, ErrSnapshotLimit.Error()},
+		{"foreign", "foreign-%03d", 257, "Workspace directory exceeds the inventory bound."},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			root := home.Root{Dir: t.TempDir()}
+			socket := filepath.Join(root.Dir, "unstarted.sock")
+			store := filepath.Join(root.Dir, "workspace", digestHex([]byte(socket)))
+			if err := os.MkdirAll(store, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for index := range fixture.count {
+				if err := os.WriteFile(filepath.Join(store, fmt.Sprintf(fixture.pattern, index)), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := Inventory(root, socket); err == nil || err.Error() != fixture.want {
+				t.Fatalf("unbounded workspace inventory: %v", err)
+			}
+		})
+	}
 }

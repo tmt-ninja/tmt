@@ -643,7 +643,11 @@ both runtimes after receiving sync was added.
   one private store descriptor. Its wire and selection tests map to
   `codec_preserves_literal_external_arguments_and_linked_windows` and
   `generations_select_the_protected_layout_and_require_pinned_smaller_consent`.
-  CLI inspection, publication and restore remain open.
+  `TestWorkspaceCodecRoundTripsMainRustPublication` checks bytes produced by
+  main Rust against Go on separate private roots and compares the inventories.
+  Explicit-socket `workspace ls` lists committed generations and sorted manual
+  snapshots without initializing storage. Built-in and implicit inventory,
+  CLI preview, publication and restore remain open.
 - [ ] Port Go guide reference topics in native order. Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.

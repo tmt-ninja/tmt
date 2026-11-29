@@ -1,0 +1,162 @@
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+func TestWorkspaceCodecRoundTripsMainRustPublication(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		t.Skip("set TMT_GO_PARITY_NATIVE to the main-derived Rust binary")
+	}
+	if !filepath.IsAbs(native) {
+		t.Fatal("TMT_GO_PARITY_NATIVE must be absolute")
+	}
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmux, err = filepath.Abs(tmux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := t.TempDir()
+	userHome, bin := filepath.Join(world, "home"), filepath.Join(world, "bin")
+	for _, path := range []string{userHome, bin} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(tmux, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", userHome)
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	server := tmuxtest.Start(t)
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "-t", "t:", "#{pane_id}"))
+	rustRoot := home.Root{Dir: filepath.Join(world, "rust")}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	env := append(tmuxtest.GuardEnv(), "HOME="+userHome, "SHELL=/bin/sh",
+		"PATH="+bin+":/usr/bin:/bin", "TMT_HOME="+rustRoot.Dir,
+		"XDG_CONFIG_HOME="+filepath.Join(world, "config"))
+	call := func(input string, args ...string) []byte {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, native, args...)
+		cmd.Dir, cmd.Env = world, env
+		cmd.Stdin = strings.NewReader(input)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("native %v: %v\n%s", args, err, output)
+		}
+		return output
+	}
+	discovery := call("", "discover", "--socket", server.Socket, "--json")
+	var observed struct {
+		Candidates []struct {
+			Pane, Expect string
+			Server       struct {
+				PID   uint64
+				Start string
+			}
+		}
+	}
+	if err := json.Unmarshal(discovery, &observed); err != nil {
+		t.Fatalf("native discovery: %v\n%s", err, discovery)
+	}
+	var expect string
+	var process core.ProcessIncarnation
+	for _, candidate := range observed.Candidates {
+		if candidate.Pane == pane {
+			expect = candidate.Expect
+			process = core.ProcessIncarnation{PID: candidate.Server.PID, StartIdentity: candidate.Server.Start}
+		}
+	}
+	if expect == "" {
+		t.Fatalf("native discovery did not fence the private pane %q: %s", pane, discovery)
+	}
+	call("", "add", "--socket", server.Socket, "--expect", expect, "--save", pane, "CodecWorker", "--json")
+	serverID := strings.TrimSpace(server.Run("show-options", "-sqv", "@tmt.server-id"))
+	if serverID == "" {
+		t.Fatal("native binding did not establish the private server marker")
+	}
+	// The backstop inspects recorded sockets. Give it an older topology with
+	// the exact private process incarnation returned by native discovery.
+	seed := workspace.Snapshot{
+		CapturedAtMs: 1,
+		Server:       workspace.SnapshotServer{Socket: server.Socket, Process: process, ID: &serverID},
+		Sessions:     []workspace.SnapshotSession{{ID: "$0", Name: "old", Windows: []workspace.SnapshotLink{{Window: "@0", Active: true}}}},
+		Windows:      []workspace.SnapshotWindow{{ID: "@0", ActivePane: pane, Layout: "old", Width: 120, Height: 40}},
+		Panes:        []workspace.SnapshotPane{{ID: pane, Window: "@0", Cwd: world, Width: 120, Height: 40}},
+	}
+	old, err := workspace.EncodeSnapshot(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socketKey := fmt.Sprintf("%x", sha256.Sum256([]byte(server.Socket)))
+	rustStore := filepath.Join(rustRoot.Dir, "workspace", socketKey)
+	if err := os.MkdirAll(rustStore, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rustStore, "latest.json"), old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	capture := call(`{"version":1,"operation":"workspace.capture","input":{}}`, "api")
+	var report struct{ Attempted, Published int }
+	if err := json.Unmarshal(capture, &report); err != nil || report.Attempted != 1 || report.Published != 1 {
+		t.Fatalf("native did not publish changed recovery bytes: %s (%v)", capture, err)
+	}
+	rust, err := workspace.Acquire(rustRoot, server.Socket, "", "")
+	if err != nil {
+		t.Fatalf("decode native publication: %v", err)
+	}
+	if rust.Generation == nil || len(rust.Snapshot.Panes) != 1 || rust.Snapshot.Panes[0].Identity == nil ||
+		rust.Snapshot.Panes[0].Identity.Name != "CodecWorker" {
+		t.Fatalf("native publication lacks captured binding: %+v", rust.Snapshot)
+	}
+	encoded, err := workspace.EncodeSnapshot(rust.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goRoot := home.Root{Dir: filepath.Join(world, "go")}
+	store := filepath.Join(goRoot.Dir, "workspace", socketKey)
+	if err := os.MkdirAll(store, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store, "latest.json"), encoded, 0600); err != nil {
+		t.Fatal(err)
+	}
+	written, err := workspace.Acquire(goRoot, server.Socket, "", rust.Digest)
+	if err != nil || !bytes.Equal(rust.Bytes, written.Bytes) {
+		t.Fatalf("Rust and Go snapshot bytes differ: %v\nRust: %s\nGo: %s", err, rust.Bytes, encoded)
+	}
+	for _, name := range []string{"zeta", "alpha"} {
+		call("", "workspace", "save", "--socket", server.Socket, name, "--json")
+	}
+	raw := call("", "workspace", "ls", "--socket", server.Socket, "--json")
+	var listing struct{ Snapshots []workspace.SnapshotEntry }
+	if err := json.Unmarshal(raw, &listing); err != nil {
+		t.Fatalf("native inventory: %v\n%s", err, raw)
+	}
+	goList, err := workspace.Inventory(rustRoot, server.Socket)
+	if err != nil || !reflect.DeepEqual(goList, listing.Snapshots) {
+		t.Fatalf("Go inventory differs from native: %v\nnative: %s\nGo: %+v", err, raw, goList)
+	}
+}
