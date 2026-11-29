@@ -2333,8 +2333,9 @@ at most 30 seconds. Failure uses the ordinary observational result codes.
 The browser uses a same-origin GET under the exact mounted extension's `objects/read/<id>`
 route and sends `tmt-object-proof: <proof>`. Remote validates the two-part handle, expiry,
 established origin/generation and session binding, and confirms the extension's current
-reference fence before any metadata or bytes. The private extension check consumes the
-handle and proof from Remote and never forwards them back to the browser. During a response,
+reference fence before any metadata or bytes. The private extension check validates the
+handle and proof from Remote without forwarding them back to the browser. The same scope
+can reuse the permit until expiry while all authority fences continue to pass. During a response,
 Remote checks the current origin before each bounded write and refreshes the extension fence
 before disclosing another bounded window of bytes. Authority loss, unavailable checks, or an
 expired handle stops delivery. A new GET, resumed range or conditional request requires the

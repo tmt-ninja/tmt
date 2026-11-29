@@ -111,6 +111,11 @@ impl HttpReads {
         }
     }
 
+    fn permit(&self, id: Uuid4) -> Result<Permit, Reply> {
+        let permits = self.0.lock().map_err(|_| Reply::empty(404))?;
+        permits.get(&id).cloned().ok_or_else(|| Reply::empty(404))
+    }
+
     pub(crate) fn serve(
         &self,
         mounts: &Mounts,
@@ -129,8 +134,9 @@ impl HttpReads {
         let Ok(proof) = Uuid4::parse(proof) else {
             return hidden();
         };
-        let Some(permit) = self.0.lock().ok()?.get(&id).cloned() else {
-            return hidden();
+        let permit = match self.permit(id) {
+            Ok(permit) => permit,
+            Err(reply) => return Some(reply),
         };
         if permit.proof != proof || permit.extension != extension || !permit.current() {
             return hidden();
@@ -245,5 +251,24 @@ fn header<'a>(request: &'a Request, name: &str) -> Result<Option<&'a str>, ()> {
         Err(())
     } else {
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poisoned_registry_returns_the_same_404_as_a_missing_permit() {
+        let reads = HttpReads::default();
+        let id = Uuid4::parse("8e822a12-cd0e-4950-bd10-cc34c18ed140").unwrap();
+        assert!(matches!(reads.permit(id), Err(Reply { status: 404, .. })));
+        let registry = Arc::clone(&reads.0);
+        let _ = std::thread::spawn(move || {
+            let _guard = registry.lock().unwrap();
+            panic!("poison the private fixture registry");
+        })
+        .join();
+        assert!(matches!(reads.permit(id), Err(Reply { status: 404, .. })));
     }
 }
