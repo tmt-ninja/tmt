@@ -48,6 +48,8 @@ type opsRosterStatus struct {
 
 func (s *requestSession) respondOpsStartup(ctx context.Context, request Request, now uint64) (any, *Fault) {
 	switch request.Operation {
+	case opsReferencesResolve:
+		return s.respondOpsReferences(ctx, request)
 	case opsChangesCursor:
 		return s.respondOpsChanges(ctx, request)
 	case opsUserIdentity, opsUserPerson:

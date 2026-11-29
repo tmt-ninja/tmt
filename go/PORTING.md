@@ -594,14 +594,19 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     With all four startup endpoints wired, the private paired scoped and
     unscoped board runs rendered the fixture roster, Digest and Orchestration,
     then quit with status 0 on both CLIs. The first stable checklist difference
-    is `0 todo` on Rust versus `— todo` on Go. The same
-    `references.resolve` request found the exact room and worker UUIDs on
-    Rust and returned `API_INPUT_INVALID` on Go. Ops checklist admission
-    requires this read to establish a count.
+    was `0 todo` on Rust versus `— todo` on Go. Go now exposes
+    `references.resolve` using the existing read transaction and exact
+    historical UUID lookups. `TestOpsReferencesProjectsExactActiveRetiredAndMissing`
+    and `TestOpsReferencesRejectsInvalidInputBeforeStorage` map the native
+    reference assertions for active, retired, missing, empty and invalid
+    results, including the combined 256 limit. Paired wire checks also
+    preserve duplicates, input order and the change cursor. The private
+    paired scoped and unscoped boards settled on `0 todo`, rendered Digest
+    and Orchestration, and exited 0 on both CLIs.
   - **People and workspace API.** Missing `rooms.write`, `rooms.retire`,
     `identity.meta.apply`, `identity.rename`, `identity.stop`,
-    `identity.remove`, `identities.status` and `references.resolve` affect
-    management, move/rename/close, caller references and checklist targets.
+    `identity.remove` and `identities.status` affect management,
+    move/rename/close and identity status.
     The `identityHooks.register`, `identityHooks.pending`,
     `identityHooks.attempt` and `identityHooks.ack` retirement lifecycle
     operations are missing for the Ops cron companion. Existing CLI room and
