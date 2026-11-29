@@ -48,22 +48,7 @@ func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
 	link(filepath.Join("..", "lib", flavor.Binary, "current", flavor.Binary), launcher)
 	pointer := filepath.Join(namespace, "current")
 	link(filepath.Join("releases", id), pointer)
-	module, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := []string{"build", "-o", executable}
-	if flavor.NativeCompatible {
-		args = append(args, "-tags", "nativecompat")
-	}
-	args = append(args, "./cmd/tmt-go")
-	result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
-		Path: filepath.Join(runtime.GOROOT(), "bin", "go"), Args: args, Dir: module,
-		Env: os.Environ(), Timeout: 50 * time.Second, MaxOut: 256 << 10,
-	})
-	if err != nil || result.ExitCode != 0 {
-		t.Fatalf("build fixture: %v status %d, %s %s", err, result.ExitCode, result.Stdout, result.Stderr)
-	}
+	buildNativeManagedFixture(t, executable, "1.2.3-alpha.4")
 	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
 	if !ok {
 		t.Fatal("unsupported fixture target")
@@ -149,5 +134,25 @@ func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
 	record()
 	if _, err := ReadNativeInstallation(executable); err == nil || !strings.Contains(err.Error(), "does not contain the TMT Go executable") {
 		t.Fatalf("foreign executable admitted despite matching receipt digest: %v", err)
+	}
+}
+
+func buildNativeManagedFixture(t *testing.T, executable, version string) {
+	t.Helper()
+	module, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"build", "-o", executable, "-ldflags", "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=" + version}
+	if flavor.NativeCompatible {
+		args = append(args, "-tags", "nativecompat")
+	}
+	args = append(args, "./cmd/tmt-go")
+	result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
+		Path: filepath.Join(runtime.GOROOT(), "bin", "go"), Args: args, Dir: module,
+		Env: os.Environ(), Timeout: 50 * time.Second, MaxOut: 256 << 10,
+	})
+	if err != nil || result.ExitCode != 0 {
+		t.Fatalf("build fixture: %v status %d, %s %s", err, result.ExitCode, result.Stdout, result.Stderr)
 	}
 }

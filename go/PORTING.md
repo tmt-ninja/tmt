@@ -1087,8 +1087,13 @@ both runtimes after receiving sync was added.
   a loose executable. Stable/alpha selection mirrors `select_upgrade`,
   `plan_numeric_version` and the lagging preview rule. Tests port the native
   explicit intent, numeric alpha, downgrade, equal precedence and pin cases.
-  Managed activation, PR releases, JSON/interactive composition and #6971
-  rendering remain open.
+  Managed activation maps `Layout::publish_checked` and retains the exact
+  predecessor. A temporary-prefix fixture maps
+  `observed_upgrade_verifies_before_activation_and_cancellation_keeps_the_old_release`,
+  executes the old and new Go commands with private environments, and checks
+  that the neighboring native executable's bytes and the old release survive.
+  PR releases, retirement of older verified generations, JSON/interactive
+  composition and #6971 rendering remain open.
   Explicit
   `install --dir` publishes the bundled guidance leaves and native
   `skill-installations.json` intent under a shared lock. Its private

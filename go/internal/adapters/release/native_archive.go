@@ -32,8 +32,33 @@ type NativeProgress struct {
 }
 
 type NativeCandidate struct {
-	Metadata NativeUpgradeMetadata
+	metadata NativeUpgradeMetadata
 	files    map[string][]byte
+}
+
+type NativeReleaseEvidence struct {
+	Channel        NativeChannel
+	Version        string
+	ArchiveName    string
+	ArchiveSHA256  string
+	ManifestSHA256 string
+	ReleaseID      uint64
+	Target         string
+}
+
+// VerifiedPayload returns authenticated release provenance and an independent
+// copy of the verified files. The zero candidate has no publishable payload.
+func (c NativeCandidate) VerifiedPayload() (NativeReleaseEvidence, map[string][]byte) {
+	m := c.metadata
+	files := make(map[string][]byte, len(c.files))
+	for name, body := range c.files {
+		files[name] = slices.Clone(body)
+	}
+	return NativeReleaseEvidence{
+		Channel: m.Channel, Version: m.version, ArchiveName: m.archive.Name,
+		ArchiveSHA256: m.archive.SHA256, ManifestSHA256: m.manifestSHA,
+		ReleaseID: m.releaseID, Target: m.target,
+	}, files
 }
 
 func (c NativeCandidate) Executable() []byte { return slices.Clone(c.files["tmt"]) }
@@ -62,8 +87,11 @@ func NativeTarget(goos, goarch string) (string, bool) {
 // Acquire verifies an exact previewed native archive and never executes it.
 // Go build identity and flavor are checked before the executable is exposed.
 func (s *NativeSource) Acquire(ctx context.Context, metadata NativeUpgradeMetadata, observe func(NativeProgress)) (NativeCandidate, error) {
-	if metadata.archive.Name == "" || metadata.ArchiveName != metadata.archive.Name ||
-		metadata.ArchiveBytes != uint64(metadata.archive.Size) || !slices.Contains(nativeTargets[:], metadata.target) {
+	version, versionErr := parseNativeVersion(metadata.version)
+	if versionErr != nil || version.channel() != metadata.Channel || metadata.archive.Name == "" || metadata.ArchiveName != metadata.archive.Name ||
+		metadata.ArchiveBytes != uint64(metadata.archive.Size) || metadata.Version != metadata.version ||
+		metadata.releaseID == 0 || !lowerHex(metadata.manifestSHA, 64) ||
+		!slices.Contains(nativeTargets[:], metadata.target) {
 		return NativeCandidate{}, errors.New("Native upgrade requires verified release metadata.")
 	}
 	if observe == nil {
@@ -88,7 +116,7 @@ func (s *NativeSource) Acquire(ctx context.Context, metadata NativeUpgradeMetada
 		return NativeCandidate{}, err
 	}
 	observe(NativeProgress{Kind: "verified"})
-	return NativeCandidate{Metadata: metadata, files: files}, nil
+	return NativeCandidate{metadata: metadata, files: files}, nil
 }
 
 // CheckNativeGoExecutable identifies the TMT Go command and this binary's

@@ -121,6 +121,9 @@ type NativeUpgradeMetadata struct {
 	archive      nativeAsset
 	manifest     []byte
 	target       string
+	releaseID    uint64
+	manifestSHA  string
+	version      string
 }
 
 type nativeReleaseGet func(ctx context.Context, url, accept string, limit int, observe nativeDownloadObserver) ([]byte, error)
@@ -338,6 +341,7 @@ func (s *NativeSource) Metadata(ctx context.Context, channel NativeChannel, exac
 	return NativeUpgradeMetadata{
 		Channel: channel, Version: record.Version, ArchiveName: archive.Name, ArchiveBytes: uint64(archive.Size),
 		Fingerprint: fmt.Sprintf("%x", sha256.Sum256(fingerprint)), archive: archive, manifest: body, target: target,
+		releaseID: record.ReleaseID, manifestSHA: record.Manifest.SHA256, version: record.Version,
 	}, nil
 }
 

@@ -83,7 +83,8 @@ func nativeArchiveFixture(t *testing.T, binary []byte, extra string) (NativeUpgr
 	}
 	return NativeUpgradeMetadata{
 		Channel: NativeAlpha, Version: "1.2.3-alpha.4", ArchiveName: name, ArchiveBytes: uint64(asset.Size),
-		archive: asset, manifest: manifest, target: target,
+		archive: asset, manifest: manifest, target: target, releaseID: 25,
+		version: "1.2.3-alpha.4", manifestSHA: fmt.Sprintf("%x", sha256.Sum256(manifest)),
 	}, compressed
 }
 
@@ -92,6 +93,11 @@ func TestNativeArchiveChecksInventoryBeforeExecutableAdmission(t *testing.T) {
 	decoded, err := decodeNativeCLIArchive(metadata, body)
 	if err != nil || string(decoded["tmt"]) != "not an executable" {
 		t.Fatalf("archive decode: %v (%v)", decoded, err)
+	}
+	changed := metadata
+	changed.Version = "1.2.3-alpha.5"
+	if result, err := (&NativeSource{}).Acquire(t.Context(), changed, nil); err == nil || len(result.Executable()) != 0 {
+		t.Fatalf("changed preview version admitted: %v", err)
 	}
 	bad, traversal := nativeArchiveFixture(t, []byte("not an executable"), "../escape")
 	if _, err := decodeNativeCLIArchive(bad, traversal); err == nil || !strings.Contains(err.Error(), "Unexpected native archive path") {
