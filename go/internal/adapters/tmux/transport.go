@@ -72,7 +72,9 @@ func (c Client) Deliver(ctx context.Context, pane ports.PaneRef, in ports.Delive
 	}
 	for _, step := range in.Submit {
 		args := []string{"send-keys", "-t", pane.PaneID}
-		if step.Key != "" {
+		if step.Key == "Enter" {
+			args = append(args, "Enter")
+		} else if step.Key != "" {
 			args = append(args, "--", step.Key)
 		} else {
 			args = append(args, "-l", "--", tmuxArg(paneInput.Replace(step.Literal)))

@@ -338,3 +338,35 @@ func await(t *testing.T, ready func(context.Context) bool) {
 		}
 	}
 }
+func TestDeliverUsesNativeEnterAndFencesOtherKeys(t *testing.T) {
+	pane := ports.PaneRef{Server: "/tmp/private-submit.sock", PaneID: "%1"}
+	var calls [][]string
+	var buffer string
+	c := Client{Path: "/usr/bin/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		calls = append(calls, slices.Clone(spec.Args))
+		if spec.Args[3] == "load-buffer" {
+			if string(spec.Stdin) != "literal text\n" {
+				t.Fatalf("buffer stdin = %q", spec.Stdin)
+			}
+			buffer = spec.Args[5]
+			if buffer == "" {
+				t.Fatal("missing owned buffer")
+			}
+		}
+		return ports.Bounded{}, nil
+	})}
+	outcome, err := c.Deliver(t.Context(), pane, ports.DeliveryInput{Text: "literal text", Submit: []ports.KeyStep{
+		{Key: "Enter"}, {Key: "C-m"}, {Literal: "-text"},
+	}})
+	want := [][]string{
+		{"-u", "-S", pane.Server, "load-buffer", "-b", buffer, "-"},
+		{"-u", "-S", pane.Server, "paste-buffer", "-d", "-p", "-b", buffer, "-t", pane.PaneID},
+		{"-u", "-S", pane.Server, "send-keys", "-t", pane.PaneID, "Enter"},
+		{"-u", "-S", pane.Server, "send-keys", "-t", pane.PaneID, "--", "C-m"},
+		{"-u", "-S", pane.Server, "send-keys", "-t", pane.PaneID, "-l", "--", "-text"},
+	}
+	if outcome != ports.DeliveryDelivered || err != nil ||
+		!slices.EqualFunc(calls, want, slices.Equal[[]string]) {
+		t.Fatalf("delivery = %v, %v\n calls %q\n want %q", outcome, err, calls, want)
+	}
+}
