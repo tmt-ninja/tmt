@@ -24,7 +24,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -253,20 +255,28 @@ func readPrivatePTYEntry(t *testing.T, ctx context.Context, store ports.Store) b
 	return entry
 }
 
-func verifyKeptPTYRelaunch(t *testing.T, ctx context.Context, root home.Root, store ports.Store, supervisor *exec.Cmd, old bindingEntry) bindingEntry {
+func verifyKeptPTYRelaunch(t *testing.T, ctx context.Context, root home.Root, store *storage.Storage, supervisor *exec.Cmd, old bindingEntry) bindingEntry {
 	t.Helper()
-	// The fake is waiting for stdin in canonical mode. End its read on this
-	// exact terminal without depending on the provider's hook registration.
-	if outcome, err := pty.DeliverMember(ctx, root, *old.identity, *old.binding, "\x04", 0); err != nil || outcome != ports.DeliveryDelivered {
-		t.Fatalf("fixture EOF outcome = %v, err = %v", outcome, err)
+	const message = "finish original foreground"
+	service, prepared := seedPrivatePTYRequest(t, ctx, store, old.identity.ID, message)
+	frame := output.RequestFrame(message, "Sender", string(prepared.RequestID), string(prepared.Receipt), nil)
+	// The fake replies and exits only after reading a blank line beyond the
+	// frame footer. The fixture's trailing newline leaves that last blank line
+	// to the submit step, so exit cannot invalidate the between-step recheck.
+	if outcome, err := pty.DeliverMember(ctx, root, *old.identity, *old.binding, frame+"\n", 0); err != nil || outcome != ports.DeliveryDelivered {
+		t.Fatalf("fixture request outcome = %v, err = %v", outcome, err)
 	}
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		state, err := pty.ReadTerminalState(ctx, root, *old.identity, *old.binding)
 		if errors.Is(err, pty.ErrTerminalUnverified) {
 			return false, nil
 		}
-		return err == nil && state.Ended != nil, err
+		return err == nil && state.Ended != nil && *state.Ended == (ptyprotocol.Exit{Kind: ptyprotocol.ExitCode, Value: 0}), err
 	})
+	result, err := service.Result(ctx, prepared.RequestID)
+	if err != nil || result.Final == nil || result.Final.Body != "ack: "+message {
+		t.Fatalf("fixture did not retain its terminal reply: %+v, %v", result, err)
+	}
 	relaunch := exec.CommandContext(ctx, supervisor.Path, "resume", "--host", "pty", "--new", "--", string(old.identity.ID))
 	relaunch.Dir, relaunch.Env = supervisor.Dir, supervisor.Env
 	if out, err := relaunch.CombinedOutput(); err != nil || !strings.Contains(string(out), "started Member on host pty ("+old.binding.PaneID+")") {
@@ -279,6 +289,31 @@ func verifyKeptPTYRelaunch(t *testing.T, ctx context.Context, root home.Root, st
 		t.Fatalf("kept relaunch did not confirm successor binding on the same terminal: %+v", fresh.binding)
 	}
 	return fresh
+}
+
+func seedPrivatePTYRequest(t *testing.T, ctx context.Context, store *storage.Storage,
+	recipient core.IdentityID, message string,
+) (*storage.RequestService, core.PreparedRequest) {
+	t.Helper()
+	sender := core.IdentityID("60000000-0000-4000-8000-000000000011")
+	now := hookNowMs()
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(core.Identity{ID: sender, Name: "Sender", CanonicalName: "sender", Lifetime: core.LifetimeSaved}, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := storage.NewRequestService(store, wallClock{})
+	prepared, err := service.Enqueue(ctx, core.PrepareRequest{
+		RequestID: "req_60000000-0000-4000-8000-000000000012",
+		AttemptID: "60000000-0000-4000-8000-000000000013", Kind: core.RequestKindRequest,
+		Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender},
+		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient}, Recipient: &recipient,
+		Message: message, ExpiresAtMs: now + 60000, RetentionDays: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service, prepared
 }
 
 func privatePTYResumeIdentity(t *testing.T, ctx context.Context, root home.Root, session string) core.IdentityID {
