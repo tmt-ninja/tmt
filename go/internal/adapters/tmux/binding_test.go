@@ -4,7 +4,9 @@ package tmux
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -150,5 +152,92 @@ func TestBindingMarkerRejectsAmbiguousJSON(t *testing.T) {
 		if got := bindingMarker(input); got != nil {
 			t.Errorf("admitted ambiguous marker: %+v", got)
 		}
+	}
+}
+
+// Native probes filter to the recorded pane IDs and re-read only the server
+// when every selected pane is absent.
+func TestProbeBindingsScopesPrivateInventoryAndProvesSelectedAbsence(t *testing.T) {
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := Client{Path: path, Process: process.Runner{}}
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	other := strings.TrimSpace(server.Run("split-window", "-d", "-P", "-F", "#{pane_id}"))
+	if other == pane || !validPane(other) {
+		t.Fatalf("private fixture panes: %q, %q", pane, other)
+	}
+	if _, err := client.EnsureServerID(t.Context(), server.Socket); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := client.ProbeBinding(t.Context(), ports.PaneRef{Server: server.Socket, PaneID: pane})
+	if err != nil || fresh.State != core.EndpointProbeLive {
+		t.Fatalf("fixture probe = %+v, %v", fresh, err)
+	}
+	identity := core.Identity{ID: "identity", Name: "member", CanonicalName: "member"}
+	binding := core.Binding{ID: "binding", IdentityID: identity.ID, Server: fresh.Server,
+		PaneID: pane, PanePID: fresh.Panes[0].PID, PaneIncarnation: fresh.Panes[0].Incarnation}
+	if published, err := client.PublishBinding(t.Context(), binding, identity); !published || err != nil {
+		t.Fatalf("fixture marker = %t, %v", published, err)
+	}
+	const absent = "%99999999"
+	probe, err := client.ProbeBindings(t.Context(), fresh.Server, []string{absent, pane, pane})
+	if err != nil || probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 ||
+		probe.Panes[0].ID != pane || probe.Panes[0].Incarnation == nil {
+		t.Fatalf("scoped inventory = %+v, %v", probe, err)
+	}
+	if got, _ := core.EvaluateBinding(identity, &binding, probe); got != core.BindingActive {
+		t.Fatalf("scoped marker and start prove %v", got)
+	}
+	probe, err = client.ProbeBindings(t.Context(), fresh.Server, []string{absent})
+	if err != nil || probe.State != core.EndpointProbeLive || probe.Server != fresh.Server || len(probe.Panes) != 0 {
+		t.Fatalf("all selected panes absent = %+v, %v", probe, err)
+	}
+	binding.PaneID = absent
+	if got, _ := core.EvaluateBinding(identity, &binding, probe); got != core.BindingEndpointLost {
+		t.Fatalf("complete absence proves %v", got)
+	}
+}
+
+func TestProbeBindingsKeepsIncompleteInventoryUnknown(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "private.sock")
+	pid := strconv.Itoa(os.Getpid())
+	recorded := core.ServerEvidence{Host: "tmux", Socket: socket, ID: testServerID, PID: uint64(os.Getpid()), StartTime: "100"}
+	row := strings.Join([]string{socket, testServerID, pid, "100", "%7", pid, ""}, "\t") + "\n"
+	for _, tc := range []struct {
+		name, text string
+		paneIDs    []string
+		calls      int
+	}{
+		{"malformed selected pane", "invalid\n", []string{"%7"}, 1},
+		{"unrequested row", row, []string{"%8"}, 1},
+		{"conflicting linked rows", row + strings.Replace(row, "\t%7\t"+pid, "\t%7\t89", 1), []string{"%7"}, 1},
+		{"missing process evidence", row + row, []string{"%7"}, 2},
+		{"invalid scope", "", []string{"%7", "%8,1"}, 0},
+		{"oversized scope", "", make([]string, bindingScopeLimit+1), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			client := Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				calls++
+				if calls == 1 && spec.Path == "/fixture/tmux" {
+					if strings.Join(spec.Args[:7], " ") != "-u -S "+socket+" list-panes -a -f #{==:#{pane_id},"+tc.paneIDs[0]+"}" {
+						t.Fatalf("inventory args = %q", spec.Args)
+					}
+					return ports.Bounded{Stdout: []byte(tc.text)}, nil
+				}
+				if spec.Path == "/bin/ps" {
+					return ports.Bounded{ExitCode: 1}, nil
+				}
+				t.Fatalf("unexpected probe %s %q", spec.Path, spec.Args)
+				return ports.Bounded{}, nil
+			})}
+			got, err := client.ProbeBindings(t.Context(), recorded, tc.paneIDs)
+			if err != nil || got.State != core.EndpointProbeUnknown || calls != tc.calls {
+				t.Fatalf("incomplete probe = %+v, %v with %d calls, want %d", got, err, calls, tc.calls)
+			}
+		})
 	}
 }
