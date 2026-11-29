@@ -992,7 +992,9 @@ both runtimes after receiving sync was added.
   hooks, allowance state, AGY settings links, and no writes or database.
   The in-memory native settings plan preserves untouched bytes, opaque numbers
   and reversible insertions. Fake-only native writes verify Claude, Codex and
-  AGY add/remove bytes. Provider settings mutations remain gated pending approval.
+  AGY add/remove bytes. Fixture-only staged `setup::publication::apply` proves
+  a byte CAS, AGY link pinning and native recoverable backups. Production
+  provider settings mutations remain gated pending approval.
 - [ ] Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.

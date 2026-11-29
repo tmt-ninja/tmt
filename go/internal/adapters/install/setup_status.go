@@ -119,32 +119,37 @@ func setupStatusRow(root home.Root, userHome string, provider guidanceProvider, 
 }
 
 func readSetupSettings(provider guidanceProvider) ([]byte, error) {
+	body, _, err := readSetupSettingsEvidence(provider)
+	return body, err
+}
+
+func readSetupSettingsEvidence(provider guidanceProvider) ([]byte, string, error) {
 	path := provider.settings
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		link, err := os.Readlink(path)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if provider.agent != "agy" {
-			return nil, fmt.Errorf("Provider settings %s is a symlink to %s; TMT will not follow or replace it. Edit the target manually to add or remove TMT hooks, preserving your other settings; relative targets are relative to the link directory. Review the target and make a byte-exact backup before editing.", path, link)
+			return nil, "", fmt.Errorf("Provider settings %s is a symlink to %s; TMT will not follow or replace it. Edit the target manually to add or remove TMT hooks, preserving your other settings; relative targets are relative to the link directory. Review the target and make a byte-exact backup before editing.", path, link)
 		}
 		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil {
-			return nil, fmt.Errorf("Provider settings %s is a symlink to %s, which could not be resolved: %w", path, link, err)
+			return nil, "", fmt.Errorf("Provider settings %s is a symlink to %s, which could not be resolved: %w", path, link, err)
 		}
 		if info, err := os.Lstat(resolved); err != nil || !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) {
-			return nil, fmt.Errorf("Provider settings %s resolves to %s, which must be a regular file owned by the current user.", path, resolved)
+			return nil, "", fmt.Errorf("Provider settings %s resolves to %s, which must be a regular file owned by the current user.", path, resolved)
 		}
 		path = resolved
 	}
 	body, err := readSetupInput(path, setupSettingsLimit)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !utf8.Valid(body) {
-		return nil, errors.New("Provider settings must be UTF-8 JSON.")
+		return nil, "", errors.New("Provider settings must be UTF-8 JSON.")
 	}
-	return body, nil
+	return body, path, nil
 }
 
 func readSetupInput(path string, limit int) ([]byte, error) {

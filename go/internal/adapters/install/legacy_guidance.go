@@ -52,12 +52,8 @@ func backupLegacyGuidance(path string) (string, error) {
 	if err := os.MkdirAll(directory, 0755); err != nil {
 		return "", err
 	}
-	var id [16]byte
-	rand.Read(id[:])
-	id[6] = id[6]&0x0f | 0x40
-	id[8] = id[8]&0x3f | 0x80
-	backup := filepath.Join(directory, fmt.Sprintf("%s.backup-%d-%x-%x-%x-%x-%x",
-		filepath.Base(path), time.Now().UnixMilli(), id[:4], id[4:6], id[6:8], id[8:10], id[10:]))
+	backup := filepath.Join(directory, fmt.Sprintf("%s.backup-%d-%s",
+		filepath.Base(path), time.Now().UnixMilli(), installUUID()))
 	if _, err := os.Lstat(backup); err == nil {
 		return "", errors.New("Skill backup path is occupied.")
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -67,4 +63,12 @@ func backupLegacyGuidance(path string) (string, error) {
 		return "", err
 	}
 	return backup, nil
+}
+
+func installUUID() string {
+	var id [16]byte
+	rand.Read(id[:])
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
