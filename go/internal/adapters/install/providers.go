@@ -53,9 +53,10 @@ func providerGuidanceTargets(userHome, cwd string, getenv func(string) string) (
 	claude := providerHome("CLAUDE_CONFIG_DIR", ".claude")
 	codex := filepath.Join(userHome, ".codex")
 	agents := filepath.Join(userHome, ".agents")
+	codexHome := providerHome("CODEX_HOME", ".codex")
 	codexConfigs := []string{codex}
-	if configured := providerHome("CODEX_HOME", ".codex"); configured != agents && configured != codex {
-		codexConfigs = append(codexConfigs, configured)
+	if codexHome != agents && codexHome != codex {
+		codexConfigs = append(codexConfigs, codexHome)
 	}
 	gemini := filepath.Join(userHome, ".gemini")
 	agy := filepath.Join(gemini, "config")
@@ -76,14 +77,16 @@ func providerGuidanceTargets(userHome, cwd string, getenv func(string) string) (
 	}
 	shared := filepath.Join(agents, "skills")
 	return []guidanceProvider{
-		{guidanceTarget{"claude", filepath.Join(claude, "skills")}, []string{claude}},
-		{guidanceTarget{"codex", shared}, codexConfigs},
-		{guidanceTarget{"gemini", shared}, []string{gemini}},
-		{guidanceTarget{"agy", filepath.Join(agy, "skills")}, agyConfigs},
-		{guidanceTarget{"pi", filepath.Join(pi, "skills")}, []string{pi}},
-		{guidanceTarget{"opencode", shared}, []string{openCode}},
-		{guidanceTarget{"muse", shared}, []string{filepath.Join(userHome, ".config", "muse")}},
-		{guidanceTarget{"cursor-agent", shared}, nil},
+		{guidanceTarget{agent: "claude", directory: filepath.Join(claude, "skills")}, []string{claude}},
+		{guidanceTarget{agent: "codex", directory: shared, formerDirectories: []string{
+			filepath.Join(codexHome, "skills"), filepath.Join(codex, "skills"),
+		}}, codexConfigs},
+		{guidanceTarget{agent: "gemini", directory: shared}, []string{gemini}},
+		{guidanceTarget{agent: "agy", directory: filepath.Join(agy, "skills")}, agyConfigs},
+		{guidanceTarget{agent: "pi", directory: filepath.Join(pi, "skills")}, []string{pi}},
+		{guidanceTarget{agent: "opencode", directory: shared}, []string{openCode}},
+		{guidanceTarget{agent: "muse", directory: shared}, []string{filepath.Join(userHome, ".config", "muse")}},
+		{guidanceTarget{agent: "cursor-agent", directory: shared}, nil},
 	}, shared
 }
 

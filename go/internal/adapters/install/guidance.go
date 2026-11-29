@@ -50,8 +50,9 @@ func InstallGuidance(root home.Root, directory string) (GuidanceReport, error) {
 }
 
 type guidanceTarget struct {
-	agent     string
-	directory string
+	agent             string
+	directory         string
+	formerDirectories []string
 }
 
 type checkedGuidanceTarget struct {
@@ -145,13 +146,9 @@ func publishGuidance(root home.Root, selected []guidanceTarget) (report Guidance
 	if err != nil {
 		return report, err
 	}
-	for _, directory := range directories {
-		if _, err := os.Lstat(filepath.Join(directory.actual, "tmux-team")); err == nil {
-			return report, fmt.Errorf("Unmanaged or modified former skill targets were preserved: %s",
-				filepath.Join(directory.directory, "tmux-team"))
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return report, err
-		}
+	intent, err = retireFormerGuidance(state, home.Root{Dir: global}, source, generation, intent, directories, &report)
+	if err != nil {
+		return report, err
 	}
 	if err := rememberGuideIntent(state, intent, targets); err != nil {
 		return report, err
@@ -178,9 +175,15 @@ func publishGuidanceDirectory(report *GuidanceReport, directory checkedGuidanceT
 			return err
 		}
 		target := filepath.Join(directory.directory, name)
-		changed, err := publishGuide(destination, name, filepath.Join(generation, name))
+		changed, err := publishGuide(destination, name, filepath.Join(generation, name), true)
 		if err != nil {
 			return fmt.Errorf("Could not publish skill at %s: %w", target, err)
+		}
+		if prior := slices.IndexFunc(report.Installed, func(item GuidePublication) bool {
+			return item.Agent == "" && item.Target == target
+		}); prior >= 0 {
+			changed = changed || report.Installed[prior].Changed
+			report.Installed = slices.Delete(report.Installed, prior, prior+1)
 		}
 		report.Installed = append(report.Installed, GuidePublication{
 			Skill: name, Target: target, Changed: changed, Agent: directory.agent,
@@ -256,9 +259,16 @@ func readGuideIntent(dir *os.File) ([]string, error) {
 }
 
 func rememberGuideIntent(state *os.Root, existing, targets []string) error {
+	return writeGuideIntent(state, existing, mergedGuideIntent(existing, targets))
+}
+
+func mergedGuideIntent(existing, targets []string) []string {
 	retained := append(slices.Clone(existing), targets...)
 	slices.Sort(retained)
-	retained = slices.Compact(retained)
+	return slices.Compact(retained)
+}
+
+func writeGuideIntent(state *os.Root, existing, retained []string) error {
 	if slices.Equal(existing, retained) {
 		return nil
 	}
@@ -279,7 +289,7 @@ func rememberGuideIntent(state *os.Root, existing, targets []string) error {
 	return state.Rename(stage, intentName)
 }
 
-func publishGuide(directory *os.Root, name, source string) (bool, error) {
+func publishGuide(directory *os.Root, name, source string, replaceDirectory bool) (bool, error) {
 	if current, err := directory.Readlink(name); err == nil && current == source {
 		return false, nil
 	}
@@ -292,7 +302,7 @@ func publishGuide(directory *os.Root, name, source string) (bool, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
-	if err == nil && info.IsDir() {
+	if err == nil && info.IsDir() && replaceDirectory {
 		if err := directory.RemoveAll(name); err != nil {
 			return false, err
 		}

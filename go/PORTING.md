@@ -906,6 +906,9 @@ both runtimes after receiving sync was added.
   and the repeated no-op assertion. The native-compatible build publishes both
   exact main Rust entry bodies. Provider guidance selection matches native
   `all_install_deduplicates_shared_targets_but_reports_stable_provider_order`
-  and keeps shared directory detection neutral. Former-name retirement,
-  legacy backups, Claude picker diagnostics, Pi extension and Herdr remain open. Installer refuses a target that resolves to a file.
+  and keeps shared directory detection neutral. Former-name retirement ports
+  `skill_installation::retired::replace` and `SkillAssets::owns_retired`.
+  It maps to native `install_replaces_verified_old_names_in_selected_and_registered_custom_roots`
+  and `prior_framed_bundles_require_the_complete_unchanged_inventory`.
+  Legacy backups, Claude picker diagnostics, Pi extension and Herdr remain open. Installer refuses a target that resolves to a file.
   Its experiment scope is the Go executable and Go home.

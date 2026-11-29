@@ -3,7 +3,10 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -297,4 +300,103 @@ func normalizedInstallTargets(t *testing.T, body []byte, world string) []install
 		report.Installed[i].Target = relative
 	}
 	return report.Installed
+}
+
+func TestInstallRetiresOnlyProvenFormerGuidanceInSelectedAndRegisteredRoots(t *testing.T) {
+	setup := func(t *testing.T, world, root string) (string, string) {
+		t.Helper()
+		body := []byte("---\nname: tmux-team\n---\nEarlier managed guidance.\n")
+		source := filepath.Join(root, "skill-assets", fmt.Sprintf("%x", sha256.Sum256(body)), "tmux-team")
+		if err := os.MkdirAll(source, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(source, "SKILL.md"), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		target, custom := filepath.Join(world, "selected"), filepath.Join(world, "registered")
+		var old []string
+		for _, dir := range []string{custom, target} {
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(dir, "tmux-team")
+			if err := os.Symlink(source, link); err != nil {
+				t.Fatal(err)
+			}
+			old = append(old, link)
+		}
+		registry, err := json.Marshal(map[string]any{"version": 1, "targets": old})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "skill-installations.json"), registry, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return target, custom
+	}
+	verify := func(t *testing.T, world, root, target, custom string, body []byte) []install.GuidePublication {
+		t.Helper()
+		for _, dir := range []string{custom, target} {
+			old := filepath.Join(dir, "tmux-team")
+			if _, err := os.Lstat(old); !os.IsNotExist(err) {
+				t.Fatalf("former entry remains: %s: %v", old, err)
+			}
+		}
+		registry, err := os.ReadFile(filepath.Join(root, "skill-installations.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Version int
+			Targets []string
+		}
+		want := []string{filepath.Join(custom, "tmt"), filepath.Join(target, "tmt"), filepath.Join(target, "tmt-inbox")}
+		if err := json.Unmarshal(registry, &got); err != nil || got.Version != 1 || !reflect.DeepEqual(got.Targets, want) {
+			t.Fatalf("intent = %s, want %v (%v)", registry, want, err)
+		}
+		return normalizedInstallTargets(t, body, world)
+	}
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	root := filepath.Join(world, "go-state")
+	t.Setenv(flavor.EnvHome, root)
+	target, custom := setup(t, world, root)
+	var stdout, stderr bytes.Buffer
+	if status := systemApplication().run(t.Context(), []string{"install", "--dir", target, "--json"}, &stdout, &stderr); status != 0 {
+		t.Fatalf("Go retirement: %d %s %s", status, &stdout, &stderr)
+	}
+	report := verify(t, world, root, target, custom, stdout.Bytes())
+	want := []install.GuidePublication{
+		{Skill: "tmt", Target: "registered/tmt", Changed: true},
+		{Skill: "tmt", Target: "selected/tmt", Changed: true},
+		{Skill: "tmt-inbox", Target: "selected/tmt-inbox", Changed: true},
+	}
+	if !reflect.DeepEqual(report, want) {
+		t.Fatalf("replacement report = %+v; want %+v", report, want)
+	}
+
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
+		nativeWorld := t.TempDir()
+		nativeEnv := installProviderFixture(t, nativeWorld)
+		nativeRoot := nativeEnv["TMT_HOME"]
+		nativeTarget, nativeCustom := setup(t, nativeWorld, nativeRoot)
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, native, "install", "--dir", nativeTarget, "--json")
+		cmd.Dir = nativeWorld
+		cmd.Env = tmuxtest.GuardEnv()
+		for key, value := range nativeEnv {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+		body, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("native retirement: %v %s", err, body)
+		}
+		if nativeReport := verify(t, nativeWorld, nativeRoot, nativeTarget, nativeCustom, body); !reflect.DeepEqual(report, nativeReport) {
+			t.Fatalf("retirement reports differ: Go %+v, native %+v", report, nativeReport)
+		}
+	}
 }

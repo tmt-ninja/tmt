@@ -1,6 +1,8 @@
 package install
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,5 +91,70 @@ func TestInstallGuidancePreservesExistingBinaryAndBinaryLink(t *testing.T) {
 		if _, err := os.Lstat(root.Dir); !os.IsNotExist(err) {
 			t.Fatalf("refused target created state: %v", err)
 		}
+	}
+}
+
+func TestInstallRetirementPreservesChangedFormerAndForeignSuccessor(t *testing.T) {
+	for _, scenario := range []string{"changed former bytes", "unmanaged former directory", "foreign successor"} {
+		t.Run(scenario, func(t *testing.T) {
+			world := t.TempDir()
+			root := home.Root{Dir: filepath.Join(world, "state")}
+			target := filepath.Join(world, "fake-claude-home", "skills")
+			body := []byte("prior managed guidance\n")
+			source := filepath.Join(root.Dir, "skill-assets", fmt.Sprintf("%x", sha256.Sum256(body)), "tmux-team")
+			if err := os.MkdirAll(source, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(target, 0700); err != nil {
+				t.Fatal(err)
+			}
+			former := filepath.Join(target, "tmux-team")
+			main := filepath.Join(target, "tmt")
+			if scenario == "unmanaged former directory" {
+				if err := os.Mkdir(former, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(former, "SKILL.md"), body, 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Symlink(source, former); err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "changed former bytes":
+				body = []byte("user edits\n")
+			case "foreign successor":
+				if err := os.Mkdir(main, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(main, "SKILL.md"), []byte("keep this\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(source, "SKILL.md"), body, 0600); err != nil {
+				t.Fatal(err)
+			}
+			report, err := InstallGuidance(root, target)
+			if err == nil || !strings.Contains(err.Error(), "former skill targets were preserved") || len(report.Installed) != 0 {
+				t.Fatalf("expected retirement refusal, report %+v, error %v", report, err)
+			}
+			if scenario == "unmanaged former directory" {
+				if data, err := os.ReadFile(filepath.Join(former, "SKILL.md")); err != nil || string(data) != string(body) {
+					t.Fatalf("unmanaged former guidance changed: %q (%v)", data, err)
+				}
+			} else if link, err := os.Readlink(former); err != nil || link != source {
+				t.Fatalf("former link changed: %s (%v)", link, err)
+			}
+			if scenario == "foreign successor" {
+				if data, err := os.ReadFile(filepath.Join(main, "SKILL.md")); err != nil || string(data) != "keep this\n" {
+					t.Fatalf("foreign guidance was replaced: %q (%v)", data, err)
+				}
+			} else if _, err := os.Lstat(main); !os.IsNotExist(err) {
+				t.Fatalf("changed former source created a successor: %v", err)
+			}
+			if _, err := os.Lstat(filepath.Join(target, "tmt-inbox")); !os.IsNotExist(err) {
+				t.Fatalf("refused retirement added sibling guidance: %v", err)
+			}
+		})
 	}
 }
