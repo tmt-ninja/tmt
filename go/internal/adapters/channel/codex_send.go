@@ -26,6 +26,24 @@ type CodexDelivery struct {
 	Build    string
 }
 
+// CodexEnrolled reports whether the binding has a readable channel record.
+// SendCodex independently verifies the record and live delivery evidence.
+func CodexEnrolled(root home.Root, id core.BindingID) (bool, error) {
+	dir, err := openCodexDir(root, false)
+	if errors.Is(err, errNoChannelDirectory) || errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, ErrEnrollment
+	}
+	defer dir.close()
+	record, err := dir.readCodex(string(id))
+	if err != nil {
+		return false, ErrEnrollment
+	}
+	return record != nil, nil
+}
+
 // SendCodex consumes one queue attempt for an already-claimed delivery.
 // Unsupported permits only the independent pane-level paste guard.
 func SendCodex(ctx context.Context, runner ports.Process, in CodexDelivery) SendResult {

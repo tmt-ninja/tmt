@@ -36,6 +36,7 @@ const (
 	Alive
 	Suspended
 	Gone
+	UnreapedZombie
 )
 
 type Observation struct {
@@ -76,7 +77,7 @@ type nativeProcessReader interface {
 	NativeProcessStarts(ctx context.Context, pids []int) ([]sys.ProcessStart, bool)
 }
 
-func (o Observer) nativeStarts(ctx context.Context, pids []int) ([]Observation, bool) {
+func (o Observer) nativeStarts(ctx context.Context, pids []int, owned bool) ([]Observation, bool) {
 	reader, ok := o.Process.(nativeProcessReader)
 	if !ok {
 		return nil, false
@@ -98,7 +99,7 @@ func (o Observer) nativeStarts(ctx context.Context, pids []int) ([]Observation, 
 		if date.Year() < 1000 || date.Year() > 9999 {
 			continue
 		}
-		result[i] = processObservation(pids[i], date.Format("Mon Jan 2 15:04:05 2006"), string(start.State))
+		result[i] = processObservation(pids[i], date.Format("Mon Jan 2 15:04:05 2006"), string(start.State), owned)
 	}
 	return result, true
 }
@@ -106,10 +107,24 @@ func (o Observer) nativeStarts(ctx context.Context, pids []int) ([]Observation, 
 // Observe prefers a native start-time read and falls back to bounded ps.
 // Both produce the same second-resolution UTC token.
 func (o Observer) Observe(ctx context.Context, pid int) (Observation, error) {
+	return o.observe(ctx, pid, false)
+}
+
+// ObserveOwnedChild samples the exact process returned by starting an
+// interactive command. The caller must retain ownership and defer Wait until
+// after this observation. Only the unreaped child can supply exit evidence.
+func (o Observer) ObserveOwnedChild(ctx context.Context, child *os.Process) (Observation, error) {
+	if child == nil {
+		return Observation{}, nil
+	}
+	return o.observe(ctx, child.Pid, true)
+}
+
+func (o Observer) observe(ctx context.Context, pid int, owned bool) (Observation, error) {
 	if !validPID(pid) {
 		return Observation{}, nil
 	}
-	if starts, ok := o.nativeStarts(ctx, []int{pid}); ok {
+	if starts, ok := o.nativeStarts(ctx, []int{pid}, owned); ok {
 		return starts[0], nil
 	}
 	got, err := o.queryPS(ctx, probeLimit, "-p", strconv.Itoa(pid), "-o", "lstart=", "-o", "stat=")
@@ -122,7 +137,7 @@ func (o Observer) Observe(ctx context.Context, pid int) (Observation, error) {
 		}
 		return Observation{}, nil
 	}
-	return parse(pid, got.Stdout), nil
+	return parse(pid, got.Stdout, owned), nil
 }
 
 func (o Observer) queryPS(ctx context.Context, limit int, args ...string) (ports.Bounded, error) {
@@ -156,7 +171,7 @@ func validPID(pid int) bool {
 	return pid > 0 && pid <= math.MaxInt32
 }
 
-func parse(pid int, output []byte) Observation {
+func parse(pid int, output []byte, owned bool) Observation {
 	if !validPID(pid) || len(output) > probeLimit || !utf8.Valid(output) {
 		return Observation{}
 	}
@@ -164,18 +179,24 @@ func parse(pid int, output []byte) Observation {
 	if len(fields) != 6 || !validStart(fields[:5]) {
 		return Observation{}
 	}
-	return processObservation(pid, strings.Join(fields[:5], " "), fields[5])
+	return processObservation(pid, strings.Join(fields[:5], " "), fields[5], owned)
 }
 
-func processObservation(pid int, stamp, state string) Observation {
-	if strings.ContainsRune("ZXx", rune(state[0])) || strings.ContainsRune(state[1:], 'E') {
+func processObservation(pid int, stamp, state string, owned bool) Observation {
+	if strings.ContainsRune("Xx", rune(state[0])) {
 		return Observation{State: Gone}
 	}
 	var observed State
-	switch state[0] {
-	case 'T', 't':
+	switch {
+	case state[0] == 'Z' || strings.ContainsRune(state[1:], 'E'):
+		if owned {
+			observed = UnreapedZombie
+			break
+		}
+		return Observation{State: Gone}
+	case strings.ContainsRune("Tt", rune(state[0])):
 		observed = Suspended
-	case 'R', 'S', 'I', 'D', 'U':
+	case strings.ContainsRune("RSIDU", rune(state[0])):
 		observed = Alive
 	default:
 		return Observation{}

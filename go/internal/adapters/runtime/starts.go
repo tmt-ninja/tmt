@@ -27,7 +27,7 @@ func (o Observer) ObserveStarts(ctx context.Context, pids []int) (map[int]Incarn
 		}
 	}
 	starts := make(map[int]Incarnation, len(unique))
-	if observations, ok := o.nativeStarts(ctx, unique); ok {
+	if observations, ok := o.nativeStarts(ctx, unique, false); ok {
 		for i, observed := range observations {
 			if observed.State == Alive || observed.State == Suspended {
 				starts[unique[i]] = observed.Incarnation
@@ -54,7 +54,7 @@ func (o Observer) ObserveStarts(ctx context.Context, pids []int) (map[int]Incarn
 			return nil, errors.New("invalid process observation batch")
 		}
 		reported[pid] = true
-		observed := parse(pid, []byte(data))
+		observed := parse(pid, []byte(data), false)
 		if observed.State == Alive || observed.State == Suspended {
 			starts[pid] = observed.Incarnation
 		}

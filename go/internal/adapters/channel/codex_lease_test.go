@@ -44,6 +44,9 @@ func TestCodexFreshLeasePinsOriginalChildAndThreadAfterAdmission(t *testing.T) {
 				t.Fatalf("test launcher incarnation = %+v, %v", start, err)
 			}
 			in.LaunchOwner = core.ProcessIncarnation{PID: uint64(os.Getpid()), StartIdentity: start.Incarnation.Start}
+			if enrolled, err := CodexEnrolled(in.Root, in.Binding.ID); err != nil || enrolled {
+				t.Fatalf("missing enrollment = %t, %v", enrolled, err)
+			}
 			selected := fixtureOwnedCodexEndpoint(t, in.Root.Dir, mode)
 			resume := ""
 			if mode != "fresh" {
@@ -84,6 +87,9 @@ func TestCodexFreshLeasePinsOriginalChildAndThreadAfterAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = supervisor.Close() })
+			if enrolled, err := CodexEnrolled(in.Root, in.Binding.ID); err != nil || !enrolled {
+				t.Fatalf("pending enrollment = %t, %v", enrolled, err)
+			}
 			lease := supervisor.lease
 			dir, err := openCodexDir(in.Root, false)
 			if err != nil {
