@@ -242,11 +242,11 @@ pub(in crate::board) fn paint_activity(frame: &mut Frame, app: &App, rules: Rect
                     .iter()
                     .find(|member| Some(&member.identity_id) == state.selected.as_ref())
             });
-        effective(frame, app, snapshot, member, details);
+        paint_effective_fields(frame, app, snapshot, member, details);
     }
 }
 
-fn effective(
+fn paint_effective_fields(
     frame: &mut Frame,
     app: &App,
     snapshot: &Snapshot,

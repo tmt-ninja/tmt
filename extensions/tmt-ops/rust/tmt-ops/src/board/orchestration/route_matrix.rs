@@ -24,7 +24,7 @@ pub(in crate::board) struct Selection {
     pub expanded: bool,
     pub header: Option<Header>,
     narrow: std::cell::Cell<bool>,
-    scope: Option<Scope>,
+    scope: Option<MatrixScope>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,27 +34,26 @@ pub(in crate::board) enum Header {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Scope {
+pub enum MatrixScope {
     Squad(String),
     Leads,
 }
 
-fn scopes(app: &App) -> Vec<(Scope, String)> {
+fn scopes(app: &App) -> Vec<(MatrixScope, String)> {
     let mut result = Vec::new();
     if let Some(workspace) = app.workspace_snapshot() {
-        result.extend(
-            workspace
-                .roster
-                .squads
-                .iter()
-                .map(|squad| (Scope::Squad(squad.room_id.clone()), squad.name.clone())),
-        );
+        result.extend(workspace.roster.squads.iter().map(|squad| {
+            (
+                MatrixScope::Squad(squad.room_id.clone()),
+                squad.name.clone(),
+            )
+        }));
     }
-    result.push((Scope::Leads, "Leads".into()));
+    result.push((MatrixScope::Leads, "Leads".into()));
     result
 }
 
-fn scope(app: &App) -> Option<(Scope, String)> {
+fn scope(app: &App) -> Option<(MatrixScope, String)> {
     let choices = scopes(app);
     let picked = app.orchestration.matrix.scope.as_ref();
     let roster = app.workspace_snapshot().map(|workspace| &workspace.roster);
@@ -67,7 +66,7 @@ fn scope(app: &App) -> Option<(Scope, String)> {
         .find(|(scope, _)| Some(scope) == picked)
         .or_else(|| {
             choices.iter().find(|(scope, _)| {
-                let Scope::Squad(room) = scope else {
+                let MatrixScope::Squad(room) = scope else {
                     return false;
                 };
                 roster
@@ -90,7 +89,7 @@ pub(super) fn members<'a>(app: &App, snapshot: &'a Snapshot) -> Vec<&'a Member> 
         return snapshot.document.members.iter().collect();
     };
     let ids = match scope {
-        Scope::Squad(room) => app
+        MatrixScope::Squad(room) => app
             .workspace_snapshot()
             .and_then(|workspace| {
                 workspace
@@ -100,7 +99,7 @@ pub(super) fn members<'a>(app: &App, snapshot: &'a Snapshot) -> Vec<&'a Member> 
                     .find(|squad| squad.room_id == room)
             })
             .map(|squad| &squad.members),
-        Scope::Leads => snapshot.sending.leads.as_ref(),
+        MatrixScope::Leads => snapshot.sending.leads.as_ref(),
     };
     snapshot
         .document
@@ -1055,7 +1054,7 @@ impl App {
         self.matrix_menu("Show routes for".into(), entries, index)
     }
 
-    pub(in crate::board) fn matrix_pick(&mut self, scope: Scope) -> Effect {
+    pub(in crate::board) fn matrix_pick(&mut self, scope: MatrixScope) -> Effect {
         if !scopes(self).iter().any(|(option, _)| *option == scope) {
             return self.say("That route view is unavailable.");
         }

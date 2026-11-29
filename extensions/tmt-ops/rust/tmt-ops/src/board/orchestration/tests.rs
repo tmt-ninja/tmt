@@ -1233,7 +1233,7 @@ pub(in crate::board) mod captures {
     pub(in crate::board) fn route_case(scene: &str, look: crate::look::Look, width: u16) -> App {
         use super::super::{
             Control, Section,
-            route_matrix::{Header, Scope},
+            route_matrix::{Header, MatrixScope},
         };
         let mut app = case("orchestration-loading", look);
         app.orchestration.section = Section::Talks;
@@ -1306,7 +1306,7 @@ pub(in crate::board) mod captures {
                 }
             }
             "activity-matrix-leads" => {
-                app.matrix_pick(Scope::Leads);
+                app.matrix_pick(MatrixScope::Leads);
             }
             "activity-matrix-layer" => app.orchestration.plan_selection = Some(NIGHT.into()),
             "activity-matrix-plan-preview" => {
