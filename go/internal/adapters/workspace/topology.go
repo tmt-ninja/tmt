@@ -1,0 +1,199 @@
+package workspace
+
+import (
+	"context"
+	"errors"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+)
+
+var errWorkspaceTopology = errors.New("Inconsistent tmux workspace topology.")
+
+// ObserveSnapshot rechecks the recorded server before querying its socket,
+// then binds the observed topology and optional identity data to native starts.
+func ObserveSnapshot(ctx context.Context, root home.Root, previous SnapshotServer, client tmux.Client) (Snapshot, error) {
+	if previous.Process.PID > math.MaxInt32 {
+		return Snapshot{}, ErrCaptureServerNotCurrent
+	}
+	process := runtime.Observer{Process: client.Process}
+	recordedPID := int(previous.Process.PID)
+	before, err := process.ObserveStarts(ctx, []int{recordedPID})
+	if err != nil || before[recordedPID].Start != previous.Process.StartIdentity {
+		return Snapshot{}, ErrCaptureServerNotCurrent
+	}
+	topology, err := client.WorkspaceTopology(ctx, previous.Socket)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if topology.Server.PID != previous.Process.PID {
+		return Snapshot{}, ErrCaptureServerChanged
+	}
+	snapshot, panes, err := assembleTopology(topology)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	pids := []int{recordedPID}
+	seen := map[int]bool{recordedPID: true}
+	for _, pane := range snapshot.Panes {
+		pid := int(panes[pane.ID].Pane.PID)
+		if !seen[pid] {
+			pids = append(pids, pid)
+			seen[pid] = true
+		}
+	}
+	starts := make(map[int]runtime.Incarnation, len(pids))
+	for batch := range slices.Chunk(pids, 257) {
+		observed, err := process.ObserveStarts(ctx, batch)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		for pid, start := range observed {
+			starts[pid] = start
+		}
+	}
+	observed := starts[recordedPID]
+	if observed.Start == "" {
+		return Snapshot{}, errors.New("Workspace server process start could not be observed.")
+	}
+	snapshot.Server.Process = core.ProcessIncarnation{PID: uint64(observed.PID), StartIdentity: observed.Start}
+	if !sameSnapshotServer(snapshot.Server, previous) {
+		return Snapshot{}, ErrCaptureServerChanged
+	}
+
+	rows, err := storage.ReadWorkspaceSocket(ctx, root, previous.Socket)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	bindings := make(map[core.BindingID]storage.WorkspaceIdentity, len(rows))
+	for _, row := range rows {
+		if row.Binding != nil {
+			bindings[row.Binding.ID] = row
+		}
+	}
+	for i := range snapshot.Panes {
+		pane := &snapshot.Panes[i]
+		evidence := panes[pane.ID].Pane
+		pane.Identity = snapshotIdentity(topology.Server, evidence, starts[int(evidence.PID)], bindings)
+	}
+	snapshot.CapturedAtMs = uint64(time.Now().UnixMilli())
+	return snapshot, ctx.Err()
+}
+
+func snapshotIdentity(server core.ServerEvidence, evidence core.PaneObservation, start runtime.Incarnation, bindings map[core.BindingID]storage.WorkspaceIdentity) *SnapshotIdentity {
+	marker := evidence.Marker
+	if marker == nil || server.ID == "" || start.PID != int(evidence.PID) || start.Start == "" {
+		return nil
+	}
+	record := bindings[marker.BindingID]
+	binding := record.Binding
+	if binding == nil || binding.IdentityID != record.Identity.ID || binding.Server != server || binding.PaneID != evidence.ID ||
+		binding.PanePID != evidence.PID || binding.PaneIncarnation == nil || *binding.PaneIncarnation != start.Start ||
+		binding.Marker(record.Identity) != *marker {
+		return nil
+	}
+	identity := &SnapshotIdentity{
+		ID: string(record.Identity.ID), Name: string(record.Identity.Name), Lifetime: string(record.Identity.Lifetime),
+		Binding: string(binding.ID), Channel: record.Channel,
+	}
+	if remembered := record.Remembered; remembered != nil {
+		harness, mode := string(remembered.Driver), string(remembered.Mode)
+		identity.Harness, identity.Mode = &harness, &mode
+		identity.Session = &remembered.ProviderSession
+	} else if record.PreferredDriver != nil {
+		harness := string(*record.PreferredDriver)
+		identity.Harness = &harness
+	}
+	return identity
+}
+
+func assembleTopology(topology tmux.WorkspaceTopology) (Snapshot, map[string]tmux.WorkspaceTopologyRow, error) {
+	snapshot := Snapshot{Server: SnapshotServer{Socket: topology.Server.Socket}}
+	if id := topology.Server.ID; id != "" {
+		snapshot.Server.ID = &id
+	}
+	sessions := make(map[string]*SnapshotSession)
+	sessionLinks := make(map[string]map[uint64]SnapshotLink)
+	windows := make(map[string]SnapshotWindow)
+	panes := make(map[string]tmux.WorkspaceTopologyRow)
+	for _, row := range topology.Rows {
+		session := sessions[row.SessionID]
+		if session == nil {
+			session = &SnapshotSession{ID: row.SessionID, Name: row.SessionName}
+			sessions[row.SessionID] = session
+			sessionLinks[row.SessionID] = make(map[uint64]SnapshotLink)
+		}
+		links := sessionLinks[row.SessionID]
+		link := SnapshotLink{Index: row.WindowIndex, Window: row.WindowID, Active: row.WindowActive}
+		if prior, found := links[link.Index]; session.Name != row.SessionName || found && prior != link {
+			return Snapshot{}, nil, errWorkspaceTopology
+		}
+		links[link.Index] = link
+
+		window := SnapshotWindow{ID: row.WindowID, Name: row.WindowName, Layout: row.Layout,
+			VisibleLayout: row.VisibleLayout, Width: row.WindowWidth, Height: row.WindowHeight}
+		if prior, found := windows[window.ID]; found {
+			window.ActivePane = prior.ActivePane
+			if window != prior {
+				return Snapshot{}, nil, errWorkspaceTopology
+			}
+		}
+		if row.PaneActive {
+			if window.ActivePane != "" && window.ActivePane != row.Pane.ID {
+				return Snapshot{}, nil, errWorkspaceTopology
+			}
+			window.ActivePane = row.Pane.ID
+		}
+		windows[window.ID] = window
+
+		if prior, found := panes[row.Pane.ID]; found &&
+			(snapshotPane(prior) != snapshotPane(row) || prior.Pane.PID != row.Pane.PID ||
+				prior.BindingJSON != row.BindingJSON || prior.Command != row.Command || prior.TTY != row.TTY) {
+			return Snapshot{}, nil, errWorkspaceTopology
+		}
+		panes[row.Pane.ID] = row
+		if len(panes) > maxPanes || len(windows) > maxPanes || len(sessions) > maxPanes {
+			return Snapshot{}, nil, errWorkspaceTopology
+		}
+	}
+	for _, session := range sessions {
+		for _, link := range sessionLinks[session.ID] {
+			session.Windows = append(session.Windows, link)
+		}
+		slices.SortFunc(session.Windows, func(a, b SnapshotLink) int {
+			if a.Index < b.Index {
+				return -1
+			}
+			if a.Index > b.Index {
+				return 1
+			}
+			return 0
+		})
+		snapshot.Sessions = append(snapshot.Sessions, *session)
+	}
+	for _, window := range windows {
+		snapshot.Windows = append(snapshot.Windows, window)
+	}
+	for _, row := range panes {
+		snapshot.Panes = append(snapshot.Panes, snapshotPane(row))
+	}
+	slices.SortFunc(snapshot.Sessions, func(a, b SnapshotSession) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(snapshot.Windows, func(a, b SnapshotWindow) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(snapshot.Panes, func(a, b SnapshotPane) int { return strings.Compare(a.ID, b.ID) })
+	if !snapshot.consistent() {
+		return Snapshot{}, nil, errWorkspaceTopology
+	}
+	return snapshot, panes, nil
+}
+
+func snapshotPane(row tmux.WorkspaceTopologyRow) SnapshotPane {
+	return SnapshotPane{ID: row.Pane.ID, Window: row.WindowID, Index: row.PaneIndex,
+		Left: row.Left, Top: row.Top, Width: row.Width, Height: row.Height, Cwd: row.CWD}
+}

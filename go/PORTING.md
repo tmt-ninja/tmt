@@ -699,7 +699,13 @@ both runtimes after receiving sync was added.
   maps to native `repeated_shrink_cannot_age_out_the_protected_baseline`.
   The private main-Rust fixture compares committed index and generation bytes.
   Recorded capture admission matches native coalescing, contention and report
-  reasons; production topology acquisition and API composition remain open.
+  reasons. `workspace.capture` reads one exact socket through the guarded tmux
+  adapter, rechecks native starts and annotates only matching bindings. API
+  admission maps to native `workspace_capture_accepts_only_empty_unattributed_input_and_creates_no_store`.
+  The main-Rust fixture independently captures the same private topology in
+  Go, compares encoded snapshots after aligning wall time, and pins cadence
+  and global capture disable. Event-triggered bootstrap, built-in capture and
+  external-command marker foreground proof remain open.
 - [ ] Port Go guide reference topics in native order. Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.

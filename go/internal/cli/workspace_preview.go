@@ -150,3 +150,16 @@ func (app application) runWorkspacePreview(ctx context.Context, root home.Root, 
 	}
 	return workspacePreviewReport{snapshot: document.Snapshot, preview: preview, nowMs: wallClock{}.NowMs()}
 }
+
+func (app application) workspaceCapture(root home.Root) workspace.CaptureSocket {
+	if app.tmux == nil {
+		return nil
+	}
+	return func(ctx context.Context, server workspace.SnapshotServer) (workspace.Snapshot, error) {
+		client, err := app.tmux()
+		if err != nil {
+			return workspace.Snapshot{}, err
+		}
+		return workspace.ObserveSnapshot(ctx, root, server, client)
+	}
+}

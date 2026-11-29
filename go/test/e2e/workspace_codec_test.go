@@ -95,6 +95,8 @@ func TestWorkspaceCodecRoundTripsMainRustPublication(t *testing.T) {
 		t.Fatalf("native discovery did not fence the private pane %q: %s", pane, discovery)
 	}
 	call("", "add", "--socket", server.Socket, "--expect", expect, "--save", pane, "CodecWorker", "--json")
+	// Stabilize tmux's shell-derived window name before both observations.
+	server.Run("rename-window", "-t", pane, "codec-fixture")
 	serverID := strings.TrimSpace(server.Run("show-options", "-sqv", "@tmt.server-id"))
 	if serverID == "" {
 		t.Fatal("native binding did not establish the private server marker")
@@ -230,6 +232,67 @@ func TestWorkspaceCodecRoundTripsMainRustPublication(t *testing.T) {
 		}
 	}
 	verifyPreview("name_in_use")
+
+	// Seed a separate Go API store with the same closed DB and recorded
+	// incarnation. Mirror the marker only onto this guarded private socket.
+	liveRoot := filepath.Join(world, "go-live-capture")
+	liveStore := filepath.Join(liveRoot, "workspace", socketKey)
+	if err := os.MkdirAll(liveStore, 0700); err != nil {
+		t.Fatal(err)
+	}
+	copyFile(filepath.Join(rustRoot.Dir, "tmt.db"), filepath.Join(liveRoot, home.DatabaseName))
+	if err := os.WriteFile(filepath.Join(liveStore, "latest.json"), old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !flavor.NativeCompatible {
+		marker := strings.TrimSpace(server.Run("show-options", "-pvq", "-t", pane, "@tmt.agent"))
+		if marker == "" {
+			t.Fatal("native binding marker absent")
+		}
+		server.Run("set-option", "-s", flavor.OptionNamespace+"server-id", serverID)
+		server.Run("set-option", "-p", "-t", pane, flavor.OptionNamespace+"agent", marker)
+	}
+	t.Setenv(flavor.EnvHome, liveRoot)
+	goAPI := func() []byte {
+		t.Helper()
+		input, err := os.CreateTemp(world, "api-input")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer input.Close()
+		if _, err := input.WriteString(`{"version":1,"operation":"workspace.capture","input":{}}`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := input.Seek(0, 0); err != nil {
+			t.Fatal(err)
+		}
+		actualStdin := os.Stdin
+		defer func() { os.Stdin = actualStdin }()
+		os.Stdin = input
+		return runGo("api")
+	}
+	if report := bytes.TrimSpace(goAPI()); string(report) != `{"attempted":1,"published":1,"skipped":0}` {
+		t.Fatalf("Go API did not capture the private socket: %s", report)
+	}
+	goCaptured, err := workspace.Acquire(home.Root{Dir: liveRoot}, server.Socket, "", "")
+	if err != nil || goCaptured.Generation == nil {
+		t.Fatalf("Go capture did not commit new recovery bytes: %+v, %v", goCaptured.Generation, err)
+	}
+	goCaptured.Snapshot.CapturedAtMs = rust.Snapshot.CapturedAtMs
+	goTopology, err := workspace.EncodeSnapshot(goCaptured.Snapshot)
+	if err != nil || !bytes.Equal(goTopology, encoded) {
+		t.Fatalf("bounded Go topology differs from main Rust: %v\nGo: %s\nRust: %s", err, goTopology, encoded)
+	}
+	if report := bytes.TrimSpace(goAPI()); string(report) != `{"attempted":0,"published":0,"skipped":1,"reasons":{"not_due":1}}` {
+		t.Fatalf("Go API did not coalesce a repeat capture: %s", report)
+	}
+	if err := os.WriteFile(filepath.Join(liveRoot, "config.json"), []byte(`{"workspace":{"snapshotEnabled":false}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if report := bytes.TrimSpace(goAPI()); string(report) != `{"attempted":0,"published":0,"skipped":0}` {
+		t.Fatalf("Go API ignored global capture disable: %s", report)
+	}
+	t.Setenv(flavor.EnvHome, goRoot.Dir)
 	server.Run("kill-server")
 	// An exited tmux can leave a socket pathname behind. Remove only the
 	// exact private fixture entry to model a definitely absent socket.

@@ -81,7 +81,7 @@ func TestServerDiscoveryAndVersionFaultCreateNoState(t *testing.T) {
 		Operations []string
 		Limits     struct{ InputBytes, OutputBytes int }
 	}
-	if err := json.Unmarshal([]byte(lines[1]), &caps); err != nil || strings.Join(caps.Operations, ",") != strings.Join(append(append([]string{"capabilities", "storage.root", "tick.status", "digest.wake.step", "orchestration.read", "orchestration.write", "orchestration.job.run"}, digestOperations...), usageOperations...), ",") ||
+	if err := json.Unmarshal([]byte(lines[1]), &caps); err != nil || strings.Join(caps.Operations, ",") != strings.Join(append(append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", "orchestration.read", "orchestration.write", "orchestration.job.run"}, digestOperations...), usageOperations...), ",") ||
 		caps.Limits.InputBytes != 6_299_648 || caps.Limits.OutputBytes != 12_648_448 {
 		t.Fatalf("capabilities = %s, %v", lines[1], err)
 	}
@@ -126,5 +126,39 @@ func TestOpenAPISessionFencesObservedSchemaAdvance(t *testing.T) {
 	response, err := session.respond([]byte(`{"version":1,"operation":"capabilities","input":{}}`))
 	if err != nil || !response.Stale || response.Status != 1 || !bytes.Contains(response.Body, []byte(`"code":"API_SESSION_STALE"`)) {
 		t.Fatalf("stale response = %+v (%s), %v", response, response.Body, err)
+	}
+}
+
+func TestWorkspaceCaptureAPIEmptyInputAndNoStore(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "state")
+	session := requestSession{root: home.Root{
+		Dir: root, Config: filepath.Join(root, "config.json"), Database: filepath.Join(root, home.DatabaseName),
+	}}
+	for _, test := range []struct {
+		fields string
+		status int
+	}{
+		{`"input":{}`, 0},
+		{`"input":{"socket":"/tmp/foreign"}`, 1},
+		{`"input":[]`, 1},
+		{`"input":null`, 1},
+		{`"input":{},"identity":"worker"`, 1},
+		{`"input":{},"originator":"anonymous"`, 1},
+		{`"input":{},"input":{}`, 1},
+	} {
+		body := `{"version":1,"operation":"workspace.capture",` + test.fields + "}"
+		result, err := session.respond([]byte(body))
+		if err != nil || result.Status != test.status {
+			t.Fatalf("%s yields %d, %v, %s", body, result.Status, err, result.Body)
+		}
+		if test.status == 0 && string(result.Body) != `{"attempted":0,"published":0,"skipped":0}` {
+			t.Fatalf("empty capture = %s", result.Body)
+		}
+		if test.status == 1 && !bytes.Contains(result.Body, []byte(`"code":"API_INPUT_INVALID"`)) {
+			t.Fatalf("input refusal = %s", result.Body)
+		}
+	}
+	if _, err := os.Lstat(root); !os.IsNotExist(err) || session.store != nil {
+		t.Fatalf("workspace backstop created state: %v", err)
 	}
 }

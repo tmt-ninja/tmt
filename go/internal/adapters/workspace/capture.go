@@ -19,6 +19,7 @@ const captureRecordLimit = 64
 const captureAttemptFile = "capture-attempt.json"
 
 var ErrCaptureServerNotCurrent = errors.New("Recorded workspace server is not current.")
+var ErrCaptureServerChanged = errors.New("Recorded workspace server changed.")
 var errCaptureAttempt = errors.New("Malformed workspace capture coordination.")
 
 type CaptureReport struct {
@@ -109,12 +110,18 @@ func captureRecordedStore(ctx context.Context, root home.Root, key string, nowMs
 	if !admitted {
 		return false, "not_due"
 	}
+	if capture == nil {
+		return true, "failed"
+	}
 	snapshot, err := capture(ctx, server)
 	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 		return true, "deadline"
 	}
 	if errors.Is(err, ErrCaptureServerNotCurrent) {
 		return true, "server_not_current"
+	}
+	if errors.Is(err, ErrCaptureServerChanged) {
+		return true, "server_changed"
 	}
 	if err != nil {
 		return true, "failed"

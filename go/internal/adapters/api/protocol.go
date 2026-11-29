@@ -12,9 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
@@ -100,14 +102,16 @@ func requiresOriginator(operation string) bool {
 
 // Server serves local API requests against the invocation's resolved data root.
 type Server struct {
-	Root       home.Root
-	ExecuteJob JobExecution
+	Root             home.Root
+	ExecuteJob       JobExecution
+	CaptureWorkspace workspace.CaptureSocket
 }
 
 type requestSession struct {
-	root       home.Root
-	store      *storage.Storage
-	executeJob JobExecution
+	root             home.Root
+	store            *storage.Storage
+	executeJob       JobExecution
+	captureWorkspace workspace.CaptureSocket
 }
 
 func (s *requestSession) close() error {
@@ -145,7 +149,7 @@ func (s Server) ServeOnce(input *os.File, output io.Writer) (int, error) {
 			Code: code, Message: "Expected one bounded JSON request on non-terminal stdin, closed within five seconds.",
 		})
 	} else {
-		session := requestSession{root: s.Root, executeJob: s.ExecuteJob}
+		session := requestSession{root: s.Root, executeJob: s.ExecuteJob, captureWorkspace: s.CaptureWorkspace}
 		result, err = session.respond(body)
 		if closeErr := session.close(); closeErr != nil && err == nil && result.Status == 0 {
 			result, err = encodeFault(unavailable())
@@ -167,7 +171,7 @@ func (s Server) ServeOnce(input *os.File, output io.Writer) (int, error) {
 
 // ServeSession serves consecutive requests on the same redirected descriptors.
 func (s Server) ServeSession(input, output *os.File) (int, error) {
-	session := requestSession{root: s.Root, executeJob: s.ExecuteJob}
+	session := requestSession{root: s.Root, executeJob: s.ExecuteJob, captureWorkspace: s.CaptureWorkspace}
 	status, err := ServeSession(input, output, session.respond, nil)
 	if closeErr := session.close(); closeErr != nil {
 		return 1, errors.Join(err, closeErr)
@@ -199,6 +203,22 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		} else {
 			value = map[string]string{"dataRoot": s.root.Dir}
 		}
+	case "workspace.capture":
+		if !emptyObject(request.Input) {
+			return encodeFault(invalid())
+		}
+		enabled, err := config.WorkspaceCaptureEnabled(s.root)
+		if err != nil {
+			return encodeFault(unavailable())
+		}
+		var report workspace.CaptureReport
+		if enabled {
+			report, err = workspace.CaptureRecorded(ctx, s.root, now, s.captureWorkspace)
+			if err != nil {
+				return encodeFault(unavailable())
+			}
+		}
+		value = report
 	case "tick.status":
 		if !emptyObject(request.Input) {
 			return encodeFault(invalid())
@@ -365,7 +385,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "digest.wake.step", orchestrationRead, orchestrationWrite, orchestrationJobRun}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", orchestrationRead, orchestrationWrite, orchestrationJobRun}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 
