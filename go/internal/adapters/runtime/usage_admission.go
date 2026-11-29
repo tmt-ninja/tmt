@@ -52,6 +52,7 @@ type AppendUsageInput struct {
 	Context          func([]byte) (uint64, bool)
 	TracksCacheWrite bool
 	ScanBudget       func(context.Context) (context.Context, context.CancelFunc)
+	Adjust           func(*usage.State)
 }
 
 // CollectAppendedUsage surrounds one admitted source read with exact process
@@ -89,6 +90,11 @@ func CollectAppendedUsage(ctx context.Context, runner ports.Process, identity co
 	reading := usage.Appended(scan, source, previous, observedAtMs, input.Parse, input.TracksCacheWrite)
 	if reading != nil && previous == nil && target.State != nil {
 		reading.Value.Gap, reading.Value.Complete = true, false
+	}
+	if reading != nil && input.Adjust != nil {
+		adjusted := *reading
+		input.Adjust(&adjusted)
+		reading = &adjusted
 	}
 	next, counter := usage.Encode(fields, contextReading, reading)
 	alive, err = VerifyUsageProcesses(ctx, runner, target)
