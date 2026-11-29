@@ -777,6 +777,10 @@ pub trait RequestRecords {
     ) -> Result<bool, Self::Error>;
     fn find_context(&self, request_id: &str) -> Result<Option<RawRequestContext>, Self::Error>;
     fn find_response(&self, request_id: &str) -> Result<Option<FinalResponse>, Self::Error>;
+    /// Marks an accepted final as quiet: a confirmation whose originator notice is
+    /// never a wake reason (#6985).
+    fn mark_response_quiet(&mut self, request_id: &str) -> Result<(), Self::Error>;
+    fn response_quiet(&self, request_id: &str) -> Result<bool, Self::Error>;
     fn find_active_request(&self, route: &RequestRoute) -> Result<Option<String>, Self::Error>;
     fn create_attempt(
         &mut self,

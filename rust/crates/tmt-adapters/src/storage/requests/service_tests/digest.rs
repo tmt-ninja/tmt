@@ -2729,3 +2729,106 @@ fn digest_skips_bound_panes_that_cannot_report_idle_and_holds_when_idle_capable(
     drop(db);
     f.storage.close().unwrap();
 }
+
+fn reply(f: &mut Fixture, target: &str, sender: &str, id: &str, quiet: bool) -> bool {
+    let prepared = held(f, target, sender, id);
+    let input = SubmitResponse {
+        request_id: id.into(),
+        proof: ResponseProof::Compact(tmt_core::request::correlation::response_token(
+            id,
+            &prepared.attempt_id,
+            &RequestRoute::Inbox {
+                recipient_identity_id: target.into(),
+            },
+        )),
+        body: "Done".into(),
+    };
+    let mut service = service(f);
+    let (_, hint) = if quiet {
+        service.submit_quiet_response_with_hint(input, None)
+    } else {
+        service.submit_response_with_hint(input, None)
+    }
+    .unwrap();
+    hint.is_some()
+}
+
+#[test]
+fn a_quiet_reply_waits_in_the_senders_digest_and_never_opens_a_delivery() {
+    // #6985: a confirmation is held by the sender's active Digest even where an ordinary
+    // reply would not be, and held quiet replies alone never make the sender due.
+    let (mut f, target, owner, sender) = start();
+    service(&mut f)
+        .write_digest(policy(&sender, &owner, 0, NOW_MS + 1000))
+        .unwrap();
+    assert!(!reply(&mut f, &target, &sender, "quiet-1", true));
+    let quiet: i64 = f
+        .storage
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM quiet_responses WHERE request_id = 'quiet-1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(quiet, 1);
+    let held: Vec<_> = service(&mut f)
+        .digest_checklist_items(&sender, None, 0, 128)
+        .unwrap()
+        .0
+        .into_iter()
+        .map(|item| (item.request_id, item.source))
+        .collect();
+    assert_eq!(
+        held,
+        [(
+            "quiet-1".to_owned(),
+            tmt_core::request::digest::DigestSource::Result
+        )]
+    );
+    assert!(!f.storage.digest_held_wakes(&sender, NOW_MS).unwrap());
+    // An ordinary reply opens a delivery, and the quiet one rides along in it.
+    assert!(!reply(&mut f, &target, &sender, "loud-1", false));
+    assert!(f.storage.digest_held_wakes(&sender, NOW_MS).unwrap());
+    assert_eq!(
+        service(&mut f)
+            .digest_checklist_items(&sender, None, 0, 128)
+            .unwrap()
+            .1,
+        2
+    );
+    f.storage.close().unwrap();
+}
+
+#[test]
+fn a_quiet_reply_with_no_digest_waits_for_the_senders_next_turn_boundary() {
+    // #6985: a quiet notice is never lost. With no Digest it is still held, never opens
+    // an idle delivery, and the sender's next turn-boundary claim hands it over.
+    let (mut f, target, _owner, sender) = start();
+    assert!(
+        service(&mut f)
+            .digest_policies(std::slice::from_ref(&sender))
+            .unwrap()[0]
+            .policy
+            .is_none(),
+        "the sender runs no Digest"
+    );
+    assert!(!reply(&mut f, &target, &sender, "quiet-2", true));
+    assert!(!f.storage.digest_held_wakes(&sender, NOW_MS).unwrap());
+    let at_boundary: Vec<_> = service(&mut f)
+        .digest_claimable_items(&sender, DigestOpportunity::TurnBoundary, 128)
+        .unwrap()
+        .into_iter()
+        .map(|item| item.request_id)
+        .collect();
+    assert_eq!(at_boundary, ["quiet-2"]);
+    // An ordinary reply to the same sender is delivered at once, as before.
+    assert!(reply(&mut f, &target, &sender, "loud-2", false));
+    // The quiet final is still the request's answer.
+    assert!(matches!(
+        service(&mut f).get_response("quiet-2").unwrap(),
+        tmt_core::request::ResponseLookup::Available(response) if response.body == "Done"
+    ));
+    f.storage.close().unwrap();
+}

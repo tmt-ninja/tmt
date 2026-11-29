@@ -506,6 +506,25 @@ fn input_sources_are_mutually_exclusive_and_required() {
             request_id: "request-1".into(),
             receipt: "receipt".into(),
             input: ContentInput::Stdin,
+            quiet: false,
+        }
+    );
+    assert_eq!(
+        parsed(&[
+            "reply",
+            "request-1",
+            "--receipt",
+            "receipt",
+            "--quiet",
+            "--message",
+            "Done"
+        ])
+        .invocation,
+        Invocation::Reply {
+            request_id: "request-1".into(),
+            receipt: "receipt".into(),
+            input: ContentInput::Inline("Done".into()),
+            quiet: true,
         }
     );
     assert_eq!(

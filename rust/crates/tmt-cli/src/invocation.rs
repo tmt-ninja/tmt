@@ -228,6 +228,8 @@ pub enum Invocation {
         request_id: String,
         receipt: String,
         input: ContentInput,
+        /// A confirmation-only reply: its notice never wakes the sender (#6985).
+        quiet: bool,
     },
     Result {
         request_id: String,

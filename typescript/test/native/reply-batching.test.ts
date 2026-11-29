@@ -317,7 +317,7 @@ describe('native reply notice process scheduling', () => {
               .map((item) => item.requestId)
               .sort()
               .flatMap((id) => [
-                `  ✓ sender  prompt for …  tmt result ${id}`,
+                `  ✓ sender  prompt for …`,
                 `    │ answer ${id}`,
               ]),
             '',

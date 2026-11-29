@@ -5,7 +5,7 @@ impl<R: RequestRepository, C: Fn() -> u64> RequestService<'_, R, C> {
         &mut self,
         input: SubmitResponse,
     ) -> Result<FinalResponse, RequestError<R::Error>> {
-        self.accept_response(input, None, false)
+        self.accept_response(input, None, false, false)
             .map(|(response, _)| response)
     }
 
@@ -20,7 +20,26 @@ impl<R: RequestRepository, C: Fn() -> u64> RequestService<'_, R, C> {
         ),
         RequestError<R::Error>,
     > {
-        self.accept_response(input, gone_waiter, true)
+        self.accept_response(input, gone_waiter, true, false)
+    }
+
+    /// [`Self::submit_response_with_hint`] for a confirmation-only reply (`tmt reply
+    /// --quiet`). It completes the request like any final, but its originator notice is
+    /// never a wake reason and never dropped: it is held for the sender, Digest or not,
+    /// until the next batch something else opens or the sender's next turn boundary
+    /// (#6985). A retry keeps the first submission's quietness.
+    pub fn submit_quiet_response_with_hint(
+        &mut self,
+        input: SubmitResponse,
+        gone_waiter: Option<&super::super::notification::NotificationPolicy>,
+    ) -> Result<
+        (
+            FinalResponse,
+            Option<super::super::notification::OriginatorHint>,
+        ),
+        RequestError<R::Error>,
+    > {
+        self.accept_response(input, gone_waiter, true, true)
     }
 
     fn accept_response(
@@ -28,6 +47,7 @@ impl<R: RequestRepository, C: Fn() -> u64> RequestService<'_, R, C> {
         input: SubmitResponse,
         gone_waiter: Option<&super::super::notification::NotificationPolicy>,
         claim_hint: bool,
+        quiet: bool,
     ) -> Result<
         (
             FinalResponse,
@@ -92,6 +112,9 @@ impl<R: RequestRepository, C: Fn() -> u64> RequestService<'_, R, C> {
                 attempt.wait_active = false;
             }
             let response = store_final(records, &attempt, input.body, now)?;
+            if quiet {
+                records.mark_response_quiet(&attempt.request_id)?;
+            }
             let hint = if claim_hint {
                 notification::claim(
                     records,
