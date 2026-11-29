@@ -17,27 +17,35 @@ import (
 
 func (app application) jobAdvisoryWake(root home.Root, store ports.Store, waker ports.AdvisoryWaker, delay time.Duration) orchestration.JobWaker {
 	app.store = store
-	return func(ctx context.Context, item core.DispatchItem, wake core.OrchJobRunWake) (state core.WakeState) {
-		claim, err := waker.ClaimAdvisoryWake(ctx, item.RequestID, item.RecipientID)
-		if err != nil {
-			return core.WakeClaimed
-		}
-		if claim.Proof == nil {
-			return claim.State
-		}
-		proof := *claim.Proof
-		defer func() {
-			clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if err := waker.SettleAdvisoryWake(clean, proof, state); err != nil {
-				state = core.WakeClaimed
-			}
-		}()
-		if proof.RequestID != item.RequestID || proof.RecipientID != item.RecipientID {
-			return core.WakeUnavailable
-		}
-		return app.deliverJobAdvisoryWake(ctx, root, waker, item, proof, wake, delay)
+	return func(ctx context.Context, item core.DispatchItem, wake core.OrchJobRunWake) core.WakeState {
+		return withAdvisoryWakeClaim(ctx, waker, item, func(proof core.AdvisoryWakeProof) core.WakeState {
+			return app.deliverJobAdvisoryWake(ctx, root, waker, item, proof, wake, delay)
+		})
 	}
+}
+
+func withAdvisoryWakeClaim(ctx context.Context, waker ports.AdvisoryWaker, item core.DispatchItem,
+	deliver func(core.AdvisoryWakeProof) core.WakeState,
+) (state core.WakeState) {
+	claim, err := waker.ClaimAdvisoryWake(ctx, item.RequestID, item.RecipientID)
+	if err != nil {
+		return core.WakeClaimed
+	}
+	if claim.Proof == nil {
+		return claim.State
+	}
+	proof := *claim.Proof
+	defer func() {
+		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := waker.SettleAdvisoryWake(clean, proof, state); err != nil {
+			state = core.WakeClaimed
+		}
+	}()
+	if proof.RequestID != item.RequestID || proof.RecipientID != item.RecipientID {
+		return core.WakeUnavailable
+	}
+	return deliver(proof)
 }
 
 func (app application) deliverJobAdvisoryWake(ctx context.Context, root home.Root, waker ports.AdvisoryWaker, item core.DispatchItem, proof core.AdvisoryWakeProof, wake core.OrchJobRunWake, delay time.Duration) core.WakeState {

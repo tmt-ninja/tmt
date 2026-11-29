@@ -18,15 +18,15 @@ type JobRunView struct {
 	JournalID         **uint64               `json:"journalId,omitzero"`
 	Created           *bool                  `json:"created,omitzero"`
 	RunID             *uint64                `json:"runId,omitzero"`
-	Dispatch          *JobRunDispatch        `json:"dispatch,omitzero"`
+	Dispatch          *DispatchView          `json:"dispatch,omitzero"`
 }
 
-type JobRunDispatch struct {
+type DispatchView struct {
 	core.DispatchReceipt
-	Wake *jobDispatchWake `json:"wake,omitzero"`
+	Wake *dispatchWakeDocument `json:"wake,omitzero"`
 }
 
-type jobDispatchWake struct {
+type dispatchWakeDocument struct {
 	Status         string `json:"status"`
 	PaneAttempted  *bool  `json:"paneAttempted"`
 	AgentProcessed *bool  `json:"agentProcessed"`
@@ -58,10 +58,10 @@ func RunJob(ctx context.Context, runner ports.OrchJobRunner, cmd JobRunRequest, 
 		a := result.Acceptance
 		if a != nil && a.RunID != 0 && a.Receipt.Valid() && len(a.Receipt.Items) == 1 {
 			view.Created, view.RunID = &a.Created, &a.RunID
-			view.Dispatch = &JobRunDispatch{DispatchReceipt: a.Receipt}
+			view.Dispatch = &DispatchView{DispatchReceipt: a.Receipt}
 			item := a.Receipt.Items[0]
 			if a.Created && item.Acceptance == core.DispatchQueued && a.Wake != nil && wake != nil {
-				view.Dispatch.Wake = projectJobWake(wake(ctx, item, *a.Wake))
+				view.Dispatch.SetWake(wake(ctx, item, *a.Wake))
 			}
 			return view, nil
 		}
@@ -69,8 +69,9 @@ func RunJob(ctx context.Context, runner ports.OrchJobRunner, cmd JobRunRequest, 
 	return JobRunView{}, &core.RequestFailure{Code: "ORCH_STORAGE_UNAVAILABLE", Message: "Could not read or change job storage.", Status: 1}
 }
 
-func projectJobWake(state core.WakeState) *jobDispatchWake {
-	reply := &jobDispatchWake{Status: "unknown"}
+// SetWake adds an invocation's advisory outcome to the wire projection only.
+func (view *DispatchView) SetWake(state core.WakeState) {
+	reply := &dispatchWakeDocument{Status: "unknown"}
 	attempted := false
 	switch state {
 	case core.WakeNotAttempted:
@@ -84,5 +85,5 @@ func projectJobWake(state core.WakeState) *jobDispatchWake {
 		attempted = true
 		reply.Status, reply.PaneAttempted = "uncertain", &attempted
 	}
-	return reply
+	view.Wake = reply
 }

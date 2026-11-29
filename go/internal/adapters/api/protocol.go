@@ -203,6 +203,19 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		} else {
 			value = map[string]string{"dataRoot": s.root.Dir}
 		}
+	case dispatchShow:
+		id, ok := decodeDispatchShow(request.Input)
+		if !ok {
+			return encodeFault(invalid())
+		}
+		if fault := s.open(ctx); fault != nil {
+			return encodeFault(fault)
+		}
+		receipt, fault := ReadDispatchReceipt(ctx, storage.NewRequestService(s.store, nil), id)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = receipt
 	case "workspace.capture":
 		if !emptyObject(request.Input) {
 			return encodeFault(invalid())
@@ -385,7 +398,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", orchestrationRead, orchestrationWrite, orchestrationJobRun}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, orchestrationRead, orchestrationWrite, orchestrationJobRun}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 

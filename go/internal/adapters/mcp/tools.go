@@ -169,7 +169,7 @@ func setArgument(tool *ToolCall, field toolField, raw jsontext.Value) bool {
 			tool.RequestID = core.RequestID(*text)
 		}
 	case uuidField:
-		if !core.ValidUUID(*text) {
+		if !core.DispatchOperationID(*text).Valid() {
 			return false
 		}
 		if field.name == "operationId" {

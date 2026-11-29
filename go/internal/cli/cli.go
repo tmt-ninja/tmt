@@ -91,6 +91,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, failure, invocation.json)
 	}
 	switch invocation.path[0] {
+	case "mcp":
+		return app.runMCP(ctx, root, invocation, stdout, stderr)
 	case "workspace":
 		if report := app.workspaceCommand(ctx, root, invocation, stderr); report != nil {
 			return publish(stdout, stderr, report, invocation.json)

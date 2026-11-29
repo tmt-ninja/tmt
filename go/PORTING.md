@@ -711,7 +711,13 @@ unmodified TypeScript harness. Dispatch-only CI run `46152837311` passed
 case in `typescript/test/native/digest-delivery.test.ts` passed separately against
 both runtimes after receiving sync was added.
 
-- [ ] `CLI-31` (moved from go-3) Compose `mcp` with a pinned saved identity and canonical exchange and dispatch owners.
+- [x] `CLI-31` composes MCP with the pinned saved UUID, existing exchange
+  resources and the shared exact direct-dispatch writer. Private stdio oracles
+  compare main Rust schemas, protocol and resource errors, and receipt
+  acceptance, replay, conflict and restart recovery. The incoming resource
+  and identity-race assertions map to native `tests/mcp.rs` read, answer, ack,
+  rename and retirement coverage. `dispatch.show` shares the receipt projection.
+  The general `dispatch.create` API envelope remains open.
 - [ ] Finish local API v1 operation admission, response parity, lazy schema fencing,
   lifecycle delivery, and CLI composition. Qualify MCP identity pinning and all
   eight tool calls against real Go request services.

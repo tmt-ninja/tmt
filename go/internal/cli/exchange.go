@@ -195,13 +195,17 @@ func (r exchangeShowReport) Human(w io.Writer) error {
 }
 
 func (app application) exchange(ctx context.Context, inv invocation, selected identitySelection) output.Report {
-	action := "ls"
-	if len(inv.path) == 2 {
-		action = inv.path[1]
-	}
 	me, _, failure := app.requestIdentities(ctx, selected, nil)
 	if failure != nil {
 		return failure
+	}
+	return app.exchangeForIdentity(ctx, inv, me)
+}
+
+func (app application) exchangeForIdentity(ctx context.Context, inv invocation, me *core.Identity) output.Report {
+	action := "ls"
+	if len(inv.path) == 2 {
+		action = inv.path[1]
 	}
 	direction := core.XOutgoing
 	if inv.has("incoming") {
