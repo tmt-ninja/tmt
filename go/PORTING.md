@@ -426,6 +426,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestAdvisoryWakeRefusesReplayAfterUnknownAndSkipsPassthrough` and
     `TestAdvisoryWakeRechecksHeldAndChangedRoom`. Advisory preserves attempt
     state and never creates a passthrough capture or acknowledges attention.
+  - CLI-31 direct dispatch uses the same receipt writer as Room and Jobs.
+    Native `storage/dispatch/tests.rs::only_first_dispatch_creation_can_schedule_a_wake_even_after_attempt_retention`
+    and `dispatch_lookup_recovers_acceptance_without_replaying_or_requiring_live_requests`
+    map to the creation, lookup and replay assertions in
+    `TestDirectDispatchRecoversReceiptWithoutReplayWake`.
+    Native `api/dispatch.rs::saved_dispatch_selection_never_falls_back_to_a_retired_uuid_display_name`
+    maps to `TestDirectDispatchRequiresExactActiveSavedOriginator`.
 
 - [x] GO1-39: Codex lifecycle and correlated turn persistence.
   - Native `drivers/codex.rs::provider_end_then_start_turns_over_the_same_embedded_process`

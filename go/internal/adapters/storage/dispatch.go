@@ -14,10 +14,85 @@ import (
 )
 
 var _ ports.RoomDispatcher = (*RequestService)(nil)
+var _ ports.DirectDispatcher = (*RequestService)(nil)
 
 const maxDispatchReceiptBytes = 16_384
 
 var errInvalidDispatchReceipt = errors.New("invalid stored dispatch receipt")
+
+func (s *RequestService) ReadDispatchReceipt(ctx context.Context, id core.DispatchOperationID) (*core.DispatchReceipt, error) {
+	if !id.Valid() {
+		return nil, invalidDirectDispatch()
+	}
+	var receipt *core.DispatchReceipt
+	err := s.store.transact(ctx, true, func(r records) error {
+		var err error
+		receipt, _, err = readDispatchOperation(r, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return receipt, nil
+}
+
+func (s *RequestService) DispatchDirect(ctx context.Context, in core.DirectDispatchInput) (core.DirectDispatchResult, error) {
+	if !in.Valid() {
+		return core.DirectDispatchResult{}, invalidDirectDispatch()
+	}
+	intent := dispatchIntent{
+		operationID: in.OperationID, recipients: []core.IdentityID{in.RecipientID},
+		originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &in.OriginatorID},
+		origin:     core.RequestOriginPerson, kind: core.RequestKindRequest,
+		message: in.Message, retentionDays: in.RetentionDays,
+	}
+	digest, err := dispatchDigest(intent)
+	if err != nil {
+		return core.DirectDispatchResult{}, err
+	}
+	cal, err := s.store.loadDigestCalendar(ctx)
+	if err != nil {
+		return core.DirectDispatchResult{}, err
+	}
+
+	var result core.DirectDispatchResult
+	err = s.store.transact(ctx, false, func(r records) error {
+		sender, err := (identityRows{r}).FindByID(in.OriginatorID)
+		if err != nil {
+			return err
+		}
+		if sender == nil {
+			return requestFailure("NAME_NOT_FOUND", "Saved originator identity was not found.", 3)
+		}
+		if sender.Lifetime != core.LifetimeSaved {
+			return requestFailure("MCP_SAVED_IDENTITY_REQUIRED", "MCP requires an existing saved identity.", 1)
+		}
+		receipt, created, err := dispatchInTransaction(r, intent, digest, cal, func() (uint64, *roomSendingPolicy, error) {
+			now, err := requestNow(s.clock)
+			if err != nil {
+				return 0, nil, invalidDirectDispatch()
+			}
+			sending, err := readDispatchSending(r, intent, cal, now)
+			return now, sending, err
+		})
+		if err != nil {
+			return err
+		}
+		result = core.DirectDispatchResult{Receipt: receipt, Created: created}
+		if created && receipt.Items[0].Acceptance == core.DispatchQueued {
+			result.Wake = &core.DirectDispatchWake{SenderName: string(sender.Name), Message: in.Message}
+		}
+		return nil
+	})
+	if err != nil {
+		return core.DirectDispatchResult{}, err
+	}
+	return result, nil
+}
+
+func invalidDirectDispatch() error {
+	return requestFailure("DISPATCH_INVALID", "Invalid message, operation ID or dispatch identity.", 1)
+}
 
 func (s *RequestService) DispatchRoom(ctx context.Context, input core.RoomDispatchInput) (core.DispatchReceipt, error) {
 	in, valid := input.Normalize()
@@ -68,7 +143,8 @@ func roomDispatchIntent(in core.RoomDispatchInput) dispatchIntent {
 }
 
 func (s *RequestService) dispatchRoom(r records, in core.RoomDispatchInput, digest string, cal digestCalendar) (core.DispatchReceipt, error) {
-	receipt, _, err := dispatchInTransaction(r, roomDispatchIntent(in), digest, cal, func() (uint64, *roomSendingPolicy, error) {
+	intent := roomDispatchIntent(in)
+	receipt, _, err := dispatchInTransaction(r, intent, digest, cal, func() (uint64, *roomSendingPolicy, error) {
 		room, err := (roomRows{r}).FindActive(in.RoomID)
 		if err != nil {
 			return 0, nil, err
@@ -80,7 +156,7 @@ func (s *RequestService) dispatchRoom(r records, in core.RoomDispatchInput, dige
 		if err != nil {
 			return 0, nil, invalidRoomDispatch()
 		}
-		sending, err := readRoomSending(r, in, cal, now)
+		sending, err := readDispatchSending(r, intent, cal, now)
 		return now, sending, err
 	})
 	return receipt, err
@@ -129,18 +205,8 @@ func roomContainsAudience(members, recipients []core.IdentityID) bool {
 }
 
 func replayDispatch(r records, in dispatchIntent, digest string) (*core.DispatchReceipt, error) {
-	var storedDigest string
-	var encoded []byte
-	err := r.one("SELECT intent_digest,receipt FROM office_dispatch_operations WHERE operation_id=?", in.operationID).
-		Scan(&storedDigest, &encoded)
-	if isNoRows(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	receipt, err := decodeDispatchReceipt(encoded, in.operationID)
-	if err != nil {
+	receipt, storedDigest, err := readDispatchOperation(r, in.operationID)
+	if err != nil || receipt == nil {
 		return nil, err
 	}
 	if storedDigest != digest {
@@ -154,7 +220,24 @@ func replayDispatch(r records, in dispatchIntent, digest string) (*core.Dispatch
 			return nil, errInvalidDispatchReceipt
 		}
 	}
-	return &receipt, nil
+	return receipt, nil
+}
+
+func readDispatchOperation(r records, id core.DispatchOperationID) (*core.DispatchReceipt, string, error) {
+	var digest string
+	var encoded []byte
+	err := r.one("SELECT intent_digest,receipt FROM office_dispatch_operations WHERE operation_id=?", id).Scan(&digest, &encoded)
+	if isNoRows(err) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	receipt, err := decodeDispatchReceipt(encoded, id)
+	if err != nil {
+		return nil, "", err
+	}
+	return &receipt, digest, nil
 }
 
 func decodeDispatchReceipt(data []byte, operation core.DispatchOperationID) (core.DispatchReceipt, error) {

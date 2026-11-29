@@ -44,6 +44,112 @@ func assertDispatchRows(t *testing.T, store *Storage, operations, attempts int) 
 	}
 }
 
+func TestDirectDispatchRecoversReceiptWithoutReplayWake(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	service := NewRequestService(store, &requestClock{ms: 10_000})
+	input := core.DirectDispatchInput{
+		OperationID: roomDispatchOperation, OriginatorID: bindingOwnerID,
+		RecipientID: bindingOtherID, Message: "  exact 🦀\r\n text\x00  ", RetentionDays: 7,
+	}
+	missing, err := service.ReadDispatchReceipt(ctx, input.OperationID)
+	if err != nil || missing != nil {
+		t.Fatalf("missing receipt = %+v, %v", missing, err)
+	}
+	fresh, err := service.DispatchDirect(ctx, input)
+	if err != nil || !fresh.Created || !fresh.Receipt.Valid() || len(fresh.Receipt.Items) != 1 ||
+		fresh.Wake == nil || *fresh.Wake != (core.DirectDispatchWake{SenderName: "Alice", Message: input.Message}) {
+		t.Fatalf("fresh dispatch = %+v, %v", fresh, err)
+	}
+	item := fresh.Receipt.Items[0]
+	if item.RecipientID != input.RecipientID || item.Acceptance != core.DispatchQueued {
+		t.Fatalf("fresh receipt item = %+v", item)
+	}
+	detail, err := service.ShowX(ctx, input.RecipientID, core.XIncoming, item.RequestID)
+	if err != nil || detail.Prompt == nil || *detail.Prompt != input.Message || detail.Exchange.RoomID != nil {
+		t.Fatalf("direct inbox request = %+v, %v", detail, err)
+	}
+
+	withoutClock := NewRequestService(store, dispatchReplayClock{})
+	cursor := roomFixtureCursor(t, store)
+	lookup, err := withoutClock.ReadDispatchReceipt(ctx, input.OperationID)
+	if err != nil || lookup == nil || !reflect.DeepEqual(*lookup, fresh.Receipt) {
+		t.Fatalf("lookup = %+v, %v", lookup, err)
+	}
+	input.RetentionDays = 1
+	replayed, err := withoutClock.DispatchDirect(ctx, input)
+	if err != nil || replayed.Created || replayed.Wake != nil || !reflect.DeepEqual(replayed.Receipt, fresh.Receipt) {
+		t.Fatalf("replay = %+v, %v", replayed, err)
+	}
+	input.Message += "different"
+	_, err = withoutClock.DispatchDirect(ctx, input)
+	requireRequestFailure(t, err, "DISPATCH_IDEMPOTENCY_CONFLICT", 1)
+	assertDispatchRows(t, store, 1, 1)
+	if got := roomFixtureCursor(t, store); got != cursor {
+		t.Fatalf("lookup, replay or conflict advanced cursor: %d to %d", cursor, got)
+	}
+
+	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=11000 WHERE id=?", bindingOtherID)
+	input.OperationID = otherDispatchOperation
+	unavailable, err := service.DispatchDirect(ctx, input)
+	if err != nil || !unavailable.Created || unavailable.Wake != nil ||
+		len(unavailable.Receipt.Items) != 1 || unavailable.Receipt.Items[0].Acceptance != core.DispatchUnavailable {
+		t.Fatalf("dispatch to retired recipient = %+v, %v", unavailable, err)
+	}
+	assertDispatchRows(t, store, 2, 2)
+
+	// Native receipt lookup and replay still work after attempt retention.
+	editResumeFixture(t, store, "DELETE FROM request_attempts WHERE request_id=?", item.RequestID)
+	input.OperationID = roomDispatchOperation
+	input.Message = *detail.Prompt
+	lookup, err = withoutClock.ReadDispatchReceipt(ctx, input.OperationID)
+	if err != nil || lookup == nil || !reflect.DeepEqual(*lookup, fresh.Receipt) {
+		t.Fatalf("retained lookup = %+v, %v", lookup, err)
+	}
+	replayed, err = withoutClock.DispatchDirect(ctx, input)
+	if err != nil || replayed.Created || replayed.Wake != nil || !reflect.DeepEqual(replayed.Receipt, fresh.Receipt) {
+		t.Fatalf("retained replay = %+v, %v", replayed, err)
+	}
+	assertDispatchRows(t, store, 2, 1)
+}
+
+func TestDirectDispatchRequiresExactActiveSavedOriginator(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	service := NewRequestService(store, &requestClock{ms: 10_000})
+	input := core.DirectDispatchInput{
+		OperationID: roomDispatchOperation, OriginatorID: bindingOwnerID,
+		RecipientID: bindingOtherID, Message: "work", RetentionDays: 7,
+	}
+	first, err := service.DispatchDirect(ctx, input)
+	if err != nil || !first.Created {
+		t.Fatalf("initial dispatch = %+v, %v", first, err)
+	}
+	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=11000 WHERE id=?", bindingOwnerID)
+	replacement := core.IdentityID("71f0da70-d145-40b3-90c7-44ab8c2d5942")
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(core.Identity{
+			ID: replacement, Name: core.Name(bindingOwnerID), CanonicalName: string(bindingOwnerID), Lifetime: core.LifetimeSaved,
+		}, 12_000)
+	})
+	withoutClock := NewRequestService(store, dispatchReplayClock{})
+	cursor := roomFixtureCursor(t, store)
+	_, err = withoutClock.DispatchDirect(ctx, input)
+	requireRequestFailure(t, err, "NAME_NOT_FOUND", 3)
+	input.OperationID = otherDispatchOperation
+	_, err = withoutClock.DispatchDirect(ctx, input)
+	requireRequestFailure(t, err, "NAME_NOT_FOUND", 3)
+	input.OriginatorID = bindingOtherID
+	_, err = withoutClock.DispatchDirect(ctx, input)
+	requireRequestFailure(t, err, "MCP_SAVED_IDENTITY_REQUIRED", 1)
+	assertDispatchRows(t, store, 1, 1)
+	if got := roomFixtureCursor(t, store); got != cursor {
+		t.Fatalf("refused sender advanced cursor: %d to %d", cursor, got)
+	}
+}
+
 func TestRoomDispatchDigestMatchesCurrentNativeBytes(t *testing.T) {
 	sender := core.IdentityID("71f0da70-d145-40b3-90c7-44ab8c2d5942")
 	const recipient core.IdentityID = "804aba9c-6c6b-4b31-a32b-e85fa0431445"

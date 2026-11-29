@@ -10,3 +10,9 @@ import (
 type RoomDispatcher interface {
 	DispatchRoom(context.Context, core.RoomDispatchInput) (core.DispatchReceipt, error)
 }
+
+// DirectDispatcher atomically accepts one request from a saved identity.
+type DirectDispatcher interface {
+	ReadDispatchReceipt(context.Context, core.DispatchOperationID) (*core.DispatchReceipt, error)
+	DispatchDirect(context.Context, core.DirectDispatchInput) (core.DirectDispatchResult, error)
+}

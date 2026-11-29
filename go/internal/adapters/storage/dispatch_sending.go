@@ -25,16 +25,16 @@ type roomSendingDecision struct {
 	granted    bool
 }
 
-func readRoomSending(r records, in core.RoomDispatchInput, cal digestCalendar, now uint64) (*roomSendingPolicy, error) {
-	if in.Kind != core.RequestKindRequest || in.Originator.IdentityID == nil {
+func readDispatchSending(r records, in dispatchIntent, cal digestCalendar, now uint64) (*roomSendingPolicy, error) {
+	if in.kind != core.RequestKindRequest || in.originator.IdentityID == nil {
 		return nil, nil
 	}
-	from := *in.Originator.IdentityID
+	from := *in.originator.IdentityID
 	person, err := digestIsUser(r, from)
 	if err != nil || person {
 		return nil, err
 	}
-	for _, to := range in.RecipientIDs {
+	for _, to := range in.recipients {
 		person, err := digestIsUser(r, to)
 		if err != nil {
 			return nil, err

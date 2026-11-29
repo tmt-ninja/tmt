@@ -15,6 +15,33 @@ func validDispatchUUID(id string) bool {
 	return ValidUUID(id) && id != "00000000-0000-0000-0000-000000000000"
 }
 
+// DirectDispatchInput composes one ordinary request from an exact saved identity.
+type DirectDispatchInput struct {
+	OperationID   DispatchOperationID
+	RecipientID   IdentityID
+	OriginatorID  IdentityID
+	Message       string
+	RetentionDays uint64
+}
+
+func (in DirectDispatchInput) Valid() bool {
+	return in.OperationID.Valid() && validDispatchUUID(string(in.RecipientID)) &&
+		validDispatchUUID(string(in.OriginatorID)) && ValidExchangeText(in.Message) &&
+		strings.TrimSpace(in.Message) != "" && ValidRetentionDays(in.RetentionDays)
+}
+
+type DirectDispatchResult struct {
+	Receipt DispatchReceipt
+	Created bool
+	// Wake is populated only for a newly queued receipt.
+	Wake *DirectDispatchWake
+}
+
+type DirectDispatchWake struct {
+	SenderName string
+	Message    string
+}
+
 // RoomDispatchInput is a roster revision and its caller-selected audience.
 type RoomDispatchInput struct {
 	OperationID   DispatchOperationID
