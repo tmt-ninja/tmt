@@ -361,11 +361,7 @@ type bindingCallerSession struct {
 	Unbound any `json:"unbound"`
 }
 
-func (b bindingCLI) whoami(ctx context.Context, inv invocation) output.Report {
-	if inv.has("context") {
-		// NOT PORTED (CLI-13): Bounded caller context.
-		return bindingUnavailable("--context")
-	}
+func (b bindingCLI) whoami(ctx context.Context) output.Report {
 	claim, failure := b.callerClaim(ctx)
 	if failure != nil {
 		return failure

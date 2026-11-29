@@ -115,6 +115,20 @@ func privateNotesDir(root *os.Root, name string) (*os.Root, error) {
 	} else if !errors.Is(err, os.ErrExist) {
 		return nil, err
 	}
+	dir, err := checkedNotesDir(root, name)
+	if err != nil {
+		return nil, err
+	}
+	if created {
+		if err := dir.Chmod(".", 0700); err != nil {
+			dir.Close()
+			return nil, err
+		}
+	}
+	return dir, nil
+}
+
+func checkedNotesDir(root *os.Root, name string) (*os.Root, error) {
 	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -129,12 +143,6 @@ func privateNotesDir(root *os.Root, name string) (*os.Root, error) {
 	if err := sameDirectory(dir, info); err != nil {
 		dir.Close()
 		return nil, err
-	}
-	if created {
-		if err := dir.Chmod(".", 0700); err != nil {
-			dir.Close()
-			return nil, err
-		}
 	}
 	return dir, nil
 }

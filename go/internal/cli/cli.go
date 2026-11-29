@@ -174,7 +174,12 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, app.runDiscover(ctx, root, invocation), invocation.json)
 	case "marked":
 		return publish(stdout, stderr, app.runMarked(ctx, root, invocation), invocation.json)
-	case "add", "name", "rm", "mv", "whoami", "ls":
+	case "whoami":
+		if invocation.has("context") {
+			return publish(stdout, stderr, app.whoamiContext(ctx, root, invocation), invocation.json)
+		}
+		return publish(stdout, stderr, app.runBinding(ctx, root, invocation), invocation.json)
+	case "add", "name", "rm", "mv", "ls":
 		return publish(stdout, stderr, app.runBinding(ctx, root, invocation), invocation.json)
 	case "resume":
 		return app.runResume(ctx, root, invocation, stdout, stderr)

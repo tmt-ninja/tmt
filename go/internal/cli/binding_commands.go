@@ -93,7 +93,7 @@ func (b bindingCLI) run(ctx context.Context, inv invocation) output.Report {
 	case "rm":
 		return b.remove(ctx, inv.operands[0], inv.has("force"))
 	case "whoami":
-		return b.whoami(ctx, inv)
+		return b.whoami(ctx)
 	case "ls":
 		return b.list(ctx, inv)
 	default:
