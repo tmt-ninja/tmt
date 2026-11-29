@@ -911,110 +911,6 @@ impl<'a> Preview<'a> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn focused_route_and_headers_share_the_selection_background() {
-        use ratatui::{Terminal, backend::TestBackend};
-
-        let app = super::super::tests::captures::route_case(
-            "activity-matrix-restricted",
-            crate::look::Look::default(),
-            100,
-        );
-        let (from, to) = selected(&app).unwrap();
-        let visible = members(&app, app.orchestration.snapshot().unwrap());
-        let index = |member: &Member| {
-            visible
-                .iter()
-                .position(|m| m.identity_id == member.identity_id)
-                .unwrap()
-        };
-        let (sender, recipient) = (index(from), index(to));
-        let mut terminal = Terminal::new(TestBackend::new(100, 36)).unwrap();
-        terminal
-            .draw(|frame| crate::board::view::render(frame, &app))
-            .unwrap();
-        let hits = app.orchestration.hits.borrow();
-        let buffer = terminal.backend().buffer();
-        let selection = app.look().selection();
-        for header in [None, Some(Header::Sender), Some(Header::Recipient)] {
-            let rect = hits
-                .iter()
-                .find_map(|(rect, control)| match *control {
-                    Control::MatrixCell(r, c, kind)
-                        if (r, c, kind) == (sender, recipient, header) =>
-                    {
-                        Some(rect)
-                    }
-                    _ => None,
-                })
-                .expect("the focused route and both headers are visible");
-            let cell = buffer[(rect.x, rect.y)].style();
-            if let Some(bg) = selection.bg {
-                assert_eq!(cell.bg, Some(bg), "{header:?}");
-            } else {
-                assert!(cell.add_modifier.contains(Modifier::REVERSED), "{header:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn route_header_glyphs_align_with_data_cells() {
-        use ratatui::{Terminal, backend::TestBackend};
-
-        for width in [240, 100] {
-            let app = super::super::tests::captures::route_case(
-                "activity-matrix-held",
-                crate::look::Look::default(),
-                width,
-            );
-            let mut terminal = Terminal::new(TestBackend::new(width, 36)).unwrap();
-            terminal
-                .draw(|frame| crate::board::view::render(frame, &app))
-                .unwrap();
-            let buffer = terminal.backend().buffer();
-            let hits = app.orchestration.hits.borrow();
-            let mut columns = 0;
-            for (rect, control) in hits.iter() {
-                let Control::MatrixCell(_, column, Some(Header::Recipient)) = *control else {
-                    continue;
-                };
-                columns += 1;
-                let glyph_x = rect.x + 2;
-                let last_digit = ((column + 1) % 10).to_string();
-                assert_eq!(buffer[(glyph_x, rect.y)].symbol(), last_digit);
-                assert_ne!(buffer[(glyph_x, rect.y + 1)].symbol(), " ");
-                assert_ne!(buffer[(glyph_x, rect.y + 2)].symbol(), " ");
-            }
-            assert!(columns > 1, "{width}: no matrix columns were checked");
-        }
-    }
-
-    #[test]
-    fn traffic_uses_the_same_total_for_both_directions_of_a_held_pair() {
-        let app = super::super::tests::captures::route_case(
-            "activity-matrix-held",
-            crate::look::Look::default(),
-            160,
-        );
-        let snapshot = app.orchestration.snapshot().unwrap();
-        let (from, to) = selected(&app).unwrap();
-        for (sender, recipient) in [(from, to), (to, from)] {
-            assert_eq!(
-                tile(snapshot, sender, recipient, false, true, true).0,
-                "◆20"
-            );
-            assert_eq!(
-                detail(snapshot, sender, recipient, false, true, None)[0],
-                "Send ◆ held · needs a person ← Base"
-            );
-        }
-    }
-}
-
 use crate::{
     action::OpsUiAction as Ui,
     board::app::{Choice, Effect, Menu, MenuEntry},
@@ -1272,5 +1168,109 @@ impl App {
             entries,
             0,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focused_route_and_headers_share_the_selection_background() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let app = super::super::tests::captures::route_case(
+            "activity-matrix-restricted",
+            crate::look::Look::default(),
+            100,
+        );
+        let (from, to) = selected(&app).unwrap();
+        let visible = members(&app, app.orchestration.snapshot().unwrap());
+        let index = |member: &Member| {
+            visible
+                .iter()
+                .position(|m| m.identity_id == member.identity_id)
+                .unwrap()
+        };
+        let (sender, recipient) = (index(from), index(to));
+        let mut terminal = Terminal::new(TestBackend::new(100, 36)).unwrap();
+        terminal
+            .draw(|frame| crate::board::view::render(frame, &app))
+            .unwrap();
+        let hits = app.orchestration.hits.borrow();
+        let buffer = terminal.backend().buffer();
+        let selection = app.look().selection();
+        for header in [None, Some(Header::Sender), Some(Header::Recipient)] {
+            let rect = hits
+                .iter()
+                .find_map(|(rect, control)| match *control {
+                    Control::MatrixCell(r, c, kind)
+                        if (r, c, kind) == (sender, recipient, header) =>
+                    {
+                        Some(rect)
+                    }
+                    _ => None,
+                })
+                .expect("the focused route and both headers are visible");
+            let cell = buffer[(rect.x, rect.y)].style();
+            if let Some(bg) = selection.bg {
+                assert_eq!(cell.bg, Some(bg), "{header:?}");
+            } else {
+                assert!(cell.add_modifier.contains(Modifier::REVERSED), "{header:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn route_header_glyphs_align_with_data_cells() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        for width in [240, 100] {
+            let app = super::super::tests::captures::route_case(
+                "activity-matrix-held",
+                crate::look::Look::default(),
+                width,
+            );
+            let mut terminal = Terminal::new(TestBackend::new(width, 36)).unwrap();
+            terminal
+                .draw(|frame| crate::board::view::render(frame, &app))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let hits = app.orchestration.hits.borrow();
+            let mut columns = 0;
+            for (rect, control) in hits.iter() {
+                let Control::MatrixCell(_, column, Some(Header::Recipient)) = *control else {
+                    continue;
+                };
+                columns += 1;
+                let glyph_x = rect.x + 2;
+                let last_digit = ((column + 1) % 10).to_string();
+                assert_eq!(buffer[(glyph_x, rect.y)].symbol(), last_digit);
+                assert_ne!(buffer[(glyph_x, rect.y + 1)].symbol(), " ");
+                assert_ne!(buffer[(glyph_x, rect.y + 2)].symbol(), " ");
+            }
+            assert!(columns > 1, "{width}: no matrix columns were checked");
+        }
+    }
+
+    #[test]
+    fn traffic_uses_the_same_total_for_both_directions_of_a_held_pair() {
+        let app = super::super::tests::captures::route_case(
+            "activity-matrix-held",
+            crate::look::Look::default(),
+            160,
+        );
+        let snapshot = app.orchestration.snapshot().unwrap();
+        let (from, to) = selected(&app).unwrap();
+        for (sender, recipient) in [(from, to), (to, from)] {
+            assert_eq!(
+                tile(snapshot, sender, recipient, false, true, true).0,
+                "◆20"
+            );
+            assert_eq!(
+                detail(snapshot, sender, recipient, false, true, None)[0],
+                "Send ◆ held · needs a person ← Base"
+            );
+        }
     }
 }

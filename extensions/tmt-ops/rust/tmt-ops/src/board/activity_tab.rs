@@ -132,6 +132,98 @@ pub(super) fn delivery_notice(app: &App, next: &crate::labels::Supplied) -> Opti
     ))
 }
 
+pub(super) struct JobText {
+    title: String,
+    text: String,
+    scroll: std::cell::RefCell<tmt_tui::components::ScrollState>,
+}
+
+impl JobText {
+    pub(super) fn new(title: String, text: String) -> Self {
+        Self {
+            title,
+            text,
+            scroll: Default::default(),
+        }
+    }
+
+    pub(super) fn input(&self, event: &ratatui::crossterm::event::Event) {
+        use ratatui::crossterm::event::{Event, KeyCode, MouseEventKind};
+        use tmt_tui::components::Step as ScrollStep;
+        let step = match event {
+            Event::Key(key) => match key.code {
+                KeyCode::Up => ScrollStep::Lines(-1),
+                KeyCode::Down => ScrollStep::Lines(1),
+                KeyCode::PageUp => ScrollStep::Pages(-1),
+                KeyCode::PageDown => ScrollStep::Pages(1),
+                KeyCode::Home => ScrollStep::Top,
+                KeyCode::End => ScrollStep::Bottom,
+                _ => return,
+            },
+            Event::Mouse(mouse) => match mouse.kind {
+                MouseEventKind::ScrollUp => ScrollStep::Lines(-1),
+                MouseEventKind::ScrollDown => ScrollStep::Lines(1),
+                _ => return,
+            },
+            _ => return,
+        };
+        self.scroll.borrow_mut().step(step);
+    }
+
+    pub(super) fn paint(&self, frame: &mut Frame, app: &App, body: Rect) -> Rect {
+        use tmt_tui::components::{Dialog, DialogKind, DialogLook, DialogState, Placement, strip};
+        let look = app.look();
+        let dialog = Dialog {
+            title: self.title.clone(),
+            kind: DialogKind::ReadOnly,
+            placement: Placement::Center,
+            buttons: Vec::new(),
+            hints: String::new(),
+        };
+        let areas = dialog.areas(
+            body,
+            [
+                92,
+                self.text.lines().count().saturating_add(2).clamp(4, 30) as u16,
+            ],
+            false,
+        );
+        let hits = dialog.paint(
+            areas,
+            &DialogState::new(&[], &[]),
+            frame.buffer_mut(),
+            DialogLook {
+                theme: &look.theme,
+                depth: look.depth,
+                active: true,
+                hovered: None,
+            },
+        );
+        let text = super::notes::sanitize(&self.text);
+        let rows = super::markdown::render(&text, usize::from(hits.content.width), look);
+        let mut scroll = self.scroll.borrow_mut();
+        scroll.update(hits.content, rows.len(), None);
+        for (offset, line) in rows
+            .into_iter()
+            .skip(scroll.offset())
+            .take(usize::from(hits.content.height))
+            .enumerate()
+        {
+            strip::paint_left(
+                frame.buffer_mut(),
+                Rect::new(
+                    hits.content.x,
+                    hits.content.y + offset as u16,
+                    hits.content.width,
+                    1,
+                ),
+                line,
+            );
+        }
+        hits.outer
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,97 +343,5 @@ mod tests {
             &mut build(),
             crate::board::app::Overlay::ActivityJob,
         );
-    }
-}
-
-pub(super) struct JobText {
-    title: String,
-    text: String,
-    scroll: std::cell::RefCell<tmt_tui::components::ScrollState>,
-}
-
-impl JobText {
-    pub(super) fn new(title: String, text: String) -> Self {
-        Self {
-            title,
-            text,
-            scroll: Default::default(),
-        }
-    }
-
-    pub(super) fn input(&self, event: &ratatui::crossterm::event::Event) {
-        use ratatui::crossterm::event::{Event, KeyCode, MouseEventKind};
-        use tmt_tui::components::Step as ScrollStep;
-        let step = match event {
-            Event::Key(key) => match key.code {
-                KeyCode::Up => ScrollStep::Lines(-1),
-                KeyCode::Down => ScrollStep::Lines(1),
-                KeyCode::PageUp => ScrollStep::Pages(-1),
-                KeyCode::PageDown => ScrollStep::Pages(1),
-                KeyCode::Home => ScrollStep::Top,
-                KeyCode::End => ScrollStep::Bottom,
-                _ => return,
-            },
-            Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::ScrollUp => ScrollStep::Lines(-1),
-                MouseEventKind::ScrollDown => ScrollStep::Lines(1),
-                _ => return,
-            },
-            _ => return,
-        };
-        self.scroll.borrow_mut().step(step);
-    }
-
-    pub(super) fn paint(&self, frame: &mut Frame, app: &App, body: Rect) -> Rect {
-        use tmt_tui::components::{Dialog, DialogKind, DialogLook, DialogState, Placement, strip};
-        let look = app.look();
-        let dialog = Dialog {
-            title: self.title.clone(),
-            kind: DialogKind::ReadOnly,
-            placement: Placement::Center,
-            buttons: Vec::new(),
-            hints: String::new(),
-        };
-        let areas = dialog.areas(
-            body,
-            [
-                92,
-                self.text.lines().count().saturating_add(2).clamp(4, 30) as u16,
-            ],
-            false,
-        );
-        let hits = dialog.paint(
-            areas,
-            &DialogState::new(&[], &[]),
-            frame.buffer_mut(),
-            DialogLook {
-                theme: &look.theme,
-                depth: look.depth,
-                active: true,
-                hovered: None,
-            },
-        );
-        let text = super::notes::sanitize(&self.text);
-        let rows = super::markdown::render(&text, usize::from(hits.content.width), look);
-        let mut scroll = self.scroll.borrow_mut();
-        scroll.update(hits.content, rows.len(), None);
-        for (offset, line) in rows
-            .into_iter()
-            .skip(scroll.offset())
-            .take(usize::from(hits.content.height))
-            .enumerate()
-        {
-            strip::paint_left(
-                frame.buffer_mut(),
-                Rect::new(
-                    hits.content.x,
-                    hits.content.y + offset as u16,
-                    hits.content.width,
-                    1,
-                ),
-                line,
-            );
-        }
-        hits.outer
     }
 }
