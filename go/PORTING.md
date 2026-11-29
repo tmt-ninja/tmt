@@ -1325,6 +1325,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 ## go-4 (install, extensions, api, mcp, digest, tick)
 
+Retirement handoff to go-1. Digest consumption and built-in workspace revival are shipped. The handoff lines below identify the remaining work. The older Pi publication draft is backed up on `origin/go-4/pi-publication-wip` at `e2429404b55fbc82c6bd695f92f4b46f93b7e777`. Continue from `poc/go` for activation.
+
 API help is compared byte-for-byte (after the executable-name substitution) by
 `go/test/parity` → `TestHelpMatchesNative/{80,120}/api`, against the native
 binary built from the same branch. Existing TypeScript assertions reused unchanged
@@ -1349,9 +1351,8 @@ both runtimes after receiving sync was added.
   rename and retirement coverage. `dispatch.show` shares the receipt projection.
   **Handoff — direct dispatch:** MCP uses the typed dispatch writer and `dispatch.show` reads its receipts. Next expose the general `dispatch.create` envelope from `api/direct_dispatch.go`. Blocker: remaining v1 admission and provenance parity.
 - [ ] Finish local API v1 operation admission, response parity, lazy schema fencing,
-  lifecycle delivery, and CLI composition. Qualify MCP identity pinning and all
-  eight tool calls against real Go request services.
-  **Handoff — API v1:** Stdio and typed operations exist in `api/stdio.go` and `api/protocol.go`. Next compare operation-specific admission and when the first storage open fences schema. Blocker: lifecycle delivery and any owner-approved storage seams missing from the operation audit.
+  and remaining CLI composition.
+  **Handoff — API v1:** Stdio, typed operations and lifecycle delivery are wired. Start the operation audit in `api/stdio.go` and `api/protocol.go` against main Rust. For each operation, check admission and when the first storage open fences schema. The audit will identify remaining storage dependencies.
 - [x] Port `consumption.limits` and `consumption.changes`.
   Storage-free `consumption.limits` mirrors `claude/allowance.rs::accounts` and `api/consumption.rs::limits`: 8 KiB push and 1 MiB selected-cache no-follow reads, only account UUID metadata (never credentials), opaque key, cache ties and expired/known reasons. `TestConsumptionLimitsMatchesNativeWithoutOpeningStorage` pairs both sources and proves no SQLite open; the selected-file fixture covers links, oversize and no fallback.
   `consumption.changes` uses `UsageChangesReader` (native sampler stamp,
@@ -1590,6 +1591,6 @@ both runtimes after receiving sync was added.
   marker and rendered bytes checked against main Rust after normalizing the
   launcher path. Explicit Pi installation and extension requests refuse
   before any writes until the Go Pi lifecycle callback is verified.
-  **Handoff — Pi installer:** Exact publisher bytes and consent are fixture-tested. Next enable explicit Pi install and extension requests after a private end-to-end callback proof. Blocker: go-2’s Pi callback integration is still in progress.
+  **Handoff — Pi installer:** Exact publisher bytes and consent are fixture-tested. Activation remains gated on a private end-to-end managed callback proof. The historical draft on `origin/go-4/pi-publication-wip` is available for comparison.
   Installer refuses a target that resolves to a file.
   Its experiment scope is the Go executable and Go home.
