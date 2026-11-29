@@ -1057,12 +1057,15 @@ both runtimes after receiving sync was added.
   acceptance, replay, conflict and restart recovery. The incoming resource
   and identity-race assertions map to native `tests/mcp.rs` read, answer, ack,
   rename and retirement coverage. `dispatch.show` shares the receipt projection.
-  The general `dispatch.create` API envelope remains open.
+  **Handoff — direct dispatch:** MCP uses the typed dispatch writer and `dispatch.show` reads its receipts. Next expose the general `dispatch.create` envelope from `api/direct_dispatch.go`. Blocker: remaining v1 admission and provenance parity.
 - [ ] Finish local API v1 operation admission, response parity, lazy schema fencing,
   lifecycle delivery, and CLI composition. Qualify MCP identity pinning and all
   eight tool calls against real Go request services.
+  **Handoff — API v1:** Stdio and typed operations exist in `api/stdio.go` and `api/protocol.go`. Next compare operation-specific admission and when the first storage open fences schema. Blocker: lifecycle delivery and any owner-approved storage seams missing from the operation audit.
 - [ ] Complete Digest consumption limits and changes, and live claim/flush/wake parity and pass the configured paste-enter delay through CLI
-  composition. The shared thread-root frame is measured before sealing, with
+  composition.
+  **Handoff — Digest and consumption:** Claims, receiving, and wake exist under `api/digest*.go` and `api/usage.go`. Next agree `consumption.limits` and `consumption.changes` with go-2, then compare live flush and wire configured paste-enter timing. Blocker: any new read port needs lead approval.
+  The shared thread-root frame is measured before sealing, with
   the native whole-first-item Stop bound. The retained and ID-only lines and
   one-receipt assertion map to `storage/digest_hook.rs` in the Rust adapter.
   Receiving publication and unchanged-cursor CAS map to
@@ -1082,10 +1085,13 @@ both runtimes after receiving sync was added.
   scoped companion invocation.
   Workspace capture stays `not_started` until the binary advertises
   `workspace.capture`. The consented timer commands remain open.
+  **Handoff — tick timers:** Finite and foreground runs share the lease in `adapters/tick/clock.go`. Next port native timer preview, installation, and removal. Blocker: timer ownership and consent parity are open.
 - [ ] Port lifecycle-hook enable, disable and delivery with executable verification
   and bounded context contributions.
+  **Handoff — lifecycle hooks:** `adapters/exthooks` is a package stub. Start with native `extension_hooks.rs` consent inventory and executable verification, then delivery and bounded context. Blocker: agree any committed lifecycle evidence port with go-1 and the lead before writing it.
 - [ ] Complete talk resume and route grants. Qualify scheduled execution through
   the tick with the unchanged Ops companion scenarios.
+  **Handoff — talk and orchestration:** Reads and canonical manual job acceptance are wired. Next port talk resume and route-grant writes against native `talk_limits.rs`, then run the unchanged Ops job scenarios. Blocker: exact write seams require approval if absent.
   The manual CLI and job-run API share canonical admission and an advisory
   wake after a fresh queued acceptance. Receipt recovery never wakes again.
   Sticky pause, held-slot retention, exact automation and unchanged recipient
@@ -1168,6 +1174,7 @@ both runtimes after receiving sync was added.
   live Rust PTY from Go, aligns the capture time, and compares the latest bytes,
   generation, and index.
   Lifecycle wiring and explicit member removal from the baseline remain open.
+  **Handoff — automatic capture:** Built-in publication and explicit-socket tmux capture work. Next wire event-triggered capture and reconcile removed members, then port external foreground proof. Blocker: exact lifecycle and foreground evidence must be available at their call sites.
   Explicit-socket `workspace save`
   copies the exact latest bytes into a private immutable name. `workspace rm`
   removes only the validated named snapshot for that socket. Their unit tests
@@ -1205,8 +1212,8 @@ both runtimes after receiving sync was added.
   The CLI fixture compares main Rust when the recorded identity is absent.
   Read-only built-in relaunch CWD uses the exact member and protected baseline
   ahead of newest committed captures, matching `workspace.rs::builtin_member_folder`.
-  Built-in revival awaits CLI-25 and independent post-start readiness evidence.
-  Tmux agent and external-command revival remain open.
+  **Handoff — built-in revival:** Selection, consent, and reports are wired in `workspace/builtin_restore.go`. CLI-25/47 landed at `8e166e1b63`. Next wire exact saved-session and fresh PTY re-entry, then verify the restored UUID and binding with the post-SQLite readiness marker. Blocker: no remaining built-in launch dependency.
+  **Handoff — tmux and external revival:** Layout-only restore works. Next port native eligibility and launch fencing for tmux agents and external commands. Blocker: verified launch and foreground evidence must precede recovery.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
@@ -1219,6 +1226,7 @@ both runtimes after receiving sync was added.
 - [ ] Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.
+  **Handoff — setup and skills:** Read-only status and fixture-only CAS are in `adapters/install/setup*`. Next port owned registry reconciliation and approval handling. Blocker: production provider settings mutation awaits Ben’s approval.
 - [ ] Native production upgrade and consented Go uninstall. Release preview maps
   `native_install::release::{discover_latest,upgrade_metadata}` with bounded
   HTTPS, official URL migration, record, manifest and archive digest bindings.
@@ -1243,6 +1251,7 @@ both runtimes after receiving sync was added.
   PR releases, retirement of older verified generations, extension and
   provider integration follow-ups, and refresh from the new binary remain
   open. The result reports a skill-refresh warning after activation.
+  **Handoff — upgrade:** Stable and alpha activation plus progress work. Next port refresh via the newly activated binary, then PR/schema-ahead acquisition, verified retention, and approved integration follow-ups. Blocker: provider writes remain gated.
   Uninstall planning maps the native command/files/data rows and
   `plan_current_product_removal`. Private fixtures admit the verified Go
   namespace and its launcher, keep a foreign command byte-identical, and
@@ -1255,6 +1264,7 @@ both runtimes after receiving sync was added.
   Native-compatible purge uses the native-selected root after explicit
   approval. The isolated flavor uses its guarded Go root. Removal of
   provider integrations and former native prefixes remains open.
+  **Handoff — uninstall:** Consented command and purge are shipped at `b2dbd98aea`. Next port removal of verified former prefixes and owned integration cleanup. Blocker: provider settings mutation approval is pending.
   Explicit
   `install --dir` publishes the bundled guidance leaves and native
   `skill-installations.json` intent under a shared lock. Its private
@@ -1277,5 +1287,6 @@ both runtimes after receiving sync was added.
   marker and rendered bytes checked against main Rust after normalizing the
   launcher path. Explicit Pi installation and extension requests refuse
   before any writes until the Go Pi lifecycle callback is verified.
+  **Handoff — Pi installer:** Exact publisher bytes and consent are fixture-tested. Next enable explicit Pi install and extension requests after a private end-to-end callback proof. Blocker: go-2’s Pi callback integration is still in progress.
   Installer refuses a target that resolves to a file.
   Its experiment scope is the Go executable and Go home.
