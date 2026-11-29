@@ -22,7 +22,7 @@ func (r bindingRows) ReadPiHookTarget(endpoint core.EndpointKey) (*ports.PiHookT
 }
 
 func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) {
-	if !event.Kind.Valid() || !safeTime(event.ObservedAtMs) || !safeTime(event.Runtime.PID) ||
+	if !event.Kind.Valid() || !event.IncumbentEvidence.Valid() || !safeTime(event.ObservedAtMs) || !safeTime(event.Runtime.PID) ||
 		!validStart(event.Runtime.StartIdentity) || !validStart(event.Session) {
 		return false, nil
 	}
@@ -31,16 +31,23 @@ func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) 
 		return false, err
 	}
 	session := binding.Session
+	sameRuntime := session.Runtime != nil && *session.Runtime == event.Runtime
+	replacement := session.Runtime != nil && !sameRuntime
+	if replacement {
+		if !validPiReplacement(*binding, event) {
+			return false, nil
+		}
+		session.LaunchOwner = nil
+	}
 	if !sameOptionalIncarnation(session.LaunchOwner, event.Owner) {
 		if event.Owner != nil && emptyPiLaunchBinding(*binding) {
 			return r.stagePiHook(event)
 		}
 		return false, nil
 	}
-	if session.RuntimeState == "ended" {
+	if session.RuntimeState == "ended" && !replacement {
 		return false, nil
 	}
-	sameRuntime := session.Runtime != nil && *session.Runtime == event.Runtime
 	sameSession := session.ProviderSessionID != nil && *session.ProviderSessionID == event.Session
 	if event.Kind == core.PiHookEnded {
 		if !sameRuntime || !sameSession {
@@ -49,7 +56,7 @@ func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) 
 		return r.endPiHook(*binding, event.ObservedAtMs)
 	}
 	late := event.Owner != nil && sameRuntime && session.RuntimeState == "running" && session.ProviderSessionID == nil
-	if !late && !validPiHookStart(*binding, event, sameRuntime, sameSession) {
+	if !late && !replacement && !validPiHookStart(*binding, event, sameRuntime, sameSession) {
 		return false, nil
 	}
 	digest, err := launchPreferencesFingerprint(r.records, binding.ID)
@@ -70,16 +77,18 @@ func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) 
 		return false, err
 	}
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running',last_transition=?,
-		runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=?,runtime_start_refusal=NULL,plain_program=NULL WHERE id=?`,
-		event.Kind, event.Runtime.PID, event.Runtime.StartIdentity, event.Session, binding.ID))
+		runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=?,runtime_start_refusal=NULL,plain_program=NULL,
+		launch_owner_pid=CASE WHEN ? THEN NULL ELSE launch_owner_pid END,
+		launch_owner_start_identity=CASE WHEN ? THEN NULL ELSE launch_owner_start_identity END WHERE id=?`,
+		event.Kind, event.Runtime.PID, event.Runtime.StartIdentity, event.Session, replacement, replacement, binding.ID))
 	if err := requiredMutation(ok, err, "binding changed during Pi start"); err != nil {
 		return false, err
 	}
-	if !sameSession {
+	if replacement || !sameSession {
 		if err := r.closeBindingCapture(binding.ID, event.ObservedAtMs); err != nil {
 			return false, err
 		}
-		if session.ProviderSessionID != nil {
+		if !replacement && session.ProviderSessionID != nil {
 			if err := endDigestContinuation(r.records, binding.IdentityID, event.ObservedAtMs); err != nil {
 				return false, err
 			}
@@ -90,6 +99,22 @@ func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) 
 		return ok, requiredMutation(ok, err, "Pi intent changed during late startup")
 	}
 	return true, nil
+}
+
+// PiObservation::propose delegates different-incarnation starts to
+// BindingSessionState::admit, which clears the old owner.
+func validPiReplacement(binding core.Binding, event ports.PiHookObservation) bool {
+	if event.Owner != nil || event.StartupInput || event.Runtime.PID == binding.PanePID {
+		return false
+	}
+	switch event.Kind {
+	case core.PiHookStarted, core.PiHookResumed, core.PiHookForked:
+		transition := binding.Session.LastTransition
+		return event.IncumbentEvidence == ports.PiIncumbentGone ||
+			(event.IncumbentEvidence == ports.PiIncumbentAlive && transition != nil && *transition == "ended")
+	default:
+		return false
+	}
 }
 
 func sameOptionalIncarnation(a, b *core.ProcessIncarnation) bool {

@@ -35,6 +35,10 @@ fn main() {
         managed_rows();
         return;
     }
+    if std::env::args().nth(2).as_deref() == Some("replacement") {
+        replacement_rows();
+        return;
+    }
     let path = std::env::args().nth(1).unwrap();
     let path = Path::new(&path);
     assert!(path.is_absolute() && path.parent().unwrap().read_dir().unwrap().next().is_none());
@@ -242,4 +246,85 @@ fn report(db: &Connection, label: &str) {
     let state:(String,i64)=db.query_row("SELECT runtime_state,(SELECT count(*) FROM identity_session_preferences) FROM bindings",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
     assert_eq!(state, ("unknown".into(), 0));
     println!("{label} {row}");
+}
+
+fn replacement_rows() {
+    let root = std::env::args().nth(1).unwrap();
+    let driver = HarnessId::new("pi").unwrap();
+    let mode = RuntimeMode::new("default").unwrap();
+    let candidate = ProcessIncarnation::new(120, "reused-120").unwrap();
+    let event = decode_hook(br#"{"event":"session_start","session_id":"pi-one","reason":"resume","model":"fixture/model"}"#).unwrap();
+    for (name, transition, state, liveness) in [
+        ("gone", "started", "running", RuntimeLiveness::Gone),
+        ("alive-ended", "ended", "unknown", RuntimeLiveness::Alive),
+    ] {
+        let parent = Path::new(&root).join(name);
+        assert!(parent.is_absolute() && parent.read_dir().unwrap().next().is_none());
+        let path = parent.join("tmt.db");
+        let mut storage = Storage::open(&path).unwrap();
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(SEED).unwrap();
+        db.execute(
+            "UPDATE bindings SET runtime_state=?1,last_transition=?2,runtime_pid=120,
+             runtime_start_identity='pi-runtime',observed_provider_session_id='pi-one',
+             launch_owner_pid=42,launch_owner_start_identity='owner'",
+            [state, transition],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,
+             runtime_mode,provider_session_id,channel) VALUES (?1,'pi','pi','default','pi-one',0)", [ID],
+        ).unwrap();
+        db.execute(
+            "INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,
+             runtime_start,created_ms) VALUES ('old-pi-capture',?1,?2,'pi','pi-one',120,'pi-runtime',9000)",
+            [ID, BINDING],
+        ).unwrap();
+        let candidate = if name == "gone" {
+            candidate.clone()
+        } else {
+            ProcessIncarnation::new(121, "pi-next").unwrap()
+        };
+        storage
+            .with_binding_transaction::<_, StorageError>(|r| {
+                let prior = r.entry_by_id(ID)?.unwrap().binding.unwrap();
+                let next = event.propose(&prior.session, &candidate, liveness).unwrap();
+                assert!(next.launch_owner.is_none());
+                assert!(r.set_session_state(BINDING, &prior.session, &next)?);
+                let mut prefs = r.session_preferences(ID)?;
+                prefs.launched(&driver);
+                prefs.remember(driver.clone(), mode.clone(), event.session().clone());
+                let remembered = prefs.remembered.as_mut().unwrap();
+                remembered.state = event.driver_state(remembered.state.as_ref(), 11000);
+                assert!(r.set_session_preferences(ID, &prefs)?);
+                Ok(())
+            })
+            .unwrap();
+        for table in ["bindings", "identity_session_preferences"] {
+            let columns: String = db
+                .query_row(
+                    &format!("SELECT group_concat(name) FROM pragma_table_info('{table}')"),
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let doc: String = db
+                .query_row(
+                    &format!("SELECT json_array({columns}) FROM {table}"),
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            println!("{doc}");
+        }
+        let closed: i64 = db
+            .query_row(
+                "SELECT closed_ms FROM capture_batches WHERE id='old-pi-capture'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(closed >= 9000);
+        storage.close().unwrap();
+    }
 }

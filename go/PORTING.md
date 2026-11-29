@@ -641,7 +641,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     empty `early-end` and `conflict` subdirectories. Pass the root and
     `managed` arguments to regenerate `testdata/pi_launch_native_rows.txt`.
 - [ ] GO1-47: Pi different-runtime incumbent replacement.
-  - Handoff. Same-process turnover is in. Port native gone/live supersession proof, then fence both recorded and candidate incarnations in the writer. This depends on the host proof.
+  - Handoff. Storage admits proved Gone or Alive after Ended. Go-2 must wire incumbent evidence from the frozen binding and exact independent candidate proof, then verify the managed-to-independent transition.
+  - Native `PiObservation::propose`, `BindingSessionState::admit` and
+    `storage/bindings.rs::set_session_state` map to
+    `TestPiHookReplacementMatchesNativeStoredRowsAndClosesCapture` and
+    `TestPiHookReplacementRefusalsLeaveStorageUnchanged`. Regenerate
+    `pi_replacement_native_rows.jsonl` with the native Pi peer, an absolute
+    scratch root containing empty `gone` and `alive-ended` subdirectories,
+    and the `replacement` argument.
 - [ ] GO1-48: Pi prompt, model and turn activity writes.
   - Handoff. The decoder already exposes Pi prompt and activity kinds. Agree the exact current-session and turn contract before adding the activity writer.
 - [ ] GO1-49: Pi final capture and continuation handoff.

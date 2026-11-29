@@ -183,3 +183,103 @@ func TestPiHookShutdownRetainsOwnerWithoutWritingPreferences(t *testing.T) {
 		t.Fatalf("shutdown session: %+v", state)
 	}
 }
+
+func piReplacementFixture(t *testing.T, state, transition string) (*Storage, core.EndpointKey) {
+	t.Helper()
+	store, key := piHookFixture(t)
+	editResumeFixture(t, store, `UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=120,
+		runtime_start_identity='pi-runtime',observed_provider_session_id='pi-one',
+		launch_owner_pid=42,launch_owner_start_identity='owner' WHERE id=?`, state, transition, bindingID1)
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,
+		runtime_mode,provider_session_id,channel) VALUES (?,'pi','pi','default','pi-one',0)`, bindingOwnerID)
+	editResumeFixture(t, store, `INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,
+		runtime_start,created_ms) VALUES ('old-pi-capture',?,?,'pi','pi-one',120,'pi-runtime',9000)`, bindingOwnerID, bindingID1)
+	return store, key
+}
+
+// Native PiObservation::propose allows these two incumbent states. Its
+// BindingSessionState::admit drops the old owner, and set_session_state fences
+// capture on any incarnation change, including a reused provider session ID.
+func TestPiHookReplacementMatchesNativeStoredRowsAndClosesCapture(t *testing.T) {
+	parallelStorageFixture(t)
+	native, err := os.ReadFile("testdata/pi_replacement_native_rows.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	for _, tc := range []struct {
+		state, transition string
+		evidence          ports.PiIncumbentEvidence
+		runtime           core.ProcessIncarnation
+	}{
+		{"running", "started", ports.PiIncumbentGone, core.ProcessIncarnation{PID: 120, StartIdentity: "reused-120"}},
+		{"unknown", "ended", ports.PiIncumbentAlive, core.ProcessIncarnation{PID: 121, StartIdentity: "pi-next"}},
+	} {
+		store, key := piReplacementFixture(t, tc.state, tc.transition)
+		event := piHookEvent(t, store, key, core.PiHookResumed, "pi-one", 11_000)
+		event.Owner = nil
+		event.Runtime = tc.runtime
+		event.IncumbentEvidence = tc.evidence
+		event.Model = "fixture/model"
+		observePiFixture(t, store, event, true)
+		for _, table := range []string{"bindings", "identity_session_preferences"} {
+			got.WriteString(piStoredRow(t, store, table))
+			got.WriteByte('\n')
+		}
+		var closed uint64
+		if err := store.db.QueryRowContext(t.Context(),
+			"SELECT closed_ms FROM capture_batches WHERE id='old-pi-capture'").Scan(&closed); err != nil || closed != event.ObservedAtMs {
+			t.Fatalf("old capture close = %d, %v", closed, err)
+		}
+		before := noticeChanges(t, store)
+		observePiFixture(t, store, event, false)
+		requireNoNoticeWrites(t, store, before)
+	}
+	if got.String() != string(native) {
+		t.Fatalf("stored Pi replacement rows differ from native\nGo:\n%sNative:\n%s", got.String(), native)
+	}
+}
+
+func TestPiHookReplacementRefusalsLeaveStorageUnchanged(t *testing.T) {
+	parallelStorageFixture(t)
+	store, key := piReplacementFixture(t, "running", "started")
+	event := piHookEvent(t, store, key, core.PiHookStarted, "pi-one", 11_000)
+	event.Owner = nil
+	event.Runtime = core.ProcessIncarnation{PID: 121, StartIdentity: "pi-next"}
+	refuse := func(t *testing.T, event ports.PiHookObservation) {
+		t.Helper()
+		before := noticeChanges(t, store)
+		observePiFixture(t, store, event, false)
+		requireNoNoticeWrites(t, store, before)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*ports.PiHookObservation)
+	}{
+		{"zero evidence", func(p *ports.PiHookObservation) { p.IncumbentEvidence = "" }},
+		{"invalid evidence", func(p *ports.PiHookObservation) { p.IncumbentEvidence = "invalid" }},
+		{"alive without Ended", func(p *ports.PiHookObservation) { p.IncumbentEvidence = ports.PiIncumbentAlive }},
+		{"Cleared", func(p *ports.PiHookObservation) { p.Kind = core.PiHookCleared }},
+		{"Ended", func(p *ports.PiHookObservation) { p.Kind = core.PiHookEnded }},
+		{"managed owner", func(p *ports.PiHookObservation) { p.Owner = p.Expected.Session.LaunchOwner }},
+		{"managed startup", func(p *ports.PiHookObservation) { p.StartupInput = true }},
+		{"pane process", func(p *ports.PiHookObservation) { p.Runtime.PID = p.Expected.PanePID }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := event
+			candidate.IncumbentEvidence = ports.PiIncumbentGone
+			tc.change(&candidate)
+			refuse(t, candidate)
+		})
+	}
+	event.IncumbentEvidence = ports.PiIncumbentGone
+	t.Run("changed preferences", func(t *testing.T) {
+		editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=1")
+		refuse(t, event)
+		editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=0")
+	})
+	t.Run("changed incumbent", func(t *testing.T) {
+		editResumeFixture(t, store, "UPDATE bindings SET runtime_start_identity='other-incumbent'")
+		refuse(t, event)
+	})
+}

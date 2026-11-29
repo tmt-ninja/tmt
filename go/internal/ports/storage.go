@@ -111,8 +111,21 @@ type PiHookTarget struct {
 	PreferencesFingerprint string
 }
 
+// PiIncumbentEvidence classifies the exact recorded runtime before replacement.
+type PiIncumbentEvidence string
+
+const (
+	PiIncumbentUnproved PiIncumbentEvidence = ""
+	PiIncumbentGone     PiIncumbentEvidence = "gone"
+	PiIncumbentAlive    PiIncumbentEvidence = "alive"
+)
+
+func (e PiIncumbentEvidence) Valid() bool {
+	return e == PiIncumbentUnproved || e == PiIncumbentGone || e == PiIncumbentAlive
+}
+
 // PiHookObservation carries verified external process evidence. A nil Owner
-// requires an unowned binding. Before admission, Owner names the exact proved
+// describes an independent callback. Before admission, Owner names the exact proved
 // launcher of an unexpired Pi intent. Starts recheck the original preference fence.
 type PiHookObservation struct {
 	Expected               core.Binding
@@ -124,7 +137,9 @@ type PiHookObservation struct {
 	StartupReady           bool
 	// StartupInput is verified evidence from the exact managed launch scope.
 	StartupInput bool
-	ObservedAtMs uint64
+	// IncumbentEvidence applies to Expected.Session.Runtime, with zero meaning unproved.
+	IncumbentEvidence PiIncumbentEvidence
+	ObservedAtMs      uint64
 }
 
 type RequestRepo interface {
