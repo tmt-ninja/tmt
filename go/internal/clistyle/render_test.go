@@ -140,6 +140,15 @@ func TestTableFitsDetailsBeforeNames(t *testing.T) {
 	}
 }
 
+func TestTableReservesOneRenderedCellForAnEmptyColumn(t *testing.T) {
+	table := NewTable(ColumnFixed, ColumnDetail)
+	table.AddAction("resume", Cell{Text: "worker"}, Cell{})
+	table.AddRow(Cell{Text: "paused"}, Cell{})
+	renderGolden(t, "  worker     resume\n  paused\n", func(out *strings.Builder) error {
+		return table.Write(out, Terminal{})
+	})
+}
+
 func TestTableCutPrefersWordsAndKeepsDisplayWidth(t *testing.T) {
 	table := NewTable(ColumnDetail)
 	table.SetIndent(0)

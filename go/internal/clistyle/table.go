@@ -127,13 +127,16 @@ func (t *Table) writeLayout(output io.Writer, term Terminal, widths []ColumnWidt
 			} else if row.tail != nil {
 				cell = *row.tail
 			}
-			text := strings.TrimRight(fitTableText(cell.Text, width.Cells), " ")
+			// Native comfy-table floors the fitted content width at one cell
+			// after solving layout, including an entirely empty column.
+			cells := max(1, width.Cells)
+			text := strings.TrimRight(fitTableText(cell.Text, cells), " ")
 			if text != "" {
 				line.WriteString(strings.Repeat(" ", gap))
 				line.WriteString(term.Paint(cell.Token, text))
 				gap = -DisplayWidth(text)
 			}
-			gap += width.Cells + tableGap
+			gap += cells + tableGap
 		}
 		text := strings.TrimRightFunc(line.String(), unicode.IsSpace)
 		if text != "" {
