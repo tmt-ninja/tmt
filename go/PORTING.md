@@ -698,15 +698,21 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     the same connection. `TestRelaunchTerminalRequiresExactKeptMemberAndKeepsKnownExit`
     and `TestRelaunchTerminalWaitsForSuccessorBinding` map the native
     `host/pty.rs::relaunch` refusal, shell start, launcher exit and committed
-    successor branches. Public registration and offline relaunch remain
-    gated on the workspace folder lookup and CLI-25/47 with
+    successor branches. The workspace folder lookup has landed. Public
+    relaunch registration remains gated on CLI-25/47 with
     `__pty-serve` and `resume --host pty [--new] -- UUID`.
     Missing `terminal.open`, `terminal.list`, `terminal.close`,
-    `terminal.relaunch`, `terminal.run`, `terminal.saved.list`,
-    `terminal.saved.get`, `terminal.saved.move`, `terminal.saved.remove`,
+    `terminal.relaunch`, `terminal.run`, `terminal.saved.move`, `terminal.saved.remove`,
     `terminal.saved.openShell`, the saved target of `terminal.command.run`,
     `terminal.command.keep` and `shell.run` affect
     preview, in-board attach/relaunch, kept terminals and Talk commands.
+    `terminal.saved.list/get` use the exact native metadata/output reader.
+    Native `api/shell.rs::decode_saved` and `output_document` map to
+    `TestOpsSavedTerminalReadsRequireExactInputAndReturnEmptyOrMissing`
+    and `TestOpsSavedTerminalPlacementAndNullableFields`. Both public
+    binaries read the same native-written private database and return
+    matching empty, ordered, exact-output and refusal responses, including
+    malformed UTF-8. Reads leave the change cursor fixed.
     `terminal.command.target` joins the exact scoped host cwd to binding
     marker and current pane incarnation. It does not truncate the cwd for
     display. Native `api/shell.rs::member_target` and directory refusal map

@@ -207,7 +207,7 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		} else {
 			value = map[string]string{"dataRoot": s.root.Dir}
 		}
-	case opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalCommandTarget:
+	case opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalCommandTarget, opsTerminalSavedList, opsTerminalSavedGet:
 		result, fault := s.respondOpsStartup(ctx, request, now)
 		if fault != nil {
 			return encodeFault(fault)
@@ -417,7 +417,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalCommandTarget, opsTerminalCommandRun}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalSavedList, opsTerminalSavedGet}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 
