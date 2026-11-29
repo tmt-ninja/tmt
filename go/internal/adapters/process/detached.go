@@ -3,6 +3,7 @@
 package process
 
 import (
+	"errors"
 	"os"
 	"time"
 	"unicode/utf8"
@@ -16,8 +17,10 @@ const detachedLogPruneLimit = 64
 // EnterDetachedSession is the worker's child-only entry before opening state.
 func EnterDetachedSession() error { return sys.NewDetachedSession() }
 
-// PruneDetachedLogs best-effort removes at most 64 generated logs older than
-// 14 days. All reads and removals stay in the same selected directory.
+// PruneDetachedLogs mirrors tmt-adapters process/detached.rs::prune_failed_logs.
+// The caller supplies the native worker's generated-name rule. It removes
+// at most 64 regular owned logs strictly older than 14 days, visiting them
+// in directory order inside the exact root and never following log links.
 func PruneDetachedLogs(root *os.Root, directory string, isLogName func(string) bool) {
 	if root == nil || isLogName == nil {
 		return
@@ -51,12 +54,25 @@ func PruneDetachedLogs(root *os.Root, directory string, isLogName func(string) b
 				continue
 			}
 			info, err := exact.Lstat(name)
-			if err == nil && info.Mode().IsRegular() && sys.FileOwnedByEffectiveUser(info) &&
-				info.ModTime().Before(cutoff) && exact.Remove(name) == nil {
-				removed++
-				if removed == detachedLogPruneLimit {
-					return
-				}
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return
+			}
+			if !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) || !info.ModTime().Before(cutoff) {
+				continue
+			}
+			err = exact.Remove(name)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return
+			}
+			removed++
+			if removed == detachedLogPruneLimit {
+				return
 			}
 		}
 		if readErr != nil {
