@@ -490,6 +490,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   preference seed in the unchanged `run-harness.e2e.test.ts` resume case.
   Keep that full case out of the manifest until both binaries pass.
 
+- [ ] GO1-42: Recover durable hook captures through the finite `__flush <log-id>` worker.
+  - Native `tmt-cli/src/hook_flush_command.rs` owns the hidden dispatch,
+    detached readiness, claimed drain, and acknowledgement after capture
+    and follow-up. Go currently has the queue and capture storage primitives.
+  - Native `storage/hook_queue.rs::HookQueue::start_flusher` and
+    `hook_queue/worker.rs` start a bounded worker after durable publication
+    or a recovery notification. Preserve an accepted event when spawn fails
+    and leave unknown publication without replay authority.
+  - The worker uses the native flusher's existing-schema
+    `READ_WRITE, NOFOLLOW` opener with the default SQLite close policy.
+    Add the open site to the GO1-06/07 table and guard with the implementation.
+
 - CLI-17 storage uses `ports.PassthroughWaker` for an exact wake claim, raw
   payload and settlement. Native `storage/requests/service_tests/passthrough.rs`
   person-only silent admission, pre-input capture, pending-only withdrawal and
