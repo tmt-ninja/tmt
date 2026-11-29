@@ -282,7 +282,7 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		}
 		value = result
 	case opsRequestsList:
-		result, fault := s.respondOpsRecipientHistory(ctx, request.Input, now)
+		result, fault := s.respondOpsRequestList(ctx, request.Input, now)
 		if fault != nil {
 			return encodeFault(fault)
 		}

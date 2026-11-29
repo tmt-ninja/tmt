@@ -182,22 +182,105 @@ func TestRecipientHistoryPinsRoomPagingAndRetainedReplyCount(t *testing.T) {
 	editResumeFixture(t, store, "UPDATE request_attempts SET message_expires_at_ms=10000 WHERE request_id=?", ids[0])
 	editResumeFixture(t, store, "UPDATE request_recipient_attention_identities SET acknowledged_through=latest_revision WHERE identity_id=?", recipient)
 	before := noticeChanges(t, store)
-	query := RecipientHistoryQuery{RecipientID: recipient, RoomID: new(room), Limit: 1}
-	page, err := store.ReadRecipientHistory(t.Context(), query, 10_000)
+	query := RequestHistoryQuery{RecipientID: new(recipient), RoomID: new(room), Limit: 1}
+	page, err := store.ReadRequestHistoryPage(t.Context(), query, 10_000)
 	if err != nil || len(page.Items) != 1 || page.NextBefore == nil {
 		t.Fatalf("first page = %+v, %v", page, err)
 	}
 	first := page.Items[0]
-	if page.NextBefore.RequestID != ids[1] || page.NextBefore.PreparedAtMs != 10_000 ||
+	if page.NextBefore.RequestID != ids[1] || page.NextBefore.AtMs != 10_000 ||
 		first.Summary.Attempt.RequestID != ids[1] || !first.Summary.RecipientAcknowledged || first.ReplyCount != 2 ||
 		first.Preview == nil || *first.Preview != inboxRequest(ids[1]).Message {
 		t.Fatalf("first page row = %+v, cursor = %+v", first, page.NextBefore)
 	}
 	query.Before = page.NextBefore
-	page, err = store.ReadRecipientHistory(t.Context(), query, 10_000)
+	page, err = store.ReadRequestHistoryPage(t.Context(), query, 10_000)
 	requireNoNoticeWrites(t, store, before)
 	if err != nil || len(page.Items) != 1 || page.Items[0].Summary.Attempt.RequestID != ids[0] ||
 		page.Items[0].Preview != nil || page.NextBefore != nil {
 		t.Fatalf("second page = %+v, %v", page, err)
 	}
+}
+
+// Native room_change_counts keeps pagination and change-position evidence in one snapshot.
+func TestRoomHistoryChangePositionCountsRetainedRows(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, _ := seedRequestService(t)
+	const room core.RoomID = "44444444-4444-4444-8444-444444444444"
+	editResumeFixture(t, store, "UPDATE room_change_floor SET value=(SELECT value FROM change_cursor WHERE id=1) WHERE id=1")
+	query := RequestHistoryQuery{RoomID: new(room), Limit: 20}
+	open, err := store.ReadRequestHistoryPage(t.Context(), query, 10_000)
+	if err != nil || open.Room == nil || open.Room.ChangedSince != nil || len(open.Items) != 0 {
+		t.Fatalf("opening page = %+v, %v", open, err)
+	}
+	in := inboxRequest("room-history")
+	if _, err := service.Enqueue(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	editResumeFixture(t, store, "UPDATE request_attempts SET room_id=? WHERE request_id=?", room, in.RequestID)
+	// Stamp the update after the opening position like the native request mutation.
+	editResumeFixture(t, store, "UPDATE request_attempts SET message_text=message_text||'x',message_bytes=message_bytes+1 WHERE request_id=?", in.RequestID)
+	before := noticeChanges(t, store)
+	query.Since = &RoomHistorySince{Position: &open.Room.Position}
+	page, err := store.ReadRequestHistoryPage(t.Context(), query, 10_000)
+	if err != nil || page.Room == nil || page.Room.Position <= open.Room.Position ||
+		page.Room.ChangedSince == nil || page.Room.ChangedSince.Count != 1 ||
+		page.Room.ChangedSince.More || len(page.Items) != 1 {
+		t.Fatalf("changed page = %+v, %+v, %v", page, page.Room, err)
+	}
+	query.Since.Position = &page.Room.Position
+	unchanged, err := store.ReadRequestHistoryPage(t.Context(), query, 10_000)
+	if err != nil || unchanged.Room == nil || unchanged.Room.ChangedSince == nil || unchanged.Room.ChangedSince.Count != 0 {
+		t.Fatalf("unchanged page = %+v, %+v, %v", unchanged, unchanged.Room, err)
+	}
+	for _, since := range []*uint64{nil, new(page.Room.Position + 1), new(uint64(0))} {
+		query.Since.Position = since
+		unknown, err := store.ReadRequestHistoryPage(t.Context(), query, 10_000)
+		if err != nil || unknown.Room == nil || unknown.Room.ChangedSince != nil {
+			t.Fatalf("unknown position %v = %+v, %+v, %v", since, unknown, unknown.Room, err)
+		}
+	}
+	requireNoNoticeWrites(t, store, before)
+}
+
+func TestRequestAnswersMergesFinalsAndCapturedTurns(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, _ := seedRequestService(t)
+	const originator core.IdentityID = "22222222-2222-4222-8222-222222222222"
+	editResumeFixture(t, store, `INSERT INTO identities(id,name,canonical_name,lifetime,created_at,updated_at)
+		VALUES(?, 'member', 'member', 'saved', '1', '1')`, originator)
+	final := inboxRequest("final")
+	final.Originator.IdentityID = new(originator)
+	prepared, err := service.Enqueue(t.Context(), final)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SubmitResponse(t.Context(), core.SubmitResponse{
+		RequestID: final.RequestID, Receipt: prepared.Receipt, Body: "retained final",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	turn := inboxRequest("turn")
+	turn.Originator.IdentityID = new(originator)
+	if _, err := service.Enqueue(t.Context(), turn); err != nil {
+		t.Fatal(err)
+	}
+	editResumeFixture(t, store, `INSERT INTO request_passthrough(request_id,state,delivered_at_ms,bound_session,bound_at_ms,settled_at_ms,
+		answer_text,answer_provider,answer_truncated,answer_ended_ms,answer_response)
+		VALUES ('turn','answered',10000,'session',10000,11000,'captured text','pi',0,10500,42)`)
+	before := noticeChanges(t, store)
+	page, err := store.ReadRequestAnswers(t.Context(), originator, nil, 1, 11_000)
+	if err != nil || len(page.Items) != 1 || page.NextBefore == nil {
+		t.Fatalf("first answers page = %+v, %v", page, err)
+	}
+	if item := page.Items[0]; item.RequestID != turn.RequestID || !item.Turn || item.AtMs != 11_000 ||
+		item.ResponseSequence == nil || *item.ResponseSequence != 42 || page.NextBefore.RequestID != turn.RequestID {
+		t.Fatalf("turn summary = %+v, cursor = %+v", item, page.NextBefore)
+	}
+	page, err = store.ReadRequestAnswers(t.Context(), originator, page.NextBefore, 1, 11_000)
+	if err != nil || len(page.Items) != 1 || page.NextBefore != nil || page.Items[0].RequestID != final.RequestID ||
+		page.Items[0].Turn || page.Items[0].ResponseSequence != nil || page.Items[0].AtMs != 10_000 {
+		t.Fatalf("final summary page = %+v, %v", page, err)
+	}
+	requireNoNoticeWrites(t, store, before)
 }

@@ -9,46 +9,57 @@ import (
 
 const (
 	RequestHistoryLimit    = 20
+	RequestResultsLimit    = 8
 	RequestHistoryMaxLimit = 50
 	historyPreviewScalars  = 160
 	historyPreviewBytes    = utf8.UTFMax * historyPreviewScalars
 )
 
 type RequestHistoryBefore struct {
-	PreparedAtMs uint64         `json:"preparedAtMs"`
-	RequestID    core.RequestID `json:"requestId"`
+	AtMs      uint64
+	RequestID core.RequestID
 }
 
-type RecipientHistoryQuery struct {
-	RecipientID core.IdentityID
-	RoomID      *core.RoomID
-	Before      *RequestHistoryBefore
-	Limit       uint64
+type RequestHistoryQuery struct {
+	RecipientID  *core.IdentityID
+	OriginatorID *core.IdentityID
+	RoomID       *core.RoomID
+	Since        *RoomHistorySince
+	Before       *RequestHistoryBefore
+	Limit        uint64
 }
 
-type RecipientHistoryPage struct {
+type RequestHistoryPage struct {
 	Items      []RequestHistoryItem
 	NextBefore *RequestHistoryBefore
+	Room       *RoomHistoryChanges
 }
 
 type RequestHistoryItem struct {
-	Summary     core.OrchJobRequest
-	Passthrough *core.RequestHistoryPassthrough
-	Preview     *string
-	ReplyCount  uint64
+	Summary                 core.OrchJobRequest
+	Passthrough             *core.RequestHistoryPassthrough
+	Preview                 *string
+	ReplyCount              uint64
+	ResponsePrefix          *string
+	ResponsePrefixTruncated bool
 }
 
-// ReadRecipientHistory observes retained work, including acknowledged rows,
+// ReadRequestHistoryPage observes retained work, including acknowledged rows,
 // in the same deferred snapshot as its cursor and delivery projection.
-func (s *Storage) ReadRecipientHistory(ctx context.Context, q RecipientHistoryQuery, now uint64) (RecipientHistoryPage, error) {
-	var page RecipientHistoryPage
-	if !safeTime(now) || q.Limit == 0 || q.Limit > RequestHistoryMaxLimit ||
-		!canonicalBindingID(string(q.RecipientID)) || q.RoomID != nil && !canonicalBindingID(string(*q.RoomID)) ||
-		q.Before != nil && (!safeTime(q.Before.PreparedAtMs) || q.Before.RequestID == "") {
+func (s *Storage) ReadRequestHistoryPage(ctx context.Context, q RequestHistoryQuery, now uint64) (RequestHistoryPage, error) {
+	var page RequestHistoryPage
+	if !safeTime(now) || !validRequestHistoryQuery(q) {
 		return page, requestFailure("REQUEST_INPUT_INVALID", "Invalid request history query.", 1)
 	}
 	err := s.transact(ctx, true, func(r records) error {
-		rows, err := readRecipientHistoryKeys(r, q, now)
+		if q.RecipientID == nil && q.OriginatorID == nil {
+			room, err := readRoomHistoryChanges(r, *q.RoomID, q.Since, now)
+			if err != nil {
+				return err
+			}
+			page.Room = &room
+		}
+		rows, err := readRequestHistoryKeys(r, q, now)
 		if err != nil {
 			return err
 		}
@@ -77,34 +88,65 @@ func (s *Storage) ReadRecipientHistory(ctx context.Context, q RecipientHistoryQu
 	return page, err
 }
 
-type requestHistoryKey struct {
-	before  RequestHistoryBefore
-	preview []byte
-	replies uint64
+func validRequestHistoryQuery(q RequestHistoryQuery) bool {
+	return q.Limit >= 1 && q.Limit <= RequestHistoryMaxLimit &&
+		(q.OriginatorID != nil || q.RecipientID != nil || q.RoomID != nil) &&
+		(q.OriginatorID == nil || canonicalBindingID(string(*q.OriginatorID)) && q.RoomID == nil) &&
+		(q.RecipientID == nil || canonicalBindingID(string(*q.RecipientID))) &&
+		(q.RoomID == nil || canonicalBindingID(string(*q.RoomID))) &&
+		(q.Since == nil || (q.RoomID != nil && q.RecipientID == nil && q.OriginatorID == nil &&
+			(q.Since.Position == nil || core.ValidJSSafeInteger(*q.Since.Position)))) &&
+		(q.Before == nil || safeTime(q.Before.AtMs) && q.Before.RequestID != "")
 }
 
-func readRecipientHistoryKeys(r records, q RecipientHistoryQuery, now uint64) ([]requestHistoryKey, error) {
+type requestHistoryKey struct {
+	before        RequestHistoryBefore
+	preview       []byte
+	replies       uint64
+	response      []byte
+	responseBytes *uint64
+}
+
+func readRequestHistoryKeys(r records, q RequestHistoryQuery, now uint64) ([]requestHistoryKey, error) {
+	var identity any = q.RecipientID
+	var narrow any = q.RoomID
+	timeColumn := "a.prepared_at_ms"
 	index := "request_history_recipient"
 	scope := "a.recipient_identity_id=?1 AND ?2 IS NULL"
-	if q.RoomID != nil {
+	response, responseBytes, join := "NULL", "NULL", ""
+	switch {
+	case q.OriginatorID != nil:
+		index = "request_history_originator_results"
+		timeColumn = "a.response_submitted_at_ms"
+		scope = "a.originator_identity_id=?1 AND (?2 IS NULL OR a.recipient_identity_id=?2) AND a.response_submitted_at_ms IS NOT NULL"
+		identity, narrow = q.OriginatorID, q.RecipientID
+	case q.RecipientID == nil:
+		index = "request_history_room"
+		scope = "?1 IS NULL AND a.room_id=?2"
+	case q.RoomID != nil:
 		index = "request_history_recipient_room"
 		scope = "a.recipient_identity_id=?1 AND a.room_id=?2"
+	}
+	if q.OriginatorID != nil || q.RecipientID == nil {
+		response = "CASE WHEN response.response_expires_at_ms>?5 THEN substr(CAST(response.body AS BLOB),1,?7+4) END"
+		responseBytes = "response.body_bytes"
+		join = " LEFT JOIN request_responses AS response ON response.request_id=a.request_id AND (response.route_kind<>'remote' OR response.attempt_id=a.attempt_id)"
 	}
 	before := "?3 IS NULL AND ?4 IS NULL"
 	var timestamp *uint64
 	var id *core.RequestID
 	if q.Before != nil {
-		before = "(a.prepared_at_ms,a.request_id)<(?3,?4)"
-		timestamp, id = &q.Before.PreparedAtMs, &q.Before.RequestID
+		before = "(" + timeColumn + ",a.request_id)<(?3,?4)"
+		timestamp, id = &q.Before.AtMs, &q.Before.RequestID
 	}
-	rows, err := r.query(`SELECT a.prepared_at_ms,a.request_id,
+	rows, err := r.query(`SELECT `+timeColumn+`,a.request_id,
 		CASE WHEN a.message_expires_at_ms>?5 THEN substr(CAST(a.message_text AS BLOB),1,?7) END,
 		(SELECT COUNT(*) FROM request_attempts AS reply INDEXED BY request_thread_root
-			WHERE reply.thread_root_request_id=a.request_id AND reply.retention_expires_at_ms>?5)
-		FROM request_attempts AS a INDEXED BY `+index+`
+			WHERE reply.thread_root_request_id=a.request_id AND reply.retention_expires_at_ms>?5),`+response+`,`+responseBytes+`
+		FROM request_attempts AS a INDEXED BY `+index+join+`
 		WHERE `+scope+` AND (`+before+`) AND a.retention_expires_at_ms>?5
-		ORDER BY a.prepared_at_ms DESC,a.request_id DESC LIMIT ?6`,
-		q.RecipientID, q.RoomID, timestamp, id, now, q.Limit+1, historyPreviewBytes)
+		ORDER BY `+timeColumn+` DESC,a.request_id DESC LIMIT ?6`,
+		identity, narrow, timestamp, id, now, q.Limit+1, historyPreviewBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +154,7 @@ func readRecipientHistoryKeys(r records, q RecipientHistoryQuery, now uint64) ([
 	var keys []requestHistoryKey
 	for rows.Next() {
 		var key requestHistoryKey
-		if err := rows.Scan(&key.before.PreparedAtMs, &key.before.RequestID, &key.preview, &key.replies); err != nil {
+		if err := rows.Scan(&key.before.AtMs, &key.before.RequestID, &key.preview, &key.replies, &key.response, &key.responseBytes); err != nil {
 			return nil, err
 		}
 		keys = append(keys, key)
@@ -141,26 +183,80 @@ func readRequestHistoryItem(d *deliveryProjector, row requestHistoryKey) (Reques
 		}
 		item.Preview = &preview
 	}
+	if row.response != nil {
+		if row.responseBytes == nil {
+			return RequestHistoryItem{}, errRequestHistoryEvidence
+		}
+		text, err := completeHistoryPrefix(row.response, historyPreviewBytes+utf8.UTFMax)
+		if err != nil {
+			return RequestHistoryItem{}, err
+		}
+		item.ResponsePrefix = &text
+		item.ResponsePrefixTruncated = *row.responseBytes > uint64(len(text))
+	}
 	if item.Summary.Mode == string(core.RequestDeliveryPassthrough) {
 		item.Passthrough, err = readHistoryPassthrough(d.r, id, d.now)
 	}
 	return item, err
 }
 
-func requestHistoryPreview(data []byte) (string, error) {
-	end := 0
-	for at, count := 0, 0; at < len(data); count++ {
-		if len(data) == historyPreviewBytes && !utf8.FullRune(data[at:]) {
-			break
+func completeHistoryPrefix(data []byte, cap int) (string, error) {
+	for at := 0; at < len(data); {
+		if len(data) == cap && !utf8.FullRune(data[at:]) {
+			return string(data[:at]), nil
 		}
 		r, size := utf8.DecodeRune(data[at:])
 		if r == utf8.RuneError && size == 1 {
 			return "", errRequestHistoryEvidence
 		}
 		at += size
-		if count < historyPreviewScalars {
-			end = at
-		}
 	}
-	return string(data[:end]), nil
+	return string(data), nil
+}
+
+func requestHistoryPreview(data []byte) (string, error) {
+	text, err := completeHistoryPrefix(data, historyPreviewBytes)
+	if err != nil {
+		return "", err
+	}
+	count := 0
+	for end := range text {
+		if count == historyPreviewScalars {
+			return text[:end], nil
+		}
+		count++
+	}
+	return text, nil
+}
+
+type RoomHistorySince struct{ Position *uint64 }
+
+type RoomHistoryChanges struct {
+	Position     uint64
+	ChangedSince *RoomHistoryChangeCount
+}
+
+type RoomHistoryChangeCount struct {
+	Count uint64 `json:"count"`
+	More  bool   `json:"more"`
+}
+
+func readRoomHistoryChanges(r records, roomID core.RoomID, since *RoomHistorySince, now uint64) (RoomHistoryChanges, error) {
+	var changes RoomHistoryChanges
+	var floor uint64
+	err := r.one(`SELECT (SELECT value FROM change_cursor WHERE id=1),
+		(SELECT value FROM room_change_floor WHERE id=1)`).Scan(&changes.Position, &floor)
+	if err != nil || since == nil || since.Position == nil || *since.Position < floor || *since.Position > changes.Position {
+		return changes, err
+	}
+	const cap = 50
+	var count uint64
+	err = r.one(`SELECT COUNT(*) FROM (SELECT 1 FROM room_request_changes AS c
+		JOIN request_attempts a ON a.request_id=c.request_id
+		WHERE c.room_id=? AND c.change_seq>? AND a.retention_expires_at_ms>? LIMIT ?)`,
+		roomID, *since.Position, now, cap+1).Scan(&count)
+	if err == nil {
+		changes.ChangedSince = &RoomHistoryChangeCount{Count: min(count, cap), More: count > cap}
+	}
+	return changes, err
 }

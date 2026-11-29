@@ -2,71 +2,210 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json/jsontext"
+	"strconv"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 const opsRequestsList = "requests.list"
 
-func decodeOpsRecipientHistory(input jsontext.Value) (storage.RecipientHistoryQuery, bool) {
+type requestListInput struct {
+	query   storage.RequestHistoryQuery
+	answers bool
+}
+
+func decodeOpsRequestList(input jsontext.Value) (requestListInput, bool) {
 	var wire struct {
-		Recipient core.IdentityID `json:"recipientId"`
-		Room      *core.RoomID    `json:"roomId"`
-		Limit     *uint64         `json:"limit"`
+		Recipient *core.IdentityID `json:"recipientId"`
+		Room      *core.RoomID     `json:"roomId"`
+		Limit     *uint64          `json:"limit"`
 		Before    *struct {
-			PreparedAtMs  uint64         `json:"preparedAtMs"`
+			PreparedAtMs  *uint64        `json:"preparedAtMs"`
 			SubmittedAtMs *uint64        `json:"submittedAtMs"`
 			AnsweredAtMs  *uint64        `json:"answeredAtMs"`
 			RequestID     core.RequestID `json:"requestId"`
 		} `json:"before"`
-		// Null optional fields remain valid in the native default view.
-		Originator *string `json:"originatorId"`
-		View       *string `json:"view"`
-		Member     *string `json:"memberId"`
-		Since      *string `json:"since"`
+		Originator *core.IdentityID `json:"originatorId"`
+		View       *string          `json:"view"`
+		Member     *string          `json:"memberId"`
+		Since      *string          `json:"since"`
 	}
-	if len(input) > 4096 || !decodeObject(input, &wire) || !validOpsReferenceID(string(wire.Recipient)) ||
+	var out requestListInput
+	if len(input) > 4096 || !decodeObject(input, &wire) ||
+		wire.Recipient != nil && !validOpsReferenceID(string(*wire.Recipient)) ||
 		wire.Room != nil && !validOpsReferenceID(string(*wire.Room)) ||
-		wire.Originator != nil || wire.View != nil || wire.Member != nil || wire.Since != nil {
-		return storage.RecipientHistoryQuery{}, false
+		wire.Originator != nil && !validOpsReferenceID(string(*wire.Originator)) {
+		return out, false
 	}
-	var before *storage.RequestHistoryBefore
-	if cursor := wire.Before; cursor != nil {
-		if !validOpsRequestID(cursor.RequestID) || cursor.PreparedAtMs == 0 ||
-			!core.ValidJSSafeInteger(cursor.PreparedAtMs) || cursor.SubmittedAtMs != nil || cursor.AnsweredAtMs != nil {
-			return storage.RecipientHistoryQuery{}, false
+	view := ""
+	if wire.View != nil {
+		view = *wire.View
+	}
+	q := storage.RequestHistoryQuery{RecipientID: wire.Recipient, OriginatorID: wire.Originator, RoomID: wire.Room}
+	q.Limit = storage.RequestHistoryLimit
+	switch {
+	case (view == "results" || view == "answers") && wire.Originator != nil && wire.Room == nil:
+		out.answers = view == "answers"
+		if out.answers && wire.Recipient != nil {
+			return requestListInput{}, false
 		}
-		before = &storage.RequestHistoryBefore{PreparedAtMs: cursor.PreparedAtMs, RequestID: cursor.RequestID}
+		q.Limit = storage.RequestResultsLimit
+	case wire.View == nil && wire.Originator == nil && (wire.Recipient != nil || wire.Room != nil):
+	default:
+		return requestListInput{}, false
 	}
-	limit := uint64(storage.RequestHistoryLimit)
+	if !out.answers && (wire.Member != nil || wire.Since != nil && (wire.Recipient != nil || wire.Room == nil)) {
+		return requestListInput{}, false
+	}
+	if !out.answers && wire.Since != nil {
+		if !validHistoryPosition(*wire.Since) {
+			return requestListInput{}, false
+		}
+		q.Since = &storage.RoomHistorySince{Position: decodeRoomHistoryPosition(*q.RoomID, *wire.Since)}
+	}
+	if cursor := wire.Before; cursor != nil {
+		time := cursor.PreparedAtMs
+		switch {
+		case q.OriginatorID == nil && cursor.SubmittedAtMs == nil && cursor.AnsweredAtMs == nil:
+		case out.answers && cursor.PreparedAtMs == nil && cursor.SubmittedAtMs == nil:
+			time = cursor.AnsweredAtMs
+		case q.OriginatorID != nil && !out.answers && cursor.PreparedAtMs == nil && cursor.AnsweredAtMs == nil:
+			time = cursor.SubmittedAtMs
+		default:
+			return requestListInput{}, false
+		}
+		if time == nil || *time == 0 || !core.ValidJSSafeInteger(*time) || !validOpsRequestID(cursor.RequestID) {
+			return requestListInput{}, false
+		}
+		q.Before = &storage.RequestHistoryBefore{AtMs: *time, RequestID: cursor.RequestID}
+	}
 	if wire.Limit != nil {
-		limit = *wire.Limit
+		q.Limit = *wire.Limit
 	}
-	if limit == 0 || limit > storage.RequestHistoryMaxLimit {
-		return storage.RecipientHistoryQuery{}, false
+	if q.Limit == 0 || q.Limit > storage.RequestHistoryMaxLimit {
+		return requestListInput{}, false
 	}
-	return storage.RecipientHistoryQuery{RecipientID: wire.Recipient, RoomID: wire.Room, Before: before, Limit: limit}, true
+	out.query = q
+	return out, true
 }
 
-func (s *requestSession) respondOpsRecipientHistory(ctx context.Context, input jsontext.Value, now uint64) (any, *Fault) {
-	query, ok := decodeOpsRecipientHistory(input)
+func validHistoryPosition(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for _, c := range []byte(s) {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func roomHistoryTag(id core.RoomID) string {
+	hash := sha256.New()
+	hash.Write([]byte("tmt-room-position-v1"))
+	hash.Write(binary.BigEndian.AppendUint64(nil, uint64(len(id))))
+	hash.Write([]byte(id))
+	return hex.EncodeToString(hash.Sum(nil)[:6])
+}
+
+func decodeRoomHistoryPosition(id core.RoomID, s string) *uint64 {
+	parts := strings.Split(s, "-")
+	if len(parts) != 3 || parts[0] != "r1" || parts[1] != roomHistoryTag(id) {
+		return nil
+	}
+	at, err := strconv.ParseUint(parts[2], 16, 64)
+	if err != nil || !core.ValidJSSafeInteger(at) {
+		return nil
+	}
+	return &at
+}
+
+func (s *requestSession) respondOpsRequestList(ctx context.Context, input jsontext.Value, now uint64) (any, *Fault) {
+	in, ok := decodeOpsRequestList(input)
 	if !ok {
 		return nil, invalid()
 	}
 	if fault := s.open(ctx); fault != nil {
 		return nil, fault
 	}
-	page, err := s.store.ReadRecipientHistory(ctx, query, now)
+	query := in.query
+	if in.answers {
+		page, err := s.store.ReadRequestAnswers(ctx, *query.OriginatorID, query.Before, query.Limit, now)
+		if err != nil {
+			return nil, unavailable()
+		}
+		return requestAnswersDocument(page), nil
+	}
+	page, err := s.store.ReadRequestHistoryPage(ctx, query, now)
 	if err != nil {
 		return nil, unavailable()
 	}
+	return requestHistoryPageDocument(query, page), nil
+}
+
+func requestHistoryPageDocument(query storage.RequestHistoryQuery, page storage.RequestHistoryPage) map[string]any {
 	items := make([]map[string]any, 0, len(page.Items))
 	for _, item := range page.Items {
 		document := opsRequestSummaryDocument(item.Summary, item.Passthrough)
 		document["preview"], document["replyCount"] = item.Preview, item.ReplyCount
+		if query.OriginatorID != nil || page.Room != nil {
+			document["responsePreview"], document["previewTruncated"] = nil, false
+			if item.ResponsePrefix != nil {
+				const responsePreviewScalars = 160
+				preview, truncated := output.RequestLinePreview(*item.ResponsePrefix, responsePreviewScalars)
+				document["responsePreview"], document["previewTruncated"] = preview, truncated || item.ResponsePrefixTruncated
+			}
+		}
 		items = append(items, document)
 	}
-	return map[string]any{"items": items, "nextBefore": page.NextBefore}, nil
+	timeField := "preparedAtMs"
+	if query.OriginatorID != nil {
+		timeField = "submittedAtMs"
+	}
+	doc := map[string]any{"items": items, "nextBefore": historyCursorDocument(page.NextBefore, timeField)}
+	if room := page.Room; room != nil {
+		doc["changePosition"] = "r1-" + roomHistoryTag(*query.RoomID) + "-" + strconv.FormatUint(room.Position, 16)
+		if query.Since != nil {
+			doc["changedSince"] = "unknown"
+			if room.ChangedSince != nil {
+				doc["changedSince"] = room.ChangedSince
+			}
+		}
+	}
+	return doc
+}
+
+func historyCursorDocument(cursor *storage.RequestHistoryBefore, timeField string) any {
+	if cursor == nil {
+		return nil
+	}
+	return map[string]any{"requestId": cursor.RequestID, timeField: cursor.AtMs}
+}
+
+func requestAnswersDocument(page storage.RequestAnswersPage) map[string]any {
+	items := make([]map[string]any, 0, len(page.Items))
+	for _, item := range page.Items {
+		answer := "final"
+		if item.Turn {
+			answer = "turn"
+		}
+		doc := map[string]any{
+			"requestId": item.RequestID, "kind": item.Kind, "recipientId": item.Recipient,
+			"sender":       map[string]any{"kind": item.Originator.Kind, "identityId": item.Originator.IdentityID},
+			"answeredAtMs": item.AtMs, "answer": answer, "revision": item.Revision, "acknowledged": item.Acknowledged,
+		}
+		if item.ResponseSequence != nil {
+			doc["responseId"] = "rsp_" + strconv.FormatUint(*item.ResponseSequence, 10)
+		}
+		items = append(items, doc)
+	}
+	return map[string]any{"items": items, "nextBefore": historyCursorDocument(page.NextBefore, "answeredAtMs")}
 }

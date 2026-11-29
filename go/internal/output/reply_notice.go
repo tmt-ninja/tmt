@@ -221,3 +221,16 @@ func normalizeRequestText(text string) string {
 	}
 	return out.String()
 }
+
+// RequestLinePreview renders the first normalized line of a bounded body prefix.
+func RequestLinePreview(text string, limit int) (string, bool) {
+	var preview strings.Builder
+	for char := range requestText(text) {
+		if char == '\n' || limit == 0 {
+			return preview.String(), true
+		}
+		preview.WriteRune(char)
+		limit--
+	}
+	return preview.String(), false
+}

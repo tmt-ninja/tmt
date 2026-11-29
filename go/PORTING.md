@@ -978,12 +978,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     operations are missing for the Ops cron companion. Existing CLI room and
     identity reads do not provide the corresponding API mutations.
   - **Conversation and unread API.** Handoff: `responses.recent`, `requests.show`,
-    kept replies, forms, dispatch creation and recipient-scoped `requests.list`
-    are wired. Recipient history follows native `requests/history.rs` with an
-    optional exact room filter, a strict prepared-time/request-ID cursor, and
-    bounded previews in one read snapshot. Next port room-wide history,
-    originator results, answers and conversation views, then `requests.ack`,
-    `requests.sendNow` and `responses.timeline` with the existing storage owners.
+    kept replies, forms and dispatch creation are wired. Native
+    `requests/history.rs` backs recipient and room history, originator results
+    and the metadata-only answers page. Room history carries the scoped
+    change position and bounded count. Results and answers order by their
+    respective submission and settlement times with the native UUID tie-break.
+    The unchanged `api.test.ts` originator-results case verifies filtered
+    pagination, metadata-only answers, direction-control neutralization and
+    state preservation. `TestRoomHistoryChangePositionCountsRetainedRows`
+    pins the room cursor floor and `TestRequestAnswersMergesFinalsAndCapturedTurns`
+    adds the captured-turn merge.
+    Next port the conversation view, then `requests.ack`, `requests.sendNow`
+    and `responses.timeline` with the existing storage owners.
     `notes.read` uses the exact active identity lookup and native saved-ID,
     no-follow and 1 MiB rules. Native `notes/tests.rs` read, identity and path
     assertions map to `TestOpsNotesReadRequiresSavedIdentityAndNeverInitializes`
