@@ -1,21 +1,12 @@
 # Page work
 
 A page can have a two-line summary and ordered sub-pages. Give each part its own page when it
-needs its own discussion or owner. To track work within one page, use [heading sections](blocks.md#section-progress).
-The page's manual state (`tmt colab page state PAGE todo|in-progress|done --json`) is separate
-from its computed status and progress. Open the status in the page top bar to see its details in the status popover.
-Use `subpage ls PAGE` for freshly folded sub-page work.
+needs its own discussion or owner. To track work within one page, use [heading sections](blocks.md#inline-tickets-and-their-progress).
+`tmt colab page state PAGE todo|in-progress|done --json` sets manual state. The status popover shows computed progress.
 
-Use `tmt colab ls --json --work` for owner Work home summaries, including each page’s counted `sections` and
-project orders. Each `summary.sectionProgress` counts the same bounded headings as
-`show --json`'s `page.sectionProgress` and is absent without counted sections.
-`show --json`'s `page.progress` counts direct sub-pages. A running serve reads its owner list.
-An offline read folds the local store.
-A to-do in `summary.todos` includes `due` as YYYY-MM-DD when set. Set it with
-`tmt colab block props PAGE BLOCK --set due=2026-11-22`, or remove it with `--unset due`.
-Plain `ls --json` skips these extras. `sectionsOmitted` flags an incomplete section listing.
-The top-level `projectOrders` maps project names to revisions and ranked items. For a name in
-`projectOrdersOmitted`, use `tmt colab work order show PROJECT --json` for its complete order.
+`tmt colab ls --json --work` adds counted sections, to-dos and project orders. Section progress
+counts headings; page progress counts direct children. `sectionsOmitted` flags an incomplete
+listing. Use `tmt colab work order show PROJECT --json` for `projectOrdersOmitted` entries.
 
 A request from a Colab comment on a block page can end with a to-do it became: `To-do: TEXT` and
 `Check it when done: tmt colab block props PAGE BLOCK --set checked=true`. Run that command when the
@@ -30,13 +21,9 @@ tmt colab subpage ls PAGE --json
 tmt colab summary set PAGE --line1 'Release plan' --line2 'Read before the release' --json
 ```
 
-The owner's list counts direct children by computed status, falling back to manual state when status is unavailable.
-Use `tmt colab archive PAGE` to freeze writes and `tmt colab unarchive PAGE --json` to restore them.
-Archiving a sub-page keeps its link: `subpage ls` still lists it with `"archived": true` (state
-column `archived`), so you can see and detach it, but it leaves the progress, the list row's count
-and the browser's work panel until it is unarchived. The
-summary's first line is at most 24 characters and says where the page stands; the second is at most
-60 and says what comes next.
+Archive freezes writes (`tmt colab archive PAGE`); `tmt colab unarchive PAGE --json` restores them.
+An archived child keeps its link and leaves the progress count. Summary lines are 24 and 60
+characters: current state and next step.
 
 Every change applies to the page's current revision, or to `--expected-revision` when you pass one;
 `COLAB_STALE_BASE` means the page changed, so read it again. An invalid value refuses the whole
@@ -71,12 +58,8 @@ Detach bypasses hierarchy conflicts. The parent owns the link and must be writab
 parent, run `tmt colab unarchive PARENT`, `tmt colab subpage detach PARENT CHILD`, then
 `tmt colab archive PARENT` to restore its archived state.
 
-Pages from before sub-pages held tasks. The serve rewrites them once as sub-pages (the pages those
-tasks followed) and keeps each page's old tasks in `migrations/5825/<pageId>.json` in the space's
-directory; a page it could not rewrite yet shows `work-not-migrated` in `show` and `ls` and is
-tried again at the next serve. Until it is rewritten, every `subpage` and `summary` change to that page
-is refused as `COLAB_WORK_NOT_MIGRATED`: run `tmt colab serve` first. Do not recreate old tasks
-yourself: tell the person where the copy is.
+For `COLAB_WORK_NOT_MIGRATED`, run `tmt colab serve`. The old tasks are backed up in the space's
+`migrations/5825/<pageId>.json`. Do not recreate old tasks yourself: tell the person where the copy is.
 
 `subpage create` checks the parent before creating a page. Unarchive an archived parent first. It then
 makes an empty structured page and attaches it. Use `--html` for an HTML

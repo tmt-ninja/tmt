@@ -1,12 +1,9 @@
 # Structured pages (blocks)
 
-A structured page is made of blocks, not HTML: paragraphs, headings, lists, todos, tables, cards,
-questions, callouts, code, images, mockups, work bundles, page views, charts and diagrams. People edit it in the
-browser; you edit it with `tmt colab block`. `page create` creates one by default;
-`page write` and `page patch` refuse it (`COLAB_STRUCTURED_PAGE`), and `block` refuses an ordinary
-page (`COLAB_NOT_STRUCTURED`). A page converted from HTML keeps its old HTML as a frozen legacy
-source: it is never shown, you cannot write it, and block edits leave it as it was. Read it with
-`page read PAGE --legacy`, or export the page for `legacy.html`. `page convert PAGE --revert`
+Create a block page with `page create`. Edit it with `tmt colab block`; HTML write and patch
+refuse it (`COLAB_STRUCTURED_PAGE`). Block commands refuse HTML (`COLAB_NOT_STRUCTURED`).
+
+Read frozen HTML with `page read PAGE --legacy`. `page convert PAGE --revert`
 restores the HTML and removes every block added since conversion; it names the count and requires
 `--yes` when the count is nonzero. `page convert PAGE --yes` confirms conversion in place.
 Pass `--expected-revision REV` from a page read when the confirmation is based on an earlier read;
@@ -38,7 +35,13 @@ URLs: a link mark and a file's `href` take `https://`, `http://` or `mailto:`, a
 digits or a full attachment ID). A `javascript:` or `data:` URL, a relative one or one with a space
 refuses the whole batch.
 
-## Section progress
+## Inline tickets and their progress
+
+Start each inline ticket with its own level 2 heading. Put its to-dos under that heading before
+the next ticket starts. Use real `todo` blocks with the saved `checked` state so Work and Outline
+can report progress. When moving a to-do into its ticket, keep its block ID, text and props.
+Use `block move` or a `move` in a batch so the existing answers, attachments and comments stay
+with their blocks.
 
 A level 2 or 3 heading starts a section through the next heading of equal or higher rank.
 Its progress includes nested sections. A to-do, PR link or waiting question makes it count
@@ -46,17 +49,18 @@ automatically. Use `block props PAGE HEADING --set progress=done` to mark the se
 while preserving its actual checked and total counts. Use `--set progress=off` to exclude
 the section or `--unset progress` to resume automatic tracking.
 
+## Regions
+
+Use a `card` with `props.variant: "section"`. Set the related blocks' `parent` to its ID.
+Keep the ticket's level 2 heading at page level for section progress.
+
 ## Images and files
 
-An image or file block keeps an upload only through the page's attachment list. Attach the file
-(`tmt colab attachment attach PAGE FILE --json` prints its attachment ID), then insert an image whose
-`src` is `colab-attachment:ID` (or the first 8 hex digits of the ID):
-`block insert PAGE --type image --props '{"images":[{"src":"colab-attachment:ID"}]}'`. A reference the
-page does not hold is refused (`COLAB_BLOCK_ATTACHMENT`); an `https:` source needs no attachment. So is attaching a file whose first 8 hex digits a live short reference already uses (it would name two files): reference that image by its full ID first. The file
-is kept while a block on the page references it, deleted blocks included until compaction purges
-them (so an undo or a restore keeps the image); a converted page keeps every file while its frozen
-legacy HTML is kept (a revert needs them). The file is swept 30 days after nothing keeps it. `block detach
-PAGE ID` also drops it from the page's list; detaching one a live block still shows is refused.
+Attach first with `tmt colab attachment attach PAGE FILE --json`. Then insert an image:
+`block insert PAGE --type image --props '{"images":[{"src":"colab-attachment:ID"}]}'`.
+A reference the page does not hold is refused (`COLAB_BLOCK_ATTACHMENT`); an `https:` source
+needs no attachment. Use full IDs if prefixes collide. `block detach PAGE ID` also drops it from
+the page's list; detaching one a live block still shows is refused.
 
 ## Change text
 
@@ -78,27 +82,18 @@ PAGE ID` also drops it from the page's list; detaching one a live block still sh
 
 ## Charts
 
-A chart is data in its props; the page draws it in the design system's look, with nothing to style:
 `block insert PAGE --type chart --props '{"kind":"stacked-bar","title":"Tokens a week","categories":["Mon","Tue"],"series":[{"name":"Codex","values":[1200,900]},{"name":"Claude","values":[300,null]}]}'`.
-`kind` is `bar`, `stacked-bar` or `meter`; `bar` and `meter` take one series. Every series has one
-value per category: a whole number from 0, or `null` for no value (no bar, never a zero). For a fraction, store whole numbers and set `decimals` (0 to 3): 62.5 and 98 are
-`"values":[625,980],"decimals":1`, shown as 62.5 and 98.0 everywhere. A meter writes each category's percent of `max` (100 when absent) after the series name, so
-name the series for what the value is, such as `Left`. To change the data, set `categories` and
-`series` together in one `block props` op so their lengths agree.
+Kinds are `bar`, `stacked-bar`, `meter`. A missing value is `null`, never zero. Represent decimals
+as whole numbers with `decimals`. Update `categories` and `series` together so lengths match.
 
 ## Diagrams
 
 A diagram's text is its Mermaid source, drawn in the design system's look:
 `block insert PAGE --type diagram --props '{"title":"Release"}' --text $'flowchart LR\n  A[Build] --> B{Green?}\n  B -->|yes| C[Ship]'`.
-Five kinds are drawn, named by the first line: `flowchart` (or `graph`), `sequenceDiagram`,
-`stateDiagram-v2`, `gantt` and `classDiagram`. Up to 16 KiB; a flowchart up to 400 edges, a sequence
-or Gantt chart up to 400 lines, a state or class diagram up to 300. No `%%{…}%%` directive. Styling and links are left out: `style`, `classDef`,
-`class` (except a class diagram's `class Name`), `linkStyle`, `cssClass`, `click`, `link`, `links`,
-`callback`, `properties`, `details` and `:::class`; in a Gantt chart also `tickInterval`,
-`todayMarker` and `excludes` (so no weekends skipped). A sequence's `rect` and `box` group in the page's
-own colour. A source the page cannot draw shows why, or Mermaid's line and message, above the source.
-A drawing never shrinks its text below 11px: a left-to-right flowchart wider than the page column
-scrolls sideways. Beyond four steps, prefer `flowchart TD`, which fits a column.
+Supported: `flowchart` (or `graph`), `sequenceDiagram`, `stateDiagram-v2`, `gantt`, `classDiagram`.
+Use `flowchart TD` for a long flow. The renderer removes styling, directives and links.
+See [Structured pages](https://github.com/pj-tmt/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#structured-pages)
+for diagram bounds, chart fields and every block's props.
 
 ## Ops file
 
@@ -107,7 +102,7 @@ scrolls sideways. Beyond four steps, prefer `flowchart TD`, which fits a column.
 `text` (`replace`, `set` with `base`, or `format`), `delete`, `restore` and `table`. One bad op refuses
 the whole batch. `after` absent places the block last, `null` first; it must be a child of `parent`
 (`COLAB_BLOCK_BAD_AFTER`). A block inside a card has `parent` set to the card's ID; a card holds no
-card. The contract, `Structured pages` in `colab-v1.md`, has every type's props and the limits.
+card.
 
 ## Questions and mockups
 

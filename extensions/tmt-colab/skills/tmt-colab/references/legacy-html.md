@@ -1,11 +1,20 @@
 # Legacy HTML pages
 
-Use HTML for grouped questions or a layout that blocks cannot express. To work on an existing HTML page, see [editing](editing.md) and [page style](page-style.md).
+Use HTML for grouped questions or layouts blocks cannot express.
 
-When authorized, place each decision beside the passage it concerns. Colab renders
-a waiting card and folds an answered question to a 32px strip; no tabs or layout HTML are needed.
-Use a unique canonical UUID for every question and group. Register each question before writing
-its block (groups themselves are not registrations):
+## Create and frame an HTML page
+
+Run `tmt colab template show NAME` before using a [template](templates.md), or pass
+`--html --reason REASON --layout column --file page.html` to `page create`. Use
+[layout](layout.md) for `full` or `canvas`. Group related content in one top-level block.
+For bare HTML, use the [starter](page-style.md) and [component samples](components.md).
+For live questions, register before writing.
+
+## Add grouped questions
+
+When authorized, place each decision beside the passage it concerns. Use a unique canonical UUID
+for every question and group. Register each question before writing its block (groups themselves
+are not registrations):
 
 ```sh
 tmt colab page create --html --reason 'Grouped decision' --title 'Decision' --layout column --creator NAME
@@ -14,11 +23,9 @@ tmt colab page read PAGE --lines 1:1 --json
 tmt colab page patch PAGE --lines 1:1 --range-sha256 HASH --file page.html
 ```
 
-Replace PAGE with the created ID, NAME with the resolved identity, and HASH with the
-rangeSha256 returned by the read. Use 1:1 for an empty page; otherwise choose the intended range. Register every other
-question ID in the examples before writing them. `page create --html --file` containing live questions
-refuses and prints this sequence. Built-in `--template` creation fills the creator and registers
-its compiled questions in the same commit. User-authored templates do not get that exception.
+Use the new page ID, resolved identity and `rangeSha256`. Register every other
+question ID in the examples before writing them. Built-in `--template` creation fills the creator
+and registers its compiled questions in the same commit. User-authored templates do not get that exception.
 `page create` uses its invoking stable identity when available and otherwise creates with no
 creator. Anonymous review/compare templates register unassigned questions: answers remain on
 the page without Ask. Omit `--agent` to register an unassigned question; it follows the creator
@@ -28,162 +35,119 @@ Unavailable lookup is unverified, not unknown. New names without lookup need a c
 or a retry; never guess their IDs.
 
 ```html
-<div>
-  <p>The first passage has one decision.</p>
-  <tmt-question
-    data-id="10000000-0000-4000-8000-000000000001"
-    data-group="20000000-0000-4000-8000-000000000001"
-    data-kind="single"
-    data-agent="Your agent name"
-  >
+<tmt-questions data-id="20000000-0000-4000-8000-000000000001">
+  <p data-title>Two decisions about the next passage</p>
+  <tmt-question data-id="10000000-0000-4000-8000-000000000001" data-kind="single" data-agent="Your agent name">
     <p data-question>Which option fits this passage?</p>
     <span data-choice>First</span><span data-choice>Second</span>
   </tmt-question>
-</div>
-<p>A separate passage can have another question with that same data-group.</p>
-<tmt-question
-  data-id="10000000-0000-4000-8000-000000000002"
-  data-group="20000000-0000-4000-8000-000000000001"
-  data-kind="short"
-  data-agent="Your agent name"
->
-  <p data-question>What should this passage say?</p>
-</tmt-question>
-<tmt-questions data-id="20000000-0000-4000-8000-000000000002">
-  <p data-title>Two decisions about the next passage</p>
-  <tmt-question
-    data-id="10000000-0000-4000-8000-000000000003"
-    data-kind="short"
-    data-agent="Your agent name"
-  >
-    <p data-question>Which heading?</p>
-  </tmt-question>
-  <tmt-question
-    data-id="10000000-0000-4000-8000-000000000004"
-    data-kind="long"
-    data-agent="Your agent name"
-  >
+  <tmt-question data-id="10000000-0000-4000-8000-000000000002" data-kind="long" data-agent="Your agent name">
     <p data-question>Why does it fit?</p>
   </tmt-question>
 </tmt-questions>
 ```
 
-`data-group` links standalone questions across placements; do not put it on a
-question inside a `tmt-questions` wrapper. A group has at most 12 questions and
-does not combine registry counts: native Needs you counts each registered open question (browser adoption follows #5146). Question, group, review and reading IDs share one
-page-wide uniqueness namespace. A split question's Send sends only that question.
-A wrapper keeps one batched Send for its completed unsent answers. Neither sends
-another passage's draft. Defaults come from the asking agents in that physical
-block, deduplicated; the person can edit the visible recipient chips.
+Question, group, review and reading IDs share one page-wide uniqueness namespace. For separate
+placements use standalone questions with one shared `data-group`. A split question's Send sends
+only that question. A wrapper keeps one batched Send for its completed unsent answers. Neither
+sends another passage's draft. The person can edit the visible recipient chips.
+A question inside `<tmt-questions>` must not carry `data-group` (`question-group-conflict`).
 
-Kinds: single/multiple with choices, which always offer Other with a typed answer
-(`data-other` is not needed); short/long with no choices or Other. Limits: 50
-questions/page, 20 distinct choices/question, 200 code points per question/choice. Put who asks in `data-agent`, and explain why the
-answer matters. Put elements inside a `div`, `li` or `td`, not a `p` that their
-child paragraphs would end. Do not gather unrelated decisions at the page's end.
+Use single/multiple with choices or short/long for text. Place controls in a `div`, `li` or `td`.
+Do not gather unrelated decisions at the page's end.
+See the [answer-block contract](https://github.com/pj-tmt/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#answer-blocks)
+for limits.
 
-For an option that needs context, put one immediate plain-text description inside
-its choice:
+Use one plain-text `<span data-choice-description>` inside a choice for context. Use no nested
+markup, comments or control characters. Marked description children never count toward the
+label, even when invalid. Descriptions cannot distinguish duplicate labels or replace an empty
+label.
 
-```html
-<span data-choice
-  >Click a marker
-  <span data-choice-description>Open the discussion when a user clicks an inline marker.</span>
-</span>
-```
-
-Descriptions allow up to 200 Unicode code points after whitespace normalization.
-Use no nested markup, comments or control characters. An invalid description is
-dropped with the `question-choice-description-invalid` warning; the choice stays
-admitted when its label passes the existing rules. Marked description children
-never count toward the label, even when invalid. Descriptions cannot distinguish
-duplicate labels or replace an empty label. Colab stacks described choices and
-announces each description with its control; the label alone is recorded in the
-answer. Without descriptions the existing inline choices stay unchanged.
-
-Waiting questions show their controls in the card. Answered strips expand in place to show
-conversation and Follow up; Change answer returns to the question card. Dismiss removes the
-question element from the shared page and marks its registration handled; Undo restores it and
-reopens it when it was open before dismissal. The page history retains the edit. A failed metadata
+Use **Follow up** after an answer. **Dismiss** removes the markup and **Undo** restores it. A failed metadata
 step is reported with Retry; it does not reverse a successful page edit. HTML names grant no routing
 authority.
 
-Answers are ordinary annotation comments; read with `tmt colab threads PAGE --json`. An answer can carry images: they are the answer comment's attachments, which `threads`
-lists, and `tmt colab attachment read PAGE ID` writes one out.
-Changing an answer adds a normal follow-up; the latest verified device answer in
-its canonical thread wins. Each answer has its own comment/thread and each
-recipient receives one Ask for the recorded batch. Untouched and failed drafts
-remain for later. A failed recipient retries its same recorded batch without
-republishing comments. Removing markup keeps its conversations. Grammar, counts,
-limits and publication/retry rules live in the
-[answer-block contract](../../../contracts/colab-v1.md#answer-blocks).
-
-Inspect state with `tmt colab question ls PAGE --json`. A verified question-bound answer
-projects answered independently of Ask delivery. `question handle PAGE ID` marks
-it handled; `question reopen PAGE ID` reopens it. Repeat `question add --title` to update a
-registered title; an unchanged registration is a no-op. A handled entry stays handled until
-explicitly reopened, and deleting its last verified answer otherwise returns it to open.
+Read answers with `tmt colab threads PAGE --json`. A failed recipient retries its same recorded batch without republishing comments.
 
 Run `tmt colab page check FILE` before publishing; it is markup-only and offline. Add `--page
-PAGE` to compare against that page's registry and creator. Native write/patch/owner Save compare new occurrences and changed ID/agent pairs; unchanged
-legacy occurrences in the admitted base remain allowed. Creation and explicit page checks
-compare the whole source. New or changed blocks refuse
+PAGE` to compare against that page's registry and creator. New or changed blocks refuse
 `COLAB_QUESTION_UNREGISTERED`, `COLAB_QUESTION_AGENT_MISMATCH`,
 `COLAB_QUESTION_AGENT_UNKNOWN` with a line and a command repair, without a partial source write.
 An explicit `data-agent` must match the registered assignment, or the creator for an unassigned
 question. Empty or omitted `data-agent` uses the assigned registration, or the creator for an unassigned
 question. Without either target, answers stay on the page and no Ask is sent.
 Anonymous creation never fabricates an identity. An identity lookup failure alone is never
-proof that an identity is unknown. Malformed controls are ignored; the markup check reports
-reason codes and lines. A structurally skipped wrapper also reports `questionsSkipped`.
+proof that an identity is unknown.
 
 ## HTML that renders
 
-Lay out and space with Tailwind utility classes from Colab's token theme (`flex gap-2 p-4
-text-secondary bg-sheet border-rule`): every page compiles them, with no marker
-([page-style](page-style.md#tailwind-utilities)). Never restyle a component's inside; use
-inline `style` only for a one-off value the theme cannot express. Inline scripts, system fonts;
-interactive (React) pages: [runtime](runtime.md) (`tmt colab skill runtime`). Read [images](attachments.md) (`tmt colab skill attachments`);
+See [page style](page-style.md) or [runtime](runtime.md). Never restyle a component's inside; use
+inline `style` only for a one-off value the theme cannot express.
 tiny `data:` icons only. The sandbox denies external resources, network, forms, parent authority,
 cookies, storage. Self-navigation can send requests: never put secrets in HTML.
 
 Verify stored bytes and rendering after writing.
 
-## Ask and flag
+## Readings and reviews
 
-A must-read passage uses `tmt-read`. Put a question or passage beside its text, in a `div`, `li`
-or `td`, with a fresh UUID per `data-id`; more examples are in the comment after the starter's
-`</style>` ([page-style](page-style.md)). A question inside `<tmt-questions>` must not
-carry `data-group` (`question-group-conflict`). Detail: [questions](questions.md) (`tmt colab skill questions`),
-[components](components.md#questions), [reading](reading.md)
-(`tmt colab skill reading`), [reviews](reviews.md) (`tmt colab skill reviews`).
-Sub-pages: [work](work.md) (`tmt colab skill work`).
+### Recommended reading
 
+Name the agent asking and give a short reason. Use ordinary inert HTML, not a command:
 
-## Edit existing HTML
-
-Read and patch only the relevant HTML:
-
-```sh
-tmt colab page read PAGE --grep 'quoted text' --context 3 --json
-tmt colab page patch PAGE --find 'quoted text' --replace 'new text' --json
+```html
+<tmt-read data-id="10000000-0000-4000-8000-000000000401" data-agent="NAME" data-why="Read before sending">
+  <h2 data-title>Requirements</h2>
+</tmt-read>
 ```
 
-`--lines A:B` reads a range; an annotation's quote makes a good `--find`. See
-[editing](editing.md) (`tmt colab skill editing`) for lock/unlock and page hints.
-On `COLAB_PATCH_CONFLICT`, reread and rebuild the patch. Existing pages use `page patch`;
-`page write` refuses them. Repeat `--find/--replace` pairs for several non-overlapping changes
-against the original source in one revision. Patches replacing over half the source warn. `page title PAGE TITLE` renames; text stays.
+Use a unique canonical lowercase UUID, shared with question/group/review IDs. Keep that ID for
+the same request. Give a changed passage a new ID when it needs a fresh read. Exactly one direct
+child has `data-title`; its normalized text is 1–200 code points. The agent name is required,
+1–64 code points, and must resolve uniquely in the agent directory for notification. The reason
+is required, 1–200 code points. Do not put control characters in those fields. Keep at most
+50 anchors per page. Do not nest them with reading anchors, questions, question groups or review
+sections. Run `tmt colab page check page.html --json` before publishing.
 
+Colab draws the band and its trusted `Mark read` action. Page HTML, scroll position and your own
+thread resolution cannot mark a passage read. The person's action records an ordinary anchored
+thread comment and a person Resolve, then attempts to notify only the named agent once. A
+notification can be unavailable or uncertain; do not infer delivery from the read state, and do
+not automatically resend. Read the ordinary thread with `tmt colab threads PAGE --json`.
+Use `&read=<full UUID>` after the path in an owner/paired fragment.
+This is only navigation, never admission. Do not put it into a hosted reader link or remove a
+reader seed to manufacture an owner link.
 
-## Check HTML
+The [recommended-reading contract](https://github.com/pj-tmt/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#recommended-reading)
+owns the exact grammar, state and notification guarantee.
 
-```sh
-tmt colab page check page.html --json
+### Review sections
+
+When authorized, wrap each part of the page the reader must confirm:
+
+```html
+<tmt-review data-id="UUID" data-agent="Your agent name">
+  <h2 data-title>Section heading</h2>
+  …the content to confirm; answer blocks may sit inside…
+</tmt-review>
 ```
 
-Offline: lists ignored markup, heavy `data:` images and unusable `colab-attachment:` references,
-with `code` and `line`. Exit 1 means fix the page first.
-`page create` and `page patch` run the same check and report `warnings`; `--strict`
-refuses to publish while markup findings remain. `hints` are advice that blocks nothing.
+Use a unique canonical UUID (one namespace with question and group IDs) and exactly one direct
+`data-title` child (at most 200 characters, no control characters). `data-agent` names who is
+told; it must match one directory entry. At most 50 per page. Sections do not nest and do not
+sit inside a question or group. Run `tmt colab page check` before publishing.
 
+Colab draws the controls under the section; page HTML cannot confirm, close or count anything.
+`✓ Confirm and close` resolves the section's thread and tells you once. `✎ Needs change…` adds a
+comment, asks you, and leaves the thread open.
+Read results with `tmt colab threads PAGE --json`. Only a
+person's resolve closes a section: your own `tmt colab threads resolve` leaves it waiting. After
+you edit for a change request, answer with `tmt reply`; the section goes back to waiting for the
+reader. To ask again after a close, run `tmt colab threads reopen PAGE THREAD`.
+
+Grammar, limits and rules live in
+[the review-section contract](https://github.com/pj-tmt/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#review-sections).
+
+## Edit and check existing HTML
+
+Use [editing](editing.md) to patch a passage. Verify the saved source.
+`page create` and `page patch` run the markup check; `--strict` refuses findings.

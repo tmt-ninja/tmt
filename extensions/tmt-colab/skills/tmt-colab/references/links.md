@@ -13,3 +13,27 @@ and the page opens at the top.
 
 To refer inline to a discussion rather than a page element, use `tmt-thread-ref`; see
 [components](components.md#thread-reference) for the exact attributes and thread lookup.
+
+## Read and change thread status
+
+Read authenticated discussion before changing status:
+
+```sh
+tmt colab threads PAGE --json
+tmt colab threads resolve PAGE THREAD --json
+tmt colab threads reopen PAGE THREAD --json
+```
+
+An Ask quotes only the previous turn and names its thread; read the whole thread with
+`tmt colab threads PAGE --thread THREAD --json` before answering when earlier turns matter.
+
+Use the full page and thread IDs returned by the query. Resolve or reopen only
+when the user's request authorizes that change. A status action changes neither
+page HTML nor comments; an already-effective state is a no-op. Deleted threads
+and the page-level Chat thread cannot receive status actions. The caller name is
+a display label, never authority.
+
+Agent CLI Resolve and Reopen notify no one. A person's browser Resolve attempts to
+notify uniquely identified mentioned agents, replied or not. Partial or uncertain
+delivery neither undoes the resolution nor promises receipt or authorizes resending:
+read the thread and delivery state first.

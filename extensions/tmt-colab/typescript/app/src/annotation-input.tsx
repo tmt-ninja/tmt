@@ -29,7 +29,7 @@ import {
   type ComposerRecovery,
 } from './components/message-composer-edit.js';
 import type { CreatorTarget } from './creator-default.js';
-import { messageRecipient } from './message-recipient.js';
+import { messageRecipient, recipientEdit, recipientMatches } from './message-recipient.js';
 import {
   messageSendRefusal,
   messageSendCopy,
@@ -62,7 +62,15 @@ export type { MessageSendFailure } from './comment-send.js';
 const sameKey = (a: { machine?: string; agent: string }, b: { machine?: string; agent: string }) =>
   a.machine === b.machine && a.agent === b.agent;
 
-/** One trusted input. Enter is the explicit effect; disclosure never prepares or sends an intent. */
+/** A trusted page action captured a send independently of the live composer draft. */
+export type QuickChatSend = {
+  id: string;
+  creator: CreatorTarget;
+  body: string;
+  consumed(): void;
+};
+
+/** One trusted input. Enter is an explicit effect; disclosure never prepares or sends an intent. */
 export function AnnotationInput({
   binding,
   discussion,
@@ -74,6 +82,7 @@ export function AnnotationInput({
   initialValue,
   initialEdit,
   activation,
+  quickChatSend,
   recovery,
   onDraft,
   onBusy,
@@ -100,6 +109,7 @@ export function AnnotationInput({
   initialValue?: string;
   initialEdit?: ComposerEdit;
   activation?: ComposerActivation;
+  quickChatSend?: QuickChatSend;
   recovery?: ComposerRecovery;
   /** Reports every value, so the owner can keep an unsent draft. */
   onDraft?(value: string, edit: ComposerEdit): void;
@@ -196,6 +206,7 @@ export function AnnotationInput({
     edit: ComposerEdit;
     echo: MessageEcho;
     retained?: string;
+    separate: boolean;
   }>();
   const unsentRef = useRef(unsent);
   unsentRef.current = unsent;
@@ -204,21 +215,19 @@ export function AnnotationInput({
   useEffect(() => reportUnsent.current?.(!!unsent), [unsent]);
   const focusAfterEdit = useRef(false);
   const recovered = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!recovery || recovered.current === recovery.id) return;
-    recovered.current = recovery.id;
+  function putBack(addition: ComposerEdit) {
     const current = latestEdit.current;
     const separator = current.value ? '\n' : '';
     const offset = current.value.length + separator.length;
     const mentions = [
       ...(current.mentions ?? []),
-      ...(recovery.edit.mentions ?? []).map((mention) => ({
+      ...(addition.mentions ?? []).map((mention) => ({
         ...mention,
         range: { start: mention.range.start + offset, end: mention.range.end + offset },
       })),
     ];
     const next: ComposerEdit = {
-      value: current.value + separator + recovery.edit.value,
+      value: current.value + separator + addition.value,
       edited: true,
       ...(mentions.length ? { mentions } : {}),
     };
@@ -227,6 +236,11 @@ export function AnnotationInput({
     setResetKey((key) => key + 1);
     onDraft?.(next.value, next);
     queueMicrotask(() => section.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus());
+  }
+  useEffect(() => {
+    if (!recovery || recovered.current === recovery.id) return;
+    recovered.current = recovery.id;
+    putBack(recovery.edit);
     recovery.consumed();
   }, [recovery]); // eslint-disable-line react-hooks/exhaustive-deps
   const sending = useRef(false);
@@ -271,7 +285,7 @@ export function AnnotationInput({
   }, [directory.state, retrying]);
   useEffect(() => {
     // A failed row's draft is this composer's draft, so closing or reloading keeps it.
-    const kept = unsent?.edit ?? edit;
+    const kept = unsent && !unsent.separate ? unsent.edit : edit;
     onDraft?.(kept.value, kept);
   }, [value, edit, unsent]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => onBusy?.(busy), [busy]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -352,10 +366,13 @@ export function AnnotationInput({
     echoHost?.remove(held.echo.local);
     unsentRef.current = undefined;
     setUnsent(undefined);
-    initialized.current = true;
-    setEdit(held.edit);
-    setResetKey((key) => key + 1);
-    focusAfterEdit.current = true;
+    if (held.separate) putBack(held.edit);
+    else {
+      initialized.current = true;
+      setEdit(held.edit);
+      setResetKey((key) => key + 1);
+      focusAfterEdit.current = true;
+    }
   }
   useEffect(() => {
     if (unsent || !focusAfterEdit.current) return;
@@ -373,7 +390,13 @@ export function AnnotationInput({
     binding: !!binding,
     value: current.value,
   });
-  async function send(current: ComposerEdit = edit, fromUnsentRow = false) {
+  async function send(
+    current: ComposerEdit = edit,
+    {
+      fromUnsentRow = false,
+      separate = false,
+    }: { fromUnsentRow?: boolean; separate?: boolean } = {},
+  ) {
     // While a failed row holds a draft, only its Retry sends; the composer hint says so.
     if (unsentRef.current && !fromUnsentRow) return;
     // Only this explicit retry or a deliberate text edit clears a previous refusal.
@@ -444,19 +467,21 @@ export function AnnotationInput({
         // it keeps its echo's ID and time, so its row stays where it is (#5911).
         echoed = messageEcho(
           captured.value,
-          files.getSnapshot().chips.map(({ id, filename, mediaType, size }) => ({
-            id,
-            filename,
-            mediaType,
-            size,
-            preview: files.preview(id),
-          })),
+          separate
+            ? []
+            : files.getSnapshot().chips.map(({ id, filename, mediaType, size }) => ({
+                id,
+                filename,
+                mediaType,
+                size,
+                preview: files.preview(id),
+              })),
           captured.destinations.map((destination) => destination.agentName),
         );
         if (retried) echoed = { ...echoed, local: retried.echo.local, at: retried.echo.at };
         echoHost.show(echoed);
         setEchoing(true);
-        if (sameComposerContent(current, latestEdit.current)) clearDraft();
+        if (!separate && sameComposerContent(current, latestEdit.current)) clearDraft();
       }
       // Oversized text cannot reach the discussion writer or its encrypted recovery store.
       // It still gets the same local failed row and Edit path as a refused comment record.
@@ -465,7 +490,7 @@ export function AnnotationInput({
         return;
       }
       stage = 'attachments';
-      const prepared = await files.prepare();
+      const prepared = separate ? { ok: true as const, attach: undefined } : await files.prepare();
       if (!prepared.ok) {
         fail('S10');
         return;
@@ -488,7 +513,7 @@ export function AnnotationInput({
         rememberEchoMessage(echoed.local, origin.message);
         echoHost?.show((echoed = { ...echoed, message: origin.message }));
       }
-      files.committed();
+      if (!separate) files.committed();
       const deliveries: MessageEcho['deliveries'][number][] = [];
       const failures = await sendCommentAsks(
         binding,
@@ -513,7 +538,7 @@ export function AnnotationInput({
       );
       if (echoed) echoed = { ...echoed, deliveries };
       failures.forEach(recordFailure);
-      if (!echoed && sameComposerContent(current, latestEdit.current)) clearDraft();
+      if (!separate && !echoed && sameComposerContent(current, latestEdit.current)) clearDraft();
       setError(undefined);
       committed(
         origin.thread,
@@ -527,7 +552,7 @@ export function AnnotationInput({
       }
       fail(origin ? 'S13' : messageSendFailureReference(stage, failure));
       if (origin) {
-        if (!echoed && sameComposerContent(current, latestEdit.current)) clearDraft();
+        if (!separate && !echoed && sameComposerContent(current, latestEdit.current)) clearDraft();
         setRecorded(origin.thread);
       }
     } finally {
@@ -544,18 +569,35 @@ export function AnnotationInput({
           ...echoed,
           failure: {
             reference: failedReference ?? messageSendFailureReference(stage, undefined),
-            retry: () => void send(current, true),
+            retry: () => void send(current, { fromUnsentRow: true, separate }),
             edit: editUnsent,
           },
         };
         echoHost?.show(failed);
-        unsentRef.current = { edit: current, echo: failed, retained };
+        unsentRef.current = { edit: current, echo: failed, retained, separate };
         setUnsent(unsentRef.current);
         // Reported directly: a composer closed mid-send never runs the draft effect again.
-        onDraft?.(current.value, current);
+        if (!separate) onDraft?.(current.value, current);
       }
     }
   }
+  const quickSendConsumed = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!chat || !quickChatSend || quickSendConsumed.current === quickChatSend.id) return;
+    if (directory.state === 'loading') return;
+    quickSendConsumed.current = quickChatSend.id;
+    quickChatSend.consumed();
+    const { creator, body } = quickChatSend;
+    const choices = agents?.filter((agent) =>
+      recipientMatches({ agent: creator.agentId, machine: creator.machineId }, agent),
+    );
+    if (choices?.length !== 1) {
+      refuse('S6');
+      return;
+    }
+    const addressed = recipientEdit(choices);
+    void send({ ...addressed, value: addressed.value + body }, { separate: true });
+  }, [quickChatSend, directory]); // eslint-disable-line react-hooks/exhaustive-deps
   const attachable =
     !archived && !!discussion?.attachments && !busy && !blocked && !recorded && !unsent;
   const drop = useAttachmentDropTarget(files, attachable);

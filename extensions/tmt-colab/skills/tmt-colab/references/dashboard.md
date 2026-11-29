@@ -1,7 +1,6 @@
 # Dashboards
 
-A dashboard is an ordinary page containing structured data, never HTML. A space
-can have several dashboards; none is its Home. The app owns the complete look. Maintain
+A dashboard is an ordinary page containing structured data, never HTML. Edit data only; the app owns the look. Maintain
 items, order, summary and reading suggestions only; never write dashboard HTML,
 CSS or layout. HTML source commands refuse dashboards with `COLAB_INPUT_INVALID`.
 
@@ -12,10 +11,8 @@ tmt colab dashboard create --title Index --json
 tmt colab dashboard read DASHBOARD --json
 ```
 
-Create returns `pageId` and never opens a browser. Read returns `pageType:"shell"` (the stored name of a
-dashboard) and `shell` (its value),
- `revision`, `spaceId`, `pageId`, `title`, `epoch` and `membershipHead`.
-Use that page ID as DASHBOARD. Use real source page/reading UUIDs from the same
+Create returns `pageId` and never opens a browser. Read returns `pageType:"shell"`, `shell`, and
+`revision`. Use its page ID as DASHBOARD. Use real source page/reading UUIDs from the same
 space as SOURCE and READING below. Generate a fresh UUID for each new item;
 the example item IDs are placeholders to replace, not IDs to reuse across work.
 
@@ -65,7 +62,7 @@ person's Mark read action belong to the source page.
 tmt colab dashboard reading-suggest DASHBOARD --expected-revision REVISION --file action.json --json
 ```
 
-`item.move` moves an existing item before `beforeId`; omitting it moves to the end:
+Move with `beforeId` (omit for last):
 
 ```json
 {
@@ -78,8 +75,7 @@ tmt colab dashboard reading-suggest DASHBOARD --expected-revision REVISION --fil
 tmt colab dashboard item-move DASHBOARD --expected-revision REVISION --file action.json --json
 ```
 
-`item.set` replaces the whole item, preserving position. Omitted note/audience
-are cleared. This example changes the page reference to an anchor:
+Replace an item in place; omitted note and audience clear:
 
 ```json
 {
@@ -103,8 +99,7 @@ owner time, plus available display-only agent metadata; never supply attribution
 tmt colab dashboard summary-set DASHBOARD --expected-revision REVISION --file action.json --json
 ```
 
-`summary.clear` removes both lines; it takes no file. Clearing an absent summary
-is a valid no-op (`changed:false`).
+Clear both summary lines:
 
 ```sh
 tmt colab dashboard summary-clear DASHBOARD --expected-revision REVISION --json
@@ -122,11 +117,9 @@ tmt colab dashboard item-remove DASHBOARD --expected-revision REVISION --file ac
 
 ## Bounds and refusal recovery
 
-At most 256 items; complete canonical compact UTF-8 JSON dashboard value at most
-131072 bytes (128 KiB), separate from retained update/history limits. Note is
-at most 512 UTF-8 bytes; audience at most 128. Summary line 1 is at most 24
-Unicode code points, line 2 at most 60. Text is inert, without control characters;
-omit optional fields instead of null. Page, reading and item IDs are canonical UUIDs.
+At most 256 items and 128 KiB of compact JSON. Summary lines have 24 and 60 code points.
+Text is inert, without control characters; omit optional fields instead of null. Page, reading
+and item IDs are canonical UUIDs.
 
 Extra/missing fields, invalid types/IDs/anchors, duplicate or unknown items,
 unknown placement or over-limit values refuse the **whole** action
