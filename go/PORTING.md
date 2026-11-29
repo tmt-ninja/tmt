@@ -670,6 +670,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   locator. The finite worker composition is tracked separately in GO1-43.
 - [x] GO2-18: Native Digest Stop summary election. After a full item fits, the existing exact-launch writer tries the incoming count-only summary and then the full checklist in one transaction (`storage/digest_hook.rs::claim_digest_for_launch` → `TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull`). The fitted gate remains `TestClaimMeasuresThreadRootAndRefusesOversizeFirstItemForStop`. Private Claude, embedded Codex and shared Codex Stop tests passed on the integrated writer.
 
+- [ ] GO2-21: Native Pi `__hook` lifecycle, activity and capture.
+  `drivers/pi.rs::hooks_decode_lifecycle_and_activity_and_transcript_usage`
+  maps to `TestPiHookLifecycleAndActivity` and the existing usage tests.
+  `prompt_text_and_settled_final_text_respect_bounds_abort_and_tool_turns`
+  maps to `TestPiHookPromptAndSettledFinal`.
+  `placeholder_models_are_rejected_and_omitted_on_resume` decoder cases map
+  to `TestPiHookOmitsPlaceholderModels`. `TestPiHookPinsWireBounds` pins
+  the native payload cap and opaque provider-session validation. CLI routing,
+  exact independent Pi runtime proof, the session writer, prompt/turn
+  composition and resume model projection remain pending.
+
 - [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go. At
   `7cd27fdb69`, the same main-derived `tmt-ops` binary ran through public
   `tmt ops ui` dispatch against both Core binaries. Each run had a private
