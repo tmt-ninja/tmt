@@ -1,6 +1,6 @@
 use crate::board::app::App;
 use crate::config::Pane;
-use ratatui::{Frame, layout::Rect, text::Line};
+use ratatui::{Frame, layout::Rect};
 
 pub(super) fn pane_frame_with_note(
     frame: &mut Frame,

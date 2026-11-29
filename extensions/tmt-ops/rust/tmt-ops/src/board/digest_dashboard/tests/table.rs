@@ -19,7 +19,7 @@ fn fixed_token_columns_fit_whole_and_do_not_change_with_the_totals_unit() {
     use Field::*;
     for width in [60, 75, 76, 80, 100, 112, 120, 160] {
         let shown = fields(width, SavingsUnit::Tokens);
-        assert!(shown.contains(&Tokens) && shown.contains(&Saved) && shown.contains(&Percent));
+        assert!(shown.contains(&Tokens) && shown.contains(&Saved) && shown.contains(&Held));
         assert_eq!(shown, fields(width, SavingsUnit::Cost));
         let total = tracks(width, SavingsUnit::Tokens)
             .iter()
@@ -30,7 +30,7 @@ fn fixed_token_columns_fit_whole_and_do_not_change_with_the_totals_unit() {
     }
     assert_eq!(
         fields(160, SavingsUnit::Tokens),
-        vec![Agent, State, Activity, Tokens, Saved, Percent, Held, Mode]
+        vec![Agent, State, Tokens, Activity, Saved, Held, Mode]
     );
 }
 

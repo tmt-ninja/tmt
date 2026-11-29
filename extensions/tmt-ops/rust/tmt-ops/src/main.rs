@@ -1698,12 +1698,12 @@ mod tests {
                 Some(&expected)
             );
         }
-        for name in ["last", "work", "0", "4", "bogus"] {
+        for name in ["last", "work", "digest", "orchestration", "0", "3", "bogus"] {
             let error = grammar()
                 .try_get_matches_from(["tmt-ops", "ui", "--tab", name])
                 .unwrap_err()
                 .to_string();
-            assert!(error.contains("Tab must be agents, digest or orchestration"));
+            assert!(error.contains("Tab must be agents or activity"));
         }
         assert!(
             grammar()

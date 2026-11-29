@@ -403,7 +403,7 @@ impl App {
                 std::time::SystemTime::now(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             );
-            let id = crate::operation::uuid_v8(&Sha256::digest(seed.as_bytes()));
+            let id = tmt_ops::operation::uuid_v8(&Sha256::digest(seed.as_bytes()));
             json!({"id":id,"revision":1,"name":"","enabled":true,"targets":[{"kind":"all"}],"schedule":{"kind":"always"},"fields":{},"members":[]})
         } else {
             let Some(plan) = state.selected_plan().and_then(|selected| {

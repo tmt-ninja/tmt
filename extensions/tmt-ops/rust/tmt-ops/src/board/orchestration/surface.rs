@@ -506,7 +506,7 @@ pub(in crate::board) fn paint_activity(frame: &mut Frame, app: &App, rules: Rect
                     .document
                     .members
                     .iter()
-                    .find(|member| &member.identity_id == id)
+                    .find(|member| &member.identity_id == *id)
             })
             .or_else(|| {
                 snapshot
