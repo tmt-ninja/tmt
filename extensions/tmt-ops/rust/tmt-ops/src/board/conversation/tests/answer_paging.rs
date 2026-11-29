@@ -125,7 +125,9 @@ fn page(start: u64, end: u64, next: Option<u64>) -> Arc<Page> {
 #[test]
 fn kept_reply_jump_pages_older_and_aligns_the_original_at_the_top() {
     use crate::board::kept_replies::{KeptReplySummary, Source};
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
     let mut app = workspace_fixture();
     app.focus = 1;
     let member_id = app.conversation_member_id().unwrap();
@@ -167,15 +169,43 @@ fn kept_reply_jump_pages_older_and_aligns_the_original_at_the_top() {
     assert!(app.kept_replies.collapsed);
     let state = app.conversation.borrow();
     let session = &state.sessions[state.active.as_ref().unwrap()];
-    let start = session.rendered.as_ref().unwrap().originals["rsp_17"].start;
-    assert_eq!(app.scrolls.offset(Pane::Replies), start);
+    let original = &session.rendered.as_ref().unwrap().originals["rsp_17"];
+    assert_eq!(app.scrolls.offset(Pane::Replies), original.start);
     let area = state.response_area.unwrap();
-    assert!((area.x..area.right()).any(|x| {
-        terminal.backend().buffer()[(x, area.y)]
-            .modifier
-            .contains(ratatui::style::Modifier::REVERSED)
+    let selection = app.look().role(Role::Selection);
+    assert!((area.y..area.y + original.len() as u16).all(|y| {
+        (area.x..area.right()).all(|x| {
+            let cell = &terminal.backend().buffer()[(x, y)];
+            let reversed = cell.modifier.contains(ratatui::style::Modifier::REVERSED);
+            selection
+                .bg
+                .map_or(reversed, |background| cell.bg == background && !reversed)
+        })
     }));
+    drop(state);
     assert!(app.pane_output_plan().is_none());
+
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(app.key(enter), app::Effect::None);
+    assert!(!app.kept_replies.collapsed);
+    assert!(app.kept_replies.focused);
+    assert_eq!(app.key(enter), app::Effect::None);
+    terminal
+        .draw(|frame| crate::board::view::render(frame, &app))
+        .unwrap();
+    let hit = app.kept_replies.collapsed_hit.get().unwrap();
+    let mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: hit.x,
+        row: hit.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(
+        app.mouse(mouse, std::time::Instant::now()),
+        app::Effect::None
+    );
+    assert!(!app.kept_replies.collapsed);
+    assert!(app.kept_replies.focused);
 }
 
 #[test]

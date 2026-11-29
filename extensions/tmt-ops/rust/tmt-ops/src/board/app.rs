@@ -2555,7 +2555,7 @@ impl App {
     }
 
     /// Focuses the pane drawn under the pointer, if any.
-    fn focus_at(&mut self, column: u16, row: u16) {
+    pub(super) fn focus_at(&mut self, column: u16, row: u16) {
         let Some(pane) = self
             .pointer_pane(column, row)
             .filter(|pane| !self.collapsed_panes().contains(pane))

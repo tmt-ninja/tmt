@@ -325,11 +325,23 @@ impl Session {
         index: usize,
         line: &Line<'a>,
         highlight: Option<&std::ops::Range<usize>>,
+        width: u16,
+        look: Look,
     ) -> Line<'a> {
         let mut line = self.feedback_line(index, line, crate::status::now_ms());
         if highlight.is_some_and(|range| range.contains(&index)) {
+            use ratatui::style::{Modifier, Style};
+
+            let style = look.role(Role::Selection).bg.map_or_else(
+                || Style::new().add_modifier(Modifier::REVERSED),
+                |background| Style::new().bg(background),
+            );
+            let padding = usize::from(width).saturating_sub(line.width());
+            if padding > 0 {
+                line.spans.push(Span::raw(" ".repeat(padding)));
+            }
             for span in &mut line.spans {
-                span.style = span.style.add_modifier(ratatui::style::Modifier::REVERSED);
+                span.style = span.style.patch(style);
             }
         }
         line
@@ -803,6 +815,32 @@ pub(super) fn render_retained(
     );
 }
 
+fn paint_kept_rule(frame: &mut Frame, area: Rect, title: &str, note: &str, look: Look) {
+    use ratatui::style::Modifier;
+
+    let title_width = title.width();
+    let width = usize::from(area.width);
+    let mut spans = vec![Span::styled(
+        title,
+        look.role(Role::Waiting).add_modifier(Modifier::BOLD),
+    )];
+    if title_width + note.width() + 4 <= width {
+        let fill = width - title_width - note.width() - 2;
+        spans.push(Span::styled(
+            format!(" {} ", "─".repeat(fill)),
+            look.role(Role::Dim),
+        ));
+        spans.push(Span::styled(note, look.role(Role::Muted)));
+    } else if title_width + 2 <= width {
+        let fill = width - title_width - 1;
+        spans.push(Span::styled(
+            format!(" {}", "─".repeat(fill)),
+            look.role(Role::Dim),
+        ));
+    }
+    strip::paint_left(frame.buffer_mut(), area, Line::from(spans));
+}
+
 pub(in crate::board) fn paint_kept_replies(
     frame: &mut Frame,
     app: &App,
@@ -821,11 +859,8 @@ pub(in crate::board) fn paint_kept_replies(
     }
     if app.kept_replies.collapsed {
         let area = Rect { height: 1, ..body };
-        strip::paint_left(
-            frame.buffer_mut(),
-            area,
-            Line::styled("▸ Kept replies", look.role(Role::Waiting)),
-        );
+        let title = format!("▸ Kept replies · {}", app.kept_replies.items.len());
+        paint_kept_rule(frame, area, &title, "⏎ show", look);
         if interactive {
             app.kept_replies.collapsed_hit.set(Some(area));
         }
@@ -897,26 +932,7 @@ pub(in crate::board) fn paint_kept_replies(
     } else {
         "⏎ jump · Space expand · → unpin"
     };
-    let title = "⚑ Kept replies";
-    let mut rule_spans = vec![Span::styled(
-        title,
-        look.role(Role::Waiting).add_modifier(Modifier::BOLD),
-    )];
-    if title.width() + note.width() + 4 <= usize::from(rule_area.width) {
-        let fill = usize::from(rule_area.width) - title.width() - note.width() - 2;
-        rule_spans.push(Span::styled(
-            format!(" {} ", "─".repeat(fill)),
-            look.role(Role::Dim),
-        ));
-        rule_spans.push(Span::styled(note, look.role(Role::Muted)));
-    } else if title.width() + 2 <= usize::from(rule_area.width) {
-        let fill = usize::from(rule_area.width) - title.width() - 1;
-        rule_spans.push(Span::styled(
-            format!(" {}", "─".repeat(fill)),
-            look.role(Role::Dim),
-        ));
-    }
-    strip::paint_left(frame.buffer_mut(), rule_area, Line::from(rule_spans));
+    paint_kept_rule(frame, rule_area, "⚑ Kept replies", note, look);
 
     let mut y = kept_area.y + 1;
     let mut painted_lines = Vec::new();
@@ -1578,7 +1594,15 @@ fn render_target(
         body,
         &mapped.lines,
         look,
-        |index, line| session.kept_line(mapped.sources[index], line, highlight.as_ref()),
+        |index, line| {
+            session.kept_line(
+                mapped.sources[index],
+                line,
+                highlight.as_ref(),
+                body.width,
+                look,
+            )
+        },
     );
     if interactive {
         super::member_links::paint_hits(

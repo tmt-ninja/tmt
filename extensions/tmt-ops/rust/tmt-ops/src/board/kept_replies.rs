@@ -227,6 +227,15 @@ impl KeptRepliesState {
         self.unpin_focused = false;
     }
 
+    fn show(&mut self) -> bool {
+        if !self.focus() {
+            return false;
+        }
+        self.collapsed = false;
+        self.collapsed_hit.set(None);
+        true
+    }
+
     pub(in crate::board) fn move_selection(&mut self, delta: isize) -> bool {
         if self.items.is_empty() {
             self.selected_key = None;
@@ -477,12 +486,12 @@ impl super::app::App {
             return None;
         }
         if !self.kept_replies.focused {
-            if key.code == KeyCode::Up
-                && key.modifiers.is_empty()
-                && self.scrolls.offset(crate::config::Pane::Replies) == 0
-                && self.kept_replies.focus()
-            {
-                self.kept_replies.collapsed = false;
+            let show = match key.code {
+                KeyCode::Up => self.scrolls.offset(crate::config::Pane::Replies) == 0,
+                KeyCode::Enter => self.kept_replies.collapsed_hit.get().is_some(),
+                _ => false,
+            };
+            if show && key.modifiers.is_empty() && self.kept_replies.show() {
                 return Some(super::app::Effect::None);
             }
             return None;
@@ -556,14 +565,15 @@ impl super::app::App {
                 if !in_pane {
                     return None;
                 }
-                if self
-                    .kept_replies
-                    .collapsed_hit
-                    .get()
-                    .is_some_and(|rect| rect.contains(point))
+                if self.kept_replies.member_id.as_deref() == Some(member_id.as_str())
+                    && self
+                        .kept_replies
+                        .collapsed_hit
+                        .get()
+                        .is_some_and(|rect| rect.contains(point))
+                    && self.kept_replies.show()
                 {
-                    self.kept_replies.collapsed = false;
-                    self.kept_replies.focus();
+                    self.focus_at(event.column, event.row);
                     return Some(super::app::Effect::None);
                 }
                 let (key, action) =

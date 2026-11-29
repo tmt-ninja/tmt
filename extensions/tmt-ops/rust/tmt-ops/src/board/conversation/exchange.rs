@@ -164,7 +164,15 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect, surface
         &mapped.lines,
         look,
         earlier_key,
-        |index, line| session.kept_line(mapped.sources[index], line, highlight.as_ref()),
+        |index, line| {
+            session.kept_line(
+                mapped.sources[index],
+                line,
+                highlight.as_ref(),
+                body.width,
+                look,
+            )
+        },
     );
     if surface.interactive {
         super::super::member_links::paint_hits(
