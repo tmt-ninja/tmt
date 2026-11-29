@@ -74,11 +74,25 @@ func (c *TerminalConnection) Attach(ctx context.Context, input, output *os.File,
 	defer func() {
 		returned = errors.Join(returned, withTerminal(input, func(fd int) error { return term.Restore(fd, state) }))
 	}()
+	return withAttachScreen(output, func() (AttachEnd, error) {
+		return c.relay(ctx, input, output, signals, detachOthers)
+	})
+}
+
+func withAttachScreen(output io.Writer, relay func() (AttachEnd, error)) (end AttachEnd, returned error) {
+	// A partial enter may have changed the terminal. Schedule restoration
+	// before writing it, and try leaving even if an input-mode reset fails.
+	defer func() {
+		const inputModes = "\x1b[?2004l\x1b[?1004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1l\x1b>"
+		const displayModes = "\x1b[0m\x1b[0m\x1b[?25h\x1b[?1049l"
+		inputErr := fullWrite(output, []byte(inputModes))
+		displayErr := fullWrite(output, []byte(displayModes))
+		returned = errors.Join(returned, inputErr, displayErr)
+	}()
 	if err := fullWrite(output, []byte("\x1b[?1049h")); err != nil {
 		return AttachEnd{}, err
 	}
-	defer func() { returned = errors.Join(returned, fullWrite(output, []byte("\x1b[0m\x1b[?1049l"))) }()
-	return c.relay(ctx, input, output, signals, detachOthers)
+	return relay()
 }
 
 func (c *TerminalConnection) relay(ctx context.Context, input, output *os.File, signals *attachSignals, detachOthers bool) (AttachEnd, error) {

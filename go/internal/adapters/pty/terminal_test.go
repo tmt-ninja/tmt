@@ -221,7 +221,46 @@ func TestAttachAuthenticatesAndDetachesOnTheSameConnection(t *testing.T) {
 	if err != nil || !strings.Contains(view, "verified-frame") || !strings.Contains(view, "attach-detached") {
 		t.Fatalf("attach process = %v, output = %q", err, view)
 	}
+	if !strings.Contains(view, "\x1b[?2004l\x1b[?1004l") || !strings.Contains(view, "\x1b[?25h\x1b[?1049lattach-detached") {
+		t.Fatalf("attach did not reset modes and leave the alternate screen before returning: %q", view)
+	}
 }
+
+func TestAttachScreenRestoresNativeModesAfterPartialEnter(t *testing.T) {
+	const enter = "\x1b[?1049h"
+	const inputModes = "\x1b[?2004l\x1b[?1004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1l\x1b>"
+	const displayModes = "\x1b[0m\x1b[0m\x1b[?25h\x1b[?1049l"
+	writeFailure := errors.New("fixture mode reset failed")
+	for _, partial := range []bool{false, true} {
+		var writes []string
+		output := attachWriterFunc(func(data []byte) (int, error) {
+			writes = append(writes, string(data))
+			if partial && len(writes) == 1 {
+				return len(data) - 1, nil
+			}
+			if partial && len(writes) == 2 {
+				return 0, writeFailure
+			}
+			return len(data), nil
+		})
+		relayed := false
+		_, err := withAttachScreen(output, func() (AttachEnd, error) {
+			relayed = true
+			return AttachEnd{Kind: AttachDetached}, nil
+		})
+		if relayed == partial || (!partial && err != nil) ||
+			(partial && (!errors.Is(err, io.ErrShortWrite) || !errors.Is(err, writeFailure))) {
+			t.Fatalf("partial=%t: relayed=%t error=%v", partial, relayed, err)
+		}
+		if len(writes) != 3 || writes[0] != enter || writes[1] != inputModes || writes[2] != displayModes {
+			t.Fatalf("partial=%t: unexpected restore sequence: %q", partial, writes)
+		}
+	}
+}
+
+type attachWriterFunc func([]byte) (int, error)
+
+func (f attachWriterFunc) Write(data []byte) (int, error) { return f(data) }
 
 type attachFixtureOutput struct {
 	buffer  bytes.Buffer
