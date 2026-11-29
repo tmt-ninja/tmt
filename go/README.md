@@ -60,3 +60,27 @@ from this branch's own `rust/`, which tracks `main`: the lead merges `main` into
 installed release is only a fallback. When a Rust or TypeScript test pins a
 command's output or behaviour, its assertion is ported 1:1 or run against tmt-go,
 and the mapping is listed in that owner's section of `PORTING.md`.
+
+### Mixed SQLite check
+
+`TestMixedNativeSQLiteProcess` verifies Go and native SQLite locking, WAL
+visibility and the opted-in last close on one temporary database. Build
+`internal/adapters/storage/internal/sqliteopen/testdata/native_peer.rs` with
+the same Rust toolchain and bundled SQLite artifacts as the native parity
+target. Use the exact `librusqlite-*.rlib` and the directory containing the
+matching `libsqlite3.a` from that build. Run from `go/`:
+
+```sh
+rustc --edition 2024 \
+  -L "dependency=$TMT_NATIVE_DEBUG/deps" \
+  -L "native=$TMT_NATIVE_SQLITE_LIB_DIR" \
+  --extern "rusqlite=$TMT_NATIVE_RUSQLITE_RLIB" \
+  internal/adapters/storage/internal/sqliteopen/testdata/native_peer.rs \
+  -o "$TMT_GO_SQLITE_RUST_PEER"
+TMT_GO_SQLITE_RUST_PEER="$TMT_GO_SQLITE_RUST_PEER" GOMAXPROCS=3 GOFLAGS=-p=3 \
+  go test -tags nativecompat -count=1 -v ./internal/adapters/storage/internal/sqliteopen \
+  -run '^TestMixedNativeSQLiteProcess$'
+```
+
+Set the peer path to an absolute executable path under a private directory.
+Without that path the `nativecompat` test reports the mixed check as skipped.

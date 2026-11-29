@@ -65,6 +65,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   behavior for both provider paths. Native `Storage::open_hook_flusher` uses
   `READ_WRITE, NOFOLLOW` and SQLite's default close policy. Go has no
   production `__flush` dispatch.
+  The opt-in `TestMixedNativeSQLiteProcess` runs the pinned Go and bundled
+  Rust SQLite libraries on one private database. See the mixed SQLite check
+  instructions in `go/README.md`.
 - [x] GO1-08: Digest holds and provider activity in the request delivery view.
 - [x] GO1-09: Read footprint page counts and discovery ownership from an unindexed WAL.
   - Native `storage/compaction.rs::page_observation_is_read_only` maps to
