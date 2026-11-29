@@ -40,6 +40,39 @@ func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, ide
 	})
 }
 
+// CollectQueuedUsage reads the supplied Stop path or Pi's native
+// exact-session fallback. A supplied invalid coordinate cannot select fallback.
+func CollectQueuedUsage(ctx context.Context, root home.Root, target core.RuntimeUsageTarget, sourcePath *string,
+	observedAtMs uint64) (*core.RuntimeUsageObservation, error) {
+	if target.Driver != "pi" || target.Mode != "default" || !filepath.IsAbs(root.Dir) ||
+		!runtime.QueuedUsageEligible(target, observedAtMs) {
+		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !usage.PerLaunchAllowed(root, "pi") {
+		return nil, nil
+	}
+	sessions, err := piSessionsRoot()
+	if err != nil {
+		return &core.RuntimeUsageObservation{Expected: target, ObservedAtMs: observedAtMs}, nil
+	}
+	locator := usage.RelativeLocator(sessions, sourcePath)
+	return runtime.CollectQueuedAppendedUsage(ctx, target, locator, observedAtMs, runtime.AppendUsageInput{
+		Read: func(ctx context.Context) (*usage.Source, error) {
+			if sourcePath == nil {
+				return piUsageSource(ctx, sessions, nil, target.Session)
+			}
+			if locator == nil {
+				return nil, nil
+			}
+			return usage.ReadScopedSource(ctx, sessions, *locator)
+		},
+		Parse: piUsageMessage, Context: piUsageContext, TracksCacheWrite: true,
+	})
+}
+
 func piSessionsRoot() (string, error) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {

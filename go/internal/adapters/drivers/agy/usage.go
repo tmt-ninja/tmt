@@ -31,13 +31,52 @@ func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, ide
 		!runtime.UsageTargetEligible(identity, target) {
 		return nil, nil
 	}
+	brain, consented := agyUsageRoot(root)
+	if !consented {
+		return nil, nil
+	}
+	locator := ""
+	if target.Locator != nil && usage.ValidLocator(*target.Locator) {
+		locator = *target.Locator
+	} else {
+		locator = agySessionLocator(target.Session)
+	}
+	return runtime.CollectAppendedUsage(ctx, runner, identity, target, probe, observedAtMs, agyUsageInput(brain, locator, target, observedAtMs))
+}
+
+// CollectQueuedUsage reads the admitted Stop path or the native canonical
+// Antigravity transcript for that session, without live-process evidence.
+func CollectQueuedUsage(ctx context.Context, root home.Root, target core.RuntimeUsageTarget, sourcePath *string,
+	observedAtMs uint64) (*core.RuntimeUsageObservation, error) {
+	if target.Driver != "agy" || target.Mode != "default" || !filepath.IsAbs(root.Dir) ||
+		!runtime.QueuedUsageEligible(target, observedAtMs) {
+		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	brain, consented := agyUsageRoot(root)
+	if !consented {
+		return nil, nil
+	}
+	locator := usage.RelativeLocator(brain, sourcePath)
+	readPath := ""
+	if sourcePath == nil {
+		readPath = agySessionLocator(target.Session)
+	} else if locator != nil {
+		readPath = *locator
+	}
+	return runtime.CollectQueuedAppendedUsage(ctx, target, locator, observedAtMs, agyUsageInput(brain, readPath, target, observedAtMs))
+}
+
+func agyUsageRoot(root home.Root) (string, bool) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		return nil, nil
+		return "", false
 	}
 	config := filepath.Join(homeDir, ".gemini", "config")
 	if !ownedAgyStop(config) || !usage.SettingsAllowed(root, "agy", filepath.Join(config, "hooks.json")) {
-		return nil, nil
+		return "", false
 	}
 	appData := os.Getenv("ANTIGRAVITY_APP_DATA_DIR")
 	if appData == "" {
@@ -45,14 +84,19 @@ func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, ide
 	}
 	brain, err := filepath.Abs(filepath.Join(appData, "brain"))
 	if err != nil {
-		return nil, nil
+		return "", false
 	}
-	locator := ""
-	if target.Locator != nil && usage.ValidLocator(*target.Locator) {
-		locator = *target.Locator
-	} else if !strings.ContainsAny(target.Session, "/\\") && target.Session != "." && target.Session != ".." {
-		locator = filepath.Join(target.Session, ".system_generated", "logs", "transcript.jsonl")
+	return brain, true
+}
+
+func agySessionLocator(session string) string {
+	if strings.ContainsAny(session, "/\\") || session == "." || session == ".." {
+		return ""
 	}
+	return filepath.Join(session, ".system_generated", "logs", "transcript.jsonl")
+}
+
+func agyUsageInput(brain, locator string, target core.RuntimeUsageTarget, observedAtMs uint64) runtime.AppendUsageInput {
 	fields := usage.Document(target.State)
 	previous := usage.Previous(fields["consumption"])
 	observed := agyObservedModel(fields["observed"], observedAtMs)
@@ -60,14 +104,14 @@ func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, ide
 	if previous != nil {
 		fallback = observed
 	}
-	return runtime.CollectAppendedUsage(ctx, runner, identity, target, probe, observedAtMs, runtime.AppendUsageInput{
+	return runtime.AppendUsageInput{
 		Read: func(ctx context.Context) (*usage.Source, error) {
 			return usage.ReadScopedSource(ctx, brain, locator)
 		},
 		Parse:   func(line []byte) (*usage.Message, bool) { return agyUsageMessage(line, fallback) },
 		Context: agyUsageContext,
 		Adjust:  func(state *usage.State) { adjustAgyReading(state, previous, observed) },
-	})
+	}
 }
 
 func adjustAgyReading(state, previous *usage.State, observed string) {

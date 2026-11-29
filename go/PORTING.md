@@ -646,8 +646,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   a fallback to live discovery. `TestClaudeQueuedUsageUsesOnlyConsentedStopMetadata`
   and `TestCodexQueuedUsageRequiresTheAdmittedStopSource` pin no consent,
   exact preserved fence, a consented gap, real counter values and fake
-  message text excluded from the result. Pi/Agy and the finite worker
-  composition follow separately.
+  message text excluded from the result. Native Pi and Antigravity
+  `turn_observation` source selection maps to
+  `TestPiQueuedUsageUsesNewestExactFallbackWithoutMessageText` and
+  `TestAgyQueuedUsageUsesCanonicalSessionWithoutMessageText`. With no
+  supplied path, Pi selects the newest exact session file and Antigravity
+  uses the canonical session transcript. Neither fallback publishes a
+  locator. The finite worker composition is tracked separately in GO1-43.
 - [x] GO2-18: Native Digest Stop summary election. After a full item fits, the existing exact-launch writer tries the incoming count-only summary and then the full checklist in one transaction (`storage/digest_hook.rs::claim_digest_for_launch` → `TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull`). The fitted gate remains `TestClaimMeasuresThreadRootAndRefusesOversizeFirstItemForStop`. Private Claude, embedded Codex and shared Codex Stop tests passed on the integrated writer.
 
 - [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go. At
