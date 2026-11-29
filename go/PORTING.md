@@ -18,8 +18,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 ## go-1 (core, storage)
 
-- [ ] GO1-01: ICU NFKC without stream-safe combining grapheme joiner insertion.
-- [ ] GO1-02: ICU final-sigma context beyond 30 case-ignorable runes.
+- [x] GO1-01: Match native NFKC on long combining runs and preserve literal joiners.
+- [x] GO1-02: Match native final-sigma context across unbounded case-ignorable runs. Both name-folding fixes use Rust-derived fixtures and leave stored names and keys untouched.
 - [ ] GO1-03: Registered external host target grammars.
 - [ ] GO1-04: Remote request routes and response reads.
 - [ ] GO1-05: Native Digest, flow, capture and decision retention with incremental page reclaim.

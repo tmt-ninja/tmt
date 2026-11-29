@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -28,18 +29,136 @@ type ValidatedName struct {
 func (n ValidatedName) DisplayName() Name     { return n.display }
 func (n ValidatedName) CanonicalName() string { return n.canonical }
 
-// NOT PORTED (#6938, GO1-01): ICU normalization without stream-safe joiner insertion.
+const combiningGraphemeJoiner = "\u034f"
+
 func TargetText(value string) string {
-	return norm.NFKC.String(strings.TrimFunc(value, ecmascriptSpace))
+	trimmed := strings.TrimFunc(value, ecmascriptSpace)
+	composed := norm.NFKC.String(trimmed)
+	if strings.Count(composed, combiningGraphemeJoiner) == strings.Count(trimmed, combiningGraphemeJoiner) ||
+		!utf8.ValidString(trimmed) {
+		return composed
+	}
+
+	// x/text bounds nonstarter runs by adding joiners. Split at literal
+	// joiners so only the synthetic ones are discarded. Sorting after
+	// decomposition restores canonical order across the synthetic boundaries.
+	segments := strings.Split(trimmed, combiningGraphemeJoiner)
+	for i, segment := range segments {
+		decomposed := strings.ReplaceAll(norm.NFKD.String(segment), combiningGraphemeJoiner, "")
+		segments[i] = composeName(decomposed)
+	}
+	return strings.Join(segments, combiningGraphemeJoiner)
+}
+
+type nameRune struct {
+	value rune
+	class uint8
+}
+
+func composeName(decomposed string) string {
+	runes := make([]nameRune, 0, utf8.RuneCountInString(decomposed))
+	marks := 0
+	orderMarks := func() {
+		slices.SortStableFunc(runes[marks:], func(a, b nameRune) int { return int(a.class) - int(b.class) })
+	}
+	for _, value := range decomposed {
+		class := norm.NFD.PropertiesString(string(value)).CCC()
+		if class == 0 {
+			orderMarks()
+			marks = len(runes) + 1
+		}
+		runes = append(runes, nameRune{value, class})
+	}
+	orderMarks()
+
+	// NFC on one unblocked pair supplies the Unicode composition mapping,
+	// including Hangul, without imposing a limit on the whole mark run.
+	var lastClass uint8
+	starter := -1
+	output := make([]rune, 0, len(runes))
+	for _, item := range runes {
+		if starter >= 0 && (lastClass == 0 || lastClass < item.class) {
+			pair := norm.NFC.String(string(output[starter]) + string(item.value))
+			combined, size := utf8.DecodeRuneInString(pair)
+			if size == len(pair) {
+				output[starter] = combined
+				continue
+			}
+		}
+		if item.class == 0 {
+			starter = len(output)
+		}
+		output = append(output, item.value)
+		lastClass = item.class
+	}
+	return string(output)
 }
 
 func NormalizeName(value string) string {
 	return lowercaseName(TargetText(value))
 }
 
-// NOT PORTED (#6938, GO1-02): ICU final-sigma context beyond 30 case-ignorable runes.
+type sigmaContext uint8
+
+const (
+	sigmaBoundary sigmaContext = iota
+	sigmaCased
+	sigmaIgnorable
+)
+
 func lowercaseName(target string) string {
-	return cases.Lower(language.Und).String(target)
+	lower := cases.Lower(language.Und)
+	if !strings.ContainsRune(target, 'Σ') {
+		return lower.String(target)
+	}
+
+	// Probe the same Unicode casing tables with a single rune in context.
+	// A cased rune blocks final sigma on its own. An ignorable rune only
+	// blocks it when a cased rune follows it. Neither probe hits the limit.
+	contexts := make(map[rune]sigmaContext)
+	classify := func(value rune) sigmaContext {
+		if class, found := contexts[value]; found {
+			return class
+		}
+		class := sigmaBoundary
+		probe := "AΣ" + string(value)
+		switch {
+		case strings.HasPrefix(lower.String(probe), "aσ"):
+			class = sigmaCased
+		case strings.HasPrefix(lower.String(probe+"A"), "aσ"):
+			class = sigmaIgnorable
+		}
+		contexts[value] = class
+		return class
+	}
+
+	var result strings.Builder
+	previous := sigmaBoundary
+	consumed := 0
+	for i, value := range target {
+		if value == 'Σ' {
+			result.WriteString(target[consumed:i])
+			consumed = i + len("Σ")
+			next := sigmaBoundary
+			if previous == sigmaCased {
+				for _, following := range target[consumed:] {
+					if next = classify(following); next != sigmaIgnorable {
+						break
+					}
+				}
+			}
+			if previous == sigmaCased && next != sigmaCased {
+				result.WriteRune('ς')
+			} else {
+				result.WriteRune('σ')
+			}
+			previous = sigmaCased
+		} else if class := classify(value); class != sigmaIgnorable {
+			previous = class
+		}
+	}
+	result.WriteString(target[consumed:])
+	return lower.String(result.String())
 }
 
 func IsPaneTarget(value string) bool {

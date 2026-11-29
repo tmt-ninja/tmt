@@ -149,18 +149,38 @@ func TestCommandWord(t *testing.T) {
 	}
 }
 
-func TestNameNormalizationKnownICUDivergences(t *testing.T) {
-	// NOT PORTED (#6938, GO1-01): x/text inserts a combining grapheme joiner to limit
-	// the non-starter run. ICU NFKC leaves all 31 marks adjacent.
+func TestNameNormalizationMatchesNativeICU(t *testing.T) {
+	// Captured from tmt_core::names::{target_text, normalize_name}.
 	marks := strings.Repeat("\u0301", 30)
-	if got, want := TargetText("B"+marks+"\u0301"), "B"+marks+"\u034f\u0301"; got != want {
-		t.Errorf("stream-safe NFKC returned %q, want %q", got, want)
-	}
-
-	// NOT PORTED (#6938, GO1-02): x/text caps the final-sigma lookahead. ICU sees the
-	// cased A after the joiners and produces medial sigma (σ).
 	joiners := strings.Repeat("\u200d", 31)
-	if got, want := NormalizeName("AΣ"+joiners+"A"), "aς"+joiners+"a"; got != want {
-		t.Errorf("bounded final-sigma lookahead returned %q, want %q", got, want)
+	for _, vector := range []struct {
+		name, input, target, key string
+	}{
+		{"long nonstarters", "B" + marks + "\u0301", "B" + marks + "\u0301", "b" + marks + "\u0301"},
+		{"reorder and compose", "G" + marks + "\u0327", "Ģ" + marks, "ģ" + marks},
+		{"literal joiner", "G" + marks + "\u034f\u0327", "Ǵ" + marks[2:] + "\u034f\u0327", "ǵ" + marks[2:] + "\u034f\u0327"},
+		{"literal joiner with overflow", "B" + marks + "\u0301\u034f\u0327", "B" + marks + "\u0301\u034f\u0327", "b" + marks + "\u0301\u034f\u0327"},
+		{"distant right cased", "AΣ" + joiners + "A", "AΣ" + joiners + "A", "aσ" + joiners + "a"},
+		{"right boundary", "AΣ" + joiners + "-A", "AΣ" + joiners + "-A", "aς" + joiners + "-a"},
+		{"distant left cased", "A" + joiners + "Σ", "A" + joiners + "Σ", "a" + joiners + "ς"},
+	} {
+		t.Run(vector.name, func(t *testing.T) {
+			if got := TargetText(vector.input); got != vector.target {
+				t.Errorf("target text %q, want %q", got, vector.target)
+			}
+			name, err := ValidateName(vector.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := name.DisplayName(); got != Name(vector.input) {
+				t.Errorf("display name %q, want %q", got, vector.input)
+			}
+			if got := name.CanonicalName(); got != vector.key {
+				t.Errorf("validated key %q, want %q", got, vector.key)
+			}
+			if got := NormalizeName(vector.input); got != vector.key {
+				t.Errorf("lookup key %q, want %q", got, vector.key)
+			}
+		})
 	}
 }
