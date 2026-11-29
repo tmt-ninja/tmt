@@ -20,6 +20,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [x] GO1-01: Match native NFKC on long combining runs and preserve literal joiners.
 - [x] GO1-02: Match native final-sigma context across unbounded case-ignorable runs. Both name-folding fixes use Rust-derived fixtures and leave stored names and keys untouched.
 - [ ] GO1-03: Registered external host target grammars.
+  - Handoff. Core grammar lookup is ready. Wire CLI-42 to pass the verified invocation-local set through name and target selection. This depends on driver registry composition.
   - Core has an invocation-local set of already-admitted target grammars.
     Native `tmt-core/tests/external_hosts.rs` maps to
     `TestExternalHostTargetsPreserveOrderConflictsAndLimit` and
@@ -32,7 +33,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestOrphanRemoteFinalIsAbsentAndDoesNotShadowAPrefix`. Outgoing X keeps
   local recipient and receipt absent. Remote request and final writes and
   forwarding remain open.
+  - Handoff. Retained reads are complete. Agree the exact Remote enqueue, final acceptance and forwarding contract before implementing the writer.
 - [ ] GO1-05: Native Digest, flow, capture and decision retention with incremental page reclaim.
+  - Handoff. Read-side expiry is complete. Physical cleanup and reclaim wait for Ben’s direct approval. The next approved step uses the native zero-wait Core-then-queue maintenance lock order in a private fixture.
   - Native `storage/requests/service_tests/attention.rs::metadata_expiry_hides_show_and_ack_at_deadline_equality`
     and `final_state_distinguishes_expired_body_from_unavailable_body_at_retention_boundary`
     map their list/show and expired-final assertions to
@@ -64,8 +67,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | `hook_capture_prepare.go:readCaptureSnapshot` | `none` | `storage/hook_queue/capture.rs::CaptureEvent::prepare` and `CaptureEvent::follow_up_context`: `READ_ONLY`, with stock VFS and close policy. |
 
   `TestProviderHookOpenAndPreparationFollowDatabaseLink` pins native link
-  behavior for both provider paths. Go has no production `__flush` dispatch
-  yet (GO1-42).
+  behavior for both provider paths. GO1-42 covers production `__flush` dispatch.
   The opt-in `TestMixedNativeSQLiteProcess` runs the pinned Go and bundled
   Rust SQLite libraries on one private database. See the mixed SQLite check
   instructions in `go/README.md`.
@@ -84,6 +86,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     full-set walk also matches `TestInspectFootprintReadsAllNativeColabBackups`
     with more entries than the notes inspection budget.
 - [ ] GO1-11: Reply callbacks, provider capture and flow accounting.
+  - Handoff. Sample storage, queued usage and flow accounting are in. Wire consented live sampling and launch-source handoff, then agree the transcript-family writer. Physical pruning stays blocked under GO1-05.
   - `ports.RuntimeUsageStore` reads the exact admitted runtime and commits a
     normalized sample with its state, source, fine buckets and five-minute
     rollup atomically. Native `storage/consumption_history.rs::record_sample`
@@ -98,10 +101,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestRememberRuntimeUsageSourceRefusesDriftWithoutWriting`. The writer
     accepts the lexical locator with no provider file and preserves prior
     samples and state, including across a change of source coordinates.
-  - Provider usage collection and its consent checks remain open in the adapter.
+  - All four bounded provider collectors are available. Live sampling remains unwired.
   - Provider transcript family collection and atomic family rows remain open.
   - Prompt and final capture integration stays separate from the sample writer.
-  - `HookCaptureFollowUp` usage completion stays separate from the sample writer.
+  - Queued `HookCaptureFollowUp` usage is covered by GO1-43.
   - Physical pruning of fine and rollup history stays under GO1-05.
   - Native `storage/capture_batches/tests.rs::rejected_turn_ends_distinguish_missing_starts_from_duplicates_interrupts_and_clock_rollback`
     and the continuation assertions in `binding/session/activity.rs` map to
@@ -111,8 +114,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestOpenExistingCaptureRequiresCurrentRegularDatabase` pins a silent missing
     database and unchanged incompatible files. `BenchmarkPrepareAndCommitHookCapture`
     uses a populated private fixture with 513 identities and 1,024 historical
-    batches for comparison against native prepare and ingest. Stop composition
-    and the remaining capture/accounting producers are in progress.
+    batches for comparison against native prepare and ingest. Claude and Codex
+    Stop are wired. Pi activity and capture are tracked in GO1-48 and GO1-49.
   - Native `storage/requests/service_tests/flow.rs` exact UTF-8 sizes,
     first-final cardinality, explicit retrieval, newly covered ack revisions
     and rollback map to `TestRequestFlowCountsExactUTF8FirstReplyAndExplicitResults`,
@@ -178,6 +181,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `storage/launch_observations.rs::latest`, including native tie breaks
     and suppression of older diagnostics by a newer diagnostic-free row.
 - [ ] GO1-15: Resume move, new and driver switching.
+  - Handoff. Driver selection, retry and exit fences are in. Compose tmux move, new and explicit driver launch through the exact selection and verified stop. CLI-01 owns those host effects.
   - Native `binding/session.rs::switching_drivers_retains_each_exact_session_and_its_channel`
     and `run_command/switch_driver.rs::activate` map to
     `TestResumeDriverRestoresNativeRowsAndKeepsSelectedSessionOnFailure`,
@@ -200,13 +204,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestExactResumeExitUsesTheReapedProcessStatus` and
     `TestExactResumeExitCarriesOwnedEvidenceBeforeAdmission` map the harness
     exit status and foreground proof at the CLI boundary. The full unchanged
-    harness case still needs CLI-10 identity display and GO1-16 unregistered-session cleanup.
+    harness case also exercises CLI-10 identity display and GO1-16 cleanup.
   - `TestResumeRetryWaivesOnlyCapturedStaleEvidence` maps
     `run_command/resume.rs::retry_and_an_undecided_probe_keep_todays_resume`
     and `a_present_session_resumes_and_a_stale_one_still_needs_retry` to the
     storage fence. `TestResumeRejectsPlanMismatchBeforeBinding` pins both
     retry mismatch directions. The provider presence probe remains open in CLI-01.
-- [ ] GO1-16: Match native Gemini resume refusal and unregistered-session cleanup.
+- [x] GO1-16: Match native Gemini resume refusal and unregistered-session cleanup.
   - Native `drivers/gemini.rs` registers no runtime.
     `runtime/session_presence/tests.rs::first_party_drivers_look_only_in_their_own_private_tree`
     expects unknown Gemini session presence. The storage refusal in
@@ -216,8 +220,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `sessions_of_unregistered_drivers_are_purged_with_their_state` and the rebuilt
     13c4056c49 probe. `TestReconcileResumeRefusesDriftAndNeverRetargetsTextMiss`
     pins the storage boundary for explicit name misses and stale snapshots.
-    CLI wiring and the full unchanged run-harness case remain open.
+    `TestResumeReconcileMissesAndKeepsCommittedPurge` pins the CLI. The unchanged
+    exact remembered-session run-harness case is in the parity manifest.
 - [ ] GO1-17: Resume with saved channel settings.
+  - Handoff. Flagless Codex resume and fresh Claude admission are in. Agree the exact pending-resume preference successor fence before explicit channel overrides and saved Claude resume composition.
   - Go `TestResumePresetProjectionAndFence` maps the exact-session preset
     selection in native `runtime/launch_preset.rs` and the associated model
     refresh in `resume_command.rs` `--show`.
@@ -235,7 +241,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     strict refusal, thread mismatch and disabled experimental channels.
     The CLI plan, preflight and thread argv assertions are in
     `TestResumeUsesExactSnapshotThroughPrivateBinding`.
-    Claude composition and explicit channel overrides remain open.
+    Saved Claude resume and explicit channel overrides remain open.
     Pending-resume channel preference writes still need a successor-fence
     contract. Fresh Claude admission reuses the existing preference write.
     `TestFreshClaudeChannelChoicePreservesVerifiedStartup` maps native
@@ -244,9 +250,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [ ] GO1-19: Reply and timeout notice production. Notice policy, atomic reply and
   timeout claims, exact waiter release, read context and first-claim Digest diversion
   live in `ports.RequestNoticeService`. Fixed worker windows, send ownership and
-  pre-transport Digest diversion live in `ports.ReplyNoticeBatchStore`. CLI
-  rendering, process verification and transport remain open. Unrelated empty
-  batch housekeeping remains deferred.
+  pre-transport Digest diversion live in `ports.ReplyNoticeBatchStore`. CLI-19
+  tracks the remaining unchanged offline timeout parity case.
+  - Handoff. Notice storage, batching and quiet-reply CLI are in. Wire the API quiet flush gate with go-2/go-4, then reproduce the remaining offline timeout session-routing mismatch before touching storage. Empty batch housekeeping remains separate.
   - `storage/requests/service_tests/notification.rs` maps to
     `TestNoticeReplyReplayDoesNotWrite`, `TestNoticeBadReceiptCannotReleaseWaiter`,
     `TestNoticeDeliveredWaitLeavesAttentionUnread`, `TestNoticeAnswerPreflightAndWaiterFence`,
@@ -503,12 +509,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `run_command/resume.rs::settle_resume` map to
   `TestExactResumeReselectsRememberedDriverAtOwnedAdmission`.
 
-- [ ] GO1-41: Compose fresh already-exited admission in the CLI.
+- [x] GO1-41: Compose fresh already-exited admission in the CLI.
   `TestRecordLaunchedExitPreservesFreshDriverWithoutLearningSession` maps
   native `record_launched_exit` and no-write refusals.
   `TestRecordLaunchedExitWithNoStartupCreatesPreferenceRow` maps the first
   preference seed in the unchanged `run-harness.e2e.test.ts` resume case.
-  Keep that full case out of the manifest until both binaries pass.
+  `TestFreshExitPassesOnlyTheReapedDirectIncarnation` pins CLI composition.
+  The unchanged full case passed on both runtimes and is in the parity manifest.
 
 - [x] GO1-42: Recover durable hook captures through the finite `__flush <log-id>` worker.
   - Native `tmt-cli/src/hook_flush_command.rs` owns the hidden dispatch,
@@ -624,9 +631,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   path in an empty private directory and compare stdout with
   `internal/adapters/storage/testdata/pi_hook_native_rows.jsonl`.
 - [ ] GO1-46: Managed Pi provisional startup and managed launch readiness.
+  - Handoff. First-slice Pi rejects provisional starts. Agree launch-intent, owner and readiness evidence with the managed launch owner before allowing startup Idle.
 - [ ] GO1-47: Pi different-runtime incumbent replacement.
+  - Handoff. Same-process turnover is in. Port native gone/live supersession proof, then fence both recorded and candidate incarnations in the writer. This depends on the host proof.
 - [ ] GO1-48: Pi prompt, model and turn activity writes.
+  - Handoff. The decoder already exposes Pi prompt and activity kinds. Agree the exact current-session and turn contract before adding the activity writer.
 - [ ] GO1-49: Pi final capture and continuation handoff.
+  - Handoff. Pi final decoding is in. Connect admitted turn evidence to capture and post-commit handoff after the GO1-48 activity writer.
 
 - CLI-13 storage projects the exact active caller endpoint, bounded role and
   content-free counts in one current-schema snapshot. Native
@@ -634,7 +645,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   acknowledgments and strict retention assertions map to
   `TestReadCallerContextUsesExactEndpointAndNativeAttentionCounts`; absent
   storage maps to `TestReadCallerContextDoesNotProvisionAnAbsentStore`.
-  CLI host proof and rendering are tracked under CLI-13.
+  CLI-13 tracks the remaining non-tmux and extension contributions.
 - CLI-17 storage uses `ports.PassthroughWaker` for an exact wake claim, raw
   payload and settlement. Native `storage/requests/service_tests/passthrough.rs`
   person-only silent admission, pre-input capture, pending-only withdrawal and
@@ -643,7 +654,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestPassthroughSentFoldsExactWorkingTurnAndAnswersOldestWithoutHint`.
   Native `delivery_state.rs` already-running turn and later-turn refusal map to
   the last test and `TestPassthroughDoesNotFoldIntoTurnThatStartedAfterPreparation`.
-  CLI transport and provider prompt-to-new-turn correlation remain open.
+  - Handoff. CLI-17 tmux raw transport is in. Next, connect the verified provider prompt to the native new-turn capture association. This depends on the provider activity callback.
 - Workspace preview and capture share the read-only discovery facade at zero
   busy timeout. Native `storage/bindings/tests.rs::workspace_projections_match_per_identity_preferences_and_resume_records`
   maps its current identity, binding and preference assertions to
@@ -664,6 +675,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   and reports retirement. `TestFindHistoricalIdentityUsesExactUUIDAndReturnsRetirement`
   pins active and retired records, a missing UUID reused as a name, and the
   unchanged cursor after the read.
+
+- [ ] GO2-20 recent response storage. The exact reader shape is agreed with go-2. Add the read-only page, capture associations and coverage after lead approval.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 
