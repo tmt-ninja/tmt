@@ -39,13 +39,14 @@ func systemApplication() application {
 }
 
 type application struct {
-	stdin    *os.File
-	requests ports.RequestService
-	store    ports.Store
-	caller   callerSelector
-	live     liveTalkHost
-	tmux     func() (tmux.Client, error)
-	launch   foregroundLaunch
+	stdin              *os.File
+	requests           ports.RequestService
+	store              ports.Store
+	caller             callerSelector
+	live               liveTalkHost
+	tmux               func() (tmux.Client, error)
+	launch             foregroundLaunch
+	requestDiagnostics io.Writer
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -148,7 +149,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "role", "preamble":
 		return publish(stdout, stderr, app.runProfile(ctx, root, invocation), invocation.json)
 	case "reply", "result", "inbox", "answer", "x", "talk", "send-now":
-		return publish(stdout, stderr, app.runRequest(ctx, root, invocation), invocation.json)
+		return publish(stdout, stderr, app.runRequest(ctx, root, invocation, stderr), invocation.json)
 	case "check":
 		return publish(stdout, stderr, app.check(ctx, root, invocation), invocation.json)
 	case "attach":
@@ -176,6 +177,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			return app.serveClaudeChannel(ctx, root, invocation.operands, stdout)
 		}
 		return app.runChannelServer(ctx, root, invocation, stdout)
+	case "__reply-notice-worker", "__request-observer":
+		return app.runNoticeWorker(ctx, root, invocation, stdout, stderr)
 	case "__digest-hook":
 		return app.runDigestHook(ctx, root, invocation, stdout)
 	}

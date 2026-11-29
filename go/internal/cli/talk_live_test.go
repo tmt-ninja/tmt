@@ -20,21 +20,21 @@ import (
 
 type liveRequestFake struct {
 	talkWaitFake
-	prepare func(core.PrepareRequest) (core.PreparedRequest, error)
-	begin   func(core.AttemptID) error
-	settle  func(core.AttemptID, core.Settlement) error
+	claim  func(core.ReleasedWakeQuery) (core.ReleasedWakeClaim, error)
+	wake   func(core.ReleasedWakeProof) (*core.ReleasedWakePayload, error)
+	settle func(core.ReleasedWakeSettlement) error
 }
 
-func (f liveRequestFake) Prepare(_ context.Context, in core.PrepareRequest) (core.PreparedRequest, error) {
-	return f.prepare(in)
+func (f liveRequestFake) ClaimReleasedWake(_ context.Context, query core.ReleasedWakeQuery) (core.ReleasedWakeClaim, error) {
+	return f.claim(query)
 }
 
-func (f liveRequestFake) BeginSend(_ context.Context, id core.AttemptID) error {
-	return f.begin(id)
+func (f liveRequestFake) ReadClaimedWake(_ context.Context, proof core.ReleasedWakeProof) (*core.ReleasedWakePayload, error) {
+	return f.wake(proof)
 }
 
-func (f liveRequestFake) Settle(_ context.Context, id core.AttemptID, settlement core.Settlement) error {
-	return f.settle(id, settlement)
+func (f liveRequestFake) SettleReleasedWake(_ context.Context, settlement core.ReleasedWakeSettlement) error {
+	return f.settle(settlement)
 }
 
 func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
@@ -50,6 +50,8 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 	const attemptID = "22222222-0000-4000-8000-000000000000"
 	const receipt = "v2_AAAAAAAAAAAAAAAAAAAAAA"
 	const message = "exact payload"
+	prepared := core.PreparedRequest{RequestID: requestID, AttemptID: attemptID, Receipt: receipt}
+	proof := core.ReleasedWakeProof{RequestID: requestID, RecipientID: recipient.ID, Generation: core.WakeClaimGeneration{1}}
 	for _, tc := range []struct {
 		pasteUncertain bool
 		claude         channel.SendOutcome
@@ -102,30 +104,31 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 				},
 			},
 			requests: liveRequestFake{
-				prepare: func(in core.PrepareRequest) (core.PreparedRequest, error) {
-					actions = append(actions, "prepare")
-					if in.Message != message || in.Route.Kind != core.RequestRouteInbox || in.Route.Recipient == nil || *in.Route.Recipient != recipient.ID {
-						t.Fatalf("prepare = %+v", in)
+				claim: func(query core.ReleasedWakeQuery) (core.ReleasedWakeClaim, error) {
+					actions = append(actions, "claim")
+					if query.RequestID != requestID || query.RecipientID != recipient.ID || query.ReceiptDeadlineMs != nil {
+						t.Fatalf("claim = %+v", query)
 					}
-					return core.PreparedRequest{RequestID: requestID, AttemptID: attemptID, Receipt: receipt}, nil
+					return core.ReleasedWakeClaim{Claimed: true, Generation: &proof.Generation}, nil
 				},
-				begin: func(id core.AttemptID) error {
-					checkID(id)
-					actions = append(actions, "begin")
-					return nil
+				wake: func(got core.ReleasedWakeProof) (*core.ReleasedWakePayload, error) {
+					actions = append(actions, "wake")
+					if got != proof {
+						t.Fatalf("wake proof = %+v", got)
+					}
+					return &core.ReleasedWakePayload{Attempt: core.RequestAttempt{RequestID: requestID, AttemptID: attemptID}, Message: message}, nil
 				},
-				settle: func(id core.AttemptID, got core.Settlement) error {
-					checkID(id)
+				settle: func(got core.ReleasedWakeSettlement) error {
 					actions = append(actions, "settle")
-					want := core.SettlementSent
+					want := core.WakeSent
 					switch {
 					case tc.pasteUncertain || tc.claude == channel.SendUnacknowledged:
-						want = core.SettlementUncertain
+						want = core.WakeUncertain
 					case tc.claude == channel.SendDenied:
-						want = core.SettlementDefinitelyFailed
+						want = core.WakeUnavailable
 					}
-					if got != want {
-						t.Fatalf("settlement = %v, want %v", got, want)
+					if got.Proof != proof || got.Outcome != want {
+						t.Fatalf("settlement = %+v, want %v on exact proof", got, want)
 					}
 					return nil
 				},
@@ -155,14 +158,13 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 				return channel.SendResult{Outcome: tc.claude, Fault: channel.ChannelNotReady}
 			}
 		}
-		result := app.liveTalk(t.Context(), talkPlan{root: home.Root{Dir: "/fixture"}, target: "worker", message: message, timeout: time.Second, poll: time.Second},
-			*recipient, binding, core.PrepareRequest{
-				Kind: core.RequestKindRequest, Message: message, Wait: true,
-				Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient.ID},
-			}, "a<b")
-		want := []string{"prepare", "begin", "probe", "deliver", "settle"}
+		result := app.deliverQueuedTalk(t.Context(),
+			talkPlan{root: home.Root{Dir: "/fixture"}, target: "worker", timeout: time.Second, poll: time.Second},
+			delivery.PasteTarget{Pane: pane, Binding: &binding, Identity: *recipient},
+			prepared, talkReport{RequestID: requestID, Target: "worker", Pane: pane.PaneID}, true, "a<b")
+		want := []string{"claim", "wake", "probe", "deliver", "settle"}
 		if tc.claude != channel.SendUnsupported {
-			want = []string{"prepare", "begin", "claude", "settle"}
+			want = []string{"claim", "wake", "claude", "settle"}
 		}
 		switch {
 		case tc.claude == channel.SendDenied:
@@ -186,6 +188,26 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 		want = append(want, "release")
 		if !reflect.DeepEqual(actions, want) {
 			t.Fatalf("actions = %v, want %v", actions, want)
+		}
+	}
+}
+
+// Native host/driver.rs::send cannot downgrade an unverified recorded runtime.
+func TestLiveInputDoesNotDowngradeAnUnverifiedManagedRuntime(t *testing.T) {
+	app := application{}
+	binding := core.Binding{Session: core.BindingSessionState{RuntimeState: "unknown"}}
+	if keys, failure := app.liveSubmitPlan(t.Context(), core.Identity{}, binding, ports.PaneRef{}, "body"); keys != nil || failure != nil {
+		t.Fatalf("unobserved native host input = %+v, %v", keys, failure)
+	}
+	for _, session := range []core.BindingSessionState{
+		{RuntimeState: "unknown", Runtime: &core.ProcessIncarnation{PID: 1, StartIdentity: "fixture"}},
+		{RuntimeState: "unknown", LaunchOwner: &core.ProcessIncarnation{PID: 1, StartIdentity: "fixture"}},
+		{RuntimeState: "unknown", PlainProgram: new("bash")},
+		{RuntimeState: "ended"},
+	} {
+		binding.Session = session
+		if _, failure := app.liveSubmitPlan(t.Context(), core.Identity{}, binding, ports.PaneRef{}, "body"); failure == nil {
+			t.Fatalf("unverified managed target granted host input: %+v", session)
 		}
 	}
 }

@@ -206,6 +206,15 @@ jobs:
                   ("test/e2e/durable-talk.e2e.test.ts", "supports detach followed by result without confusing submission with task completion"),
                   ("test/e2e/durable-talk.e2e.test.ts", "makes a late reply available after the observer times out"),
                   ("test/e2e/durable-talk.e2e.test.ts", "asks the recipient to reply once and not to repeat the answer in its pane"),
+                  ("test/e2e/reply-batching.e2e.test.ts", "uses one fixed default window and one paste for three senders across reply processes"),
+                  ("test/e2e/reply-batching.e2e.test.ts", "a reply from a person skips the fixed window while an agent reply still waits for it"),
+                  ("test/e2e/reply-batching.e2e.test.ts", "zero disables grouping and delivers each notice separately"),
+                  ("test/e2e/reply-batching.e2e.test.ts", "an uncertain send settles once and an identical reply never replays it"),
+                  ("test/e2e/reply-batching.e2e.test.ts", "a replacement binding does not receive a previously queued notice"),
+                  ("test/e2e/reply-batching.e2e.test.ts", "serializes two concurrent zero-window notices after real typing deferral"),
+                  ("test/e2e/reply-batching.e2e.test.ts", "each actual terminal key resets quiet while new replies leave the window fixed"),
+                  ("test/e2e/session-routing.e2e.test.ts", "a detached request starts no timeout observer and its reply callback still fires once"),
+                  ("test/e2e/session-routing.e2e.test.ts", "losing the offline timeout observer does not resend or suppress the later reply callback"),
               ],
           }
           project = "/workspace/typescript"

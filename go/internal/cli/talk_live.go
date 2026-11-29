@@ -167,11 +167,18 @@ func (app application) liveDriver(ctx context.Context, recipient core.Identity, 
 	}
 }
 
-func (app application) liveTalk(ctx context.Context, plan talkPlan, recipient core.Identity, binding core.Binding,
-	req core.PrepareRequest, sender string,
-) output.Report {
-	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
-	return app.deliverTalk(ctx, plan, delivery.PasteTarget{Pane: pane, Binding: &binding, Identity: recipient}, req, sender)
+// A named pane without any managed runtime evidence uses native host input.
+// GuardedPaste still re-proves its binding and excludes channel enrollment.
+func (app application) liveSubmitPlan(ctx context.Context, recipient core.Identity, binding core.Binding, pane ports.PaneRef, text string) ([]ports.KeyStep, *output.Failure) {
+	session := binding.Session
+	if session.RuntimeState == "unknown" && session.Runtime == nil && session.LaunchOwner == nil && session.PlainProgram == nil {
+		return nil, nil
+	}
+	driver, failure := app.liveDriver(ctx, recipient, binding, pane)
+	if failure != nil {
+		return nil, failure
+	}
+	return driver.SubmitPlan(text), nil
 }
 
 func (app application) deliverTalk(ctx context.Context, plan talkPlan, target delivery.PasteTarget,
@@ -190,13 +197,8 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 		}
 	}
 	if req.Wait {
-		defer func() { app.releaseTalkWait(ctx, prepared, report, &result) }()
+		defer func() { app.releaseTalkWait(ctx, plan.root, prepared, report, &result) }()
 	}
-	deadline := time.Now().Add(plan.timeout)
-	if err := app.requests.BeginSend(ctx, prepared.AttemptID); err != nil {
-		return report.observerFailure("REQUEST_STATE_ERROR", "Could not begin request delivery.", 1)
-	}
-
 	// Settle before observing the reply. A refusal before the transport
 	// starts is proven-unsent; a possible handoff is never replayed.
 	settled := false
@@ -212,6 +214,18 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 			return failure
 		}
 		return nil
+	}
+	if notices, ok := app.requests.(ports.RequestNoticeService); ok && req.Originator.IdentityID != nil {
+		if err := notices.EnableNotifications(ctx, prepared.RequestID, talkNoticePolicy(ctx, plan.timeout, req.Wait)); err != nil {
+			if failure := settle(core.SettlementDefinitelyFailed); failure != nil {
+				return failure
+			}
+			return report.observerFailure("REQUEST_STATE_ERROR", "Could not record request notification policy.", 1)
+		}
+	}
+	deadline := time.Now().Add(plan.timeout)
+	if err := app.requests.BeginSend(ctx, prepared.AttemptID); err != nil {
+		return report.observerFailure("REQUEST_STATE_ERROR", "Could not begin request delivery.", 1)
 	}
 	defer func() {
 		if !settled {
@@ -240,6 +254,102 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 	}
 
 	frame := output.RequestFrame(plan.message, sender, string(prepared.RequestID), string(prepared.Receipt), nil)
+	outcome, failure := app.sendTalkFrame(ctx, plan, target, &report, frame, deadline)
+	switch outcome {
+	case ports.DeliveryDelivered:
+		if failure := settle(core.SettlementSent); failure != nil {
+			return failure
+		}
+	case ports.DeliveryUncertain:
+		if failure := settle(core.SettlementUncertain); failure != nil {
+			return failure
+		}
+	default:
+		if failure := settle(core.SettlementDefinitelyFailed); failure != nil {
+			return failure
+		}
+	}
+	return app.afterTalkInput(ctx, plan, prepared, report, deadline, outcome, failure)
+}
+
+// A named inbox attempt stays queued while the one-shot wake owns delivery.
+// A successful wake acknowledges the same incoming revision it published.
+func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, target delivery.PasteTarget,
+	prepared core.PreparedRequest, report talkReport, wait bool, sender string,
+) (result output.Report) {
+	if wait {
+		defer func() { app.releaseTalkWait(ctx, plan.root, prepared, report, &result) }()
+	}
+	deadline := time.Now().Add(plan.timeout)
+	if failure := talkObserverState(ctx, plan, report, deadline); failure != nil {
+		return failure
+	}
+	query := core.ReleasedWakeQuery{RequestID: prepared.RequestID, RecipientID: target.Identity.ID}
+	claim, err := app.requests.ClaimReleasedWake(ctx, query)
+	if err != nil {
+		return talkFailure(err)
+	}
+	if claim.DigestUntilMs != nil {
+		return report.heldByDigest(*claim.DigestUntilMs, query.RecipientID, uint64(wallClock{}.NowMs()))
+	}
+	if !claim.Claimed {
+		report.Status, report.Pane, report.RecipientIdentityID = "queued", "", query.RecipientID
+		lookup, err := app.requests.Result(ctx, prepared.RequestID)
+		if err != nil {
+			return talkFailure(err)
+		}
+		if lookup.Status == core.ResponseAvailable && lookup.Final != nil {
+			final := lookup.Final
+			report.Status, report.Response = "completed", &final.Body
+			report.BodyBytes, report.SubmittedAtMs = &final.BodyBytes, &final.SubmittedAtMs
+		}
+		return report
+	}
+	if claim.Generation == nil {
+		return report.observerFailure("REQUEST_STATE_ERROR", "Could not verify request wake ownership.", 1)
+	}
+	proof := core.ReleasedWakeProof{RequestID: query.RequestID, RecipientID: query.RecipientID, Generation: *claim.Generation}
+	outcome, failure := app.sendClaimedTalk(ctx, plan, target, prepared, &report, deadline, proof, sender)
+	settlement := core.WakeUnavailable
+	switch outcome {
+	case ports.DeliveryDelivered:
+		settlement = core.WakeSent
+	case ports.DeliveryUncertain:
+		settlement = core.WakeUncertain
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := app.requests.SettleReleasedWake(cleanup, core.ReleasedWakeSettlement{Proof: proof, Outcome: settlement}); err != nil {
+		failure := report.observerFailure("REQUEST_STATE_ERROR", "Could not settle request delivery. Inspect before retrying.", 1)
+		if settlement != core.WakeUnavailable {
+			failure.Request.DeliveryState = "uncertain"
+		}
+		return failure
+	}
+	return app.afterTalkInput(ctx, plan, prepared, report, deadline, outcome, failure)
+}
+
+func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, target delivery.PasteTarget,
+	prepared core.PreparedRequest, report *talkReport, deadline time.Time, proof core.ReleasedWakeProof, sender string,
+) (ports.DeliveryOutcome, *output.Failure) {
+	identity, current, err := app.sendNowRecipient(ctx, proof.RecipientID)
+	if err != nil || identity == nil || *identity != target.Identity || !reflect.DeepEqual(current, target.Binding) {
+		return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "The recipient's binding changed before delivery. No message was delivered live.", 1)
+	}
+	payload, err := app.requests.ReadClaimedWake(ctx, proof)
+	if err != nil || payload == nil || payload.Attempt.AttemptID != prepared.AttemptID || payload.Attempt.RequestID != proof.RequestID {
+		return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "The request no longer has a verified live delivery claim.", 1)
+	}
+	if failure := talkObserverState(ctx, plan, *report, deadline); failure != nil {
+		return ports.DeliveryNotStarted, failure
+	}
+	frame := output.RequestFrame(payload.Message, sender, string(prepared.RequestID), string(prepared.Receipt), nil)
+	return app.sendTalkFrame(ctx, plan, target, report, frame, deadline)
+}
+
+func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target delivery.PasteTarget,
+	report *talkReport, frame string, deadline time.Time,
+) (ports.DeliveryOutcome, *output.Failure) {
 	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	delivered, handled, err := app.live.tryCodexChannel(sendCtx, plan.root, target, frame)
 	var claudeFault channel.SendFault
@@ -262,17 +372,17 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 	if !handled {
 		input := ports.DeliveryInput{Text: frame, BeforeSubmit: plan.pasteDelay}
 		if target.Binding != nil {
-			driver, failure := app.liveDriver(ctx, target.Identity, *target.Binding, target.Pane)
+			submit, failure := app.liveSubmitPlan(ctx, target.Identity, *target.Binding, target.Pane, frame)
 			if failure != nil {
-				return report.observerFailure(failure.Code, failure.Message, failure.Status)
+				return ports.DeliveryNotStarted, report.observerFailure(failure.Code, failure.Message, failure.Status)
 			}
-			input.Submit = driver.SubmitPlan(frame)
+			input.Submit = submit
 		}
 		if app.live.deliver == nil {
-			return report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
+			return ports.DeliveryNotStarted, report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
 		}
-		if failure := talkObserverState(ctx, plan, report, deadline); failure != nil {
-			return failure
+		if failure := talkObserverState(ctx, plan, *report, deadline); failure != nil {
+			return ports.DeliveryNotStarted, failure
 		}
 		sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second+plan.pasteDelay)
 		delivered, err = app.live.deliver(sendCtx, plan.root, target, input)
@@ -281,45 +391,37 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
 	}
-	switch delivered {
-	case ports.DeliveryDelivered:
-		if failure := settle(core.SettlementSent); failure != nil {
-			return failure
-		}
-		report.Status = "sent"
-		if plan.detach {
-			return report
-		}
-		return app.observeTalk(ctx, plan, prepared, report, deadline)
-	case ports.DeliveryUncertain:
-		if failure := settle(core.SettlementUncertain); failure != nil {
-			return failure
-		}
-		if report.DeliveryState == "uncertain" {
-			report.Status = "sent"
-			if plan.detach {
-				return report
-			}
-			return app.observeTalk(ctx, plan, prepared, report, deadline)
-		}
+	if delivered != ports.DeliveryNotStarted {
+		return delivered, nil
+	}
+	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
+	if errors.Is(err, errCodexChannelDelivery) {
+		failure = report.observerFailure("DELIVERY_CHANNEL_UNAVAILABLE", "The recipient's message channel is unavailable. No message was delivered live.", 1)
+	}
+	if claudeFault != "" {
+		code, message := claudeTalkFault(claudeFault)
+		failure = report.observerFailure(code, message, 1)
+	}
+	failure.Request.DeliveryState = "not_delivered"
+	return delivered, failure
+}
+
+func (app application) afterTalkInput(ctx context.Context, plan talkPlan, prepared core.PreparedRequest, report talkReport,
+	deadline time.Time, outcome ports.DeliveryOutcome, failure *output.Failure,
+) output.Report {
+	if failure != nil {
+		return failure
+	}
+	if outcome == ports.DeliveryUncertain && report.DeliveryState != "uncertain" {
 		failure := report.observerFailure("DELIVERY_UNCERTAIN", "The request may have reached the pane. Inspect before retrying.", 1)
 		failure.Request.DeliveryState = "uncertain"
 		return failure
-	default:
-		if failure := settle(core.SettlementDefinitelyFailed); failure != nil {
-			return failure
-		}
-		failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
-		if errors.Is(err, errCodexChannelDelivery) {
-			failure = report.observerFailure("DELIVERY_CHANNEL_UNAVAILABLE", "The recipient's message channel is unavailable. No message was delivered live.", 1)
-		}
-		if claudeFault != "" {
-			code, message := claudeTalkFault(claudeFault)
-			failure = report.observerFailure(code, message, 1)
-		}
-		failure.Request.DeliveryState = "not_delivered"
-		return failure
 	}
+	report.Status = "sent"
+	if plan.detach {
+		return report
+	}
+	return app.observeTalk(ctx, plan, prepared, report, deadline)
 }
 
 func claudeTalkFault(fault channel.SendFault) (code, message string) {

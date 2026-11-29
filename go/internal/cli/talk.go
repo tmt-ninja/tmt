@@ -139,17 +139,18 @@ type talkReport struct {
 	Identity            *output.TargetIdentity `json:"identity"`
 	Pane                string                 `json:"pane,omitempty"`
 	RecipientIdentityID core.IdentityID        `json:"recipientIdentityId,omitempty"`
-	Offline             bool                   `json:"offline,omitempty"`
-	DeliveryState       string                 `json:"deliveryState,omitempty"`
-	Notification        string                 `json:"notification,omitempty"`
-	Digest              bool                   `json:"digest,omitempty"`
-	DigestUntilMs       *uint64                `json:"digestUntilMs,omitempty"`
-	RemainingMs         *uint64                `json:"remainingMs,omitempty"`
-	WaitingFor          string                 `json:"waitingFor,omitempty"`
-	Suggestion          string                 `json:"suggestion,omitempty"`
-	Response            *string                `json:"response,omitempty"`
-	BodyBytes           *uint64                `json:"bodyBytes,omitempty"`
-	SubmittedAtMs       *uint64                `json:"submittedAtMs,omitempty"`
+	boundOffline        bool
+	Offline             bool    `json:"offline,omitempty"`
+	DeliveryState       string  `json:"deliveryState,omitempty"`
+	Notification        string  `json:"notification,omitempty"`
+	Digest              bool    `json:"digest,omitempty"`
+	DigestUntilMs       *uint64 `json:"digestUntilMs,omitempty"`
+	RemainingMs         *uint64 `json:"remainingMs,omitempty"`
+	WaitingFor          string  `json:"waitingFor,omitempty"`
+	Suggestion          string  `json:"suggestion,omitempty"`
+	Response            *string `json:"response,omitempty"`
+	BodyBytes           *uint64 `json:"bodyBytes,omitempty"`
+	SubmittedAtMs       *uint64 `json:"submittedAtMs,omitempty"`
 }
 
 func (r talkReport) JSON() any                  { return r }
@@ -184,6 +185,10 @@ func (r talkReport) Human(w io.Writer) error {
 	if r.DeliveryState == "uncertain" && r.Response == nil {
 		message := fmt.Sprintf("Handed request %s to %s (%s); delivery is unconfirmed", r.RequestID, target, r.Pane)
 		if err := clistyle.WriteWarning(w, term, message, "the channel gives no receipt; do not resend"); err != nil {
+			return err
+		}
+	} else if r.boundOffline {
+		if _, err := fmt.Fprintf(w, "%s is offline; the request was not delivered live and is kept in Inbox (%s).\n", clistyle.Escape(target), r.RequestID); err != nil {
 			return err
 		}
 	} else if err := clistyle.WriteSuccess(w, term, message); err != nil {
@@ -332,10 +337,16 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		}, req, senderName)
 	}
 	req.Route, req.Recipient = core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient.ID}, &recipient.ID
-	if binding != nil {
-		return app.liveTalk(ctx, plan, *recipient, *binding, req, senderName)
+	offline := binding != nil && !directPane && app.talkBindingLost(ctx, *recipient, *binding)
+	if offline {
+		req.Wait = false
 	}
-	prepared, err := app.requests.Enqueue(ctx, req)
+	var prepared core.PreparedRequest
+	if notices, ok := app.requests.(ports.RequestNoticeService); ok && originator.IdentityID != nil {
+		prepared, err = notices.EnqueueWithNotifications(ctx, req, talkNoticePolicy(ctx, plan.timeout, req.Wait))
+	} else {
+		prepared, err = app.requests.Enqueue(ctx, req)
+	}
 	if err != nil {
 		return talkFailure(err)
 	}
@@ -346,10 +357,22 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	if prepared.DigestUntilMs != nil {
 		return report.heldByDigest(*prepared.DigestUntilMs, recipient.ID, uint64(wallClock{}.NowMs()))
 	}
-	if plan.detach {
-		report.Status, report.Offline = "queued", true
+	if binding != nil && !offline {
+		report.RecipientIdentityID = ""
+		report.Pane = binding.PaneID
+		target := delivery.PasteTarget{
+			Pane:    ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID},
+			Binding: binding, Identity: *recipient,
+		}
+		return app.deliverQueuedTalk(ctx, plan, target, prepared, report, req.Wait, senderName)
+	}
+	if plan.detach || offline {
+		report.Status, report.Offline, report.boundOffline = "queued", true, offline
 		report.Notification, report.WaitingFor = "not_attempted", "recipient_inbox_pull"
 		report.Suggestion = "no live notification was attempted; waiting for the recipient's inbox pull; " + report.recipientHints()
+		if offline && !plan.detach && originator.IdentityID != nil {
+			app.scheduleRequestObserver(ctx, plan.root, report.RequestID)
+		}
 		return report
 	}
 	return app.waitForTalk(ctx, plan, prepared, report)
@@ -402,14 +425,25 @@ func (app application) talkOriginator(ctx context.Context, explicit *string, dir
 }
 
 func (app application) waitForTalk(ctx context.Context, plan talkPlan, prepared core.PreparedRequest, report talkReport) (result output.Report) {
-	defer app.releaseTalkWait(ctx, prepared, report, &result)
+	defer app.releaseTalkWait(ctx, plan.root, prepared, report, &result)
 	return app.observeTalk(ctx, plan, prepared, report, time.Now().Add(plan.timeout))
 }
 
-func (app application) releaseTalkWait(ctx context.Context, prepared core.PreparedRequest, report talkReport, result *output.Report) {
+func (app application) releaseTalkWait(ctx context.Context, root home.Root, prepared core.PreparedRequest, report talkReport, result *output.Report) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := app.requests.ReleaseWait(cleanup, prepared.AttemptID); err != nil {
+	var err error
+	if notices, ok := app.requests.(ports.RequestNoticeService); ok {
+		finished, delivered := (*result).(talkReport)
+		var hint *core.OriginatorHint
+		hint, err = notices.FinishWaitWithHint(cleanup, prepared.AttemptID, delivered && finished.Response != nil)
+		if err == nil {
+			app.notifyClaimedHint(cleanup, root, hint, app.requestDiagnostics)
+		}
+	} else {
+		err = app.requests.ReleaseWait(cleanup, prepared.AttemptID)
+	}
+	if err != nil {
 		if _, failed := (*result).(*output.Failure); !failed {
 			*result = report.observerFailure("CLEANUP_ERROR", "Could not release the request observer. Effects may already have occurred.", 1)
 		}

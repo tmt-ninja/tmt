@@ -176,9 +176,37 @@ func loadSettings(root home.Root) (resolvedConfig, error) {
 	return values, err
 }
 
-func projectSettings(global, local config.Document, files config.Files) (resolvedConfig, error) {
-	settings := make(resolvedConfig, len(settingFields))
+func loadNotificationSettings(root home.Root) (window, quiet uint64, err error) {
+	files, err := config.Resolve(root, root.Dir)
+	if err != nil {
+		return 0, 0, err
+	}
+	global, err := files.Read(config.Global)
+	if err != nil {
+		return 0, 0, err
+	}
+	const windowKey = "notifications.replyBatchWindowMs"
+	const quietKey = "notifications.typingQuietMs"
+	var fields []settingField
 	for _, field := range settingFields {
+		if field.key == windowKey || field.key == quietKey {
+			fields = append(fields, field)
+		}
+	}
+	settings, err := projectSettingFields(global, nil, files, fields)
+	if err != nil {
+		return 0, 0, err
+	}
+	return settings[windowKey].value.(uint64), settings[quietKey].value.(uint64), nil
+}
+
+func projectSettings(global, local config.Document, files config.Files) (resolvedConfig, error) {
+	return projectSettingFields(global, local, files, settingFields)
+}
+
+func projectSettingFields(global, local config.Document, files config.Files, fields []settingField) (resolvedConfig, error) {
+	settings := make(resolvedConfig, len(fields))
+	for _, field := range fields {
 		setting := settingValue{value: field.fallback, source: "default"}
 		scopes := []config.Scope{config.Global}
 		if field.local {

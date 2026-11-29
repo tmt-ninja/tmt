@@ -182,7 +182,7 @@ func TestDirectPaneTalkRefusesReplacementBeforePaste(t *testing.T) {
 	if failure != nil {
 		t.Fatal(failure)
 	}
-	report, ok := app.runRequest(t.Context(), root, inv).(*output.Failure)
+	report, ok := app.runRequest(t.Context(), root, inv, nil).(*output.Failure)
 	if !ok || calls != 1 || report.Code != "DELIVERY_PREPARATION_FAILED" ||
 		report.Request == nil || report.Request.RequestID == "" || report.Request.DeliveryState != "not_delivered" {
 		t.Fatalf("changed endpoint was not refused cleanly: calls=%d, report=%+v", calls, report)

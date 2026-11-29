@@ -181,7 +181,8 @@ func TestRequestRoundTripAndAttention(t *testing.T) {
 		t.Fatalf("attention page = %+v", exchanges)
 	}
 	row := exchanges.Items[0]
-	if row.RequestID != talk.RequestID || row.RecipientIdentityID != workerID || row.Delivery != "sent" ||
+	// Inbox delivery remains queued. The wake records its own sent outcome.
+	if row.RequestID != talk.RequestID || row.RecipientIdentityID != workerID || row.Delivery != "queued" ||
 		row.Revision < 2 || row.PreparedAtMs == 0 || row.RetentionExpiresAtMs < row.PreparedAtMs ||
 		row.Acknowledged == nil || *row.Acknowledged || row.Settled == nil || *row.Settled {
 		t.Fatalf("attention item = %+v", row)

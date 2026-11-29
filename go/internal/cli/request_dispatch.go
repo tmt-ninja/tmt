@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/signal"
 	"time"
@@ -17,7 +18,8 @@ type wallClock struct{}
 
 func (wallClock) NowMs() int64 { return time.Now().UnixMilli() }
 
-func (app application) runRequest(ctx context.Context, root home.Root, inv invocation) (report output.Report) {
+func (app application) runRequest(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) (report output.Report) {
+	app.requestDiagnostics = stderr
 	var selected identitySelection
 	var body string
 	var failure *output.Failure
@@ -117,7 +119,7 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 	case "send-now":
 		return app.sendNow(ctx, root, selected, inv.operands[0], sendDelay)
 	case "reply":
-		return app.reply(ctx, inv, body)
+		return app.reply(ctx, root, inv, body)
 	case "result":
 		return app.result(ctx, inv.operands[0])
 	case "x":
@@ -130,7 +132,7 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 		}
 		return app.exchange(ctx, inv, selected)
 	default:
-		return app.incoming(ctx, inv, selected, body)
+		return app.incoming(ctx, root, inv, selected, body)
 	}
 }
 

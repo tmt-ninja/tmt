@@ -10,7 +10,9 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 type responseReport struct {
@@ -20,6 +22,7 @@ type responseReport struct {
 	BodyBytes     *uint64        `json:"bodyBytes,omitempty"`
 	SubmittedAtMs *uint64        `json:"submittedAtMs,omitempty"`
 	Reason        *string        `json:"reason,omitempty"`
+	Notification  string         `json:"notification,omitempty"`
 	WithdrawnAtMs *uint64        `json:"withdrawnAtMs,omitempty"`
 }
 
@@ -32,7 +35,7 @@ func (r responseReport) ExitStatus() int { return 0 }
 func (r responseReport) Human(w io.Writer) error {
 	switch r.Status {
 	case "submitted":
-		return success(w, fmt.Sprintf("Submitted response for request %s (%d bytes)", r.RequestID, *r.BodyBytes))
+		return success(w, fmt.Sprintf("Submitted response for request %s (%d bytes)%s", r.RequestID, *r.BodyBytes, noticeSuffix(r.Notification)))
 	case "completed":
 		_, err := fmt.Fprintf(w, "Response for request '%s':\n%s\n", r.RequestID, *r.Response)
 		return err
@@ -45,18 +48,27 @@ func (r responseReport) Human(w io.Writer) error {
 	}
 }
 
-func (app application) reply(ctx context.Context, inv invocation, body string) output.Report {
-	final, err := app.requests.SubmitResponse(ctx, core.SubmitResponse{
+func (app application) reply(ctx context.Context, root home.Root, inv invocation, body string) output.Report {
+	input := core.SubmitResponse{
 		RequestID: core.RequestID(inv.operands[0]),
 		Receipt:   core.Receipt(inv.options["receipt"]),
 		Body:      body,
-	})
+	}
+	var final core.FinalResponse
+	var hint *core.OriginatorHint
+	var err error
+	if notices, ok := app.requests.(ports.RequestNoticeService); ok {
+		final, hint, err = notices.SubmitResponseWithHint(ctx, input, goneNoticeWaiter(ctx, notices, input.RequestID))
+	} else {
+		final, err = app.requests.SubmitResponse(ctx, input)
+	}
 	if err != nil {
 		return responseServiceFailure(err)
 	}
 	return responseReport{
 		Status: "submitted", RequestID: final.RequestID,
 		BodyBytes: &final.BodyBytes, SubmittedAtMs: &final.SubmittedAtMs,
+		Notification: app.notifyClaimedHint(ctx, root, hint, app.requestDiagnostics),
 	}
 }
 

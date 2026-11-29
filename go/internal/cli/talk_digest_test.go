@@ -57,7 +57,7 @@ func TestTalkUnknownTargetReturnsBeforeCallerDiscovery(t *testing.T) {
 		if invalid != nil {
 			t.Fatal(invalid)
 		}
-		report := app.runRequest(t.Context(), root, inv)
+		report := app.runRequest(t.Context(), root, inv, nil)
 		failure, ok := report.(*output.Failure)
 		if !ok || failure.Code != "NAME_NOT_FOUND" || failure.Status != 3 {
 			t.Fatalf("unknown target %q: %+v", target, report)
@@ -89,7 +89,7 @@ func TestTalkDigestHoldReturnsWithoutAWaiterOrHostIO(t *testing.T) {
 					wantPolicy := core.RequestDeliveryPolicy{
 						Kind: core.DigestKindReview, Mode: core.RequestDeliveryRequest, Automatic: true, Urgent: true,
 					}
-					if enqueue == tc.bound || in.Wait == tc.detach || in.DeliveryPolicy == nil || *in.DeliveryPolicy != wantPolicy {
+					if !enqueue || in.Wait == tc.detach || in.DeliveryPolicy == nil || *in.DeliveryPolicy != wantPolicy {
 						t.Fatalf("prepare: %+v, enqueue %t", in, enqueue)
 					}
 					var until uint64 // A zero deadline is still a held acceptance.

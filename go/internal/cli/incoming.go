@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -109,6 +110,7 @@ type answerReport struct {
 	Status        string           `json:"status"`
 	RequestID     core.RequestID   `json:"requestId"`
 	From          *partyDocument   `json:"from"`
+	Notification  string           `json:"notification,omitempty"`
 	BodyBytes     uint64           `json:"bodyBytes"`
 	SubmittedAtMs uint64           `json:"submittedAtMs"`
 }
@@ -118,7 +120,7 @@ func (r answerReport) HumanStream() output.Stream { return output.Stdout }
 func (r answerReport) ExitStatus() int            { return 0 }
 
 func (r answerReport) Human(w io.Writer) error {
-	return success(w, fmt.Sprintf("Answered %s (%s)", partyName(r.From, "an anonymous sender"), r.RequestID))
+	return success(w, fmt.Sprintf("Answered %s (%s)%s", partyName(r.From, "an anonymous sender"), r.RequestID, noticeSuffix(r.Notification)))
 }
 
 func partyName(party *partyDocument, fallback string) string {
@@ -155,14 +157,14 @@ func answerOperands(inv invocation) answerArguments {
 	return args
 }
 
-func (app application) incoming(ctx context.Context, inv invocation, selected identitySelection, body string) output.Report {
+func (app application) incoming(ctx context.Context, root home.Root, inv invocation, selected identitySelection, body string) output.Report {
 	if inv.path[0] == "answer" {
 		args := answerOperands(inv)
 		me, from, failure := app.requestIdentities(ctx, selected, args.from)
 		if failure != nil {
 			return failure
 		}
-		return app.answer(ctx, me, from, args.request, body)
+		return app.answer(ctx, root, me, from, args.request, body)
 	}
 	var sender *string
 	if inv.has("from") {
@@ -265,14 +267,24 @@ func (app application) inbox(ctx context.Context, me, from *core.Identity, limit
 	return inboxReport{Identity: identityJSON(me), Items: items, More: page.More}
 }
 
-func (app application) answer(ctx context.Context, me, from *core.Identity, id *core.RequestID, body string) output.Report {
-	result, err := app.requests.Answer(ctx, core.AnswerRequest{
-		Recipient: me.ID, Originator: identityID(from), RequestID: id, Body: body,
-	})
+func (app application) answer(ctx context.Context, root home.Root, me, from *core.Identity, id *core.RequestID, body string) output.Report {
+	input := core.AnswerRequest{Recipient: me.ID, Originator: identityID(from), RequestID: id, Body: body}
+	var result core.AnswerResult
+	var hint *core.OriginatorHint
+	var err error
+	if notices, ok := app.requests.(ports.RequestNoticeService); ok {
+		selected, selectErr := notices.ResolveAnswerNoticeTarget(ctx, input)
+		if selectErr != nil {
+			return responseServiceFailure(selectErr)
+		}
+		input.RequestID = &selected
+		result, hint, err = notices.AnswerWithHint(ctx, input, goneNoticeWaiter(ctx, notices, selected))
+	} else {
+		result, err = app.requests.Answer(ctx, input)
+	}
 	if err != nil {
 		return responseServiceFailure(err)
 	}
-	// NOT PORTED (CLI-19): Best-effort reply notifications after acceptance.
 	var sender *partyDocument
 	if from != nil {
 		sender = &partyDocument{IdentityID: from.ID, Name: &from.Name, CanonicalName: &from.CanonicalName}
@@ -290,6 +302,7 @@ func (app application) answer(ctx context.Context, me, from *core.Identity, id *
 	return answerReport{
 		Identity: identityJSON(me), Status: "submitted", From: sender,
 		RequestID: result.Final.RequestID, BodyBytes: result.Final.BodyBytes, SubmittedAtMs: result.Final.SubmittedAtMs,
+		Notification: app.notifyClaimedHint(ctx, root, hint, app.requestDiagnostics),
 	}
 }
 

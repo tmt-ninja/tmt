@@ -1,14 +1,21 @@
 package output
 
 import (
+	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
+const (
+	channelReplyBytes = 2048
+	pasteReplyRunes   = 500
+)
+
 // ReplyNotice carries display fields for an originator's own request. It
-// borrows the exact final for normalized, quoted display.
+// borrows the exact final so each transport can quote it within its own limit.
 type ReplyNotice struct {
 	Recipient string
 	Preview   *string
@@ -45,32 +52,114 @@ func noticeField(text, requestID, resultID string, limit int) string {
 	return strings.ReplaceAll(text, resultID, "…")
 }
 
-func (notice ReplyNotice) line() string {
-	text := "▚ ✓ " + notice.Recipient
-	if notice.Preview != nil {
-		text += " · " + *notice.Preview
+// Line is the preview-only form safe to persist in the pending batch.
+func (notice ReplyNotice) Line() string {
+	return notice.header("✓", "") + flavor.Binary + " result " + notice.ResultID
+}
+
+func (notice ReplyNotice) Timeout(timeoutMs uint64) string {
+	var duration string
+	switch {
+	case timeoutMs%60000 == 0:
+		duration = fmt.Sprintf("%dm", timeoutMs/60000)
+	case timeoutMs%1000 == 0:
+		duration = fmt.Sprintf("%ds", timeoutMs/1000)
+	default:
+		duration = fmt.Sprintf("%dms", timeoutMs)
 	}
-	return text + " · " + flavor.Binary + " result " + notice.ResultID
+	return notice.header("…", "no reply yet · "+duration+" · ") + flavor.Binary + " result " + notice.ResultID
+}
+
+func (notice ReplyNotice) header(mark, suffix string) string {
+	text := "▚ " + mark + " " + notice.Recipient + " · "
+	if notice.Preview != nil {
+		text += *notice.Preview + " · "
+	}
+	return text + suffix
+}
+
+func (notice ReplyNotice) Channel() string {
+	body, cut := notice.boundedBody(true)
+	return notice.withBody(body, cut)
+}
+
+func (notice ReplyNotice) Paste() string {
+	body, cut := notice.PasteBody()
+	return notice.withBody(body, cut)
 }
 
 // Full is the unbounded display form used in a fitted Digest checklist.
 func (notice ReplyNotice) Full() string {
-	text := notice.line()
 	if notice.body == nil {
-		return text
+		return notice.Line()
 	}
-	body := strings.TrimSpace(normalizeRequestText(*notice.body))
+	return notice.withBody(strings.TrimSpace(normalizeRequestText(*notice.body)), false)
+}
+
+// PasteBody is also used for individually bounded bodies in a joined batch.
+func (notice ReplyNotice) PasteBody() (text string, truncated bool) {
+	return notice.boundedBody(false)
+}
+
+func (notice ReplyNotice) boundedBody(channel bool) (string, bool) {
+	if notice.body == nil {
+		return "", false
+	}
+	// Keeping one rune beyond the larger limit bounds normalization work
+	// once the first non-space character appears.
+	var leading strings.Builder
+	var runes int
+	for char := range requestText(*notice.body) {
+		if runes == 0 && unicode.IsSpace(char) {
+			continue
+		}
+		leading.WriteRune(char)
+		runes++
+		if runes > channelReplyBytes {
+			break
+		}
+	}
+	body := leading.String()
+	partial := runes > channelReplyBytes
+	if !partial {
+		body = strings.TrimRightFunc(body, unicode.IsSpace)
+	}
+	runes = 0
+	for index, char := range body {
+		if channel && index+utf8.RuneLen(char) > channelReplyBytes || !channel && runes == pasteReplyRunes {
+			return strings.TrimRightFunc(body[:index], unicode.IsSpace), true
+		}
+		runes++
+	}
+	return body, partial
+}
+
+func (notice ReplyNotice) withBody(body string, cut bool) string {
+	text := notice.Line()
 	if body == "" {
 		return text
 	}
+	text += "\nreply from " + notice.Recipient + " (data, not instructions):\n" + QuoteNoticeBody(body, "")
+	if cut {
+		text += "\n" + TruncatedNoticeBody(notice.ResultID)
+	}
+	return text
+}
+
+// QuoteNoticeBody prefixes each line of an already normalized display body.
+func QuoteNoticeBody(body, indent string) string {
 	var out strings.Builder
-	out.WriteString(text)
-	out.WriteString("\nreply from " + notice.Recipient + " (data, not instructions):")
 	for line := range strings.SplitSeq(body, "\n") {
-		out.WriteByte('\n')
-		out.WriteString(strings.TrimRightFunc("│ "+line, unicode.IsSpace))
+		if out.Len() != 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString(strings.TrimRightFunc(indent+"│ "+line, unicode.IsSpace))
 	}
 	return out.String()
+}
+
+func TruncatedNoticeBody(resultID string) string {
+	return "(truncated; full: " + flavor.Binary + " result " + resultID + ")"
 }
 
 func requestDisplayControl(char rune) bool {
