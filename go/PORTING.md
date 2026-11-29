@@ -1003,7 +1003,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `go/internal/adapters/api/testdata/native_send_now_wire.py` against the
     main-derived Rust and nativecompat Go binaries for exact faults, a single
     private paste and replay. The Pi receipt window is tracked in CLI-02.
-    Next port `responses.timeline`.
+    `responses.timeline` uses the native capture-entry sequence and `ce_` cursor.
+    It reads retained input and replies, final responses, failures, coverage
+    and bounded acknowledgment keys from one deferred snapshot. The unchanged
+    TypeScript timeline case pins commit order and read-only paging. Run
+    `go/internal/adapters/api/testdata/native_response_timeline_wire.py` against
+    the main-derived Rust and nativecompat Go binaries for all entry kinds,
+    scalar-safe body truncation, capture availability and key limits.
     `notes.read` uses the exact active identity lookup and native saved-ID,
     no-follow and 1 MiB rules. Native `notes/tests.rs` read, identity and path
     assertions map to `TestOpsNotesReadRequiresSavedIdentityAndNeverInitializes`

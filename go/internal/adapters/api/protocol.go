@@ -277,6 +277,12 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 			return encodeFault(fault)
 		}
 		value = result
+	case opsResponsesTimeline:
+		result, fault := s.respondOpsResponseTimeline(ctx, request, now)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case opsResponsesRecent:
 		result, fault := s.respondOpsRecentResponses(ctx, request, now)
 		if fault != nil {
@@ -550,7 +556,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 

@@ -65,13 +65,17 @@ func projectOpsRecentResponses(id core.IdentityID, page core.RecentResponsePage)
 		Capture:  opsCaptureStatus(page.RememberedDriver),
 	}
 	for _, row := range page.Items {
-		result.Items = append(result.Items, opsRecentResponseItem{
-			ResponseID: "rsp_" + strconv.FormatUint(row.Sequence, 10),
-			Text:       row.Text, EndedMs: row.EndedMs, Provider: row.Provider, Truncated: row.Truncated,
-			OriginalBytes: row.OriginalBytes, SessionID: row.SessionID, RequestID: row.RequestID, InputBatchID: row.InputBatchID,
-		})
+		result.Items = append(result.Items, projectOpsRecentResponse(row))
 	}
 	return result
+}
+
+func projectOpsRecentResponse(row core.RecentResponseItem) opsRecentResponseItem {
+	return opsRecentResponseItem{
+		ResponseID: "rsp_" + strconv.FormatUint(row.Sequence, 10),
+		Text:       row.Text, EndedMs: row.EndedMs, Provider: row.Provider, Truncated: row.Truncated,
+		OriginalBytes: row.OriginalBytes, SessionID: row.SessionID, RequestID: row.RequestID, InputBatchID: row.InputBatchID,
+	}
 }
 
 func opsCaptureStatus(driver *core.DriverName) *opsResponseCapture {
