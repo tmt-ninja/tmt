@@ -4,7 +4,12 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"math"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
@@ -52,6 +57,22 @@ func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 		session.RuntimeState == "running" && session.Runtime.StartIdentity != live.Incarnation.Start {
 		return Incarnation{}, err
 	}
+	var parsed bool
+	independent, err := o.ProbeLaunchCommand(ctx, live.Incarnation, func(command, args string) bool {
+		var embedded bool
+		embedded, parsed = embeddedCodexHookCommand(command, args)
+		return embedded
+	})
+	if err != nil {
+		return Incarnation{}, err
+	}
+	if !parsed {
+		return Incarnation{}, errors.New("Codex process arguments unavailable")
+	}
+	if !independent {
+		// NOT PORTED (GO2-09): shared app-server callback enrollment proof.
+		return Incarnation{}, nil
+	}
 	liveOwner, err := o.Observe(ctx, owner.PID)
 	if err != nil || liveOwner.Match(owner) != Alive {
 		return Incarnation{}, err
@@ -70,4 +91,23 @@ func embeddedCodexHookPID(rows map[int]processRow, caller, pane, owner int) int 
 		return 0
 	}
 	return main
+}
+
+// Native fences any app-server word after the independently observed argv[0]
+// because ps cannot recover argument boundaries.
+func embeddedCodexHookCommand(command, args string) (embedded, parsed bool) {
+	if filepath.Base(command) != "codex" {
+		return false, false
+	}
+	for _, prefix := range []string{command, "codex"} {
+		tail, found := strings.CutPrefix(args, prefix)
+		if found && (tail == "" || strings.IndexFunc(tail, unicode.IsSpace) == 0) {
+			return !slices.Contains(strings.Fields(tail), "app-server"), true
+		}
+	}
+	executable, tail := splitPSField(args)
+	if filepath.Base(executable) != "codex" {
+		return false, false
+	}
+	return !slices.Contains(strings.Fields(tail), "app-server"), true
 }

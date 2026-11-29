@@ -107,7 +107,8 @@ func TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn(t *testing.T) {
 					found = true
 				}
 			}
-			if found != tc.hooks || slices.Contains(command.Args, "--settings") != tc.hooks {
+			if wantScope := tc.hooks || tc.provider == core.DriverCodex; found != wantScope ||
+				slices.Contains(command.Args, "--settings") != tc.hooks {
 				t.Fatalf("callback env present = %t, argv = %q", found, command.Args)
 			}
 			if tc.provider == core.DriverCodex && !slices.Equal(command.Args, []string{"--add-dir", root.Dir, "--no-daemon"}) {

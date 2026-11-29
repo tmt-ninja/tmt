@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -167,10 +168,21 @@ func TestProviderHookIsHiddenAndDispatchesSilently(t *testing.T) {
 	if _, failure := parse([]string{"__hook", "gemini"}); failure == nil || failure.Code != "USAGE_ERROR" {
 		t.Fatalf("unsupported hook provider = %+v", failure)
 	}
-	for _, provider := range []string{"claude", "codex"} {
+	for _, fixture := range []struct{ provider, diagnostic string }{
+		{"claude", ""},
+		{"codex", flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"},
+	} {
+		stdin, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stdin.Close()
+		app := systemApplication()
+		app.stdin = stdin
 		var stdout, stderr bytes.Buffer
-		if status := Main([]string{"__hook", provider}, &stdout, &stderr); status != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
-			t.Fatalf("%s hook exit = %d, stdout = %q, stderr = %q", provider, status, &stdout, &stderr)
+		status := app.run(t.Context(), []string{"__hook", fixture.provider}, &stdout, &stderr)
+		if status != 0 || stdout.Len() != 0 || stderr.String() != fixture.diagnostic {
+			t.Fatalf("%s hook exit = %d, stdout = %q, stderr = %q", fixture.provider, status, &stdout, &stderr)
 		}
 	}
 }

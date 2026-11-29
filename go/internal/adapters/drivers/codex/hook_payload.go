@@ -139,6 +139,26 @@ func DigestHookSession(input []byte) string {
 	return wire.Session
 }
 
+// IsPromptOrTurnEndHook recognizes native prompt admission and the named
+// turn ends for which native suppresses malformed-payload diagnostics.
+func IsPromptOrTurnEndHook(input []byte) bool {
+	var wire struct {
+		Event   string `json:"hook_event_name"`
+		Session string `json:"session_id"`
+	}
+	if !decodeHookPayload(input, &wire) {
+		return false
+	}
+	switch wire.Event {
+	case "Stop", "Interrupt":
+		return true
+	case "UserPromptSubmit":
+		return validHookSession(wire.Session)
+	default:
+		return false
+	}
+}
+
 func decodeHookPayload(input []byte, wire any) bool {
 	return len(input) <= hookInputLimit && json.Unmarshal(input, wire) == nil
 }

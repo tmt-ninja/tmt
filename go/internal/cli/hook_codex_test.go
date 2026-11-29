@@ -1,0 +1,206 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+func TestClassifyCodexLifecycleDistinguishesDeferredAndInvalidEvents(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want codex.HookTransition
+		err  bool
+	}{
+		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"old"}`, codex.HookStarted, false},
+		{`{"hook_event_name":"SessionStart","source":"resume","session_id":"new"}`, codex.HookResumed, false},
+		{`{"hook_event_name":"SessionEnd","session_id":"old"}`, codex.HookEnded, false},
+		{`{"hook_event_name":"SessionStart","source":"clear","session_id":"new"}`, "", false},
+		{`{"hook_event_name":"SessionStart","source":"compact","session_id":"new"}`, "", false},
+		{`{"hook_event_name":"SessionStart","source":"fork","session_id":"new"}`, "", false},
+		{`{"hook_event_name":"UserPromptSubmit","session_id":"old","turn_id":"turn"}`, "", false},
+		{`{"hook_event_name":"Stop","session_id":"old","turn_id":"turn","stop_hook_active":true}`, "", false},
+		{`{"hook_event_name":"Interrupt"}`, "", false},
+		{`{"hook_event_name":"UserPromptSubmit","session_id":"old"}`, "", false},
+		{`{"hook_event_name":"UserPromptSubmit"}`, "", true},
+		{`{"hook_event_name":"SessionStart","source":"unknown","session_id":"new"}`, "", true},
+		{`{"hook_event_name":"SessionEnd"}`, "", true},
+	} {
+		got, ok, err := classifyCodexLifecycle([]byte(tc.body))
+		if got.Transition != tc.want || ok != (tc.want != "") || (err != nil) != tc.err {
+			t.Errorf("classify %s = %+v, %t, %v", tc.body, got, ok, err)
+		}
+	}
+}
+
+type codexHookProofFunc func(core.Binding, runtime.Incarnation, int) (runtime.Incarnation, error)
+
+func (f codexHookProofFunc) ProveEmbeddedCodexHook(_ context.Context, _ core.Identity, binding core.Binding,
+	_ core.EndpointProbe, owner runtime.Incarnation, caller int,
+) (runtime.Incarnation, error) {
+	return f(binding, owner, caller)
+}
+
+// The native provider_end_then_start_turns_over_the_same_embedded_process test
+// rejects the old SessionEnd after the same process starts a different thread.
+func TestPrepareCodexHookPinsEndToExactThreadAndLaunch(t *testing.T) {
+	identities, identity, _ := requestIdentitiesFixture()
+	server := core.ServerEvidence{Host: "tmux", ID: "test-server", Socket: "/tmp/private-test", PID: 42, StartTime: "1700000000"}
+	owner := core.ProcessIncarnation{PID: 62, StartIdentity: hookStart}
+	main := core.ProcessIncarnation{PID: 63, StartIdentity: hookStart}
+	binding := core.Binding{ID: "test-binding", IdentityID: identity.ID, Server: server, PaneID: "%1", PanePID: 60,
+		PaneIncarnation: new(hookStart),
+		Session:         core.BindingSessionState{RuntimeState: "running", Runtime: &main, LaunchOwner: &owner, ProviderSessionID: new("next")},
+	}
+	store := callerTestStore{tx: callerTestTx{
+		identityTxFake: identityTxFake{records: identities.records}, bindings: callerBindingRepo{row: binding},
+	}}
+	claim := callerClaim{}
+	claim.pane.PaneID = binding.PaneID
+	probe := core.EndpointProbe{Server: server}
+	calls := 0
+	proof := codexHookProofFunc(func(expected core.Binding, observedOwner runtime.Incarnation, caller int) (runtime.Incarnation, error) {
+		calls++
+		if expected.ID != binding.ID || observedOwner.PID != int(owner.PID) || observedOwner.Start != owner.StartIdentity || caller != 64 {
+			t.Fatalf("unexpected proof inputs: %+v, %+v, %d", expected, observedOwner, caller)
+		}
+		return runtime.Incarnation{PID: int(main.PID), Start: main.StartIdentity}, nil
+	})
+	event := codex.LifecycleHook{Transition: codex.HookEnded, Session: "old"}
+	if got, err := prepareCodexHook(t.Context(), store, nil, claim, probe, proof, 64, event); got != nil || !errors.Is(err, errCodexHookUnavailable) {
+		t.Fatalf("stale End = %+v, %v", got, err)
+	}
+	event.Session = "next"
+	got, err := prepareCodexHook(t.Context(), store, nil, claim, probe, proof, 64, event)
+	if err != nil || got == nil || got.expected.ID != binding.ID || got.main != main || got.owner != owner || got.observedAt == 0 {
+		t.Fatalf("exact End = %+v, %v", got, err)
+	}
+	scope := &hookCoordinates{BindingID: binding.ID, IdentityID: binding.IdentityID, Owner: owner}
+	pending := store
+	pending.tx.bindings.row.Session = core.BindingSessionState{RuntimeState: "unknown"}
+	if got, err := prepareCodexHook(t.Context(), pending, scope, claim, probe, proof, 64, event); err != nil || got == nil || got.main != main {
+		t.Fatalf("End before admission = %+v, %v", got, err)
+	}
+	drift := &hookCoordinates{BindingID: "replacement", IdentityID: binding.IdentityID, Owner: owner}
+	if got, err := prepareCodexHook(t.Context(), store, drift, claim, probe, proof, 64, event); got != nil || err != nil || calls != 3 {
+		t.Fatalf("replacement binding = %+v, %v, proof calls %d", got, err, calls)
+	}
+}
+
+// Native's host rejection, decode failure and turn-end refusal paths must never
+// leak a veto or initialize provider state.
+func TestCodexLifecycleProviderReportAndExistingStoreGate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), hookBudget)
+	defer cancel()
+	dir := filepath.Join(t.TempDir(), "absent")
+	root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
+	for _, tc := range []struct {
+		name       string
+		body       string
+		wantErr    bool
+		wantProbes int
+	}{
+		{"invalid SessionStart", `{"hook_event_name":"SessionStart","source":"future","session_id":"fixture"}`, true, 0},
+		{"malformed Stop", `{"hook_event_name":"Stop"}`, false, 0},
+		{"deferred Forked", `{"hook_event_name":"SessionStart","source":"fork","session_id":"fixture"}`, false, 0},
+		{"missing store", `{"hook_event_name":"SessionStart","source":"startup","session_id":"fixture"}`, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{"TMUX": "/tmp/private-test,42,0", "TMUX_PANE": "%9"}
+			probes := 0
+			app := application{caller: callerSelector{
+				lookup: func(key string) (string, bool) {
+					value, ok := env[key]
+					return value, ok
+				},
+				probe: func(_ context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
+					probes++
+					return core.EndpointProbe{
+						State:  core.EndpointProbeLive,
+						Server: core.ServerEvidence{Host: "tmux", Socket: pane.Server, ID: "fixture", PID: 42, StartTime: "1700000000"},
+						Panes:  []core.PaneObservation{{ID: pane.PaneID, PID: 45}},
+					}, nil
+				},
+			}}
+			var stdout, stderr bytes.Buffer
+			report := app.runCodexLifecycle(ctx, root, []byte(tc.body), nil)
+			status := output.Publish(&stdout, &stderr, report, false)
+			want := ""
+			if tc.wantErr {
+				want = flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
+			}
+			if status != 0 || stdout.Len() != 0 || stderr.String() != want || probes != tc.wantProbes {
+				t.Fatalf("status = %d, stdout = %q, stderr = %q, probes = %d", status, &stdout, &stderr, probes)
+			}
+			if _, err := os.Stat(root.Dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("callback created the missing state root: %v", err)
+			}
+		})
+	}
+}
+
+type codexHookWriteStore struct {
+	ports.Store
+	ports.StoreTx
+	ports.BindingRepo
+	observe func(ports.CodexHookObservation) (bool, error)
+}
+
+func (s codexHookWriteStore) Write(_ context.Context, fn func(ports.StoreTx) error) error {
+	return fn(s)
+}
+
+func (s codexHookWriteStore) Bindings() ports.BindingRepo { return s }
+
+func (s codexHookWriteStore) ObserveCodexHook(observation ports.CodexHookObservation) (bool, error) {
+	return s.observe(observation)
+}
+
+func TestCommitCodexHookPinsTypedObservationAndPropagatesStorageFailure(t *testing.T) {
+	evidence := codexHookEvidence{
+		expected:   core.Binding{ID: "fixture"},
+		owner:      core.ProcessIncarnation{PID: 61, StartIdentity: hookStart},
+		main:       core.ProcessIncarnation{PID: 62, StartIdentity: hookStart},
+		observedAt: 1700000000123,
+	}
+	for _, tc := range []struct {
+		event codex.HookTransition
+		kind  core.CodexHookKind
+	}{
+		{codex.HookStarted, core.CodexHookStarted},
+		{codex.HookResumed, core.CodexHookResumed},
+		{codex.HookEnded, core.CodexHookEnded},
+	} {
+		for _, failure := range []error{nil, errors.New("injected transaction failure")} {
+			calls := 0
+			store := codexHookWriteStore{observe: func(observation ports.CodexHookObservation) (bool, error) {
+				calls++
+				want := ports.CodexHookObservation{
+					Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
+					Session: "thread", Model: "fixture-model", Kind: tc.kind,
+					Mode: core.ResumeRuntimeEmbedded, ObservedAtMs: evidence.observedAt,
+				}
+				if observation != want {
+					t.Fatalf("typed observation = %+v, want %+v", observation, want)
+				}
+				return false, failure
+			}}
+			event := codex.LifecycleHook{Transition: tc.event, Session: "thread", Model: new("fixture-model")}
+			err := commitCodexHook(t.Context(), store, event, evidence)
+			if !errors.Is(err, failure) || calls != 1 {
+				t.Fatalf("%s commit = %v, writer calls = %d", tc.event, err, calls)
+			}
+		}
+	}
+}

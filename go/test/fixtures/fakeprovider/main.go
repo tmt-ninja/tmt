@@ -24,7 +24,9 @@ var replyLine = regexp.MustCompile(`^tmt(?:-go)? reply (req_[0-9a-f-]{36}) --rec
 func main() {
 	path := os.Getenv("TMT_EXECUTABLE")
 	var err error
-	if dir := os.Getenv("TMT_GO_CODEX_FIXTURE"); dir != "" {
+	if dir := os.Getenv("TMT_GO_CODEX_HOOK_FIXTURE"); dir != "" {
+		err = runCodexHookFixture(dir, path)
+	} else if dir := os.Getenv("TMT_GO_CODEX_FIXTURE"); dir != "" {
 		err = runCodexChannel(dir, path)
 	} else {
 		err = run(path, os.Stdin, os.Stdout, os.Stderr)

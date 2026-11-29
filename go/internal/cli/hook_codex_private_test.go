@@ -1,0 +1,147 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// The native provider_end_then_start_turns_over_the_same_embedded_process
+// scenario, using real callback ancestry in a private tmux session.
+func TestPrivateEmbeddedCodexSessionEndThenResume(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	server := tmuxtest.Start(t)
+	world, bin := t.TempDir(), t.TempDir()
+	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmux, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	providerHome := filepath.Join(world, "codex-home")
+	if err := os.Mkdir(providerHome, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "embedded-hook", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-ic", `
+PATH="$1"; export PATH
+[ "$(command -v codex)" = "$3" ] || exit 91
+/bin/stty -echo || exit
+"$2" run --save Worker "$3"
+printf '%s\n' "$?" > "$4/run-exit"
+IFS= read -r keep
+`, "fixture", bin, launcher, fake, world},
+			Env: []string{flavor.EnvHome + "=" + root.Dir, "HOME=" + world,
+				"CODEX_HOME=" + providerHome, "TMT_GO_CODEX_HOOK_FIXTURE=" + world}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
+		}
+	})
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	readBinding := func() (*core.Binding, error) {
+		var binding *core.Binding
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			identity, err := tx.Identities().FindByCanonicalName("worker")
+			if err == nil && identity != nil {
+				binding, err = tx.Bindings().FindByIdentity(identity.ID)
+			}
+			return err
+		})
+		return binding, err
+	}
+	readStage := func(stage string) string {
+		t.Helper()
+		var data []byte
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			var err error
+			data, err = os.ReadFile(filepath.Join(world, stage))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+		return string(data)
+	}
+	_ = readStage("provider-ready")
+	var runtime, owner core.ProcessIncarnation
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		binding, err := readBinding()
+		if err == nil && binding != nil && binding.Session.RuntimeState == "running" &&
+			binding.Session.Runtime != nil && binding.Session.LaunchOwner != nil && binding.Session.ProviderSessionID == nil {
+			runtime, owner = *binding.Session.Runtime, *binding.Session.LaunchOwner
+			return true, nil
+		}
+		return false, err
+	})
+	const first = "60000000-0000-4000-8000-000000000001"
+	const second = "60000000-0000-4000-8000-000000000002"
+	for _, tc := range []struct{ stage, state, transition, session, diagnostic string }{
+		{"start", "running", "started", first, ""},
+		{"end", "unknown", "ended", first, ""},
+		{"resume", "running", "resumed", second, ""},
+		{"stale-end", "running", "resumed", second, flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"},
+		{"resume-end", "unknown", "ended", second, ""},
+	} {
+		t.Logf("callback stage: %s", tc.stage)
+		server.Run("send-keys", "-t", pane.PaneID, "-l", tc.stage)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+		if output := readStage(tc.stage); output != tc.diagnostic {
+			t.Fatalf("%s output = %q", tc.stage, output)
+		}
+		got, err := readBinding()
+		if err != nil || got == nil {
+			t.Fatalf("%s binding = %+v, %v", tc.stage, got, err)
+		}
+		state := got.Session
+		if state.RuntimeState != tc.state || state.LastTransition == nil || *state.LastTransition != tc.transition ||
+			state.ProviderSessionID == nil || *state.ProviderSessionID != tc.session ||
+			state.Runtime == nil || *state.Runtime != runtime || state.LaunchOwner == nil || *state.LaunchOwner != owner {
+			t.Fatalf("%s binding session = %+v", tc.stage, state)
+		}
+	}
+	server.Run("send-keys", "-t", pane.PaneID, "-l", "quit")
+	server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	if status := readStage("run-exit"); status != "0\n" {
+		t.Fatalf("fake Codex run exit = %q", status)
+	}
+	settled, err := readBinding()
+	if err != nil || settled == nil {
+		t.Fatalf("reaped Codex binding = %+v, %v", settled, err)
+	}
+	state := settled.Session
+	if state.RuntimeState != "ended" || state.ProviderSessionID == nil || *state.ProviderSessionID != second ||
+		state.Runtime == nil || *state.Runtime != runtime || state.LaunchOwner == nil || *state.LaunchOwner != owner {
+		t.Fatalf("reaped Codex binding session = %+v", state)
+	}
+}

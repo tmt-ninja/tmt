@@ -113,6 +113,11 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		}
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 	case core.DriverCodex:
+		data, err := json.Marshal(hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner})
+		if err != nil {
+			return ports.ProcessSpec{}, nil, err
+		}
+		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 		command = codex.PrepareManagedLaunch(command, root.Dir, expectation != nil)
 	case core.DriverGemini:
 		// Plain launch only, with no initial Idle claim.

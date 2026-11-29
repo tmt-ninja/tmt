@@ -53,12 +53,16 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 		name     string
 		pidReuse string
 		move     bool
+		args     string
+		wantErr  bool
 		want     int
 	}{
 		{name: "owned", want: 20},
 		{name: "runtime PID reused", pidReuse: "20"},
 		{name: "launcher PID reused", pidReuse: "15"},
 		{name: "hook moved after proof", move: true},
+		{name: "shared app-server", args: "/fixture/codex --profile example app-server"},
+		{name: "argv contradicts executable", args: "/fixture/other", wantErr: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			snapshots := 0
@@ -71,13 +75,23 @@ func TestEmbeddedCodexHookRechecksIncarnationsAndPlacement(t *testing.T) {
 					}
 					return ports.Bounded{Stdout: []byte(selected)}
 				}
+				switch spec.Args[3] {
+				case "comm=":
+					return ports.Bounded{Stdout: []byte("/fixture/codex")}
+				case "args=":
+					args := test.args
+					if args == "" {
+						args = "/fixture/codex --no-daemon"
+					}
+					return ports.Bounded{Stdout: []byte(args)}
+				}
 				if spec.Args[1] == test.pidReuse {
 					return ports.Bounded{Stdout: []byte("Sun Nov 29 10:31:00 2026 S")}
 				}
 				return ports.Bounded{Stdout: []byte(live)}
 			})}
 			got, err := observer.ProveEmbeddedCodexHook(t.Context(), identity, binding, probe, Incarnation{PID: 15, Start: start}, 40)
-			if err != nil || got.PID != test.want {
+			if (err != nil) != test.wantErr || got.PID != test.want {
 				t.Fatalf("proof = %+v, %v, want PID %d", got, err, test.want)
 			}
 		})

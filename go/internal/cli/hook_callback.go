@@ -57,8 +57,12 @@ func (hookReport) HumanStream() output.Stream { return output.Stdout }
 func (hookReport) ExitStatus() int            { return 0 }
 
 func (app application) runHook(ctx context.Context, root home.Root, inv invocation) output.Report {
-	// NOT PORTED (CLI-29): Provider context and activity outside startup, prompt and Stop.
-	if len(inv.operands) != 1 || inv.operands[0] != "claude" || app.caller.lookup == nil || app.stdin == nil {
+	// NOT PORTED (CLI-29): Provider context and remaining activity.
+	if len(inv.operands) != 1 || app.caller.lookup == nil || app.stdin == nil {
+		return hookReport{}
+	}
+	provider := inv.operands[0]
+	if provider != "claude" && provider != "codex" {
 		return hookReport{}
 	}
 	raw, _ := app.caller.lookup(hookLaunchEnv)
@@ -72,7 +76,16 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 	const limit = 64 * 1024
 	body, err := process.ReadInputStdinFor(app.stdin, limit, time.Until(deadline))
 	if err != nil || ctx.Err() != nil {
+		if provider == "codex" {
+			return codexHookReport{}
+		}
 		return hookReport{}
+	}
+	if provider == "codex" {
+		if ok {
+			return app.runCodexLifecycle(ctx, root, body, &launch)
+		}
+		return app.runCodexLifecycle(ctx, root, body, nil)
 	}
 	if stop, decoded := claude.DecodeStop(body); decoded {
 		var scope *core.HookCaptureLaunch
@@ -117,6 +130,13 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 func readHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,
 	probe core.EndpointProbe,
 ) (claude.StartupCapture, bool) {
+	capture, err := loadHookCapture(ctx, store, launch, claim, probe)
+	return capture, err == nil && capture.Binding.ID != ""
+}
+
+func loadHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,
+	probe core.EndpointProbe,
+) (claude.StartupCapture, error) {
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	var capture claude.StartupCapture
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
@@ -144,5 +164,5 @@ func readHookCapture(ctx context.Context, store ports.Store, launch *hookCoordin
 			Owner: owner, StartupInput: startupInput, ObservedAtMs: uint64(time.Now().UnixMilli())}
 		return nil
 	})
-	return capture, err == nil && capture.Binding.ID != ""
+	return capture, err
 }
