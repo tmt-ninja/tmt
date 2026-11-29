@@ -10,14 +10,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -32,10 +35,10 @@ type discoveryRow struct {
 	Host      string           `json:"host"`
 	Socket    *string          `json:"socket"`
 	Server    any              `json:"server"`
-	Session   string           `json:"session"`
-	Window    string           `json:"window"`
+	Session   *string          `json:"session"`
+	Window    *string          `json:"window"`
 	Pane      string           `json:"pane"`
-	Target    string           `json:"target"`
+	Target    *string          `json:"target"`
 	Native    any              `json:"native"`
 	Runtime   map[string]any   `json:"runtime"`
 	Identity  any              `json:"identity"`
@@ -48,10 +51,11 @@ type discoveryRow struct {
 }
 
 type discoveryDisplay struct {
-	Title     string `json:"title"`
-	Command   string `json:"command"`
-	CWD       string `json:"cwd"`
-	Truncated bool   `json:"truncated"`
+	Title     string  `json:"title"`
+	Command   string  `json:"command"`
+	CWD       string  `json:"cwd"`
+	Truncated bool    `json:"truncated"`
+	AgentName *string `json:"agentName,omitempty"`
 }
 
 type discoveryReport struct {
@@ -84,19 +88,28 @@ func (r discoveryReport) Human(w io.Writer) error {
 func (app application) runDiscover(ctx context.Context, root home.Root, inv invocation) output.Report {
 	ctx, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
+	observedAt := uint64(wallClock{}.NowMs())
 	explicit := inv.options["socket"]
-	host := inv.options["host"]
-	if host == "" {
-		host = "tmux"
+	hostName := inv.options["host"]
+	selectedSocket := explicit
+	if hostName == "" {
+		hostName = "tmux"
+		if explicit == "" {
+			selection, failure := app.externalFocusSelection(ctx, root)
+			if failure != nil {
+				return failure
+			}
+			if caller := selection.Caller; caller != nil {
+				hostName, selectedSocket = caller.Server.Host, caller.Server.Socket
+			}
+		}
 	}
-	report := discoveryReport{Version: 1, ObservedAtMs: uint64(wallClock{}.NowMs()),
-		Sources:    []discoverySource{{Host: host, Socket: discoveryOptional(explicit), Status: "unknown"}},
+	report := discoveryReport{Version: 1, ObservedAtMs: observedAt,
+		Sources:    []discoverySource{{Host: hostName, Socket: discoveryOptional(explicit), Status: "unknown"}},
 		Candidates: []discoveryRow{}}
 	source := &report.Sources[0]
-	if host != "tmux" {
-		// NOT PORTED (CLI-04): Discovery through admitted external host drivers.
-		source.Status, source.Reason = "unsupported", discoveryOptional("driver_not_approved")
-		return report
+	if hostName != "tmux" {
+		return app.discoverExternal(ctx, root, report, selectedSocket)
 	}
 	b := newBindingCLI(nil, app.caller.lookup)
 	discoverer, ok := b.host.(markedHost)
@@ -131,17 +144,118 @@ func (app application) runDiscover(ctx context.Context, root home.Root, inv invo
 	if len(observation.Candidates) != 0 && ctx.Err() == nil {
 		page, readErr = storage.ReadDiscovery(ctx, root, "tmux", socket)
 	}
+	candidates := make([]discoveryCandidate, 0, len(observation.Candidates))
+	for _, pane := range observation.Candidates {
+		target := pane.Session + ":" + pane.WindowIndex + "." + pane.PaneIndex
+		candidates = append(candidates, discoveryCandidate{
+			row: discoveryRow{Host: "tmux", Session: &pane.Session, Window: &pane.WindowIndex,
+				Pane: pane.Pane.PaneID, Target: &target, Reason: discoveryOptional(pane.Reason), Duplicate: pane.Linked,
+				Display: discoveryDisplay{Title: pane.Title, Command: pane.Command, CWD: pane.CWD, Truncated: pane.TextTruncated}},
+			fence: discoveryFence{pane.Server, pane.ServerProcess, pane.Process, pane.Marker},
+		})
+	}
+	return finishDiscovery(report, candidates, page, readErr, observation.Truncated || ctx.Err() != nil)
+}
+
+func (app application) discoverExternal(ctx context.Context, root home.Root, report discoveryReport, socket string) output.Report {
+	source := &report.Sources[0]
+	if !hostgrammar.ValidName(source.Host) {
+		source.Status, source.Reason = "unsupported", discoveryOptional("driver_not_approved")
+		return report
+	}
+	runner := process.Runner{}
+	if socket == "" && app.caller.lookup != nil {
+		callerCtx, cancel := context.WithTimeout(ctx, time.Second)
+		caller, err := host.ObserveExternalFocusCaller(callerCtx, root, runner, core.ServerEvidence{Host: source.Host}, os.Getpid(),
+			func(key string) (string, bool) {
+				value, ok := app.caller.lookup(key)
+				return value, ok && value != ""
+			})
+		cancel()
+		if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+			return bindingFailure("CLEANUP_ERROR", err.Error(), 1)
+		}
+		if caller != nil {
+			socket = caller.Server.Socket
+		}
+	}
+	observation, err := host.DiscoverExternal(ctx, root, runner, source.Host, socket, "")
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return bindingFailure("CLEANUP_ERROR", err.Error(), 1)
+	}
+	if err != nil {
+		source.Reason, report.Truncated = discoveryOptional(err.Error()), true
+		return report
+	}
+	source.Status, source.Reason = observation.Source, discoveryOptional(observation.Reason)
+	source.Socket = discoveryOptional(observation.Socket)
+	switch source.Status {
+	case "unknown":
+		report.Truncated = true
+		return report
+	case "unsupported":
+		if observation.Reason == "driver_lacks_inventory" {
+			source.Socket = &observation.Socket
+		}
+		return report
+	case "offline", "ok":
+		source.Socket = &observation.Socket
+	}
+	server := core.ServerEvidence{
+		Host: source.Host, Socket: observation.Socket, PID: observation.Server.PID, StartTime: observation.Server.StartIdentity,
+	}
+	var page storage.DiscoveryPage
+	var readErr error
+	if len(observation.Candidates) != 0 && ctx.Err() == nil {
+		if observation.Server.StartIdentity == "" || !slices.ContainsFunc(observation.Candidates, func(pane host.ExternalPane) bool {
+			return pane.Process.StartIdentity != ""
+		}) {
+			page, readErr = storage.ReadDiscovery(ctx, root, server.Host, server.Socket)
+		} else {
+			page, readErr = storage.ReadExternalDiscovery(ctx, root, server)
+			if page.ServerID != nil {
+				server.ID = *page.ServerID
+			}
+		}
+	}
+	candidates := make([]discoveryCandidate, 0, len(observation.Candidates))
+	for _, pane := range observation.Candidates {
+		candidates = append(candidates, discoveryCandidate{
+			row: discoveryRow{Host: source.Host, Pane: pane.ID, Target: pane.Target, Reason: discoveryOptional(pane.Reason),
+				Display: discoveryDisplay{Command: pane.Command, CWD: pane.CWD, Truncated: pane.TextTruncated, AgentName: pane.AgentName}},
+			fence: discoveryFence{server, observation.Server, pane.Process, pane.Marker},
+		})
+	}
+	return finishDiscovery(report, candidates, page, readErr, observation.Truncated || ctx.Err() != nil)
+}
+
+type discoveryCandidate struct {
+	row   discoveryRow
+	fence discoveryFence
+}
+
+type discoveryFence struct {
+	server        core.ServerEvidence
+	serverProcess core.ProcessIncarnation
+	process       core.ProcessIncarnation
+	marker        *core.BindingMarker
+}
+
+func finishDiscovery(report discoveryReport, candidates []discoveryCandidate, page storage.DiscoveryPage,
+	readErr error, truncated bool,
+) discoveryReport {
+	source := &report.Sources[0]
 	if readErr != nil {
 		source.Status, source.Reason = "unknown", discoveryOptional(readErr.Error())
 	}
-	report.Truncated = observation.Truncated || page.Truncated || ctx.Err() != nil
+	report.Truncated = truncated || page.Truncated
 	owners := make(map[string][]storage.DiscoveryEntry)
 	for _, row := range page.Entries {
 		owners[row.Binding.PaneID] = append(owners[row.Binding.PaneID], row)
 	}
 	bytes := 1024
-	for _, pane := range observation.Candidates {
-		row := classifyDiscovery(pane, owners[pane.Pane.PaneID])
+	for _, candidate := range candidates {
+		row := classifyDiscovery(candidate, owners[candidate.row.Pane])
 		if readErr != nil {
 			row.Reason, row.Adoptable, row.Expect = discoveryOptional("storage_unknown"), false, nil
 		}
@@ -163,27 +277,26 @@ func (app application) runDiscover(ctx context.Context, root home.Root, inv invo
 	return report
 }
 
-func classifyDiscovery(pane tmux.PaneSnapshot, owners []storage.DiscoveryEntry) discoveryRow {
-	row := discoveryRow{Host: "tmux", Session: pane.Session, Window: pane.WindowIndex, Pane: pane.Pane.PaneID,
-		Target: pane.Session + ":" + pane.WindowIndex + "." + pane.PaneIndex,
-		State:  "unknown", Reason: discoveryOptional(pane.Reason), Duplicate: pane.Linked}
-	row.Display = discoveryDisplay{pane.Title, pane.Command, pane.CWD, pane.TextTruncated}
+func classifyDiscovery(candidate discoveryCandidate, owners []storage.DiscoveryEntry) discoveryRow {
+	row, fence := candidate.row, candidate.fence
+	row.State = "unknown"
 	row.Runtime = map[string]any{"driver": nil, "state": "unknown", "reason": "executable_hint_is_advisory", "recordedState": nil}
-	fenced := pane.ServerProcess.StartIdentity != "" && pane.Process.StartIdentity != ""
+	fenced := fence.serverProcess.StartIdentity != "" && fence.process.StartIdentity != ""
+	driver := discoveryDriver(row.Display.Command)
 	if fenced {
-		row.Socket = &pane.Pane.Server
-		row.Server = map[string]any{"pid": pane.ServerProcess.PID, "start": pane.ServerProcess.StartIdentity,
-			"identity": discoveryOptional(pane.Server.ID)}
-		row.Native = map[string]any{"pid": pane.Process.PID, "start": pane.Process.StartIdentity}
-		row.Runtime["driver"] = discoveryOptional(discoveryDriver(pane.Command))
+		row.Socket = &fence.server.Socket
+		row.Server = map[string]any{"pid": fence.serverProcess.PID, "start": fence.serverProcess.StartIdentity,
+			"identity": discoveryOptional(fence.server.ID)}
+		row.Native = map[string]any{"pid": fence.process.PID, "start": fence.process.StartIdentity}
+		row.Runtime["driver"] = discoveryOptional(driver)
 	}
 	switch {
 	case len(owners) > 1:
 		row.State, row.Reason, row.Duplicate = "duplicate", discoveryOptional("conflicting_bindings"), true
 	case len(owners) == 1 && fenced:
 		owner := owners[0]
-		probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: pane.Server, Panes: []core.PaneObservation{{
-			ID: pane.Pane.PaneID, PID: pane.Process.PID, Incarnation: &pane.Process.StartIdentity, Marker: pane.Marker,
+		probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: fence.server, Panes: []core.PaneObservation{{
+			ID: row.Pane, PID: fence.process.PID, Incarnation: &fence.process.StartIdentity, Marker: fence.marker,
 		}}}
 		state, _ := core.EvaluateBinding(owner.Identity, &owner.Binding, probe)
 		if state == core.BindingActive {
@@ -193,11 +306,11 @@ func classifyDiscovery(pane tmux.PaneSnapshot, owners []storage.DiscoveryEntry) 
 		} else {
 			row.State, row.Reason = "stale", discoveryOptional("stored_binding_stale")
 		}
-	case len(owners) == 0 && fenced && pane.Marker != nil:
+	case len(owners) == 0 && fenced && fence.marker != nil:
 		row.State, row.Reason = "hook_only", discoveryOptional("unverified_marker")
 	}
 	if fenced && row.Reason == nil {
-		row.Adoptable, row.Expect = true, discoveryOptional(discoveryDigest(pane, discoveryDriver(pane.Command)))
+		row.Adoptable, row.Expect = true, discoveryOptional(discoveryDigest(fence, row.Pane, driver))
 	}
 	return row
 }
@@ -210,25 +323,26 @@ func discoveryOptional(value string) *string {
 }
 
 func discoveryDriver(command string) string {
-	words := strings.FieldsFunc(strings.ToLower(command), func(ch rune) bool {
+	command = strings.ToLower(command)
+	words := strings.FieldsFunc(command, func(ch rune) bool {
 		return !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9')
 	})
-	// NOT PORTED (CLI-04): Additional native built-in driver aliases.
-	for _, name := range []core.DriverName{core.DriverClaude, core.DriverCodex, core.DriverGemini} {
-		for _, word := range words {
-			if word == string(name) {
-				return word
-			}
+	executables := strings.Fields(command)
+	for _, name := range nativeRunProviders {
+		if slices.Contains(words, name) || slices.ContainsFunc(executables, func(executable string) bool {
+			return executable[strings.LastIndexByte(executable, '/')+1:] == name
+		}) {
+			return name
 		}
 	}
 	return ""
 }
 
-func discoveryDigest(pane tmux.PaneSnapshot, driver string) string {
-	fields := []string{pane.Server.Host, pane.Pane.Server, strconv.FormatUint(pane.ServerProcess.PID, 10),
-		pane.ServerProcess.StartIdentity, pane.Server.StartTime, pane.Pane.PaneID,
-		strconv.FormatUint(pane.Process.PID, 10), pane.Process.StartIdentity, driver}
-	if marker := pane.Marker; marker != nil {
+func discoveryDigest(fence discoveryFence, pane, driver string) string {
+	fields := []string{fence.server.Host, fence.server.Socket, strconv.FormatUint(fence.serverProcess.PID, 10),
+		fence.serverProcess.StartIdentity, fence.server.StartTime, pane,
+		strconv.FormatUint(fence.process.PID, 10), fence.process.StartIdentity, driver}
+	if marker := fence.marker; marker != nil {
 		fields = append(fields, string(marker.IdentityID), string(marker.BindingID), marker.ServerID, strconv.FormatUint(marker.PanePID, 10))
 	}
 	var payload []byte

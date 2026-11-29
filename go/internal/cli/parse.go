@@ -463,12 +463,10 @@ func validateRunOperands(inv invocation) string {
 
 // The grammar preserves native provider tails even for executables outside the
 // phase 1 driver set. Selection and host admission happen after parsing.
+var nativeRunProviders = [...]string{"claude", "codex", "gemini", "agy", "pi", "opencode", "muse", "cursor-agent"}
+
 func nativeRunProvider(executable string) bool {
-	switch executable {
-	case "claude", "codex", "gemini", "agy", "pi", "opencode", "muse", "cursor-agent":
-		return true
-	}
-	return false
+	return slices.Contains(nativeRunProviders[:], executable)
 }
 
 func validateContent(parsed invocation, inline bool) string {

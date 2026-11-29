@@ -249,13 +249,26 @@ func TestDiscoveryDigestMatchesSharedNativeVectors(t *testing.T) {
 			if err := json.Unmarshal(raw, &v); err != nil {
 				t.Fatal(err)
 			}
-			pane := tmux.PaneSnapshot{Pane: ports.PaneRef{Server: v.Socket, PaneID: v.Pane},
-				Server:        core.ServerEvidence{Host: v.Host, StartTime: v.ServerStartTime, ID: v.ServerID},
-				ServerProcess: core.ProcessIncarnation{PID: v.ServerPID, StartIdentity: v.ServerStartIdentity},
-				Process:       core.ProcessIncarnation{PID: v.PanePID, StartIdentity: v.PaneStartIdentity}, Marker: v.Marker}
-			if got := discoveryDigest(pane, v.Runtime); got != v.Expect {
+			fence := discoveryFence{
+				server:        core.ServerEvidence{Host: v.Host, Socket: v.Socket, StartTime: v.ServerStartTime, ID: v.ServerID},
+				serverProcess: core.ProcessIncarnation{PID: v.ServerPID, StartIdentity: v.ServerStartIdentity},
+				process:       core.ProcessIncarnation{PID: v.PanePID, StartIdentity: v.PaneStartIdentity}, marker: v.Marker}
+			if got := discoveryDigest(fence, v.Pane, v.Runtime); got != v.Expect {
 				t.Errorf("%s: digest = %s, want %s", v.Name, got, v.Expect)
 			}
+		}
+	}
+}
+
+func TestDiscoveryDriverMatchesNativeHints(t *testing.T) {
+	for _, tc := range []struct{ command, want string }{
+		{"/fixture/bin/cursor-agent", "cursor-agent"}, {"cursor-agent --print", "cursor-agent"},
+		{"/fixture/bin/cursor-agent-server", ""}, {"agent", ""},
+		{"/fixture/bin/codex", "codex"}, {"claude --resume", "claude"},
+		{"pi --model example", "pi"}, {"muse CLAUDE", "claude"},
+	} {
+		if got := discoveryDriver(tc.command); got != tc.want {
+			t.Errorf("%q: hint %q, want %q", tc.command, got, tc.want)
 		}
 	}
 }
