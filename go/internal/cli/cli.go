@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -55,10 +58,21 @@ type application struct {
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if status, handled := app.runAdapterCommand(args, stdout, stderr); handled {
-		return status
+	_, driverCall := os.LookupEnv(driverprotocol.CallEnv)
+	if !driverCall || adapterHelpOnly(args) {
+		if status, handled := app.runAdapterCommand(args, stdout, stderr); handled {
+			return status
+		}
 	}
 	invocation, failure := parse(args)
+	if driverCall {
+		adapterCommand := isDriverAdapterCommand(args)
+		if adapterCommand || failure == nil && !invocation.help && !invocation.version {
+			return publish(stdout, stderr, bindingFailure("DRIVER_CALL_REFUSED",
+				flavor.Binary+" runs no command for a host driver; a driver gets what it needs in its request.", 1),
+				invocation.json || adapterCommand && slices.Contains(args, "--json"))
+		}
+	}
 	if failure != nil {
 		return publish(stdout, stderr, failure, invocation.json)
 	}
@@ -82,6 +96,26 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 		return 1
 	}
 	return 0
+}
+
+// API help is rendered from embedded pages and cannot open request storage.
+func adapterHelpOnly(args []string) bool {
+	return slices.Equal(args, []string{"help", "api"}) ||
+		len(args) == 2 && args[0] == "api" && (args[1] == "-h" || args[1] == "--help")
+}
+
+func isDriverAdapterCommand(args []string) bool {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return false
+	}
+	if args[0] == "api" {
+		return true
+	}
+	if grammar.child(args[0]) != nil {
+		return false
+	}
+	executable, err := extcmd.Resolve(args[0], os.Getenv("PATH"))
+	return err != nil || executable != ""
 }
 
 func (app application) execute(ctx context.Context, invocation invocation, stdout, stderr io.Writer) int {

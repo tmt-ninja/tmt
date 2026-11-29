@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
@@ -293,5 +295,42 @@ func TestExchangeListenValidatesNativeTimingOptions(t *testing.T) {
 				t.Fatalf("parse %q = %v, want usage error", args, failure)
 			}
 		}
+	}
+}
+
+func TestDriverCallMarkerAllowsOnlyHelpAndVersion(t *testing.T) {
+	world := t.TempDir()
+	t.Setenv("HOME", filepath.Join(world, "home"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "xdg"))
+	t.Setenv("TMT_HOME", filepath.Join(world, "native"))
+	root := filepath.Join(world, "state")
+	t.Setenv(flavor.EnvHome, root)
+	t.Setenv(driverprotocol.CallEnv, "")
+	app := application{}
+	want := map[string]any{"error": map[string]any{
+		"code":    "DRIVER_CALL_REFUSED",
+		"message": flavor.Binary + " runs no command for a host driver; a driver gets what it needs in its request.",
+	}}
+	for _, args := range [][]string{
+		{"ls", "--json"},
+		{"room", "create", "Nested", "--json"},
+		{"identity", "create", "Nested", "--json"},
+		{"api", "--session", "--json"},
+	} {
+		assertResponse(t, app, args, 1, want)
+	}
+	for _, args := range [][]string{{"--version"}, {"help", "ls"}, {"api", "--help"}, {"help", "api"}} {
+		var out, diagnostic bytes.Buffer
+		if status := app.run(t.Context(), args, &out, &diagnostic); status != 0 || diagnostic.Len() != 0 || out.Len() == 0 {
+			t.Fatalf("%q -> exit %d, stdout %q, stderr %q", args, status, &out, &diagnostic)
+		}
+	}
+	var out, diagnostic bytes.Buffer
+	if status := app.run(t.Context(), []string{"talk", "peer", "--", "--json"}, &out, &diagnostic); status != 1 ||
+		out.Len() != 0 || !strings.Contains(diagnostic.String(), "runs no command for a host driver") {
+		t.Fatalf("literal --json -> exit %d, stdout %q, stderr %q", status, &out, &diagnostic)
+	}
+	if _, err := os.Lstat(root); !os.IsNotExist(err) {
+		t.Fatalf("driver invocation created state: %v", err)
 	}
 }
