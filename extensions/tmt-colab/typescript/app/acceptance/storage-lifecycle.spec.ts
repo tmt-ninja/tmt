@@ -49,7 +49,7 @@ const CLIP = Buffer.concat([
   bytes(30 * 1024, 9),
 ]);
 
-test('annotation attachments: PNG, JPEG and WebP preview, video is download-only, and the CSP never widens', async () => {
+test('annotation attachments: PNG, JPEG and WebP preview, video is download-only, and the CSP stays fixed', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const author = await pairBrowser(world, 'life-annotation-author');
@@ -148,7 +148,12 @@ test('annotation attachments: PNG, JPEG and WebP preview, video is download-only
       )
       .toBe(true);
     expect(await policy(second)).toBe(before);
-    expect(before).not.toContain('blob:');
+    // The trusted parent admits block raster blobs only as images (#6970).
+    const blobDirectives = before
+      .split(';')
+      .map((directive) => directive.trim())
+      .filter((directive) => directive.split(/\s+/).includes('blob:'));
+    expect(blobDirectives).toEqual(["img-src 'self' data: blob:"]);
     expect(before).not.toContain('unsafe-inline');
   });
 });
