@@ -1404,11 +1404,7 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
         'native reply hint'
       );
       await f.waitFor(
-        () =>
-          events(plain, 'paste').some(
-            (e) =>
-              e.line === '▚ ✓ Worker · plain originator'
-          ),
+        () => events(plain, 'paste').some((e) => e.line === '▚ ✓ Worker · plain originator'),
         15000,
         'baseline reply hint'
       );

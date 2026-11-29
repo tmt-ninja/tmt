@@ -2810,11 +2810,7 @@ exec ${[fixture.executables.peer.executable, ...fixture.executables.peer.args].m
 
           // The never-opted-in originator keeps the baseline: its notification is a paste.
           await fixture.waitFor(
-            () =>
-              named(plain, 'paste').some(
-                (line) =>
-                  line.line === '▚ ✓ Worker · plain asks'
-              ),
+            () => named(plain, 'paste').some((line) => line.line === '▚ ✓ Worker · plain asks'),
             20_000,
             'the plain originator was pasted its reply notification'
           );

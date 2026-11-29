@@ -170,15 +170,12 @@ describe('session-aware durable routing', { concurrent: false }, () => {
           const inputs = fixture
             .events()
             .filter(
-              (event) =>
-                event.event === 'input' && event.line === '▚ ✓ receiver · held reply'
+              (event) => event.event === 'input' && event.line === '▚ ✓ receiver · held reply'
             );
           expect(inputs.filter((event) => event.pid === sender.pid)).toEqual([]);
           if (transition === 'rebound') {
             const hint = await fixture.waitForEvent(
-              (event) =>
-                event.event === 'input' &&
-                event.line === '▚ ✓ receiver · held reply'
+              (event) => event.event === 'input' && event.line === '▚ ✓ receiver · held reply'
             );
             expect(hint.pid).toBe(replacement.pid);
             expect(rows(fixture)[0]?.reply_state).toBe('sent');
@@ -282,9 +279,7 @@ describe('session-aware durable routing', { concurrent: false }, () => {
         expect((await fixture.runJsonCli(['result', id])).code).toBe(3);
         fixture.releaseReplyGate(id);
         await fixture.waitForEvent(
-          (event) =>
-            event.event === 'input' &&
-            event.line === '▚ ✓ receiver · late'
+          (event) => event.event === 'input' && event.line === '▚ ✓ receiver · late'
         );
         await fixture.waitForEvent(
           (event) => event.event === 'submitted' && event.requestId === id
