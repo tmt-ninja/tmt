@@ -13,7 +13,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-var errMemberOccupied = errors.New("a supervisor already owns this terminal")
+// ErrMemberOccupied means a live supervisor holds this member lock.
+var ErrMemberOccupied = errors.New("a supervisor already owns this terminal")
 
 // memberSocket owns an exact socket and its per-member flock for the whole
 // supervisor lifetime, including after the terminal program has exited.
@@ -77,7 +78,7 @@ func openMemberSocket(root home.Root, id string) (_ *memberSocket, err error) {
 		return nil, err
 	}
 	if !locked {
-		return nil, errMemberOccupied
+		return nil, ErrMemberOccupied
 	}
 	current, err = dir.Lstat(member.lockName)
 	if err != nil || !os.SameFile(lock, current) {

@@ -13,6 +13,11 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 		return reply
 	}
 	switch request.Tag {
+	case ptyprotocol.ControlCapabilities:
+		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyCapabilities, CapClose: true}
+	case ptyprotocol.ControlClose:
+		s.closing = true
+		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyApplied, Applied: true}
 	case ptyprotocol.ControlCapture:
 		text := s.screen.Screen().Contents()
 		if len(text) > ptyprotocol.MaxPayload {

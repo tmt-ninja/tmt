@@ -78,7 +78,7 @@ func TestMemberSocketAndOwnedChildHaveSeparateLifetimes(t *testing.T) {
 		t.Fatalf("owned child exit = %d, %v", got, member.waitErr)
 	}
 	assertEndpoint()
-	if replacement, err := openMemberSocket(root, id); replacement != nil || !errors.Is(err, errMemberOccupied) {
+	if replacement, err := openMemberSocket(root, id); replacement != nil || !errors.Is(err, ErrMemberOccupied) {
 		t.Fatalf("duplicate member admission = %v, %v", replacement, err)
 	}
 	assertEndpoint()

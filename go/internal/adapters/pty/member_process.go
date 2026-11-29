@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -20,11 +21,13 @@ import (
 const memberHangupGrace = 2 * time.Second
 
 type memberProcess struct {
-	socket  *memberSocket
-	master  *os.File
-	child   *exec.Cmd
-	exited  chan struct{}
-	waitErr error // read only after exited closes
+	socket            *memberSocket
+	master            *os.File
+	child             *exec.Cmd
+	exited            chan struct{}
+	waitErr           error // read only after exited closes
+	closeTerminalOnce sync.Once
+	closeTerminalErr  error
 }
 
 // startMemberProcess owns the socket before spawning the child. Only the
@@ -78,6 +81,15 @@ func startMemberProcess(ctx context.Context, root home.Root, id string, size pty
 // close hangs up the terminal first, then cancels only the exact owned child
 // if it has not reaped within the grace period.
 func (m *memberProcess) close() error {
+	return errors.Join(m.closeTerminal(), m.socket.close())
+}
+
+func (m *memberProcess) closeTerminal() error {
+	m.closeTerminalOnce.Do(func() { m.closeTerminalErr = m.hangUpChild() })
+	return m.closeTerminalErr
+}
+
+func (m *memberProcess) hangUpChild() error {
 	terminalErr := m.master.Close()
 	var reapErr error
 	select {
@@ -92,5 +104,5 @@ func (m *memberProcess) close() error {
 			reapErr = errors.Join(reapErr, process.ErrChildCleanupUnconfirmed)
 		}
 	}
-	return errors.Join(terminalErr, reapErr, m.socket.close())
+	return errors.Join(terminalErr, reapErr)
 }

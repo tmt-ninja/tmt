@@ -54,6 +54,7 @@ type memberService struct {
 	clients           map[*memberClient]struct{}
 	launcherListening bool
 	launchReady       bool
+	closing           bool
 }
 
 func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err error) {
@@ -107,22 +108,42 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 		clients: make(map[*memberClient]struct{}, memberClientLimit),
 	}
 	var pending []byte
+	closedTerminal := make(chan error, 1)
+	var flushDeadline <-chan time.Time
+	var flushTimer *time.Timer
+	defer func() {
+		if flushTimer != nil {
+			flushTimer.Stop()
+		}
+	}()
 	for {
+		if flushDeadline != nil && service.state.ended != nil && service.drained() {
+			return nil
+		}
 		var flush chan []byte
 		if len(pending) > 0 {
 			flush = input
 		}
 		liveOutput := output
-		if service.congested() {
+		if !service.closing && service.congested() {
 			liveOutput = nil
 		}
 		read := requests
-		if len(pending) >= memberInputHighWater {
+		if service.closing || len(pending) >= memberInputHighWater {
 			read = nil
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case err := <-closedTerminal:
+			if err != nil {
+				return err
+			}
+			// Native gives clients half a second to take the last frames.
+			flushTimer = time.NewTimer(500 * time.Millisecond)
+			flushDeadline = flushTimer.C
+		case <-flushDeadline:
+			return nil
 		case err := <-acceptErr:
 			return err
 		case err := <-outputErr:
@@ -131,6 +152,9 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 			}
 		case frame := <-liveOutput:
 			if frame.Tag == ptyprotocol.ServerOutput {
+				if service.closing {
+					continue
+				}
 				service.screen.Feed(frame.Data)
 			}
 			if frame.Tag == ptyprotocol.ServerExited {
@@ -143,6 +167,10 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 			}
 			service.broadcast(frame)
 		case client := <-joined:
+			if service.closing {
+				_ = client.peer.socket.Close()
+				continue
+			}
 			service.clients[client] = struct{}{}
 			service.queue(client, ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerWelcome, Version: ptyprotocol.Version, Size: service.size})
 		case wrote := <-progress:
@@ -156,6 +184,10 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 			}
 		case request := <-read:
 			service.handle(request, &pending)
+			if service.closing {
+				pending = nil
+				workers.Go(func() { closedTerminal <- m.closeTerminal() })
+			}
 		case flush <- pending:
 			pending = nil
 		}
@@ -262,6 +294,15 @@ func (c *memberClient) flush() {
 	c.queue = c.queue[1:]
 	c.writing = true
 	c.out <- frame
+}
+
+func (s *memberService) drained() bool {
+	for client := range s.clients {
+		if client.writing || len(client.queue) != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *memberService) congested() bool {
