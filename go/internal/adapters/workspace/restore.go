@@ -345,6 +345,10 @@ func restoreDirectory(cwd string) string {
 // WriteRestoreReport replaces the private last report with complete staged
 // bytes. The report is diagnostic and never grants recovery authority.
 func WriteRestoreReport(homeRoot home.Root, value any) (string, error) {
+	return writeRestoreReport(homeRoot, "restore-last.json", value)
+}
+
+func writeRestoreReport(homeRoot home.Root, name string, value any) (string, error) {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return "", err
@@ -375,7 +379,6 @@ func WriteRestoreReport(homeRoot home.Root, value any) (string, error) {
 	}
 	defer directory.Close()
 	store := publicationStore{directory: directory, root: root}
-	const name = "restore-last.json"
 	if err := store.publishFile(name, data, publishReplace); err != nil {
 		return "", err
 	}

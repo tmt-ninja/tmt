@@ -775,7 +775,12 @@ both runtimes after receiving sync was added.
   write uses the same-queue server and exact target fence. Private fixtures pin
   absent bootstrap, replacement-server refusal, repeat markers, fresh merge,
   linked-window ownership, and compare pane geometry and cwd with main Rust.
-  Agent and external-command revival and built-in restore remain open.
+  Built-in restore pins digest and protected-set consent, rechecks each exact
+  UUID, and writes a private PTY diagnostic report. Its order and repeat tests
+  map to native `members_start_one_at_a_time_in_their_folders_and_a_rerun_skips_the_live_ones`.
+  The CLI fixture compares main Rust when the recorded identity is absent.
+  Built-in revival awaits CLI-25 and independent post-start readiness evidence.
+  Tmux agent and external-command revival remain open.
 - [ ] Port Go guide reference topics in native order. Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.

@@ -78,6 +78,7 @@ type BuiltinDocument struct {
 	snapshot BuiltinSnapshot
 	bytes    []byte
 	entry    SnapshotEntry
+	baseline *Generation
 }
 
 func readBuiltinDocument(store *os.File, name string) (BuiltinDocument, error) {
@@ -127,8 +128,13 @@ func readBuiltinSelection(store *os.File, name string, catalogue *Catalogue, ent
 
 // AcquireBuiltin opens a named or committed built-in snapshot without host IO.
 func AcquireBuiltin(root home.Root, selector string) (BuiltinDocument, error) {
+	return acquireBuiltin(root, selector, "")
+}
+
+func acquireBuiltin(root home.Root, selector, expect string) (BuiltinDocument, error) {
 	generation := strings.HasPrefix(selector, "g:")
-	if selector != "" && !(generation && validGenerationID(selector) || validSnapshotName(selector)) {
+	if selector != "" && !(generation && validGenerationID(selector) || validSnapshotName(selector)) ||
+		expect != "" && !validGenerationID("g:"+expect) {
 		return BuiltinDocument{}, ErrInvalidSelector
 	}
 	store, err := openStoreKey(root, builtinStoreKey)
@@ -136,40 +142,53 @@ func AcquireBuiltin(root home.Root, selector string) (BuiltinDocument, error) {
 		return BuiltinDocument{}, err
 	}
 	defer store.Close()
-	if selector != "" && !generation {
-		doc, err := readBuiltinDocument(store, "saved-"+selector+".json")
-		if err != nil {
-			return BuiltinDocument{}, err
-		}
-		// Named selection still refuses a malformed committed catalogue.
-		if _, err := readCatalogue(store); err != nil {
-			return BuiltinDocument{}, err
-		}
-		doc.entry.Name = &selector
-		return doc, nil
-	}
-	catalogue, err := readCatalogue(store)
+
+	document, catalogue, err := selectBuiltin(store, selector, generation)
 	if err != nil {
 		return BuiltinDocument{}, err
 	}
+	if expect != "" && document.entry.Digest != expect {
+		return BuiltinDocument{}, ErrSnapshotChanged
+	}
+	if selector != "" {
+		document.entry.Name = &selector
+	}
+	if catalogue != nil && catalogue.Protected != nil {
+		baseline, _ := catalogue.Find(*catalogue.Protected)
+		document.baseline = &baseline
+	}
+	return document, nil
+}
+
+func selectBuiltin(store *os.File, selector string, generation bool) (BuiltinDocument, *Catalogue, error) {
+	if selector != "" && !generation {
+		document, err := readBuiltinDocument(store, "saved-"+selector+".json")
+		if err != nil {
+			return BuiltinDocument{}, nil, err
+		}
+		catalogue, err := readCatalogue(store)
+		return document, catalogue, err
+	}
+	catalogue, err := readCatalogue(store)
+	if err != nil {
+		return BuiltinDocument{}, nil, err
+	}
 	if catalogue == nil {
 		if generation {
-			return BuiltinDocument{}, fs.ErrNotExist
+			return BuiltinDocument{}, nil, fs.ErrNotExist
 		}
-		return readBuiltinDocument(store, "latest.json")
+		document, err := readBuiltinDocument(store, "latest.json")
+		return document, nil, err
 	}
 	entry, found := catalogue.Preferred()
 	if generation {
 		entry, found = catalogue.Find(selector)
 		if !found {
-			return BuiltinDocument{}, fs.ErrNotExist
+			return BuiltinDocument{}, nil, fs.ErrNotExist
 		}
 	} else if !found {
 		entry = catalogue.Entries[len(catalogue.Entries)-1]
 	}
-	doc, err := readBuiltinSelection(store, "auto-"+entry.ID[2:]+".json", catalogue, &entry)
-	if err == nil && generation {
-		doc.entry.Name = &selector
-	}
-	return doc, err
+	document, err := readBuiltinSelection(store, "auto-"+entry.ID[2:]+".json", catalogue, &entry)
+	return document, catalogue, err
 }

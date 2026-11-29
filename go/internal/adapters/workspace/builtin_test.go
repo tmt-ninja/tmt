@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -142,6 +144,27 @@ func TestWorkspaceBuiltinPublicationProtectsMissingMembersAndAddsNewOnes(t *test
 		!first.entry.Protected || !bytes.Equal(first.bytes, legacy) {
 		t.Fatalf("one unexplained exit changed baseline: %+v, %v", first.entry, err)
 	}
+	inventory, err := InventoryBuiltin(root)
+	if err != nil || len(inventory) != 2 || inventory[0].Generation == nil || !inventory[0].Shrink {
+		t.Fatalf("selectable shrink = %+v, %v", inventory, err)
+	}
+	smaller := inventory[0]
+	for _, selection := range []struct {
+		selector, digest string
+		consent          bool
+	}{
+		{selector: *smaller.Generation, consent: true},
+		{selector: *smaller.Generation, digest: smaller.Digest},
+		{selector: "", digest: first.entry.Digest},
+	} {
+		prepared, err := PrepareBuiltinRestore(root, selection.selector, selection.digest)
+		if err != nil || prepared.RequiresConsent != selection.consent {
+			t.Fatalf("restore selection %+v = %+v, %v", selection, prepared, err)
+		}
+	}
+	if _, err := PrepareBuiltinRestore(root, *smaller.Generation, first.entry.Digest); !errors.Is(err, ErrSnapshotChanged) {
+		t.Fatalf("restore accepted another generation's digest: %v", err)
+	}
 	publish(build(3, "a", "b"), false)
 	publish(build(4, "a", "b", "d"), true)
 	next, err := AcquireBuiltin(root, "")
@@ -251,5 +274,128 @@ func TestWorkspaceBuiltinCaptureEventLeavesAnAbsentDatabaseAbsent(t *testing.T) 
 		if _, err := os.Lstat(root.Database + suffix); !os.IsNotExist(err) {
 			t.Fatalf("optional capture created storage %q: %v", suffix, err)
 		}
+	}
+}
+
+func TestWorkspaceBuiltinRestoreRechecksMembersInOrder(t *testing.T) {
+	var snapshot BuiltinSnapshot
+	for _, id := range []string{"a", "b", "c"} {
+		cwd := "/work/" + id
+		snapshot.Members = append(snapshot.Members, BuiltinMember{Cwd: &cwd,
+			Identity: SnapshotIdentity{ID: id, Name: id}})
+	}
+	choice := BuiltinRestoreChoice{document: BuiltinDocument{snapshot: snapshot}}
+	live := map[string]bool{"b": true}
+	var checked, started, progress []string
+	check := func(ctx context.Context, member BuiltinMember) (BuiltinMemberPreview, error) {
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > time.Second {
+			t.Fatalf("per-member recheck is unbounded: %v", deadline)
+		}
+		id := member.Identity.ID
+		checked = append(checked, id)
+		action := "resumable"
+		if live[id] {
+			action = "live"
+		} else if id == "c" {
+			action = "no_remembered_session"
+		}
+		return BuiltinMemberPreview{Name: id, Action: action}, nil
+	}
+	start := func(ctx context.Context, name, dir string, fresh bool) BuiltinRestoreStart {
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 20*time.Second {
+			t.Fatalf("member start is unbounded: %v", deadline)
+		}
+		if name != "a" || dir != "/work/a" || fresh {
+			t.Fatalf("resume(%q, %q, %v)", name, dir, fresh)
+		}
+		started = append(started, name)
+		live[name] = true
+		return BuiltinRestoreStart{}
+	}
+	first := choice.restoreBuiltin(t.Context(), false, check, start, func(done, total int, row BuiltinRestoreRow) {
+		if total != 3 || done != len(progress)+1 {
+			t.Fatalf("progress = %d/%d", done, total)
+		}
+		progress = append(progress, row.Status)
+	})
+	if !slices.Equal(checked, []string{"a", "b", "c"}) ||
+		!slices.Equal(started, []string{"a"}) ||
+		!slices.Equal(progress, []string{"started", "skipped", "needs_you"}) ||
+		first[0].Reason != "resume_requested" || first[1].Reason != "live" ||
+		first[2].Reason != "no_remembered_session" || first[2].Retry == nil ||
+		*first[2].Retry != "cd '/work/c' && "+flavor.Binary+" resume --host pty --new -- c" {
+		t.Fatalf("first restore = %+v, checked=%v, started=%v, progress=%v", first, checked, started, progress)
+	}
+	again := choice.restoreBuiltin(t.Context(), false, check, start, nil)
+	if len(started) != 1 || again[0].Status != "skipped" || again[1].Status != "skipped" || again[2].Status != "needs_you" {
+		t.Fatalf("repeat restore = %+v, started=%v", again, started)
+	}
+}
+
+func TestWorkspaceBuiltinRestorePinsAcceptanceAndReport(t *testing.T) {
+	dir := t.TempDir()
+	root := home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}
+	member := func(id string) BuiltinMember {
+		return BuiltinMember{Identity: SnapshotIdentity{
+			ID: id, Name: id, Lifetime: "saved", Binding: "binding-" + id,
+		}}
+	}
+	for _, input := range []BuiltinSnapshot{
+		{CapturedAtMs: 1, Members: []BuiltinMember{member("a"), member("b")}},
+		{CapturedAtMs: 2, Members: []BuiltinMember{member("a")}},
+	} {
+		if published, err := publishBuiltinEvent(t.Context(), root, func(context.Context) (BuiltinSnapshot, error) {
+			return input, nil
+		}); err != nil || !published {
+			t.Fatalf("capture = %v, %v", published, err)
+		}
+	}
+	entries, err := InventoryBuiltin(root)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("inventory = %+v, %v", entries, err)
+	}
+	smaller := entries[0]
+	choice, err := PrepareBuiltinRestore(root, *smaller.Generation, smaller.Digest)
+	if err != nil || choice.RequiresConsent {
+		t.Fatalf("explicit exact selection = %+v, %v", choice, err)
+	}
+	for _, row := range []BuiltinRestoreRow{
+		{IdentityID: "a", Status: "needs_you", Reason: "budget"},
+		{IdentityID: "a", Status: "failed", Reason: "unconfirmed"},
+		{IdentityID: "other", Status: "skipped", Reason: "live"},
+	} {
+		if accepted, err := choice.AcceptBuiltinRestoreChoice(root, []BuiltinRestoreRow{row}); err != nil || accepted {
+			t.Fatalf("accepted %+v: %v, %v", row, accepted, err)
+		}
+	}
+	row := BuiltinRestoreRow{IdentityID: "a", Status: "skipped", Reason: "live"}
+	if accepted, err := choice.AcceptBuiltinRestoreChoice(root, []BuiltinRestoreRow{row}); err != nil || !accepted {
+		t.Fatalf("explicit acceptance = %v, %v", accepted, err)
+	}
+	if accepted, err := choice.AcceptBuiltinRestoreChoice(root, []BuiltinRestoreRow{row}); err != nil || accepted {
+		t.Fatalf("stale baseline advanced again = %v, %v", accepted, err)
+	}
+	tmuxReport, err := WriteRestoreReport(root, map[string]string{"host": "tmux"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	builtinReport, err := WriteBuiltinRestoreReport(root, map[string]string{"host": "pty"})
+	if err != nil || builtinReport != filepath.Join(dir, "restore-last-pty.json") {
+		t.Fatalf("built-in report = %q, %v", builtinReport, err)
+	}
+	tmuxBytes, err := os.ReadFile(tmuxReport)
+	if err != nil || string(tmuxBytes) != `{"host":"tmux"}` {
+		t.Fatalf("built-in report changed tmux report = %s, %v", tmuxBytes, err)
+	}
+}
+
+func TestWorkspaceBuiltinRestoreRefusesToStartBeforeRevivalIsAvailable(t *testing.T) {
+	member := BuiltinMember{Identity: SnapshotIdentity{ID: "worker", Name: "Worker"}}
+	row := restoreBuiltinMember(t.Context(), member, false,
+		func(context.Context, BuiltinMember) (BuiltinMemberPreview, error) {
+			return BuiltinMemberPreview{Name: "Worker", Action: "resumable"}, nil
+		}, nil)
+	if row.Status != "failed" || row.Reason != "revival_unavailable" || row.Retry != nil {
+		t.Fatalf("gated revival = %+v", row)
 	}
 }

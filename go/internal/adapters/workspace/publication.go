@@ -76,6 +76,10 @@ func AcceptRestoredGeneration(root home.Root, socket, selected string, expectedP
 		return false, err
 	}
 	defer store.close()
+	return store.acceptRestoredGeneration(selected, expectedProtected)
+}
+
+func (store *publicationStore) acceptRestoredGeneration(selected string, expectedProtected *string) (bool, error) {
 	catalogue, err := readCatalogue(store.directory)
 	if err != nil || catalogue == nil {
 		return false, err

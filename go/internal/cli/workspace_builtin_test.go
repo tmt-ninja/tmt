@@ -110,8 +110,21 @@ func TestWorkspaceBuiltinManagementAndImplicitSelection(t *testing.T) {
 		if err != nil {
 			t.Fatalf("native %v = %v, %s", args, err, want)
 		}
-		var a, b any
-		if json.Unmarshal(got, &a) != nil || json.Unmarshal(want, &b) != nil || !reflect.DeepEqual(a, b) {
+		var a, b map[string]any
+		if json.Unmarshal(got, &a) != nil || json.Unmarshal(want, &b) != nil {
+			t.Fatalf("built-in %v returned invalid JSON\nGo: %s\nNative: %s", args, got, want)
+		}
+		if args[1] == "restore" {
+			// Each private root owns a different diagnostic report.
+			for _, result := range []map[string]any{a, b} {
+				report, ok := result["report"].(string)
+				if !ok || filepath.Base(report) != "restore-last-pty.json" {
+					t.Fatalf("restore returned the wrong report: %v", result)
+				}
+				delete(result, "report")
+			}
+		}
+		if !reflect.DeepEqual(a, b) {
 			t.Fatalf("built-in %v differs\nGo: %s\nNative: %s", args, got, want)
 		}
 		return got
@@ -129,6 +142,17 @@ func TestWorkspaceBuiltinManagementAndImplicitSelection(t *testing.T) {
 		t.Fatalf("built-in save did not preserve bytes: %s, %v", got, err)
 	}
 	compare("workspace", "show", "archive", "--json")
+	var restored builtinRestoreReport
+	raw = compare("workspace", "restore", "--host", "pty", "--fresh", "archive", "--json")
+	if err := json.Unmarshal(raw, &restored); err != nil || !restored.Fresh || restored.Status != "partial" ||
+		len(restored.Members) != 1 || restored.Members[0].Reason != "identity_missing" || restored.Report == nil {
+		t.Fatalf("built-in restore = %s (%v)", raw, err)
+	}
+	if _, err := os.Stat(*restored.Report); err != nil {
+		t.Fatalf("restore report not written: %v", err)
+	}
+	run(2, "workspace", "restore", "--fresh", "--json")
+	run(2, "workspace", "restore", "--host", "pty", "--layout-only", "--json")
 	compare("workspace", "rm", "archive", "--json")
 	if _, err := os.Lstat(named); !os.IsNotExist(err) {
 		t.Fatalf("built-in rm left exact entry: %v", err)
