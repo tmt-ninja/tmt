@@ -41,9 +41,9 @@ import type {
   WorkOutcome,
 } from './transport.js';
 import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask-remote.js';
-import { classify, SYNC_DISCONNECTED } from './connection-state.js';
+import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { Admission } from './admission.js';
-import { blockFrameFits, Connection, SAVE_REPLY_MS } from './connection.js';
+import { blockFrameFits, Connection, SAVE_REPLY_MS, type RetainedFold } from './connection.js';
 import { Writer, type OwnCompaction } from './writer.js';
 import {
   SAVE_REOPEN_MS,
@@ -156,6 +156,11 @@ export class Live implements PageBinding {
   #current: Promise<Connection>;
   #writer: Writer;
   #closed = false;
+  #retainedFold: RetainedFold | null = null;
+  #discardFold() {
+    this.#retainedFold?.fold.close();
+    this.#retainedFold = null;
+  }
   #opening: LiveOpen | null = null;
   #attempts = 0;
   #diagnosing: LiveOpen | null = null;
@@ -693,50 +698,82 @@ export class Live implements PageBinding {
         open.remote = session.remote;
         this.#replaceAsk(session.remote);
       }
-      const a = new Admission(
-        this.bootstrap.space,
-        this.page.pageId,
-        this.page.epoch,
-        this.bootstrap.owner,
-        open.registration,
-      );
-      await a.restore();
-      requireValue(this.#owns(open));
+      const admission = async () => {
+        const fresh = new Admission(
+          this.bootstrap.space,
+          this.page.pageId,
+          this.page.epoch,
+          this.bootstrap.owner,
+          open.registration,
+        );
+        await fresh.restore();
+        requireValue(this.#owns(open));
+        return fresh;
+      };
+      let syncStarted = performance.now();
+      const connect = (a: Admission, resume?: RetainedFold) => {
+        syncStarted = performance.now();
+        const c = new Connection(
+          a,
+          this.mount,
+          this.page.sharing,
+          (value) => {
+            if (!this.#owns(open)) return;
+            this.#admitted = { ...structuredClone(value), seq: ++this.#contentSeq };
+            this.#refreshWorkFacts();
+            void this.#refreshTodoNumbers(value);
+            const progressKey = canonical({ work: value.work, state: value.state });
+            if (progressKey !== this.#progressKey || value.source !== this.#progressSource) {
+              this.#progressKey = progressKey;
+              this.#progressSource = value.source;
+              this.#progress = null;
+              void this.#progressReads.refresh();
+            }
+            this.#showDocument(value);
+            this.#pendingView = { value: this.#admitted, admission: a, open };
+            if (!this.#processingViews) {
+              this.#processingViews = true;
+              this.#views = Promise.resolve().then(() => this.#publishViews());
+            }
+          },
+          (error) => {
+            if (!(error instanceof ResumeRejected) && this.#owns(open) && open.connection === c)
+              this.#failed(error);
+          },
+          ['colab-sync-v2', COMMIT_POSITION_PROTOCOL],
+          true,
+          undefined,
+          this.#diagnostics,
+          {
+            resume,
+            retain: (state) => {
+              if (!this.#owns(open)) return state.fold.close();
+              this.#discardFold();
+              this.#retainedFold = state;
+            },
+          },
+        );
+        this.#connection = open.connection = c;
+        return c;
+      };
+      const a = await admission();
       if (this.#diagnostics) recoveryDiagnostics.phase('auth', open.started);
-      const syncStarted = performance.now();
-      const c = new Connection(
-        a,
-        this.mount,
-        this.page.sharing,
-        (value) => {
-          if (!this.#owns(open)) return;
-          this.#admitted = { ...structuredClone(value), seq: ++this.#contentSeq };
-          this.#refreshWorkFacts();
-          void this.#refreshTodoNumbers(value);
-          const progressKey = canonical({ work: value.work, state: value.state });
-          if (progressKey !== this.#progressKey || value.source !== this.#progressSource) {
-            this.#progressKey = progressKey;
-            this.#progressSource = value.source;
-            this.#progress = null;
-            void this.#progressReads.refresh();
-          }
-          this.#showDocument(value);
-          this.#pendingView = { value: this.#admitted, admission: a, open };
-          if (!this.#processingViews) {
-            this.#processingViews = true;
-            this.#views = Promise.resolve().then(() => this.#publishViews());
-          }
-        },
-        (error) => {
-          if (this.#owns(open) && open.connection === c) this.#failed(error);
-        },
-        ['colab-sync-v2', COMMIT_POSITION_PROTOCOL],
-        true,
-        undefined,
-        this.#diagnostics,
-      );
-      this.#connection = open.connection = c;
-      await c.ready;
+      let resume: RetainedFold | undefined;
+      if (this.#retainedFold && a.retainAuthors(this.#retainedFold.objects.admission)) {
+        resume = this.#retainedFold;
+        this.#retainedFold = null;
+      } else this.#discardFold();
+      let c: Connection;
+      try {
+        c = connect(a, resume);
+        await c.ready;
+      } catch (error) {
+        resume?.fold.close();
+        if (!resume || !(error instanceof ResumeRejected)) throw error;
+        requireValue(this.#owns(open));
+        c = connect(await admission());
+        await c.ready;
+      }
       requireValue(this.#owns(open));
       if (this.#diagnostics) recoveryDiagnostics.phase('sync', syncStarted);
       c.send('subscribe', { cursors: [] });
@@ -908,6 +945,7 @@ export class Live implements PageBinding {
     if (!open || !this.#owns(open)) return;
     const { recovery } = classify(error);
     const sessionEnded = recovery === 'session';
+    if (error.message !== SYNC_DISCONNECTED) this.#discardFold();
     if (
       error instanceof SessionEvictedError ||
       (sessionEnded && (!this.sessionOwner || (open.pending && open.replaceSession))) ||
@@ -938,6 +976,7 @@ export class Live implements PageBinding {
   #block(error: Error) {
     this.#progress = null;
     const failure = error;
+    if (failure.message !== SYNC_DISCONNECTED) this.#discardFold();
     // Connection's single socket.onerror/onclose handler owns this opaque
     // message; keep its normalization here while the sync socket owner evolves.
     if (
@@ -1686,6 +1725,7 @@ export class Live implements PageBinding {
   close() {
     if (this.#closed) return;
     this.#closed = true;
+    this.#discardFold();
     this.#workFactsRequest?.abort();
     clearTimeout(this.#workFactsTimer);
     this.#cancelTodoRetries();

@@ -15,6 +15,8 @@ import {
   type Registration,
 } from '../src/registration.js';
 import { Live, sameDescriptors } from '../src/live.js';
+import { ResumeRejected, SYNC_DISCONNECTED } from '../src/connection-state.js';
+import type { Connection, RetainedFold } from '../src/connection.js';
 import * as discussionRecords from '../src/thread-records.js';
 import { text } from '../src/strings.js';
 import { RecoveryRequiredError } from '../src/session-recovery.js';
@@ -28,10 +30,13 @@ import {
 } from '../src/save.js';
 import { digest, encodeBinary, text as bytesOf } from '@tmt/colab-client';
 
+type ReconnectOptions = ConstructorParameters<typeof Connection>[8];
+
 const connections = vi.hoisted(
   () =>
     [] as {
       failed(error: Error): void;
+      reconnectOptions?: ReconnectOptions;
       publish(value: PageView): void;
       close: ReturnType<typeof vi.fn>;
       send: ReturnType<typeof vi.fn>;
@@ -119,6 +124,9 @@ vi.mock('../src/admission.js', () => ({
       readonly registration: Registration,
     ) {}
     async restore() {}
+    retainAuthors() {
+      return true;
+    }
     statements() {
       return this.witness && retryFixture.pageChanged
         ? [{ payload: { value: { pageId: this.page } } }]
@@ -166,6 +174,10 @@ vi.mock('../src/connection.js', () => ({
       _sharing: string,
       readonly publish: (value: PageView) => void,
       readonly failed: (error: Error) => void,
+      _protocols: unknown,
+      _reading: unknown,
+      _readBudget: unknown,
+      readonly reconnectOptions?: ReconnectOptions,
     ) {
       retryFixture.witnessNext = false;
       connections.push(this);
@@ -356,6 +368,82 @@ it('successful catchup resets reconnect failures across the page lifetime', asyn
     live.close();
   }
 });
+
+it.each(['position pruned', 'revoked during recovery'] as const)(
+  'drops the saved fold and fences recovery when %s',
+  async (scenario) => {
+    connections.length = 0;
+    const revoked = scenario === 'revoked during recovery';
+    let rejectDiagnosis: (reason: Error) => void = () => {};
+    const remote = revoked
+      ? ({
+          listAgents: () =>
+            new Promise((_resolve, reject) => {
+              rejectDiagnosis = reject;
+            }),
+        } as unknown as RemoteClient)
+      : null;
+    const reconnect = vi.fn(async () => {
+      throw new ReopenFailedError('revoked');
+    });
+    const live = new Live(
+      new URL('https://example.test/colab/'),
+      { space: 'space', owner: new Uint8Array(32), pageIds: [], pages: [] } as unknown as Bootstrap,
+      {
+        deviceId: 'device',
+        keys: { sign: {}, signPublic: new Uint8Array(32) },
+      } as unknown as Registration,
+      {
+        pageId: '10000000-0000-4000-8000-000000000001',
+        epoch: '1',
+        sharing: 'private',
+      } as PageInfo,
+      undefined,
+      remote,
+      { reconnect },
+    );
+    const failed = vi.fn();
+    live.subscribe(() => {}, failed);
+    try {
+      await live.snapshot();
+      const first = connections[0]!;
+      const close = vi.fn();
+      const held = {
+        objects: { admission: first.admission },
+        fold: { close },
+        baseline: null,
+      } as unknown as RetainedFold;
+      first.reconnectOptions!.retain(held);
+      expect(close).not.toHaveBeenCalled();
+      if (revoked) {
+        first.failed(new Error(SYNC_DISCONNECTED));
+        expect(close).not.toHaveBeenCalled();
+        rejectDiagnosis(new SessionEndedError('REMOTE_SESSION_ENDED'));
+        await vi.waitFor(() => expect(reconnect).toHaveBeenCalledOnce());
+        await expect(live.snapshot()).rejects.toThrow('REMOTE_REOPEN_REVOKED');
+        expect(reconnect).toHaveBeenCalledOnce();
+        expect(connections).toHaveLength(1);
+        expect(failed).toHaveBeenCalledWith(expect.objectContaining({ reason: 'revoked' }));
+      } else {
+        connectionPlans.push({
+          get ready() {
+            return Promise.reject(new ResumeRejected());
+          },
+          constructed: () => {},
+          closed: () => {},
+        });
+        first.failed(new Error(SYNC_DISCONNECTED));
+        expect((await live.snapshot()).source).toBe('verified');
+        expect(connections).toHaveLength(3);
+        expect(connections[1]!.reconnectOptions?.resume).toBe(held);
+        expect(connections[2]!.reconnectOptions?.resume).toBeUndefined();
+      }
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      live.close();
+    }
+  },
+);
 
 it('tunnel disconnects and resyncs preserve the Session and Remote without reopening or stopping another page', async () => {
   asks.instances.length = 0;

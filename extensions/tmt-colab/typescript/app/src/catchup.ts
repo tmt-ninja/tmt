@@ -13,6 +13,7 @@ export class Catchup {
   updates: AdmittedUpdate[] = [];
   checkpoints: AdmittedUpdate[] = [];
   baseline: BaselineInput | null = null;
+  baselineIdentity: string | null = null;
   #reset: { descriptor: string; object: BaselineObject } | null = null;
   constructor(
     readonly admission: Admission,
@@ -161,6 +162,7 @@ export class Catchup {
           this.#reset.object,
           this.epoch,
         );
+        this.baselineIdentity = this.#reset.descriptor;
         this.#reset = null;
       }
       requireValue((this.baseline?.update.length ?? 0) + this.#readBytes <= STATE_BYTES);

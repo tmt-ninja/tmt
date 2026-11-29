@@ -4876,6 +4876,26 @@ the latest paired prefix checkpoint and retained tail.
 If compaction invalidates a cursor during catchup, catchup stops with
 `RESYNC_REQUIRED` instead of silently skipping data. Store preserves the durable
 receipt ledger, so pruning never permits accepting a sequence again.
+An owner tab reconnecting to the same local Colab page MAY send the existing
+nonzero `hello.cursors` with the last verified membership revision. It MAY do so
+only if it still holds in memory the verified page fold and the exact stream and
+namespace positions that fold has applied, for the same space, page, epoch,
+owner key and registered device. Position advancement and fold completion MUST
+agree. The replacement connection runs the normal Remote origin admission and
+Colab owner admission again, then verifies membership and key material through
+the ordinary catch-up path before using the retained fold. A baseline sent by
+that path MUST match the verified baseline of the retained fold before the tab
+can reuse it. The server resolves each cursor to its exact retained payload and
+sends the missing tail under the existing rules.
+
+If the retained state is incompatible, incomplete or over the cursor bound, the
+tab discards it and opens with empty cursors. If a resume attempt cannot prove
+its baseline or receives `RESYNC_REQUIRED` for its position, the tab discards
+that state and tries full catch-up with empty cursors at most once for that
+reconnect. An admission refusal or revocation MUST drop the retained fold from memory. A new
+tab or reload starts with full catch-up. No retained state is written to storage,
+and resume replays no object-channel operations.
+
 An admission check or catchup that cannot read the store because SQLite stays busy or locked past
 its 2 s timeout answers `RESYNC_REQUIRED`, never `DENIED` (#2956): it says nothing about the
 device, and the client resyncs. A refusal the store answered keeps its code.

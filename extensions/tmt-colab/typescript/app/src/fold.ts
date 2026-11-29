@@ -367,6 +367,9 @@ export class Fold {
       }
     });
   }
+  get idle() {
+    return !this.#closed && !this.#pending;
+  }
   close() {
     this.#close('Decoder unavailable: closed');
   }

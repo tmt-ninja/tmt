@@ -246,6 +246,85 @@ for (const trigger of triggers) {
   });
 }
 
+test('connection soak: same-tab owner fetches only updates missed during a disconnect', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const rounds: { page: string; cursors: unknown[]; entries: number; done: boolean }[] = [];
+    const s = await owner(world, async (context) => {
+      await context.addInitScript(() => {
+        const target = window as Window & { closeColabSockets?: () => void };
+        const sockets = new Set<WebSocket>();
+        window.WebSocket = new Proxy(WebSocket, {
+          construct: (original, args: ConstructorParameters<typeof WebSocket>) => {
+            const socket = new original(...args);
+            sockets.add(socket);
+            socket.addEventListener('close', () => sockets.delete(socket), { once: true });
+            return socket;
+          },
+        });
+        target.closeColabSockets = () => {
+          for (const socket of sockets)
+            if (socket.readyState === WebSocket.OPEN) socket.close(1000);
+        };
+      });
+      context.on('page', (page) => {
+        page.on('websocket', (socket) => {
+          let round: (typeof rounds)[number] | undefined;
+          socket.on('framesent', ({ payload }) => {
+            if (typeof payload !== 'string') return;
+            const value = JSON.parse(payload);
+            if (value.type !== 'hello' || !Array.isArray(value.cursors)) return;
+            round = { page: value.page, cursors: value.cursors, entries: 0, done: false };
+            rounds.push(round);
+          });
+          socket.on('framereceived', ({ payload }) => {
+            if (!round || typeof payload !== 'string') return;
+            const value = JSON.parse(payload);
+            if (value.type !== 'catchup') return;
+            round.entries += value.streams.length;
+            round.done = !value.more;
+          });
+        });
+      });
+    });
+    const reads = () => rounds.filter((round) => round.page === s.created.pageId && round.done);
+    expect(reads()).toHaveLength(1);
+    const initial = reads()[0]!;
+    expect(initial.cursors).toEqual([]);
+    expect(initial.entries).toBeGreaterThan(0);
+
+    for (const edit of [false, true]) {
+      await s.browser.context.setOffline(true);
+      await s.page.evaluate(() =>
+        (window as Window & { closeColabSockets?: () => void }).closeColabSockets?.(),
+      );
+      await expect(s.page.locator('.status')).toContainText('Reconnecting…', { timeout: 30_000 });
+      if (edit)
+        run(
+          world,
+          world.binaries.colab,
+          patchArgs(world, s.created.pageId, ['--file', '-', '--json']),
+          '<h1 id="source">While offline</h1>',
+        );
+      await s.browser.context.setOffline(false);
+      await expect(s.page.locator('.status.live .status-label')).toHaveText('Live', {
+        timeout: 30_000,
+      });
+      await expect(s.page.frameLocator('iframe').locator('#source')).toHaveText(
+        edit ? 'While offline' : 'Before',
+      );
+      const resumed = reads().at(-1)!;
+      expect(reads()).toHaveLength(edit ? 3 : 2);
+      expect(resumed.cursors.length).toBeGreaterThan(0);
+      expect(resumed.entries).toBe(edit ? 1 : 0);
+    }
+    expect(s.navigations).toEqual([]);
+    await s.page.reload();
+    await expect(s.page.frameLocator('iframe').locator('#source')).toHaveText('While offline');
+    expect(reads().at(-1)!.cursors).toEqual([]);
+  });
+});
+
 // Remote's public detached-session grace is 60 seconds, with one-second maintenance.
 const detachedGraceMs = 60_000;
 
