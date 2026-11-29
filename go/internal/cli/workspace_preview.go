@@ -122,17 +122,8 @@ func (app application) runWorkspacePreview(ctx context.Context, root home.Root, 
 		name = &selector
 	}
 	document, err := workspace.Acquire(root, socket, selector, "")
-	switch {
-	case errors.Is(err, workspace.ErrInvalidSelector):
-		return bindingFailure("USAGE_ERROR", err.Error(), 2)
-	case errors.Is(err, os.ErrNotExist):
-		const message = "The selected workspace snapshot was not found."
-		if name != nil {
-			return bindingFailure("WORKSPACE_SNAPSHOT_NOT_FOUND", message, 3)
-		}
-		return bindingFailure("WORKSPACE_PLAN_UNAVAILABLE", message, 1)
-	case err != nil:
-		return bindingFailure("WORKSPACE_PLAN_UNAVAILABLE", "Workspace snapshot unavailable: "+err.Error(), 1)
+	if err != nil {
+		return workspaceSnapshotFailure(err, "WORKSPACE_PLAN_UNAVAILABLE", name == nil)
 	}
 
 	hostCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)

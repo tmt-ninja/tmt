@@ -682,7 +682,13 @@ both runtimes after receiving sync was added.
   checksum, float projection, metadata and geometry refusals. The private
   main-Rust publication test compares the CLI preview JSON, human detail and
   absence of newly created database sidecars. Built-in and implicit preview and
-  inventory, publication and restore remain open.
+  inventory, publication and restore remain open. Explicit-socket `workspace save`
+  copies the exact latest bytes into a private immutable name. `workspace rm`
+  removes only the validated named snapshot for that socket. Their unit tests
+  map to native `named_copy_is_exact_private_and_independent_of_automatic_latest`
+  and `cap_and_nonblocking_lock_serialize_competing_saves_without_partial_files`.
+  The main-Rust fixture compares save and rm JSON and verifies that removal
+  preserves the latest bytes and the neighboring named snapshot.
 - [ ] Port Go guide reference topics in native order. Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.

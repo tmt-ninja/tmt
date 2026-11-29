@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -22,6 +21,11 @@ func registerWorkspaceGrammar() {
 	list := command.child("ls")
 	list.aliases = []string{"list"}
 	list.options = []string{"socket"}
+	for _, name := range []string{"save", "rm"} {
+		cmd := command.child(name)
+		cmd.options = []string{"socket"}
+		cmd.operands = []operandSpec{required("name")}
+	}
 }
 
 type workspaceInventory struct {
@@ -64,11 +68,8 @@ func runWorkspaceInventory(root home.Root, inv invocation) output.Report {
 		return bindingFailure("USAGE_ERROR", "--socket requires an absolute tmux socket path.", 1)
 	}
 	entries, err := workspace.Inventory(root, socket)
-	if errors.Is(err, workspace.ErrSnapshotLimit) {
-		return bindingFailure("WORKSPACE_SNAPSHOT_LIMIT", err.Error(), 1)
-	}
 	if err != nil {
-		return bindingFailure("WORKSPACE_LIST_UNAVAILABLE", "Workspace snapshot unavailable: "+err.Error(), 1)
+		return workspaceSnapshotFailure(err, "WORKSPACE_LIST_UNAVAILABLE", false)
 	}
 	return workspaceInventory{Version: 1, Host: "tmux", Socket: socket, Snapshots: entries}
 }

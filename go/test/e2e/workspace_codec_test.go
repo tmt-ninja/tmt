@@ -228,4 +228,47 @@ func TestWorkspaceCodecRoundTripsMainRustPublication(t *testing.T) {
 			t.Fatalf("preview created a fixture database sidecar %s: %v", sidecar, err)
 		}
 	}
+	// Native save copies the current latest bytes verbatim despite the index.
+	// Removing that name preserves both the previously saved alpha and latest.
+	namedBytes := append(bytes.Clone(rust.Bytes), '\n')
+	for _, dir := range []string{rustStore, store} {
+		if err := os.WriteFile(filepath.Join(dir, "latest.json"), namedBytes, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	compareNamed := func(command string) {
+		t.Helper()
+		arguments := []string{"workspace", command, "--socket", server.Socket, "exact", "--json"}
+		nativeJSON, goJSON := call("", arguments...), runGo(arguments...)
+		var want, got map[string]any
+		if err := json.Unmarshal(nativeJSON, &want); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(goJSON, &got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s JSON differs\nnative: %s\nGo: %s", command, nativeJSON, goJSON)
+		}
+	}
+	compareNamed("save")
+	for _, dir := range []string{rustStore, store} {
+		got, err := os.ReadFile(filepath.Join(dir, "saved-exact.json"))
+		if err != nil || !bytes.Equal(got, namedBytes) {
+			t.Fatalf("save did not preserve exact bytes: %v", err)
+		}
+	}
+	compareNamed("rm")
+	for _, dir := range []string{rustStore, store} {
+		if _, err := os.Lstat(filepath.Join(dir, "saved-exact.json")); !os.IsNotExist(err) {
+			t.Fatalf("rm left the selected entry: %v", err)
+		}
+		for file, want := range map[string][]byte{"latest.json": namedBytes, "saved-alpha.json": rust.Bytes} {
+			got, err := os.ReadFile(filepath.Join(dir, file))
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("rm changed %s: %v", file, err)
+			}
+		}
+	}
+
 }

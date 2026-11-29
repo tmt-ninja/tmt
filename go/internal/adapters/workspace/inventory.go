@@ -97,7 +97,7 @@ func manualNames(store *os.File) ([]string, error) {
 			return nil, errors.New("Snapshot names require 1–64 lowercase ASCII letters, digits, underscores or hyphens, starting with a letter or digit; latest is reserved.")
 		}
 		names = append(names, name)
-		if len(names) > 16 {
+		if len(names) > maxNamedSnapshots {
 			return nil, ErrSnapshotLimit
 		}
 	}

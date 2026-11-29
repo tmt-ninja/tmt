@@ -91,11 +91,15 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 	switch invocation.path[0] {
 	case "workspace":
-		if len(invocation.path) == 2 && invocation.path[1] == "show" && invocation.has("socket") {
-			return publish(stdout, stderr, app.runWorkspacePreview(ctx, root, invocation), invocation.json)
-		}
-		if len(invocation.path) == 2 && invocation.path[1] == "ls" && invocation.has("socket") {
-			return publish(stdout, stderr, runWorkspaceInventory(root, invocation), invocation.json)
+		if len(invocation.path) == 2 && invocation.has("socket") {
+			switch invocation.path[1] {
+			case "show":
+				return publish(stdout, stderr, app.runWorkspacePreview(ctx, root, invocation), invocation.json)
+			case "ls":
+				return publish(stdout, stderr, runWorkspaceInventory(root, invocation), invocation.json)
+			case "save", "rm":
+				return publish(stdout, stderr, runWorkspaceNamed(root, invocation), invocation.json)
+			}
 		}
 	case "tick":
 		if len(invocation.path) == 2 && invocation.path[1] == "status" {
