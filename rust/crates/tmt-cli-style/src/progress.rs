@@ -65,19 +65,15 @@ pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦"
 /// How long each spinner frame shows.
 pub const SPINNER_TICK: Duration = Duration::from_millis(80);
 
+/// One product's four rows. It knows nothing about the screen: [`Live`] owns
+/// where the rows go and how a later frame replaces them.
 pub struct Progress {
     title: String,
     rows: [Row; 3],
-    live: bool,
-    drawn: bool,
-    /// The caller's spinner frame; without one the running mark stays still.
-    frame: Option<usize>,
 }
 
 impl Progress {
-    /// `live` permits replacement of this component's own four lines. Pass false
-    /// for pipes, dumb terminals and static captures, regardless of color.
-    pub fn new(title: &str, live: bool) -> Self {
+    pub fn new(title: &str) -> Self {
         Self {
             title: escape(title),
             rows: std::array::from_fn(|_| Row {
@@ -85,21 +81,21 @@ impl Progress {
                 transfer: None,
                 detail: String::new(),
             }),
-            live,
-            drawn: false,
-            frame: None,
         }
-    }
-
-    /// Selects the running mark's spinner frame. The caller owns the clock and decides
-    /// whether this output may animate at all.
-    pub fn frame(&mut self, frame: usize) {
-        self.frame = Some(frame % SPINNER.len());
     }
 
     /// Whether a step is still running, so a spinner has something to turn for.
     pub fn running(&self) -> bool {
         self.rows.iter().any(|row| row.state == State::Running)
+    }
+
+    /// Whether this block is in its final form: it failed, or activation ended.
+    pub fn finished(&self) -> bool {
+        self.rows.iter().any(|row| row.state == State::Failed)
+            || matches!(
+                self.rows[Step::Activate.index()].state,
+                State::Done | State::Warning
+            )
     }
 
     pub fn title(&mut self, title: &str) {
@@ -114,16 +110,27 @@ impl Progress {
         };
     }
 
-    pub fn write(&mut self, out: &mut impl Write, terminal: Terminal) -> io::Result<()> {
-        if self.live && self.drawn {
-            write!(out, "\x1b[4A")?;
-        }
-        self.line(out, terminal, &self.title, Token::Title)?;
+    /// Writes the four rows once, with no cursor movement: a still capture.
+    pub fn write(&self, out: &mut impl Write, terminal: Terminal) -> io::Result<()> {
+        let mut rows = Vec::new();
+        self.render(&mut rows, terminal, None, false)?;
+        out.write_all(&rows)?;
+        out.flush()
+    }
+
+    fn render(
+        &self,
+        out: &mut Vec<u8>,
+        terminal: Terminal,
+        frame: Option<usize>,
+        live: bool,
+    ) -> io::Result<()> {
+        line(out, terminal, live, &self.title, Token::Title)?;
         for step in [Step::Download, Step::Verify, Step::Activate] {
             let row = &self.rows[step.index()];
             let (mark, token) = match row.state {
                 State::Waiting => ("·", Token::Dim),
-                State::Running => (self.frame.map_or("⠹", |f| SPINNER[f]), Token::Accent),
+                State::Running => (frame.map_or("⠹", |f| SPINNER[f]), Token::Accent),
                 State::Done => (Mark::Done.symbol(), Mark::Done.token()),
                 State::Failed => (Mark::Failed.symbol(), Mark::Failed.token()),
                 State::Warning => (Mark::Warning.symbol(), Mark::Warning.token()),
@@ -159,64 +166,213 @@ impl Progress {
                 row.detail.clone()
             };
             let text = format!("{mark} {:12} {detail}", step.label());
-            self.line(out, terminal, &text, token)?;
+            line(out, terminal, live, &text, token)?;
         }
-        self.drawn = true;
+        Ok(())
+    }
+}
+
+fn line(
+    out: &mut Vec<u8>,
+    terminal: Terminal,
+    live: bool,
+    text: &str,
+    token: Token,
+) -> io::Result<()> {
+    if live {
+        write!(out, "\r\x1b[2K")?;
+    }
+    let text = match terminal.width {
+        Some(width) => grid::fit(
+            text,
+            usize::from(width).saturating_sub(2),
+            grid::Align::Left,
+            grid::Truncate::End,
+        ),
+        None => text.to_owned(),
+    };
+    let text = text.trim_end();
+    write!(out, "  ")?;
+    if token == Token::Title {
+        write!(out, "{}", terminal.paint(token, text))?;
+    } else if let Some((mark, rest)) = text.split_once(' ') {
+        write!(out, "{} ", terminal.paint(token, mark))?;
+        if let Some((label, detail)) = rest.split_once("  ") {
+            write!(out, "{label}  ")?;
+            // Only marks and completed transfer cells carry status color;
+            // labels stay neutral and supporting details stay muted.
+            let mut remaining = detail;
+            while let Some(ch) = remaining
+                .chars()
+                .next()
+                .filter(|ch| ch.is_whitespace() || matches!(ch, '━' | '─'))
+            {
+                let role = if ch == '━' {
+                    Token::Accent
+                } else {
+                    Token::Dim
+                };
+                write!(out, "{}", terminal.paint(role, &ch.to_string()))?;
+                remaining = &remaining[ch.len_utf8()..];
+            }
+            write!(out, "{}", terminal.paint(Token::Dim, remaining))?;
+        } else {
+            write!(out, "{rest}")?;
+        }
+    } else {
+        write!(out, "{}", terminal.paint(token, text))?;
+    }
+    writeln!(out)
+}
+
+/// The rows of a live frame are one line each.
+const BLOCK_LINES: usize = 4;
+/// Synchronized output: a terminal that supports it shows each frame at once;
+/// others ignore it.
+const SYNC_START: &[u8] = b"\x1b[?2026h";
+const SYNC_END: &[u8] = b"\x1b[?2026l";
+/// Autowrap is off only while the rows draw, so later text wraps as usual.
+const WRAP_OFF: &[u8] = b"\x1b[?7l";
+const WRAP_ON: &[u8] = b"\x1b[?7h";
+
+/// The one owner of a screen's progress blocks, drawn in the order they were added.
+///
+/// A live frame moves up exactly the lines this screen last drew and replaces
+/// every block still in progress. Autowrap is off inside a frame, so a row the
+/// terminal draws wider than measured (East Asian ambiguous-width glyphs, for
+/// example) is clipped at the margin instead of wrapping onto another block's row.
+/// A frame that would look the same is not written. Once the leading blocks are
+/// final they leave the live region: they stay printed as they are and are never
+/// redrawn.
+///
+/// Without `live` (pipes, dumb terminals, captures) each block is written whole,
+/// with no escapes, whenever it changed.
+pub struct Live {
+    blocks: Vec<Progress>,
+    live: bool,
+    /// Blocks before this index are printed in their final form.
+    settled: usize,
+    /// Each live block's bytes as last written.
+    written: Vec<Vec<u8>>,
+    /// The caller's spinner frame; without one the running mark stays still.
+    frame: Option<usize>,
+}
+
+impl Live {
+    /// `live` permits replacing this screen's own lines. Pass false for pipes,
+    /// dumb terminals and static captures, regardless of color.
+    pub fn new(live: bool) -> Self {
+        Self {
+            blocks: Vec::new(),
+            live,
+            settled: 0,
+            written: Vec::new(),
+            frame: None,
+        }
+    }
+
+    /// Adds a block below the others and returns its index.
+    pub fn add(&mut self, title: &str) -> usize {
+        self.blocks.push(Progress::new(title));
+        self.blocks.len() - 1
+    }
+
+    pub fn block(&mut self, index: usize) -> &mut Progress {
+        &mut self.blocks[index]
+    }
+
+    /// Selects the running mark's spinner frame. The caller owns the clock and decides
+    /// whether this output may animate at all.
+    pub fn frame(&mut self, frame: usize) {
+        self.frame = Some(frame % SPINNER.len());
+    }
+
+    /// Whether any block that has not finished still runs a step.
+    pub fn running(&self) -> bool {
+        self.blocks
+            .iter()
+            .any(|block| block.running() && !block.finished())
+    }
+
+    /// Writes one block once as the next frame would show it, with no escapes:
+    /// a still capture.
+    pub fn capture(
+        &self,
+        index: usize,
+        out: &mut impl Write,
+        terminal: Terminal,
+    ) -> io::Result<()> {
+        let mut rows = Vec::new();
+        self.blocks[index].render(&mut rows, terminal, self.frame, false)?;
+        out.write_all(&rows)?;
         out.flush()
     }
 
-    fn line(
-        &self,
+    /// The lines the live region now holds on screen.
+    fn drawn(&self) -> usize {
+        self.written.len() * BLOCK_LINES
+    }
+
+    pub fn write(&mut self, out: &mut impl Write, terminal: Terminal) -> io::Result<()> {
+        self.repaint(out, terminal, None)
+    }
+
+    /// Prints a line above the live region and redraws the region under it in the
+    /// same frame, so output during progress never lands on a block's rows. The
+    /// line keeps autowrap: a long one wraps and the region moves down with it.
+    pub fn note(&mut self, out: &mut impl Write, terminal: Terminal, text: &str) -> io::Result<()> {
+        self.repaint(out, terminal, Some(&escape(text)))
+    }
+
+    fn repaint(
+        &mut self,
         out: &mut impl Write,
         terminal: Terminal,
-        text: &str,
-        token: Token,
+        note: Option<&str>,
     ) -> io::Result<()> {
-        if self.live {
-            write!(out, "\r\x1b[2K")?;
+        let mut frames = Vec::with_capacity(self.blocks.len() - self.settled);
+        for block in &self.blocks[self.settled..] {
+            let mut rows = Vec::new();
+            block.render(&mut rows, terminal, self.frame, self.live)?;
+            frames.push(rows);
         }
-        let text = match terminal.width {
-            Some(width) => grid::fit(
-                text,
-                usize::from(width).saturating_sub(2),
-                grid::Align::Left,
-                grid::Truncate::End,
-            ),
-            None => text.to_owned(),
-        };
-        let text = text.trim_end();
-        write!(out, "  ")?;
-        if token == Token::Title {
-            write!(out, "{}", terminal.paint(token, text))?;
-        } else if let Some((mark, rest)) = text.split_once(' ') {
-            write!(out, "{} ", terminal.paint(token, mark))?;
-            if let Some((label, detail)) = rest.split_once("  ") {
-                write!(out, "{label}  ")?;
-                // Only marks and completed transfer cells carry status color;
-                // labels stay neutral and supporting details stay muted.
-                let mut remaining = detail;
-                while let Some(ch) = remaining
-                    .chars()
-                    .next()
-                    .filter(|ch| ch.is_whitespace() || matches!(ch, '━' | '─'))
-                {
-                    let role = if ch == '━' {
-                        Token::Accent
-                    } else {
-                        Token::Dim
-                    };
-                    write!(out, "{}", terminal.paint(role, &ch.to_string()))?;
-                    remaining = &remaining[ch.len_utf8()..];
+        if self.live {
+            if note.is_some() || frames != self.written {
+                let mut bytes = SYNC_START.to_vec();
+                if self.drawn() > 0 {
+                    write!(bytes, "\x1b[{}A", self.drawn())?;
                 }
-                write!(out, "{}", terminal.paint(Token::Dim, remaining))?;
-            } else {
-                write!(out, "{rest}")?;
+                if let Some(note) = note {
+                    // Clear the old region first: a wrapped note leaves no stale cells.
+                    write!(bytes, "\r\x1b[J{note}\n")?;
+                }
+                bytes.extend_from_slice(WRAP_OFF);
+                bytes.extend(frames.concat());
+                bytes.extend_from_slice(WRAP_ON);
+                bytes.extend_from_slice(SYNC_END);
+                out.write_all(&bytes)?;
+                self.written = frames;
             }
         } else {
-            write!(out, "{}", terminal.paint(token, text))?;
+            if let Some(note) = note {
+                writeln!(out, "{note}")?;
+            }
+            for (index, rows) in frames.iter().enumerate() {
+                if self.written.get(index) != Some(rows) {
+                    out.write_all(rows)?;
+                }
+            }
+            self.written = frames;
         }
-
-        writeln!(out)
+        while self
+            .blocks
+            .get(self.settled)
+            .is_some_and(Progress::finished)
+        {
+            self.settled += 1;
+            self.written.remove(0);
+        }
+        out.flush()
     }
 }
 
@@ -248,7 +404,7 @@ mod tests {
     use super::*;
     #[test]
     fn complete_progress_matches_the_three_step_screen() {
-        let mut progress = Progress::new("Installing example 0.1.0-alpha.2", false);
+        let mut progress = Progress::new("Installing example 0.1.0-alpha.2");
         progress.update(StepProgress {
             step: Step::Download,
             state: State::Done,
@@ -286,7 +442,7 @@ mod tests {
 
     #[test]
     fn real_counts_unknown_totals_and_plain_output_remain_truthful() {
-        let mut progress = Progress::new("Installing example", false);
+        let mut progress = Progress::new("Installing example");
         progress.update(StepProgress {
             step: Step::Download,
             state: State::Running,
@@ -322,7 +478,7 @@ mod tests {
     }
     #[test]
     fn narrow_rows_fit_and_untrusted_details_cannot_control_the_terminal() {
-        let mut progress = Progress::new("Installing\x1b[2J", false);
+        let mut progress = Progress::new("Installing\x1b[2J");
         progress.update(StepProgress {
             step: Step::Activate,
             state: State::Warning,
@@ -347,15 +503,129 @@ mod tests {
                 .all(|line| unicode_width::UnicodeWidthStr::width(line) <= 26)
         );
     }
+    fn running(live: &mut Live, index: usize) {
+        live.block(index).update(StepProgress {
+            step: Step::Verify,
+            state: State::Running,
+            transfer: None,
+            detail: "checking",
+        });
+    }
+
+    fn settle(live: &mut Live, index: usize) {
+        live.block(index).update(StepProgress {
+            step: Step::Activate,
+            state: State::Done,
+            transfer: None,
+            detail: "ready",
+        });
+    }
+
+    fn count(haystack: &[u8], needle: &[u8]) -> usize {
+        haystack
+            .windows(needle.len())
+            .filter(|w| *w == needle)
+            .count()
+    }
+
     #[test]
-    fn live_repaint_replaces_only_its_own_rows_even_without_color() {
-        let mut progress = Progress::new("Installing example", true);
+    fn live_repaint_moves_up_exactly_the_lines_it_drew_even_without_color() {
+        let mut live = Live::new(true);
+        let first = live.add("Upgrading ops");
+        running(&mut live, first);
         let mut output = Vec::new();
-        progress.write(&mut output, Terminal::PLAIN).unwrap();
-        let first = output.len();
-        progress.write(&mut output, Terminal::PLAIN).unwrap();
-        assert!(output[first..].starts_with(b"\x1b[4A"));
-        assert!(!output[..first].windows(4).any(|part| part == b"\x1b[4A"));
+        live.write(&mut output, Terminal::PLAIN).unwrap();
+        // The first frame moves nowhere.
+        assert!(
+            output.starts_with(b"\x1b[?2026h\x1b[?7l\r\x1b[2K"),
+            "{output:?}"
+        );
+        let second = live.add("Upgrading digest");
+        running(&mut live, second);
+        live.frame(1);
+        let mark = output.len();
+        live.write(&mut output, Terminal::PLAIN).unwrap();
+        // One frame for both blocks: up over the four lines drawn, then eight rows.
+        let frame = &output[mark..];
+        assert!(
+            frame.starts_with(b"\x1b[?2026h\x1b[4A\x1b[?7l"),
+            "{frame:?}"
+        );
+        assert!(frame.ends_with(b"\x1b[?7h\x1b[?2026l"));
+        assert_eq!(count(frame, b"\r\x1b[2K"), 8);
+        settle(&mut live, first);
+        let mark = output.len();
+        live.write(&mut output, Terminal::PLAIN).unwrap();
+        assert!(output[mark..].starts_with(b"\x1b[?2026h\x1b[8A"));
+        // The settled block left the region: only the second one is replaced now.
+        live.frame(2);
+        let mark = output.len();
+        live.write(&mut output, Terminal::PLAIN).unwrap();
+        assert!(output[mark..].starts_with(b"\x1b[?2026h\x1b[4A"));
+        assert_eq!(count(&output[mark..], b"\r\x1b[2K"), 4);
+        assert!(!String::from_utf8_lossy(&output[mark..]).contains("ops"));
+    }
+
+    #[test]
+    fn an_unchanged_frame_writes_nothing_and_plain_output_writes_each_change_once() {
+        let mut live = Live::new(true);
+        let index = live.add("Upgrading ops");
+        running(&mut live, index);
+        let mut output = Vec::new();
+        live.write(&mut output, Terminal::PLAIN).unwrap();
+        let mark = output.len();
+        live.write(&mut output, Terminal::PLAIN).unwrap();
+        assert_eq!(output.len(), mark, "the same frame is not written again");
+
+        let mut plain = Live::new(false);
+        let first = plain.add("Upgrading ops");
+        let second = plain.add("Upgrading digest");
+        running(&mut plain, first);
+        let mut output = Vec::new();
+        plain.write(&mut output, Terminal::PLAIN).unwrap();
+        running(&mut plain, second);
+        plain.write(&mut output, Terminal::PLAIN).unwrap();
+        plain.write(&mut output, Terminal::PLAIN).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(!text.contains('\x1b'));
+        assert_eq!(text.matches("Upgrading ops").count(), 1);
+        assert_eq!(text.matches("Upgrading digest").count(), 2);
+    }
+
+    #[test]
+    fn a_note_prints_above_the_region_and_redraws_it_in_one_frame() {
+        let mut live = Live::new(true);
+        let first = live.add("Upgrading ops");
+        let second = live.add("Upgrading digest");
+        running(&mut live, first);
+        running(&mut live, second);
+        let mut output = Vec::new();
+        live.write(&mut output, Terminal::PLAIN).unwrap();
+        let mark = output.len();
+        live.note(&mut output, Terminal::PLAIN, "warning: \x1b[2Jskills")
+            .unwrap();
+        let frame = &output[mark..];
+        assert!(
+            frame.starts_with(b"\x1b[?2026h\x1b[8A\r\x1b[Jwarning: "),
+            "{frame:?}"
+        );
+        assert!(
+            !frame.windows(4).any(|w| w == b"\x1b[2J"),
+            "the note is escaped"
+        );
+        assert_eq!(count(frame, b"\x1b[?2026"), 2, "one synchronized frame");
+        assert_eq!(count(frame, b"\r\x1b[2K"), 8);
+        // The next repaint moves up over the region only, never over the note.
+        live.frame(3);
+        let mark = output.len();
+        live.write(&mut output, Terminal::PLAIN).unwrap();
+        assert!(output[mark..].starts_with(b"\x1b[?2026h\x1b[8A"));
+
+        let mut plain = Live::new(false);
+        plain.add("Upgrading ops");
+        let mut output = Vec::new();
+        plain.note(&mut output, Terminal::PLAIN, "warning").unwrap();
+        assert!(String::from_utf8(output).unwrap().starts_with("warning\n"));
     }
 
     #[test]

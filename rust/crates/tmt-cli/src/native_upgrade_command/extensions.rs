@@ -282,17 +282,14 @@ fn observed_child(
     interrupt: Option<&tmt_adapters::interrupt::Interrupt>,
 ) -> io::Result<(Vec<u8>, bool)> {
     let mut decoder = crate::native_progress::child::Decoder::default();
+    let screen = crate::native_progress::Screen::new(tmt_cli_style::Interaction::detect(mode.json));
     let mut presentations = BTreeMap::new();
     let mut observe =
         |product: native_install::Product,
          event: crate::native_progress::child::UpgradeProgress| {
-            let presentation = presentations.entry(product.as_str()).or_insert_with(|| {
-                crate::native_progress::InstallProgress::new(
-                    "Upgrading",
-                    product,
-                    tmt_cli_style::Interaction::detect(mode.json),
-                )
-            });
+            let presentation = presentations
+                .entry(product.as_str())
+                .or_insert_with(|| screen.product("Upgrading", product));
             event.present(presentation);
         };
     let result = invoke(
@@ -304,6 +301,9 @@ fn observed_child(
         ChildWait { budget, interrupt },
         &mut |bytes| decoder.feed(bytes, &mut observe),
     );
+    // The screen closes with the child: nothing redraws once later output starts.
+    drop(presentations);
+    drop(screen);
     let (output, failed) = completed(result)?;
     if !decoder.complete() {
         return Err(invalid_report());

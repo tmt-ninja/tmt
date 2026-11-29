@@ -534,6 +534,14 @@ Only live data and progress move: the token meter, the trend sparkline, the load
 `reduced_motion`, live marks update in place without stepping animations. A
 refresh repaints in place and never scrolls or flashes the view.
 
+Command-line step progress has one live region per run (`progress::Live`). Each
+frame redraws every unfinished block at once: it moves up exactly the lines it
+drew, is synchronized (`?2026`), and turns autowrap off while rows draw, so a row
+a terminal draws wider than measured (ambiguous-width glyphs) is clipped instead
+of wrapping onto another block. An unchanged frame is not written. A finished
+block leaves the region and is never redrawn. Output during progress prints
+above the region through it.
+
 ### Narrow widths
 
 The full layout is designed for 80 columns and wider.

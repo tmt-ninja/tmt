@@ -142,6 +142,7 @@ fn run_with_interrupt(
         }
     }
     let mut decoder = crate::native_progress::child::Decoder::default();
+    let screen = crate::native_progress::Screen::new(tmt_cli_style::Interaction::detect(mode.json));
     let mut presentations = BTreeMap::new();
     let mut observe =
         |product: native_install::Product,
@@ -155,13 +156,9 @@ fn run_with_interrupt(
             } else {
                 "Upgrading"
             };
-            let progress = presentations.entry(product.as_str()).or_insert_with(|| {
-                crate::native_progress::InstallProgress::new(
-                    verb,
-                    product,
-                    tmt_cli_style::Interaction::detect(mode.json),
-                )
-            });
+            let progress = presentations
+                .entry(product.as_str())
+                .or_insert_with(|| screen.product(verb, product));
             event.present(progress);
         };
     let result = extensions::invoke_complete(
@@ -173,6 +170,9 @@ fn run_with_interrupt(
         extensions::ChildWait { budget, interrupt },
         &mut |bytes| decoder.feed(bytes, &mut observe),
     );
+    // The screen closes with the child: nothing redraws once later output starts.
+    drop(presentations);
+    drop(screen);
     let (output, status) = match result {
         Ok(output) => (output, 0),
         Err(mut error)
