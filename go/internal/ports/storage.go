@@ -135,7 +135,8 @@ type LaunchAdmission struct {
 	ObservedAtMs uint64
 	// LeaseSession is the verified Codex lease thread. Empty means no lease evidence.
 	LeaseSession string
-	// Channel changes the selected Codex preference when present. Nil preserves it.
+	// Channel changes the selected preference when present. Nil preserves it.
+	// Fresh Claude true requires verified foreground enrollment rather than a lease session.
 	Channel *bool
 }
 

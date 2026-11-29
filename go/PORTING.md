@@ -176,6 +176,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     The CLI plan, preflight and thread argv assertions are in
     `TestResumeUsesExactSnapshotThroughPrivateBinding`.
     Claude composition and explicit channel overrides remain open.
+    Pending-resume channel preference writes still need a successor-fence
+    contract. Fresh Claude admission reuses the existing preference write.
+    `TestFreshClaudeChannelChoicePreservesVerifiedStartup` maps native
+    `run_command/admission.rs` choice persistence and startup ownership.
 - [x] GO1-18: Exact send-now release, guarded claim and settlement.
 - [ ] GO1-19: Reply and timeout notice production.
 - [x] GO1-20: Selected Digest checklist snapshot and summary-only counts after settlement.

@@ -358,3 +358,100 @@ func TestLaunchAdmissionChannelKeepsOtherDriverResumeState(t *testing.T) {
 		t.Fatalf("lost the previous driver's exact preference: %q %t, %v", prior, priorChannel, err)
 	}
 }
+
+func TestFreshClaudeChannelChoicePreservesVerifiedStartup(t *testing.T) {
+	parallelStorageFixture(t)
+	// Native run_command/admission.rs publishes the selected channel under
+	// the launch fence and learns the session only from provider evidence.
+	for _, tc := range []struct {
+		name    string
+		channel bool
+		staged  bool
+	}{
+		{"staged opt in", true, true},
+		{"late opt in", true, false},
+		{"staged opt out", false, true},
+		{"late opt out", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			intent := ports.LaunchIntent{Expected: binding, Driver: core.DriverClaude, CreatedAtMs: 2500, ExpiresAtMs: 3000,
+				Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "claude-channel-owner"}}
+			attempt := ports.LaunchAdmission{Intent: intent, Runtime: core.ProcessIncarnation{PID: 602, StartIdentity: "claude-channel-child"},
+				ObservedAtMs: 2700, Channel: &tc.channel}
+			event := ports.LaunchActivityObservation{Expected: binding, Owner: intent.Owner, Runtime: attempt.Runtime,
+				ProviderSession: savedResumeSession, Transition: core.LaunchTransitionStarted,
+				InitialIdle: true, ObservedAtMs: 2600}
+			refuse := func(invalid ports.LaunchAdmission) {
+				t.Helper()
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					r := tx.(records)
+					var before, after int64
+					if err := r.one("SELECT total_changes()").Scan(&before); err != nil {
+						return err
+					}
+					got, err := tx.Bindings().AdmitLaunch(invalid)
+					if err != nil || got != nil {
+						t.Fatalf("refused Claude admission = %+v, %v", got, err)
+					}
+					if err := r.one("SELECT total_changes()").Scan(&after); err != nil {
+						return err
+					}
+					if before != after {
+						t.Fatalf("refused Claude admission changed rows: %d -> %d", before, after)
+					}
+					return nil
+				})
+			}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				repo := tx.Bindings()
+				ok, err := repo.CreateLaunchIntent(intent)
+				requireBindingChange(t, ok, err, true)
+				if tc.staged {
+					ok, err = repo.ObserveLaunchActivity(event)
+					requireBindingChange(t, ok, err, true)
+				}
+				return nil
+			})
+			invalidLease := attempt
+			invalidLease.LeaseSession = savedResumeSession
+			refuse(invalidLease)
+			wrongOwner := attempt
+			wrongOwner.Intent.Owner.StartIdentity = "other-owner"
+			refuse(wrongOwner)
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel)
+				VALUES(?,'codex',0)`, bindingOwnerID)
+			refuse(attempt)
+			editResumeFixture(t, store, "DELETE FROM identity_session_preferences WHERE identity_id=?", bindingOwnerID)
+
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				repo := tx.Bindings()
+				got, err := repo.AdmitLaunch(attempt)
+				if err != nil || got == nil || got.Session.RuntimeState != "running" ||
+					(got.Session.ProviderSessionID != nil) != tc.staged ||
+					tc.staged && *got.Session.ProviderSessionID != savedResumeSession {
+					t.Fatalf("fresh Claude admission = %+v, %v", got, err)
+				}
+				var channel bool
+				r := tx.(records)
+				err = r.one("SELECT channel FROM identity_session_preferences WHERE identity_id=?", bindingOwnerID).Scan(&channel)
+				if err != nil || channel != tc.channel {
+					t.Fatalf("fresh Claude channel = %t, %v", channel, err)
+				}
+				if !tc.staged {
+					event.Expected, event.ObservedAtMs = *got, 2800
+					ok, err := repo.ObserveLaunchActivity(event)
+					requireBindingChange(t, ok, err, true)
+				}
+				return nil
+			})
+			current := resumeFixtureSnapshot(t, store, bindingOwnerID)
+			if current.Selected == nil || current.Selected.Driver != core.DriverClaude ||
+				current.Selected.ProviderSession != savedResumeSession ||
+				current.Selected.Channel == nil || *current.Selected.Channel != tc.channel {
+				t.Fatalf("Claude startup lost its session or channel preference: %+v", current.Selected)
+			}
+		})
+	}
+}

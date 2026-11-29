@@ -209,6 +209,9 @@ func validLaunchChannel(admission ports.LaunchAdmission) bool {
 	if lease == "" && admission.Channel == nil {
 		return true
 	}
+	if admission.Intent.Driver == core.DriverClaude {
+		return lease == "" && admission.Intent.Resume == nil
+	}
 	return admission.Intent.Driver == core.DriverCodex &&
 		(lease == "" || core.ValidUUID(lease) && lease != "00000000-0000-0000-0000-000000000000") &&
 		(admission.Channel == nil || !*admission.Channel || lease != "")
