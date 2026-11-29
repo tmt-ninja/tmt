@@ -126,6 +126,7 @@ pub struct Door {
 #[derive(Clone)]
 pub struct StatusViews {
     pub objects: ObjectReadiness,
+    pub diagnostics: Arc<crate::diagnostics::Diagnostics>,
     pub layers: Arc<dyn FirestoreEvidenceSource>,
     pub restart: Option<RestartView>,
     /// Explicit internal native-carrier activation, separate from observations.
@@ -136,6 +137,7 @@ impl Default for StatusViews {
     fn default() -> Self {
         Self {
             objects: ObjectReadiness::default(),
+            diagnostics: Arc::default(),
             layers: Arc::new(NotConfigured),
             restart: None,
             native: None,
@@ -546,6 +548,16 @@ fn session(
                 json!({"activated":true,"version":3,"generation":reply.generation,"project":reply.project}),
             )
         })()),
+        Some("diagnostics") => Some((|| {
+            let since_ms = request["sinceMs"]
+                .as_u64()
+                .filter(|ms| (1..=crate::diagnostics::MAX_WINDOW_MS).contains(ms))
+                .ok_or_else(crate::operations::invalid)?;
+            if request != json!({"op":"diagnostics","sinceMs":since_ms}) {
+                return Err(crate::operations::invalid());
+            }
+            Ok(door.views.diagnostics.snapshot(since_ms))
+        })()),
         Some("status") if request == json!({"op":"status"}) => Some(Ok(json!({
             "running":true, "origin":door.door.origin, "path":door.door.prefix,
         }))),
@@ -932,6 +944,15 @@ fn socket_path(remote_directory: &Path) -> Result<PathBuf, RemoteError> {
         ));
     }
     Ok(path)
+}
+
+/// Export local observations through the existing owner-only control socket.
+pub fn diagnostics(remote_directory: &Path, since_ms: u64) -> Result<Value, RemoteError> {
+    request(
+        remote_directory,
+        &json!({"op":"diagnostics","sinceMs":since_ms}),
+    )?
+    .ok_or_else(not_running)
 }
 
 /// The optional read-only views of a running door. Each adds exactly one member to the

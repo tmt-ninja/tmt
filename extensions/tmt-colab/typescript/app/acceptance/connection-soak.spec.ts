@@ -284,6 +284,41 @@ for (const beyondGrace of [false, true]) {
       await s.browser.context.setOffline(false);
       await readSendReceive(s, beyondGrace ? 'expired detached session' : 'offline recovery');
       expect(s.openedSockets()).toBeGreaterThan(1);
+      if (!beyondGrace) {
+        const diagnosticUrl = new URL('x/-/diagnostics', `${s.door.address}/`);
+        const noCookie = await fetch(diagnosticUrl, {
+          method: 'POST',
+          headers: { origin: diagnosticUrl.origin, 'content-type': 'application/json' },
+          body: '[]',
+        });
+        expect(noCookie.status).toBe(404);
+        const wrongOrigin = await s.browser.context.request.post(diagnosticUrl.href, {
+          headers: { origin: 'http://unrelated.invalid' },
+          data: [],
+        });
+        expect(wrongOrigin.status()).toBe(403);
+        const diagnostics = () =>
+          JSON.parse(
+            run(world, world.binaries.remote, ['diagnostics', '--since', '30m', '--json']),
+          );
+        await expect.poll(diagnostics, { timeout: 15_000 }).toMatchObject({
+          sinceMs: 1_800_000,
+          door: expect.arrayContaining([
+            expect.objectContaining({ event: 'closed', reason: expect.any(String) }),
+            expect.objectContaining({
+              event: 'opened',
+              authMs: expect.any(Number),
+              upgradeMs: expect.any(Number),
+            }),
+          ]),
+          tab: expect.arrayContaining([
+            expect.objectContaining({ event: 'drop', code: expect.any(Number) }),
+            ...['reconnect', 'auth', 'sync', 'first-paint', 'attachments-ready'].map((phase) =>
+              expect.objectContaining({ event: 'phase', phase, elapsedMs: expect.any(Number) }),
+            ),
+          ]),
+        });
+      }
     });
   });
 }

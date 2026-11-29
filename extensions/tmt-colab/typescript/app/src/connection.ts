@@ -25,6 +25,7 @@ import type { AdmittedUpdate, JsonValue, OwnRecord, Projection } from './fold-pr
 import type { PageView } from './transport.js';
 import { Frames } from './frames.js';
 import { SYNC_DISCONNECTED } from './connection-state.js';
+import { recoveryDiagnostics } from './recovery-diagnostics.js';
 import { hex } from './export.js';
 import {
   JoinedEnvelope,
@@ -175,6 +176,7 @@ export class Connection {
   #complete = false;
   #projection: PageView = { source: '', title: '' };
   #stopped = false;
+  #intentionalClose = false;
   #ownPublications = new Set<{
     records: readonly OwnRecord[];
     resolve(): void;
@@ -220,6 +222,7 @@ export class Connection {
     /** Only the paired page owner enables archive-capable read catch-up. */
     reading = false,
     readonly readBudget?: TitleReadBudget,
+    diagnostics = false,
   ) {
     this.attachmentObjects = new AttachmentObjectChannel(
       (request, deadline) => this.objectRequest(request, deadline),
@@ -279,7 +282,22 @@ export class Connection {
         )
         .finally(() => this.#queued--);
     };
-    socket.onerror = socket.onclose = () => this.close(new Error(SYNC_DISCONNECTED));
+    if (diagnostics) {
+      socket.addEventListener(
+        'close',
+        (event) => {
+          if (this.#intentionalClose) return;
+          recoveryDiagnostics.drop(event.code);
+          recoveryDiagnostics.report(mount);
+        },
+        { once: true },
+      );
+    }
+    socket.onerror = () => {
+      if (diagnostics) recoveryDiagnostics.socketError();
+      this.close(new Error(SYNC_DISCONNECTED));
+    };
+    socket.onclose = () => this.close(new Error(SYNC_DISCONNECTED));
   }
   get active() {
     return !this.#stopped;
@@ -903,8 +921,10 @@ export class Connection {
     this.close();
     await Promise.all([this.#tasks, closed]);
   }
-  close(error = new Error('Page closed')) {
+  close(error?: Error) {
     if (this.#stopped) return;
+    this.#intentionalClose = error === undefined;
+    error ??= new Error('Page closed');
     this.#stopped = true;
     this.#objectFetch.abort();
     this.#frames.close();

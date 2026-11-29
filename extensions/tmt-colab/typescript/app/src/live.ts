@@ -1,4 +1,5 @@
 import { waitReadmitDelay } from './readmit.js';
+import { recoveryDiagnostics } from './recovery-diagnostics.js';
 import {
   ProgressReads,
   readReadingDetails,
@@ -107,6 +108,9 @@ interface LiveOpen {
   registration: Registration;
   remote: RemoteClient | null;
   connection: Connection | null;
+  started: number;
+  attachmentsTimed?: boolean;
+  paintScheduled?: boolean;
 }
 
 /** Mounted update-only page binding. A fresh reconnect reconstructs from seq 1;
@@ -173,6 +177,8 @@ export class Live implements PageBinding {
   #verifiedAsks = new VerifiedAsks();
   #error: Error | null = null;
   #recovering: Promise<boolean> | null = null;
+  #dropStarted: number | undefined;
+  #diagnostics = false;
   constructor(
     readonly mount: URL,
     readonly bootstrap: Bootstrap,
@@ -182,6 +188,7 @@ export class Live implements PageBinding {
     remote: RemoteClient | null = null,
     private sessionOwner?: LiveSessionOwner,
   ) {
+    this.#diagnostics = !!(sessionOwner && registration.remoteSession && registration.issuer);
     if (sessionOwner && registration.remoteSession && registration.issuer) {
       this.blockDrafts = ownerBlockDraftStore(bootstrap.space, registration.deviceId, () => {
         const connection = this.#connection;
@@ -520,6 +527,31 @@ export class Live implements PageBinding {
   }
   #publish() {
     this.#listeners.forEach((listener) => listener.publish(this.#view()));
+    this.#observeRecovery();
+  }
+  #observeRecovery() {
+    const open = this.#opening;
+    const drop = this.#dropStarted;
+    if (!this.#diagnostics || !open || open.pending || !open.connection?.active || this.#error)
+      return;
+    if (this.#attachmentsReady() && !open.attachmentsTimed) {
+      open.attachmentsTimed = true;
+      recoveryDiagnostics.phase('attachments-ready', open.started);
+      if (open.paintScheduled) recoveryDiagnostics.report(this.mount);
+    }
+    if (drop === undefined || open.paintScheduled) return;
+    open.paintScheduled = true;
+    recoveryDiagnostics.phase('reconnect', drop);
+    recoveryDiagnostics.report(this.mount);
+    // The second frame callback is after the first paint opportunity for the committed view.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (!this.#owns(open) || this.#dropStarted !== drop || this.#error) return;
+        recoveryDiagnostics.phase('first-paint', open.started);
+        recoveryDiagnostics.report(this.mount);
+        this.#dropStarted = undefined;
+      }),
+    );
   }
   #abort = () => this.close();
   #refreshWorkFacts() {
@@ -623,6 +655,7 @@ export class Live implements PageBinding {
       registration: this.registration,
       remote: this.#remote,
       connection: null,
+      started: performance.now(),
     };
     this.#opening = open;
     const current = this.#open(open);
@@ -664,6 +697,8 @@ export class Live implements PageBinding {
       );
       await a.restore();
       requireValue(this.#owns(open));
+      if (this.#diagnostics) recoveryDiagnostics.phase('auth', open.started);
+      const syncStarted = performance.now();
       const c = new Connection(
         a,
         this.mount,
@@ -692,10 +727,13 @@ export class Live implements PageBinding {
         },
         ['colab-sync-v2', COMMIT_POSITION_PROTOCOL],
         true,
+        undefined,
+        this.#diagnostics,
       );
       this.#connection = open.connection = c;
       await c.ready;
       requireValue(this.#owns(open));
+      if (this.#diagnostics) recoveryDiagnostics.phase('sync', syncStarted);
       c.send('subscribe', { cursors: [] });
       this.#attempts = 0;
       ready = true;
@@ -704,6 +742,7 @@ export class Live implements PageBinding {
       if (ready && this.#owns(open)) {
         open.pending = false;
         if (this.#discussionVerified) this.#publish();
+        else this.#observeRecovery();
         this.#observe();
         this.#refreshWorkFacts();
       }
@@ -819,6 +858,11 @@ export class Live implements PageBinding {
   #failed(error: Error) {
     const open = this.#opening;
     if (!open || !this.#owns(open)) return;
+    if (this.#diagnostics) {
+      this.#dropStarted ??= performance.now();
+      recoveryDiagnostics.failure(classify(error));
+      recoveryDiagnostics.report(this.mount);
+    }
     this.#progress = null;
     this.#progressReads.invalidate();
     this.#publish();

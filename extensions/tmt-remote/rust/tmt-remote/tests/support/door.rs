@@ -147,6 +147,7 @@ impl Harness {
             Arc::clone(&stop),
             StatusViews {
                 objects: ObjectReadiness::default(),
+                diagnostics: Arc::default(),
                 layers,
                 restart: None,
                 native: None,
