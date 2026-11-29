@@ -774,9 +774,9 @@ pub(in crate::board) fn spec_fixture(look: crate::look::Look) -> crate::board::a
         result: Ok(report),
     });
     app.limits = Some(
-        [("claude", 65.0), ("codex", 46.0)]
+        [("claude", 65.0, 0.3), ("codex", 46.0, 4.0)]
             .into_iter()
-            .map(|(name, left)| Standing {
+            .map(|(name, left, per_hour)| Standing {
                 current: None,
                 provider: Provider::named(name),
                 latest: Some(Reading {
@@ -789,7 +789,12 @@ pub(in crate::board) fn spec_fixture(look: crate::look::Look) -> crate::board::a
                 }),
                 burn: Some(0.4),
                 trend: None,
-                rates: Rates::measured(Some(4.0), Some(3.0), Some(2.0), Some(1.0)),
+                rates: Rates::measured(
+                    Some(per_hour),
+                    Some(per_hour),
+                    Some(per_hour),
+                    Some(per_hour),
+                ),
             })
             .collect(),
     );

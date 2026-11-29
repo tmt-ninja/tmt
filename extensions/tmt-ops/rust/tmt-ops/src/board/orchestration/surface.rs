@@ -438,60 +438,71 @@ pub(in crate::board) fn paint_activity(frame: &mut Frame, app: &App, rules: Rect
         } else {
             "○"
         };
-        plan_lines.push((
-            index,
-            plan,
-            format!(
-                "{mark} {} · {} · {schedule} · {}",
-                plan.name, plan.who, plan.sets
-            ),
-        ));
+        let description = safe(&format!("{mark} {} · {} · {schedule}", plan.name, plan.who));
+        let fields = safe(&plan.sets);
+        let width = usize::from(rules.width);
+        let full = format!("{description} · {fields}");
+        let lines = if full.width() <= width {
+            vec![full]
+        } else {
+            let mut lines = super::super::notes::wrap(&description, width);
+            lines.extend(
+                super::super::notes::wrap(&fields, width.saturating_sub(2))
+                    .into_iter()
+                    .map(|line| format!("  {line}")),
+            );
+            lines
+        };
+        plan_lines.push((index, plan, lines));
     }
     let focus_rows = layers.len().min(plans.saturating_sub(1));
-    for (offset, (label, role)) in layers.into_iter().take(focus_rows).enumerate() {
-        text(
-            frame,
-            app,
-            line(rules, rules.y + offset as u16),
-            &label,
-            role,
-        );
+    let mut y = rules.y;
+    for (label, role) in layers.into_iter().take(focus_rows) {
+        text(frame, app, line(rules, y), &label, role);
+        y += 1;
     }
-    let room = plans.saturating_sub(focus_rows + 1);
+    let mut room = plans.saturating_sub(focus_rows + 1);
     let selected = plan_lines
         .iter()
         .position(|(_, plan, _)| Some(&plan.id) == state.plan_selection.as_ref());
-    let (start, shown, _, _) = window(plan_lines.len(), room, selected);
-    for (offset, (index, plan, label)) in plan_lines.into_iter().skip(start).take(shown).enumerate()
-    {
-        let row = line(rules, rules.y + (focus_rows + offset) as u16);
+    let mut start = 0;
+    if let Some(selected) = selected.filter(|_| state.focus() == Section::Routes) {
+        let mut through_selection: usize = plan_lines[..=selected]
+            .iter()
+            .map(|(_, _, lines)| lines.len())
+            .sum();
+        while start < selected && through_selection > room {
+            through_selection -= plan_lines[start].2.len();
+            start += 1;
+        }
+    }
+    for (index, plan, lines) in plan_lines.into_iter().skip(start) {
+        if room == 0 {
+            break;
+        }
         let chosen =
             state.focus() == Section::Routes && Some(&plan.id) == state.plan_selection.as_ref();
-        strip::paint_left(
-            frame.buffer_mut(),
-            row,
-            Line::styled(
-                cell(&label, usize::from(row.width)),
-                app.look().selected(chosen, app.look().role(Role::Text)),
-            ),
-        );
-        state.hits.borrow_mut().push((row, Control::Plan(index)));
+        for (offset, label) in lines.into_iter().take(room).enumerate() {
+            let row = line(rules, y);
+            let role = if offset == 0 { Role::Text } else { Role::Muted };
+            strip::paint_left(
+                frame.buffer_mut(),
+                row,
+                Line::styled(
+                    cell(&label, usize::from(row.width)),
+                    app.look().selected(chosen, app.look().role(role)),
+                ),
+            );
+            state.hits.borrow_mut().push((row, Control::Plan(index)));
+            y += 1;
+            room -= 1;
+        }
     }
     if plans > 0 {
-        text(
-            frame,
-            app,
-            line(rules, rules.y + (focus_rows + shown) as u16),
-            "Base",
-            Role::Dim,
-        );
+        text(frame, app, line(rules, y), "Base", Role::Dim);
+        y += 1;
     }
-    let details = Rect::new(
-        rules.x,
-        rules.y + plans as u16,
-        rules.width,
-        rules.height - plans as u16,
-    );
+    let details = Rect::new(rules.x, y, rules.width, rules.bottom().saturating_sub(y));
     if !details.is_empty() {
         let selection = app
             .workspace_selected_member()

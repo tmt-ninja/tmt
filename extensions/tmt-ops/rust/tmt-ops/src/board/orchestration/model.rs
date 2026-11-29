@@ -717,7 +717,7 @@ impl PlanRow {
     }
 }
 /// A plan field's value in words.
-fn field_value(key: &str, value: &Value) -> String {
+pub(super) fn field_value(key: &str, value: &Value) -> String {
     match (key, value) {
         ("talkLimit", Value::Null) => "unlimited".into(),
         ("talkLimit", n) => format!("{n}/h"),

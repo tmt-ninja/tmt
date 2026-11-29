@@ -150,7 +150,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
     let cost = sum
         .cost
         .value
-        .map(|_| format!("  ·  ≈ {} at list price", amount(&sum, SavingsUnit::Cost)))
+        .map(|_| format!("  ·  {} at list price", amount(&sum, SavingsUnit::Cost)))
         .unwrap_or_default();
     let evidence = if let Some(percent) = &sum.percent.value {
         let percent = crate::board::savings::percent_text(*percent);
@@ -171,7 +171,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
     };
     let green = app.look().role(Role::Working).add_modifier(Modifier::BOLD);
     let label = if app.digest_cost && !cost.is_empty() {
-        format!("≈ {} saved", amount(&sum, SavingsUnit::Cost))
+        format!("{} saved", amount(&sum, SavingsUnit::Cost))
     } else {
         format!("{saved} TOK saved")
     };
@@ -214,12 +214,17 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
             )
         })
         .collect::<Vec<_>>();
-    let legend = if app.orchestration.focus() == crate::board::orchestration::Section::Chart {
-        "Used / saved · ←→ select bucket"
-    } else {
-        "Used / saved"
-    };
-    paint_text(frame, app, row(2), legend.into(), Role::Muted);
+    let muted = app.look().role(Role::Muted);
+    let mut legend = vec![
+        Span::styled("█", app.look().role(Role::Text)),
+        Span::styled(" used  ", muted),
+        Span::styled("█", app.look().role(Role::Working)),
+        Span::styled(" saved", muted),
+    ];
+    if app.orchestration.focus() == crate::board::orchestration::Section::Chart {
+        legend.push(Span::styled(" · ←→ select bucket", muted));
+    }
+    strip::paint_left(frame.buffer_mut(), row(2), Line::from(legend));
     crate::board::spark_row::stacked(
         frame.buffer_mut(),
         Rect {

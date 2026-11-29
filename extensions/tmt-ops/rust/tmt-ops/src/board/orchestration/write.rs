@@ -170,18 +170,52 @@ pub(in crate::board) fn preview_lines(
             if changes.is_empty() {
                 lines.push("No member's effective policy changes at this time.".into());
             }
+            let plan = matches!(
+                preview["mutation"]["kind"].as_str(),
+                Some("plan.add" | "plan.set" | "plan.rm")
+            );
+            if plan {
+                let noun = if changes.len() == 1 {
+                    "agent"
+                } else {
+                    "agents"
+                };
+                lines.push(format!("Affects {} {noun}", changes.len()));
+            }
             for change in changes.iter().take(8) {
+                let id = change["identityId"].as_str().unwrap_or("?");
                 let fields: Vec<_> = change["fields"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_str)
                     .collect();
-                lines.push(format!(
-                    "{} · {}",
-                    name(change["identityId"].as_str().unwrap_or("?")),
-                    fields.join(", ")
-                ));
+                if plan {
+                    let member = |phase| {
+                        preview[phase]["members"].as_array().and_then(|members| {
+                            members.iter().find(|member| member["identityId"] == id)
+                        })
+                    };
+                    let before = member("before");
+                    let after = member("after");
+                    for field in fields {
+                        let label = |view: Option<&Value>| {
+                            view.and_then(|member| member["effective"][field].get("value"))
+                                .map_or_else(
+                                    || "—".to_owned(),
+                                    |value| super::model::field_value(field, value),
+                                )
+                        };
+                        lines.push(format!(
+                            "{} · {field}: {} → {}",
+                            name(id),
+                            label(before),
+                            label(after)
+                        ));
+                    }
+                } else {
+                    lines.push(format!("{} · {}", name(id), fields.join(", ")));
+                }
             }
             if changes.len() > 8 {
                 lines.push(format!("… and {} more members", changes.len() - 8));
@@ -208,6 +242,24 @@ mod tests {
         );
         assert_eq!(lines[0], "Releases 1 of 2 held messages.");
         assert_eq!(lines[1], "Expired held messages stay unsent.");
+    }
+
+    #[test]
+    fn a_plan_preview_uses_returned_values_and_counts_each_affected_agent_once() {
+        let member = |mode| json!({"identityId":"a", "effective":{"receiving":{"value":mode}}});
+        let lines = preview_lines(
+            &json!({
+                "mutation":{"kind":"plan.set"},
+                "before":{"members":[member(json!({"mode":"direct"}))]},
+                "after":{"members":[member(json!({"mode":"batch","intervalMs":300000}))]},
+                "changes":[{"identityId":"a","fields":["receiving"]}],
+            }),
+            |_| "worker".into(),
+        );
+        assert_eq!(
+            &lines[..2],
+            ["Affects 1 agent", "worker · receiving: direct → batch 5m"]
+        );
     }
 
     #[test]

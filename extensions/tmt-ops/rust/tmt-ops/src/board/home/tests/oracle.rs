@@ -321,10 +321,22 @@ fn capture_frame(
     height: u16,
     styles: &mut Styles,
 ) -> Value {
+    capture_rendered_frame(app, state, look_name, width, height, styles, |frame| {
+        crate::board::view::render(frame, app);
+    })
+}
+
+fn capture_rendered_frame(
+    app: &App,
+    state: &str,
+    look_name: &str,
+    width: u16,
+    height: u16,
+    styles: &mut Styles,
+    render: impl FnOnce(&mut ratatui::Frame),
+) -> Value {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal
-        .draw(|frame| crate::board::view::render(frame, app))
-        .unwrap();
+    terminal.draw(render).unwrap();
     let mut captured = buffer_json(terminal.backend().buffer(), styles);
     captured["state"] = json!(state);
     captured["look"] = json!(look_name);
@@ -1504,6 +1516,9 @@ fn activity_frames(styles: &mut Styles) -> Vec<Value> {
     let scenes = [
         ("activity-loading", "orchestration-loading"),
         ("activity-overview", "orchestration-roster"),
+        ("activity-populated", "orchestration-roster"),
+        ("activity-why-resolved", "activity-why-resolved"),
+        ("activity-plan-preview", "orchestration-plans"),
         ("activity-why", "orchestration-why"),
         ("activity-preview", "orchestration-preview"),
         ("activity-jobs", "orchestration-jobs"),
@@ -1514,10 +1529,85 @@ fn activity_frames(styles: &mut Styles) -> Vec<Value> {
         for (scene, fixture) in scenes {
             for width in [240, 160, 100] {
                 let mut app = crate::board::orchestration::tests::captures::case(fixture, look);
-                if scene == "activity-plan-edit" {
+                if scene == "activity-populated" {
+                    let mut populated = crate::board::digest_dashboard::tests::impact::capture_case(
+                        "digest-spec",
+                        look,
+                    );
+                    populated.orchestration = app.orchestration;
+                    app = populated;
+                } else if scene == "activity-plan-preview" {
+                    app = crate::board::orchestration::plan_form::preview_case(look);
+                } else if scene == "activity-plan-edit" {
                     app.activity_plan_open(false);
                 }
-                frames.push(capture_frame(&app, scene, look_name, width, 36, styles));
+                let mut captured = capture_frame(&app, scene, look_name, width, 36, styles);
+                captured["activityFocus"] = json!(format!("{:?}", app.orchestration.focus()));
+                captured["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
+                let expected: &[&str] = match scene {
+                    "activity-populated" => {
+                        &["TOK saved", "≈ $", "lasts past reset", "out ", "TOK used"]
+                    }
+                    "activity-why-resolved" => &["Why ·", "Quiet hours"],
+                    "activity-plan-preview" => &["Affects 2 agents", "batch 30m → batch 5m"],
+                    _ => &[],
+                };
+                let lines = captured["lines"].as_array().unwrap();
+                for word in expected {
+                    assert!(
+                        lines
+                            .iter()
+                            .any(|line| line.as_str().is_some_and(|line| line.contains(word))),
+                        "{scene} / {look_name} / {width}: missing {word:?}"
+                    );
+                }
+                frames.push(captured);
+            }
+        }
+    }
+    frames
+}
+
+/// Keep real route-matrix frames available until Activity has its approved matrix placement.
+#[inline(never)]
+fn retained_matrix_frames(styles: &mut Styles) -> Vec<Value> {
+    use crate::board::orchestration;
+    let mut frames = Vec::new();
+    for (look_name, look) in looks() {
+        for scene in [
+            "orchestration-matrix",
+            "orchestration-roster",
+            "orchestration-plan-members",
+        ] {
+            for width in [160, 100, 80, 60] {
+                for height in [36, 8] {
+                    let mut app = orchestration::tests::captures::case(scene, look);
+                    app.orchestration.plans = false;
+                    let mut captured = capture_rendered_frame(
+                        &app,
+                        scene,
+                        look_name,
+                        width,
+                        height,
+                        styles,
+                        |frame| {
+                            crate::board::view::render(frame, &app);
+                            let area = frame.area();
+                            let matrix = ratatui::layout::Rect::new(
+                                area.x,
+                                area.y + 2,
+                                area.width,
+                                area.height.saturating_sub(3),
+                            );
+                            let blank = ratatui::buffer::Buffer::empty(matrix);
+                            frame.buffer_mut().merge(&blank);
+                            orchestration::surface::render(frame, &app, matrix);
+                        },
+                    );
+                    captured["activityHits"] =
+                        json!(format!("{:?}", app.orchestration.hits.borrow()));
+                    frames.push(captured);
+                }
             }
         }
     }
@@ -1966,7 +2056,8 @@ macro_rules! oracle_groups {
         $group!(7, 8, mention_picker_frames($styles));
         $group!(7, 360, skills_picker_frames($styles));
         $group!(7, 32, visibility_frames($styles));
-        $group!(7, 72, activity_frames($styles));
+        $group!(7, 108, activity_frames($styles));
+        $group!(7, 96, retained_matrix_frames($styles));
         $group!(7, 12, agents_work_frames($styles));
         $group!(7, 12, opening_frames($styles));
         $group!(8, 52, kept_replies_frames($styles));

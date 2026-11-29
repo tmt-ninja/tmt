@@ -289,7 +289,6 @@ pub(super) fn held_text(app: &crate::board::app::App) -> Rc<str> {
     let text = Rc::from(model::held_text(&app.labels, Some(&identities)));
     cache.held_text.insert((key, text)).1.clone()
 }
-pub(super) use render::details_clock_mark;
 
 #[cfg(test)]
 pub(in crate::board) mod tests;

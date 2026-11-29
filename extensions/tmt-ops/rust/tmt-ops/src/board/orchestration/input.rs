@@ -4,7 +4,7 @@ use super::super::{
     shell::OpsTab,
 };
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(in crate::board) enum Control {
     Range(u8),
     Member(usize),

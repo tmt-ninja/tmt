@@ -217,11 +217,6 @@ pub(in crate::board) enum ClockSurface {
     },
     QuotaDetails,
     EstimateBasis,
-    DigestDetails {
-        target: RowTarget,
-        width: u16,
-        height: u16,
-    },
     UsageChart,
     OverviewUsageQuota {
         width: u16,
@@ -302,13 +297,6 @@ impl ClockSurface {
                 } else {
                     ""
                 }
-            ),
-            Self::DigestDetails {
-                target,
-                width,
-                height,
-            } => super::super::digest_dashboard::details_clock_mark(
-                app, target, *width, *height, now,
             ),
             Self::OutgoingFeedback(clock) => clock.mark(now),
             Self::RefreshSpinner => feedback_glyph(now, true).to_owned(),

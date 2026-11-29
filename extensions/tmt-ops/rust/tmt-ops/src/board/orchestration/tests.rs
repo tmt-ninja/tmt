@@ -1503,7 +1503,8 @@ pub(in crate::board) mod captures {
             | "orchestration-jobs"
             | "orchestration-jobs-paused"
             | "orchestration-why"
-            | "orchestration-why-paged" => app.orchestration.read().read_with(roster_api),
+            | "orchestration-why-paged"
+            | "activity-why-resolved" => app.orchestration.read().read_with(roster_api),
             "orchestration-table-selection" => {
                 Observation::Ready(Box::new(observe(older_core_pair)))
             }
@@ -1518,7 +1519,7 @@ pub(in crate::board) mod captures {
                 // `⏎` on Shift B in the plans list: the matrix shows its members only.
                 app.orchestration.plans = true;
                 app.orchestration.plan_selection = Some(NIGHT.into());
-                let _ = app.orchestration_bound(crate::action::OpsUiAction::PlanOnly);
+                let _ = app.orchestration_control(super::super::Control::PlanOnly);
             }
             "orchestration-roster" => {
                 // Selection away from the first row and column, past the rows a short frame shows.
@@ -1536,11 +1537,14 @@ pub(in crate::board) mod captures {
                 read,
                 Observation::Failed("Core did not answer within 10 s".into()),
             ),
-            "orchestration-why" | "orchestration-why-paged" => {
+            "orchestration-why" | "orchestration-why-paged" | "activity-why-resolved" => {
                 // `w` on the night-1 → core-1 cell, then Core's page: decisions to core-1 and
                 // to others, with the plan behind each from its sources.
                 app.orchestration.selected = Some(roster_id(6));
                 app.orchestration.target = Some(roster_id(2));
+                if scene == "activity-why-resolved" {
+                    app.orchestration.section = super::super::Section::Talks;
+                }
                 let _ = app.orchestration_bound(crate::action::OpsUiAction::Why);
                 // Core's page for core-1, the cell's recipient: its own Digest claims and
                 // settlements (holds are journaled per request, never on a member's page), with

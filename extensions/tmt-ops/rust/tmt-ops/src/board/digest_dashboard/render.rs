@@ -44,6 +44,7 @@ pub(super) fn content_area(area: Rect) -> Rect {
     crate::board::pane_chrome::content_area(area)
 }
 
+#[cfg(test)]
 pub(super) fn detail_lines(
     app: &App,
     width: u16,
@@ -102,6 +103,7 @@ pub(super) fn detail_lines(
 
 /// Prefer keeping the count and its status together. A separator belongs only
 /// between segments that share a line.
+#[cfg(test)]
 fn wrap_saved(price: String, counts: String, width: usize) -> Vec<String> {
     use crate::board::notes::wrap;
     use unicode_width::UnicodeWidthStr;
@@ -127,6 +129,7 @@ fn wrap_saved(price: String, counts: String, width: usize) -> Vec<String> {
 }
 
 /// Put each section's first value in view, keeping the remainder scrollable.
+#[cfg(test)]
 fn compact_detail_lines(
     lines: Vec<super::details::PanelRow>,
     width: usize,
@@ -166,7 +169,7 @@ fn compact_detail_lines(
                         (summary, Some(last))
                     });
                 front.push(PanelRow::Text(format!("Delivery · {mode} · {summary}")));
-                items.retain(|item| !matches!(item, PanelRow::ModeChips { text, .. } if text.starts_with("mode Auto Interval Off Use default")));
+                items.retain(|item| !matches!(item, PanelRow::ModeChips(text) if text.starts_with("mode Auto Interval Off Use default")));
                 if let Some(last) = last {
                     items.insert(0, PanelRow::Text(format!("last {last}")));
                 }
@@ -228,30 +231,6 @@ fn compact_detail_lines(
     }
     front.extend(remainder);
     front
-}
-
-/// Clock evidence uses the same visible wrapped projection as paint.
-pub(in crate::board) fn details_clock_mark(
-    app: &App,
-    target: &crate::board::app::RowTarget,
-    width: u16,
-    height: u16,
-    now_ms: u64,
-) -> String {
-    let lines = detail_lines(app, width, height, now_ms, app.target_row(target));
-    let viewport =
-        crate::board::scroll::Scrolls::viewport(Rect::new(0, 0, width, height), lines.len());
-    let offset = app
-        .scrolls
-        .offset(Pane::Replies)
-        .min(lines.len().saturating_sub(viewport));
-    lines
-        .into_iter()
-        .skip(offset)
-        .take(viewport)
-        .map(|line| line.to_string())
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// The status-row and Impact `Estimate basis…` buttons open the Evidence modal over the board.

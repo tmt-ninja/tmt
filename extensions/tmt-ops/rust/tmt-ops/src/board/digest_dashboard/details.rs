@@ -15,17 +15,14 @@ use tmt_tui::{
 pub(super) const METHOD: &str =
     "Method: saved = context each message would have reread if delivered alone";
 
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(super) enum PanelRow {
     Rule {
         title: String,
         note: Option<String>,
     },
-    ModeChips {
-        text: String,
-        selected: Option<usize>,
-        cursor: Option<usize>,
-    },
+    ModeChips(String),
     Trend {
         saved: bool,
         total: String,
@@ -43,6 +40,7 @@ pub(super) enum PanelRow {
     Text(String),
 }
 
+#[cfg(test)]
 impl std::fmt::Display for PanelRow {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -51,7 +49,7 @@ impl std::fmt::Display for PanelRow {
                 "── {title}{} ──",
                 note.as_ref().map_or(String::new(), |n| format!(" | {n}"))
             ),
-            Self::ModeChips { text, .. } | Self::Text(text) => f.write_str(text),
+            Self::ModeChips(text) | Self::Text(text) => f.write_str(text),
             Self::Saved { price, counts } => write!(f, "{price} · {counts}"),
             Self::Trend { saved, total } => {
                 write!(f, "{} trend {total}", if *saved { "saved" } else { "used" })
@@ -72,7 +70,9 @@ impl std::fmt::Display for PanelRow {
     }
 }
 
+#[cfg(test)]
 struct Panel(Vec<PanelRow>);
+#[cfg(test)]
 impl Panel {
     fn push(&mut self, text: String) {
         self.0.push(PanelRow::Text(text));
@@ -114,6 +114,7 @@ fn zone(app: &App) -> jiff::tz::TimeZone {
     app.local_zone.clone().unwrap_or(jiff::tz::TimeZone::UTC)
 }
 
+#[cfg(test)]
 fn settled_counts(app: &App, ids: &[&str]) -> Option<String> {
     let report = app.labels.settled(app.digest_window())?;
     let (messages, batches, complete) = report.counts(ids)?;
@@ -130,7 +131,7 @@ fn settled_counts(app: &App, ids: &[&str]) -> Option<String> {
     Some(text)
 }
 
-/// The pane title: what the tab describes and over which window.
+#[cfg(test)]
 pub(super) fn delivery(app: &App, now_ms: u64, row: Option<&Value>) -> Vec<String> {
     let rows = app.workspace_rows();
     let selected = selection(&rows, app, row);
@@ -320,6 +321,7 @@ pub(super) fn links(app: &App) -> Vec<String> {
 }
 
 /// The single agent panel shares the held status/report, never acquires on paint.
+#[cfg(test)]
 pub(super) fn panel(app: &App, now_ms: u64, row: Option<&Value>) -> Vec<PanelRow> {
     let rows = app.workspace_rows();
     let selected = selection(&rows, app, row);
@@ -337,22 +339,12 @@ pub(super) fn panel(app: &App, now_ms: u64, row: Option<&Value>) -> Vec<PanelRow
                 let edit_lines = inline.map(|edit| edit.lines());
                 if let Some(edit) = &edit_lines {
                     if let Some(mode) = edit.first() {
-                        lines.row(PanelRow::ModeChips {
-                            text: mode.clone(),
-                            selected: inline.map(|edit| edit.mode),
-                            cursor: inline.filter(|edit| edit.field == 0).map(|edit| edit.mode),
-                        });
+                        lines.row(PanelRow::ModeChips(mode.clone()));
                     }
                 } else {
-                    lines.row(PanelRow::ModeChips {
-                        text: "mode Auto Interval Off Use default".into(),
-                        selected: Some(match member.mode {
-                            crate::labels::digest::Mode::Auto => 0,
-                            crate::labels::digest::Mode::Interval => 1,
-                            crate::labels::digest::Mode::Off => 2,
-                        }),
-                        cursor: None,
-                    });
+                    lines.row(PanelRow::ModeChips(
+                        "mode Auto Interval Off Use default".into(),
+                    ));
                 }
                 lines.0[0] = PanelRow::Rule {
                     title: "Delivery".into(),
@@ -434,11 +426,7 @@ pub(super) fn panel(app: &App, now_ms: u64, row: Option<&Value>) -> Vec<PanelRow
             .first()
             .is_some_and(|first| !lines.contains(first))
         {
-            lines.row(PanelRow::ModeChips {
-                text: edit_lines.remove(0),
-                selected: Some(edit.mode),
-                cursor: (edit.field == 0).then_some(edit.mode),
-            });
+            lines.row(PanelRow::ModeChips(edit_lines.remove(0)));
             lines.extend(edit_lines);
         }
     }

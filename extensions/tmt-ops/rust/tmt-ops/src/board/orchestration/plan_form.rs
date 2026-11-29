@@ -476,6 +476,54 @@ impl App {
 }
 
 #[cfg(test)]
+pub(in crate::board) fn preview_case(look: crate::look::Look) -> App {
+    use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+    let mut app = super::tests::captures::case("orchestration-plans", look);
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    assert_eq!(app.key(key(KeyCode::Enter)), Effect::None);
+    let form = app
+        .orchestration
+        .form
+        .as_mut()
+        .expect("the plan editor opens");
+    form.values[5] = Editor::from("batch");
+    form.values[6] = Editor::from("5");
+    let Effect::Orchestration(task) = app.key(key(KeyCode::Enter)) else {
+        panic!("plan edit must request a preview");
+    };
+    let Step::Preview { mutation, .. } = &task.step else {
+        panic!("plan edit must preview before apply");
+    };
+    assert_eq!(mutation["kind"], "plan.set");
+    let members = &app.orchestration.snapshot().unwrap().document.members;
+    let ids: Vec<_> = members
+        .iter()
+        .take(2)
+        .map(|member| member.identity_id.clone())
+        .collect();
+    let effective = |interval| {
+        ids.iter()
+            .map(|id| {
+                json!({"identityId":id,
+        "effective":{"receiving":{"value":{"mode":"batch","intervalMs":interval}}}})
+            })
+            .collect::<Vec<_>>()
+    };
+    let changes = ids
+        .iter()
+        .map(|id| json!({"identityId":id,"fields":["receiving"]}))
+        .collect::<Vec<_>>();
+    let preview = json!({"mutation":mutation, "configurationRevision":9, "previewAtMs":1000,
+        "previewDigest":"fixture-plan", "before":{"members":effective(1_800_000)},
+        "after":{"members":effective(300_000)}, "changes":changes});
+    app.finished_orchestration(super::write::Completed {
+        task,
+        result: Ok(preview),
+    });
+    app
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

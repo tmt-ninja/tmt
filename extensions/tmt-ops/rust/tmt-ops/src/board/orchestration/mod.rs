@@ -2,7 +2,7 @@
 mod input;
 mod load;
 mod model;
-mod plan_form;
+pub(super) mod plan_form;
 pub(super) mod surface;
 #[cfg(test)]
 pub(in crate::board) mod tests;
@@ -182,13 +182,6 @@ impl State {
     pub fn selected_plan(&self) -> Option<&model::PlanRow> {
         let id = self.plan_selection.as_ref()?;
         self.snapshot()?.plan_rows.iter().find(|p| &p.id == id)
-    }
-    /// Why the jobs read failed, when it did; the rest of the tab still shows.
-    pub fn jobs_failure(&self) -> Option<&str> {
-        match &self.snapshot()?.jobs {
-            model::Jobs::Failed(reason) => Some(reason),
-            _ => None,
-        }
     }
     /// The sections Tab moves through: Talks and Jobs only when Core reports them.
     pub fn sections(&self) -> Vec<Section> {
