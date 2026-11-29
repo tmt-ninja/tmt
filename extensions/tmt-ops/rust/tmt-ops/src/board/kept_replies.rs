@@ -76,9 +76,25 @@ pub(crate) struct KeptReplyDetail {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::board) struct RowHit {
     pub area: Rect,
+    pub toggle: Rect,
     pub unpin: Option<Rect>,
     pub member_id: String,
     pub key: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowAction {
+    Jump,
+    Toggle,
+    Unpin,
+}
+
+#[derive(Debug)]
+pub(super) struct Jump {
+    pub identity: super::conversation::ConversationKey,
+    pub item: KeptReplySummary,
+    pub cursor: Option<super::recent_responses::Cursor>,
+    pub pages: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -112,6 +128,9 @@ pub(in crate::board) struct KeptRepliesState {
     pub selected_key: Option<String>,
     pub expanded_key: Option<String>,
     pub reader: Option<KeptReplyDetail>,
+    pub(super) jump: Option<Jump>,
+    pub(super) collapsed: bool,
+    pub(super) collapsed_hit: std::cell::Cell<Option<Rect>>,
     pub pending_keep_requests: std::collections::HashSet<String>,
     pub notified_unkept: std::collections::HashSet<String>,
     pub pressed_unpin: Option<UnpinPress>,
@@ -122,6 +141,7 @@ pub(in crate::board) struct KeptRepliesState {
 impl KeptRepliesState {
     pub(in crate::board) fn invalidate_hits(&self) {
         self.hits.borrow_mut().clear();
+        self.collapsed_hit.set(None);
     }
 
     pub(in crate::board) fn clear_for_switch(&mut self, member_id: Option<String>) {
@@ -133,6 +153,8 @@ impl KeptRepliesState {
             self.selected_key = None;
             self.expanded_key = None;
             self.reader = None;
+            self.jump = None;
+            self.collapsed = false;
             self.pressed_unpin = None;
             *self.expanded_projection.borrow_mut() = None;
             self.invalidate_hits();
@@ -144,6 +166,13 @@ impl KeptRepliesState {
             return;
         }
         self.items = items;
+        if self
+            .jump
+            .as_ref()
+            .is_some_and(|jump| !self.items.iter().any(|item| item.key == jump.item.key))
+        {
+            self.jump = None;
+        }
         if let Some(expanded) = self.expanded_key.as_deref()
             && !self.items.iter().any(|item| item.key == expanded)
         {
@@ -158,6 +187,8 @@ impl KeptRepliesState {
         if self.items.is_empty() {
             self.focused = false;
             self.unpin_focused = false;
+            self.collapsed = false;
+            self.jump = None;
             self.selected_key = None;
             self.expanded_key = None;
             self.reader = None;
@@ -246,12 +277,7 @@ impl KeptRepliesState {
         true
     }
 
-    pub(in crate::board) fn hit_at(
-        &self,
-        member_id: &str,
-        column: u16,
-        row: u16,
-    ) -> Option<(String, bool)> {
+    fn hit_at(&self, member_id: &str, column: u16, row: u16) -> Option<(String, RowAction)> {
         self.hits
             .borrow()
             .iter()
@@ -263,10 +289,15 @@ impl KeptRepliesState {
                     && row < hit.area.bottom()
             })
             .map(|hit| {
-                let on_unpin = hit
-                    .unpin
-                    .is_some_and(|rect| rect.contains((column, row).into()));
-                (hit.key.clone(), on_unpin)
+                let point = (column, row).into();
+                let action = if hit.unpin.is_some_and(|rect| rect.contains(point)) {
+                    RowAction::Unpin
+                } else if hit.toggle.contains(point) {
+                    RowAction::Toggle
+                } else {
+                    RowAction::Jump
+                };
+                (hit.key.clone(), action)
             })
     }
 }
@@ -355,6 +386,31 @@ pub(in crate::board) fn remove(core: &Core, key: &str) -> Result<String, String>
 }
 
 impl super::app::App {
+    fn jump_to_kept(&mut self, item: KeptReplySummary) -> super::app::Effect {
+        let Some(identity) = self.conversation.borrow().active.clone() else {
+            return super::app::Effect::None;
+        };
+        self.kept_replies.jump = Some(Jump {
+            identity,
+            item,
+            cursor: None,
+            pages: 0,
+        });
+        self.advance_kept_jump().unwrap_or(super::app::Effect::None)
+    }
+
+    fn toggle_kept_inline(&mut self, member_id: String, key: String) -> super::app::Effect {
+        self.kept_replies.jump = None;
+        if self.kept_replies.expanded_key.as_deref() == Some(key.as_str()) {
+            self.kept_replies.expanded_key = None;
+            self.kept_replies.reader = None;
+            *self.kept_replies.expanded_projection.borrow_mut() = None;
+            super::app::Effect::None
+        } else {
+            super::app::Effect::Act(super::app::Request::KeptShow { member_id, key })
+        }
+    }
+
     pub(in crate::board) fn keep_reply_capable(&self) -> bool {
         self.kept_replies.supported.unwrap_or(false)
     }
@@ -426,6 +482,7 @@ impl super::app::App {
                 && self.scrolls.offset(crate::config::Pane::Replies) == 0
                 && self.kept_replies.focus()
             {
+                self.kept_replies.collapsed = false;
                 return Some(super::app::Effect::None);
             }
             return None;
@@ -433,11 +490,13 @@ impl super::app::App {
         match (key.code, key.modifiers) {
             (KeyCode::Up, KeyModifiers::NONE) => {
                 self.kept_replies.move_selection(-1);
+                self.kept_replies.jump = None;
                 self.kept_replies.unpin_focused = false;
                 Some(super::app::Effect::None)
             }
             (KeyCode::Down, KeyModifiers::NONE) => {
                 self.kept_replies.move_selection(1);
+                self.kept_replies.jump = None;
                 self.kept_replies.unpin_focused = false;
                 Some(super::app::Effect::None)
             }
@@ -453,6 +512,7 @@ impl super::app::App {
             }
             (KeyCode::Esc, KeyModifiers::NONE) => {
                 self.kept_replies.unfocus();
+                self.kept_replies.jump = None;
                 Some(super::app::Effect::None)
             }
             (KeyCode::Enter, KeyModifiers::NONE) => {
@@ -463,16 +523,7 @@ impl super::app::App {
                         key: item.key.clone(),
                     }));
                 }
-                if self.kept_replies.expanded_key.as_deref() == Some(item.key.as_str()) {
-                    self.kept_replies.expanded_key = None;
-                    self.kept_replies.reader = None;
-                    *self.kept_replies.expanded_projection.borrow_mut() = None;
-                    return Some(super::app::Effect::None);
-                }
-                Some(super::app::Effect::Act(super::app::Request::KeptShow {
-                    member_id,
-                    key: item.key.clone(),
-                }))
+                Some(self.jump_to_kept(item.clone()))
             }
             // Swallow single-letter keys while the kept strip has focus so
             // board-level member actions (like `x` close) cannot fire.
@@ -501,13 +552,23 @@ impl super::app::App {
                 if !in_pane {
                     return None;
                 }
-                let (key, on_unpin) =
+                if self
+                    .kept_replies
+                    .collapsed_hit
+                    .get()
+                    .is_some_and(|rect| rect.contains(point))
+                {
+                    self.kept_replies.collapsed = false;
+                    self.kept_replies.focus();
+                    return Some(super::app::Effect::None);
+                }
+                let (key, action) =
                     self.kept_replies
                         .hit_at(&member_id, event.column, event.row)?;
                 self.kept_replies.focused = true;
                 self.kept_replies.selected_key = Some(key.clone());
-                self.kept_replies.unpin_focused = on_unpin;
-                if on_unpin {
+                self.kept_replies.unpin_focused = action == RowAction::Unpin;
+                if action == RowAction::Unpin {
                     self.kept_replies.pressed_unpin = Some(UnpinPress {
                         member_id,
                         key,
@@ -516,16 +577,11 @@ impl super::app::App {
                     });
                     return Some(super::app::Effect::None);
                 }
-                if self.kept_replies.expanded_key.as_deref() == Some(key.as_str()) {
-                    self.kept_replies.expanded_key = None;
-                    self.kept_replies.reader = None;
-                    *self.kept_replies.expanded_projection.borrow_mut() = None;
-                    return Some(super::app::Effect::None);
+                if action == RowAction::Toggle {
+                    return Some(self.toggle_kept_inline(member_id, key));
                 }
-                Some(super::app::Effect::Act(super::app::Request::KeptShow {
-                    member_id,
-                    key,
-                }))
+                let item = self.kept_replies.selected_item()?.clone();
+                Some(self.jump_to_kept(item))
             }
             MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Moved => {
                 if let Some(press) = &mut self.kept_replies.pressed_unpin {
@@ -551,10 +607,10 @@ impl super::app::App {
                 if !in_pane {
                     return None;
                 }
-                let (key, on_unpin) =
+                let (key, action) =
                     self.kept_replies
                         .hit_at(&member_id, event.column, event.row)?;
-                if !on_unpin || key != press.key {
+                if action != RowAction::Unpin || key != press.key {
                     return None;
                 }
                 Some(super::app::Effect::Act(super::app::Request::KeptRemove {
@@ -650,11 +706,16 @@ impl super::app::App {
         member_id: &str,
         result: Result<KeptReplyDetail, String>,
     ) {
-        if self.conversation_member_id().as_deref() != Some(member_id) {
+        if self.conversation_member_id().as_deref() != Some(member_id)
+            || self.kept_replies.collapsed
+        {
             return;
         }
         match result {
             Ok(detail) => {
+                if self.kept_replies.selected_key.as_deref() != Some(detail.key.as_str()) {
+                    return;
+                }
                 self.kept_replies.expanded_key = Some(detail.key.clone());
                 self.kept_replies.reader = Some(detail);
                 *self.kept_replies.expanded_projection.borrow_mut() = None;
@@ -879,11 +940,19 @@ pub(in crate::board) mod tests {
         let state = KeptRepliesState::default();
         state.hits.borrow_mut().push(RowHit {
             area: Rect::new(10, 5, 20, 1),
+            toggle: Rect::new(10, 5, 2, 1),
             unpin: None,
             member_id: "m1".into(),
             key: "k1".into(),
         });
-        assert_eq!(state.hit_at("m1", 10, 5), Some(("k1".into(), false)));
+        assert_eq!(
+            state.hit_at("m1", 10, 5),
+            Some(("k1".into(), RowAction::Toggle))
+        );
+        assert_eq!(
+            state.hit_at("m1", 12, 5),
+            Some(("k1".into(), RowAction::Jump))
+        );
         assert_eq!(state.hit_at("m1", 30, 5), None);
         assert_eq!(state.hit_at("m2", 15, 5), None);
     }
@@ -945,15 +1014,13 @@ pub(in crate::board) mod tests {
         );
         assert_eq!(app.kept_replies.selected_key.as_deref(), Some("k1"));
 
-        // Enter on row fetches detail to expand inline (no full-screen reader).
+        // The triangle keeps the inline preview.
         assert_eq!(
-            app.kept_replies_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-            Some(crate::board::app::Effect::Act(
-                crate::board::app::Request::KeptShow {
-                    member_id: member_id.clone(),
-                    key: "k1".into(),
-                }
-            ))
+            app.toggle_kept_inline(member_id.clone(), "k1".into()),
+            crate::board::app::Effect::Act(crate::board::app::Request::KeptShow {
+                member_id: member_id.clone(),
+                key: "k1".into(),
+            })
         );
         app.finished_kept_show(
             &member_id,
@@ -969,10 +1036,10 @@ pub(in crate::board) mod tests {
         assert!(app.row_details.reader.is_none());
         assert_eq!(app.kept_replies.expanded_key.as_deref(), Some("k1"));
 
-        // Enter again collapses inline.
+        // The triangle also collapses the preview.
         assert_eq!(
-            app.kept_replies_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-            Some(crate::board::app::Effect::None)
+            app.toggle_kept_inline(member_id.clone(), "k1".into()),
+            crate::board::app::Effect::None
         );
         assert_eq!(app.kept_replies.expanded_key, None);
         assert!(app.kept_replies.reader.is_none());

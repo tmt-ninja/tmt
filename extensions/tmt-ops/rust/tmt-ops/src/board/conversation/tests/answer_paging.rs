@@ -123,6 +123,110 @@ fn page(start: u64, end: u64, next: Option<u64>) -> Arc<Page> {
 }
 
 #[test]
+fn kept_reply_jump_pages_older_and_aligns_the_original_at_the_top() {
+    use crate::board::kept_replies::{KeptReplySummary, Source};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut app = workspace_fixture();
+    app.focus = 1;
+    let member_id = app.conversation_member_id().unwrap();
+    app.kept_replies.clear_for_switch(Some(member_id.clone()));
+    app.kept_replies.publish(
+        &member_id,
+        vec![KeptReplySummary {
+            member_id: member_id.clone(),
+            key: "rsp_17".into(),
+            source: Source::Terminal,
+            at_ms: 3_600_000,
+            excerpt: "Answer 17".into(),
+        }],
+    );
+    app.kept_replies.focus();
+    draw(&app, 160, 36);
+    let initial = app.pane_output_plan().unwrap();
+    app.apply_answer_read(&initial, Observation::Observed(page(18, 20, Some(18))));
+    draw(&app, 160, 36);
+    assert_eq!(
+        app.kept_replies_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        Some(app::Effect::None)
+    );
+    let older = app.pane_output_plan().unwrap();
+    assert_eq!(
+        older.before,
+        Some(crate::board::recent_responses::Cursor::Recent(18))
+    );
+    let mut held = (*page(17, 20, None)).clone();
+    held.items[0].response_id = Some("rsp_17".into());
+    app.apply_answer_read(&older, Observation::Observed(Arc::new(held)));
+    draw(&app, 160, 36);
+    assert_eq!(app.advance_kept_jump(), Some(app::Effect::None));
+    assert!(!app.kept_replies.focused);
+    let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
+    terminal
+        .draw(|frame| crate::board::view::render(frame, &app))
+        .unwrap();
+    assert!(app.kept_replies.collapsed);
+    let state = app.conversation.borrow();
+    let session = &state.sessions[state.active.as_ref().unwrap()];
+    let start = session.rendered.as_ref().unwrap().originals["rsp_17"].start;
+    assert_eq!(app.scrolls.offset(Pane::Replies), start);
+    let area = state.response_area.unwrap();
+    assert!((area.x..area.right()).any(|x| {
+        terminal.backend().buffer()[(x, area.y)]
+            .modifier
+            .contains(ratatui::style::Modifier::REVERSED)
+    }));
+    assert!(app.pane_output_plan().is_none());
+}
+
+#[test]
+fn missing_kept_reply_original_falls_back_to_inline() {
+    use crate::board::kept_replies::{KeptReplyDetail, KeptReplySummary, Source};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut app = workspace_fixture();
+    app.focus = 1;
+    let member_id = app.conversation_member_id().unwrap();
+    let item = KeptReplySummary {
+        member_id: member_id.clone(),
+        key: "req_missing".into(),
+        source: Source::Passthrough,
+        at_ms: 3_600_000,
+        excerpt: "Saved output".into(),
+    };
+    app.kept_replies.clear_for_switch(Some(member_id.clone()));
+    app.kept_replies.publish(&member_id, vec![item.clone()]);
+    app.kept_replies.focus();
+    draw(&app, 160, 36);
+    let read = app.pane_output_plan().unwrap();
+    app.apply_answer_read(&read, Observation::Observed(page(18, 20, None)));
+    draw(&app, 160, 36);
+    assert_eq!(
+        app.kept_replies_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        Some(app::Effect::Act(app::Request::KeptShow {
+            member_id: member_id.clone(),
+            key: item.key.clone(),
+        }))
+    );
+    app.finished_kept_show(
+        &member_id,
+        Ok(KeptReplyDetail {
+            key: item.key,
+            member_id: member_id.clone(),
+            source: item.source,
+            at_ms: item.at_ms,
+            text: "Saved output with its full body.".into(),
+            truncated: false,
+        }),
+    );
+    let text = draw(&app, 160, 36);
+    assert!(text.contains("Saved output with its full body."), "{text}");
+    assert_eq!(
+        app.shown_notice(),
+        Some("Original message not found in loaded history. Showing kept reply.")
+    );
+    assert!(app.pane_output_plan().is_none());
+}
+
+#[test]
 fn upward_page_demand_uses_the_same_lane_and_prepend_preserves_the_reading_anchor() {
     crate::status::with_now_ms(12_000_000, || {
         let app = workspace_fixture();

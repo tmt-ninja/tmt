@@ -1106,7 +1106,14 @@ fn session(
                     timing.drawn(app.current.as_deref(), usable);
                 }
             }
-            dirty = false;
+            dirty = match app.advance_kept_jump() {
+                Some(Effect::Act(request)) => {
+                    submit(app, lane::Job::Act(request));
+                    true
+                }
+                Some(_) => true,
+                None => false,
+            };
         }
         let identity = app.selected_read();
         if let refresh::SelectedRequest::Ready(requested) = &app.selected_request
