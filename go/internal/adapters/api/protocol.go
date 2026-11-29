@@ -224,6 +224,19 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 
 	var value any
 	switch request.Operation {
+	case consumptionChanges:
+		since, query, ok := decodeConsumptionChanges(request.Input, now)
+		if !ok {
+			return encodeFault(invalid())
+		}
+		if fault := s.open(ctx); fault != nil {
+			return encodeFault(fault)
+		}
+		changed, err := consumptionChangesDocument(ctx, s.store, since, query)
+		if err != nil {
+			return encodeFault(unavailable())
+		}
+		value = changed
 	case consumptionLimits:
 		if !emptyObject(request.Input) {
 			return encodeFault(invalid())

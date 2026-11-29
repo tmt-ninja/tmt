@@ -16,7 +16,7 @@ const (
 	maxResponseBuckets = 23_040
 )
 
-var usageOperations = []string{"consumption.history", consumptionLimits, "consumption.retired", "digest.wakeTurns"}
+var usageOperations = []string{consumptionChanges, "consumption.history", consumptionLimits, "consumption.retired", "digest.wakeTurns"}
 
 type usageAction func(context.Context, ports.UsageStore) (any, error)
 
@@ -78,8 +78,7 @@ func decodeConsumptionHistory(input jsontext.Value, now uint64) (core.Consumptio
 		ThroughMs      jsontext.Value    `json:"throughMs"`
 	}{MaxBuckets: 120}
 	if !decodeObject(input, &wire) || !validIdentities(wire.IdentityIDs, 1, 32) || !distinct(wire.IdentityIDs) ||
-		len(wire.WindowsMs) < 1 || len(wire.WindowsMs) > 3 || !distinct(wire.WindowsMs) ||
-		wire.MaxBuckets < 1 || wire.MaxBuckets > 720 {
+		len(wire.WindowsMs) < 1 || !validUsageWindowBudget(wire.WindowsMs, wire.MaxBuckets, len(wire.IdentityIDs)) {
 		return core.ConsumptionHistoryQuery{}, false
 	}
 
@@ -98,18 +97,25 @@ func decodeConsumptionHistory(input jsontext.Value, now uint64) (core.Consumptio
 		query.ThroughMs = &cut
 	}
 
+	return query, true
+}
+
+func validUsageWindowBudget(windows []uint64, maxBuckets uint64, identities int) bool {
+	if len(windows) > 3 || !distinct(windows) || maxBuckets < 1 || maxBuckets > 720 {
+		return false
+	}
 	var buckets uint64
-	for _, window := range wire.WindowsMs {
+	for _, window := range windows {
 		resolution := uint64(fineBucketMs)
 		if window > fineMaxWindowMs {
 			resolution = rollupBucketMs
 		}
 		if window == 0 || window > 32*core.RetentionDayMs || window%resolution != 0 {
-			return core.ConsumptionHistoryQuery{}, false
+			return false
 		}
-		buckets += min(window/resolution, wire.MaxBuckets)
+		buckets += min(window/resolution, maxBuckets)
 	}
-	return query, buckets*uint64(len(wire.IdentityIDs)) <= maxResponseBuckets
+	return buckets*uint64(identities) <= maxResponseBuckets
 }
 
 func distinct[T comparable](items []T) bool {
@@ -126,29 +132,33 @@ func distinct[T comparable](items []T) bool {
 func consumptionDocument(page core.ConsumptionHistoryPage) any {
 	identities := make([]any, 0, len(page.Identities))
 	for _, identity := range page.Identities {
-		row := map[string]any{"id": identity.ID, "found": identity.Found}
-		if identity.Found {
-			row["reporting"] = identity.Reporting
-			row["availableFromMs"], row["lastSampleAtMs"] = identity.AvailableFromMs, identity.LastSampleAtMs
-			row["latest"] = identity.Latest
-			if !identity.Reporting && identity.Cause != nil {
-				row["cause"] = identity.Cause
-			}
-			if identity.Retired {
-				row["retired"] = true
-			}
-			windows := make([]any, 0, len(identity.Windows))
-			for _, window := range identity.Windows {
-				windows = append(windows, consumptionWindow(window))
-			}
-			row["windows"] = windows
-		}
-		identities = append(identities, row)
+		identities = append(identities, consumptionIdentityDocument(identity))
 	}
 	return map[string]any{
 		"asOfMs": page.AsOfMs, "throughMs": page.ThroughMs, "resolutionMs": page.ResolutionMs,
 		"retainedFromMs": page.RetainedFromMs, "identities": identities,
 	}
+}
+
+func consumptionIdentityDocument(identity core.ConsumptionIdentity) map[string]any {
+	row := map[string]any{"id": identity.ID, "found": identity.Found}
+	if identity.Found {
+		row["reporting"] = identity.Reporting
+		row["availableFromMs"], row["lastSampleAtMs"] = identity.AvailableFromMs, identity.LastSampleAtMs
+		row["latest"] = identity.Latest
+		if !identity.Reporting && identity.Cause != nil {
+			row["cause"] = identity.Cause
+		}
+		if identity.Retired {
+			row["retired"] = true
+		}
+		windows := make([]any, 0, len(identity.Windows))
+		for _, window := range identity.Windows {
+			windows = append(windows, consumptionWindow(window))
+		}
+		row["windows"] = windows
+	}
+	return row
 }
 
 func consumptionWindow(window core.ConsumptionWindow) any {

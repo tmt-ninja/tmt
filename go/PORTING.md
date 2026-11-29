@@ -1352,9 +1352,16 @@ both runtimes after receiving sync was added.
   lifecycle delivery, and CLI composition. Qualify MCP identity pinning and all
   eight tool calls against real Go request services.
   **Handoff — API v1:** Stdio and typed operations exist in `api/stdio.go` and `api/protocol.go`. Next compare operation-specific admission and when the first storage open fences schema. Blocker: lifecycle delivery and any owner-approved storage seams missing from the operation audit.
-- [ ] Complete Digest consumption limits and changes, and live claim/flush/wake parity and pass the configured paste-enter delay through CLI
-  composition.
-  **Handoff — Digest and consumption:** Claims, receiving, and wake exist under `api/digest*.go` and `api/usage.go`. Storage-free `consumption.limits` mirrors `claude/allowance.rs::accounts` and `api/consumption.rs::limits`: 8 KiB push and 1 MiB selected-cache no-follow reads, only account UUID metadata (never credentials), opaque key, cache ties and expired/known reasons. `TestConsumptionLimitsMatchesNativeWithoutOpeningStorage` pairs both sources and proves no SQLite open; the selected-file fixture covers links, oversize and no fallback. Next wire cursor deltas. `UsageChangesReader` landed at `8825e0c319` with `TestReadUsageChangesMatchesNativeCursorAndActiveBoundary` mapping native sampler stamps, reset, 32/33 and retirement. Decode 0–3 distinct windows, default 120/max 720 buckets and the worst-case 32-identity bound. Reuse `ReadRuntimeDisplay` and `ConsumptionHistory`; then compare live flush and wire paste-enter timing.
+- [x] Port `consumption.limits` and `consumption.changes`.
+  Storage-free `consumption.limits` mirrors `claude/allowance.rs::accounts` and `api/consumption.rs::limits`: 8 KiB push and 1 MiB selected-cache no-follow reads, only account UUID metadata (never credentials), opaque key, cache ties and expired/known reasons. `TestConsumptionLimitsMatchesNativeWithoutOpeningStorage` pairs both sources and proves no SQLite open; the selected-file fixture covers links, oversize and no fallback.
+  `consumption.changes` uses `UsageChangesReader` (native sampler stamp,
+  cursor reset, 32/33 and retirement fixture), reuses the same display and
+  history evidence, and preserves cursor order. `TestConsumptionChangesMatchesNativeCursorAndResumeProjection`
+  pairs main Rust on deltas, display values and resets. The admission fixture
+  pins the 0–3 window, max bucket and worst-case 32-identity response bounds.
+- [ ] Complete live Digest claim, flush and wake parity, and pass the
+  configured paste-enter delay through CLI composition.
+  **Handoff — Digest delivery:** Claims, receiving and wake exist under `api/digest*.go`. Next compare live flush and wire configured paste-enter timing.
   The shared thread-root frame is measured before sealing, with
   the native whole-first-item Stop bound. The retained and ID-only lines and
   one-receipt assertion map to `storage/digest_hook.rs` in the Rust adapter.
