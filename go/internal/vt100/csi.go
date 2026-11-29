@@ -1,9 +1,18 @@
 package vt100
 
 func (s *Screen) csi(params []parameter, intermediate []byte, final byte) {
+	var mode uint16
+	if len(params) != 0 {
+		mode = params[0].value
+	}
 	if len(intermediate) != 0 {
-		if intermediate[0] == '?' && (final == 'h' || final == 'l') {
-			s.privateModes(params, final == 'h')
+		if intermediate[0] == '?' {
+			switch final {
+			case 'h', 'l':
+				s.privateModes(params, final == 'h')
+			case 'J', 'K':
+				s.erase(final, mode)
+			}
 		}
 		return
 	}
@@ -22,12 +31,12 @@ func (s *Screen) csi(params []parameter, intermediate []byte, final byte) {
 	g := s.grid()
 	switch final {
 	case 'A', 'F':
-		g.pos.row = max(0, g.pos.row-one)
+		g.moveRow(-one)
 		if final == 'F' {
 			g.pos.col = 0
 		}
 	case 'B', 'E':
-		g.pos.row = min(len(g.rows)-1, g.pos.row+one)
+		g.moveRow(one)
 		if final == 'E' {
 			g.pos.col = 0
 		}
@@ -38,10 +47,30 @@ func (s *Screen) csi(params []parameter, intermediate []byte, final byte) {
 	case 'G':
 		g.pos.col = min(g.cols-1, one-1)
 	case 'H':
-		g.pos = position{min(len(g.rows)-1, one-1), min(g.cols-1, two-1)}
+		g.setPosition(one-1, two-1)
 	case 'd':
 		g.pos.row = min(len(g.rows)-1, one-1)
-		// NOT PORTED (#6938) GO2-19: Editing, erasure and scroll-region CSI commands.
+	case 'J', 'K':
+		s.erase(final, mode)
+	case 'L':
+		g.insertLines(one)
+	case 'M':
+		g.deleteLines(one)
+	case '@':
+		g.insertCells(one)
+	case 'P':
+		g.deleteCells(one)
+	case 'S', 'T':
+		g.scroll(one, final == 'T')
+	case 'X':
+		g.rows[g.pos.row].erase(g.pos.col, min(g.cols, g.pos.col+one), s.attrs)
+	case 'r':
+		bottom := len(g.rows)
+		_, rest := takeParameter(params)
+		if len(rest) > 0 && rest[0].value != 0 {
+			bottom = int(rest[0].value)
+		}
+		g.setScrollRegion(one-1, bottom-1)
 	}
 }
 
@@ -64,6 +93,9 @@ func (s *Screen) privateModes(params []parameter, enabled bool) {
 		switch group[0].value {
 		case 1:
 			s.modes.ApplicationCursor = enabled
+		case 6:
+			s.grid().origin = enabled
+			s.grid().setPosition(0, 0)
 		case 25:
 			s.modes.HideCursor = !enabled
 		case 47:

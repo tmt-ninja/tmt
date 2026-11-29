@@ -86,13 +86,15 @@ type row struct {
 }
 
 type grid struct {
-	rows       []row
-	cols       int
-	pos, saved position
+	rows                []row
+	cols                int
+	pos, saved          position
+	top, bottom         int
+	origin, savedOrigin bool
 }
 
 func newGrid(rows, cols int) grid {
-	g := grid{rows: make([]row, rows), cols: cols}
+	g := grid{rows: make([]row, rows), cols: cols, bottom: rows - 1}
 	for i := range g.rows {
 		g.rows[i].cells = make([]Cell, cols)
 	}
@@ -136,12 +138,22 @@ func (s *Screen) Resize(rows, cols uint16) {
 }
 
 func (g *grid) resize(rows, cols int) {
+	if g.bottom == len(g.rows)-1 {
+		g.bottom = rows - 1
+	}
+	g.bottom = min(g.bottom, rows-1)
+	if g.top > g.bottom {
+		g.top = 0
+	}
+	for i := range g.rows {
+		g.rows[i].wrapped = false
+	}
 	if cols != g.cols {
 		for i := range g.rows {
 			current := &g.rows[i]
 			cells := make([]Cell, cols)
 			copy(cells, current.cells)
-			current.cells, current.wrapped = cells, false
+			current.cells = cells
 		}
 	}
 	g.cols = cols
@@ -263,13 +275,12 @@ func (s *Screen) print(r rune) {
 }
 
 func (g *grid) lineFeed() (scrolled bool) {
-	if g.pos.row+1 < len(g.rows) {
-		g.pos.row++
-		return false
+	if g.pos.row == g.bottom {
+		g.scroll(1, false)
+		return true
 	}
-	copy(g.rows, g.rows[1:])
-	g.rows[len(g.rows)-1] = row{cells: make([]Cell, g.cols)}
-	return true
+	g.pos.row = min(len(g.rows)-1, g.pos.row+1)
+	return false
 }
 
 func (s *Screen) execute(b byte) {
@@ -292,9 +303,11 @@ func (s *Screen) escape(intermediate []byte, b byte) {
 	}
 	switch b {
 	case '7':
-		s.grid().saved, s.savedAttrs = s.grid().pos, s.attrs
+		g := s.grid()
+		g.saved, g.savedOrigin, s.savedAttrs = g.pos, g.origin, s.attrs
 	case '8':
-		s.grid().pos, s.attrs = s.grid().saved, s.savedAttrs
+		g := s.grid()
+		g.pos, g.origin, s.attrs = g.saved, g.savedOrigin, s.savedAttrs
 	case '=':
 		s.modes.ApplicationKeypad = true
 	case '>':
@@ -302,6 +315,7 @@ func (s *Screen) escape(intermediate []byte, b byte) {
 	case 'c':
 		rows, cols := s.Size()
 		*s = newScreen(int(rows), int(cols))
-		// NOT PORTED (#6938) GO2-19: Reverse index and scroll region.
+	case 'M':
+		s.grid().reverseIndex()
 	}
 }
