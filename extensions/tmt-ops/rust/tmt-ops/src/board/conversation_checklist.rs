@@ -9,9 +9,9 @@ use std::{
 pub(in crate::board) mod activity;
 mod draft;
 mod summary;
-pub(in crate::board) use summary::{Counts, Summary, open_item};
 #[cfg(test)]
 use summary::Total;
+pub(in crate::board) use summary::{Counts, Summary, open_item};
 pub(in crate::board) mod overlay;
 mod page;
 mod rows;
