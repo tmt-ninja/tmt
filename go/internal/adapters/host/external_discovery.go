@@ -131,12 +131,7 @@ func externalPane(row driverprotocol.Pane, start runtime.Incarnation, serverVali
 		ID: row.ID, PID: row.PanePID, Target: row.Target, AgentName: row.AgentName,
 		Process: core.ProcessIncarnation{PID: row.PanePID, StartIdentity: start.Start},
 	}
-	if m := row.Marker; m != nil {
-		candidate.Marker = &core.BindingMarker{
-			Name: core.Name(m.Name), CanonicalName: m.CanonicalName, IdentityID: core.IdentityID(m.IdentityID),
-			BindingID: core.BindingID(m.BindingID), ServerID: m.ServerID, PanePID: m.PanePID,
-		}
-	}
+	candidate.Marker = externalMarker(row.Marker)
 	switch {
 	case truncated:
 		candidate.Reason = "scan_truncated"
@@ -164,4 +159,14 @@ func cutExternalDisplay(text string) (string, bool) {
 		end--
 	}
 	return text[:end], true
+}
+
+func externalMarker(m *driverprotocol.Marker) *core.BindingMarker {
+	if m != nil {
+		return &core.BindingMarker{
+			Name: core.Name(m.Name), CanonicalName: m.CanonicalName, IdentityID: core.IdentityID(m.IdentityID),
+			BindingID: core.BindingID(m.BindingID), ServerID: m.ServerID, PanePID: m.PanePID,
+		}
+	}
+	return nil
 }

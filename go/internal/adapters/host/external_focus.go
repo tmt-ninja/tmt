@@ -1,0 +1,298 @@
+//go:build darwin || linux
+
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"time"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+var (
+	ErrExternalFocusUnsupported = errors.New("external host focus is unavailable for this caller")
+	ErrExternalFocusChanged     = errors.New("external host focus target changed")
+)
+
+const externalFocusBudget = 3 * time.Second
+
+type ExternalFocusCaller struct {
+	Server core.ServerEvidence
+	PaneID string
+	Viewer string
+
+	proof *externalCallerProof
+}
+
+type externalCallerProof struct {
+	server    core.ServerEvidence
+	paneID    string
+	shell     core.ProcessIncarnation
+	processID int
+}
+
+type ExternalFocus struct {
+	Interface string
+	Previous  *string
+	Viewer    string
+}
+
+// ObserveExternalFocusCaller is read-only. A caller must be in a pane named
+// by an approved host, on the exact selected server, and backed by local
+// ancestry. An inconclusive claim grants no authority to focus.
+func ObserveExternalFocusCaller(ctx context.Context, root home.Root, runner ports.Process,
+	server core.ServerEvidence, processID int, lookup func(string) (string, bool),
+) (*ExternalFocusCaller, error) {
+	if !hostgrammar.ValidName(server.Host) || processID <= 0 || lookup == nil ||
+		server.Socket != "" && !filepath.IsAbs(server.Socket) ||
+		server.ID != "" && !core.ValidUUID(server.ID) ||
+		(server.PID == 0) != (server.StartTime == "") {
+		return nil, ErrExternalFocusUnsupported
+	}
+	ctx, cancel := context.WithTimeout(ctx, externalFocusBudget)
+	defer cancel()
+	driver, _, err := externalDriverFor(ctx, root, runner, server.Host)
+	if err != nil {
+		return nil, focusCallerError(err)
+	}
+	if driver == nil || !driver.supports(driverprotocol.OpCaller) || !driver.supports(driverprotocol.OpSnapshot) {
+		return nil, ErrExternalFocusUnsupported
+	}
+	effective := make(map[string]string)
+	for _, key := range driver.grammar.CallerEnv() {
+		if value, set := lookup(key); set {
+			if !utf8.ValidString(value) {
+				return nil, ErrExternalFocusUnsupported
+			}
+			effective[key] = value
+		}
+	}
+	if len(effective) == 0 {
+		return nil, ErrExternalFocusUnsupported
+	}
+	answer, err := callExternalDriver[driverprotocol.CallerRequest, driverprotocol.CallerResponse](
+		ctx, driver, driverprotocol.CallerRequest{Env: effective})
+	if err != nil {
+		return nil, focusCallerError(err)
+	}
+	if answer.Pane == nil || server.Socket != "" && answer.Pane.Socket != server.Socket {
+		return nil, ErrExternalFocusUnsupported
+	}
+	server.Socket = answer.Pane.Socket
+	if server.PID == 0 {
+		server, err = driver.callerFocusServer(ctx, server)
+		if err != nil {
+			return nil, focusCallerError(err)
+		}
+	}
+	if !validFocusServer(server) {
+		return nil, ErrExternalFocusUnsupported
+	}
+	evidence, err := driver.focusSnapshot(ctx, server, []string{answer.Pane.ID})
+	if err != nil {
+		return nil, focusCallerError(err)
+	}
+	caller := focusPaneEvidence(evidence, answer.Pane.ID)
+	if caller.ID == "" || caller.PID != answer.Pane.ShellPID {
+		return nil, ErrExternalFocusUnsupported
+	}
+	chain, err := (runtime.Observer{Process: runner}).CallerAncestry(ctx, processID)
+	if err != nil {
+		return nil, focusCallerError(err)
+	}
+	if !slices.Contains(chain, int(caller.PID)) {
+		return nil, ErrExternalFocusUnsupported
+	}
+	fresh, err := (runtime.Observer{Process: runner}).ObserveStarts(ctx, []int{int(caller.PID)})
+	if err != nil {
+		return nil, focusCallerError(err)
+	}
+	if fresh[int(caller.PID)].Start != *caller.Incarnation {
+		return nil, ErrExternalFocusUnsupported
+	}
+	return &ExternalFocusCaller{
+		Server: server, PaneID: caller.ID, Viewer: externalViewer(server),
+		proof: &externalCallerProof{server: server, paneID: caller.ID, processID: processID,
+			shell: core.ProcessIncarnation{PID: caller.PID, StartIdentity: *caller.Incarnation}},
+	}, nil
+}
+
+// FocusExternal makes one focus call only after the active caller and the
+// target binding are freshly verified on the same external server.
+func FocusExternal(ctx context.Context, root home.Root, runner ports.Process, caller *ExternalFocusCaller,
+	identity core.Identity, binding core.Binding,
+) (ExternalFocus, error) {
+	return focusExternalPane(ctx, root, runner, caller, binding.Server, binding.PaneID,
+		func(probe core.EndpointProbe, pane core.PaneObservation) bool {
+			if pane.ID == "" {
+				return false
+			}
+			state, _ := core.EvaluateBinding(identity, &binding, probe)
+			return state == core.BindingActive
+		})
+}
+
+// FocusExternalPane focuses an unbound exact pane in a verified caller's
+// external server. A newly published marker or changed incarnation refuses.
+func FocusExternalPane(ctx context.Context, root home.Root, runner ports.Process, caller *ExternalFocusCaller,
+	server core.ServerEvidence, pane string, expected core.ProcessIncarnation,
+) (ExternalFocus, error) {
+	return focusExternalPane(ctx, root, runner, caller, server, pane,
+		func(_ core.EndpointProbe, current core.PaneObservation) bool {
+			return current.ID != "" && current.Marker == nil &&
+				current.PID == expected.PID && *current.Incarnation == expected.StartIdentity
+		})
+}
+
+func focusExternalPane(ctx context.Context, root home.Root, runner ports.Process, caller *ExternalFocusCaller,
+	server core.ServerEvidence, pane string, verify func(core.EndpointProbe, core.PaneObservation) bool,
+) (ExternalFocus, error) {
+	var empty ExternalFocus
+	if caller == nil || caller.proof == nil || caller.Server != server || caller.proof.server != server ||
+		caller.PaneID != caller.proof.paneID || caller.Viewer != externalViewer(server) {
+		return empty, ErrExternalFocusUnsupported
+	}
+	ctx, cancel := context.WithTimeout(ctx, externalFocusBudget)
+	defer cancel()
+	driver, _, err := externalDriverFor(ctx, root, runner, server.Host)
+	if err != nil {
+		return empty, err
+	}
+	if driver == nil || !driver.supports(driverprotocol.OpFocus) || !driver.supports(driverprotocol.OpSnapshot) {
+		return empty, ErrExternalFocusUnsupported
+	}
+	if !driver.grammar.IsPaneID(pane) {
+		return empty, ErrExternalFocusChanged
+	}
+	chain, err := (runtime.Observer{Process: runner}).CallerAncestry(ctx, caller.proof.processID)
+	if err != nil {
+		return empty, focusCallerError(err)
+	}
+	if !slices.Contains(chain, int(caller.proof.shell.PID)) {
+		return empty, ErrExternalFocusUnsupported
+	}
+	panes := []string{caller.PaneID}
+	if pane != caller.PaneID {
+		panes = append(panes, pane)
+	}
+	probe, err := driver.focusSnapshot(ctx, server, panes)
+	if err != nil {
+		return empty, err
+	}
+	currentCaller := focusPaneEvidence(probe, caller.PaneID)
+	if currentCaller.ID == "" || currentCaller.PID != caller.proof.shell.PID ||
+		*currentCaller.Incarnation != caller.proof.shell.StartIdentity {
+		return empty, ErrExternalFocusUnsupported
+	}
+	if !verify(probe, focusPaneEvidence(probe, pane)) {
+		return empty, ErrExternalFocusChanged
+	}
+	reply, err := callExternalDriver[driverprotocol.FocusRequest, driverprotocol.FocusResponse](
+		ctx, driver, driverprotocol.FocusRequest{Socket: server.Socket, PaneID: pane})
+	if err != nil {
+		return empty, err
+	}
+	return ExternalFocus{Interface: pane, Previous: reply.Previous, Viewer: caller.Viewer}, nil
+}
+
+// Lookup is always at the caller's exact socket. A caller view on a server
+// that has no recorded identity remains read-only and needs no server UUID.
+func (d *externalDriver) callerFocusServer(ctx context.Context, expected core.ServerEvidence) (core.ServerEvidence, error) {
+	if !d.supports(driverprotocol.OpServer) {
+		return expected, ErrExternalFocusUnsupported
+	}
+	answer, err := callExternalDriver[driverprotocol.ServerRequest, driverprotocol.ServerResponse](
+		ctx, d, driverprotocol.ServerRequest{Socket: &expected.Socket})
+	if err != nil {
+		return expected, err
+	}
+	if answer.Server == nil || answer.Server.Socket != expected.Socket {
+		return expected, ErrExternalFocusUnsupported
+	}
+	starts, err := (runtime.Observer{Process: d.runner}).ObserveStarts(ctx, []int{int(answer.Server.PID)})
+	if err != nil {
+		return expected, err
+	}
+	start := starts[int(answer.Server.PID)]
+	if !start.Valid() {
+		return expected, ErrExternalFocusUnsupported
+	}
+	expected.PID, expected.StartTime = answer.Server.PID, start.Start
+	return expected, nil
+}
+
+func (d *externalDriver) focusSnapshot(ctx context.Context, server core.ServerEvidence, panes []string) (core.EndpointProbe, error) {
+	// Native external/session.rs::observe uses a scoped snapshot and local
+	// process starts. The driver's own server tokens are not evidence.
+	result := core.EndpointProbe{Server: server}
+	snapshot, err := callExternalDriver[driverprotocol.SnapshotRequest, driverprotocol.SnapshotResponse](
+		ctx, d, driverprotocol.SnapshotRequest{Socket: server.Socket, Panes: &panes})
+	if err != nil {
+		return result, err
+	}
+	if !snapshot.Within(&panes) {
+		return result, ErrExternalFocusChanged
+	}
+	pids := []int{int(server.PID)}
+	for _, pane := range snapshot.Panes {
+		pids = append(pids, int(pane.PanePID))
+	}
+	starts, err := (runtime.Observer{Process: d.runner}).ObserveStarts(ctx, pids)
+	if err != nil {
+		return result, err
+	}
+	observed := starts[int(server.PID)]
+	if !observed.Valid() || observed.Start != server.StartTime {
+		return result, ErrExternalFocusChanged
+	}
+	for _, pane := range snapshot.Panes {
+		start := starts[int(pane.PanePID)]
+		delete(starts, int(pane.PanePID))
+		if !start.Valid() {
+			continue
+		}
+		result.Panes = append(result.Panes, core.PaneObservation{
+			ID: pane.ID, PID: pane.PanePID, Incarnation: &start.Start, Marker: externalMarker(pane.Marker),
+		})
+	}
+	result.State = core.EndpointProbeLive
+	return result, nil
+}
+
+func focusPaneEvidence(probe core.EndpointProbe, pane string) core.PaneObservation {
+	for _, row := range probe.Panes {
+		if row.ID == pane {
+			return row
+		}
+	}
+	return core.PaneObservation{}
+}
+
+func validFocusServer(server core.ServerEvidence) bool {
+	process := runtime.Incarnation{PID: int(server.PID), Start: server.StartTime}
+	return server.PID <= 1<<31-1 && process.Valid() && filepath.IsAbs(server.Socket) && (server.ID == "" || core.ValidUUID(server.ID))
+}
+
+func externalViewer(server core.ServerEvidence) string {
+	return fmt.Sprintf("%s:%d:%s@%s", server.Host, server.PID, server.StartTime, server.Socket)
+}
+
+// Preserve the cleanup error as a hard process failure, as native caller
+// discovery does. Other failures supply no conclusive caller.
+func focusCallerError(err error) error {
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return err
+	}
+	return errors.Join(ErrExternalFocusUnsupported, err)
+}
