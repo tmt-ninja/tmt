@@ -50,28 +50,22 @@ func (store *publicationStore) commitCapture(snapshot Snapshot, previous *Docume
 	if catalogue == nil {
 		catalogue = &Catalogue{}
 		if previous != nil {
-			entry, err := store.retain(socket, previous.Snapshot, previous.Bytes)
+			entry, err := store.retain(previous.Bytes, previous.Snapshot.CapturedAtMs, len(previous.Snapshot.Panes), previous.Snapshot.agentCount())
 			if err != nil {
 				return false, err
 			}
 			catalogue.append(entry)
 		}
 	}
-	entry, err := store.retain(socket, snapshot, body)
+	entry, err := store.retain(body, snapshot.CapturedAtMs, len(snapshot.Panes), snapshot.agentCount())
 	if err != nil {
 		return false, err
 	}
 	catalogue.append(entry)
-	if err := store.commitCatalogue(catalogue); err != nil {
-		return false, err
-	}
-	if err := store.publishFile("latest.json", body, publishReplace); err != nil {
-		return false, err
-	}
-	if err := store.prune(socket, catalogue); err != nil {
-		return false, err
-	}
-	return true, nil
+	return store.commitGeneration(catalogue, body, func(name string) (string, error) {
+		document, err := acquireSnapshot(store.directory, socket, name)
+		return document.Digest, err
+	})
 }
 
 // AcceptRestoredGeneration moves the protected generation only if an explicit
@@ -134,14 +128,8 @@ func (s *publicationStore) previous(socket string) (*Document, *Catalogue, error
 		}
 		return nil, nil, nil
 	}
-	for _, entry := range catalogue.Entries {
-		info, err := s.root.Lstat("auto-" + entry.ID[2:] + ".json")
-		if err != nil {
-			return nil, nil, err
-		}
-		if !info.Mode().IsRegular() || !privateOwned(info) {
-			return nil, nil, errCatalogue
-		}
+	if err := s.verifyRetainedFiles(catalogue); err != nil {
+		return nil, nil, err
 	}
 	last := catalogue.Entries[len(catalogue.Entries)-1]
 	if catalogue.Protected != nil && *catalogue.Protected != last.ID {
@@ -154,16 +142,30 @@ func (s *publicationStore) previous(socket string) (*Document, *Catalogue, error
 	return &document, catalogue, err
 }
 
-func (s *publicationStore) retain(socket string, snapshot Snapshot, body []byte) (Generation, error) {
-	entry := Generation{ID: "g:" + digestHex(body), CapturedAtMs: snapshot.CapturedAtMs,
-		Panes: uint16(len(snapshot.Panes)), Agents: uint16(snapshot.agentCount())}
-	err := s.publishFile("auto-"+entry.ID[2:]+".json", body, publishImmutable)
+func (s *publicationStore) verifyRetainedFiles(catalogue *Catalogue) error {
+	for _, entry := range catalogue.Entries {
+		info, err := s.root.Lstat("auto-" + entry.ID[2:] + ".json")
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || !privateOwned(info) {
+			return errCatalogue
+		}
+	}
+	return nil
+}
+
+func (s *publicationStore) retain(body []byte, capturedAtMs uint64, panes, agents int) (Generation, error) {
+	entry := Generation{ID: "g:" + digestHex(body), CapturedAtMs: capturedAtMs,
+		Panes: uint16(panes), Agents: uint16(agents)}
+	name := "auto-" + entry.ID[2:] + ".json"
+	err := s.publishFile(name, body, publishImmutable)
 	if errors.Is(err, ErrSnapshotExists) {
-		document, readErr := acquireGeneration(s.directory, socket, &Catalogue{}, entry)
+		existing, readErr := readPrivateDocument(s.directory, name, errCatalogue)
 		if readErr != nil {
 			return Generation{}, readErr
 		}
-		if !bytes.Equal(document.Bytes, body) {
+		if !bytes.Equal(existing, body) {
 			return Generation{}, errCatalogue
 		}
 		err = nil
@@ -171,10 +173,20 @@ func (s *publicationStore) retain(socket string, snapshot Snapshot, body []byte)
 	return entry, err
 }
 
-func (c *Catalogue) append(entry Generation) {
-	if _, exists := c.Find(entry.ID); exists {
-		return
+func (s *publicationStore) commitGeneration(catalogue *Catalogue, body []byte, readDigest func(string) (string, error)) (bool, error) {
+	if err := s.commitCatalogue(catalogue); err != nil {
+		return false, err
 	}
+	if err := s.publishFile("latest.json", body, publishReplace); err != nil {
+		return false, err
+	}
+	if err := s.prune(catalogue, readDigest); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (c *Catalogue) append(entry Generation) {
 	var previous Generation
 	if len(c.Entries) != 0 {
 		previous = c.Entries[len(c.Entries)-1]
@@ -182,8 +194,16 @@ func (c *Catalogue) append(entry Generation) {
 	if c.Protected != nil {
 		previous, _ = c.Find(*c.Protected)
 	}
-	entry.Shrink = previous.Panes > 0 && entry.Panes <= previous.Panes/2 ||
+	shrink := previous.Panes > 0 && entry.Panes <= previous.Panes/2 ||
 		previous.Agents > 0 && entry.Agents <= previous.Agents/2
+	c.appendJudged(entry, shrink)
+}
+
+func (c *Catalogue) appendJudged(entry Generation, shrink bool) {
+	if _, exists := c.Find(entry.ID); exists {
+		return
+	}
+	entry.Shrink = shrink
 	if !entry.Shrink {
 		c.Protected = &entry.ID
 	}
@@ -202,7 +222,7 @@ func (c *Catalogue) append(entry Generation) {
 
 // Prune only private, valid, unreferenced content addressed snapshots. Never
 // delete a named file or a similarly named file with different bytes.
-func (s *publicationStore) prune(socket string, catalogue *Catalogue) error {
+func (s *publicationStore) prune(catalogue *Catalogue, readDigest func(string) (string, error)) error {
 	entries, err := s.directory.ReadDir(257)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
@@ -221,8 +241,8 @@ func (s *publicationStore) prune(socket string, catalogue *Catalogue) error {
 		if _, retained := catalogue.Find(id); retained {
 			continue
 		}
-		document, err := acquireSnapshot(s.directory, socket, name)
-		if err != nil || document.Digest != digest {
+		actual, err := readDigest(name)
+		if err != nil || actual != digest {
 			continue
 		}
 		if err := s.root.Remove(name); err != nil {

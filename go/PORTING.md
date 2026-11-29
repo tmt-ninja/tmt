@@ -729,9 +729,16 @@ both runtimes after receiving sync was added.
   PTY peer. `TestWorkspaceBuiltinManagementAndImplicitSelection` compares its
   JSON with main Rust on separate private roots. `TestWorkspaceMemberObservation`
   pins the runtime and kept-terminal states through Hello and Inspect.
+  The private shell proves exact working-directory evidence for a verified live
+  program, with the parent and incarnation rechecked after the kernel read.
   `TestWorkspaceBuiltinPreviewUsesCurrentDurableState` maps to native
-  `the_preview_uses_current_durable_state_never_the_recorded_annotation`. Built-in
-  publication and exact cwd observation remain open. Explicit-socket `workspace save`
+  `the_preview_uses_current_durable_state_never_the_recorded_annotation`.
+  Built-in event publication coalesces under the same immutable writer and
+  leaves the database absent when there is nothing to read.
+  `TestWorkspaceBuiltinPublicationProtectsMissingMembersAndAddsNewOnes` maps
+  to native `a_member_started_after_an_unexplained_end_joins_the_baseline`.
+  Lifecycle wiring and explicit member removal from the baseline remain open.
+  Explicit-socket `workspace save`
   copies the exact latest bytes into a private immutable name. `workspace rm`
   removes only the validated named snapshot for that socket. Their unit tests
   map to native `named_copy_is_exact_private_and_independent_of_automatic_latest`
@@ -749,7 +756,7 @@ both runtimes after receiving sync was added.
   admission maps to native `workspace_capture_accepts_only_empty_unattributed_input_and_creates_no_store`.
   The main-Rust fixture independently captures the same private topology in
   Go, compares encoded snapshots after aligning wall time, and pins cadence
-  and global capture disable. Event-triggered bootstrap, built-in capture and
+  and global capture disable. Event-triggered tmux bootstrap and
   external-command marker foreground proof remain open.
   Pure workspace restore admission maps native
   `retained_tmux_38_layout_admits_the_original_four_panes`,

@@ -99,9 +99,16 @@ func snapshotIdentity(server core.ServerEvidence, evidence core.PaneObservation,
 		binding.Marker(record.Identity) != *marker {
 		return nil
 	}
-	identity := &SnapshotIdentity{
+	identity := snapshotRecordedIdentity(record)
+	return &identity
+}
+
+// snapshotRecordedIdentity projects the durable identity only after the
+// caller admits the binding and live terminal evidence.
+func snapshotRecordedIdentity(record storage.WorkspaceIdentity) SnapshotIdentity {
+	identity := SnapshotIdentity{
 		ID: string(record.Identity.ID), Name: string(record.Identity.Name), Lifetime: string(record.Identity.Lifetime),
-		Binding: string(binding.ID), Channel: record.Channel,
+		Binding: string(record.Binding.ID), Channel: record.Channel,
 	}
 	if remembered := record.Remembered; remembered != nil {
 		harness, mode := string(remembered.Driver), string(remembered.Mode)

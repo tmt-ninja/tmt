@@ -45,6 +45,11 @@ func TestWorkspaceMemberObservationSendsOnlyHelloAndInspect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	child := exec.CommandContext(ctx, "/bin/sh", "-c", "read line")
+	child.Dir = t.TempDir()
+	cwd, err := filepath.EvalSymlinks(child.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	input, err := child.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -140,16 +145,19 @@ func TestWorkspaceMemberObservationSendsOnlyHelloAndInspect(t *testing.T) {
 			}
 			got := <-result
 			if got.err != nil || got.observation.State != test.state ||
-				got.observation.Paused != test.paused || got.observation.Cwd != nil {
+				got.observation.Paused != test.paused {
 				t.Fatalf("member observation = %+v, %v", got.observation, got.err)
 			}
 			if got.observation.State == MemberRunning {
+				if got.observation.Cwd == nil || *got.observation.Cwd != cwd {
+					t.Fatalf("cwd = %v, want %q", got.observation.Cwd, cwd)
+				}
 				if got.observation.Program == nil || *got.observation.Program != (core.ProcessIncarnation{
 					PID: uint64(program), StartIdentity: start,
 				}) {
 					t.Fatalf("inexact program evidence = %+v", got.observation.Program)
 				}
-			} else if got.observation.Program != nil {
+			} else if got.observation.Program != nil || got.observation.Cwd != nil {
 				t.Fatalf("unverified program admitted: %+v", got.observation.Program)
 			}
 		})

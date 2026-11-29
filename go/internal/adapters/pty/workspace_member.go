@@ -9,6 +9,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 type MemberState uint8
@@ -69,10 +70,17 @@ func ObserveMemberState(ctx context.Context, root home.Root, identity core.Ident
 		case state.Ended != nil:
 			result.State = MemberEnded
 		default:
+			cwd, hasCwd := sys.ProcessCwd(int(state.PanePID))
+			// The kernel read is advisory. Prove the same exact running
+			// pair again before returning any observation from it.
+			if err := verifyTerminal(ctx, identity, binding, state); err != nil {
+				return err
+			}
 			result.State = MemberRunning
-			// verifyTerminal checked the live program's parent, marker and
-			// exact start against this binding before admitting the state.
 			result.Program = &core.ProcessIncarnation{PID: uint64(state.PanePID), StartIdentity: *binding.PaneIncarnation}
+			if hasCwd {
+				result.Cwd = &cwd
+			}
 		}
 		return nil
 	})
