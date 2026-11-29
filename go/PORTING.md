@@ -252,7 +252,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   live in `ports.RequestNoticeService`. Fixed worker windows, send ownership and
   pre-transport Digest diversion live in `ports.ReplyNoticeBatchStore`. CLI-19
   tracks the remaining unchanged offline timeout parity case.
-  - Handoff. Notice storage, batching and quiet-reply CLI are in. Wire the API quiet flush gate with go-2/go-4, then reproduce the remaining offline timeout session-routing mismatch before touching storage. Empty batch housekeeping remains separate.
+  - Handoff. Notice storage, batching and quiet-reply CLI are in. Wire the API quiet flush gate, then use the CLI-19 offline timeout repro to capture the stored wake and reply states before changing settlement.
   - `storage/requests/service_tests/notification.rs` maps to
     `TestNoticeReplyReplayDoesNotWrite`, `TestNoticeBadReceiptCannotReleaseWaiter`,
     `TestNoticeDeliveredWaitLeavesAttentionUnread`, `TestNoticeAnswerPreflightAndWaiterFence`,
@@ -631,7 +631,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   path in an empty private directory and compare stdout with
   `internal/adapters/storage/testdata/pi_hook_native_rows.jsonl`.
 - [ ] GO1-46: Managed Pi provisional startup and managed launch readiness.
-  - Handoff. First-slice Pi rejects provisional starts. Agree launch-intent, owner and readiness evidence with the managed launch owner before allowing startup Idle.
+  - Handoff. Independent Pi lifecycle is in. Agree the fresh plain managed intent, exact owner and child proof, and per-launch extension composition before wiring provisional state. Native startup Idle requires both verified launch input and decoded startup readiness.
 - [ ] GO1-47: Pi different-runtime incumbent replacement.
   - Handoff. Same-process turnover is in. Port native gone/live supersession proof, then fence both recorded and candidate incarnations in the writer. This depends on the host proof.
 - [ ] GO1-48: Pi prompt, model and turn activity writes.
