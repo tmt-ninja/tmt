@@ -11,16 +11,14 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 func TestIdentityAndNotesUseTheSavedUUID(t *testing.T) {
 	world := t.TempDir()
 	t.Setenv("HOME", world)
-	t.Setenv(home.EnvHome, filepath.Join(world, "data"))
-	root, err := home.Resolve(os.LookupEnv, world)
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := storagetest.Seed(t, filepath.Join(world, "data"))
+	t.Setenv(home.EnvHome, root.Dir)
 	store, err := storage.Open(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)

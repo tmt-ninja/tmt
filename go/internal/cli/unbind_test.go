@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -28,7 +29,7 @@ func TestUnbindDetachesSavedAndRetiresTemporaryOnPrivateTmux(t *testing.T) {
 	}
 	world := t.TempDir()
 	t.Setenv("HOME", world)
-	t.Setenv(flavor.EnvHome, filepath.Join(world, "data"))
+	t.Setenv(flavor.EnvHome, storagetest.Seed(t, filepath.Join(world, "data")).Dir)
 	app := application{store: bindingCommandStore(t), caller: callerSelector{lookup: lookup}}
 	run := func(status int, args ...string) map[string]any {
 		t.Helper()

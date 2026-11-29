@@ -22,12 +22,14 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestDirectPaneTalkUsesDurableReceipt(t *testing.T) {
 	world, bin := t.TempDir(), t.TempDir()
-	t.Setenv(home.EnvHome, filepath.Join(world, "state"))
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	t.Setenv(home.EnvHome, root.Dir)
 	binary, codex := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -64,7 +66,7 @@ for provider in claude codex gemini; do
 done
 /bin/stty -echo
 exec "$1/codex"`
-	args := []string{"/usr/bin/env", "HOME=" + world, home.EnvHome + "=" + os.Getenv(home.EnvHome),
+	args := []string{"/usr/bin/env", "HOME=" + world, home.EnvHome + "=" + root.Dir,
 		"TMT_EXECUTABLE=" + binary, "/bin/sh", "-c", guard, "fixture", bin, world}
 	for i, arg := range args {
 		args[i] = core.CommandWord(arg)
@@ -150,8 +152,7 @@ func TestDirectPaneTalkRefusesReplacementBeforePaste(t *testing.T) {
 	pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "cat"))
 	pid := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pid}"))
 	claim := server.Socket + "," + pid + ",0"
-	state := t.TempDir()
-	root := home.Root{Dir: state, Database: filepath.Join(state, home.DatabaseName), Config: filepath.Join(state, "config.json")}
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
 	app := systemApplication()
 	app.caller.lookup = func(key string) (string, bool) {
 		switch key {

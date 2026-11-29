@@ -16,9 +16,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -128,15 +128,7 @@ func TestBindingCommandsUseOnlyGoMetadataOnPrivateTmux(t *testing.T) {
 func bindingCommandStore(t *testing.T) *storage.Storage {
 	t.Helper()
 	user := t.TempDir()
-	root, err := home.Resolve(func(key string) (string, bool) {
-		if key == home.EnvHome {
-			return filepath.Join(user, "go"), true
-		}
-		return "", false
-	}, user)
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := storagetest.Seed(t, filepath.Join(user, "go"))
 	store, err := storage.Open(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +166,7 @@ func TestListHerePinsCallerSessionAndServerBeforeOpeningStorage(t *testing.T) {
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
 	t.Setenv("HOME", world)
-	t.Setenv(flavor.EnvHome, filepath.Join(world, "state"))
+	t.Setenv(flavor.EnvHome, storagetest.Seed(t, filepath.Join(world, "state")).Dir)
 	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
 	peer := strings.TrimSpace(server.Run("new-session", "-d", "-s", "separate", "-P", "-F", "#{pane_id}", "cat"))
 	pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))

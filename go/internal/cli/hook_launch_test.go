@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 type fakeHookLaunchStore struct {
@@ -144,7 +145,7 @@ func TestHookLaunchCoordinatorPersistsExactRuntime(t *testing.T) {
 		t.Run(string(provider), func(t *testing.T) {
 			ctx := t.Context()
 			dir := t.TempDir()
-			root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
+			root := storagetest.Seed(t, filepath.Join(dir, "state"))
 			store, err := storage.Open(ctx, root)
 			if err != nil {
 				t.Fatal(err)

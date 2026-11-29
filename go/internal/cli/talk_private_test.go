@@ -20,14 +20,15 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestLiveTalkGetsDurableReplyFromPrivateFakeProvider(t *testing.T) {
 	server := tmuxtest.Start(t)
-	rootDir := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	rootDir := root.Dir
 	bin := t.TempDir()
 	t.Setenv(flavor.EnvHome, rootDir)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -71,10 +72,6 @@ IFS= read -r ignored`, "fixture", binary, fake, exitFile, secondExit},
 		return (codex.Driver{}).Classify(screen) == ports.DriverIdle, err
 	})
 
-	root, err := home.Resolve(os.LookupEnv, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)
@@ -311,7 +308,8 @@ func TestRoomTalkRefusesAnUnidentifiedPaneWithoutPreparing(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(world, "home"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
 	t.Setenv("TMT_HOME", filepath.Join(world, "native"))
-	t.Setenv(flavor.EnvHome, filepath.Join(world, "state"))
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	t.Setenv(flavor.EnvHome, root.Dir)
 	t.Chdir(world)
 	server := tmuxtest.Start(t)
 	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
@@ -347,10 +345,6 @@ func TestRoomTalkRefusesAnUnidentifiedPaneWithoutPreparing(t *testing.T) {
 	}
 	if marker := server.Run("show-options", "-s", "-q", "-v", tmux.ServerIDOption); strings.TrimSpace(marker) != "" {
 		t.Fatalf("refused room talk initialized a server ID: %q", marker)
-	}
-	root, err := home.Resolve(os.LookupEnv, filepath.Join(world, "home"))
-	if err != nil {
-		t.Fatal(err)
 	}
 	store, err := storage.Open(t.Context(), root)
 	if err != nil {

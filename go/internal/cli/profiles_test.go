@@ -8,12 +8,13 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 func TestRoleAndPreambleKeepIndependentIdentityContent(t *testing.T) {
 	world := t.TempDir()
 	t.Setenv("HOME", world)
-	t.Setenv(flavor.EnvHome, filepath.Join(world, "go"))
+	t.Setenv(flavor.EnvHome, storagetest.Seed(t, filepath.Join(world, "go")).Dir)
 	run := func(want int, args ...string) map[string]any {
 		t.Helper()
 		var stdout, stderr bytes.Buffer

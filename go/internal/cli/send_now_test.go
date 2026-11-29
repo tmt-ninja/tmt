@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -29,13 +29,10 @@ func TestSendNowUncertainPasteIsNeverRepeated(t *testing.T) {
 	pid := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pid}"))
 	world := t.TempDir()
 	t.Setenv("HOME", world)
-	t.Setenv(home.EnvHome, filepath.Join(world, "go"))
+	root := storagetest.Seed(t, filepath.Join(world, "go"))
+	t.Setenv(home.EnvHome, root.Dir)
 	t.Setenv("TMUX", server.Socket+","+pid+",0")
 	t.Setenv("TMUX_PANE", pane)
-	root, err := home.Resolve(os.LookupEnv, world)
-	if err != nil {
-		t.Fatal(err)
-	}
 	store, err := storage.Open(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)

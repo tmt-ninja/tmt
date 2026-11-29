@@ -14,15 +14,13 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 func TestMainUsesRealRequestStoreAcrossInvocations(t *testing.T) {
-	t.Setenv(flavor.EnvHome, t.TempDir())
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	t.Setenv(flavor.EnvHome, root.Dir)
 	ctx := t.Context()
-	root, err := home.Resolve(os.LookupEnv, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)

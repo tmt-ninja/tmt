@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -27,7 +28,8 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 	pid := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pid}"))
 	world := t.TempDir()
 	t.Setenv("HOME", world)
-	t.Setenv(home.EnvHome, filepath.Join(world, "go"))
+	root := storagetest.Seed(t, filepath.Join(world, "go"))
+	t.Setenv(home.EnvHome, root.Dir)
 	t.Setenv("TMUX", server.Socket+","+pid+",0")
 	t.Setenv("TMUX_PANE", pane)
 	providers := t.TempDir()
@@ -36,10 +38,6 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(providers, name), []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
-	}
-	root, err := home.Resolve(os.LookupEnv, world)
-	if err != nil {
-		t.Fatal(err)
 	}
 	store, err := storage.Open(t.Context(), root)
 	if err != nil {
@@ -227,16 +225,8 @@ func TestResumePreflightRequiresRecordedRuntimeToBeGone(t *testing.T) {
 func TestResumeNamedPresetAndForgetWithoutAHost(t *testing.T) {
 	world := t.TempDir()
 	t.Setenv("HOME", world)
-	t.Setenv(home.EnvHome, filepath.Join(world, "go"))
-	root, err := home.Resolve(func(key string) (string, bool) {
-		if key == home.EnvHome {
-			return filepath.Join(world, "go"), true
-		}
-		return "", false
-	}, world)
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := storagetest.Seed(t, filepath.Join(world, "go"))
+	t.Setenv(home.EnvHome, root.Dir)
 	store, err := storage.Open(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
@@ -317,11 +307,8 @@ func TestResumeNamedPresetAndForgetWithoutAHost(t *testing.T) {
 func TestResumeForgetStorageDenialLeavesDatabaseBytes(t *testing.T) {
 	world := t.TempDir()
 	t.Setenv("HOME", world)
-	t.Setenv(home.EnvHome, filepath.Join(world, "state"))
-	root, err := home.Resolve(os.LookupEnv, world)
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	t.Setenv(home.EnvHome, root.Dir)
 	app := application{caller: callerSelector{}}
 	run := func(args ...string) (int, string, string) {
 		var out, diagnostics bytes.Buffer

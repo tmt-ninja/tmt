@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 func TestStorageReportsPrivateFootprintWithoutMaintenance(t *testing.T) {
@@ -68,13 +68,7 @@ func TestStorageReportsPrivateFootprintWithoutMaintenance(t *testing.T) {
 	if _, err := os.Stat(root.Dir); !os.IsNotExist(err) {
 		t.Fatalf("storage created its root: %v", err)
 	}
-	db, err := storage.Open(t.Context(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
+	storagetest.Seed(t, root.Dir)
 	for name, data := range map[string]string{
 		"notes/worker/notes.md":       "notes",
 		"colab/space.db":              "opaque colab database",

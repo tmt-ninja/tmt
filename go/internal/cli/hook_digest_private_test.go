@@ -15,8 +15,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -25,7 +25,8 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 	defer cancel()
 	server := tmuxtest.Start(t)
 	world, config, bin := t.TempDir(), t.TempDir(), t.TempDir()
-	t.Setenv(flavor.EnvHome, world)
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	t.Setenv(flavor.EnvHome, root.Dir)
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
 	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "claude")
 	for _, build := range [][2]string{{launcher, "../../cmd/tmt-go"}, {fake, "../../test/fixtures/fakeclaude"}} {
@@ -48,7 +49,7 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "claude-stop", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `/bin/stty -echo && "$1" run --save Worker "$2"; IFS= read -r keep`, "fixture", launcher, fake},
-			Env: []string{flavor.EnvHome + "=" + world, "PATH=" + os.Getenv("PATH"), "CLAUDE_CONFIG_DIR=" + config, "TMT_FAKE_CLAUDE=" + bin}}})
+			Env: []string{flavor.EnvHome + "=" + root.Dir, "PATH=" + os.Getenv("PATH"), "CLAUDE_CONFIG_DIR=" + config, "TMT_FAKE_CLAUDE=" + bin}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,10 +60,6 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 		}
 		return err == nil, err
 	})
-	root, err := home.Resolve(os.LookupEnv, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)

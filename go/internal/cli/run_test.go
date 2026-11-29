@@ -18,12 +18,13 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestRunBindsAndPreparesProviderBeforeForegroundLaunch(t *testing.T) {
 	server := tmuxtest.Start(t)
-	root := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state")).Dir
 	t.Setenv(flavor.EnvHome, root)
 	provider := filepath.Join(t.TempDir(), "codex")
 	if err := os.WriteFile(provider, []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil {

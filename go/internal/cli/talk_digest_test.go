@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 type heldTalkRequests struct {
@@ -94,12 +94,9 @@ func TestTalkDigestHoldReturnsWithoutAWaiterOrHostIO(t *testing.T) {
 func TestUnboundTalkPersistsDigestHoldAndUrgentBypass(t *testing.T) {
 	world := t.TempDir()
 	t.Setenv("HOME", world)
-	t.Setenv(home.EnvHome, filepath.Join(world, "go"))
+	root := storagetest.Seed(t, filepath.Join(world, "go"))
+	t.Setenv(home.EnvHome, root.Dir)
 	t.Chdir(world)
-	root, err := home.Resolve(os.LookupEnv, world)
-	if err != nil {
-		t.Fatal(err)
-	}
 	store, err := storage.Open(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)

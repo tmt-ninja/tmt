@@ -10,12 +10,13 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 func TestRoomRetainsRetiredUUIDWithoutResolvingItsName(t *testing.T) {
 	world := t.TempDir()
 	t.Setenv("HOME", t.TempDir()) // outside the data root (native-root guard)
-	t.Setenv(flavor.EnvHome, world)
+	t.Setenv(flavor.EnvHome, storagetest.Seed(t, filepath.Join(world, "state")).Dir)
 	app := application{caller: callerSelector{lookup: func(string) (string, bool) {
 		t.Fatal("explicit room selector attempted caller or host discovery")
 		return "", false
@@ -130,7 +131,7 @@ func TestRoomDispatchRetainsReceiptAndRoomScope(t *testing.T) {
 	t.Setenv("HOME", filepath.Join(world, "home"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
 	t.Setenv("TMT_HOME", filepath.Join(world, "native"))
-	t.Setenv(flavor.EnvHome, filepath.Join(world, "state"))
+	t.Setenv(flavor.EnvHome, storagetest.Seed(t, filepath.Join(world, "state")).Dir)
 	t.Chdir(world)
 	app := application{caller: callerSelector{lookup: func(string) (string, bool) {
 		t.Fatal("explicit Room sender attempted caller or host discovery")

@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -29,7 +30,8 @@ func TestResumeForegroundUsesSavedCodexSession(t *testing.T) {
 func testResumeForeground(t *testing.T, replay bool) {
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
-	t.Setenv(home.EnvHome, filepath.Join(world, "state"))
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	t.Setenv(home.EnvHome, root.Dir)
 	binary := filepath.Join(world, flavor.Binary)
 	fakeBin := filepath.Join(world, "bin")
 	if err := os.Mkdir(fakeBin, 0700); err != nil {
@@ -57,10 +59,6 @@ func testResumeForeground(t *testing.T, replay bool) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", world)
-	root, err := home.Resolve(os.LookupEnv, world)
-	if err != nil {
-		t.Fatal(err)
-	}
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)

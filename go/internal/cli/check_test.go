@@ -12,12 +12,13 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestCheckCapturesExplicitPrivatePaneWithPositionalLinePrecedence(t *testing.T) {
 	server := tmuxtest.Start(t)
-	t.Setenv(flavor.EnvHome, t.TempDir())
+	t.Setenv(flavor.EnvHome, storagetest.Seed(t, filepath.Join(t.TempDir(), "state")).Dir)
 	pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:",
 		"/bin/sh", "-c", `printf 'private-capture-marker\n'; read -r ignored`))
 	pid := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pid}"))
@@ -65,7 +66,7 @@ func TestCheckRejectsMismatchedPinnedNameBeforeProbe(t *testing.T) {
 func TestCheckPinsCaptureToActiveUUIDBeforeHostAccess(t *testing.T) {
 	world := t.TempDir()
 	t.Setenv("HOME", world)
-	t.Setenv(flavor.EnvHome, filepath.Join(world, "state"))
+	t.Setenv(flavor.EnvHome, storagetest.Seed(t, filepath.Join(world, "state")).Dir)
 	app := application{
 		caller: callerSelector{probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
 			t.Fatal("inactive or changed pin probed a host")
