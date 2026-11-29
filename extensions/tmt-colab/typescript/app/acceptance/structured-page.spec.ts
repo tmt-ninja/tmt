@@ -156,9 +156,10 @@ test('the collapsed desktop board uses one centered column for all block types a
     const png = path.join(world.root, 'release-preview.png');
     const preview = await page.evaluate(() => {
       const canvas = document.createElement('canvas');
-      canvas.width = 720;
+      canvas.width = 1200;
       canvas.height = 160;
       const ctx = canvas.getContext('2d')!;
+      ctx.scale(canvas.width / 720, 1);
       ctx.fillStyle = '#eeefeb';
       ctx.fillRect(0, 0, 720, 160);
       ['Ready', 'In review', 'Next'].forEach((label, i) => {
@@ -357,6 +358,77 @@ test('the collapsed desktop board uses one centered column for all block types a
     ).toBeVisible();
   });
 });
+
+for (const media of ['image', 'mockup'] as const) {
+  test(`a 390px ${media} keeps its native preview width in the desktop column`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const browser = await pairBrowser(world, 'natural-size-preview-owner');
+      const cli = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const created = cli(['page', 'create', '--title', 'Phone preview', '--no-open']);
+      const page = await browser.context.newPage();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
+      await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+      let props: object;
+      if (media === 'image') {
+        const png = path.join(world.root, 'phone-crop.png');
+        const preview = await page.evaluate(() => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 390;
+          canvas.height = 160;
+          const ctx = canvas.getContext('2d')!;
+          ctx.fillStyle = '#eeefeb';
+          ctx.fillRect(0, 0, 390, 160);
+          ctx.fillStyle = '#333830';
+          ctx.font = '18px system-ui';
+          ctx.fillText('Phone preview', 16, 30);
+          return canvas.toDataURL('image/png').split(',')[1]!;
+        });
+        fs.writeFileSync(png, Buffer.from(preview, 'base64'));
+        const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
+        props = {
+          layout: 'single',
+          images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'Phone crop' }],
+        };
+      } else {
+        props = { markup: '<p>Phone mockup</p>', preset: '390' };
+      }
+      cli(['block', 'insert', created.pageId, '--type', media, '--props', JSON.stringify(props)]);
+      await page.goto(new URL(created.path, door.origin).href);
+      const stage = page.locator('.structured-page-stage[data-shell-content-column]');
+      await expect(stage).toBeVisible();
+      await expect(page.locator('.tmt-ui-shell')).toHaveAttribute('data-rail', 'collapsed');
+      await expect(stage).toHaveCSS('width', '960px');
+      if (media === 'image') {
+        const image = stage.getByRole('img', { name: 'Phone crop' });
+        await expect(image).toBeVisible();
+        await expect
+          .poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth))
+          .toBe(390);
+        await expect(image).toHaveCSS('width', '390px');
+        await expect(image).toHaveCSS('height', '160px');
+      } else {
+        const frame = stage.locator('.tmt-block-mockup-viewport iframe');
+        await expect(frame.contentFrame().getByText('Phone mockup')).toBeVisible();
+        await expect.poll(async () => (await frame.boundingBox())!.width).toBe(390);
+        await stage.getByRole('button', { name: 'Open at full size', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
+        await expect(dialog).toBeVisible();
+        await expect(dialog.locator('.tmt-block-mockup-stage')).toHaveCSS('width', '390px');
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+      }
+      if (process.env.COLAB_CAPTURE_DIR) {
+        await page.screenshot({
+          path: capturePath(`column-native-${media}-390.png`),
+          animations: 'disabled',
+        });
+      }
+    });
+  });
+}
 
 test('the collapsed pill clears Colab columns on wide routes and keeps the phone drawer', async () => {
   await withWorld(async (world) => {

@@ -3034,7 +3034,8 @@ p.question-history,
     .tmt-block-images[data-layout='single']
     figure
     img {
-    inline-size: 100%;
+    inline-size: auto;
+    max-inline-size: 100%;
     block-size: auto;
   }
 }

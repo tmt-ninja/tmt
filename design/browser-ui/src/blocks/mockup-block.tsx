@@ -25,7 +25,7 @@ export interface MockupBlockProps {
    * stage is scaled down past easy reading.
    */
   toolbar?: 'open' | 'collapsed';
-  /** Fit the preview to its host column and always offer the authored size. */
+  /** Fit a wide preview to its host column and always offer the authored size. */
   fillPreview?: boolean;
   /** What the full-size view draws, the children when absent. A host whose content draws only once
    * (a frame mounted on its node) passes a second instance. */
@@ -132,8 +132,7 @@ export function MockupBlock({
     return () => observer.disconnect();
   }, [unavailable]);
   // A stage wider than its block, at any width, scales down to fit; it never scrolls sideways.
-  const fit = availableWidth / stageWidth;
-  const scale = fillPreview ? fit : Math.min(1, fit);
+  const scale = Math.min(1, availableWidth / stageWidth);
   const offerFull = collapsed && !unavailable && (fillPreview || scale < MOCKUP_READABLE_SCALE);
   const choose = (next: number) => {
     setCustom(false);
