@@ -26,9 +26,9 @@ func TestClassifyCodexLifecycleDistinguishesDeferredAndInvalidEvents(t *testing.
 		{`{"hook_event_name":"SessionStart","source":"startup","session_id":"old"}`, codex.HookStarted, false},
 		{`{"hook_event_name":"SessionStart","source":"resume","session_id":"new"}`, codex.HookResumed, false},
 		{`{"hook_event_name":"SessionEnd","session_id":"old"}`, codex.HookEnded, false},
-		{`{"hook_event_name":"SessionStart","source":"clear","session_id":"new"}`, "", false},
-		{`{"hook_event_name":"SessionStart","source":"compact","session_id":"new"}`, "", false},
-		{`{"hook_event_name":"SessionStart","source":"fork","session_id":"new"}`, "", false},
+		{`{"hook_event_name":"SessionStart","source":"clear","session_id":"new"}`, codex.HookCleared, false},
+		{`{"hook_event_name":"SessionStart","source":"compact","session_id":"new"}`, codex.HookCompacted, false},
+		{`{"hook_event_name":"SessionStart","source":"fork","session_id":"new"}`, codex.HookForked, false},
 		{`{"hook_event_name":"UserPromptSubmit","session_id":"old","turn_id":"turn"}`, "", false},
 		{`{"hook_event_name":"Stop","session_id":"old","turn_id":"turn","stop_hook_active":true}`, "", false},
 		{`{"hook_event_name":"Interrupt"}`, "", false},
@@ -113,7 +113,7 @@ func TestCodexLifecycleProviderReportAndExistingStoreGate(t *testing.T) {
 	}{
 		{"invalid SessionStart", `{"hook_event_name":"SessionStart","source":"future","session_id":"fixture"}`, true, 0},
 		{"malformed Stop", `{"hook_event_name":"Stop"}`, false, 0},
-		{"deferred Forked", `{"hook_event_name":"SessionStart","source":"fork","session_id":"fixture"}`, false, 0},
+		{"deferred prompt", `{"hook_event_name":"UserPromptSubmit","session_id":"fixture","turn_id":"turn"}`, false, 0},
 		{"missing store", `{"hook_event_name":"SessionStart","source":"startup","session_id":"fixture"}`, false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -181,6 +181,9 @@ func TestCommitCodexHookPinsTypedObservationAndPropagatesStorageFailure(t *testi
 		{codex.HookStarted, core.CodexHookStarted},
 		{codex.HookResumed, core.CodexHookResumed},
 		{codex.HookEnded, core.CodexHookEnded},
+		{codex.HookCleared, core.CodexHookCleared},
+		{codex.HookCompacted, core.CodexHookCompacted},
+		{codex.HookForked, core.CodexHookForked},
 	} {
 		for _, failure := range []error{nil, errors.New("injected transaction failure")} {
 			calls := 0

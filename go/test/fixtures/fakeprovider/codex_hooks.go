@@ -24,11 +24,17 @@ func runCodexHookFixture(dir, executable string) error {
 	const first = "60000000-0000-4000-8000-000000000001"
 	const second = "60000000-0000-4000-8000-000000000002"
 	payloads := map[string]string{
-		"start":      `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + first + `"}`,
-		"end":        `{"hook_event_name":"SessionEnd","session_id":"` + first + `"}`,
-		"resume":     `{"hook_event_name":"SessionStart","source":"resume","session_id":"` + second + `"}`,
-		"stale-end":  `{"hook_event_name":"SessionEnd","session_id":"` + first + `"}`,
-		"resume-end": `{"hook_event_name":"SessionEnd","session_id":"` + second + `"}`,
+		"start":         `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + first + `"}`,
+		"end":           `{"hook_event_name":"SessionEnd","session_id":"` + first + `"}`,
+		"resume":        `{"hook_event_name":"SessionStart","source":"resume","session_id":"` + second + `"}`,
+		"stale-end":     `{"hook_event_name":"SessionEnd","session_id":"` + first + `"}`,
+		"resume-end":    `{"hook_event_name":"SessionEnd","session_id":"` + second + `"}`,
+		"compact":       `{"hook_event_name":"SessionStart","source":"compact","session_id":"` + second + `"}`,
+		"stale-compact": `{"hook_event_name":"SessionStart","source":"compact","session_id":"` + first + `"}`,
+		"clear":         `{"hook_event_name":"SessionStart","source":"clear","session_id":"` + first + `"}`,
+		"clear-end":     `{"hook_event_name":"SessionEnd","session_id":"` + first + `"}`,
+		"stale-fork":    `{"hook_event_name":"SessionStart","source":"fork","session_id":"` + second + `"}`,
+		"fork":          `{"hook_event_name":"SessionStart","source":"fork","session_id":"` + second + `"}`,
 	}
 	if err := os.WriteFile(filepath.Join(dir, "provider-ready"), nil, 0600); err != nil {
 		return err

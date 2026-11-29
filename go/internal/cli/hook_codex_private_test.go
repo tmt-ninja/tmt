@@ -24,6 +24,10 @@ func TestPrivateEmbeddedCodexSessionEndThenResume(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	server := tmuxtest.Start(t)
+	tmuxNamespace, err := tmuxtest.Namespace()
+	if err != nil {
+		t.Fatal(err)
+	}
 	world, bin := t.TempDir(), t.TempDir()
 	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
@@ -54,7 +58,7 @@ printf '%s\n' "$?" > "$4/run-exit"
 IFS= read -r keep
 `, "fixture", bin, launcher, fake, world},
 			Env: []string{flavor.EnvHome + "=" + root.Dir, "HOME=" + world,
-				"CODEX_HOME=" + providerHome, "TMT_GO_CODEX_HOOK_FIXTURE=" + world}}})
+				"TMUX_TMPDIR=" + tmuxNamespace, "CODEX_HOME=" + providerHome, "TMT_GO_CODEX_HOOK_FIXTURE=" + world}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,12 +110,19 @@ IFS= read -r keep
 	})
 	const first = "60000000-0000-4000-8000-000000000001"
 	const second = "60000000-0000-4000-8000-000000000002"
+	const unavailable = flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
 	for _, tc := range []struct{ stage, state, transition, session, diagnostic string }{
 		{"start", "running", "started", first, ""},
 		{"end", "unknown", "ended", first, ""},
 		{"resume", "running", "resumed", second, ""},
-		{"stale-end", "running", "resumed", second, flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"},
+		{"stale-end", "running", "resumed", second, unavailable},
+		{"compact", "running", "compacted", second, ""},
+		{"stale-compact", "running", "compacted", second, unavailable},
 		{"resume-end", "unknown", "ended", second, ""},
+		{"clear", "running", "cleared", first, ""},
+		{"stale-fork", "running", "cleared", first, unavailable},
+		{"clear-end", "unknown", "ended", first, ""},
+		{"fork", "running", "forked", second, ""},
 	} {
 		t.Logf("callback stage: %s", tc.stage)
 		server.Run("send-keys", "-t", pane.PaneID, "-l", tc.stage)

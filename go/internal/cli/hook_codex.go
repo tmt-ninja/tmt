@@ -31,13 +31,7 @@ func (codexHookReport) HumanStream() output.Stream { return output.Stderr }
 // Native reports a lifecycle diagnostic for a payload no decoder admits.
 func classifyCodexLifecycle(body []byte) (codex.LifecycleHook, bool, error) {
 	if event, ok := codex.DecodeLifecycleHook(body); ok {
-		switch event.Transition {
-		case codex.HookStarted, codex.HookResumed, codex.HookEnded:
-			return event, true, nil
-		// NOT PORTED (GO2-09): cleared, compacted and forked callbacks.
-		case codex.HookCleared, codex.HookCompacted, codex.HookForked:
-			return codex.LifecycleHook{}, false, nil
-		}
+		return event, true, nil
 	}
 	// NOT PORTED (GO2-09): correlated turn start/end and continuation end.
 	if _, ok := codex.DecodeActivityHook(body); ok || codex.IsPromptOrTurnEndHook(body) {
@@ -74,21 +68,35 @@ func prepareCodexHook(ctx context.Context, store ports.Store, launch *hookCoordi
 		return nil, err
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(main.PID), StartIdentity: main.Start}
-	if event.Transition == codex.HookEnded {
-		session := capture.Binding.Session
-		// An admitted thread is checked here so a stale End gets native's
-		// diagnostic. Before admission, only the writer can see staged starts.
-		if session.RuntimeState != "ended" && session.Runtime != nil && *session.Runtime == incarnation &&
-			session.LaunchOwner != nil && *session.LaunchOwner == capture.Owner &&
-			(session.ProviderSessionID == nil || *session.ProviderSessionID != event.Session) {
-			return nil, errCodexHookUnavailable
-		}
+	session := capture.Binding.Session
+	// A refused transition on the exact admitted process gets native's
+	// diagnostic. Before admission, only the writer can see staged starts.
+	if session.RuntimeState != "ended" && session.Runtime != nil && *session.Runtime == incarnation &&
+		session.LaunchOwner != nil && *session.LaunchOwner == capture.Owner &&
+		refusesCodexThreadTransition(session, event) {
+		return nil, errCodexHookUnavailable
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return &codexHookEvidence{expected: capture.Binding, owner: capture.Owner, main: incarnation,
 		observedAt: capture.ObservedAtMs}, nil
+}
+
+func refusesCodexThreadTransition(session core.BindingSessionState, event codex.LifecycleHook) bool {
+	named := session.ProviderSessionID != nil
+	sameThread := named && *session.ProviderSessionID == event.Session
+	awaiting := session.RuntimeState == "unknown" && session.LastTransition != nil && *session.LastTransition == "ended"
+	switch event.Transition {
+	case codex.HookEnded:
+		return !sameThread
+	case codex.HookCompacted:
+		return awaiting || named && !sameThread
+	case codex.HookStarted, codex.HookForked:
+		return !awaiting && named && !sameThread
+	default:
+		return false
+	}
 }
 
 // runCodexLifecycle keeps provider-facing callbacks successful while sending the
@@ -141,8 +149,14 @@ func commitCodexHook(ctx context.Context, store ports.Store, event codex.Lifecyc
 		kind = core.CodexHookResumed
 	case codex.HookEnded:
 		kind = core.CodexHookEnded
+	case codex.HookCleared:
+		kind = core.CodexHookCleared
+	case codex.HookCompacted:
+		kind = core.CodexHookCompacted
+	case codex.HookForked:
+		kind = core.CodexHookForked
 	default:
-		// NOT PORTED (GO2-09): other lifecycle and turn kinds.
+		// NOT PORTED (GO2-09): turn and continuation kinds.
 		return nil
 	}
 	var model string
