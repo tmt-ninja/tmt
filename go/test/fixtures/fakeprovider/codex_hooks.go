@@ -10,11 +10,16 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 func runCodexHookFixture(dir, executable string) error {
 	if !privateReplyExecutable(executable) || !filepath.IsAbs(dir) {
 		return errors.New("fake Codex hooks require a private fixture and explicit launcher")
+	}
+	if err := checkFakeLifecycleRegistration(os.Args[1:], executable); err != nil {
+		return err
 	}
 	const first = "60000000-0000-4000-8000-000000000001"
 	const second = "60000000-0000-4000-8000-000000000002"
@@ -56,4 +61,35 @@ func runCodexHookFixture(dir, executable string) error {
 		}
 	}
 	return input.Err()
+}
+
+func checkFakeLifecycleRegistration(args []string, executable string) error {
+	for i, option := range args {
+		if option != "-c" || i+1 == len(args) || !strings.HasPrefix(args[i+1], "hooks=") {
+			continue
+		}
+		type handler struct {
+			Command string `toml:"command"`
+			Type    string `toml:"type"`
+			Timeout int    `toml:"timeout"`
+		}
+		var settings struct {
+			Hooks map[string][]struct {
+				Hooks []handler `toml:"hooks"`
+			} `toml:"hooks"`
+		}
+		if toml.Unmarshal([]byte(args[i+1]), &settings) != nil || len(settings.Hooks) != 2 {
+			return errors.New("fake Codex did not receive the exact lifecycle hook events")
+		}
+		want := "'" + strings.ReplaceAll(executable, "'", "'\\''") + "' __hook codex"
+		for _, event := range []string{"SessionStart", "SessionEnd"} {
+			group := settings.Hooks[event]
+			if len(group) != 1 || len(group[0].Hooks) != 1 ||
+				group[0].Hooks[0] != (handler{Command: want, Type: "command", Timeout: 3}) {
+				return fmt.Errorf("fake Codex received invalid %s registration", event)
+			}
+		}
+		return nil
+	}
+	return errors.New("fake Codex did not receive a lifecycle hook override")
 }

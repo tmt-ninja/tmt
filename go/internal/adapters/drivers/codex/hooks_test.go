@@ -22,7 +22,7 @@ func TestNativeCodexLaunchCompositionPreservesSources(t *testing.T) {
 
 	args := []string{"resume", "-c", `hooks.SessionStart=[{hooks=[{type="command",command="echo local",timeout=4}]}]`, "exact", "--", "initial prompt"}
 	original := ports.ProcessSpec{Path: "/fake/codex", Dir: paths.cwd, Args: args}
-	command, err := addLaunchHooks(original, "/tmp/tmt'go", paths)
+	command, err := addLaunchHooks(original, "/tmp/tmt'go", paths, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestNativeCodexLaunchRefusesUnsupportedHookSources(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			paths := providerPaths{home: t.TempDir(), system: t.TempDir(), cwd: t.TempDir()}
 			fixtureSetting(t, paths.home, tc.name, tc.value)
-			_, err := addLaunchHooks(ports.ProcessSpec{Path: "/fake/codex"}, "/tmp/tmt-go", paths)
+			_, err := addLaunchHooks(ports.ProcessSpec{Path: "/fake/codex"}, "/tmp/tmt-go", paths, false)
 			if !errors.Is(err, ErrHookSources) {
 				t.Fatalf("source refusal = %v", err)
 			}
@@ -102,5 +102,25 @@ func fixtureSetting(t *testing.T, dir, name, value string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEmbeddedLifecycleRegistersOnlyImplementedEvents(t *testing.T) {
+	paths := providerPaths{home: t.TempDir(), system: t.TempDir(), cwd: t.TempDir()}
+	owned := `{"hooks":{"SessionStart":[{"hooks":[{"command":"'/existing/tmt' __hook codex","type":"command","timeout":3}]}]}}`
+	fixtureSetting(t, paths.home, "hooks.json", owned)
+	args := []string{"resume", "60000000-0000-4000-8000-000000000001", "--no-daemon"}
+	if !embeddedLifecycleLaunch(args) || embeddedLifecycleLaunch([]string{"--no-daemon", "--remote", "ws://localhost"}) ||
+		embeddedLifecycleLaunch([]string{"app-server", "--no-daemon"}) || embeddedLifecycleLaunch([]string{"--", "--no-daemon"}) {
+		t.Fatal("embedded registration did not respect the explicit launch mode")
+	}
+	original := ports.ProcessSpec{Path: "/fake/codex", Dir: paths.cwd, Args: args}
+	command, err := addLaunchHooks(original, "/fixture/tmt", paths, true)
+	if err != nil || len(command.Args) != len(args)+2 {
+		t.Fatalf("lifecycle registration = %q, %v", command.Args, err)
+	}
+	hooks, _, err := hookSettings([]byte(command.Args[2]))
+	if err != nil || len(hooks) != 1 || hooks["SessionEnd"] == nil || !slices.Equal(command.Args[3:], args[1:]) {
+		t.Fatalf("lifecycle override = %q, %v", command.Args, err)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pelletier/go-toml/v2"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -253,10 +254,67 @@ func AddLaunchHooks(command ports.ProcessSpec, launcher string) (ports.ProcessSp
 	if err != nil {
 		return ports.ProcessSpec{}, err
 	}
-	return addLaunchHooks(command, launcher, paths)
+	return addLaunchHooks(command, launcher, paths, false)
 }
 
-func addLaunchHooks(command ports.ProcessSpec, launcher string, paths providerPaths) (ports.ProcessSpec, error) {
+// RegisterEmbeddedLifecycle adds only callbacks with an implemented embedded
+// writer. Unsafe or unreadable hook sources leave the selected command intact.
+func RegisterEmbeddedLifecycle(command ports.ProcessSpec, launcher string) ports.ProcessSpec {
+	if filepath.Base(command.Path) != "codex" || !embeddedLifecycleLaunch(command.Args) {
+		return command
+	}
+	cwd := command.Dir
+	if cwd == "" {
+		var err error
+		cwd, err = os.Getwd()
+		if err != nil {
+			return command
+		}
+	}
+	commandDir := command
+	commandDir.Dir = cwd
+	home := codexLaunchHome(commandDir)
+	if home == "" || !filepath.IsAbs(cwd) {
+		return command
+	}
+	composed, err := addLaunchHooks(command, launcher, providerPaths{home: home, cwd: cwd, system: "/etc/codex"}, true)
+	if err != nil {
+		return command
+	}
+	return composed
+}
+
+func embeddedLifecycleLaunch(args []string) bool {
+	embedded := false
+	awaitSession := len(args) != 0 && (args[0] == "resume" || args[0] == "fork")
+	for i := 0; i < len(args); i++ {
+		word := args[i]
+		flag, _, inline := splitLaunchOption(word)
+		switch {
+		case word == "--":
+			return embedded
+		case flag == "--remote" || codexSubcommand(word):
+			return false
+		case word == "--no-daemon":
+			embedded = true
+		case launchOptionTakesValue(flag):
+			if !inline {
+				i++
+				if i == len(args) {
+					return false
+				}
+			}
+		case i == 0 && awaitSession:
+		case awaitSession && drivers.ExactSession(word):
+			awaitSession = false
+		case !strings.HasPrefix(word, "-"):
+			return embedded
+		}
+	}
+	return embedded
+}
+
+func addLaunchHooks(command ports.ProcessSpec, launcher string, paths providerPaths, lifecycleOnly bool) (ports.ProcessSpec, error) {
 	if !filepath.IsAbs(launcher) || !utf8.ValidString(launcher) || strings.ContainsFunc(launcher, unicode.IsControl) {
 		return ports.ProcessSpec{}, ErrHookSources
 	}
@@ -268,7 +326,7 @@ func addLaunchHooks(command ports.ProcessSpec, launcher string, paths providerPa
 	if err != nil {
 		return ports.ProcessSpec{}, err
 	}
-	value, err := composeHooks(hooks, sources, launcher)
+	value, err := composeHooks(hooks, sources, launcher, lifecycleOnly)
 	if err != nil {
 		return ports.ProcessSpec{}, err
 	}
