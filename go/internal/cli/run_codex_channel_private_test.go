@@ -75,7 +75,7 @@ for provider in codex claude gemini; do
 done
 /bin/stty -echo || exit
 "$2" run --save --channel Worker "$3"
-printf '%s\n' "$?" > "$1/run-exit"
+printf '%s\n' "$?" > "$1/run-exit.tmp" && /bin/mv "$1/run-exit.tmp" "$1/run-exit"
 IFS= read -r keep
 `, "fixture", world, executable, fake},
 			Env: []string{flavor.EnvHome + "=" + root.Dir, "HOME=" + caseHome, "CODEX_HOME=" + filepath.Join(world, "codex-home"),
