@@ -68,7 +68,7 @@ func probe(ctx context.Context, runner ports.Process, root home.Root, name, sear
 		return Consent{}, &Fault{Code: "EXTENSION_HOOKS_UNAVAILABLE", Message: fmt.Sprintf(
 			"The extension did not answer the hook capability probe in time. A newly installed executable can be slow to start the first time. If it misses again, the extension does not answer within the limit. Run again: %s extension hooks enable %s", flavor.Binary, name)}
 	}
-	if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stdout)+len(result.Stderr) > probeOutput {
+	if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stdout) > probeOutput || len(result.Stderr) > probeOutput {
 		return Consent{}, incompatible("The extension did not answer the hook capability probe.")
 	}
 	capabilities := decodeCapabilities(result.Stdout)

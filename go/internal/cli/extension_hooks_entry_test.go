@@ -27,6 +27,7 @@ func TestExtensionHooksConsentMatchesNativeWithPrivateExecutable(t *testing.T) {
 set -eu
 [ "$#" = 3 ] && [ "$1" = __tmt-hooks ] && [ "$2" = 1 ] && [ "$3" = capabilities ] || exit 91
 [ "$TMT_HOOK_DELIVERY" = 1 ] && [ "$TMT_HOME" = "$EXPECTED_HOOK_HOME" ] && [ -x "$TMT_EXECUTABLE" ] || exit 92
+printf '%1024s' '' >&2
 printf 'TMT-HOOKS/1\nlifecycle_observations_v1\ncontext_v1\n'
 `
 	if err := os.WriteFile(executable, []byte(script), 0700); err != nil {

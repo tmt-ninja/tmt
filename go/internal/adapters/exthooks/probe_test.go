@@ -55,7 +55,7 @@ func TestProbePinsEnvironmentAndApprovedExecutable(t *testing.T) {
 				t.Fatalf("%s entries = %q, want %q", key, entries, want)
 			}
 		}
-		return ports.Bounded{Stdout: []byte("TMT-HOOKS/1\nlifecycle_observations_v1\nfuture_v9\ncontext_v1\n")}, nil
+		return ports.Bounded{Stdout: []byte("TMT-HOOKS/1\nlifecycle_observations_v1\nfuture_v9\ncontext_v1\n"), Stderr: []byte(strings.Repeat("x", 1024))}, nil
 	})
 	consent, err := probe(t.Context(), runner, root, "fixture", dir, core)
 	if err != nil {
