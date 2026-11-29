@@ -150,9 +150,12 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	freshPlain := intent.Resume == nil && lease == nil && claudeLease == nil &&
 		(intent.Driver == core.DriverClaude || intent.Driver == core.DriverCodex)
 	plainDirect := freshPlain && npmLauncher == nil && inspectionErr == nil
+	// Native Pi retains the incarnation of its directly owned foreground.
+	// The hook adapter verifies startup separately, including the scope and version.
+	piDirect := intent.Driver == "pi" && intent.Resume == nil && lease == nil && claudeLease == nil
 	var owned runtime.Observation
 	var ownedForeground core.ProcessIncarnation
-	if directChannel || plainDirect || intent.Resume != nil && npmLauncher == nil && inspectionErr == nil {
+	if directChannel || plainDirect || piDirect || intent.Resume != nil && npmLauncher == nil && inspectionErr == nil {
 		owned, _ = observer.ObserveOwnedChild(startup, child.Process)
 		if owned.Incarnation.Valid() && owned.Incarnation.PID == child.Process.Pid {
 			ownedForeground = core.ProcessIncarnation{PID: uint64(owned.Incarnation.PID), StartIdentity: owned.Incarnation.Start}
@@ -190,6 +193,19 @@ observeLaunch:
 				break
 			}
 			main = foreground
+		} else if piDirect {
+			if owned.State != runtime.Alive || ownedForeground.PID == 0 {
+				break
+			}
+			probe, probeErr := probeBinding(startup, pane)
+			state, observed := core.EvaluateBinding(*entry.identity, entry.binding, probe)
+			if probeErr == nil && state == core.BindingActive && observed.Incarnation != nil &&
+				*observed.Incarnation == *entry.binding.PaneIncarnation {
+				current, err := observer.Observe(startup, child.Process.Pid)
+				if err == nil && current.Match(owned.Incarnation) == runtime.Alive {
+					main = ownedForeground
+				}
+			}
 		} else {
 			main = app.observeForeground(startup, observer, entry, pane, child.Process.Pid, intent, npmLauncher)
 		}

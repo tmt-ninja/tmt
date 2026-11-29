@@ -12,6 +12,8 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/pi"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -126,6 +128,22 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		before := command.Args
 		command = codex.RegisterEmbeddedObservers(command, executable)
 		hooksInstalled = !slices.Equal(before, command.Args)
+	case "pi":
+		if expectation != nil {
+			return ports.ProcessSpec{}, nil, false, errors.New("unsupported managed Pi resume")
+		}
+		launch := hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner,
+			StartupInput: startupInput && pi.StartsAtPrompt(command)}
+		data, err := json.Marshal(launch)
+		if err != nil {
+			return ports.ProcessSpec{}, nil, false, err
+		}
+		command, err = pi.PrepareLaunchHooks(ctx, root, process.Runner{}, command, executable, launch.StartupInput, install.RenderPiExtension)
+		if err != nil {
+			return ports.ProcessSpec{}, nil, false, err
+		}
+		hooksInstalled = true
+		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 	case core.DriverGemini:
 		// Plain launch only, with no initial Idle claim.
 	default:

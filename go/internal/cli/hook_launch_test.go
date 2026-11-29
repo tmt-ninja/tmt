@@ -91,12 +91,20 @@ func TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn(t *testing.T) {
 		{"Claude initial prompt", "claude", []string{"--", "initial prompt"}, true, true, false},
 		{"plain Codex fixture", "codex", []string{"--no-daemon"}, true, false, false},
 		{"plain Gemini", "gemini", nil, true, false, false},
+		{"empty Pi launcher", "pi", []string{"--model", "selected"}, true, true, true},
+		{"Pi initial prompt", "pi", []string{"--", "initial prompt"}, true, true, false},
 		{"stale binding", "claude", nil, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: tc.accept}}
 			c := hookLaunchCoordinator{store: store, now: func() time.Time { return now }}
 			input := ports.ProcessSpec{Path: "/bin/sh", Args: tc.args, Env: []string{hookLaunchEnv + "=old", "TMT_EXECUTABLE=/old/tmt", "CLAUDE_CONFIG_DIR=" + root.Dir}}
+			if tc.provider == "pi" {
+				input.Path = filepath.Join(t.TempDir(), "pi")
+				if err := os.WriteFile(input.Path, []byte("#!/bin/sh\nprintf 'pi 1.5.2\\n'\n"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			command, intent, hooksInstalled, err := c.prepare(t.Context(), root, binding, tc.provider, input, owner, executable, true, nil)
 			if len(store.repo.creates) != 1 || store.repo.creates[0].Expected.ID != binding.ID ||
 				store.repo.creates[0].Resume != nil || store.repo.creates[0].Owner != owner || store.repo.creates[0].Driver != tc.provider ||
@@ -126,8 +134,18 @@ func TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn(t *testing.T) {
 				}
 			}
 			if wantScope := tc.hooks || tc.provider == core.DriverCodex; hooksInstalled != tc.hooks || found != wantScope ||
-				slices.Contains(command.Args, "--settings") != tc.hooks {
+				slices.Contains(command.Args, "--settings") != (tc.hooks && tc.provider == core.DriverClaude) {
 				t.Fatalf("callback env present = %t, argv = %q", found, command.Args)
+			}
+			if tc.provider == "pi" {
+				i := slices.Index(command.Args, "--extension")
+				if i < 0 || i+1 == len(command.Args) || filepath.Dir(command.Args[i+1]) != filepath.Join(root.Dir, "pi") {
+					t.Fatalf("missing private Pi bridge: %q", command.Args)
+				}
+				body, err := os.ReadFile(command.Args[i+1])
+				if err != nil || strings.Contains(string(body), "const STARTUP_READY = true;") != tc.idle {
+					t.Fatalf("wrong bridge readiness: %v", err)
+				}
 			}
 			if tc.provider == core.DriverCodex && !slices.Equal(command.Args, []string{"--add-dir", root.Dir, "--no-daemon"}) {
 				t.Fatalf("managed Codex launch = %q", command.Args)

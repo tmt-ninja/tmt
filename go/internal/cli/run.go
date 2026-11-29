@@ -6,9 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
@@ -62,13 +64,17 @@ func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *
 		return runPlan{}, bindingFailure("RUN_LAUNCH_FAILED", "Could not find the requested executable. No agent was launched.", 1)
 	}
 	var driver ports.Driver
-	switch filepath.Base(inv.operands[1]) {
+	provider := filepath.Base(inv.operands[1])
+	switch provider {
 	case "claude":
 		driver = claude.Driver{Executable: executable}
 	case "codex":
 		driver = codex.Driver{Executable: executable}
 	case "gemini":
 		driver = gemini.Driver{Executable: executable}
+	case "pi":
+		// Pi's explicit command is composed below. Its managed hook
+		// preparation owns version qualification and startup input.
 	default:
 		// NOT PORTED (CLI-27): Arbitrary foreground programs and other managed drivers.
 		return runPlan{}, bindingUnavailable("run with an unported agent or plain program")
@@ -80,6 +86,28 @@ func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *
 	launch := ports.AgentLaunch{
 		Name: name.DisplayName(), Dir: dir, HomeDir: root.Dir,
 		Model: inv.options["model"], Effort: inv.options["effort"], Extra: inv.operands[2:],
+	}
+	if provider == "pi" {
+		plan := runPlan{binding: bindingSelection{name: name, save: inv.has("save")}, provider: provider}
+		if inv.has("channel") {
+			return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
+		}
+		args := slices.Clone(launch.Extra)
+		for _, setting := range []struct{ flag, value string }{{"--model", launch.Model}, {"--thinking", launch.Effort}} {
+			if setting.value == "" {
+				continue
+			}
+			if index := slices.Index(args, setting.flag); index >= 0 {
+				args = slices.Delete(args, index, min(index+2, len(args)))
+			}
+			args = append(args, setting.flag, setting.value)
+		}
+		plan.command, err = drivers.Command(provider, executable, launch, args)
+		if err != nil {
+			return runPlan{}, bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the requested agent launch. No agent was launched.", 1)
+		}
+		plan.channelChoice = new(false)
+		return plan, nil
 	}
 	plan := runPlan{binding: bindingSelection{name: name, save: inv.has("save")}, provider: driver.Name()}
 	if inv.has("channel") && driver.Name() == string(core.DriverCodex) {
@@ -112,6 +140,10 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	}
 	var member *pty.MemberCallerEvidence
 	if inv.options["host"] == "pty" && len(inv.operands) >= 2 {
+		if filepath.Base(inv.operands[1]) == "pi" {
+			// NOT PORTED (CLI-25): Scoped Pi provider callbacks on the built-in host.
+			return publish(stdout, stderr, bindingUnavailable("managed Pi launch on the built-in terminal"), false)
+		}
 		var failure *output.Failure
 		member, failure = app.ptyLaunchCaller(ctx, root)
 		if failure != nil {

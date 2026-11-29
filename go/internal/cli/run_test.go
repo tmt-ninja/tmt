@@ -293,3 +293,27 @@ func TestReapedCodexSettlesExactLifecycleChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepareExplicitPiPreservesNativeLaunchOrder(t *testing.T) {
+	world := t.TempDir()
+	executable := filepath.Join(world, "pi")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 96\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	inv, failure := parse([]string{
+		"run", "--no-channel", "--model", "main-fixture-model", "--effort", "high", "--save", "--",
+		"Member", executable, "--model", "prior-model", "--", "initial prompt",
+	})
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	plan, failure := prepareRun(t.Context(), home.Root{Dir: world}, inv)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	want := []string{"--", "initial prompt", "--model", "main-fixture-model", "--thinking", "high"}
+	if plan.provider != "pi" || plan.command.Path != executable || !reflect.DeepEqual(plan.command.Args, want) ||
+		plan.channelChoice == nil || *plan.channelChoice || !plan.binding.save {
+		t.Fatalf("private Pi plan = %+v", plan)
+	}
+}
