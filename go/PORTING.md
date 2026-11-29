@@ -1109,8 +1109,13 @@ both runtimes after receiving sync was added.
   `observed_upgrade_verifies_before_activation_and_cancellation_keeps_the_old_release`,
   executes the old and new Go commands with private environments, and checks
   that the neighboring native executable's bytes and the old release survive.
-  PR releases, retirement of older verified generations, JSON/interactive
-  composition and #6971 rendering remain open.
+  `upgrade` and `update` share the public parser and use the managed release
+  adapter. The main Rust oracle compares the unmanaged and invalid-argument
+  JSON envelopes, and `native_progress::observed_install_and_upgrade_share_bounded_plain_frames`
+  is pinned at 20/40/80 columns with JSON silence and live cursor restoration.
+  PR releases, retirement of older verified generations, extension and
+  provider integration follow-ups, and refresh from the new binary remain
+  open. The result reports a skill-refresh warning after activation.
   Explicit
   `install --dir` publishes the bundled guidance leaves and native
   `skill-installations.json` intent under a shared lock. Its private

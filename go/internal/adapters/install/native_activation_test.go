@@ -12,12 +12,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t *testing.T) {
@@ -105,14 +102,9 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 	}
 	probe := func(want string) {
 		t.Helper()
-		scratch := t.TempDir()
-		result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
-			Path: launcher, Args: []string{"--version"}, Dir: scratch,
-			Env:     []string{"HOME=" + scratch, "TMUX_TMPDIR=" + scratch, "PATH=/usr/bin:/bin", "TMT_HOME=" + filepath.Join(scratch, "native"), "TMT_GO_HOME=" + filepath.Join(scratch, "go")},
-			Timeout: 3 * time.Second, MaxOut: 4096,
-		})
-		if err != nil || result.ExitCode != 0 || strings.TrimSpace(string(result.Stdout)) != flavor.Binary+" "+want {
-			t.Fatalf("active binary version = %q status %d (%v)", result.Stdout, result.ExitCode, err)
+		result := runNativeManagedFixture(t, launcher, "--version")
+		if strings.TrimSpace(string(result.Stdout)) != flavor.Binary+" "+want {
+			t.Fatalf("active binary version = %q, want %s", result.Stdout, want)
 		}
 	}
 	current, err := ReadNativeInstallation(launcher)

@@ -85,6 +85,10 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 }
 
 func (app application) execute(ctx context.Context, invocation invocation, stdout, stderr io.Writer) int {
+	if invocation.path[0] == "upgrade" {
+		return app.runUpgrade(ctx, invocation, stdout, stderr)
+	}
+
 	userHome, err := os.UserHomeDir()
 	if err != nil {
 		failure := &output.Failure{Code: "HOME_UNKNOWN", Message: err.Error(), Status: 1}

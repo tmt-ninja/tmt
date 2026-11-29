@@ -45,6 +45,9 @@ func findOption(chain []*commandSpec, name string, short rune) *optionSpec {
 		}
 		leaf := chain[len(chain)-1]
 		if slices.Contains(rootOptions, opt.name) || leaf.accepts(opt.name) {
+			if leaf.name == "upgrade" && opt.name == "channel" {
+				return &upgradeChannelOption
+			}
 			return opt
 		}
 		// Only x's explicit selector and cursor options are inherited here.

@@ -1,0 +1,171 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+)
+
+type upgradeReport struct {
+	launcher      string
+	before        string
+	state         release.NativeInstalledVersion
+	changed       bool
+	skippedPinned bool
+	skillsWarning string
+	failure       *upgradeFailure
+	exitStatus    int
+}
+
+type upgradeFailure struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Cause   string `json:"cause"`
+}
+
+func failedUpgrade(err error) upgradeReport {
+	code := "NATIVE_UPGRADE_FAILED"
+	status := 1
+	if errors.Is(err, context.Canceled) {
+		status = 130
+	}
+	failure := &upgradeFailure{Code: code, Message: err.Error(), Cause: err.Error()}
+	return upgradeReport{failure: failure, exitStatus: status}
+}
+
+func (r upgradeReport) ExitStatus() int { return r.exitStatus }
+
+func (r upgradeReport) HumanStream() output.Stream {
+	if r.failure != nil {
+		return output.Stderr
+	}
+	return output.Stdout
+}
+
+func (r upgradeReport) status() string {
+	switch {
+	case r.failure != nil:
+		return "failed"
+	case r.skippedPinned:
+		return "skippedPinned"
+	case r.changed:
+		return "changed"
+	default:
+		return "unchanged"
+	}
+}
+
+func (r upgradeReport) JSON() any {
+	var skills any
+	if r.skillsWarning != "" {
+		skills = map[string]any{"status": "warning", "refreshed": []string{}, "skipped": []string{}, "conflicts": []string{},
+			"warning": map[string]string{"code": "NATIVE_UPGRADE_SKILLS_FAILED", "message": r.skillsWarning}}
+	}
+	product := map[string]any{"product": "cli", "status": r.status(), "version": nil, "error": r.failure, "skills": skills}
+	doc := map[string]any{
+		"changed": r.changed, "providerSetup": []string{}, "skills": skills,
+		"integrations": nil, "integrationRefreshWarning": nil,
+		"pathWarning": r.pathWarning(), "products": []any{product},
+	}
+	if r.launcher != "" {
+		var pin *string
+		if r.state.PinnedVersion != "" {
+			pin = &r.state.PinnedVersion
+		}
+		doc["executable"], doc["version"], doc["channel"] = r.launcher, r.state.Version, r.state.Channel
+		doc["pinnedVersion"], doc["pinned"], doc["skippedPinned"] = pin, pin != nil, r.skippedPinned
+		product["version"] = r.state.Version
+	}
+	if r.changed {
+		product["releaseUrl"] = r.releaseURL()
+	}
+	if r.failure != nil {
+		doc["error"] = r.failure
+	}
+	return doc
+}
+
+func (r upgradeReport) releaseURL() string {
+	return "https://github.com/tmt-ninja/tmt/releases/tag/v" + r.state.Version
+}
+
+func (r upgradeReport) Human(w io.Writer) error {
+	terminal := outputTerminal(w)
+	if r.failure != nil {
+		return clistyle.WriteError(w, terminal, r.failure.Message, "")
+	}
+	mark, summary := clistyle.MarkDone, "Up to date"
+	switch {
+	case r.skippedPinned:
+		mark, summary = clistyle.MarkWarning, "Nothing changed · 1 pinned"
+	case r.changed:
+		summary = "Updated 1"
+	}
+	if r.skippedPinned || r.changed {
+		status, version := "pinned", r.state.Version
+		if r.changed {
+			status = "updated"
+			if r.before != version {
+				version = r.before + " → " + version
+			}
+		}
+		table := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnFixed, clistyle.ColumnFixed)
+		table.AddRow(clistyle.Cell{Text: flavor.Binary}, clistyle.Cell{Text: version},
+			clistyle.Cell{Text: mark.Symbol() + " " + status, Token: mark.Token()})
+		if err := table.Write(w, terminal); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintln(w, terminal.Paint(clistyle.TokenDim, "Up to date: "+flavor.Binary+" "+r.state.Version)); err != nil {
+		return err
+	}
+	if r.skillsWarning != "" {
+		if err := clistyle.WriteWarning(w, terminal, r.skillsWarning, ""); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintf(w, "%s %s\n", terminal.Paint(mark.Token(), mark.Symbol()), summary); err != nil {
+		return err
+	}
+	if r.changed {
+		_, err := fmt.Fprintf(w, "%s\n  %s\n", terminal.Paint(clistyle.TokenTitle, "Next:"),
+			terminal.Paint(clistyle.TokenDim, "What changed ("+flavor.Binary+"): "+r.releaseURL()))
+		return err
+	}
+	return nil
+}
+
+func (r upgradeReport) HumanDiagnostic(w io.Writer) error {
+	if warning := r.pathWarning(); warning != nil {
+		return warn(w, *warning)
+	}
+	return nil
+}
+
+func (r upgradeReport) pathWarning() *string {
+	if r.launcher == "" {
+		return nil
+	}
+	expected, err := filepath.EvalSymlinks(r.launcher)
+	for _, directory := range filepath.SplitList(os.Getenv("PATH")) {
+		candidate := filepath.Join(directory, flavor.Binary)
+		info, statErr := os.Stat(candidate)
+		if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			continue
+		}
+		if target, linkErr := filepath.EvalSymlinks(candidate); linkErr == nil && err == nil && target == expected {
+			return nil
+		}
+		break
+	}
+	message := "PATH does not select this managed " + flavor.Binary + ". Use " + r.launcher +
+		" directly or put its bin directory first; no shell profile or package-manager files were changed."
+	return &message
+}

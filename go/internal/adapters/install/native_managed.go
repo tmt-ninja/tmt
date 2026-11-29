@@ -59,6 +59,10 @@ type NativeInstallation struct {
 
 func (i NativeInstallation) State() release.NativeInstalledVersion { return i.state }
 
+func (i NativeInstallation) Launcher() string {
+	return filepath.Join(i.receipt.Prefix, "bin", flavor.Binary)
+}
+
 func (i NativeInstallation) Target() string     { return i.receipt.Target }
 func (i NativeInstallation) Executable() string { return i.executable }
 

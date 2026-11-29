@@ -95,6 +95,17 @@ func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
 		managed.State() != (release.NativeInstalledVersion{Version: pin, Channel: release.NativeAlpha, PinnedVersion: pin}) {
 		t.Fatalf("current managed release = %+v (%v)", managed, err)
 	}
+	result := runNativeManagedFixture(t, launcher, "upgrade", "--json")
+	var state struct {
+		Changed       bool
+		SkippedPinned bool
+		Version       string
+		PinnedVersion string
+	}
+	if err := json.Unmarshal(result.Stdout, &state); err != nil || state.Changed || !state.SkippedPinned ||
+		state.Version != pin || state.PinnedVersion != pin {
+		t.Fatalf("pinned upgrade response = %q (%v)", result.Stdout, err)
+	}
 	unmanaged := filepath.Join(prefix, flavor.Binary)
 	link(executable, unmanaged)
 	// Resolving an alias cannot supply publication authority for its own path.
@@ -155,4 +166,23 @@ func buildNativeManagedFixture(t *testing.T, executable, version string) {
 	if err != nil || result.ExitCode != 0 {
 		t.Fatalf("build fixture: %v status %d, %s %s", err, result.ExitCode, result.Stdout, result.Stderr)
 	}
+}
+
+func runNativeManagedFixture(t *testing.T, executable string, args ...string) ports.Bounded {
+	t.Helper()
+	scratch := t.TempDir()
+	env := []string{
+		"HOME=" + scratch, "TMUX_TMPDIR=" + scratch, "PATH=" + filepath.Dir(executable) + ":/usr/bin:/bin",
+		"TMT_HOME=" + filepath.Join(scratch, "native"), "TMT_GO_HOME=" + filepath.Join(scratch, "go"),
+		"XDG_CONFIG_HOME=" + filepath.Join(scratch, "config"), "XDG_DATA_HOME=" + filepath.Join(scratch, "data"),
+		"XDG_STATE_HOME=" + filepath.Join(scratch, "state"), "XDG_CACHE_HOME=" + filepath.Join(scratch, "cache"),
+		"HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1",
+	}
+	result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
+		Path: executable, Args: args, Dir: scratch, Env: env, Timeout: 8 * time.Second, MaxOut: 16 << 10,
+	})
+	if err != nil || result.ExitCode != 0 || len(result.Stderr) != 0 {
+		t.Fatalf("Go fixture %v: status %d, %s %s (%v)", args, result.ExitCode, result.Stdout, result.Stderr, err)
+	}
+	return result
 }
