@@ -1073,8 +1073,15 @@ fn actual_reader_ticket_keeps_read_identity_under_an_owner_session_origin() {
             })),
         }))
         .unwrap();
-    // Blocking on the worker's bounded reply is a deterministic completion signal.
-    let reply = jobs.replies.recv_timeout(Duration::from_secs(3)).unwrap();
+    // The quiet websocket watches this endpoint. Its wake must follow reply publication.
+    use nix::poll::{PollFd, PollFlags, poll};
+    use std::os::fd::AsFd;
+    let mut ready = [PollFd::new(jobs.reply_ready().as_fd(), PollFlags::POLLIN)];
+    assert_eq!(poll(&mut ready, 3000u16).unwrap(), 1);
+    assert!(ready[0].revents().unwrap().contains(PollFlags::POLLIN));
+    let reply = jobs
+        .take_reply()
+        .expect("reply is enqueued before the wake");
     assert_eq!(reply.value["ok"]["result"], "config");
     assert_eq!(reply.value["ok"]["projection"], "browser");
     assert_eq!(reply.value["ok"]["backend"]["id"], "local-fs");
