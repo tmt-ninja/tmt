@@ -958,6 +958,8 @@ both runtimes after receiving sync was added.
   UUID, and writes a private PTY diagnostic report. Its order and repeat tests
   map to native `members_start_one_at_a_time_in_their_folders_and_a_rerun_skips_the_live_ones`.
   The CLI fixture compares main Rust when the recorded identity is absent.
+  Read-only built-in relaunch CWD uses the exact member and protected baseline
+  ahead of newest committed captures, matching `workspace.rs::builtin_member_folder`.
   Built-in revival awaits CLI-25 and independent post-start readiness evidence.
   Tmux agent and external-command revival remain open.
 - [ ] Complete setup, owned skill

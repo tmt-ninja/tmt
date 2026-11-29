@@ -6,8 +6,11 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -124,6 +127,52 @@ func readBuiltinSelection(store *os.File, name string, catalogue *Catalogue, ent
 	doc.entry.Shrink = entry.Shrink
 	doc.entry.Protected = catalogue.Protected != nil && *catalogue.Protected == entry.ID
 	return doc, nil
+}
+
+// BuiltinMemberFolder reads a recorded folder for an exact built-in member.
+// It prefers the protected baseline, then the newest matching committed
+// generation. The caller decides whether the returned folder still exists.
+func BuiltinMemberFolder(root home.Root, identity core.IdentityID) (*string, error) {
+	enabled, err := config.WorkspaceCaptureEnabled(root)
+	if err != nil || !enabled {
+		return nil, err
+	}
+	store, err := openStoreKey(root, builtinStoreKey)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	catalogue, err := readCatalogue(store)
+	if err != nil || catalogue == nil {
+		return nil, err
+	}
+	folder := func(entry Generation) (*string, error) {
+		document, err := readBuiltinSelection(store, "auto-"+entry.ID[2:]+".json", catalogue, &entry)
+		if err != nil {
+			return nil, err
+		}
+		for _, member := range document.snapshot.Members {
+			if member.Identity.ID == string(identity) {
+				return member.Cwd, nil
+			}
+		}
+		return nil, nil
+	}
+	if catalogue.Protected != nil {
+		protected, _ := catalogue.Find(*catalogue.Protected)
+		if cwd, err := folder(protected); cwd != nil || err != nil {
+			return cwd, err
+		}
+	}
+	for _, generation := range slices.Backward(catalogue.Entries) {
+		if cwd, err := folder(generation); cwd != nil || err != nil {
+			return cwd, err
+		}
+	}
+	return nil, nil
 }
 
 // AcquireBuiltin opens a named or committed built-in snapshot without host IO.

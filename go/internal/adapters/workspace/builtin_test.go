@@ -399,3 +399,71 @@ func TestWorkspaceBuiltinRestoreRefusesToStartBeforeRevivalIsAvailable(t *testin
 		t.Fatalf("gated revival = %+v", row)
 	}
 }
+
+func TestWorkspaceBuiltinMemberFolderUsesProtectedThenNewestCommittedCapture(t *testing.T) {
+	dir := t.TempDir()
+	root := home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}
+	if cwd, err := BuiltinMemberFolder(root, "worker"); cwd != nil || err != nil {
+		t.Fatalf("absent capture = %v (%v)", cwd, err)
+	}
+	if _, err := os.Stat(filepath.Join(root.Dir, "workspace")); !os.IsNotExist(err) {
+		t.Fatalf("read provisioned a workspace: %v", err)
+	}
+	if err := ensureBuiltinStore(root); err != nil {
+		t.Fatal(err)
+	}
+	store, err := openPublicationKey(root, builtinStoreKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.close()
+	member := func(id string, cwd *string) BuiltinMember {
+		return BuiltinMember{Cwd: cwd, Identity: SnapshotIdentity{
+			ID: id, Name: id, Lifetime: "saved", Binding: "binding-" + id,
+		}}
+	}
+	protectedFolder := filepath.Join(dir, "protected-no-longer-exists")
+	olderFallback := filepath.Join(dir, "older")
+	newerFallback := filepath.Join(dir, "newer")
+	retain := func(at uint64, members ...BuiltinMember) Generation {
+		t.Helper()
+		body, err := EncodeBuiltin(BuiltinSnapshot{CapturedAtMs: at, Members: members})
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry, err := store.retain(body, at, len(members), len(members))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	older := retain(7, member("new", &olderFallback))
+	protected := retain(4, member("worker", &protectedFolder), member("new", nil))
+	newest := retain(2, member("worker", &newerFallback), member("new", &newerFallback))
+	catalogue := &Catalogue{Entries: []Generation{older, protected, newest}, Protected: &protected.ID}
+	if err := store.commitCatalogue(catalogue); err != nil {
+		t.Fatal(err)
+	}
+	check := func(id core.IdentityID, want string) {
+		t.Helper()
+		got, err := BuiltinMemberFolder(root, id)
+		if err != nil || (want == "" && got != nil) || (want != "" && (got == nil || *got != want)) {
+			t.Fatalf("folder %s = %v (%v), want %q", id, got, err, want)
+		}
+	}
+	check("worker", protectedFolder)
+	check("new", newerFallback)
+	check("absent", "")
+
+	// The protected generation must be verified before a fallback is trusted.
+	if err := store.root.WriteFile("auto-"+protected.ID[2:]+".json", []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if cwd, err := BuiltinMemberFolder(root, "worker"); cwd != nil || err == nil {
+		t.Fatalf("corrupt protected capture = %v (%v)", cwd, err)
+	}
+	if err := os.WriteFile(root.Config, []byte(`{"workspace":{"snapshotEnabled":false}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("worker", "")
+}
