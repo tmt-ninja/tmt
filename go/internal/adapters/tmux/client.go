@@ -21,6 +21,16 @@ type Client struct {
 	Path    string // absolute path to the tmux client
 }
 
+// commandExit preserves a completed tmux status separately from runner failures.
+type commandExit struct {
+	op, diagnostic string
+	status         int
+}
+
+func (e *commandExit) Error() string {
+	return fmt.Sprintf("tmux %s exited with status %d: %s", e.op, e.status, e.diagnostic)
+}
+
 func (c Client) run(ctx context.Context, socket string, limit int, input []byte, args ...string) (string, error) {
 	if !validSocket(socket) {
 		return "", errors.New("tmux socket must be an explicit absolute path")
@@ -66,11 +76,11 @@ func (c Client) runCommand(ctx context.Context, limit int, input []byte, prefix,
 	if err != nil {
 		return "", fmt.Errorf("tmux %s: %w", args[0], err)
 	}
-	if result.ExitCode != 0 {
-		return "", fmt.Errorf("tmux %s exited with status %d: %s", args[0], result.ExitCode, strings.TrimSpace(string(result.Stderr)))
-	}
 	if result.Truncated {
 		return "", fmt.Errorf("tmux %s exceeded its output limit", args[0])
+	}
+	if result.ExitCode != 0 {
+		return "", &commandExit{op: args[0], diagnostic: strings.TrimSpace(string(result.Stderr)), status: result.ExitCode}
 	}
 	return string(result.Stdout), nil
 }

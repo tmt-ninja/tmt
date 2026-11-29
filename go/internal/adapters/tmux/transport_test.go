@@ -169,11 +169,6 @@ func TestPrivateSocketLaunchCaptureAndDeliver(t *testing.T) {
 		Args: []string{"-c", `/bin/stty -echo; printf 'ready\n'; IFS= read -r first; IFS= read -r second; printf '%s|%s|%s|%s\n' "$first" "$second" "$LAUNCH_VALUE" "$TMUX_PANE" > "$1"; exec /bin/sleep 30`, "fixture", artifact},
 		Env:  []string{"LAUNCH_VALUE=quote ' ; $(unexpected);", "TMUX_PANE=wrong"},
 	}
-	if _, err := c.Launch(t.Context(), ports.LaunchSpec{
-		Server: server.Socket, Session: "missing", Command: command,
-	}); err == nil {
-		t.Fatal("launch succeeded with an absent exact session")
-	}
 	pane, err := c.Launch(t.Context(), ports.LaunchSpec{
 		Server: server.Socket, Session: "t", Window: "fixture", Dir: dir, Command: command,
 	})
@@ -226,6 +221,82 @@ func TestPrivateSocketLaunchCaptureAndDeliver(t *testing.T) {
 	}
 	if len(linked) != 3 {
 		t.Fatalf("linked pane counted more than once: %+v", linked)
+	}
+}
+
+func TestLaunchCreatesMissingSessionDetachedWithOneWindow(t *testing.T) {
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := Client{Path: path, Process: process.Runner{}}
+	first := server.Run("display-message", "-p", "-t", "=t:", "#{pane_id}")
+	pane, err := client.Launch(t.Context(), ports.LaunchSpec{
+		Server: server.Socket, Session: "t fresh", Window: "agent",
+		Command: ports.ProcessSpec{Path: "/bin/sleep", Args: []string{"30"}},
+	})
+	if err != nil || !validPane(pane.PaneID) || pane.Server != server.Socket {
+		t.Fatalf("missing session launch = %+v, %v", pane, err)
+	}
+	detached := server.Run("display-message", "-p", "-t", pane.PaneID, "#{session_name}:#{window_name}:#{session_attached}")
+	if strings.TrimSpace(detached) != "t fresh:agent:0" {
+		t.Fatalf("new session is not exact and detached: %q", detached)
+	}
+	windows := server.Run("list-windows", "-t", "=t fresh:", "-F", "#{pane_id}")
+	if strings.TrimSpace(windows) != pane.PaneID {
+		t.Fatalf("new session must contain only the command window: %q", windows)
+	}
+	if start := server.Run("display-message", "-p", "-t", pane.PaneID, "#{pane_start_command}"); !strings.Contains(start, "/bin/sleep") {
+		t.Fatalf("new session started the wrong command: %q", start)
+	}
+	if current := server.Run("display-message", "-p", "-t", "=t:", "#{pane_id}"); current != first {
+		t.Fatalf("existing session changed: %q -> %q", first, current)
+	}
+}
+
+func TestLaunchDoesNotRetryAfterProbeOrCommandFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		probe    ports.Bounded
+		probeErr error
+		want     []string
+	}{
+		{"failed probe", ports.Bounded{}, context.DeadlineExceeded, []string{"has-session"}},
+		{"incomplete probe", ports.Bounded{ExitCode: 1, Truncated: true}, nil, []string{"has-session"}},
+		{"existing session", ports.Bounded{}, nil, []string{"has-session", "new-window"}},
+		{"missing session", ports.Bounded{ExitCode: 1}, nil, []string{"has-session", "new-session"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			socket := filepath.Join(t.TempDir(), "fixture.sock")
+			var calls []string
+			client := Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				if spec.Args[2] != socket {
+					t.Fatalf("launch changed sockets: %q", spec.Args)
+				}
+				calls = append(calls, spec.Args[3])
+				if len(calls) == 1 {
+					return tc.probe, tc.probeErr
+				}
+				return ports.Bounded{}, context.DeadlineExceeded
+			})}
+			_, err := client.Launch(t.Context(), ports.LaunchSpec{
+				Server: socket, Session: "exact", Command: ports.ProcessSpec{Path: "/bin/true"},
+			})
+			if err == nil || !slices.Equal(calls, tc.want) {
+				t.Fatalf("launch attempts = %v, error = %v, want %v", calls, err, tc.want)
+			}
+			for _, invalid := range []ports.LaunchSpec{
+				{Server: socket, Command: ports.ProcessSpec{Path: "/bin/true"}},
+				{Server: socket, Session: "exact"},
+			} {
+				calls = nil
+				_, err = client.Launch(t.Context(), invalid)
+				if err == nil || len(calls) != 0 {
+					t.Fatalf("invalid launch touched tmux: %v, %v", calls, err)
+				}
+			}
+		})
 	}
 }
 

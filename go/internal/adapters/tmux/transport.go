@@ -100,9 +100,8 @@ func waitForSubmit(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-// Launch opens a window in an existing, exact session on the selected socket.
-// NOT PORTED (GO2-02): creating a missing session requires a private-server
-// guarantee that the current launch port cannot express.
+// Launch opens a detached window in the exact session on the selected
+// socket, or creates that session with the command as its first window.
 func (c Client) Launch(ctx context.Context, spec ports.LaunchSpec) (ports.PaneRef, error) {
 	id, err := c.launchWindow(ctx, spec, "#{pane_id}")
 	if err != nil {
@@ -136,7 +135,7 @@ func (c Client) launchWindow(ctx context.Context, spec ports.LaunchSpec, format 
 
 	// Give tmux the environment overlay separately so it keeps the pane's
 	// TMUX/TMUX_PANE values and never records the overlay in pane_start_command.
-	args := []string{"new-window", "-d", "-P", "-F", format, "-t", "=" + spec.Session + ":"}
+	var args []string
 	for _, entry := range spec.Command.Env {
 		name, _, ok := strings.Cut(entry, "=")
 		if !ok || name == "" || strings.HasPrefix(name, "-") || strings.ContainsRune(entry, 0) {
@@ -163,7 +162,16 @@ func (c Client) launchWindow(ctx context.Context, spec ports.LaunchSpec, format 
 		args = append(args, "-c", dir)
 	}
 	args = append(args, "--", "exec "+strings.Join(argv, " "))
-	output, err := c.run(ctx, spec.Server, 1024, nil, args...)
+	_, err := c.run(ctx, spec.Server, 1024, nil, "has-session", "-t", tmuxArg("="+spec.Session))
+	launch := []string{"new-window", "-d", "-P", "-F", format, "-t", "=" + spec.Session + ":"}
+	if err != nil {
+		var exited *commandExit
+		if !errors.As(err, &exited) || exited.status <= 0 {
+			return "", fmt.Errorf("check session %q: %w", spec.Session, err)
+		}
+		launch = []string{"new-session", "-d", "-P", "-F", format, "-s", tmuxArg(spec.Session)}
+	}
+	output, err := c.run(ctx, spec.Server, 1024, nil, append(launch, args...)...)
 	if err != nil {
 		return "", fmt.Errorf("launch in %q: %w", spec.Session, err)
 	}
