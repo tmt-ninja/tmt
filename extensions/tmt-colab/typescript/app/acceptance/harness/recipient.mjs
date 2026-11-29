@@ -177,6 +177,7 @@ log({ event: 'ready', pid: process.pid });
 let chain = Promise.resolve();
 let delivery = [];
 let settle;
+const isBlank = (line) => line.trim() === '';
 
 // One whole delivery: the message lines, the reply block the frame owns, then its
 // closing line. The receipt comes only from that block: the last one, directly
@@ -188,8 +189,9 @@ function deliver(lines) {
   if (end < 3 || lines[end - 1] !== '</tmt-reply>' || !command || !REPLY_OPEN.test(lines[end - 3]))
     return log({ event: 'failure', stage: 'frame', lines });
   let body = lines.slice(0, end - 3);
-  const inline = INLINE.test(body[0] ?? '');
-  if (inline) body = body.slice(1);
+  const firstNonempty = body.findIndex((line) => !isBlank(line));
+  const inline = INLINE.test(body[firstNonempty] ?? '');
+  if (inline) body = body.slice(firstNonempty + 1);
   const message = body.join('\n').replace(/\n+$/, '');
   chain = chain.then(async () =>
     answer(
@@ -203,8 +205,12 @@ function deliver(lines) {
 }
 
 readline.createInterface({ input: process.stdin, terminal: false }).on('line', (line) => {
-  const wake = delivery.length === 0 && WAKE.exec(line);
-  if (wake) return void (chain = chain.then(() => handleWake(wake[1], wake[2])));
+  const wake = WAKE.exec(line);
+  if (wake && delivery.every(isBlank)) {
+    delivery = [];
+    chain = chain.then(() => handleWake(wake[1], wake[2]));
+    return;
+  }
   clearTimeout(settle);
   log({ event: 'input', line });
   delivery.push(line);
