@@ -125,8 +125,32 @@ func adjustAgyReading(state, previous *usage.State, observed string) {
 	}
 }
 
+// HasSetupStopObserver reports whether the native TMT turn-end hook is installed.
+func HasSetupStopObserver() bool {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	path := filepath.Join(homeDir, ".gemini", "config", "hooks.json")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	// Native read_provider_settings allows named hook files to link to an
+	// effective-user-owned regular file. Check ownership on the opened file.
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(path)
+		return err == nil && ownedAgyStopAt(target, true)
+	}
+	return ownedAgyStopAt(path, false)
+}
+
 func ownedAgyStop(dir string) bool {
-	root, err := os.OpenRoot(dir)
+	return ownedAgyStopAt(filepath.Join(dir, "hooks.json"), false)
+}
+
+func ownedAgyStopAt(path string, requireOwner bool) bool {
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return false
 	}
@@ -136,14 +160,14 @@ func ownedAgyStop(dir string) bool {
 		return false
 	}
 	defer fd.Close()
-	file, err := sys.OpenEntryNoFollow(fd, "hooks.json", os.O_RDONLY, 0)
+	file, err := sys.OpenEntryNoFollow(fd, filepath.Base(path), os.O_RDONLY, 0)
 	if err != nil {
 		return false
 	}
 	defer file.Close()
 	const limit = 1024 * 1024
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit || requireOwner && !sys.FileOwnedByEffectiveUser(info) {
 		return false
 	}
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))

@@ -853,9 +853,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `identityHooks.attempt` and `identityHooks.ack` retirement lifecycle
     operations are missing for the Ops cron companion. Existing CLI room and
     identity reads do not provide the corresponding API mutations.
-  - **Conversation and unread API.** Handoff: recent decoder and projection verified in scratch; integrate the landed `RecentResponseReader` (67b88c4ee9), then derive requests.show from the existing orchestration request projection. Other operations still need scoped native reads/writes. Missing `dispatch.create`,
+  - **Conversation and unread API.** Handoff: recent responses are available through the landed `RecentResponseReader`; next derive requests.show from the existing orchestration request projection. Other operations still need scoped native reads/writes. Missing `dispatch.create`,
     `dispatch.show`, `requests.list`, `requests.show`, `requests.ack`,
-    `requests.sendNow`, `responses.recent`, `responses.timeline`,
+    `requests.sendNow`, `responses.timeline`,
     `keptReplies.list`, `keptReplies.show`, `keptReplies.remove`,
     `forms.list` and `forms.answer` affect sending, request detail, unread
     acknowledgment, recent/full responses, kept replies and provider forms.
@@ -866,6 +866,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     wire cases matched on separate private roots, including exact content
     and inode preservation, invalid input, missing identity/notebook,
     invalid UTF-8, oversize, symlink and FIFO refusal.
+    `responses.recent` maps native `api/responses.rs` and
+    `contracts/recent-responses-v1.json` through
+    `TestOpsRecentResponsesDecoderMatchesNativeBounds`,
+    `TestOpsRecentResponsesProjectsNativeResource`, and
+    `TestOpsRecentResponsesShowsExactCaptureAvailability`. Sixteen paired
+    wire cases matched paging, expired coverage, optional capture, unknown
+    identities and refusal frames. Each API read preserved the stored
+    response rows and change cursor.
     The private `forms.list` request returned an
     empty collection on Rust and `API_INPUT_INVALID` on Go.
   - **Usage and tool inventory.** Handoff: comparison fixtures identify the first missing reads; port consumption changes/limits, then inventory and mutations with the existing usage and installation owners. Missing `consumption.changes`,
