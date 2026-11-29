@@ -1,0 +1,143 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"reflect"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+var _ ports.HookUsageStore = (*Storage)(nil)
+
+var errHookUsageReceipt = errors.New("queued hook usage requires its durable capture receipt")
+
+func (s *Storage) ReadHookUsageTarget(ctx context.Context, event core.HookCaptureEvent) (*core.HookUsageTarget, error) {
+	capture := event.Capture
+	if event.FollowUp.Transcript != nil || (capture != nil && capture.Response != nil) {
+		return nil, errUsageEvidence
+	}
+	if capture == nil || capture.Interrupted || !event.FollowUp.Usage {
+		return nil, nil
+	}
+	if !event.Valid() {
+		return nil, errUsageEvidence
+	}
+	var target *core.HookUsageTarget
+	var checked bool
+	err := s.readCaptureSnapshot(ctx, func(r records) error {
+		receipt, err := requireHookUsageReceipt(r, event.ID, capture.Identity, capture.Batch)
+		if err != nil {
+			return err
+		}
+		checked = true
+		current, err := currentHookUsage(r, capture)
+		if err != nil || current == nil {
+			return err
+		}
+		target = &core.HookUsageTarget{
+			EventID: event.ID, Batch: receipt.BatchID, Provisional: capture.Provisional,
+			BindingFingerprint: capture.BindingFingerprint, Usage: *current,
+		}
+		if capture.Admitted == core.HookCaptureCommitted && hookUsageClosesWake(receipt.Outcome) {
+			ended := capture.NowMs
+			target.WakeEndedAtMs = &ended
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !checked {
+		return nil, errHookUsageReceipt
+	}
+	return target, nil
+}
+
+func (s *Storage) CommitHookUsage(ctx context.Context, expected core.HookUsageTarget, sample *core.RuntimeUsageObservation) (bool, error) {
+	binding := expected.Usage.Binding
+	runtime := binding.Session.Runtime
+	if runtime == nil || !core.ValidUUID(string(expected.EventID)) {
+		return false, errUsageEvidence
+	}
+	if sample != nil && !reflect.DeepEqual(sample.Expected, expected.Usage) {
+		return false, errUsageEvidence
+	}
+	capture := core.HookPendingCapture{
+		Identity: binding.IdentityID, Binding: binding.ID, Batch: expected.Batch,
+		Provisional: expected.Provisional, BindingFingerprint: expected.BindingFingerprint,
+		Provider: string(expected.Usage.Driver), Session: expected.Usage.Session,
+		PID: runtime.PID, Start: runtime.StartIdentity,
+	}
+	var committed bool
+	err := s.transact(ctx, false, func(r records) error {
+		receipt, err := requireHookUsageReceipt(r, expected.EventID, binding.IdentityID, expected.Batch)
+		if err != nil {
+			return err
+		}
+		if stopped := expected.WakeEndedAtMs; stopped != nil &&
+			(!safeTime(*stopped) || !hookUsageClosesWake(receipt.Outcome)) {
+			return errUsageEvidence
+		}
+		current, err := currentHookUsage(r, &capture)
+		if err != nil || current == nil || !reflect.DeepEqual(*current, expected.Usage) {
+			return err
+		}
+		var readAt *uint64
+		if sample != nil {
+			if err := writeRuntimeUsageSample(r, current, *sample); err != nil {
+				return err
+			}
+			if sample.Reading != nil {
+				readAt = &sample.ObservedAtMs
+			}
+		}
+		if ended := expected.WakeEndedAtMs; ended != nil {
+			if err := closeWakeTurn(r, binding.IdentityID, *ended, readAt); err != nil {
+				return err
+			}
+		}
+		committed = true
+		return ctx.Err()
+	})
+	return committed && err == nil, err
+}
+
+func requireHookUsageReceipt(r records, id core.HookEventID, identity core.IdentityID, batch *string) (*core.HookCaptureReceipt, error) {
+	receipt, err := readHookReceipt(r, id)
+	if err != nil {
+		return nil, err
+	}
+	if receipt == nil || receipt.IdentityID == nil || *receipt.IdentityID != identity || !equalOptionalText(receipt.BatchID, batch) {
+		return nil, errHookUsageReceipt
+	}
+	return receipt, nil
+}
+
+func hookUsageClosesWake(outcome core.HookCaptureOutcome) bool {
+	return outcome == core.HookCaptureCommitted || outcome == core.HookCaptureDuplicate
+}
+
+// currentHookUsage mirrors native follow_up_context and does not apply the
+// live sampler's endpoint and process proof policy to the durable Stop.
+func currentHookUsage(r records, capture *core.HookPendingCapture) (*core.RuntimeUsageTarget, error) {
+	var batch *string
+	err := r.one("SELECT id FROM capture_batches WHERE identity_id=? AND closed_ms IS NULL", capture.Identity).Scan(&batch)
+	if err != nil && !isNoRows(err) {
+		return nil, err
+	}
+	current, err := currentCapture(r, capture, batch)
+	if err != nil || !current {
+		return nil, err
+	}
+	binding, err := r.Bindings().FindByIdentity(capture.Identity)
+	if err != nil || binding == nil {
+		return nil, err
+	}
+	usage, err := readBoundRuntimeUsage(r, *binding)
+	if err != nil || usage == nil || string(usage.Driver) != capture.Provider {
+		return nil, err
+	}
+	return usage, nil
+}

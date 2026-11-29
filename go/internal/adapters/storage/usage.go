@@ -308,9 +308,9 @@ type wakeUsageBaseline struct {
 	Models            []core.UsageModel `json:"models"`
 }
 
-// The synchronous Stop has no end usage reading. It closes only the turn
-// admitted by its boundary and reports the already recorded usage as partial.
-func closeUnmeasuredWakeTurn(r records, identity core.IdentityID, stopMs uint64) error {
+// closeWakeTurn matches native close_started_before. A nil read reports
+// recorded usage as partial. A Stop cannot close a newer wake turn.
+func closeWakeTurn(r records, identity core.IdentityID, stopMs uint64, readAt *uint64) error {
 	var started uint64
 	var raw []byte
 	err := r.one(`SELECT started_ms,baseline FROM wake_turns WHERE identity_id=?
@@ -322,7 +322,7 @@ func closeUnmeasuredWakeTurn(r records, identity core.IdentityID, stopMs uint64)
 		return err
 	}
 	var baseline core.UsageTokens
-	var baselineCovered uint64
+	var baselineCovered, baselineReadAt uint64
 	var baselineModels []core.UsageModel
 	first := started
 	if raw != nil {
@@ -340,8 +340,13 @@ func closeUnmeasuredWakeTurn(r records, identity core.IdentityID, stopMs uint64)
 			return errUsageEvidence
 		}
 		first, baselineCovered, baselineModels = min(started, *data.ReadAtMs), *data.CoveredMs, data.Models
+		baselineReadAt = *data.ReadAtMs
 	}
-	rows, err := readUsageBuckets(r, identity, first/usageFineWidth*usageFineWidth, stopMs/usageFineWidth*usageFineWidth+usageFineWidth, false)
+	last := stopMs
+	if readAt != nil {
+		last = max(last, *readAt)
+	}
+	rows, err := readUsageBuckets(r, identity, first/usageFineWidth*usageFineWidth, last/usageFineWidth*usageFineWidth+usageFineWidth, false)
 	if err != nil {
 		return err
 	}
@@ -372,8 +377,10 @@ func closeUnmeasuredWakeTurn(r records, identity core.IdentityID, stopMs uint64)
 		value := string(encoded)
 		document = &value
 	}
-	_, err = r.exec(`UPDATE wake_turns SET ended_ms=?3,input_tokens=?4,output_tokens=?5,cached_input_tokens=?6,models=?7,measured=0
-		WHERE identity_id=?1 AND started_ms=?2`, identity, started, stopMs, input, output, cached, document)
+	measured := raw != nil && readAt != nil && input != nil &&
+		covered-baselineCovered >= max(*readAt, baselineReadAt)-baselineReadAt
+	_, err = r.exec(`UPDATE wake_turns SET ended_ms=?3,input_tokens=?4,output_tokens=?5,cached_input_tokens=?6,models=?7,measured=?8
+		WHERE identity_id=?1 AND started_ms=?2`, identity, started, stopMs, input, output, cached, document, measured)
 	return err
 }
 

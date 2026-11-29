@@ -22,3 +22,13 @@ type RuntimeUsageStore interface {
 	RememberRuntimeUsageSource(ctx context.Context, expected core.RuntimeUsageTarget, locator *string) (bool, error)
 	CommitRuntimeUsage(context.Context, core.RuntimeUsageObservation) (bool, error)
 }
+
+// HookUsageStore brackets queued Stop telemetry with current-turn evidence.
+type HookUsageStore interface {
+	// ReadHookUsageTarget takes the queued event's coordinates, with final
+	// text and transcript omitted. A nil target is a stale or inapplicable Stop.
+	ReadHookUsageTarget(context.Context, core.HookCaptureEvent) (*core.HookUsageTarget, error)
+	// CommitHookUsage takes a nil sample when there was no read, or a sample
+	// with nil Reading when consented collection observed no counters.
+	CommitHookUsage(context.Context, core.HookUsageTarget, *core.RuntimeUsageObservation) (bool, error)
+}

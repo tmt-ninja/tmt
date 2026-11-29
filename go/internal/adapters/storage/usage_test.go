@@ -174,7 +174,7 @@ func TestUnmeasuredWakeTurnKeepsPartialUsageAndFencesNewerTurns(t *testing.T) {
 	closeTurn := func(id core.IdentityID, at uint64) {
 		t.Helper()
 		if err := store.transact(ctx, false, func(r records) error {
-			return closeUnmeasuredWakeTurn(r, id, at)
+			return closeWakeTurn(r, id, at, nil)
 		}); err != nil {
 			t.Fatal(err)
 		}

@@ -280,7 +280,7 @@ func settleCurrentCapture(r records, c *core.HookPendingCapture, usage bool, seq
 		return err
 	}
 	if !usage || c.Interrupted {
-		if err := closeUnmeasuredWakeTurn(r, c.Identity, c.NowMs); err != nil {
+		if err := closeWakeTurn(r, c.Identity, c.NowMs, nil); err != nil {
 			return err
 		}
 	}

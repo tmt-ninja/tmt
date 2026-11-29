@@ -105,30 +105,36 @@ func requireCaptureSchema(ctx context.Context, tx *sql.Tx) error {
 // exact binding and session, preceding activity, and current batch in one
 // zero-wait snapshot. Neither a batch nor a receipt is written until commit.
 func (s *Storage) PrepareHookCapture(ctx context.Context, p ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
-	present, err := existingCaptureDatabase(s.path)
-	if err != nil || !present {
-		return nil, err
-	}
-	params := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(0)"}}
-	dsn := url.URL{Scheme: "file", Path: s.path, RawQuery: params.Encode()}
-	// Native CaptureEvent::prepare uses the stock read-only SQLite open.
-	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{})
-	if err != nil {
-		return nil, err
-	}
 	var event *core.HookCaptureEvent
-	err = readOnlySQLiteSnapshot(ctx, name, func(tx *sql.Tx) error {
-		if err := requireCaptureSchema(ctx, tx); err != nil {
-			return err
-		}
+	err := s.readCaptureSnapshot(ctx, func(r records) error {
 		var err error
-		event, err = prepareCaptureEvent(records{ctx: ctx, tx: tx, readOnly: true}, p)
+		event, err = prepareCaptureEvent(r, p)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return event, nil
+}
+
+// CaptureEvent::prepare and follow_up_context open stock read-only SQLite.
+func (s *Storage) readCaptureSnapshot(ctx context.Context, read func(records) error) error {
+	present, err := existingCaptureDatabase(s.path)
+	if err != nil || !present {
+		return err
+	}
+	params := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(0)"}}
+	dsn := url.URL{Scheme: "file", Path: s.path, RawQuery: params.Encode()}
+	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{})
+	if err != nil {
+		return err
+	}
+	return readOnlySQLiteSnapshot(ctx, name, func(tx *sql.Tx) error {
+		if err := requireCaptureSchema(ctx, tx); err != nil {
+			return err
+		}
+		return read(records{ctx: ctx, tx: tx, readOnly: true})
+	})
 }
 
 func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {

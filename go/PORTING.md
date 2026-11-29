@@ -61,7 +61,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | `hook_queue.go:HookQueueHasPending` | `NoFollow` | `storage/hook_queue.rs::HookQueue::has_pending`: `READ_ONLY, NO_MUTEX, NOFOLLOW`, at zero busy timeout. |
   | `hook_capture_prepare.go:OpenExistingCapture` | `NoCheckpointOnClose` | `storage/mod.rs::Storage::open_hook_with_wait`: `READ_WRITE`, then `NO_CKPT_ON_CLOSE`. Go's only production caller is `cli/hook_callback.go::openExistingHookStore` for bounded provider callbacks. |
   | `hook_capture_prepare.go:OpenHookFlusher` | `NoFollow` | `storage/hook_queue/capture.rs::Storage::open_hook_flusher`: `READ_WRITE, NOFOLLOW`, with SQLite's default close policy. |
-  | `hook_capture_prepare.go:PrepareHookCapture` | `none` | `storage/hook_queue/capture.rs::CaptureEvent::prepare`: `READ_ONLY`, with stock VFS and close policy. |
+  | `hook_capture_prepare.go:readCaptureSnapshot` | `none` | `storage/hook_queue/capture.rs::CaptureEvent::prepare` and `CaptureEvent::follow_up_context`: `READ_ONLY`, with stock VFS and close policy. |
 
   `TestProviderHookOpenAndPreparationFollowDatabaseLink` pins native link
   behavior for both provider paths. Go has no production `__flush` dispatch
@@ -525,9 +525,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   GO2-20 owns the API composition.
 
 - [ ] GO1-43: Port queued hook usage follow-up from native
-  `provider_hook_command::flush_capture_follow_up` before trial. Go leaves the
-  row queued and unacknowledged with a content-free diagnostic, pinned by
-  `TestHookFlusherLeavesUnsupportedFollowUpsQueued/usage`.
+  `provider_hook_command::flush_capture_follow_up` before trial.
+  `HookUsageStore` rechecks the durable receipt and exact current turn and
+  preferences before writing metadata counters or closing the captured wake.
+  `TestMeasuredHookUsageMatchesNativeRowsAndLeavesNewerWakeOpen` compares the
+  fine/rollup bucket, source and wake row bytes against
+  `Storage::commit_runtime_observation` on a private native root.
+  It and `TestHookUsageUnconsentedAndUnreadableStopsCloseWithoutMeasurement`
+  map `wake_ended_boundary_fences_newer_turns_and_closes_unreadable_or_unconsented_stops_unmeasured`.
+  `TestHookUsageRequiresReceiptAndRefusesStaleFenceWithoutWrites` pins the
+  queued receipt and drift guards. The provider usage adapters and worker
+  wiring are pending. Until then the worker leaves usage rows unacknowledged
+  with a content-free diagnostic (`TestHookFlusherLeavesUnsupportedFollowUpsQueued/usage`).
 - [ ] GO1-44: Port queued hook learning follow-up from native
   `provider_hook_command::flush_capture_follow_up` before trial. Go leaves the
   row queued and unacknowledged with a content-free diagnostic, pinned by

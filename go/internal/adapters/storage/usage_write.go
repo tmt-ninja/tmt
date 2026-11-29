@@ -39,15 +39,25 @@ func readRuntimeUsageTarget(r records, id core.IdentityID) (*core.RuntimeUsageTa
 	if run.RuntimeState != "running" || run.Runtime == nil || run.LaunchOwner == nil || run.ProviderSessionID == nil || run.PlainProgram != nil {
 		return nil, nil
 	}
-	preferences, err := repo.readResumeSelection(core.Identity{ID: id})
+	target, err := readBoundRuntimeUsage(r, *binding)
+	if err != nil || target == nil || !target.Driver.HasNativeResumeRuntime() {
+		return nil, err
+	}
+	return target, nil
+}
+
+// readBoundRuntimeUsage projects preferences for an already admitted binding.
+func readBoundRuntimeUsage(r records, binding core.Binding) (*core.RuntimeUsageTarget, error) {
+	id := binding.IdentityID
+	preferences, err := (bindingRows{r}).readResumeSelection(core.Identity{ID: id})
 	if err != nil {
 		return nil, err
 	}
 	session := preferences.Selected
-	if session == nil || session.ProviderSession != *run.ProviderSessionID || !session.Driver.HasNativeResumeRuntime() {
+	if session == nil || binding.Session.ProviderSessionID == nil || session.ProviderSession != *binding.Session.ProviderSessionID {
 		return nil, nil
 	}
-	target := &core.RuntimeUsageTarget{Binding: *binding, Driver: session.Driver, Mode: session.Mode, Session: session.ProviderSession, State: session.State}
+	target := &core.RuntimeUsageTarget{Binding: binding, Driver: session.Driver, Mode: session.Mode, Session: session.ProviderSession, State: session.State}
 	err = r.one(`SELECT locator FROM consumption_sources WHERE identity_id=? AND binding_id=? AND driver=? AND session=?`,
 		id, binding.ID, target.Driver, target.Session).Scan(&target.Locator)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -64,37 +74,41 @@ func (s *Storage) CommitRuntimeUsage(ctx context.Context, o core.RuntimeUsageObs
 		if err != nil || current == nil {
 			return err
 		}
-		if !safeTime(o.ObservedAtMs) || !validRuntimeUsageLocator(o.Locator) {
-			return errUsageEvidence
-		}
-		var latest *core.ConsumptionLatest
-		if o.Reading != nil {
-			latest = &core.ConsumptionLatest{Driver: current.Driver, Session: current.Session, Consumption: *o.Reading}
-			if !validConsumptionReading(latest) {
-				return errUsageEvidence
-			}
-		}
-		id := current.Binding.IdentityID
-		if state := o.NextState; state != nil {
-			if state.Version == 0 || len(state.JSON) == 0 || len(state.JSON) > 4096 || !utf8.ValidString(state.JSON) ||
-				strings.ContainsFunc(state.JSON, unicode.IsControl) {
-				return errUsageEvidence
-			}
-			if _, err := r.exec("UPDATE identity_session_preferences SET driver_state=?, driver_state_version=? WHERE identity_id=?",
-				state.JSON, state.Version, id); err != nil {
-				return err
-			}
-		}
-		if err := rememberRuntimeUsageSource(r, current, o.Locator); err != nil {
-			return err
-		}
-		if err := recordUsageSample(r, id, latest, o.ObservedAtMs); err != nil {
+		if err := writeRuntimeUsageSample(r, current, o); err != nil {
 			return err
 		}
 		committed = true
 		return ctx.Err()
 	})
 	return committed && err == nil, err
+}
+
+func writeRuntimeUsageSample(r records, current *core.RuntimeUsageTarget, o core.RuntimeUsageObservation) error {
+	if !safeTime(o.ObservedAtMs) || !validRuntimeUsageLocator(o.Locator) {
+		return errUsageEvidence
+	}
+	var latest *core.ConsumptionLatest
+	if o.Reading != nil {
+		latest = &core.ConsumptionLatest{Driver: current.Driver, Session: current.Session, Consumption: *o.Reading}
+		if !validConsumptionReading(latest) {
+			return errUsageEvidence
+		}
+	}
+	id := current.Binding.IdentityID
+	if state := o.NextState; state != nil {
+		if state.Version == 0 || len(state.JSON) == 0 || len(state.JSON) > 4096 || !utf8.ValidString(state.JSON) ||
+			strings.ContainsFunc(state.JSON, unicode.IsControl) {
+			return errUsageEvidence
+		}
+		if _, err := r.exec("UPDATE identity_session_preferences SET driver_state=?, driver_state_version=? WHERE identity_id=?",
+			state.JSON, state.Version, id); err != nil {
+			return err
+		}
+	}
+	if err := rememberRuntimeUsageSource(r, current, o.Locator); err != nil {
+		return err
+	}
+	return recordUsageSample(r, id, latest, o.ObservedAtMs)
 }
 
 func (s *Storage) RememberRuntimeUsageSource(ctx context.Context, expected core.RuntimeUsageTarget, locator *string) (bool, error) {
