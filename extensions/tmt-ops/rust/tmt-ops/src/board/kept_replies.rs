@@ -525,6 +525,10 @@ impl super::app::App {
                 }
                 Some(self.jump_to_kept(item.clone()))
             }
+            (KeyCode::Char(' '), KeyModifiers::NONE) if !self.kept_replies.unpin_focused => {
+                let key = self.kept_replies.selected_item()?.key.clone();
+                Some(self.toggle_kept_inline(member_id, key))
+            }
             // Swallow single-letter keys while the kept strip has focus so
             // board-level member actions (like `x` close) cannot fire.
             (KeyCode::Char(_), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
@@ -763,6 +767,7 @@ pub(in crate::board) mod tests {
         "kept-reply-draft",
         "kept-reply-list",
         "kept-reply-expanded",
+        "kept-reply-jumped",
         "kept-reply-unpin",
         "kept-reply-not-kept",
         "kept-reply-yield",
@@ -852,6 +857,59 @@ pub(in crate::board) mod tests {
                 } else if scene == "kept-reply-unpin" {
                     app.kept_replies.unpin_focused = true;
                 }
+            }
+            "kept-reply-jumped" => {
+                use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+                let request = "req_77777777-7777-4777-8777-777777777777";
+                app.loading_since = None;
+                app.selected_request = crate::board::refresh::SelectedRequest::Unmanaged;
+                app.focus = 1;
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 36)).unwrap();
+                terminal
+                    .draw(|frame| crate::board::view::render(frame, &app))
+                    .unwrap();
+                let selected = app.conversation_finals().unwrap();
+                let at_ms = now_ms.saturating_sub(120_000);
+                app.apply_sent(
+                    crate::board::home_leads::SentKey {
+                        sender: selected.sender,
+                        agent: selected.agent,
+                    },
+                    Ok(vec![
+                        serde_json::json!({
+                            "requestId": "req_66666666-6666-4666-8666-666666666666",
+                            "preparedAtMs": at_ms.saturating_sub(60_000),
+                            "text": "Check the protocol decision."
+                        }),
+                        serde_json::json!({
+                            "requestId": request,
+                            "preparedAtMs": at_ms,
+                            "text": "Can you confirm the 64-entry cap?",
+                            "keepReply": "kept"
+                        }),
+                    ]),
+                );
+                app.kept_replies.clear_for_switch(Some(member_id.clone()));
+                app.kept_replies.publish(
+                    &member_id,
+                    vec![KeptReplySummary {
+                        key: request.into(),
+                        member_id: member_id.clone(),
+                        source: Source::Request,
+                        at_ms,
+                        excerpt: "Protocol decision: use 64-entry cap per person.".into(),
+                    }],
+                );
+                app.kept_replies.focus();
+                terminal
+                    .draw(|frame| crate::board::view::render(frame, &app))
+                    .unwrap();
+                assert_eq!(
+                    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                    crate::board::app::Effect::None
+                );
+                assert!(app.kept_replies.collapsed);
             }
             "kept-reply-not-kept" => {
                 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -1014,9 +1072,8 @@ pub(in crate::board) mod tests {
         );
         assert_eq!(app.kept_replies.selected_key.as_deref(), Some("k1"));
 
-        // The triangle keeps the inline preview.
         assert_eq!(
-            app.toggle_kept_inline(member_id.clone(), "k1".into()),
+            app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
             crate::board::app::Effect::Act(crate::board::app::Request::KeptShow {
                 member_id: member_id.clone(),
                 key: "k1".into(),
@@ -1036,9 +1093,8 @@ pub(in crate::board) mod tests {
         assert!(app.row_details.reader.is_none());
         assert_eq!(app.kept_replies.expanded_key.as_deref(), Some("k1"));
 
-        // The triangle also collapses the preview.
         assert_eq!(
-            app.toggle_kept_inline(member_id.clone(), "k1".into()),
+            app.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
             crate::board::app::Effect::None
         );
         assert_eq!(app.kept_replies.expanded_key, None);

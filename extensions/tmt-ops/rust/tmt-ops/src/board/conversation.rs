@@ -890,8 +890,12 @@ pub(in crate::board) fn paint_kept_replies(
         "↑ select"
     } else if app.kept_replies.unpin_focused {
         "⏎ unpin · ← back"
+    } else if app.kept_replies.expanded_key.is_some()
+        && app.kept_replies.expanded_key == app.kept_replies.selected_key
+    {
+        "⏎ jump · Space collapse · → unpin"
     } else {
-        "⏎ jump · → unpin"
+        "⏎ jump · Space expand · → unpin"
     };
     let title = "⚑ Kept replies";
     let mut rule_spans = vec![Span::styled(
