@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"path/filepath"
 	"time"
 	"unicode/utf8"
 
@@ -57,7 +58,7 @@ func SendClaude(ctx context.Context, runner ports.Process, in ClaudeDelivery) Se
 		return SendResult{Outcome: SendUnsupported}
 	}
 	evidence, pane := core.EvaluateBinding(in.Identity, &in.Binding, in.Probe)
-	if !validClaudeDirectory(in.Root) || evidence != core.BindingActive || pane == nil ||
+	if !filepath.IsAbs(in.Root.Dir) || evidence != core.BindingActive || pane == nil ||
 		pane.Incarnation == nil || in.Binding.PaneIncarnation == nil || *pane.Incarnation != *in.Binding.PaneIncarnation ||
 		!core.ValidUUID(string(in.Binding.ID)) {
 		return denied(ChannelUnverifiable)
@@ -77,6 +78,11 @@ func SendClaude(ctx context.Context, runner ports.Process, in ClaudeDelivery) Se
 	}
 	if record == nil {
 		return SendResult{Outcome: SendUnsupported}
+	}
+	// A socket limit applies only to an enrolled launch. A verified plain
+	// launch in a long state path can still use separately guarded paste.
+	if !validClaudeDirectory(in.Root) {
+		return denied(ChannelUnverifiable)
 	}
 	if record.IdentityID != string(in.Identity.ID) || record.Pane == nil || *record.Pane != recordedPane(in.Binding) {
 		return denied(ChannelMismatch)

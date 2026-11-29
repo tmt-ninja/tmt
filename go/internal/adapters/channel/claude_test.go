@@ -156,6 +156,76 @@ func TestClaudeLeaseRecordsBeforeSpawnAndComparesGeneration(t *testing.T) {
 	}
 }
 
+// Native read_record returns Unsupported for an absent enrollment before
+// the adapter needs a usable Unix socket.
+func TestClaudeLongPathDoesNotFenceAnUnenrolledLaunch(t *testing.T) {
+	in := fixtureEnrollment(t)
+	in.Root.Dir = filepath.Join(in.Root.Dir, strings.Repeat("x", 110))
+	if err := os.Mkdir(in.Root.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	deliver := ClaudeDelivery{Root: in.Root, Binding: in.Binding, Identity: in.Identity, Probe: in.Probe}
+	if got := SendClaude(t.Context(), nil, deliver); got.Outcome != SendUnsupported {
+		t.Fatalf("plain launch in a long path = %+v", got)
+	}
+	dir, err := openChannelDir(in.Root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.close()
+	if got := SendClaude(t.Context(), nil, deliver); got.Outcome != SendUnsupported {
+		t.Fatalf("empty channel directory in a long path = %+v", got)
+	}
+	address := recordedPane(in.Binding)
+	if err := dir.writeClaude(claudeRecord{
+		Version: 1, BindingID: testBinding, IdentityID: testIdentity, Generation: launchGeneration(),
+		LaunchOwner: storedProcess(in.LaunchOwner), Pane: &address,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := SendClaude(t.Context(), nil, deliver); got != denied(ChannelUnverifiable) {
+		t.Fatalf("enrollment in a long path = %+v", got)
+	}
+}
+
+// Matches native exact_resume_keeps_session_model_and_creates_a_new_launch_lease.
+func TestClaudeExactResumePreservesArgumentsAndEnrollsANewGeneration(t *testing.T) {
+	in := fixtureEnrollment(t)
+	in.Command.Args = []string{"--resume", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--model", "sonnet"}
+	runner := testRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		return ports.Bounded{Stdout: []byte("Sat Jan  1 00:00:00 2000 S\n")}, nil
+	})
+	var previous string
+	for range 2 {
+		lease, err := EnrollClaude(t.Context(), runner, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := lease.Command().Args; len(got) != len(in.Command.Args)+4 || !slices.Equal(got[:len(in.Command.Args)], in.Command.Args) {
+			t.Fatalf("resume arguments changed: %q", got)
+		}
+		if lease.key.Generation == previous {
+			t.Fatal("new resume reused its predecessor generation")
+		}
+		previous = lease.key.Generation
+		if err := lease.Withdraw(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Matches native a_command_line_that_already_names_a_channel_is_rejected_before_any_side_effect.
+func TestClaudeExistingChannelArgumentRefusesBeforeEnrollment(t *testing.T) {
+	in := fixtureEnrollment(t)
+	in.Command.Args = []string{claudeChannelFlag, "server:other"}
+	if lease, err := EnrollClaude(t.Context(), nil, in); err == nil || lease != nil {
+		t.Fatalf("existing channel was accepted: lease=%v err=%v", lease, err)
+	}
+	if _, err := os.Lstat(ClaudeDirectory(in.Root)); !os.IsNotExist(err) {
+		t.Fatalf("refused command materialized channel state: %v", err)
+	}
+}
+
 func TestClaudeRejectsUntrustedEnrollmentEntry(t *testing.T) {
 	in := fixtureEnrollment(t)
 	dir, err := openChannelDir(in.Root, true)
