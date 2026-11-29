@@ -23,14 +23,16 @@ const intentLimit = 1 << 20
 const targetLimit = 4096
 
 type GuidePublication struct {
-	Skill   string `json:"skill"`
-	Target  string `json:"target"`
-	Changed bool   `json:"changed"`
-	Agent   string `json:"agent,omitempty"`
+	Skill         string   `json:"skill"`
+	Target        string   `json:"target"`
+	Changed       bool     `json:"changed"`
+	Agent         string   `json:"agent,omitempty"`
+	LegacyBackups []string `json:"legacyBackups,omitempty"`
 }
 
 type GuidanceReport struct {
 	Installed []GuidePublication `json:"installed"`
+	Warnings  []string           `json:"warnings,omitempty"`
 }
 
 type guideIntent struct {
@@ -46,13 +48,14 @@ func InstallGuidance(root home.Root, directory string) (GuidanceReport, error) {
 	if directory == "" {
 		return GuidanceReport{}, errors.New("Skill installation failed: Use a non-empty --dir without a provider or all.")
 	}
-	return publishGuidance(root, []guidanceTarget{{directory: directory}})
+	return publishGuidance(root, []guidanceTarget{{directory: directory}}, false)
 }
 
 type guidanceTarget struct {
 	agent             string
 	directory         string
 	formerDirectories []string
+	legacy            []string
 }
 
 type checkedGuidanceTarget struct {
@@ -60,12 +63,15 @@ type checkedGuidanceTarget struct {
 	actual string
 }
 
-func publishGuidance(root home.Root, selected []guidanceTarget) (report GuidanceReport, err error) {
+func publishGuidance(root home.Root, selected []guidanceTarget, force bool) (report GuidanceReport, err error) {
 	defer func() {
 		if err != nil {
 			message := "Skill installation failed: " + err.Error()
 			for _, item := range report.Installed {
 				message += "; installed target: " + item.Target
+				for _, backup := range item.LegacyBackups {
+					message += "; recoverable backup: " + backup
+				}
 			}
 			err = errors.New(message)
 		}
@@ -154,14 +160,14 @@ func publishGuidance(root home.Root, selected []guidanceTarget) (report Guidance
 		return report, err
 	}
 	for _, directory := range directories {
-		if err := publishGuidanceDirectory(&report, directory, generation, names); err != nil {
+		if err := publishGuidanceDirectory(&report, directory, generation, source, names, force); err != nil {
 			return report, err
 		}
 	}
 	return report, nil
 }
 
-func publishGuidanceDirectory(report *GuidanceReport, directory checkedGuidanceTarget, generation string, names []string) error {
+func publishGuidanceDirectory(report *GuidanceReport, directory checkedGuidanceTarget, generation, sourceRoot string, names []string, force bool) error {
 	if err := os.MkdirAll(directory.actual, 0755); err != nil {
 		return err
 	}
@@ -188,6 +194,11 @@ func publishGuidanceDirectory(report *GuidanceReport, directory checkedGuidanceT
 		report.Installed = append(report.Installed, GuidePublication{
 			Skill: name, Target: target, Changed: changed, Agent: directory.agent,
 		})
+		if name == names[0] {
+			if err := keepOrBackUpLegacy(report, directory, sourceRoot, force); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

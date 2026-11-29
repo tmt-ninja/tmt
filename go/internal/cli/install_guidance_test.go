@@ -66,7 +66,7 @@ func TestInstallExplicitGuidanceMatchesNativeTargetsAndRepeat(t *testing.T) {
 		wantTarget := filepath.Join(target, skill)
 		wantFirst := install.GuidePublication{Skill: skill, Target: wantTarget, Changed: true}
 		wantSecond := install.GuidePublication{Skill: skill, Target: wantTarget, Changed: false}
-		if first.Installed[i] != wantFirst || second.Installed[i] != wantSecond {
+		if !reflect.DeepEqual(first.Installed[i], wantFirst) || !reflect.DeepEqual(second.Installed[i], wantSecond) {
 			t.Fatalf("target %d: %+v then %+v", i, first.Installed[i], second.Installed[i])
 		}
 		source, err := os.Readlink(wantTarget)
@@ -397,6 +397,116 @@ func TestInstallRetiresOnlyProvenFormerGuidanceInSelectedAndRegisteredRoots(t *t
 		}
 		if nativeReport := verify(t, nativeWorld, nativeRoot, nativeTarget, nativeCustom, body); !reflect.DeepEqual(report, nativeReport) {
 			t.Fatalf("retirement reports differ: Go %+v, native %+v", report, nativeReport)
+		}
+	}
+}
+
+func TestInstallLegacyClaudeGuidanceKeepsOrBacksUpOnlyNativeTarget(t *testing.T) {
+	body := []byte("saved Claude command\n")
+	seed := func(t *testing.T, config string) string {
+		t.Helper()
+		directory := filepath.Join(config, "commands")
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"team.md", "team-local.md"} {
+			if err := os.WriteFile(filepath.Join(directory, name), body, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return filepath.Join(directory, "team.md")
+	}
+	check := func(t *testing.T, response []byte, legacy, binary string, force bool) []install.GuidePublication {
+		t.Helper()
+		var report install.GuidanceReport
+		if err := json.Unmarshal(response, &report); err != nil || len(report.Installed) != 2 {
+			t.Fatalf("install output = %s (%v)", response, err)
+		}
+		backups := report.Installed[0].LegacyBackups
+		if force {
+			if len(report.Warnings) != 0 || len(backups) != 1 || len(report.Installed[1].LegacyBackups) != 0 {
+				t.Fatalf("force report = %s", response)
+			}
+			wantDirectory := filepath.Join(filepath.Dir(filepath.Dir(legacy)), ".tmt-skill-backups")
+			if filepath.Dir(backups[0]) != wantDirectory || !strings.HasPrefix(filepath.Base(backups[0]), "team.md.backup-") {
+				t.Fatalf("backup outside the native location: %s", backups[0])
+			}
+			if data, err := os.ReadFile(backups[0]); err != nil || !bytes.Equal(data, body) {
+				t.Fatalf("backup contents = %q (%v)", data, err)
+			}
+			if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
+				t.Fatalf("legacy entry still present after backup: %v", err)
+			}
+			report.Installed[0].LegacyBackups = []string{"<backup>"}
+		} else {
+			want := "Legacy claude guidance found at " + legacy + "; keeping it. Inspect before running " + binary + " install claude --force."
+			if !reflect.DeepEqual(report.Warnings, []string{want}) || len(backups) != 0 {
+				t.Fatalf("keep report = %s, want warning %q", response, want)
+			}
+			if data, err := os.ReadFile(legacy); err != nil || !bytes.Equal(data, body) {
+				t.Fatalf("unforced legacy contents = %q (%v)", data, err)
+			}
+		}
+		if data, err := os.ReadFile(filepath.Join(filepath.Dir(legacy), "team-local.md")); err != nil || !bytes.Equal(data, body) {
+			t.Fatalf("neighbor contents = %q (%v)", data, err)
+		}
+		for i := range report.Installed {
+			report.Installed[i].Target = filepath.Base(report.Installed[i].Target)
+		}
+		return report.Installed
+	}
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	t.Setenv(flavor.EnvHome, filepath.Join(world, "go-state"))
+	legacy := seed(t, env["CLAUDE_CONFIG_DIR"])
+	args := []string{"install", "claude", "--json"}
+	var stdout, stderr bytes.Buffer
+	runGo := func(force bool) []install.GuidePublication {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		flags := args
+		if force {
+			flags = append(append([]string(nil), args...), "--force")
+		}
+		if status := systemApplication().run(t.Context(), flags, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+			t.Fatalf("Go legacy install: %d %s %s", status, &stdout, &stderr)
+		}
+		return check(t, stdout.Bytes(), legacy, flavor.Binary, force)
+	}
+	first, second := runGo(false), runGo(true)
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		return
+	}
+	nativeWorld := filepath.Join(t.TempDir(), "native-fixture")
+	if err := os.Mkdir(nativeWorld, 0700); err != nil {
+		t.Fatal(err)
+	}
+	nativeEnv := installProviderFixture(t, nativeWorld)
+	nativeLegacy := seed(t, nativeEnv["CLAUDE_CONFIG_DIR"])
+	for i, expected := range [][]install.GuidePublication{first, second} {
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		flags := args
+		if i != 0 {
+			flags = append(append([]string(nil), args...), "--force")
+		}
+		cmd := exec.CommandContext(ctx, native, flags...)
+		cmd.Dir = nativeWorld
+		cmd.Env = tmuxtest.GuardEnv()
+		for key, value := range nativeEnv {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+		response, err := cmd.CombinedOutput()
+		cancel()
+		if err != nil {
+			t.Fatalf("native legacy install: %v %s", err, response)
+		}
+		if got := check(t, response, nativeLegacy, "tmt", i != 0); !reflect.DeepEqual(got, expected) {
+			t.Fatalf("native legacy report %+v, Go %+v", got, expected)
 		}
 	}
 }

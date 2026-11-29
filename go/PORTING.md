@@ -910,5 +910,7 @@ both runtimes after receiving sync was added.
   `skill_installation::retired::replace` and `SkillAssets::owns_retired`.
   It maps to native `install_replaces_verified_old_names_in_selected_and_registered_custom_roots`
   and `prior_framed_bundles_require_the_complete_unchanged_inventory`.
-  Legacy backups, Claude picker diagnostics, Pi extension and Herdr remain open. Installer refuses a target that resolves to a file.
+  The Claude `commands/team.md` keep-or-recoverable-backup flow matches
+  native `install_with_publisher` and `files::backup` in private fixture homes.
+  Claude picker diagnostics, Pi extension and Herdr remain open. Installer refuses a target that resolves to a file.
   Its experiment scope is the Go executable and Go home.

@@ -17,7 +17,7 @@ type guidanceProvider struct {
 
 // InstallProviderGuidance uses only the built-in skill destinations. It
 // captures the provider environment before publishing any of them.
-func InstallProviderGuidance(root home.Root, name string) (GuidanceReport, error) {
+func InstallProviderGuidance(root home.Root, name string, force bool) (GuidanceReport, error) {
 	userHome, err := os.UserHomeDir()
 	if err != nil {
 		return GuidanceReport{}, fmt.Errorf("Skill installation failed: %w", err)
@@ -40,7 +40,7 @@ func InstallProviderGuidance(root home.Root, name string) (GuidanceReport, error
 		}
 		targets = append(targets, guidanceTarget{directory: shared})
 	}
-	return publishGuidance(root, targets)
+	return publishGuidance(root, targets, force)
 }
 
 func providerGuidanceTargets(userHome, cwd string, getenv func(string) string) ([]guidanceProvider, string) {
@@ -77,7 +77,7 @@ func providerGuidanceTargets(userHome, cwd string, getenv func(string) string) (
 	}
 	shared := filepath.Join(agents, "skills")
 	return []guidanceProvider{
-		{guidanceTarget{agent: "claude", directory: filepath.Join(claude, "skills")}, []string{claude}},
+		{guidanceTarget{agent: "claude", directory: filepath.Join(claude, "skills"), legacy: []string{filepath.Join(claude, "commands", "team.md")}}, []string{claude}},
 		{guidanceTarget{agent: "codex", directory: shared, formerDirectories: []string{
 			filepath.Join(codexHome, "skills"), filepath.Join(codex, "skills"),
 		}}, codexConfigs},

@@ -44,6 +44,16 @@ func (r guidanceInstallReport) Human(w io.Writer) error {
 		if _, err := fmt.Fprintf(w, "%s %s skill '%s' at %s\n", status, agent, item.Skill, item.Target); err != nil {
 			return err
 		}
+		for _, backup := range item.LegacyBackups {
+			if _, err := fmt.Fprintf(w, "Recoverable backup: %s\n", backup); err != nil {
+				return err
+			}
+		}
+	}
+	for _, warning := range r.Warnings {
+		if _, err := fmt.Fprintf(w, "Warning: %s\n", warning); err != nil {
+			return err
+		}
 	}
 	if err := clistyle.WriteHint(w, outputTerminal(w),
 		"reload or restart your agent to use the current skill; existing conversations can read "+flavor.Binary+" learn --skill"); err != nil {
@@ -82,7 +92,7 @@ func runInstallGuidance(root home.Root, inv invocation) output.Report {
 			}
 			return bindingFailure("NOT_PORTED", "Installing the Pi user extension is not yet available.", 2)
 		}
-		report, err = install.InstallProviderGuidance(root, provider)
+		report, err = install.InstallProviderGuidance(root, provider, inv.has("force"))
 	}
 	if err != nil {
 		return bindingFailure("ERROR", err.Error(), 1)
