@@ -21,17 +21,32 @@ import (
 
 func (app application) runAttach(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	out, _ := stdout.(*os.File)
-	diagnostics, _ := stderr.(*os.File)
-	if clistyle.DetectInteraction(false, app.stdin, out, diagnostics).View() != clistyle.Interactive {
-		message := "Attachment needs interactive terminal input and output. Run " + flavor.Binary +
-			" attach <name> in a terminal. No pane input occurred."
-		return publish(stdout, stderr, bindingFailure("INTERACTION_REQUIRED", message, 1), false)
+	if failure := app.attachInteraction(inv.json, stdout, stderr); failure != nil {
+		return publish(stdout, stderr, failure, inv.json)
 	}
 	entry, failure := app.attachTarget(ctx, root, inv.operands[0])
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
 	return app.attachEntry(ctx, root, entry, inv.has("detach-others"), out, stdout, stderr)
+}
+
+func (app application) interactiveTerminal(stdout, stderr io.Writer) bool {
+	out, _ := stdout.(*os.File)
+	diagnostics, _ := stderr.(*os.File)
+	return clistyle.DetectInteraction(false, app.stdin, out, diagnostics).View() == clistyle.Interactive
+}
+
+func (app application) attachInteraction(json bool, stdout, stderr io.Writer) *output.Failure {
+	if json {
+		return bindingFailure("JSON_UNSUPPORTED", "Attachment is interactive and does not support --json. No pane input occurred.", 1)
+	}
+	if !app.interactiveTerminal(stdout, stderr) {
+		message := "Attachment needs interactive terminal input and output. Run " + flavor.Binary +
+			" attach <name> in a terminal. No pane input occurred."
+		return bindingFailure("INTERACTION_REQUIRED", message, 1)
+	}
+	return nil
 }
 
 func (app application) attachEntry(ctx context.Context, root home.Root, entry bindingEntry, detachOthers bool,

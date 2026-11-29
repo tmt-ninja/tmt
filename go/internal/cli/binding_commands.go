@@ -288,6 +288,27 @@ func readBindingEntry(tx ports.StoreTx, selector string) (bindingEntry, error) {
 	return bindingEntry{identity: identity, binding: binding}, err
 }
 
+func readPTYBindingEntry(tx ports.StoreTx, paneID string) (bindingEntry, error) {
+	bindings, err := tx.Bindings().List()
+	if err != nil {
+		return bindingEntry{}, err
+	}
+	var entry bindingEntry
+	for _, binding := range bindings {
+		if binding.Server.Host != "pty" || binding.PaneID != paneID {
+			continue
+		}
+		if entry.binding != nil {
+			return bindingEntry{}, checkEndpointFailure()
+		}
+		entry.binding = &binding
+	}
+	if entry.binding != nil {
+		entry.identity, err = tx.Identities().FindByID(entry.binding.IdentityID)
+	}
+	return entry, err
+}
+
 func (b bindingCLI) findEntry(ctx context.Context, selector string) (bindingEntry, error) {
 	var entry bindingEntry
 	err := b.store.Read(ctx, func(tx ports.StoreTx) error {

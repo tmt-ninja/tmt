@@ -204,7 +204,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "attach":
 		return app.runAttach(ctx, root, invocation, stdout, stderr)
 	case "focus":
-		return publish(stdout, stderr, app.runFocus(ctx, root, invocation), invocation.json)
+		return app.runFocus(ctx, root, invocation, stdout, stderr)
 	case "stop":
 		return publish(stdout, stderr, app.runStop(ctx, root, invocation), invocation.json)
 	case "unbind":

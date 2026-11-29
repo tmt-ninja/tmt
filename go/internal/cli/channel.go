@@ -111,7 +111,7 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		if !direct {
 			entry, err = readBindingEntry(tx, target)
 		} else if host == "pty" {
-			entry, err = readChannelPTYEntry(tx, paneID)
+			entry, err = readPTYBindingEntry(tx, paneID)
 		}
 		return err
 	})
@@ -156,7 +156,7 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		var fresh bindingEntry
 		var err error
 		if direct {
-			fresh, err = readChannelPTYEntry(tx, paneID)
+			fresh, err = readPTYBindingEntry(tx, paneID)
 		} else {
 			fresh, err = readBindingEntry(tx, target)
 		}
@@ -169,27 +169,6 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		return "", checkIdentityFailure(err)
 	}
 	return string(entry.binding.ID), nil
-}
-
-func readChannelPTYEntry(tx ports.StoreTx, paneID string) (bindingEntry, error) {
-	bindings, err := tx.Bindings().List()
-	if err != nil {
-		return bindingEntry{}, err
-	}
-	var entry bindingEntry
-	for _, binding := range bindings {
-		if binding.Server.Host != "pty" || binding.PaneID != paneID {
-			continue
-		}
-		if entry.binding != nil {
-			return bindingEntry{}, checkEndpointFailure()
-		}
-		entry.binding = &binding
-	}
-	if entry.binding != nil {
-		entry.identity, err = tx.Identities().FindByID(entry.binding.IdentityID)
-	}
-	return entry, err
 }
 
 func (app application) channelPaneBinding(ctx context.Context, store ports.Store, target string) (string, *output.Failure) {
@@ -215,7 +194,11 @@ func (app application) channelPaneBinding(ctx context.Context, store ports.Store
 	if err != nil {
 		return "", checkEndpointFailure()
 	}
-	seen, failure := focusTarget(ctx, store, client, pane.Server, pane.PaneID)
+	entry, direct, failure := focusSelection(ctx, store, pane.PaneID)
+	if failure != nil {
+		return "", failure
+	}
+	seen, failure := focusTarget(ctx, store, client, pane.Server, pane.PaneID, entry, direct)
 	if failure != nil {
 		return "", failure
 	}

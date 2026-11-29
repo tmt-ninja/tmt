@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 
@@ -145,59 +146,137 @@ func focusStoreFailure() *output.Failure {
 	return bindingFailure("IDENTITY_ERROR", "Could not read identity storage.", 1)
 }
 
-func (app application) runFocus(ctx context.Context, root home.Root, inv invocation) output.Report {
+func (app application) runFocus(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	swap := inv.has("into")
-	if app.caller.lookup == nil || app.tmux == nil {
-		return focusHostUnsupported(swap)
+	var caller tmux.TmuxCaller
+	var hasCaller bool
+	if app.caller.lookup != nil && app.tmux != nil {
+		caller, hasCaller = focusCaller(app.caller.lookup)
 	}
-	caller, ok := focusCaller(app.caller.lookup)
-	if !ok || swap && caller.PaneID == "" {
-		return focusHostUnsupported(swap)
+	if !hasCaller && (swap || inv.has("client") || inv.json || !app.interactiveTerminal(stdout, stderr)) ||
+		swap && caller.PaneID == "" {
+		return publish(stdout, stderr, focusHostUnsupported(swap), inv.json)
 	}
-	client, err := app.tmux()
-	if err != nil {
-		return focusHostUnsupported(swap)
+	var client tmux.Client
+	var view tmux.ClientView
+	if swap || inv.has("client") {
+		var err error
+		client, view, err = app.focusClient(ctx, caller)
+		if err != nil {
+			return publish(stdout, stderr, focusHostUnsupported(swap), inv.json)
+		}
+		if inv.has("client") {
+			return publish(stdout, stderr, focusClientReport(view), inv.json)
+		}
 	}
-	view, err := client.InvokerClient(ctx, caller)
-	if err != nil {
-		return focusHostUnsupported(swap)
-	}
-	if inv.has("client") {
-		return focusClientReport(view)
-	}
-	return withIdentityStore(ctx, root, app.store, focusStoreFailure(), func(store ports.Store) output.Report {
-		target, failure := focusTarget(ctx, store, client, caller.Socket, inv.operands[0])
+
+	selector := inv.operands[0]
+	var terminal bindingEntry
+	report := withIdentityStore(ctx, root, app.store, focusStoreFailure(), func(store ports.Store) output.Report {
+		entry, direct, failure := focusSelection(ctx, store, selector)
 		if failure != nil {
-			if swap && failure.Code == "HOST_UNSUPPORTED" {
-				return focusHostUnsupported(true)
-			}
 			return failure
 		}
-		if swap {
-			if target.Pane.PaneID == caller.PaneID {
+		if entry.binding != nil && entry.binding.Server.Host == "pty" {
+			if swap {
 				return focusHostUnsupported(true)
 			}
-			moved, err := client.SwapInto(ctx, caller, view, target, tmux.SwapDirection(inv.options["into"]))
-			switch {
-			case errors.Is(err, tmux.ErrInvokerClient):
-				return focusHostUnsupported(true)
-			case errors.Is(err, tmux.ErrNoNeighbour):
-				return bindingFailure("PANE_NOT_FOUND", "No visible neighbouring pane in that direction; nothing changed.", 3)
-			case err != nil:
-				return focusChanged()
-			default:
-				return focusSwapReport(moved)
+			if failure := app.attachInteraction(inv.json, stdout, stderr); failure != nil {
+				return failure
+			}
+			terminal = entry
+			return nil
+		}
+		if !hasCaller {
+			return focusHostUnsupported(swap)
+		}
+		if !swap {
+			var err error
+			client, view, err = app.focusClient(ctx, caller)
+			if err != nil {
+				return focusHostUnsupported(false)
 			}
 		}
-		after, err := client.FocusPane(ctx, caller, view, target)
-		if errors.Is(err, tmux.ErrInvokerClient) {
-			return focusHostUnsupported(false)
-		}
-		if err != nil {
-			return focusChanged()
-		}
-		return focusPaneReport(view, after)
+		return focusTmux(ctx, store, inv, client, caller, view, entry, direct)
 	})
+	if report != nil {
+		return publish(stdout, stderr, report, inv.json)
+	}
+	out, _ := stdout.(*os.File)
+	return app.attachEntry(ctx, root, terminal, false, out, stdout, stderr)
+}
+
+func focusSelection(ctx context.Context, store ports.Store, selector string) (bindingEntry, bool, *output.Failure) {
+	var direct bool
+	var entry bindingEntry
+	pane := core.TargetText(selector)
+	paneHost, _ := (core.HostTargets{}).PaneIDHost(pane)
+	err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		direct, err = core.AddressesPane(tx.Identities(), selector)
+		if err != nil {
+			return err
+		}
+		if !direct {
+			entry, err = readBindingEntry(tx, selector)
+		} else if paneHost == "pty" {
+			entry, err = readPTYBindingEntry(tx, pane)
+		}
+		return err
+	})
+	if err != nil {
+		return bindingEntry{}, false, focusStoreFailure()
+	}
+	if direct && paneHost == "pty" && entry.identity == nil {
+		return bindingEntry{}, false, bindingPaneMissing(selector)
+	}
+	return entry, direct, nil
+}
+
+func (app application) focusClient(ctx context.Context, caller tmux.TmuxCaller) (tmux.Client, tmux.ClientView, error) {
+	client, err := app.tmux()
+	if err != nil {
+		return tmux.Client{}, tmux.ClientView{}, err
+	}
+	view, err := client.InvokerClient(ctx, caller)
+	return client, view, err
+}
+
+func focusTmux(ctx context.Context, store ports.Store, inv invocation, client tmux.Client, caller tmux.TmuxCaller,
+	view tmux.ClientView, entry bindingEntry, direct bool,
+) output.Report {
+	swap := inv.has("into")
+	target, failure := focusTarget(ctx, store, client, caller.Socket, inv.operands[0], entry, direct)
+	if failure != nil {
+		if swap && failure.Code == "HOST_UNSUPPORTED" {
+			return focusHostUnsupported(true)
+		}
+		return failure
+	}
+	if swap {
+		if target.Pane.PaneID == caller.PaneID {
+			return focusHostUnsupported(true)
+		}
+		moved, err := client.SwapInto(ctx, caller, view, target, tmux.SwapDirection(inv.options["into"]))
+		switch {
+		case errors.Is(err, tmux.ErrInvokerClient):
+			return focusHostUnsupported(true)
+		case errors.Is(err, tmux.ErrNoNeighbour):
+			return bindingFailure("PANE_NOT_FOUND", "No visible neighbouring pane in that direction; nothing changed.", 3)
+		case err != nil:
+			return focusChanged()
+		default:
+			return focusSwapReport(moved)
+		}
+	}
+	after, err := client.FocusPane(ctx, caller, view, target)
+	if errors.Is(err, tmux.ErrInvokerClient) {
+		return focusHostUnsupported(false)
+	}
+	if err != nil {
+		return focusChanged()
+	}
+	return focusPaneReport(view, after)
 }
 
 func focusCaller(lookup func(string) (string, bool)) (tmux.TmuxCaller, bool) {
@@ -211,21 +290,10 @@ func focusCaller(lookup func(string) (string, bool)) (tmux.TmuxCaller, bool) {
 	return tmux.TmuxCaller{Socket: socket, ServerPID: pid, SessionID: "$" + session}, ok
 }
 
-func focusTarget(ctx context.Context, store ports.Store, client tmux.Client, socket, selector string) (tmux.PaneSnapshot, *output.Failure) {
-	var direct bool
-	var entry bindingEntry
-	err := store.Read(ctx, func(tx ports.StoreTx) error {
-		var err error
-		direct, err = core.AddressesPane(tx.Identities(), selector)
-		if err != nil || direct {
-			return err
-		}
-		entry, err = readBindingEntry(tx, selector)
-		return err
-	})
-	if err != nil {
-		return tmux.PaneSnapshot{}, focusStoreFailure()
-	}
+func focusTarget(ctx context.Context, store ports.Store, client tmux.Client, socket, selector string,
+	entry bindingEntry, direct bool,
+) (tmux.PaneSnapshot, *output.Failure) {
+	var err error
 	var pane ports.PaneRef
 	if direct {
 		pane, err = client.ResolvePane(ctx, socket, core.TargetText(selector))
@@ -243,7 +311,7 @@ func focusTarget(ctx context.Context, store ports.Store, client tmux.Client, soc
 			return tmux.PaneSnapshot{}, focusInactive(selector)
 		}
 		if entry.binding.Server.Host != "tmux" || entry.binding.Server.Socket != socket {
-			// NOT PORTED (CLI-03, CLI-07): Focus through external hosts and attach to built-in terminals.
+			// NOT PORTED (CLI-03): Resolve focus on the approved external caller host.
 			return tmux.PaneSnapshot{}, focusHostUnsupported(false)
 		}
 		pane = ports.PaneRef{Server: socket, PaneID: entry.binding.PaneID}

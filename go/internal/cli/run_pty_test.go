@@ -12,8 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -119,7 +122,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "channel-drift"} {
+	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "channel-drift", "focus"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -251,8 +254,12 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if launch == "kept" {
 		entry = verifyKeptPTYRelaunch(t, ctx, root, store, cmd, entry)
 	}
-	if err := cmd.Process.Kill(); err != nil {
-		t.Fatal(err)
+	if launch == "focus" {
+		verifyPTYFocus(t, ctx, cmd, *entry.binding)
+	} else {
+		if err := cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_ = cmd.Wait()
 	done = true
@@ -263,6 +270,137 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		observation, err := observer.Observe(ctx, expected.PID)
 		return observation.Match(expected) == runtime.Gone, err
 	})
+}
+
+// Native pty_host/attach.rs checks that focus forwards input and restores
+// the viewing terminal after supervisor loss without claiming program exit.
+func verifyPTYFocus(t *testing.T, ctx context.Context, supervisor *exec.Cmd, binding core.Binding) {
+	t.Helper()
+	script, err := exec.LookPath("script")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep the terminal session leader alive to compare settings after
+	// focus returns. Darwin revokes the terminal when its leader exits.
+	const viewer = `
+stty rows 24 cols 80 || exit 125
+before=$(stty -g) || exit 125
+"$@"
+status=$?
+after=$(stty -g) || exit 125
+printf 'VIEWER-BEFORE:%s\nVIEWER-AFTER:%s\nVIEWER-EXIT:%s\n' "$before" "$after" "$status"
+`
+	view := []string{"/bin/sh", "-c", viewer, "focus-viewer", supervisor.Path, "focus", binding.PaneID}
+	args := append([]string{"-q", "/dev/null"}, view...)
+	if goruntime.GOOS != "darwin" {
+		for i, arg := range view {
+			view[i] = core.CommandWord(arg)
+		}
+		args = []string{"-q", "-e", "-E", "never", "-c", strings.Join(view, " "), "/dev/null"}
+	}
+	cmd := exec.CommandContext(ctx, script, args...)
+	cmd.Dir = supervisor.Dir
+	cmd.Env = invoke.OverlayEnv(supervisor.Env, []string{"TERM=xterm-256color", "SHELL=/bin/sh"})
+	var display focusTerminalOutput
+	cmd.Stdout, cmd.Stderr = &display, &display
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			_ = input.Close()
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	readUntil := func(want string) {
+		t.Helper()
+		deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for !strings.Contains(display.String(), want) {
+			select {
+			case <-deadline.Done():
+				t.Fatalf("focus terminal did not show %q: %q", want, display.String())
+			case <-ticker.C:
+			}
+		}
+	}
+	readUntil("for agents")
+	// The viewing terminal is raw now. Only the member can echo this input.
+	if _, err := input.Write([]byte("focused-input\r")); err != nil {
+		t.Fatal(err)
+	}
+	readUntil("focused-input")
+	if err := supervisor.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	readUntil("VIEWER-EXIT:")
+	_ = input.Close()
+	if err := cmd.Wait(); err != nil ||
+		focusTerminalField(t, display.String(), "VIEWER-EXIT:") != "1" ||
+		!strings.Contains(display.String(), "does not prove the agent ended") ||
+		strings.Contains(display.String(), "resume with:") {
+		t.Fatalf("focus ended with %v: %q", err, display.String())
+	}
+	before := focusTerminalModes(t, display.String(), "VIEWER-BEFORE:")
+	after := focusTerminalModes(t, display.String(), "VIEWER-AFTER:")
+	if before != after {
+		t.Fatalf("terminal modes changed after focus: before %q, after %q", before, after)
+	}
+}
+
+func focusTerminalField(t *testing.T, display, label string) string {
+	t.Helper()
+	_, remainder, ok := strings.Cut(display, label)
+	line, _, end := strings.Cut(remainder, "\n")
+	if !ok || !end || line == "" {
+		t.Fatalf("missing terminal field %q in %q", label, display)
+	}
+	return strings.TrimSpace(line)
+}
+
+func focusTerminalModes(t *testing.T, display, label string) string {
+	t.Helper()
+	line := focusTerminalField(t, display, label)
+	if goruntime.GOOS != "darwin" {
+		return line
+	}
+	// As in the native fixture, ignore Darwin's PENDIN kernel state
+	// when comparing the restored modes and control characters.
+	flags := strings.Split(line, ":")
+	for i, flag := range flags {
+		if raw, ok := strings.CutPrefix(flag, "lflag="); ok {
+			value, err := strconv.ParseUint(raw, 16, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			flags[i] = "lflag=" + strconv.FormatUint(value&^0x20000000, 16)
+		}
+	}
+	return strings.Join(flags, ":")
+}
+
+type focusTerminalOutput struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (o *focusTerminalOutput) Write(data []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.Write(data)
+}
+
+func (o *focusTerminalOutput) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.String()
 }
 
 func readPrivatePTYEntry(t *testing.T, ctx context.Context, store ports.Store) bindingEntry {
