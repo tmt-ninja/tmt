@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"sync"
 	"time"
 
@@ -28,6 +29,7 @@ type memberClient struct {
 	size         ptyprotocol.Size
 	waitLauncher bool
 	waitLaunch   bool
+	releaseLive  func()
 }
 
 type memberWrite struct {
@@ -243,6 +245,7 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 			wrote.client.writing = false
 			wrote.client.flush()
 		case client := <-left:
+			client.releaseLive()
 			delete(service.clients, client)
 			if service.active == client {
 				service.active = nil
@@ -286,9 +289,15 @@ func (m *memberProcess) acceptClients(ctx context.Context, workers *sync.WaitGro
 		}
 		workers.Go(func() {
 			defer func() { <-connections }()
-			if !full {
-				defer func() { <-live }()
+			var released sync.Once
+			release := func() {
+				released.Do(func() {
+					if !full {
+						<-live
+					}
+				})
 			}
+			defer release()
 			defer socket.Close()
 			stop := context.AfterFunc(ctx, func() { _ = socket.Close() })
 			defer stop()
@@ -296,7 +305,7 @@ func (m *memberProcess) acceptClients(ctx context.Context, workers *sync.WaitGro
 			if err != nil || peer == nil {
 				return
 			}
-			client := &memberClient{peer: peer, out: make(chan memberWrite, 1)}
+			client := &memberClient{peer: peer, out: make(chan memberWrite, 1), releaseLive: release}
 			select {
 			case joined <- client:
 			case <-ctx.Done():
@@ -310,7 +319,20 @@ func (m *memberProcess) acceptClients(ctx context.Context, workers *sync.WaitGro
 				for {
 					select {
 					case frame := <-client.out:
-						if peer.sendFrame(frame.data) != nil || frame.final {
+						if frame.final {
+							_, _ = peer.writeFrame(frame.data, memberClosingGrace, time.Now().Add(memberClosingGrace))
+							return
+						}
+						written, err := peer.writeFrame(frame.data, memberWriteBudget, time.Time{})
+						if err != nil {
+							if errors.Is(err, os.ErrDeadlineExceeded) {
+								select {
+								case left <- client:
+									peer.finishStalled(frame.data, written)
+								case <-closeWriter:
+								case <-ctx.Done():
+								}
+							}
 							return
 						}
 						select {
@@ -384,7 +406,7 @@ func (s *memberService) queue(client *memberClient, frame ptyprotocol.ServerMess
 	// Output is backpressured at the native water mark. A client that keeps
 	// sending requests without reading cannot grow its own reply backlog.
 	if client.backlog+len(data) > memberOutputHighWater+ptyprotocol.MaxPayload {
-		_ = client.peer.socket.Close()
+		s.evict(client, ptyprotocol.EvictionTooSlow)
 		return
 	}
 	client.enqueue(data)

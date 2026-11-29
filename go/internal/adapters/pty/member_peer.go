@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	memberHelloBudget = 5 * time.Second
-	memberWriteBudget = 3 * time.Second
+	memberHelloBudget  = 5 * time.Second
+	memberWriteBudget  = 3 * time.Second
+	memberClosingGrace = time.Second
 )
 
 // memberPeer keeps one decoder across Hello and subsequent frames. Clients
@@ -77,16 +78,42 @@ func (p *memberPeer) receive() (ptyprotocol.ClientMessage, error) {
 
 // send is called by the connection's single writer.
 func (p *memberPeer) send(message ptyprotocol.ServerMessage) error {
-	return p.sendFrame(message.Encode())
+	_, err := p.writeFrame(message.Encode(), memberWriteBudget, time.Time{})
+	return err
 }
 
-func (p *memberPeer) sendFrame(data []byte) error {
-	if err := p.socket.SetWriteDeadline(time.Now().Add(memberWriteBudget)); err != nil {
-		return err
+// Restart the stall allowance only after making progress on the wire.
+func (p *memberPeer) writeFrame(data []byte, idle time.Duration, closing time.Time) (int, error) {
+	written := 0
+	for written < len(data) {
+		deadline := time.Now().Add(idle)
+		if !closing.IsZero() && closing.Before(deadline) {
+			deadline = closing
+		}
+		if err := p.socket.SetWriteDeadline(deadline); err != nil {
+			return written, err
+		}
+		n, err := sys.WriteUnixSocket(p.socket, data[written:])
+		written += n
+		if err != nil {
+			return written, err
+		}
+		if n == 0 {
+			return written, io.ErrShortWrite
+		}
 	}
-	n, err := p.socket.Write(data)
-	if err == nil && n != len(data) {
-		return io.ErrShortWrite
+	return written, nil
+}
+
+func (p *memberPeer) finishStalled(frame []byte, written int) {
+	deadline := time.Now().Add(memberClosingGrace)
+	// Do not begin an unstarted frame. A partially written one must finish
+	// before the receiver can decode the final Evicted frame.
+	if written > 0 && written < len(frame) {
+		if _, err := p.writeFrame(frame[written:], memberClosingGrace, deadline); err != nil {
+			return
+		}
 	}
-	return err
+	eviction := ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerEvicted, Eviction: ptyprotocol.EvictionTooSlow}
+	_, _ = p.writeFrame(eviction.Encode(), memberClosingGrace, deadline)
 }

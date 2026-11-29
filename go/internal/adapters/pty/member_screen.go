@@ -52,6 +52,7 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 }
 
 func (s *memberService) evict(client *memberClient, reason ptyprotocol.Eviction) {
+	client.releaseLive()
 	delete(s.clients, client)
 	if s.active == client {
 		s.active = nil
