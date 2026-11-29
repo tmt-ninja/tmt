@@ -46,10 +46,7 @@ func testResumeForeground(t *testing.T, replay bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	for _, spec := range [][2]string{{binary, "../../cmd/tmt-go"}, {fake, "../../test/fixtures/fakeprovider"}} {
-		cmd := privateFixtureBuild(ctx, spec[0], spec[1])
-		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v %q", spec[1], err, output)
-		}
+		buildPrivateFixture(t, ctx, spec[0], spec[1])
 	}
 	tmuxExecutable, err := exec.LookPath("tmux")
 	if err != nil {

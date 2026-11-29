@@ -30,13 +30,17 @@ func TestFreshCodexOptInGetsOneDurableChannelReply(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	executable, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
+	buildPrivateFixture(t, ctx, executable, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+
 	t.Setenv("HOME", caseHome)
 	t.Setenv("SHELL", "/bin/sh")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
 	t.Setenv("TMT_HOME", filepath.Join(world, "native"))
 	server := tmuxtest.Start(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
-	defer cancel()
 	for _, name := range []string{"claude", "gemini"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 97\n"), 0700); err != nil {
 			t.Fatal(err)
@@ -53,15 +57,6 @@ func TestFreshCodexOptInGetsOneDurableChannelReply(t *testing.T) {
 	t.Setenv(flavor.EnvHome, root.Dir)
 	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
 		t.Fatal(err)
-	}
-	executable, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
-	for _, build := range []struct{ output, source string }{
-		{executable, "../../cmd/tmt-go"},
-		{fake, "../../test/fixtures/fakeprovider"},
-	} {
-		if log, err := privateFixtureBuild(ctx, build.output, build.source).CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", build.source, err, log)
-		}
 	}
 	host, err := newTmuxClient()
 	if err != nil {

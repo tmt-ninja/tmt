@@ -34,9 +34,7 @@ func TestDirectPaneTalkUsesDurableReceipt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	for _, build := range [][2]string{{binary, "../../cmd/tmt-go"}, {codex, "../../test/fixtures/fakeprovider"}} {
-		if got, err := privateFixtureBuild(ctx, build[0], build[1]).CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v %s", build[1], err, got)
-		}
+		buildPrivateFixture(t, ctx, build[0], build[1])
 	}
 	t.Setenv("HOME", world)
 	// Keep the idle login pane from choosing a user shell that writes history

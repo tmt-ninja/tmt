@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,10 +39,7 @@ func TestLiveTalkGetsDurableReplyFromPrivateFakeProvider(t *testing.T) {
 		{fake, "../../test/fixtures/fakeprovider"},
 		{binary, "../../cmd/tmt-go"},
 	} {
-		cmd := privateFixtureBuild(ctx, build.destination, build.source)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", build.source, err, out)
-		}
+		buildPrivateFixture(t, ctx, build.destination, build.source)
 	}
 
 	host, err := newTmuxClient()
@@ -295,12 +293,77 @@ func waitForPrivateFake(t *testing.T, ctx context.Context, probe func() (bool, e
 	}
 }
 
+// Keep the compiler's cache and tool configuration outside the private
+// provider home that the built fixtures will use at runtime.
+var fixtureBuildEnv = os.Environ()
+
 func privateFixtureBuild(ctx context.Context, path, pkg string) *exec.Cmd {
 	args := []string{"build"}
 	if flavor.NativeCompatible {
 		args = append(args, "-tags=nativecompat")
 	}
-	return exec.CommandContext(ctx, "go", append(args, "-o", path, pkg)...)
+	cmd := exec.CommandContext(ctx, "go", append(args, "-o", path, pkg)...)
+	cmd.Env = fixtureBuildEnv
+	return cmd
+}
+
+type fixtureBuildResult struct {
+	path string
+	err  error
+}
+
+var fixtureBuildCache = struct {
+	sync.Mutex
+	dir     string
+	results map[string]fixtureBuildResult
+}{results: make(map[string]fixtureBuildResult)}
+
+func TestMain(m *testing.M) {
+	status := m.Run()
+	if fixtureBuildCache.dir != "" {
+		if err := os.RemoveAll(fixtureBuildCache.dir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			status = 1
+		}
+	}
+	os.Exit(status)
+}
+
+func buildPrivateFixture(t *testing.T, ctx context.Context, destination, pkg string) {
+	t.Helper()
+	cached := cachedFixtureBuild(ctx, pkg)
+	if cached.err != nil {
+		t.Fatal(cached.err)
+	}
+	data, err := os.ReadFile(cached.path)
+	if err == nil {
+		err = os.WriteFile(destination, data, 0700)
+	}
+	if err != nil {
+		t.Fatalf("copy fixture %s: %v", pkg, err)
+	}
+}
+
+func cachedFixtureBuild(ctx context.Context, pkg string) fixtureBuildResult {
+	fixtureBuildCache.Lock()
+	defer fixtureBuildCache.Unlock()
+	if cached, ok := fixtureBuildCache.results[pkg]; ok {
+		return cached
+	}
+	if fixtureBuildCache.dir == "" {
+		dir, err := os.MkdirTemp("", "tmt-cli-fixtures-")
+		if err != nil {
+			return fixtureBuildResult{err: err}
+		}
+		fixtureBuildCache.dir = dir
+	}
+	path := filepath.Join(fixtureBuildCache.dir, fmt.Sprint(len(fixtureBuildCache.results)))
+	result := fixtureBuildResult{path: path}
+	if log, err := privateFixtureBuild(ctx, path, pkg).CombinedOutput(); err != nil {
+		result.err = fmt.Errorf("build %s: %w\n%s", pkg, err, log)
+	}
+	fixtureBuildCache.results[pkg] = result
+	return result
 }
 
 func TestRoomTalkRefusesAnUnidentifiedPaneWithoutPreparing(t *testing.T) {
