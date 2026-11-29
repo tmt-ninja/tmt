@@ -4,14 +4,18 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -98,6 +102,82 @@ func TestClaudeChannelEnrollmentAndServerRefuseUnscopedRequests(t *testing.T) {
 	}
 	if _, err := os.Lstat(channel.ClaudeDirectory(root)); !os.IsNotExist(err) {
 		t.Fatalf("refused request created enrollment state: %v", err)
+	}
+}
+
+func TestClaudeChannelEnrollmentPassesInlineConfigFromSelectedRoot(t *testing.T) {
+	root := shortClaudeChannelRoot(t)
+	provider := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", provider)
+	const settings = `{"theme":"dark"}`
+	const mcp = `{"mcpServers":{"other":{"command":"other"}}}`
+	for name, data := range map[string]string{"settings.json": settings, ".mcp.json": mcp} {
+		if err := os.WriteFile(filepath.Join(provider, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	runner := process.Runner{}
+	owner, err := (runtime.Observer{Process: runner}).Observe(ctx, os.Getpid())
+	if err != nil || owner.State != runtime.Alive || !owner.Incarnation.Valid() {
+		t.Fatalf("fixture launch owner = %+v, %v", owner, err)
+	}
+	start := owner.Incarnation.Start
+	identity := core.Identity{ID: "60000000-0000-4000-8000-000000000001", Name: "fixture", CanonicalName: "fixture"}
+	binding := core.Binding{
+		ID: "60000000-0000-4000-8000-000000000002", IdentityID: identity.ID,
+		Server: core.ServerEvidence{Host: "tmux", ID: "fixture-server", Socket: filepath.Join(root.Dir, "not-started.sock"), PID: 7, StartTime: "100"},
+		PaneID: "%1", PanePID: 8, PaneIncarnation: &start,
+	}
+	marker := binding.Marker(identity)
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: &start, Marker: &marker}}}
+	command := ports.ProcessSpec{Path: filepath.Join(provider, "fake-claude"),
+		Args: []string{"--model", "sonnet"}, Env: []string{"CLAUDE_CONFIG_DIR=" + provider}}
+	intent := &hookLaunchIntent{Driver: core.DriverClaude, Expected: binding,
+		Owner: core.ProcessIncarnation{PID: uint64(owner.Incarnation.PID), StartIdentity: start}}
+	lease, err := enrollClaudeLaunch(ctx, runner, root, bindingEntry{identity: &identity, binding: &binding}, probe, intent, command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := lease.Command()
+	if len(got.Args) != 6 || !slices.Equal(got.Args[:2], command.Args) ||
+		got.Args[2] != "--mcp-config" || got.Args[4] != "--dangerously-load-development-channels" ||
+		got.Args[5] != "server:tmt" || !slices.Equal(got.Env, command.Env) {
+		t.Fatalf("Claude inline launch = %+v", got)
+	}
+	var inline struct {
+		Servers map[string]struct {
+			Command string
+			Args    []string
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(got.Args[3]), &inline); err != nil {
+		t.Fatal(err)
+	}
+	server := inline.Servers["tmt"]
+	executable, err := os.Executable()
+	if err != nil || len(inline.Servers) != 1 || server.Command != executable {
+		t.Fatalf("inline server = %+v, %v", inline, err)
+	}
+	if len(server.Args) != 5 || server.Args[0] != "__channel-server" {
+		t.Fatalf("inline server arguments = %q", server.Args)
+	}
+	request, err := channel.ParseClaudeServeRequest(root, server.Args[1:], Version)
+	if err != nil || request.Root != root || request.BindingID != string(binding.ID) {
+		t.Fatalf("inline server request = %+v, %v", request, err)
+	}
+	files, err := os.ReadDir(provider)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("provider directory changed: %v, %v", files, err)
+	}
+	for name, data := range map[string]string{"settings.json": settings, ".mcp.json": mcp} {
+		if got, err := os.ReadFile(filepath.Join(provider, name)); err != nil || string(got) != data {
+			t.Fatalf("provider file %s changed: %q, %v", name, got, err)
+		}
+	}
+	if err := lease.Withdraw(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
 
