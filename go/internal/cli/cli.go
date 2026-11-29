@@ -23,7 +23,11 @@ var Version = "0.0.0-go-dev"
 
 // Main runs one invocation and returns the process exit status.
 func Main(args []string, stdout, stderr io.Writer) int {
-	return systemApplication().run(context.Background(), args, stdout, stderr)
+	app := systemApplication()
+	if executable, err := os.Executable(); err == nil {
+		app.hookFlusherExecutable = executable
+	}
+	return app.run(context.Background(), args, stdout, stderr)
 }
 
 func systemApplication() application {
@@ -39,14 +43,15 @@ func systemApplication() application {
 }
 
 type application struct {
-	stdin              *os.File
-	requests           ports.RequestService
-	store              ports.Store
-	caller             callerSelector
-	live               liveTalkHost
-	tmux               func() (tmux.Client, error)
-	launch             foregroundLaunch
-	requestDiagnostics io.Writer
+	stdin                 *os.File
+	requests              ports.RequestService
+	store                 ports.Store
+	caller                callerSelector
+	live                  liveTalkHost
+	tmux                  func() (tmux.Client, error)
+	launch                foregroundLaunch
+	requestDiagnostics    io.Writer
+	hookFlusherExecutable string
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -176,6 +181,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return app.runChannelServer(ctx, root, invocation, stdout)
 	case "__reply-notice-worker", "__request-observer":
 		return app.runNoticeWorker(ctx, root, invocation, stdout, stderr)
+	case "__flush":
+		return app.runHookFlush(ctx, root, invocation, stdout, stderr)
 	case "__digest-hook":
 		return app.runDigestHook(ctx, root, invocation, stdout)
 	}
