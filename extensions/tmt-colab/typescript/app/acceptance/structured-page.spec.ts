@@ -2526,33 +2526,45 @@ test('whole-block comments open from the gutter and grip without selecting text'
       ]),
     );
     const page = await browser.context.newPage();
-    // The full-width image needs a clear gutter beside the 1280 px stage.
+    // The full-width image needs a clear gutter beside the desktop stage.
     await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.goto(new URL(created.path, door.origin).href);
     await expect(page.getByText('Review the release checklist.')).toBeVisible();
-    const png = path.join(world.root, 'sketch.png');
-    fs.writeFileSync(
-      png,
-      Buffer.from(
-        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwnwEJMOAQBACsjQf5o4qoqgAAAABJRU5ErkJggg==',
-        'base64',
-      ),
-    );
-    const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
-    const image = cli([
-      'block',
-      'insert',
-      created.pageId,
-      '--type',
-      'image',
-      '--props',
-      JSON.stringify({
-        layout: 'single',
-        images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'Release sketch' }],
-      }),
-    ]).blockIds[0] as string;
-    await expect(page.getByRole('img', { name: 'Release sketch' })).toBeVisible();
+    async function insertImage(alt: string, width: number, height: number) {
+      const png = path.join(world.root, `${alt}.png`);
+      const sketch = await page.evaluate(
+        ({ width, height }) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const context = canvas.getContext('2d')!;
+          context.fillStyle = '#eeefeb';
+          context.fillRect(0, 0, width, height);
+          return canvas.toDataURL('image/png').split(',')[1]!;
+        },
+        { width, height },
+      );
+      fs.writeFileSync(png, Buffer.from(sketch, 'base64'));
+      const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
+      return cli([
+        'block',
+        'insert',
+        created.pageId,
+        '--type',
+        'image',
+        '--props',
+        JSON.stringify({
+          layout: 'single',
+          images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt }],
+        }),
+      ]).blockIds[0] as string;
+    }
+
+    const image = await insertImage('Release sketch', 1200, 160);
+    const preview = page.getByRole('img', { name: 'Release sketch' });
+    await expect(preview).toBeVisible();
+    await expect.poll(async () => (await preview.boundingBox())?.width).toBeCloseTo(904, 0);
 
     const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
     const action = (id: string) =>
@@ -2613,6 +2625,8 @@ test('whole-block comments open from the gutter and grip without selecting text'
     ]);
     const crossingY = imageAction!.y + imageAction!.height / 2;
     const crossingX = imageAction!.x + imageAction!.width / 2;
+    expect(crossingY).toBeGreaterThan(imageBox!.y);
+    expect(crossingY).toBeLessThan(imageBox!.y + imageBox!.height);
     await page.mouse.move(imageBox!.x + imageBox!.width - 20, crossingY);
     await page.mouse.move(crossingX, crossingY, { steps: 42 });
     await page.mouse.down();
@@ -2692,6 +2706,19 @@ test('whole-block comments open from the gutter and grip without selecting text'
         block(id).getByRole('button', { name: `Open comment ${ordinal}` }),
       ).toBeAttached();
     }
+
+    await page.setViewportSize({ width: 1440, height: 960 });
+    const smallImage = await insertImage('Status dot', 2, 2);
+    const dot = block(smallImage).getByRole('img', { name: 'Status dot' });
+    await expect(dot).toHaveCSS('width', '2px');
+    await expect(dot).toHaveCSS('height', '2px');
+    await dot.hover();
+    const dotComment = action(smallImage);
+    await expect(dotComment.locator('xpath=../..')).toHaveCSS('opacity', '1');
+    await dotComment.click();
+    await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
+    await composer.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+    await expect(composer).toHaveCount(0);
   });
 });
 
