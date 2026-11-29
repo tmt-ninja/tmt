@@ -23,19 +23,33 @@ var replyLine = regexp.MustCompile(`^tmt(?:-go)? reply (req_[0-9a-f-]{36}) --rec
 
 func main() {
 	path := os.Getenv("TMT_EXECUTABLE")
-	if err := run(path, os.Stdin, os.Stdout, os.Stderr); err != nil {
+	var err error
+	if dir := os.Getenv("TMT_GO_CODEX_FIXTURE"); dir != "" {
+		err = runCodexChannel(dir, path)
+	} else {
+		err = run(path, os.Stdin, os.Stdout, os.Stderr)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
 func run(executable string, input io.Reader, stdout, stderr io.Writer) error {
-	if !filepath.IsAbs(executable) || filepath.Base(executable) != flavor.Binary ||
-		!filepath.IsAbs(os.Getenv(flavor.EnvHome)) {
+	if !privateReplyExecutable(executable) {
 		return errors.New("fake provider requires an explicit " + flavor.Binary + " executable and test home")
 	}
 	fmt.Fprintln(stdout, composer)
 	fmt.Fprintln(stdout, "← for agents · ? for shortcuts")
+	return replyToFrame(executable, input, stdout, stderr)
+}
+
+func privateReplyExecutable(executable string) bool {
+	return filepath.IsAbs(executable) && filepath.Base(executable) == flavor.Binary &&
+		filepath.IsAbs(os.Getenv(flavor.EnvHome))
+}
+
+func replyToFrame(executable string, input io.Reader, stdout, stderr io.Writer) error {
 	request, receipt, body, err := readFrame(input)
 	if err != nil {
 		return err
