@@ -4,14 +4,18 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -166,9 +170,11 @@ func TestListHerePinsCallerSessionAndServerBeforeOpeningStorage(t *testing.T) {
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
 	t.Setenv("HOME", world)
-	t.Setenv(flavor.EnvHome, storagetest.Seed(t, filepath.Join(world, "state")).Dir)
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	t.Setenv(flavor.EnvHome, root.Dir)
 	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
 	peer := strings.TrimSpace(server.Run("new-session", "-d", "-s", "separate", "-P", "-F", "#{pane_id}", "cat"))
+	savedPane := strings.TrimSpace(server.Run("new-window", "-t", "separate:", "-P", "-F", "#{pane_id}", "cat"))
 	pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
 
 	app := systemApplication()
@@ -192,10 +198,44 @@ func TestListHerePinsCallerSessionAndServerBeforeOpeningStorage(t *testing.T) {
 	}
 	run(0, "add", pane, "Here")
 	run(0, "add", peer, "Elsewhere")
+	run(0, "add", savedPane, "SavedAway", "--save")
 	var rows struct{ Identities []struct{ Name string } }
 	if data := run(0, "ls", "--here"); json.Unmarshal([]byte(data), &rows) != nil ||
 		len(rows.Identities) != 1 || rows.Identities[0].Name != "Here" {
 		t.Fatalf("here list = %s", data)
+	}
+
+	// Listing the caller's session still reconciles other known endpoints.
+	server.Run("kill-pane", "-t", savedPane)
+	server.Run("kill-pane", "-t", peer)
+	if data := run(0, "ls", "--here"); json.Unmarshal([]byte(data), &rows) != nil ||
+		len(rows.Identities) != 1 || rows.Identities[0].Name != "Here" {
+		t.Fatalf("reconciled here list = %s", data)
+	}
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+		retired, err := tx.Identities().FindByCanonicalName("elsewhere")
+		if err != nil {
+			return err
+		}
+		saved, err := tx.Identities().FindByCanonicalName("savedaway")
+		if err != nil {
+			return err
+		}
+		if retired != nil || saved == nil || saved.Lifetime != core.LifetimeSaved {
+			t.Fatalf("global reconciliation did not retire temporary and retain saved: %v, %v", retired, saved)
+		}
+		binding, err := tx.Bindings().FindByIdentity(saved.ID)
+		if binding != nil {
+			t.Fatalf("saved identity still points at the missing pane: %+v", binding)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	fresh := filepath.Join(world, "must-not-open")
@@ -211,4 +251,196 @@ func TestListHerePinsCallerSessionAndServerBeforeOpeningStorage(t *testing.T) {
 	if _, err := os.Stat(fresh); !os.IsNotExist(err) {
 		t.Fatalf("unverified caller opened storage: %v", err)
 	}
+}
+
+func TestListingMakesOneBoundedProbePerServer(t *testing.T) {
+	serverA := core.ServerEvidence{Host: "tmux", Socket: "/private/a", ID: "a", PID: 20, StartTime: "1"}
+	serverB := core.ServerEvidence{Host: "tmux", Socket: "/private/b", ID: "b", PID: 21, StartTime: "2"}
+	entries := []bindingEntry{
+		{binding: &core.Binding{Server: serverA, PaneID: "%7"}},
+		{binding: &core.Binding{Server: serverB, PaneID: "%2"}},
+		{binding: &core.Binding{Server: serverB, PaneID: "%1"}},
+		{binding: &core.Binding{Server: serverB, PaneID: "%1"}},
+		{binding: &core.Binding{Server: core.ServerEvidence{Host: "unsupported"}, PaneID: "%1"}},
+	}
+	var called []core.ServerEvidence
+	var sharedDeadline time.Time
+	seen, err := observeListedBindings(t.Context(), entries, serverB.Socket, func(ctx context.Context, server core.ServerEvidence, panes []string) (core.EndpointProbe, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) > 3*time.Second {
+			t.Fatalf("unbounded pane probe: %v", deadline)
+		}
+		wantPanes := []string{"%7"}
+		if len(called) == 0 {
+			sharedDeadline = deadline
+			wantPanes = []string{"%1", "%2"}
+		}
+		if deadline != sharedDeadline || !slices.Equal(panes, wantPanes) {
+			t.Fatalf("probe %v: deadline %v, panes %v", server, deadline, panes)
+		}
+		called = append(called, server)
+		return core.EndpointProbe{State: core.EndpointProbeLive, Server: server}, nil
+	})
+	if err != nil || len(seen) != 2 || !slices.Equal(called, []core.ServerEvidence{serverB, serverA}) {
+		t.Fatalf("observed %v, called %v, error %v", seen, called, err)
+	}
+}
+
+type listingTestTx struct {
+	ports.StoreTx
+	identities ports.IdentityRepo
+	bindings   ports.BindingRepo
+}
+
+func (tx listingTestTx) Identities() ports.IdentityRepo { return tx.identities }
+func (tx listingTestTx) Bindings() ports.BindingRepo    { return tx.bindings }
+
+type listingTestIdentities struct {
+	identityRepoFake
+	retire func(core.Identity, *core.Binding, bool, uint64) (bool, error)
+}
+
+func (repo listingTestIdentities) Retire(identity core.Identity, binding *core.Binding, remove bool, now uint64) (bool, error) {
+	return repo.retire(identity, binding, remove, now)
+}
+
+type listingTestBindings struct {
+	callerBindingRepo
+	write func(string, core.Binding, uint64) (bool, error)
+}
+
+func (repo listingTestBindings) Touch(binding core.Binding, now uint64) (bool, error) {
+	return repo.write("touch", binding, now)
+}
+func (repo listingTestBindings) Detach(binding core.Binding, now uint64) (bool, error) {
+	return repo.write("detach", binding, now)
+}
+
+func TestListingReconcilesOnlyExactBindingEvidence(t *testing.T) {
+	const now = 12345
+	server := core.ServerEvidence{Host: "tmux", ID: "server", Socket: "/private/server", PID: 3, StartTime: "1"}
+	for _, tc := range []struct {
+		name                     string
+		probe                    core.EndpointProbeState
+		lifetime                 core.Lifetime
+		replace, marker, refuses bool
+		action                   string
+		state                    core.BindingEvidence
+	}{
+		{name: "active touch", probe: core.EndpointProbeLive, marker: true, action: "touch", state: core.BindingActive},
+		{name: "temporary lost", probe: core.EndpointProbeDead, lifetime: core.LifetimeTemporary, action: "retire"},
+		{name: "saved lost", probe: core.EndpointProbeDead, lifetime: core.LifetimeSaved, action: "detach", state: core.BindingEndpointLost},
+		{name: "temporary marker mismatch", probe: core.EndpointProbeLive, lifetime: core.LifetimeTemporary, action: "detach", state: core.BindingMarkerMismatch},
+		{name: "replacement survives dead observation", probe: core.EndpointProbeDead, replace: true},
+		{name: "replacement with own active marker", probe: core.EndpointProbeLive, replace: true, marker: true, action: "touch", state: core.BindingActive},
+		{name: "reservation refusal preserves row", probe: core.EndpointProbeDead, lifetime: core.LifetimeSaved, refuses: true, action: "detach"},
+		{name: "unknown preserves row", probe: core.EndpointProbeUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			member := core.Identity{ID: "member", Name: "Worker", CanonicalName: "worker", Lifetime: tc.lifetime}
+			previous := core.Binding{ID: "old", IdentityID: member.ID, Server: server, PaneID: "%1", PanePID: 4}
+			current := previous
+			if tc.replace {
+				current.ID = "new"
+			}
+			observation := core.PaneObservation{ID: current.PaneID, PID: current.PanePID}
+			if tc.marker {
+				observation.Marker = &core.BindingMarker{Name: member.Name, CanonicalName: member.CanonicalName, IdentityID: member.ID,
+					BindingID: current.ID, ServerID: server.ID, PanePID: current.PanePID}
+			}
+			var actions []string
+			write := func(action string, binding core.Binding, at uint64) (bool, error) {
+				if binding != current || at != now {
+					t.Fatalf("%s used wrong binding or time: %+v, %d", action, binding, at)
+				}
+				actions = append(actions, action)
+				return !tc.refuses, nil
+			}
+			tx := listingTestTx{
+				identities: listingTestIdentities{identityRepoFake: identityRepoFake{byID: map[core.IdentityID]*core.Identity{member.ID: &member}},
+					retire: func(identity core.Identity, binding *core.Binding, remove bool, at uint64) (bool, error) {
+						if identity != member || binding == nil || remove {
+							t.Fatalf("reconciliation retirement changed identity or removed retained content: %+v", identity)
+						}
+						return write("retire", *binding, at)
+					}},
+				bindings: listingTestBindings{callerBindingRepo: callerBindingRepo{row: current}, write: write},
+			}
+			row, err := reconcileListedBinding(tx, bindingEntry{identity: &member, binding: &previous},
+				core.EndpointProbe{State: tc.probe, Server: server, Panes: []core.PaneObservation{observation}}, now)
+			var expected []string
+			if tc.action != "" {
+				expected = []string{tc.action}
+			}
+			if err != nil || row.state != tc.state || !slices.Equal(actions, expected) {
+				t.Fatalf("row %+v, writes %v, error %v", row, actions, err)
+			}
+			if (row.entry.identity == nil) != (tc.action == "retire") ||
+				(row.entry.binding == nil) != (tc.action == "retire" || tc.action == "detach" && !tc.refuses) {
+				t.Fatalf("unexpected reconciled identity/binding: %+v", row.entry)
+			}
+		})
+	}
+}
+
+func TestListingProjectsOnlyCurrentRuntimeActivity(t *testing.T) {
+	const session = "remembered-session"
+	key := core.ProcessIncarnation{PID: 43, StartIdentity: "recorded-start"}
+	remembered := session
+	model := "first-model"
+	binding := core.Binding{Session: core.BindingSessionState{RuntimeState: "running", Runtime: &key, ProviderSessionID: &remembered}}
+	display := core.RuntimeDisplay{Driver: core.DriverClaude, Mode: "independent", Session: session, StartingModel: &model,
+		ObservedModel: &core.RuntimeObservedModel{Model: "last-model", ObservedAtMs: 10},
+		Usage:         &core.RuntimeUsage{Tokens: 16, ObservedAtMs: 20},
+		Activity:      &core.RuntimeActivity{Session: session, Runtime: key, Phase: core.DigestPhaseWorking, SinceMs: 22, LastActivityMs: 23}}
+	for _, tc := range []struct {
+		name, marker                        string
+		runtime                             runtime.State
+		sessionMismatch, pidReused, offline bool
+		last, since                         uint64
+	}{
+		{name: "live exact", marker: "working", runtime: runtime.Alive, last: 23, since: 22},
+		{name: "runtime unknown", marker: "unknown", last: 23},
+		{name: "runtime ended", marker: "ended", runtime: runtime.Gone, last: 23},
+		{name: "reused pid has no activity", marker: "unknown", runtime: runtime.Alive, pidReused: true},
+		{name: "other session has no activity", marker: "unknown", runtime: runtime.Alive, sessionMismatch: true},
+		{name: "offline keeps resume only", marker: "unknown", offline: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			active := binding
+			if tc.sessionMismatch {
+				other := "other-session"
+				active.Session.ProviderSessionID = &other
+			}
+			if tc.pidReused {
+				replacement := key
+				replacement.StartIdentity = "replacement-start"
+				active.Session.Runtime = &replacement
+			}
+			row := bindingPresence{binding: &active, presence: "active", pane: &bindingPaneDocument{ID: "%5"}}
+			if tc.offline {
+				row.presence, row.pane = "offline", nil
+			}
+			got := projectBindingRuntime(row, &display, tc.runtime)
+			activity := got.session.Activity
+			if activity.State != tc.marker || !listingTimestamp(activity.LastActivityMs, tc.last) ||
+				!listingTimestamp(activity.SinceMs, tc.since) || len(activity.Providers) != 0 {
+				t.Fatalf("activity = %+v", activity)
+			}
+			if got.resume.Session != session || got.resume.Model == nil || *got.resume.Model != model ||
+				got.resume.ObservedModel.Model != "last-model" || got.resume.Usage.Tokens != 16 || got.resume.Consumption != nil {
+				t.Fatalf("resume = %+v", got.resume)
+			}
+			if tc.offline && (got.address == nil || *got.address != "claude:"+session || got.runningDriver != nil) {
+				t.Fatalf("offline address %v, running driver %v", got.address, got.runningDriver)
+			}
+		})
+	}
+}
+
+func listingTimestamp(observed *uint64, expected uint64) bool {
+	if expected == 0 {
+		return observed == nil
+	}
+	return observed != nil && *observed == expected
 }

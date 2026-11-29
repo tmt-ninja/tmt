@@ -140,6 +140,7 @@ type talkReport struct {
 	Pane                string                 `json:"pane,omitempty"`
 	RecipientIdentityID core.IdentityID        `json:"recipientIdentityId,omitempty"`
 	Offline             bool                   `json:"offline,omitempty"`
+	DeliveryState       string                 `json:"deliveryState,omitempty"`
 	Notification        string                 `json:"notification,omitempty"`
 	Digest              bool                   `json:"digest,omitempty"`
 	DigestUntilMs       *uint64                `json:"digestUntilMs,omitempty"`
@@ -180,10 +181,20 @@ func (r talkReport) Human(w io.Writer) error {
 	default:
 		message = fmt.Sprintf("Queued request %s for %s without a live endpoint", r.RequestID, target)
 	}
-	if err := clistyle.WriteSuccess(w, term, message); err != nil {
+	if r.DeliveryState == "uncertain" && r.Response == nil {
+		message := fmt.Sprintf("Handed request %s to %s (%s); delivery is unconfirmed", r.RequestID, target, r.Pane)
+		if err := clistyle.WriteWarning(w, term, message, "the channel gives no receipt; do not resend"); err != nil {
+			return err
+		}
+	} else if err := clistyle.WriteSuccess(w, term, message); err != nil {
 		return err
 	}
 	if r.Response != nil {
+		if r.DeliveryState == "uncertain" {
+			if err := clistyle.WriteHint(w, term, "delivery was unconfirmed at send time; this reply confirms it"); err != nil {
+				return err
+			}
+		}
 		if _, err := fmt.Fprintln(w, *r.Response); err != nil {
 			return err
 		}
@@ -217,7 +228,7 @@ func (r talkReport) observerFailure(code, message string, status int) *output.Fa
 	}
 	return &output.Failure{
 		Code: code, Message: message, Status: status,
-		Request:    &output.RequestFailure{RequestID: string(r.RequestID)},
+		Request:    &output.RequestFailure{RequestID: string(r.RequestID), DeliveryState: r.DeliveryState},
 		Target:     &output.TargetFailure{Target: r.Target, Pane: r.Pane, Identity: r.Identity},
 		Suggestion: suggestion,
 	}

@@ -22,10 +22,11 @@ import (
 var errCodexChannelDelivery = errors.New("Codex message channel refused delivery")
 
 type liveTalkHost struct {
-	driver    func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
-	capture   func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
-	deliver   func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
-	codexSend func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	driver     func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
+	capture    func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
+	deliver    func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
+	codexSend  func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	claudeSend func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
 }
 
 func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
@@ -73,6 +74,19 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			}
 			return channel.SendCodex(ctx, client.Process, channel.CodexDelivery{
 				Root: root, Identity: target.Identity, Binding: *target.Binding, Probe: probe, Content: text, Build: Version,
+			})
+		},
+		claudeSend: func(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) channel.SendResult {
+			client, err := acquire()
+			if err != nil {
+				return channel.SendResult{Outcome: channel.SendDenied, Fault: channel.ChannelUnverifiable}
+			}
+			probe, err := client.ProbeBinding(ctx, target.Pane)
+			if err != nil {
+				return channel.SendResult{Outcome: channel.SendDenied, Fault: channel.ChannelUnverifiable}
+			}
+			return channel.SendClaude(ctx, client.Process, channel.ClaudeDelivery{
+				Root: root, Identity: target.Identity, Binding: *target.Binding, Probe: probe, Content: text,
 			})
 		},
 		deliver: func(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
@@ -176,7 +190,7 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 		}
 	}
 	if req.Wait {
-		defer app.releaseTalkWait(ctx, prepared, report, &result)
+		defer func() { app.releaseTalkWait(ctx, prepared, report, &result) }()
 	}
 	deadline := time.Now().Add(plan.timeout)
 	if err := app.requests.BeginSend(ctx, prepared.AttemptID); err != nil {
@@ -228,6 +242,22 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 	frame := output.RequestFrame(plan.message, sender, string(prepared.RequestID), string(prepared.Receipt), nil)
 	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	delivered, handled, err := app.live.tryCodexChannel(sendCtx, plan.root, target, frame)
+	var claudeFault channel.SendFault
+	if !handled && target.Binding != nil && app.live.claudeSend != nil {
+		result := app.live.claudeSend(sendCtx, plan.root, target, frame)
+		switch result.Outcome {
+		case channel.SendUnsupported:
+		case channel.SendQueued:
+			delivered, handled = ports.DeliveryDelivered, true
+		case channel.SendUnacknowledged:
+			report.DeliveryState = "uncertain"
+			delivered, handled = ports.DeliveryUncertain, true
+		case channel.SendUncertain:
+			delivered, handled = ports.DeliveryUncertain, true
+		default:
+			delivered, handled, claudeFault = ports.DeliveryNotStarted, true, result.Fault
+		}
+	}
 	stop()
 	if !handled {
 		input := ports.DeliveryInput{Text: frame, BeforeSubmit: plan.pasteDelay}
@@ -265,6 +295,13 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 		if failure := settle(core.SettlementUncertain); failure != nil {
 			return failure
 		}
+		if report.DeliveryState == "uncertain" {
+			report.Status = "sent"
+			if plan.detach {
+				return report
+			}
+			return app.observeTalk(ctx, plan, prepared, report, deadline)
+		}
 		failure := report.observerFailure("DELIVERY_UNCERTAIN", "The request may have reached the pane. Inspect before retrying.", 1)
 		failure.Request.DeliveryState = "uncertain"
 		return failure
@@ -276,7 +313,24 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 		if errors.Is(err, errCodexChannelDelivery) {
 			failure = report.observerFailure("DELIVERY_CHANNEL_UNAVAILABLE", "The recipient's message channel is unavailable. No message was delivered live.", 1)
 		}
+		if claudeFault != "" {
+			code, message := claudeTalkFault(claudeFault)
+			failure = report.observerFailure(code, message, 1)
+		}
 		failure.Request.DeliveryState = "not_delivered"
 		return failure
+	}
+}
+
+func claudeTalkFault(fault channel.SendFault) (code, message string) {
+	switch fault {
+	case channel.ChannelNotReady:
+		return "CHANNEL_NOT_READY", "The session opted into a message channel that is not ready. Nothing was sent and nothing was pasted."
+	case channel.ChannelUnreachable:
+		return "CHANNEL_UNREACHABLE", "The session opted into a message channel that is not reachable. Nothing was sent and nothing was pasted."
+	case channel.ChannelStale:
+		return "CHANNEL_ENROLLMENT_ENDED", "The session's message-channel enrollment belongs to a launch that has ended. Nothing was sent and nothing was pasted."
+	default:
+		return "DELIVERY_PREPARATION_FAILED", "The recipient's message channel refused delivery. Nothing was sent and nothing was pasted."
 	}
 }

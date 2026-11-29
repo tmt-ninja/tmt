@@ -49,7 +49,7 @@ func TestRunBindsAndPreparesProviderBeforeForegroundLaunch(t *testing.T) {
 		launched = true
 		if found.Dir != root || entry.identity.Name != "Worker" || entry.identity.Lifetime != core.LifetimeSaved ||
 			entry.binding.PaneID != pane || entry.binding.Server.Socket != server.Socket || plan.provider != "codex" ||
-			plan.command.Path != provider || !strings.Contains(strings.Join(plan.command.Args, " "), "--model provider-owned") {
+			plan.channelChoice == nil || *plan.channelChoice || plan.command.Path != provider || !strings.Contains(strings.Join(plan.command.Args, " "), "--model provider-owned") {
 			t.Fatalf("foreground launch received %+v, %+v, %+v", found, entry, plan)
 		}
 		if err := store.Read(ctx, func(tx ports.StoreTx) error {
@@ -77,8 +77,9 @@ type foregroundEndFixture struct {
 	ports.Store
 	ports.StoreTx
 	ports.BindingRepo
-	current core.Binding
-	ends    []ports.LaunchEnd
+	current    core.Binding
+	ends       []ports.LaunchEnd
+	admissions []ports.LaunchAdmission
 }
 
 func (f *foregroundEndFixture) Write(_ context.Context, fn func(ports.StoreTx) error) error {
@@ -94,6 +95,30 @@ func (f *foregroundEndFixture) FindByIdentity(id core.IdentityID) (*core.Binding
 func (f *foregroundEndFixture) EndLaunch(end ports.LaunchEnd) (bool, error) {
 	f.ends = append(f.ends, end)
 	return reflect.DeepEqual(end.Expected, f.current), nil
+}
+
+func (f *foregroundEndFixture) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding, error) {
+	f.admissions = append(f.admissions, admission)
+	return &f.current, nil
+}
+
+func TestFreshExitPassesOnlyTheReapedDirectIncarnation(t *testing.T) {
+	store := &foregroundEndFixture{}
+	intent := hookLaunchIntent{Driver: core.DriverClaude}
+	owned := core.ProcessIncarnation{PID: 121, StartIdentity: "owned-start"}
+	for _, pid := range []int{0, 120, 121} {
+		if err := settleFreshReapedLaunch(t.Context(), store, intent, owned, pid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(store.admissions) != 1 {
+		t.Fatalf("recorded %d exit admissions, want only the exact child", len(store.admissions))
+	}
+	got := store.admissions[0]
+	if !got.AlreadyExited || got.Channel == nil || *got.Channel || got.LeaseSession != "" ||
+		got.Runtime != owned || !reflect.DeepEqual(got.Intent, intent) {
+		t.Fatalf("unexpected reaped child admission: %+v", got)
+	}
 }
 
 func TestForegroundExitRefreshesOnlyExactLateAdmission(t *testing.T) {

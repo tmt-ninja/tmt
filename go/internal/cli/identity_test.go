@@ -2,9 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -69,6 +71,31 @@ func TestIdentityAndNotesUseTheSavedUUID(t *testing.T) {
 	pinned := run(0, "identity", "show", id, "--expect-name", "auditor")
 	if found := pinned["identity"].(map[string]any); found["id"] != id || found["presence"] != "offline" || found["name"] != "Auditor" {
 		t.Fatalf("pinned identity: %v", pinned)
+	}
+	if _, present := pinned["resume"]; present {
+		t.Fatalf("identity with no remembered session included a resume document: %v", pinned)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const session = "12345678-1234-4234-8234-123456789abc"
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+		VALUES(?,'claude','claude','default',?)`, id, session); err != nil {
+		t.Fatal(err)
+	}
+	wantResume := map[string]any{
+		"driver": "claude", "mode": "default", "session": session, "model": nil, "staleAtMs": nil,
+	}
+	for _, args := range [][]string{
+		{"identity", "show", "Auditor"},
+		{"identity", "show", id, "--expect-name", "auditor"},
+	} {
+		if shown := run(0, args...); !reflect.DeepEqual(shown["resume"], wantResume) {
+			t.Fatalf("%v: resume = %v, want %v", args, shown["resume"], wantResume)
+		}
 	}
 	reopened := run(0, "notes", "path", "--identity", "Auditor")
 	if reopened["created"] != false || reopened["path"] != path {

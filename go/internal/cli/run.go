@@ -28,6 +28,7 @@ type runPlan struct {
 	command       ports.ProcessSpec
 	resume        *core.ResumeExpectation
 	codexChannel  *channel.QualifiedCodexPlan
+	claudeChannel bool
 	channelChoice *bool
 	channelNote   string
 	closeStore    func() error
@@ -80,19 +81,25 @@ func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *
 		Model: inv.options["model"], Effort: inv.options["effort"], Extra: inv.operands[2:],
 	}
 	plan := runPlan{binding: bindingSelection{name: name, save: inv.has("save")}, provider: driver.Name()}
-	if inv.has("channel") {
-		selected, ok := driver.(codex.Driver)
-		if !ok {
-			return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
-		}
-		return prepareCodexChannel(ctx, root, plan, selected, launch)
+	if inv.has("channel") && driver.Name() == string(core.DriverCodex) {
+		return prepareCodexChannel(ctx, root, plan, driver.(codex.Driver), launch)
+	}
+	if inv.has("channel") && driver.Name() != string(core.DriverClaude) {
+		return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
 	}
 	plan.command, err = driver.LaunchCommand(launch)
 	if err != nil {
 		return runPlan{}, bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the requested agent launch. No agent was launched.", 1)
 	}
-	if inv.has("no-channel") && driver.Name() == "codex" {
-		choice := false
+	if inv.has("channel") {
+		command, note, failure := preflightClaudeLaunch(ctx, root, plan.command)
+		if failure != nil {
+			return runPlan{}, failure
+		}
+		plan.command, plan.channelNote, plan.claudeChannel = command, note, true
+	}
+	if driver.Name() == string(core.DriverClaude) || driver.Name() == string(core.DriverCodex) {
+		choice := plan.claudeChannel
 		plan.channelChoice = &choice
 	}
 	return plan, nil

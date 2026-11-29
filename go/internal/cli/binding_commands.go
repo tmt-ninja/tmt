@@ -23,6 +23,7 @@ import (
 
 type bindingHost interface {
 	ProbeBinding(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	ProbeBindings(context.Context, core.ServerEvidence, []string) (core.EndpointProbe, error)
 	EnsureServerID(context.Context, string) (string, error)
 	PublishBinding(context.Context, core.Binding, core.Identity) (bool, error)
 	Panes(context.Context, string) ([]ports.PaneEvidence, error)
@@ -36,6 +37,7 @@ type bindingCLI struct {
 	lookup   func(string) (string, bool)
 	discover callerDiscovery
 	process  func(context.Context, int) (runtime.Observation, error)
+	ancestry func(context.Context, int, int, int) (bool, error)
 	here     *tmux.PaneSnapshot
 	now      func() uint64
 }
@@ -76,7 +78,8 @@ func newBindingCLI(store ports.Store, lookup func(string) (string, bool)) bindin
 	if client, err := newTmuxClient(); err == nil {
 		b.host = client
 		b.discover = client.DiscoverCaller
-		b.process = (runtime.Observer{Process: client.Process}).Observe
+		observer := runtime.Observer{Process: client.Process}
+		b.process, b.ancestry = observer.Observe, observer.InProcessTree
 	}
 	return b
 }

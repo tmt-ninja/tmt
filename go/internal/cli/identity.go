@@ -119,30 +119,35 @@ func identityShowFailure(failure *output.Failure) *output.Failure {
 }
 
 func (app application) showIdentity(ctx context.Context, selected identitySelection) output.Report {
-	if selected.explicit == nil {
-		identity, _, failure := app.requestIdentities(ctx, selected, nil)
-		if failure != nil {
-			return identityShowFailure(failure)
-		}
-		return identityDetailReport{identity: *identity}
-	}
 	var member *core.Identity
+	var display *core.RuntimeDisplay
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
-		member, err = core.ResolveIdentity(tx.Identities(), *selected.explicit)
+		if selected.explicit != nil {
+			member, err = core.ResolveIdentity(tx.Identities(), *selected.explicit)
+		} else {
+			member, err = verifiedCaller(tx, selected.claim, selected.probe)
+		}
+		if err != nil || member == nil {
+			return err
+		}
+		display, err = tx.Bindings().ReadRuntimeDisplay(member.ID)
 		return err
 	})
 	if err != nil {
 		failure := bindingRejected(err)
-		if failure.Code == "INVALID_NAME" {
+		if selected.explicit != nil && failure.Code == "INVALID_NAME" {
 			return failure
 		}
 		return identityOperationFailure()
 	}
 	if member == nil {
+		if selected.explicit == nil {
+			return identityShowFailure(identityRequired())
+		}
 		return identityMissing(*selected.explicit)
 	}
-	return identityDetailReport{identity: *member}
+	return identityDetailReport{identity: *member, resume: bindingResumeJSON(display)}
 }
 
 func createIdentity(ctx context.Context, store ports.Store, raw string) output.Report {
@@ -201,6 +206,7 @@ func readPinnedIdentity(records ports.IdentityRepo, id core.IdentityID, expected
 
 func (app application) showPinnedIdentity(ctx context.Context, selector, expected string) output.Report {
 	var entry bindingEntry
+	var display *core.RuntimeDisplay
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		entry.identity, err = readPinnedIdentity(tx.Identities(), core.IdentityID(selector), expected)
@@ -208,6 +214,10 @@ func (app application) showPinnedIdentity(ctx context.Context, selector, expecte
 			return err
 		}
 		entry.binding, err = tx.Bindings().FindByIdentity(entry.identity.ID)
+		if err != nil {
+			return err
+		}
+		display, err = tx.Bindings().ReadRuntimeDisplay(entry.identity.ID)
 		return err
 	})
 	if err != nil {
@@ -218,7 +228,7 @@ func (app application) showPinnedIdentity(ctx context.Context, selector, expecte
 		return identityOperationFailure()
 	}
 	cli := newBindingCLI(app.store, app.caller.lookup)
-	return identityDetailReport{identity: *entry.identity, presence: cli.presence(ctx, entry).presence}
+	return identityDetailReport{identity: *entry.identity, presence: cli.presence(ctx, entry).presence, resume: bindingResumeJSON(display)}
 }
 
 type identityCreatedReport struct {
@@ -245,6 +255,7 @@ func (r identityCreatedReport) Human(w io.Writer) error {
 type identityDetailReport struct {
 	identity core.Identity
 	presence string
+	resume   *bindingResumeDocument
 }
 
 func (r identityDetailReport) HumanStream() output.Stream { return output.Stdout }
@@ -255,8 +266,9 @@ func (r identityDetailReport) JSON() any {
 		Presence string `json:"presence,omitempty"`
 	}
 	return struct {
-		Identity detail `json:"identity"`
-	}{detail{identityJSON(&r.identity), r.presence}}
+		Identity detail                 `json:"identity"`
+		Resume   *bindingResumeDocument `json:"resume,omitempty"`
+	}{detail{identityJSON(&r.identity), r.presence}, r.resume}
 }
 func (r identityDetailReport) Human(w io.Writer) error {
 	fields := []clistyle.DetailField{

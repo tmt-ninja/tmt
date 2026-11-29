@@ -3,11 +3,14 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -37,6 +40,9 @@ func bindingPaneJSON(id string, evidence *ports.PaneEvidence) *bindingPaneDocume
 	if evidence != nil {
 		value.Command, value.CWD = evidence.Command, evidence.CurrentDir
 		value.Location = &bindingLocationDocument{Host: "tmux", Session: evidence.Session, Window: evidence.Window}
+		if evidence.Session != "" && evidence.Window != "" && evidence.PaneIndex != "" {
+			value.Target = evidence.Session + ":" + evidence.Window + "." + evidence.PaneIndex
+		}
 	}
 	return value
 }
@@ -56,63 +62,186 @@ type bindingSessionDocument struct {
 }
 
 type bindingPresence struct {
-	identity *core.Identity
-	binding  *core.Binding
-	presence string
-	pane     *bindingPaneDocument
-	program  *string
-	driver   *string
-	address  *string
-	session  bindingSessionDocument
+	identity      *core.Identity
+	binding       *core.Binding
+	presence      string
+	pane          *bindingPaneDocument
+	program       *string
+	driver        *string
+	address       *string
+	session       bindingSessionDocument
+	resume        *bindingResumeDocument
+	runningDriver *core.DriverName
 }
 
 func (b bindingCLI) presence(ctx context.Context, entry bindingEntry) bindingPresence {
-	row := bindingPresence{
-		identity: entry.identity, binding: entry.binding, presence: "offline",
-		session: bindingSessionDocument{Activity: bindingActivityDocument{State: "unknown", Providers: map[string]any{}}},
+	if entry.binding == nil {
+		return listedBindingPresence(entry, core.BindingUnknown, nil)
 	}
+	binding := *entry.binding
+	probe := b.recordedProbe(ctx, binding)
+	state, _ := core.EvaluateBinding(*entry.identity, &binding, probe)
+	var pane *ports.PaneEvidence
+	if state == core.BindingActive {
+		pane = b.paneDetails(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
+	}
+	return listedBindingPresence(entry, state, pane)
+}
+
+func listedBindingPresence(entry bindingEntry, state core.BindingEvidence, pane *ports.PaneEvidence) bindingPresence {
+	row := bindingPresence{identity: entry.identity, binding: entry.binding, presence: "offline"}
 	if entry.binding == nil {
 		return row
 	}
-	binding := *entry.binding
-	row.session.StartRefusal = binding.Session.StartRefusal
-	probe := b.recordedProbe(ctx, binding)
-	switch state, _ := core.EvaluateBinding(*entry.identity, &binding, probe); state {
+	binding := entry.binding
+	switch state {
 	case core.BindingActive:
-		ref := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
-		row.presence, row.pane = "active", bindingPaneJSON(binding.PaneID, b.paneDetails(ctx, ref))
+		row.session.StartRefusal = binding.Session.StartRefusal
+		row.presence, row.pane = "active", bindingPaneJSON(binding.PaneID, pane)
 		driver, address := binding.Server.Host, binding.Server.Host+":"+binding.PaneID
 		row.driver, row.address = &driver, &address
 		row.program = binding.Session.PlainProgram
-		if binding.Session.RuntimeState == "ended" {
-			row.session.Activity.State = "ended"
-		}
 	case core.BindingEndpointLost:
 	default:
 		row.presence = "unknown"
 	}
-	// NOT PORTED (CLI-10): Remembered sessions, provider activity and presence reconciliation.
+	return row
+}
+
+type bindingResumeDocument struct {
+	Driver        core.DriverName          `json:"driver"`
+	Mode          core.ResumeRuntimeMode   `json:"mode"`
+	Session       string                   `json:"session"`
+	Model         *string                  `json:"model"`
+	StaleAtMs     *uint64                  `json:"staleAtMs"`
+	ObservedModel *bindingObservedModel    `json:"observedModel,omitempty"`
+	Usage         *bindingRuntimeUsage     `json:"usage,omitempty"`
+	Consumption   *core.ConsumptionReading `json:"consumption,omitempty"`
+}
+
+type bindingObservedModel struct {
+	Model        string `json:"model"`
+	ObservedAtMs uint64 `json:"observedAtMs"`
+}
+
+type bindingRuntimeUsage struct {
+	Tokens       uint64  `json:"tokens"`
+	WindowTokens *uint64 `json:"windowTokens,omitempty"`
+	ObservedAtMs uint64  `json:"observedAtMs"`
+}
+
+func bindingResumeJSON(display *core.RuntimeDisplay) *bindingResumeDocument {
+	if display == nil {
+		return nil
+	}
+	doc := &bindingResumeDocument{
+		Driver: display.Driver, Mode: display.Mode, Session: display.Session, Model: display.StartingModel,
+		StaleAtMs: display.StaleAtMs, Consumption: display.Consumption,
+	}
+	if model := display.ObservedModel; model != nil {
+		doc.ObservedModel = &bindingObservedModel{Model: model.Model, ObservedAtMs: model.ObservedAtMs}
+	}
+	if usage := display.Usage; usage != nil {
+		doc.Usage = &bindingRuntimeUsage{Tokens: usage.Tokens, WindowTokens: usage.WindowTokens, ObservedAtMs: usage.ObservedAtMs}
+	}
+	return doc
+}
+
+func (b bindingCLI) withRuntimeDisplay(ctx context.Context, row bindingPresence, display *core.RuntimeDisplay) bindingPresence {
+	return projectBindingRuntime(row, display, b.observeListedRuntime(ctx, row))
+}
+
+func (b bindingCLI) observeListedRuntime(ctx context.Context, row bindingPresence) runtime.State {
+	binding := row.binding
+	if row.presence != "active" || binding == nil || binding.Session.Runtime == nil || b.process == nil {
+		return runtime.Unknown
+	}
+	recorded := *binding.Session.Runtime
+	if recorded.PID == 0 || recorded.PID > math.MaxInt32 {
+		return runtime.Unknown
+	}
+	pid := int(recorded.PID)
+	observed, err := b.process(ctx, pid)
+	if err != nil {
+		return runtime.Unknown
+	}
+	state := observed.Match(runtime.Incarnation{PID: pid, Start: recorded.StartIdentity})
+	if state != runtime.Alive || binding.Session.RuntimeState == "running" {
+		return state
+	}
+	// A provider session can end before the same pane runtime exits. Its
+	// surviving process counts as live only if it still descends from the pane.
+	if binding.Session.LastTransition != nil && *binding.Session.LastTransition == "ended" &&
+		b.ancestry != nil && binding.PanePID > 0 && binding.PanePID <= math.MaxInt32 {
+		pane := int(binding.PanePID)
+		if within, err := b.ancestry(ctx, pid, pane, pane); err == nil && within {
+			return runtime.Alive
+		}
+	}
+	return runtime.Unknown
+}
+
+func projectBindingRuntime(row bindingPresence, display *core.RuntimeDisplay, state runtime.State) bindingPresence {
+	row.session.Activity = bindingActivityDocument{State: "unknown", Providers: map[string]any{}}
+	if state == runtime.Gone {
+		row.session.Activity.State = "ended"
+	}
+	row.resume = bindingResumeJSON(display)
+	if row.session.StartRefusal != nil {
+		row.session.Unbound = true
+	}
+	if display == nil {
+		return row
+	}
+	binding := row.binding
+	active := row.presence == "active" && row.pane != nil && binding != nil
+	sessionMatches := active && binding.Session.ProviderSessionID != nil && *binding.Session.ProviderSessionID == display.Session
+	currentSession := sessionMatches && binding.Session.RuntimeState == "running"
+	if row.session.StartRefusal == nil && currentSession {
+		row.session.Unbound = false
+	}
+	if !active || currentSession {
+		driver, address := string(display.Driver), string(display.Driver)+":"+display.Session
+		row.driver, row.address = &driver, &address
+	}
+	if !sessionMatches || !display.Driver.HasNativeResumeRuntime() {
+		return row
+	}
+	if state == runtime.Alive {
+		driver := display.Driver
+		row.runningDriver = &driver
+	}
+	activity := display.Activity
+	if activity == nil || activity.Session != display.Session || binding.Session.Runtime == nil || *binding.Session.Runtime != activity.Runtime {
+		return row
+	}
+	row.session.Activity.LastActivityMs = &activity.LastActivityMs
+	if state == runtime.Alive {
+		row.session.Activity.State, row.session.Activity.SinceMs = string(activity.Phase), &activity.SinceMs
+	}
 	return row
 }
 
 type bindingListDocument struct {
 	identityDocument
-	Presence     string                   `json:"presence"`
-	Pane         *string                  `json:"pane"`
-	Command      string                   `json:"command"`
-	Target       string                   `json:"target,omitempty"`
-	CWD          string                   `json:"cwd,omitempty"`
-	Location     *bindingLocationDocument `json:"location,omitempty"`
-	Session      bindingSessionDocument   `json:"session"`
-	PlainProgram *string                  `json:"plainProgram,omitempty"`
-	Address      *string                  `json:"address"`
-	Driver       *string                  `json:"driver"`
+	Presence      string                   `json:"presence"`
+	Pane          *string                  `json:"pane"`
+	Command       string                   `json:"command"`
+	Target        string                   `json:"target,omitempty"`
+	CWD           string                   `json:"cwd,omitempty"`
+	Location      *bindingLocationDocument `json:"location,omitempty"`
+	Session       bindingSessionDocument   `json:"session"`
+	PlainProgram  *string                  `json:"plainProgram,omitempty"`
+	Address       *string                  `json:"address"`
+	Driver        *string                  `json:"driver"`
+	Resume        *bindingResumeDocument   `json:"resume,omitempty"`
+	RunningDriver *core.DriverName         `json:"runningDriver,omitempty"`
 }
 
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
-		PlainProgram: p.program, Address: p.address, Driver: p.driver,
+		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver,
 	}
 	if p.pane != nil {
 		row.Pane, row.Command, row.Target, row.CWD, row.Location = &p.pane.ID, p.pane.Command, p.pane.Target, p.pane.CWD, p.pane.Location
@@ -213,6 +342,106 @@ func (b bindingCLI) listHere(ctx context.Context) (*tmux.PaneSnapshot, *output.F
 	return nil, failure
 }
 
+type listingProbe func(context.Context, core.ServerEvidence, []string) (core.EndpointProbe, error)
+
+type reconciledBinding struct {
+	entry bindingEntry
+	state core.BindingEvidence
+}
+
+// Listing shares one host deadline and one probe per exact server. Incomplete
+// evidence remains unknown when the shared budget ends.
+func observeListedBindings(ctx context.Context, entries []bindingEntry, selectedSocket string, probe listingProbe) (map[core.ServerEvidence]core.EndpointProbe, error) {
+	groups := make(map[core.ServerEvidence][]string)
+	for _, entry := range entries {
+		if binding := entry.binding; binding != nil && binding.Server.Host == "tmux" {
+			groups[binding.Server] = append(groups[binding.Server], binding.PaneID)
+		}
+	}
+	servers := make([]core.ServerEvidence, 0, len(groups))
+	for server := range groups {
+		servers = append(servers, server)
+	}
+	slices.SortFunc(servers, func(a, b core.ServerEvidence) int {
+		if (a.Socket == selectedSocket) != (b.Socket == selectedSocket) {
+			if a.Socket == selectedSocket {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(a.Socket, b.Socket), cmp.Compare(a.ID, b.ID),
+			cmp.Compare(a.PID, b.PID), cmp.Compare(a.StartTime, b.StartTime))
+	})
+
+	observed := make(map[core.ServerEvidence]core.EndpointProbe, len(servers))
+	if probe == nil {
+		return observed, nil
+	}
+	budget, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for _, server := range servers {
+		if budget.Err() != nil {
+			break
+		}
+		paneIDs := groups[server]
+		slices.Sort(paneIDs)
+		snapshot, err := probe(budget, server, slices.Compact(paneIDs))
+		if budget.Err() != nil {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		observed[server] = snapshot
+	}
+	return observed, ctx.Err()
+}
+
+func reconcileListedBinding(tx ports.StoreTx, previous bindingEntry, probe core.EndpointProbe, now uint64) (reconciledBinding, error) {
+	current := bindingEntry{}
+	var err error
+	current.identity, err = tx.Identities().FindByID(previous.identity.ID)
+	if err != nil || current.identity == nil {
+		return reconciledBinding{}, err
+	}
+	bindings := tx.Bindings()
+	current.binding, err = bindings.FindByIdentity(current.identity.ID)
+	if err != nil {
+		return reconciledBinding{}, err
+	}
+	if current.binding == nil {
+		return reconciledBinding{entry: current}, nil
+	}
+	state, _ := core.EvaluateBinding(*current.identity, current.binding, probe)
+	// Loss observed for an older row cannot detach its replacement.
+	if state != core.BindingActive && !sameBindingEntryForCLI(previous, current) {
+		return reconciledBinding{entry: current}, nil
+	}
+
+	var changed bool
+	switch {
+	case state == core.BindingActive:
+		changed, err = bindings.Touch(*current.binding, now)
+	case state == core.BindingEndpointLost && current.identity.Lifetime == core.LifetimeTemporary:
+		changed, err = tx.Identities().Retire(*current.identity, current.binding, false, now)
+		if changed && err == nil {
+			return reconciledBinding{}, nil
+		}
+	case state == core.BindingEndpointLost || state == core.BindingMarkerMismatch:
+		changed, err = bindings.Detach(*current.binding, now)
+		if changed && err == nil {
+			current.binding = nil
+		}
+	}
+	if err != nil {
+		return reconciledBinding{}, err
+	}
+	if !changed {
+		state = core.BindingUnknown
+	}
+	return reconciledBinding{entry: current, state: state}, nil
+}
+
 func (b bindingCLI) list(ctx context.Context, inv invocation) output.Report {
 	if inv.has("detected") {
 		// NOT PORTED (CLI-12): Detected-agent projection.
@@ -225,9 +454,20 @@ func (b bindingCLI) list(ctx context.Context, inv invocation) output.Report {
 	if len(inv.operands) > 0 {
 		return b.listTarget(ctx, inv.operands[0], b.socket(inv.options["socket"]))
 	}
-	var entries []bindingEntry
-	err := b.store.Read(ctx, func(tx ports.StoreTx) error {
-		var room *core.MeetingRoom
+	room, entries, err := b.readListEntries(ctx, inv)
+	if err != nil {
+		return bindingRejected(err)
+	}
+	rows, err := b.listRows(ctx, inv, room, entries)
+	if err != nil {
+		return bindingRejected(err)
+	}
+	userHome, _ := b.lookup("HOME")
+	return bindingListReport{rows: rows, all: inv.has("all"), home: userHome}
+}
+
+func (b bindingCLI) readListEntries(ctx context.Context, inv invocation) (room *core.MeetingRoom, entries []bindingEntry, err error) {
+	err = b.store.Read(ctx, func(tx ports.StoreTx) error {
 		if inv.has("room") {
 			var err error
 			room, err = resolveRoom(tx.Rooms(), inv.options["room"], false)
@@ -248,34 +488,119 @@ func (b bindingCLI) list(ctx context.Context, inv invocation) output.Report {
 			byIdentity[binding.IdentityID] = &binding
 		}
 		for _, identity := range identities {
-			if room != nil && !slices.Contains(room.MemberIDs, identity.ID) {
-				continue
-			}
-			if (inv.has("saved") && identity.Lifetime != core.LifetimeSaved) ||
-				(inv.has("temp") && identity.Lifetime != core.LifetimeTemporary) {
-				continue
-			}
 			entries = append(entries, bindingEntry{identity: &identity, binding: byIdentity[identity.ID]})
 		}
 		return nil
 	})
+	return room, entries, err
+}
+
+type listedBinding struct {
+	reconciledBinding
+	display *core.RuntimeDisplay
+}
+
+func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.MeetingRoom, entries []bindingEntry) ([]bindingPresence, error) {
+	var observations map[core.ServerEvidence]core.EndpointProbe
+	panes := make(map[core.ServerEvidence]map[string]ports.PaneEvidence)
+	if b.host != nil {
+		var err error
+		observations, err = observeListedBindings(ctx, entries, b.socket(inv.options["socket"]),
+			func(ctx context.Context, server core.ServerEvidence, ids []string) (core.EndpointProbe, error) {
+				probe, err := b.host.ProbeBindings(ctx, server, ids)
+				if err == nil && probe.State == core.EndpointProbeLive && probe.Server == server {
+					panes[server] = b.listPaneDetails(ctx, server.Socket)
+				}
+				return probe, err
+			})
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	prepare := b.store.Read
+	if len(observations) != 0 {
+		prepare = b.store.Write
+	}
+	var visible []listedBinding
+	now := b.now()
+	err := prepare(ctx, func(tx ports.StoreTx) error {
+		for _, prior := range entries {
+			var probe core.EndpointProbe
+			if prior.binding != nil {
+				probe = observations[prior.binding.Server]
+			}
+			row, err := reconcileListedBinding(tx, prior, probe, now)
+			if err != nil {
+				return err
+			}
+			if !inBindingListScope(row.entry, room, inv) {
+				continue
+			}
+			display, err := tx.Bindings().ReadRuntimeDisplay(row.entry.identity.ID)
+			if err != nil {
+				return rememberedDisplayFailure()
+			}
+			visible = append(visible, listedBinding{reconciledBinding: row, display: display})
+		}
+		return nil
+	})
 	if err != nil {
-		return bindingRejected(err)
+		return nil, err
 	}
-	rows := []bindingPresence{}
-	for _, entry := range entries {
-		p := b.presence(ctx, entry)
-		if b.here != nil && (p.pane == nil || p.pane.Location == nil || p.pane.Location.Session != b.here.Session ||
-			entry.binding.Server.Socket != b.here.Pane.Server || entry.binding.Server.PID != b.here.Server.PID) {
+
+	rows := make([]bindingPresence, 0, len(visible))
+	for _, entry := range visible {
+		row := listedBindingPresence(entry.entry, entry.state, entry.paneDetails(panes))
+		if b.here != nil && (row.pane == nil || row.pane.Location == nil || row.pane.Location.Session != b.here.Session ||
+			row.binding.Server.Socket != b.here.Pane.Server || row.binding.Server.PID != b.here.Server.PID) {
 			continue
 		}
-		if inv.has("socket") && entry.binding != nil && entry.binding.Server.Socket != inv.options["socket"] {
-			continue
-		}
-		rows = append(rows, p)
+		rows = append(rows, b.withRuntimeDisplay(ctx, row, entry.display))
 	}
-	userHome, _ := b.lookup("HOME")
-	return bindingListReport{rows: rows, all: inv.has("all"), home: userHome}
+	slices.SortFunc(rows, func(a, b bindingPresence) int {
+		return strings.Compare(a.identity.CanonicalName, b.identity.CanonicalName)
+	})
+	return rows, nil
+}
+
+func inBindingListScope(entry bindingEntry, room *core.MeetingRoom, inv invocation) bool {
+	identity := entry.identity
+	if identity == nil || room != nil && !slices.Contains(room.MemberIDs, identity.ID) {
+		return false
+	}
+	if (inv.has("saved") && identity.Lifetime != core.LifetimeSaved) ||
+		(inv.has("temp") && identity.Lifetime != core.LifetimeTemporary) {
+		return false
+	}
+	return !inv.has("socket") || entry.binding == nil || entry.binding.Server.Socket == inv.options["socket"]
+}
+
+func (b bindingCLI) listPaneDetails(ctx context.Context, socket string) map[string]ports.PaneEvidence {
+	if b.host == nil {
+		return nil
+	}
+	panes, err := b.host.Panes(ctx, socket)
+	if err != nil {
+		return nil
+	}
+	details := make(map[string]ports.PaneEvidence, len(panes))
+	for _, pane := range panes {
+		details[pane.Pane.PaneID] = pane
+	}
+	return details
+}
+
+func (row listedBinding) paneDetails(inventory map[core.ServerEvidence]map[string]ports.PaneEvidence) *ports.PaneEvidence {
+	binding := row.entry.binding
+	if binding == nil || row.state != core.BindingActive {
+		return nil
+	}
+	pane, ok := inventory[binding.Server][binding.PaneID]
+	if !ok || pane.PID <= 0 || uint64(pane.PID) != binding.PanePID {
+		return nil
+	}
+	return &pane
 }
 
 type bindingListReport struct {
@@ -304,21 +629,17 @@ func (r bindingListReport) Human(w io.Writer) error {
 		}
 		return clistyle.WriteHint(w, term, flavor.Binary+" name <name>")
 	}
-	rows := slices.Clone(r.rows)
-	slices.SortFunc(rows, func(a, b bindingPresence) int {
-		return strings.Compare(a.identity.CanonicalName, b.identity.CanonicalName)
-	})
 	var sections []clistyle.ListSection
 	for _, lifetime := range []core.Lifetime{core.LifetimeSaved, core.LifetimeTemporary} {
 		table := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnName, clistyle.ColumnFixed, clistyle.ColumnDetail)
 		var offline []string
 		count := 0
-		for _, row := range rows {
+		for _, row := range r.rows {
 			if row.identity.Lifetime != lifetime {
 				continue
 			}
 			count++
-			if row.pane == nil && !r.all {
+			if row.pane == nil && row.resume == nil && !r.all {
 				offline = append(offline, string(row.identity.Name))
 				continue
 			}
@@ -338,8 +659,11 @@ func (r bindingListReport) Human(w io.Writer) error {
 func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 	mark := p.mark()
 	address, cwd := "-", ""
+	if p.address != nil && p.driver != nil {
+		_, id, _ := strings.Cut(*p.address, ":")
+		address = clistyle.Address(*p.driver, id)
+	}
 	if p.pane != nil {
-		address = clistyle.Address(p.binding.Server.Host, p.pane.ID)
 		cwd = clistyle.HomePath(p.pane.CWD, userHome)
 	}
 	cells := []clistyle.Cell{
@@ -348,9 +672,19 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 		{Text: address, Token: clistyle.TokenDim},
 		{Text: cwd},
 	}
-	if mark == clistyle.MarkIdle {
+	switch {
+	case p.resume != nil && p.resume.StaleAtMs != nil:
+		table.AddAction("stale", cells...)
+	case p.resume != nil && mark != clistyle.MarkRunning:
+		name := string(p.identity.Name)
+		word := core.CommandWord(name)
+		if strings.HasPrefix(name, "-") {
+			word = "-- " + word
+		}
+		table.AddAction(clistyle.MarkResumable.Symbol()+" "+flavor.Binary+" resume "+word, cells...)
+	case mark == clistyle.MarkIdle:
 		table.AddAction("shell", cells...)
-	} else {
+	default:
 		table.AddRow(cells...)
 	}
 }
@@ -376,7 +710,14 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 	if entry.identity == nil {
 		return identityMissing(target)
 	}
-	row := b.presence(ctx, entry)
+	rows, err := b.listRows(ctx, invocation{}, nil, []bindingEntry{entry})
+	if err != nil {
+		return bindingRejected(err)
+	}
+	if len(rows) == 0 {
+		return identityMissing(target)
+	}
+	row := rows[0]
 	return bindingReport{document: struct {
 		Target   string                 `json:"target"`
 		Identity identityDocument       `json:"identity"`
@@ -387,6 +728,10 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 		Driver   *string                `json:"driver"`
 	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver},
 		render: row.writeDetail}
+}
+
+func rememberedDisplayFailure() *output.Failure {
+	return bindingFailure("IDENTITY_ERROR", "Could not read remembered sessions.", 1)
 }
 
 func (p bindingPresence) mark() clistyle.Mark {

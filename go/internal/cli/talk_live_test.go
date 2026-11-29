@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -49,7 +50,15 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 	const attemptID = "22222222-0000-4000-8000-000000000000"
 	const receipt = "v2_AAAAAAAAAAAAAAAAAAAAAA"
 	const message = "exact payload"
-	for _, uncertain := range []bool{false, true} {
+	for _, tc := range []struct {
+		pasteUncertain bool
+		claude         channel.SendOutcome
+	}{
+		{claude: channel.SendUnsupported},
+		{pasteUncertain: true, claude: channel.SendUnsupported},
+		{claude: channel.SendUnacknowledged},
+		{claude: channel.SendDenied},
+	} {
 		var actions []string
 		checkID := func(id core.AttemptID) {
 			t.Helper()
@@ -86,7 +95,7 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 						len(in.Submit) != 1 || in.Submit[0].Key != "Enter" {
 						t.Fatalf("unexpected delivery frame or target: %+v, %+v", target, in)
 					}
-					if uncertain {
+					if tc.pasteUncertain {
 						return ports.DeliveryUncertain, errors.New("private transport detail")
 					}
 					return ports.DeliveryDelivered, nil
@@ -109,8 +118,11 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 					checkID(id)
 					actions = append(actions, "settle")
 					want := core.SettlementSent
-					if uncertain {
+					switch {
+					case tc.pasteUncertain || tc.claude == channel.SendUnacknowledged:
 						want = core.SettlementUncertain
+					case tc.claude == channel.SendDenied:
+						want = core.SettlementDefinitelyFailed
 					}
 					if got != want {
 						t.Fatalf("settlement = %v, want %v", got, want)
@@ -133,21 +145,41 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 				},
 			},
 		}
+		if tc.claude != channel.SendUnsupported {
+			app.live.claudeSend = func(_ context.Context, _ home.Root, target delivery.PasteTarget, frame string) channel.SendResult {
+				actions = append(actions, "claude")
+				if target.Pane != pane || !reflect.DeepEqual(target.Binding, &binding) ||
+					!strings.Contains(frame, flavor.Binary+" reply "+requestID+" --receipt "+receipt) {
+					t.Fatalf("wrong exact channel target or receipt frame: %+v %q", target, frame)
+				}
+				return channel.SendResult{Outcome: tc.claude, Fault: channel.ChannelNotReady}
+			}
+		}
 		result := app.liveTalk(t.Context(), talkPlan{root: home.Root{Dir: "/fixture"}, target: "worker", message: message, timeout: time.Second, poll: time.Second},
 			*recipient, binding, core.PrepareRequest{
 				Kind: core.RequestKindRequest, Message: message, Wait: true,
 				Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient.ID},
 			}, "a<b")
 		want := []string{"prepare", "begin", "probe", "deliver", "settle"}
-		if uncertain {
+		if tc.claude != channel.SendUnsupported {
+			want = []string{"prepare", "begin", "claude", "settle"}
+		}
+		switch {
+		case tc.claude == channel.SendDenied:
+			failure, ok := result.(*output.Failure)
+			if !ok || failure.Code != "CHANNEL_NOT_READY" || failure.Request.DeliveryState != "not_delivered" {
+				t.Fatalf("denied channel result: %+v", result)
+			}
+		case tc.pasteUncertain:
 			failure, ok := result.(*output.Failure)
 			if !ok || failure.Code != "DELIVERY_UNCERTAIN" || failure.Request.DeliveryState != "uncertain" {
 				t.Fatalf("uncertain result: %+v", result)
 			}
-		} else {
+		default:
 			want = append(want, "read")
 			done, ok := result.(talkReport)
-			if !ok || done.Status != "completed" || done.Pane != pane.PaneID || done.Response == nil || *done.Response != "done" {
+			if !ok || done.Status != "completed" || done.Pane != pane.PaneID || done.Response == nil || *done.Response != "done" ||
+				(done.DeliveryState == "uncertain") != (tc.claude == channel.SendUnacknowledged) {
 				t.Fatalf("completed result: %+v", result)
 			}
 		}

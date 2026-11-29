@@ -154,6 +154,9 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "__hook":
 		return publish(stdout, stderr, app.runHook(ctx, root, invocation), invocation.json)
 	case "__channel-server":
+		if invocation.operands[0] == "claude" {
+			return app.serveClaudeChannel(ctx, root, invocation.operands, stdout)
+		}
 		return app.runChannelServer(ctx, root, invocation, stdout)
 	case "__digest-hook":
 		return app.runDigestHook(ctx, root, invocation, stdout)

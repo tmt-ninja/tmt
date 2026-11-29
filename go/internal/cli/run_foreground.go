@@ -48,7 +48,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		return publish(stdout, stderr, bindingUnverified(), false)
 	}
 
-	command, intent, hooksInstalled, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, true, plan.resume)
+	command, intent, hooksInstalled, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
 	if err != nil || intent == nil {
 		var typed *core.RequestFailure
 		if errors.As(err, &typed) && typed != nil {
@@ -61,6 +61,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		return publish(stdout, stderr, failure, false)
 	}
 	var lease *channel.CodexLaunchLease
+	var claudeLease *channel.ClaudeLease
 	var foreground core.ProcessIncarnation
 	var processSpawned, processReaped, launchStoreClosed bool
 	observer := runtime.Observer{Process: client.Process}
@@ -85,6 +86,23 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 				home.EnvHome + "=" + root.Dir, "TMT_EXECUTABLE=" + executable,
 			})
 		}
+	}
+	if plan.claudeChannel {
+		claudeLease, err = enrollClaudeLaunch(ctx, client.Process, root, entry, probe, intent, command)
+		if err != nil {
+			return publish(stdout, stderr, channelLaunchFailure(err), false)
+		}
+		defer func() {
+			if processSpawned && !processReaped {
+				return
+			}
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer cancel()
+			if err := claudeLease.Withdraw(cleanup); err != nil {
+				_ = warn(stderr, "could not clean up the Claude message channel; inspect before retrying")
+			}
+		}()
+		command = claudeLease.Command()
 	}
 	var npmLauncher *codex.NpmLauncher
 	var inspectionErr error
@@ -112,10 +130,13 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	defer cancel()
 	// Capture the exact owned child before Wait can reap it. An early
 	// resume exit uses this evidence for pending settlement, not delivery.
-	directChannel := lease != nil && npmLauncher == nil && inspectionErr == nil
+	directChannel := (lease != nil || claudeLease != nil) && npmLauncher == nil && inspectionErr == nil
+	freshPlain := intent.Resume == nil && lease == nil && claudeLease == nil &&
+		(intent.Driver == core.DriverClaude || intent.Driver == core.DriverCodex)
+	plainDirect := freshPlain && npmLauncher == nil && inspectionErr == nil
 	var owned runtime.Observation
 	var ownedForeground core.ProcessIncarnation
-	if directChannel || intent.Resume != nil && npmLauncher == nil && inspectionErr == nil {
+	if directChannel || plainDirect || intent.Resume != nil && npmLauncher == nil && inspectionErr == nil {
 		owned, _ = observer.ObserveOwnedChild(startup, child.Process)
 		if owned.Incarnation.Valid() && owned.Incarnation.PID == child.Process.Pid {
 			ownedForeground = core.ProcessIncarnation{PID: uint64(owned.Incarnation.PID), StartIdentity: owned.Incarnation.Start}
@@ -126,7 +147,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- child.Wait() }()
-	if lease != nil {
+	if lease != nil || claudeLease != nil {
 		defer func() {
 			processReaped = child.ProcessState != nil && foreground.PID != 0 &&
 				reapedForegroundGone(ctx, foreground, child.Process.Pid, observer.Observe)
@@ -174,6 +195,13 @@ observeLaunch:
 					break
 				}
 			}
+			if claudeLease != nil {
+				admitCtx = ctx
+				if err := claudeLease.ForegroundStarted(ctx, main); err != nil {
+					_ = warn(stderr, "could not prove the Claude message-channel foreground; automatic delivery is not established")
+					break
+				}
+			}
 			admitted, err = app.admitHookLaunchWithChannel(admitCtx, root, intent, main, thread, plan.channelChoice)
 			if plan.resume != nil && admitted == nil {
 				admissionFailure = resumeAdmissionFailure(err)
@@ -190,12 +218,12 @@ observeLaunch:
 	}
 	cancel()
 	tick.Stop()
-	if lease != nil && admitted != nil {
+	if (lease != nil || claudeLease != nil) && admitted != nil {
 		if plan.closeStore != nil {
 			err = plan.closeStore()
 			launchStoreClosed = true
 		}
-		if err == nil {
+		if lease != nil && err == nil {
 			ready, stop := context.WithTimeout(ctx, 5*time.Second)
 			var fresh core.EndpointProbe
 			fresh, err = client.ProbeBinding(ready, pane)
@@ -205,7 +233,7 @@ observeLaunch:
 			stop()
 		}
 		if err != nil {
-			_ = warn(stderr, "could not publish Codex message-channel readiness; inspect before retrying")
+			_ = warn(stderr, "could not finish message-channel admission; inspect before retrying")
 		}
 	}
 	if !waitDone {
@@ -214,7 +242,13 @@ observeLaunch:
 		}
 		waited = <-exited
 	}
-	if status, verified := exactResumeWaitStatus(child.ProcessState, waited); intent.Resume != nil && verified {
+	status, verified := exactResumeWaitStatus(child.ProcessState, waited)
+	if plainDirect && admitted == nil && verified {
+		if err := settleFreshReapedLaunch(ctx, store, *intent, ownedForeground, child.Process.Pid); err != nil {
+			_ = warn(stderr, "could not record the reaped launch; inspect identity status before retrying")
+		}
+	}
+	if intent.Resume != nil && verified {
 		markedStale, settleErr := finishResumeState(ctx, root, store, launchStoreClosed, *intent, admitted, ownedForeground,
 			child.Process.Pid, status, hooksInstalled, observer.Observe)
 		if settleErr != nil {
@@ -257,6 +291,24 @@ func exactResumeWaitStatus(state *os.ProcessState, waited error) (uint32, bool) 
 		}
 	}
 	return 0, false
+}
+
+func settleFreshReapedLaunch(ctx context.Context, store ports.Store, intent hookLaunchIntent,
+	owned core.ProcessIncarnation, childPID int,
+) error {
+	if childPID <= 0 || owned.PID != uint64(childPID) || owned.StartIdentity == "" {
+		return nil
+	}
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	return store.Write(finish, func(tx ports.StoreTx) error {
+		plain := false
+		_, err := tx.Bindings().AdmitLaunch(ports.LaunchAdmission{
+			Intent: intent, Runtime: owned, ObservedAtMs: uint64(wallClock{}.NowMs()),
+			Channel: &plain, AlreadyExited: true,
+		})
+		return err
+	})
 }
 
 func finishResumeState(ctx context.Context, root home.Root, store ports.Store, closed bool, intent hookLaunchIntent,
