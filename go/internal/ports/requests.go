@@ -11,6 +11,11 @@ type IncomingXObserver interface {
 	IncomingXWatermark(ctx context.Context, identity core.IdentityID, roomID *core.RoomID) (uint64, error)
 }
 
+// ExchangeFlowReader observes counts and sizes without loading bodies or names.
+type ExchangeFlowReader interface {
+	ReadExchangeFlow(context.Context, uint64) (core.ExchangeFlowReport, error)
+}
+
 // RequestService is the durable request boundary for CLI. Each mutation owns
 // its transaction; host delivery and observer waits happen between calls.
 type RequestService interface {

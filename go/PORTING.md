@@ -65,7 +65,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestRequestFlowAcknowledgesOnlyNewRetainedRevisions` and
     `TestRequestFlowFailureRollsBackPreparationAndFinal`. Flow now records
     body-free aggregates from prepare, final, result and acknowledgement.
-    Reporting remains open with CLI-21. Physical retention stays under GO1-05.
+    Physical retention stays under GO1-05.
+  - Native `request/flow.rs` rebucketing and stored order plus
+    `exchange_flow_keeps_recorded_uuids_unknown_participants_and_an_observation_cursor`
+    map to `TestRebucketExchangeFlowUsesNativeAnchorsAndOrder`,
+    `TestRebucketExchangeFlowRefusesUnsafeTotalsAndInvalidWidths`, and
+    `TestReadExchangeFlowKeepsNativeOrderingWindowAndUnknownIDs`. The read
+    returns aggregate evidence only. CLI-21 owns projection and durations.
 - [x] GO1-12: Partial usage totals for unmeasured wake turns.
   - Native `consumption_history/passthrough_tests.rs::wake_ended_boundary_fences_newer_turns_and_closes_unreadable_or_unconsented_stops_unmeasured`
     maps the older-boundary refusal and unmeasured Stop to

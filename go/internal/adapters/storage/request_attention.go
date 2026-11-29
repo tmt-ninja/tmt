@@ -360,7 +360,7 @@ func (s *RequestService) AckX(ctx context.Context, identity core.IdentityID, dir
 		if attempt.Originator.IdentityID == nil || *attempt.Originator.IdentityID != identity {
 			other = attempt.Originator.IdentityID
 		}
-		if err := recordExchangeFlow(r, &identity, other, flowAck, 0, now); err != nil {
+		if err := recordExchangeFlow(r, &identity, other, core.ExchangeFlowAck, 0, now); err != nil {
 			return err
 		}
 		result.Changed = true

@@ -124,7 +124,7 @@ func storeFinal(r records, attempt core.RequestAttempt, body string, now uint64)
 		}
 		return core.FinalResponse{}, requestState()
 	}
-	if err := recordExchangeFlow(r, attempt.Recipient, attempt.Originator.IdentityID, flowReply, final.BodyBytes, now); err != nil {
+	if err := recordExchangeFlow(r, attempt.Recipient, attempt.Originator.IdentityID, core.ExchangeFlowReply, final.BodyBytes, now); err != nil {
 		return core.FinalResponse{}, err
 	}
 	if attempt.Originator.IdentityID != nil {
@@ -168,9 +168,9 @@ func (s *RequestService) selectResult(ctx context.Context, id core.RequestID, ex
 			return err
 		}
 		if attempt == nil {
-			return recordExchangeFlow(r, nil, nil, flowResult, 0, now)
+			return recordExchangeFlow(r, nil, nil, core.ExchangeFlowResult, 0, now)
 		}
-		return recordExchangeFlow(r, attempt.Recipient, attempt.Originator.IdentityID, flowResult, 0, now)
+		return recordExchangeFlow(r, attempt.Recipient, attempt.Originator.IdentityID, core.ExchangeFlowResult, 0, now)
 	})
 	if err != nil {
 		return "", core.ResponseLookup{}, err
