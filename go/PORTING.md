@@ -567,7 +567,6 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [x] `CLI-28` Return the native shell status for a signaled foreground. The Ctrl-C status 130 and lease cleanup assertions in `typescript/test/e2e/codex-channel.e2e.test.ts` are covered by `TestFreshCodexOptInGetsOneDurableChannelReply` with the shared private fake.
 - [ ] `CLI-29` Complete lifecycle callback activity, provider context and Digest continuation.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
-- [ ] `CLI-31` Compose `mcp` with a pinned saved identity and canonical exchange and dispatch owners.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
 - [ ] `CLI-33` Compose `orch` jobs, plans, previews, lead and route mutations, retained talks and focus with go-4.
 - [ ] `CLI-34` Compose `workspace` save, inspect, listing, restore and removal with go-4.
@@ -634,6 +633,7 @@ unmodified TypeScript harness. Dispatch-only CI run `46152837311` passed
 case in `typescript/test/native/digest-delivery.test.ts` passed separately against
 both runtimes after receiving sync was added.
 
+- [ ] `CLI-31` (moved from go-3) Compose `mcp` with a pinned saved identity and canonical exchange and dispatch owners.
 - [ ] Finish local API v1 operation admission, response parity, lazy schema fencing,
   lifecycle delivery, and CLI composition. Qualify MCP identity pinning and all
   eight tool calls against real Go request services.

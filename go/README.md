@@ -22,7 +22,7 @@ The plan, ownership and open questions are on #6938.
 | `internal/core`, `internal/adapters/storage`, `test/storagetest` | go-1 |
 | `internal/sys`, `internal/invoke`, `internal/clistyle`, `internal/vt100`, `internal/adapters/{process,tmux,host,pty,delivery,runtime,interrupt,verifiedstop,drivers,channel}`, `test/fixtures`; mandates `cli/run_claude_channel*.go`, `tui/comp_terminal*.go` | go-2 |
 | `internal/cli`, `internal/output` | go-3 |
-| `internal/adapters/{install,skills,release,config,api,mcp,framedstdio,exthooks,extcmd,tick,digest,orchestration,workspace}`, `test/e2e`; CLI mandates `cli/{api,extcmd,orch,workspace,tick,setup,uninstall}_*.go`; mandates `adapters/tmux/workspace_{sessions,capture,restore}*.go`, `adapters/pty/workspace_member*.go` (read-only) | go-4 |
+| `internal/adapters/{install,skills,release,config,api,mcp,framedstdio,exthooks,extcmd,tick,digest,orchestration,workspace}`, `test/e2e`; CLI mandates `cli/{api,extcmd,orch,workspace,tick,setup,uninstall,mcp}_*.go` (plus the one `mcp` dispatch case); mandates `adapters/tmux/workspace_{sessions,capture,restore}*.go`, `adapters/pty/workspace_member*.go` (read-only) | go-4 |
 | `internal/jobcalendar`, `internal/hostgrammar`, `internal/driverprotocol`, `internal/ptyprotocol`, `internal/tuicomponents`, `internal/tui` | lead (ported by core-agy, returned to Core) |
 
 `internal/archtest` enforces: core imports only the standard library and `golang.org/x/text`, with no I/O;
