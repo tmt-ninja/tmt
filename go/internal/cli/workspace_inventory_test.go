@@ -43,6 +43,20 @@ func TestWorkspaceExplicitInventoryDoesNotCreateRoot(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &failure); err != nil || failure.Error.Code != "USAGE_ERROR" {
 		t.Fatalf("relative socket refusal: %s, %v", out, err)
 	}
+	for _, test := range []struct {
+		selector []string
+		code     string
+		exit     int
+	}{
+		{nil, "WORKSPACE_PLAN_UNAVAILABLE", 1},
+		{[]string{"missing"}, "WORKSPACE_SNAPSHOT_NOT_FOUND", 3},
+	} {
+		args := append([]string{"workspace", "show", "--socket", socket, "--json"}, test.selector...)
+		out := call(test.exit, args...)
+		if err := json.Unmarshal(out.Bytes(), &failure); err != nil || failure.Error.Code != test.code {
+			t.Fatalf("missing snapshot refusal = %s, %v; want %s", out, err, test.code)
+		}
+	}
 	for _, path := range []string{root, socket} {
 		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("workspace inventory created %q: %v", path, err)

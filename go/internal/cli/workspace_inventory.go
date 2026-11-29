@@ -14,8 +14,12 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-func registerWorkspaceInventoryGrammar() {
-	list := grammar.child("workspace").child("ls")
+func registerWorkspaceGrammar() {
+	command := grammar.child("workspace")
+	show := command.child("show")
+	show.options = []string{"socket"}
+	show.operands = []operandSpec{optional("snapshot")}
+	list := command.child("ls")
 	list.aliases = []string{"list"}
 	list.options = []string{"socket"}
 }

@@ -674,8 +674,15 @@ both runtimes after receiving sync was added.
   `TestWorkspaceCodecRoundTripsMainRustPublication` checks bytes produced by
   main Rust against Go on separate private roots and compares the inventories.
   Explicit-socket `workspace ls` lists committed generations and sorted manual
-  snapshots without initializing storage. Built-in and implicit inventory,
-  CLI preview, publication and restore remain open.
+  snapshots without initializing storage. Explicit-socket `workspace show` reads
+  one acquired document and current identity evidence, and distinguishes missing
+  sockets from unavailable session inventories. `TestWorkspacePreviewUsesExactCurrentIdentityAndRememberedSession`
+  maps to `pane_states_use_exact_current_uuid_and_preferences_never_old_annotations`.
+  The saved layout tests reuse native tmux 3.8 producer bytes and the native
+  checksum, float projection, metadata and geometry refusals. The private
+  main-Rust publication test compares the CLI preview JSON, human detail and
+  absence of newly created database sidecars. Built-in and implicit preview and
+  inventory, publication and restore remain open.
 - [ ] Port Go guide reference topics in native order. Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.

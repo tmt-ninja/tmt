@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	gocli "github.com/tmt-ninja/tmt/go/internal/cli"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -158,5 +160,72 @@ func TestWorkspaceCodecRoundTripsMainRustPublication(t *testing.T) {
 	goList, err := workspace.Inventory(rustRoot, server.Socket)
 	if err != nil || !reflect.DeepEqual(goList, listing.Snapshots) {
 		t.Fatalf("Go inventory differs from native: %v\nnative: %s\nGo: %+v", err, raw, goList)
+	}
+
+	// Use the native-published generation and its exact saved UUID in two
+	// private roots. Copy the closed SQLite fixture under the Go flavor name.
+	copyFile := func(source, destination string) {
+		t.Helper()
+		body, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(destination, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyFile(filepath.Join(rustStore, "saved-alpha.json"), filepath.Join(store, "saved-alpha.json"))
+	copyFile(filepath.Join(rustRoot.Dir, "tmt.db"), filepath.Join(goRoot.Dir, home.DatabaseName))
+	t.Setenv(flavor.EnvHome, goRoot.Dir)
+	runGo := func(args ...string) []byte {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if status := gocli.Main(args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+			t.Fatalf("Go %v: exit %d\n%s\n%s", args, status, stdout.Bytes(), stderr.Bytes())
+		}
+		return stdout.Bytes()
+	}
+	show := []string{"workspace", "show", "--socket", server.Socket, "alpha", "--json"}
+	verifyPreview := func(wantAction string) {
+		t.Helper()
+		nativeJSON, goJSON := call("", show...), runGo(show...)
+		var nativePreview, goPreview map[string]any
+		if err := json.Unmarshal(nativeJSON, &nativePreview); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(goJSON, &goPreview); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(goPreview, nativePreview) {
+			t.Fatalf("preview differs\nnative: %s\nGo: %s", nativeJSON, goJSON)
+		}
+		session := goPreview["sessions"].([]any)[0].(map[string]any)
+		pane := goPreview["panes"].([]any)[0].(map[string]any)
+		identity := pane["identity"].(map[string]any)
+		if session["action"] != wantAction || pane["action"] != "no_remembered_session" || identity["name"] != "CodecWorker" {
+			t.Fatalf("invalid preview evidence: %s", goJSON)
+		}
+	}
+	verifyPreview("name_in_use")
+	server.Run("kill-server")
+	// An exited tmux can leave a socket pathname behind. Remove only the
+	// exact private fixture entry to model a definitely absent socket.
+	if err := os.Remove(server.Socket); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	verifyPreview("create")
+	nativeText := call("", show[:len(show)-1]...)
+	goText := runGo(show[:len(show)-1]...)
+	// A second boundary cannot hide a difference in topology or content.
+	nativeBody, goBody := bytes.SplitN(nativeText, []byte{'\n'}, 2), bytes.SplitN(goText, []byte{'\n'}, 2)
+	head := []byte("Workspace on " + server.Socket + " (captured ")
+	if len(nativeBody) != 2 || len(goBody) != 2 || !bytes.HasPrefix(nativeBody[0], head) ||
+		!bytes.HasPrefix(goBody[0], head) || !bytes.Equal(nativeBody[1], goBody[1]) {
+		t.Fatalf("human preview differs\nnative: %s\nGo: %s", nativeText, goText)
+	}
+	for _, sidecar := range []string{"-wal", "-shm"} {
+		if _, err := os.Lstat(filepath.Join(goRoot.Dir, home.DatabaseName+sidecar)); !os.IsNotExist(err) {
+			t.Fatalf("preview created a fixture database sidecar %s: %v", sidecar, err)
+		}
 	}
 }
