@@ -49,7 +49,50 @@ func OpenTerminal(ctx context.Context, root home.Root, identity core.Identity, b
 	if server.Socket != path || len(path) > 100 {
 		return nil, ErrTerminalUnverified
 	}
-	if !privateTerminalPath(dir, os.ModeDir) || !privateTerminalPath(path, os.ModeSocket) {
+	client, err := dialMember(ctx, path, server.PID)
+	if err != nil {
+		return nil, err
+	}
+	socket := client.socket
+	accepted := false
+	defer func() {
+		if !accepted {
+			_ = client.Close()
+		}
+	}()
+	if err := client.withDeadline(ctx, func() error {
+		if err := client.hello(); err != nil {
+			return err
+		}
+		request := ptyprotocol.Control{Tag: ptyprotocol.ControlInspect}
+		if err := client.send(ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientControl, Control: &request}); err != nil {
+			return err
+		}
+		for {
+			answer, err := client.receive()
+			if err != nil {
+				return err
+			}
+			switch answer.Tag {
+			case ptyprotocol.ServerOutput, ptyprotocol.ServerResized, ptyprotocol.ServerExited:
+				continue
+			case ptyprotocol.ServerControl:
+				if answer.Control != nil {
+					return verifyTerminal(ctx, identity, binding, *answer.Control)
+				}
+			}
+			return ErrTerminalUnverified
+		}
+	}); err != nil || socket.SetDeadline(time.Time{}) != nil {
+		return nil, ErrTerminalUnverified
+	}
+	accepted = true
+	return client, nil
+}
+
+// dialMember pins a verified peer on the selected root socket.
+func dialMember(ctx context.Context, path string, supervisorPID uint64) (*TerminalConnection, error) {
+	if !privateTerminalPath(filepath.Dir(path), os.ModeDir) || !privateTerminalPath(path, os.ModeSocket) {
 		return nil, ErrTerminalUnverified
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
@@ -57,55 +100,37 @@ func OpenTerminal(ctx context.Context, root home.Root, identity core.Identity, b
 		return nil, ErrTerminalUnverified
 	}
 	socket := conn.(*net.UnixConn)
-	client := &TerminalConnection{socket: socket, decoder: ptyprotocol.NewDecoder()}
-	accepted := false
-	defer func() {
-		if !accepted {
-			_ = client.Close()
-		}
-	}()
 	uid, pid, err := sys.UnixPeer(socket)
-	if err != nil || uid != uint32(os.Geteuid()) || uint64(pid) != server.PID {
+	if err != nil || uid != uint32(os.Geteuid()) || uint64(pid) != supervisorPID {
+		_ = socket.Close()
 		return nil, ErrTerminalUnverified
 	}
-	deadline, _ := ctx.Deadline()
-	if err := socket.SetDeadline(deadline); err != nil {
-		return nil, err
+	return &TerminalConnection{socket: socket, decoder: ptyprotocol.NewDecoder()}, nil
+}
+
+func (c *TerminalConnection) hello() error {
+	if err := c.send(ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientHello, Version: ptyprotocol.Version}); err != nil {
+		return ErrTerminalUnverified
 	}
-	wake := context.AfterFunc(ctx, func() { _ = socket.SetDeadline(time.Now()) })
-	defer wake()
-	if err := client.send(ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientHello, Version: ptyprotocol.Version}); err != nil {
-		return nil, err
-	}
-	answer, err := client.receive()
+	answer, err := c.receive()
 	if err != nil || answer.Tag != ptyprotocol.ServerWelcome || answer.Version != ptyprotocol.Version {
-		return nil, ErrTerminalUnverified
+		return ErrTerminalUnverified
 	}
-	if err := client.send(ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientControl, Control: &ptyprotocol.Control{Tag: ptyprotocol.ControlInspect}}); err != nil {
-		return nil, err
+	return nil
+}
+
+func (c *TerminalConnection) withDeadline(ctx context.Context, operation func() error) error {
+	deadline, _ := ctx.Deadline()
+	socket := c.socket
+	if err := socket.SetDeadline(deadline); err != nil {
+		return err
 	}
-	for {
-		answer, err = client.receive()
-		if err != nil || ctx.Err() != nil {
-			return nil, ErrTerminalUnverified
-		}
-		switch answer.Tag {
-		case ptyprotocol.ServerOutput, ptyprotocol.ServerResized, ptyprotocol.ServerExited:
-			continue
-		case ptyprotocol.ServerControl:
-			if answer.Control == nil || verifyTerminal(ctx, identity, binding, *answer.Control) != nil {
-				return nil, ErrTerminalUnverified
-			}
-		default:
-			return nil, ErrTerminalUnverified
-		}
-		break
+	stop := context.AfterFunc(ctx, func() { _ = socket.SetDeadline(time.Now()) })
+	err := operation()
+	if !stop() || ctx.Err() != nil {
+		return ctx.Err()
 	}
-	if ctx.Err() != nil || socket.SetDeadline(time.Time{}) != nil {
-		return nil, ErrTerminalUnverified
-	}
-	accepted = true
-	return client, nil
+	return err
 }
 
 func validMember(id string) bool {
