@@ -996,16 +996,22 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     one-TERM path and exact retirement writer. Stop rechecks remembered
     coordinates and host evidence at the writer and preserves the native
     signalled flag on refusals. An intentional built-in stop advances an
-    existing protected recovery baseline. Run
+    existing protected recovery baseline via the production path mirrored
+    from native `workspace::forget_builtin_member`. Run
     `go/internal/adapters/api/testdata/native_identity_action_wire.py`
     with the main-derived Rust and nativecompat Go binaries. It checks
     refusal before effects, exactly one private TERM, kept-pane rendering,
     stale previews, shared-runtime refusal and removal replay.
     Auxiliary terminal cleanup and the resulting `terminalsLeft` in
     stop/remove depend on the unported auxiliary supervisor below.
-    The `identityHooks.register`, `identityHooks.pending`,
-    `identityHooks.attempt` and `identityHooks.ack` retirement lifecycle
-    operations are missing for the Ops cron companion.
+    `identityHooks.register`, `identityHooks.pending`,
+    `identityHooks.attempt` and `identityHooks.ack` share the retirement
+    writer and exact consumer, identity UUID and reference coordinates.
+    The unchanged native consumer-scope case is in the parity manifest.
+    Run `go/internal/adapters/api/testdata/native_identity_hooks_wire.py`
+    with the main-derived Rust and nativecompat Go binaries to compare
+    page order and total, retirement promotion, fault responses, and
+    no-write reads and replays.
   - **Conversation and unread API.** Handoff: `responses.recent`, `requests.show`,
     kept replies, forms and dispatch creation are wired. Native
     `requests/history.rs` backs recipient and room history, originator results
