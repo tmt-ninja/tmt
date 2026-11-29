@@ -202,7 +202,7 @@ func TestPrivateSocketLaunchCaptureAndDeliver(t *testing.T) {
 			t.Fatalf("launch pane %v not found in evidence: %+v", pane, panes)
 		}
 		got := panes[index]
-		if got.Session != "t" || got.Window != "1" || got.PID <= 0 ||
+		if got.Session != "t" || got.Window != "1" || got.PaneIndex != "0" || got.PID <= 0 ||
 			got.CurrentDir != physicalDir || !got.Active ||
 			!slices.Contains([]string{"sh", "dash", "bash"}, got.Command) {
 			t.Fatalf("launch evidence after fixture readiness: %+v", got)
@@ -226,6 +226,30 @@ func TestPrivateSocketLaunchCaptureAndDeliver(t *testing.T) {
 	}
 	if len(linked) != 3 {
 		t.Fatalf("linked pane counted more than once: %+v", linked)
+	}
+}
+
+func TestPanesKeepsAttachedLinkedRowLocationTogether(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "fixture.sock")
+	row := func(session, window, attached, index string) string {
+		return strings.Join([]string{socket, "%7", session, window, "sh", "42", "/cwd", "1", attached, index}, "\t") + "\n"
+	}
+	for _, tc := range []struct{ index, want string }{{"7", "7"}, {"unknown", ""}} {
+		t.Run(tc.index, func(t *testing.T) {
+			calls := 0
+			client := Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				calls++
+				if len(spec.Args) != 7 || spec.Args[3] != "list-panes" || !strings.Contains(spec.Args[6], "#{pane_index}") {
+					t.Fatalf("pane inventory args = %q", spec.Args)
+				}
+				return ports.Bounded{Stdout: []byte(row("detached", "1", "0", "2") + row("attached", "4", "1", tc.index))}, nil
+			})}
+			panes, err := client.Panes(t.Context(), socket)
+			if err != nil || calls != 1 || len(panes) != 1 || panes[0].Session != "attached" ||
+				panes[0].Window != "4" || panes[0].PaneIndex != tc.want {
+				t.Fatalf("attached row location = %+v, %v (%d reads)", panes, err, calls)
+			}
+		})
 	}
 }
 

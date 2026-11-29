@@ -18,7 +18,7 @@ const captureMaxBytes = 4 * 1024 * 1024
 func (c Client) Panes(ctx context.Context, server string) ([]ports.PaneEvidence, error) {
 	format := fields(
 		"socket_path", "pane_id", "session_name", "window_index", "pane_current_command",
-		"pane_pid", "pane_current_path", "pane_active", "session_attached",
+		"pane_pid", "pane_current_path", "pane_active", "session_attached", "pane_index",
 	)
 	output, err := c.run(ctx, server, evidenceMaxBytes, nil, "list-panes", "-a", "-F", format)
 	if err != nil {
@@ -32,7 +32,7 @@ func (c Client) Panes(ctx context.Context, server string) ([]ports.PaneEvidence,
 	byID := make(map[string]linkedPane)
 	panes := make([]ports.PaneEvidence, 0)
 	for row := range strings.SplitSeq(strings.TrimSuffix(output, "\n"), "\n") {
-		values, ok := decodeRow(row, 9)
+		values, ok := decodeRow(row, 10)
 		if !ok || values[0] != server || !validPane(values[1]) || !decimal(values[3]) ||
 			!decimal(values[5]) || !decimal(values[8]) {
 			return nil, errors.New("invalid tmux pane evidence")
@@ -41,9 +41,13 @@ func (c Client) Panes(ctx context.Context, server string) ([]ports.PaneEvidence,
 		if err != nil || pid < 1 || (values[7] != "0" && values[7] != "1") {
 			return nil, errors.New("invalid tmux pane evidence")
 		}
+		paneIndex := values[9]
+		if !decimal(paneIndex) {
+			paneIndex = ""
+		}
 		pane := ports.PaneEvidence{
 			Pane: ports.PaneRef{Server: server, PaneID: values[1]}, Session: values[2], Window: values[3],
-			Command: values[4], PID: int(pid), CurrentDir: values[6], Active: values[7] == "1",
+			PaneIndex: paneIndex, Command: values[4], PID: int(pid), CurrentDir: values[6], Active: values[7] == "1",
 		}
 		attached := strings.TrimLeft(values[8], "0") != ""
 		if previous, found := byID[pane.Pane.PaneID]; found {
