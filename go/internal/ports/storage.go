@@ -45,6 +45,8 @@ type BindingRepo interface {
 	Detach(expected core.Binding, observedAtMs uint64) (bool, error)
 	ObserveDigestPrompt(DigestPromptObservation) (bool, error)
 	CreateLaunchIntent(LaunchIntent) (bool, error)
+	BeginResumeLaunch(LaunchIntent) (*LaunchIntent, error)
+	SettleResumeLaunch(ResumeLaunchExit) (markedStale bool, err error)
 	AdmitLaunch(LaunchAdmission) (*core.Binding, error)
 	EndLaunch(LaunchEnd) (bool, error)
 	// CanClosePane checks the exact ended binding and outstanding launches in
@@ -109,6 +111,17 @@ type LaunchIntent struct {
 	CreatedAtMs uint64
 	ExpiresAtMs uint64
 	Resume      *core.ResumeExpectation
+}
+
+// ResumeLaunchExit carries an exact foreground incarnation reaped by the caller.
+type ResumeLaunchExit struct {
+	Intent         LaunchIntent
+	Runtime        core.ProcessIncarnation
+	ExitStatus     uint32
+	HooksInstalled bool
+	ObservedAtMs   uint64
+	// BeforeAdmission requires the owned foreground incarnation proved before Wait.
+	BeforeAdmission bool
 }
 
 // LaunchAdmission supplies live foreground runtime evidence obtained outside

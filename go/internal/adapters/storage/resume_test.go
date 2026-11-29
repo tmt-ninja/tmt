@@ -522,3 +522,167 @@ func TestReadRuntimeDisplayReturnsOnlyRecordedTypedEvidence(t *testing.T) {
 		t.Fatalf("retired session still projected: %+v", got)
 	}
 }
+
+func pendingResumeFixture(t *testing.T, store *Storage, ownerPID, created uint64) ports.LaunchIntent {
+	t.Helper()
+	current := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	intent := ports.LaunchIntent{
+		Expected: *current.PriorBinding, Driver: current.Selected.Driver,
+		Owner:       core.ProcessIncarnation{PID: ownerPID, StartIdentity: "resume-owner"},
+		CreatedAtMs: created, ExpiresAtMs: created + 500,
+		Resume: &core.ResumeExpectation{
+			IdentityID: bindingOwnerID, Driver: current.Selected.Driver,
+			ProviderSession: current.Selected.ProviderSession, Fence: current.Fence,
+		},
+	}
+	var successor *ports.LaunchIntent
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		var err error
+		successor, err = tx.Bindings().BeginResumeLaunch(intent)
+		return err
+	})
+	if successor == nil || successor.Resume.PendingAtMs == nil || *successor.Resume.PendingAtMs != created ||
+		successor.Resume.Fence == current.Fence || intent.Resume.PendingAtMs != nil {
+		t.Fatalf("pending resume successor = %+v", successor)
+	}
+	next := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	if next.Fence != successor.Resume.Fence || next.Selected.PendingAtMs == nil || *next.Selected.PendingAtMs != created ||
+		next.Selected.ProviderSession != current.Selected.ProviderSession {
+		t.Fatalf("pending resume snapshot = %+v", next.Selected)
+	}
+	return *successor
+}
+
+func settleResumeFixture(t *testing.T, store *Storage, exit ports.ResumeLaunchExit, wantStale, noWrite bool) {
+	t.Helper()
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		r := tx.(records)
+		var before, after int64
+		if err := r.one("SELECT total_changes()").Scan(&before); err != nil {
+			return err
+		}
+		stale, err := tx.Bindings().SettleResumeLaunch(exit)
+		requireBindingChange(t, stale, err, wantStale)
+		if err := r.one("SELECT total_changes()").Scan(&after); err != nil {
+			return err
+		}
+		if (before == after) != noWrite {
+			t.Fatalf("settlement wrote %d rows, want no-write=%t", after-before, noWrite)
+		}
+		return nil
+	})
+}
+
+func TestResumeSettlementUsesNativeWaitStatus(t *testing.T) {
+	parallelStorageFixture(t)
+	// run_command/resume.rs::failure_is_trustworthy and binding/session.rs::
+	// a_resume_goes_stale_only_when_no_start_confirmed_that_exact_session.
+	for _, tc := range []struct {
+		name   string
+		status uint32
+		hooks  bool
+		stale  bool
+		early  bool
+	}{
+		{"early exit 31", 31, true, true, true},
+		{"first failure", 1, true, true, false},
+		{"last nonsignal", 128, true, true, false},
+		{"clean", 0, true, false, false},
+		{"signal", 129, true, false, false},
+		{"no installed hook", 31, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := bindingFixture(t)
+			seedResumeFixture(t, store)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			intent := pendingResumeFixture(t, store, 601, 2500)
+			runtime := core.ProcessIncarnation{PID: 602, StartIdentity: "resume-child"}
+			if !tc.early {
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					got, err := tx.Bindings().AdmitLaunch(ports.LaunchAdmission{Intent: intent, Runtime: runtime, ObservedAtMs: 2600})
+					if err != nil || got == nil || got.Session.ProviderSessionID == nil || *got.Session.ProviderSessionID != savedResumeSession {
+						t.Fatalf("admitted exact resume: %+v, %v", got, err)
+					}
+					return nil
+				})
+			}
+			exit := ports.ResumeLaunchExit{Intent: intent, Runtime: runtime, ExitStatus: tc.status,
+				HooksInstalled: tc.hooks, ObservedAtMs: 2650, BeforeAdmission: tc.early}
+			settleResumeFixture(t, store, exit, tc.stale, false)
+			snapshot := resumeFixtureSnapshot(t, store, bindingOwnerID)
+			if snapshot.Selected.PendingAtMs != nil || (snapshot.Selected.StaleAtMs != nil) != tc.stale ||
+				tc.stale && *snapshot.Selected.StaleAtMs != exit.ObservedAtMs ||
+				tc.early && !matchBinding(snapshot.PriorBinding, &binding, false) {
+				t.Fatalf("settled resume = %+v, binding = %+v", snapshot.Selected, snapshot.PriorBinding)
+			}
+			settleResumeFixture(t, store, exit, false, true)
+		})
+	}
+}
+
+func TestResumeSettlementRefusesUnprovedSupersededAndConfirmedExit(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	seedResumeFixture(t, store)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	old := pendingResumeFixture(t, store, 601, 2500)
+	runtime := core.ProcessIncarnation{PID: 604, StartIdentity: "resume-child"}
+	exit := ports.ResumeLaunchExit{Intent: old, ExitStatus: 31, HooksInstalled: true, ObservedAtMs: 2700, BeforeAdmission: true}
+	settleResumeFixture(t, store, exit, false, true)
+
+	intent := pendingResumeFixture(t, store, 603, 2550)
+	exit.Runtime = runtime
+	settleResumeFixture(t, store, exit, false, true)
+	exit.Intent = intent
+	observation := ports.LaunchActivityObservation{Expected: binding, Owner: intent.Owner, Runtime: runtime,
+		ProviderSession: savedResumeSession, Transition: core.LaunchTransitionResumed, ObservedAtMs: 2590}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().ObserveLaunchActivity(observation)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	wrongRuntime := exit
+	wrongRuntime.Runtime.StartIdentity = "other-child"
+	settleResumeFixture(t, store, wrongRuntime, false, true)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().AdmitLaunch(ports.LaunchAdmission{Intent: intent, Runtime: runtime, ObservedAtMs: 2600})
+		if err != nil || got == nil {
+			t.Fatalf("confirmed admission = %+v, %v", got, err)
+		}
+		return nil
+	})
+	exit.BeforeAdmission = false
+	settleResumeFixture(t, store, exit, false, true)
+	selected := resumeFixtureSnapshot(t, store, bindingOwnerID).Selected
+	if selected.PendingAtMs != nil || selected.StaleAtMs != nil || selected.ProviderSession != savedResumeSession {
+		t.Fatalf("confirmed session changed = %+v", selected)
+	}
+}
+
+func TestLateClaudeStartupConfirmsExactPendingResume(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	seedResumeFixture(t, store)
+	publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	intent := pendingResumeFixture(t, store, 601, 2500)
+	runtime := core.ProcessIncarnation{PID: 602, StartIdentity: "resume-child"}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		repo := tx.Bindings()
+		binding, err := repo.AdmitLaunch(ports.LaunchAdmission{Intent: intent, Runtime: runtime, ObservedAtMs: 2600})
+		if err != nil || binding == nil {
+			t.Fatalf("admission = %+v, %v", binding, err)
+		}
+		observation := ports.LaunchActivityObservation{Expected: *binding, Owner: intent.Owner, Runtime: runtime,
+			ProviderSession: "another-session", Transition: core.LaunchTransitionResumed, ObservedAtMs: 2650}
+		ok, err := repo.ObserveLaunchActivity(observation)
+		requireBindingChange(t, ok, err, false)
+		observation.ProviderSession = savedResumeSession
+		ok, err = repo.ObserveLaunchActivity(observation)
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	got := resumeFixtureSnapshot(t, store, bindingOwnerID).Selected
+	if got.PendingAtMs != nil || got.StaleAtMs != nil || got.ProviderSession != savedResumeSession {
+		t.Fatalf("late confirmation = %+v", got)
+	}
+}

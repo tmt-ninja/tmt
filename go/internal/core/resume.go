@@ -56,6 +56,7 @@ type ResumeExpectation struct {
 	Driver          DriverName
 	ProviderSession string
 	Fence           ResumeFence
+	PendingAtMs     *uint64
 }
 
 // RuntimeDisplay is stored session evidence. Callers establish live presence separately.

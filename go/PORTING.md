@@ -133,6 +133,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     and the session-preserving clear from the TypeScript recorded-wrapper fixture.
     CLI coverage is in `TestResumeNamedPresetAndForgetWithoutAHost` and
     `TestResumeForgetStorageDenialLeavesDatabaseBytes`.
+  - Pending and stale settlement maps `run_command/resume.rs::failure_is_trustworthy`
+    and `binding/session.rs::a_resume_goes_stale_only_when_no_start_confirmed_that_exact_session`
+    to `TestResumeSettlementUsesNativeWaitStatus`. The native replaced-launch
+    fence maps to `TestResumeSettlementRefusesUnprovedSupersededAndConfirmedExit`.
+    The run-harness early exit-31 assertion is covered at storage. CLI wiring
+    and the unchanged harness case still need verification.
 - [ ] GO1-16: Match native Gemini resume refusal and unregistered-session cleanup.
   - Native `drivers/gemini.rs` registers no runtime.
     `runtime/session_presence/tests.rs::first_party_drivers_look_only_in_their_own_private_tree`

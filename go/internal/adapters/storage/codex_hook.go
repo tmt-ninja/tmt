@@ -60,7 +60,7 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 		return false, err
 	}
 	if digest != launch.digest {
-		ok, err := r.matchingResumeObservation(binding.IdentityID, core.DriverCodex, event.Session, launch.digest)
+		ok, err := r.matchingResumeObservation(binding.IdentityID, core.DriverCodex, event.Mode, event.Session, launch.digest, launch.starts, !turnStart)
 		if err != nil || !ok {
 			return false, err
 		}

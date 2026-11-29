@@ -231,6 +231,134 @@ func (r bindingRows) ForgetResumeLaunch(expected core.Identity) error {
 	return err
 }
 
+func (r bindingRows) BeginResumeLaunch(intent ports.LaunchIntent) (*ports.LaunchIntent, error) {
+	if !validLaunchIntent(intent) || intent.Resume == nil || intent.Resume.PendingAtMs != nil {
+		return nil, nil
+	}
+	binding, err := r.FindByIdentity(intent.Expected.IdentityID)
+	if err != nil || !matchBinding(binding, &intent.Expected, false) || binding.Session.RuntimeState == "running" {
+		return nil, err
+	}
+	current, err := r.exactResumePreferences(intent)
+	if err != nil {
+		return nil, err
+	}
+	if err := resumeRefusalAllowingPending(current); err != nil {
+		return nil, err
+	}
+	// Distinct launches must never share the pending generation.
+	if current.Selected.PendingAtMs != nil && *current.Selected.PendingAtMs == intent.CreatedAtMs {
+		return nil, resumeDrift()
+	}
+	stored, err := r.findLaunchIntent(intent)
+	if err != nil || stored != nil && stored.expires > intent.CreatedAtMs {
+		return nil, err
+	}
+	var reused bool
+	err = r.one(`SELECT EXISTS(SELECT 1 FROM launch_observations
+		WHERE binding_id=? AND created_at_ms=?)`, binding.ID, intent.CreatedAtMs).Scan(&reused)
+	if err != nil {
+		return nil, err
+	}
+	if reused {
+		return nil, resumeDrift()
+	}
+	changed, err := affectedOne(r.exec(`UPDATE identity_session_preferences SET resume_pending_at_ms=?
+		WHERE identity_id=?`, intent.CreatedAtMs, binding.IdentityID))
+	if err := requiredMutation(changed, err, "remembered session changed while beginning resume"); err != nil {
+		return nil, err
+	}
+	next, err := r.readResumePreferences(current.Identity)
+	if err != nil {
+		return nil, err
+	}
+	expected := *intent.Resume
+	pendingAt := intent.CreatedAtMs
+	expected.Fence, expected.PendingAtMs = next.Fence, &pendingAt
+	intent.Resume = &expected
+	changed, err = r.insertLaunchIntent(intent, pendingResumeDigest(next.Fence))
+	if err := requiredMutation(changed, err, "resume intent was not created"); err != nil {
+		return nil, err
+	}
+	return &intent, nil
+}
+
+func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, error) {
+	intent := exit.Intent
+	resume := intent.Resume
+	if !validLaunchIntent(intent) || resume == nil || resume.PendingAtMs == nil ||
+		*resume.PendingAtMs != intent.CreatedAtMs || resume.IdentityID != intent.Expected.IdentityID ||
+		resume.Driver != intent.Driver || !safeTime(exit.Runtime.PID) ||
+		!validStart(exit.Runtime.StartIdentity) || exit.Runtime == intent.Owner ||
+		!safeTime(exit.ObservedAtMs) || exit.ObservedAtMs < intent.CreatedAtMs {
+		return false, nil
+	}
+	binding, err := r.FindByIdentity(resume.IdentityID)
+	if err != nil || binding == nil || binding.ID != intent.Expected.ID {
+		return false, err
+	}
+	stored, err := r.findLaunchIntent(intent)
+	if err != nil || stored == nil || !stored.matches(intent, pendingResumeDigest(resume.Fence)) {
+		return false, err
+	}
+	confirmed := false
+	session := binding.Session
+	if exit.BeforeAdmission {
+		if !matchBinding(binding, &intent.Expected, false) || session.RuntimeState == "running" ||
+			session.Runtime != nil && *session.Runtime == exit.Runtime {
+			return false, nil
+		}
+		switch stored.status {
+		case "intent":
+		case "pending":
+			if !matchesPendingLaunch(*stored, exit.Runtime) || *stored.session != resume.ProviderSession ||
+				*stored.observedAt > exit.ObservedAtMs {
+				return false, nil
+			}
+			confirmed = true
+		default:
+			return false, nil
+		}
+	} else if stored.status != "admitted" || session.LaunchOwner == nil || *session.LaunchOwner != intent.Owner ||
+		session.Runtime == nil || *session.Runtime != exit.Runtime || session.ProviderSessionID == nil ||
+		*session.ProviderSessionID != resume.ProviderSession {
+		return false, nil
+	}
+	current, err := r.ReadResume(binding.IdentityID)
+	if err != nil || current == nil {
+		return false, err
+	}
+	selected := current.Selected
+	if current.Fence != resume.Fence || selected == nil || selected.Driver != resume.Driver ||
+		selected.ProviderSession != resume.ProviderSession || selected.PendingAtMs == nil ||
+		*selected.PendingAtMs != *resume.PendingAtMs ||
+		confirmed && *stored.mode != string(selected.Mode) {
+		return false, nil
+	}
+	// Native failure_is_trustworthy uses the actual Wait status and launch hook evidence.
+	stale := !confirmed && exit.HooksInstalled && exit.ExitStatus > 0 && exit.ExitStatus <= 128
+	changed, err := affectedOne(r.exec(`UPDATE identity_session_preferences SET resume_pending_at_ms=NULL,
+		stale_at_ms=CASE WHEN ? THEN ? ELSE stale_at_ms END WHERE identity_id=?`,
+		stale, exit.ObservedAtMs, binding.IdentityID))
+	if err := requiredMutation(changed, err, "remembered session changed during resume settlement"); err != nil {
+		return false, err
+	}
+	return stale, nil
+}
+
+func pendingResumeDigest(fence core.ResumeFence) string {
+	digest := sha256.Sum256(append([]byte("tmt-pending-resume:"), fence.Digest[:]...))
+	return hex.EncodeToString(digest[:])
+}
+
+func resumeRefusalAllowingPending(snapshot *core.ResumeSnapshot) error {
+	copy := *snapshot
+	selected := *snapshot.Selected
+	selected.PendingAtMs = nil
+	copy.Selected = &selected
+	return currentResumeRefusal(&copy)
+}
+
 func (r bindingRows) launchIntentFingerprint(intent ports.LaunchIntent, binding core.Binding) (string, error) {
 	if intent.Resume == nil {
 		return launchPreferencesFingerprint(r.records, binding.ID)
@@ -240,6 +368,9 @@ func (r bindingRows) launchIntentFingerprint(intent ports.LaunchIntent, binding 
 	}
 	// A resume intent has a distinct persisted digest. Replaying it as a
 	// fresh intent cannot bypass the saved session and preset checks.
+	if intent.Resume.PendingAtMs != nil {
+		return pendingResumeDigest(intent.Resume.Fence), nil
+	}
 	return encodeResumeFence(intent.Resume.Fence), nil
 }
 
@@ -247,7 +378,7 @@ func encodeResumeFence(fence core.ResumeFence) string {
 	return hex.EncodeToString(fence.Digest[:])
 }
 
-func (r bindingRows) matchingResumeObservation(id core.IdentityID, driver core.DriverName, session, storedDigest string) (bool, error) {
+func (r bindingRows) matchingResumeObservation(id core.IdentityID, driver core.DriverName, mode core.ResumeRuntimeMode, session, storedDigest string, starts uint64, allowPending bool) (bool, error) {
 	identity, err := (identityRows{r.records}).FindByID(id)
 	if err != nil || identity == nil {
 		return false, err
@@ -257,30 +388,50 @@ func (r bindingRows) matchingResumeObservation(id core.IdentityID, driver core.D
 		return false, err
 	}
 	selected := snapshot.Selected
-	return encodeResumeFence(snapshot.Fence) == storedDigest && selected != nil &&
-		selected.Driver == driver && selected.ProviderSession == session &&
-		currentResumeRefusal(snapshot) == nil, nil
+	if selected == nil || selected.Driver != driver || selected.ProviderSession != session {
+		return false, nil
+	}
+	if selected.PendingAtMs != nil {
+		return allowPending && *selected.PendingAtMs == starts && selected.Mode == mode &&
+			pendingResumeDigest(snapshot.Fence) == storedDigest && resumeRefusalAllowingPending(snapshot) == nil, nil
+	}
+	return encodeResumeFence(snapshot.Fence) == storedDigest && currentResumeRefusal(snapshot) == nil, nil
 }
 
 func (r bindingRows) verifyResumeLaunch(intent ports.LaunchIntent) error {
+	current, err := r.exactResumePreferences(intent)
+	if err != nil {
+		return err
+	}
+	if pending := intent.Resume.PendingAtMs; pending != nil {
+		if current.Selected.PendingAtMs == nil || *current.Selected.PendingAtMs != *pending ||
+			*pending != intent.CreatedAtMs {
+			return resumeDrift()
+		}
+		return resumeRefusalAllowingPending(current)
+	}
+	return currentResumeRefusal(current)
+}
+
+func (r bindingRows) exactResumePreferences(intent ports.LaunchIntent) (*core.ResumeSnapshot, error) {
 	expected := intent.Resume
 	identity, err := (identityRows{r.records}).FindByID(intent.Expected.IdentityID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if identity == nil || identity.ID != expected.IdentityID || intent.Driver != expected.Driver {
-		return resumeDrift()
+		return nil, resumeDrift()
 	}
 	current, err := r.readResumePreferences(*identity)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	selected := current.Selected
 	if current.Fence != expected.Fence || selected == nil || selected.Driver != expected.Driver ||
 		selected.ProviderSession != expected.ProviderSession {
-		return resumeDrift()
+		return nil, resumeDrift()
 	}
-	return currentResumeRefusal(current)
+	return current, nil
 }
 
 func resumeDrift() *core.RequestFailure {

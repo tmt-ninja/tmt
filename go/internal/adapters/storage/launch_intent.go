@@ -51,7 +51,7 @@ func (s storedLaunchIntent) matches(intent ports.LaunchIntent, digest string) bo
 }
 
 func (r bindingRows) CreateLaunchIntent(intent ports.LaunchIntent) (bool, error) {
-	if !validLaunchIntent(intent) {
+	if !validLaunchIntent(intent) || intent.Resume != nil && intent.Resume.PendingAtMs != nil {
 		return false, nil
 	}
 	binding, err := r.FindByIdentity(intent.Expected.IdentityID)
@@ -62,8 +62,13 @@ func (r bindingRows) CreateLaunchIntent(intent ports.LaunchIntent) (bool, error)
 	if err != nil {
 		return false, err
 	}
+	return r.insertLaunchIntent(intent, digest)
+}
+
+func (r bindingRows) insertLaunchIntent(intent ports.LaunchIntent, digest string) (bool, error) {
+	bindingID := intent.Expected.ID
 	if _, err := r.exec("DELETE FROM launch_observations WHERE binding_id = ? AND expires_at_ms <= ?",
-		binding.ID, intent.CreatedAtMs); err != nil {
+		bindingID, intent.CreatedAtMs); err != nil {
 		return false, err
 	}
 	stored, err := r.findLaunchIntent(intent)
@@ -76,13 +81,13 @@ func (r bindingRows) CreateLaunchIntent(intent ports.LaunchIntent) (bool, error)
 	if _, err := r.exec(`DELETE FROM launch_observations WHERE binding_id = ?1 AND (owner_pid, owner_start) IN (
 		SELECT owner_pid, owner_start FROM launch_observations WHERE binding_id = ?1
 		ORDER BY created_at_ms DESC, owner_pid DESC, owner_start DESC LIMIT -1 OFFSET ?2)`,
-		binding.ID, launchRetainedCount-1); err != nil {
+		bindingID, launchRetainedCount-1); err != nil {
 		return false, err
 	}
 	return affectedOne(r.exec(`INSERT INTO launch_observations (binding_id, owner_pid, owner_start, driver,
 		created_at_ms, expires_at_ms, preferences_fingerprint, step, reason)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 'input', 'not_admitted')`,
-		binding.ID, intent.Owner.PID, intent.Owner.StartIdentity, intent.Driver, intent.CreatedAtMs, intent.ExpiresAtMs, digest))
+		bindingID, intent.Owner.PID, intent.Owner.StartIdentity, intent.Driver, intent.CreatedAtMs, intent.ExpiresAtMs, digest))
 }
 
 func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding, error) {
@@ -121,6 +126,10 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	transition := core.LaunchTransitionStarted
 	runtimeState := "running"
 	session := stored.session
+	if intent.Resume != nil && intent.Resume.PendingAtMs != nil {
+		session = &intent.Resume.ProviderSession
+		transition = core.LaunchTransitionResumed
+	}
 	if admission.LeaseSession != "" {
 		if session != nil && *session != admission.LeaseSession {
 			return nil, nil

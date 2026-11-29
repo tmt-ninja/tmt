@@ -50,17 +50,18 @@ func validLaunchObservation(observation ports.LaunchActivityObservation) bool {
 func (r bindingRows) stageLaunchActivity(observation ports.LaunchActivityObservation) (bool, error) {
 	binding, owner, now := observation.Expected.ID, observation.Owner, observation.ObservedAtMs
 	var storedDigest string
-	err := r.one(`SELECT preferences_fingerprint FROM launch_observations
+	var starts uint64
+	err := r.one(`SELECT preferences_fingerprint, created_at_ms FROM launch_observations
 		WHERE binding_id = ?1 AND owner_pid = ?2 AND owner_start = ?3 AND driver = ?4 AND status = 'intent'
 			AND created_at_ms <= ?5 AND expires_at_ms > ?5`, binding, owner.PID, owner.StartIdentity, core.DriverClaude, now).
-		Scan(&storedDigest)
+		Scan(&storedDigest, &starts)
 	if isNoRows(err) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	matches, err := r.launchObservationMatchesPreferences(observation, storedDigest)
+	matches, err := r.launchObservationMatchesPreferences(observation, storedDigest, starts)
 	if err != nil || !matches {
 		return false, err
 	}
@@ -77,12 +78,12 @@ func (r bindingRows) stageLaunchActivity(observation ports.LaunchActivityObserva
 		observation.Transition, encoded, version, binding, owner.PID, owner.StartIdentity, core.DriverClaude, storedDigest))
 }
 
-func (r bindingRows) launchObservationMatchesPreferences(observation ports.LaunchActivityObservation, storedDigest string) (bool, error) {
+func (r bindingRows) launchObservationMatchesPreferences(observation ports.LaunchActivityObservation, storedDigest string, starts uint64) (bool, error) {
 	digest, err := launchPreferencesFingerprint(r.records, observation.Expected.ID)
 	if err != nil || digest == storedDigest {
 		return err == nil, err
 	}
-	return r.matchingResumeObservation(observation.Expected.IdentityID, core.DriverClaude, observation.ProviderSession, storedDigest)
+	return r.matchingResumeObservation(observation.Expected.IdentityID, core.DriverClaude, "default", observation.ProviderSession, storedDigest, starts, true)
 }
 
 // Like native continue_awaiting_session, adoption is restricted to the
@@ -94,7 +95,13 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 		now < stored.starts || now >= stored.expires {
 		return false, err
 	}
-	matches, err := r.launchObservationMatchesPreferences(observation, stored.digest)
+	var matches bool
+	if binding.Session.ProviderSessionID == nil {
+		matches, err = r.launchObservationMatchesPreferences(observation, stored.digest, stored.starts)
+	} else {
+		matches, err = r.matchingResumeObservation(binding.IdentityID, core.DriverClaude, "default",
+			observation.ProviderSession, stored.digest, stored.starts, true)
+	}
 	if err != nil || !matches {
 		return false, err
 	}
@@ -116,8 +123,8 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 		return false, err
 	}
 	changed, err := affectedOne(r.exec(`UPDATE bindings SET observed_provider_session_id=?1, last_transition=?2
-		WHERE id=?3 AND identity_id=?4 AND observed_provider_session_id IS NULL`,
-		observation.ProviderSession, observation.Transition, binding.ID, binding.IdentityID))
+		WHERE id=?3 AND identity_id=?4 AND observed_provider_session_id IS ?5`,
+		observation.ProviderSession, observation.Transition, binding.ID, binding.IdentityID, binding.Session.ProviderSessionID))
 	if err != nil || !changed {
 		return false, err
 	}
@@ -270,14 +277,21 @@ func loadActivityDocument(raw *string, version *uint16) (map[string]json.RawMess
 func (r bindingRows) observeAdmitted(observation ports.LaunchActivityObservation) (bool, error) {
 	var old *string
 	var version *uint16
-	err := r.one(`SELECT driver_state, driver_state_version FROM identity_session_preferences
+	var pending *uint64
+	err := r.one(`SELECT driver_state, driver_state_version, resume_pending_at_ms FROM identity_session_preferences
 		WHERE identity_id = ? AND remembered_harness = ? AND provider_session_id = ?`,
-		observation.Expected.IdentityID, core.DriverClaude, observation.ProviderSession).Scan(&old, &version)
+		observation.Expected.IdentityID, core.DriverClaude, observation.ProviderSession).Scan(&old, &version, &pending)
 	if isNoRows(err) {
 		return false, nil
 	}
-	if err != nil || !observation.InitialIdle {
-		return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	if pending != nil {
+		return r.adoptLateLaunchSession(observation)
+	}
+	if !observation.InitialIdle {
+		return true, nil
 	}
 	document, previous, valid := loadActivityDocument(old, version)
 	if !valid {
