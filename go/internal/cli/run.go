@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
@@ -21,16 +23,25 @@ import (
 type foregroundLaunch func(context.Context, home.Root, ports.Store, bindingEntry, runPlan, io.Writer, io.Writer) int
 
 type runPlan struct {
-	binding  bindingSelection
-	provider string
-	command  ports.ProcessSpec
-	resume   *core.ResumeExpectation
+	binding       bindingSelection
+	provider      string
+	command       ports.ProcessSpec
+	resume        *core.ResumeExpectation
+	codexChannel  *channel.QualifiedCodexPlan
+	channelChoice *bool
+	channelNote   string
+	closeStore    func() error
 }
 
-func prepareRun(root home.Root, inv invocation) (runPlan, *output.Failure) {
+func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *output.Failure) {
 	if inv.has("channel") {
-		// NOT PORTED (CLI-23): Channel enrollment.
-		return runPlan{}, bindingUnavailable("--channel")
+		settings, err := loadSettings(root)
+		if err != nil {
+			return runPlan{}, talkConfigFailure()
+		}
+		if settings["experimental.channel"].value != true {
+			return runPlan{}, bindingFailure("CHANNEL_DISABLED", "Message channels require experimental.channel=true.", 1)
+		}
 	}
 	if host := inv.options["host"]; host != "" && host != "tmux" {
 		// NOT PORTED (CLI-25): Built-in and external launch hosts.
@@ -64,26 +75,39 @@ func prepareRun(root home.Root, inv invocation) (runPlan, *output.Failure) {
 	if err != nil {
 		return runPlan{}, bindingFailure("RUN_LAUNCH_FAILED", "Could not resolve the working directory. No agent was launched.", 1)
 	}
-	command, err := driver.LaunchCommand(ports.AgentLaunch{
+	launch := ports.AgentLaunch{
 		Name: name.DisplayName(), Dir: dir, HomeDir: root.Dir,
 		Model: inv.options["model"], Effort: inv.options["effort"], Extra: inv.operands[2:],
-	})
+	}
+	plan := runPlan{binding: bindingSelection{name: name, save: inv.has("save")}, provider: driver.Name()}
+	if inv.has("channel") {
+		selected, ok := driver.(codex.Driver)
+		if !ok {
+			return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
+		}
+		return prepareCodexChannel(ctx, root, plan, selected, launch)
+	}
+	plan.command, err = driver.LaunchCommand(launch)
 	if err != nil {
 		return runPlan{}, bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the requested agent launch. No agent was launched.", 1)
 	}
-
-	return runPlan{
-		binding: bindingSelection{name: name, save: inv.has("save")}, provider: driver.Name(), command: command,
-	}, nil
+	if inv.has("no-channel") && driver.Name() == "codex" {
+		choice := false
+		plan.channelChoice = &choice
+	}
+	return plan, nil
 }
 
 func (app application) runProvider(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	if inv.has("resume") {
 		return app.runResume(ctx, root, inv, stdout, stderr)
 	}
-	plan, failure := prepareRun(root, inv)
+	plan, failure := prepareRun(ctx, root, inv)
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
+	}
+	if plan.channelNote != "" {
+		_ = warn(stderr, flavor.Binary+": "+plan.channelNote)
 	}
 	if app.launch == nil {
 		// Production supplies the foreground launcher at startup.
@@ -102,8 +126,10 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 			failure := bindingFailure("IDENTITY_ERROR", "Could not access launch identity state.", 1)
 			return publish(stdout, stderr, failure, false)
 		}
+		closeStore := sync.OnceValue(opened.Close)
+		plan.closeStore = closeStore
 		defer func() {
-			if err := opened.Close(); err != nil {
+			if err := closeStore(); err != nil {
 				_ = warn(stderr, "could not close launch state cleanly; inspect identity status before retrying")
 			}
 		}()

@@ -109,17 +109,17 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 
 	sendCtx, cancel := context.WithTimeout(ctx, 8*time.Second+delay)
 	defer cancel()
-	delivered, err := app.live.deliver(sendCtx, root,
+	delivered, err := app.live.deliverLiveInput(sendCtx, root,
 		delivery.PasteTarget{Pane: pane, Binding: binding, Identity: *recipient},
-		ports.DeliveryInput{Text: frame, BeforeSubmit: delay, Submit: driver.SubmitPlan(frame)},
+		ports.DeliveryInput{Text: frame, BeforeSubmit: delay, Submit: driver.SubmitPlan(frame)}, driver,
 	)
 	switch {
 	case delivered == ports.DeliveryDelivered && err == nil:
 		outcome = core.WakeSent
 		return sendNowReport{Status: "sent", RequestID: id, State: "delivered"}
 	case delivered == ports.DeliveryNotStarted:
-		if errors.Is(err, delivery.ErrChannelEvidence) {
-			// NOT PORTED (CLI-02, CLI-23): Wake delivery through verified provider channels.
+		if errors.Is(err, delivery.ErrChannelEvidence) || errors.Is(err, errCodexChannelDelivery) {
+			// NOT PORTED (CLI-02): Wake delivery through the remaining provider channels.
 			return sendNowUntyped(id, "DELIVERY_CHANNEL_UNAVAILABLE")
 		}
 		return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")

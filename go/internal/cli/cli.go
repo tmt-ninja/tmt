@@ -150,6 +150,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return app.runProvider(ctx, root, invocation, stdout, stderr)
 	case "__hook":
 		return publish(stdout, stderr, app.runHook(ctx, root, invocation), invocation.json)
+	case "__channel-server":
+		return app.runChannelServer(ctx, root, invocation, stdout)
 	case "__digest-hook":
 		return app.runDigestHook(ctx, root, invocation, stdout)
 	}

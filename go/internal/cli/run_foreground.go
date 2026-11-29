@@ -13,10 +13,13 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -52,6 +55,32 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		failure := bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the provider launch intent. No agent was launched.", 1)
 		return publish(stdout, stderr, failure, false)
 	}
+	var lease *channel.CodexLaunchLease
+	var foreground core.ProcessIncarnation
+	var processSpawned, processReaped, launchStoreClosed bool
+	observer := runtime.Observer{Process: client.Process}
+	if plan.codexChannel != nil {
+		lease, err = enrollCodexLaunch(ctx, client.Process, root, entry, probe, intent, *plan.codexChannel)
+		if err != nil {
+			return publish(stdout, stderr, channelLaunchFailure(err), false)
+		}
+		defer func() {
+			if !processSpawned || processReaped {
+				err = lease.Withdraw()
+			} else {
+				err = lease.Close()
+			}
+			if err != nil {
+				_ = warn(stderr, "could not clean up the Codex message channel; inspect before retrying")
+			}
+		}()
+		command = lease.Command()
+		if executable, err := os.Executable(); err == nil {
+			command.Env = invoke.OverlayEnv(command.Env, []string{
+				home.EnvHome + "=" + root.Dir, "TMT_EXECUTABLE=" + executable,
+			})
+		}
+	}
 	var npmLauncher *codex.NpmLauncher
 	var inspectionErr error
 	if intent.Driver == core.DriverCodex {
@@ -73,9 +102,15 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		failure := bindingFailure("RUN_LAUNCH_FAILED", "Could not start the requested provider. No agent was launched.", 1)
 		return publish(stdout, stderr, failure, false)
 	}
+	processSpawned = true
 	exited := make(chan error, 1)
 	go func() { exited <- child.Wait() }()
-	observer := runtime.Observer{Process: client.Process}
+	if lease != nil {
+		defer func() {
+			processReaped = child.ProcessState != nil && foreground.PID != 0 &&
+				reapedForegroundGone(ctx, foreground, child.Process.Pid, observer.Observe)
+		}()
+	}
 	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
 	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
@@ -96,8 +131,18 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 				return foregroundExit(err)
 			default:
 			}
-			var err error
-			admitted, err = app.admitHookLaunch(startup, root, intent, main)
+			foreground = main
+			var thread string
+			admitCtx := startup
+			if lease != nil {
+				admitCtx = ctx
+				thread, err = lease.ForegroundStarted(ctx, main)
+				if err != nil || thread == "" {
+					_ = warn(stderr, "could not prove the Codex message-channel thread; automatic delivery is not established")
+					break
+				}
+			}
+			admitted, err = app.admitHookLaunchWithChannel(admitCtx, root, intent, main, thread, plan.channelChoice)
 			if plan.resume != nil && admitted == nil {
 				admissionFailure = resumeAdmissionFailure(err)
 			}
@@ -112,6 +157,24 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	}
 	cancel()
 	tick.Stop()
+	if lease != nil && admitted != nil {
+		if plan.closeStore != nil {
+			err = plan.closeStore()
+			launchStoreClosed = true
+		}
+		if err == nil {
+			ready, stop := context.WithTimeout(ctx, 5*time.Second)
+			var fresh core.EndpointProbe
+			fresh, err = client.ProbeBinding(ready, pane)
+			if err == nil {
+				err = lease.ForegroundAdmitted(ready, *entry.identity, *admitted, fresh)
+			}
+			stop()
+		}
+		if err != nil {
+			_ = warn(stderr, "could not publish Codex message-channel readiness; inspect before retrying")
+		}
+	}
 	if admitted == nil && admissionFailure == nil {
 		_ = warn(stderr, "command started, but runtime ownership could not be recorded; automatic delivery is not established")
 	}
@@ -120,32 +183,55 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		return publish(stdout, stderr, admissionFailure, false)
 	}
 	if admitted != nil && child.ProcessState != nil {
-		if err := settleReapedForeground(ctx, store, *admitted, child.Process.Pid, observer.Observe); err != nil {
+		if err := finishLaunchState(ctx, root, store, launchStoreClosed, *admitted, child.Process.Pid, observer.Observe); err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
 	}
 	return foregroundExit(waited)
 }
 
-// Wait proves only the process we started exited. A distinct provider needs
-// its own Gone observation before attempting the binding write.
+func finishLaunchState(ctx context.Context, root home.Root, store ports.Store, closed bool, binding core.Binding, launchedPID int,
+	observe func(context.Context, int) (runtime.Observation, error),
+) error {
+	if closed {
+		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		opened, err := storage.Open(finish, root)
+		if err != nil {
+			return err
+		}
+		err = settleReapedForeground(finish, opened, binding, launchedPID, observe)
+		return errors.Join(err, opened.Close())
+	}
+	return settleReapedForeground(ctx, store, binding, launchedPID, observe)
+}
+
 func settleReapedForeground(ctx context.Context, store ports.Store, binding core.Binding, launchedPID int,
 	observe func(context.Context, int) (runtime.Observation, error),
 ) error {
 	recorded := binding.Session.Runtime
-	if recorded != nil && recorded.PID != uint64(launchedPID) {
-		if recorded.PID > math.MaxInt32 {
-			return nil
-		}
-		expected := runtime.Incarnation{PID: int(recorded.PID), Start: recorded.StartIdentity}
-		proof, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		defer cancel()
-		state, err := observe(proof, expected.PID)
-		if err != nil || proof.Err() != nil || state.Match(expected) != runtime.Gone {
-			return nil
-		}
+	if recorded != nil && !reapedForegroundGone(ctx, *recorded, launchedPID, observe) {
+		return nil
 	}
 	return settleForeground(ctx, store, binding)
+}
+
+// Wait proves only the process we started exited. A distinct provider needs
+// its own Gone observation before settling the binding or withdrawing a lease.
+func reapedForegroundGone(ctx context.Context, recorded core.ProcessIncarnation, launchedPID int,
+	observe func(context.Context, int) (runtime.Observation, error),
+) bool {
+	if recorded.PID == uint64(launchedPID) {
+		return true
+	}
+	if recorded.PID == 0 || recorded.PID > math.MaxInt32 {
+		return false
+	}
+	expected := runtime.Incarnation{PID: int(recorded.PID), Start: recorded.StartIdentity}
+	proof, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	state, err := observe(proof, expected.PID)
+	return err == nil && proof.Err() == nil && state.Match(expected) == runtime.Gone
 }
 
 func settleForeground(ctx context.Context, store ports.Store, binding core.Binding) error {

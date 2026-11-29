@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
@@ -17,10 +19,13 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+var errCodexChannelDelivery = errors.New("Codex message channel refused delivery")
+
 type liveTalkHost struct {
-	driver  func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
-	capture func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
-	deliver func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
+	driver    func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
+	capture   func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
+	deliver   func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
+	codexSend func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
 }
 
 func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
@@ -50,6 +55,19 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			}
 			return client.Capture(ctx, pane, opt)
 		},
+		codexSend: func(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) channel.SendResult {
+			client, err := acquire()
+			if err != nil {
+				return channel.SendResult{Outcome: channel.SendDenied, Fault: channel.ChannelUnverifiable}
+			}
+			probe, err := client.ProbeBinding(ctx, target.Pane)
+			if err != nil {
+				return channel.SendResult{Outcome: channel.SendDenied, Fault: channel.ChannelUnverifiable}
+			}
+			return channel.SendCodex(ctx, client.Process, channel.CodexDelivery{
+				Root: root, Identity: target.Identity, Binding: *target.Binding, Probe: probe, Content: text, Build: Version,
+			})
+		},
 		deliver: func(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
 			client, err := acquire()
 			if err != nil {
@@ -59,6 +77,26 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			return outcome, err
 		},
 	}
+}
+
+// deliverLiveInput makes at most one channel attempt for an already claimed
+// request. Only unsupported can reach the independent channel evidence gate.
+func (host liveTalkHost) deliverLiveInput(ctx context.Context, root home.Root, target delivery.PasteTarget,
+	input ports.DeliveryInput, driver ports.Driver,
+) (ports.DeliveryOutcome, error) {
+	if driver != nil && driver.Name() == "codex" && target.Binding != nil &&
+		target.Binding.Session.ProviderSessionID != nil && host.codexSend != nil {
+		switch host.codexSend(ctx, root, target, input.Text).Outcome {
+		case channel.SendQueued:
+			return ports.DeliveryDelivered, nil
+		case channel.SendUnsupported:
+		case channel.SendUncertain, channel.SendUnacknowledged:
+			return ports.DeliveryUncertain, nil
+		default:
+			return ports.DeliveryNotStarted, errCodexChannelDelivery
+		}
+	}
+	return host.deliver(ctx, root, target, input)
 }
 
 func (app application) liveDriver(ctx context.Context, recipient core.Identity, binding core.Binding, pane ports.PaneRef) (ports.Driver, *output.Failure) {
@@ -184,7 +222,7 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 		input.Submit = driver.SubmitPlan(frame)
 	}
 	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second+plan.pasteDelay)
-	delivered, err := app.live.deliver(sendCtx, plan.root, target, input)
+	delivered, err := app.live.deliverLiveInput(sendCtx, plan.root, target, input, driver)
 	stop()
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
@@ -211,6 +249,9 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 			return failure
 		}
 		failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
+		if errors.Is(err, errCodexChannelDelivery) {
+			failure = report.observerFailure("DELIVERY_CHANNEL_UNAVAILABLE", "The recipient's message channel is unavailable. No message was delivered live.", 1)
+		}
 		failure.Request.DeliveryState = "not_delivered"
 		return failure
 	}

@@ -264,7 +264,7 @@ func init() {
 	registerPublicHelpTopics(&grammar)
 	registerOrchGrammar()
 	for _, name := range []string{
-		"team", "__allowance", "__channel-server",
+		"team", "__allowance",
 		"__consumption-sample", "__flush", "__native-compact-database",
 		"__native-install", "__native-refresh-integrations", "__native-refresh-skills",
 		"__native-rename-database", "__native-schema", "__native-upgrade-extensions",
@@ -275,6 +275,8 @@ func init() {
 	grammar.children = append(grammar.children,
 		commandSpec{name: "__completion-script", summary: "Internal shell completion script", hidden: true, humanOnly: true, operands: []operandSpec{required("shell")}},
 		commandSpec{name: "__complete", summary: "Internal shell completion context", hidden: true, humanOnly: true, trailing: true},
+		commandSpec{name: "__channel-server", summary: "Internal channel supervisor", hidden: true, humanOnly: true,
+			operands: []operandSpec{required("provider"), required("binding"), required("generation"), required("directory")}},
 	)
 	grammar.children = append(grammar.children, commandSpec{
 		name: "__hook", hidden: true, summary: "Internal bounded provider lifecycle callback",
