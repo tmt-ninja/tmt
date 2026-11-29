@@ -124,7 +124,9 @@ export function mountWorkPage(
   owner = false,
   scenario: 'tree' | 'empty' | 'many' | 'filled' | 'work-fields' = 'tree',
   tall = false,
-  activityState?: 'working' | 'possibly-stalled' | 'unknown' | 'waiting-ci',
+  /** `needs-you`: the serve's state counts the page's waiting question, and its `ownState` (what the
+   * page's own status shows, #6997) does not. */
+  activityState?: 'working' | 'possibly-stalled' | 'unknown' | 'waiting-ci' | 'needs-you',
   /** The bar's status details filled (#6652): a long blocked reason, three PRs and eight projects;
    * or minimal, with no owner, fields or PR. */
   fill?: 'long' | 'minimal',
@@ -213,7 +215,7 @@ export function mountWorkPage(
           ['B2', 'todo', { checked: true }, 'List the risks'],
           ['B3', 'todo', { checked: false }, 'Sign off the plan'],
           ['D1', 'todo', { checked: false }, 'Pick the date'],
-          ['D2', 'question', { kind: 'short', state: 'waiting' }, 'Ship this week?'],
+          ['D2', 'question', { kind: 'short' }, 'Ship this week?'],
         ] as const
       ).map(([pos, type, props, s], index) => [
         id(210 + index),
@@ -231,13 +233,29 @@ export function mountWorkPage(
   const view = (): PageView => ({
     title: pageTitle,
     source,
-    ...(scenario === 'work-fields' ? { pageType: 'blocks' as const, blocks: starter } : {}),
+    ...(scenario === 'work-fields'
+      ? {
+          pageType: 'blocks' as const,
+          blocks: starter,
+          // The question block waits because its registered question has no answer (#6997).
+          questions: [
+            {
+              id: id(214),
+              title: 'Ship this week?',
+              state: 'open' as const,
+              attribution: { writerId: id(4), timeMs: 1 },
+            },
+          ],
+          threads: [],
+        }
+      : {}),
     state: manualState,
     pageState: manualState,
     workFacts: {
       state:
         activityState ??
         (fill === 'minimal' ? 'discussing' : scenario === 'work-fields' ? 'blocked' : 'working'),
+      ...(activityState === 'needs-you' ? { ownState: 'working' as const } : {}),
       known: true,
       pulls:
         fill === 'long'
@@ -292,6 +310,7 @@ export function mountWorkPage(
                 done: 0,
                 total: 1,
                 state: 'needs-you' as const,
+                questions: 1,
               },
             ],
           }

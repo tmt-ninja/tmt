@@ -1249,15 +1249,27 @@ fn serve(
                 .and_then(serde_json::Value::as_str)
                 .is_some_and(|reason| !reason.is_empty());
             let as_of = registration::now_ms()?;
-            let state = crate::work_index::computed_state(
-                todo.map(|t| (usize::from(t.checked), 1))
-                    .or(projection.todo_counts),
-                blocked,
-                projection.summary.waiting,
-                known.then_some(statuses.as_slice()),
-                owner_activity,
-                as_of,
-            );
+            let todos = todo
+                .map(|t| (usize::from(t.checked), 1))
+                .or(projection.todo_counts);
+            let state = |needs_you| {
+                crate::work_index::computed_state(
+                    todos,
+                    blocked,
+                    needs_you,
+                    known.then_some(statuses.as_slice()),
+                    owner_activity,
+                    as_of,
+                )
+            };
+            let page_state = state(projection.summary.waiting);
+            // A page of blocks marks its waiting questions in its outline (#6997), and only
+            // questions wait on one: its own status names the rest of its work. `state` keeps
+            // them for the page list, so Work home still finds the page.
+            let own_state = (todo.is_none() && projection.todo_counts.is_some())
+                .then(|| state(false))
+                .filter(|own| *own != page_state);
+            let state = page_state;
             let activity = activity.map(|activity| serde_json::json!({"state":activity.state,"lastActivityMs":activity.last_activity_ms,"observedAtMs":activity.observed_at_ms}));
             // Each section reads the facts of the PRs it links to, read once above for the page
             // (#6619).
@@ -1283,6 +1295,9 @@ fn serve(
             }
             if projection.sections_omitted {
                 result["sectionsOmitted"] = serde_json::json!(true);
+            }
+            if let Some(own) = own_state {
+                result["ownState"] = serde_json::json!(own);
             }
             let current = service
                 .lock()

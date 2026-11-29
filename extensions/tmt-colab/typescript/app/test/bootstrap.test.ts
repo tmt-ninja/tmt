@@ -751,10 +751,10 @@ it('accepts Work home list fields and refuses malformed ones', async () => {
     { id: 't1', text: 'Reply', checked: true, number: 'COLAB-3', assignee: 'gui-3', doneAtMs: 5 },
     { id: 't2', text: '', checked: false },
   ];
-  // Sections (#6619): counted ones with their real count; a manual done keeps it.
+  // Sections (#6619): counted ones with their real count.
   const sections = [
     { id: 'h1', title: 'Plan', level: 2, done: 1, total: 2, state: 'working' },
-    { id: 'h2', title: 'Ship', level: 3, done: 0, total: 3, state: 'done', manual: 'done' },
+    { id: 'h2', title: 'Ship', level: 3, done: 3, total: 3, state: 'done' },
   ];
   await response([
     {

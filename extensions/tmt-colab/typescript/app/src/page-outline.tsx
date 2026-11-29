@@ -1,6 +1,6 @@
 import './page-outline.css';
-import { ChevronDown, List } from 'lucide-react';
-import { BrowserSegments } from '@tmt/browser-ui/react';
+import { ChevronDown, List, Pin } from 'lucide-react';
+import { BrowserIconAction, BrowserProgressBar } from '@tmt/browser-ui/react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { text } from './strings.js';
 import { useMedia } from './use-media.js';
@@ -15,6 +15,7 @@ export function PageOutline({
   compact = false,
   sections,
   collapsedRail = false,
+  waiting = 0,
 }: {
   headings: readonly { id: string; title: string; level: number }[];
   locate(id: string): { top(): number; scrollTo(keyboard: boolean): void } | undefined;
@@ -25,6 +26,8 @@ export function PageOutline({
   /** The shell around the page has its side menu collapsed (#6833): on a wide screen the outline is
    * a strip of bars at the right edge that floats the whole list while a pointer is over it. */
   collapsedRail?: boolean;
+  /** The page's question blocks still waiting for an answer (#6997): the panel says how many. */
+  waiting?: number;
 }) {
   const bySection = new Map((sections ?? []).map((section) => [section.id, section]));
   const totals = sections?.length ? sectionTotals(sections) : undefined;
@@ -32,6 +35,24 @@ export function PageOutline({
   const wide = useMedia('(min-width: 901px)');
   const strip = collapsedRail && wide;
   const [floating, setFloating] = useState(false);
+  // A pinned panel (#6997) stays open until it is unpinned: a pointer leaving, a click outside and a
+  // jump to a section leave it. The choice is remembered for the next page.
+  const [pinned, setPinned] = useState(() => {
+    try {
+      return localStorage.getItem('tmt:colab:outline-pin') === 'pinned';
+    } catch {
+      return false;
+    }
+  });
+  const pin = (next: boolean) => {
+    setPinned(next);
+    try {
+      if (next) localStorage.setItem('tmt:colab:outline-pin', 'pinned');
+      else localStorage.removeItem('tmt:colab:outline-pin');
+    } catch {
+      /* The page stays usable without storage. */
+    }
+  };
   const stripButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!strip) setFloating(false);
@@ -225,8 +246,11 @@ export function PageOutline({
                   target.scrollTo(keyboard);
                 };
                 if (strip) {
-                  setFloating(false);
-                  if (keyboard) stripButton.current?.focus();
+                  // A pinned panel stays open beside the section it jumped to (#6997).
+                  if (!pinned) {
+                    setFloating(false);
+                    if (keyboard) stripButton.current?.focus();
+                  }
                   scrollToHeading();
                 } else if (menu) {
                   setMenuOpen(false);
@@ -256,17 +280,21 @@ export function PageOutline({
       setFloating(false);
       if (refocus) stripButton.current?.focus();
     };
+    const open = floating || pinned;
     return (
       <nav
         className="page-outline"
         data-strip=""
+        data-pinned={pinned ? '' : undefined}
         aria-label={text.pageOutline}
         ref={nav}
         onPointerEnter={(event) => {
           if (event.pointerType !== 'touch') setFloating(true);
         }}
         onPointerLeave={(event) => {
-          if (event.pointerType !== 'touch' && !nav.current?.contains(document.activeElement))
+          // Keyboard focus inside keeps the list open; a pointer's click does not, since the pin is
+          // what keeps it (#6997).
+          if (event.pointerType !== 'touch' && !nav.current?.querySelector(':focus-visible'))
             setFloating(false);
         }}
         onFocus={(event) => {
@@ -280,14 +308,14 @@ export function PageOutline({
           if (!nav.current?.contains(event.relatedTarget as Node | null)) setFloating(false);
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Escape' && floating) close(true);
+          if (event.key === 'Escape' && floating && !pinned) close(true);
         }}
       >
         <button
           ref={stripButton}
           type="button"
           className="page-outline-strip"
-          aria-expanded={floating}
+          aria-expanded={open}
           aria-label={
             totals
               ? `${text.outline}, ${text.sections.outlineSummary(totals.done, totals.total)}`
@@ -310,17 +338,28 @@ export function PageOutline({
             />
           ))}
         </button>
-        {floating && (
+        {open && (
           <div className="page-outline-float">
             <div className="page-outline-float-head">
-              {text.outline}
-              {totals && (
-                <span className="page-outline-progress">
-                  {text.sections.outlineSummary(totals.done, totals.total)}
-                </span>
-              )}
+              <span className="page-outline-float-title">
+                {text.outline}
+                {totals && (
+                  <span className="page-outline-progress">
+                    {text.sections.outlineSummary(totals.done, totals.total)}
+                  </span>
+                )}
+              </span>
+              <BrowserIconAction
+                type="button"
+                variant="text"
+                label={pinned ? text.outlineUnpin : text.outlinePin}
+                pressed={pinned}
+                icon={<Pin aria-hidden="true" />}
+                onActivate={() => pin(!pinned)}
+              />
             </div>
             {totals && <PageMeter done={totals.done} total={totals.total} />}
+            <WaitingLine count={waiting} />
             {rows()}
           </div>
         )}
@@ -380,8 +419,22 @@ export function PageOutline({
         <ChevronDown className="page-outline-chevron" data-expanded={expanded} aria-hidden="true" />
       </button>
       {expanded && totals && <PageMeter done={totals.done} total={totals.total} />}
+      {expanded && <WaitingLine count={waiting} />}
       {expanded && rows()}
     </nav>
+  );
+}
+
+/** How many of the page's questions wait on the reader (#6997), under the outline's meter. */
+function WaitingLine({ count }: { count: number }) {
+  if (!count) return null;
+  return (
+    <p className="page-outline-waiting">
+      <span className="page-outline-ask" aria-hidden="true">
+        ?
+      </span>
+      {text.sections.questionsWaiting(count)}
+    </p>
   );
 }
 
@@ -398,31 +451,49 @@ function PageMeter({ done, total }: { done: number; total: number }) {
   );
 }
 
-/** The current section's pills and count in the phone bar (#6953); a plain heading has neither. */
+/** The current section's bar and count in the phone bar (#6953, continuous since #6997); a plain
+ * heading has neither. */
 function PhoneProgress({ section }: { section?: SectionSummary }) {
   if (!section) return null;
   const view = sectionProgress(section);
   return (
     <>
-      {view.pills.length > 0 && <BrowserSegments size="s" states={view.pills} />}
-      <span data-tone={view.tone}>{view.short}</span>
+      <QuestionChip count={view.questions} />
+      {section.total > 0 && <BrowserProgressBar size="s" share={view.share} tone={view.tone} />}
+      {view.short && <span data-tone={view.tone}>{view.short}</span>}
     </>
   );
 }
 
-/** One outline row: the title, the section's pills and its count; a plain heading has only its title
- * (#6953). */
+/** A section's waiting questions (#6997): "? 1" in the waiting tone, named in words. */
+function QuestionChip({ count }: { count: number }) {
+  if (!count) return null;
+  return (
+    <span className="page-outline-questions" title={text.sections.questionsWaiting(count)}>
+      <span aria-hidden="true">{text.sections.questionChip(count)}</span>
+      <span className="tmt-ui-visually-hidden">{text.sections.questionsWaiting(count)}</span>
+    </span>
+  );
+}
+
+/** One outline row: the title, the section's bar and its count; a plain heading has only its title
+ * (#6953, continuous since #6997). */
 function OutlineRow({ title, section }: { title: string; section?: SectionSummary }) {
   if (!section) return <span className="page-outline-title">{title}</span>;
   const view = sectionProgress(section);
   return (
     <>
       <span className="page-outline-title">{title}</span>
-      {view.pills.length > 0 && <BrowserSegments size="s" states={view.pills} />}
-      <span className="page-outline-section-count" data-tone={view.tone} title={view.word}>
-        {view.short}
-        {view.short !== view.word && <span className="tmt-ui-visually-hidden">, {view.word}</span>}
-      </span>
+      <QuestionChip count={view.questions} />
+      {section.total > 0 && <BrowserProgressBar size="s" share={view.share} tone={view.tone} />}
+      {view.short && (
+        <span className="page-outline-section-count" data-tone={view.tone} title={view.word}>
+          {view.short}
+          {view.short !== view.word && (
+            <span className="tmt-ui-visually-hidden">, {view.word}</span>
+          )}
+        </span>
+      )}
     </>
   );
 }
@@ -450,6 +521,9 @@ function OutlineBar({
         view ? ({ '--page-outline-share': `${view.share * 100}%` } as CSSProperties) : undefined
       }
       aria-hidden="true"
-    />
+    >
+      {/* A section waiting on the reader carries a "?" beside its tick (#6997). */}
+      {view?.questions ? <span className="page-outline-ask">?</span> : null}
+    </span>
   );
 }

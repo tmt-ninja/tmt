@@ -387,10 +387,10 @@ fn ops_for(verb: &str, args: &ArgMatches) -> Result<Value> {
                         unset.push(key);
                         continue;
                     }
-                    if !matches!(parsed.as_str(), Some("off" | "done")) {
+                    if parsed.as_str() != Some("off") {
                         return Err(fail(
                             "COLAB_INPUT_INVALID",
-                            "Heading progress accepts done or off. Use --unset progress or --set progress= to clear it.",
+                            "Heading progress accepts only off: a section's progress is counted from its to-dos. Use --unset progress or --set progress= to clear it.",
                         ));
                     }
                 }

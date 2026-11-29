@@ -34,8 +34,9 @@ native `blocks::html` writes it (`TMT_BLESS_VECTORS=1 cargo test -p tmt-colab bl
 `renderBlocks` must match it byte for byte.
 
 `sections-v1.json` holds structured pages' `blocks` with the counted sections they make (#6619,
-#6687): nesting by level, counted and uncounted headings, manual `done` and `off`, to-dos, waiting
-questions, blocked callouts, pull request links (decided by the fold alone, `unchecked` when their
+#6687): nesting by level, counted and uncounted headings, `off` and a retired `done` that counts
+nothing (#6997), to-dos, waiting questions (a case's `waiting` lists the question blocks still
+unanswered, #6997), blocked callouts, pull request links (decided by the fold alone, `unchecked` when their
 facts would change the answer), deleted and card blocks, the 256-byte title cut and the 64-section
 bound. The serve's `sections.rs` and the open page's `liveSections` both run every case.
 

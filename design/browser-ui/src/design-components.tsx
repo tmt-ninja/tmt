@@ -48,29 +48,30 @@ export function BrowserCardMeter({
   );
 }
 
-export type BrowserSegmentState = 'done' | 'working' | 'waiting' | 'blocked' | 'todo';
-
-/** One segment per part in order, each drawn by its state; `label` names the whole, such as
- * "4 of 9 sections done" (#6619). Without a label the segments are decorative beside a written
- * count. `size="s"` is the small size for a list row (#6953). */
-export function BrowserSegments({
+/** Progress as one continuous bar (#6997): the track filled to `share` (0 to 1) in ink, or in the
+ * blocked tone. A count can grow without the bar growing, so progress is never drawn
+ * one segment per part. `label` names it, such as "3 of 5 to-dos done"; without one it is
+ * decorative beside a written count. `size="s"` is the small size for a list row. */
+export function BrowserProgressBar({
+  share,
+  tone,
   label,
-  states,
   size,
 }: {
+  share: number;
+  tone?: 'blocked';
   label?: string;
-  states: readonly BrowserSegmentState[];
   size?: 's';
 }) {
+  const bounded = Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 0;
   return (
     <span
-      className="tmt-ui-segments"
+      className="tmt-ui-progress-bar"
       data-size={size}
+      data-tone={tone}
       {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
     >
-      {states.map((state, index) => (
-        <span key={index} data-state={state} />
-      ))}
+      <span style={{ width: `${Math.round(bounded * 1000) / 10}%` }} />
     </span>
   );
 }

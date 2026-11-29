@@ -128,8 +128,9 @@ function activeMention(entries: readonly MentionEntry[], active?: string): strin
 /** The block menu's actions this editor runs, in the design system's catalog order (Move to…, copy
  * link and @ this block come with their own steps). */
 export const BLOCK_MENU_ACTIONS = ['move-up', 'move-down', 'duplicate', 'delete'] as const;
-/** A heading's section setting (#6619): done by hand, not progress, or counted automatically. */
-export const HEADING_MENU_ACTIONS = ['progress-done', 'progress-off', 'progress-auto'] as const;
+/** A heading's section setting (#6619): not progress, or counted automatically. Progress is
+ * counted from to-dos, never marked done by hand (#6997). */
+export const HEADING_MENU_ACTIONS = ['progress-off', 'progress-auto'] as const;
 /** What Turn into offers (#6742), in its list's order. */
 export const TURN_INTO: readonly TurnInto[] = [
   'paragraph',
@@ -175,10 +176,7 @@ export function blockMenuActions(
         : BLOCK_MENU_ACTIONS;
   const actions: readonly BlockMenuAction[] = canComment ? ['comment', ...own] : own;
   if (block?.type !== 'heading') return actions;
-  const current =
-    block.props.progress === 'done' || block.props.progress === 'off'
-      ? `progress-${block.props.progress}`
-      : 'progress-auto';
+  const current = block.props.progress === 'off' ? 'progress-off' : 'progress-auto';
   return [...actions, ...HEADING_MENU_ACTIONS.filter((action) => action !== current)];
 }
 

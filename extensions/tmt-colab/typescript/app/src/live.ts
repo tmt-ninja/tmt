@@ -584,8 +584,10 @@ export class Live implements PageBinding {
       })
       .catch(() => {
         if (!this.#closed && !request.signal.aborted && this.#workFacts !== undefined) {
+          // Unknown for the page's own status too: an older `ownState` would outlive it (#6997).
+          const { ownState: _, ...known } = this.#workFacts;
           this.#workFacts = {
-            ...this.#workFacts,
+            ...known,
             state: 'unknown',
             activity: null,
             pulls: this.#workFacts.pulls.map(({ url }) => ({ url, fact: null })),

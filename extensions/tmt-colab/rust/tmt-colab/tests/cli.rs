@@ -14958,7 +14958,8 @@ fn work_snapshot_and_show_agree_on_section_progress() {
             "block", "insert", page, "--type", kind, "--text", text, "--props", props, "--json",
         ]);
     };
-    insert("heading", "Completed", r#"{"level":2,"progress":"done"}"#);
+    insert("heading", "Completed", r#"{"level":2}"#);
+    insert("todo", "Shipped", r#"{"checked":true}"#);
     insert("heading", "Working", r#"{"level":2}"#);
     insert("todo", "First", r#"{"checked":true}"#);
     insert("todo", "Second", r#"{"checked":false}"#);
@@ -15224,7 +15225,7 @@ fn migration_numbers_pages_even_when_a_log_row_cannot_be_read() {
 }
 
 #[test]
-fn invalid_heading_progress_names_the_values_and_clear_form() {
+fn invalid_heading_progress_names_the_value_and_clear_form() {
     let pilot = Pilot::new(None);
     let page = pilot.call(&["page", "create", "--title", "Plan", "--no-open", "--json"]);
     let page = page["pageId"].as_str().unwrap();
@@ -15232,34 +15233,44 @@ fn invalid_heading_progress_names_the_values_and_clear_form() {
         "block", "insert", page, "--type", "heading", "--text", "Scope", "--json",
     ]);
     let id = block["blockIds"][0].as_str().unwrap();
-    let error = pilot
+    // `done`, the retired hand mark (#6997), is refused like any other value: progress is counted.
+    for value in ["progress=maybe", "progress=done"] {
+        let error = pilot
+            .command()
+            .args(["block", "props", page, id, "--set", value, "--json"])
+            .output()
+            .unwrap();
+        assert!(!error.status.success(), "{value}");
+        let reply: Value = serde_json::from_slice(&error.stdout).unwrap();
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("accepts only off"),
+            "{value}"
+        );
+    }
+    let ops = pilot.root.join("done-op.json");
+    std::fs::write(
+        &ops,
+        format!(r#"[{{"op":"props","id":"{id}","set":{{"progress":"done"}}}}]"#),
+    )
+    .unwrap();
+    let raw = pilot
         .command()
-        .args([
-            "block",
-            "props",
-            page,
-            id,
-            "--set",
-            "progress=maybe",
-            "--json",
-        ])
+        .args(["block", "batch", page, "--file"])
+        .arg(&ops)
+        .arg("--json")
         .output()
         .unwrap();
-    assert!(!error.status.success());
-    let reply: Value = serde_json::from_slice(&error.stdout).unwrap();
-    assert!(
-        reply["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("done or off")
-    );
+    assert!(!raw.status.success(), "a raw props op cannot write done");
     pilot.call(&[
         "block",
         "props",
         page,
         id,
         "--set",
-        "progress=done",
+        "progress=off",
         "--json",
     ]);
     pilot.call(&["block", "props", page, id, "--set", "progress=", "--json"]);

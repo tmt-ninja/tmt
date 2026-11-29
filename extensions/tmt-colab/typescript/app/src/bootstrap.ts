@@ -158,8 +158,8 @@ export interface SectionSummary {
   done: number;
   total: number;
   state: SectionState;
-  /** The heading's manual setting; `done` wins over the count, which stays the real one. */
-  manual?: 'done';
+  /** Question blocks in the section still waiting for an answer (#6997); absent when none. */
+  questions?: number;
 }
 /** Matches `SECTIONS` and `SECTION_TITLE` in the Rust sections module. */
 export const SECTIONS = 64;
@@ -177,7 +177,7 @@ export function sectionSummaries(value: unknown): void {
       'done',
       'total',
       'state',
-      ...('manual' in row ? ['manual'] : []),
+      ...('questions' in row ? ['questions'] : []),
     ]);
     requireValue(
       text(row.id, 64) &&
@@ -191,7 +191,10 @@ export function sectionSummaries(value: unknown): void {
         Number(row.done) <= Number(row.total) &&
         Number(row.total) <= 100_000 &&
         SECTION_STATES.some((state) => state === row.state) &&
-        (!('manual' in row) || row.manual === 'done'),
+        (!('questions' in row) ||
+          (Number.isSafeInteger(row.questions) &&
+            Number(row.questions) > 0 &&
+            Number(row.questions) <= 100_000)),
     );
   }
 }

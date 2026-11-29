@@ -18,7 +18,6 @@ import {
   sectionMark,
   sectionProgress,
   sectionTotals,
-  segmentState,
   stuckSection,
 } from '../src/section-view.js';
 
@@ -123,64 +122,71 @@ it('carries the counted sections of a page as its one number, bar and stuck sect
     { id: 'a', title: 'Plan', level: 2, done: 3, total: 3, state: 'done' },
     { id: 'b', title: 'Build', level: 3, done: 1, total: 2, state: 'waiting-ci' },
     { id: 'c', title: 'Ask', level: 2, done: 0, total: 3, state: 'needs-you' },
-    { id: 'd', title: 'Hand', level: 2, done: 1, total: 4, state: 'done', manual: 'done' },
     { id: 'e', title: 'Later', level: 2, done: 0, total: 2, state: 'not-started' },
   ] as const;
   const [item] = workItems([page('working', { summary: { sections } })]);
   expect(item.sections).toEqual(sections);
-  expect(sectionTotals(item.sections!)).toEqual({ done: 2, total: 5 });
-  expect(item.sections!.map((section) => segmentState(section.state))).toEqual([
-    'done',
-    'working',
-    'waiting',
-    'done',
-    'todo',
-  ]);
+  expect(sectionTotals(item.sections!)).toEqual({ done: 1, total: 4 });
   expect(
     item.sections!.map((section) => [sectionMark(section).shape, sectionMark(section).count]),
   ).toEqual([
     ['dot', '3/3'],
     ['half', '1/2 · Waiting on a PR'],
     ['target', '0/3 · Needs you'],
-    // A heading marked done by hand says Done until its to-dos agree (#6687).
-    ['dot', 'Done'],
     ['ring', '0/2'],
   ]);
-  // The page outline and headings draw the same sections as one bar language (#6953): a pill per
-  // to-do, the waiting tone for the rest of a section that needs you, all done when marked done by
-  // hand, and the count with its word only when the word says more.
+  // The page outline and headings draw the same sections as one continuous bar (#6997): its share of
+  // checked to-dos, whole in the waiting tone for a section that needs you, and the count with its
+  // word only when the word says more.
   const bars = (section: Parameters<typeof sectionProgress>[0]) => {
     const view = sectionProgress(section);
-    return [view.pills.join(' '), view.short, view.count, view.share];
+    return [view.short, view.count, view.share, view.tone ?? ''];
   };
+  // Progress is mechanical: a section with every to-do checked says its count, 3/3, not a word.
   expect(item.sections!.map(bars)).toEqual([
-    ['done done done', 'Done', 'Done', 1],
-    ['done todo', '1/2', '1/2 · Waiting on a PR', 0.5],
-    ['waiting waiting waiting', 'Needs you', '0/3 · Needs you', 1],
-    ['done done done done', 'Done', 'Done', 1],
-    ['todo todo', '0/2', '0/2', 0],
+    ['3/3', '3/3', 1, ''],
+    ['1/2', '1/2 · Waiting on a PR', 0.5, ''],
+    // A section waiting on the reader keeps its real progress; its questions are a separate mark.
+    ['0/3', '0/3 · Needs you', 0, ''],
+    ['0/2', '0/2', 0, ''],
   ]);
+  expect(sectionProgress({ ...sections[2], questions: 2 }).questions).toBe(2);
+  // A section whose only open item is a question has no count beside its "? N".
+  expect(
+    sectionProgress({
+      id: 'q',
+      title: 'Q',
+      level: 2,
+      done: 0,
+      total: 0,
+      state: 'needs-you',
+      questions: 1,
+    }).short,
+  ).toBe('');
   const section = { id: 's', title: 'S', level: 2 };
-  // More than ten to-dos draw ten pills, each a tenth, and keep the exact count.
-  expect(bars({ ...section, done: 7, total: 23, state: 'working' })).toEqual([
-    'done done done todo todo todo todo todo todo todo',
-    '7/23',
-    '7/23',
-    7 / 23,
+  // A long section keeps one bar and its exact count, however many to-dos it holds.
+  expect(bars({ ...section, done: 137, total: 412, state: 'working' })).toEqual([
+    '137/412',
+    '137/412',
+    137 / 412,
+    '',
   ]);
-  // A blocked section keeps its done pills; the rest and its word take the blocked tone.
+  // A blocked section's bar and word take the blocked tone.
   expect(bars({ ...section, done: 1, total: 3, state: 'blocked' })).toEqual([
-    'done blocked blocked',
     'Blocked',
     '1/3 · Blocked',
     1,
+    'blocked',
   ]);
-  // A section with no to-dos draws no pills and says its word.
+  // Done without every to-do checked (a released pull request) says its word over a whole bar.
+  expect(bars({ ...section, done: 1, total: 3, state: 'done' })).toEqual(['Done', 'Done', 1, '']);
+  expect(bars({ ...section, done: 0, total: 0, state: 'done' })).toEqual(['Done', 'Done', 1, '']);
+  // A section with no to-dos has an empty bar and says its word.
   expect(bars({ ...section, done: 0, total: 0, state: 'waiting-release' })).toEqual([
-    '',
     'Waiting for release',
     'Waiting for release',
     0,
+    '',
   ]);
   expect(stuckSection(item.sections!)?.title).toBe('Ask');
   // An HTML page's sections take the frame's visible headings in order; one it hides is left out.
@@ -272,6 +278,7 @@ it('an open structured page counts its sections from the blocks it holds (#6687)
     ...(text === undefined ? {} : { text }),
   });
   const blocks = [
+    // A retired hand-marked done (#6997) counts its to-dos like any heading.
     block('a', 'heading', { level: 2, progress: 'done' }, 'Plan'),
     block('a1', 'todo', { checked: false }),
     block('b', 'heading', { level: 2 }, 'Build'),
@@ -291,18 +298,17 @@ it('an open structured page counts its sections from the blocks it holds (#6687)
     { id: 'c', title: 'Ship', level: 3, done: 0, total: 1, state: 'waiting-ci' },
   ] as const;
   expect(
-    liveSections(blocks, served).map(({ id, done, total, state, manual }) => [
+    liveSections(blocks, served, new Set(['e1'])).map(({ id, done, total, state }) => [
       id,
       `${done}/${total}`,
       state,
-      manual ?? '',
     ]),
   ).toEqual([
-    ['a', '0/1', 'done', 'done'],
+    ['a', '0/1', 'not-started'],
     // Build holds its sub-section Ship: one of two checked.
-    ['b', '1/2', 'working', ''],
-    ['c', '0/1', 'waiting-ci', ''],
-    ['e', '0/0', 'needs-you', ''],
+    ['b', '1/2', 'working'],
+    ['c', '0/1', 'waiting-ci'],
+    ['e', '0/0', 'needs-you'],
   ]);
   // A section whose PR facts are not read yet is unchecked, not guessed.
   expect(liveSections(blocks, undefined).find((section) => section.id === 'c')?.state).toBe(
@@ -314,6 +320,7 @@ it('the open page counts the shared section vectors as the serve does (#6687)', 
   for (const vector of sectionVectors.cases) {
     const blocks = blockTree(vector.blocks as unknown as Record<string, BlockEntry>).tree.flat();
     // No served facts: a section with a pull request is what the fold alone decides.
-    expect(liveSections(blocks, undefined), vector.name).toEqual(vector.sections);
+    const waiting = new Set((vector as { waiting?: string[] }).waiting ?? []);
+    expect(liveSections(blocks, undefined, waiting), vector.name).toEqual(vector.sections);
   }
 });

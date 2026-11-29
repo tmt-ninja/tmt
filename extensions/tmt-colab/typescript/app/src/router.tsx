@@ -3085,17 +3085,36 @@ function OpenPage({
     closeRef.current(true);
     showTemplateToast(text.blockDelete.remote);
   }, [view.blocks, annotationRef, closeRef, showTemplateToast]);
-  // A structured page counts its sections from the blocks it holds (#6687): a checked to-do or a
-  // heading marked done shows at once, here and in another browser; an HTML page's come from the
+  // A structured page counts its sections from the blocks it holds (#6687): a checked to-do or an
+  // answered question shows at once, here and in another browser; an HTML page's come from the
   // serve, which reads its source.
   // The editor's drawn page includes this tab's changes still on their way to the serve.
   const [drawnBlocks, setDrawnBlocks] = useState<readonly BlockRecord[]>();
+  // The page's own status (its bar chip, details and band): on a page of blocks, the outline marks
+  // the waiting questions, so the status names the rest of the work (#6997).
+  const ownFacts = useMemo(
+    () =>
+      view.workFacts?.ownState
+        ? { ...view.workFacts, state: view.workFacts.ownState }
+        : view.workFacts,
+    [view.workFacts],
+  );
+  // A question block waits while its registered question has no answer (#6997). Keyed by the IDs, so
+  // the set (and the sections counted from it) changes only when an answer does.
+  const waitingKey = (verifiedQuestionStates(view) ?? [])
+    .filter((question) => question.state === 'open')
+    .map((question) => question.id)
+    .join('\n');
+  const waitingQuestions = useMemo(
+    () => new Set(waitingKey ? waitingKey.split('\n') : []),
+    [waitingKey],
+  );
   const pageSections = useMemo(
     () =>
       view.pageType === 'blocks'
-        ? liveSections(drawnBlocks ?? structuredBlocks, view.workFacts?.sections)
+        ? liveSections(drawnBlocks ?? structuredBlocks, view.workFacts?.sections, waitingQuestions)
         : view.workFacts?.sections,
-    [view.pageType, drawnBlocks, structuredBlocks, view.workFacts?.sections],
+    [view.pageType, drawnBlocks, structuredBlocks, view.workFacts?.sections, waitingQuestions],
   );
   const sectionsById = useMemo(
     () => new Map((pageSections ?? []).map((section) => [section.id, section])),
@@ -3393,7 +3412,7 @@ function OpenPage({
       owner={view.owner}
       // A viewer's sub-pages stand alone; its parent is in the page menu.
       beforeSubpages={viewer ? undefined : hierarchy.parent}
-      workFacts={view.workFacts}
+      workFacts={ownFacts}
       blockedReason={view.blocked}
       pageState={view.state === undefined ? (view.pageState ?? 'todo') : view.state}
       binding={archived || liveError ? undefined : snapshot.binding}
@@ -3450,7 +3469,7 @@ function OpenPage({
   // What the row under the title showed, now opened from the bar's status chip (#6652).
   const barDetails = (sheet: boolean, close: () => void) => (
     <PageStatusDetails
-      facts={view.workFacts}
+      facts={ownFacts}
       blocked={view.blocked}
       owner={view.owner}
       priority={view.priority}
@@ -3506,7 +3525,7 @@ function OpenPage({
               {/* The page's number, title, status and labels stay in the bar while it scrolls
                   (#6611); #6520 had left only the product and the author there. */}
               <PageBarSummary
-                facts={view.workFacts}
+                facts={ownFacts}
                 status={barStatus}
                 subpages={
                   viewerSubpages ? workBand(false, undefined, { defaultOpen: false }) : undefined
@@ -4121,6 +4140,7 @@ function OpenPage({
                 compact={!htmlGutter}
                 sections={htmlSections}
                 collapsedRail={railCollapsed && htmlStripGutter}
+                waiting={waitingQuestions.size}
               />
             </div>
           )}
@@ -4136,6 +4156,7 @@ function OpenPage({
                   locate={locateStructuredHeading}
                   sections={pageSections}
                   collapsedRail={railCollapsed}
+                  waiting={waitingQuestions.size}
                 />
                 <div
                   className="structured-page-stage"

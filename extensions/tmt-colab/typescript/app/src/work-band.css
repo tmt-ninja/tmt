@@ -56,28 +56,6 @@
 .work-field-chip:hover {
   background: var(--tmt-ui-surface-command);
 }
-.work-segments {
-  display: flex;
-  flex: 0 1 calc(10 * var(--tmt-ui-space-xl));
-  min-width: var(--tmt-ui-space-2xl);
-  height: var(--tmt-ui-space-xs);
-  overflow: hidden;
-  border-radius: var(--tmt-ui-radius-s);
-  background: var(--tmt-ui-surface-selection);
-}
-.work-segments span {
-  min-width: 0;
-  flex-basis: 0;
-}
-.work-segments [data-state='done'] {
-  background: var(--tmt-ui-color-working);
-}
-.work-segments [data-state='in-progress'] {
-  background: var(--tmt-ui-color-review);
-}
-.work-segments [data-state='unknown'] {
-  background: var(--tmt-ui-color-secondary);
-}
 .work-progress {
   color: var(--tmt-ui-color-secondary);
   font-variant-numeric: tabular-nums;
