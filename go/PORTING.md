@@ -429,10 +429,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     continuation settlement. Callback wiring is tracked in GO2-09, and
     prompt inputs and usage sampling remain under GO1-11.
 
-- [ ] GO1-40: On exact foreground admission, mirror native
-  `SessionPreferences::launched` when the remembered driver differs from the
-  preferred driver. Advance the owned preferences fence and clear the old
-  driver's channel metadata together with preferred-driver reselection.
+- [x] GO1-40: Exact foreground admission selects the remembered driver and
+  clears the previous driver's channel choice. The same transaction stores
+  the native preference digest for the owned hook. The launch intent carries
+  the exact exit fence in memory. Native
+  `binding/session.rs::SessionPreferences::launched`,
+  `run_command/admission.rs::admit_foreground` and
+  `run_command/resume.rs::settle_resume` map to
+  `TestExactResumeReselectsRememberedDriverAtOwnedAdmission`.
 
 - [ ] GO1-41: Compose fresh already-exited admission in the CLI.
   `TestRecordLaunchedExitPreservesFreshDriverWithoutLearningSession` maps

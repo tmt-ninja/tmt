@@ -71,6 +71,9 @@ type ResumeExpectation struct {
 	ProviderSession string
 	Fence           ResumeFence
 	PendingAtMs     *uint64
+	// AdmissionFence is minted by BeginResumeLaunch for driver reselection.
+	// It travels with the intent and is never stored in the database.
+	AdmissionFence *ResumeFence
 	ResumePlan
 }
 

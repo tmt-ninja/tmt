@@ -101,6 +101,13 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 	} else {
 		matches, err = r.matchingResumeObservation(binding.IdentityID, core.DriverClaude, "default",
 			observation.ProviderSession, stored.digest, stored.starts, true)
+		if err == nil && !matches && *binding.Session.ProviderSessionID == observation.ProviderSession {
+			var digest string
+			digest, err = launchPreferencesFingerprint(r.records, binding.ID)
+			if err == nil && digest == stored.digest {
+				matches, err = r.hasPendingResumeAt(binding.IdentityID, *stored)
+			}
+		}
 	}
 	if err != nil || !matches {
 		return false, err

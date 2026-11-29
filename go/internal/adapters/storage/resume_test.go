@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -91,7 +93,7 @@ func TestVerifyResumeRefusesSavedEvidenceBeforeMutation(t *testing.T) {
 		name, update, reset, code, reason string
 	}{
 		{"stale", "stale_at_ms=2000", "stale_at_ms=NULL", "RESUME_UNAVAILABLE", "session_stale"},
-		{"channel", "channel=1", "channel=0", "RESUME_UNSUPPORTED", "channel_enrolled"},
+		{"channel", "preferred_harness='claude',channel=1", "preferred_harness='codex',channel=0", "RESUME_UNSUPPORTED", "channel_enrolled"},
 		{"driver", "remembered_harness='gemini'", "remembered_harness='claude'", "RESUME_UNSUPPORTED", "unsupported_driver"},
 		{"mode", "runtime_mode='unsupported'", "runtime_mode='default'", "RESUME_UNSUPPORTED", "unsupported_mode"},
 		{"alias", "provider_session_id='latest'", "provider_session_id='" + savedResumeSession + "'", "RESUME_UNAVAILABLE", "invalid_session"},
@@ -776,6 +778,120 @@ func TestLateClaudeStartupConfirmsExactPendingResume(t *testing.T) {
 	}
 }
 
+func TestExactResumeReselectsRememberedDriverAtOwnedAdmission(t *testing.T) {
+	parallelStorageFixture(t)
+	// Native SessionPreferences::launched clears another driver's channel.
+	// run_command/admission.rs advances the preference fence under that owner.
+	for _, outcome := range []string{"late hook", "unconfirmed exit"} {
+		t.Run(outcome, func(t *testing.T) {
+			store := bindingFixture(t)
+			seedResumeFixture(t, store)
+			editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=1 WHERE identity_id=?", bindingOwnerID)
+			publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			intent := pendingResumeFixture(t, store, 601, 2500)
+			before := resumeFixtureSnapshot(t, store, bindingOwnerID)
+			if intent.Resume.AdmissionFence == nil {
+				t.Fatal("begin resume did not mint its in-memory admission fence")
+			}
+			runtime := core.ProcessIncarnation{PID: 602, StartIdentity: "resume-child"}
+			admission := ports.LaunchAdmission{Intent: intent, Runtime: runtime, ObservedAtMs: 2600}
+			var binding *core.Binding
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				wrongOwner := admission
+				wrongOwner.Intent.Owner.StartIdentity = "unrelated-owner"
+				got, err := tx.Bindings().AdmitLaunch(wrongOwner)
+				if err != nil || got != nil {
+					t.Fatalf("wrong owner admitted: %+v, %v", got, err)
+				}
+				tampered := admission
+				expected := *intent.Resume
+				expected.AdmissionFence = new(core.ResumeFence{})
+				tampered.Intent.Resume = &expected
+				got, err = tx.Bindings().AdmitLaunch(tampered)
+				requireResumeFailure(t, err, "RUNTIME_CONFLICT", "resume_drift")
+				if got != nil {
+					t.Fatalf("wrong admission fence admitted: %+v", got)
+				}
+				current, err := tx.Bindings().ReadResume(bindingOwnerID)
+				if err != nil || current == nil || current.Fence != before.Fence ||
+					!matchBinding(current.PriorBinding, before.PriorBinding, false) {
+					t.Fatalf("refused admission changed the saved preferences: %+v, %v", current, err)
+				}
+				binding, err = tx.Bindings().AdmitLaunch(admission)
+				return err
+			})
+			if binding == nil || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != savedResumeSession {
+				t.Fatalf("exact resume admission = %+v", binding)
+			}
+			next := resumeFixtureSnapshot(t, store, bindingOwnerID)
+			want := *before.Selected
+			want.Channel = nil
+			if next.Fence == before.Fence || next.PreferredDriver == nil || *next.PreferredDriver != core.DriverClaude ||
+				!reflect.DeepEqual(next.Selected, &want) {
+				t.Fatalf("owned reselection changed other saved evidence: before %+v, after %+v", before.Selected, next.Selected)
+			}
+			// The main-native probe hashes the two ordered schema-099 row sets,
+			// including the pending time, and leaves that same hash after exit.
+			rows := [2][][]any{
+				{{bindingOwnerID, "claude", "claude", "default", savedResumeSession, `{"state":"saved"}`, 2, nil, 2500, nil}},
+				{},
+			}
+			nativeRows, err := json.Marshal(rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nativeDigest := fmt.Sprintf("%x", sha256.Sum256(nativeRows))
+			assertNativeDigest := func() {
+				t.Helper()
+				var digest string
+				err := store.db.QueryRowContext(t.Context(), `SELECT preferences_fingerprint FROM launch_observations
+					WHERE binding_id=? AND owner_pid=? AND owner_start=? AND status='admitted'`,
+					binding.ID, intent.Owner.PID, intent.Owner.StartIdentity).Scan(&digest)
+				if err != nil || digest != nativeDigest {
+					t.Fatalf("stored native admission digest = %q, %v, want %q", digest, err, nativeDigest)
+				}
+			}
+			assertNativeDigest()
+			exit := ports.ResumeLaunchExit{Intent: intent, Runtime: runtime, ExitStatus: 31,
+				HooksInstalled: true, ObservedAtMs: 2700}
+			observation := ports.LaunchActivityObservation{Expected: *binding, Owner: intent.Owner, Runtime: runtime,
+				ProviderSession: savedResumeSession, Transition: core.LaunchTransitionResumed, ObservedAtMs: 2650}
+			observe := func(want bool) {
+				t.Helper()
+				writeBindingTest(t, store, func(tx ports.StoreTx) error {
+					ok, err := tx.Bindings().ObserveLaunchActivity(observation)
+					requireBindingChange(t, ok, err, want)
+					return nil
+				})
+			}
+			editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=0 WHERE identity_id=?", bindingOwnerID)
+			observe(false)
+			settleResumeFixture(t, store, exit, false, true)
+			editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=NULL WHERE identity_id=?", bindingOwnerID)
+			wrongPlan := exit
+			expectation := *intent.Resume
+			expectation.Retry = !expectation.Retry
+			wrongPlan.Intent.Resume = &expectation
+			settleResumeFixture(t, store, wrongPlan, false, true)
+			switch outcome {
+			case "late hook":
+				observe(true)
+				settleResumeFixture(t, store, exit, false, true)
+			case "unconfirmed exit":
+				settleResumeFixture(t, store, exit, true, false)
+				settleResumeFixture(t, store, exit, false, true)
+				assertNativeDigest()
+			}
+			settled := resumeFixtureSnapshot(t, store, bindingOwnerID)
+			selected := settled.Selected
+			if settled.PreferredDriver == nil || *settled.PreferredDriver != core.DriverClaude || selected.Channel != nil ||
+				selected.PendingAtMs != nil || (selected.StaleAtMs != nil) != (outcome == "unconfirmed exit") {
+				t.Fatalf("settled successor = %+v", selected)
+			}
+		})
+	}
+}
+
 func TestResumeRetryWaivesOnlyCapturedStaleEvidence(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)
@@ -800,7 +916,7 @@ func TestResumeRetryWaivesOnlyCapturedStaleEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ set, restore, reason string }{
-		{"channel=1", "channel=0", "channel_enrolled"},
+		{"preferred_harness='claude',channel=1", "preferred_harness='codex',channel=0", "channel_enrolled"},
 		{"remembered_harness='gemini'", "remembered_harness='claude'", "unsupported_driver"},
 		{"runtime_mode='unsupported'", "runtime_mode='default'", "unsupported_mode"},
 	} {

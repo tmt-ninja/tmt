@@ -80,7 +80,7 @@ func (s storedLaunchIntent) matches(intent ports.LaunchIntent, digest string) bo
 }
 
 func (r bindingRows) CreateLaunchIntent(intent ports.LaunchIntent) (bool, error) {
-	if !validLaunchIntent(intent) || intent.Resume != nil && intent.Resume.PendingAtMs != nil {
+	if !validLaunchIntent(intent) || intent.Resume != nil && (intent.Resume.PendingAtMs != nil || intent.Resume.AdmissionFence != nil) {
 		return false, nil
 	}
 	binding, err := r.FindByIdentity(intent.Expected.IdentityID)
@@ -196,6 +196,13 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 			runtimeState = "unknown"
 		}
 	}
+	nextDigest := digest
+	if admission.Channel == nil && intent.Resume != nil && intent.Resume.PendingAtMs != nil && stored.status == "intent" {
+		nextDigest, err = r.reselectResumeDriver(intent, digest)
+		if err != nil {
+			return nil, err
+		}
+	}
 	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state = ?, last_transition = ?,
 		runtime_pid = ?, runtime_start_identity = ?, observed_provider_session_id = ?,
 		launch_owner_pid = ?, launch_owner_start_identity = ?,
@@ -211,7 +218,6 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 			return nil, err
 		}
 	}
-	nextDigest := digest
 	if admission.Channel != nil {
 		nextDigest, err = r.selectLaunchChannel(*binding, intent, *admission.Channel)
 		if err != nil {
@@ -237,6 +243,31 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		return nil, requiredMutation(changed, err, "launch intent changed during runtime admission")
 	}
 	return r.FindByIdentity(binding.IdentityID)
+}
+
+// Native SessionPreferences::launched clears the previous driver's channel
+// when the remembered driver takes over. The original intent authorized this
+// exact preference write, so pin its successor before admitting the runtime.
+func (r bindingRows) reselectResumeDriver(intent ports.LaunchIntent, original string) (string, error) {
+	id, driver := intent.Expected.IdentityID, intent.Driver
+	preferred, err := r.ReadPreferredDriver(id)
+	if err != nil || preferred != nil && *preferred == driver {
+		return original, err
+	}
+	expected := intent.Resume
+	fence, err := r.projectResumeAdmissionFence(*expected)
+	if err != nil {
+		return "", err
+	}
+	if expected.AdmissionFence == nil || *expected.AdmissionFence != fence {
+		return "", resumeDrift()
+	}
+	changed, err := affectedOne(r.exec(`UPDATE identity_session_preferences SET preferred_harness=?1, channel=NULL
+		WHERE identity_id=?2 AND remembered_harness=?1 AND preferred_harness IS NOT ?1`, driver, id))
+	if err := requiredMutation(changed, err, "remembered driver changed during resume admission"); err != nil {
+		return "", err
+	}
+	return launchPreferencesFingerprint(r.records, intent.Expected.ID)
 }
 
 func validLaunchChannel(admission ports.LaunchAdmission) bool {

@@ -178,18 +178,9 @@ func validResumeToken(value string) bool {
 // Resume reads an identity rather than a binding ID. Reservation and
 // activation can replace the binding without invalidating this saved fence.
 func (r bindingRows) resumeFence(snapshot *core.ResumeSnapshot) (core.ResumeFence, error) {
-	sources := [...]string{
-		"SELECT * FROM identity_session_preferences WHERE identity_id=?",
-		"SELECT * FROM identity_resume_records WHERE identity_id=? ORDER BY harness",
-		"SELECT key,value FROM identity_metadata WHERE identity_id=? AND (key='resume.launch' OR key GLOB 'resume.driver.*') ORDER BY key",
-	}
-	var values [len(sources)][][]any
-	for i, source := range sources {
-		rows, err := fingerprintRows(r.records, source, snapshot.Identity.ID)
-		if err != nil {
-			return core.ResumeFence{}, err
-		}
-		values[i] = rows
+	values, err := r.resumeFenceRows(snapshot.Identity.ID, "SELECT * FROM identity_session_preferences WHERE identity_id=?")
+	if err != nil {
+		return core.ResumeFence{}, err
 	}
 	selected := snapshot.Selected
 	snapshot.ResumeModel = resumeStateModel(selected)
@@ -218,6 +209,27 @@ func (r bindingRows) resumeFence(snapshot *core.ResumeSnapshot) (core.ResumeFenc
 			selected.HasMatchingPreset = true
 		}
 	}
+	return hashResumeFence(values)
+}
+
+func (r bindingRows) resumeFenceRows(id core.IdentityID, preferencesQuery string) ([3][][]any, error) {
+	sources := [...]string{
+		preferencesQuery,
+		"SELECT * FROM identity_resume_records WHERE identity_id=? ORDER BY harness",
+		"SELECT key,value FROM identity_metadata WHERE identity_id=? AND (key='resume.launch' OR key GLOB 'resume.driver.*') ORDER BY key",
+	}
+	var values [len(sources)][][]any
+	for i, source := range sources {
+		rows, err := fingerprintRows(r.records, source, id)
+		if err != nil {
+			return values, err
+		}
+		values[i] = rows
+	}
+	return values, nil
+}
+
+func hashResumeFence(values [3][][]any) (core.ResumeFence, error) {
 	encoded, err := json.Marshal([]any{"tmt-resume-fence", resumeFenceVersion, values})
 	if err != nil {
 		return core.ResumeFence{}, err
@@ -343,7 +355,7 @@ func (r bindingRows) ForgetResumeLaunch(expected core.Identity) error {
 }
 
 func (r bindingRows) BeginResumeLaunch(intent ports.LaunchIntent) (*ports.LaunchIntent, error) {
-	if !validLaunchIntent(intent) || intent.Resume == nil || intent.Resume.PendingAtMs != nil {
+	if !validLaunchIntent(intent) || intent.Resume == nil || intent.Resume.PendingAtMs != nil || intent.Resume.AdmissionFence != nil {
 		return nil, nil
 	}
 	binding, err := r.FindByIdentity(intent.Expected.IdentityID)
@@ -386,6 +398,13 @@ func (r bindingRows) BeginResumeLaunch(intent ports.LaunchIntent) (*ports.Launch
 	expected := *intent.Resume
 	pendingAt := intent.CreatedAtMs
 	expected.Fence, expected.PendingAtMs = next.Fence, &pendingAt
+	if next.PreferredDriver == nil || *next.PreferredDriver != intent.Driver {
+		fence, err := r.projectResumeAdmissionFence(expected)
+		if err != nil {
+			return nil, err
+		}
+		expected.AdmissionFence = &fence
+	}
 	intent.Resume = &expected
 	changed, err = r.insertLaunchIntent(intent, pendingResumeDigest(next.Fence, expected.ResumePlan))
 	if err := requiredMutation(changed, err, "resume intent was not created"); err != nil {
@@ -397,7 +416,7 @@ func (r bindingRows) BeginResumeLaunch(intent ports.LaunchIntent) (*ports.Launch
 func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, error) {
 	intent := exit.Intent
 	resume := intent.Resume
-	if !validLaunchIntent(intent) || resume == nil || resume.PendingAtMs == nil ||
+	if !validLaunchIntent(intent) || resume == nil || resume.PendingAtMs == nil || resume.Fence.Version != resumeFenceVersion ||
 		*resume.PendingAtMs != intent.CreatedAtMs || resume.IdentityID != intent.Expected.IdentityID ||
 		resume.Driver != intent.Driver || !safeTime(exit.Runtime.PID) ||
 		!validStart(exit.Runtime.StartIdentity) || exit.Runtime == intent.Owner ||
@@ -409,7 +428,7 @@ func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, erro
 		return false, err
 	}
 	stored, err := r.findLaunchIntent(intent)
-	if err != nil || stored == nil || !stored.matches(intent, pendingResumeDigest(resume.Fence, resume.ResumePlan)) {
+	if err != nil || stored == nil {
 		return false, err
 	}
 	confirmed := false
@@ -440,10 +459,23 @@ func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, erro
 		return false, err
 	}
 	selected := current.Selected
-	if current.Fence != resume.Fence || selected == nil || selected.Driver != resume.Driver ||
+	if selected == nil || selected.Driver != resume.Driver ||
 		selected.ProviderSession != resume.ProviderSession || selected.PendingAtMs == nil ||
 		*selected.PendingAtMs != *resume.PendingAtMs ||
 		confirmed && !matchesResumeObservationMode(resume.Driver, selected.Mode, core.ResumeRuntimeMode(*stored.mode), resume.ResumePlan) {
+		return false, nil
+	}
+	original := current.Fence == resume.Fence && stored.matches(intent, pendingResumeDigest(resume.Fence, resume.ResumePlan))
+	successor := false
+	if !exit.BeforeAdmission && resume.AdmissionFence != nil &&
+		*resume.AdmissionFence == resumeAdmissionFence(*resume, current.Fence) {
+		digest, err := launchPreferencesFingerprint(r.records, binding.ID)
+		if err != nil {
+			return false, err
+		}
+		successor = stored.matches(intent, digest)
+	}
+	if !original && !successor {
 		return false, nil
 	}
 	// Native failure_is_trustworthy uses the actual Wait status and launch hook evidence.
@@ -471,6 +503,40 @@ func pendingResumeDigest(fence core.ResumeFence, plan core.ResumePlan) string {
 	}
 	digest := sha256.Sum256(append([]byte(prefix), fence.Digest[:]...))
 	return hex.EncodeToString(digest[:])
+}
+
+// Bind the projected preferences to the original intent and plan. This is
+// caller-carried evidence. The database stores the native preference digest.
+func resumeAdmissionFence(expected core.ResumeExpectation, successor core.ResumeFence) core.ResumeFence {
+	original := pendingResumeDigest(expected.Fence, expected.ResumePlan)
+	next := pendingResumeDigest(successor, expected.ResumePlan)
+	sum := sha256.Sum256([]byte("tmt-resume-admission:" + original + next))
+	return core.ResumeFence{Version: resumeFenceVersion, Digest: sum}
+}
+
+func (r bindingRows) projectResumeAdmissionFence(expected core.ResumeExpectation) (core.ResumeFence, error) {
+	// Project only the two columns changed by the native reselection.
+	// Keep the order of identity_session_preferences in schema 099.
+	rows, err := r.resumeFenceRows(expected.IdentityID, `SELECT
+		identity_id, remembered_harness, remembered_harness, runtime_mode, provider_session_id,
+		driver_state, driver_state_version, stale_at_ms, resume_pending_at_ms, NULL
+		FROM identity_session_preferences WHERE identity_id=?`)
+	if err != nil {
+		return core.ResumeFence{}, err
+	}
+	successor, err := hashResumeFence(rows)
+	if err != nil {
+		return core.ResumeFence{}, err
+	}
+	return resumeAdmissionFence(expected, successor), nil
+}
+
+func (r bindingRows) hasPendingResumeAt(id core.IdentityID, launch storedLaunchIntent) (bool, error) {
+	var pending bool
+	err := r.one(`SELECT EXISTS(SELECT 1 FROM identity_session_preferences
+		WHERE identity_id=? AND remembered_harness=? AND resume_pending_at_ms=?)`,
+		id, launch.driver, launch.starts).Scan(&pending)
+	return pending, err
 }
 
 func (r bindingRows) launchIntentFingerprint(intent ports.LaunchIntent, binding core.Binding) (string, error) {
@@ -586,6 +652,10 @@ func resumeRefusal(snapshot *core.ResumeSnapshot, allowPending bool, plan core.R
 		}
 	}
 	result := core.RequestFailure{Code: "RESUME_UNSUPPORTED", Status: 1}
+	// A recorded channel choice only applies to the preferred driver
+	// (native run_command/run.rs, remembered_channel).
+	selectedChannel := snapshot.PreferredDriver != nil && *snapshot.PreferredDriver == selected.Driver &&
+		selected.Channel != nil && *selected.Channel
 	switch {
 	case selected.StaleAtMs != nil && !plan.Retry:
 		result.Code = "RESUME_UNAVAILABLE"
@@ -597,12 +667,10 @@ func resumeRefusal(snapshot *core.ResumeSnapshot, allowPending bool, plan core.R
 		result.Code = "RESUME_UNAVAILABLE"
 		result.Reason = "session_pending"
 		result.Message = "The remembered session has an unconfirmed resume."
-	case plan.Channel == nil && selected.Channel != nil && *selected.Channel:
+	case plan.Channel == nil && selectedChannel:
 		result.Reason = "channel_enrolled"
 		result.Message = "The remembered session requires a provider channel."
-	case plan.Channel != nil && *plan.Channel &&
-		(selected.Driver != core.DriverCodex || selected.Channel == nil || !*selected.Channel ||
-			snapshot.PreferredDriver == nil || *snapshot.PreferredDriver != selected.Driver):
+	case plan.Channel != nil && *plan.Channel && (selected.Driver != core.DriverCodex || !selectedChannel):
 		return resumeDrift()
 	case selected.Driver != core.DriverClaude && selected.Driver != core.DriverCodex:
 		result.Reason = "unsupported_driver"
