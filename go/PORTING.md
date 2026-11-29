@@ -442,6 +442,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Native `delivery_state.rs` already-running turn and later-turn refusal map to
   the last test and `TestPassthroughDoesNotFoldIntoTurnThatStartedAfterPreparation`.
   CLI transport and provider prompt-to-new-turn correlation remain open.
+- Workspace preview and capture share the read-only discovery facade at zero
+  busy timeout. Native `storage/bindings/tests.rs::workspace_projections_match_per_identity_preferences_and_resume_records`
+  maps its current identity, binding and preference assertions to
+  `TestWorkspaceReadsShareExactCurrentReadOnlyProjection`. The capture and
+  preview readers do not hydrate unused retained history or driver documents.
+  `TestWorkspaceReadsDoNotProvisionAndRejectOverLimit` pins absent homes and
+  the native 1024-identity cap. Workspace command composition stays with go-4.
 - Verification follow-up (go-3): nativecompat
   `TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane` intermittently
   failed private TempDir cleanup with `unlinkat .../001: directory not empty`.

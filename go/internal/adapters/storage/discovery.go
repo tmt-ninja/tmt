@@ -29,34 +29,8 @@ type DiscoveryPage struct {
 // host and socket. It opens existing current-schema state without provisioning.
 func ReadDiscovery(ctx context.Context, root home.Root, host, socket string) (DiscoveryPage, error) {
 	page := DiscoveryPage{Entries: []DiscoveryEntry{}}
-	if err := ctx.Err(); err != nil {
-		return DiscoveryPage{}, err
-	}
-	directory := filepath.Clean(root.Dir)
-	database := filepath.Join(directory, home.DatabaseName)
-	if !filepath.IsAbs(directory) || filepath.Clean(root.Database) != database {
-		return DiscoveryPage{}, errors.New("invalid tmt-go database path")
-	}
-	base, err := os.OpenRoot(directory)
-	if errors.Is(err, fs.ErrNotExist) {
-		return page, nil
-	}
-	if err != nil {
-		return DiscoveryPage{}, err
-	}
-	defer base.Close()
-	file, err := base.Lstat(home.DatabaseName)
-	if errors.Is(err, fs.ErrNotExist) {
-		return page, nil
-	}
-	if err != nil {
-		return DiscoveryPage{}, err
-	}
-	if !file.Mode().IsRegular() {
-		return DiscoveryPage{}, errors.New("discovery database is not a regular file")
-	}
-	err = withExistingSQLiteReadOnly(ctx, base, database, 0, func(tx *sql.Tx) error {
-		return readDiscoveryPage(ctx, tx, host, socket, &page)
+	err := withCurrentReadOnlyDatabase(ctx, root, "discovery", func(r records) error {
+		return readDiscoveryPage(r, host, socket, &page)
 	})
 	if err != nil {
 		return DiscoveryPage{}, err
@@ -64,18 +38,51 @@ func ReadDiscovery(ctx context.Context, root home.Root, host, socket string) (Di
 	return page, nil
 }
 
-func readDiscoveryPage(ctx context.Context, tx *sql.Tx, host, socket string, page *DiscoveryPage) error {
-	if err := validateHistoryTable(ctx, tx); err != nil {
+// withCurrentReadOnlyDatabase observes only existing current-schema state
+// at zero busy timeout. A missing home or database is an empty observation.
+func withCurrentReadOnlyDatabase(ctx context.Context, root home.Root, use string, read func(records) error) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	version, err := validateHistory(ctx, tx)
+	directory := filepath.Clean(root.Dir)
+	database := filepath.Join(directory, home.DatabaseName)
+	if !filepath.IsAbs(directory) || filepath.Clean(root.Database) != database {
+		return errors.New("invalid tmt-go database path")
+	}
+	base, err := os.OpenRoot(directory)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if version != SchemaVersion {
-		return fmt.Errorf("discovery requires schema version %d, found %d", SchemaVersion, version)
+	defer base.Close()
+	file, err := base.Lstat(home.DatabaseName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	r := records{ctx: ctx, tx: tx, readOnly: true}
+	if err != nil {
+		return err
+	}
+	if !file.Mode().IsRegular() {
+		return fmt.Errorf("%s database is not a regular file", use)
+	}
+	return withExistingSQLiteReadOnly(ctx, base, database, 0, func(tx *sql.Tx) error {
+		if err := validateHistoryTable(ctx, tx); err != nil {
+			return err
+		}
+		version, err := validateHistory(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if version != SchemaVersion {
+			return fmt.Errorf("%s requires schema version %d, found %d", use, SchemaVersion, version)
+		}
+		return read(records{ctx: ctx, tx: tx, readOnly: true})
+	})
+}
+
+func readDiscoveryPage(r records, host, socket string, page *DiscoveryPage) error {
 	ids, err := scanRows(r, `SELECT b.identity_id FROM bindings b JOIN identities i ON i.id=b.identity_id
 		WHERE b.transport=? AND b.socket_path=? AND i.retired_at_ms IS NULL ORDER BY b.pane_id LIMIT ?`,
 		func(row scanner) (core.IdentityID, error) {
