@@ -93,7 +93,7 @@ fn the_acceptor_replies_exactly_once_to_the_canonical_request() {
 #[test]
 fn a_version_three_offer_selects_three_once_and_legacy_replies_stay_identical() {
     for entry in ENTRIES {
-        for version in [1, 2, 3, 4] {
+        for version in [1, 2, 3, 4, 5] {
             let offered = mutate(
                 &request(),
                 "tmt-object-channel: 1\r\n",
@@ -614,7 +614,7 @@ fn a_valid_unsupported_version_gets_a_typed_refusal_not_a_legacy_retry() {
         let offered = mutate(
             &request(),
             "tmt-object-channel: 1\r\n",
-            "tmt-object-channel: 5\r\n",
+            "tmt-object-channel: 6\r\n",
         );
         let (result, bytes) = offered_by(entry, offered.as_bytes());
         assert_eq!(
@@ -679,6 +679,12 @@ impl Attempts {
         let ends = &mut self.ends;
         let result = negotiate_sync(setup(), || Ok((ends.pop().ok_or(Fault::Closed)?, offer())));
         // Unopened attempts end, so every scripted peer finishes.
+        self.ends.clear();
+        result
+    }
+    fn negotiate_mint(&mut self) -> Result<Link, Fault> {
+        let ends = &mut self.ends;
+        let result = negotiate_http(setup(), || Ok((ends.pop().ok_or(Fault::Closed)?, offer())));
         self.ends.clear();
         result
     }
@@ -758,4 +764,28 @@ fn any_other_refusal_of_a_four_offer_never_re_offers() {
         "{fault:?}"
     );
     assert_eq!(attempts.finish(), vec![4]);
+}
+
+#[test]
+fn local_http_mint_requires_a_positive_offer_or_explicit_legacy_absence() {
+    let mut current = scripted_attempts(vec![select_offered]);
+    let link = current.negotiate_mint().unwrap();
+    assert_eq!(link.version(), 5);
+    assert!(link.supports(crate::Method::MintRead));
+    assert!(!link.supports(crate::Method::List));
+    assert_eq!(current.finish(), vec![5]);
+
+    let mut legacy = scripted_attempts(vec![refuse_new_versions, |_, generation| {
+        format!(
+            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tmt-object-channel-v1\r\ntmt-object-generation: {generation}\r\n\r\n"
+        )
+    }]);
+    let link = legacy.negotiate_mint().unwrap();
+    assert_eq!(link.version(), 2);
+    assert!(!link.supports(crate::Method::MintRead));
+    assert_eq!(legacy.finish(), vec![5, 2]);
+
+    let mut failure = scripted_attempts(vec![bad_status, select_offered]);
+    assert!(failure.negotiate_mint().is_err());
+    assert_eq!(failure.finish(), vec![5]);
 }

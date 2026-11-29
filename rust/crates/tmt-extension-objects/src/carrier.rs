@@ -19,7 +19,9 @@ mod handshake;
 mod ledger;
 
 pub use bus::{Bus, StampedChannelFrame, StampedObjectFrame};
-pub use handshake::{Expect, Offer, accept, accept_head, negotiate, negotiate_sync};
+pub use handshake::{
+    Expect, Offer, accept, accept_head, negotiate, negotiate_http, negotiate_sync,
+};
 pub use ledger::{Budget, Caps, Reason};
 
 /// The reserved route that opens the channel.
@@ -171,18 +173,19 @@ fn halves(
 }
 
 /// The highest carrier version this build speaks.
-pub(crate) const VERSION_MAX: u8 = 4;
-/// Version 2 adds namespace removal and usage; version 4 adds per-object removal and
-/// listing. Version 3 and later carry sync frames.
+pub(crate) const VERSION_MAX: u8 = 5;
+/// Version 2 adds namespace removal and usage. Versions 3 and 4 carry sync;
+/// version 4 adds per-object management. Version 5 is Local plus HTTP mint.
 fn supports(version: u8, method: Method) -> bool {
     match method {
         Method::RemoveNamespace | Method::Usage => version >= 2,
-        Method::Remove | Method::List => version >= 4,
+        Method::Remove | Method::List => version == 4,
+        Method::MintRead => version == 5,
         _ => true,
     }
 }
 fn syncs(version: u8) -> bool {
-    version >= 3
+    matches!(version, 3 | 4)
 }
 /// The consumer-facing hint for an unsupported namespace management action.
 pub fn unsupported_hint() -> &'static str {

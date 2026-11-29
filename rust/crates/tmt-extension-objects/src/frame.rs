@@ -68,6 +68,7 @@ pub enum Method {
     Commit,
     Status,
     Read,
+    MintRead,
     Discard,
     RemoveNamespace,
     Usage,
@@ -124,6 +125,7 @@ pub enum Call {
     Commit(TransferInput),
     Status(StatusInput),
     Read(ReadInput),
+    MintRead(Retained),
     Discard(TransferInput),
     RemoveNamespace(NamespaceInput),
     Usage(UsageScope),
@@ -139,6 +141,7 @@ impl Call {
             Self::Commit(_) => Method::Commit,
             Self::Status(_) => Method::Status,
             Self::Read(_) => Method::Read,
+            Self::MintRead(_) => Method::MintRead,
             Self::Discard(_) => Method::Discard,
             Self::RemoveNamespace(_) => Method::RemoveNamespace,
             Self::Usage(_) => Method::Usage,
@@ -280,6 +283,10 @@ pub enum Success {
         payload_bytes: u64,
     },
     State(State),
+    MintedRead {
+        id: Uuid4,
+        proof: Uuid4,
+    },
     Read {
         offset: u64,
         total_bytes: u64,
@@ -298,6 +305,7 @@ impl Success {
             Self::Committed { .. } => Answer::Committed,
             Self::State(state) => Answer::State(*state),
             Self::Read { .. } => Answer::Read,
+            Self::MintedRead { .. } => Answer::MintedRead,
         }
     }
     fn allowed_for(&self, method: Method) -> bool {
@@ -318,6 +326,7 @@ enum Answer {
     Committed,
     State(State),
     Read,
+    MintedRead,
 }
 impl Answer {
     fn allowed_for(self, method: Method) -> bool {
@@ -334,6 +343,7 @@ impl Answer {
             }
             Self::State(_) => matches!(method, Method::Begin | Method::Status),
             Self::Read => method == Method::Read,
+            Self::MintedRead => method == Method::MintRead,
         }
     }
 }
@@ -393,7 +403,7 @@ pub enum ErrorCode {
 impl ErrorCode {
     fn allowed_for(self, method: Method) -> bool {
         match self {
-            Self::NotFound => method == Method::Read,
+            Self::NotFound => matches!(method, Method::Read | Method::MintRead),
             Self::Unknown => method.mutates(),
             _ => true,
         }
@@ -434,6 +444,7 @@ impl Call {
             Self::Begin(input) => input.check(),
             Self::Part(input) => require(!input.bytes.as_bytes().is_empty()),
             Self::Read(input) => input.check(),
+            Self::MintRead(input) => input.check(),
             Self::Remove(input) => input.check(),
             Self::List(input) => input.check(),
             _ => Ok(()),
@@ -499,7 +510,7 @@ impl Success {
             ),
             Self::Progress { received, .. } => require(*received <= PAYLOAD_BYTES),
             Self::Committed { payload_bytes, .. } => require(*payload_bytes <= PAYLOAD_BYTES),
-            Self::State(_) => Ok(()),
+            Self::State(_) | Self::MintedRead { .. } => Ok(()),
             Self::Read {
                 offset,
                 total_bytes,
