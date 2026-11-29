@@ -173,17 +173,24 @@ func selectOpsUserName(tx ports.StoreTx, wanted core.ValidatedName) (*core.Ident
 		Message: "Agents hold both the user name and its -user variant. Set another name with tmt config set user.name <name>."}
 }
 
+func (s *requestSession) opsPersonSetting() (string, *Fault) {
+	if s.resolveUserName == nil {
+		return "", nil
+	}
+	setting, err := s.resolveUserName()
+	if err != nil {
+		return "", &Fault{Code: "CONFIG_ERROR", Message: "Could not load delivery settings."}
+	}
+	return setting, nil
+}
+
 func (s *requestSession) respondOpsPerson(ctx context.Context, request Request, now uint64) (any, *Fault) {
 	if !emptyObject(request.Input) {
 		return nil, invalid()
 	}
-	var setting string
-	if s.resolveUserName != nil {
-		var err error
-		setting, err = s.resolveUserName()
-		if err != nil {
-			return nil, &Fault{Code: "CONFIG_ERROR", Message: "Could not load delivery settings."}
-		}
+	setting, fault := s.opsPersonSetting()
+	if fault != nil {
+		return nil, fault
 	}
 	if fault := s.open(ctx); fault != nil {
 		return nil, fault

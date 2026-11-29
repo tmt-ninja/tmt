@@ -853,7 +853,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 
 - [ ] GO2-21: Native Pi `__hook` lifecycle, activity and capture.
-  Handoff: independent lifecycle, exact replacement, UI activity and before-agent prompt admission are wired. Managed tmux callbacks now check the exact principal launcher ancestry, binding and scope before storage, including StartupInput. The exact proof e1e94d74af and bridge 09eab8f267 are shared. The CLI draft and coordinator patch are in origin/go-3/managed-pi-wip (79012be0c1, e828161139, 84b822b879); next rebase and verify direct foreground admission over both shared adapter commits; built-in PTY callbacks, provider context and resume model projection remain separate.
+  Handoff: independent lifecycle, exact replacement, UI activity, before-agent prompt admission and supplied final capture are wired. Managed tmux proof e1e94d74af, private bridge 09eab8f267 and CLI direct admission fa3daaa9c1 passed paired startup and exit. Built-in PTY callbacks, provider context and resume model projection remain open; legacy final fallback is tracked separately below.
   `drivers/pi.rs::hooks_decode_lifecycle_and_activity_and_transcript_usage`
   maps to `TestPiHookLifecycleAndActivity` and the existing usage tests.
   `prompt_text_and_settled_final_text_respect_bounds_abort_and_tool_turns`
@@ -972,10 +972,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `identityHooks.attempt` and `identityHooks.ack` retirement lifecycle
     operations are missing for the Ops cron companion. Existing CLI room and
     identity reads do not provide the corresponding API mutations.
-  - **Conversation and unread API.** Handoff: `responses.recent` and `requests.show` are wired. Next port kept replies, forms and dispatch creation with the existing storage and policy owners. Missing `dispatch.create`,
+  - **Conversation and unread API.** Handoff: `responses.recent`, `requests.show` and kept reply list/show/remove are wired. Next port forms and dispatch creation with the existing storage and policy owners. Missing `dispatch.create`,
     `requests.list`, `requests.ack`,
     `requests.sendNow`, `responses.timeline`,
-    `keptReplies.list`, `keptReplies.show`, `keptReplies.remove`,
     `forms.list` and `forms.answer` affect sending, request detail, unread
     acknowledgment, recent/full responses, kept replies and provider forms.
     `notes.read` uses the exact active identity lookup and native saved-ID,
@@ -1001,32 +1000,19 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     passthrough, missing request and strict input. The fixture used an
     already-scrubbed native database for expired rows and checked unchanged
     rows and change cursor around the API reads.
-    Kept replies handoff: go-1 landed the typed `ListKeptReplies`,
-    `ReadKeptReply` and `RemoveKeptReply` port in `23d33191c5`.
-    The wire draft and fixture are backed
-    up at `52c8172167` on `origin/go-2/kept-replies-draft`. Rebase the
-    draft onto the landed port, then coordinate the three registry cases
-    and capability fixtures. Decode `keptReplies.list/show/remove` in
-    `api/requests.rs::decode_kept` order, then load settings and use
-    `ReadConfiguredPerson` as the sole owner for all three operations.
-    List defaults to 32, caps at 64, and returns an empty array plus a
-    nullable cursor. Show/remove use a canonical request or safe
-    `rsp_<sequence>` key and `KEPT_REPLY_NOT_FOUND` on an owner-scoped
-    miss. The native private fixture seeds a pinned request and captured
-    final on a shared response plus a terminal pin and another owner's
-    request. Run `go/internal/adapters/api/testdata/native_kept_reply_wire.py`
-    on that branch with the main-derived Rust and nativecompat Go binaries
-    as arguments. The fixture seeds native SQLite, clones it into two
-    private roots, and pins request precedence, 160-character excerpts,
-    time/key cursor, cross-owner refusal and deletion only after the last
-    pin. The private wire fixture passed on native and a Go overlay of
-    that draft and the landed port. Registry integration and its full
-    gates remain.
-    Storage implements `ports.KeptReplyStore` on canonical pinned rows.
-    `TestKeptReplyPagePreservesNativeSourcePrecedenceAndCursor` maps
-    native `storage/requests/kept.rs::PROJECTION` and `list_kept_replies`.
-    `TestRemoveKeptReplyIsOwnerScopedAndRetainsOtherPins` maps
-    `remove_kept_reply` and checks rollback on failed capture cleanup.
+    `keptReplies.list/show/remove` use the existing configured-person
+    lookup and the typed `KeptReplyStore` from `23d33191c5`.
+    `TestOpsKeptReplyDecoderMatchesNativeBounds` and
+    `TestOpsKeptChecksInputAndConfigBeforeOpeningStorage` map native
+    `api/requests.rs::decode_kept` and config-first owner resolution.
+    The paired fixture at `go/internal/adapters/api/testdata/native_kept_reply_wire.py`
+    takes the main-derived Rust and nativecompat Go binaries. It seeds and
+    clones a private native SQLite database with a direct final, two pins
+    on a captured response, a terminal pin and another owner's request.
+    Fourteen paired cases pin the ordered excerpt/cursor, request precedence,
+    exact-owner admission, foreign no-write refusal and last-pin cleanup.
+    The pre-integration draft remains at `52c8172167` on
+    `origin/go-2/kept-replies-draft` for reference.
     The private `forms.list` request returned an empty collection on
     Rust and `API_INPUT_INVALID` on Go. Next agree the stored-form
     read and sent-once writer with storage. Map `api/forms.rs` list over
