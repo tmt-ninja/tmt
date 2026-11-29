@@ -152,11 +152,7 @@ func opsRelaunchProgram(id core.IdentityID, kind ptyprotocol.RelaunchKind) ([]st
 	if managed, err := install.ReadNativeInstallation(executable); err == nil {
 		executable = managed.Launcher()
 	}
-	program := []string{executable, "resume", "--host", "pty"}
-	if kind == ptyprotocol.RelaunchNew {
-		program = append(program, "--new")
-	}
-	return append(program, "--", string(id)), nil
+	return append([]string{executable}, pty.RelaunchArguments(id, kind == ptyprotocol.RelaunchNew)...), nil
 }
 
 func opsRelaunchUnsupported() *Fault {

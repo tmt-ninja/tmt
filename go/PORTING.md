@@ -1502,7 +1502,7 @@ both runtimes after receiving sync was added.
   The CLI fixture compares main Rust when the recorded identity is absent.
   Read-only built-in relaunch CWD uses the exact member and protected baseline
   ahead of newest committed captures, matching `workspace.rs::builtin_member_folder`.
-  **Handoff — built-in revival:** Selection, consent, and reports are wired in `workspace/builtin_restore.go`. CLI-25/47 landed at `8e166e1b63`. Next reuse native `pty/launch.rs::relaunch_arguments` and `StartMember` with `resume --host pty [--new] -- <uuid>`, then verify the exact committed binding and post-SQLite readiness marker. Lead declined a restore-only flag (req_43281590), and go-3 checks ordinary UUID fallback against native.
+  **Handoff — built-in revival:** Selection, consent, and reports are wired in `workspace/builtin_restore.go`. CLI-25/47 landed at `8e166e1b63`. `pty.RelaunchArguments` now shares native `pty/launch.rs::relaunch_arguments` with `terminal.relaunch`. Next pass those words to `StartMember` and verify the exact committed binding and post-SQLite readiness marker. No restore-only flag. Go-3 confirmed ordinary UUID-miss name fallback matches native (req_3e7b9dcc).
   **Handoff — tmux and external revival:** Layout-only restore works. Next port native eligibility and launch fencing for tmux agents and external commands. Blocker: verified launch and foreground evidence must precede recovery.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
