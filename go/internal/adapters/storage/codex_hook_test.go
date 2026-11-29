@@ -154,10 +154,12 @@ func TestCodexHookAdmittedLifecycleKeepsExactKeyAndOwner(t *testing.T) {
 		t.Fatalf("unnamed foreground = %+v", admitted)
 	}
 	started.Expected, started.ObservedAtMs = *admitted, 2850
+	handOverDigestContinuation(t, store, digestTestChecklist, digestTestToken, core.DigestStateDelivered)
 	unlearnedEnd := started
 	unlearnedEnd.Kind = core.CodexHookEnded
 	observeCodexFixture(t, store, unlearnedEnd, false)
 	observeCodexFixture(t, store, started, true)
+	assertDigestContinuation(t, store, true) // Late session disclosure is the same run.
 	initial := resumeFixtureSnapshot(t, store, bindingOwnerID)
 	assertCodexHookBinding(t, initial.PriorBinding, started, "running", "started")
 
@@ -204,10 +206,12 @@ func TestCodexHookAdmittedLifecycleKeepsExactKeyAndOwner(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "fixture capture failure") || roomFixtureCursor(t, store) != before {
 		t.Fatalf("write error and rollback = %v", err)
 	}
+	assertDigestContinuation(t, store, true)
 	if _, err := store.db.ExecContext(t.Context(), `DROP TRIGGER codex_capture_failure`); err != nil {
 		t.Fatal(err)
 	}
 	observeCodexFixture(t, store, ended, true)
+	assertDigestContinuation(t, store, false)
 	boundary := resumeFixtureSnapshot(t, store, bindingOwnerID)
 	assertCodexHookBinding(t, boundary.PriorBinding, ended, "unknown", "ended")
 	if !reflect.DeepEqual(boundary.Selected, initial.Selected) {
@@ -334,14 +338,17 @@ func TestCodexHookEmbeddedTransitionsFenceThreadChanges(t *testing.T) {
 	}
 
 	event.Expected, event.ObservedAtMs = *got.PriorBinding, 2860
+	handOverDigestContinuation(t, store, digestTestChecklist, digestTestToken, core.DigestStateUncertain)
 	observeCodexFixture(t, store, event, true) // Compact the same named running thread.
 	other := event
 	other.Session, other.ObservedAtMs = "different-thread", 2870
 	observeCodexFixture(t, store, other, false)
 	other.Kind = core.CodexHookForked
 	observeCodexFixture(t, store, other, false)
+	assertDigestContinuation(t, store, true)
 	other.Kind = core.CodexHookCleared
 	observeCodexFixture(t, store, other, true)
+	assertDigestContinuation(t, store, false)
 	cleared := resumeFixtureSnapshot(t, store, bindingOwnerID)
 	assertCodexHookBinding(t, cleared.PriorBinding, other, "running", "cleared")
 	if state := readDriverState(cleared.Selected.State); state == nil || state.consumption != nil {

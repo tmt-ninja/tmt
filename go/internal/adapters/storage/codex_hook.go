@@ -134,7 +134,10 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 		if err != nil || !ok {
 			return false, err
 		}
-		err = r.closeCodexHookCapture(binding.ID, event.ObservedAtMs)
+		if err := r.closeCodexHookCapture(binding.ID, event.ObservedAtMs); err != nil {
+			return false, err
+		}
+		err = endDigestContinuation(r.records, binding.IdentityID, event.ObservedAtMs)
 		return err == nil, err
 	}
 	if session.RuntimeState != "running" && !turnover {
@@ -171,6 +174,13 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 	if !sameThread {
 		if err := r.closeCodexHookCapture(binding.ID, event.ObservedAtMs); err != nil {
 			return false, err
+		}
+		// Native run_replaced closes a continuation only when a previously
+		// known thread changes. A late thread disclosure is the same run.
+		if session.ProviderSessionID != nil {
+			if err := endDigestContinuation(r.records, binding.IdentityID, event.ObservedAtMs); err != nil {
+				return false, err
+			}
 		}
 	}
 	digest, err := launchPreferencesFingerprint(r.records, binding.ID)

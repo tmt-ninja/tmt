@@ -104,7 +104,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Native `consumption_history/wake_turns.rs` cache-write subtraction tests
     map to `TestWakeModelsSubtractNativeOptionalCacheWriteEvidence`. Wake
     retention remains tracked in GO1-05 and usage sampling in GO1-11.
-- [ ] GO1-13: End Digest continuations on a verified prompt or binding detach.
+- [x] GO1-13: End Digest continuations on verified prompt, binding detach or run replacement.
   - Native `storage/consumption_history/passthrough_tests.rs::a_stop_blocked_continuation_stays_open_until_its_own_stop_or_a_prompt`
     maps to Go `TestCurrentCaptureAdvancesOnlyMatchingTurnActivity`: blocked Stop
     leaves delivered open, own Stop closes it, verified prompt closes an uncertain
@@ -113,7 +113,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Native `storage/bindings/session.rs::a_stop_continuation_ends_with_the_provider_run_that_started_it`
     maps to Go `TestDigestIdleBindingRequiresExactIdleAndNoOpenContinuation` for
     verified runtime exit and `TestDigestContinuationEndsWithBindingReplacementOrDetach`
-    for active binding replacement and detach.
+    for active binding replacement and detach. The same native case maps provider
+    SessionEnd and late disclosure to `TestCodexHookAdmittedLifecycleKeepsExactKeyAndOwner`,
+    a changed known session to `TestCodexHookEmbeddedTransitionsFenceThreadChanges`,
+    and process replacement to `TestDigestContinuationEndsOnlyWhenReplacementRuntimeIsAdmitted`.
   - Native `binding/session/activity.rs::synchronous_events_do_not_inherit_other_sessions_or_processes`
     maps to `TestClaudePromptAdmitsOrdinaryStopAndKeepsNewerActivity`: a second
     uncorrelated Claude prompt starts a fresh Working turn even when Stop was
@@ -123,8 +126,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     pins same-incarnation adoption and refusal for an occupied session or
     replaced process. Go `TestLateClaudeStartupAdoptsOnlyExactAdmittedSession`
     checks those invariants for a sessionless admitted launch, plus the
-    persisted lease, preference and saved-session fences. Same-process
-    clear and session switching remain open.
+    persisted lease, preference and saved-session fences.
 - [x] GO1-14: Exact resume for Claude and Codex, including the read-only preset projection.
   - `TestResumeFenceSurvivesActivationAndAdmissionRequiresIt` and
     `TestResumeUsesExactSnapshotThroughPrivateBinding` cover the storage and

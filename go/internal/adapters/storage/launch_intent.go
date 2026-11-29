@@ -212,6 +212,13 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "binding changed during launch admission")
 	}
+	// Like native set_session_state, a terminal observation or a launch
+	// that replaces an earlier incarnation ends that run's continuation.
+	if runtimeState != "running" || binding.Session.Runtime != nil {
+		if err := endDigestContinuation(r.records, binding.IdentityID, now); err != nil {
+			return nil, err
+		}
+	}
 	if !admission.AlreadyExited {
 		if _, err := r.exec("UPDATE capture_batches SET closed_ms = MAX(created_ms, ?1) WHERE binding_id = ?2 AND closed_ms IS NULL",
 			now, binding.ID); err != nil {

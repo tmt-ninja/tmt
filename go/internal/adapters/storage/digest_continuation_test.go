@@ -97,3 +97,29 @@ func TestDigestContinuationEndsWithBindingReplacementOrDetach(t *testing.T) {
 		}
 	}
 }
+
+func TestDigestContinuationEndsOnlyWhenReplacementRuntimeIsAdmitted(t *testing.T) {
+	// Native a_stop_continuation_ends_with_the_provider_run_that_started_it
+	// covers the next admitted process when the previous run cannot finish.
+	store, intent, next := codexHookFixture(t)
+	editResumeFixture(t, store, `UPDATE bindings SET runtime_state='unknown',last_transition='ended',
+		runtime_pid=500,runtime_start_identity='previous-child',observed_provider_session_id='previous-thread',
+		launch_owner_pid=501,launch_owner_start_identity='previous-owner' WHERE id=?`, intent.Expected.ID)
+	intent.Expected = currentDigestBinding(t, store)
+	createCodexHookIntent(t, store, intent)
+	handOverDigestContinuation(t, store, digestTestChecklist, digestTestToken, core.DigestStateUncertain)
+	if got := admitCodexFixture(t, store, intent, *intent.Expected.Session.Runtime); got != nil {
+		t.Fatalf("replayed old runtime admitted: %+v", got)
+	}
+	assertDigestContinuation(t, store, true)
+	got := admitCodexFixture(t, store, intent, next.Runtime)
+	if got == nil || got.Session.Runtime == nil || *got.Session.Runtime != next.Runtime {
+		t.Fatalf("replacement runtime was not admitted: %+v", got)
+	}
+	assertDigestContinuation(t, store, false)
+	var confirmed uint64
+	err := store.db.QueryRowContext(t.Context(), "SELECT confirmed_at_ms FROM focus_checklists WHERE id=?", digestTestChecklist).Scan(&confirmed)
+	if err != nil || confirmed != 2800 {
+		t.Fatalf("replacement continuation confirmation = %d, %v", confirmed, err)
+	}
+}
