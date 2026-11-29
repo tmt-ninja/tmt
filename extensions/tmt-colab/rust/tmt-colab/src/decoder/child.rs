@@ -573,7 +573,7 @@ fn prepare_content(
             .validate(&tmt_colab_model::crypto::digest(wire.source.as_bytes()))
             .map_err(|_| DecodeFault::InvalidInput)?;
     }
-    let expected = if let Some(structured) = &wire.structured {
+    let (expected, block_steps) = if let Some(structured) = &wire.structured {
         if !wire.source.is_empty()
             || wire.publisher_agent.is_some()
             || wire.layout.is_some()
@@ -581,9 +581,10 @@ fn prepare_content(
         {
             return Err(DecodeFault::InvalidInput);
         }
-        edited_structured_projection(&before, structured)?
+        let prepared = edited_structured_projection(&before, structured)?;
+        (prepared.projection, prepared.block_steps)
     } else {
-        edited_projection(&before, edit)?
+        (edited_projection(&before, edit)?, None)
     };
     checkpoint(Stage::Generation, CheckpointBoundary::Enter, 0);
     let mut updates = Vec::new();
@@ -601,21 +602,11 @@ fn prepare_content(
                     .ok_or(DecodeFault::InvalidInput)?;
                 updates.push(conversion_doc::apply(&doc, converted_at)?);
             }
-        } else if let Some(structured) = wire
-            .structured
-            .as_ref()
-            .filter(|s| s.kind == StructuredKind::Blocks)
-        {
-            let applied = crate::blocks::ops::apply(
-                &before["blocks"],
-                &structured.body,
-                &structured.attribution,
-            )
-            .map_err(|_| DecodeFault::InvalidInput)?;
+        } else if let Some(steps) = block_steps {
             let blocks = doc.get_or_insert_map("blocks");
             let meta = doc.get_or_insert_map("meta");
             let mut tx = doc.transact_mut();
-            blocks_doc::apply(&mut tx, &blocks, &applied.steps)?;
+            blocks_doc::apply(&mut tx, &blocks, &steps)?;
             // The registry entry of a new question block lands in the same update.
             if expected["meta"].get("questions") != before["meta"].get("questions")
                 && let Some(questions) = expected["meta"].get("questions")
@@ -941,6 +932,11 @@ mod blocks_doc {
             }
             runs.push((piece.to_string(), marks));
         }
+        if let [(piece, marks)] = runs.as_slice()
+            && marks.is_empty()
+        {
+            return Ok(crate::blocks::text::plain_value(piece));
+        }
         let text = RichText::from_runs(&runs).map_err(|_| DecodeFault::Rejected)?;
         let value = text.to_value();
         if !rich && !value["marks"].as_array().is_some_and(Vec::is_empty) {
@@ -1228,8 +1224,13 @@ mod blocks_doc {
         use super::*;
         use crate::{
             blocks::{ops, schema},
-            decoder::{Namespace, child},
+            decoder::{
+                Namespace, StructuredEdit, StructuredKind, URL_SAFE_NO_PAD, WireContentBatch,
+                WireContentPreparation, WirePreparedContent, child, edited_structured_projection,
+                validate_projection,
+            },
         };
+        use base64::Engine as _;
         use serde_json::json;
         use yrs::{StateVector, Transact, Update, updates::decoder::Decode};
 
@@ -1332,6 +1333,80 @@ mod blocks_doc {
             let value = blocks_of(&doc);
             assert!(value[bid(3)].get("deleted").is_none());
             assert_eq!(value[bid(7)]["cells"]["b"]["s"], "late");
+        }
+
+        #[test]
+        fn prepare_mixed_text_matches_the_independent_block_application() {
+            let doc = page();
+            run(
+                &doc,
+                json!([
+                    {"op": "insert", "id": bid(1), "type": "paragraph", "text": "plain 🐈"},
+                    {"op": "insert", "id": bid(2), "type": "paragraph", "text": "bold plain"},
+                    {"op": "text", "id": bid(2), "format": {"from": 0, "to": 4, "mark": "bold", "value": true}},
+                    {"op": "insert", "id": bid(3), "type": "paragraph", "text": "linked"},
+                    {"op": "text", "id": bid(3), "format": {"from": 0, "to": 6, "mark": "link", "value": "https://example.com"}},
+                ]),
+            );
+            let baseline = doc
+                .transact()
+                .encode_state_as_update_v1(&StateVector::default());
+            let before = child::project(&doc, Namespace::Content).unwrap();
+            let edit = StructuredEdit {
+                kind: StructuredKind::Blocks,
+                action: crate::page::blocks::ACTION.into(),
+                body: json!({"ops": [
+                    {"op": "text", "id": bid(1), "replace": {"find": "plain", "with": "still plain"}},
+                    {"op": "text", "id": bid(2), "replace": {"find": "plain", "with": "unmarked"}},
+                    {"op": "text", "id": bid(3), "replace": {"find": "linked", "with": "now plain"}},
+                ]}),
+                attribution: json!({"timeMs": 1_700_000_000_000_u64}),
+            };
+
+            // Previously the child ran the batch again to get steps, independently of the
+            // application that computed the projection the parent expects.
+            let steps = ops::apply(&before["blocks"], &edit.body, &edit.attribution)
+                .unwrap()
+                .steps;
+            let blocks = doc.get_or_insert_map("blocks");
+            apply(&mut doc.transact_mut(), &blocks, &steps).unwrap();
+            let previous = child::project(&doc, Namespace::Content).unwrap();
+            assert_eq!(
+                previous["blocks"][bid(1)]["text"],
+                json!({"s": "still plain 🐈", "marks": []})
+            );
+            assert_eq!(
+                previous["blocks"][bid(2)]["text"],
+                json!({"s": "bold unmarked", "marks": [{"from": 0, "to": 4, "mark": "bold"}]})
+            );
+            assert_eq!(
+                previous["blocks"][bid(3)]["text"],
+                json!({"s": "now plain", "marks": []})
+            );
+            validate_projection(Namespace::Content, &previous).unwrap();
+            let parent = edited_structured_projection(&before, &edit).unwrap();
+            assert_eq!(parent.projection, previous);
+            assert_eq!(parent.block_steps.unwrap(), steps);
+
+            let input = serde_json::to_vec(&WireContentPreparation {
+                version: 1,
+                baseline: URL_SAFE_NO_PAD.encode(&baseline),
+                updates: Vec::<String>::new(),
+                expected_base: before,
+                source: "",
+                publisher_agent: None::<&str>,
+                layout: None,
+                attachments: None::<()>,
+                structured: Some(edit),
+            })
+            .unwrap();
+            let mut output = Vec::new();
+            child::prepare_content(&input, &mut output, &mut child::noop).unwrap();
+            let reply: WirePreparedContent = serde_json::from_slice(&output).unwrap();
+            assert_eq!(reply.projection, previous);
+            assert!(
+                matches!(reply.batch, WireContentBatch::Updates { updates } if updates.len() == 1)
+            );
         }
 
         /// Two writers diverge from one page; each runs its ops; both merge the other's update, in

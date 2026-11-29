@@ -104,6 +104,24 @@ impl Attrs {
 /// One run of a `Y.Text`: its characters and the marks (name, and value for a valued mark) on them.
 pub type Run = (String, Vec<(String, Option<String>)>);
 
+fn value_parts(value: &Value, rich: bool, bytes: usize) -> Result<(&str, &[Value])> {
+    keys(value, &["s", "marks"], &[])?;
+    let s = text(&value["s"])?;
+    require(valid_text(s, bytes))?;
+    let marks = value["marks"].as_array().ok_or(Invalid)?;
+    require(rich || marks.is_empty())?;
+    Ok((s, marks))
+}
+
+/// Check a projected text value without building per-character mark state for unmarked text.
+pub(super) fn validate_value(value: &Value, rich: bool, bytes: usize) -> Result<()> {
+    let (text, marks) = value_parts(value, rich, bytes)?;
+    if marks.is_empty() {
+        return Ok(());
+    }
+    RichText::parse_marks(value, text, marks).map(drop)
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct RichText {
     chars: Vec<char>,
@@ -145,12 +163,15 @@ impl RichText {
     /// inside the text, valid values, one value per mark and character, and the canonical
     /// order and run merging (so a value has exactly one spelling).
     pub fn from_value(value: &Value, rich: bool, bytes: usize) -> Result<Self> {
-        keys(value, &["s", "marks"], &[])?;
-        let s = text(&value["s"])?;
-        require(valid_text(s, bytes))?;
-        let marks = value["marks"].as_array().ok_or(Invalid)?;
-        require(rich || marks.is_empty())?;
-        let mut out = Self::plain(s);
+        let (text, marks) = value_parts(value, rich, bytes)?;
+        if marks.is_empty() {
+            return Ok(Self::plain(text));
+        }
+        Self::parse_marks(value, text, marks)
+    }
+
+    fn parse_marks(value: &Value, source: &str, marks: &[Value]) -> Result<Self> {
+        let mut out = Self::plain(source);
         for mark in marks {
             keys(mark, &["from", "to", "mark"], &["value"])?;
             let name = text(&mark["mark"])?;
@@ -180,6 +201,13 @@ impl RichText {
     /// The canonical projection: maximal runs of one mark and value, ordered by start, end and
     /// mark.
     pub fn to_value(&self) -> Value {
+        if self.attrs.iter().all(|attrs| *attrs == Attrs::default()) {
+            return plain_value(&self.string());
+        }
+        self.reconstruct_value()
+    }
+
+    fn reconstruct_value(&self) -> Value {
         let mut runs: Vec<(usize, usize, usize, u32)> = Vec::new();
         for mark in 0..MARKS.len() {
             let mut start = 0;
@@ -275,6 +303,47 @@ pub fn plain_value(value: &str) -> Value {
 
 pub fn empty_value() -> Value {
     plain_value("")
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+
+    #[test]
+    fn fast_path_matches_full_mark_reconstruction() {
+        let bold = ("bold".to_string(), None);
+        let link = ("link".to_string(), Some("https://example.com".to_string()));
+        for runs in [
+            vec![],
+            vec![("plain 🐈\n".into(), vec![])],
+            vec![("all bold".into(), vec![bold.clone()])],
+            vec![
+                ("🐈".into(), vec![]),
+                ("marked".into(), vec![bold.clone(), link]),
+                (" end".into(), vec![]),
+            ],
+        ] {
+            let text = RichText::from_runs(&runs).unwrap();
+            let prior = text.reconstruct_value();
+            assert_eq!(text.to_value(), prior);
+            assert_eq!(
+                RichText::from_value(&prior, true, 128)
+                    .unwrap()
+                    .reconstruct_value(),
+                prior
+            );
+            validate_value(&prior, true, 128).unwrap();
+        }
+
+        for malformed in [
+            json!({"s": "bad\u{0000}", "marks": []}),
+            json!({"s": "plain", "marks": [], "unexpected": true}),
+            json!({"s": "plain", "marks": {}}),
+        ] {
+            assert!(validate_value(&malformed, true, 128).is_err());
+        }
+        assert!(validate_value(&plain_value("🐈"), true, 3).is_err());
+    }
 }
 
 #[cfg(test)]
