@@ -983,8 +983,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     and writer, with UUID and expected-name selection in one transaction.
     The unchanged rename, metadata and ordered-session cases in the
     parity manifest pin the API outcomes and unchanged state on refusal.
-    Next: `identities.status`, guarded `identity.stop` and
-    `identity.remove`.
+    `identities.status` reads retained identities and stored status in one
+    snapshot, then observes verified panes and exact runtime incarnations
+    within one host budget. It shares the stored passthrough gate with
+    `dispatch.create`. Run
+    `go/internal/adapters/api/testdata/native_identity_status_wire.py`
+    with the main-derived Rust and nativecompat Go binaries to compare
+    live waiting, marker drift, stale status, retired and missing UUIDs
+    and unchanged change cursors on a private socket.
+    Next: guarded `identity.stop` and `identity.remove`.
     The `identityHooks.register`, `identityHooks.pending`,
     `identityHooks.attempt` and `identityHooks.ack` retirement lifecycle
     operations are missing for the Ops cron companion.

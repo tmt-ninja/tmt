@@ -229,6 +229,12 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 
 	var value any
 	switch request.Operation {
+	case opsIdentitiesStatus:
+		result, fault := s.respondIdentitiesStatus(ctx, request, now)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case opsIdentityMetadataApply, opsIdentityRename:
 		var fault *Fault
 		if request.Operation == opsIdentityRename {
@@ -597,7 +603,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsRoomsWrite, opsRoomsRetire, opsIdentityMetadataApply, opsIdentityRename, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsRoomsWrite, opsRoomsRetire, opsIdentityMetadataApply, opsIdentityRename, opsIdentitiesStatus, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 

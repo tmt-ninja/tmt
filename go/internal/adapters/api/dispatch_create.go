@@ -207,29 +207,32 @@ func dispatchPassthroughTarget(tx ports.StoreTx, id core.IdentityID) (*Fault, er
 	if identity != nil {
 		name = string(identity.Name)
 	}
-	reason := "has no live pane to type into"
+	var binding *core.Binding
+	var display *core.RuntimeDisplay
 	if identity != nil && !retired {
-		binding, err := tx.Bindings().FindByIdentity(id)
+		binding, err = tx.Bindings().FindByIdentity(id)
 		if err != nil {
 			return nil, err
 		}
-		if binding != nil {
-			if binding.Session.RuntimeState == "ended" {
-				reason = "has no running agent in its pane"
-			} else {
-				display, err := tx.Bindings().ReadRuntimeDisplay(id)
-				if err != nil {
-					return nil, err
-				}
-				if display == nil || display.Activity == nil || display.Activity.Phase != core.DigestPhaseWaiting ||
-					binding.Session.Runtime == nil || *binding.Session.Runtime != display.Activity.Runtime ||
-					binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != display.Activity.Session {
-					return nil, nil
-				}
-				reason = "is waiting on its user"
+		if binding != nil && binding.Session.RuntimeState != "ended" {
+			display, err = tx.Bindings().ReadRuntimeDisplay(id)
+			if err != nil {
+				return nil, err
 			}
 		}
 	}
+	var reason string
+	switch passthroughReason(binding, display) {
+	case "no_pane":
+		reason = "has no live pane to type into"
+	case "not_running":
+		reason = "has no running agent in its pane"
+	case "awaiting_approval":
+		reason = "is waiting on its user"
+	default:
+		return nil, nil
+	}
+
 	return &Fault{Code: "PASSTHROUGH_UNAVAILABLE", Message: fmt.Sprintf("%s %s. Nothing was sent.", name, reason)}, nil
 }
 

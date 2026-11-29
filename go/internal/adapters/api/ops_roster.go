@@ -157,9 +157,14 @@ func readOpsRosterMember(repo ports.IdentityRepo, id core.IdentityID, prefix *st
 			member.Metadata[key] = value
 		}
 	}
-	if status != nil {
-		member.Status = &opsRosterStatus{Activity: status.Activity, Mood: status.Mood,
-			UpdatedAtMs: status.UpdatedAtMs, ExpiresAtMs: status.ExpiresAtMs, Stale: status.Stale(now)}
-	}
+	member.Status = projectOpsStatus(status, now)
 	return member, nil
+}
+
+func projectOpsStatus(status *core.IdentityStatus, now uint64) *opsRosterStatus {
+	if status == nil {
+		return nil
+	}
+	return &opsRosterStatus{Activity: status.Activity, Mood: status.Mood,
+		UpdatedAtMs: status.UpdatedAtMs, ExpiresAtMs: status.ExpiresAtMs, Stale: status.Stale(now)}
 }
