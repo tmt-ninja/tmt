@@ -1276,7 +1276,7 @@ both runtimes after receiving sync was added.
   **Handoff — tick timers:** Finite and foreground runs share the lease in `adapters/tick/clock.go`. Next port native timer preview, installation, and removal. Blocker: timer ownership and consent parity are open.
 - [ ] Port lifecycle-hook enable, disable and delivery with executable verification
   and bounded context contributions.
-  **Handoff — lifecycle hooks:** `adapters/exthooks` is a package stub. Start with native `extension_hooks.rs` consent inventory and executable verification, then delivery and bounded context. Blocker: agree any committed lifecycle evidence port with go-1 and the lead before writing it.
+  **Handoff — lifecycle hooks:** `adapters/exthooks/consent.go` reads bounded native consent without creating state and checks owned executable fingerprints. Next port capability negotiation and locked enable/disable, then delivery and bounded context. Blocker: agree any committed lifecycle evidence port with go-1 and the lead before writing it.
 - [ ] Complete talk resume and route grants. Qualify scheduled execution through
   the tick with the unchanged Ops companion scenarios.
   **Handoff — talk and orchestration:** Reads and canonical manual job acceptance are wired. Next port talk resume and route-grant writes against native `talk_limits.rs`, then run the unchanged Ops job scenarios. Blocker: exact write seams require approval if absent.
