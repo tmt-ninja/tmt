@@ -154,3 +154,70 @@ func TestReadDiscoveryAppliesNativeCapAndRequiresCurrentSchema(t *testing.T) {
 		t.Fatal("discovery accepted future schema")
 	}
 }
+
+func TestReadExternalDiscoveryReadsOnlyExactRecordedServer(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	server := core.ServerEvidence{Host: "herdr", Socket: "/tmp/herdr.sock", PID: 41, StartTime: "Tue 22:09", ID: "caller value"}
+	missing := testRoot(t)
+	page, err := ReadExternalDiscovery(ctx, missing, server)
+	if err != nil || page.ServerID != nil || page.Entries == nil || len(page.Entries) != 0 || page.Truncated {
+		t.Fatalf("external discovery of missing database = %+v, %v", page, err)
+	}
+	if _, err := os.Lstat(missing.Dir); !os.IsNotExist(err) {
+		t.Fatalf("missing home stat = %v", err)
+	}
+
+	store := testStorage(t)
+	root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
+	const recorded = "12345678-1234-4234-8234-123456789abc"
+	insertServer := func(r records, id string, server core.ServerEvidence) error {
+		_, err := r.exec(`INSERT INTO host_servers
+			(server_id, host, socket_path, server_pid, server_start_time, first_seen_at_ms)
+			VALUES (?, ?, ?, ?, ?, 1)`, id, server.Host, server.Socket, server.PID, server.StartTime)
+		return err
+	}
+	if err := store.transact(ctx, false, func(r records) error {
+		return insertServer(r, recorded, server)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	page, err = ReadExternalDiscovery(ctx, root, server)
+	if err != nil || page.ServerID == nil || *page.ServerID != recorded || len(page.Entries) != 0 || page.Truncated {
+		t.Fatalf("recorded server without bindings = %+v, %v", page, err)
+	}
+	for _, candidate := range []core.ServerEvidence{
+		{Host: "tmux", Socket: server.Socket, PID: server.PID, StartTime: server.StartTime},
+		{Host: server.Host, Socket: "/tmp/other.sock", PID: server.PID, StartTime: server.StartTime},
+		{Host: server.Host, Socket: server.Socket, PID: 42, StartTime: server.StartTime},
+		{Host: server.Host, Socket: server.Socket, PID: server.PID, StartTime: "Tue 23:00"},
+	} {
+		page, err := ReadExternalDiscovery(ctx, root, candidate)
+		if err != nil || page.ServerID != nil {
+			t.Fatalf("unrecorded server %+v: %+v, %v", candidate, page, err)
+		}
+	}
+	if err := store.transact(ctx, false, func(r records) error {
+		uncommitted := server
+		uncommitted.PID++
+		if err := insertServer(r, "44444444-4444-4444-8444-444444444444", uncommitted); err != nil {
+			return err
+		}
+		got, err := ReadExternalDiscovery(ctx, root, server)
+		if err != nil || got.ServerID == nil || *got.ServerID != recorded {
+			t.Fatalf("recorded server beside writer = %+v, %v", got, err)
+		}
+		got, err = ReadExternalDiscovery(ctx, root, uncommitted)
+		if err != nil || got.ServerID != nil {
+			t.Fatalf("uncommitted server visible = %+v, %v", got, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ordinary, err := ReadDiscovery(ctx, root, server.Host, server.Socket)
+	if err != nil || ordinary.ServerID != nil {
+		t.Fatalf("ordinary discovery unexpectedly read the server registry: %+v, %v", ordinary, err)
+	}
+}

@@ -350,6 +350,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     ownership, host isolation, and both records for a duplicate pane, and to
     `TestReadDiscoveryLeavesMissingHomeAbsent` for a missing database. Candidate
     classification is tracked in CLI-04.
+  - External discovery uses the same bounded snapshot plus the exact optional
+    recorded server ID. Go `TestReadExternalDiscoveryReadsOnlyExactRecordedServer`
+    maps the recorded, restarted and missing-server cases from native
+    `storage/host_servers.rs` and the no-binding case from
+    `discovery.rs::a_spent_allowance_truncates_annotation_and_leaves_no_expectation`.
+    CLI annotation and deadline handling remain in CLI-04.
 
 - [x] GO1-25: Read plans and their revision without expanding members.
   - Main native `orchestration/read.rs` Plans read permits 257 active identities
