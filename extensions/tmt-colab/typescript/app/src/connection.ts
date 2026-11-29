@@ -154,9 +154,8 @@ export class Connection {
   #baselineUnproven = false;
   readonly objects: Objects;
   readonly fold = new Fold();
-  readonly attachmentObjects = new AttachmentObjectChannel((request, deadline) =>
-    this.objectRequest(request, deadline),
-  );
+  #objectFetch = new AbortController();
+  readonly attachmentObjects: AttachmentObjectChannel;
   #objectReplies = new Map<
     string,
     {
@@ -222,6 +221,10 @@ export class Connection {
     reading = false,
     readonly readBudget?: TitleReadBudget,
   ) {
+    this.attachmentObjects = new AttachmentObjectChannel(
+      (request, deadline) => this.objectRequest(request, deadline),
+      { mount, signal: this.#objectFetch.signal },
+    );
     this.objects = new Objects(admission);
     this.#catchup = new Catchup(admission, sharing, this.objects, admission.epoch, reading);
     this.#frames = new Frames(admission);
@@ -903,6 +906,7 @@ export class Connection {
   close(error = new Error('Page closed')) {
     if (this.#stopped) return;
     this.#stopped = true;
+    this.#objectFetch.abort();
     this.#frames.close();
     this.#catchup.close();
     this.fold.close();

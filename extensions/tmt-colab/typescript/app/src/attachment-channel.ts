@@ -120,6 +120,7 @@ export class FrozenAttachmentUpload {
 
 export type AttachmentObjectRequest =
   | { method: 'config' }
+  | { method: 'httpread'; selector: attachment.AttachmentSelector }
   | { method: 'history'; historyId: string; epoch: string }
   | { method: 'historynext' | 'historycancel'; historyId: string }
   | {
@@ -235,7 +236,7 @@ export function objectOutcome(
     requireValue(
       error.code !== 'unknown' || ['begin', 'part', 'commit', 'discard'].includes(method),
     );
-    requireValue(error.code !== 'not-found' || method === 'read' || method === 'verify');
+    requireValue(error.code !== 'not-found' || ['read', 'verify', 'httpread'].includes(method));
     return { error: error as { code: string; limit?: string; usage?: UsageDetails } };
   }
   exactKeys(result, ['ok']);
@@ -252,10 +253,20 @@ export function objectOutcome(
     status: ['pending', 'committed', 'state'],
     discard: ['state'],
     read: ['read'],
+    httpread: ['minted-read', 'http-unavailable'],
     verify: ['read'],
   };
   requireValue(allowed[method].includes(ok.result as string));
   switch (ok.result) {
+    case 'minted-read':
+      exactKeys(ok, ['result', 'id', 'proof']);
+      requireValue(typeof ok.id === 'string' && typeof ok.proof === 'string');
+      generatedId(ok.id);
+      generatedId(ok.proof);
+      break;
+    case 'http-unavailable':
+      exactKeys(ok, ['result']);
+      break;
     case 'history':
       exactKeys(ok, ['result', 'frame', 'more']);
       requireValue(
@@ -336,7 +347,12 @@ export type AttachmentObjectCall = (
 /** No upload replay or replacement identity: uncertain callers ask status using
  * this same frozen original. Commit returns data only, never publishes content. */
 export class AttachmentObjectChannel {
-  constructor(private readonly call: AttachmentObjectCall) {}
+  #legacyHttp = false;
+
+  constructor(
+    private readonly call: AttachmentObjectCall,
+    private readonly http?: { mount: URL; signal: AbortSignal },
+  ) {}
   historySource(): AttachmentHistorySource {
     const call = this.call;
     return {
@@ -429,12 +445,31 @@ export class AttachmentObjectChannel {
     descriptor: attachment.AttachmentDescriptor,
   ): CommittedObjectVerifier {
     const selector = attachment.attachmentSelector(raw);
-    return this.reader(descriptor, (offset, count) => ({
+    const legacy = this.reader(descriptor, (offset, count) => ({
       method: 'read',
       selector,
       offset,
       count,
     }));
+    const http = this.http;
+    if (!http || selector.kind !== 'document-current') return legacy;
+    return {
+      readCommitted: async (namespace, key, deadline) => {
+        requireValue(
+          equal(namespace, await attachmentNamespace(descriptor.space, descriptor.page)) &&
+            hex(key) === descriptor.objectId,
+        );
+        if (!this.#legacyHttp) {
+          const mint = await this.call({ method: 'httpread', selector }, deadline);
+          if ('error' in mint) throw new AttachmentReadError(readCodeReason(mint.error.code));
+          if (mint.ok.result === 'minted-read')
+            return readCiphertext(http, mint.ok, descriptor, deadline);
+          requireValue(mint.ok.result === 'http-unavailable');
+          this.#legacyHttp = true;
+        }
+        return legacy.readCommitted(namespace, key, deadline);
+      },
+    };
   }
   private reader(
     raw: attachment.AttachmentDescriptor,
@@ -467,5 +502,73 @@ export class AttachmentObjectChannel {
         return bytes;
       },
     };
+  }
+}
+
+/** The encrypted object is buffered within its authenticated descriptor's exact size. The
+ * attachment opener still owns creator and AEAD verification and the final page-scope recheck. */
+async function readCiphertext(
+  http: { mount: URL; signal: AbortSignal },
+  mint: Record<string, unknown>,
+  descriptor: attachment.AttachmentDescriptor,
+  deadline: number,
+): Promise<Uint8Array> {
+  const { id, proof } = mint;
+  requireValue(typeof id === 'string' && typeof proof === 'string');
+  generatedId(id);
+  generatedId(proof);
+  const url = new URL(`objects/read/${id}`, http.mount);
+  requireValue(url.origin === location.origin && performance.now() < deadline);
+  const length = Number(decimal(descriptor.payloadBytes));
+  requireValue(length > 0 && length <= attachment.ATTACHMENT_PAYLOAD_BYTES);
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  http.signal.addEventListener('abort', abort, { once: true });
+  const timer = Number.isFinite(deadline)
+    ? setTimeout(abort, Math.max(0, deadline - performance.now()))
+    : undefined;
+  if (http.signal.aborted) abort();
+  try {
+    const response = await fetch(url, {
+      mode: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      headers: { 'tmt-object-proof': proof },
+      signal: controller.signal,
+    });
+    if (response.status === 404) throw new AttachmentReadError('changed');
+    requireValue(
+      response.status === 200 &&
+        response.headers.get('content-type') === 'application/octet-stream' &&
+        response.headers.get('content-length') === String(length) &&
+        response.headers.get('etag') === `"${descriptor.payloadSha256}"` &&
+        response.body !== null,
+    );
+    const incoming = response.body.getReader();
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    try {
+      for (;;) {
+        const { value, done } = await incoming.read();
+        if (done) break;
+        requireValue(value.length <= length - offset);
+        bytes.set(value, offset);
+        offset += value.length;
+      }
+      requireValue(
+        !controller.signal.aborted &&
+          performance.now() < deadline &&
+          offset === length &&
+          hex(await digest(bytes)) === descriptor.payloadSha256,
+      );
+      return bytes;
+    } finally {
+      incoming.releaseLock();
+    }
+  } finally {
+    abort();
+    clearTimeout(timer);
+    http.signal.removeEventListener('abort', abort);
   }
 }
