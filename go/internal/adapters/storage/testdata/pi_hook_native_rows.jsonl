@@ -1,0 +1,6 @@
+["6c57fcc9-96b1-4022-b071-870b81288814","04de7153-8b12-4665-8fba-718e358fa68c","tmux","%1","server-id","/tmp/go-fixture.sock",456,"server-start",789,"2100","2100","running","started",120,"pi-runtime","pi-one",null,null,"pane-start",null,null]
+["04de7153-8b12-4665-8fba-718e358fa68c","pi","pi","default","pi-one","{\"model\":\"fixture/model\",\"observed\":{\"model\":\"fixture/model\",\"observedAtMs\":10000}}",5,null,null,null]
+["6c57fcc9-96b1-4022-b071-870b81288814","04de7153-8b12-4665-8fba-718e358fa68c","tmux","%1","server-id","/tmp/go-fixture.sock",456,"server-start",789,"2100","2100","running","resumed",120,"pi-runtime","pi-two",null,null,"pane-start",null,null]
+["04de7153-8b12-4665-8fba-718e358fa68c","pi","pi","default","pi-two","{\"model\":\"fixture/model\"}",1,null,null,null]
+["6c57fcc9-96b1-4022-b071-870b81288814","04de7153-8b12-4665-8fba-718e358fa68c","tmux","%1","server-id","/tmp/go-fixture.sock",456,"server-start",789,"2100","2100","unknown","ended",120,"pi-runtime","pi-two",null,null,"pane-start",null,null]
+["04de7153-8b12-4665-8fba-718e358fa68c","pi","pi","default","pi-two","{\"model\":\"fixture/model\"}",1,null,null,null]

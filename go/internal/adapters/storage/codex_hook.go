@@ -134,7 +134,7 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 		if err != nil || !ok {
 			return false, err
 		}
-		if err := r.closeCodexHookCapture(binding.ID, event.ObservedAtMs); err != nil {
+		if err := r.closeBindingCapture(binding.ID, event.ObservedAtMs); err != nil {
 			return false, err
 		}
 		err = endDigestContinuation(r.records, binding.IdentityID, event.ObservedAtMs)
@@ -172,7 +172,7 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 		}
 	}
 	if !sameThread {
-		if err := r.closeCodexHookCapture(binding.ID, event.ObservedAtMs); err != nil {
+		if err := r.closeBindingCapture(binding.ID, event.ObservedAtMs); err != nil {
 			return false, err
 		}
 		// Native run_replaced closes a continuation only when a previously
@@ -193,7 +193,7 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 	return err == nil, err
 }
 
-func (r bindingRows) closeCodexHookCapture(binding core.BindingID, now uint64) error {
+func (r bindingRows) closeBindingCapture(binding core.BindingID, now uint64) error {
 	_, err := r.exec(`UPDATE capture_batches SET closed_ms=MAX(created_ms,?) WHERE binding_id=? AND closed_ms IS NULL`, now, binding)
 	return err
 }

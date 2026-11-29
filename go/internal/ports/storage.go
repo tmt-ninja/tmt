@@ -67,6 +67,8 @@ type BindingRepo interface {
 	CanClosePane(expected core.Binding, observedAtMs uint64) (bool, error)
 	ObserveLaunchActivity(LaunchActivityObservation) (bool, error)
 	ObserveCodexHook(CodexHookObservation) (bool, error)
+	ReadPiHookTarget(core.EndpointKey) (*PiHookTarget, error)
+	ObservePiHook(PiHookObservation) (bool, error)
 }
 
 // DigestPromptObservation is an exact prompt observed by an admitted provider hook.
@@ -100,6 +102,26 @@ type CodexHookObservation struct {
 	Kind                 core.CodexHookKind
 	Mode                 core.ResumeRuntimeMode
 	ObservedAtMs         uint64
+}
+
+// PiHookTarget captures the binding and its current and retained preferences
+// in one read, before the adapter verifies the independent Pi process.
+type PiHookTarget struct {
+	Binding                core.Binding
+	PreferencesFingerprint string
+}
+
+// PiHookObservation carries verified external process evidence. A nil Owner
+// requires an unowned binding. Starts recheck the original preference fence.
+type PiHookObservation struct {
+	Expected               core.Binding
+	PreferencesFingerprint string
+	Owner                  *core.ProcessIncarnation
+	Runtime                core.ProcessIncarnation
+	Session, Model         string
+	Kind                   core.PiHookKind
+	StartupReady           bool
+	ObservedAtMs           uint64
 }
 
 type RequestRepo interface {

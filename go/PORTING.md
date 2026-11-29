@@ -610,6 +610,24 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `queue=0 receipts=2 diagnostic=refused:turn:Stop relative_locator=fixture/session.jsonl wake_closed=true`.
   The probe also refuses transcript text or an absolute locator in sampled rows.
 
+- [x] GO1-45: Read the exact Pi hook target and write first-slice lifecycle events.
+  Native `drivers/pi.rs::PiObservation::propose` and
+  `provider_hook_command.rs::commit_session` map to
+  `TestPiHookLifecycleMatchesNativeStoredRows`,
+  `TestPiHookRefusalsLeaveStorageUnchanged`, and
+  `TestPiHookShutdownRetainsOwnerWithoutWritingPreferences`. Independent
+  startup-ready does not grant Idle. Exact shutdown keeps the process and
+  owner and leaves preferences untouched. Rebuild
+  `internal/adapters/storage/testdata/native_pi_hook_peer.rs` using the same
+  native dependencies and SQLite library as the GO1-43/44 peer, without its
+  separate serde_json extern. Run the peer against a new absolute database
+  path in an empty private directory and compare stdout with
+  `internal/adapters/storage/testdata/pi_hook_native_rows.jsonl`.
+- [ ] GO1-46: Managed Pi provisional startup and managed launch readiness.
+- [ ] GO1-47: Pi different-runtime incumbent replacement.
+- [ ] GO1-48: Pi prompt, model and turn activity writes.
+- [ ] GO1-49: Pi final capture and continuation handoff.
+
 - CLI-13 storage projects the exact active caller endpoint, bounded role and
   content-free counts in one current-schema snapshot. Native
   `storage/context/tests.rs` endpoint precheck, bounded role, independent
