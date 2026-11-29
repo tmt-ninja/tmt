@@ -109,8 +109,9 @@ type CodexHookObservation struct {
 // PiHookTarget captures the binding and its current and retained preferences
 // in one read, before the adapter verifies the independent Pi process.
 type PiHookTarget struct {
-	Binding                core.Binding
-	PreferencesFingerprint string
+	Binding                     core.Binding
+	PreferencesFingerprint      string
+	CaptureSelectionFingerprint string
 }
 
 // PiIncumbentEvidence classifies the exact recorded runtime before replacement.

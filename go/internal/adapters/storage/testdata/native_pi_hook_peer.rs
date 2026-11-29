@@ -31,6 +31,10 @@ use tmt_core::binding::session::{
     },
 };
 fn main() {
+    if std::env::args().nth(2).as_deref() == Some("capture") {
+        capture_rows();
+        return;
+    }
     if std::env::args().nth(2).as_deref() == Some("prompt") {
         prompt_rows();
         return;
@@ -483,5 +487,106 @@ fn prompt_rows() {
         )
         .unwrap();
     println!("{version} {state}\n{batch}");
+    storage.close().unwrap();
+}
+
+fn capture_rows() {
+    use std::time::{Duration, Instant};
+    use tmt_adapters::{
+        runtime::hook_protocol::ActivityObservation,
+        storage::{
+            ResponseCapture, TurnCapture,
+            hook_queue::{CaptureEvent, CaptureFollowUp, CaptureResult},
+        },
+    };
+    use tmt_core::{
+        binding::session::activity::{Event, EventKind},
+        responses::FinalText,
+    };
+    let root = std::env::args().nth(1).unwrap();
+    let parent = Path::new(&root);
+    assert!(parent.is_absolute() && parent.read_dir().unwrap().next().is_none());
+    let path = parent.join("tmt.db");
+    let mut storage = Storage::open(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(SEED).unwrap();
+    db.execute_batch(
+        "UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=120,
+         runtime_start_identity='pi-runtime',observed_provider_session_id='pi-one'",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,
+         runtime_mode,provider_session_id,channel,driver_state_version,driver_state)
+         VALUES (?1,'pi','pi','default','pi-one',0,3,?2)",
+        [ID, r#"{"model":"fixture/start","activity":{"session":"pi-one","pid":120,"start":"pi-runtime","state":"working","turn":null,"sinceMs":12000,"lastActivityMs":12000}}"#],
+    ).unwrap();
+    db.execute(
+        "INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,
+         runtime_start,created_ms) VALUES ('old-pi-capture',?1,?2,'pi','pi-one',120,'pi-runtime',9000)",
+        [ID, BINDING],
+    ).unwrap();
+    let expected = Storage::context_by_identity(&path, ID, 13000)
+        .unwrap()
+        .unwrap();
+    db.execute_batch(
+        "UPDATE identity_session_preferences
+         SET driver_state_version=6,driver_state=json_set(driver_state,'$.activity.state','waiting',
+           '$.activity.lastActivityMs',12001,'$.noStartupIdle',json_object('session','pi-one','pid',120,'start','pi-runtime'))",
+    ).unwrap();
+    let activity = ActivityObservation {
+        event: Event {
+            kind: EventKind::TurnEnded,
+            turn: None,
+        },
+        model: Some("fixture/settled".into()),
+    };
+    let event = CaptureEvent::prepare(
+        &path,
+        &TurnCapture {
+            expected: &expected,
+            process: &ProcessIncarnation::new(120, "pi-runtime").unwrap(),
+            activity: &activity,
+            response: Some(ResponseCapture {
+                text: FinalText::new("Pi final 🐈").unwrap(),
+            }),
+            interrupted: false,
+            now_ms: 13000,
+            deadline: Instant::now() + Duration::from_secs(2),
+        },
+        CaptureFollowUp::default(),
+    )
+    .unwrap();
+    assert_eq!(event.admission(), CaptureResult::Committed);
+    assert_eq!(event.recorded_batch(), Some("old-pi-capture"));
+    assert_eq!(
+        storage.ingest_hook_capture(&event).unwrap(),
+        CaptureResult::Committed
+    );
+    assert_eq!(
+        storage.ingest_hook_capture(&event).unwrap(),
+        CaptureResult::Committed
+    );
+    for table in [
+        "identity_session_preferences",
+        "recent_responses",
+        "capture_entries",
+    ] {
+        let fields: String = db
+            .query_row(
+                &format!("SELECT group_concat(name) FROM pragma_table_info('{table}')"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let values: String = db
+            .query_row(
+                &format!("SELECT json_array({fields}) FROM {table}"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        println!("{values}");
+    }
     storage.close().unwrap();
 }

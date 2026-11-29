@@ -144,8 +144,21 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 // The fingerprint matches the native ordered JSON arrays of stored preference
 // and resume rows. Include inactive harnesses and NULL values in the fence.
 func launchPreferencesFingerprint(r records, binding core.BindingID) (string, error) {
+	return fingerprintPreferenceRows(r, binding,
+		"SELECT p.* FROM identity_session_preferences p JOIN bindings b ON b.identity_id = p.identity_id WHERE b.id = ?")
+}
+
+// Native queued capture allows the current remembered state to advance
+// between host proof and preparation while fencing the rest of the selection.
+func piCaptureSelectionFingerprint(r records, binding core.BindingID) (string, error) {
+	return fingerprintPreferenceRows(r, binding, `SELECT p.identity_id,p.preferred_harness,p.remembered_harness,
+		p.runtime_mode,p.provider_session_id,p.stale_at_ms,p.resume_pending_at_ms,p.channel
+		FROM identity_session_preferences p JOIN bindings b ON b.identity_id=p.identity_id WHERE b.id=?`)
+}
+
+func fingerprintPreferenceRows(r records, binding core.BindingID, current string) (string, error) {
 	sources := [...]string{
-		"SELECT p.* FROM identity_session_preferences p JOIN bindings b ON b.identity_id = p.identity_id WHERE b.id = ?",
+		current,
 		"SELECT r.* FROM identity_resume_records r JOIN bindings b ON b.identity_id = r.identity_id WHERE b.id = ? ORDER BY r.harness",
 	}
 	values := make([][][]any, 0, len(sources))

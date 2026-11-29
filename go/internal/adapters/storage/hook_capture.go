@@ -114,9 +114,8 @@ func commitHookFinal(r records, c *core.HookPendingCapture, usage bool, now uint
 		return core.HookCaptureRetiredIdentity, nil
 	}
 
-	var currentBatch *string
-	err = r.one("SELECT id FROM capture_batches WHERE identity_id=? AND closed_ms IS NULL", c.Identity).Scan(&currentBatch)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	currentBatch, err := openCaptureBatch(r, c)
+	if err != nil {
 		return "", err
 	}
 	current, err := currentCapture(r, c, currentBatch)
@@ -173,6 +172,29 @@ func commitHookFinal(r records, c *core.HookPendingCapture, usage bool, now uint
 		}
 	}
 	return core.HookCaptureCommitted, nil
+}
+
+// Pi capture selects the batch of the exact remembered runtime and session,
+// matching native capture_batches::current.
+func openCaptureBatch(r records, c *core.HookPendingCapture) (*string, error) {
+	var id string
+	var err error
+	if c.Provider == string(piDriver) {
+		err = r.one(`SELECT b.id FROM capture_batches b JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+			WHERE b.identity_id=? AND b.binding_id=? AND b.driver='pi' AND b.session_id=? AND b.runtime_pid=?
+				AND b.runtime_start=? AND b.provider_turn IS NULL AND b.closed_ms IS NULL
+				AND p.remembered_harness='pi' AND p.runtime_mode='default' AND p.provider_session_id=b.session_id`,
+			c.Identity, c.Binding, c.Session, c.PID, c.Start).Scan(&id)
+	} else {
+		err = r.one("SELECT id FROM capture_batches WHERE identity_id=? AND closed_ms IS NULL", c.Identity).Scan(&id)
+	}
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
 }
 
 func currentCapture(r records, c *core.HookPendingCapture, batch *string) (bool, error) {
@@ -298,13 +320,18 @@ func settleCurrentCapture(r records, c *core.HookPendingCapture, usage bool, seq
 func recordCaptureIdle(r records, c *core.HookPendingCapture) (bool, error) {
 	var state *string
 	var version *uint16
-	err := r.one("SELECT driver_state,driver_state_version FROM identity_session_preferences WHERE identity_id=? AND remembered_harness=? AND provider_session_id=?",
-		c.Identity, c.Provider, c.Session).Scan(&state, &version)
+	err := r.one(`SELECT driver_state,driver_state_version FROM identity_session_preferences
+		WHERE identity_id=?1 AND remembered_harness=?2 AND provider_session_id=?3
+			AND (?2<>'pi' OR runtime_mode='default')`, c.Identity, c.Provider, c.Session).Scan(&state, &version)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (state == nil || version == nil) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if c.Provider == string(piDriver) &&
+		readDriverState(&core.ResumeDriverState{Version: *version, JSON: *state}) == nil {
+		return false, nil
 	}
 	var document map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(*state), &document); err != nil {
@@ -331,12 +358,18 @@ func recordCaptureIdle(r records, c *core.HookPendingCapture) (bool, error) {
 		}
 	}
 	activity.State, activity.SinceMs, activity.LastActivityMs = "idle", c.NowMs, c.NowMs
-	if c.Model != nil {
+	if c.Model != nil && concreteRuntimeModel(core.DriverName(c.Provider), *c.Model) {
 		if err := recordHookModel(document, *c.Model, c.NowMs); err != nil {
 			return false, err
 		}
 	}
-	encoded, next, err := activityDocument(document, activity)
+	var encoded string
+	var next uint16
+	if c.Provider == string(piDriver) {
+		encoded, next, err = piActivityDocument(document, &activity)
+	} else {
+		encoded, next, err = activityDocument(document, activity)
+	}
 	if err != nil {
 		return false, err
 	}

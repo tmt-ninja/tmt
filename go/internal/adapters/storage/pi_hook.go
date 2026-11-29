@@ -18,7 +18,11 @@ func (r bindingRows) ReadPiHookTarget(endpoint core.EndpointKey) (*ports.PiHookT
 	if err != nil {
 		return nil, err
 	}
-	return &ports.PiHookTarget{Binding: *binding, PreferencesFingerprint: fingerprint}, nil
+	selection, err := piCaptureSelectionFingerprint(r.records, binding.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &ports.PiHookTarget{Binding: *binding, PreferencesFingerprint: fingerprint, CaptureSelectionFingerprint: selection}, nil
 }
 
 func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) {

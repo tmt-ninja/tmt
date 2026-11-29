@@ -138,25 +138,40 @@ func (s *Storage) readCaptureSnapshot(ctx context.Context, read func(records) er
 }
 
 func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
+	pi := p.Driver == piDriver
+	if pi && (p.CaptureSelectionFingerprint == "" || p.Turn != nil || p.Continuation) {
+		return nil, nil
+	}
 	binding, err := r.Bindings().FindByIdentity(p.Expected.IdentityID)
 	if err != nil || binding == nil {
 		return nil, err
 	}
 	session := binding.Session
-	if !matchBinding(binding, &p.Expected, false) || session.RuntimeState != "running" ||
-		session.LaunchOwner == nil || *session.LaunchOwner != p.Owner ||
+	ownerMatches := session.LaunchOwner != nil && *session.LaunchOwner == p.Owner ||
+		pi && session.LaunchOwner == nil && p.Owner == (core.ProcessIncarnation{})
+	if !matchBinding(binding, &p.Expected, false) || session.RuntimeState != "running" || !ownerMatches ||
 		session.Runtime == nil || *session.Runtime != p.Runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != p.ProviderSession {
 		return nil, nil
 	}
-	var remembered, providerSession *string
+	if pi {
+		fence, err := piCaptureSelectionFingerprint(r, binding.ID)
+		if err != nil || fence != p.CaptureSelectionFingerprint {
+			return nil, err
+		}
+		if p.Interrupted {
+			p.Final = nil
+			p.FollowUp.Usage, p.FollowUp.Transcript = false, nil
+		}
+	}
+	var remembered, providerSession, mode *string
 	var document *string
 	var version *uint16
-	err = r.one(`SELECT remembered_harness,provider_session_id,driver_state,driver_state_version
+	err = r.one(`SELECT remembered_harness,provider_session_id,runtime_mode,driver_state,driver_state_version
 		FROM identity_session_preferences WHERE identity_id=?`, binding.IdentityID).
-		Scan(&remembered, &providerSession, &document, &version)
+		Scan(&remembered, &providerSession, &mode, &document, &version)
 	if isNoRows(err) || err == nil && (remembered == nil || providerSession == nil ||
-		*remembered != string(p.Driver) || *providerSession != p.ProviderSession) {
+		*remembered != string(p.Driver) || *providerSession != p.ProviderSession || pi && (mode == nil || *mode != "default")) {
 		return nil, nil
 	}
 	if err != nil {
@@ -168,9 +183,10 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 			activity = state.activity
 		}
 	}
-	var batch *string
-	err = r.one("SELECT id FROM capture_batches WHERE identity_id=? AND closed_ms IS NULL", binding.IdentityID).Scan(&batch)
-	if err != nil && !isNoRows(err) {
+	capture := core.HookPendingCapture{Identity: binding.IdentityID, Binding: binding.ID, Provider: string(p.Driver),
+		Session: p.ProviderSession, PID: p.Runtime.PID, Start: p.Runtime.StartIdentity, Turn: p.Turn}
+	batch, err := openCaptureBatch(r, &capture)
+	if err != nil {
 		return nil, err
 	}
 	admitted := captureAdmission(activity, p, batch != nil)
@@ -194,13 +210,10 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 	if !followUp.Usage || followUp.Transcript != nil && (!utf8.ValidString(*followUp.Transcript) || len(*followUp.Transcript) > 4096) {
 		followUp.Usage, followUp.Transcript = false, nil
 	}
-	event := core.HookCaptureEvent{Version: 1, ID: core.HookEventID(id), FollowUp: followUp,
-		Capture: &core.HookPendingCapture{
-			Identity: binding.IdentityID, Binding: binding.ID, BindingFingerprint: fingerprint, Batch: batch, Provisional: provisional,
-			Provider: string(p.Driver), Session: p.ProviderSession, PID: p.Runtime.PID, Start: p.Runtime.StartIdentity,
-			Turn: p.Turn, Model: p.Model, Continuation: p.Continuation, Interrupted: p.Interrupted,
-			Response: p.Final, NowMs: p.ObservedAtMs, Admitted: admitted,
-		}}
+	capture.BindingFingerprint, capture.Batch, capture.Provisional = fingerprint, batch, provisional
+	capture.Model, capture.Continuation, capture.Interrupted = p.Model, p.Continuation, p.Interrupted
+	capture.Response, capture.NowMs, capture.Admitted = p.Final, p.ObservedAtMs, admitted
+	event := core.HookCaptureEvent{Version: 1, ID: core.HookEventID(id), FollowUp: followUp, Capture: &capture}
 	if !event.Valid() {
 		return nil, errors.New("invalid hook capture preparation")
 	}
