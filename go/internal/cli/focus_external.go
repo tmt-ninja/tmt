@@ -1,0 +1,166 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"errors"
+	"math"
+	"os"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+)
+
+func (app application) externalFocusSelection(ctx context.Context, root home.Root) (host.ExternalFocusSelection, *output.Failure) {
+	lookup := app.caller.lookup
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	selection, err := host.SelectExternalFocus(ctx, root, process.Runner{}, os.Getpid(), lookup, nil)
+	if err != nil {
+		return selection, externalFocusFailure(err)
+	}
+	if selection.Caller == nil || app.caller.discover == nil {
+		return selection, nil
+	}
+	tmuxEnv, _ := lookup("TMUX")
+	pane, _ := lookup("TMUX_PANE")
+	if tmuxEnv == "" && pane == "" {
+		return selection, nil
+	}
+	socket, pid, _, valid := parseTmuxClaim(tmuxEnv)
+	if tmuxEnv != "" && !valid || pane != "" && !validCallerPane(pane) || pid > math.MaxInt32 {
+		return selection, nil
+	}
+	snapshot, err := app.caller.discover(ctx, socket, pid, pane, os.Getpid())
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return selection, externalFocusFailure(err)
+	}
+	if ctx.Err() != nil || err == nil && selection.TmuxOwnsCaller(snapshot.Process) {
+		selection.Caller = nil
+	}
+	return selection, nil
+}
+
+func focusExternalTarget(ctx context.Context, root home.Root, selected host.ExternalFocusSelection, selector string,
+	entry bindingEntry, direct bool, lookup func(string) (string, bool),
+) output.Report {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if !direct {
+		if entry.identity == nil {
+			return identityMissing(selector)
+		}
+		if entry.binding == nil {
+			return focusInactive(selector)
+		}
+		return focusExternalBinding(ctx, root, selected.Caller, entry, lookup)
+	}
+
+	text := core.TargetText(selector)
+	if (core.HostTargets{}).IsPaneTarget(text) {
+		return focusHostUnsupported(false)
+	}
+	caller := selected.Caller
+	runner := process.Runner{}
+	paneID := text
+	if exactHost, exact := selected.Targets.PaneIDHost(text); exact {
+		if exactHost != caller.Server.Host {
+			return focusHostUnsupported(false)
+		}
+	} else {
+		var err error
+		paneID, err = host.ResolveExternalFocusTarget(ctx, root, runner, caller, text)
+		if err != nil {
+			return externalFocusFailure(err)
+		}
+		if paneID == "" {
+			return bindingPaneMissing(selector)
+		}
+	}
+	observation, err := host.DiscoverExternal(ctx, root, runner, caller.Server.Host, caller.Server.Socket, paneID)
+	if err != nil {
+		return externalFocusFailure(err)
+	}
+	if observation.Source != "ok" || observation.Truncated || observation.Socket != caller.Server.Socket ||
+		observation.Server.PID != caller.Server.PID || observation.Server.StartIdentity != caller.Server.StartTime {
+		return focusChanged()
+	}
+	if len(observation.Candidates) == 0 {
+		return bindingPaneMissing(selector)
+	}
+	target := observation.Candidates[0]
+	if len(observation.Candidates) != 1 || target.ID != paneID || target.Reason != "" {
+		return focusChanged()
+	}
+	page, err := storage.ReadExternalDiscovery(ctx, root, caller.Server)
+	if err != nil || page.Truncated {
+		return focusStoreFailure()
+	}
+	var owner *storage.DiscoveryEntry
+	for _, row := range page.Entries {
+		if row.Binding.PaneID == target.ID {
+			if owner != nil {
+				return focusChanged()
+			}
+			owner = &row
+		}
+	}
+	if owner != nil {
+		if page.ServerID == nil || owner.Binding.Server.ID != *page.ServerID || target.Marker == nil ||
+			owner.Binding.PanePID != target.Process.PID || owner.Binding.PaneIncarnation == nil ||
+			*owner.Binding.PaneIncarnation != target.Process.StartIdentity {
+			return focusChanged()
+		}
+		return focusExternalBinding(ctx, root, caller, bindingEntry{identity: &owner.Identity, binding: &owner.Binding}, lookup)
+	}
+	if target.Marker != nil {
+		return focusChanged()
+	}
+	focused, err := host.FocusExternalPane(ctx, root, runner, caller, caller.Server, target.ID, target.Process)
+	return externalFocusReport(focused, err)
+}
+
+func focusExternalBinding(ctx context.Context, root home.Root, selected *host.ExternalFocusCaller,
+	entry bindingEntry, lookup func(string) (string, bool),
+) output.Report {
+	server := entry.binding.Server
+	observed := server
+	observed.ID = ""
+	if selected.Server != observed {
+		return focusHostUnsupported(false)
+	}
+	runner := process.Runner{}
+	caller, err := host.ObserveExternalFocusCaller(ctx, root, runner, server, os.Getpid(), lookup)
+	if err != nil {
+		return externalFocusFailure(err)
+	}
+	if caller.PaneID != selected.PaneID || caller.Viewer != selected.Viewer {
+		return focusHostUnsupported(false)
+	}
+	focused, err := host.FocusExternal(ctx, root, runner, caller, *entry.identity, *entry.binding)
+	return externalFocusReport(focused, err)
+}
+
+func externalFocusReport(focused host.ExternalFocus, err error) output.Report {
+	if err != nil {
+		return externalFocusFailure(err)
+	}
+	return focusPaneReport(focused.Interface, focused.Previous, focused.Viewer)
+}
+
+func externalFocusFailure(err error) *output.Failure {
+	switch {
+	case errors.Is(err, process.ErrChildCleanupUnconfirmed):
+		return bindingFailure("CLEANUP_ERROR", "Could not clean up the host driver. Inspect it before retrying.", 1)
+	case errors.Is(err, host.ErrExternalFocusUnsupported):
+		return focusHostUnsupported(false)
+	default:
+		return focusChanged()
+	}
+}
