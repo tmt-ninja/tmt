@@ -1,0 +1,147 @@
+//go:build darwin || linux
+
+package tmux
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+func TestPrivateCallerDiscoveryUsesExactPaneWithoutMarkers(t *testing.T) {
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := strings.TrimSpace(server.Run("display-message", "-p", "-t", "=t:", "#{pane_id}"))
+	other := strings.TrimSpace(server.Run("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", first))
+	pid := func(target, field string) uint64 {
+		t.Helper()
+		value := strings.TrimSpace(server.Run("display-message", "-p", "-t", target, field))
+		result, err := strconv.ParseUint(value, 10, 31)
+		if err != nil {
+			t.Fatalf("private PID %q: %v", value, err)
+		}
+		return result
+	}
+	serverPID, panePID := pid(first, "#{pid}"), pid(first, "#{pane_pid}")
+	client := Client{Path: path, Process: process.Runner{}}
+	direct, err := client.DiscoverCaller(t.Context(), server.Socket, serverPID, first, 0)
+	if err != nil || direct.Pane.PaneID != first || direct.Process.PID != panePID ||
+		direct.Process.StartIdentity == "" || direct.ServerProcess.StartIdentity == "" || direct.Server.ID != "" || direct.Marker != nil {
+		t.Fatalf("direct caller = %+v, %v", direct, err)
+	}
+	partial, err := client.DiscoverCaller(t.Context(), server.Socket, serverPID, "", int(panePID))
+	if err != nil || partial.Pane != direct.Pane || partial.Process != direct.Process || partial.ServerProcess != direct.ServerProcess {
+		t.Fatalf("partial caller = %+v, %v", partial, err)
+	}
+	if _, err := client.DiscoverCaller(t.Context(), server.Socket, serverPID+1, first, int(panePID)); err == nil {
+		t.Fatal("wrong server PID accepted")
+	}
+	otherPane, err := client.DiscoverCaller(t.Context(), server.Socket, serverPID, "", int(pid(other, "#{pane_pid}")))
+	if err != nil || otherPane.Pane.PaneID != other {
+		t.Fatalf("other caller = %+v, %v", otherPane, err)
+	}
+	if text := server.Run("show-options", "-s", "-q", "-v", ServerIDOption); strings.TrimSpace(text) != "" {
+		t.Fatal("caller lookup initialized a server ID")
+	}
+}
+
+func TestCallerDiscoveryUsesOnlySelectedDefaultAndOneInventory(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("TMUX_TMPDIR", base)
+	socket := filepath.Join(base, "tmux-"+strconv.Itoa(os.Getuid()), "default")
+	wireRow := func(pane, pid string) string {
+		return strings.Join([]string{socket, "42", "1700000000", pane, pid, "0", "", ""}, "\t") + "\n"
+	}
+	for _, tc := range []struct {
+		name, pane, rows string
+		want             bool
+	}{
+		{"linked duplicate", "", wireRow("%1", "61") + wireRow("%1", "61"), true},
+		{"ambiguous", "", wireRow("%1", "61") + wireRow("%2", "62"), false},
+		{"pane only filters", "%2", wireRow("%1", "61") + wireRow("%2", "62"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			client := Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				if spec.Path == "/fixture/tmux" {
+					calls = append(calls, spec.Args[3])
+					if !slices.Equal(spec.Args[:4], []string{"-u", "-S", socket, "list-panes"}) {
+						t.Fatalf("tmux selected a different socket: %v", spec.Args)
+					}
+					return ports.Bounded{Stdout: []byte(tc.rows)}, nil
+				}
+				if spec.Args[0] == "-A" {
+					calls = append(calls, "ancestry")
+					return ports.Bounded{Stdout: []byte("70 62 worker\n62 61 shell\n61 1 parent\n1 0 init\n")}, nil
+				}
+				calls = append(calls, "starts")
+				var lines strings.Builder
+				for pid := range strings.SplitSeq(spec.Args[1], ",") {
+					lines.WriteString(pid + " Sat Jan 1 00:00:00 2000 S\n")
+				}
+				return ports.Bounded{Stdout: []byte(lines.String())}, nil
+			})}
+			got, err := client.DiscoverCaller(t.Context(), "", 0, tc.pane, 70)
+			if (err == nil) != tc.want || tc.want && got.Pane.Server != socket {
+				t.Fatalf("caller = %+v, %v", got, err)
+			}
+			want := []string{"ancestry", "list-panes"}
+			if tc.want {
+				want = append(want, "starts")
+			}
+			if !slices.Equal(calls, want) {
+				t.Fatalf("calls = %v, want %v", calls, want)
+			}
+		})
+	}
+}
+
+func TestCompleteCallerClaimNeverFallsBackToAncestry(t *testing.T) {
+	const socket = "/tmp/unit-only"
+	row := strings.Join([]string{socket, "42", "1700000000", "%7", "60", "0", "", ""}, "\t") + "\n"
+	for _, tc := range []struct {
+		name, requested, response string
+		pid                       uint64
+		want                      []string
+	}{
+		{"matched", "%7", row, 42, []string{"display-message", "starts"}},
+		{"wrong PID", "%7", row, 43, []string{"display-message"}},
+		{"wrong pane", "%8", row, 42, []string{"display-message"}},
+		{"malformed pane", "name", row, 42, nil},
+		{"incomplete server identity", "%7", row, 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			client := Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				if spec.Path == "/fixture/tmux" {
+					calls = append(calls, spec.Args[3])
+					if spec.MaxOut != 4096 || !slices.Equal(spec.Args[:7], []string{"-u", "-S", socket, "display-message", "-p", "-t", tc.requested}) {
+						t.Fatalf("exact request = %+v", spec)
+					}
+					return ports.Bounded{Stdout: []byte(tc.response)}, nil
+				}
+				if spec.Args[0] != "-p" || spec.Args[1] != "42,60" {
+					t.Fatalf("unexpected ancestry or process probe = %v", spec.Args)
+				}
+				calls = append(calls, "starts")
+				return ports.Bounded{Stdout: []byte("42 Sat Jan 1 00:00:00 2000 S\n60 Sat Jan 1 00:00:00 2000 S\n")}, nil
+			})}
+			_, err := client.DiscoverCaller(t.Context(), socket, tc.pid, tc.requested, 0)
+			if (err == nil) != (tc.name == "matched") || !slices.Equal(calls, tc.want) {
+				t.Fatalf("calls = %v, error = %v; want calls %v", calls, err, tc.want)
+			}
+		})
+	}
+}
