@@ -132,7 +132,10 @@ test('a Work home row shows status details from its dot and opens its page from 
   const owner = home.locator('.tmt-ui-work-owner').filter({ hasText: 'gui-3' }).first();
   await expect(owner).toBeVisible();
   await expect(owner).toHaveJSProperty('tagName', 'SPAN');
-  await home.getByRole('link', { name: 'Mockup toolbar has no spacing' }).click();
+  // The page's icon (#6997) leads the title; the link keeps the title alone as its name.
+  const link = home.getByRole('link', { name: 'Mockup toolbar has no spacing', exact: true });
+  await expect(link.locator('.page-list-icon')).toHaveText('🎨');
+  await link.click();
   await expect(page).toHaveURL(/#\/pages\/|\/pages\//);
 });
 

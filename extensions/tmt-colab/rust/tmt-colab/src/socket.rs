@@ -1047,6 +1047,8 @@ fn serve(
                         waiting: false,
                         needs_you: 0,
                         author: None,
+                        icon: None,
+                        todo_count: None,
                         work: None,
                     },
                     readings: Vec::new(),

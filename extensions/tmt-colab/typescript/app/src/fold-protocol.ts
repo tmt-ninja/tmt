@@ -1,4 +1,5 @@
 import { validateEditLockLimits } from './edit-locks.js';
+import { validPageIcon } from './page-icon.js';
 import { metadataRequest } from '@tmt/colab-client';
 import { validateNeedsYouAcknowledgement } from './needs-you-acknowledgement.js';
 import { validateDiscussionRecord } from './thread-records.js';
@@ -116,6 +117,8 @@ export interface Projection {
   creationRecipient?: CreationRecipient;
   source: string;
   title: string;
+  /** The page's icon (`meta.icon`, #6997): one emoji, as `validPageIcon` says. */
+  icon?: string;
   publisherAgent?: string;
   originalAuthor?: string;
   /** How Colab frames the page (`meta.layout`); absent is `freeform`. Mirrors decoder.rs. */
@@ -300,6 +303,7 @@ export function validateProjection(value: unknown): asserts value is Projection 
     requireValue(
       ['todo', 'in-progress', 'done'].includes((value as Projection).pageState as string),
     );
+  if (Object.hasOwn(value, 'icon')) requireValue(validPageIcon((value as Projection).icon));
   const workFields = value as Projection;
   if (Object.hasOwn(value, 'owner')) validateRegisteredAgent(workFields.owner);
   if (Object.hasOwn(value, 'priority'))
@@ -407,6 +411,7 @@ export function sameContent(a: ContentSnapshot, b: ContentSnapshot): boolean {
   return (
     a.source === b.source &&
     a.title === b.title &&
+    a.icon === b.icon &&
     Object.hasOwn(a, 'pageState') === Object.hasOwn(b, 'pageState') &&
     a.pageState === b.pageState &&
     WORK_FIELD_KEYS.every(
@@ -429,6 +434,7 @@ export function sameContent(a: ContentSnapshot, b: ContentSnapshot): boolean {
     canonical(a.legacyLayout) === canonical(b.legacyLayout) &&
     a.layout === b.layout &&
     a.layoutReason === b.layoutReason &&
+    a.icon === b.icon &&
     Object.hasOwn(a, 'creationRecipient') === Object.hasOwn(b, 'creationRecipient') &&
     a.creationRecipient?.machineId === b.creationRecipient?.machineId &&
     a.creationRecipient?.agentId === b.creationRecipient?.agentId &&

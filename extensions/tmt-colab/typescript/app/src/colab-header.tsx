@@ -139,6 +139,8 @@ export function ColabHeader({
   embedded = false,
   reader = false,
   brandOnly = false,
+  titleIcon,
+  titleAway = false,
 }: {
   title: string;
   /** Shown in the title's place in a phone's shared bar while a passing state lasts (Reconnecting…,
@@ -173,6 +175,11 @@ export function ColabHeader({
   embedded?: boolean;
   reader?: boolean;
   brandOnly?: boolean;
+  /** The page's icon (#6997), small before its title in the shared bar. */
+  titleIcon?: string;
+  /** The page's own heading is in view (#6997, Ben's D3): a wide bar leaves the title to it and
+   * names the page only once the heading scrolls under the bar. */
+  titleAway?: boolean;
 }) {
   const remoteAvailable = useRemoteHeaderAvailable();
   const deviceName = remote?.deviceName?.trim();
@@ -277,6 +284,7 @@ export function ColabHeader({
             className="colab-topbar-identity"
             role="group"
             aria-label={`${identity ?? text.product} · ${accessibleTitle ?? title}`}
+            data-title-away={titleAway ? '' : undefined}
           >
             <TitleElement
               className={accessibleTitle ? 'colab-topbar-label' : undefined}
@@ -293,6 +301,11 @@ export function ColabHeader({
                 )
               )}
               <span className="tmt-ui-topbar-title-current" title={title}>
+                {titleIcon && (
+                  <span className="colab-topbar-icon" aria-hidden="true">
+                    {titleIcon}
+                  </span>
+                )}
                 {workNumber && (
                   <>
                     <CopyWorkNumber number={workNumber} />{' '}

@@ -247,7 +247,8 @@ function workHomePages(withOrder = false): PageSummary[] {
       'working',
       { owner: agent('gui-3'), next: 'PR #6470 in review' },
       3,
-      { work: work('in-progress', 3, 5) },
+      // Its icon (#6997) before the title.
+      { work: work('in-progress', 3, 5), icon: '🎨' },
     ),
     item(
       'Page field data format',
@@ -618,6 +619,9 @@ export async function mountPageList(
                                 waiting: true,
                                 needsYou: 1,
                                 author: 'Studio agent',
+                                // Its icon and to-dos (#6997).
+                                icon: '🚀',
+                                todoCount: { done: 3, total: 5 },
                               },
                             },
                           ),

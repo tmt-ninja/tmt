@@ -355,6 +355,8 @@ export const text = {
   headerByAuthor: (name: string) => `by ${name}`,
   /** The opened page's summary in the top bar (#6611). */
   pageBar: {
+    /** What the status chip says of the page's to-dos (#6997). */
+    todos: (done: number, total: number) => `${done} of ${total} to-dos done`,
     owner: 'Owner',
     priority: 'Priority',
     priorityHigh: '↑ High',
@@ -1410,6 +1412,7 @@ export const text = {
     /** A stage tab with no page while some pages have not reported their sub-pages yet. */
     readingDetails: 'Reading page details…',
     subpagesDone: (done: number, total: number) => `${done} of ${total} sub-pages done`,
+    todosDone: (done: number, total: number) => `${done} of ${total} to-dos done`,
     manageProjects: 'Manage projects',
     projects: 'Projects',
     /** The project filter's ⋯ entry that opens Manage projects, where every project is. */
@@ -1762,6 +1765,26 @@ export const text = {
   convertStructured: 'Convert to structured page…',
   revertStructured: 'Switch back to HTML…',
   /** Renaming a page in its title row (#6709). */
+  pageIcon: {
+    title: 'Page icon',
+    add: 'Add icon',
+    label: (icon: string) => `Page icon ${icon}`,
+    change: (icon: string) => `Page icon ${icon}, change it`,
+    changeHint: 'Change the icon',
+    choices: 'Icons',
+    custom: 'Any emoji',
+    use: 'Use',
+    remove: 'Remove icon',
+    invalid: 'Use one emoji.',
+    changed: 'The page changed on another device. Choose the icon once more.',
+    failed: 'The icon could not be saved.',
+  },
+  /** The line under the title (#6997): who made the page and when it last changed. */
+  pageMeta: {
+    updated: (when: string) => `Updated ${when}`,
+    /** Mid-sentence, unlike the standalone "Just now". */
+    justNow: 'just now',
+  },
   rename: {
     item: 'Rename…',
     field: 'Page title',

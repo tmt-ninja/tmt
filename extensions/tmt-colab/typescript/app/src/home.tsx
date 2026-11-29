@@ -8,7 +8,7 @@ import { ShortcutDialog } from './shortcut-dialogs.js';
 import type { Shortcut } from './shortcuts.js';
 import { rereadInPlace, useSummaryFill } from './home-fill.js';
 import { useHomeSpace, useSpaceTitle } from './home-space.js';
-import { BrowserMenu, type BrowserTab } from '@tmt/browser-ui/react';
+import { BrowserMenu, BrowserProgressBar, type BrowserTab } from '@tmt/browser-ui/react';
 import { getRouteApi, useRouter } from '@tanstack/react-router';
 import {
   Archive,
@@ -945,6 +945,11 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                   name,
                   title: (
                     <span className="tmt-ui-list-title tmt-data-table-text">
+                      {page.summary?.icon && (
+                        <span className="page-list-icon" aria-hidden="true">
+                          {page.summary.icon}
+                        </span>
+                      )}
                       {page.workNumber && (
                         <span className="colab-work-number">{page.workNumber} </span>
                       )}
@@ -1005,6 +1010,22 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                             : undefined,
                   progress: (
                     <>
+                      {/* The page's to-dos as one continuous bar (#6997). */}
+                      {page.summary?.todoCount && (
+                        <span className="page-list-todos">
+                          <BrowserProgressBar
+                            size="s"
+                            share={page.summary.todoCount.done / page.summary.todoCount.total}
+                            label={t.todosDone(
+                              page.summary.todoCount.done,
+                              page.summary.todoCount.total,
+                            )}
+                          />
+                          <span aria-hidden="true">
+                            {page.summary.todoCount.done}/{page.summary.todoCount.total}
+                          </span>
+                        </span>
+                      )}
                       <WorkFieldDetails fields={page.summary?.fields} />
                       {page.summary?.work && page.summary.work.total > 0
                         ? t.subpagesDone(page.summary.work.done, page.summary.work.total)

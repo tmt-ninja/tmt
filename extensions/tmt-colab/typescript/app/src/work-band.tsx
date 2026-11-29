@@ -1,6 +1,7 @@
 import { WorkChipOwner } from '@tmt/browser-ui/work-display';
 import { ChevronDown, ChevronRight, FileText, Plus } from 'lucide-react';
 import { browserUiClasses as ui } from '@tmt/browser-ui/static';
+import { BrowserAvatar } from '@tmt/browser-ui/react';
 import {
   useEffect,
   useId,
@@ -17,6 +18,7 @@ import type { SubpageCounts, SubpageRow } from './work-tree.js';
 import type { PageActivity } from './bootstrap.js';
 import type { WorkFactView } from './reading-details.js';
 import { relativeTime } from './display-time.js';
+import { PageIconTile, type PageIconChange } from './page-icon-picker.js';
 import './work-band.css';
 
 const PR_STALE_MS = 10 * 60 * 1000;
@@ -118,10 +120,12 @@ function TitleRow({
     // The title shown while editing is not the draft's starting point again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing]);
+  // The ticket number is a chip on its own line above the title (#6997, Ben's C1); it stays in the
+  // heading, so the heading still names the page by its number.
   const number = workNumber && (
-    <>
+    <span className="page-title-number">
       <CopyWorkNumber number={workNumber} />{' '}
-    </>
+    </span>
   );
   if (!rename)
     return (
@@ -200,6 +204,42 @@ function TitleRow({
   );
 }
 
+/** Who made the page and when it last changed, under its title (#6997). */
+export interface PageMeta {
+  author?: string;
+  updatedAtMs?: number | null;
+  nowMs: number;
+}
+
+function PageMetaLine({ author, updatedAtMs, nowMs }: PageMeta) {
+  const updated =
+    updatedAtMs === undefined || updatedAtMs === null
+      ? undefined
+      : text.pageMeta.updated(
+          relativeTime(updatedAtMs, nowMs) === text.askJustNow
+            ? text.pageMeta.justNow
+            : relativeTime(updatedAtMs, nowMs),
+        );
+  // The line keeps its row while the author and the time load, so the page below never moves (a
+  // restored scroll position stays where it was).
+  return (
+    <p className="page-meta-line">
+      {author && (
+        <span className="page-meta-author">
+          <BrowserAvatar name={author} size="s" decorative />
+          {author}
+        </span>
+      )}
+      {author && updated && (
+        <span className="page-meta-separator" aria-hidden="true">
+          ·
+        </span>
+      )}
+      {updated && <span>{updated}</span>}
+    </p>
+  );
+}
+
 /** The page title and work controls scroll together as one content block. */
 export function MobileWorkTitle({
   title,
@@ -207,6 +247,9 @@ export function MobileWorkTitle({
   onSize,
   rename,
   notice,
+  icon,
+  onIcon,
+  meta,
   children,
 }: {
   title: string;
@@ -215,6 +258,10 @@ export function MobileWorkTitle({
   /** The owner renames the page here (#6709). */
   rename?: TitleRename;
   notice?: ReactNode;
+  /** The page's icon (#6997), and on the owner's device the way to change it. */
+  icon?: string;
+  onIcon?: PageIconChange;
+  meta?: PageMeta;
   /** The reader's work band; the owner's page has its details in the top bar (#6652). */
   children?: ReactNode;
 }) {
@@ -233,7 +280,20 @@ export function MobileWorkTitle({
   }, [onSize]);
   return (
     <div className="page-mobile-title" ref={element}>
-      <TitleRow title={title} workNumber={workNumber} rename={rename} />
+      {onIcon && !icon && (
+        <div className="page-icon-slot">
+          <PageIconTile onChange={onIcon} />
+        </div>
+      )}
+      <div
+        className="page-title-row"
+        data-icon={icon ? '' : undefined}
+        data-number={workNumber ? '' : undefined}
+      >
+        {icon && <PageIconTile icon={icon} onChange={onIcon} />}
+        <TitleRow title={title} workNumber={workNumber} rename={rename} />
+      </div>
+      {meta && <PageMetaLine {...meta} />}
       {notice}
       {children && <div className="page-mobile-title-chips">{children}</div>}
     </div>

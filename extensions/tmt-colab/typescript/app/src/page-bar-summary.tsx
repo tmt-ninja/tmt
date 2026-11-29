@@ -1,5 +1,14 @@
-import { useSyncExternalStore, type MouseEvent, type ReactNode, useState } from 'react';
+import {
+  useLayoutEffect,
+  useSyncExternalStore,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { browserUiClasses as ui } from '@tmt/browser-ui/static';
+import { BrowserProgressBar, useShellBar } from '@tmt/browser-ui/react';
 import {
   Popover,
   PopoverContent,
@@ -45,8 +54,12 @@ export function PageBarSummary({
   details,
   onLabels,
   subpages,
+  todos,
 }: {
   facts?: WorkFactView;
+  /** The page's checked and all to-dos (#6997, Ben's D3): the status chip carries them as a bar
+   * and a count, and the bar's bottom edge as a 2px meter. Absent or empty, neither shows. */
+  todos?: { done: number; total: number };
   /** A link reader's status (#6679), used without `facts`: "Blocked" when the page has a blocked
    * reason, otherwise its manual state, named as the page state. */
   manual?: ManualStatus;
@@ -71,15 +84,26 @@ export function PageBarSummary({
       : manualState === 'blocked'
         ? computedLabel('blocked')
         : text.workBand.taskState[manualState];
+  const progress = todos && todos.total > 0 ? todos : undefined;
   const named =
     manualState === undefined || manualState === 'blocked'
       ? text.workBand.statusDetails(label)
       : text.pageBar.pageStateDetails(label);
+  // The to-dos describe the chip; its name stays the status it opens.
+  const described = progress ? text.pageBar.todos(progress.done, progress.total) : undefined;
+  // The shell's bar row (#6997): the edge meter and a phone's second row are drawn in it, so they
+  // span the bar and stay part of it.
+  const bar = useShellBar();
+  const [topbar, setTopbar] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    setTopbar(bar?.querySelector<HTMLElement>('.tmt-ui-topbar') ?? bar);
+  }, [bar]);
   const shown = labels.slice(0, LABELS);
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   // The bar keeps only its status dot up to 900px (its labels leave first): the details open as a
   // sheet there, with the projects the bar no longer shows.
   const sheet = useMedia('(max-width: 900px)');
+  const phone = useMedia('(max-width: 640px)');
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   // Escape in a menu inside the details (a sub-page's row or state menu) closes only that menu.
@@ -102,6 +126,14 @@ export function PageBarSummary({
         aria-hidden="true"
       />
       <span className="page-bar-status-label">{label}</span>
+      {progress && (
+        <span className="page-bar-status-progress" aria-hidden="true">
+          <BrowserProgressBar size="s" share={progress.done / progress.total} />
+          <span className="page-bar-status-count">
+            {progress.done}/{progress.total}
+          </span>
+        </span>
+      )}
     </>
   );
   const trigger = (
@@ -111,13 +143,32 @@ export function PageBarSummary({
       title={label}
       data-state={state}
       aria-label={named}
+      aria-description={described}
     >
       {chip}
     </button>
   );
   const Labels = onLabels ? 'button' : 'span';
-  return (
+  // A phone's bar has no room beside the title (#6997, Ben's D3): the status and the labels take a
+  // second row under it, which scrolls with the bar.
+  const summary = (
     <span className="page-bar-summary">
+      {/* The done share along the bar's bottom edge (#6997), drawn in the bar itself. */}
+      {progress &&
+        status &&
+        topbar &&
+        createPortal(
+          <span
+            className="page-bar-edge"
+            aria-hidden="true"
+            style={
+              {
+                '--page-bar-edge': `${Math.round((progress.done / progress.total) * 1000) / 10}%`,
+              } as CSSProperties
+            }
+          />,
+          topbar,
+        )}
       {viewerSubpages && <span className="page-bar-subpages">{viewerSubpages}</span>}
       {status &&
         (details ? (
@@ -186,4 +237,7 @@ export function PageBarSummary({
       )}
     </span>
   );
+  if (phone && topbar && (status || shown.length > 0))
+    return createPortal(<div className="page-bar-subrow">{summary}</div>, topbar);
+  return summary;
 }

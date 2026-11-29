@@ -82,12 +82,20 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     for (const created of [plain, outline]) {
       await openPage(created.path);
       await expect(stage).toBeVisible();
+      // At rest the bar leaves the title and its number to the page's heading (#6997, D3); the
+      // bar's first item still starts at the shell padding.
+      await expect(bar.locator('button.colab-work-number')).toBeHidden();
       await expect
         .poll(() =>
           bar.evaluate((node) => {
-            const start = node
-              .querySelector('button.colab-work-number')!
-              .getBoundingClientRect().left;
+            const start = Math.min(
+              ...[...node.querySelectorAll('*')]
+                // The edge meter spans the whole bar, under its items.
+                .filter((item) => !item.closest('.page-bar-edge'))
+                .map((item) => item.getBoundingClientRect())
+                .filter((box) => box.width > 0 && box.height > 0)
+                .map((box) => box.left),
+            );
             return (
               start -
               node.getBoundingClientRect().left -
@@ -3844,7 +3852,8 @@ test('a changed answer keeps what was given: a choice added after a reload, a sh
     await strip(note).click();
     const text = words.getByLabel('Your answer');
     await expect(text).toHaveValue('The release notes');
-    await text.press('End');
+    // To the end of the answer on every platform: a macOS End scrolls a page that can scroll.
+    await text.press(textEnd);
     await text.pressSequentially(' and the slides');
     await words.getByRole('button', { name: 'Send' }).click();
     await until(() => agent.received().length === 4, 'the edited short answer reached the agent');
@@ -4537,5 +4546,59 @@ test('typing at a block or cell byte limit keeps the last allowed key after relo
         ),
       )
       .toBe(false);
+  });
+});
+
+// A page icon (#6997) on the real binaries: set by the CLI, shown on the page, in the bar and the
+// page list, changed by the owner's picker, and read back by the CLI with the page's to-dos.
+test('a page icon reaches the page, the bar and the list, and the owner changes it', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'icon-owner');
+    const cli = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const created = cli(['page', 'create', '--title', 'Icon page', '--no-open']);
+    for (const [label, props] of [
+      ['First', { checked: true }],
+      ['Second', {}],
+    ] as const)
+      cli([
+        'block',
+        'insert',
+        created.pageId,
+        '--type',
+        'todo',
+        '--text',
+        label,
+        '--props',
+        JSON.stringify(props),
+      ]);
+    cli(['page', 'icon', created.pageId, '🚀']);
+    const summary = () =>
+      cli(['ls', '--work']).pages.find((row: { pageId: string }) => row.pageId === created.pageId)
+        ?.summary;
+    expect(summary()).toMatchObject({ icon: '🚀', todoCount: { done: 1, total: 2 } });
+    const page = await browser.context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(new URL(created.path, door.origin).href);
+    const tile = page.locator('.page-mobile-title .page-icon-tile');
+    await expect(tile).toHaveText('🚀');
+    await expect(page.locator('.tmt-ui-topbar .page-bar-status-count')).toHaveText('1/2');
+    await tile.click();
+    await page
+      .locator('.page-icon-picker')
+      .getByRole('button', { name: '🧭', exact: true })
+      .click();
+    await expect(tile).toHaveText('🧭');
+    await expect.poll(() => summary()?.icon, { timeout: 15_000 }).toBe('🧭');
+    await backToPageList(page);
+    await showAllPages(page);
+    await expect(page.locator('.page-list-icon').first()).toHaveText('🧭');
+    // The CLI clears it; the page follows.
+    await page.goto(new URL(created.path, door.origin).href);
+    cli(['page', 'icon', created.pageId, '--clear']);
+    await expect(tile).toHaveCount(0);
+    expect(summary()?.icon).toBeUndefined();
   });
 });

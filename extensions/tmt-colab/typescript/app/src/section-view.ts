@@ -175,6 +175,18 @@ function cutTitle(title: string) {
  * unless the heading says otherwise. A section with no pull request takes its state from the blocks
  * alone; one with a link keeps the state the serve's facts gave it, which needs GitHub.
  */
+/** A page of blocks' checked and all to-dos (#6997), as the serve's `todoCount` counts them. */
+export function pageTodoCount(blocks: readonly BlockRecord[]): { done: number; total: number } {
+  let done = 0;
+  let total = 0;
+  for (const block of blocks) {
+    if (block.type !== 'todo') continue;
+    total += 1;
+    if (block.props.checked === true) done += 1;
+  }
+  return { done, total };
+}
+
 export function liveSections(
   blocks: readonly BlockRecord[],
   served: readonly SectionSummary[] | undefined,

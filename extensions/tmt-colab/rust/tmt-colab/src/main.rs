@@ -463,6 +463,7 @@ fn grammar() -> Command {
                     .subcommand(cli_metadata::creator_command())
                     .subcommand(cli_metadata::state_command())
                     .subcommand(cli_metadata::title_command())
+                    .subcommand(cli_metadata::icon_command())
                     .subcommand(cli_metadata::set_command()),
             )
             .subcommand(
@@ -1063,7 +1064,7 @@ fn page(root: &std::path::Path, args: &clap::ArgMatches) -> Result<()> {
     if command == "reclaim" {
         return cli_storage::page(root, args);
     }
-    if matches!(command, "creator" | "state" | "set" | "title") {
+    if matches!(command, "creator" | "state" | "set" | "title" | "icon") {
         return cli_metadata::run(root, command, args);
     }
     if command == "create" && !args.get_flag("html") {

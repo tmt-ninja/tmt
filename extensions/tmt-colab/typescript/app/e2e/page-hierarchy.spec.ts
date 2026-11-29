@@ -10,14 +10,15 @@ async function mount(
   page: Page,
   scenario: 'tree' | 'empty' | 'filled' | 'work-fields' = 'tree',
   owner = true,
+  tall = false,
 ) {
   await page.goto('/');
   await page.evaluate(
-    async ([owner, scenario]) => {
+    async ([owner, scenario, tall]) => {
       const path = '/test/work-page-browser.tsx';
-      (await import(path)).mountWorkPage(owner, scenario);
+      (await import(path)).mountWorkPage(owner, scenario, tall);
     },
-    [owner, scenario] as const,
+    [owner, scenario, tall] as const,
   );
   const bar = page.locator('.tmt-ui-topbar:visible');
   await expect(page.locator('.page-mobile-title:visible h1')).toHaveText(
@@ -314,7 +315,7 @@ for (const width of [1440, 390])
       await context.grantPermissions(['clipboard-read', 'clipboard-write']);
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-      const bar = await mount(page, 'work-fields');
+      const bar = await mount(page, 'work-fields', true, true);
       const title = page.locator('.page-mobile-title:visible h1');
       const topNumber = bar.getByRole('button', { name: 'COLAB-128', exact: true });
       const pageNumber = title.getByRole('button', { name: 'COLAB-128', exact: true });
@@ -322,6 +323,12 @@ for (const width of [1440, 390])
       // The structured stage gives the title its desktop inset before any Copy action.
       await expect(page.locator('#work-page-fixture .structured-page-stage')).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
+      // A wide bar shows the number once the page's heading has scrolled under it (#6997, D3).
+      if (width !== 390) {
+        await expect(topNumber).toBeHidden();
+        await page.evaluate(() => window.scrollTo(0, 600));
+        await expect(topNumber).toBeVisible();
+      }
       const before = await title.boundingBox();
       const pointerTarget = width === 390 ? pageNumber : topNumber;
       await pointerTarget.click();
@@ -341,6 +348,8 @@ for (const width of [1440, 390])
         if (await pageNumber.evaluate((button) => button === document.activeElement)) break;
       }
       await expect(pageNumber).toBeFocused();
+      // Focus brings a heading scrolled under the bar back into view; the copy then moves nothing.
+      const focused = await title.boundingBox();
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({
           path: await capturePath(`work-number-focus-${width}-${theme}.png`),
@@ -349,9 +358,142 @@ for (const width of [1440, 390])
       await expect(title.getByRole('status')).toHaveText('Copied');
       await expect(feedback).toHaveText('Copied');
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('COLAB-128');
-      expect(await title.boundingBox()).toEqual(before);
+      expect(await title.boundingBox()).toEqual(focused);
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({
           path: await capturePath(`work-number-copied-${width}-${theme}.png`),
         });
     });
+
+// Ben's C1 and D3 (#6997): the ticket chip above the title, the page icon as a 64px tile beside both
+// lines, the meta line, and a bar whose status carries the page's to-dos.
+test('the title row carries the ticket chip, the page icon and the meta line', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, 'work-fields', true, true);
+  const row = page
+    .locator('.page-mobile-title .page-title-row')
+    .filter({ hasText: 'Release plan' });
+  const h1 = row.locator('h1');
+  const chip = h1.locator('.page-title-number .colab-work-number');
+  // The heading still names the page by its number.
+  await expect(h1).toHaveText(/^COLAB-128\s+Release plan$/);
+  const titleLine = () =>
+    h1.locator('.page-title-rename, .page-title-text').evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const lines = [...range.getClientRects()];
+      return { top: lines[0]!.top, bottom: lines[0]!.bottom };
+    });
+  // No icon: the chip, then the title 8px under it.
+  const chipBox = (await chip.boundingBox())!;
+  expect(
+    Math.abs((await h1.locator('.page-title-number').boundingBox())!.y - chipBox.y),
+  ).toBeLessThan(1);
+  const line = await titleLine();
+  expect(line.top - (chipBox.y + chipBox.height)).toBeGreaterThanOrEqual(7);
+  await expect(chip).toHaveCSS('border-radius', '999px');
+  await expect(h1).toHaveCSS('font-size', '28px');
+  await expect(
+    page
+      .locator('.page-mobile-title')
+      .filter({ hasText: 'Release plan' })
+      .locator('.page-meta-line'),
+  ).toHaveText(/Ben Hsieh\s*·\s*Updated /);
+  // The owner adds an icon from the title row's picker.
+  await h1.hover();
+  await page.getByRole('button', { name: 'Add icon', exact: true }).click();
+  const picker = page.locator('.page-icon-picker');
+  await expect(picker).toBeVisible();
+  await picker.getByRole('button', { name: '🚀', exact: true }).click();
+  await expect(picker).toBeHidden();
+  const calls = () => page.evaluate(() => window.__workPage!.calls);
+  expect((await calls()).filter((call) => call.action === 'page.icon')).toEqual([
+    expect.objectContaining({ body: { icon: '🚀' } }),
+  ]);
+  // The tile is 64px beside both lines: its top at the chip's, its bottom at the title's first line.
+  const tile = row.locator('.page-icon-tile');
+  await expect(tile).toHaveText('🚀');
+  const tileBox = (await tile.boundingBox())!;
+  expect([tileBox.width, tileBox.height]).toEqual([64, 64]);
+  const placed = (await chip.boundingBox())!;
+  expect(Math.abs(tileBox.y - placed.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(tileBox.y + tileBox.height - (await titleLine()).bottom)).toBeLessThanOrEqual(
+    1.5,
+  );
+  // Text that is not one emoji is refused in the picker and never sent.
+  await tile.click();
+  await picker.getByRole('textbox', { name: 'Any emoji' }).fill('ok');
+  await picker.getByRole('button', { name: 'Use', exact: true }).click();
+  await expect(picker.getByRole('alert')).toHaveText('Use one emoji.');
+  expect((await calls()).filter((call) => call.action === 'page.icon')).toHaveLength(1);
+  await picker.getByRole('button', { name: 'Remove icon', exact: true }).click();
+  await expect(tile).toHaveCount(0);
+  expect((await calls()).filter((call) => call.action === 'page.icon').at(-1)).toMatchObject({
+    body: { icon: null },
+  });
+  await page.getByRole('button', { name: 'Add icon', exact: true }).click({ force: true });
+  await picker.getByRole('button', { name: '🧭', exact: true }).click();
+  await expect(tile).toHaveText('🧭');
+
+  // D3: the status chip carries the page's to-dos (two of four checked) and the bar's bottom edge
+  // their share; at rest the bar leaves the title to the heading.
+  const bar = page.locator('.tmt-ui-topbar:visible');
+  const status = bar.locator('.page-bar-status');
+  await expect(status.locator('.page-bar-status-count')).toHaveText('2/4');
+  await expect(status.locator('.tmt-ui-progress-bar')).toHaveCount(1);
+  await expect(status).toHaveAccessibleName('Blocked, show status details');
+  await expect(status).toHaveAccessibleDescription('2 of 4 to-dos done');
+  const edge = page.locator('.page-bar-edge');
+  await expect(edge).toHaveCount(1);
+  expect(await edge.evaluate((node) => node.style.getPropertyValue('--page-bar-edge'))).toBe('50%');
+  const barBox = (await page
+    .locator('.tmt-ui-shell-bar')
+    .filter({ has: page.locator('.page-bar-edge') })
+    .boundingBox())!;
+  const edgeBox = (await edge.boundingBox())!;
+  expect([edgeBox.x, edgeBox.width, edgeBox.height]).toEqual([barBox.x, barBox.width, 2]);
+  const current = bar.locator('.tmt-ui-topbar-title-current');
+  // The path leads at rest and when scrolled: Work, then the project with its mark in its tone.
+  const path = bar.locator('.colab-path-project');
+  const mark = path.locator('.colab-project-mark');
+  await expect(bar.getByRole('link', { name: 'Work', exact: true })).toBeVisible();
+  await expect(path).toHaveText('CColab');
+  await expect(mark).toHaveAttribute('data-project-tone', /.+/);
+  await expect(mark).toHaveAttribute('aria-hidden', 'true');
+  // Tags read as tags.
+  expect(
+    await bar
+      .locator('.page-bar-label > span')
+      .first()
+      .evaluate((node) => getComputedStyle(node, '::before').content),
+  ).toMatch(/^"#"/);
+  await expect(current).toBeHidden();
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await expect(current).toBeVisible();
+  await expect(path).toBeVisible();
+  await expect(current.locator('.colab-topbar-icon')).toHaveText('🧭');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(current).toBeHidden();
+});
+
+test('a phone keeps the status and the labels on a second bar row', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mount(page, 'work-fields');
+  const subrow = page.locator('.page-bar-subrow');
+  await expect(subrow).toBeVisible();
+  await expect(subrow.locator('.page-bar-status-label')).toBeVisible();
+  await expect(subrow.locator('.page-bar-status-count')).toHaveText('2/4');
+  await expect(subrow.locator('.page-bar-labels')).toBeVisible();
+  // The row hangs under the bar, and the page's title starts below it.
+  const shellBar = (await page.locator('.tmt-ui-shell-bar').filter({ has: subrow }).boundingBox())!;
+  const rowBox = (await subrow.boundingBox())!;
+  expect(Math.abs(rowBox.y - (shellBar.y + shellBar.height))).toBeLessThanOrEqual(1);
+  const title = (await page
+    .locator('.page-mobile-title')
+    .filter({ hasText: 'Release plan' })
+    .boundingBox())!;
+  expect(title.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 1);
+  // The edge meter runs under the second row.
+  const edge = (await page.locator('.page-bar-edge').boundingBox())!;
+  expect(Math.abs(edge.y - (rowBox.y + rowBox.height - 1))).toBeLessThanOrEqual(1.5);
+});

@@ -14,6 +14,35 @@
 .page-bar-status {
   white-space: nowrap;
 }
+/* Ben's D3 (#6997): the status is a soft pill that carries the page's to-dos as a bar and a count,
+   and the bar's bottom edge is a 2px meter of the done share. */
+.page-bar-status.page-bar-status {
+  border-color: transparent;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-hover);
+}
+.page-bar-status-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: 4px;
+}
+.page-bar-status-count {
+  color: var(--tmt-ui-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.page-bar-edge {
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 2px;
+  pointer-events: none;
+  background: linear-gradient(
+    to right,
+    var(--tmt-ui-color-working) var(--page-bar-edge),
+    transparent var(--page-bar-edge)
+  );
+}
 /* The shell hides a bar's chips under 900px; the page's status stays beside its title there, and
    its labels go first. */
 @media (max-width: 900px) {
@@ -27,6 +56,9 @@
 }
 /* Too narrow for the status word beside the title: only its dot stays, still named on hover. */
 @container tmt-ui-topbar-title (width < 300px) {
+  .page-bar-status-progress {
+    display: none;
+  }
   .page-bar-status-label {
     position: absolute;
     width: 1px;
@@ -96,4 +128,43 @@ button.page-bar-labels {
 }
 button.page-bar-status {
   cursor: pointer;
+}
+
+/* A phone's second bar row (#6997, Ben's D3): it hangs from the sticky bar, so it scrolls with it,
+   and the page's content and sticky offsets make room through `--colab-bar-subrow`. */
+:root:has(.page-bar-subrow) {
+  --colab-bar-subrow: 36px;
+}
+.page-bar-subrow {
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--colab-bar-subrow);
+  padding-inline: var(--tmt-ui-header-padding-inline);
+  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  /* The bar's own surface. */
+  background: color-mix(in srgb, var(--tmt-ui-surface-paper) 95%, var(--tmt-ui-surface-sheet));
+  overflow: hidden;
+}
+.page-bar-subrow .page-bar-labels {
+  display: flex;
+}
+:root:has(.page-bar-subrow) .page-bar-edge {
+  bottom: calc(-1px - var(--colab-bar-subrow));
+}
+.workspace > .page-mobile-title {
+  margin-top: var(--colab-bar-subrow);
+}
+/* A phone's panel sheet stops below the second row, as it stops below the bar. */
+:root:has(.page-bar-subrow) .tmt-ui-panel[data-mode='sheet'] {
+  max-height: min(
+    var(--tmt-ui-panel-sheet-max-height),
+    calc(
+      100dvh - var(--tmt-ui-header-height) - var(--colab-bar-subrow) - 2 *
+        var(--tmt-ui-panel-sheet-gap)
+    )
+  );
 }

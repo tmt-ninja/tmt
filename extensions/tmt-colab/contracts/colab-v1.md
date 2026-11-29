@@ -3743,6 +3743,24 @@ More).
   [`page_titles`](#local-management-cli-1307) (schema 16). Messages already sent (comments, Ask and Chat
   requests, notifications) keep the title they were sent with.
 
+### Page icon (#6997)
+
+`meta.icon` is the page's optional icon: one emoji of at most 32 UTF-8 bytes. That is one
+pictographic character (optionally with VS16 and one skin tone), a ZWJ sequence of them, a
+regional-indicator flag pair, a keycap, or a black flag with its subdivision tags; text, spaces and
+two emoji side by side are refused. `vectors/page-icon-v1.json` holds the cases that the native
+decoder (`page_state::valid_icon`) and the browser fold (`validPageIcon`) both run.
+
+- **Writing it.** Only the owner-device structured `page.icon` action `{icon}` sets it, on the same
+  expected-revision path as `page.title`; `{icon: null}` removes the key. The owner's CLI
+  (`tmt colab page icon PAGE EMOJI|--clear [--expected-revision R] [--json]`) and paired browser
+  (the title row's icon and its picker) use it. A share reader or non-owner writer has neither.
+- **Compatibility.** Decoders refuse unknown meta keys, so a build earlier than #6997 refuses a page
+  that carries `meta.icon`; the owner's serve, CLI and app ship together.
+- **Where it appears.** The page's title row shows it as a 64px tile before the title (48px on a
+  phone), a scrolled bar shows it small before the title, and the page list and Work home show it
+  before the title, from the list summary's `icon`.
+
 ### Work (#4050)
 
 An ordinary HTML page or a [page of blocks](#structured-pages-6004) may carry work: its direct
@@ -6978,7 +6996,7 @@ The CLI has `pin PAGE` and `unpin PAGE` (`--json` prints `{spaceId, pageId, pinn
 ### Page summary (#2588)
 
 Each page in the owner-served `GET /api/pages` list may carry a display-only `summary` the
-The home page list shows with its title: `{comments, waiting, needsYou, author?, work?, parent?, fields?}`. Like projects it is **not signed**,
+The home page list shows with its title: `{comments, waiting, needsYou, author?, work?, parent?, fields?, icon?, todoCount?}`. Like projects it is **not signed**,
 is never an owner-log statement and never enters a page's content or any stream, and it
 appears only in this owner list: not in a reader link's or a member's views, and not in the
 CLI's `ls`/`show`. A client treats it as untrusted text.
@@ -6996,6 +7014,12 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
   A review waits unless person-closed or its latest device change request is still waiting for an
   agent reply. Agent prose, device labels and publisher clocks cannot substitute for provenance.
 - `waiting` is exactly `needsYou > 0`, not a separate definition.
+- `icon` (#6997) is the page's [icon](#page-icon-6997) when its `meta.icon` is valid, omitted
+  otherwise. `todoCount` (#6997) is `{done, total}`: a page of blocks' visible to-do blocks, checked
+  and in all, or an HTML page's saved task checkboxes (the inputs section progress counts, without
+  the sections); omitted when the page has none. Both come from the page alone, so the page list,
+  Work home, the list's search and `tmt colab ls --json --work` read the same values; neither is
+  written by an agent.
 - `author` is the effective creator's bounded display label ([question metadata](#question-metadata-5052)), falling back to `originalAuthor` for legacy display only. That label alone is never a creator, routing reference, identity proof or the last editor.
 - `fields`, when present, is the owner fold's `{owner?, priority?, next?, blocked?}` using the
   admitted work-field bounds. It is display-only and may be omitted when it does not fit the

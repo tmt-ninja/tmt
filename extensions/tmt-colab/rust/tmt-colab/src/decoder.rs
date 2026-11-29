@@ -184,6 +184,8 @@ pub enum StructuredKind {
     Conversion,
     /// The page's title (#6709): an owner rename of `meta.title`, which every reader already folds.
     Title,
+    /// The page's icon (#6997): one emoji in `meta.icon`, set or removed by its owner.
+    Icon,
 }
 impl StructuredKind {
     /// The `meta` key that holds the value.
@@ -199,6 +201,7 @@ impl StructuredKind {
             Self::Blocks => "blocks",
             Self::Conversion => "convertedAt",
             Self::Title => "title",
+            Self::Icon => "icon",
         }
     }
 }
@@ -274,6 +277,8 @@ pub struct BaselineInput<'a> {
     pub work: Option<&'a Value>,
     /// Manual page state; an absent value reads as todo.
     pub page_state: Option<&'a Value>,
+    /// The page's icon (#6997), one emoji; a new epoch keeps it.
+    pub icon: Option<&'a Value>,
     /// Existing work fields, retained when producing the next epoch baseline.
     pub work_fields: Option<&'a Value>,
     /// `meta.convertedAt`, the time (ms) a page was converted in place to blocks; only a page of
@@ -926,6 +931,9 @@ impl Decoder {
         if view.page_state.is_some_and(|v| !valid_page_state(v)) {
             return Err(DecodeFault::InvalidInput);
         }
+        if view.icon.is_some_and(|v| !crate::page_state::valid_icon(v)) {
+            return Err(DecodeFault::InvalidInput);
+        }
         if view.work.is_some_and(|v| crate::work::validate(v).is_err()) {
             return Err(DecodeFault::InvalidInput);
         }
@@ -1002,6 +1010,7 @@ impl Decoder {
             layout: view.layout.cloned(),
             work: view.work.cloned(),
             page_state: view.page_state.cloned(),
+            icon: view.icon.cloned(),
             work_fields: view
                 .work_fields
                 .map(|meta| {
@@ -1432,6 +1441,18 @@ fn edited_structured_projection(
                     .map_err(|_| DecodeFault::InvalidInput)?
             );
         }
+        StructuredKind::Icon if edit.action == "page.icon" => {
+            match crate::page_state::validate_icon(&edit.action, &edit.body)
+                .map_err(|_| DecodeFault::InvalidInput)?
+            {
+                Some(icon) => expected["meta"]["icon"] = serde_json::json!(icon),
+                None => {
+                    if let Some(meta) = expected["meta"].as_object_mut() {
+                        meta.remove("icon");
+                    }
+                }
+            }
+        }
         StructuredKind::PageState if !shell && edit.action == "page.state" => {
             crate::page_state::validate_action(&edit.action, &edit.body)
                 .map_err(|_| DecodeFault::InvalidInput)?;
@@ -1653,6 +1674,8 @@ struct WireBaseline {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     page_state: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    icon: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     work_fields: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     converted_at: Option<Value>,
@@ -1779,6 +1802,7 @@ fn validate_projection(namespace: Namespace, value: &Value) -> Result<(), Decode
                 "shell" => crate::shell::validate(v).is_err(),
                 "work" => crate::work::validate(v).is_err(),
                 "pageState" => !valid_page_state(v),
+                "icon" => !crate::page_state::valid_icon(v),
                 "owner" | "priority" | "next" | "blocked" => {
                     !crate::page_state::valid_work_field(k, v)
                 }

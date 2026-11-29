@@ -85,6 +85,39 @@ pub fn title_command() -> Command {
     .arg(revision())
 }
 
+pub fn icon_command() -> Command {
+    crate::cli_work::spec(
+        "icon",
+        "Set or remove a page's icon",
+        "The icon is one emoji, shown before the page's title, in its bar and in the page lists. --clear removes it.",
+        &[
+            Example {
+                command: "tmt colab page icon 10000000-0000-4000-8000-000000000001 '🧭' --json",
+                note: "Give a page an icon",
+            },
+            Example {
+                command: "tmt colab page icon 10000000-0000-4000-8000-000000000001 --clear --json",
+                note: "Remove it",
+            },
+        ],
+    )
+    .arg(crate::cli_grammar::page())
+    .arg(
+        Arg::new("icon")
+            .index(2)
+            .value_name("EMOJI")
+            .required_unless_present("clear")
+            .conflicts_with("clear"),
+    )
+    .arg(
+        Arg::new("clear")
+            .long("clear")
+            .action(clap::ArgAction::SetTrue)
+            .help("Remove the page's icon"),
+    )
+    .arg(revision())
+}
+
 pub fn set_command() -> Command {
     let mut command = crate::cli_work::spec(
         "set",
@@ -394,7 +427,7 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
     let page_id = resolve_page(&store, &key, args.get_one::<String>("page").expect("page"))?;
     let mut decoder = Decoder::new(std::env::current_exe()?)?;
     // A rename needs only the revision, so it reaches a dashboard too, which has no metadata read.
-    let (current, current_revision) = if name == "title" {
+    let (current, current_revision) = if matches!(name, "title" | "icon") {
         (None, page::revision(&store, &key, &page_id)?)
     } else {
         let read = page::read_metadata(&store, &key, &page_id, &mut decoder)?;
@@ -468,6 +501,11 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
     } else if name == "title" {
         body["title"] = json!(args.get_one::<String>("title").expect("title"));
         (StructuredKind::Title, "page.title")
+    } else if name == "icon" {
+        body["icon"] = args
+            .get_one::<String>("icon")
+            .map_or(Value::Null, |icon| json!(icon));
+        (StructuredKind::Icon, "page.icon")
     } else if name == "state" {
         body["state"] = json!(args.get_one::<String>("state").expect("state"));
         (StructuredKind::PageState, "page.state")
@@ -484,7 +522,7 @@ pub fn run(root: &Path, group: &str, args: &ArgMatches) -> Result<()> {
             },
         )
     };
-    if !matches!(name, "creator" | "state" | "set" | "title") {
+    if !matches!(name, "creator" | "state" | "set" | "title" | "icon") {
         body["id"] = json!(args.get_one::<String>("id").expect("id"));
         for field in if name == "add" {
             &["title", "group"][..]

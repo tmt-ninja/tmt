@@ -2854,6 +2854,8 @@ mod describe_tests {
             waiting: false,
             needs_you: 0,
             author: None,
+            icon: None,
+            todo_count: None,
             work: None,
         });
         let title = "x".repeat(crate::sections::SECTION_TITLE);
@@ -2974,6 +2976,8 @@ mod describe_tests {
                     waiting: false,
                     needs_you: 0,
                     author: None,
+                    icon: None,
+                    todo_count: None,
                     work: meta.and_then(crate::work_index::page_work).map(Box::new),
                 })),
             )
@@ -3065,6 +3069,8 @@ mod describe_tests {
                 waiting: false,
                 needs_you: 0,
                 author: None,
+                icon: None,
+                todo_count: None,
                 work: crate::work_index::page_work(&json!({"blocked":"Waiting on Core"}))
                     .map(Box::new),
             });
@@ -3362,6 +3368,8 @@ mod describe_tests {
                     waiting: count > 0,
                     needs_you: count,
                     author: None,
+                    icon: None,
+                    todo_count: None,
                     work: None,
                 })),
             )

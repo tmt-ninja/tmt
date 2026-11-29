@@ -112,6 +112,8 @@ const linked = (): StoredWork => ({
 let root: Root | undefined;
 /** This page's title; the `filled` scenario gives it one that cannot fit. */
 let pageTitle = 'Release plan';
+/** This page's icon (#6997), as the owner's picker last set it. */
+let pageIcon: string | undefined;
 
 /**
  * `scenario`: `tree` has four direct sub-pages and a three-level branch; `empty` has none;
@@ -229,9 +231,26 @@ export function mountWorkPage(
       props: {},
       text: { s: 'Ship after the checks pass.', marks: [] },
     },
+    // A tall page of blocks scrolls its heading under the bar (#6997).
+    ...(tall
+      ? Object.fromEntries(
+          Array.from({ length: 60 }, (_, index) => [
+            id(600 + index),
+            {
+              type: 'paragraph',
+              parent: 'root',
+              pos: `E${String(index).padStart(2, '0')}`,
+              props: {},
+              text: { s: 'Plan paragraph.', marks: [] },
+            },
+          ]),
+        )
+      : {}),
   };
   const view = (): PageView => ({
     title: pageTitle,
+    ...(pageIcon ? { icon: pageIcon } : {}),
+    ...(scenario === 'work-fields' ? { originalAuthor: 'Ben Hsieh' } : {}),
     source,
     ...(scenario === 'work-fields'
       ? {
@@ -413,7 +432,8 @@ export function mountWorkPage(
           throw new SaveRefused('COLAB_STALE_BASE', 'Page metadata changed.');
         }
         pageTitle = String(body.title);
-      } else manualState = body.state as PageState;
+      } else if (action === 'page.icon') pageIcon = (body.icon as string | null) ?? undefined;
+      else manualState = body.state as PageState;
       publish?.(view());
     },
     async work(action, body) {

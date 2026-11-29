@@ -236,6 +236,7 @@ impl Engine {
                 };
                 let input = BaselineInput {
                     page_state: None,
+                    icon: None,
                     work_fields: None,
                     converted_at: None,
                     legacy_layout: None,

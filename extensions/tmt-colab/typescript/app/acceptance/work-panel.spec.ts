@@ -437,11 +437,22 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
     const door = await startDoor(world);
     const browser = await pairBrowser(world, 'work-fields-owner');
     const page = await openPage(door, browser, created);
-    // The page's heading and its top bar both carry the number (#6611).
+    // The page's heading carries the number (#6611). At rest a wide bar leaves the title and its
+    // number to the heading (#6997, Ben's D3); they join the bar once the heading scrolls under it.
     await expect(page.getByRole('heading').locator('.colab-work-number')).toHaveText('COLAB-1');
+    await expect(page.getByRole('banner').locator('.colab-work-number:visible')).toHaveCount(0);
+    // Scrolled under the bar, the heading hands the bar its number; the heading keeps it. This page
+    // is short, so a wide window 200px tall makes it scroll.
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: size.width, height: 200 });
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await expect(page.getByRole('banner').locator('.colab-work-number:visible')).toHaveText(
       'COLAB-1',
     );
+    await expect(page.getByRole('heading').locator('.colab-work-number')).toHaveText('COLAB-1');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.setViewportSize(size);
+    await expect(page.getByRole('banner').locator('.colab-work-number:visible')).toHaveCount(0);
     // The fields are read in the bar's status details (#6652); the projects are the bar's labels.
     await expect(
       page.getByRole('button', { name: 'Projects: Colab. Edit projects' }),

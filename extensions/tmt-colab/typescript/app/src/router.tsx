@@ -4,7 +4,7 @@ import { PageMenu as BrowserMenu } from './page-menu.js';
 import { useEditLockLayer } from './edit-lock-layer.js';
 import { ShellPage } from './shell-page.js';
 import { PageStateMenu, PageWorkBand, showsComputedStatus } from './work-band-live.js';
-import { htmlOutlineSections, liveSections, sectionTotals } from './section-view.js';
+import { htmlOutlineSections, liveSections, pageTodoCount, sectionTotals } from './section-view.js';
 import { MobileWorkTitle, renameOnOpen } from './work-band.js';
 import { useMedia } from './use-media.js';
 import { Sheet, SheetContent, SheetTitle, UiTheme } from '@tmt/browser-ui/ui';
@@ -34,6 +34,7 @@ import type { BlockRecord } from './block-model.js';
 import { AgentActivityProvider } from './components/agent-activity.js';
 import { RemoteAttention, RemotePresenceProvider } from './remote-header.js';
 import { PagePinNotice, PageProjects } from './page-projects.js';
+import { projectTone } from './projects.js';
 import type { PagePinRequest, PagePinState } from './pins.js';
 import { OwnPublicationTimeout } from './own-publication.js';
 import { designBase, entryMount, entryOpenTarget, inShell, publicEntry } from './entry.js';
@@ -1678,7 +1679,17 @@ function PagePath({ routing, project }: { routing: PageRouting; project?: string
           <span className="colab-title-divider" aria-hidden="true">
             /
           </span>
-          {routing.scopeCrumb(project) ?? <span>{project}</span>}
+          <span className="colab-path-project">
+            {/* The project's mark (#6997, Ben's D3), on the tone its tags use. */}
+            <span
+              className="colab-project-mark"
+              data-project-tone={projectTone(project)}
+              aria-hidden="true"
+            >
+              {[...project][0]}
+            </span>
+            {routing.scopeCrumb(project) ?? <span>{project}</span>}
+          </span>
         </>
       )}
     </>
@@ -2039,6 +2050,7 @@ function OpenPage({
     archived: snapshot.archived,
     source: snapshot.source,
     title: snapshot.title,
+    icon: snapshot.icon,
     originalAuthor: snapshot.originalAuthor,
     creator: snapshot.creator,
     questions: snapshot.questions,
@@ -2069,6 +2081,22 @@ function OpenPage({
       return error instanceof Error && 'code' in error && error.code === 'COLAB_STALE_BASE'
         ? text.rename.changed
         : text.rename.failed;
+    }
+  }
+  /** The page's icon (#6997), set or cleared from the title row: the reason it was not saved. */
+  async function setPageIcon(icon: string | null): Promise<string | undefined> {
+    const binding = snapshot.binding;
+    if (!binding?.metadataRevision || !binding.metadata) return text.pageIcon.failed;
+    const shown = latest.current;
+    if (icon === (shown.icon ?? null)) return undefined;
+    try {
+      const revision = await binding.metadataRevision(shown, 'icon');
+      await binding.metadata('page.icon', { icon }, revision);
+      return undefined;
+    } catch (error) {
+      return error instanceof Error && 'code' in error && error.code === 'COLAB_STALE_BASE'
+        ? text.pageIcon.changed
+        : text.pageIcon.failed;
     }
   }
   async function openConversion(kind: 'convert' | 'revert') {
@@ -2257,6 +2285,7 @@ function OpenPage({
       archived: snapshot.archived,
       source: snapshot.source,
       title: snapshot.title,
+      icon: snapshot.icon,
       originalAuthor: snapshot.originalAuthor,
       creator: snapshot.creator,
       questions: snapshot.questions,
@@ -3109,6 +3138,27 @@ function OpenPage({
     () => new Set(waitingKey ? waitingKey.split('\n') : []),
     [waitingKey],
   );
+  // Ben's D3 (#6997): while the page's own heading is in view, a wide bar leaves the title to it.
+  const [headingInView, setHeadingInView] = useState(true);
+  useEffect(() => {
+    const heading = workspace.current?.querySelector<HTMLElement>('.page-mobile-title h1');
+    if (!heading) {
+      setHeadingInView(false);
+      return;
+    }
+    const top = Math.round(toolbar.current?.getBoundingClientRect().bottom ?? 0);
+    const observer = new IntersectionObserver(
+      ([entry]) => setHeadingInView(entry!.isIntersecting),
+      { rootMargin: `-${top}px 0px 0px 0px` },
+    );
+    observer.observe(heading);
+    return () => observer.disconnect();
+  }, [snapshot.id, view.title, renaming]);
+  // The page's to-dos for the bar's status (#6997, Ben's D3), live from the blocks it draws.
+  const pageTodos = useMemo(
+    () => (view.pageType === 'blocks' ? pageTodoCount(drawnBlocks ?? structuredBlocks) : undefined),
+    [view.pageType, drawnBlocks, structuredBlocks],
+  );
   const pageSections = useMemo(
     () =>
       view.pageType === 'blocks'
@@ -3526,6 +3576,7 @@ function OpenPage({
                   (#6611); #6520 had left only the product and the author there. */}
               <PageBarSummary
                 facts={ownFacts}
+                todos={pageTodos}
                 status={barStatus}
                 subpages={
                   viewerSubpages ? workBand(false, undefined, { defaultOpen: false }) : undefined
@@ -3537,16 +3588,14 @@ function OpenPage({
             </>
           }
           crumb={
-            // With the side menu collapsed, the bar leads with the way back: Work, then the page's
-            // project (#6833).
-            railCollapsed ? (
-              <PagePath routing={routing} project={scope ?? barLabels[0]} />
-            ) : scope === undefined ? undefined : (
-              routing.scopeCrumb(scope)
-            )
+            // The bar leads with the way back: Work, then the page's project (#6833), beside the side
+            // menu too (#6997, Ben's D3).
+            <PagePath routing={routing} project={scope ?? barLabels[0]} />
           }
           barRef={toolbar}
           page
+          titleIcon={view.icon}
+          titleAway={headingInView}
           title={view.title || snapshot.title || text.unknownPageTitle}
           // The page's heading is its own title below; the bar repeats it without a second h1.
           accessibleTitle={view.title || snapshot.title || text.unknownPageTitle}
@@ -4031,6 +4080,13 @@ function OpenPage({
                   ? { editing: renaming, onEditing: setRenaming, onSave: renamePage }
                   : undefined
               }
+              icon={view.icon}
+              onIcon={canRename ? setPageIcon : undefined}
+              meta={{
+                author: view.creator?.agent.name ?? view.originalAuthor,
+                updatedAtMs: view.workFacts?.lastActivityAtMs ?? snapshot.lastUpdateAtMs,
+                nowMs: view.workFacts?.asOfMs ?? Date.now(),
+              }}
             />
             {/* The project picker and the Add sub-page window, opened from the bar, its sheet and
                 the page menu (#6652); neither draws anything until asked. */}
