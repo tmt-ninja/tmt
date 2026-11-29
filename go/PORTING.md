@@ -42,19 +42,24 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     stored bodies and cursor intact. The unchanged
     `exchange.test.ts::rejects an unverified implicit caller before request housekeeping`
     also requires a physical scrub on admitted outgoing X and remains pending.
-- [ ] GO1-06: Atomic SQLite symlink refusal when opening the hook queue or existing capture store.
-  - The pinned modernc SQLite driver (v1.63.0) does not expose
-    `SQLITE_OPEN_NOFOLLOW`. Go refuses a symlink visible at the file
-    preflight, but a leaf changed to a symlink before SQLite resolves it
-    can be followed. Native passes `SQLITE_OPEN_NOFOLLOW` to SQLite after
-    resolving the selected directory.
-- [ ] GO1-07: SQLite no-checkpoint-on-close connection option.
-  - The pinned modernc SQLite driver (v1.63.0) does not expose
-    `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`. Go runs the same explicit zero-wait
-    TRUNCATE as native on ordinary storage close. SQLite can still take
-    an exclusive database lock for its implicit last-close checkpoint and
-    remove the WAL and index. Native disables that implicit checkpoint,
-    so a concurrent hook reader can open while the explicit checkpoint runs.
+- [x] GO1-06: Atomic SQLite symlink refusal for the hook queue and existing capture store.
+  - A named clone of the pinned Unix VFS refuses symlinks reported during
+    full-path resolution and delegates the atomic leaf open and WAL locking.
+    `TestNoFollowVFSRefusesLeafSwapAndSharesNativeWAL` pins both refusal points.
+- [x] GO1-07: SQLite no-checkpoint-on-close connection option.
+  - A URI-gated static extension sets `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`
+    on the exact opted-in SQLite handle. Core retains its zero-wait explicit
+    checkpoint. `TestNoCheckpointOnClosePreservesWAL` pins last-close bytes and
+    `TestExplicitCheckpointDoesNotWaitForStockReader` pins reader contention.
+
+  GO1-06 and GO1-07 open sites are checked by `TestSQLiteOpenOptionsMatchPortingTable`.
+
+  | Go open site | Go options | Corresponding native Rust open and flags |
+  | --- | --- | --- |
+  | `store.go:openSQLite` | `NoCheckpointOnClose` | `storage/mod.rs::Storage::open`: rusqlite default `READ_WRITE, CREATE, URI, NO_MUTEX`, then `NO_CKPT_ON_CLOSE`. |
+  | `hook_queue_bootstrap.go:openHookSQLite` | `NoFollow` | `storage/hook_queue.rs::HookQueue::connect`: `READ_WRITE, NO_MUTEX, NOFOLLOW`. |
+  | `hook_capture_prepare.go:OpenExistingCapture` | `NoFollow, NoCheckpointOnClose` | `storage/hook_queue/capture.rs::Storage::open_hook_flusher`: `READ_WRITE, NOFOLLOW`. For bounded provider hooks, `storage/mod.rs::Storage::open_hook_with_wait`: `READ_WRITE`, then `NO_CKPT_ON_CLOSE`. Go shares both policies in one existing-capture opener. |
+  | `hook_capture_prepare.go:PrepareHookCapture` | `NoFollow` | `storage/hook_queue/capture.rs::CaptureEvent::prepare`: `READ_ONLY`. The Go path also applies its existing strict capture-file policy at the read open. |
 - [x] GO1-08: Digest holds and provider activity in the request delivery view.
 - [x] GO1-09: Read footprint page counts and discovery ownership from an unindexed WAL.
   - Native `storage/compaction.rs::page_observation_is_read_only` maps to

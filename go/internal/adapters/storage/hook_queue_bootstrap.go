@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -172,16 +173,17 @@ func createHookQueueFile(path string) error {
 	return file.Close()
 }
 
-// NOT PORTED (#6938, GO1-06): the public SQLite driver has no SQLITE_OPEN_NOFOLLOW
-// option. The owner and symlink preflight leaves a race between Lstat and
-// SQLite open within the private directory.
 func openHookSQLite(path string, wait time.Duration) (*sql.DB, error) {
 	dsn := url.URL{Scheme: "file", Path: path}
 	params := url.Values{"mode": {"rw"}, "_txlock": {"immediate"}}
 	params.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", max(0, wait.Milliseconds())))
 	params.Add("_pragma", "synchronous(FULL)")
 	dsn.RawQuery = params.Encode()
-	db, err := sql.Open("sqlite", dsn.String())
+	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoFollow: true})
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", name)
 	if err != nil {
 		return nil, err
 	}

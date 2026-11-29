@@ -4,9 +4,11 @@
 package archtest
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +17,7 @@ import (
 )
 
 const module = "github.com/tmt-ninja/tmt/go"
+const sqliteOpenPackage = "internal/adapters/storage/internal/sqliteopen"
 
 type file struct {
 	pkg     string // module-relative package dir, e.g. internal/core
@@ -75,6 +78,89 @@ func load(t *testing.T) []file {
 
 func under(pkg, prefix string) bool { return pkg == prefix || strings.HasPrefix(pkg, prefix+"/") }
 
+func TestSQLiteOpenOptionsMatchPortingTable(t *testing.T) {
+	document, err := os.ReadFile(filepath.Join(moduleRoot(t), "PORTING.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	documented := make(map[string]string)
+	for _, line := range strings.Split(string(document), "\n") {
+		cells := strings.SplitN(strings.TrimSpace(line), " | ", 3)
+		if len(cells) != 3 || !strings.HasPrefix(cells[0], "| `") ||
+			!strings.Contains(cells[0], ".go:") {
+			continue
+		}
+		site := strings.Trim(strings.TrimPrefix(cells[0], "| "), "`")
+		if _, duplicate := documented[site]; duplicate {
+			t.Fatalf("duplicate SQLite open site %s in PORTING.md", site)
+		}
+		documented[site] = strings.Trim(cells[1], "`")
+	}
+	actual := make(map[string]string)
+	for _, file := range load(t) {
+		if file.test || !under(file.pkg, "internal/adapters/storage") {
+			continue
+		}
+		for _, imp := range file.imports {
+			if imp == module+"/"+sqliteOpenPackage {
+				collectSQLiteOpenOptions(t, file.path, actual)
+			}
+		}
+	}
+	if len(documented) == 0 || !maps.Equal(actual, documented) {
+		t.Fatalf("SQLite open options differ from PORTING.md\ncode: %v\ntable: %v", actual, documented)
+	}
+}
+
+func collectSQLiteOpenOptions(t *testing.T, path string, actual map[string]string) {
+	t.Helper()
+	source, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, decl := range source.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			callee, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || callee.Sel.Name != "ConfigureDSN" {
+				return true
+			}
+			site := filepath.Base(path) + ":" + fn.Name.Name
+			if _, duplicate := actual[site]; duplicate || len(call.Args) != 2 {
+				t.Fatalf("expected one SQLite option configuration at %s", site)
+			}
+			options, ok := call.Args[1].(*ast.CompositeLit)
+			if !ok {
+				t.Fatalf("SQLite options at %s must be an explicit literal", site)
+			}
+			var enabled []string
+			for _, option := range options.Elts {
+				field, ok := option.(*ast.KeyValueExpr)
+				if !ok {
+					t.Fatalf("SQLite options at %s must use named fields", site)
+				}
+				name, nameOK := field.Key.(*ast.Ident)
+				value, valueOK := field.Value.(*ast.Ident)
+				if !nameOK || !valueOK || (value.Name != "true" && value.Name != "false") {
+					t.Fatalf("SQLite options at %s must use named boolean literals", site)
+				}
+				if value.Name == "true" {
+					enabled = append(enabled, name.Name)
+				}
+			}
+			actual[site] = strings.Join(enabled, ", ")
+			return true
+		})
+	}
+}
+
 func internalOf(imp string) (string, bool) {
 	if imp == module {
 		return "", true
@@ -103,11 +189,15 @@ func TestLayerRules(t *testing.T) {
 			target, internal := internalOf(imp)
 			fail := func(rule string) { t.Errorf("%s imports %s: %s", f.path, imp, rule) }
 
-			// Unsafe and raw system calls live only in internal/sys.
+			// The SQLite ABI boundary may use unsafe, but not raw system calls.
 			if imp == "unsafe" || imp == "syscall" || strings.HasPrefix(imp, "golang.org/x/sys") {
-				if !under(f.pkg, "internal/sys") && !(f.test && under(f.pkg, "test")) {
-					fail("only internal/sys may use unsafe, syscall or x/sys")
+				if !under(f.pkg, "internal/sys") && !(imp == "unsafe" && f.pkg == sqliteOpenPackage) &&
+					!(f.test && under(f.pkg, "test")) {
+					fail("unsafe requires internal/sys or sqliteopen; syscall and x/sys require internal/sys")
 				}
+			}
+			if (imp == "modernc.org/libc" || strings.HasPrefix(imp, "modernc.org/libc/")) && f.pkg != sqliteOpenPackage {
+				fail("only sqliteopen may bind the translated SQLite callback ABI")
 			}
 			if internal && under(target, "internal/sys") && !under(f.pkg, "internal/adapters") && !under(f.pkg, "internal/sys") {
 				fail("only adapters import internal/sys")

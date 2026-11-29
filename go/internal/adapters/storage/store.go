@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -72,7 +73,11 @@ func openSQLite(path string) (*sql.DB, error) {
 	params.Add("_pragma", "synchronous(NORMAL)")
 	params.Add("_pragma", fmt.Sprintf("journal_size_limit(%d)", walLimit))
 	dsn.RawQuery = params.Encode()
-	db, err := sql.Open("sqlite", dsn.String())
+	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoCheckpointOnClose: true})
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", name)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +177,6 @@ func (s *Storage) checkpoint() error {
 	if err := setBusyTimeout(ctx, conn, 0); err != nil {
 		return err
 	}
-	// NOT PORTED (#6938, GO1-07): the public Go driver has no NO_CKPT_ON_CLOSE option.
 	// The explicit checkpoint follows the native no-wait policy.
 	var busy, logFrames, copied int
 	if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &copied); err != nil {

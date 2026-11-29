@@ -84,12 +84,21 @@ func TestReadDiscoveryPreservesOwnershipAndFiltersHostSocket(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	page, err = ReadDiscovery(t.Context(), root, first.Server.Host, first.Server.Socket)
-	if err != nil || page.Truncated || len(page.Entries) != 2 {
-		t.Fatalf("discovery without WAL = %+v, %v", page, err)
+	// Core's explicit close checkpoint copies the frames to the database,
+	// while native no-checkpoint-on-close can leave empty sidecars behind.
+	// Copy only the checkpointed database to exercise the no-sidecar path.
+	checkpointed, err := os.ReadFile(root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noWALRoot := testRoot(t)
+	writeFootprintFixture(t, noWALRoot.Dir, filepath.Base(noWALRoot.Database), string(checkpointed))
+	withoutWAL, err := ReadDiscovery(t.Context(), noWALRoot, first.Server.Host, first.Server.Socket)
+	if err != nil || !reflect.DeepEqual(withoutWAL, page) {
+		t.Fatalf("discovery without WAL = %+v, %v, want %+v", withoutWAL, err, page)
 	}
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
-		if _, err := os.Lstat(root.Database + suffix); !os.IsNotExist(err) {
+		if _, err := os.Lstat(noWALRoot.Database + suffix); !os.IsNotExist(err) {
 			t.Fatalf("read-only discovery created %s or could not inspect it: %v", suffix, err)
 		}
 	}

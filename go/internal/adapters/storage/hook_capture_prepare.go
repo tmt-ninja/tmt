@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -34,7 +35,11 @@ func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration
 	params := url.Values{"mode": {"rw"}, "_txlock": {"immediate"},
 		"_pragma": {fmt.Sprintf("busy_timeout(%d)", wait.Milliseconds()), "foreign_keys(ON)"}}
 	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: params.Encode()}
-	db, err := sql.Open("sqlite", dsn.String())
+	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoFollow: true, NoCheckpointOnClose: true})
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", name)
 	if err != nil {
 		return nil, err
 	}
@@ -58,8 +63,6 @@ func existingCaptureDatabase(path string) (bool, error) {
 	if !file.Mode().IsRegular() {
 		return false, errors.New("capture database is not a regular file")
 	}
-	// NOT PORTED (#6938, GO1-06): the public SQLite driver cannot atomically
-	// open with NOFOLLOW. Recheck routing at each independent open.
 	return true, nil
 }
 
@@ -87,8 +90,12 @@ func (s *Storage) PrepareHookCapture(ctx context.Context, p ports.HookCapturePre
 	}
 	params := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(0)"}}
 	dsn := url.URL{Scheme: "file", Path: s.path, RawQuery: params.Encode()}
+	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoFollow: true})
+	if err != nil {
+		return nil, err
+	}
 	var event *core.HookCaptureEvent
-	err = readOnlySQLiteSnapshot(ctx, dsn.String(), func(tx *sql.Tx) error {
+	err = readOnlySQLiteSnapshot(ctx, name, func(tx *sql.Tx) error {
 		if err := requireCaptureSchema(ctx, tx); err != nil {
 			return err
 		}
