@@ -250,6 +250,8 @@ jobs:
                   ("test/native/binding.test.ts", "aligns Unicode and variable-length names in the human ls list"),
                   ("test/native/api.test.ts", "ends an incomplete session frame after publishing only the preceding complete response"),
                   ("test/native/api.test.ts", "bounds incomplete and oversized input before opening storage"),
+                  ("test/native/api.test.ts", "records who made a request: a person by default, automation only when an extension declares it"),
+                  ("test/native/api.test.ts", "recovers immutable dispatches and pages concurrent history without acknowledging work"),
                   ("test/native/context.test.ts", "returns unavailable context without creating configuration, database or notes"),
                   ("test/native/context.test.ts", "does not repair or initialize malformed existing configuration during hook discovery"),
                   ("test/native/cli.test.ts", "runs no command for a host driver, only help and the version"),

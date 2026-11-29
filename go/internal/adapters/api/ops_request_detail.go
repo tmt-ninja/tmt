@@ -29,7 +29,7 @@ func (s *requestSession) respondOpsRequestDetail(ctx context.Context, request Re
 	return opsRequestDetailDocument(*detail), nil
 }
 
-func opsRequestDetailDocument(detail core.RequestHistoryDetail) map[string]any {
+func opsRequestSummaryDocument(detail core.OrchJobRequest, passthrough *core.RequestHistoryPassthrough) map[string]any {
 	attempt, view := detail.Attempt, detail.DeliveryView
 	var acknowledged any
 	if attempt.Route.Kind == core.RequestRouteInbox {
@@ -47,6 +47,14 @@ func opsRequestDetailDocument(detail core.RequestHistoryDetail) map[string]any {
 		},
 		"recipientAcknowledged": acknowledged, "final": opsRequestFinal(detail.Final),
 	}
+	if passthrough != nil {
+		value["passthrough"] = opsRequestPassthrough(*passthrough)
+	}
+	return value
+}
+
+func opsRequestDetailDocument(detail core.RequestHistoryDetail) map[string]any {
+	value := opsRequestSummaryDocument(detail.OrchJobRequest, detail.Passthrough)
 	prompt := map[string]any{"status": detail.Prompt.Status}
 	switch detail.Prompt.Status {
 	case core.RequestHistoryPromptRetained:
@@ -58,9 +66,6 @@ func opsRequestDetailDocument(detail core.RequestHistoryDetail) map[string]any {
 	value["prompt"] = prompt
 	if detail.KeepReply {
 		value["keepReply"] = true
-	}
-	if detail.Passthrough != nil {
-		value["passthrough"] = opsRequestPassthrough(*detail.Passthrough)
 	}
 	return value
 }
@@ -110,9 +115,10 @@ func decodeOpsRequestDetail(raw jsontext.Value) (core.RequestID, bool) {
 	if len(raw) > 4096 || !decodeObject(raw, &wire) {
 		return "", false
 	}
-	id, prefixed := strings.CutPrefix(string(wire.RequestID), "req_")
-	if !prefixed || !validOpsReferenceID(id) {
-		return "", false
-	}
-	return wire.RequestID, true
+	return wire.RequestID, validOpsRequestID(wire.RequestID)
+}
+
+func validOpsRequestID(requestID core.RequestID) bool {
+	id, prefixed := strings.CutPrefix(string(requestID), "req_")
+	return prefixed && validOpsReferenceID(id)
 }

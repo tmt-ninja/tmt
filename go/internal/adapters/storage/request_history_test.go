@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -146,5 +147,57 @@ func TestRequestHistoryDetailKeepsMissingFinalMetadata(t *testing.T) {
 		detail.Final.Status != core.FinalUnavailable || detail.Final.SubmittedAtMs == nil ||
 		*detail.Final.SubmittedAtMs != 11_000 || detail.Final.Response != nil || detail.Final.BodyBytes != nil {
 		t.Fatalf("pane detail with unavailable final: %+v", detail)
+	}
+}
+
+// Native requests/history.rs bounds the BLOB read, preserving NUL and
+// discarding only a partial UTF-8 scalar at the byte cap.
+func TestRecipientHistoryPreviewRetainsWholeScalarsAndEmbeddedNUL(t *testing.T) {
+	text := strings.Repeat("🐈", 159) + "\x00" + "🐈"
+	if got, err := requestHistoryPreview([]byte(text)[:historyPreviewBytes]); err != nil || got != strings.Repeat("🐈", 159)+"\x00" {
+		t.Fatalf("preview at byte cap = %q, %v", got, err)
+	}
+	if _, err := requestHistoryPreview([]byte{0xf0, 0x9f}); err == nil {
+		t.Fatal("accepted malformed UTF-8 before the byte cap")
+	}
+}
+
+func TestRecipientHistoryPinsRoomPagingAndRetainedReplyCount(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, _ := seedRequestService(t)
+	const recipient core.IdentityID = "22222222-2222-4222-8222-222222222222"
+	const room core.RoomID = "33333333-3333-4333-8333-333333333333"
+	editResumeFixture(t, store, `INSERT INTO identities(id,name,canonical_name,lifetime,created_at,updated_at)
+		VALUES(?, 'member', 'member', 'saved', '1', '1')`, recipient)
+	ids := []core.RequestID{"req_11111111-1111-4111-8111-111111111111", "req_11111111-1111-4111-8111-111111111112", "req_11111111-1111-4111-8111-111111111113"}
+	for _, id := range ids {
+		in := inboxRequest(id)
+		in.Route.Recipient, in.Recipient = new(recipient), new(recipient)
+		if _, err := service.Enqueue(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	editResumeFixture(t, store, "UPDATE request_attempts SET room_id=? WHERE request_id IN (?,?)", room, ids[0], ids[1])
+	editResumeFixture(t, store, "UPDATE request_attempts SET thread_root_request_id=? WHERE request_id IN (?,?)", ids[1], ids[0], ids[2])
+	editResumeFixture(t, store, "UPDATE request_attempts SET message_expires_at_ms=10000 WHERE request_id=?", ids[0])
+	editResumeFixture(t, store, "UPDATE request_recipient_attention_identities SET acknowledged_through=latest_revision WHERE identity_id=?", recipient)
+	before := noticeChanges(t, store)
+	query := RecipientHistoryQuery{RecipientID: recipient, RoomID: new(room), Limit: 1}
+	page, err := store.ReadRecipientHistory(t.Context(), query, 10_000)
+	if err != nil || len(page.Items) != 1 || page.NextBefore == nil {
+		t.Fatalf("first page = %+v, %v", page, err)
+	}
+	first := page.Items[0]
+	if page.NextBefore.RequestID != ids[1] || page.NextBefore.PreparedAtMs != 10_000 ||
+		first.Summary.Attempt.RequestID != ids[1] || !first.Summary.RecipientAcknowledged || first.ReplyCount != 2 ||
+		first.Preview == nil || *first.Preview != inboxRequest(ids[1]).Message {
+		t.Fatalf("first page row = %+v, cursor = %+v", first, page.NextBefore)
+	}
+	query.Before = page.NextBefore
+	page, err = store.ReadRecipientHistory(t.Context(), query, 10_000)
+	requireNoNoticeWrites(t, store, before)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Summary.Attempt.RequestID != ids[0] ||
+		page.Items[0].Preview != nil || page.NextBefore != nil {
+		t.Fatalf("second page = %+v, %v", page, err)
 	}
 }

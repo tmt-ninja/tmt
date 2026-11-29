@@ -978,9 +978,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     operations are missing for the Ops cron companion. Existing CLI room and
     identity reads do not provide the corresponding API mutations.
   - **Conversation and unread API.** Handoff: `responses.recent`, `requests.show`,
-    kept replies, forms and dispatch creation are wired. Next port
-    `requests.list`, `requests.ack`, `requests.sendNow` and `responses.timeline`
-    with the existing storage and policy owners.
+    kept replies, forms, dispatch creation and recipient-scoped `requests.list`
+    are wired. Recipient history follows native `requests/history.rs` with an
+    optional exact room filter, a strict prepared-time/request-ID cursor, and
+    bounded previews in one read snapshot. Next port room-wide history,
+    originator results, answers and conversation views, then `requests.ack`,
+    `requests.sendNow` and `responses.timeline` with the existing storage owners.
     `notes.read` uses the exact active identity lookup and native saved-ID,
     no-follow and 1 MiB rules. Native `notes/tests.rs` read, identity and path
     assertions map to `TestOpsNotesReadRequiresSavedIdentityAndNeverInitializes`
