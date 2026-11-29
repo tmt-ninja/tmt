@@ -5,8 +5,6 @@ package api
 import (
 	"context"
 	"os/exec"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -44,7 +42,7 @@ func (s *requestSession) observeOpsCommandTarget(ctx context.Context, id core.Id
 		return opsCommandTarget{}, opsCommandDirectoryUnavailable()
 	}
 	cwd, start, err := observeOpsCommandDirectory(ctx, deadline, s.root, *identity, *binding)
-	if err != nil || start == "" || !filepath.IsAbs(cwd) || len(cwd) > 4096 || strings.ContainsRune(cwd, 0) {
+	if err != nil || start == "" || !validOpsCommandCwd(cwd) {
 		return opsCommandTarget{}, opsCommandDirectoryUnavailable()
 	}
 	return opsCommandTarget{Cwd: cwd, BindingID: binding.ID, PaneIncarnation: start}, nil

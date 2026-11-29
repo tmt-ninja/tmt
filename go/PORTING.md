@@ -697,7 +697,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     Missing `terminal.open`, `terminal.list`, `terminal.close`,
     `terminal.relaunch`, `terminal.run`, `terminal.saved.list`,
     `terminal.saved.get`, `terminal.saved.move`, `terminal.saved.remove`,
-    `terminal.saved.openShell`, `terminal.command.run`, `terminal.command.keep` and `shell.run` affect
+    `terminal.saved.openShell`, the saved target of `terminal.command.run`,
+    `terminal.command.keep` and `shell.run` affect
     preview, in-board attach/relaunch, kept terminals and Talk commands.
     `terminal.command.target` joins the exact scoped host cwd to binding
     marker and current pane incarnation. It does not truncate the cwd for
@@ -706,8 +707,25 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestOpsCommandTargetRefusesUnavailableDirectoryAndInvalidInput`.
     Paired private tmux requests matched exact live directory, missing,
     offline and changed-marker cases.
-    `capabilities.session.terminalCommandOutput` is false in Go and true
-    in Rust. Go's capability command list also omits `room` and `notes`.
+    `terminal.command.run` supports local and exact member targets. The
+    native `api/shell.rs::execute_saved` dedicated-session and single-run gates
+    map to `TestOpsRunCommandStreamsOnceAndKeepsExactFinalOutput`. Native
+    `api.rs::decode` authority maps to
+    `TestOpsRunCommandRejectsUntrustedEnvelopeAuthority`. Remote keeps
+    the unchanged Rust `admission::scope` exclusion and
+    `session/cloud.rs::message_policy` refusal. The existing
+    `admission::tests::every_scoped_operation_has_an_explicit_class` passed.
+    Native `process.rs::run_shell_in_interrupt` cwd, argv/env and shared
+    output bounds map to the `TestRunShell` cases. Deadline and disconnect
+    tests observe both exact group members before cleanup and prove the
+    owning shell reaped and no live descendant. The Unix socket peek
+    test pins non-consuming EOF detection. Paired public wire tests
+    match admission, final bytes, sanitized progress, one-run refusal,
+    65,536-byte truncation and signal versus exit. An additional pair
+    matches exact member execution and cwd, binding, and incarnation
+    drift refusals with no command effects.
+    `capabilities.session.terminalCommandOutput` is now true. Go's
+    capability command list still omits `room` and `notes`.
   - **CLI launch and recovery.** `host templates --json` differed on the same
     empty fixture. Native tmux launch wraps the command, keeps a shell and
     publishes the opened marker. The Go template omits that wrapper and

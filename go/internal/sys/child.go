@@ -47,6 +47,27 @@ func ProcessExitStatus(state *os.ProcessState) (value int, signaled, ok bool) {
 // WaitChild waits for a child without reaping it on context failure. This must
 // be the sole waiter so the caller can safely signal the group before reaping.
 func WaitChild(ctx context.Context, child *os.Process) (int, error) {
+	status, err := waitChildStatus(ctx, child)
+	if err != nil {
+		return 0, err
+	}
+	return status.ExitStatus(), nil
+}
+
+// WaitChildResult preserves the difference between an exit code and a signal.
+// It uses the same sole-reaper contract as WaitChild.
+func WaitChildResult(ctx context.Context, child *os.Process) (value int, signaled bool, err error) {
+	status, err := waitChildStatus(ctx, child)
+	if err != nil {
+		return 0, false, err
+	}
+	if status.Signaled() {
+		return int(status.Signal()), true, nil
+	}
+	return status.ExitStatus(), false, nil
+}
+
+func waitChildStatus(ctx context.Context, child *os.Process) (syscall.WaitStatus, error) {
 	var status syscall.WaitStatus
 	const maxDelay = 25 * time.Millisecond
 	delay := time.Millisecond
@@ -62,7 +83,7 @@ func WaitChild(ctx context.Context, child *os.Process) (int, error) {
 		if pid == child.Pid {
 			// Wait4 has consumed the wait status. Release Go's process handle.
 			_ = child.Release()
-			return status.ExitStatus(), nil
+			return status, nil
 		}
 		if retry == nil {
 			retry = time.NewTimer(delay)

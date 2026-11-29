@@ -114,6 +114,7 @@ type requestSession struct {
 	executeJob       JobExecution
 	captureWorkspace workspace.CaptureSocket
 	resolveUserName  func() (string, error)
+	commandRun       opsCommandSession
 }
 
 func (s *requestSession) close() error {
@@ -174,6 +175,7 @@ func (s Server) ServeOnce(input *os.File, output io.Writer) (int, error) {
 // ServeSession serves consecutive requests on the same redirected descriptors.
 func (s Server) ServeSession(input, output *os.File) (int, error) {
 	session := requestSession{root: s.Root, executeJob: s.ExecuteJob, captureWorkspace: s.CaptureWorkspace, resolveUserName: s.ResolveUserName}
+	session.commandRun = opsCommandSession{input: input, output: output}
 	status, err := ServeSession(input, output, session.respond, nil)
 	if closeErr := session.close(); closeErr != nil {
 		return 1, errors.Join(err, closeErr)
@@ -207,6 +209,15 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		}
 	case opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalCommandTarget:
 		result, fault := s.respondOpsStartup(ctx, request, now)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
+	case opsTerminalCommandRun:
+		result, fault, err := s.respondOpsCommandRun(ctx, request, &s.commandRun)
+		if err != nil {
+			return SessionResponse{}, err
+		}
 		if fault != nil {
 			return encodeFault(fault)
 		}
@@ -406,7 +417,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalCommandTarget}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalCommandTarget, opsTerminalCommandRun}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 
@@ -422,6 +433,6 @@ func capabilities() any {
 		"operations": supportedOperations(),
 		"limits":     map[string]int{"inputBytes": InputLimit, "outputBytes": OutputLimit},
 		"commands":   []string{"identity", "list", "x", "reply", "result"},
-		"session":    map[string]any{"framing": "ndjson", "terminalCommandOutput": false},
+		"session":    map[string]any{"framing": "ndjson", "terminalCommandOutput": true},
 	}
 }

@@ -112,11 +112,7 @@ func resolveOpsUser(ctx context.Context, store ports.Store, wanted core.Validate
 			}
 			return nil
 		}
-		var data [16]byte
-		rand.Read(data[:])
-		data[6] = data[6]&0x0f | 0x40
-		data[8] = data[8]&0x3f | 0x80
-		id := core.IdentityID(fmt.Sprintf("%x-%x-%x-%x-%x", data[:4], data[4:6], data[6:8], data[8:10], data[10:]))
+		id := core.IdentityID(newOpsUUID())
 		result.opsPersonDocument = opsPersonDocument{ID: id, Name: name.DisplayName()}
 		result.Created = true
 		return identities.Insert(core.Identity{ID: id, Name: name.DisplayName(),
@@ -204,4 +200,12 @@ func (s *requestSession) respondOpsPerson(ctx context.Context, request Request, 
 		}
 	}
 	return map[string]*opsPersonDocument{"person": person}, nil
+}
+
+func newOpsUUID() string {
+	var data [16]byte
+	rand.Read(data[:])
+	data[6] = data[6]&0x0f | 0x40
+	data[8] = data[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", data[:4], data[4:6], data[6:8], data[8:10], data[10:])
 }
