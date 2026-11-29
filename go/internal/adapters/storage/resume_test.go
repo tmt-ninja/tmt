@@ -444,6 +444,41 @@ func TestResumeStateModelReadsNativeVersions(t *testing.T) {
 	}
 }
 
+func TestReadPreferredDriverUsesOnlyExactActivePreference(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	seedResumeFixture(t, store)
+	read := func(id core.IdentityID) *core.DriverName {
+		t.Helper()
+		var driver *core.DriverName
+		cursor := roomFixtureCursor(t, store)
+		err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			var err error
+			driver, err = tx.Bindings().ReadPreferredDriver(id)
+			return err
+		})
+		if err != nil || roomFixtureCursor(t, store) != cursor {
+			t.Fatalf("preferred driver read changed storage or failed: %v", err)
+		}
+		return driver
+	}
+	if driver := read(bindingOwnerID); driver == nil || *driver != core.DriverCodex {
+		t.Fatalf("stored Codex preference missing: %v", driver)
+	}
+	if read("alice") != nil || read(bindingOtherID) != nil {
+		t.Fatal("a name or missing preference returned a driver")
+	}
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET preferred_harness=NULL,channel=NULL WHERE identity_id=?", bindingOwnerID)
+	if read(bindingOwnerID) != nil {
+		t.Fatal("remembered Claude was inferred as preferred")
+	}
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET preferred_harness='codex' WHERE identity_id=?", bindingOwnerID)
+	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=100 WHERE id=?", bindingOwnerID)
+	if read(bindingOwnerID) != nil {
+		t.Fatal("retired identity returned a preference")
+	}
+}
+
 func TestReadRuntimeDisplayReturnsOnlyRecordedTypedEvidence(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)

@@ -30,6 +30,8 @@ type BindingRepo interface {
 	ReadResume(core.IdentityID) (*core.ResumeSnapshot, error)
 	// ReadRuntimeDisplay shares the read snapshot with identity and binding selection.
 	ReadRuntimeDisplay(core.IdentityID) (*core.RuntimeDisplay, error)
+	// ReadPreferredDriver observes only the exact active identity's preference.
+	ReadPreferredDriver(core.IdentityID) (*core.DriverName, error)
 	// ReadSessionLearning observes only the newest unexpired launch's diagnostic.
 	ReadSessionLearning(bindingID core.BindingID, nowMs uint64) (*core.SessionLearningDisplay, error)
 	// VerifyResume belongs to the same write transaction as the binding change.

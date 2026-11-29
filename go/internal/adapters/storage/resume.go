@@ -36,6 +36,19 @@ func (r bindingRows) ReadResume(id core.IdentityID) (*core.ResumeSnapshot, error
 	return snapshot, nil
 }
 
+func (r bindingRows) ReadPreferredDriver(id core.IdentityID) (*core.DriverName, error) {
+	var driver *core.DriverName
+	err := r.one(`SELECT p.preferred_harness FROM identity_session_preferences p JOIN identities i ON i.id=p.identity_id
+		WHERE p.identity_id=? AND i.retired_at_ms IS NULL`, id).Scan(&driver)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err == nil && driver != nil && !validResumeToken(string(*driver)) {
+		return nil, errInvalidResumeRow
+	}
+	return driver, err
+}
+
 func (r bindingRows) ReadRuntimeDisplay(id core.IdentityID) (*core.RuntimeDisplay, error) {
 	var result core.RuntimeDisplay
 	var version *uint16
