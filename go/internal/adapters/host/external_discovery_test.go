@@ -1,0 +1,219 @@
+//go:build darwin || linux
+
+package host
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+const discoverySocket = "/fixture/host.sock"
+
+type externalRunner func(context.Context, ports.ProcessSpec) (ports.Bounded, error)
+
+func (f externalRunner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	return f(ctx, spec)
+}
+
+func TestExternalDiscoveryUsesExactSocketAndNativeIncarnations(t *testing.T) {
+	root, entry := fixtureDriverApproval(t)
+	calls := []string{}
+	var selected *string
+	runner := externalRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		if spec.Path == "/bin/ps" {
+			calls = append(calls, "ps")
+			starts := "201 Sat Jan  1 00:00:00 2000 S\n"
+			if selected == nil {
+				starts += "202 Sat Jan  1 00:00:01 2000 S\n"
+			}
+			return ports.Bounded{Stdout: []byte(starts)}, nil
+		}
+		op := fixtureCheckDriverCall(t, spec, entry)
+		calls = append(calls, op)
+		switch op {
+		case "server":
+			var req driverprotocol.Request[driverprotocol.ServerRequest]
+			if err := json.Unmarshal(spec.Stdin, &req); err != nil || (req.Body.Socket == nil) != (selected == nil) ||
+				req.Body.Socket != nil && *req.Body.Socket != *selected {
+				t.Fatalf("server request = %s, %v", spec.Stdin, err)
+			}
+			return fixtureHostAnswer(t, driverprotocol.ServerResponse{Server: &driverprotocol.ServerIncarnation{
+				Socket: discoverySocket, PID: 201, StartTime: "driver-supplied",
+			}}), nil
+		case "snapshot":
+			var req driverprotocol.Request[driverprotocol.SnapshotRequest]
+			if err := json.Unmarshal(spec.Stdin, &req); err != nil || req.Body.Socket != discoverySocket {
+				t.Fatalf("snapshot request = %s, %v", spec.Stdin, err)
+			}
+			if req.Body.Panes != nil {
+				if !slices.Equal(*req.Body.Panes, []string{"fixture_9"}) {
+					t.Fatalf("snapshot panes = %v", *req.Body.Panes)
+				}
+				return fixtureHostAnswer(t, driverprotocol.SnapshotResponse{Panes: []driverprotocol.Pane{}}), nil
+			}
+			path := "/" + strings.Repeat("界", 400)
+			return fixtureHostAnswer(t, driverprotocol.SnapshotResponse{Panes: []driverprotocol.Pane{
+				{ID: "fixture_2", PanePID: 203, Command: "codex"},
+				{ID: "fixture_1", PanePID: 202, Command: "claude", Cwd: &path},
+			}}), nil
+		default:
+			t.Fatalf("unexpected external operation %s", op)
+			return ports.Bounded{}, nil
+		}
+	})
+	got, err := DiscoverExternal(t.Context(), root, runner, "fixture", "", "")
+	if err != nil || got.Source != "ok" || got.Socket != discoverySocket || got.Server.StartIdentity != "ps-v1:Sat Jan 1 00:00:00 2000" ||
+		len(got.Candidates) != 2 || got.Candidates[0].ID != "fixture_1" || got.Candidates[0].Process.StartIdentity != "ps-v1:Sat Jan 1 00:00:01 2000" ||
+		got.Candidates[0].Marker != nil || !got.Candidates[0].TextTruncated || len(got.Candidates[0].CWD) != 1024 ||
+		got.Candidates[1].Reason != "native_incarnation_unknown" || !slices.Equal(calls, []string{"server", "snapshot", "ps"}) {
+		t.Fatalf("observation = %+v, calls %v, %v", got, calls, err)
+	}
+	calls = nil
+	socket := discoverySocket
+	selected = &socket
+	got, err = DiscoverExternal(t.Context(), root, runner, "fixture", socket, "fixture_9")
+	if err != nil || got.Source != "ok" || got.Socket != socket || len(got.Candidates) != 0 ||
+		!slices.Equal(calls, []string{"server", "snapshot", "ps"}) {
+		t.Fatalf("empty scan = %+v, calls %v, %v", got, calls, err)
+	}
+}
+
+func TestExternalDiscoveryRefusesForeignAnswersAndExecutableDrift(t *testing.T) {
+	for _, mode := range []string{"foreign socket", "foreign pane", "invalid marker", "changed executable"} {
+		t.Run(mode, func(t *testing.T) {
+			root, entry := fixtureDriverApproval(t)
+			calls := []string{}
+			runner := externalRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				op := fixtureCheckDriverCall(t, spec, entry)
+				calls = append(calls, op)
+				if op == "server" {
+					socket := discoverySocket
+					if mode == "foreign socket" {
+						socket = "/fixture/foreign.sock"
+					}
+					if mode == "changed executable" {
+						if err := os.Chmod(entry.Path, 0720); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return fixtureHostAnswer(t, driverprotocol.ServerResponse{Server: &driverprotocol.ServerIncarnation{
+						Socket: socket, PID: 201, StartTime: "driver-supplied",
+					}}), nil
+				}
+				if op != "snapshot" {
+					t.Fatalf("unsafe later call %s", op)
+				}
+				row := driverprotocol.Pane{ID: "fixture_2", PanePID: 202, Command: "codex"}
+				if mode == "invalid marker" {
+					row.ID, row.Marker = "fixture_1", &driverprotocol.Marker{Name: "bad"}
+				}
+				return fixtureHostAnswer(t, driverprotocol.SnapshotResponse{Panes: []driverprotocol.Pane{row}}), nil
+			})
+			wantCalls := []string{"server"}
+			if mode == "foreign pane" || mode == "invalid marker" {
+				wantCalls = append(wantCalls, "snapshot")
+			}
+			got, err := DiscoverExternal(t.Context(), root, runner, "fixture", discoverySocket, "fixture_1")
+			if err == nil || len(got.Candidates) != 0 || !slices.Equal(calls, wantCalls) ||
+				mode == "changed executable" && !errors.Is(err, ErrDriverUnavailable) {
+				t.Fatalf("scan = %+v, calls %v, %v", got, calls, err)
+			}
+		})
+	}
+}
+
+func TestExternalDiscoveryDoesNotRunUnapprovedOrUntrustedDriver(t *testing.T) {
+	root, entry := fixtureDriverApproval(t)
+	runner := externalRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		t.Fatal("ran an unavailable driver")
+		return ports.Bounded{}, nil
+	})
+	got, err := DiscoverExternal(t.Context(), root, runner, "other", "", "")
+	if err != nil || got.Source != "unsupported" || got.Reason != "driver_not_approved" {
+		t.Fatalf("missing driver = %+v, %v", got, err)
+	}
+	entry.Digest = strings.Repeat("0", 64)
+	writeFixtureApproval(t, root, entry)
+	if _, err := DiscoverExternal(t.Context(), root, runner, "fixture", "", ""); !errors.Is(err, ErrDriverUnavailable) {
+		t.Fatalf("changed digest = %v", err)
+	}
+	t.Setenv(driverprotocol.CallEnv, "")
+	if _, err := DiscoverExternal(t.Context(), root, runner, "fixture", "", ""); !errors.Is(err, ErrDriverCallRefused) {
+		t.Fatalf("recursive discovery = %v", err)
+	}
+}
+
+func fixtureCheckDriverCall(t *testing.T, spec ports.ProcessSpec, entry driverRecord) string {
+	t.Helper()
+	if spec.Path != "/usr/bin/env" || len(spec.Args) != 5 || !slices.Equal(spec.Args[:4],
+		[]string{"TMT_DRIVER_CALL=1", entry.Path, "__tmt-driver", "1"}) ||
+		!slices.Contains(spec.Env, "TMT_DRIVER_CALL=1") || spec.Timeout <= 0 {
+		t.Fatalf("invalid driver call: %s %v", spec.Path, spec.Args)
+	}
+	op, ok := driverprotocol.ParseOp(spec.Args[4])
+	if !ok || spec.Timeout > op.Bounds().Deadline || spec.MaxOut != op.Bounds().MaxOutputBytes {
+		t.Fatalf("driver call has wrong bounds: %s, %s, %d", op, spec.Timeout, spec.MaxOut)
+	}
+	return string(op)
+}
+
+func fixtureDriverApproval(t *testing.T) (home.Root, driverRecord) {
+	t.Helper()
+	root := home.Root{Dir: t.TempDir()}
+	path := filepath.Join(root.Dir, "fixture-driver")
+	data := []byte("#!/bin/sh\nexit 97\n")
+	if err := os.WriteFile(path, data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := sys.FingerprintPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps, err := json.Marshal(driverprotocol.Capabilities{
+		Protocols: []uint32{1}, Kind: "host", Name: "fixture", Version: "1",
+		Ops: []string{"server", "snapshot"}, PaneID: driverprotocol.PaneIDSyntax{Prefix: "fixture_"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := uint64(1)
+	entry := driverRecord{
+		Name: "fixture", Path: path, Digest: fmt.Sprintf("%x", sha256.Sum256(data)),
+		Fingerprint: fingerprint, Protocol: 1, Capabilities: caps, ApprovedAtMs: &stamp,
+	}
+	writeFixtureApproval(t, root, entry)
+	return root, entry
+}
+
+func writeFixtureApproval(t *testing.T, root home.Root, entry driverRecord) {
+	t.Helper()
+	data, err := json.Marshal(driverRegistry{Version: 1, Drivers: []driverRecord{entry}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root.Dir, "drivers.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func fixtureHostAnswer(t *testing.T, answer any) ports.Bounded {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{"ok": answer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ports.Bounded{Stdout: data}
+}

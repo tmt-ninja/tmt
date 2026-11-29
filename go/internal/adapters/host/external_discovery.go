@@ -1,0 +1,167 @@
+//go:build darwin || linux
+
+package host
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"time"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+const externalDiscoveryBudget = 2 * time.Second
+const externalDiscoveryLimit = 256
+const externalDisplayLimit = 1024
+
+type ExternalDiscovery struct {
+	Host       string
+	Source     string
+	Reason     string
+	Socket     string
+	Server     core.ProcessIncarnation
+	Candidates []ExternalPane
+	Truncated  bool
+}
+
+type ExternalPane struct {
+	ID            string
+	PID           uint64
+	Process       core.ProcessIncarnation
+	Target        *string
+	Command       string
+	CWD           string
+	AgentName     *string
+	Marker        *core.BindingMarker // nil only when the checked response has no marker
+	TextTruncated bool
+	Reason        string
+}
+
+// DiscoverExternal uses only admitted read-only driver ops, then observes the
+// real processes itself. The caller supplies the selected socket or lets the
+// driver select its default. This scan never registers a server identifier.
+func DiscoverExternal(ctx context.Context, root home.Root, runner ports.Process, name, socket, pane string) (ExternalDiscovery, error) {
+	result := ExternalDiscovery{Host: name, Socket: socket, Candidates: []ExternalPane{}}
+	if !hostgrammar.ValidName(name) || socket != "" && !filepath.IsAbs(socket) {
+		return result, errors.New("invalid external host selector")
+	}
+	ctx, cancel := context.WithTimeout(ctx, externalDiscoveryBudget)
+	defer cancel()
+	driver, reason, err := externalDriverFor(ctx, root, runner, name)
+	if err != nil {
+		return result, err
+	}
+	if driver == nil {
+		result.Source, result.Reason = "unsupported", reason
+		if reason == "driver_registry_unreadable" {
+			result.Source = "unknown"
+		}
+		return result, nil
+	}
+	if !driver.supports(driverprotocol.OpServer) || !driver.supports(driverprotocol.OpSnapshot) {
+		result.Source, result.Reason = "unsupported", "driver_lacks_inventory"
+		return result, nil
+	}
+	request := driverprotocol.ServerRequest{}
+	if socket != "" {
+		request.Socket = &socket
+	}
+	answer, err := callExternalDriver[driverprotocol.ServerRequest, driverprotocol.ServerResponse](ctx, driver, request)
+	if err != nil {
+		return result, err
+	}
+	server := answer.Server
+	if server == nil {
+		result.Source = "offline"
+		return result, nil
+	}
+	if socket != "" && server.Socket != socket {
+		return result, errors.New("the driver answered for another socket")
+	}
+	result.Socket = server.Socket
+	query := driverprotocol.SnapshotRequest{Socket: server.Socket}
+	if pane != "" {
+		if !driver.grammar.IsPaneID(pane) {
+			return result, errors.New("the pane is outside the declared host grammar")
+		}
+		query.Panes = &[]string{pane}
+	}
+	snapshot, err := callExternalDriver[driverprotocol.SnapshotRequest, driverprotocol.SnapshotResponse](ctx, driver, query)
+	if err != nil {
+		return result, err
+	}
+	if !snapshot.Within(query.Panes) {
+		return result, errors.New("the driver answered for another pane")
+	}
+	slices.SortFunc(snapshot.Panes, func(a, b driverprotocol.Pane) int { return cmp.Compare(a.ID, b.ID) })
+	result.Truncated = len(snapshot.Panes) > externalDiscoveryLimit
+	rows := snapshot.Panes[:min(len(snapshot.Panes), externalDiscoveryLimit)]
+	pids := make([]int, 1, len(rows)+1)
+	pids[0] = int(server.PID)
+	for _, row := range rows {
+		pids = append(pids, int(row.PanePID))
+	}
+	starts, err := (runtime.Observer{Process: runner}).ObserveStarts(ctx, pids)
+	if err != nil {
+		return result, err
+	}
+	result.Source = "ok"
+	result.Truncated = result.Truncated || ctx.Err() != nil
+	serverStart := starts[int(server.PID)]
+	result.Server = core.ProcessIncarnation{PID: server.PID, StartIdentity: serverStart.Start}
+	for _, row := range rows {
+		start := starts[int(row.PanePID)]
+		delete(starts, int(row.PanePID))
+		result.Candidates = append(result.Candidates, externalPane(row, start, serverStart.Valid(), result.Truncated))
+	}
+	return result, nil
+}
+
+func externalPane(row driverprotocol.Pane, start runtime.Incarnation, serverValid, truncated bool) ExternalPane {
+	candidate := ExternalPane{
+		ID: row.ID, PID: row.PanePID, Target: row.Target, AgentName: row.AgentName,
+		Process: core.ProcessIncarnation{PID: row.PanePID, StartIdentity: start.Start},
+	}
+	if m := row.Marker; m != nil {
+		candidate.Marker = &core.BindingMarker{
+			Name: core.Name(m.Name), CanonicalName: m.CanonicalName, IdentityID: core.IdentityID(m.IdentityID),
+			BindingID: core.BindingID(m.BindingID), ServerID: m.ServerID, PanePID: m.PanePID,
+		}
+	}
+	switch {
+	case truncated:
+		candidate.Reason = "scan_truncated"
+	case !serverValid || !start.Valid():
+		candidate.Reason = "native_incarnation_unknown"
+	}
+	candidate.Command, candidate.TextTruncated = cutExternalDisplay(row.Command)
+	if row.Cwd != nil {
+		cwd, cut := cutExternalDisplay(*row.Cwd)
+		candidate.CWD, candidate.TextTruncated = cwd, candidate.TextTruncated || cut
+	}
+	if row.AgentName != nil {
+		name, cut := cutExternalDisplay(*row.AgentName)
+		candidate.AgentName, candidate.TextTruncated = &name, candidate.TextTruncated || cut
+	}
+	return candidate
+}
+
+func cutExternalDisplay(text string) (string, bool) {
+	if len(text) <= externalDisplayLimit {
+		return text, false
+	}
+	end := externalDisplayLimit
+	for !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end], true
+}

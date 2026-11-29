@@ -1,0 +1,251 @@
+//go:build darwin || linux
+
+package host
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+const driverRegistryLimit = 64 * 1024
+
+var (
+	ErrDriverUnavailable = errors.New("the approved host driver is unavailable")
+	ErrDriverCallRefused = errors.New("a host driver cannot call the Core CLI")
+)
+
+type driverRecord struct {
+	Name         string              `json:"name"`
+	Path         string              `json:"path"`
+	Digest       string              `json:"digest"`
+	Fingerprint  sys.FileFingerprint `json:"fingerprint"`
+	Protocol     uint32              `json:"protocol"`
+	Capabilities json.RawMessage     `json:"capabilities"`
+	Locations    json.RawMessage     `json:"locations"`
+	ApprovedAtMs *uint64             `json:"approvedAtMs"`
+	Source       string              `json:"source"`
+}
+
+type driverRegistry struct {
+	Version  uint8          `json:"version"`
+	Drivers  []driverRecord `json:"drivers"`
+	Declined []string       `json:"declined"`
+}
+
+func readDriverRegistry(root home.Root) ([]driverRecord, error) {
+	if !filepath.IsAbs(root.Dir) {
+		return nil, os.ErrInvalid
+	}
+	dir, err := os.OpenRoot(root.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	handle, err := dir.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer handle.Close()
+	file, err := sys.OpenEntryNoFollow(handle, "drivers.json", os.O_RDONLY, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > driverRegistryLimit {
+		return nil, errors.New("the driver registry is not a bounded regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, driverRegistryLimit+1))
+	if err != nil || len(data) > driverRegistryLimit || !json.Valid(data) {
+		return nil, errors.New("the driver registry is not valid")
+	}
+	decode := json.NewDecoder(bytes.NewReader(data))
+	decode.DisallowUnknownFields()
+	var registry driverRegistry
+	if err := decode.Decode(&registry); err != nil || registry.Version != 1 || registry.Drivers == nil {
+		return nil, errors.New("the driver registry is not valid")
+	}
+	for _, record := range registry.Drivers {
+		if record.ApprovedAtMs == nil || record.Name == "" || record.Protocol == 0 ||
+			len(record.Digest) != sha256.Size*2 || len(record.Capabilities) == 0 || record.Path == "" ||
+			record.Source != "" && record.Source != "path" && record.Source != "firstParty" {
+			return nil, errors.New("the driver registry is not valid")
+		}
+	}
+	return registry.Drivers, nil
+}
+
+type externalDriver struct {
+	record  driverRecord
+	caps    driverprotocol.Capabilities
+	grammar *driverprotocol.Grammar
+	runner  ports.Process
+	env     []string
+}
+
+// externalDriverFor admits exactly the recorded executable. It never probes
+// capabilities or runs a candidate found on PATH.
+func externalDriverFor(ctx context.Context, root home.Root, runner ports.Process, name string) (*externalDriver, string, error) {
+	if _, marked := os.LookupEnv(driverprotocol.CallEnv); marked {
+		return nil, "", ErrDriverCallRefused
+	}
+	records, err := readDriverRegistry(root)
+	if err != nil {
+		return nil, "driver_registry_unreadable", nil
+	}
+	for _, record := range records {
+		if record.Name != name {
+			continue
+		}
+		var kind struct{ Kind string }
+		if json.Unmarshal(record.Capabilities, &kind) != nil || kind.Kind == "runtime" {
+			continue
+		}
+		// NOT PORTED (CLI-04 managed companion admission): read the active
+		// release receipt before accepting a first-party record.
+		if record.Source == "firstParty" {
+			return nil, "driver_not_shipped", nil
+		}
+		driver := &externalDriver{record: record, runner: runner,
+			env: invoke.OverlayEnv(home.CompanionEnv(os.Environ(), root), []string{driverprotocol.CallEnv + "=1"})}
+		if runner == nil || record.Protocol != driverprotocol.Protocol ||
+			json.Unmarshal(record.Capabilities, &driver.caps) != nil ||
+			driver.caps.Name != name || driver.caps.Kind != "host" ||
+			!slices.Contains(driver.caps.Protocols, driverprotocol.Protocol) {
+			return nil, "", ErrDriverUnavailable
+		}
+		driver.grammar, err = driverprotocol.GrammarFromCapabilities(&driver.caps)
+		if err != nil || !driver.unchanged() || !driver.verifyDigest(ctx) {
+			return nil, "", ErrDriverUnavailable
+		}
+		return driver, "", nil
+	}
+	return nil, "driver_not_approved", nil
+}
+
+func (d *externalDriver) supports(op driverprotocol.Op) bool {
+	return slices.Contains(d.caps.Ops, op.String())
+}
+
+func (d *externalDriver) unchanged() bool {
+	if !filepath.IsAbs(d.record.Path) {
+		return false
+	}
+	parent, err := os.Stat(filepath.Dir(d.record.Path))
+	if err != nil || !parent.IsDir() || parent.Mode().Perm()&022 != 0 {
+		return false
+	}
+	seen, err := sys.FingerprintPath(d.record.Path)
+	return err == nil && seen == d.record.Fingerprint && seen.UID == uint32(os.Getuid()) &&
+		seen.Mode&0170000 == 0100000 && seen.Mode&0111 != 0 && seen.Mode&022 == 0
+}
+
+func (d *externalDriver) verifyDigest(ctx context.Context) bool {
+	expected := d.record.Fingerprint
+	if expected.Size >= math.MaxInt64 || ctx.Err() != nil {
+		return false
+	}
+	dir, err := os.OpenRoot(filepath.Dir(d.record.Path))
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	handle, err := dir.Open(".")
+	if err != nil {
+		return false
+	}
+	defer handle.Close()
+	file, err := sys.OpenEntryNoFollow(handle, filepath.Base(d.record.Path), os.O_RDONLY, 0)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	before, err := sys.FingerprintFile(file)
+	if err != nil || before != expected {
+		return false
+	}
+	hash := sha256.New()
+	data := make([]byte, 32*1024)
+	remaining := io.LimitReader(file, int64(expected.Size)+1)
+	count := uint64(0)
+	for ctx.Err() == nil {
+		n, err := remaining.Read(data)
+		count += uint64(n)
+		_, _ = hash.Write(data[:n])
+		if err == io.EOF {
+			after, statErr := sys.FingerprintFile(file)
+			return statErr == nil && after == expected && count == expected.Size &&
+				hex.EncodeToString(hash.Sum(nil)) == d.record.Digest
+		}
+		if err != nil {
+			break
+		}
+	}
+	return false
+}
+
+func callExternalDriver[Request any, Answer driverprotocol.Answer[*driverprotocol.Grammar]](
+	ctx context.Context, d *externalDriver, body Request,
+) (Answer, error) {
+	var zero Answer
+	op := zero.Op()
+	if !d.unchanged() {
+		return zero, ErrDriverUnavailable
+	}
+	bounds := op.Bounds()
+	ctx, cancel := context.WithTimeout(ctx, bounds.Deadline)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return zero, context.DeadlineExceeded
+	}
+	request, err := json.Marshal(driverprotocol.Request[Request]{DeadlineMs: uint64(remaining.Milliseconds()), Body: body})
+	if err != nil || len(request) > driverprotocol.MaxRequestBytes {
+		return zero, errors.New("invalid external host request")
+	}
+	got, err := d.runner.Run(ctx, ports.ProcessSpec{
+		Path: "/usr/bin/env", Env: d.env, Stdin: request, Timeout: remaining, MaxOut: bounds.MaxOutputBytes,
+		Args: []string{driverprotocol.CallEnv + "=1", d.record.Path, driverprotocol.Subcommand,
+			strconv.FormatUint(uint64(driverprotocol.Protocol), 10), op.String()},
+	})
+	if err != nil {
+		return zero, fmt.Errorf("driver %s %s: %w", d.record.Name, op, err)
+	}
+	if got.Truncated || got.ExitCode != 0 {
+		return zero, fmt.Errorf("driver %s failed %s", d.record.Name, op)
+	}
+	answer, refusal, invalid := driverprotocol.Decode[*driverprotocol.Grammar, Answer](d.grammar, got.Stdout)
+	if invalid != nil {
+		return zero, invalid
+	}
+	if refusal != nil {
+		return zero, refusal
+	}
+	return answer, nil
+}
