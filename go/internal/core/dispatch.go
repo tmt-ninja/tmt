@@ -15,6 +15,66 @@ func validDispatchUUID(id string) bool {
 	return ValidUUID(id) && id != "00000000-0000-0000-0000-000000000000"
 }
 
+// DispatchInput is the native operation intent after the adapter selects an originator.
+type DispatchInput struct {
+	OperationID     DispatchOperationID
+	RecipientIDs    []IdentityID
+	Message         string
+	Room            *DispatchRoom
+	Kind            RequestKind
+	Origin          RequestOrigin
+	Originator      Originator
+	Mode            RequestDeliveryMode
+	ParentRequestID *RequestID
+	KeepReply       bool
+}
+
+type DispatchRoom struct {
+	RoomID   RoomID
+	Revision *uint64 // nil is one direct member; a revision fences a roster post.
+}
+
+func (in DispatchInput) Normalize() (DispatchInput, bool) {
+	if !in.OperationID.Valid() || len(in.RecipientIDs) == 0 || len(in.RecipientIDs) > MaxDispatchRecipients ||
+		!ValidExchangeText(in.Message) || strings.TrimSpace(in.Message) == "" || !in.Mode.Valid() ||
+		(in.Kind != RequestKindRequest && in.Kind != RequestKindAnnouncement) ||
+		(in.Origin != RequestOriginPerson && in.Origin != RequestOriginAutomation) {
+		return DispatchInput{}, false
+	}
+	switch in.Originator.Kind {
+	case OriginatorUnknown:
+		if in.Originator.IdentityID != nil {
+			return DispatchInput{}, false
+		}
+	case OriginatorExplicit, OriginatorVerified:
+		if in.Originator.IdentityID == nil || !validDispatchUUID(string(*in.Originator.IdentityID)) {
+			return DispatchInput{}, false
+		}
+	default:
+		return DispatchInput{}, false
+	}
+	for _, id := range in.RecipientIDs {
+		if !validDispatchUUID(string(id)) {
+			return DispatchInput{}, false
+		}
+	}
+	in.RecipientIDs = slices.Clone(in.RecipientIDs)
+	slices.Sort(in.RecipientIDs)
+	in.RecipientIDs = slices.Compact(in.RecipientIDs)
+	roster := in.Room != nil && in.Room.Revision != nil
+	if in.Room != nil && (!validDispatchUUID(string(in.Room.RoomID)) ||
+		(roster && (*in.Room.Revision == 0 || !ValidJSSafeInteger(*in.Room.Revision))) ||
+		(!roster && len(in.RecipientIDs) != 1)) {
+		return DispatchInput{}, false
+	}
+	personToOne := in.Kind == RequestKindRequest && in.Origin == RequestOriginPerson && len(in.RecipientIDs) == 1
+	if (in.KeepReply && (!personToOne || roster)) ||
+		(in.Mode == RequestDeliveryPassthrough && (!personToOne || in.Room != nil)) {
+		return DispatchInput{}, false
+	}
+	return in, true
+}
+
 // DirectDispatchInput composes one ordinary request from an exact saved identity.
 type DirectDispatchInput struct {
 	OperationID   DispatchOperationID

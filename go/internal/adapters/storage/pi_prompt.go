@@ -184,25 +184,12 @@ func attachPromptInputs(r records, id core.IdentityID, batch string, now uint64)
 }
 
 func reservePromptKeep(r records, owner core.IdentityID, batch string, now uint64) error {
-	const keepLimit = 64
 	_, err := r.exec(`UPDATE capture_batches SET kept_owner_identity_id=?1
 		WHERE id=?4 AND closed_ms IS NULL
 			AND EXISTS (SELECT 1 FROM identities i JOIN identity_metadata m ON m.identity_id=i.id
 				WHERE i.id=?1 AND i.retired_at_ms IS NULL AND m.key='user' AND m.value='true')
 			AND NOT EXISTS (SELECT 1 FROM capture_entries e WHERE e.batch_id=?4 AND e.kind='input')
-			AND (
-				(SELECT COUNT(*) FROM request_attempts a
-					WHERE a.originator_identity_id=?1 AND a.keep_reply=1 AND a.keep_removed=0 AND (
-						EXISTS (SELECT 1 FROM request_responses f WHERE f.request_id=a.request_id)
-						OR EXISTS (SELECT 1 FROM recent_responses f WHERE f.sequence=a.kept_capture_sequence)
-						OR (a.withdrawn_at_ms IS NULL AND a.response_submitted_at_ms IS NULL
-							AND a.status IN ('sending','sent','queued','uncertain')
-							AND (a.expires_at_ms>?2 OR a.prepared_at_ms>?3)
-							AND NOT EXISTS (SELECT 1 FROM request_passthrough p WHERE p.request_id=a.request_id
-								AND p.state IN ('answered','no_answer')))))
-				+ (SELECT COUNT(*) FROM recent_responses WHERE kept_owner_identity_id=?1)
-				+ (SELECT COUNT(*) FROM capture_batches WHERE kept_owner_identity_id=?1 AND closed_ms IS NULL)
-			) < ?5`, owner, now, int64(now)-core.ResponseAcceptanceWindowMs, batch, keepLimit)
+			AND `+keptReplyCountSQL+` < ?5`, owner, now, int64(now)-core.ResponseAcceptanceWindowMs, batch, keptReplyBudget)
 	return err
 }
 

@@ -26,7 +26,7 @@ type roomSendingDecision struct {
 }
 
 func readDispatchSending(r records, in dispatchIntent, cal digestCalendar, now uint64) (*roomSendingPolicy, error) {
-	if in.kind != core.RequestKindRequest || in.originator.IdentityID == nil {
+	if in.kind != core.RequestKindRequest || in.origin == core.RequestOriginAutomation || in.originator.IdentityID == nil {
 		return nil, nil
 	}
 	from := *in.originator.IdentityID

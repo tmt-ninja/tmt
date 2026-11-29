@@ -977,11 +977,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `identityHooks.attempt` and `identityHooks.ack` retirement lifecycle
     operations are missing for the Ops cron companion. Existing CLI room and
     identity reads do not provide the corresponding API mutations.
-  - **Conversation and unread API.** Handoff: `responses.recent`, `requests.show` and kept reply list/show/remove are wired. Next port forms and dispatch creation with the existing storage and policy owners. Missing `dispatch.create`,
-    `requests.list`, `requests.ack`,
-    `requests.sendNow`, `responses.timeline`,
-    `forms.list` and `forms.answer` affect sending, request detail, unread
-    acknowledgment, recent/full responses, kept replies and provider forms.
+  - **Conversation and unread API.** Handoff: `responses.recent`, `requests.show`,
+    kept replies, forms and dispatch creation are wired. Next port
+    `requests.list`, `requests.ack`, `requests.sendNow` and `responses.timeline`
+    with the existing storage and policy owners.
     `notes.read` uses the exact active identity lookup and native saved-ID,
     no-follow and 1 MiB rules. Native `notes/tests.rs` read, identity and path
     assertions map to `TestOpsNotesReadRequiresSavedIdentityAndNeverInitializes`
@@ -1035,11 +1034,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     keys, and scoped/unscoped Ops board navigation and clean exit. Go
     provider-hook form recording remains separate from these three storage
     operations and API parity on native-recorded forms.
-    `dispatch.create` needs the native input and policy over the
-    existing dispatch writer. The narrower direct MCP and room paths
-    do not yet cover the composed native dispatch modes, keep gate or
-    per-recipient wake. Reuse the atomically stored operation receipt
-    before any wake and compare exact originator and audience behavior.
+    `dispatch.create` maps native `api/dispatch.rs`, `storage/dispatch.rs` and
+    `dispatch/wake.rs`. It shares the ledger with Room, Jobs and MCP and hands
+    only newly queued direct or roster requests to the verified wake path.
+    Run `go/internal/adapters/api/testdata/native_dispatch_wire.py` with the
+    main-derived Rust and nativecompat Go binaries. The paired private test
+    covers strict input, normalized audience, originator and mode digests,
+    exact recovery and replay, keep and parent fences, and captured inline,
+    pointer and passthrough input on a private socket.
   - **Usage and tool inventory.** Handoff: `drivers.models` is implemented.
     Coordinate remaining consumption changes/limits and skill inventory and
     mutations with the usage and installation owners.
@@ -1364,7 +1366,6 @@ both runtimes after receiving sync was added.
   acceptance, replay, conflict and restart recovery. The incoming resource
   and identity-race assertions map to native `tests/mcp.rs` read, answer, ack,
   rename and retirement coverage. `dispatch.show` shares the receipt projection.
-  **Handoff — direct dispatch:** MCP uses the typed dispatch writer and `dispatch.show` reads its receipts. Next expose the general `dispatch.create` envelope from `api/direct_dispatch.go`. Blocker: remaining v1 admission and provenance parity.
 - [ ] Finish local API v1 operation admission, response parity, lazy schema fencing,
   and remaining CLI composition.
   **Handoff — API v1:** Stdio, typed operations and lifecycle delivery are wired. Start the operation audit in `api/stdio.go` and `api/protocol.go` against main Rust. For each operation, check admission and when the first storage open fences schema. The audit will identify remaining storage dependencies.

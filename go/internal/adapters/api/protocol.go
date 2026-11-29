@@ -107,6 +107,7 @@ type Server struct {
 	ExecuteJob       JobExecution
 	CaptureWorkspace workspace.CaptureSocket
 	ResolveUserName  func() (string, error)
+	DispatchDelivery DispatchDelivery
 }
 
 type requestSession struct {
@@ -115,13 +116,14 @@ type requestSession struct {
 	executeJob       JobExecution
 	captureWorkspace workspace.CaptureSocket
 	resolveUserName  func() (string, error)
+	dispatchDelivery DispatchDelivery
 	commandRun       opsCommandSession
 	lifecycle        *exthooks.Collector
 }
 
 func (s Server) newRequestSession() requestSession {
 	return requestSession{root: s.Root, executeJob: s.ExecuteJob, captureWorkspace: s.CaptureWorkspace,
-		resolveUserName: s.ResolveUserName, lifecycle: exthooks.NewCollector(s.Root, process.Runner{})}
+		resolveUserName: s.ResolveUserName, dispatchDelivery: s.DispatchDelivery, lifecycle: exthooks.NewCollector(s.Root, process.Runner{})}
 }
 
 func (s *requestSession) close() error {
@@ -327,6 +329,12 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 			return encodeFault(fault)
 		}
 		value = result
+	case dispatchCreate:
+		result, fault := s.createDispatch(ctx, request)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case dispatchShow:
 		id, ok := decodeDispatchShow(request.Input)
 		if !ok {
@@ -522,7 +530,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsRequestsShow, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsRequestsShow, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 

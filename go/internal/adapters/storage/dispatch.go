@@ -15,6 +15,7 @@ import (
 
 var _ ports.RoomDispatcher = (*RequestService)(nil)
 var _ ports.DirectDispatcher = (*RequestService)(nil)
+var _ ports.DispatchCreator = (*RequestService)(nil)
 
 const maxDispatchReceiptBytes = 16_384
 
@@ -90,6 +91,49 @@ func (s *RequestService) DispatchDirect(ctx context.Context, in core.DirectDispa
 	return result, nil
 }
 
+// DispatchCreate matches the native general writer. The canonical ledger
+// recognizes a replay before evaluating current roster or first-create policy.
+func (s *RequestService) DispatchCreate(ctx context.Context, input core.DispatchInput, retentionDays uint64) (core.DispatchReceipt, bool, error) {
+	in, valid := input.Normalize()
+	if !valid || !core.ValidRetentionDays(retentionDays) {
+		return core.DispatchReceipt{}, false, invalidDirectDispatch()
+	}
+	intent := dispatchIntent{
+		operationID: in.OperationID, recipients: in.RecipientIDs, message: in.Message,
+		originator: in.Originator, origin: in.Origin, kind: in.Kind,
+		mode: in.Mode, parent: in.ParentRequestID, keepReply: in.KeepReply, retentionDays: retentionDays,
+	}
+	if in.Room != nil {
+		intent.roomID, intent.roomRevision = &in.Room.RoomID, in.Room.Revision
+	}
+	digest, err := dispatchDigest(intent)
+	if err != nil {
+		return core.DispatchReceipt{}, false, err
+	}
+	cal, err := s.store.loadDigestCalendar(ctx)
+	if err != nil {
+		return core.DispatchReceipt{}, false, err
+	}
+	var receipt core.DispatchReceipt
+	var created bool
+	err = s.store.transact(ctx, false, func(r records) error {
+		var err error
+		receipt, created, err = dispatchInTransaction(r, intent, digest, cal, func() (uint64, *roomSendingPolicy, error) {
+			now, err := requestNow(s.clock)
+			if err != nil {
+				return 0, nil, invalidDirectDispatch()
+			}
+			sending, err := readDispatchSending(r, intent, cal, now)
+			return now, sending, err
+		})
+		return err
+	})
+	if err != nil {
+		return core.DispatchReceipt{}, false, err
+	}
+	return receipt, created, nil
+}
+
 func invalidDirectDispatch() error {
 	return requestFailure("DISPATCH_INVALID", "Invalid message, operation ID or dispatch identity.", 1)
 }
@@ -134,6 +178,10 @@ type dispatchIntent struct {
 	kind          core.RequestKind
 	message       string
 	retentionDays uint64
+	mode          core.RequestDeliveryMode
+	parent        *core.RequestID
+	threadRoot    *core.RequestID
+	keepReply     bool
 }
 
 func roomDispatchIntent(in core.RoomDispatchInput) dispatchIntent {
@@ -145,13 +193,6 @@ func roomDispatchIntent(in core.RoomDispatchInput) dispatchIntent {
 func (s *RequestService) dispatchRoom(r records, in core.RoomDispatchInput, digest string, cal digestCalendar) (core.DispatchReceipt, error) {
 	intent := roomDispatchIntent(in)
 	receipt, _, err := dispatchInTransaction(r, intent, digest, cal, func() (uint64, *roomSendingPolicy, error) {
-		room, err := (roomRows{r}).FindActive(in.RoomID)
-		if err != nil {
-			return 0, nil, err
-		}
-		if room == nil || room.Revision != in.Revision || !roomContainsAudience(room.MemberIDs, in.RecipientIDs) {
-			return 0, nil, requestFailure("ROOM_ROSTER_CHANGED", "Room membership changed before enqueue. Refresh the room before retrying.", 1)
-		}
 		now, err := requestNow(s.clock)
 		if err != nil {
 			return 0, nil, invalidRoomDispatch()
@@ -170,6 +211,15 @@ func dispatchInTransaction(r records, in dispatchIntent, digest string, cal dige
 	if replayed != nil {
 		return *replayed, false, nil
 	}
+	if in.roomRevision != nil {
+		room, err := (roomRows{r}).FindActive(*in.roomID)
+		if err != nil {
+			return core.DispatchReceipt{}, false, err
+		}
+		if room == nil || room.Revision != *in.roomRevision || !roomContainsAudience(room.MemberIDs, in.recipients) {
+			return core.DispatchReceipt{}, false, requestFailure("ROOM_ROSTER_CHANGED", "Room membership changed before enqueue. Refresh the room before retrying.", 1)
+		}
+	}
 	now, sending, err := prepare()
 	if err != nil {
 		return core.DispatchReceipt{}, false, err
@@ -177,6 +227,26 @@ func dispatchInTransaction(r records, in dispatchIntent, digest string, cal dige
 	expires, ok := core.CheckedDeadline(now, core.RequestMinExpiryMs)
 	if !ok {
 		return core.DispatchReceipt{}, false, invalidRoomDispatch()
+	}
+	if in.parent != nil {
+		in.threadRoot, err = resolveDispatchThreadRoot(r, in, now)
+		if err != nil {
+			return core.DispatchReceipt{}, false, err
+		}
+	}
+	if in.keepReply {
+		if err := admitDispatchKeep(r, in.originator.IdentityID, now); err != nil {
+			return core.DispatchReceipt{}, false, err
+		}
+	}
+	if in.roomID != nil && in.roomRevision == nil {
+		room, err := (roomRows{r}).FindActive(*in.roomID)
+		if err != nil {
+			return core.DispatchReceipt{}, false, err
+		}
+		if room == nil || !roomContainsAudience(room.MemberIDs, in.recipients) {
+			return core.DispatchReceipt{}, false, requestFailure("ROOM_RECIPIENT_NOT_MEMBER", "The target is no longer a member of the selected room.", 1)
+		}
 	}
 	receipt := core.DispatchReceipt{OperationID: in.operationID, CreatedAtMs: now, Items: make([]core.DispatchItem, 0, len(in.recipients))}
 	for _, recipient := range in.recipients {
@@ -272,8 +342,14 @@ func dispatchDigest(in dispatchIntent) (string, error) {
 		Room         *room                    `json:"room,omitzero"`
 		Kind         core.RequestKind         `json:"kind,omitempty"`
 		Origin       core.RequestOrigin       `json:"origin,omitempty"`
+		Mode         core.RequestDeliveryMode `json:"mode,omitempty"`
+		Parent       *core.RequestID          `json:"parentRequestId,omitempty"`
+		KeepReply    bool                     `json:"keepReply,omitzero"`
 		Originator   *originator              `json:"originator,omitempty"`
-	}{OperationID: in.operationID, RecipientIDs: in.recipients, Message: in.message}
+	}{OperationID: in.operationID, RecipientIDs: in.recipients, Message: in.message, Parent: in.parent, KeepReply: in.keepReply}
+	if in.mode == core.RequestDeliveryPassthrough {
+		wire.Mode = in.mode
+	}
 	if in.roomID != nil {
 		kind := "direct"
 		if in.roomRevision != nil {
@@ -319,12 +395,21 @@ func composeDispatchRecipient(r records, intent dispatchIntent, recipient core.I
 	if err != nil {
 		return core.DispatchItem{}, err
 	}
+	mode := intent.mode
+	if mode == "" {
+		mode = core.RequestDeliveryRequest
+	}
 	in := core.PrepareRequest{
 		RequestID: item.RequestID, AttemptID: core.AttemptID(attemptUUID), Kind: intent.kind,
 		Origin: intent.origin, Originator: intent.originator, RoomID: intent.roomID,
 		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient}, Recipient: &recipient,
 		Message: intent.message, ExpiresAtMs: expires, RetentionDays: intent.retentionDays,
-		DeliveryPolicy: &core.RequestDeliveryPolicy{Automatic: true, Kind: core.DigestKindFyi, Mode: core.RequestDeliveryRequest},
+		DeliveryPolicy: &core.RequestDeliveryPolicy{Automatic: true, Kind: core.DigestKindFyi, Mode: mode},
+	}
+	if isPassthroughInput(in) {
+		if err := admitPassthroughInput(r, in); err != nil {
+			return core.DispatchItem{}, err
+		}
 	}
 	attempt, err := prepareAttempt(in, now)
 	if err != nil {
@@ -344,6 +429,12 @@ func composeDispatchRecipient(r records, intent dispatchIntent, recipient core.I
 	if unavailable {
 		item.Acceptance = core.DispatchUnavailable
 		return item, nil
+	}
+	if intent.threadRoot != nil || intent.keepReply {
+		if _, err := r.exec(`UPDATE request_attempts SET thread_root_request_id=?,keep_reply=? WHERE request_id=?`,
+			intent.threadRoot, intent.keepReply, item.RequestID); err != nil {
+			return core.DispatchItem{}, err
+		}
 	}
 	if decision.acceptance == core.DispatchHeld {
 		item.Acceptance = core.DispatchHeld

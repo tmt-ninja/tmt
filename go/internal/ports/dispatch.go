@@ -16,3 +16,8 @@ type DirectDispatcher interface {
 	ReadDispatchReceipt(context.Context, core.DispatchOperationID) (*core.DispatchReceipt, error)
 	DispatchDirect(context.Context, core.DirectDispatchInput) (core.DirectDispatchResult, error)
 }
+
+// DispatchCreator commits a normalized native operation and its immutable receipt.
+type DispatchCreator interface {
+	DispatchCreate(ctx context.Context, input core.DispatchInput, retentionDays uint64) (receipt core.DispatchReceipt, created bool, err error)
+}
