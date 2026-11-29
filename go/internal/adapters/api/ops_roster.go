@@ -47,7 +47,10 @@ type opsRosterStatus struct {
 }
 
 func (s *requestSession) respondOpsStartup(ctx context.Context, request Request, now uint64) (any, *Fault) {
-	if request.Operation != opsRoomsRoster {
+	switch request.Operation {
+	case opsChangesCursor:
+		return s.respondOpsChanges(ctx, request)
+	case opsUserIdentity, opsUserPerson:
 		return s.respondOpsPerson(ctx, request, now)
 	}
 	var input opsRosterInput

@@ -573,15 +573,22 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestOpsRosterProjectsEffectiveMembersAndLiteralPrefix`.
     `TestOpsRosterRejectsInvalidInputBeforeOpeningStorage` pins the
     `api.rs` roster decoder. Five private main/nativecompat wire cases matched
-    exit status and JSON after normalizing fixture UUIDs. A diagnostic relay of the
-    unscoped Go run also observed `user.identity` and `changes.cursor`
-    refusals. Add those and the configured-person read `user.person` for
-    actor selection and refresh. Ops already handles a missing change cursor
-    as an older Core, so the cursor refusal alone does not explain the blank
-    view. The Go person operations now compose the existing CLI settings
-    loader and preserve the real-UID name fallback. The paired person wire
-    checks cover config-first failure, read-only null, first creation, repeat,
-    configured-person readback and the real-UID fallback. `config show`, `storage.root` and NDJSON session transport answered.
+    exit status and JSON after normalizing fixture UUIDs. Go composes the CLI
+    settings loader for `user.identity` and `user.person`. Paired wire checks
+    cover config-first failure, read-only null, first creation, repeat,
+    configured-person readback and the real-UID fallback. `changes.cursor`
+    reads usage first, then the general change cursor, on the same SQLite
+    connection. `TestOpsChangeCursorExposesBothCountersWithoutWriting` and
+    `TestOpsChangeCursorRejectsInvalidInputBeforeStorage` map the native
+    stable-read and strict empty-input assertions. `config show`,
+    `storage.root` and NDJSON session transport answered.
+    With all four startup endpoints wired, the private paired scoped and
+    unscoped board runs rendered the fixture roster, Digest and Orchestration,
+    then quit with status 0 on both CLIs. The first stable checklist difference
+    is `0 todo` on Rust versus `— todo` on Go. The same
+    `references.resolve` request found the exact room and worker UUIDs on
+    Rust and returned `API_INPUT_INVALID` on Go. Ops checklist admission
+    requires this read to establish a count.
   - **People and workspace API.** Missing `rooms.write`, `rooms.retire`,
     `identity.meta.apply`, `identity.rename`, `identity.stop`,
     `identity.remove`, `identities.status` and `references.resolve` affect
