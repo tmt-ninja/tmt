@@ -20,9 +20,12 @@ func TestMemberPeerHandshakePreservesPipelinedControl(t *testing.T) {
 	if _, err := client.socket.Write(append(hello.Encode(), inspect.Encode()...)); err != nil {
 		t.Fatal(err)
 	}
-	peer, err := acceptMemberPeer(server, time.Now(), size, false)
+	peer, err := newMemberPeer(server, time.Now(), false)
 	if err != nil || peer == nil {
 		t.Fatalf("accept: %v, %v", peer, err)
+	}
+	if err := peer.send(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerWelcome, Version: ptyprotocol.Version, Size: size}); err != nil {
+		t.Fatal(err)
 	}
 	welcome, err := client.receive()
 	if err != nil || welcome.Tag != ptyprotocol.ServerWelcome || welcome.Version != ptyprotocol.Version || welcome.Size != size {
@@ -55,7 +58,7 @@ func TestMemberPeerRefusesInvalidHandshake(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			peer, err := acceptMemberPeer(server, time.Now().Add(-test.age), ptyprotocol.Size{Cols: 80, Rows: 24}, test.full)
+			peer, err := newMemberPeer(server, time.Now().Add(-test.age), test.full)
 			if peer != nil || err != nil {
 				t.Fatalf("accept: %v, %v", peer, err)
 			}

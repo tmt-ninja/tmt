@@ -139,6 +139,9 @@ func (s *memberSocket) close() error {
 	var listenerErr, lockErr error
 	if s.listener != nil {
 		listenerErr = s.listener.Close()
+		if errors.Is(listenerErr, net.ErrClosed) {
+			listenerErr = nil
+		}
 	}
 	socketErr := removeMemberEntry(s.dir, s.socketName, s.socketInfo)
 	lockPathErr := removeMemberEntry(s.dir, s.lockName, s.lockInfo)

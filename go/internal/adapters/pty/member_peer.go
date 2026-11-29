@@ -24,7 +24,7 @@ type memberPeer struct {
 	decoder *ptyprotocol.Decoder
 }
 
-func acceptMemberPeer(socket *net.UnixConn, accepted time.Time, size ptyprotocol.Size, full bool) (*memberPeer, error) {
+func newMemberPeer(socket *net.UnixConn, accepted time.Time, full bool) (*memberPeer, error) {
 	peer := &memberPeer{socket: socket, decoder: ptyprotocol.NewDecoder()}
 	refuse := func(reason ptyprotocol.Refusal) (*memberPeer, error) {
 		return nil, peer.send(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerRefused, Refusal: reason})
@@ -52,9 +52,6 @@ func acceptMemberPeer(socket *net.UnixConn, accepted time.Time, size ptyprotocol
 	if hello.Version != ptyprotocol.Version {
 		return refuse(ptyprotocol.RefusalVersion)
 	}
-	if err := peer.send(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerWelcome, Version: ptyprotocol.Version, Size: size}); err != nil {
-		return nil, err
-	}
 	if err := socket.SetReadDeadline(time.Time{}); err != nil {
 		return nil, err
 	}
@@ -80,10 +77,13 @@ func (p *memberPeer) receive() (ptyprotocol.ClientMessage, error) {
 
 // send is called by the connection's single writer.
 func (p *memberPeer) send(message ptyprotocol.ServerMessage) error {
+	return p.sendFrame(message.Encode())
+}
+
+func (p *memberPeer) sendFrame(data []byte) error {
 	if err := p.socket.SetWriteDeadline(time.Now().Add(memberWriteBudget)); err != nil {
 		return err
 	}
-	data := message.Encode()
 	n, err := p.socket.Write(data)
 	if err == nil && n != len(data) {
 		return io.ErrShortWrite
