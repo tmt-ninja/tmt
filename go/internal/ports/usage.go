@@ -6,6 +6,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
+// UsageChangesReader reads a cursor and its active identity changes together.
+type UsageChangesReader interface {
+	ReadUsageChanges(ctx context.Context, since uint64) (core.UsageChangesPage, error)
+}
+
 // UsageStore reads retained usage evidence. Each result uses one snapshot.
 type UsageStore interface {
 	ConsumptionHistory(context.Context, core.ConsumptionHistoryQuery) (core.ConsumptionHistoryPage, error)

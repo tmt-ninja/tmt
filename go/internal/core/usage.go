@@ -1,5 +1,12 @@
 package core
 
+// UsageChangesPage reports a complete bounded delta at one usage cursor.
+type UsageChangesPage struct {
+	Usage       uint64
+	Reset       bool
+	IdentityIDs []IdentityID
+}
+
 type ConsumptionHistoryQuery struct {
 	IdentityIDs       []IdentityID
 	WindowsMs         []uint64

@@ -11,6 +11,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+const usageCursorSQL = "SELECT value FROM usage_cursor WHERE id=1"
+
 var _ ports.Store = (*Storage)(nil)
 var _ ports.ChangeCursorStore = (*Storage)(nil)
 
@@ -44,7 +46,7 @@ func (s *Storage) ReadChangeCursors(ctx context.Context) (cursor, usage uint64, 
 
 	// Match native api/changes.rs: two reads on the same connection, with
 	// usage first so a later change cursor cannot hide a newer usage stamp.
-	if err := conn.QueryRowContext(ctx, "SELECT value FROM usage_cursor WHERE id=1").Scan(&usage); err != nil {
+	if err := conn.QueryRowContext(ctx, usageCursorSQL).Scan(&usage); err != nil {
 		return 0, 0, fmt.Errorf("read usage cursor: %w", err)
 	}
 	if err := conn.QueryRowContext(ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&cursor); err != nil {

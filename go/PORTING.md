@@ -1340,7 +1340,7 @@ both runtimes after receiving sync was added.
   **Handoff — API v1:** Stdio and typed operations exist in `api/stdio.go` and `api/protocol.go`. Next compare operation-specific admission and when the first storage open fences schema. Blocker: lifecycle delivery and any owner-approved storage seams missing from the operation audit.
 - [ ] Complete Digest consumption limits and changes, and live claim/flush/wake parity and pass the configured paste-enter delay through CLI
   composition.
-  **Handoff — Digest and consumption:** Claims, receiving, and wake exist under `api/digest*.go` and `api/usage.go`. Next agree `consumption.limits` and `consumption.changes` with go-2, then compare live flush and wire configured paste-enter timing. Blocker: any new read port needs lead approval.
+  **Handoff — Digest and consumption:** Claims, receiving, and wake exist under `api/digest*.go` and `api/usage.go`. `ports.UsageChangesReader` is available for the `consumption.changes` API decoder. `TestReadUsageChangesMatchesNativeCursorAndActiveBoundary` maps native `storage/usage_changes.rs` sampler stamps, cursor reset, 32/33 matches and retirement. Next wire the exact consumption projections, compare live flush and add configured paste-enter timing.
   The shared thread-root frame is measured before sealing, with
   the native whole-first-item Stop bound. The retained and ID-only lines and
   one-receipt assertion map to `storage/digest_hook.rs` in the Rust adapter.
