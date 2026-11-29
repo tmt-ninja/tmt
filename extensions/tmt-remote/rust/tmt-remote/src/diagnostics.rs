@@ -327,7 +327,8 @@ impl Diagnostics {
     }
 
     fn record_door(&self, event: DoorEvent) {
-        if let Ok(mut door) = self.door.lock() {
+        // Diagnostics must not block a tunnel on a concurrent export.
+        if let Ok(mut door) = self.door.try_lock() {
             if door.len() == EVENT_LIMIT {
                 door.pop_front();
             }
@@ -404,6 +405,14 @@ mod tests {
         assert!(report["pongAgeMs"].is_u64());
         assert_eq!(report["closePeer"], "browser");
         assert_eq!(report["closeCode"], 1000);
+    }
+
+    #[test]
+    fn an_export_does_not_block_the_tunnel_observer() {
+        let diagnostics = Diagnostics::default();
+        let export = diagnostics.door.lock().unwrap();
+        diagnostics.closed(TunnelEnd::Idle, TunnelTrace::new(&[], 0, 0));
+        assert!(export.is_empty());
     }
 
     #[test]

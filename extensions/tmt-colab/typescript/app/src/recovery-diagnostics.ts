@@ -11,13 +11,12 @@ type Event =
 
 const EVENT_LIMIT = 50;
 const WINDOW_MS = 24 * 60 * 60 * 1000;
+const REPORT_DELAY_MS = 250;
 const REPORT_TIMEOUT_MS = 3000;
 
 /** One recent trace per tab. Only fixed categories and numbers enter it. */
 class RecoveryDiagnostics {
   #events: Event[] = [];
-  #reporting = false;
-  #pending: URL | undefined;
 
   #record(event: Event) {
     this.#events.push(event);
@@ -52,39 +51,28 @@ class RecoveryDiagnostics {
     this.#record({ event: 'phase', phase, elapsedMs, atMs: Date.now() });
   }
 
-  /** A best-effort report to this tab's own paired loopback door. There is no remote export. */
-  report(mount: URL) {
+  /** Only a recovered, painted view queues a report. The delay batches late attachment readiness. */
+  reportAfterReady(mount: URL, stillReady: () => boolean) {
     if (
       !['127.0.0.1', 'localhost', '[::1]'].includes(mount.hostname) ||
       mount.origin !== globalThis.location?.origin ||
       !/^\/r\/[a-z2-7]{16}\/x\/colab\/$/.test(mount.pathname)
     )
       return;
-    this.#pending = new URL('../-/diagnostics', mount);
-    if (!this.#reporting) void this.#report();
-  }
-
-  async #report() {
-    this.#reporting = true;
-    try {
-      while (this.#pending) {
-        const url = this.#pending;
-        this.#pending = undefined;
-        const cutoff = Date.now() - WINDOW_MS;
-        const report = this.#events.filter((event) => event.atMs >= cutoff);
-        if (report.length === 0) continue;
-        await fetch(url, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(report),
-          signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
-          credentials: 'same-origin',
-          redirect: 'error',
-        }).catch(() => {});
-      }
-    } finally {
-      this.#reporting = false;
-    }
+    setTimeout(() => {
+      if (!stillReady()) return;
+      const cutoff = Date.now() - WINDOW_MS;
+      const report = this.#events.filter((event) => event.atMs >= cutoff);
+      if (report.length === 0) return;
+      void fetch(new URL('../-/diagnostics', mount), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(report),
+        signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
+        credentials: 'same-origin',
+        redirect: 'error',
+      }).catch(() => {});
+    }, REPORT_DELAY_MS);
   }
 }
 

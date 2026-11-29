@@ -288,7 +288,6 @@ export class Connection {
         (event) => {
           if (this.#intentionalClose) return;
           recoveryDiagnostics.drop(event.code);
-          recoveryDiagnostics.report(mount);
         },
         { once: true },
       );

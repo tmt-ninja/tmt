@@ -537,19 +537,24 @@ export class Live implements PageBinding {
     if (this.#attachmentsReady() && !open.attachmentsTimed) {
       open.attachmentsTimed = true;
       recoveryDiagnostics.phase('attachments-ready', open.started);
-      if (open.paintScheduled) recoveryDiagnostics.report(this.mount);
     }
     if (drop === undefined || open.paintScheduled) return;
     open.paintScheduled = true;
     recoveryDiagnostics.phase('reconnect', drop);
-    recoveryDiagnostics.report(this.mount);
     // The second frame callback is after the first paint opportunity for the committed view.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         if (!this.#owns(open) || this.#dropStarted !== drop || this.#error) return;
         recoveryDiagnostics.phase('first-paint', open.started);
-        recoveryDiagnostics.report(this.mount);
         this.#dropStarted = undefined;
+        recoveryDiagnostics.reportAfterReady(
+          this.mount,
+          () =>
+            this.#owns(open) &&
+            this.#dropStarted === undefined &&
+            !this.#error &&
+            !!open.connection?.active,
+        );
       }),
     );
   }
@@ -861,7 +866,6 @@ export class Live implements PageBinding {
     if (this.#diagnostics) {
       this.#dropStarted ??= performance.now();
       recoveryDiagnostics.failure(classify(error));
-      recoveryDiagnostics.report(this.mount);
     }
     this.#progress = null;
     this.#progressReads.invalidate();

@@ -2100,7 +2100,8 @@ observed extension Ping and browser Pong frames. The observer never affects forw
 never retains close reason text, application payloads, URLs, identifiers or credentials.
 
 The trusted Colab tab keeps up to 50 recent fixed-category drop and recovery observations.
-It may report the current window through a bounded JSON POST to `/r/<prefix>/x/-/diagnostics`
+Once a recovered view has had a chance to paint, the tab schedules one best-effort report
+in a later task. It reports the current window through a bounded JSON POST to `/r/<prefix>/x/-/diagnostics`
 on its own loopback origin. The door requires the exact Origin and a current owner-device
 session, accepts at most 8 KiB and 50 typed events, and replaces the previous tab report on
 success (204 with no body). Reporting does not extend the session’s idle lifetime. There is no
