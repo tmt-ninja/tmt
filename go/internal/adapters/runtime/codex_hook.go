@@ -1,0 +1,73 @@
+//go:build darwin || linux
+
+package runtime
+
+import (
+	"context"
+	"math"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+)
+
+// ProveEmbeddedCodexHook verifies a callback inside the exact managed
+// foreground. Callers supply the captured owner and a fresh pane probe.
+// Shared app-server callbacks require separate channel enrollment evidence.
+func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Identity, binding core.Binding,
+	probe core.EndpointProbe, owner Incarnation, caller int,
+) (Incarnation, error) {
+	if !owner.Valid() || !validPID(caller) || binding.PanePID == 0 || binding.PanePID > math.MaxInt32 {
+		return Incarnation{}, nil
+	}
+	state, pane := core.EvaluateBinding(identity, &binding, probe)
+	if state != core.BindingActive || pane == nil || pane.Incarnation == nil || binding.PaneIncarnation == nil ||
+		*pane.Incarnation != *binding.PaneIncarnation {
+		return Incarnation{}, nil
+	}
+	session := binding.Session
+	switch session.RuntimeState {
+	case "running":
+		if session.PlainProgram != nil || session.Runtime == nil || session.LaunchOwner == nil ||
+			session.LaunchOwner.PID != uint64(owner.PID) || session.LaunchOwner.StartIdentity != owner.Start {
+			return Incarnation{}, nil
+		}
+	case "unknown", "ended":
+		// The writer must still prove the exact persisted launch intent.
+	default:
+		return Incarnation{}, nil
+	}
+	readMain := func() (int, error) {
+		got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,pgid=,tpgid=,comm=")
+		if err != nil || got.ExitCode != 0 {
+			return 0, err
+		}
+		rows := parseProcessRows(got.Stdout, true)
+		return embeddedCodexHookPID(rows, caller, int(binding.PanePID), owner.PID), nil
+	}
+	main, err := readMain()
+	if err != nil || main == 0 || session.RuntimeState == "running" && session.Runtime.PID != uint64(main) {
+		return Incarnation{}, err
+	}
+	live, err := o.Observe(ctx, main)
+	if err != nil || live.State != Alive ||
+		session.RuntimeState == "running" && session.Runtime.StartIdentity != live.Incarnation.Start {
+		return Incarnation{}, err
+	}
+	liveOwner, err := o.Observe(ctx, owner.PID)
+	if err != nil || liveOwner.Match(owner) != Alive {
+		return Incarnation{}, err
+	}
+	confirmed, err := readMain()
+	if err != nil || confirmed != main {
+		return Incarnation{}, err
+	}
+	return live.Incarnation, nil
+}
+
+func embeddedCodexHookPID(rows map[int]processRow, caller, pane, owner int) int {
+	main := findMain(rows, caller, pane, "codex")
+	if main == 0 || main == caller || main == owner ||
+		foregroundProvider(rows, main, pane) != "codex" || !processDescends(rows, main, owner) {
+		return 0
+	}
+	return main
+}
