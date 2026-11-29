@@ -17,6 +17,11 @@ pub(in crate::board) enum Control {
     Now,
     /// A matrix cell: sender row, recipient column.
     Cell(usize, usize),
+    MatrixCell(usize, usize, Option<super::route_matrix::Header>),
+    MatrixExpand,
+    MatrixScope,
+    MatrixRecent,
+    MatrixEdit,
     /// Allow the selected blocked route once.
     Allow,
     /// Personal focus for the selected member: `Some` for one hour, `None` ends it.
@@ -58,6 +63,11 @@ impl App {
         use super::Section;
         use crate::action::OpsUiAction as Ui;
         let focus = self.orchestration.focus();
+        if focus == Section::Talks
+            && let Some(effect) = self.matrix_bound(action)
+        {
+            return Some(effect);
+        }
         let control = match action {
             Ui::Fold | Ui::Expand if focus == Section::Chart => {
                 Control::Bucket(action == Ui::Expand)
@@ -223,18 +233,49 @@ impl App {
             return Effect::None;
         }
         match control {
+            Control::MatrixCell(row, column, header) => {
+                return self.matrix_select(row, column, header);
+            }
+            Control::MatrixExpand => return self.matrix_expand(),
+            Control::MatrixScope => return self.matrix_scopes(),
+            Control::MatrixRecent => {
+                return self.say("Recent messages between this pair are unavailable.");
+            }
+            Control::MatrixEdit => return self.matrix_edit(),
+            Control::Allow if self.orchestration.focus() == super::Section::Talks => {
+                return self.matrix_allow();
+            }
             Control::PlanNew | Control::PlanEdit => {
                 return self.activity_plan_open(matches!(control, Control::PlanNew));
             }
             Control::JobOpen => return self.orchestration_job_message(),
             _ => {}
         }
+        if matches!(control, Control::Resume)
+            && self.orchestration.focus() == super::Section::Talks
+            && (self.orchestration.failure.is_some()
+                || self.orchestration.unavailable
+                || self
+                    .orchestration
+                    .snapshot()
+                    .is_none_or(|s| s.sending.routes.is_none()))
+        {
+            return Effect::Refresh;
+        }
         if let Some(effect) = self.orchestration_action(control) {
             return effect;
         }
+        if matches!(control, Control::Why) {
+            return self.orchestration_open_why();
+        }
         let state = &mut self.orchestration;
         match control {
-            Control::Allow
+            Control::MatrixCell(..)
+            | Control::MatrixExpand
+            | Control::MatrixScope
+            | Control::MatrixRecent
+            | Control::MatrixEdit
+            | Control::Allow
             | Control::Focus(_)
             | Control::Resume
             | Control::JobPause
@@ -245,50 +286,7 @@ impl App {
             | Control::PlanNew
             | Control::PlanEdit
             | Control::JobOpen => {}
-            Control::Why => {
-                // The selected member's decisions; with a matrix cell, those to its recipient.
-                let Some(snapshot) = state.snapshot() else {
-                    return Effect::None;
-                };
-                let find = |id: &Option<String>| {
-                    snapshot
-                        .document
-                        .members
-                        .iter()
-                        .find(|m| Some(&m.identity_id) == id.as_ref())
-                };
-                let Some(who) = find(&state.selected) else {
-                    return Effect::None;
-                };
-                let cell = state.focus() == super::Section::Talks
-                    || (snapshot.sending.routes.is_some()
-                        && !state.plans
-                        && state.focus() == super::Section::Routes);
-                // On a cell, what Core records on delivery belongs to the recipient: its page
-                // first, and `a` reads the sender's.
-                let why = match find(&state.target)
-                    .filter(|to| cell && to.identity_id != who.identity_id)
-                {
-                    Some(to) => super::why::Why::new(
-                        to.identity_id.clone(),
-                        to.name.clone(),
-                        Some((who.name.clone(), to.name.clone())),
-                        Some((who.identity_id.clone(), who.name.clone())),
-                    ),
-                    None => {
-                        super::why::Why::new(who.identity_id.clone(), who.name.clone(), None, None)
-                    }
-                };
-                let why = if state.focus() == super::Section::Talks {
-                    why.for_pair()
-                } else {
-                    why
-                };
-                let effect = super::why::read(&why, None);
-                state.why = Some(std::cell::RefCell::new(why));
-                self.invalidate_frame_geometry();
-                return effect;
-            }
+            Control::Why => {}
             Control::PlanOnly => {
                 if state.plans {
                     if state.plan_selection.is_none() {
@@ -329,7 +327,12 @@ impl App {
                     index.saturating_sub(1)
                 };
             }
-            Control::SelectSection(section) => state.section = section,
+            Control::SelectSection(section) => {
+                state.section = section;
+                if section != super::Section::Talks {
+                    state.matrix.expanded = false;
+                }
+            }
             Control::Section | Control::PreviousSection => {
                 let sections = state.sections();
                 let at = sections
@@ -342,6 +345,9 @@ impl App {
                     1
                 };
                 state.section = sections[(at + step) % sections.len()];
+                if state.section != super::Section::Talks {
+                    state.matrix.expanded = false;
+                }
             }
             Control::Talk(index) => {
                 let pair = state
@@ -400,6 +406,59 @@ impl App {
         }
         self.invalidate_frame_geometry();
         Effect::None
+    }
+    fn orchestration_open_why(&mut self) -> Effect {
+        let state = &self.orchestration;
+        // The selected member's decisions; with a matrix cell, those to its recipient.
+        let Some(snapshot) = state.snapshot() else {
+            return Effect::None;
+        };
+        let find = |id: &Option<String>| {
+            snapshot
+                .document
+                .members
+                .iter()
+                .find(|m| Some(&m.identity_id) == id.as_ref())
+        };
+        let (who, target) = if state.focus() == super::Section::Talks {
+            let Some((from, to)) = super::route_matrix::selected(self) else {
+                return Effect::None;
+            };
+            if state.matrix.header == Some(super::route_matrix::Header::Recipient) {
+                (Some(to), None)
+            } else {
+                (Some(from), state.matrix.header.is_none().then_some(to))
+            }
+        } else {
+            (find(&state.selected), find(&state.target))
+        };
+        let Some(who) = who else {
+            return Effect::None;
+        };
+        let cell = state.focus() == super::Section::Talks
+            || (snapshot.sending.routes.is_some()
+                && !state.plans
+                && state.focus() == super::Section::Routes);
+        // On a cell, what Core records on delivery belongs to the recipient: its page
+        // first, and `a` reads the sender's.
+        let why = match target.filter(|to| cell && to.identity_id != who.identity_id) {
+            Some(to) => super::why::Why::new(
+                to.identity_id.clone(),
+                to.name.clone(),
+                Some((who.name.clone(), to.name.clone())),
+                Some((who.identity_id.clone(), who.name.clone())),
+            ),
+            None => super::why::Why::new(who.identity_id.clone(), who.name.clone(), None, None),
+        };
+        let why = if state.focus() == super::Section::Talks && target.is_some() {
+            why.for_pair()
+        } else {
+            why
+        };
+        let effect = super::why::read(&why, None);
+        self.orchestration.why = Some(std::cell::RefCell::new(why));
+        self.invalidate_frame_geometry();
+        return effect;
     }
     /// Enter on the selected job opens its full stored message.
     fn orchestration_job_message(&self) -> Effect {
@@ -635,7 +694,14 @@ impl App {
                 }
             }
             Control::Resume => {
-                let (a, b) = (member(&state.selected)?, member(&state.target)?);
+                let (a, b) = if state.focus() == super::Section::Talks {
+                    if state.matrix.header.is_some() || !state.follow_now {
+                        return Some(Err("Select a current route to release messages.".into()));
+                    }
+                    super::route_matrix::selected(self)?
+                } else {
+                    (member(&state.selected)?, member(&state.target)?)
+                };
                 let held = snapshot
                     .sending
                     .pair(&a.identity_id, &b.identity_id)

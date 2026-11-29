@@ -1160,9 +1160,8 @@ ordinary deliveries; owner and urgent messages can still interrupt.
 
 `2` opens **Activity**. The saved-token estimate and allowance span the top,
 followed by Agents by usage, Rules, the selected agent's effective settings,
-and Talks and Jobs. At 200 columns or more, Agents, Rules and settings, and
-Talks and Jobs have three columns. At 120–199 the board uses two columns;
-below 120 it stacks them. Tab and Shift+Tab move between sections. In the
+and the route matrix with Jobs. At 200 columns or more these use three columns. At 120–199 the board uses two columns;
+below 120 it stacks them. Tab advances sections and Shift+Tab goes back. In the
 chart, ←→ selects a bucket. The Range control selects 1d, 7d or 30d.
 
 Rules shows active and inactive plans, personal focus and Base. The effective
@@ -1171,8 +1170,15 @@ Core reports. In Rules, `n` creates, Enter edits and Space toggles a plan.
 The editor can preview Save or Delete. The board applies only the exact Core
 preview you confirm. A conflict keeps the draft so you can reload and preview
 again. `f` focuses the selected member for an hour, `F` ends focus, and `w`
-opens **Why** for the selected member or talk pair. In Talks, `r` releases the
-selected held pair after confirmation.
+opens **Why** for the selected member or pair.
+
+In the route matrix, arrows select a route or header, `s` switches squad or
+Leads, and `x` expands or closes the matrix. Below 100 columns, ←→ switches
+sender. Tab switches Rules and Traffic. Limits count both directions together
+from Core's window start. A directional count is unavailable when Core only
+provides the total. `a` previews a temporary allowance for a restricted
+direction and `r` previews releasing a held pair. Enter edits the deciding plan
+when it has one. When routes are unavailable, `r` retries the read.
 
 Jobs uses the existing cron actions. Enter shows the selected job's message,
 `p` pauses or resumes it, `x` runs it once, and `e` edits an Ops job. A job

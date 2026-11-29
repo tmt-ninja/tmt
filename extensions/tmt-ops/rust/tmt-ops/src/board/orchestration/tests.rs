@@ -1230,9 +1230,48 @@ fn a_confirm_too_tall_for_the_terminal_offers_only_cancel_and_asks_for_room() {
     );
 }
 
+#[test]
+fn activity_matrix_uses_one_limit_for_both_directions_and_keeps_header_navigation() {
+    use super::route_matrix::{Header, actions};
+    use crate::action::OpsUiAction as Ui;
+    use crate::board::app::Effect;
+    use crate::look::Look;
+
+    let mut app = captures::route_case("activity-matrix-held", Look::default(), 160);
+    let (from, to) = super::route_matrix::selected(&app).unwrap();
+    let snapshot = app.orchestration.snapshot().unwrap();
+    for (a, b) in [(from, to), (to, from)] {
+        let pair = snapshot
+            .sending
+            .pair(&a.identity_id, &b.identity_id)
+            .unwrap();
+        assert_eq!((pair.count, pair.limit, pair.held), (20, Some(20), true));
+    }
+    assert_eq!(actions(&app), (false, true));
+    assert!(matches!(
+        app.orchestration_bound(Ui::ReleaseHeld),
+        Some(Effect::Orchestration(_))
+    ));
+    app.orchestration_bound(Ui::OrchestrationSection);
+    assert!(app.orchestration.matrix.traffic);
+    for _ in 0..3 {
+        app.orchestration_bound(Ui::Fold);
+    }
+    assert_eq!(app.orchestration.matrix.header, Some(Header::Sender));
+    assert_eq!(actions(&app), (false, false));
+
+    let mut failed = captures::route_case("activity-matrix-unavailable", Look::default(), 160);
+    assert_eq!(actions(&failed), (false, false));
+    assert_eq!(
+        failed.orchestration_bound(Ui::ReleaseHeld),
+        Some(Effect::Refresh)
+    );
+}
+
 /// HOME oracle scenes of the Orchestration tab (#5890 review): its own states, painted from the
 /// same handwritten public wire facts as the tests above.
 pub(in crate::board) mod captures {
+    use super::super::super::app::App;
     use super::super::write::{Completed, Step, Task};
     use super::*;
     pub(in crate::board) const SCENES: &[&str] = &[
@@ -1466,6 +1505,123 @@ pub(in crate::board) mod captures {
                  "members":[],"enabled":false,"priority":5}));
         }
         Ok(value)
+    }
+    pub(in crate::board) const ROUTE_SCENES: &[&str] = &[
+        "activity-matrix",
+        "activity-matrix-restricted",
+        "activity-matrix-allow",
+        "activity-matrix-granted",
+        "activity-matrix-held",
+        "activity-matrix-traffic",
+        "activity-matrix-layer",
+        "activity-matrix-plan-preview",
+        "activity-matrix-header",
+        "activity-matrix-digest-off",
+        "activity-matrix-loading",
+        "activity-matrix-unavailable",
+        "activity-matrix-single",
+        "activity-matrix-large",
+        "activity-matrix-leads",
+        "activity-matrix-allowed",
+        "activity-matrix-limit",
+        "activity-matrix-conflict",
+    ];
+
+    pub(in crate::board) fn route_case(scene: &str, look: crate::look::Look, width: u16) -> App {
+        use super::super::{
+            Control, Section,
+            route_matrix::{Header, Scope},
+        };
+        let mut app = case("orchestration-loading", look);
+        app.orchestration.section = Section::Talks;
+        app.orchestration.matrix.expanded = width < 200 || scene == "activity-matrix-large";
+        if scene != "activity-matrix-loading" {
+            let read = app.orchestration.read();
+            let observation = read.read_with(|op, input| {
+                let view = input["view"].as_str().unwrap_or_default().to_owned();
+                let mut value = roster_api(op, input)?;
+                if view == "overview" && scene == "activity-matrix-single" {
+                    value["members"].as_array_mut().unwrap().truncate(1);
+                }
+                if view == "talks" {
+                    value["leads"] = json!([
+                        {"identityId":roster_id(0),"name":ROSTER[0].0,"retired":false},
+                        {"identityId":roster_id(3),"name":ROSTER[3].0,"retired":false},
+                    ]);
+                }
+                Ok(value)
+            });
+            app.orchestration.apply(read, observation);
+        }
+        let position = |name| {
+            ROSTER
+                .iter()
+                .position(|(member, _)| *member == name)
+                .unwrap()
+        };
+        let (from, to) = match scene {
+            "activity-matrix-restricted" | "activity-matrix-allow" => ("night-1", "remote-4"),
+            "activity-matrix-granted" | "activity-matrix-allowed" => ("night-1", "gui-1"),
+            "activity-matrix-held" | "activity-matrix-limit" => (ROSTER[1].0, ROSTER[2].0),
+            _ => (ROSTER[0].0, ROSTER[1].0),
+        };
+        app.orchestration.selected = Some(roster_id(position(from)));
+        app.orchestration.target = Some(roster_id(position(to)));
+        match scene {
+            "activity-matrix-allow" => {
+                crate::status::with_now_ms(WED_23, || app.orchestration_control(Control::Allow));
+            }
+            "activity-matrix-traffic" => app.orchestration.matrix.traffic = true,
+            "activity-matrix-header" => app.orchestration.matrix.header = Some(Header::Recipient),
+            "activity-matrix-digest-off" => {
+                app.labels = crate::labels::Supplied::from_document(
+                    "digest",
+                    &json!({
+                        "version":1,"observedAtMs":WED_23,"members":[],
+                        "global":{"enabled":false,"default":"auto","text":"Digest: off"}
+                    }),
+                    false,
+                );
+            }
+            "activity-matrix-unavailable" => {
+                let read = app.orchestration.read();
+                app.orchestration
+                    .apply(read, Observation::Failed("Core unavailable.".into()));
+            }
+            "activity-matrix-large" => {
+                let read = app.orchestration.read();
+                if let Observation::Ready(mut value) = read.read_with(roster_api) {
+                    let template = value.document.members[0].clone();
+                    for index in 0..40 {
+                        let mut member = template.clone();
+                        member.identity_id = roster_id(80 + index);
+                        member.name = format!("agent-{index:02}");
+                        value.document.members.push(member);
+                    }
+                    app.orchestration.apply(read, Observation::Ready(value));
+                    app.orchestration.target = Some(roster_id(117));
+                }
+            }
+            "activity-matrix-leads" => {
+                app.matrix_pick(Scope::Leads);
+            }
+            "activity-matrix-layer" => app.orchestration.plan_selection = Some(NIGHT.into()),
+            "activity-matrix-plan-preview" => {
+                app.confirm = super::super::plan_form::preview_case(look).confirm;
+            }
+            "activity-matrix-allowed" => {
+                app.set_notice(Some("Route allowed until 06:00.".into()), false)
+            }
+            "activity-matrix-limit" => {
+                app.set_notice(Some("Pair limit reached · r release".into()), false)
+            }
+            "activity-matrix-conflict" => app.set_notice(
+                Some("Rules changed · review a fresh preview.".into()),
+                false,
+            ),
+            _ => {}
+        }
+        app
     }
     pub(in crate::board) fn case(
         scene: &str,

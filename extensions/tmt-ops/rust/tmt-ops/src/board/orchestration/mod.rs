@@ -3,6 +3,7 @@ mod input;
 mod load;
 mod model;
 pub(super) mod plan_form;
+pub(in crate::board) mod route_matrix;
 pub(super) mod surface;
 #[cfg(test)]
 pub(in crate::board) mod tests;
@@ -36,6 +37,7 @@ pub(in crate::board) struct State {
     pub selected: Option<String>,
     /// The matrix column: the recipient of the selected route.
     pub target: Option<String>,
+    pub matrix: route_matrix::Selection,
     /// The last journal read, for the member it was read for.
     /// The Why dialog, while open.
     pub form: Option<Box<plan_form::Form>>,
@@ -104,6 +106,7 @@ impl Default for State {
             follow_now: true,
             selected: None,
             target: None,
+            matrix: Default::default(),
             why: None,
             form: None,
             job_text: None,
@@ -127,6 +130,7 @@ impl State {
         Read {
             query: self.query.clone(),
             cursor: self.cursor,
+            follow_now: self.follow_now,
         }
     }
     pub fn observe_cursor(&mut self, cursor: Option<u64>) {
@@ -183,26 +187,19 @@ impl State {
         let id = self.plan_selection.as_ref()?;
         self.snapshot()?.plan_rows.iter().find(|p| &p.id == id)
     }
-    /// The sections Tab moves through: Talks and Jobs only when Core reports them.
+    /// The matrix stays reachable while loading or when Core cannot supply routes.
     pub fn sections(&self) -> Vec<Section> {
         let mut sections = vec![
             Section::Chart,
             Section::Usage,
             Section::Routes,
             Section::Effective,
+            Section::Talks,
         ];
-        let Some(snapshot) = self.snapshot() else {
-            return sections;
-        };
-        if snapshot
-            .sending
-            .talks
-            .as_ref()
-            .is_some_and(|t| !t.is_empty())
+        if self
+            .snapshot()
+            .is_some_and(|s| !matches!(s.jobs, model::Jobs::Unavailable))
         {
-            sections.push(Section::Talks);
-        }
-        if !matches!(snapshot.jobs, model::Jobs::Unavailable) {
             sections.push(Section::Jobs);
         }
         sections

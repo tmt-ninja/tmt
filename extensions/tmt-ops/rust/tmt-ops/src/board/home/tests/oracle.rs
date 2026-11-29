@@ -1568,6 +1568,31 @@ fn activity_frames(styles: &mut Styles) -> Vec<Value> {
     frames
 }
 
+#[inline(never)]
+fn activity_matrix_frames(styles: &mut Styles) -> Vec<Value> {
+    use crate::board::orchestration::tests::captures::{ROUTE_SCENES, route_case};
+    let (look_name, look) = looks()[0];
+    let mut frames = Vec::new();
+    for &scene in ROUTE_SCENES {
+        for width in [240, 160, 100] {
+            let app = route_case(scene, look, width);
+            let mut frame = capture_frame(&app, scene, look_name, width, 36, styles);
+            frame["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
+            frames.push(frame);
+        }
+    }
+    let narrow = route_case("activity-matrix-restricted", look, 80);
+    frames.push(capture_frame(
+        &narrow,
+        "activity-matrix-narrow",
+        look_name,
+        80,
+        36,
+        styles,
+    ));
+    frames
+}
+
 /// Keep real route-matrix frames available until Activity has its approved matrix placement.
 #[inline(never)]
 fn retained_matrix_frames(styles: &mut Styles) -> Vec<Value> {
@@ -2057,6 +2082,7 @@ macro_rules! oracle_groups {
         $group!(7, 360, skills_picker_frames($styles));
         $group!(7, 32, visibility_frames($styles));
         $group!(7, 108, activity_frames($styles));
+        $group!(7, 55, activity_matrix_frames($styles));
         $group!(7, 96, retained_matrix_frames($styles));
         $group!(7, 12, agents_work_frames($styles));
         $group!(7, 12, opening_frames($styles));

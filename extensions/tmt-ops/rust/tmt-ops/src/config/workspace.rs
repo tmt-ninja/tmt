@@ -383,6 +383,7 @@ pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
             ("o", "digest"),
             ("f", "focus-hour"),
             ("F", "end-focus"),
+            ("a", "allow-once"),
             ("r", "release-held"),
             ("w", "why"),
             ("tab", "orchestration-section"),

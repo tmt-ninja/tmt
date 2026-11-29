@@ -555,10 +555,33 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
         }
         Section::Effective => actions.push((Ui::Why, "w", "why")),
         Section::Talks => {
-            moves.push(("↑↓".into(), "pair".into()));
+            moves.extend([
+                ("↑↓←→".into(), "select".into()),
+                ("s".into(), "squad".into()),
+            ]);
+            actions[0].2 = "Rules/Traffic";
             actions.push((Ui::Why, "w", "why"));
-            if writable && state.selected_pair_is_held() {
+            actions.push((
+                Ui::JobRun,
+                "x",
+                if state.matrix.expanded {
+                    "close"
+                } else {
+                    "expand"
+                },
+            ));
+            let (restricted, held) = crate::board::orchestration::route_matrix::actions(app);
+            if restricted {
+                actions.push((Ui::AllowOnce, "a", "allow once"));
+            }
+            if held {
                 actions.push((Ui::ReleaseHeld, "r", "release"));
+            }
+            if state.failure.is_some()
+                || state.unavailable
+                || state.snapshot().is_some_and(|s| s.sending.routes.is_none())
+            {
+                actions.push((Ui::ReleaseHeld, "r", "retry"));
             }
         }
         Section::Jobs => {

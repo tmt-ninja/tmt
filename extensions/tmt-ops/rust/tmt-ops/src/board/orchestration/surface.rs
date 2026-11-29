@@ -367,6 +367,23 @@ pub(in crate::board) fn paint_activity(frame: &mut Frame, app: &App, rules: Rect
         state.focus() == Section::Routes,
     );
     let rules = Rect::new(rules.x, rules.y + 1, rules.width, rules.height - 1);
+    if !feed.is_empty() {
+        let height = if state.focus() == Section::Talks {
+            feed.height.saturating_sub(3).max(feed.height / 2)
+        } else {
+            feed.height * 2 / 3
+        };
+        let narrow = frame.area().width < 100;
+        super::route_matrix::paint(frame, app, Rect { height, ..feed }, narrow);
+        if let Some(snapshot) = state.snapshot() {
+            job_rows(
+                frame,
+                app,
+                snapshot,
+                Rect::new(feed.x, feed.y + height, feed.width, feed.height - height),
+            );
+        }
+    }
     let Some(snapshot) = state.snapshot() else {
         let message = state.failure.as_deref().unwrap_or(if state.unavailable {
             "Rules unavailable"
@@ -527,38 +544,6 @@ pub(in crate::board) fn paint_activity(frame: &mut Frame, app: &App, rules: Rect
                     .find(|member| Some(&member.identity_id) == state.selected.as_ref())
             });
         effective(frame, app, snapshot, member, details);
-    }
-
-    if feed.is_empty() {
-        return;
-    }
-    let talks_height = snapshot.sending.talks.as_ref().map_or(0, |pairs| {
-        let room = if state.focus() == Section::Talks {
-            feed.height * 2 / 3
-        } else {
-            feed.height / 2
-        };
-        (2 + pairs.len().max(1)).min(usize::from(room)) as u16
-    });
-    if talks_height > 0 {
-        talk_rows(
-            frame,
-            app,
-            snapshot,
-            Rect {
-                height: talks_height,
-                ..feed
-            },
-        );
-    }
-    let jobs = Rect::new(
-        feed.x,
-        feed.y + talks_height,
-        feed.width,
-        feed.height - talks_height,
-    );
-    if !jobs.is_empty() {
-        job_rows(frame, app, snapshot, jobs);
     }
 }
 

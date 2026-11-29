@@ -439,6 +439,7 @@ pub enum Choice {
     OrchestrationApply(Box<serde_json::Value>),
     /// Run an Orchestration task the person confirmed (a job's pause, resume or run now).
     OrchestrationTask(Box<super::orchestration::write::Task>),
+    MatrixScope(super::orchestration::route_matrix::Scope),
     /// A rule between menu groups: painted, never chosen.
     Rule,
     /// The muted line above a menu's rows: painted, never chosen, not counted.
@@ -3472,6 +3473,7 @@ impl App {
                 })
             }
             Choice::OrchestrationTask(task) => Effect::Orchestration(*task),
+            Choice::MatrixScope(scope) => self.matrix_pick(scope),
             Choice::Unavailable(reason) => self.say(reason),
             Choice::CloseTerminal { identity, terminal } => {
                 self.close_terminal_confirmed(&identity, &terminal)

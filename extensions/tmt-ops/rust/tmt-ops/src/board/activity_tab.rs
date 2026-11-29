@@ -60,6 +60,11 @@ fn columns(area: Rect, focus: orchestration::Section) -> Columns {
 }
 
 pub(super) fn render(frame: &mut Frame, app: &App, area: Rect) {
+    if app.orchestration.matrix.expanded {
+        app.orchestration.invalidate();
+        orchestration::route_matrix::paint(frame, app, area, area.width < 100);
+        return;
+    }
     let body = digest_dashboard::paint_activity_summary(frame, app, area);
     let Columns { usage, rules, feed } = columns(body, app.orchestration.focus());
     app.conversation.borrow_mut().area = body;
@@ -186,7 +191,7 @@ mod tests {
         let talks = text
             .iter()
             .enumerate()
-            .find_map(|(y, row)| row.find("Talks this hour").map(|x| (x, y)))
+            .find_map(|(y, row)| row.find("Route matrix").map(|x| (x, y)))
             .unwrap();
         assert_eq!(usage.1, rules.1);
         assert_eq!(rules.1, talks.1);
@@ -196,17 +201,17 @@ mod tests {
         let mut cycle = Vec::new();
         for _ in 0..6 {
             cycle.push(app.orchestration.focus());
-            app.key(key(KeyCode::Tab));
+            app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
         }
         assert_eq!(
             cycle,
             [
                 Section::Routes,
-                Section::Effective,
-                Section::Talks,
-                Section::Jobs,
+                Section::Usage,
                 Section::Chart,
-                Section::Usage
+                Section::Jobs,
+                Section::Talks,
+                Section::Effective
             ]
         );
     }

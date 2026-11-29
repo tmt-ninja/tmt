@@ -1506,6 +1506,11 @@ impl App {
             self.select_right_tab(super::super::shell::RightTab::Talk);
             return self.perform(&Action::parse("talk").expect("factory Talk action"));
         }
+        if self.shell.tab == OpsTab::Activity
+            && let Some(effect) = self.matrix_key(key)
+        {
+            return effect;
+        }
         if let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name)) {
             if self.shell.tab == OpsTab::Activity
                 && action.verb == crate::action::Verb::Ui(OpsUiAction::OrchestrationSection)

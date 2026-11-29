@@ -417,6 +417,7 @@ pub(in crate::board) struct TalkPair {
     pub held: bool,
     pub held_count: u64,
     pub last_at_ms: Option<u64>,
+    pub window_start_ms: Option<u64>,
 }
 impl TalkPair {
     pub(super) fn read(v: &Value) -> Option<Self> {
@@ -443,6 +444,7 @@ impl TalkPair {
             },
             held_count: v["heldCount"].as_u64()?,
             last_at_ms: v["lastAtMs"].as_u64(),
+            window_start_ms: v["windowStartMs"].as_u64(),
         })
     }
 }
@@ -452,6 +454,8 @@ impl TalkPair {
 pub(in crate::board) struct Sending {
     pub routes: Option<BTreeMap<(String, String), Route>>,
     pub talks: Option<Vec<TalkPair>>,
+    pub leads: Option<Vec<String>>,
+    pub talks_truncated: bool,
     /// More members than one bounded matrix read covers.
     pub truncated: bool,
 }
