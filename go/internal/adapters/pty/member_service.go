@@ -19,13 +19,15 @@ const memberInputHighWater = 64 * 1024
 const memberOutputHighWater = 256 * 1024
 
 type memberClient struct {
-	peer    *memberPeer
-	out     chan memberWrite
-	queue   []memberWrite
-	backlog int
-	writing bool
-	resized bool
-	size    ptyprotocol.Size
+	peer         *memberPeer
+	out          chan memberWrite
+	queue        []memberWrite
+	backlog      int
+	writing      bool
+	resized      bool
+	size         ptyprotocol.Size
+	waitLauncher bool
+	waitLaunch   bool
 }
 
 type memberWrite struct {
@@ -44,12 +46,14 @@ type memberRequest struct {
 }
 
 type memberService struct {
-	member  *memberProcess
-	state   memberState
-	size    ptyprotocol.Size
-	screen  *vt100.Parser
-	active  *memberClient
-	clients map[*memberClient]struct{}
+	member            *memberProcess
+	state             memberState
+	size              ptyprotocol.Size
+	screen            *vt100.Parser
+	active            *memberClient
+	clients           map[*memberClient]struct{}
+	launcherListening bool
+	launchReady       bool
 }
 
 func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err error) {
@@ -131,6 +135,9 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 			}
 			if frame.Tag == ptyprotocol.ServerExited {
 				service.state.ended = &frame.Exit
+				for client := range service.clients {
+					client.waitLauncher, client.waitLaunch = false, false
+				}
 				pending = nil
 				_ = m.master.SetWriteDeadline(time.Now())
 			}
@@ -305,8 +312,9 @@ func (s *memberService) handle(request memberRequest, pending *[]byte) {
 	}
 	switch message.Tag {
 	case ptyprotocol.ClientControl:
-		reply := s.control(*message.Control, pending)
-		s.queue(client, ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerControl, Control: &reply})
+		if reply, send := s.launchControl(client, *message.Control, pending); send {
+			s.queueControl(client, reply)
+		}
 	case ptyprotocol.ClientResize:
 		client.resized, client.size, s.active = true, message.Size, client
 		s.resize(message.Size)
