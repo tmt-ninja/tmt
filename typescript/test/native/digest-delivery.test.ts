@@ -20,6 +20,11 @@ async function identity(sandbox: Sandbox, name: string) {
   return JSON.parse(result.stdout).identity.id as string;
 }
 
+const CLOSING =
+  'Submit your response with the command above. Chat output alone does not complete the request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors.';
+const SHARED_CLOSING =
+  'Submit each response with the reply command in its own item above. Chat output alone does not complete a request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors.';
+
 describe('native Digest held delivery and checklist seam', () => {
   it('advertises only digest operations and rejects the retired feature names without creating state', async () => {
     await withSandbox(async (sandbox) => {
@@ -724,9 +729,21 @@ describe('native Digest held delivery and checklist seam', () => {
         expect(at, `item ${index} framed as a live delivery`).toBeGreaterThanOrEqual(from);
         from = at + frame.length;
       }
-      expect(
-        text.match(/<\/tmt-reply>\nSubmit your response with the command above\./g)
-      ).toHaveLength(3);
+      // Each item keeps its own reply block; the closing guidance is stated once (#6967).
+      expect(text.match(/<\/tmt-reply>\n/g)).toHaveLength(3);
+      expect(text).not.toContain('Submit your response with the command above.');
+      expect(text.endsWith(`</tmt-reply>\n\n${SHARED_CLOSING}`)).toBe(true);
+      expect(text.split(SHARED_CLOSING)).toHaveLength(2);
+      // Bytes against the per-item guidance this paste carried before.
+      const before = Buffer.byteLength(
+        text
+          .replace(`\n\n${SHARED_CLOSING}`, '')
+          .replaceAll('</tmt-reply>', `</tmt-reply>\n${CLOSING}`)
+      );
+      const after = Buffer.byteLength(text);
+      expect(before - after).toBe(
+        3 * Buffer.byteLength(`\n${CLOSING}`) - Buffer.byteLength(`\n\n${SHARED_CLOSING}`)
+      );
       const sealed = delivery.page.items as { requestId: string; replyCommand: string }[];
       expect(sealed.map((item) => item.requestId)).toEqual(ids);
       for (const item of sealed) expect(text).toContain(item.replyCommand);

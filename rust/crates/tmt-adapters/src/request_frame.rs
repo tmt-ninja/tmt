@@ -1,11 +1,27 @@
 //! The request as an agent receives it. One owner for live delivery (`talk`) and
 //! Digest, so a batched item reads exactly like a single message.
 
+/// What a single delivery says once after its reply command. The first sentence is
+/// what recipients and the hook fixtures match on.
+pub const CLOSING_GUIDANCE: &str = "Submit your response with the command above. Chat output alone does not complete the request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors.";
+
+/// What a Digest paste says once, after its last item, for every request in it.
+pub const SHARED_CLOSING_GUIDANCE: &str = "Submit each response with the reply command in its own item above. Chat output alone does not complete a request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors.";
+
 /// The message, one grouped reply command with its receipt, and the closing
 /// guidance. The reply is the answer, so a chat shows it once (#4207).
 pub fn framed_request(message: &str, sender: &str, request_id: &str, receipt: &str) -> String {
     format!(
-        "{message}\n\n<tmt-reply from=\"{}\">\ntmt reply {request_id} --receipt {receipt} --message <text>\n</tmt-reply>\nSubmit your response with the command above. Chat output alone does not complete the request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors.",
+        "{}\n{CLOSING_GUIDANCE}",
+        request_with_reply(message, sender, request_id, receipt)
+    )
+}
+
+/// The message and its receipt-bound reply command, without the closing guidance a
+/// Digest paste states once for all of its items (#6967).
+pub fn request_with_reply(message: &str, sender: &str, request_id: &str, receipt: &str) -> String {
+    format!(
+        "{message}\n\n<tmt-reply from=\"{}\">\ntmt reply {request_id} --receipt {receipt} --message <text>\n</tmt-reply>",
         escape_sender_attribute(sender),
     )
 }

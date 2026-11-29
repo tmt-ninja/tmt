@@ -3,7 +3,7 @@
 mod notices;
 pub(crate) use notices::full_reply;
 
-pub(crate) use notices::queued_wake;
+pub(crate) use notices::{INLINE_REQUEST_BYTES, inline_wake, queued_wake};
 
 use crate::{
     host::{ActionError, Host},

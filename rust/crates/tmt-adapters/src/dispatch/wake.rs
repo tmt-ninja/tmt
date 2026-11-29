@@ -60,12 +60,24 @@ fn wake_item(
             delay,
         )
     } else {
-        let message = crate::delivery::queued_wake(
-            input.sender,
-            Some(input.text),
+        // A short request arrives whole with its reply command; a longer one, or one
+        // that can no longer be answered, gets the pointer to the retained request.
+        let message = crate::digest::short_request_text(
+            storage,
             &item.request_id,
-            &item.recipient_id,
-        );
+            crate::delivery::INLINE_REQUEST_BYTES,
+        )
+        .ok()
+        .flatten()
+        .map(|frame| crate::delivery::inline_wake(input.sender, &item.request_id, &frame))
+        .unwrap_or_else(|| {
+            crate::delivery::queued_wake(
+                input.sender,
+                Some(input.text),
+                &item.request_id,
+                &item.recipient_id,
+            )
+        });
         crate::delivery::wake_request(
             storage,
             &item.request_id,

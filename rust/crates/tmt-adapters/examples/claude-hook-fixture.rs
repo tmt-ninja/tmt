@@ -217,7 +217,9 @@ fn main() {
         let mut received = Vec::new();
         for line in std::io::stdin().lock().lines() {
             let line = line.unwrap();
-            let done = line.starts_with("Submit your response with the command above.");
+            // A single delivery and a Digest paste each end with one closing line.
+            let done = line.starts_with(tmt_adapters::request_frame::CLOSING_GUIDANCE)
+                || line.starts_with(tmt_adapters::request_frame::SHARED_CLOSING_GUIDANCE);
             received.push(line);
             if done {
                 break;
