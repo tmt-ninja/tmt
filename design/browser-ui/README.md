@@ -155,10 +155,11 @@ Input autocomplete remains a host-owned listbox. No native select or new font lo
 
 The wide shell remembers whether the rail is expanded. The full rail is 232px wide and owns
 one scroll column. Its brand stays sticky, and Settings follows navigation in normal flow.
-The collapsed rail reuses the same controls as an icon pill when the host's
-`data-shell-content-column` leaves a gutter for the pill and 16px on each side.
-The pill sits below the sticky bar and leaves the content column in place. When the gutter is
-too narrow or the host has no column marker, the bar's first button expands the rail.
+On wide app shells the collapsed rail reuses the same controls as an icon pill below the sticky
+bar. The host marks its leading content edge with `data-shell-content-column`; the value
+`padded` uses the marked element's inner edge. If the natural gutter cannot fit the pill and
+16px on each side, the shell reserves an 80px lane. Centered columns keep their width when they
+fit in the remaining main area. Below the wide breakpoint the top bar opens the drawer.
 Toggling the rail shifts the content with the shared motion token and respects reduced motion.
 The phone menu and drawer keep their own behavior and scroll owner.
 The shell and heading metrics follow the concept website: 232px rail, 45px module
@@ -1012,6 +1013,13 @@ the root graph (`./react`) and reuses its parts rather than copying markup: `Bro
   toolbar's Custom, Light, Dark and Viewer segments in the page's language. A stage with no minimum hugs a phone sheet too (the sheet drops its
   60% bound there); with a minimum it is a device, and its sheet keeps the 60% bound.
   `QuestionBlock` is presentational; Colab pages use `tmt-question` for persistent answers.
+  `ImageBlock`'s viewer (#6969) fills the window (or its mockup stage) less the layer gutter and
+  opens with the image fitted, never enlarged past its own pixels. Its buttons, `+` and `-`,
+  Ctrl+wheel and a trackpad or touch pinch zoom about the pointer; its 1:1 button, `1` or a
+  double-click show the image's own pixels, and `0` or a second double-click fit it again. An
+  image larger than the canvas pans by drag (mouse, pen or one finger), wheel or two-finger
+  scroll and the arrow keys, and never past its edges. At fit, the arrows and a sideways swipe
+  change image and a downward swipe closes it, as Escape does.
 
 The tmt GUI system ports them as `tmt-ui-block-document`, `tmt-ui-block`, `tmt-ui-block-menu`,
 `tmt-ui-heading-block`, `tmt-ui-text-block`, `tmt-ui-list-item`, `tmt-ui-todo`,

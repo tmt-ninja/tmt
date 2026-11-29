@@ -1,14 +1,7 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type TouchEvent,
-  type WheelEvent,
-} from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FileText } from 'lucide-react';
-import { Button, Dialog, DialogContent, DialogTitle, UiTheme } from '../ui/index.js';
+import { Button, Dialog, UiTheme } from '../ui/index.js';
+import { ImageViewer } from './image-viewer.js';
 
 export interface BlockImage {
   src: string;
@@ -54,16 +47,13 @@ export function ImageBlock({
 }: ImageBlockProps) {
   const [index, setIndex] = useState(0);
   const [open, setOpen] = useState(false);
-  const [zoom, setZoom] = useState(1);
+  const [session, setSession] = useState(0);
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const opener = useRef<HTMLButtonElement>(null);
   const openerIndex = useRef(0);
   // Set when the viewer closes: the opener takes focus once the render that reveals it commits.
   const [restoreFocus, setRestoreFocus] = useState(false);
   const list = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{ x: number; y: number; distance?: number; zoom: number } | undefined>(
-    undefined,
-  );
   useEffect(() => {
     setIndex((previous) => Math.max(0, Math.min(previous, images.length - 1)));
     if (images.length === 0) setOpen(false);
@@ -84,71 +74,11 @@ export function ImageBlock({
       item?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   };
-  const changeZoom = (next: number) => setZoom(Math.max(1, Math.min(4, next)));
-  const keys = (event: KeyboardEvent) => {
-    if (event.key === 'ArrowLeft') {
-      event.preventDefault();
-      move(-1);
-    }
-    if (event.key === 'ArrowRight') {
-      event.preventDefault();
-      move(1);
-    }
-    if (event.key === '+' || event.key === '=') {
-      event.preventDefault();
-      changeZoom(zoom + 0.25);
-    }
-    if (event.key === '-') {
-      event.preventDefault();
-      changeZoom(zoom - 0.25);
-    }
-  };
-  const wheel = (event: WheelEvent) => {
-    event.preventDefault();
-    changeZoom(zoom + (event.deltaY < 0 ? 0.25 : -0.25));
-  };
-  const start = (event: TouchEvent) => {
-    const first = event.touches[0];
-    if (!first) return;
-    const second = event.touches[1];
-    gesture.current = {
-      x: first.clientX,
-      y: first.clientY,
-      zoom,
-      ...(second
-        ? { distance: Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY) }
-        : {}),
-    };
-  };
-  const touchMove = (event: TouchEvent) => {
-    const first = event.touches[0],
-      second = event.touches[1],
-      initial = gesture.current;
-    if (first && second && initial?.distance)
-      changeZoom(
-        (initial.zoom *
-          Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY)) /
-          initial.distance,
-      );
-  };
-  const end = (event: TouchEvent) => {
-    const point = event.changedTouches[0],
-      initial = gesture.current;
-    if (!point || !initial || initial.distance) {
-      gesture.current = undefined;
-      return;
-    }
-    const dx = point.clientX - initial.x,
-      dy = point.clientY - initial.y;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) move(dx < 0 ? 1 : -1);
-    else if (dy > 80 && Math.abs(dy) > Math.abs(dx)) setOpen(false);
-    gesture.current = undefined;
-  };
   const show = (at: number, button: HTMLButtonElement) => {
     opener.current = button;
     openerIndex.current = at;
     setIndex(at);
-    setZoom(1);
+    setSession((value) => value + 1);
     setOpen(true);
   };
   return (
@@ -314,109 +244,19 @@ export function ImageBlock({
         ))}
         {variant === 'image' && (
           <Dialog open={open} onOpenChange={setOpen}>
-            <DialogContent
-              className="tmt-block-image-viewer"
-              onKeyDown={keys}
-              onCloseAutoFocus={(event) => {
-                event.preventDefault();
+            {/* A new viewer for each opening, so it starts fitted. */}
+            <ImageViewer
+              key={session}
+              images={images}
+              index={index}
+              failed={failed}
+              onMove={move}
+              onClose={() => setOpen(false)}
+              onCloseAutoFocus={() => {
                 if (layout === 'single') setIndex(openerIndex.current);
                 setRestoreFocus(true);
               }}
-            >
-              <DialogTitle>{current?.caption || current?.alt || 'Image viewer'}</DialogTitle>
-              {current && (
-                <div
-                  className="tmt-block-image-viewer-canvas"
-                  onWheel={wheel}
-                  onTouchStart={start}
-                  onTouchMove={touchMove}
-                  onTouchEnd={end}
-                >
-                  {current.status === 'error' ||
-                  current.status === 'not-found' ||
-                  failed.has(current.src) ? (
-                    <div
-                      className="tmt-block-image-placeholder tmt-block-image-failed"
-                      role="group"
-                      aria-label={current.alt}
-                    >
-                      <span>
-                        {current.status === 'not-found'
-                          ? current.notice || 'File not found'
-                          : '× Failed to load'}
-                      </span>
-                    </div>
-                  ) : (
-                    <img
-                      src={current.src}
-                      alt={current.alt}
-                      style={{ transform: `scale(${zoom})` }}
-                    />
-                  )}
-                </div>
-              )}
-              <div className="tmt-block-image-viewer-controls">
-                {images.length > 1 && (
-                  <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon-xs"
-                      aria-label="Previous image"
-                      disabled={index === 0}
-                      onClick={() => move(-1)}
-                    >
-                      ←
-                    </Button>
-                    <span aria-live="polite">
-                      {index + 1} / {images.length}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon-xs"
-                      aria-label="Next image"
-                      disabled={index >= images.length - 1}
-                      onClick={() => move(1)}
-                    >
-                      →
-                    </Button>
-                  </>
-                )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-xs"
-                  aria-label="Zoom out"
-                  disabled={zoom <= 1}
-                  onClick={() => changeZoom(zoom - 0.25)}
-                >
-                  −
-                </Button>
-                <span>{Math.round(zoom * 100)}%</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-xs"
-                  aria-label="Zoom in"
-                  disabled={zoom >= 4}
-                  onClick={() => changeZoom(zoom + 0.25)}
-                >
-                  +
-                </Button>
-                {current?.src && (
-                  <Button variant="outline" size="xs" asChild>
-                    <a
-                      href={current.src}
-                      download={current.filename || 'image'}
-                      aria-label={`Download ${current.filename || 'image'}`}
-                    >
-                      Download
-                    </a>
-                  </Button>
-                )}
-              </div>
-            </DialogContent>
+            />
           </Dialog>
         )}
       </section>

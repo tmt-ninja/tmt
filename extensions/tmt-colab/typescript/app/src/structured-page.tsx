@@ -2,8 +2,7 @@ import { ticketLinks, type TicketLinks } from './ticket-links.js';
 // The parts draw on the design system's UI layer (buttons, selects, chips), as the router's do.
 import '@tmt/browser-ui/ui.css';
 import type { SectionSummary } from './bootstrap.js';
-import { sectionMark } from './section-view.js';
-import { browserUiClasses as ui } from '@tmt/browser-ui/static';
+import { sectionProgress } from './section-view.js';
 import {
   useCallback,
   useEffect,
@@ -13,7 +12,12 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { BrowserAction, BrowserIconAction, BrowserNotice } from '@tmt/browser-ui/react';
+import {
+  BrowserAction,
+  BrowserIconAction,
+  BrowserNotice,
+  BrowserSegments,
+} from '@tmt/browser-ui/react';
 import { MessageSquare, Plus, TriangleAlert } from 'lucide-react';
 import {
   Block,
@@ -411,9 +415,7 @@ export function StructuredPage(props: StructuredPageProps) {
     };
   }, [focus]);
   if (!props.selectionFocus) focus.applied = undefined;
-  const commentSlots = useRef(
-    new Map<HTMLSpanElement, { block: HTMLElement; markers: Element | null }>(),
-  );
+  const commentSlots = useRef(new Map<HTMLSpanElement, Element | null>());
   const commentObserver = useRef<ResizeObserver>(undefined);
   const observeComment = useCallback((node: HTMLSpanElement | null) => {
     if (!node) return;
@@ -423,33 +425,33 @@ export function StructuredPage(props: StructuredPageProps) {
     if (!block || !column || !canvas) return;
     const markers = block.querySelector(':scope > .structured-annotation-markers');
     const slots = commentSlots.current;
-    slots.set(node, { block, markers });
+    slots.set(node, markers);
     const observer = (commentObserver.current ??= new ResizeObserver(() => {
-      const edge = column.getBoundingClientRect();
       const available = canvas.getBoundingClientRect();
-      const rtl = getComputedStyle(column).direction === 'rtl';
-      // The outer block box can extend 8px beyond the content column's negative margins.
-      const start = rtl ? edge.left - 10 : edge.right + 10;
-      const layout = [...slots].map(([slot, { block, markers }]) => {
-        const box = block.getBoundingClientRect();
-        const marker = markers?.getBoundingClientRect();
-        const width = slot.getBoundingClientRect().width;
-        const left = rtl ? start - width : start;
+      const layout = [...slots].map(([slot, markers]) => {
+        // Where the action stands beside its row, whichever placement it has now: the row's
+        // border box and the slot's width do not change with the inside placement's end padding,
+        // so that placement never feeds back into this decision (#6957).
+        const row = slot.parentElement!.getBoundingClientRect();
+        const { width } = slot.getBoundingClientRect();
+        const left =
+          row.right +
+          (parseFloat(getComputedStyle(slot).getPropertyValue('--colab-comment-gap')) || 0);
         const right = left + width;
+        const marker = markers?.getBoundingClientRect();
         return {
           slot,
-          offset: rtl ? box.right - start : start - box.left,
-          fits:
-            width > 0 &&
+          shown: width > 0,
+          beside:
             left >= available.left &&
             right <= available.right &&
-            (rtl ? right <= box.left : left >= box.right) &&
             (!marker || marker.width === 0 || right <= marker.left || left >= marker.right),
         };
       });
-      for (const { slot, offset, fits } of layout) {
-        slot.style.insetInlineStart = `${offset}px`;
-        slot.toggleAttribute('data-fits', fits);
+      // A gutter too narrow for the action puts it inside its row's end (#6957).
+      for (const { slot, shown, beside } of layout) {
+        slot.toggleAttribute('data-fits', shown);
+        slot.toggleAttribute('data-inside', shown && !beside);
       }
     }));
     observer.observe(column);
@@ -1850,20 +1852,18 @@ function Content({
       );
       const section = rest.sections?.get(block.id);
       if (!section) return heading;
-      const view = sectionMark(section);
-      // The mark and the count sit beside the heading, never in its text or its editor.
+      const view = sectionProgress(section);
+      // The section's progress is one line under the heading (#6953), never in its text or its
+      // editor: its pills, a to-do each, and its count.
       return (
         <div className="structured-section-heading" data-level={headingLevel(block)}>
-          <span
-            className="tmt-ui-state-mark structured-section-mark"
-            data-shape={view.shape}
-            data-tone={view.tone}
-            aria-hidden="true"
-          />
           {heading}
-          <span className={`structured-section-count ${ui.countChip}`} contentEditable={false}>
-            {view.count}
-          </span>
+          <div className="structured-section-progress" contentEditable={false}>
+            {view.pills.length > 0 && <BrowserSegments states={view.pills} />}
+            <span className="structured-section-count" data-tone={view.tone}>
+              {view.count}
+            </span>
+          </div>
         </div>
       );
     }

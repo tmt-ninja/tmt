@@ -3694,6 +3694,16 @@ impl App {
             self.update_mentions();
             return Effect::None;
         }
+        if let Some(input) = self.input.as_mut()
+            && matches!(input.compose, Compose::Talk { .. })
+            && let Some(result) = super::composer::paste_shell(&mut input.text, text)
+        {
+            if let Err(notice) = result {
+                return self.say(notice);
+            }
+            self.update_mentions();
+            return Effect::None;
+        }
         if let Some(effect) = self.drop_files(text) {
             return effect;
         }
@@ -5163,8 +5173,8 @@ impl App {
             self.move_pointer(event);
             return Effect::None;
         }
-        // A lifted membership takes only ↑↓, Enter and Esc.
-        if self.moving.as_ref().is_some_and(|moving| !moving.applying) {
+        // Only the visible lift owns the pointer.
+        if self.moving.as_ref().is_some_and(|moving| moving.lifted()) {
             return Effect::None;
         }
         if let Some(effect) = self.frame_mouse(event) {

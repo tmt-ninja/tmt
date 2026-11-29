@@ -5,7 +5,14 @@ import { expect, test, type Locator } from '@playwright/test';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { recordBlocksResults } from './harness/blocks-results.js';
 import { captureResponsive } from './harness/captures.js';
-import { freePort, openChat, pairedMachine, revokeMachine, run } from './harness/ask.js';
+import {
+  createPage,
+  freePort,
+  openChat,
+  pairedMachine,
+  revokeMachine,
+  run,
+} from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { until } from './harness/process.js';
 import { text } from '../src/strings.js';
@@ -103,29 +110,20 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     await rail.getByRole('button', { name: 'Collapse side menu', exact: true }).press('Enter');
     await expect(rail.getByRole('button', { name: 'Expand side menu', exact: true })).toBeFocused();
     const strip = page.locator('.page-outline-strip');
-    const rings = strip.locator('.page-outline-ring');
-    await expect(rings).toHaveCount(5);
-    await expect(rings.nth(0)).toHaveAttribute('data-current', '');
-    await expect(rings.nth(0).locator('.page-outline-ring-progress')).toHaveAttribute(
-      'stroke-dasharray',
-      `${1 / 3} 1`,
-    );
-    await expect(rings.nth(1)).toHaveAttribute('data-state', 'done');
-    await expect(rings.nth(1).locator('.page-outline-ring-symbol')).toBeVisible();
-    await expect(rings.nth(2)).toHaveAttribute('data-state', 'plain');
-    await expect(rings.nth(2).locator('.page-outline-ring-dot')).toBeVisible();
-    await expect(rings.nth(3).locator('.page-outline-ring-progress')).toHaveAttribute(
-      'stroke-dasharray',
-      `${2 / 3} 1`,
-    );
-    await expect(rings.nth(3).locator('.page-outline-ring-progress')).toHaveCSS(
-      'stroke-width',
-      '2.5px',
-    );
-    await expect(rings.nth(3).locator('svg')).toHaveCSS('width', '20px');
-    await expect(rings.nth(4)).toHaveAttribute('data-state', 'needs-you');
-    await expect(rings.nth(4).locator('svg')).toBeVisible();
-    await expect(rings.nth(4).locator('.page-outline-ring-symbol')).toHaveCount(1);
+    // A short bar per heading, filled to its section's share (#6953): the waiting section in its
+    // tone, a plain heading a thin rule.
+    const bars = strip.locator('.page-outline-bar');
+    await expect(bars).toHaveCount(5);
+    const share = (at: number) =>
+      bars.nth(at).evaluate((node) => node.style.getPropertyValue('--page-outline-share'));
+    await expect(bars.nth(0)).toHaveAttribute('data-current', '');
+    expect(parseFloat(await share(0))).toBeCloseTo(100 / 3, 3);
+    expect(await share(1)).toBe('100%');
+    await expect(bars.nth(2)).toHaveAttribute('data-plain', '');
+    expect(parseFloat(await share(3))).toBeCloseTo(200 / 3, 3);
+    await expect(bars.nth(3)).toHaveCSS('width', '20px');
+    await expect(bars.nth(4)).toHaveAttribute('data-tone', 'waiting');
+    await expect(bars.nth(4)).toBeVisible();
     await strip.hover();
     const list = page.locator('.page-outline-float');
     await expect(list.getByRole('button', { name: /Complete/ })).toBeVisible();
@@ -134,16 +132,69 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     await strip.focus();
     await expect(list).toBeVisible();
     await list.getByRole('button', { name: /Waiting section/ }).press('Enter');
-    await expect(rings.nth(4)).toHaveAttribute('data-current', '');
+    await expect(bars.nth(4)).toHaveAttribute('data-current', '');
     await expect(stage.locator(`[data-block-id="${waiting}"]`)).toBeFocused();
     await expect(list).toBeHidden();
 
     await page.setViewportSize({ width: 1000, height: 900 });
-    await expect(bar.getByRole('button', { name: 'Expand side menu' })).toBeVisible();
-    await expect(rail).toBeHidden();
+    await expect(rail.getByRole('button', { name: 'Expand side menu' })).toBeVisible();
+    await expect(bar.getByRole('button', { name: 'Expand side menu' })).toBeHidden();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(bar.getByRole('button', { name: 'Open navigation' })).toBeVisible();
-    await expect(rings).toHaveCount(0);
+    await expect(bars).toHaveCount(0);
+  });
+});
+
+test('the collapsed pill clears Colab columns on wide routes and keeps the phone drawer', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'collapsed-route-owner');
+    const html = createPage(world, 'HTML reading column', '<h1>Column marker</h1>');
+    const page = await owner.context.newPage();
+    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const shell = page.locator('.tmt-ui-shell[data-rail]');
+    const rail = shell.locator('nav.tmt-ui-rail');
+    const open = shell.locator('.tmt-ui-shell-open');
+    const main = shell.locator('.tmt-ui-shell-main');
+    for (const [route, column, lane] of [
+      [html.path, '.html-shell-column', 80],
+      ['/colab/work', '.work-home-body', 0],
+      ['/colab/work/list', 'section[data-page-list]', 80],
+      ['/colab/templates', '.templates-page', 80],
+      ['/colab/settings', '.colab-settings', 80],
+      ['/design/', '.design-workspace', 80],
+    ] as const) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(new URL(route, door.origin).href);
+      const boundary = main.locator(column);
+      await expect(boundary).toHaveAttribute('data-shell-content-column');
+      await expect(shell).toHaveAttribute('data-rail-pill', '');
+      await expect(open).toBeHidden();
+      await expect(rail.getByRole('button', { name: 'Expand side menu' })).toBeVisible();
+      await expect.poll(async () => (await main.boundingBox())?.x).toBe(lane);
+      const contentStart = await boundary.evaluate(
+        (element) =>
+          element.getBoundingClientRect().left +
+          (element.getAttribute('data-shell-content-column') === 'padded'
+            ? Number.parseFloat(getComputedStyle(element).paddingLeft)
+            : 0),
+      );
+      const pill = (await rail.boundingBox())!;
+      expect(contentStart).toBeGreaterThanOrEqual(pill.x + pill.width + 16);
+      if (route === html.path) {
+        const heading = page
+          .frameLocator('.frame-host iframe')
+          .getByRole('heading', { name: 'Column marker' });
+        await expect(heading).toBeVisible();
+        expect((await heading.boundingBox())!.width).toBe(1280);
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(shell).not.toHaveAttribute('data-rail-pill');
+      await expect(open).toHaveAccessibleName('Open navigation');
+      await expect(open).toBeVisible();
+      await expect(rail).toBeHidden();
+    }
   });
 });
 
@@ -1985,6 +2036,151 @@ test('a comment on a structured block survives reopening', async () => {
   });
 });
 
+for (const width of [1440, 1280]) {
+  for (const collapsed of [false, true]) {
+    test(`the Comment gutter accepts a real pointer crossing at ${width} with the rail ${collapsed ? 'collapsed' : 'expanded'}`, async () => {
+      await withWorld(async (world) => {
+        const door = await startDoor(world, await freePort());
+        const cli = (args: string[], input?: string) =>
+          JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
+        const created = cli([
+          'page',
+          'create',
+          '--title',
+          'Comment pointer crossing',
+          '--structured',
+          '--no-open',
+        ]);
+        const id = crypto.randomUUID();
+        const sentence = 'Review the release checklist.';
+        cli(
+          ['block', 'batch', created.pageId, '--file', '-'],
+          JSON.stringify([
+            {
+              op: 'insert',
+              type: 'heading',
+              id: crypto.randomUUID(),
+              text: 'First heading',
+              props: { level: 2 },
+            },
+            { op: 'insert', type: 'todo', id, text: sentence },
+            {
+              op: 'insert',
+              type: 'todo',
+              id: crypto.randomUUID(),
+              text: 'Update the release notes.',
+            },
+          ]),
+        );
+        const owner = await pairBrowser(world, 'comment-pointer-owner');
+        const page = await owner.context.newPage();
+        // A ResizeObserver loop is reported to the window's error event, never thrown.
+        await page.addInitScript(() => {
+          const loops: string[] = [];
+          (window as unknown as { resizeLoops: string[] }).resizeLoops = loops;
+          addEventListener('error', (event) => {
+            if (/ResizeObserver/.test(event.message)) loops.push(event.message);
+          });
+        });
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        if (collapsed)
+          await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
+        await page.goto(new URL(created.path, door.origin).href);
+        await expect(page.locator('.tmt-ui-shell[data-rail]')).toHaveAttribute(
+          'data-rail',
+          collapsed ? 'collapsed' : 'expanded',
+        );
+        const block = page.locator(`[data-block-id="${id}"]`);
+        const label = block.locator('.tmt-block-todo-text');
+        await expect(label).toContainText(sentence);
+        const origin = await label.evaluate((node, sentence) => {
+          const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+          for (let run = walker.nextNode(); run; run = walker.nextNode()) {
+            if (run.textContent?.trim() !== sentence) continue;
+            const range = document.createRange();
+            range.selectNodeContents(run);
+            const first = range.getClientRects()[0]!;
+            return { x: first.x + Math.min(10, first.width / 2), y: first.y + first.height / 2 };
+          }
+          throw new Error('To-do text has no rendered run');
+        }, sentence);
+        await page.mouse.move(origin.x, origin.y);
+        const action = block.getByRole('button', { name: 'Comment on block', exact: true });
+        const slot = block.locator('.structured-comment-action');
+        await expect(slot).toHaveCSS('opacity', '1');
+        await expect(action).toBeVisible();
+        const target = (await action.boundingBox())!;
+        const row = (await block.boundingBox())!;
+        // Beside an open outline at 1280 the gutter cannot hold the action, so it sits inside its
+        // row's end, which the row keeps free (#6957); elsewhere it stands beside the row.
+        const inside = width === 1280 && !collapsed;
+        if (inside) await expect(slot).toHaveAttribute('data-inside', '');
+        else await expect(slot).not.toHaveAttribute('data-inside');
+        if (inside) {
+          const end = row.x + row.width - target.x - target.width;
+          expect.soft(end, 'Comment button stays inside the row').toBeGreaterThanOrEqual(0);
+          expect.soft(end, 'Comment button keeps to the row end').toBeLessThanOrEqual(16);
+          await expect(block).toHaveCSS('padding-inline-end', '32px');
+        } else {
+          const gap = target.x - row.x - row.width;
+          expect.soft(gap, 'Comment button clears the highlighted row').toBeGreaterThanOrEqual(0);
+          expect
+            .soft(gap, 'Comment button stays beside the highlighted row')
+            .toBeLessThanOrEqual(16);
+        }
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({
+            path: capturePath(`6952-todo-${width}-${collapsed ? 'collapsed' : 'expanded'}.png`),
+          });
+        const destination = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
+        // Sample the last 55 px at pixel resolution so a narrow dead gap cannot be skipped.
+        const approach = destination.x - 55;
+        const approachY =
+          origin.y +
+          (destination.y - origin.y) * ((approach - origin.x) / (destination.x - origin.x));
+        await page.mouse.move(approach, approachY, { steps: 20 });
+        await page.mouse.move(destination.x, destination.y, { steps: 55 });
+        await page.mouse.down();
+        await page.mouse.up();
+        await expect(
+          page.locator('.annotation-popover').getByText('Annotate the block', { exact: true }),
+        ).toBeVisible();
+        if (width !== 1280 || collapsed) return;
+        // The placement never feeds back into its own decision (#6957): from 900 to 1300px the
+        // row goes inside once and back beside once, steady over three frames at every width,
+        // with no ResizeObserver loop.
+        await page.keyboard.press('Escape');
+        const placements: string[] = [];
+        for (let at = 900; at <= 1300; at += 10) {
+          await page.setViewportSize({ width: at, height: 900 });
+          const frames = await slot.evaluate(async (node) => {
+            const seen: string[] = [];
+            for (let frame = 0; frame < 4; frame += 1) {
+              await new Promise(requestAnimationFrame);
+              seen.push(
+                node.hasAttribute('data-fits')
+                  ? node.hasAttribute('data-inside')
+                    ? 'inside'
+                    : 'beside'
+                  : 'none',
+              );
+            }
+            return seen.slice(1);
+          });
+          expect(new Set(frames).size, `steady at ${at}px: ${frames}`).toBe(1);
+          placements.push(frames[0]!);
+        }
+        const runs = placements.filter((value, index) => value !== placements[index - 1]);
+        expect(runs).toEqual(['none', 'inside', 'beside']);
+        expect(
+          await page.evaluate(() => (window as unknown as { resizeLoops: string[] }).resizeLoops),
+        ).toEqual([]);
+      });
+    });
+  }
+}
+
 test('whole-block comments open from the gutter and grip without selecting text', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -2020,6 +2216,8 @@ test('whole-block comments open from the gutter and grip without selecting text'
       ]),
     );
     const page = await browser.context.newPage();
+    // The full-width image needs a clear gutter beside the 1280 px stage.
+    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.goto(new URL(created.path, door.origin).href);
     await expect(page.getByText('Review the release checklist.')).toBeVisible();
@@ -2058,7 +2256,6 @@ test('whole-block comments open from the gutter and grip without selecting text'
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(name), animations: 'disabled' });
     };
-    const gutterPositions: number[] = [];
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
       await page.mouse.move(0, 0);
@@ -2086,12 +2283,7 @@ test('whole-block comments open from the gutter and grip without selecting text'
         }
         const [body, control] = await Promise.all([block(id).boundingBox(), button.boundingBox()]);
         expect(body?.width).toBe(before?.width);
-        expect(control!.x).toBeGreaterThanOrEqual(body!.x + body!.width - 1);
-        gutterPositions.push(control!.x);
-        if (kind === 'table') {
-          const cardSurface = await block(card).locator('[data-slot="card-block"]').boundingBox();
-          expect(control!.x).toBeGreaterThanOrEqual(cardSurface!.x + cardSurface!.width - 1);
-        }
+        expect(control!.x - body!.x - body!.width).toBeCloseTo(10, 0);
         await shot(`6917-${kind}-1440-${colorScheme}.png`);
         if (kind === 'paragraph' && colorScheme === 'light') {
           await button.hover();
@@ -2103,7 +2295,21 @@ test('whole-block comments open from the gutter and grip without selecting text'
         }
       }
     }
-    expect(Math.max(...gutterPositions) - Math.min(...gutterPositions)).toBeLessThan(1);
+    // The full-width block takes the pointer beyond the document edge on its way to the button.
+    await block(image).hover();
+    const [imageBox, imageAction] = await Promise.all([
+      block(image).boundingBox(),
+      action(image).boundingBox(),
+    ]);
+    const crossingY = imageAction!.y + imageAction!.height / 2;
+    const crossingX = imageAction!.x + imageAction!.width / 2;
+    await page.mouse.move(imageBox!.x + imageBox!.width - 20, crossingY);
+    await page.mouse.move(crossingX, crossingY, { steps: 42 });
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
+    await composer.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+    await expect(composer).toHaveCount(0);
     async function send(body: string, id: string, ordinal: number) {
       await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
       await composer.getByRole('combobox', { name: 'Message' }).fill(body);
@@ -3621,21 +3827,21 @@ for (const task of ['heading actions', 'annotation'] as const)
           await expect(row(view, 'Details').locator('.page-outline-section-count')).toHaveText(
             /^Done/,
           );
-          await expect(row(view, 'Details').locator('.page-outline-mark')).toHaveAttribute(
-            'data-shape',
-            'dot',
-          );
+          // Every pill is done (#6953).
+          await expect(
+            row(view, 'Details').locator('.tmt-ui-segments > span:not([data-state="done"])'),
+          ).toHaveCount(0);
           await expect(view.locator('.page-outline-progress')).toContainText('1/2 done');
         }
         await page.getByRole('checkbox', { name: 'Send the summary' }).check();
         for (const view of [page, other]) {
           await expect(row(view, 'Decisions').locator('.page-outline-section-count')).toHaveText(
-            /^1\/1/,
+            'Done',
           );
           await expect(view.locator('.page-outline-progress')).toContainText('2/2 done');
           await expect(
             view.locator('.structured-section-heading').filter({ hasText: 'Decisions' }),
-          ).toContainText('1/1');
+          ).toContainText('Done');
         }
       } else {
         // A heading selected from the outline first: Selection mode does not draw it (#6675).

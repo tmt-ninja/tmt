@@ -88,3 +88,149 @@ test('single layout returns focus to the opened image after navigating the viewe
   await expect(dialog).toHaveCount(0);
   await expect(first).toBeFocused();
 });
+
+// #6969: a wide image opens fitted to the window, shows its own pixels on request and then pans.
+test('a wide image opens fitted, shows 1:1, pans by drag, wheel and keys, and zooms about the pointer', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Geometry is read at rest, not during the dialog's entrance.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const fixture = '/blocks-harness.tsx';
+    (await import(fixture)).mountWideImages();
+  });
+  const open = page.getByRole('button', { name: 'Image 1: open viewer' });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: 'Wide first' });
+  const canvas = dialog.locator('.tmt-block-image-viewer-canvas');
+  const image = dialog.getByAltText('Wide one');
+  await expect(image).toBeVisible();
+  // The viewer takes the window, less the layer gutter (8px a side).
+  const frame = (await dialog.boundingBox())!;
+  expect(frame.width).toBeCloseTo(1280 - 16, 0);
+  expect(frame.height).toBeCloseTo(800 - 16, 0);
+  const area = (await canvas.boundingBox())!;
+  const box = async () => (await image.boundingBox())!;
+  // Fitted: all of it inside the canvas, as wide or as tall as the canvas.
+  const fitted = await box();
+  expect(fitted.x).toBeGreaterThanOrEqual(area.x - 0.5);
+  expect(fitted.y).toBeGreaterThanOrEqual(area.y - 0.5);
+  expect(fitted.x + fitted.width).toBeLessThanOrEqual(area.x + area.width + 0.5);
+  expect(fitted.y + fitted.height).toBeLessThanOrEqual(area.y + area.height + 0.5);
+  expect(
+    Math.min(Math.abs(fitted.width - area.width), Math.abs(fitted.height - area.height)),
+  ).toBeLessThan(1);
+  await expect(dialog.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
+
+  await dialog.getByRole('button', { name: 'Actual size' }).click();
+  await expect(dialog.getByText('100%', { exact: true })).toBeVisible();
+  expect((await box()).width).toBeCloseTo(2400, 0);
+  // A real drag moves the image with the pointer.
+  const start = await box();
+  const middle = { x: area.x + area.width / 2, y: area.y + area.height / 2 };
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.down();
+  await page.mouse.move(middle.x - 300, middle.y - 200, { steps: 6 });
+  await page.mouse.up();
+  const dragged = await box();
+  expect(dragged.x - start.x).toBeCloseTo(-300, 0);
+  expect(dragged.y - start.y).toBeCloseTo(-200, 0);
+  // A wheel or two-finger trackpad scroll pans it too.
+  await page.mouse.wheel(150, 100);
+  await expect.poll(async () => Math.round((await box()).x - dragged.x)).toBe(-150);
+  expect((await box()).y - dragged.y).toBeCloseTo(-100, 0);
+  // While the image is larger than the canvas, an arrow pans it and keeps the image.
+  const keyed = await box();
+  await page.keyboard.press('ArrowLeft');
+  expect((await box()).x - keyed.x).toBeCloseTo(48, 0);
+  await expect(dialog).toBeVisible();
+  // It cannot be dragged off its edge: its left edge stops at the canvas's.
+  await page.mouse.move(middle.x, middle.y);
+  await page.mouse.down();
+  await page.mouse.move(middle.x + 600, middle.y, { steps: 4 });
+  await page.mouse.move(middle.x + 1200, middle.y, { steps: 4 });
+  await page.mouse.up();
+  expect((await box()).x).toBeCloseTo(area.x, 0);
+  // Ctrl+wheel (a trackpad pinch) zooms about the pointer: the pixel under it stays put.
+  const point = { x: area.x + 200, y: area.y + 150 };
+  await page.mouse.move(point.x, point.y);
+  const before = await box();
+  const u = (point.x - before.x) / before.width;
+  const v = (point.y - before.y) / before.height;
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up('Control');
+  await expect.poll(async () => (await box()).width).toBeGreaterThan(before.width * 1.3);
+  const after = await box();
+  expect(after.x + u * after.width).toBeCloseTo(point.x, 0);
+  expect(after.y + v * after.height).toBeCloseTo(point.y, 0);
+  // A double-click fits it again; at fit the arrows change image.
+  await canvas.dblclick();
+  await expect(dialog.getByRole('button', { name: 'Actual size' })).toBeVisible();
+  expect((await box()).width).toBeCloseTo(fitted.width, 0);
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('dialog', { name: 'Wide second' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(open).toBeFocused();
+});
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test('a swipe at fit changes image, a pinch zooms and one finger then pans', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/');
+    await page.evaluate(async () => {
+      const fixture = '/blocks-harness.tsx';
+      (await import(fixture)).mountWideImages();
+    });
+    await page.getByRole('button', { name: 'Image 1: open viewer' }).tap();
+    await expect(page.getByRole('dialog', { name: 'Wide first' })).toBeVisible();
+    const canvas = page.locator('.tmt-block-image-viewer-canvas');
+    const area = (await canvas.boundingBox())!;
+    const c = { x: area.x + area.width / 2, y: area.y + area.height / 2 };
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: string, points: [number, number][]) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type: type as 'touchStart' | 'touchMove' | 'touchEnd',
+        touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+      });
+    const gesture = async (from: [number, number][], to: [number, number][]) => {
+      await touch('touchStart', from);
+      for (let step = 1; step <= 6; step++)
+        await touch(
+          'touchMove',
+          from.map(([x, y], at) => [
+            x + ((to[at]![0] - x) * step) / 6,
+            y + ((to[at]![1] - y) * step) / 6,
+          ]),
+        );
+      await touch('touchEnd', []);
+    };
+    await gesture([[c.x + 90, c.y]], [[c.x - 90, c.y]]);
+    const dialog = page.getByRole('dialog', { name: 'Wide second' });
+    await expect(dialog).toBeVisible();
+    const image = dialog.getByAltText('Wide two');
+    const fit = Number(await canvas.getAttribute('data-scale'));
+    await gesture(
+      [
+        [c.x - 40, c.y],
+        [c.x + 40, c.y],
+      ],
+      [
+        [c.x - 140, c.y],
+        [c.x + 140, c.y],
+      ],
+    );
+    await expect
+      .poll(async () => Number(await canvas.getAttribute('data-scale')))
+      .toBeCloseTo(fit * 3.5, 2);
+    const pinched = (await image.boundingBox())!;
+    await gesture([[c.x, c.y]], [[c.x + 60, c.y + 20]]);
+    const panned = (await image.boundingBox())!;
+    expect(panned.x - pinched.x).toBeCloseTo(60, 0);
+    await expect(dialog).toBeVisible();
+  });
+});

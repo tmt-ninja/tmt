@@ -158,6 +158,8 @@ pub fn execute_with_schema_consent(
         extensions,
     };
     if report.skipped_pinned {
+        // The core block's screen closes before any later output.
+        drop(presentation);
         return finish(
             &report,
             None,
@@ -209,6 +211,9 @@ pub fn execute_with_schema_consent(
             presentation.borrow_mut().settled(warning);
         }
     }
+    // The core block's screen closes before extension blocks or the summary print:
+    // a block left running would otherwise redraw over them.
+    drop(presentation);
     // The activated executable renames the Core database (#2292), on every
     // completed unpinned upgrade; whatever happens there never fails the upgrade.
     let database = failure

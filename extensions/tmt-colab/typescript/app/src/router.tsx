@@ -216,6 +216,7 @@ import { usePanelMode } from './panel-mode.js';
 import { useStructuredDiscussionLayout } from './structured-discussion-layout.js';
 import './panel-layout.css';
 import { useAnnotations } from './use-annotations.js';
+import { useTaskCheckbox } from './use-task-checkbox.js';
 import { usePageRenderer } from './use-page-renderer.js';
 
 /** Controls in the page and above it that the floating actions move above, never over: the cards'
@@ -1172,7 +1173,7 @@ const root = createRootRouteWithContext<AppContext>()({
         />
         <main>
           {listFailure ? (
-            <section className="home tmt-ui-page" data-page-list>
+            <section className="home tmt-ui-page" data-page-list data-shell-content-column="padded">
               <ColdPageList theme={theme} canCreate>
                 <PageListError onRetry={() => void router.invalidate()} />
               </ColdPageList>
@@ -1256,7 +1257,7 @@ function HomePending() {
   }, [opening]);
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   return (
-    <section className="home tmt-ui-page" data-page-list>
+    <section className="home tmt-ui-page" data-page-list data-shell-content-column="padded">
       <AppHeader workView={workView} remote={{}} />
       <ColdPageList theme={theme}>
         <PageListLoading />
@@ -2814,6 +2815,7 @@ function OpenPage({
     const source = workBundleSource(transport, space, (id) => routing.pageHref(id));
     return gateWorkBundleSource(source, admitted);
   }, [transport, space, routing, view.ownerOnlyWorkBundle]);
+  const taskCheckbox = useTaskCheckbox(view, snapshot.binding);
   const {
     resolved: frameResolved,
     anchorsChecked: frameAnchorsChecked,
@@ -2847,6 +2849,7 @@ function OpenPage({
     pageView: pageViewSource,
     workBundle: workSource,
     handlers: {
+      onTaskCheckbox: taskCheckbox.nominate,
       onSelection,
       onAnnotate: annotate,
       onToggleSelectionMode: () => toggleSelectionMode.current(),
@@ -3685,6 +3688,7 @@ function OpenPage({
         onCreated={(pageId) => routing.open(`/pages/${pageId}`)}
       />
       <Toast message={templateToast} />
+      {taskCheckbox.dialog}
       <MetadataDialogs
         key={snapshot.id}
         kind={metadataDialog}
@@ -4035,12 +4039,12 @@ function OpenPage({
               />
             </div>
           )}
+          {!embedded && view.pageType !== 'blocks' && (
+            <span className="html-shell-column" data-shell-content-column="padded" aria-hidden />
+          )}
           <div className="frame-host" ref={host} hidden={view.pageType === 'blocks'} />
           {view.pageType === 'blocks' && view.blocks && (
-            <div
-              className="structured-layout"
-              data-outline={outlineHeadings.length >= 3 || undefined}
-            >
+            <div className="structured-layout">
               <Suspense fallback={null}>
                 <PageOutline
                   headings={outlineHeadings}
