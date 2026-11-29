@@ -676,7 +676,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pins active and retired records, a missing UUID reused as a name, and the
   unchanged cursor after the read.
 
-- [ ] GO2-20 recent response storage. The exact reader shape is agreed with go-2. Add the read-only page, capture associations and coverage after lead approval.
+- [x] GO2-20 recent response storage. `ports.RecentResponseReader` maps native
+  `storage/responses.rs::recent_responses` and
+  `contracts/recent-responses-v1.json` to
+  `TestReadRecentResponsesMatchesNativeSharedVector` and
+  `TestReadRecentResponsesUsesExactCaptureAssociationsAndCoverage`.
+  The read fixes the page, retained request and batch associations, coverage
+  and remembered driver in one snapshot. Tests pin the cursor, expiry
+  equality, unknown and retired UUIDs, and unchanged Core bytes.
+  Go-2 owns the `responses.recent` API projection and unchanged API case.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 
