@@ -122,6 +122,14 @@ func TestCodexUsageCollectionRequiresConsentAndReadableExactSource(t *testing.T)
 	}
 	writeUsageFixture(t, hooks, string(config))
 	record := filepath.Join(root.Dir, "setup-record.json")
+	if got := collect(); got == nil || got.Reading == nil || calls != 4 {
+		t.Fatalf("legacy missing setup record: %+v, probes %d", got, calls)
+	}
+	calls = 0
+	writeUsageFixture(t, record, `{"version":1,"hooks":[{"driver":"codex"}]}`)
+	if got := collect(); got != nil || calls != 0 {
+		t.Fatalf("malformed setup record: %+v, probes %d", got, calls)
+	}
 	writeUsageFixture(t, record, fmt.Sprintf(`{"version":1,"hooks":[{"driver":"codex","settings":%q,"launcher":"/fixture/tmt","usage":false}]}`, hooks))
 	if got := collect(); got != nil || calls != 0 {
 		t.Fatalf("exact opt out: %+v, probes %d", got, calls)
