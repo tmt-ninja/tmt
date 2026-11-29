@@ -516,6 +516,47 @@ mod tests {
     }
 
     #[test]
+    fn plan_save_starts_with_preview_and_cancel_keeps_the_draft() {
+        use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let mut app = super::super::tests::captures::case(
+            "orchestration-plans",
+            crate::look::Look::default(),
+        );
+        app.key(key(KeyCode::Enter));
+        assert!(
+            app.orchestration
+                .form
+                .as_ref()
+                .is_some_and(|form| form.shown)
+        );
+        let Effect::Orchestration(task) = app.key(key(KeyCode::Enter)) else {
+            panic!("Preview must be the first action");
+        };
+        let Step::Preview { mutation, .. } = &task.step else {
+            panic!("Preview never applies directly");
+        };
+        assert_eq!(mutation["kind"], "plan.set");
+        let preview = json!({"mutation":mutation, "configurationRevision":0, "previewAtMs":1000, "previewDigest":"example", "changes":[]});
+        app.finished_orchestration(super::super::write::Completed {
+            task,
+            result: Ok(preview),
+        });
+        assert_eq!(app.overlay(), Some(crate::board::app::Overlay::Confirm));
+        app.key(key(KeyCode::Esc));
+        assert_eq!(
+            app.overlay(),
+            Some(crate::board::app::Overlay::ActivityPlan)
+        );
+        assert!(
+            app.orchestration
+                .form
+                .as_ref()
+                .is_some_and(|form| !form.waiting)
+        );
+    }
+
+    #[test]
     fn the_activity_plan_follows_the_close_rule() {
         let build = || {
             let mut app = super::super::tests::captures::case(

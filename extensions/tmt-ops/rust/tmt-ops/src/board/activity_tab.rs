@@ -131,6 +131,76 @@ mod tests {
         }
     }
     #[test]
+    fn activity_opens_from_agents_and_keeps_wide_rules_and_jobs_reachable() {
+        use crate::board::orchestration::Section;
+        use ratatui::{
+            Terminal,
+            backend::TestBackend,
+            crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+        };
+        let mut app = orchestration::tests::captures::case(
+            "orchestration-roster",
+            crate::look::Look::default(),
+        );
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        app.key(key(KeyCode::Char('1')));
+        app.key(key(KeyCode::Char('2')));
+        assert_eq!(app.shell.tab, crate::board::shell::OpsTab::Activity);
+        let mut terminal = Terminal::new(TestBackend::new(240, 40)).unwrap();
+        terminal
+            .draw(|frame| crate::board::view::render(frame, &app))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let text = buffer
+            .content
+            .chunks(240)
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .collect::<Vec<_>>();
+        assert!(
+            text[1].contains("Agents") && text[1].contains("Activity"),
+            "{:?}",
+            text[1]
+        );
+        assert!(!text[1].contains("Orchestration"));
+        let usage = text
+            .iter()
+            .enumerate()
+            .find_map(|(y, row)| row.find("Agents by TOK").map(|x| (x, y)))
+            .unwrap();
+        let rules = text
+            .iter()
+            .enumerate()
+            .find_map(|(y, row)| row.find("Rules").map(|x| (x, y)))
+            .unwrap();
+        let talks = text
+            .iter()
+            .enumerate()
+            .find_map(|(y, row)| row.find("Talks this hour").map(|x| (x, y)))
+            .unwrap();
+        assert_eq!(usage.1, rules.1);
+        assert_eq!(rules.1, talks.1);
+        assert!(usage.0 < rules.0 && rules.0 < talks.0);
+        assert!(text.iter().any(|row| row.contains("Effective")));
+        assert!(text.iter().any(|row| row.contains("Jobs")));
+        let mut cycle = Vec::new();
+        for _ in 0..6 {
+            cycle.push(app.orchestration.focus());
+            app.key(key(KeyCode::Tab));
+        }
+        assert_eq!(
+            cycle,
+            [
+                Section::Routes,
+                Section::Effective,
+                Section::Talks,
+                Section::Jobs,
+                Section::Chart,
+                Section::Usage
+            ]
+        );
+    }
+
+    #[test]
     fn the_activity_job_follows_the_close_rule() {
         let build = || {
             let mut app = orchestration::tests::captures::case(

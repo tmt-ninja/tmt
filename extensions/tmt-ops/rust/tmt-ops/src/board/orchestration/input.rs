@@ -94,7 +94,11 @@ impl App {
             Ui::AllowOnce => Control::Allow,
             Ui::FocusHour => Control::Focus(true),
             Ui::EndFocus => Control::Focus(false),
-            Ui::ReleaseHeld => Control::Resume,
+            Ui::ReleaseHeld if focus == Section::Talks => Control::Resume,
+            Ui::ReleaseHeld => return Some(Effect::None),
+            Ui::Why if matches!(focus, Section::Chart | Section::Usage | Section::Jobs) => {
+                return Some(self.workspace_action(Ui::WorkspaceSnapshots));
+            }
             Ui::Why => Control::Why,
             Ui::OrchestrationSection => Control::Section,
             Ui::JobPause => Control::JobPause,
@@ -107,7 +111,8 @@ impl App {
             }
             Ui::OrchestrationEdit => Control::JobEdit,
             Ui::JobNew if self.orchestration.focus() == super::Section::Jobs => Control::JobNew,
-            Ui::JobNew => Control::PlanNew,
+            Ui::JobNew if focus == Section::Routes => Control::PlanNew,
+            Ui::JobNew => return Some(Effect::None),
             Ui::PlanToggle if focus == Section::Routes => Control::PlanToggle,
             Ui::PlanToggle => return Some(Effect::None),
             Ui::PlanOnly if self.orchestration.focus() == super::Section::Jobs => Control::JobOpen,
@@ -183,38 +188,18 @@ impl App {
             }
             Ui::Previous | Ui::Next | Ui::First | Ui::Last => {
                 let state = &self.orchestration;
-                let snapshot = state.snapshot()?;
-                let ids: Vec<_> = if state.plans {
-                    snapshot
-                        .document
-                        .plans
-                        .iter()
-                        .filter_map(|p| p["id"].as_str())
-                        .collect()
-                } else {
-                    state
-                        .members(snapshot)
-                        .into_iter()
-                        .map(|m| m.identity_id.as_str())
-                        .collect()
-                };
-                let selected = if state.plans {
-                    state.plan_selection.as_deref()
-                } else {
-                    state.selected.as_deref()
-                };
-                let index = ids.iter().position(|id| Some(*id) == selected).unwrap_or(0);
+                let plans = state.snapshot()?.plans_in_priority_order();
+                let current = plans
+                    .iter()
+                    .position(|(_, plan)| Some(&plan.id) == state.plan_selection.as_ref())
+                    .unwrap_or(0);
                 let index = match action {
-                    Ui::Previous => index.saturating_sub(1),
-                    Ui::Next => (index + 1).min(ids.len().saturating_sub(1)),
+                    Ui::Previous => current.saturating_sub(1),
+                    Ui::Next => (current + 1).min(plans.len().saturating_sub(1)),
                     Ui::First => 0,
-                    _ => ids.len().saturating_sub(1),
+                    _ => plans.len().saturating_sub(1),
                 };
-                if state.plans {
-                    Control::Plan(index)
-                } else {
-                    Control::Member(index)
-                }
+                Control::Plan(plans.get(index)?.0)
             }
             _ => return None,
         };

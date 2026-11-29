@@ -985,6 +985,17 @@ impl Snapshot {
             .cloned()
             .unwrap_or_else(|| self.time(ms))
     }
+    pub fn plans_in_priority_order(&self) -> Vec<(usize, &PlanRow)> {
+        let mut rows: Vec<_> = self.plan_rows.iter().enumerate().collect();
+        rows.sort_by(|(_, a), (_, b)| {
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        rows
+    }
+
     pub fn clock(&self, ms: u64) -> String {
         self.clock
             .get(&ms)

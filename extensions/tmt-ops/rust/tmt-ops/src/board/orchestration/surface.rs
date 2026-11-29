@@ -400,8 +400,6 @@ pub(in crate::board) fn paint_activity(frame: &mut Frame, app: &App, rules: Rect
             ));
         }
     }
-    let mut plans_in_order: Vec<_> = snapshot.plan_rows.iter().enumerate().collect();
-    plans_in_order.sort_by_key(|(_, plan)| std::cmp::Reverse(plan.priority));
     let at = snapshot.document.at_ms;
     let plans = usize::from(rules.height.saturating_sub(1)).min(
         if rules.width >= 52 && rules.height >= 13 {
@@ -411,7 +409,7 @@ pub(in crate::board) fn paint_activity(frame: &mut Frame, app: &App, rules: Rect
         },
     );
     let mut plan_lines = Vec::new();
-    for (index, plan) in plans_in_order {
+    for (index, plan) in snapshot.plans_in_priority_order() {
         let active = snapshot.document.timeline.iter().any(|slot| {
             slot.start_ms <= at && at < slot.end_ms && slot.plan_ids.contains(&plan.id)
         }) || snapshot

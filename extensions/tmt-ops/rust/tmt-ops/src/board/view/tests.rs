@@ -103,7 +103,7 @@ fn the_first_admitted_frame_shows_board_chrome_without_live_data() {
             "missing board header at {width} columns: {lines:?}"
         );
         let tabs = &lines[1];
-        for label in ["Agents", "Digest", "Orchestration"] {
+        for label in ["Agents", "Activity"] {
             assert!(
                 tabs.contains(label),
                 "missing tab at {width} columns: {tabs}"

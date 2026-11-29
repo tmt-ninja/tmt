@@ -212,36 +212,6 @@ impl App {
     /// Starts changing the digest of the row at `index`: Core is asked, on the
     /// lane, whether the person at the board may; the dropdown opens once it says so.
     pub(super) fn digest_row(&mut self, index: usize) -> Effect {
-        if self.shell.tab == super::shell::OpsTab::Activity {
-            let Some(RowTarget::Workspace(target)) = self.row_target(index) else {
-                return self.say("Workspace Digest switches are in ? settings.");
-            };
-            let OpsTarget::Member { identity_id, .. } = &target else {
-                return self.say("Select an agent to edit Digest.");
-            };
-            return match self.digest_ask(index) {
-                Ok(ask) => {
-                    let member = self
-                        .labels
-                        .digest()
-                        .and_then(|(status, _)| status.members.get(identity_id));
-                    self.digest_inline = Some(Inline {
-                        target,
-                        granted: None,
-                        field: 0,
-                        mode: member.map_or(0, |m| match m.mode {
-                            crate::labels::digest::Mode::Auto => 0,
-                            crate::labels::digest::Mode::Interval => 1,
-                            crate::labels::digest::Mode::Off => 2,
-                        }),
-                        caps: member.and_then(|m| m.auto_caps),
-                        visible: std::cell::Cell::new(false),
-                    });
-                    Effect::Act(Request::DigestOpen(ask))
-                }
-                Err(reason) => self.say(reason),
-            };
-        }
         // The `all` row stands for everybody: its digest is the one global switch.
         if matches!(
             self.row_target(index),

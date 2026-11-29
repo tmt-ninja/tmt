@@ -1509,7 +1509,8 @@ impl App {
         if let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name)) {
             if self.shell.tab == OpsTab::Activity
                 && action.verb == crate::action::Verb::Ui(OpsUiAction::OrchestrationSection)
-                && key.code == KeyCode::BackTab
+                && (key.code == KeyCode::BackTab
+                    || (key.code == KeyCode::Tab && key.modifiers.contains(KeyModifiers::SHIFT)))
             {
                 return self
                     .orchestration_control(super::super::orchestration::Control::PreviousSection);
