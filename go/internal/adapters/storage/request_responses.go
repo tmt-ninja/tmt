@@ -9,23 +9,37 @@ import (
 )
 
 func (s *RequestService) SubmitResponse(ctx context.Context, in core.SubmitResponse) (core.FinalResponse, error) {
+	final, _, err := s.submitResponseWithHint(ctx, in, nil, false)
+	return final, err
+}
+
+func (s *RequestService) SubmitResponseWithHint(ctx context.Context, in core.SubmitResponse, gone *core.GoneWaiter) (core.FinalResponse, *core.OriginatorHint, error) {
+	return s.submitResponseWithHint(ctx, in, gone, true)
+}
+
+func (s *RequestService) submitResponseWithHint(ctx context.Context, in core.SubmitResponse, gone *core.GoneWaiter, claim bool) (core.FinalResponse, *core.OriginatorHint, error) {
 	proof, err := core.DecodeReceipt(in.Receipt, in.RequestID)
 	if err != nil {
-		return core.FinalResponse{}, err
+		return core.FinalResponse{}, nil, err
 	}
 	if err := validateResponseInput(in.RequestID, in.Body); err != nil {
-		return core.FinalResponse{}, err
+		return core.FinalResponse{}, nil, err
+	}
+	notice, err := s.responseNotice(ctx, gone, claim)
+	if err != nil {
+		return core.FinalResponse{}, nil, err
 	}
 	var final core.FinalResponse
+	var hint *core.OriginatorHint
 	err = s.transact(ctx, false, func(r records, now uint64) error {
 		var err error
-		final, err = acceptResponse(r, in.RequestID, in.Body, proof, now)
+		final, hint, err = acceptResponse(r, in.RequestID, in.Body, proof, now, notice)
 		return err
 	})
 	if err != nil {
-		return core.FinalResponse{}, err
+		return core.FinalResponse{}, nil, err
 	}
-	return final, nil
+	return final, hint, nil
 }
 
 func validateResponseInput(id core.RequestID, body string) error {
@@ -38,41 +52,51 @@ func validateResponseInput(id core.RequestID, body string) error {
 	return nil
 }
 
-func acceptResponse(r records, id core.RequestID, body string, proof core.ReceiptProof, now uint64) (core.FinalResponse, error) {
+func acceptResponse(r records, id core.RequestID, body string, proof core.ReceiptProof, now uint64, notice *responseNotice) (core.FinalResponse, *core.OriginatorHint, error) {
 	existing, err := (responseRows{r}).FindByRequest(id)
 	if err != nil {
-		return core.FinalResponse{}, err
+		return core.FinalResponse{}, nil, err
 	}
 	if existing != nil {
 		if err := proof.Verify(id, existing.AttemptID, existing.Route); err != nil {
-			return core.FinalResponse{}, err
+			return core.FinalResponse{}, nil, err
 		}
 		if now >= existing.ResponseExpiresAtMs {
-			return core.FinalResponse{}, responseExpired()
+			return core.FinalResponse{}, nil, responseExpired()
 		}
 		if body != existing.Body {
-			return core.FinalResponse{}, requestFailure("RESPONSE_CONFLICT", "Request already has a different final response.", 5)
+			return core.FinalResponse{}, nil, requestFailure("RESPONSE_CONFLICT", "Request already has a different final response.", 5)
 		}
-		return *existing, nil
+		return *existing, nil, nil
 	}
 	attempt, err := (requestRows{r}).FindByID(id)
 	if err != nil {
-		return core.FinalResponse{}, err
+		return core.FinalResponse{}, nil, err
 	}
 	if attempt == nil {
-		return core.FinalResponse{}, requestFailure("RESPONSE_REQUEST_NOT_FOUND", "Request was not found.", 3)
+		return core.FinalResponse{}, nil, requestFailure("RESPONSE_REQUEST_NOT_FOUND", "Request was not found.", 3)
 	}
 	if err := proof.Verify(id, attempt.AttemptID, attempt.Route); err != nil {
-		return core.FinalResponse{}, err
+		return core.FinalResponse{}, nil, err
 	}
 	policy, err := deliveryPolicy(r, id)
 	if err != nil {
-		return core.FinalResponse{}, err
+		return core.FinalResponse{}, nil, err
 	}
 	if err := firstFinalRefusal(*attempt, policy.mode, now); err != nil {
-		return core.FinalResponse{}, err
+		return core.FinalResponse{}, nil, err
 	}
-	return storeFinal(r, *attempt, body, now)
+	if notice != nil {
+		if err := releaseGoneWaiter(r, attempt, notice.gone, now); err != nil {
+			return core.FinalResponse{}, nil, err
+		}
+	}
+	final, err := storeFinal(r, *attempt, body, now)
+	if err != nil || notice == nil {
+		return final, nil, err
+	}
+	hint, err := claimOriginatorHint(r, *attempt, core.HintReply, notice.calendar, now)
+	return final, hint, err
 }
 
 func responseExpired() *core.RequestFailure {
@@ -132,7 +156,7 @@ func storeFinal(r records, attempt core.RequestAttempt, body string, now uint64)
 			return core.FinalResponse{}, err
 		}
 	}
-	// NOT PORTED (#6938, GO1-11): reply callbacks and provider capture.
+	// NOT PORTED (#6938, GO1-11): provider capture after a final.
 	return final, nil
 }
 

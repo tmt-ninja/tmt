@@ -1,0 +1,273 @@
+package storage
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+)
+
+const noticeTestID core.RequestID = "req_abcdef01-0000-4000-8000-000000000001"
+
+func noticeFixture(t *testing.T, wait bool) (*Storage, *RequestService, *requestClock, core.SubmitResponse, core.NotificationPolicy) {
+	t.Helper()
+	store, service, clock := seedRequestService(t)
+	in := inboxRequest(noticeTestID)
+	in.Wait = wait
+	policy := core.NotificationPolicy{DeadlineMs: 11_000, TimeoutMs: 1000}
+	if wait {
+		policy.Waiter = &core.ProcessIncarnation{PID: 42, StartIdentity: "fixture-start"}
+	}
+	prepared, err := service.EnqueueWithNotifications(t.Context(), in, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, service, clock, core.SubmitResponse{RequestID: in.RequestID, Receipt: prepared.Receipt, Body: "durable final\r\n "}, policy
+}
+
+func noticeChanges(t *testing.T, store *Storage) uint64 {
+	t.Helper()
+	var changes uint64
+	if err := store.db.QueryRowContext(t.Context(), "SELECT total_changes()").Scan(&changes); err != nil {
+		t.Fatal(err)
+	}
+	return changes
+}
+
+func requireNoNoticeWrites(t *testing.T, store *Storage, before uint64) {
+	t.Helper()
+	if after := noticeChanges(t, store); after != before {
+		t.Fatalf("write count changed from %d to %d", before, after)
+	}
+}
+
+func TestNoticeReplyReplayDoesNotWrite(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, _, reply, _ := noticeFixture(t, false)
+	first, hint, err := service.SubmitResponseWithHint(t.Context(), reply, nil)
+	if err != nil || hint == nil || hint.Kind != core.HintReply || first.Body != reply.Body {
+		t.Fatalf("first: %+v %+v %v", first, hint, err)
+	}
+	before := noticeChanges(t, store)
+	replayed, hint, err := service.SubmitResponseWithHint(t.Context(), reply, nil)
+	if err != nil || hint != nil || replayed.Body != first.Body || replayed.SubmittedAtMs != first.SubmittedAtMs {
+		t.Fatalf("replay: %+v %+v %v", replayed, hint, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+	context, err := service.ReadNoticeContext(t.Context(), reply.RequestID, true)
+	if err != nil || context == nil || context.Reply == nil || *context.Reply != reply.Body ||
+		context.Prompt == nil || *context.Prompt != inboxRequest(reply.RequestID).Message || context.ResultID != "abcdef01" {
+		t.Fatalf("notice context: %+v %v", context, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+}
+
+func TestNoticeBadReceiptCannotReleaseWaiter(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, _, reply, policy := noticeFixture(t, true)
+	proof := &core.GoneWaiter{RequestID: reply.RequestID, Policy: policy}
+	bad := reply
+	in := inboxRequest(reply.RequestID)
+	bad.Receipt = core.EncodeReceipt(in.RequestID, "wrong-attempt", in.Route)
+	before := noticeChanges(t, store)
+	_, hint, err := service.SubmitResponseWithHint(t.Context(), bad, proof)
+	requireRequestFailure(t, err, "RESPONSE_RECEIPT_MISMATCH", 1)
+	if hint != nil {
+		t.Fatalf("bad receipt granted %#v", hint)
+	}
+	requireNoNoticeWrites(t, store, before)
+	final, hint, err := service.SubmitResponseWithHint(t.Context(), reply, proof)
+	if err != nil || hint == nil || final.Body != reply.Body {
+		t.Fatalf("good receipt: %+v %+v %v", final, hint, err)
+	}
+}
+
+func TestNoticeLosingTimeoutClaimDoesNotWrite(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, clock, reply, _ := noticeFixture(t, false)
+	clock.ms = 11_000
+	hint, err := service.ClaimTimeoutHint(t.Context(), reply.RequestID)
+	if err != nil || hint == nil || hint.Kind != core.HintTimeout {
+		t.Fatalf("timeout: %+v %v", hint, err)
+	}
+	before := noticeChanges(t, store)
+	hint, err = service.ClaimTimeoutHint(t.Context(), reply.RequestID)
+	if err != nil || hint != nil {
+		t.Fatalf("second timeout: %+v %v", hint, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+	_, hint, err = service.SubmitResponseWithHint(t.Context(), reply, nil)
+	if err != nil || hint == nil || hint.Kind != core.HintReply {
+		t.Fatalf("late reply: %+v %v", hint, err)
+	}
+}
+
+func TestNoticeTerminalRepeatDoesNotWrite(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, _, reply, _ := noticeFixture(t, false)
+	_, hint, err := service.SubmitResponseWithHint(t.Context(), reply, nil)
+	if err != nil || hint == nil {
+		t.Fatalf("reply: %+v %v", hint, err)
+	}
+	if err := service.SettleHint(t.Context(), *hint, core.WakeUncertain); err != nil {
+		t.Fatal(err)
+	}
+	before := noticeChanges(t, store)
+	if err := service.SettleHint(t.Context(), *hint, core.WakeSent); err == nil {
+		t.Fatal("settled an uncertain notice again")
+	}
+	notice, err := service.ReadNotification(t.Context(), reply.RequestID)
+	if err != nil || notice == nil || notice.Reply != core.WakeUncertain {
+		t.Fatalf("terminal state: %+v %v", notice, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+}
+
+func TestNoticeFinalWinsTimeoutWithoutWrite(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, clock, reply, _ := noticeFixture(t, false)
+	if _, err := service.SubmitResponse(t.Context(), reply); err != nil {
+		t.Fatal(err)
+	}
+	notice, err := service.ReadNotification(t.Context(), reply.RequestID)
+	if err != nil || notice == nil || notice.Reply != core.WakeNotAttempted {
+		t.Fatalf("legacy reply claimed a hint: %+v %v", notice, err)
+	}
+	clock.ms = 11_000
+	before := noticeChanges(t, store)
+	hint, err := service.ClaimTimeoutHint(t.Context(), reply.RequestID)
+	if err != nil || hint != nil {
+		t.Fatalf("final already present: %+v %v", hint, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+}
+
+func TestNoticeDeliveredWaitLeavesAttentionUnread(t *testing.T) {
+	parallelStorageFixture(t)
+	_, service, _, reply, _ := noticeFixture(t, true)
+	_, hint, err := service.SubmitResponseWithHint(t.Context(), reply, nil)
+	if err != nil || hint != nil {
+		t.Fatalf("active waiter: %+v %v", hint, err)
+	}
+	hint, err = service.FinishWaitWithHint(t.Context(), inboxRequest(reply.RequestID).AttemptID, true)
+	if err != nil || hint != nil {
+		t.Fatalf("delivered wait: %+v %v", hint, err)
+	}
+	notice, err := service.ReadNotification(t.Context(), reply.RequestID)
+	if err != nil || notice == nil || !notice.Observed || notice.Reply != core.WakeNotAttempted {
+		t.Fatalf("observed wait: %+v %v", notice, err)
+	}
+	item, err := service.ShowX(t.Context(), "sender", core.XOutgoing, reply.RequestID)
+	if err != nil || item.Exchange.Acknowledged {
+		t.Fatalf("wait acknowledged X: %+v %v", item, err)
+	}
+}
+
+func TestNoticeAnswerPreflightAndWaiterFence(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, _, reply, policy := noticeFixture(t, true)
+	originator := core.IdentityID("sender")
+	in := core.AnswerRequest{Recipient: "receiver", Originator: &originator, Body: reply.Body}
+	before := noticeChanges(t, store)
+	id, err := service.ResolveAnswerNoticeTarget(t.Context(), in)
+	if err != nil || id != reply.RequestID {
+		t.Fatalf("answer target: %q %v", id, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+	in.RequestID = &id
+	policy.TimeoutMs++
+	answer, hint, err := service.AnswerWithHint(t.Context(), in, &core.GoneWaiter{RequestID: id, Policy: policy})
+	if err != nil || hint != nil || answer.Final.Body != reply.Body {
+		t.Fatalf("stale waiter proof: %+v %+v %v", answer, hint, err)
+	}
+	hint, err = service.FinishWaitWithHint(t.Context(), inboxRequest(id).AttemptID, false)
+	if err != nil || hint == nil || hint.Kind != core.HintReply {
+		t.Fatalf("first released wait: %+v %v", hint, err)
+	}
+	before = noticeChanges(t, store)
+	hint, err = service.FinishWaitWithHint(t.Context(), inboxRequest(id).AttemptID, false)
+	if err != nil || hint != nil {
+		t.Fatalf("replayed release: %+v %v", hint, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+}
+
+func TestNoticeEnqueuePublishesPolicyAndAttentionTogether(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, _ := seedRequestService(t)
+	ctx := t.Context()
+	// At attention insertion time the exact policy must already be visible
+	// within the same transaction.
+	if _, err := store.db.ExecContext(ctx, `CREATE TRIGGER expect_notice_policy BEFORE INSERT ON request_recipient_attention_identities
+		WHEN NOT EXISTS(SELECT 1 FROM request_notifications WHERE request_id='req_abcdef01-0000-4000-8000-000000000001')
+		BEGIN SELECT RAISE(ABORT, 'notice policy absent'); END`); err != nil {
+		t.Fatal(err)
+	}
+	in := inboxRequest(noticeTestID)
+	policy := core.NotificationPolicy{DeadlineMs: 10_000, TimeoutMs: 1}
+	if _, err := service.EnqueueWithNotifications(ctx, in, policy); err != nil {
+		t.Fatal(err)
+	}
+	policy.TimeoutMs = 0
+	in = inboxRequest("invalid-policy")
+	if _, err := service.EnqueueWithNotifications(ctx, in, policy); err == nil {
+		t.Fatal("invalid policy queued a request")
+	}
+	var count uint64
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM request_attempts WHERE request_id=?", in.RequestID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("invalid policy persisted request: %d %v", count, err)
+	}
+}
+
+func TestNoticeDigestHoldsReplyAndTimeoutIndependently(t *testing.T) {
+	parallelStorageFixture(t)
+	store := holdStorageFixture(t)
+	ctx := t.Context()
+	service := NewRequestService(store, &requestClock{ms: 10_000})
+	in := holdRequest()
+	in.Originator.IdentityID, in.Recipient, in.Route.Recipient = in.Recipient, in.Originator.IdentityID, in.Originator.IdentityID
+	in.Wait = false
+	prepared, err := service.EnqueueWithNotifications(ctx, in, core.NotificationPolicy{DeadlineMs: 10_000, TimeoutMs: 1000})
+	if err != nil || prepared.DigestUntilMs != nil {
+		t.Fatalf("queue: %+v %v", prepared, err)
+	}
+	if hint, err := service.ClaimTimeoutHint(ctx, in.RequestID); err != nil || hint != nil {
+		t.Fatalf("held timeout: %+v %v", hint, err)
+	}
+	if _, hint, err := service.SubmitResponseWithHint(ctx, core.SubmitResponse{RequestID: in.RequestID, Receipt: prepared.Receipt, Body: "result"}, nil); err != nil || hint != nil {
+		t.Fatalf("held reply: %+v %v", hint, err)
+	}
+	var kinds string
+	if err := store.db.QueryRowContext(ctx, `SELECT group_concat(source||':'||kind, ',') FROM
+		(SELECT source,kind FROM focus_items WHERE request_id=? ORDER BY sequence)`, in.RequestID).Scan(&kinds); err != nil ||
+		kinds != "timeout:fyi,result:result" {
+		t.Fatalf("held notice kinds: %q %v", kinds, err)
+	}
+	item, err := service.ShowX(ctx, bindingOwnerID, core.XOutgoing, in.RequestID)
+	if err != nil || item.Exchange.Acknowledged {
+		t.Fatalf("Digest admission acknowledged X: %+v %v", item, err)
+	}
+	in = optIntoRequestHold(holdRequest())
+	in.RequestID, in.AttemptID = "digest-held", "digest-held-attempt"
+	// The incoming hold returns before publishing any notification rights.
+	prepared, err = service.EnqueueWithNotifications(ctx, in, core.NotificationPolicy{DeadlineMs: 10_000, TimeoutMs: 1000})
+	if err != nil || prepared.DigestUntilMs == nil {
+		t.Fatalf("Digest queue: %+v %v", prepared, err)
+	}
+	if notice, err := service.ReadNotification(ctx, in.RequestID); err != nil || notice != nil {
+		t.Fatalf("Digest queue enabled notice rights: %+v %v", notice, err)
+	}
+}
+
+func TestNoticeContextDoesNotReturnShadowedPrefix(t *testing.T) {
+	parallelStorageFixture(t)
+	_, service, _, reply, _ := noticeFixture(t, false)
+	in := inboxRequest(core.RequestID(strings.TrimPrefix(string(reply.RequestID), "req_")[:8]))
+	if _, err := service.Enqueue(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	context, err := service.ReadNoticeContext(t.Context(), reply.RequestID, false)
+	if err != nil || context == nil || context.ResultID != reply.RequestID || context.Reply != nil {
+		t.Fatalf("shadowed prefix: %+v %v", context, err)
+	}
+}

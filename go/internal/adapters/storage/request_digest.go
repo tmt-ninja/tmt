@@ -63,7 +63,13 @@ func incomingDigestHold(r records, in core.PrepareRequest, cal digestCalendar, n
 	if resolved.nextChange != nil {
 		until = min(until, *resolved.nextChange)
 	}
-	hold := digestHoldAdmission{until: until, receiving: resolved.mode}
+	hold := digestArrival(recipient, now)
+	hold.until, hold.receiving = until, resolved.mode
+	return &hold, nil
+}
+
+func digestArrival(recipient digestRecipient, now uint64) digestHoldAdmission {
+	var hold digestHoldAdmission
 	if activity := recipient.activity(); activity != nil {
 		phase := core.DigestPhase(activity.State)
 		hold.phase = &phase
@@ -74,15 +80,66 @@ func incomingDigestHold(r records, in core.PrepareRequest, cal digestCalendar, n
 			hold.contextTokens, hold.contextObservedAt = &usage.Tokens, &usage.ObservedAtMs
 		}
 	}
-	return &hold, nil
+	return hold
+}
+
+func insertDigestItem(r records, recipient core.IdentityID, id core.RequestID, kind core.DigestKind, source core.DigestSource, hold digestHoldAdmission, now uint64) error {
+	_, err := r.exec(`INSERT INTO focus_items(identity_id,request_id,kind,source,created_at_ms,context_tokens_at_arrival,
+		context_observed_at_ms,phase_at_arrival) VALUES(?,?,?,?,?,?,?,?)`,
+		recipient, id, kind, source, now, hold.contextTokens, hold.contextObservedAt, hold.phase)
+	return err
+}
+
+func holdOriginatorHint(r records, identity core.Identity, attempt core.RequestAttempt, kind core.HintKind, cal digestCalendar, now uint64) (bool, error) {
+	source, label := core.DigestSourceTimeout, core.DigestKindFyi
+	var actor *core.IdentityID
+	if kind == core.HintReply {
+		source, label = core.DigestSourceResult, core.DigestKindResult
+		actor = attempt.Recipient
+	}
+	var held bool
+	err := r.one(`SELECT EXISTS(SELECT 1 FROM focus_items WHERE identity_id=? AND request_id=? AND source=?)`,
+		identity.ID, attempt.RequestID, source).Scan(&held)
+	if err != nil || held {
+		return held, err
+	}
+	if actor != nil {
+		person, err := digestIsUser(r, *actor)
+		if err != nil || person {
+			return false, err
+		}
+	}
+	policy, err := digestPolicy(r, identity.ID)
+	if err != nil || policy == nil || now >= policy.UntilMs || matchesIdentity(attempt.Recipient, policy.OwnerID) {
+		return false, err
+	}
+	recipient, err := digestRecipientEvidence(r, identity.ID)
+	if err != nil {
+		return false, err
+	}
+	if err := insertDigestItem(r, identity.ID, attempt.RequestID, label, source, digestArrival(recipient, now), now); err != nil {
+		return false, err
+	}
+	resolved, err := resolveDigestReceiving(r, &identity, cal, now)
+	if err != nil || resolved.mode == "" {
+		return true, err
+	}
+	return true, appendOrchJournal(r, core.OrchJournalEntry{
+		RecordedAtMs: now,
+		Subject:      core.OrchJournalSubject{Kind: core.OrchSubjectRequest, ID: string(attempt.RequestID)},
+		ActorID:      actor, RecipientID: &identity.ID,
+		Action: core.OrchActionDelay, Outcome: core.OrchOutcomeHeld, Reason: "receiving_hold",
+		ConfigurationRevision: resolved.revision, TimeZone: resolved.zone,
+		Sources: []core.OrchDecisionSource{{Field: core.OrchFieldReceiving, Source: resolved.source}},
+	})
 }
 
 func recordIncomingDigestHold(r records, in core.PrepareRequest, hold digestHoldAdmission, now uint64) error {
-	_, err := r.exec(`INSERT INTO focus_items(identity_id,request_id,kind,source,created_at_ms,context_tokens_at_arrival,
-		context_observed_at_ms,phase_at_arrival) VALUES(?,?,?,'incoming',?,?,?,?)`,
-		*in.Recipient, in.RequestID, in.DeliveryPolicy.Kind, now, hold.contextTokens, hold.contextObservedAt, hold.phase)
-	if err != nil || hold.receiving != core.OrchReceivingUrgent && hold.receiving != core.OrchReceivingHold {
+	if err := insertDigestItem(r, *in.Recipient, in.RequestID, in.DeliveryPolicy.Kind, core.DigestSourceIncoming, hold, now); err != nil {
 		return err
+	}
+	if hold.receiving != core.OrchReceivingUrgent && hold.receiving != core.OrchReceivingHold {
+		return nil
 	}
 	class := digestOrdinaryClass
 	if in.DeliveryPolicy.Urgent {
@@ -90,7 +147,7 @@ func recordIncomingDigestHold(r records, in core.PrepareRequest, hold digestHold
 	}
 	// Preserve the first hold time and any in-flight summary link. Only a new
 	// class changes the marker while a different writer owns its membership.
-	_, err = r.exec(`INSERT INTO orchestration_pending_wakes(identity_id,released_classes,released_at_ms) VALUES(?,?,?)
+	_, err := r.exec(`INSERT INTO orchestration_pending_wakes(identity_id,released_classes,released_at_ms) VALUES(?,?,?)
 		ON CONFLICT(identity_id) DO UPDATE SET released_classes=(released_classes | excluded.released_classes)
 		WHERE (released_classes | excluded.released_classes)<>released_classes`, *in.Recipient, class, now)
 	return err

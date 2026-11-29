@@ -102,17 +102,31 @@ func trimPreview(text string) string {
 }
 
 func (s *RequestService) Answer(ctx context.Context, in core.AnswerRequest) (core.AnswerResult, error) {
-	if in.Recipient == "" || (in.Originator != nil && *in.Originator == "") || (in.RequestID != nil && *in.RequestID == "") {
-		return core.AnswerResult{}, requestFailure("ANSWER_INPUT_INVALID", "Identifiers must be non-empty.", 1)
+	result, _, err := s.answerWithHint(ctx, in, nil, false)
+	return result, err
+}
+
+func (s *RequestService) AnswerWithHint(ctx context.Context, in core.AnswerRequest, gone *core.GoneWaiter) (core.AnswerResult, *core.OriginatorHint, error) {
+	if in.RequestID == nil {
+		gone = nil
 	}
-	if in.Originator == nil && in.RequestID == nil {
-		return core.AnswerResult{}, requestFailure("ANSWER_INPUT_INVALID", "Name the originator or the request to answer.", 1)
+	return s.answerWithHint(ctx, in, gone, true)
+}
+
+func (s *RequestService) answerWithHint(ctx context.Context, in core.AnswerRequest, gone *core.GoneWaiter, claim bool) (core.AnswerResult, *core.OriginatorHint, error) {
+	if err := validateAnswerSelection(in); err != nil {
+		return core.AnswerResult{}, nil, err
 	}
 	if err := validateResponseInput("answer", in.Body); err != nil {
-		return core.AnswerResult{}, err
+		return core.AnswerResult{}, nil, err
+	}
+	notice, err := s.responseNotice(ctx, gone, claim)
+	if err != nil {
+		return core.AnswerResult{}, nil, err
 	}
 	var result core.AnswerResult
-	err := s.transact(ctx, false, func(r records, now uint64) error {
+	var hint *core.OriginatorHint
+	err = s.transact(ctx, false, func(r records, now uint64) error {
 		attempt, err := selectAnswer(r, in, now)
 		if err != nil {
 			return err
@@ -122,17 +136,43 @@ func (s *RequestService) Answer(ctx context.Context, in core.AnswerRequest) (cor
 		if err != nil {
 			return err
 		}
-		final, err := acceptResponse(r, id, in.Body, proof, now)
+		final, claimed, err := acceptResponse(r, id, in.Body, proof, now, notice)
 		if err != nil {
 			return err
 		}
+		hint = claimed
 		result = core.AnswerResult{Final: final, Originator: attempt.Originator}
 		return nil
 	})
 	if err != nil {
-		return core.AnswerResult{}, err
+		return core.AnswerResult{}, nil, err
 	}
-	return result, nil
+	return result, hint, nil
+}
+
+func (s *RequestService) ResolveAnswerNoticeTarget(ctx context.Context, in core.AnswerRequest) (core.RequestID, error) {
+	if err := validateAnswerSelection(in); err != nil {
+		return "", err
+	}
+	var id core.RequestID
+	err := s.transact(ctx, true, func(r records, now uint64) error {
+		attempt, err := selectAnswer(r, in, now)
+		if err == nil {
+			id = attempt.RequestID
+		}
+		return err
+	})
+	return id, err
+}
+
+func validateAnswerSelection(in core.AnswerRequest) error {
+	if in.Recipient == "" || (in.Originator != nil && *in.Originator == "") || (in.RequestID != nil && *in.RequestID == "") {
+		return requestFailure("ANSWER_INPUT_INVALID", "Identifiers must be non-empty.", 1)
+	}
+	if in.Originator == nil && in.RequestID == nil {
+		return requestFailure("ANSWER_INPUT_INVALID", "Name the originator or the request to answer.", 1)
+	}
+	return nil
 }
 
 func selectAnswer(r records, in core.AnswerRequest, now uint64) (*core.RequestAttempt, error) {

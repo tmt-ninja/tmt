@@ -53,14 +53,18 @@ func requestNow(clock ports.Clock) (uint64, error) {
 }
 
 func (s *RequestService) Prepare(ctx context.Context, in core.PrepareRequest) (core.PreparedRequest, error) {
-	return s.prepare(ctx, in, false)
+	return s.prepare(ctx, in, false, nil)
 }
 
 func (s *RequestService) Enqueue(ctx context.Context, in core.PrepareRequest) (core.PreparedRequest, error) {
-	return s.prepare(ctx, in, true)
+	return s.prepare(ctx, in, true, nil)
 }
 
-func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, enqueue bool) (core.PreparedRequest, error) {
+func (s *RequestService) EnqueueWithNotifications(ctx context.Context, in core.PrepareRequest, policy core.NotificationPolicy) (core.PreparedRequest, error) {
+	return s.prepare(ctx, in, true, &policy)
+}
+
+func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, enqueue bool, notifications *core.NotificationPolicy) (core.PreparedRequest, error) {
 	if err := validatePrepared(in, enqueue); err != nil {
 		return core.PreparedRequest{}, err
 	}
@@ -95,7 +99,7 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 		if err != nil {
 			return err
 		}
-		prepared, unavailable, err = prepareRequestRows(r, in, attempt, hold, enqueue)
+		prepared, unavailable, err = prepareRequestRows(r, in, attempt, hold, enqueue, notifications)
 		return err
 	})
 	if err != nil {
@@ -109,7 +113,7 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 
 // prepareRequestRows is the single attempt, policy and attention writer after
 // the caller validates its input and determines the applicable hold.
-func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestAttempt, hold *digestHoldAdmission, enqueue bool) (core.PreparedRequest, bool, error) {
+func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestAttempt, hold *digestHoldAdmission, enqueue bool, notifications *core.NotificationPolicy) (core.PreparedRequest, bool, error) {
 	now := attempt.PreparedAtMs
 	if hold != nil {
 		attempt.WaitActive = false
@@ -123,6 +127,11 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 	}
 	if err := r.Requests().Insert(attempt, in.Message); err != nil {
 		return core.PreparedRequest{}, false, err
+	}
+	if hold == nil && notifications != nil {
+		if err := enableNotifications(r, attempt, *notifications, now); err != nil {
+			return core.PreparedRequest{}, false, err
+		}
 	}
 	if err := recordExchangeFlow(r, attempt.Originator.IdentityID, attempt.Recipient, core.ExchangeFlowTalk, uint64(len(in.Message)), now); err != nil {
 		return core.PreparedRequest{}, false, err

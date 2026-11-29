@@ -254,7 +254,7 @@ func composeDispatchRecipient(r records, intent dispatchIntent, recipient core.I
 			return core.DispatchItem{}, err
 		}
 	}
-	_, unavailable, err := prepareRequestRows(r, in, attempt, hold, decision.acceptance != core.DispatchHeld)
+	_, unavailable, err := prepareRequestRows(r, in, attempt, hold, decision.acceptance != core.DispatchHeld, nil)
 	if err != nil {
 		return core.DispatchItem{}, err
 	}

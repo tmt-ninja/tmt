@@ -181,7 +181,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestFreshClaudeChannelChoicePreservesVerifiedStartup` maps native
     `run_command/admission.rs` choice persistence and startup ownership.
 - [x] GO1-18: Exact send-now release, guarded claim and settlement.
-- [ ] GO1-19: Reply and timeout notice production.
+- [ ] GO1-19: Reply and timeout notice production. Notice policy, atomic reply and
+  timeout claims, exact waiter release, read context and first-claim Digest diversion
+  live in `ports.RequestNoticeService`. CLI composition, batching and pre-transport
+  diversion remain open.
+  - `storage/requests/service_tests/notification.rs` maps to
+    `TestNoticeReplyReplayDoesNotWrite`, `TestNoticeBadReceiptCannotReleaseWaiter`,
+    `TestNoticeDeliveredWaitLeavesAttentionUnread`, `TestNoticeAnswerPreflightAndWaiterFence`,
+    `TestNoticeLosingTimeoutClaimDoesNotWrite` and `TestNoticeFinalWinsTimeoutWithoutWrite`.
+  - `storage/requests/service_tests/digest.rs` maps
+    `digest_admission_atomically_publishes_detached_attention_and_notice_policy` to
+    `TestNoticeEnqueuePublishesPolicyAndAttentionTogether` and the independent
+    result/timeout references to `TestNoticeDigestHoldsReplyAndTimeoutIndependently`.
 - [x] GO1-20: Selected Digest checklist snapshot and summary-only counts after settlement.
   - `TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull` maps
     `storage/digest_hook.rs::claim_digest_for_launch` for the GO2-18
