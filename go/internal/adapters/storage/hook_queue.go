@@ -29,9 +29,12 @@ const hookEntryLimit = 131072
 var ErrHookQueueUnavailable = errors.New("hook queue is unavailable")
 
 type HookQueue struct {
-	db       *sql.DB
-	mainPath string
-	path     string
+	db        *sql.DB
+	mainPath  string
+	path      string
+	trial     *trialBackupGate
+	closeOnce sync.Once
+	closeErr  error
 }
 
 var _ ports.HookQueue = (*HookQueue)(nil)
@@ -42,7 +45,24 @@ func OpenHookQueue(ctx context.Context, root home.Root, wait time.Duration) (*Ho
 	if err != nil {
 		return nil, err
 	}
-	db, err := openHookSQLite(path, wait)
+	var db *sql.DB
+	var trial *trialBackupGate
+	if root.TrialNative {
+		trial, err = newTrialBackupGate(path, func(ctx context.Context, tx *sql.Tx) error {
+			return validateHookCatalog(ctx, tx, false)
+		})
+		if err != nil {
+			return nil, err
+		}
+		var name string
+		name, err = configureTrialQueueDSN(hookQueueDSN(path, wait))
+		if err != nil {
+			return nil, err
+		}
+		db, err = openSQLitePool(name)
+	} else {
+		db, err = openHookSQLite(path, wait)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +73,12 @@ func OpenHookQueue(ctx context.Context, root home.Root, wait time.Duration) (*Ho
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	return &HookQueue{db: db, path: path, mainPath: filepath.Join(filepath.Dir(path), home.DatabaseName)}, nil
+	if trial != nil {
+		if err := trial.checkSource(); err != nil {
+			return nil, errors.Join(err, db.Close())
+		}
+	}
+	return &HookQueue{db: db, path: path, mainPath: filepath.Join(filepath.Dir(path), home.DatabaseName), trial: trial}, nil
 }
 
 func existingHookQueuePath(root home.Root) (string, error) {
@@ -114,18 +139,32 @@ func HookQueueHasPending(ctx context.Context, root home.Root) (bool, error) {
 	return pending || err != nil, err
 }
 
-func (q *HookQueue) Close() error { return q.db.Close() }
+func (q *HookQueue) Close() error {
+	q.closeOnce.Do(func() {
+		if q.trial != nil && q.trial.checkpointAllowed() {
+			q.closeErr = q.trial.checkSource()
+			if q.closeErr == nil {
+				q.closeErr = checkpointSQLite(q.db)
+			}
+		}
+		q.closeErr = errors.Join(q.closeErr, q.db.Close())
+	})
+	return q.closeErr
+}
 
 func (q *HookQueue) write(ctx context.Context, fn func(*sql.Tx) error) error {
-	tx, err := q.db.BeginTx(ctx, nil)
+	run := func(r records) error { return fn(r.tx) }
+	if q.trial == nil {
+		return transactOn(ctx, q.db.BeginTx, false, run)
+	}
+	conn, err := q.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if err := fn(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	defer conn.Close()
+	return transactOn(ctx, func(ctx context.Context, _ *sql.TxOptions) (*sql.Tx, error) {
+		return q.trial.beginWrite(ctx, conn)
+	}, false, run)
 }
 
 func (q *HookQueue) Enqueue(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {
@@ -285,13 +324,22 @@ func (q *HookQueue) quarantine(ctx context.Context, sequence uint64) error {
 }
 
 func (q *HookQueue) MarkCommitted(ctx context.Context, id core.HookEventID) error {
-	_, err := q.db.ExecContext(ctx, "UPDATE hook_writes SET committed=1 WHERE event_id=?", id)
-	return err
+	return q.mutate(ctx, "UPDATE hook_writes SET committed=1 WHERE event_id=?", id)
 }
 
 func (q *HookQueue) Acknowledge(ctx context.Context, id core.HookEventID) error {
-	_, err := q.db.ExecContext(ctx, "DELETE FROM hook_writes WHERE event_id=?", id)
-	return err
+	return q.mutate(ctx, "DELETE FROM hook_writes WHERE event_id=?", id)
+}
+
+func (q *HookQueue) mutate(ctx context.Context, query string, id core.HookEventID) error {
+	if q.trial == nil {
+		_, err := q.db.ExecContext(ctx, query, id)
+		return err
+	}
+	return q.write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, query, id)
+		return err
+	})
 }
 
 type hookQueueClaim struct {

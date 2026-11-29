@@ -30,6 +30,7 @@ type Storage struct {
 	db             *sql.DB
 	path           string
 	skipCheckpoint bool
+	trial          *trialBackupGate
 	closeOnce      sync.Once
 	closeErr       error
 }
@@ -44,6 +45,9 @@ func (e *BusyError) Retryable() bool { return true }
 func Open(ctx context.Context, root home.Root) (*Storage, error) {
 	if !filepath.IsAbs(root.Dir) || filepath.Clean(root.Database) != filepath.Join(root.Dir, home.DatabaseName) {
 		return nil, errors.New("invalid tmt-go database path")
+	}
+	if root.TrialNative {
+		return openTrialStorage(ctx, root)
 	}
 	if err := secureDirectory(root.Dir); err != nil {
 		return nil, fmt.Errorf("secure storage directory: %w", err)
@@ -65,18 +69,26 @@ func Open(ctx context.Context, root home.Root) (*Storage, error) {
 	return &Storage{db: db, path: root.Database}, nil
 }
 
-func openSQLite(path string) (*sql.DB, error) {
+func coreSQLiteDSN(path string) url.URL {
 	dsn := url.URL{Scheme: "file", Path: path}
 	params := url.Values{"_txlock": {"immediate"}}
-	params.Add("_pragma", "busy_timeout(5000)")
+	params.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
 	params.Add("_pragma", "foreign_keys(ON)")
 	params.Add("_pragma", "synchronous(NORMAL)")
 	params.Add("_pragma", fmt.Sprintf("journal_size_limit(%d)", walLimit))
 	dsn.RawQuery = params.Encode()
-	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoCheckpointOnClose: true})
+	return dsn
+}
+
+func openSQLite(path string) (*sql.DB, error) {
+	name, err := sqliteopen.ConfigureDSN(coreSQLiteDSN(path), sqliteopen.Options{NoCheckpointOnClose: true})
 	if err != nil {
 		return nil, err
 	}
+	return openSQLitePool(name)
+}
+
+func openSQLitePool(name string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", name)
 	if err != nil {
 		return nil, err
@@ -159,7 +171,7 @@ func isBusy(err error) bool {
 
 func (s *Storage) Close() error {
 	s.closeOnce.Do(func() {
-		if !s.skipCheckpoint {
+		if !s.skipCheckpoint && s.trial.checkpointAllowed() {
 			s.closeErr = s.checkpoint()
 		}
 		s.closeErr = errors.Join(s.closeErr, s.db.Close())
@@ -168,8 +180,23 @@ func (s *Storage) Close() error {
 }
 
 func (s *Storage) checkpoint() error {
+	if s.trial != nil {
+		if err := s.trial.checkSource(); err != nil {
+			return err
+		}
+	}
+	if err := checkpointSQLite(s.db); err != nil {
+		return err
+	}
+	if s.trial != nil {
+		return nil
+	}
+	return secureDatabaseFiles(s.path)
+}
+
+func checkpointSQLite(db *sql.DB) error {
 	ctx := context.Background()
-	conn, err := s.db.Conn(ctx)
+	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire close checkpoint connection: %w", err)
 	}
@@ -182,7 +209,7 @@ func (s *Storage) checkpoint() error {
 	if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &copied); err != nil {
 		return fmt.Errorf("checkpoint storage: %w", err)
 	}
-	return secureDatabaseFiles(s.path)
+	return nil
 }
 
 func secureDirectory(path string) error {

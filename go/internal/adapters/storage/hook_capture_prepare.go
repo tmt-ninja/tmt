@@ -40,7 +40,7 @@ func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration
 	if err != nil {
 		return nil, err
 	}
-	return openCaptureStore(ctx, root.Database, name, true)
+	return openCaptureStore(ctx, root, name, true)
 }
 
 // OpenHookFlusher opens an existing, current-schema database for the finite
@@ -52,22 +52,45 @@ func OpenHookFlusher(ctx context.Context, root home.Root) (*Storage, error) {
 	params := url.Values{"mode": {"rw"}, "_txlock": {"immediate"},
 		"_pragma": {"busy_timeout(30000)", "foreign_keys(ON)"}}
 	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: params.Encode()}
-	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoFollow: true})
+	var name string
+	var err error
+	if root.TrialNative {
+		name, err = configureTrialQueueDSN(dsn)
+	} else {
+		name, err = sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoFollow: true})
+	}
 	if err != nil {
 		return nil, err
 	}
-	return openCaptureStore(ctx, root.Database, name, false)
+	return openCaptureStore(ctx, root, name, false)
 }
 
-func openCaptureStore(ctx context.Context, path, name string, skipCheckpoint bool) (*Storage, error) {
-	db, err := sql.Open("sqlite", name)
+func openCaptureStore(ctx context.Context, root home.Root, name string, skipCheckpoint bool) (*Storage, error) {
+	var trial *trialBackupGate
+	if root.TrialNative {
+		var err error
+		trial, err = newTrialBackupGate(root.Database, requireCaptureSchema)
+		if err != nil {
+			return nil, err
+		}
+	}
+	db, err := openSQLitePool(name)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	store := &Storage{db: db, path: path, skipCheckpoint: skipCheckpoint}
-	if err := store.transact(ctx, true, func(r records) error { return requireCaptureSchema(r.ctx, r.tx) }); err != nil {
+	store := &Storage{db: db, path: root.Database, skipCheckpoint: skipCheckpoint, trial: trial}
+	if err := store.transact(ctx, true, func(r records) error {
+		if err := requireCaptureSchema(r.ctx, r.tx); err != nil {
+			return err
+		}
+		if trial != nil {
+			if err := requireTrialWAL(r.ctx, r.tx); err != nil {
+				return err
+			}
+			return trial.checkSource()
+		}
+		return nil
+	}); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
 	return store, nil

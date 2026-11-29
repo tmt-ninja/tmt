@@ -173,23 +173,21 @@ func createHookQueueFile(path string) error {
 	return file.Close()
 }
 
-func openHookSQLite(path string, wait time.Duration) (*sql.DB, error) {
+func hookQueueDSN(path string, wait time.Duration) url.URL {
 	dsn := url.URL{Scheme: "file", Path: path}
 	params := url.Values{"mode": {"rw"}, "_txlock": {"immediate"}}
 	params.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", max(0, wait.Milliseconds())))
 	params.Add("_pragma", "synchronous(FULL)")
 	dsn.RawQuery = params.Encode()
-	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoFollow: true})
+	return dsn
+}
+
+func openHookSQLite(path string, wait time.Duration) (*sql.DB, error) {
+	name, err := sqliteopen.ConfigureDSN(hookQueueDSN(path, wait), sqliteopen.Options{NoFollow: true})
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", name)
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	return db, nil
+	return openSQLitePool(name)
 }
 
 func initializeHookSchema(ctx context.Context, conn *sql.Conn) error {
@@ -243,7 +241,16 @@ func checkEmptyHookSchema(ctx context.Context, db hookSchemaQuery) error {
 	return nil
 }
 
+type hookCatalogReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	PrepareContext(context.Context, string) (*sql.Stmt, error)
+}
+
 func validateHookSchema(ctx context.Context, conn *sql.Conn) error {
+	return validateHookCatalog(ctx, conn, true)
+}
+
+func validateHookCatalog(ctx context.Context, conn hookCatalogReader, requireWAL bool) error {
 	var version int
 	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
@@ -251,12 +258,14 @@ func validateHookSchema(ctx context.Context, conn *sql.Conn) error {
 	if version != hookQueueVersion {
 		return fmt.Errorf("%w: incompatible hook queue schema version %d", ErrHookQueueUnavailable, version)
 	}
-	var mode string
-	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {
-		return err
-	}
-	if mode != "wal" {
-		return errors.New("hook queue requires WAL")
+	if requireWAL {
+		var mode string
+		if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {
+			return err
+		}
+		if mode != "wal" {
+			return errors.New("hook queue requires WAL")
+		}
 	}
 	for _, query := range []string{
 		"SELECT sequence,event_id,identity_id,provisional_batch,kind,enqueued_ms,committed,payload FROM hook_writes LIMIT 0",

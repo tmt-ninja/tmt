@@ -26,6 +26,9 @@ func testRoot(t testing.TB) home.Root {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Most storage fixtures exercise the ordinary replacement opener.
+	// Trial tests opt their private roots in explicitly.
+	root.TrialNative = false
 	return root
 }
 

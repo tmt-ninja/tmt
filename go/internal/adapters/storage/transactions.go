@@ -54,7 +54,24 @@ func (s *Storage) ReadChangeCursors(ctx context.Context) (cursor, usage uint64, 
 }
 
 func (s *Storage) transact(ctx context.Context, readOnly bool, fn func(records) error) error {
-	return transactOn(ctx, s.db.BeginTx, readOnly, fn)
+	if readOnly || s.trial == nil {
+		return transactOn(ctx, s.db.BeginTx, readOnly, fn)
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return transactOn(ctx, s.beginOn(conn), false, fn)
+}
+
+func (s *Storage) beginOn(conn *sql.Conn) func(context.Context, *sql.TxOptions) (*sql.Tx, error) {
+	return func(ctx context.Context, options *sql.TxOptions) (*sql.Tx, error) {
+		if s.trial != nil && !options.ReadOnly {
+			return s.trial.beginWrite(ctx, conn)
+		}
+		return conn.BeginTx(ctx, options)
+	}
 }
 
 func transactOn(ctx context.Context, begin func(context.Context, *sql.TxOptions) (*sql.Tx, error), readOnly bool, fn func(records) error) error {

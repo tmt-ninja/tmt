@@ -63,7 +63,7 @@ func (s *Storage) CommitCaptureWithin(ctx context.Context, event core.HookCaptur
 		if err := setBusyTimeout(ctx, conn, time.Until(deadline)); err != nil {
 			return err
 		}
-		return transactOn(ctx, conn.BeginTx, readOnly, fn)
+		return transactOn(ctx, s.beginOn(conn), readOnly, fn)
 	})
 }
 

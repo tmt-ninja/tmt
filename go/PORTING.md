@@ -17,6 +17,28 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 ## go-1 (core, storage)
 
+- [x] Trial-switch storage. Only the `nativecompat,trial` build selects
+  strict native-root storage. Open uses the existing regular database in
+  read/write mode with exact current native migration history and WAL.
+  It skips provisioning and migration. Core still uses a 5000 ms busy timeout,
+  deferred reads, and IMMEDIATE writes, as in native `Storage::open` and
+  `TransactionBehavior::Immediate`. Provider and queue opens preserve their
+  existing writer budgets.
+  - The first write per database and UTC day uses SQLite's online backup on
+    the pinned connection. `tmt.db.pre-go-YYYY-MM-DD.sqlite` and
+    `hook-writes.db.pre-go-YYYY-MM-DD.sqlite` are private standalone snapshots
+    beside their sources. Invalid backups refuse the writer. Trial handles
+    suppress automatic close checkpointing, and explicit checkpoints require
+    backup admission. The rest of the trial switch stays in the lead item.
+  - `TestTrialOpenRequiresExactNativeSchemaWithoutProvisioning`,
+    `TestTrialOnlineBackupIncludesWALAndPrecedesImmediateWriter`,
+    `TestTrialFailedBackupRefusesEveryCoreWriter`,
+    `TestTrialHookQueueGetsItsOwnPrewriteBackup`, and
+    `TestTrialDailyBackupAcrossIndependentProcesses` pin the storage contract.
+    For a paired private check, build Go with `-tags nativecompat,trial`,
+    use a private `TMT_HOME` to create one identity with native, list it with
+    Go, then create a second identity with Go. Stock SQLite read-only must
+    open the daily backup as schema 101 and see only the native-seeded row.
 - [x] GO1-01: Match native NFKC on long combining runs and preserve literal joiners.
 - [x] GO1-02: Match native final-sigma context across unbounded case-ignorable runs. Both name-folding fixes use Rust-derived fixtures and leave stored names and keys untouched.
 - [ ] GO1-03: Registered external host target grammars.
@@ -65,6 +87,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | `hook_capture_prepare.go:OpenExistingCapture` | `NoCheckpointOnClose` | `storage/mod.rs::Storage::open_hook_with_wait`: `READ_WRITE`, then `NO_CKPT_ON_CLOSE`. Go uses it for bounded provider callbacks and queued diagnostic writes. |
   | `hook_capture_prepare.go:OpenHookFlusher` | `NoFollow` | `storage/hook_queue/capture.rs::Storage::open_hook_flusher`: `READ_WRITE, NOFOLLOW`, with SQLite's default close policy. |
   | `hook_capture_prepare.go:readCaptureSnapshot` | `none` | `storage/hook_queue/capture.rs::CaptureEvent::prepare` and `CaptureEvent::follow_up_context`: `READ_ONLY`, with stock VFS and close policy. |
+  | `trial_open.go:trialCoreDSN` | `NoFollow, NoCheckpointOnClose` | Trial accepts an existing regular native Core database only and delays any checkpoint until backup admission. |
+  | `trial_open.go:configureTrialQueueDSN` | `NoFollow, NoCheckpointOnClose` | Trial queue and hook flusher retain NOFOLLOW and suppress automatic close checkpointing before backup admission. |
+  | `trial_backup.go:copyTrialBackup` | `NoFollow` | Trial online backup writes only an exclusively created private sibling. |
+  | `trial_backup.go:validateTrialBackup` | `NoFollow` | Trial validates the standalone backup using read-only immutable SQLite. |
 
   `TestProviderHookOpenAndPreparationFollowDatabaseLink` pins native link
   behavior for both provider paths. GO1-42 covers production `__flush` dispatch.
