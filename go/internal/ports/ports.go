@@ -127,7 +127,7 @@ const (
 
 type LaunchSpec struct {
 	Server  string
-	Session string // exact target session; created only on a private server
+	Session string // exact target session; created detached when missing, as native launch.rs does
 	Window  string
 	Dir     string
 	Command ProcessSpec
