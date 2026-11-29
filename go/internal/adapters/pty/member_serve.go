@@ -16,6 +16,10 @@ import (
 // foreground child. It invokes ready after the socket and child both exist
 // and serves until an explicit close or context cancellation.
 func ServeMember(ctx context.Context, root home.Root, id string, size ptyprotocol.Size, spec ports.ProcessSpec, ready func(uint32) error) error {
+	return servePTY(ctx, root, id, size, spec, nil, ready)
+}
+
+func servePTY(ctx context.Context, root home.Root, id string, size ptyprotocol.Size, spec ports.ProcessSpec, terminal *auxiliaryTerminal, ready func(uint32) error) error {
 	if ready == nil {
 		return os.ErrInvalid
 	}
@@ -23,6 +27,7 @@ func ServeMember(ctx context.Context, root home.Root, id string, size ptyprotoco
 	if err != nil {
 		return err
 	}
+	member.terminal = terminal
 	if err := ready(uint32(member.child.pid)); err != nil {
 		return errors.Join(err, member.close())
 	}

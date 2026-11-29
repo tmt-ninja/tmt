@@ -9,6 +9,15 @@ import (
 )
 
 func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) ptyprotocol.ControlReply {
+	terminal := s.member.terminal
+	if terminal != nil {
+		switch request.Tag {
+		case ptyprotocol.ControlPublish, ptyprotocol.ControlPublishIf, ptyprotocol.ControlRelaunch:
+			return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyError, Text: "an extra terminal has no binding"}
+		case ptyprotocol.ControlTerminal, ptyprotocol.ControlTerminalDetail:
+			return s.terminalDetails(request.Tag == ptyprotocol.ControlTerminalDetail)
+		}
+	}
 	if reply, handled := s.state.bindingControl(request); handled {
 		if request.Tag == ptyprotocol.ControlInspect {
 			reply.Paused = s.paused()
@@ -17,7 +26,12 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 	}
 	switch request.Tag {
 	case ptyprotocol.ControlCapabilities:
-		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyCapabilities, CapClose: true, CapRelaunch: true, CapResume: true}
+		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyCapabilities, CapClose: true, CapResume: true,
+			CapRelaunch: terminal == nil, CapTerminal: terminal != nil, CapTermDetail: terminal != nil, CapTermRun: terminal != nil}
+	case ptyprotocol.ControlTerminal, ptyprotocol.ControlTerminalDetail:
+		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyError, Text: "this supervisor serves a member, not a terminal"}
+	case ptyprotocol.ControlTerminalRun:
+		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyTerminalRan, TerminalRan: s.runTerminal(request, pending)}
 	case ptyprotocol.ControlResume:
 		return s.resume()
 	case ptyprotocol.ControlRelaunch:

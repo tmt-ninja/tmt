@@ -67,6 +67,11 @@ func optional(name string) operandSpec { return operandSpec{name: name} }
 var rootOptions = []string{"json", "force", "config", "delay", "wait", "detach", "timeout", "lines", "no-preamble", "team", "help", "version"}
 
 var options = []optionSpec{
+	{name: "terminal-owner", value: true},
+	{name: "member-pid", value: true},
+	{name: "member-start", value: true},
+	{name: "created-ms", value: true},
+	{name: "terminal-directory", value: true},
 	{name: "json", help: "Output one JSON document"},
 	{name: "force", short: 'f', help: "Authorize the command's documented protected replacement or removal"},
 	{name: "config", value: true, hyphen: true, hidden: true},
@@ -287,6 +292,7 @@ func init() {
 	grammar.children = append(grammar.children,
 		commandSpec{name: "__flush", summary: "Internal finite hook queue flusher", hidden: true, operands: []operandSpec{required("log-id")}},
 		commandSpec{name: "__pty-serve", summary: "Internal built-in host member supervisor", hidden: true, trailing: true,
+			options:  []string{"terminal-owner", "member-pid", "member-start", "created-ms", "terminal-directory"},
 			operands: []operandSpec{required("directory"), required("id"), required("cols"), required("rows"), required("program")}},
 		commandSpec{name: "__reply-notice-worker", summary: "Internal bounded reply notice worker", hidden: true, humanOnly: true, operands: []operandSpec{required("batch-id"), required("log-id")}},
 		commandSpec{name: "__request-observer", summary: "Internal bounded request timeout observer", hidden: true, humanOnly: true, operands: []operandSpec{required("request-id")}},

@@ -23,6 +23,7 @@ const memberHangupGrace = 2 * time.Second
 
 type memberProcess struct {
 	socket            *memberSocket
+	terminal          *auxiliaryTerminal
 	master            *os.File
 	slave             sys.PTYSlave
 	env               []string

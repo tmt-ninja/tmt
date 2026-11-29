@@ -18,6 +18,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -41,24 +42,27 @@ func runPTYServe(ctx context.Context, root home.Root, inv invocation, stdout, st
 	if colsErr != nil || rowsErr != nil || sizeErr != nil {
 		return publish(stdout, stderr, bindingFailure("PTY_SIZE_INVALID", "A terminal is 1 to 1000 columns and rows.", 2), false)
 	}
-	host, valid := (core.HostTargets{}).PaneIDHost(id)
-	if !valid || host != "pty" || directory != filepath.Join(root.Dir, "pty") {
+	memberHost, valid := (core.HostTargets{}).PaneIDHost(id)
+	auxiliary := inv.has("terminal-owner")
+	if directory != filepath.Join(root.Dir, "pty") || !auxiliary && (!valid || memberHost != "pty") ||
+		auxiliary && !pty.IsAuxiliaryID(id) {
 		return publish(stdout, stderr, bindingFailure("PTY_SERVE_FAILED", "The member supervisor could not run.", 1), false)
 	}
 	err := process.EnterDetachedSession()
 	if err == nil {
-		env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
-			key, _, _ := strings.Cut(entry, "=")
-			return key == "TMUX" || key == "TMUX_PANE"
-		})
-		env = invoke.OverlayEnv(env, []string{
-			"TMT_PTY_PANE=" + id, "TMT_PTY_SOCKET=" + filepath.Join(directory, id+".sock"),
-		})
-		spec := ports.ProcessSpec{Path: inv.operands[4], Args: inv.operands[5:], Env: env}
-		err = pty.ServeMember(ctx, root, id, size, spec, func(pid uint32) error {
+		ready := func(pid uint32) error {
 			_, err := fmt.Fprintf(stdout, "ready %d\n", pid)
 			return err
-		})
+		}
+		spec := ports.ProcessSpec{Path: inv.operands[4], Args: inv.operands[5:]}
+		if auxiliary {
+			err = serveAuxiliaryPTY(ctx, root, inv, id, size, spec, ready)
+		} else {
+			spec.Env = invoke.OverlayEnv(ptyServeEnvironment(nil), []string{
+				"TMT_PTY_PANE=" + id, "TMT_PTY_SOCKET=" + filepath.Join(directory, id+".sock"),
+			})
+			err = pty.ServeMember(ctx, root, id, size, spec, ready)
+		}
 	}
 	switch {
 	case err == nil:
@@ -68,6 +72,32 @@ func runPTYServe(ctx context.Context, root home.Root, inv invocation, stdout, st
 	default:
 		return publish(stdout, stderr, bindingFailure("PTY_SERVE_FAILED", "The member supervisor could not run.", 1), false)
 	}
+}
+
+func serveAuxiliaryPTY(ctx context.Context, root home.Root, inv invocation, id string, size ptyprotocol.Size, spec ports.ProcessSpec, ready func(uint32) error) error {
+	pid, pidErr := strconv.ParseUint(inv.options["member-pid"], 10, 31)
+	created, timeErr := strconv.ParseUint(inv.options["created-ms"], 10, 64)
+	if pidErr != nil || timeErr != nil {
+		return os.ErrInvalid
+	}
+	spec.Dir = inv.options["terminal-directory"]
+	// The shell must not inherit the member's native host or runtime identity.
+	omit := append(host.ExternalCallerVariables(root),
+		"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_THREAD_ID", "CODEX_SANDBOX",
+		"PI_CODING_AGENT", "PI_SESSION_ID", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID")
+	spec.Env = ptyServeEnvironment(omit)
+	return pty.ServeAuxiliary(ctx, root, id, size, spec, pty.AuxiliaryOwner{
+		Identity: core.IdentityID(inv.options["terminal-owner"]),
+		Member:   runtime.Incarnation{PID: int(pid), Start: inv.options["member-start"]}, CreatedMs: created,
+	}, ready)
+}
+
+func ptyServeEnvironment(omit []string) []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return key == "TMUX" || key == "TMUX_PANE" || key == "TMT_PTY_PANE" ||
+			key == "TMT_PTY_SOCKET" || slices.Contains(omit, key)
+	})
 }
 
 // ptyLaunchArguments is the native parent-to-member re-entry command. The

@@ -310,6 +310,9 @@ func commandConstraints(parsed invocation) (required []string, conflicts, requir
 			{"forget-launch", "model"}, {"forget-launch", "effort"}, {"forget", "model"}, {"forget", "effort"},
 			{"forget", "channel"}, {"forget", "no-channel"}, {"channel", "no-channel"},
 		}
+	case "__pty-serve":
+		requires = [][2]string{{"member-pid", "terminal-owner"}, {"member-start", "terminal-owner"},
+			{"created-ms", "terminal-owner"}, {"terminal-directory", "terminal-owner"}}
 	case "__digest-hook":
 		conflicts = [][2]string{{"launch", "discover-launch"}}
 		requires = [][2]string{{"work-budget-ms", "worker"}}
@@ -372,6 +375,12 @@ func validateOperands(parsed invocation) string {
 	case "resume":
 		if len(parsed.operands) == 0 && (parsed.has("move") || parsed.has("driver")) {
 			return "Missing required argument '<name>'."
+		}
+	case "__pty-serve":
+		for _, option := range []string{"member-pid", "created-ms"} {
+			if _, failure := optionalDecimal(parsed, option, 0, ^uint64(0)); failure != "" {
+				return failure
+			}
 		}
 	case "__digest-hook":
 		switch parsed.operands[0] {

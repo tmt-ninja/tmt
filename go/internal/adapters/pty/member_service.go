@@ -63,6 +63,7 @@ type memberService struct {
 	launcherListening bool
 	launchReady       bool
 	closing           bool
+	inputInFlight     bool
 	startOutput       func()
 }
 
@@ -80,7 +81,14 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 	output := make(chan ptyprotocol.ServerMessage)
 	outputErr := make(chan error, 1)
 	input := make(chan memberInput)
+	inputDelivered := make(chan struct{})
 	var workers sync.WaitGroup
+	var ownerGone <-chan struct{}
+	if m.terminal != nil {
+		gone := make(chan struct{})
+		ownerGone = gone
+		workers.Go(func() { m.terminal.watchOwner(ctx, gone) })
+	}
 	workers.Go(func() {
 		m.acceptClients(ctx, &workers, joined, left, requests, progress, acceptErr)
 	})
@@ -129,6 +137,13 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 					}
 				}
 				m.inputMu.Unlock()
+				if m.terminal != nil {
+					select {
+					case inputDelivered <- struct{}{}:
+					case <-ctx.Done():
+						return
+					}
+				}
 			case <-ctx.Done():
 				return
 			}
@@ -153,6 +168,11 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 	}
 	var pending []byte
 	closedTerminal := make(chan error, 1)
+	closeTerminal := func() {
+		service.closing = true
+		pending = nil
+		workers.Go(func() { closedTerminal <- m.closeTerminal() })
+	}
 	var flushDeadline <-chan time.Time
 	var flushTimer, admissionTimer *time.Timer
 	var admissionDeadline <-chan time.Time
@@ -178,7 +198,7 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 			return nil
 		}
 		var flush chan memberInput
-		if len(pending) > 0 {
+		if len(pending) > 0 && !service.inputInFlight {
 			flush = input
 		}
 		liveOutput := output
@@ -192,6 +212,11 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-ownerGone:
+			ownerGone = nil
+			if !service.closing {
+				closeTerminal()
+			}
 		case <-admissionDeadline:
 			if admissionHangup {
 				_ = m.child.signal(ctx, sys.PTYKill)
@@ -233,6 +258,9 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 				_ = m.master.SetWriteDeadline(time.Now())
 			}
 			service.broadcast(frame)
+			if frame.Tag == ptyprotocol.ServerExited && m.terminal != nil && !service.closing {
+				closeTerminal()
+			}
 		case client := <-joined:
 			if service.closing {
 				_ = client.peer.socket.Close()
@@ -253,11 +281,13 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 		case request := <-read:
 			service.handle(request, &pending)
 			if service.closing {
-				pending = nil
-				workers.Go(func() { closedTerminal <- m.closeTerminal() })
+				closeTerminal()
 			}
 		case flush <- memberInput{child: m.child, data: pending}:
 			pending = nil
+			service.inputInFlight = m.terminal != nil
+		case <-inputDelivered:
+			service.inputInFlight = false
 		}
 	}
 }

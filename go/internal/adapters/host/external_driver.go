@@ -100,6 +100,27 @@ func readDriverRegistry(root home.Root) ([]driverRecord, error) {
 	return registry.Drivers, nil
 }
 
+// ExternalCallerVariables reads caller names from approved host grammars
+// without executing a driver. An isolated shell drops these inherited locators.
+func ExternalCallerVariables(root home.Root) []string {
+	records, err := readDriverRegistry(root)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, record := range records {
+		var caps driverprotocol.Capabilities
+		if json.Unmarshal(record.Capabilities, &caps) != nil || caps.Kind != "host" {
+			continue
+		}
+		grammar, err := driverprotocol.GrammarFromCapabilities(&caps)
+		if err == nil {
+			names = append(names, grammar.CallerEnv()...)
+		}
+	}
+	return names
+}
+
 type externalDriver struct {
 	record  driverRecord
 	caps    driverprotocol.Capabilities

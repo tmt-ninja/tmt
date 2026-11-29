@@ -1188,10 +1188,21 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `terminal.run`, `terminal.saved.move`, `terminal.saved.remove`,
     `terminal.saved.openShell` and `shell.run` affect
     preview, in-board attach/relaunch, kept terminals and Talk commands.
-    `terminal.close` is storage-free but depends on the auxiliary
-    terminal supervisor. Port `pty/terminal.rs::ask` and its busy/force
-    gate before the API close dispatch, then pin one close control and
-    confirmed socket cleanup on a private PTY.
+    Hidden `__pty-serve --terminal-owner` serves a private auxiliary
+    terminal with native owner and detail replies, guarded one-shot shell
+    submission and explicit close. Native `pty::tests`
+    covers publish refusal, exact owner mismatch and closure after shell or
+    owner exit. The matching Go assertions are
+    `TestAuxiliarySupervisorFencesRunAndSettlesClose` and
+    `TestAuxiliarySupervisorClosesOnReusedOwnerOrShellExit`.
+    From `go/`, rerun
+    `python3 internal/adapters/pty/testdata/native_auxiliary_supervisor.py "$NATIVE_TMT" "$GO_TMT"`
+    with the main-derived native executable and a nativecompat Go build.
+    The fixture checks the hidden launch, isolated shell environment, launch
+    cwd, exact wire replies, command delivery and confirmed socket cleanup.
+    Next, port `pty/terminal.rs::ask`, then public open/list/close/run and
+    owner-scoped stop and remove cleanup. The standalone saved shell remains
+    part of `terminal.saved.openShell`.
     `terminal.saved.list/get` use the exact native metadata/output reader.
     Native `api/shell.rs::decode_saved` and `output_document` map to
     `TestOpsSavedTerminalReadsRequireExactInputAndReturnEmptyOrMissing`
