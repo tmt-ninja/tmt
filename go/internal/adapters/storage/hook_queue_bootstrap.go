@@ -249,7 +249,7 @@ func validateHookSchema(ctx context.Context, conn *sql.Conn) error {
 		return err
 	}
 	if version != hookQueueVersion {
-		return fmt.Errorf("incompatible hook queue schema version %d", version)
+		return fmt.Errorf("%w: incompatible hook queue schema version %d", ErrHookQueueUnavailable, version)
 	}
 	var mode string
 	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {

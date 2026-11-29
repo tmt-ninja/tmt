@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -22,6 +23,10 @@ import (
 )
 
 const hookEntryLimit = 131072
+
+// ErrHookQueueUnavailable identifies a missing queue or unsupported version
+// detected before attempting to publish an event.
+var ErrHookQueueUnavailable = errors.New("hook queue is unavailable")
 
 type HookQueue struct {
 	db       *sql.DB
@@ -33,21 +38,9 @@ var _ ports.HookQueue = (*HookQueue)(nil)
 
 // OpenHookQueue admits an existing initialized queue. Core owns provisioning.
 func OpenHookQueue(ctx context.Context, root home.Root, wait time.Duration) (*HookQueue, error) {
-	if !filepath.IsAbs(root.Dir) || filepath.Clean(root.Database) != filepath.Join(root.Dir, home.DatabaseName) {
-		return nil, errors.New("invalid tmt-go database path")
-	}
-	path, err := hookQueuePath(root.Database)
+	path, err := existingHookQueuePath(root)
 	if err != nil {
 		return nil, err
-	}
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-		ok, err := admitPrivateHookFile(path + suffix)
-		if err != nil {
-			return nil, err
-		}
-		if !ok && suffix == "" {
-			return nil, os.ErrNotExist
-		}
 	}
 	db, err := openHookSQLite(path, wait)
 	if err != nil {
@@ -61,6 +54,64 @@ func OpenHookQueue(ctx context.Context, root home.Root, wait time.Duration) (*Ho
 		return nil, errors.Join(err, db.Close())
 	}
 	return &HookQueue{db: db, path: path, mainPath: filepath.Join(filepath.Dir(path), home.DatabaseName)}, nil
+}
+
+func existingHookQueuePath(root home.Root) (string, error) {
+	if !filepath.IsAbs(root.Dir) || filepath.Clean(root.Database) != filepath.Join(root.Dir, home.DatabaseName) {
+		return "", errors.New("invalid tmt-go database path")
+	}
+	path, err := hookQueuePath(root.Database)
+	if err != nil {
+		return "", err
+	}
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		ok, err := admitPrivateHookFile(path + suffix)
+		if err != nil {
+			return "", err
+		}
+		if !ok && suffix == "" {
+			return "", fmt.Errorf("%w: %w", ErrHookQueueUnavailable, os.ErrNotExist)
+		}
+	}
+	return path, nil
+}
+
+// HookQueueHasPending checks uncommitted rows before a provider snapshot.
+// A failed read leaves open the possibility that a bounded drain has work.
+func HookQueueHasPending(ctx context.Context, root home.Root) (bool, error) {
+	path, err := existingHookQueuePath(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	params := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(0)"}}
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: params.Encode()}
+	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoFollow: true})
+	if err != nil {
+		return true, err
+	}
+	db, err := sql.Open("sqlite", name)
+	if err != nil {
+		return true, err
+	}
+	defer db.Close()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return true, err
+	}
+	defer conn.Close()
+	var version int
+	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return true, err
+	}
+	if version != hookQueueVersion {
+		return false, nil
+	}
+	var pending bool
+	err = conn.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM hook_writes WHERE committed=0)").Scan(&pending)
+	return pending || err != nil, err
 }
 
 func (q *HookQueue) Close() error { return q.db.Close() }

@@ -56,6 +56,9 @@ func TestHookQueueClaimAndReceiptRecovery(t *testing.T) {
 	if err != nil || pub.Status != core.HookPublicationQueued {
 		t.Fatalf("enqueue: %+v, %v", pub, err)
 	}
+	if pending, err := HookQueueHasPending(ctx, root); err != nil || !pending {
+		t.Fatalf("uncommitted queue pending = %t, %v", pending, err)
+	}
 	if empty, err := q.FinishIfEmpty(ctx, claim); err != nil || empty {
 		t.Fatalf("nonempty finish: %v, %v", empty, err)
 	}
@@ -73,6 +76,9 @@ func TestHookQueueClaimAndReceiptRecovery(t *testing.T) {
 	}
 	if err := q.MarkCommitted(ctx, event.ID); err != nil {
 		t.Fatal(err)
+	}
+	if pending, err := HookQueueHasPending(ctx, root); err != nil || pending {
+		t.Fatalf("committed queue pending = %t, %v", pending, err)
 	}
 	entry, err = other.Next(ctx)
 	if err != nil || entry == nil || !entry.Committed || !reflect.DeepEqual(entry.Event, event) {
@@ -118,8 +124,11 @@ func TestHookQueueAdmitsOnlyExistingPrivateQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(root.Dir, hookQueueFilename)
-	if q, err := OpenHookQueue(ctx, root, 0); q != nil || !errors.Is(err, os.ErrNotExist) {
+	if q, err := OpenHookQueue(ctx, root, 0); q != nil || !errors.Is(err, os.ErrNotExist) || !errors.Is(err, ErrHookQueueUnavailable) {
 		t.Fatalf("no queue: %v, %v", q, err)
+	}
+	if pending, err := HookQueueHasPending(ctx, root); err != nil || pending {
+		t.Fatalf("missing queue pending = %t, %v", pending, err)
 	}
 	target := filepath.Join(root.Dir, "other")
 	if err := os.WriteFile(target, []byte("untouched"), 0o600); err != nil {
@@ -128,12 +137,35 @@ func TestHookQueueAdmitsOnlyExistingPrivateQueue(t *testing.T) {
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
 	}
-	if q, err := OpenHookQueue(ctx, root, 0); q != nil || err == nil {
+	if q, err := OpenHookQueue(ctx, root, 0); q != nil || err == nil || errors.Is(err, ErrHookQueueUnavailable) {
 		t.Fatalf("symlink admitted: %v, %v", q, err)
+	}
+	if pending, err := HookQueueHasPending(ctx, root); err == nil || !pending {
+		t.Fatalf("linked queue should yield inconclusive pending evidence: %t, %v", pending, err)
 	}
 	text, err := os.ReadFile(target)
 	if err != nil || string(text) != "untouched" {
 		t.Fatalf("symlink target changed: %q, %v", text, err)
+	}
+}
+
+func TestHookQueueUnavailableClassifiesOnlyUnopenedVersionMismatch(t *testing.T) {
+	parallelStorageFixture(t)
+	root := testRoot(t)
+	if err := os.Mkdir(root.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root.Dir, hookQueueFilename)
+	if err := createHookQueueFile(path); err != nil {
+		t.Fatal(err)
+	}
+	writeForeignHookQueue(t, path, "PRAGMA user_version=0")
+	if q, err := OpenHookQueue(t.Context(), root, 0); q != nil || !errors.Is(err, ErrHookQueueUnavailable) {
+		t.Fatalf("unsupported queue version = %v, %v", q, err)
+	}
+	writeForeignHookQueue(t, path, fmt.Sprintf("PRAGMA user_version=%d; PRAGMA journal_mode=WAL", hookQueueVersion))
+	if q, err := OpenHookQueue(t.Context(), root, 0); q != nil || err == nil || errors.Is(err, ErrHookQueueUnavailable) {
+		t.Fatalf("malformed same-version queue = %v, %v", q, err)
 	}
 }
 

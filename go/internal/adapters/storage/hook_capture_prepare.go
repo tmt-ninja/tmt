@@ -40,15 +40,35 @@ func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration
 	if err != nil {
 		return nil, err
 	}
+	return openCaptureStore(ctx, root.Database, name, true)
+}
+
+// OpenHookFlusher opens an existing, current-schema database for the finite
+// queue worker. Its SQLite close policy is independent of provider hook opens.
+func OpenHookFlusher(ctx context.Context, root home.Root) (*Storage, error) {
+	if !filepath.IsAbs(root.Dir) || filepath.Clean(root.Database) != filepath.Join(root.Dir, home.DatabaseName) {
+		return nil, errors.New("invalid capture database path")
+	}
+	params := url.Values{"mode": {"rw"}, "_txlock": {"immediate"},
+		"_pragma": {"busy_timeout(30000)", "foreign_keys(ON)"}}
+	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: params.Encode()}
+	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoFollow: true})
+	if err != nil {
+		return nil, err
+	}
+	return openCaptureStore(ctx, root.Database, name, false)
+}
+
+func openCaptureStore(ctx context.Context, path, name string, skipCheckpoint bool) (*Storage, error) {
 	db, err := sql.Open("sqlite", name)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	store := &Storage{db: db, path: root.Database, skipCheckpoint: true}
+	store := &Storage{db: db, path: path, skipCheckpoint: skipCheckpoint}
 	if err := store.transact(ctx, true, func(r records) error { return requireCaptureSchema(r.ctx, r.tx) }); err != nil {
-		return nil, errors.Join(err, store.Close())
+		return nil, errors.Join(err, db.Close())
 	}
 	return store, nil
 }

@@ -58,13 +58,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | --- | --- | --- |
   | `store.go:openSQLite` | `NoCheckpointOnClose` | `storage/mod.rs::Storage::open`: rusqlite default `READ_WRITE, CREATE, URI, NO_MUTEX`, then `NO_CKPT_ON_CLOSE`. |
   | `hook_queue_bootstrap.go:openHookSQLite` | `NoFollow` | `storage/hook_queue.rs::HookQueue::connect`: `READ_WRITE, NO_MUTEX, NOFOLLOW`. |
+  | `hook_queue.go:HookQueueHasPending` | `NoFollow` | `storage/hook_queue.rs::HookQueue::has_pending`: `READ_ONLY, NO_MUTEX, NOFOLLOW`, at zero busy timeout. |
   | `hook_capture_prepare.go:OpenExistingCapture` | `NoCheckpointOnClose` | `storage/mod.rs::Storage::open_hook_with_wait`: `READ_WRITE`, then `NO_CKPT_ON_CLOSE`. Go's only production caller is `cli/hook_callback.go::openExistingHookStore` for bounded provider callbacks. |
+  | `hook_capture_prepare.go:OpenHookFlusher` | `NoFollow` | `storage/hook_queue/capture.rs::Storage::open_hook_flusher`: `READ_WRITE, NOFOLLOW`, with SQLite's default close policy. |
   | `hook_capture_prepare.go:PrepareHookCapture` | `none` | `storage/hook_queue/capture.rs::CaptureEvent::prepare`: `READ_ONLY`, with stock VFS and close policy. |
 
   `TestProviderHookOpenAndPreparationFollowDatabaseLink` pins native link
-  behavior for both provider paths. Native `Storage::open_hook_flusher` uses
-  `READ_WRITE, NOFOLLOW` and SQLite's default close policy. Go has no
-  production `__flush` dispatch.
+  behavior for both provider paths. Go has no production `__flush` dispatch
+  yet (GO1-42).
   The opt-in `TestMixedNativeSQLiteProcess` runs the pinned Go and bundled
   Rust SQLite libraries on one private database. See the mixed SQLite check
   instructions in `go/README.md`.
@@ -503,7 +504,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     and leave unknown publication without replay authority.
   - The worker uses the native flusher's existing-schema
     `READ_WRITE, NOFOLLOW` opener with the default SQLite close policy.
-    Add the open site to the GO1-06/07 table and guard with the implementation.
+    `TestOpenHookFlusherRequiresExistingSchemaAndKeepsDefaultClose` maps
+    native `storage/hook_queue/tests.rs` directory-alias, file-link and
+    absent-store assertions and pins last-close sidecars.
 
 - CLI-17 storage uses `ports.PassthroughWaker` for an exact wake claim, raw
   payload and settlement. Native `storage/requests/service_tests/passthrough.rs`

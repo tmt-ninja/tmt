@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -86,6 +87,70 @@ func TestOpenExistingCaptureRequiresCurrentRegularDatabase(t *testing.T) {
 	assertFootprintFile(t, older.Database, before)
 	if _, err := os.Lstat(filepath.Join(older.Dir, hookQueueFilename)); !os.IsNotExist(err) {
 		t.Fatalf("incompatible capture store provisioned a queue: %v", err)
+	}
+}
+
+func TestOpenHookFlusherRequiresExistingSchemaAndKeepsDefaultClose(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	root := testRoot(t)
+	if err := os.Mkdir(root.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if flusher, err := OpenHookFlusher(ctx, root); err == nil || flusher != nil {
+		t.Fatalf("missing flusher database = %v, %v", flusher, err)
+	}
+	if _, err := os.Lstat(root.Database); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("flusher provisioned its database: %v", err)
+	}
+	if err := os.WriteFile(root.Database, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if flusher, err := OpenHookFlusher(ctx, root); err == nil || flusher != nil {
+		t.Fatalf("empty flusher database = %v, %v", flusher, err)
+	}
+	assertFootprintFile(t, root.Database, nil)
+
+	current := testRoot(t)
+	seedCurrentStorage(t, current)
+	linked := testRoot(t)
+	if err := os.Mkdir(linked.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(current.Database, linked.Database); err != nil {
+		t.Fatal(err)
+	}
+	if flusher, err := OpenHookFlusher(ctx, linked); err == nil || flusher != nil {
+		t.Fatalf("symlink leaf admitted by flusher: %v, %v", flusher, err)
+	}
+
+	alias := testRoot(t)
+	if err := os.Symlink(current.Dir, alias.Dir); err != nil {
+		t.Fatal(err)
+	}
+	flusher, err := OpenHookFlusher(ctx, alias)
+	if err != nil || flusher == nil {
+		t.Fatalf("flusher using a directory alias = %v, %v", flusher, err)
+	}
+	defer flusher.Close()
+	writeBindingTest(t, flusher, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(core.Identity{
+			ID: bindingOwnerID, Name: "Flusher", CanonicalName: "flusher", Lifetime: core.LifetimeSaved,
+		}, 1000)
+	})
+	if info, err := os.Stat(current.Database + "-wal"); err != nil || info.Size() == 0 {
+		t.Fatalf("flusher did not write WAL frames: %v, %v", info, err)
+	}
+	if err := flusher.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Lstat(current.Database + suffix); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("default flusher close left %s: %v", suffix, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(current.Dir, hookQueueFilename)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("flusher provisioned a queue: %v", err)
 	}
 }
 
