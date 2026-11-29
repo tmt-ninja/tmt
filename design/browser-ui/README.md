@@ -153,14 +153,16 @@ Thin notice/action borders use the accepted 1px browser metric; field/header
 borders remain 1px. This supersedes earlier shadow and opacity proposals only.
 Input autocomplete remains a host-owned listbox. No native select or new font loading enters this leaf.
 
-The wide shell remembers whether the rail is expanded. The full rail is 232px wide and owns
-one scroll column. Its brand stays sticky, and Settings follows navigation in normal flow.
-On wide app shells the collapsed rail reuses the same controls as an icon pill below the sticky
-bar. The host marks its leading content edge with `data-shell-content-column`; the value
+From the wide breakpoint (901px) the rail is always collapsed; nothing stores a rail state (#6997).
+On app shells it is an icon pill below the sticky bar, reusing the same controls. The pill's head
+("Open side menu") floats the whole 232px rail over the page, which never reflows. The floated
+rail owns one scroll column: its brand stays sticky, and Settings follows navigation in normal
+flow. Escape, a pick, a press outside and focus moving on to a control outside close it. An
+authored stage without a pill floats the rail from » or a pointer at the window's left edge.
+The host marks its leading content edge with `data-shell-content-column`; the value
 `padded` uses the marked element's inner edge. If the natural gutter cannot fit the pill and
 16px on each side, the shell reserves an 80px lane. Centered columns keep their width when they
 fit in the remaining main area. Below the wide breakpoint the top bar opens the drawer.
-Toggling the rail shifts the content with the shared motion token and respects reduced motion.
 The phone menu and drawer keep their own behavior and scroll owner.
 The shell and heading metrics follow the concept website: 232px rail, 45px module
 rows, 33px sub-items and a 45px brand mark. Body and display text use

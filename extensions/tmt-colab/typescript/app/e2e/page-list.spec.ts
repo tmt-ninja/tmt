@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
+import { openModuleNavigation } from '../test/home-list.js';
 
 async function mount(
   page: Page,
@@ -1077,7 +1078,8 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
   page,
 }) => {
   await mount(page);
-  const menu = moduleMenu(page);
+  // A wide screen's module rows are in the menu floated from the pill (#6997).
+  const menu = await openModuleNavigation(page);
   // Active pages shown: 4, two of which wait on the viewer.
   await expect(menu.locator('a[data-id="all"]')).toHaveText(/All pages\s*4/);
   await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText(['ShortcutsManage']);
@@ -1104,6 +1106,7 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
   await expect(menu.locator('a[data-id="all"]')).toHaveAttribute('aria-current', 'page');
   // A project scope is a filter of All pages, which stays the one selected row.
   await scopeTo(page, 'design');
+  await openModuleNavigation(page);
   await expect(menu.locator('[aria-current="page"]')).toHaveCount(1);
   await expect(menu.locator('a[data-id="all"]')).toHaveAttribute('aria-current', 'page');
   // The ⋯ beside the project filter holds the project commands.
@@ -1111,6 +1114,7 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
   await expect(app(page).getByRole('dialog', { name: 'Manage projects' })).toBeVisible();
   // With a dashboard: the same list, Dashboards after Shortcuts, and the dashboard selects its row.
   await mount(page, 'shells');
+  await openModuleNavigation(page);
   await expect(menu.locator('.tmt-ui-rail-sub-group')).toHaveText([
     'ShortcutsManage',
     'Dashboards',
@@ -1148,6 +1152,8 @@ test('the module menu is the fixed list: All pages and Templates, Shortcuts with
   await expect(shell).toHaveAttribute('href', /#\/pages\/[0-9a-f-]+$/);
   await shell.click();
   await expect(page).toHaveURL(/#\/pages\//);
+  // The pick closed the floated menu (#6997); open it again to read its selection.
+  await openModuleNavigation(page);
   await expect(menu.locator('[aria-current="page"]')).toHaveCount(1);
   await expect(shell).toHaveAttribute('aria-current', 'page');
 });
@@ -1163,6 +1169,7 @@ test('the module menu opens Colab settings read-only and selects only its row', 
       .locator('.tmt-ui-rail .tmt-ui-rail-item')
       .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.id)),
   ).toEqual(['home', 'colab', 'design', 'remote', 'digest', 'settings']);
+  await openModuleNavigation(page);
   await expect(moduleMenu(page).locator('a[data-id^="shell:"]')).toHaveText('Reading shell');
   await moduleMenu(page).getByRole('link', { name: 'Colab settings', exact: true }).click();
   await expect(page).toHaveURL(/#\/settings$/);
@@ -1174,6 +1181,8 @@ test('the module menu opens Colab settings read-only and selects only its row', 
     settings.getByRole('region', { name: 'Reference defaults', exact: true }),
   ).toContainText('An illustration of the current schema, not your live settings.');
   await expect(settings.locator('dd')).toHaveText(['On', '180 days']);
+  // The pick closed the floated menu; open it again to read its selection.
+  await openModuleNavigation(page);
   await expect(
     moduleMenu(page).locator('a[data-id="colab-settings"][aria-current="page"]'),
   ).toBeVisible();
@@ -1189,10 +1198,16 @@ for (const theme of ['light', 'dark'] as const) {
     await page.evaluate((theme) => {
       document.documentElement.dataset.theme = theme;
     }, theme);
+    await openModuleNavigation(page);
     const row = moduleMenu(page).locator('a[data-id="all"]');
     await expect(row).toHaveText(/All pages\s*4/);
     // At rest: open settings so All pages is not the selected row.
     await moduleMenu(page).locator('a[data-id="colab-settings"]').click();
+    // The pick closed the floated menu (#6997); open it again, the pointer resting off the rows at
+    // the menu's inner edge.
+    await openModuleNavigation(page);
+    const menuBox = (await app(page).locator('nav.tmt-ui-rail').boundingBox())!;
+    await page.mouse.move(menuBox.x + menuBox.width - 4, menuBox.y + 8);
     await expect(row).not.toHaveAttribute('aria-current', 'page');
     // #5826: the shared attention dot replaces the former rail-specific indicator.
     const colors = await row.evaluate((element) => {
@@ -1237,6 +1252,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(before).toHaveLength(1);
     expect(before[0]!.fill).toBe('rgba(0, 0, 0, 0)');
     await row.click();
+    await openModuleNavigation(page);
     await expect(row).toHaveAttribute('aria-current', 'page');
     expect(await paint()).toEqual(before);
     await page.screenshot({ path: await capturePath(`3952-scope-menu-${theme}.png`) });
@@ -1389,10 +1405,12 @@ test('a page opened from a scoped list shows the project it came from and links 
   expect(addressProjects(page)).toBe('["design"]');
   await showAll(page);
   await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
-  // From the unscoped list, or by a copied link, no crumb: the page link stays clean.
+  // From the unscoped list, or by a copied link, the always-collapsed side menu's bar (#6833,
+  // #6997) names the page's own first project, and the page link stays clean.
   await scopeTo(page, 'All pages');
   await rows(page).first().getByRole('link', { name: 'Alpha plan' }).click();
-  await expect(app(page).locator('.colab-scope-crumb', { hasText: /^design$/ })).toHaveCount(0);
+  await expect(app(page).locator('.colab-scope-crumb', { hasText: /^design$/ })).toBeVisible();
+  expect(new URL(page.url()).search).toBe('');
 });
 
 test('empty spaces and filters say what is missing', async ({ page }) => {

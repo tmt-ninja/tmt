@@ -131,7 +131,6 @@ test('HTML checklists supply saved section progress to Work and the outline', as
 
     // The strip needs a 40px gutter outside the author column and marker lane.
     await page.setViewportSize({ width: 1920, height: 900 });
-    await page.getByRole('button', { name: 'Collapse side menu', exact: true }).click();
     const progress = outline.locator('.page-outline-strip');
     const total = progress.locator('.page-outline-strip-total');
     const prepareBar = progress.locator('.page-outline-bar').first();

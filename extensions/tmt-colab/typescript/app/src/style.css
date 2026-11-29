@@ -3054,13 +3054,6 @@ p.question-history,
     block-size: auto;
   }
 }
-
-/* The shared shell moves the destination layout. Interpolating the outline tracks while
-   swapping their order can momentarily give the block column the outline's narrow track. */
-.tmt-ui-shell[data-rail-motion] .structured-layout,
-.tmt-ui-shell[data-rail-motion] .workspace:has(.structured-layout) > .page-mobile-title {
-  transition: none;
-}
 .html-outline:has(> .page-outline[data-strip]) {
   inset: 0 var(--colab-lane) 0 auto;
   width: 40px;

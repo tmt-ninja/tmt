@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
+import { openSideMenu } from './side-menu.js';
 
 const scrollOwners = (rail: Locator) =>
   rail.evaluate((node) =>
@@ -14,6 +15,8 @@ for (const theme of ['light', 'dark'] as const)
     }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(`/?frame=shell&projects=${projects}&theme=${theme}`);
+      // A wide screen's whole rail is the menu floated from the pill (#6997).
+      await openSideMenu(page);
       const rail = page.locator('nav.tmt-ui-rail');
       const brand = rail.locator('> .tmt-ui-shell-brand');
       const bottom = rail.locator('> .tmt-ui-rail-bottom');
@@ -56,7 +59,10 @@ for (const theme of ['light', 'dark'] as const)
       expect((await brand.boundingBox())!.y).toBe(brandTop);
       await page.evaluate(() => window.scrollTo(0, 0));
       if (projects === 20) {
+        // The floated menu covers the host's control: close it, press it, and open the menu again.
+        await page.keyboard.press('Escape');
         await page.getByRole('button', { name: 'Use 3 projects', exact: true }).click();
+        await openSideMenu(page);
         await expect(rail).not.toHaveAttribute('data-scrolled');
         expect(await rail.evaluate((node) => node.scrollTop)).toBe(0);
         const short = (await bottom.boundingBox())!;
@@ -93,6 +99,7 @@ for (const theme of ['light', 'dark'] as const)
 test('disposed rail releases its scroll listener', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?frame=shell&projects=20');
+  await openSideMenu(page);
   const rail = page.locator('nav.tmt-ui-rail');
   await rail.evaluate((node) => {
     node.scrollTop = node.scrollHeight;

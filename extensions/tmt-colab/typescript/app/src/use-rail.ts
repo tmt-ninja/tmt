@@ -1,20 +1,23 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import { railCollapsed, subscribeRail } from '@tmt/browser-ui/shell';
 
-/** Whether the wide screen's side menu is collapsed on this device (#6833), as the shell keeps it:
- * the page's outline becomes a strip and the bar leads with the way back. */
+/** Whether the shell shows a wide screen's side menu, which is always the collapsed rail (#6833,
+ * #6997): the page's outline becomes a strip and the bar leads with the way back. The mounted Colab
+ * module reads its host's shell; Colab's own app reads the page's shell. */
 export function useRailCollapsed(shell?: Element): boolean {
-  // The mounted Colab module and the host have separate copies of the shell module.
-  // Read the host's applied state so a same-tab change is visible without a storage event.
-  const read = useCallback(
-    () => (shell ? shell.getAttribute('data-rail') === 'collapsed' : railCollapsed()),
+  // The mounted Colab module and the host have separate copies of the shell module, so read the
+  // applied state on the element rather than a module's own.
+  const target = useCallback(
+    () => shell ?? document.querySelector('.tmt-ui-shell') ?? undefined,
     [shell],
   );
+  const read = useCallback(() => target()?.getAttribute('data-rail') === 'collapsed', [target]);
   const subscribe = useCallback(
     (notify: () => void) => {
-      if (!shell) return subscribeRail(notify);
       const observer = new MutationObserver(notify);
-      observer.observe(shell, { attributes: true, attributeFilter: ['data-rail'] });
+      const watched = { attributes: true, attributeFilter: ['data-rail'] };
+      // Without a host's shell, the page's own may mount or change width later: watch the page.
+      if (shell) observer.observe(shell, watched);
+      else observer.observe(document.body, { ...watched, childList: true, subtree: true });
       return () => observer.disconnect();
     },
     [shell],

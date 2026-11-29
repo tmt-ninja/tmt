@@ -13,12 +13,22 @@ export async function showAllPages(page: Page) {
   await expect(all).toHaveAttribute('aria-selected', 'true');
 }
 
-/** Open the shell's one child tree when the phone drawer owns it. */
+/** Open the shell's one child tree: the phone drawer, or the whole menu a wide screen floats from
+ * the pill's head (#6997). A pick, a press outside or a dialog closes it, so a case opens it again
+ * before it acts on the menu once more. */
 export async function openModuleNavigation(page: Page, scope: Locator = page.locator('body')) {
-  const open = scope.getByRole('button', { name: 'Open navigation', exact: true });
   if ((page.viewportSize()?.width ?? 1440) <= 900) {
+    const open = scope.getByRole('button', { name: 'Open navigation', exact: true });
     await expect(open).toBeVisible();
     if ((await open.getAttribute('aria-expanded')) === 'false') await open.click();
+  } else {
+    // The pill's head, or the bar's » where a stage has no pill.
+    const open = scope
+      .getByRole('button', { name: /^(Open|Close) side menu$/ })
+      .locator('visible=true')
+      .first();
+    await expect(open).toBeVisible();
+    if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click();
   }
   const menu = scope.locator('.tmt-ui-rail-sub:visible');
   await expect(menu).toBeVisible();

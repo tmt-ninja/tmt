@@ -9,9 +9,7 @@ import { countText } from './static.js';
 import { keyTurn } from './trusted-activation.js';
 import { createShellTopBar, type ShellCommonControls, type ShellTopBar } from './topbar.js';
 import { mountBrowserMenu, type BrowserMenuHostItem } from './menu-host.js';
-import { railCollapsed, setRailCollapsed, subscribeRail } from './rail-state.js';
 export type { ShellCommonControls, ShellRemoteStatus, ShellTopBar } from './topbar.js';
-export { railCollapsed, railStorageKey, setRailCollapsed, subscribeRail } from './rail-state.js';
 
 /**
  * The one TMT web shell (#3937, Colab page c5ccd17a): a full-width global rail,
@@ -523,14 +521,12 @@ export function mountShell(
   sub.className = 'tmt-ui-shell-brand-sub';
   sub.textContent = 'terminal team';
   text.append(word, sub);
-  // The wide screen's side menu collapses from its head (#6833); a phone keeps its drawer.
-  const apple = /Mac|iPhone|iPad|iPod/.test(document.defaultView!.navigator.platform);
-  const keys = apple ? 'Meta+Backslash' : 'Control+Backslash';
-  const collapse = document.createElement('button');
-  collapse.type = 'button';
-  collapse.className = 'tmt-ui-rail-collapse';
-  collapse.setAttribute('aria-keyshortcuts', keys);
-  brand.append(text, collapse);
+  // A wide screen's side menu is always the collapsed rail (#6833, #6997); its head's button floats
+  // the whole menu over the page. A phone keeps its drawer.
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'tmt-ui-rail-toggle';
+  brand.append(text, toggle);
   const rail = document.createElement('nav');
   rail.className = 'tmt-ui-rail';
   rail.setAttribute('aria-label', 'TMT');
@@ -584,68 +580,56 @@ export function mountShell(
   watchTools?.observe(toolsRoot);
   reserve();
 
-  // A nested (docs) shell keeps its own collapsed state; the product's shell keeps the device's.
-  let localCollapsed = false;
-  const local = new Set<() => void>();
-  const rail$ = layerHost
-    ? {
-        get: () => localCollapsed,
-        set: (next: boolean) => {
-          localCollapsed = next;
-          for (const listener of local) listener();
-        },
-        subscribe: (listener: () => void) => (local.add(listener), () => local.delete(listener)),
-      }
-    : { get: railCollapsed, set: setRailCollapsed, subscribe: subscribeRail };
   const win = document.defaultView!;
   const wide = win.matchMedia('(min-width: 901px)');
   const icons = {
     menu: icon(document, 'menu'),
-    expand: icon(document, 'panel-left-open'),
-    pin: icon(document, 'panel-left-open'),
-    collapse: icon(document, 'panel-left-close'),
+    open: icon(document, 'panel-left-open'),
+    close: icon(document, 'panel-left-close'),
   };
-  const hint = (label: string) => `${label} (${apple ? '⌘\\' : 'Ctrl+\\'})`;
+  const peeking = () => 'railPeek' in root.dataset;
   const syncOpen = () => {
-    const expand = wide.matches && rail$.get();
-    open.setAttribute('aria-label', expand ? 'Expand side menu' : 'Open navigation');
-    const collapseLabel = expand ? 'Expand side menu' : 'Collapse side menu';
-    collapse.setAttribute('aria-label', collapseLabel);
-    collapse.title = hint(collapseLabel);
-    collapse.replaceChildren(expand ? icons.pin : icons.collapse);
-    if (expand) {
-      open.setAttribute('aria-keyshortcuts', keys);
-      open.title = hint('Expand side menu');
-      open.setAttribute('aria-expanded', 'false');
-    } else {
-      open.removeAttribute('aria-keyshortcuts');
-      open.removeAttribute('title');
-      open.setAttribute('aria-expanded', String(root.dataset.drawer === 'open'));
-    }
-    open.replaceChildren(expand ? icons.expand : icons.menu);
+    // On a wide screen both buttons float the side menu over the page; a phone's opens its drawer.
+    const floated = wide.matches && peeking();
+    const label = wide.matches
+      ? floated
+        ? 'Close side menu'
+        : 'Open side menu'
+      : 'Open navigation';
+    open.setAttribute('aria-label', label);
+    open.setAttribute(
+      'aria-expanded',
+      String(wide.matches ? floated : root.dataset.drawer === 'open'),
+    );
+    open.replaceChildren(wide.matches ? (floated ? icons.close : icons.open) : icons.menu);
+    toggle.setAttribute('aria-label', floated ? 'Close side menu' : 'Open side menu');
+    toggle.setAttribute('aria-expanded', String(floated));
+    toggle.title = floated ? 'Close side menu' : 'Open side menu';
+    toggle.replaceChildren(floated ? icons.close : icons.open);
   };
   const setDrawer = (shown: boolean) => {
     root.dataset.drawer = shown ? 'open' : 'closed';
-    open.setAttribute('aria-expanded', String(shown && !(wide.matches && rail$.get())));
+    syncOpen();
   };
   // The floating rail closes once the pointer is past its edge, whatever element the pointer was
-  // over when it appeared, unless focus is inside it.
+  // over when it appeared, unless a keyboard is working inside it.
   const away = (event: PointerEvent) => {
-    if (event.pointerType === 'touch' || rail.contains(document.activeElement)) return;
+    if (event.pointerType === 'touch' || rail.querySelector(':focus-visible')) return;
     if (event.clientX > rail.getBoundingClientRect().right) setPeek(false);
   };
   const setPeek = (shown: boolean) => {
-    if (shown === 'railPeek' in root.dataset) return;
+    if (shown === peeking()) return;
     if (shown) root.dataset.railPeek = '';
     else delete root.dataset.railPeek;
     if (shown) document.addEventListener('pointermove', away);
     else document.removeEventListener('pointermove', away);
+    syncOpen();
   };
-  const wideRail = () => wide.matches && rail$.get();
   const pillWidth = () =>
     Number.parseFloat(win.getComputedStyle(root).getPropertyValue('--tmt-ui-rail-pill-width'));
   const pill = () => root.hasAttribute('data-rail-pill');
-  const activeToggle = () => (wide.matches && (!wideRail() || pill()) ? collapse : open);
+  // The control that opens the floating menu: the pill's head, or the bar's button without one.
+  const opener = () => (wide.matches && pill() ? toggle : open);
   const laneProperty = '--tmt-ui-rail-lane';
   let main: HTMLElement | null = null;
   let column: HTMLElement | null = null;
@@ -653,7 +637,7 @@ export function mountShell(
     const focused = document.activeElement;
     const wasPill = pill();
     const width = pillWidth();
-    const show = wideRail() && Number.isFinite(width);
+    const show = wide.matches && Number.isFinite(width);
     root.toggleAttribute('data-rail-pill', show);
     const currentLane = root.style.getPropertyValue(laneProperty);
     if (show) {
@@ -673,11 +657,11 @@ export function mountShell(
         if (nextLane) root.style.setProperty(laneProperty, nextLane);
         else root.style.removeProperty(laneProperty);
       }
-    } else if (currentLane && !root.hasAttribute('data-rail-from-pill')) {
+    } else if (currentLane) {
       root.style.removeProperty(laneProperty);
     }
     if (show !== wasPill && (focused === open || rail.contains(focused))) {
-      activeToggle().focus({ preventScroll: true });
+      opener().focus({ preventScroll: true });
     }
   };
   let geometryFrame: number | undefined;
@@ -715,75 +699,43 @@ export function mountShell(
   });
   findColumn();
 
-  // Apply the stored layout before enabling motion. A user's toggle animates between two layouts;
-  // the main column uses its final width throughout the shift.
+  // A wide screen marks the rail collapsed; a phone's drawer has no such state.
   const applyRail = () => {
-    root.dataset.rail = wideRail() ? 'collapsed' : 'expanded';
-    if (!wideRail()) setPeek(false);
+    if (wide.matches) root.dataset.rail = 'collapsed';
+    else delete root.dataset.rail;
+    setPeek(false);
     syncOpen();
     syncPill();
   };
-  const stopRail = rail$.subscribe(applyRail);
-  const stopMotion = () => {
-    root.removeAttribute('data-rail-motion');
-    root.removeAttribute('data-rail-from-pill');
-    root.style.removeProperty('--tmt-ui-rail-pill-height');
-    if (!wideRail()) root.style.removeProperty(laneProperty);
+  applyRail();
+  wide.addEventListener('change', applyRail);
+  // Floats the whole side menu over the page, the page in place. Focus goes to the current item,
+  // shown when a keyboard opened it; closing returns it to the control that opened it.
+  const float = (shown: boolean, keyboard: boolean) => {
+    const returnFocus = !shown && rail.contains(document.activeElement);
+    setPeek(shown);
+    if (shown)
+      (
+        rail.querySelector<HTMLElement>('[aria-current="page"]') ??
+        rail.querySelector<HTMLElement>('a[href]')
+      )?.focus({ focusVisible: keyboard } as FocusOptions);
+    else if (returnFocus || keyboard) opener().focus({ focusVisible: keyboard } as FocusOptions);
   };
-  const onWidth = () => {
-    stopMotion();
-    applyRail();
-  };
-  const completeMotion = (event: TransitionEvent) => {
-    if (event.target === root && event.propertyName === '--tmt-ui-rail-progress') stopMotion();
-  };
-  root.addEventListener('transitionend', completeMotion);
-  wide.addEventListener('change', onWidth);
-  const animate = win.matchMedia('(prefers-reduced-motion: no-preference)');
-  const toggleRail = (next: boolean, keyboard: boolean) => {
-    const hadFocus = rail.contains(document.activeElement) || open === document.activeElement;
-    const measurePill = () => {
-      root.style.removeProperty('--tmt-ui-rail-pill-height');
-      root.style.setProperty('--tmt-ui-rail-pill-height', `${rail.offsetHeight}px`);
-    };
-    const moving = animate.matches && Number.isFinite(pillWidth());
-    root.toggleAttribute('data-rail-motion', moving);
-    const fromPill = moving && !next && pill();
-    if (fromPill) measurePill();
-    root.toggleAttribute('data-rail-from-pill', fromPill);
-    rail$.set(next);
-    if (moving && pill()) measurePill();
-    if (!hadFocus && !keyboard) return;
-    activeToggle().focus({ focusVisible: keyboard } as FocusOptions);
-  };
-  collapse.onclick = (event) => toggleRail(!rail$.get(), event.detail === 0);
-  const shortcut = (event: KeyboardEvent) => {
-    if (
-      event.code !== 'Backslash' ||
-      event.altKey ||
-      event.shiftKey ||
-      !(apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) ||
-      !wide.matches ||
-      event.defaultPrevented
-    )
-      return;
-    if (layerHost && (!(event.target instanceof Node) || !layerHost.root.contains(event.target)))
-      return;
-    event.preventDefault();
-    toggleRail(!rail$.get(), true);
-  };
-  document.addEventListener('keydown', shortcut);
+  toggle.onclick = (event) => float(!peeking(), event.detail === 0);
   // Authored Shell stages keep the existing edge peek. The app replaces it with the pill and
   // a top-bar fallback, which do not cover the content.
   const edge = document.createElement('div');
   edge.className = 'tmt-ui-rail-edge';
   edge.setAttribute('aria-hidden', 'true');
   edge.addEventListener('pointerenter', (event) => {
-    if (event.pointerType !== 'touch' && wideRail() && !Number.isFinite(pillWidth())) setPeek(true);
+    if (event.pointerType !== 'touch' && wide.matches && !Number.isFinite(pillWidth()))
+      setPeek(true);
   });
+  // Focus moving on to a control outside closes it; focus leaving for nowhere (another window) does
+  // not. A press outside closes it below.
   rail.addEventListener('focusout', (event) => {
-    if ('railPeek' in root.dataset && !rail.contains(event.relatedTarget as Node | null))
-      setPeek(false);
+    const next = event.relatedTarget as Node | null;
+    if (peeking() && next && !rail.contains(next)) setPeek(false);
   });
   // Unavailable items keep their reason beside the hovered or focused item, in the top layer.
   const tip = document.createElement('div');
@@ -805,9 +757,10 @@ export function mountShell(
     }
   };
   const showTip = (anchor: HTMLElement) => {
+    // The pill's icons name themselves in the tip; the floated menu shows its labels already.
     const text =
       anchor.dataset.note ??
-      (pill() ? anchor.querySelector('.tmt-ui-rail-label')?.textContent : undefined);
+      (pill() && !peeking() ? anchor.querySelector('.tmt-ui-rail-label')?.textContent : undefined);
     if (!text || root.dataset.drawer === 'open') return hideTip();
     release();
     const scope = layerHost?.root;
@@ -875,7 +828,7 @@ export function mountShell(
   // Escape returns it to the button. A keyboard opening (a click with no pointer detail) shows
   // that focus; a tap or click does not, so the row stays at rest (shell.css).
   open.onclick = (event) => {
-    if (wide.matches && rail$.get()) return toggleRail(false, event.detail === 0);
+    if (wide.matches) return float(!peeking(), event.detail === 0);
     const shown = root.dataset.drawer !== 'open';
     setDrawer(shown);
     if (shown)
@@ -891,19 +844,16 @@ export function mountShell(
       setDrawer(false);
       open.focus();
     }
-    if (event.key === 'Escape' && 'railPeek' in root.dataset) {
-      const inside = rail.contains(document.activeElement);
-      setPeek(false);
-      if (inside) open.focus();
-    }
+    if (event.key === 'Escape' && peeking()) float(false, false);
   };
   document.addEventListener('keydown', close);
-  // A press outside the open drawer closes it, as an overlay does.
+  // A press outside the open drawer or the floated menu closes it, as an overlay does.
   const outside = (event: PointerEvent) => {
     const target = event.target as Node;
     if (layerHost && !layerHost.root.contains(target)) return;
-    if (root.dataset.drawer === 'open' && !rail.contains(target) && !open.contains(target))
-      setDrawer(false);
+    if (rail.contains(target) || open.contains(target)) return;
+    if (root.dataset.drawer === 'open') setDrawer(false);
+    if (peeking()) setPeek(false);
   };
   document.addEventListener('pointerdown', outside);
 
@@ -1032,6 +982,7 @@ export function mountShell(
       (name) => icon(document, name),
       (action) => {
         setDrawer(false);
+        setPeek(false);
         action.onActivate();
       },
       (message) => {
@@ -1457,11 +1408,8 @@ export function mountShell(
       root.style.removeProperty('--tmt-ui-shell-tools-width');
       if (!drawn) toolsRoot.remove();
       document.removeEventListener('keydown', close);
-      document.removeEventListener('keydown', shortcut);
       document.removeEventListener('pointerdown', outside);
-      root.removeEventListener('transitionend', completeMotion);
-      wide.removeEventListener('change', onWidth);
-      stopRail();
+      wide.removeEventListener('change', applyRail);
       goToMenu.dispose();
       goTo.remove();
       setPeek(false);
@@ -1469,7 +1417,6 @@ export function mountShell(
       content.disconnect();
       geometry.disconnect();
       if (geometryFrame !== undefined) win.cancelAnimationFrame(geometryFrame);
-      stopMotion();
       root.removeAttribute('data-rail-pill');
       root.style.removeProperty(laneProperty);
       delete root.dataset.rail;

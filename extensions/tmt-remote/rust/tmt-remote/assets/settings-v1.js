@@ -1589,30 +1589,6 @@ function mountBrowserMenu(container, initial) {
 	};
 }
 //#endregion
-//#region ../../../../design/browser-ui/src/rail-state.ts
-/**
-* Whether the wide screen's side menu (the shell's rail) is collapsed (#6833): one value per
-* device and origin, the shell's to apply and any host's to read, so a page's outline can follow
-* it. A browser without storage keeps the menu expanded and remembers nothing.
-*/
-var railStorageKey = "tmt-shell-rail";
-var listeners = /* @__PURE__ */ new Set();
-var collapsed = read();
-function read() {
-	try {
-		return globalThis.localStorage?.getItem(railStorageKey) === "collapsed";
-	} catch {
-		return false;
-	}
-}
-globalThis.addEventListener?.("storage", (event) => {
-	if (event.key !== "tmt-shell-rail" && event.key !== null) return;
-	const next = read();
-	if (next === collapsed) return;
-	collapsed = next;
-	for (const listener of listeners) listener();
-});
-//#endregion
 //#region src/remote-menu.ts
 function remoteMenu(actions, shell = void 0) {
 	if (!shell) return () => {};

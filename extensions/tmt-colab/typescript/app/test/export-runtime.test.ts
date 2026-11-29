@@ -17,7 +17,7 @@ it('keeps app shell enhancements out of frame and export styles while styling au
       'utf8',
     ),
   ) as { classes: string[] };
-  for (const selector of ['[data-rail-pill]', '--tmt-ui-rail-progress']) {
+  for (const selector of ['[data-rail-pill]', '--tmt-ui-rail-lane']) {
     expect(shared).toContain(selector);
     expect(staticCss).not.toContain(selector);
     expect(pageUiStyle).not.toContain(selector);

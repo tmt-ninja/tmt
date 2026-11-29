@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { openSideMenu } from './side-menu.js';
 import {
   controlBoundaries,
   controlRadii,
@@ -213,6 +214,8 @@ for (const width of [1586, 390])
       );
       await expect(page.locator('.tmt-ui-card-title')).toHaveCSS('font-size', '19px');
       if (width === 1586) {
+        // The whole rail is the menu floated from the pill (#6997).
+        await openSideMenu(page);
         await expect(page.locator('.tmt-ui-rail')).toHaveCSS('width', '232px');
         await expect(page.locator('.tmt-ui-rail')).toHaveCSS('padding', '0px 12px 17px');
         await expect(page.locator('.tmt-ui-rail-item').first()).toHaveCSS('height', '45px');
@@ -269,10 +272,12 @@ for (const theme of ['light', 'dark'] as const)
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await page.goto(`/?frame=shell&counts&theme=${theme}&page=${selected}`);
         const root = page.locator('.tmt-ui-rail-sub');
+        // Shut, the drawer or the pill shows no module rows; open, the drawer or the floated menu
+        // (#6997) does.
+        await expect(root).toBeHidden();
+        await openSideMenu(page);
+        await expect(root).toBeVisible();
         if (width === 390) {
-          await expect(root).toBeHidden();
-          await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-          await expect(root).toBeVisible();
           const children = root.getByRole('link');
           await children.first().focus();
           await page.keyboard.press('Tab');
@@ -303,6 +308,10 @@ for (const theme of ['light', 'dark'] as const)
           'href',
           selected === 'project' ? /\/colab\/p\/release$/ : /\/colab\/pages$/,
         );
+        // Keyboard focus: the floated menu opened by a click (#6997), so a key press first makes the
+        // focus keyboard focus, as a reader moving by keyboard has.
+        await current.blur();
+        await page.keyboard.press('Shift');
         await current.focus();
         const colors = await current.evaluate((node) => {
           const style = getComputedStyle(node);
@@ -348,7 +357,7 @@ for (const theme of ['light', 'dark'] as const)
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
-    test(`full rail ignores an older preference and retains selected pages ${width} ${theme}`, async ({
+    test(`the side menu ignores an older preference and retains selected pages ${width} ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 992 });
@@ -357,6 +366,9 @@ for (const width of [1440, 390])
       await expect(page.getByRole('button', { name: /sidebar/i })).toHaveCount(0);
       const rail = page.locator('.tmt-ui-rail');
       if (width === 1440) {
+        // The pill, whose head floats the whole rail (#6997).
+        await expect(rail).toHaveCSS('width', '48px');
+        await openSideMenu(page);
         await expect(rail).toHaveCSS('width', '232px');
         await expect(rail.locator('.tmt-ui-rail-sub [aria-current="page"]')).toBeVisible();
         const settings = rail.locator('a[data-id="settings"]');

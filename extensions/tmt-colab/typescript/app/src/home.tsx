@@ -1256,16 +1256,22 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
             setShortcutDialog(undefined);
             if (shortcutFromMenu.current) {
               requestAnimationFrame(() => {
+                // Manage where the menu still shows it, else the control that opens the menu: the
+                // pill's head on a wide screen (#6997), the bar's button on a phone.
                 const opener = [
                   ...document.querySelectorAll<HTMLElement>(
-                    '.tmt-ui-rail-group-text-action, .tmt-ui-shell-open',
+                    '.tmt-ui-rail-group-text-action, .tmt-ui-rail-toggle, .tmt-ui-shell-open',
                   ),
                 ].find((node) => node.getClientRects().length > 0);
                 opener?.focus({ preventScroll: true });
               });
             }
           }}
-          focusFallback={() => document.querySelector<HTMLElement>('.tmt-ui-shell-open')}
+          focusFallback={() =>
+            [
+              ...document.querySelectorAll<HTMLElement>('.tmt-ui-rail-toggle, .tmt-ui-shell-open'),
+            ].find((node) => node.getClientRects().length > 0) ?? null
+          }
           onDeleted={(id) => {
             if (search.shortcut === id) void navigate({ search: {}, replace: true });
           }}

@@ -212,7 +212,7 @@
   pointer-events: none;
 }
 .tmt-ui-shell-open,
-.tmt-ui-rail-collapse {
+.tmt-ui-rail-toggle {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -226,11 +226,11 @@
   cursor: pointer;
 }
 .tmt-ui-shell-open:hover,
-.tmt-ui-rail-collapse:hover {
+.tmt-ui-rail-toggle:hover {
   background: var(--tmt-ui-surface-hover);
 }
 .tmt-ui-shell-open:focus-visible,
-.tmt-ui-rail-collapse:focus-visible,
+.tmt-ui-rail-toggle:focus-visible,
 .tmt-ui-rail-item:focus-visible,
 .tmt-ui-rail-search:focus-visible,
 .tmt-ui-module-menu-item:focus-visible,
@@ -874,11 +874,16 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   }
 }
 
-/* The wide screen's side menu collapses (#6833): « ends the rail's head, » starts the bar while
-   collapsed. The shell marks the rail collapsed only on a wide screen, so a phone's drawer is never
-   affected and these need no width query. */
-.tmt-ui-rail-collapse {
+/* A wide screen's side menu is always the collapsed rail (#6833, #6997): the rail's head button and
+   the bar's button float the whole menu over the page, which never reflows. The shell marks the rail
+   collapsed only on a wide screen, so a phone's drawer is never affected. */
+.tmt-ui-rail-toggle {
   margin-inline-start: auto;
+}
+@media (max-width: 900px) {
+  .tmt-ui-rail-toggle {
+    display: none;
+  }
 }
 .tmt-ui-rail-edge,
 .tmt-ui-shell-goto,
@@ -898,7 +903,15 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   position: fixed;
   inset: 0 auto 0 0;
   z-index: 56;
+  /* It sits over the page as an overlay does: raised, edged and shadowed, so a dark theme's page
+     never reads as an open rail beside it. */
+  border-inline-end: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  background: var(--tmt-ui-surface-sheet);
   box-shadow: var(--tmt-ui-shadow-overlay);
+}
+/* Its sticky brand row takes the same surface, so the float reads as one piece. */
+[data-rail='collapsed'][data-rail-peek] > .tmt-ui-rail > .tmt-ui-shell-brand {
+  background: var(--tmt-ui-surface-sheet);
 }
 [data-rail='collapsed'] .tmt-ui-shell-open,
 [data-rail='collapsed'] .tmt-ui-shell-goto {
@@ -916,37 +929,19 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
 }
 
 /* BEGIN app shell */
-/* The slot animates; the main column takes its destination width once, before the shift. */
-@property --tmt-ui-rail-progress {
-  syntax: '<number>';
-  inherits: true;
-  initial-value: 0;
-}
 @media (min-width: 901px) {
   .tmt-ui-shell {
     --tmt-ui-rail-pill-width: 48px;
     --tmt-ui-rail-pill-radius: 14px;
-    --tmt-ui-rail-pill-height: auto;
     --tmt-ui-rail-lane: 0px;
-    --tmt-ui-rail-target: var(--tmt-ui-rail-width);
-    --tmt-ui-rail-progress: 1;
-    --tmt-ui-rail-space: calc(var(--tmt-ui-rail-width) * var(--tmt-ui-rail-progress));
-    grid-template-columns: var(--tmt-ui-rail-space) minmax(0, 1fr);
-    overflow-x: clip;
-  }
-  .tmt-ui-shell[data-rail='collapsed'] {
     --tmt-ui-rail-target: var(--tmt-ui-rail-lane, 0px);
-    --tmt-ui-rail-progress: 0;
+    grid-template-columns: 0 minmax(0, 1fr);
+    overflow-x: clip;
   }
   .tmt-ui-shell > .tmt-ui-shell-content > .tmt-ui-shell-main {
     grid-column: 1 / -1;
     width: calc(100% - var(--tmt-ui-rail-target));
-    margin-inline-start: calc(
-      var(--tmt-ui-rail-space) + var(--tmt-ui-rail-lane, 0px) * (1 - var(--tmt-ui-rail-progress))
-    );
-  }
-  .tmt-ui-shell > .tmt-ui-rail {
-    clip-path: inset(0 max(0px, var(--tmt-ui-rail-width) - var(--tmt-ui-rail-space)) 0 0);
+    margin-inline-start: var(--tmt-ui-rail-lane, 0px);
   }
   .tmt-ui-shell > .tmt-ui-rail-edge {
     display: none;
@@ -957,47 +952,46 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   .tmt-ui-shell[data-rail-pill]:not([data-topbar]) .tmt-ui-shell-bar .tmt-ui-header {
     padding-left: var(--tmt-ui-header-padding-inline);
   }
-  .tmt-ui-shell[data-rail='collapsed'][data-rail-pill] > .tmt-ui-rail {
+  /* The pill: the rail's icons in a floating column beside the page. Opened, the whole rail floats
+     over the page instead (the peek above). */
+  .tmt-ui-shell[data-rail='collapsed'][data-rail-pill]:not([data-rail-peek]) > .tmt-ui-rail {
     display: flex;
     position: fixed;
     inset: calc((100dvh + var(--tmt-ui-header-height)) / 2) auto auto 16px;
     translate: 0 -50%;
     z-index: 49;
-    width: min(var(--tmt-ui-rail-width), var(--tmt-ui-rail-pill-width) + var(--tmt-ui-rail-space));
+    width: var(--tmt-ui-rail-pill-width);
     height: auto;
     max-height: calc(100dvh - var(--tmt-ui-header-height) - 32px);
     padding: var(--tmt-ui-space-xs);
     border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-    border-radius: max(
-      var(--tmt-ui-radius-s),
-      var(--tmt-ui-rail-pill-radius) - var(--tmt-ui-rail-space)
-    );
+    border-radius: var(--tmt-ui-rail-pill-radius);
     scroll-padding-top: 0;
     scrollbar-width: none;
-    clip-path: none;
   }
-  [data-rail-pill] .tmt-ui-shell-brand {
+  [data-rail-pill]:not([data-rail-peek]) .tmt-ui-shell-brand {
     position: static;
     justify-content: center;
     margin: 0;
     height: auto;
     padding: 0;
   }
-  [data-rail-pill] .tmt-ui-shell-brand::after,
-  [data-rail-pill]
+  [data-rail-pill]:not([data-rail-peek]) .tmt-ui-shell-brand::after,
+  [data-rail-pill]:not([data-rail-peek])
     :is(.tmt-ui-shell-brand > :not(button), .tmt-ui-rail-sub, .tmt-ui-rail-search kbd) {
     display: none;
   }
-  [data-rail-pill] .tmt-ui-rail-label {
+  [data-rail-pill]:not([data-rail-peek]) .tmt-ui-rail-label {
     position: absolute;
     clip-path: inset(50%);
   }
-  [data-rail-pill] .tmt-ui-rail-search-section:not(:empty),
-  [data-rail-pill] .tmt-ui-rail-bottom {
+  [data-rail-pill]:not([data-rail-peek]) .tmt-ui-rail-search-section:not(:empty),
+  [data-rail-pill]:not([data-rail-peek]) .tmt-ui-rail-bottom {
     padding-block: 0;
     margin: 0;
   }
-  [data-rail-pill] :is(.tmt-ui-rail-item, .tmt-ui-rail-search, .tmt-ui-rail-collapse) {
+  [data-rail-pill]:not([data-rail-peek])
+    :is(.tmt-ui-rail-item, .tmt-ui-rail-search, .tmt-ui-rail-toggle) {
     justify-content: center;
     width: 34px;
     height: 34px;
@@ -1006,38 +1000,12 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
     margin: 0 auto;
     border-radius: 9px;
   }
-  [data-rail-pill] .tmt-ui-rail-item[data-module-current] {
+  [data-rail-pill]:not([data-rail-peek]) .tmt-ui-rail-item[data-module-current] {
     background: var(--tmt-ui-surface-selection);
   }
-  [data-rail-pill] .tmt-ui-rail-item > .tmt-ui-attention-dot {
+  [data-rail-pill]:not([data-rail-peek]) .tmt-ui-rail-item > .tmt-ui-attention-dot {
     position: absolute;
     inset: var(--tmt-ui-space-xs) var(--tmt-ui-space-xs) auto auto;
-  }
-}
-@media (min-width: 901px) and (prefers-reduced-motion: no-preference) {
-  .tmt-ui-shell[data-rail-motion] {
-    transition: --tmt-ui-rail-progress var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
-  }
-  .tmt-ui-shell[data-rail-motion] > .tmt-ui-rail {
-    transition: display var(--tmt-ui-motion-base) allow-discrete;
-  }
-  [data-rail-motion][data-rail-pill] > .tmt-ui-rail {
-    height: calc(
-      var(--tmt-ui-rail-pill-height) +
-        (100dvh - var(--tmt-ui-header-height) - 32px - var(--tmt-ui-rail-pill-height)) *
-        var(--tmt-ui-rail-progress)
-    );
-    justify-content: center;
-  }
-  [data-rail-from-pill] > .tmt-ui-rail {
-    --pill-left: calc(1 - var(--tmt-ui-rail-progress));
-    --pill-side: calc((100dvh - var(--tmt-ui-header-height) - var(--tmt-ui-rail-pill-height)) / 2);
-    clip-path: inset(
-      calc((var(--pill-side) + var(--tmt-ui-header-height)) * var(--pill-left))
-        calc((var(--tmt-ui-rail-width) - var(--tmt-ui-rail-pill-width) - 16px) * var(--pill-left))
-        calc(var(--pill-side) * var(--pill-left)) calc(16px * var(--pill-left)) round
-        calc(var(--tmt-ui-radius-l) * var(--pill-left))
-    );
   }
 }
 /* END app shell */

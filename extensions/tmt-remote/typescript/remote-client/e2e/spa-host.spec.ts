@@ -361,8 +361,18 @@ async function openApp(path: string, prepare?: (page: Page) => Promise<void>) {
   return { page, requests, url: (request: Request) => new URL(request.url()) };
 }
 
-/** The same nested module tree is visible in the wide rail or open phone drawer. */
+/** The same nested module tree is visible in the open phone drawer or the menu a wide screen
+ * floats from the pill's head (#6997). */
 const modulePages = (page: Page) => page.locator('.tmt-ui-rail-sub:visible');
+/** Opens that menu; a pick or a press outside closes it again. */
+async function openModulePages(page: Page): Promise<void> {
+  const open =
+    (page.viewportSize()?.width ?? 1440) > 900
+      ? page.locator('nav.tmt-ui-rail .tmt-ui-rail-toggle')
+      : page.getByRole('button', { name: 'Open navigation', exact: true });
+  if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click();
+  await expect(open).toHaveAttribute('aria-expanded', 'true');
+}
 
 /** Requests that are not the document or the door's own static SDK files. */
 const beyondAssets = (requests: Request[]) =>
@@ -626,8 +636,10 @@ test.describe('the app in a browser', () => {
 
   async function selectView(page: Page, view: (typeof REMOTE_VIEWS)[number]): Promise<void> {
     const menu = modulePages(page);
-    if (view.id === 'remotes') await menu.locator('a[data-id="remotes"]').click();
-    else {
+    if (view.id === 'remotes') {
+      await openModulePages(page);
+      await menu.locator('a[data-id="remotes"]').click();
+    } else {
       if (new URL(page.url()).pathname === '/remote/')
         await page.locator('#remote-list [data-this-machine="true"] [data-action="open"]').click();
       await page.locator(`#remote-tab-${view.id}`).click();
@@ -766,8 +778,10 @@ test.describe('the app in a browser', () => {
       page,
       REMOTE_VIEWS.find((view) => view.id === 'settings')!,
     );
+    await openModulePages(page);
     await modulePages(page).locator('a[data-id="remotes"]').click();
     await expectView(page, REMOTE_VIEWS[0]!);
+    await openModulePages(page);
     // The menu has no Remotes heading; This machine's group keeps its own.
     await expect(modulePages(page).locator('.tmt-ui-rail-sub-group')).not.toContainText([
       'Remotes',
@@ -837,7 +851,7 @@ test.describe('the app in a browser', () => {
     await page.close();
   });
 
-  test('keeps the full rail and selected sub-page despite an old preference, with the phone drawer unchanged', async () => {
+  test('keeps the side menu and selected sub-page despite an old preference, with the phone drawer unchanged', async () => {
     const { page } = await openApp('/digest', async (page) => {
       await page.addInitScript(() => localStorage.setItem('tmt.shell.rail', 'collapsed'));
     });
@@ -847,17 +861,20 @@ test.describe('the app in a browser', () => {
     const header = page.getByRole('heading', { level: 1 });
     // The brand stays in the rail; the single route heading is in the top bar's left group.
     await expect(page.locator('.root-title-row')).toHaveCount(0);
-    await expect(brand).toContainText('tmt');
     await expect(header).toHaveText('Digest');
-    const [railBox, brandBox, headerBox] = await Promise.all(
-      [rail, brand, header].map(async (node) => (await node.boundingBox())!),
+    // A wide screen's side menu is the pill under the bar, whose head floats the whole rail (#6997).
+    await expect(rail).toHaveCSS('width', '48px');
+    const pillBox = (await rail.boundingBox())!;
+    const headerBox = (await header.boundingBox())!;
+    expect(Math.round(headerBox.y + headerBox.height)).toBeLessThanOrEqual(Math.round(pillBox.y));
+    await openModulePages(page);
+    await expect(brand).toContainText('tmt');
+    const [railBox, brandBox] = await Promise.all(
+      [rail, brand].map(async (node) => (await node.boundingBox())!),
     );
     expect(Math.round(brandBox!.x)).toBeGreaterThanOrEqual(Math.round(railBox!.x));
     expect(Math.round(brandBox!.y + brandBox!.height)).toBeLessThanOrEqual(
       Math.round(railBox!.y + railBox!.height),
-    );
-    expect(Math.round(headerBox!.x)).toBeGreaterThanOrEqual(
-      Math.round(railBox!.x + railBox!.width),
     );
     await expect(header).toHaveCSS('font-size', '16px');
     // The route heading includes its module prefix without repeating the rail brand.
@@ -1191,7 +1208,6 @@ test.describe('the Digest route on the owner reads', () => {
     const { page } = await openApp('/digest', async (page) => {
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
       await stub(page);
     });
     try {
@@ -1341,7 +1357,6 @@ test('Remote, Digest and TMT settings leave the pill clear when navigating colla
   const { page } = await openApp('/remote/', async (page) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
   });
   try {
     const shell = page.locator('.tmt-ui-shell[data-rail]');
@@ -1361,7 +1376,7 @@ test('Remote, Digest and TMT settings leave the pill clear when navigating colla
       }, route);
       await expect(main.locator(`${marker}[data-shell-content-column]:visible`)).toHaveCount(1);
       await expect(shell).toHaveAttribute('data-rail-pill', '');
-      await expect(rail.getByRole('button', { name: 'Expand side menu' })).toBeVisible();
+      await expect(rail.getByRole('button', { name: 'Open side menu' })).toBeVisible();
       await expect(shell.locator('.tmt-ui-shell-open')).toBeHidden();
       await expect.poll(async () => (await main.boundingBox())?.x).toBe(80);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
@@ -1420,14 +1435,13 @@ test.describe('Settings General website presentation', () => {
               fullPage: true,
             });
           }
-          if (width === 390)
-            await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+          await openModulePages(page);
           const menu = modulePages(page);
           await expect(menu.getByRole('link', { name: 'General', exact: true })).toHaveAttribute(
             'aria-current',
             'page',
           );
-          if (width === 390) await page.keyboard.press('Escape');
+          await page.keyboard.press('Escape');
           const tabs = general.getByRole('tablist', { name: 'Theme' });
           await tabs.getByRole('tab', { name: 'Dark', exact: true }).click();
           await expect(tabs.getByRole('tab', { name: 'Dark', exact: true })).toHaveAttribute(
@@ -1456,8 +1470,7 @@ test.describe('Settings General website presentation', () => {
             page.getByRole('heading', { name: 'TMT settings / Modules', exact: true }),
           ).toBeVisible();
           await expect(general).not.toContainText('Make TMT feel like yours.');
-          if (width === 390)
-            await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+          await openModulePages(page);
           await menu.getByRole('link', { name: 'Drivers & hooks', exact: true }).click();
           await expect(general).toHaveClass(/tmt-ui-page/);
           await expect(
@@ -1468,8 +1481,7 @@ test.describe('Settings General website presentation', () => {
             }),
           ).toBeVisible();
           await expect(general.getByRole('button', { name: 'Copy tmt driver ls' })).toBeVisible();
-          if (width === 390)
-            await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+          await openModulePages(page);
           await menu.getByRole('link', { name: 'General', exact: true }).click();
           await expect(
             general.getByRole('heading', { name: 'Appearance', exact: true }),
@@ -1536,12 +1548,11 @@ test.describe('Settings Identities website presentation', () => {
           const grid = await main.locator('.tmt-settings-grid').boundingBox();
           const foot = await main.locator('.tmt-settings-foot').boundingBox();
           expect(foot!.width).toBeCloseTo(grid!.width, 0);
-          if (width === 390)
-            await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+          await openModulePages(page);
           await expect(
             modulePages(page).getByRole('link', { name: 'Identities', exact: true }),
           ).toHaveAttribute('aria-current', 'page');
-          if (width === 390) await page.keyboard.press('Escape');
+          await page.keyboard.press('Escape');
           if (process.env.TMT_IDENTITIES_CAPTURE_DIR) {
             await page.evaluate(() => document.fonts.ready);
             await page.screenshot({

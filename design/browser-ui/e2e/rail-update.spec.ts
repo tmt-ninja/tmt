@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openSideMenu } from './side-menu.js';
 
 // #5911: a page switch moves the highlight and updates the counts on the same rail rows. Rows are
 // not rebuilt, so nothing jumps, hover and focus stay, and a click never pops a row's tip.
@@ -16,7 +17,8 @@ for (const renderer of ['native', 'react'])
             contentType: 'image/png',
           });
         const rail = page.locator('nav.tmt-ui-rail');
-        if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
+        // The drawer, or a wide screen's menu floated from the pill (#6997).
+        await openSideMenu(page);
         await expect(rail.locator('[aria-current="page"]')).toHaveAttribute('data-id', 'all');
         // Mark every row and remember where it is.
         const rows = () =>
@@ -38,7 +40,7 @@ for (const renderer of ['native', 'react'])
         const target = rail.locator('[data-id="project"]');
         await target.hover();
         await target.click();
-        if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
+        await openSideMenu(page);
         await expect(rail.locator('[aria-current="page"]')).toHaveAttribute('data-id', 'project');
         const after = await rows();
         expect(after.map(({ id, box }) => ({ id, box }))).toEqual(
@@ -50,7 +52,7 @@ for (const renderer of ['native', 'react'])
         await expect(page.locator('.tmt-ui-rail-tip:popover-open')).toHaveCount(0);
         await capture('after');
         // A host refresh that changes nothing structural keeps the rows too.
-        if (width === 390) await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
         await page.getByRole('button', { name: 'Refresh command bindings' }).click();
         expect((await rows()).every((row) => row.marked)).toBe(true);
       });
@@ -58,12 +60,15 @@ for (const renderer of ['native', 'react'])
 test('a row with a count still shows its tip on hover and on keyboard focus', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/?frame=rail&renderer=native&theme=light');
+  await openSideMenu(page);
   const rail = page.locator('nav.tmt-ui-rail');
   const tip = page.locator('.tmt-ui-rail-tip');
   await rail.locator('[data-id="all"]').hover();
   await expect(tip).toBeVisible();
   await expect(tip).toContainText('All pages');
-  await page.mouse.move(1200, 900);
+  // Off the row, on the floated menu's own foot (past its edge closes it).
+  const menu = (await rail.boundingBox())!;
+  await page.mouse.move(menu.x + menu.width - 10, 995);
   await expect(tip).toBeHidden();
   await rail.locator('[data-id="all"]').focus();
   await page.keyboard.press('ArrowDown');

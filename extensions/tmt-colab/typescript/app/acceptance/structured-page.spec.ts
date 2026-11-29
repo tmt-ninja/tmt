@@ -82,12 +82,17 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     for (const created of [plain, outline]) {
       await openPage(created.path);
       await expect(stage).toBeVisible();
+      // Beside the always-collapsed side menu (#6997) the bar leads with the way back (#6833), so
+      // its first item, not the number, starts at the shell padding.
       await expect
         .poll(() =>
           bar.evaluate((node) => {
-            const start = node
-              .querySelector('button.colab-work-number')!
-              .getBoundingClientRect().left;
+            const start = Math.min(
+              ...[...node.querySelectorAll('*')]
+                .map((item) => item.getBoundingClientRect())
+                .filter((box) => box.width > 0 && box.height > 0)
+                .map((box) => box.left),
+            );
             return (
               start -
               node.getBoundingClientRect().left -
@@ -107,8 +112,8 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
         .toBe(56);
     }
 
-    await rail.getByRole('button', { name: 'Collapse side menu', exact: true }).press('Enter');
-    await expect(rail.getByRole('button', { name: 'Expand side menu', exact: true })).toBeFocused();
+    // The side menu is always the collapsed rail (#6997).
+    await expect(rail.getByRole('button', { name: 'Open side menu', exact: true })).toBeVisible();
     const strip = page.locator('.page-outline-strip');
     // A short bar per heading, filled to its section's share (#6953): the waiting section keeps its
     // real share with a "?" beside it (#6997), a plain heading a thin rule.
@@ -149,8 +154,8 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     await expect(list).toBeHidden();
 
     await page.setViewportSize({ width: 1000, height: 900 });
-    await expect(rail.getByRole('button', { name: 'Expand side menu' })).toBeVisible();
-    await expect(bar.getByRole('button', { name: 'Expand side menu' })).toBeHidden();
+    await expect(rail.getByRole('button', { name: 'Open side menu' })).toBeVisible();
+    await expect(bar.getByRole('button', { name: 'Open side menu' })).toBeHidden();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(bar.getByRole('button', { name: 'Open navigation' })).toBeVisible();
     await expect(bars).toHaveCount(0);
@@ -260,7 +265,7 @@ test('the collapsed desktop board uses one centered column for all block types a
     const shell = page.locator('.tmt-ui-shell');
     const stage = page.locator('.structured-page-stage[data-shell-content-column]');
     await expect(stage).toBeVisible();
-    await shell.getByRole('button', { name: 'Collapse side menu', exact: true }).click();
+    // A wide side menu is always collapsed (#6997).
     await expect(shell).toHaveAttribute('data-rail', 'collapsed');
     await expect(
       stage.frameLocator('.tmt-block-mockup-viewport iframe').getByText('Release overview'),
@@ -381,7 +386,6 @@ for (const media of ['image', 'mockup'] as const) {
       const created = cli(['page', 'create', '--title', 'Phone preview', '--no-open']);
       const page = await browser.context.newPage();
       await page.setViewportSize({ width: 1440, height: 900 });
-      await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
       await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
       let props: object;
       if (media === 'image') {
@@ -473,9 +477,8 @@ test('the collapsed pill clears Colab columns on wide routes and keeps the phone
     const owner = await pairBrowser(world, 'collapsed-route-owner');
     const html = createPage(world, 'HTML reading column', '<h1>Column marker</h1>');
     const page = await owner.context.newPage();
-    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const shell = page.locator('.tmt-ui-shell[data-rail]');
+    const shell = page.locator('.tmt-ui-shell');
     const rail = shell.locator('nav.tmt-ui-rail');
     const open = shell.locator('.tmt-ui-shell-open');
     const main = shell.locator('.tmt-ui-shell-main');
@@ -493,7 +496,7 @@ test('the collapsed pill clears Colab columns on wide routes and keeps the phone
       await expect(boundary).toHaveAttribute('data-shell-content-column');
       await expect(shell).toHaveAttribute('data-rail-pill', '');
       await expect(open).toBeHidden();
-      await expect(rail.getByRole('button', { name: 'Expand side menu' })).toBeVisible();
+      await expect(rail.getByRole('button', { name: 'Open side menu' })).toBeVisible();
       await expect.poll(async () => (await main.boundingBox())?.x).toBe(lane);
       const contentStart = await boundary.evaluate(
         (element) =>
@@ -512,6 +515,8 @@ test('the collapsed pill clears Colab columns on wide routes and keeps the phone
         expect((await heading.boundingBox())!.width).toBe(1280);
       }
       await page.setViewportSize({ width: 390, height: 844 });
+      // A phone has no rail state (#6997): the drawer only.
+      await expect(shell).not.toHaveAttribute('data-rail');
       await expect(shell).not.toHaveAttribute('data-rail-pill');
       await expect(open).toHaveAccessibleName('Open navigation');
       await expect(open).toBeVisible();
@@ -617,7 +622,6 @@ test('the Work crumb returns to the last active tab and defaults to Home', async
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(pageUrl);
     const shell = page.locator('.tmt-ui-shell[data-rail]');
-    await page.getByRole('button', { name: 'Collapse side menu', exact: true }).click();
     await expect(shell).toHaveAttribute('data-rail', 'collapsed');
     const key = 'tmt-colab-work-tab';
     await page.evaluate((name) => localStorage.removeItem(name), key);
@@ -685,7 +689,7 @@ test('the Work crumb returns to the last active tab and defaults to Home', async
   });
 });
 
-test('the outline follows the live side menu on the same mounted block page', async () => {
+test('the floated side menu leaves the outline strip and the page in place', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const browser = await pairBrowser(world, 'live-outline-owner');
@@ -711,20 +715,28 @@ test('the outline follows the live side menu on the same mounted block page', as
     const shell = page.locator('.tmt-ui-shell[data-rail]');
     const outline = page.getByRole('navigation', { name: 'Page outline' });
     const strip = outline.and(page.locator('[data-strip]'));
-    const collapse = page.getByRole('button', { name: 'Collapse side menu', exact: true });
-    await expect(outline).toBeVisible();
-    const shortcut = await collapse.getAttribute('aria-keyshortcuts');
-    expect(shortcut).toMatch(/^(Meta|Control)\+Backslash$/);
-    await collapse.click();
+    // The side menu is always the collapsed rail (#6997): the outline is its strip from the start.
     await expect(shell).toHaveAttribute('data-rail', 'collapsed');
     await expect(strip).toBeVisible();
-    await page.getByRole('button', { name: 'Expand side menu', exact: true }).click();
-    await expect(shell).toHaveAttribute('data-rail', 'expanded');
-    await expect(strip).toHaveCount(0);
-    await page.keyboard.press(shortcut!);
+    const stage = page.locator('.structured-page-stage');
+    const before = await stage.boundingBox();
+    // The pill's head floats the whole menu, with Colab's own rows, over a page that stays put.
+    const head = shell.locator('nav.tmt-ui-rail').getByRole('button', { name: 'Open side menu' });
+    await head.press('Enter');
+    await expect(shell).toHaveAttribute('data-rail-peek', '');
+    const floated = shell.locator('nav.tmt-ui-rail');
+    await expect(
+      floated.locator('.tmt-ui-module-menu-label', { hasText: 'All pages' }),
+    ).toBeVisible();
+    await expect(
+      floated.locator('.tmt-ui-module-menu-label', { hasText: 'Templates' }),
+    ).toBeVisible();
+    expect(await stage.boundingBox()).toEqual(before);
     await expect(strip).toBeVisible();
-    await page.keyboard.press(shortcut!);
-    await expect(strip).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(shell).not.toHaveAttribute('data-rail-peek');
+    await expect(floated.getByRole('button', { name: 'Open side menu' })).toBeFocused();
+    expect(await stage.boundingBox()).toEqual(before);
     await expect(outline).toBeVisible();
   });
 });
@@ -2359,148 +2371,134 @@ test('a comment on a structured block survives reopening', async () => {
 });
 
 for (const width of [1440, 1280]) {
-  for (const collapsed of [false, true]) {
-    test(`the Comment gutter accepts a real pointer crossing at ${width} with the rail ${collapsed ? 'collapsed' : 'expanded'}`, async () => {
-      await withWorld(async (world) => {
-        const door = await startDoor(world, await freePort());
-        const cli = (args: string[], input?: string) =>
-          JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
-        const created = cli([
-          'page',
-          'create',
-          '--title',
-          'Comment pointer crossing',
-          '--structured',
-          '--no-open',
-        ]);
-        const id = crypto.randomUUID();
-        const sentence = 'Review the release checklist.';
-        cli(
-          ['block', 'batch', created.pageId, '--file', '-'],
-          JSON.stringify([
-            {
-              op: 'insert',
-              type: 'heading',
-              id: crypto.randomUUID(),
-              text: 'First heading',
-              props: { level: 2 },
-            },
-            { op: 'insert', type: 'todo', id, text: sentence },
-            {
-              op: 'insert',
-              type: 'todo',
-              id: crypto.randomUUID(),
-              text: 'Update the release notes.',
-            },
-          ]),
-        );
-        const owner = await pairBrowser(world, 'comment-pointer-owner');
-        const page = await owner.context.newPage();
-        // A ResizeObserver loop is reported to the window's error event, never thrown.
-        await page.addInitScript(() => {
-          const loops: string[] = [];
-          (window as unknown as { resizeLoops: string[] }).resizeLoops = loops;
-          addEventListener('error', (event) => {
-            if (/ResizeObserver/.test(event.message)) loops.push(event.message);
-          });
+  test(`the Comment gutter accepts a real pointer crossing at ${width} beside the collapsed rail`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const cli = (args: string[], input?: string) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
+      const created = cli([
+        'page',
+        'create',
+        '--title',
+        'Comment pointer crossing',
+        '--structured',
+        '--no-open',
+      ]);
+      const id = crypto.randomUUID();
+      const sentence = 'Review the release checklist.';
+      cli(
+        ['block', 'batch', created.pageId, '--file', '-'],
+        JSON.stringify([
+          {
+            op: 'insert',
+            type: 'heading',
+            id: crypto.randomUUID(),
+            text: 'First heading',
+            props: { level: 2 },
+          },
+          { op: 'insert', type: 'todo', id, text: sentence },
+          {
+            op: 'insert',
+            type: 'todo',
+            id: crypto.randomUUID(),
+            text: 'Update the release notes.',
+          },
+        ]),
+      );
+      const owner = await pairBrowser(world, 'comment-pointer-owner');
+      const page = await owner.context.newPage();
+      // A ResizeObserver loop is reported to the window's error event, never thrown.
+      await page.addInitScript(() => {
+        const loops: string[] = [];
+        (window as unknown as { resizeLoops: string[] }).resizeLoops = loops;
+        addEventListener('error', (event) => {
+          if (/ResizeObserver/.test(event.message)) loops.push(event.message);
         });
-        await page.setViewportSize({ width, height: 900 });
-        await page.emulateMedia({ reducedMotion: 'reduce' });
-        if (collapsed)
-          await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
-        await page.goto(new URL(created.path, door.origin).href);
-        await expect(page.locator('.tmt-ui-shell[data-rail]')).toHaveAttribute(
-          'data-rail',
-          collapsed ? 'collapsed' : 'expanded',
-        );
-        const block = page.locator(`[data-block-id="${id}"]`);
-        const label = block.locator('.tmt-block-todo-text');
-        await expect(label).toContainText(sentence);
-        const origin = await label.evaluate((node, sentence) => {
-          const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-          for (let run = walker.nextNode(); run; run = walker.nextNode()) {
-            if (run.textContent?.trim() !== sentence) continue;
-            const range = document.createRange();
-            range.selectNodeContents(run);
-            const first = range.getClientRects()[0]!;
-            return { x: first.x + Math.min(10, first.width / 2), y: first.y + first.height / 2 };
-          }
-          throw new Error('To-do text has no rendered run');
-        }, sentence);
-        await page.mouse.move(origin.x, origin.y);
-        const action = block.getByRole('button', { name: 'Comment on block', exact: true });
-        const slot = block.locator('.structured-comment-action');
-        await expect(slot).toHaveCSS('opacity', '1');
-        await expect(action).toBeVisible();
-        const target = (await action.boundingBox())!;
-        const row = (await block.boundingBox())!;
-        // With the rail open at these widths the capped track fills its available space and the
-        // action fits at the row's padded end. The collapsed rail leaves an outside gutter.
-        const inside = !collapsed;
-        if (inside) await expect(slot).toHaveAttribute('data-inside', '');
-        else await expect(slot).not.toHaveAttribute('data-inside');
-        if (inside) {
-          const end = row.x + row.width - target.x - target.width;
-          expect.soft(end, 'Comment button stays inside the row').toBeGreaterThanOrEqual(0);
-          expect.soft(end, 'Comment button keeps to the row end').toBeLessThanOrEqual(16);
-          await expect(block).toHaveCSS('padding-inline-end', '32px');
-        } else {
-          const gap = target.x - row.x - row.width;
-          expect.soft(gap, 'Comment button clears the highlighted row').toBeGreaterThanOrEqual(0);
-          expect
-            .soft(gap, 'Comment button stays beside the highlighted row')
-            .toBeLessThanOrEqual(16);
-        }
-        if (process.env.COLAB_CAPTURE_DIR)
-          await page.screenshot({
-            path: capturePath(`6952-todo-${width}-${collapsed ? 'collapsed' : 'expanded'}.png`),
-          });
-        const destination = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
-        // Sample the last 55 px at pixel resolution so a narrow dead gap cannot be skipped.
-        const approach = destination.x - 55;
-        const approachY =
-          origin.y +
-          (destination.y - origin.y) * ((approach - origin.x) / (destination.x - origin.x));
-        await page.mouse.move(approach, approachY, { steps: 20 });
-        await page.mouse.move(destination.x, destination.y, { steps: 55 });
-        await page.mouse.down();
-        await page.mouse.up();
-        await expect(
-          page.locator('.annotation-popover').getByText('Annotate the block', { exact: true }),
-        ).toBeVisible();
-        if (width !== 1280 || collapsed) return;
-        // The placement never feeds back into its own decision (#6957): from 900 to 1600px the
-        // row goes inside once and back beside once, steady over three frames at every width,
-        // with no ResizeObserver loop.
-        await page.keyboard.press('Escape');
-        const placements: string[] = [];
-        for (let at = 900; at <= 1600; at += 10) {
-          await page.setViewportSize({ width: at, height: 900 });
-          const frames = await slot.evaluate(async (node) => {
-            const seen: string[] = [];
-            for (let frame = 0; frame < 4; frame += 1) {
-              await new Promise(requestAnimationFrame);
-              seen.push(
-                node.hasAttribute('data-fits')
-                  ? node.hasAttribute('data-inside')
-                    ? 'inside'
-                    : 'beside'
-                  : 'none',
-              );
-            }
-            return seen.slice(1);
-          });
-          expect(new Set(frames).size, `steady at ${at}px: ${frames}`).toBe(1);
-          placements.push(frames[0]!);
-        }
-        const runs = placements.filter((value, index) => value !== placements[index - 1]);
-        expect(runs).toEqual(['none', 'inside', 'beside']);
-        expect(
-          await page.evaluate(() => (window as unknown as { resizeLoops: string[] }).resizeLoops),
-        ).toEqual([]);
       });
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.goto(new URL(created.path, door.origin).href);
+      await expect(page.locator('.tmt-ui-shell[data-rail]')).toHaveAttribute(
+        'data-rail',
+        'collapsed',
+      );
+      const block = page.locator(`[data-block-id="${id}"]`);
+      const label = block.locator('.tmt-block-todo-text');
+      await expect(label).toContainText(sentence);
+      const origin = await label.evaluate((node, sentence) => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        for (let run = walker.nextNode(); run; run = walker.nextNode()) {
+          if (run.textContent?.trim() !== sentence) continue;
+          const range = document.createRange();
+          range.selectNodeContents(run);
+          const first = range.getClientRects()[0]!;
+          return { x: first.x + Math.min(10, first.width / 2), y: first.y + first.height / 2 };
+        }
+        throw new Error('To-do text has no rendered run');
+      }, sentence);
+      await page.mouse.move(origin.x, origin.y);
+      const action = block.getByRole('button', { name: 'Comment on block', exact: true });
+      const slot = block.locator('.structured-comment-action');
+      await expect(slot).toHaveCSS('opacity', '1');
+      await expect(action).toBeVisible();
+      const target = (await action.boundingBox())!;
+      const row = (await block.boundingBox())!;
+      // Beside the collapsed rail the outline is a strip, so the gutter holds the action at both
+      // widths and it stands beside the row (#6957, #6997).
+      await expect(slot).not.toHaveAttribute('data-inside');
+      const gap = target.x - row.x - row.width;
+      expect.soft(gap, 'Comment button clears the highlighted row').toBeGreaterThanOrEqual(0);
+      expect.soft(gap, 'Comment button stays beside the highlighted row').toBeLessThanOrEqual(16);
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({
+          path: capturePath(`6952-todo-${width}.png`),
+        });
+      const destination = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
+      // Sample the last 55 px at pixel resolution so a narrow dead gap cannot be skipped.
+      const approach = destination.x - 55;
+      const approachY =
+        origin.y +
+        (destination.y - origin.y) * ((approach - origin.x) / (destination.x - origin.x));
+      await page.mouse.move(approach, approachY, { steps: 20 });
+      await page.mouse.move(destination.x, destination.y, { steps: 55 });
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect(
+        page.locator('.annotation-popover').getByText('Annotate the block', { exact: true }),
+      ).toBeVisible();
+      if (width !== 1280) return;
+      // The placement never feeds back into its own decision (#6957): from 900 to 1600px it
+      // changes once, from no gutter on the drawer's page to beside the row once the
+      // always-collapsed rail (#6997) leaves the gutter, steady over three frames at every width,
+      // with no ResizeObserver loop.
+      await page.keyboard.press('Escape');
+      const placements: string[] = [];
+      for (let at = 900; at <= 1600; at += 10) {
+        await page.setViewportSize({ width: at, height: 900 });
+        const frames = await slot.evaluate(async (node) => {
+          const seen: string[] = [];
+          for (let frame = 0; frame < 4; frame += 1) {
+            await new Promise(requestAnimationFrame);
+            seen.push(
+              node.hasAttribute('data-fits')
+                ? node.hasAttribute('data-inside')
+                  ? 'inside'
+                  : 'beside'
+                : 'none',
+            );
+          }
+          return seen.slice(1);
+        });
+        expect(new Set(frames).size, `steady at ${at}px: ${frames}`).toBe(1);
+        placements.push(frames[0]!);
+      }
+      const runs = placements.filter((value, index) => value !== placements[index - 1]);
+      expect(runs).toEqual(['none', 'beside']);
+      expect(
+        await page.evaluate(() => (window as unknown as { resizeLoops: string[] }).resizeLoops),
+      ).toEqual([]);
     });
-  }
+  });
 }
 
 test('whole-block comments open from the gutter and grip without selecting text', async () => {
@@ -2538,8 +2536,8 @@ test('whole-block comments open from the gutter and grip without selecting text'
       ]),
     );
     const page = await browser.context.newPage();
-    // The full-width image needs a clear gutter beside the desktop stage.
-    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
+    // The full-width image needs a clear gutter beside the desktop stage, which the
+    // always-collapsed rail (#6997) leaves.
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.goto(new URL(created.path, door.origin).href);
     await expect(page.getByText('Review the release checklist.')).toBeVisible();
@@ -3448,11 +3446,16 @@ test('@ marks a block on another page and opens it in the viewport', async () =>
       const outline = page.getByRole('navigation', { name: 'Page outline' });
       if (width === 390)
         await expect(outline.locator('.page-outline-toggle')).toContainText('Release steps');
-      else
+      else {
+        // A wide page's outline is the strip beside the always-collapsed side menu (#6997); its
+        // floated list marks the section the mention landed in.
+        await outline.locator('.page-outline-strip').hover();
         await expect(outline.getByRole('button', { name: /Release steps/ })).toHaveAttribute(
           'aria-current',
           'location',
         );
+        await page.mouse.move(width / 2, 450);
+      }
 
       const landing = await scroll();
       const destinationScroll = await page.evaluate(async () => {
@@ -4155,7 +4158,9 @@ for (const task of ['heading actions', 'annotation'] as const)
       await page.goto(new URL(created.path, door.address).href);
       const nav = page.getByRole('navigation', { name: 'Page outline' });
       if (task === 'heading actions') {
-        const toggle = nav.locator('.page-outline-toggle');
+        // A wide page's outline control is the strip beside the always-collapsed side menu
+        // (#6997); Enter floats its list, which keyboard focus keeps open.
+        const toggle = nav.locator('.page-outline-toggle, .page-outline-strip');
         await tabTo(page, toggle);
         if ((await toggle.getAttribute('aria-expanded')) === 'false')
           await page.keyboard.press('Enter');
@@ -4211,7 +4216,7 @@ for (const task of ['heading actions', 'annotation'] as const)
         }
       } else {
         // A heading selected from the outline first: Selection mode does not draw it (#6675).
-        const outlineToggle = nav.locator('.page-outline-toggle');
+        const outlineToggle = nav.locator('.page-outline-toggle, .page-outline-strip');
         await tabTo(page, outlineToggle);
         if ((await outlineToggle.getAttribute('aria-expanded')) === 'false')
           await page.keyboard.press('Enter');

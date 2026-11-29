@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openSideMenu, sideMenuOpener } from './side-menu.js';
 
 for (const renderer of ['native', 'react'])
   for (const theme of ['light', 'dark'])
@@ -9,11 +10,12 @@ for (const renderer of ['native', 'react'])
         await page.setViewportSize({ width, height: 1000 });
         await page.goto(`/?frame=rail&renderer=${renderer}&theme=${theme}`);
         const rail = page.locator('nav.tmt-ui-rail');
-        const open = page.getByRole('button', { name: 'Open navigation', exact: true });
+        const open = sideMenuOpener(page, width);
+        // The drawer, or the menu floated over a wide page (#6997), covers its button, so opening
+        // it takes focus to the current item.
+        await openSideMenu(page);
+        await expect(rail.locator('[aria-current="page"]')).toBeFocused();
         if (width === 390) {
-          await open.click();
-          // The drawer covers its button, so opening it takes focus to the current item.
-          await expect(rail.locator('[aria-current="page"]')).toBeFocused();
           // The open drawer dims the page under a scrim, and Search starts at the rail's top
           // inset with no band above it.
           const shell = page.locator('.tmt-ui-shell');
@@ -98,7 +100,7 @@ for (const renderer of ['native', 'react'])
           contentType: 'image/png',
         });
         await rail.locator('[data-id="project"]').click();
-        if (width === 390) await open.click();
+        await openSideMenu(page);
         await expect(selected).toHaveCount(1);
         await expect(selected).toHaveAttribute('data-id', 'project');
         expect(await paints()).toEqual(original);
@@ -115,7 +117,7 @@ for (const renderer of ['native', 'react'])
         await expect(manage).toBeFocused();
         await page.keyboard.press('Enter');
         await expect(page.getByRole('status')).toHaveText('Manage 1');
-        if (width === 390) await open.click();
+        await openSideMenu(page);
         const add = rail.getByRole('button', { name: 'New project', exact: true });
         await expect(add).not.toHaveAttribute('aria-current');
         const plus = add.locator('svg');
@@ -126,19 +128,20 @@ for (const renderer of ['native', 'react'])
         await page.keyboard.press('Enter');
         await expect(page.getByRole('status')).toHaveText('New 1');
         await page.getByRole('button', { name: 'Select module', exact: true }).click();
-        if (width === 390) await open.click();
+        await openSideMenu(page);
         await expect(selected).toHaveCount(1);
         await expect(selected).toHaveAttribute('data-id', 'colab');
-        if (width === 390) {
-          await page.keyboard.press('Escape');
-          await expect(open).toBeFocused();
-          await expect(rail).toBeHidden();
-          // A press on the scrim beside the drawer closes it.
-          await open.click();
-          await expect(rail).toBeVisible();
-          await page.mouse.click(370, 500);
-          await expect(rail).toBeHidden();
-        }
+        const shell = page.locator('.tmt-ui-shell');
+        const shown = width === 390 ? ['data-drawer', 'open'] : ['data-rail-peek', ''];
+        await page.keyboard.press('Escape');
+        await expect(open).toBeFocused();
+        await expect(shell).not.toHaveAttribute(shown[0]!, shown[1]!);
+        if (width === 390) await expect(rail).toBeHidden();
+        // A press beside it, on the drawer's scrim or the page, closes it.
+        await openSideMenu(page);
+        await expect(shell).toHaveAttribute(shown[0]!, shown[1]!);
+        await page.mouse.click(width - 20, 500);
+        await expect(shell).not.toHaveAttribute(shown[0]!, shown[1]!);
         await page.getByRole('button', { name: 'Unmount rail', exact: true }).click();
         await expect(rail).toHaveCount(0);
         await expect(page.getByRole('tooltip')).toHaveCount(0);
@@ -149,6 +152,7 @@ for (const key of ['Enter', ' '])
     page,
   }) => {
     await page.goto('/?frame=rail&renderer=native');
+    await openSideMenu(page);
     const manage = page
       .locator('nav.tmt-ui-rail')
       .getByRole('button', { name: 'Manage projects', exact: true });
@@ -172,6 +176,7 @@ for (const key of ['Enter', ' '])
         { once: true },
       );
     }, key);
+    await openSideMenu(page);
     await manage.focus();
     await page.keyboard.press(key === ' ' ? 'Space' : key);
     await expect(status).toHaveText('Manage 0');
@@ -193,6 +198,7 @@ for (const key of ['Enter', ' '])
         { once: true },
       );
     }, key);
+    await openSideMenu(page);
     await manage.focus();
     await page.keyboard.press(key === ' ' ? 'Space' : key);
     await expect(status).toHaveAttribute('data-command-calls', '1');
@@ -251,6 +257,7 @@ for (const renderer of ['native', 'react'])
     page,
   }) => {
     await page.goto(`/?frame=rail&icons=true&renderer=${renderer}`);
+    await openSideMenu(page);
     const menu = page.locator('nav.tmt-ui-rail .tmt-ui-rail-sub');
     await expect(menu.locator('a[data-id="all"] > svg')).toHaveAttribute('aria-hidden', 'true');
     await expect(menu.locator('a[data-id="project"] > svg')).toHaveAttribute('aria-hidden', 'true');
@@ -296,6 +303,9 @@ for (const renderer of ['native', 'react'])
           await page.keyboard.press('Escape');
           await hamburger.click();
           await expect(link).toBeFocused();
+        } else {
+          // A wide screen floats the menu from the pill's head (#6997).
+          await openSideMenu(page);
         }
         const icon = row.locator(':scope > .tmt-ui-swap > svg[data-swap=rest], :scope > a > svg');
         const grip = row.locator('[data-rail-part="drag"]');
@@ -322,7 +332,10 @@ for (const renderer of ['native', 'react'])
         expect(hit.y + hit.height / 2).toBeCloseTo(slot.y + slot.height / 2, 0);
         expect((await label.boundingBox())!.x).toBe(initial.x);
         await capture('hover');
-        await page.mouse.move(width - 5, 895);
+        // Off the row: a phone's corner, or the floated menu's own foot (past its edge closes it).
+        const menu = (await page.locator('nav.tmt-ui-rail').boundingBox())!;
+        if (width === 390) await page.mouse.move(width - 5, 895);
+        else await page.mouse.move(menu.x + menu.width - 10, 895);
         // At 390 the tap left the link focused without focus-visible; refocus it by keyboard modality.
         await link.blur();
         await page.keyboard.press('Shift');
