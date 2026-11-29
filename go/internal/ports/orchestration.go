@@ -20,3 +20,8 @@ type OrchJobWriter interface {
 	ReadJobWriteFence(context.Context, core.OrchJobWriteQuery) (core.OrchJobWriteFence, error)
 	ApplyJobWrite(context.Context, core.OrchJobWrite) (core.OrchJobWriteResult, error)
 }
+
+type OrchJobImporter interface {
+	ReadJobImportReceipt(context.Context, string) (*core.OrchJobImportReceipt, error)
+	ImportJobs(context.Context, core.OrchJobImport) (core.OrchJobImportReceipt, error)
+}

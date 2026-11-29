@@ -177,8 +177,7 @@ func storeJobWrite(r records, current core.OrchJobWriteFence, definition *core.O
 			return result, err
 		}
 	}
-	if _, err := r.exec(`INSERT INTO orchestration_settings(id,revision,time_zone) VALUES(1,1,NULL)
-		ON CONFLICT(id) DO UPDATE SET revision=revision+1`); err != nil {
+	if err := advanceJobConfiguration(r); err != nil {
 		return result, err
 	}
 	result.Revision++
@@ -189,21 +188,15 @@ func storeJobWrite(r records, current core.OrchJobWriteFence, definition *core.O
 }
 
 func putJobDefinition(r records, current core.OrchJobWriteFence, d core.OrchJobDefinition, id, schedule string) error {
-	if d.OwnerID != nil {
-		var active bool
-		if err := r.one("SELECT EXISTS(SELECT 1 FROM identities WHERE id=? AND retired_at_ms IS NULL)", *d.OwnerID).Scan(&active); err != nil {
-			return err
-		}
-		if !active {
-			return requestFailure("ORCH_JOB_NO_OWNER", "Job has no current owner.", 1)
-		}
+	active, err := jobOwnerActive(r, d.OwnerID)
+	if err != nil {
+		return err
 	}
-	var pauseBy *string
-	var pauseAt *int64
-	if d.Pause != nil {
-		pauseBy, pauseAt = &d.Pause.By, &d.Pause.AtMs
+	if !active {
+		return requestFailure("ORCH_JOB_NO_OWNER", "Job has no current owner.", 1)
 	}
 	if current.Job != nil {
+		pauseBy, pauseAt := jobPauseFields(d.Pause)
 		changed, err := affectedOne(r.exec(`UPDATE orchestration_jobs SET revision=revision+1,owner_id=?2,room_id=?3,title=?4,message=?5,
 			schedule=?6,pause_by=?7,pause_ms=?8,pending_revision=NULL,pending_ms=NULL WHERE id=?1 AND revision=?9 AND removed=0`,
 			id, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt, current.Job.Revision))
@@ -215,20 +208,55 @@ func putJobDefinition(r records, current core.OrchJobWriteFence, d core.OrchJobD
 		}
 		return nil
 	}
-	if _, err := r.exec(`INSERT INTO orchestration_jobs(id,revision,owner_id,room_id,title,message,schedule,pause_by,pause_ms)
-		VALUES (?,1,?,?,?,?,?,?,?)`, id, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt); err != nil {
-		return err
-	}
 	legacy := current.ProposedLegacy
-	if legacy == nil {
-		return nil
+	if legacy != nil {
+		if _, err := r.exec(`INSERT INTO orchestration_job_legacy_counters(room_id,last_id) VALUES(?,?)
+			ON CONFLICT(room_id) DO UPDATE SET last_id=excluded.last_id`, legacy.RoomID, legacy.CronID); err != nil {
+			return err
+		}
 	}
-	if _, err := r.exec(`INSERT INTO orchestration_job_legacy_counters(room_id,last_id) VALUES(?,?)
-		ON CONFLICT(room_id) DO UPDATE SET last_id=excluded.last_id`, legacy.RoomID, legacy.CronID); err != nil {
+	_, err = insertJobDefinition(r, d, id, schedule, 1, legacy)
+	return err
+}
+
+func jobOwnerActive(r records, owner *core.IdentityID) (bool, error) {
+	if owner == nil {
+		return true, nil
+	}
+	var active bool
+	err := r.one("SELECT EXISTS(SELECT 1 FROM identities WHERE id=? AND retired_at_ms IS NULL)", *owner).Scan(&active)
+	return active, err
+}
+
+func jobPauseFields(pause *core.OrchJobPause) (*string, *int64) {
+	if pause == nil {
+		return nil, nil
+	}
+	return &pause.By, &pause.AtMs
+}
+
+func insertJobDefinition(r records, d core.OrchJobDefinition, id, schedule string, revision uint64, legacy *core.OrchJobLegacy) (uint64, error) {
+	var number uint64
+	pauseBy, pauseAt := jobPauseFields(d.Pause)
+	err := r.one(`INSERT INTO orchestration_jobs(id,revision,owner_id,room_id,title,message,schedule,pause_by,pause_ms)
+		VALUES (?,?,?,?,?,?,?,?,?) RETURNING number`, id, revision, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt).Scan(&number)
+	if err != nil || legacy == nil {
+		return number, err
+	}
+	_, err = r.exec("INSERT INTO orchestration_job_legacy(room_id,cron_id,job_id) VALUES(?,?,?)", legacy.RoomID, legacy.CronID, id)
+	return number, err
+}
+
+func advanceJobConfiguration(r records) error {
+	changed, err := affectedOne(r.exec(`INSERT INTO orchestration_settings(id,revision,time_zone) VALUES(1,1,NULL)
+		ON CONFLICT(id) DO UPDATE SET revision=revision+1 WHERE revision<?`, core.MaxJSSafeInteger))
+	if err != nil {
 		return err
 	}
-	_, err := r.exec("INSERT INTO orchestration_job_legacy(room_id,cron_id,job_id) VALUES(?,?,?)", legacy.RoomID, legacy.CronID, id)
-	return err
+	if !changed {
+		return jobWriteLimit()
+	}
+	return nil
 }
 
 func jobWriteDefinition(job *core.OrchJob, message string) core.OrchJobDefinition {
@@ -312,5 +340,4 @@ func jobWriteLimit() *core.RequestFailure {
 	return requestFailure("ORCH_LIMIT", "Job operation exceeds its bounded expansion.", 1)
 }
 
-// NOT PORTED (#6938, GO1-36): Job import and its complete receipt fence.
 // NOT PORTED (#6938, GO1-37): Job run admission and canonical dispatch.

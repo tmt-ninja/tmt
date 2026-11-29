@@ -74,6 +74,34 @@ type OrchJobWriteResult struct {
 	Changed  bool
 }
 
+type OrchJobImport struct {
+	SourceID     string
+	SourceDigest string
+	AtMs         int64
+	Jobs         []OrchLegacyJob
+	Counters     map[RoomID]uint64
+}
+
+type OrchLegacyJob struct {
+	Definition OrchJobDefinition
+	Revision   uint64
+	CronID     uint64
+}
+
+type OrchJobImportReceipt struct {
+	SourceID     string             `json:"sourceId"`
+	SourceDigest string             `json:"sourceDigest"`
+	Jobs         []OrchJobImportRef `json:"jobs"`
+	Counters     map[RoomID]uint64  `json:"counters"`
+}
+
+type OrchJobImportRef struct {
+	RoomID    RoomID `json:"roomId"`
+	CronID    uint64 `json:"cronId"`
+	JobID     string `json:"jobId"`
+	DisplayID string `json:"displayId"`
+}
+
 type OrchJob struct {
 	ID             string
 	Number         uint64

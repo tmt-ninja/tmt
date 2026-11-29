@@ -260,7 +260,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestJobWriteRefusesRetiredOwnerAndRollsBackConfigurationFailure`.
     `TestJobWriteRejectsInvalidSelectorsBeforeOpeningWriter` pins the
     mutually exclusive selectors and requires an existing fence for removal.
-- [ ] GO1-36: Port immutable Job import, including exact acceptance and replay.
+- [x] GO1-36: Port immutable Job import, including exact acceptance and replay.
+  - Native `storage/orchestration/jobs/tests.rs::immutable_import_preserves_messages_ids_counters_and_recovers_exact_receipt`
+    and `import_never_follows_a_retired_owners_reused_name` map to
+    `TestJobImportKeepsNativeOrderAndExactReceipt`. The test also pins sorted
+    counter writes and stored JSON, exact replay and both conflict paths.
+  - Native `import_receipt_failure_rolls_back_all_jobs_mappings_counters_and_configuration`
+    and `import_preflight_rejects_invalid_calendar_and_digest_before_any_write`
+    map to `TestJobImportRollsBackReceiptFailureAndRefusesMalformedDefinition`
+    for storage rollback and typed candidate preflight. Exact source-byte
+    digest validation and adoption consent are handled by the caller.
 - [ ] GO1-37: Port Job run admission and canonical dispatch and slot settlement.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
