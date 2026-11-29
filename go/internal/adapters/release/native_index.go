@@ -119,9 +119,11 @@ type NativeUpgradeMetadata struct {
 	ArchiveBytes uint64
 	Fingerprint  string
 	archive      nativeAsset
+	manifest     []byte
+	target       string
 }
 
-type nativeReleaseGet func(ctx context.Context, url, accept string, limit int) ([]byte, error)
+type nativeReleaseGet func(ctx context.Context, url, accept string, limit int, observe nativeDownloadObserver) ([]byte, error)
 
 type NativeSource struct {
 	get nativeReleaseGet
@@ -182,8 +184,8 @@ func (asset nativeAsset) admit(name string, url func(string) string, max int) (n
 	return asset, nil
 }
 
-func (s *NativeSource) fetchAsset(ctx context.Context, asset nativeAsset) ([]byte, error) {
-	raw, err := s.get(ctx, asset.URL, "application/octet-stream", asset.Size)
+func (s *NativeSource) fetchAsset(ctx context.Context, asset nativeAsset, observe nativeDownloadObserver) ([]byte, error) {
+	raw, err := s.get(ctx, asset.URL, "application/octet-stream", asset.Size, observe)
 	if err != nil {
 		host := "github.com"
 		if strings.HasPrefix(asset.URL, nativeIndexURL(repository, "")) {
@@ -206,7 +208,7 @@ func (s *NativeSource) record(ctx context.Context, channel NativeChannel, exact 
 			return nativeRecord{}, err
 		}
 		tag := "v" + exact
-		record, err := s.get(ctx, nativeReleaseURL(repository, tag+"/"+nativeRecordName), "application/json", nativeRecordLimit)
+		record, err := s.get(ctx, nativeReleaseURL(repository, tag+"/"+nativeRecordName), "application/json", nativeRecordLimit, nil)
 		if errors.Is(err, errNativeReleaseNotFound) {
 			return nativeRecord{}, fmt.Errorf("%s cannot be installed directly. Omit --to to get the latest release. Nothing was changed.", tag)
 		}
@@ -226,7 +228,7 @@ func (s *NativeSource) record(ctx context.Context, channel NativeChannel, exact 
 }
 
 func (s *NativeSource) latestRecord(ctx context.Context, channel NativeChannel) (nativeRecord, error) {
-	raw, err := s.get(ctx, nativeIndexURL(repository, "channels/cli/"+string(channel)+".json"), "application/json", nativePointerLimit)
+	raw, err := s.get(ctx, nativeIndexURL(repository, "channels/cli/"+string(channel)+".json"), "application/json", nativePointerLimit, nil)
 	if errors.Is(err, errNativeReleaseNotFound) {
 		return nativeRecord{}, errNativePointerMissing
 	}
@@ -257,7 +259,7 @@ func (s *NativeSource) latestRecord(ctx context.Context, channel NativeChannel) 
 	if err != nil {
 		return nativeRecord{}, err
 	}
-	record, err := s.fetchAsset(ctx, asset)
+	record, err := s.fetchAsset(ctx, asset, nil)
 	if err != nil {
 		return nativeRecord{}, err
 	}
@@ -322,7 +324,7 @@ func (s *NativeSource) Metadata(ctx context.Context, channel NativeChannel, exac
 	if !ok {
 		return NativeUpgradeMetadata{}, errors.New("Unsupported release-index target.")
 	}
-	body, err := s.fetchAsset(ctx, record.Manifest)
+	body, err := s.fetchAsset(ctx, record.Manifest, nil)
 	if err != nil {
 		return NativeUpgradeMetadata{}, err
 	}
@@ -335,7 +337,7 @@ func (s *NativeSource) Metadata(ctx context.Context, channel NativeChannel, exac
 	}
 	return NativeUpgradeMetadata{
 		Channel: channel, Version: record.Version, ArchiveName: archive.Name, ArchiveBytes: uint64(archive.Size),
-		Fingerprint: fmt.Sprintf("%x", sha256.Sum256(fingerprint)), archive: archive,
+		Fingerprint: fmt.Sprintf("%x", sha256.Sum256(fingerprint)), archive: archive, manifest: body, target: target,
 	}, nil
 }
 

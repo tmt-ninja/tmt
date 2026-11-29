@@ -189,7 +189,7 @@ func TestNativeReleaseHTTPRefusesUnapprovedRedirectAndOversizedBody(t *testing.T
 		{"/target", "release response exceeds its byte bound", 5},
 		{"/redirect", "", 6},
 	} {
-		body, err := get(context.Background(), "https://github.com"+scenario.path, "application/octet-stream", scenario.limit)
+		body, err := get(context.Background(), "https://github.com"+scenario.path, "application/octet-stream", scenario.limit, nil)
 		if scenario.problem != "" && (err == nil || !strings.Contains(err.Error(), scenario.problem)) {
 			t.Fatalf("%s = %q (%v), want %q", scenario.path, body, err, scenario.problem)
 		}

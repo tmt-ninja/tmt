@@ -38,8 +38,26 @@ func approvedNativeReleaseURL(raw string) (*url.URL, bool) {
 	return parsed, slices.Contains(hosts, host)
 }
 
+type nativeDownloadObserver func(received uint64, total *uint64)
+
+type nativeObservedReader struct {
+	input    io.Reader
+	observe  nativeDownloadObserver
+	received uint64
+	total    *uint64
+}
+
+func (r *nativeObservedReader) Read(buffer []byte) (int, error) {
+	n, err := r.input.Read(buffer)
+	if n > 0 {
+		r.received += uint64(n)
+		r.observe(r.received, r.total)
+	}
+	return n, err
+}
+
 func nativeHTTPSGet(client *http.Client) nativeReleaseGet {
-	return func(ctx context.Context, raw, accept string, limit int) ([]byte, error) {
+	return func(ctx context.Context, raw, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
 		origin, ok := approvedNativeReleaseURL(raw)
 		if !ok {
 			return nil, errors.New("release URL is not approved")
@@ -88,7 +106,16 @@ func nativeHTTPSGet(client *http.Client) nativeReleaseGet {
 			if response.ContentLength > int64(limit) {
 				return nil, errors.New("release response exceeds its byte bound")
 			}
-			body, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
+			var input io.Reader = response.Body
+			if observe != nil {
+				observed := &nativeObservedReader{input: input, observe: observe}
+				if response.ContentLength >= 0 {
+					total := uint64(response.ContentLength)
+					observed.total = &total
+				}
+				input = observed
+			}
+			body, err := io.ReadAll(io.LimitReader(input, int64(limit)+1))
 			if err != nil {
 				if ctx.Err() != nil {
 					return nil, ctx.Err()

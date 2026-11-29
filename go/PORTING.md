@@ -1042,7 +1042,10 @@ both runtimes after receiving sync was added.
   `native_install::release::{discover_latest,upgrade_metadata}` with bounded
   HTTPS, official URL migration, record, manifest and archive digest bindings.
   Loopback-only fixtures check exact/latest selection and tamper boundaries.
-  Download/progress, version/pin state, flavor admission and activation follow.
+  Archive acquisition verifies the native inventory and emits #6971 download
+  and verification events. The only Go-specific trust check rejects Rust and
+  wrong-target/flavor payloads before activation. Version/pin state and atomic
+  activation remain open.
   Explicit
   `install --dir` publishes the bundled guidance leaves and native
   `skill-installations.json` intent under a shared lock. Its private
