@@ -16,7 +16,7 @@ const (
 	maxResponseBuckets = 23_040
 )
 
-var usageOperations = []string{"consumption.history", "consumption.retired", "digest.wakeTurns"}
+var usageOperations = []string{"consumption.history", consumptionLimits, "consumption.retired", "digest.wakeTurns"}
 
 type usageAction func(context.Context, ports.UsageStore) (any, error)
 

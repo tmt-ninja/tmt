@@ -224,6 +224,15 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 
 	var value any
 	switch request.Operation {
+	case consumptionLimits:
+		if !emptyObject(request.Input) {
+			return encodeFault(invalid())
+		}
+		limits, fault := consumptionLimitsDocument(s.root, now)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = limits
 	case "capabilities", "storage.root":
 		if !emptyObject(request.Input) {
 			return encodeFault(invalid())
