@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
 )
 
 const codexRecordLimit = 8 * 1024
@@ -91,7 +92,7 @@ func (r codexRecord) valid(binding string) bool {
 		return false
 	}
 	if a := r.Attribution; a != nil {
-		if !core.ValidUUID(a.IdentityID) || a.Host != "tmux" || !core.ValidUUID(a.ServerID) ||
+		if !core.ValidUUID(a.IdentityID) || !hostgrammar.ValidName(a.Host) || !core.ValidUUID(a.ServerID) ||
 			!a.Server.present() || !validLaunchPath(a.SocketPath) || a.PaneID == "" ||
 			a.PanePID == 0 || a.PanePID > math.MaxInt32 {
 			return false

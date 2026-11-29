@@ -212,6 +212,27 @@ func (f codexDeliveryProcessFunc) Run(ctx context.Context, spec ports.ProcessSpe
 	return f(ctx, spec)
 }
 
+func TestCodexRecordValidatesStoredHostName(t *testing.T) {
+	in := fixtureEnrollment(t)
+	in.Binding.Server.ID = "40000000-0000-4000-8000-000000000001"
+	for _, tc := range []struct {
+		host  string
+		valid bool
+	}{
+		{"tmux", true},
+		{"pty", true},
+		{"external-host", true},
+		{"../invalid", false},
+		{"", false},
+	} {
+		in.Binding.Server.Host = tc.host
+		record := newCodexRecord(in.Identity, in.Binding, in.LaunchOwner)
+		if got := record.valid(record.BindingID); got != tc.valid {
+			t.Errorf("stored host %q accepted = %t, want %t", tc.host, got, tc.valid)
+		}
+	}
+}
+
 func TestCodexStaleLeaseCannotMutateReplacement(t *testing.T) {
 	in := fixtureEnrollment(t)
 	in.Binding.Server.ID = "40000000-0000-4000-8000-000000000001"

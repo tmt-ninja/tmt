@@ -189,11 +189,23 @@ func (app application) sendNowChannel(ctx context.Context, root home.Root, runne
 	if binding.Server.Host == "tmux" {
 		return app.live.sendNowTmuxChannel(ctx, root, target, provider, text)
 	}
+	var probe core.EndpointProbe
 	if binding.Server.Host == "pty" {
-		// NOT PORTED (CLI-02): Match the exact authenticated member observation for the selected channel.
+		// This read is after the wake payload. Earlier member evidence
+		// cannot authorize a channel send across a claim or a wait.
+		member, err := pty.ReadTerminalState(ctx, root, target.Identity, *binding)
+		if err != nil || member.Paused || member.Ended != nil || member.Shell {
+			return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
+		}
+		probe = member.Probe
+	} else {
+		probe = sendNowExternalProbe(ctx, root, runner, *binding)
+	}
+	state, pane := core.EvaluateBinding(target.Identity, binding, probe)
+	if state != core.BindingActive || pane.Incarnation == nil || binding.PaneIncarnation == nil ||
+		*pane.Incarnation != *binding.PaneIncarnation {
 		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
 	}
-	probe := sendNowExternalProbe(ctx, root, runner, *binding)
 	switch provider {
 	case "claude":
 		result := channel.SendClaude(ctx, runner, channel.ClaudeDelivery{

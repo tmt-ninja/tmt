@@ -119,7 +119,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "resume", "new", "kept", "send-now"} {
+	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "channel-drift"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -152,6 +152,12 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	}
 	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
 	reentry := []string{"run", "--host", "pty", "--save", "--", "Member", provider}
+	if launch == "channel-drift" {
+		if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		reentry = []string{"run", "--host", "pty", "--channel", "--save", "--", "Member", provider}
+	}
 	if launch == "resume" || launch == "new" {
 		identity := privatePTYResumeIdentity(t, ctx, root, session)
 		reentry = []string{"resume", "--host", "pty"}
@@ -173,6 +179,9 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		"GEMINI_CLI_HOME=" + filepath.Join(world, "gemini-home"),
 		"TMT_EXECUTABLE=" + bin, "TMT_PTY_PANE=", "TMT_PTY_SOCKET=",
 	})
+	if launch == "channel-drift" {
+		cmd.Env = invoke.OverlayEnv(cmd.Env, []string{"TMT_GO_CODEX_FIXTURE=" + world})
+	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -214,12 +223,19 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		t.Fatalf("launch did not confirm an admitted binding: %+v", entry.binding)
 	}
 	boundSession := entry.binding.Session.ProviderSessionID
-	if launch == "resume" {
+	switch launch {
+	case "resume":
 		if boundSession == nil || *boundSession != session {
 			t.Fatalf("resume bound session %v, want %s", boundSession, session)
 		}
-	} else if boundSession != nil {
-		t.Fatalf("fresh run unexpectedly admitted session %s", *boundSession)
+	case "channel-drift":
+		if boundSession == nil || *boundSession != "60000000-0000-4000-8000-000000000001" {
+			t.Fatalf("channel startup bound session %v", boundSession)
+		}
+	default:
+		if boundSession != nil {
+			t.Fatalf("fresh run unexpectedly admitted session %s", *boundSession)
+		}
 	}
 	connection, err := pty.OpenTerminal(ctx, root, *entry.identity, *entry.binding)
 	if err != nil {
@@ -228,6 +244,9 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	_ = connection.Close()
 	if launch == "send-now" {
 		verifyPTYSendNow(t, ctx, store, cmd, bin, root, *entry.identity, *entry.binding)
+	}
+	if launch == "channel-drift" {
+		verifyPTYChannelRefresh(t, ctx, root, world, store, *entry.identity, *entry.binding)
 	}
 	if launch == "kept" {
 		entry = verifyKeptPTYRelaunch(t, ctx, root, store, cmd, entry)
@@ -349,6 +368,66 @@ func verifyPTYSendNow(t *testing.T, ctx context.Context, store *storage.Storage,
 	if report := send(); report != (sendNowReport{Status: "already", RequestID: request, State: "delivered"}) {
 		t.Fatalf("repeated send-now = %+v", report)
 	}
+}
+
+type privateWakeReadHook struct {
+	ports.RequestService
+	after func()
+}
+
+func (s privateWakeReadHook) ReadClaimedWake(ctx context.Context, proof core.ReleasedWakeProof) (*core.ReleasedWakePayload, error) {
+	payload, err := s.RequestService.ReadClaimedWake(ctx, proof)
+	if err == nil && payload != nil {
+		s.after()
+	}
+	return payload, err
+}
+
+func verifyPTYChannelRefresh(t *testing.T, ctx context.Context, root home.Root, world string, store *storage.Storage,
+	identity core.Identity, binding core.Binding,
+) {
+	t.Helper()
+	const message = "private built-in channel wake!"
+	service, prepared := seedPrivateTerminalRequest(t, ctx, store, identity.ID, message)
+	evidence, err := pty.ObserveMemberCaller(ctx, root, binding.PaneID, binding.Server.Socket, int(binding.PanePID))
+	if err != nil || evidence == nil {
+		t.Fatalf("initial fixture terminal proof: %v", err)
+	}
+	replacement := binding
+	replacement.ID = "60000000-0000-4000-8000-000000000014"
+	changeMarker := func(to core.Binding, previous core.BindingID) {
+		t.Helper()
+		if ok, err := evidence.PublishBinding(ctx, root, to, identity, &previous); err != nil || !ok {
+			t.Fatalf("fixture marker change = %t, %v", ok, err)
+		}
+	}
+	app := systemApplication()
+	app.store = store
+	read := false
+	app.requests = privateWakeReadHook{RequestService: service, after: func() {
+		read = true
+		changeMarker(replacement, binding.ID)
+	}}
+	sender := "Sender"
+	selection := identitySelection{explicit: &sender}
+	report := app.sendNow(ctx, root, selection, string(prepared.RequestID), 0)
+	failure, refused := report.(*output.Failure)
+	if !read || !refused || failure.Code != "DELIVERY_CHANNEL_UNAVAILABLE" {
+		t.Fatalf("send-now after marker replacement = %+v, read = %t", report, read)
+	}
+	if _, err := os.Stat(filepath.Join(world, "queued")); !os.IsNotExist(err) {
+		t.Fatalf("the provider received a frame after its marker changed: %v", err)
+	}
+	changeMarker(binding, replacement.ID)
+	app.requests = service
+	report = app.sendNow(ctx, root, selection, string(prepared.RequestID), 0)
+	if report != (sendNowReport{Status: "sent", RequestID: prepared.RequestID, State: "delivered"}) {
+		t.Fatalf("send-now after exact marker restoration = %+v", report)
+	}
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		result, err := service.Result(ctx, prepared.RequestID)
+		return err == nil && result.Final != nil && result.Final.Body == "ack: "+message, err
+	})
 }
 
 func privatePTYResumeIdentity(t *testing.T, ctx context.Context, root home.Root, session string) core.IdentityID {
