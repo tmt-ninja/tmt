@@ -832,7 +832,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `identityHooks.attempt` and `identityHooks.ack` retirement lifecycle
     operations are missing for the Ops cron companion. Existing CLI room and
     identity reads do not provide the corresponding API mutations.
-  - **Conversation and unread API.** Handoff: recent decoder and projection verified in scratch; land with go-1’s approved RecentResponseReader, then derive requests.show from the existing orchestration request projection. Other operations still need scoped native reads/writes. Missing `dispatch.create`,
+  - **Conversation and unread API.** Handoff: recent decoder and projection verified in scratch; integrate the landed `RecentResponseReader` (67b88c4ee9), then derive requests.show from the existing orchestration request projection. Other operations still need scoped native reads/writes. Missing `dispatch.create`,
     `dispatch.show`, `requests.list`, `requests.show`, `requests.ack`,
     `requests.sendNow`, `responses.recent`, `responses.timeline`,
     `keptReplies.list`, `keptReplies.show`, `keptReplies.remove`,
@@ -881,9 +881,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     successor branches. The workspace folder lookup and CLI-25/47 re-entry
     have landed. Relaunch handoff: public kept path and recorded-folder fallback are drafted at `origin/go-2/relaunch-draft` (d3f921e3d0); integrate exact re-entry, then rerun the paired private fake-provider lifecycle.
     The kept resume currently fails in `bindPTY` when
-    the transitional nil marker leaves the old pane unproved. Port native
-    `host/pty.rs::snapshot_from` in the PTY adapter and have go-3 wire its
-    exact-launcher-only probe into `bindPTY` before advertising the endpoint.
+    the transitional nil marker leaves the old pane unproved. The PTY
+    adapter now follows native `host/pty.rs::snapshot_from` through
+    `MemberCallerEvidence.Relaunching`. `TestObserveMemberCallerPinsExactOwnedProcess`
+    verifies the exact launcher view, refusal of an external reader and
+    rechecks before wait and publication. Next: go-3 wires this into
+    `bindPTY` with the recorded endpoint fence before advertising the API.
     Missing `terminal.open`, `terminal.list`, `terminal.close`,
     `terminal.relaunch`, `terminal.run`, `terminal.saved.move`, `terminal.saved.remove`,
     `terminal.saved.openShell` and `shell.run` affect

@@ -5,6 +5,7 @@ package pty
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -25,7 +26,9 @@ type MemberCallerEvidence struct {
 	Program    core.ProcessIncarnation
 	Depth      int
 	Marker     *core.BindingMarker
-	processID  int
+	// Relaunching is visible only to the exact, in-member launcher process.
+	Relaunching bool
+	processID   int
 }
 
 func exactMemberPath(root home.Root, id, socket string) bool {
@@ -76,6 +79,11 @@ func (c *TerminalConnection) observeCaller(ctx context.Context, id, socket strin
 	if first.Ended != nil || first.Shell {
 		return nil, nil
 	}
+	// Native host/pty.rs::snapshot_from exposes a pending replacement
+	// only to the launcher itself. A parent or descendant cannot act on it.
+	if first.Relaunching && (processID != os.Getpid() || uint64(processID) != uint64(first.PanePID) || first.Marker != nil) {
+		return nil, ErrTerminalUnverified
+	}
 	observer := runtime.Observer{Process: process.Runner{}}
 	chain, err := observer.CallerAncestry(ctx, processID)
 	if err != nil {
@@ -99,7 +107,8 @@ func (c *TerminalConnection) observeCaller(ctx context.Context, id, socket strin
 		return nil, err
 	}
 	if fresh.Tag != ptyprotocol.ReplyState || fresh.SupervisorPID != first.SupervisorPID ||
-		fresh.PanePID != first.PanePID || fresh.Ended != nil || fresh.Shell {
+		fresh.PanePID != first.PanePID || fresh.Ended != nil || fresh.Shell ||
+		fresh.Relaunching != first.Relaunching || fresh.Relaunching && (depth != 0 || fresh.Marker != nil) {
 		return nil, ErrTerminalUnverified
 	}
 	current, err := observer.ObserveStarts(ctx, segment)
@@ -117,7 +126,7 @@ func (c *TerminalConnection) observeCaller(ctx context.Context, id, socket strin
 		return nil, err
 	}
 	return &MemberCallerEvidence{
-		PaneID: id, Socket: socket, Depth: depth, Marker: marker, processID: processID,
+		PaneID: id, Socket: socket, Depth: depth, Marker: marker, Relaunching: fresh.Relaunching, processID: processID,
 		Supervisor: core.ProcessIncarnation{PID: c.peerPID, StartIdentity: current[int(first.SupervisorPID)].Start},
 		Program:    core.ProcessIncarnation{PID: uint64(first.PanePID), StartIdentity: current[int(first.PanePID)].Start},
 	}, nil
@@ -197,7 +206,8 @@ func (e MemberCallerEvidence) withCurrentCaller(ctx context.Context, root home.R
 		if err != nil {
 			return err
 		}
-		if current == nil || current.Supervisor != e.Supervisor || current.Program != e.Program {
+		if current == nil || current.Supervisor != e.Supervisor || current.Program != e.Program ||
+			current.Relaunching != e.Relaunching {
 			return ErrTerminalUnverified
 		}
 		return action(client)

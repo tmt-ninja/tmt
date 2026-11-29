@@ -3,8 +3,11 @@
 package pty
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"flag"
+	"fmt"
 	"net"
 	"os"
 	"strings"
@@ -12,11 +15,16 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
 
 func TestObserveMemberCallerPinsExactOwnedProcess(t *testing.T) {
+	if args := flag.Args(); len(args) == 4 && args[0] == "relaunch-caller" {
+		observeRelaunchedCaller(t, home.Root{Dir: args[1]}, args[2], args[3])
+		return
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 	root := shortMemberRoot(t)
@@ -52,7 +60,7 @@ func TestObserveMemberCallerPinsExactOwnedProcess(t *testing.T) {
 	got, err := ObserveMemberCaller(ctx, root, id, address.Name, pid)
 	if err != nil || got == nil || got.PaneID != id || got.Socket != address.Name ||
 		got.Program.PID != uint64(pid) || got.Supervisor.PID != uint64(os.Getpid()) ||
-		got.Depth != 0 || got.Marker != nil || !strings.HasPrefix(got.Program.StartIdentity, "ps-v1:") ||
+		got.Depth != 0 || got.Marker != nil || got.Relaunching || !strings.HasPrefix(got.Program.StartIdentity, "ps-v1:") ||
 		!strings.HasPrefix(got.Supervisor.StartIdentity, "ps-v1:") {
 		t.Fatalf("owned caller: %+v, %v", got, err)
 	}
@@ -89,5 +97,59 @@ func TestObserveMemberCallerPinsExactOwnedProcess(t *testing.T) {
 	waitRelaunchExit(t, client, 7)
 	if got, err := ObserveMemberCaller(ctx, root, id, address.Name, pid); got != nil || err != nil {
 		t.Fatalf("kept ended member claimed a caller: %+v, %v", got, err)
+	}
+
+	// Native host/pty.rs::snapshot_from grants the pending view only to
+	// the relaunched pane process itself, even to another reader of the socket.
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !memberControl(t, client, ptyprotocol.Control{
+		Tag: ptyprotocol.ControlRelaunch, RelaunchKind: ptyprotocol.RelaunchResume,
+		Program: []string{executable, "-test.run=^TestObserveMemberCallerPinsExactOwnedProcess$", "--",
+			"relaunch-caller", root.Dir, id, address.Name},
+	}).Applied {
+		t.Fatal("relaunch was refused")
+	}
+	waitMemberOutput(t, client, "exact relaunch caller observed")
+	state := memberControl(t, client, ptyprotocol.Control{Tag: ptyprotocol.ControlInspect})
+	if !state.Relaunching || state.PanePID == uint32(pid) {
+		t.Fatalf("expected pending replacement, got %+v", state)
+	}
+	if got, err := ObserveMemberCaller(ctx, root, id, address.Name, int(state.PanePID)); got != nil || !errors.Is(err, ErrTerminalUnverified) {
+		t.Fatalf("external reader received a transitional view: %+v, %v", got, err)
+	}
+	sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("\r")})
+	waitRelaunchExit(t, client, 0)
+	if state := memberControl(t, client, ptyprotocol.Control{Tag: ptyprotocol.ControlInspect}); state.Relaunching ||
+		state.PanePID != uint32(pid) || state.Marker == nil || *state.Marker != result.value.Marker {
+		t.Fatalf("unadmitted launcher failed to restore its predecessor: %+v", state)
+	}
+}
+
+func observeRelaunchedCaller(t *testing.T, root home.Root, id, socket string) {
+	t.Helper()
+	evidence, err := ObserveMemberCaller(t.Context(), root, id, socket, os.Getpid())
+	if err != nil || evidence == nil || !evidence.Relaunching || evidence.Depth != 0 || evidence.Marker != nil ||
+		evidence.Program.PID != uint64(os.Getpid()) {
+		t.Fatalf("exact transitional launcher: %+v, %v", evidence, err)
+	}
+	stale := *evidence
+	stale.Relaunching = false
+	if err := stale.WaitLauncher(t.Context(), root); !errors.Is(err, ErrTerminalUnverified) {
+		t.Fatalf("changed transition accepted by the wait: %v", err)
+	}
+	identity := core.Identity{ID: "identity", Name: "member", CanonicalName: "member"}
+	binding := core.Binding{ID: "successor", IdentityID: identity.ID, PaneID: id,
+		PanePID: evidence.Program.PID, PaneIncarnation: &evidence.Program.StartIdentity,
+		Server: core.ServerEvidence{Host: "pty", Socket: socket, ID: "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+			PID: evidence.Supervisor.PID, StartTime: evidence.Supervisor.StartIdentity}}
+	if applied, err := stale.PublishBinding(t.Context(), root, binding, identity, nil); applied || !errors.Is(err, ErrTerminalUnverified) {
+		t.Fatalf("changed transition accepted by publication: %t, %v", applied, err)
+	}
+	fmt.Println("exact relaunch caller observed")
+	if _, err := bufio.NewReader(os.Stdin).ReadString('\n'); err != nil {
+		t.Fatal(err)
 	}
 }
