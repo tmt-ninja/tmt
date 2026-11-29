@@ -223,7 +223,11 @@ export class Connection {
   ) {
     this.attachmentObjects = new AttachmentObjectChannel(
       (request, deadline) => this.objectRequest(request, deadline),
-      { mount, signal: this.#objectFetch.signal },
+      {
+        mount,
+        signal: this.#objectFetch.signal,
+        batchMint: () => this.#socket.protocol === 'colab-sync-v2-mint-batch',
+      },
     );
     this.objects = new Objects(admission);
     this.#catchup = new Catchup(admission, sharing, this.objects, admission.epoch, reading);
@@ -236,11 +240,13 @@ export class Connection {
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = (this.#socket = new WebSocket(admission.registration.syncUrl ?? url, [
       ...protocols,
+      'colab-sync-v2-mint-batch',
     ]));
     socket.binaryType = 'arraybuffer';
     socket.onopen = () => {
       try {
-        if (socket.protocol !== 'colab-sync-v2') throw new Error('Invalid sync protocol');
+        if (!['colab-sync-v2', 'colab-sync-v2-mint-batch'].includes(socket.protocol))
+          throw new Error('Invalid sync protocol');
         this.send('hello', {
           device: admission.reader?.principal ?? admission.registration.deviceId,
           membershipRevision: admission.head?.revision.toString() ?? '0',

@@ -1,4 +1,5 @@
 import type { attachment } from '@tmt/colab-client';
+import { MINT_BATCH } from './attachment-channel.js';
 import type { AttachmentBinding } from './attachment-service.js';
 import { previewType, RASTER_TYPES } from './attachment-file.js';
 import { rasterDataUrl, supportsRasterBlob } from './attachment-raster.js';
@@ -31,6 +32,7 @@ export class BlockImageSession {
   private active = 0;
   private bytes = 0;
   private scheduled = false;
+  private preparing = false;
   private closed = false;
 
   constructor(
@@ -121,10 +123,10 @@ export class BlockImageSession {
   }
 
   private schedule(): void {
-    if (this.scheduled) return;
+    if (this.scheduled || this.preparing) return;
     this.scheduled = true;
     // Defer until all blocks from this commit have registered their viewport positions.
-    queueMicrotask(() => {
+    queueMicrotask(async () => {
       this.scheduled = false;
       if (!this.standing()) {
         this.close();
@@ -139,8 +141,22 @@ export class BlockImageSession {
           priority: Math.min(...[...entry.listeners].map((listener) => listener.priority())),
         }))
         .sort((a, b) => a.priority - b.priority);
-      for (const { entry } of waiting.slice(0, PARALLEL_IMAGES - this.active))
-        void this.read(entry);
+      if (this.active === PARALLEL_IMAGES || !waiting.length) return;
+      const visible = waiting.filter(({ priority }) => priority === 0).slice(0, MINT_BATCH);
+      if (visible.length > 1 && this.binding.prepareDocumentReads) {
+        this.preparing = true;
+        try {
+          await this.binding.prepareDocumentReads(visible.map(({ entry }) => entry.descriptor));
+        } catch {
+          // Individual reads retain their ordinary admission and retry path.
+        } finally {
+          this.preparing = false;
+        }
+      }
+      if (!this.standing()) return this.close();
+      const now = waiting.filter(({ entry }) => this.current(entry) && entry.listeners.size);
+      for (const { entry } of now.slice(0, PARALLEL_IMAGES - this.active)) void this.read(entry);
+      if (now.length < waiting.length && this.active < PARALLEL_IMAGES) this.schedule();
     });
   }
 

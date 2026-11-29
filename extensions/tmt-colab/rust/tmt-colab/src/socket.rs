@@ -50,6 +50,7 @@ const CONTEXT_HEADER: &str = "tmt-device-context";
 const EVENTS: &str = "/.tmt/remote/device-events";
 const DESCRIBE: &str = "/.tmt/remote/describe";
 const PROTOCOL: &str = "colab-sync-v2";
+const MINT_BATCH_PROTOCOL: &str = "colab-sync-v2-mint-batch";
 /// The protocol a tab from before #5876 offers: it is answered once with `upgradeRequired`, which
 /// that tab already shows, and closed, so a reload picks up the current app.
 const STALE_PROTOCOL: &str = "colab-sync-v1";
@@ -1565,6 +1566,7 @@ fn serve(
             PeerSetup {
                 objects: object_peer,
                 commit_position: request.protocols.iter().any(|p| p == COMMIT_POSITION),
+                mint_batch: request.protocols.iter().any(|p| p == MINT_BATCH_PROTOCOL),
             },
         );
         let _ = server.update_admission(|a| {
@@ -2054,6 +2056,7 @@ struct PeerSetup {
         std::result::Result<crate::object_channel::PeerObjects, crate::object_channel::Missing>,
     /// It offered `COMMIT_POSITION`.
     commit_position: bool,
+    mint_batch: bool,
 }
 fn drive(
     mut socket: UnixStream,
@@ -2065,12 +2068,18 @@ fn drive(
     setup: PeerSetup,
 ) {
     let PeerSetup {
-        objects,
+        mut objects,
         commit_position,
+        mint_batch,
     } = setup;
+    let protocol = if mint_batch {
+        MINT_BATCH_PROTOCOL
+    } else {
+        PROTOCOL
+    };
     let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
     let head = format!(
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: {PROTOCOL}\r\n\r\n"
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n"
     );
     if socket.set_write_timeout(Some(limits::RESPONSE)).is_err()
         || socket.write_all(head.as_bytes()).is_err()
@@ -2093,6 +2102,9 @@ fn drive(
     };
     if commit_position {
         connection.report_commit_positions();
+    }
+    if mint_batch && let Ok(objects) = &mut objects {
+        objects.negotiate_batch_mint();
     }
     connection.attach_objects(objects);
     let mut watch_reply_ready = true;

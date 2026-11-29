@@ -337,6 +337,44 @@ it('uses only explicit HTTP capability absence to select authenticated legacy ra
         headers: { 'tmt-object-proof': proof },
       }),
     );
+    const later = attachment.attachmentSelector({
+      ...reference,
+      contentRevision: `v1:${'9'.repeat(64)}`,
+    });
+    const batch = vi.fn<AttachmentObjectCall>(async (request) => {
+      expect(request).toEqual({ method: 'httpreadbatch', selectors: [reference, later] });
+      return objectOutcome(
+        {
+          ok: {
+            result: 'minted-reads',
+            items: [{ ok: { result: 'minted-read', id, proof } }, { error: { code: 'denied' } }],
+          },
+        },
+        'httpreadbatch',
+      );
+    });
+    const prepared = new AttachmentObjectChannel(batch, { mount, signal, batchMint: () => true });
+    prepared.prepareMints([reference, later, reference], performance.now() + 5_000);
+    expect(await open(prepared.read(reference, descriptor))).toEqual(raw);
+    await expect(open(prepared.read(later, descriptor))).rejects.toThrow('denied');
+    expect(batch).toHaveBeenCalledTimes(1);
+
+    const legacyBatch = vi.fn<AttachmentObjectCall>(async (request) =>
+      request.method === 'httpreadbatch'
+        ? { ok: { result: 'http-unavailable' } }
+        : { ok: { result: 'read', offset: 0, totalBytes: raw.length, bytes: encodeBinary(raw) } },
+    );
+    const fallback = new AttachmentObjectChannel(legacyBatch, {
+      mount,
+      signal,
+      batchMint: () => true,
+    });
+    fallback.prepareMints([reference], performance.now() + 5_000);
+    expect(await open(fallback.read(reference, descriptor))).toEqual(raw);
+    expect(legacyBatch.mock.calls.map(([request]) => request.method)).toEqual([
+      'httpreadbatch',
+      'read',
+    ]);
   } finally {
     vi.unstubAllGlobals();
   }

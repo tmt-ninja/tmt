@@ -88,6 +88,7 @@ pub(crate) enum CapturedTarget {
         base: String,
     },
     Read(Arc<attachments::AdmittedAttachmentRead>),
+    BatchReads(Vec<Arc<attachments::AdmittedAttachmentRead>>),
 }
 pub(crate) struct RequestCapture {
     pub peer: Arc<PeerIdentity>,
@@ -124,6 +125,12 @@ impl RequestCapture {
             CapturedTarget::Read(capture) => {
                 let source = (self.source)()?;
                 capture.recheck_until(&source.store, &source.keyring, self.deadline)?;
+            }
+            CapturedTarget::BatchReads(captures) => {
+                let source = (self.source)()?;
+                for capture in captures {
+                    capture.recheck_until(&source.store, &source.keyring, self.deadline)?;
+                }
             }
         }
         if Instant::now() >= self.deadline {
