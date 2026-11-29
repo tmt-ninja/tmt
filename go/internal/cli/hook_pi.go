@@ -17,11 +17,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-func (app application) runPiHook(ctx context.Context, root home.Root, body []byte, managed, activityOnly bool) output.Report {
+func (app application) runPiHook(ctx context.Context, root home.Root, body []byte, launch *hookCoordinates, activityOnly bool) output.Report {
 	event, report := decodePiHookReport(body)
 	activity := piUIActivity(event)
-	// NOT PORTED (GO2-21): Managed launch scope and provider context.
-	if report.unavailable || (event.Transition == "" && activity == "" && event.Kind != pi.HookBeforeAgent && event.Turn == nil) || managed {
+	// NOT PORTED (GO2-21): Provider context and built-in PTY hook proof.
+	if report.unavailable || (event.Transition == "" && activity == "" && event.Kind != pi.HookBeforeAgent && event.Turn == nil) {
 		return report
 	}
 	claim, probe, failure := app.caller.observe(ctx)
@@ -41,12 +41,12 @@ func (app application) runPiHook(ctx context.Context, root home.Root, body []byt
 		app.drainProviderSnapshot(ctx, root, store)
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
-	err := app.observePiHook(ctx, root, store, observer, claim, probe, event, activity, activityOnly, os.Getpid())
+	err := app.observePiHook(ctx, root, store, observer, claim, probe, event, activity, activityOnly, os.Getpid(), launch)
 	return piHookReport{unavailable: err != nil}
 }
 
 func (app application) observePiHook(ctx context.Context, root home.Root, store ports.Store, observer runtime.Observer, claim callerClaim,
-	probe core.EndpointProbe, event pi.Hook, activity ports.PiActivityKind, activityOnly bool, caller int,
+	probe core.EndpointProbe, event pi.Hook, activity ports.PiActivityKind, activityOnly bool, caller int, launch *hookCoordinates,
 ) error {
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	var target *ports.PiHookTarget
@@ -64,26 +64,37 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 		return err
 	}
 	binding := target.Binding
-	proved, err := observer.ProvePiHook(ctx, *identity, binding, probe, caller)
+	var owner *core.ProcessIncarnation
+	var proved runtime.Incarnation
+	if launch == nil {
+		proved, err = observer.ProvePiHook(ctx, *identity, binding, probe, caller)
+	} else {
+		if launch.IdentityID != binding.IdentityID || launch.BindingID != binding.ID || !validHookIncarnation(launch.Owner) {
+			return nil
+		}
+		owner = &launch.Owner
+		principal := runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}
+		proved, err = observer.ProveManagedPiHook(ctx, *identity, binding, probe, caller, principal)
+	}
 	if err != nil || !proved.Valid() {
 		return err
 	}
 	candidate := core.ProcessIncarnation{PID: uint64(proved.PID), StartIdentity: proved.Start}
 	if activity != "" || event.Kind == pi.HookBeforeAgent || event.Turn != nil {
 		session := binding.Session
-		if session.RuntimeState != "running" || session.LaunchOwner != nil || session.Runtime == nil || *session.Runtime != candidate ||
+		if session.RuntimeState != "running" || !samePiHookOwner(session.LaunchOwner, owner) || session.Runtime == nil || *session.Runtime != candidate ||
 			session.ProviderSessionID == nil || *session.ProviderSessionID != event.Session {
 			return nil
 		}
 		if event.Turn != nil {
-			return app.capturePiSettled(ctx, root, store, *target, candidate, event, activityOnly)
+			return app.capturePiSettled(ctx, root, store, *target, owner, candidate, event, activityOnly)
 		}
 		if event.Kind == pi.HookBeforeAgent {
-			return observePiPrompt(ctx, root, store, *target, candidate, event)
+			return observePiPrompt(ctx, root, store, *target, owner, candidate, event)
 		}
 		return store.Write(ctx, func(tx ports.StoreTx) error {
 			_, err := tx.Bindings().ObservePiActivity(ports.PiActivityObservation{
-				Expected: binding, PreferencesFingerprint: target.PreferencesFingerprint, Runtime: candidate,
+				Expected: binding, PreferencesFingerprint: target.PreferencesFingerprint, Owner: owner, Runtime: candidate,
 				Session: event.Session, Model: event.Model, Kind: activity, InitialPrompt: event.InitialPrompt,
 				ObservedAtMs: uint64(time.Now().UnixMilli()),
 			})
@@ -93,6 +104,9 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 	kind := core.PiHookKind(event.Transition)
 	incumbent := ports.PiIncumbentUnproved
 	if previous := binding.Session.Runtime; previous != nil && *previous != candidate {
+		if owner != nil {
+			return nil
+		}
 		switch kind {
 		case core.PiHookStarted, core.PiHookResumed, core.PiHookForked:
 			if candidate.PID == binding.PanePID {
@@ -115,8 +129,8 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 	return store.Write(ctx, func(tx ports.StoreTx) error {
 		_, err := tx.Bindings().ObservePiHook(ports.PiHookObservation{
 			Expected: binding, PreferencesFingerprint: target.PreferencesFingerprint,
-			Runtime: candidate, Session: event.Session, Model: event.Model, Kind: kind,
-			StartupReady: event.StartupReady, IncumbentEvidence: incumbent,
+			Owner: owner, Runtime: candidate, Session: event.Session, Model: event.Model, Kind: kind,
+			StartupInput: launch != nil && launch.StartupInput, StartupReady: event.StartupReady, IncumbentEvidence: incumbent,
 			ObservedAtMs: uint64(time.Now().UnixMilli()),
 		})
 		return err
@@ -124,7 +138,7 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 }
 
 func (app application) capturePiSettled(ctx context.Context, root home.Root, store ports.Store,
-	target ports.PiHookTarget, candidate core.ProcessIncarnation, event pi.Hook, activityOnly bool,
+	target ports.PiHookTarget, owner *core.ProcessIncarnation, candidate core.ProcessIncarnation, event pi.Hook, activityOnly bool,
 ) error {
 	capture, ok := store.(ports.CaptureStore)
 	if !ok {
@@ -132,6 +146,9 @@ func (app application) capturePiSettled(ctx context.Context, root home.Root, sto
 	}
 	usageAllowed := !event.Turn.Interrupted && !activityOnly && usage.PerLaunchAllowed(root, "pi")
 	input := piSettledPreparation(target, candidate, event, activityOnly, usageAllowed, hookNowMs())
+	if owner != nil {
+		input.Owner = *owner
+	}
 	prepared, err := capture.PrepareHookCapture(ctx, input)
 	if err != nil || prepared == nil {
 		return err
@@ -162,13 +179,20 @@ func piSettledPreparation(target ports.PiHookTarget, candidate core.ProcessIncar
 	return input
 }
 
+func samePiHookOwner(stored, observed *core.ProcessIncarnation) bool {
+	if stored == nil || observed == nil {
+		return stored == nil && observed == nil
+	}
+	return *stored == *observed
+}
+
 // Main prompt admission keeps correlation and the capture boundary in the same writer.
 func observePiPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.PiHookTarget,
-	candidate core.ProcessIncarnation, event pi.Hook,
+	owner *core.ProcessIncarnation, candidate core.ProcessIncarnation, event pi.Hook,
 ) error {
 	observation := ports.PiPromptObservation{
 		Expected: target.Binding, PreferencesFingerprint: target.PreferencesFingerprint,
-		Runtime: candidate, Session: event.Session, Model: event.Model,
+		Owner: owner, Runtime: candidate, Session: event.Session, Model: event.Model,
 		ObservedAtMs: uint64(time.Now().UnixMilli()),
 	}
 	if event.Prompt != "" {

@@ -18,6 +18,23 @@ import (
 func (o Observer) ProvePiHook(ctx context.Context, identity core.Identity, binding core.Binding,
 	probe core.EndpointProbe, caller int,
 ) (Incarnation, error) {
+	return o.provePiHook(ctx, identity, binding, probe, caller, nil)
+}
+
+// ProveManagedPiHook also pins the exact launch owner on the callback's pane
+// ancestry. Storage independently checks its admission or pending launch intent.
+func (o Observer) ProveManagedPiHook(ctx context.Context, identity core.Identity, binding core.Binding,
+	probe core.EndpointProbe, caller int, owner Incarnation,
+) (Incarnation, error) {
+	if !owner.Valid() {
+		return Incarnation{}, nil
+	}
+	return o.provePiHook(ctx, identity, binding, probe, caller, &owner)
+}
+
+func (o Observer) provePiHook(ctx context.Context, identity core.Identity, binding core.Binding,
+	probe core.EndpointProbe, caller int, owner *Incarnation,
+) (Incarnation, error) {
 	if !validPID(caller) || binding.PanePID == 0 || binding.PanePID > math.MaxInt32 {
 		return Incarnation{}, nil
 	}
@@ -32,7 +49,12 @@ func (o Observer) ProvePiHook(ctx context.Context, identity core.Identity, bindi
 			return 0, err
 		}
 		rows := parseProcessRows(got.Stdout, false)
-		return piHookPID(rows, caller, int(binding.PanePID)), nil
+		pane := int(binding.PanePID)
+		main := piHookPID(rows, caller, pane)
+		if owner != nil && (main == owner.PID || !processDescends(rows, main, owner.PID) || !processDescends(rows, owner.PID, pane)) {
+			return 0, nil
+		}
+		return main, nil
 	}
 	main, err := readMain()
 	if err != nil || main == 0 {
@@ -53,6 +75,12 @@ func (o Observer) ProvePiHook(ctx context.Context, identity core.Identity, bindi
 	last, err := o.Observe(ctx, main)
 	if err != nil || last.Match(live.Incarnation) != Alive {
 		return Incarnation{}, err
+	}
+	if owner != nil {
+		launch, err := o.Observe(ctx, owner.PID)
+		if err != nil || launch.Match(*owner) != Alive {
+			return Incarnation{}, err
+		}
 	}
 	return last.Incarnation, nil
 }

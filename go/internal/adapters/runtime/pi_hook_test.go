@@ -43,9 +43,16 @@ func TestPiHookRequiresExactBindingAndNamedLiveAncestor(t *testing.T) {
 		name, rows, args string
 		moved, reused    bool
 		markerChanged    bool
+		owner            *Incarnation
 		want             int
 	}{
 		{name: "independent", want: 20},
+		{name: "managed exact owner", owner: &Incarnation{PID: 10, Start: start}, want: 20},
+		{name: "managed forged owner start", owner: &Incarnation{PID: 10, Start: "wrong"}},
+		{name: "managed sibling owner", owner: &Incarnation{PID: 99, Start: start}},
+		{name: "managed runtime as owner", owner: &Incarnation{PID: 20, Start: start}},
+		{name: "managed owner reused", owner: &Incarnation{PID: 10, Start: start}, reused: true},
+		{name: "managed caller moved", owner: &Incarnation{PID: 10, Start: start}, moved: true},
 		{name: "sibling", rows: strings.Replace(snapshot, "40 30", "40 10", 1)},
 		{name: "generic descendant", rows: strings.Replace(snapshot, "20 10 pi", "20 10 node", 1)},
 		{name: "nested provider", rows: strings.Replace(snapshot, "30 20 sh", "30 20 codex", 1)},
@@ -93,7 +100,13 @@ func TestPiHookRequiresExactBindingAndNamedLiveAncestor(t *testing.T) {
 				}
 				return ports.Bounded{Stdout: []byte(value)}
 			})}
-			got, err := observer.ProvePiHook(t.Context(), identity, binding, probe, 40)
+			var got Incarnation
+			var err error
+			if test.owner == nil {
+				got, err = observer.ProvePiHook(t.Context(), identity, binding, probe, 40)
+			} else {
+				got, err = observer.ProveManagedPiHook(t.Context(), identity, binding, probe, 40, *test.owner)
+			}
 			if err != nil || got.PID != test.want || test.want != 0 && got.Start != start {
 				t.Fatalf("proof = %+v, %v, want PID %d", got, err, test.want)
 			}

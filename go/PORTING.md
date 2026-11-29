@@ -821,7 +821,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 
 - [ ] GO2-21: Native Pi `__hook` lifecycle, activity and capture.
-  Handoff: independent lifecycle, exact replacement, UI activity and before-agent prompt admission are wired. Next verify managed principal ancestry and startup-input scope over GO1-46; managed final capture, consented legacy final recovery, provider context and resume model projection remain separate.
+  Handoff: independent lifecycle, exact replacement, UI activity and before-agent prompt admission are wired. Managed tmux callbacks now check the exact principal launcher ancestry, binding and scope before storage, including StartupInput. Next wire the launch-only private bridge and pair with go-3 foreground admission; built-in PTY callbacks, provider context and resume model projection remain separate.
   `drivers/pi.rs::hooks_decode_lifecycle_and_activity_and_transcript_usage`
   maps to `TestPiHookLifecycleAndActivity` and the existing usage tests.
   `prompt_text_and_settled_final_text_respect_bounds_abort_and_tool_turns`
@@ -862,8 +862,23 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   final once, stale-session refusal, and no final after an interrupt or a
   textless settlement. `TestPiSettledCaptureKeepsNativeAuthorityAndActivityOnly`
   maps the native full, activity-only and interrupt capture flags. Consented
-  usage goes to the queued collector; older payloads without supplied text
-  still need the consented native transcript final fallback.
+  usage goes to the queued collector.
+  Managed callbacks reuse the same named Pi proof and recheck the precise
+  launcher incarnation on the callback-to-pane chain before forwarding the
+  launch scope's startup input separately from the decoded StartupReady.
+  The private composed CLI fixture selected native Idle only for empty
+  prompt launches, retained the startup suppression for an initial prompt,
+  and refused a forged launcher start before admitting an exact late
+  startup. `TestPiHookRequiresExactBindingAndNamedLiveAncestor` covers the
+  managed principal and its stale and out-of-tree refusals.
+
+- [ ] GO2-21 Pi legacy transcript-final fallback. Handoff: supplied
+  `agent_settled` finals and consented usage are wired. For older payloads
+  lacking `final_text`, follow native `observe_turn` and
+  `PiLifecycle::turn_observation`: read only after explicit Pi per-launch
+  usage consent, use the exact supplied session path or native exact-session
+  fallback, and preserve the no-follow bounded transcript tail and 16 KiB
+  final cap. Activity-only and interrupted events must not read an answer.
 
 - [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go.
   Handoff: startup, references, pane screen and saved-command wire parity are shared. Continue with conversation, usage/tools, and people/workspace in order. Re-run the paired private board after each group.
