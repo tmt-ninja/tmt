@@ -768,7 +768,7 @@ export class Live implements PageBinding {
         c = connect(a, resume);
         await c.ready;
       } catch (error) {
-        resume?.fold.close();
+        if (resume && this.#retainedFold !== resume) resume.fold.close();
         if (!resume || !(error instanceof ResumeRejected)) throw error;
         requireValue(this.#owns(open));
         c = connect(await admission());
@@ -945,7 +945,13 @@ export class Live implements PageBinding {
     if (!open || !this.#owns(open)) return;
     const { recovery } = classify(error);
     const sessionEnded = recovery === 'session';
-    if (error.message !== SYNC_DISCONNECTED) this.#discardFold();
+    // A lost sequencing window replaces the transport session, but conveys no admission
+    // verdict. The new connection must still prove the same owner before it uses the fold.
+    if (
+      error.message !== SYNC_DISCONNECTED &&
+      !(error instanceof SessionEndedError && error.code === 'REMOTE_SEQUENCE_UNAVAILABLE')
+    )
+      this.#discardFold();
     if (
       error instanceof SessionEvictedError ||
       (sessionEnded && (!this.sessionOwner || (open.pending && open.replaceSession))) ||
@@ -976,7 +982,13 @@ export class Live implements PageBinding {
   #block(error: Error) {
     this.#progress = null;
     const failure = error;
-    if (failure.message !== SYNC_DISCONNECTED) this.#discardFold();
+    const cause = failure instanceof RecoveryRequiredError ? failure.cause : failure;
+    const offlineUnreachable =
+      cause instanceof ReopenFailedError &&
+      cause.reason === 'unreachable' &&
+      globalThis.navigator?.onLine === false;
+    if (!(cause instanceof Error && cause.message === SYNC_DISCONNECTED) && !offlineUnreachable)
+      this.#discardFold();
     // Connection's single socket.onerror/onclose handler owns this opaque
     // message; keep its normalization here while the sync socket owner evolves.
     if (

@@ -164,7 +164,7 @@ export class Connection {
   readonly objects: Objects;
   readonly fold: Fold;
   #running = 0;
-  #resume: { baseline: string | null } | undefined;
+  #resume: RetainedFold | undefined;
   #retain: ((state: RetainedFold) => void) | undefined;
   #objectFetch = new AbortController();
   readonly attachmentObjects: AttachmentObjectChannel;
@@ -251,7 +251,7 @@ export class Connection {
     );
     this.objects = reconnect?.resume?.objects.continueWith(admission) ?? new Objects(admission);
     this.fold = reconnect?.resume?.fold ?? new Fold();
-    this.#resume = reconnect?.resume && { baseline: reconnect.resume.baseline };
+    this.#resume = reconnect?.resume;
     this.#retain = reconnect?.retain;
     this.#catchup = new Catchup(admission, sharing, this.objects, admission.epoch, reading);
     this.#frames = new Frames(admission);
@@ -541,6 +541,8 @@ export class Connection {
         const resume = this.#resume;
         if (resume && this.#catchup.baselineIdentity !== resume.baseline)
           throw new ResumeRejected('Retained page baseline changed');
+        // The retained fold stops being restartable when this attempt begins mutating it.
+        this.#resume = undefined;
         if (baseline) this.#baselineUnproven = true;
         if (baseline && !resume) {
           // The owner signed the baseline, but it may carry source authored in an earlier epoch.
@@ -561,7 +563,6 @@ export class Connection {
           });
         const projection = await this.fold.run({ type: 'apply', ...this.#batch(updates) });
         requireValue(!this.#stopped);
-        this.#resume = undefined;
         this.#complete = true;
         this.#emit(projection);
         this.#resolve(projection);
@@ -1007,25 +1008,31 @@ export class Connection {
     this.#catchup.close();
     // Only an idle, fully applied state can pair these stream positions with this fold.
     // A transport close during admission/apply, outstanding writes or decoder failure bootstraps.
-    const cursors = this.#retain && this.#complete ? this.objects.cursors() : [];
-    if (
-      this.#retain &&
-      !this.admission.reader &&
-      error.message === SYNC_DISCONNECTED &&
-      this.fold.idle &&
-      this.#running === 0 &&
-      cursors.length > 0 &&
-      cursors.length <= 256 &&
-      this.#receipts.size === 0 &&
-      this.#reply === null &&
-      this.#pageReply === null
-    ) {
-      this.#retain({
-        objects: this.objects,
-        fold: this.fold,
-        baseline: this.#catchup.baselineIdentity,
-      });
-    } else this.fold.close();
+    if (this.#retain && this.#resume && error.message === SYNC_DISCONNECTED) {
+      // A retry that dropped before touching the worker can return the original snapshot.
+      this.#retain(this.#resume);
+    } else {
+      const cursors = this.#retain && this.#complete ? this.objects.cursors() : [];
+      if (
+        this.#retain &&
+        !this.admission.reader &&
+        error.message === SYNC_DISCONNECTED &&
+        this.fold.idle &&
+        this.#running === 0 &&
+        cursors.length > 0 &&
+        cursors.length <= 256 &&
+        this.#receipts.size === 0 &&
+        this.#reply === null &&
+        this.#pageReply === null
+      ) {
+        this.#retain({
+          objects: this.objects,
+          fold: this.fold,
+          baseline: this.#catchup.baselineIdentity,
+        });
+      } else this.fold.close();
+    }
+    this.#resume = undefined;
     this.#socket.onopen =
       this.#socket.onmessage =
       this.#socket.onerror =

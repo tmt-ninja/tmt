@@ -4892,7 +4892,9 @@ If the retained state is incompatible, incomplete or over the cursor bound, the
 tab discards it and opens with empty cursors. If a resume attempt cannot prove
 its baseline or receives `RESYNC_REQUIRED` for its position, the tab discards
 that state and tries full catch-up with empty cursors at most once for that
-reconnect. An admission refusal or revocation MUST drop the retained fold from memory. A new
+reconnect. A typed unreachable error during offline session replacement MAY leave the fold
+inert until a fresh admission succeeds. An admission refusal or revocation MUST
+drop the retained fold from memory. A new
 tab or reload starts with full catch-up. No retained state is written to storage,
 and resume replays no object-channel operations.
 

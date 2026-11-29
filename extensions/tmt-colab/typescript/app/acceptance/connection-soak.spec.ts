@@ -249,7 +249,14 @@ for (const trigger of triggers) {
 test('connection soak: same-tab owner fetches only updates missed during a disconnect', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const rounds: { page: string; cursors: unknown[]; entries: number; done: boolean }[] = [];
+    const rounds: {
+      page: string;
+      cursors: unknown[];
+      entries: number;
+      done: boolean;
+      subscribed: boolean;
+      error?: string;
+    }[] = [];
     const s = await owner(world, async (context) => {
       await context.addInitScript(() => {
         const target = window as Window & { closeColabSockets?: () => void };
@@ -273,13 +280,21 @@ test('connection soak: same-tab owner fetches only updates missed during a disco
           socket.on('framesent', ({ payload }) => {
             if (typeof payload !== 'string') return;
             const value = JSON.parse(payload);
+            if (value.type === 'subscribe' && round) round.subscribed = true;
             if (value.type !== 'hello' || !Array.isArray(value.cursors)) return;
-            round = { page: value.page, cursors: value.cursors, entries: 0, done: false };
+            round = {
+              page: value.page,
+              cursors: value.cursors,
+              entries: 0,
+              done: false,
+              subscribed: false,
+            };
             rounds.push(round);
           });
           socket.on('framereceived', ({ payload }) => {
             if (!round || typeof payload !== 'string') return;
             const value = JSON.parse(payload);
+            if (value.type === 'error') round.error = value.code;
             if (value.type !== 'catchup') return;
             round.entries += value.streams.length;
             round.done = !value.more;
@@ -287,8 +302,9 @@ test('connection soak: same-tab owner fetches only updates missed during a disco
         });
       });
     });
-    const reads = () => rounds.filter((round) => round.page === s.created.pageId && round.done);
-    expect(reads()).toHaveLength(1);
+    const reads = () =>
+      rounds.filter((round) => round.page === s.created.pageId && round.done && round.subscribed);
+    await expect.poll(() => reads().length).toBe(1);
     const initial = reads()[0]!;
     expect(initial.cursors).toEqual([]);
     expect(initial.entries).toBeGreaterThan(0);
@@ -313,14 +329,25 @@ test('connection soak: same-tab owner fetches only updates missed during a disco
       await expect(s.page.frameLocator('iframe').locator('#source')).toHaveText(
         edit ? 'While offline' : 'Before',
       );
+      await expect.poll(() => reads().length).toBe(edit ? 3 : 2);
       const resumed = reads().at(-1)!;
-      expect(reads()).toHaveLength(edit ? 3 : 2);
-      expect(resumed.cursors.length).toBeGreaterThan(0);
+      expect(
+        resumed.cursors.length,
+        JSON.stringify(
+          rounds.map(({ cursors, entries, subscribed, error }) => ({
+            cursors: cursors.length,
+            entries,
+            subscribed,
+            error,
+          })),
+        ),
+      ).toBeGreaterThan(0);
       expect(resumed.entries).toBe(edit ? 1 : 0);
     }
     expect(s.navigations).toEqual([]);
     await s.page.reload();
     await expect(s.page.frameLocator('iframe').locator('#source')).toHaveText('While offline');
+    await expect.poll(() => reads().length).toBe(4);
     expect(reads().at(-1)!.cursors).toEqual([]);
   });
 });
