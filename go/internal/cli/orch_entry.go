@@ -25,6 +25,7 @@ func registerOrchGrammar() {
 	registerPlanGrammar(orch.child("plan"))
 	registerJobsGrammar(orch.child("job"))
 	registerJobWriteGrammar(orch.child("job"))
+	registerJobImportGrammar(orch.child("job"))
 	registerTalksGrammar(orch)
 	why := orch.child("why")
 	why.summary = "Read retained receiving decision facts"
@@ -128,6 +129,7 @@ func runOrchWhy(ctx context.Context, root home.Root, inv invocation) output.Repo
 type orchStore interface {
 	ports.OrchReader
 	ports.OrchJobWriter
+	ports.OrchJobImporter
 	ports.Store
 }
 

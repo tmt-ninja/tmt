@@ -404,14 +404,20 @@ both runtimes after receiving sync was added.
   timer commands over the clock lease and minute window.
 - [ ] Port lifecycle-hook enable, disable and delivery with executable verification
   and bounded context contributions.
-- [ ] Complete orchestration job import and execution, talk resume and route grants.
+- [ ] Complete orchestration job execution, talk resume and route grants.
+  Frozen job adoption uses an explicit bounded file, exact source digest and an
+  immutable receipt. Preview opens no database. The large exact message,
+  receipt recovery and linked-source refusal map to
+  `frozen_file_preview_is_read_only_and_adoption_receipt_recovers_exact_large_source`
+  and `adoption_refuses_linked_or_oversized_sources_before_opening_storage` in
+  `rust/crates/tmt-cli/tests/orchestration/jobs.rs`.
   Job configuration writes use one preview digest and exact-row CAS fence in
   the API and CLI. The preview-only cursor, exact message, sticky pause,
   no-follow file and nonreused display-number assertions map to
   `job_help_preview_exact_message_and_cli_api_reads_are_causal` and
   `cli_pause_reassign_resume_remove_preserves_sticky_pause_and_non_reused_ids`
   in `rust/crates/tmt-cli/tests/orchestration/jobs.rs`. The unchanged Ops
-  scenarios still need job adoption or execution.
+  scenarios that schedule or manually send jobs still need execution.
   The talks and routes reads share the policy snapshot and sending rules between
   API and CLI. The present-count and timed-rule assertions map to
   `the_limit_holds_both_directions_and_resume_restarts_the_window` and

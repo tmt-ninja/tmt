@@ -200,16 +200,20 @@ func (m JobMutation) validate() *core.RequestFailure {
 		m.Kind == JobPause && !validJobAttribution(m.By) {
 		return InvalidJob()
 	}
-	if c := m.Candidate; c != nil {
-		if (c.OwnerID != nil && !canonicalOrchID(string(*c.OwnerID))) ||
-			(c.RoomID != nil && !canonicalOrchID(string(*c.RoomID))) || !validOrchLabel(c.Title, 200) ||
-			strings.TrimSpace(c.Message) == "" || !core.ValidExchangeText(c.Message) || len(c.Schedule.Zone) > 128 {
-			return InvalidJob()
-		}
-		_, failure := parseJobCalendar(c.Schedule)
-		return failure
+	if m.Candidate != nil {
+		return validateJobCandidate(*m.Candidate)
 	}
 	return nil
+}
+
+func validateJobCandidate(c JobCandidate) *core.RequestFailure {
+	if (c.OwnerID != nil && !canonicalOrchID(string(*c.OwnerID))) ||
+		(c.RoomID != nil && !canonicalOrchID(string(*c.RoomID))) || !validOrchLabel(c.Title, 200) ||
+		strings.TrimSpace(c.Message) == "" || !core.ValidExchangeText(c.Message) || len(c.Schedule.Zone) > 128 {
+		return InvalidJob()
+	}
+	_, failure := parseJobCalendar(c.Schedule)
+	return failure
 }
 
 func validJobAttribution(value string) bool {
@@ -276,9 +280,13 @@ func jobPreviewDigest(preview any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return framedJobDigest("tmt-orchestration-job-preview-v1", data), nil
+}
+
+func framedJobDigest(domain string, data []byte) string {
 	digest := sha256.New()
-	digest.Write([]byte("tmt-orchestration-job-preview-v1"))
+	digest.Write([]byte(domain))
 	digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(data))))
 	digest.Write(data)
-	return hex.EncodeToString(digest.Sum(nil)), nil
+	return hex.EncodeToString(digest.Sum(nil))
 }

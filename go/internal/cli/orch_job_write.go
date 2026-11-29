@@ -189,7 +189,7 @@ func (app application) runOrchJobWrite(ctx context.Context, root home.Root, inv 
 		approved := inv.has("yes")
 		if !approved && !inv.json {
 			var err error
-			approved, err = askOrchWriteConsent(app.stdin, stderr)
+			approved, err = askOrchWriteConsent(app.stdin, stderr, "Save this orchestration change", "Not saved.")
 			if err != nil {
 				return bindingFailure("OUTPUT_ERROR", "Could not read orchestration consent.", 1)
 			}
@@ -214,7 +214,7 @@ func jobWriteCLIFailure(failure *core.RequestFailure) *output.Failure {
 	return bindingFailure(failure.Code, failure.Message, failure.Status)
 }
 
-func askOrchWriteConsent(stdin *os.File, stderr io.Writer) (bool, error) {
+func askOrchWriteConsent(stdin *os.File, stderr io.Writer, question, declined string) (bool, error) {
 	diagnostic, ok := stderr.(*os.File)
 	if stdin == nil || !ok {
 		return false, nil
@@ -222,14 +222,14 @@ func askOrchWriteConsent(stdin *os.File, stderr io.Writer) (bool, error) {
 	if clistyle.DetectInteraction(false, stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
 		return false, nil
 	}
-	if _, err := io.WriteString(stderr, "Save this orchestration change? [y/N] "); err != nil {
+	if _, err := io.WriteString(stderr, question+"? [y/N] "); err != nil {
 		return false, err
 	}
 	approved, err := readOrchWriteAnswer(stdin)
 	if err != nil || approved {
 		return approved, err
 	}
-	_, err = io.WriteString(stderr, "Not saved.\n")
+	_, err = io.WriteString(stderr, declined+"\n")
 	return false, err
 }
 

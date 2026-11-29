@@ -91,6 +91,9 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 	switch invocation.path[0] {
 	case "orch":
+		if orchJobImportCommand(invocation) {
+			return app.runOrchJobImport(ctx, root, invocation, stdout, stderr)
+		}
 		if orchJobWriteCommand(invocation) {
 			return app.runOrchJobWrite(ctx, root, invocation, stdout, stderr)
 		}
