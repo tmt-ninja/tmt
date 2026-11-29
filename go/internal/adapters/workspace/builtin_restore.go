@@ -34,13 +34,13 @@ func (choice BuiltinRestoreChoice) Selection() (SnapshotEntry, *Generation) {
 }
 
 // Restore checks the admitted selection using exact current binding evidence.
-// Eligible starts remain gated until ordinary built-in resume is available.
+// Each eligible member is started through the ordinary built-in resume caller.
 func (choice BuiltinRestoreChoice) Restore(ctx context.Context, root home.Root, fresh bool,
-	observeOtherHost func(context.Context, core.Identity, core.Binding) (bool, error),
+	observeOtherHost func(context.Context, core.Identity, core.Binding) (bool, error), start BuiltinRestoreStarter,
 ) []BuiltinRestoreRow {
 	return choice.restoreBuiltin(ctx, fresh, func(ctx context.Context, member BuiltinMember) (BuiltinMemberPreview, error) {
 		return checkBuiltinRestoreMember(ctx, root, member, observeOtherHost)
-	}, nil, nil)
+	}, start, nil)
 }
 
 // AcceptBuiltinRestoreChoice advances only an explicit, successful generation
@@ -120,6 +120,8 @@ type BuiltinRestoreRow struct {
 	Tail       *string         `json:"tail"`
 }
 
+type BuiltinRestoreStarter func(context.Context, core.IdentityID, string, bool) BuiltinRestoreStart
+
 type BuiltinRestoreStart struct {
 	Unconfirmed bool
 	FailureTail *string
@@ -131,7 +133,7 @@ func (choice BuiltinRestoreChoice) restoreBuiltin(
 	ctx context.Context,
 	fresh bool,
 	check func(context.Context, BuiltinMember) (BuiltinMemberPreview, error),
-	start func(context.Context, string, string, bool) BuiltinRestoreStart,
+	start BuiltinRestoreStarter,
 	progress func(int, int, BuiltinRestoreRow),
 ) []BuiltinRestoreRow {
 	members := choice.document.snapshot.Members
@@ -151,7 +153,7 @@ func restoreBuiltinMember(
 	member BuiltinMember,
 	fresh bool,
 	check func(context.Context, BuiltinMember) (BuiltinMemberPreview, error),
-	start func(context.Context, string, string, bool) BuiltinRestoreStart,
+	start BuiltinRestoreStarter,
 ) BuiltinRestoreRow {
 	row := BuiltinRestoreRow{IdentityID: core.IdentityID(member.Identity.ID), Name: member.Identity.Name,
 		Cwd: member.Cwd, Status: "needs_you"}
@@ -231,7 +233,7 @@ func restoreBuiltinMember(
 	}
 	startCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	outcome := start(startCtx, row.Name, directory, fresh)
+	outcome := start(startCtx, row.IdentityID, directory, fresh)
 	switch {
 	case outcome.Unconfirmed:
 		row.Status, row.Reason = "failed", "unconfirmed"

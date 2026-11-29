@@ -301,15 +301,15 @@ func TestWorkspaceBuiltinRestoreRechecksMembersInOrder(t *testing.T) {
 		}
 		return BuiltinMemberPreview{Name: id, Action: action}, nil
 	}
-	start := func(ctx context.Context, name, dir string, fresh bool) BuiltinRestoreStart {
+	start := func(ctx context.Context, id core.IdentityID, dir string, fresh bool) BuiltinRestoreStart {
 		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 20*time.Second {
 			t.Fatalf("member start is unbounded: %v", deadline)
 		}
-		if name != "a" || dir != "/work/a" || fresh {
-			t.Fatalf("resume(%q, %q, %v)", name, dir, fresh)
+		if id != "a" || dir != "/work/a" || fresh {
+			t.Fatalf("resume(%q, %q, %v)", id, dir, fresh)
 		}
-		started = append(started, name)
-		live[name] = true
+		started = append(started, string(id))
+		live[string(id)] = true
 		return BuiltinRestoreStart{}
 	}
 	first := choice.restoreBuiltin(t.Context(), false, check, start, func(done, total int, row BuiltinRestoreRow) {
@@ -389,7 +389,7 @@ func TestWorkspaceBuiltinRestorePinsAcceptanceAndReport(t *testing.T) {
 	}
 }
 
-func TestWorkspaceBuiltinRestoreRefusesToStartBeforeRevivalIsAvailable(t *testing.T) {
+func TestWorkspaceBuiltinRestoreRefusesMissingStarter(t *testing.T) {
 	member := BuiltinMember{Identity: SnapshotIdentity{ID: "worker", Name: "Worker"}}
 	row := restoreBuiltinMember(t.Context(), member, false,
 		func(context.Context, BuiltinMember) (BuiltinMemberPreview, error) {

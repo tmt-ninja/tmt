@@ -150,7 +150,10 @@ func closeBuiltinOracleFixture(dir string) error {
 	if len(sockets) != 1 {
 		return errors.New("unexpected private oracle socket inventory")
 	}
-	path := sockets[0]
+	return closeBuiltinOracleSocket(sockets[0])
+}
+
+func closeBuiltinOracleSocket(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err

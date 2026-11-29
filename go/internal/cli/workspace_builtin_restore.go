@@ -105,6 +105,8 @@ func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home
 	}
 	rows := choice.Restore(ctx, root, fresh, func(ctx context.Context, identity core.Identity, binding core.Binding) (bool, error) {
 		return app.observeWorkspaceRestoreBinding(ctx, root, identity, binding)
+	}, func(ctx context.Context, id core.IdentityID, folder string, fresh bool) workspace.BuiltinRestoreStart {
+		return startWorkspaceBuiltinMember(ctx, root, id, folder, fresh)
 	})
 	report := builtinRestoreReport{Version: 1, Host: "pty", Name: entry.Name, Generation: entry.Generation,
 		Digest: entry.Digest, Fresh: fresh, Status: "completed", Members: rows, Failures: []string{}}
