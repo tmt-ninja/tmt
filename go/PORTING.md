@@ -656,8 +656,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     external snapshots are pinned by
     `TestReadMemberScreenRequiresExactPrivateBinding` and
     `TestExternalPaneScreenUsesExactSnapshotAndNoHistory`.
-    Missing `terminal.stream`,
-    `terminal.open`, `terminal.list`, `terminal.close`, `terminal.resume`,
+    `terminal.stream` reads the member state on the same exact verified PTY
+    connection. `terminal.resume` checks capabilities before the resume
+    control on that connection. Native `api/terminal.rs` canonical UUID,
+    absent-binding and resource tests map to
+    `TestOpsTerminalMemberRejectsInvalidAndUnavailableIdentity` and
+    `TestOpsTerminalStreamNamesExactSocketAndPane`. Twelve paired wire
+    decode and refusal cases match. `TestTerminalStateAndResumeUseExactPrivateMember`
+    pins the real paused-to-running transition, no effect on a wrong binding,
+    repeatability and retained exit status on a private PTY.
+    Missing `terminal.open`, `terminal.list`, `terminal.close`,
     `terminal.relaunch`, `terminal.run`, `terminal.saved.list`,
     `terminal.saved.get`, `terminal.saved.move`, `terminal.saved.remove`,
     `terminal.saved.openShell`, `terminal.command.target`,

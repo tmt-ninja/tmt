@@ -1,0 +1,63 @@
+//go:build darwin || linux
+
+package pty
+
+import (
+	"context"
+	"errors"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+)
+
+// TerminalState is the supervisor's current job and foreground state.
+type TerminalState struct {
+	Paused bool
+	Ended  *ptyprotocol.Exit
+	Shell  bool
+}
+
+// ReadTerminalState verifies the exact member without attaching.
+func ReadTerminalState(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (TerminalState, error) {
+	member, state, err := openTerminalState(ctx, root, identity, binding, false)
+	if err != nil {
+		return TerminalState{}, err
+	}
+	defer member.Close()
+	return TerminalState{Paused: state.Paused, Ended: state.Ended, Shell: state.Shell}, nil
+}
+
+var ErrTerminalResumeUnsupported = errors.New("the built-in terminal does not support resume")
+
+// ResumeTerminal sends one resume request only after verifying the member and
+// receiving explicit support from the same supervisor.
+func ResumeTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) error {
+	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	member, err := OpenTerminal(ctx, root, identity, binding)
+	if err != nil {
+		return err
+	}
+	defer member.Close()
+	return member.withDeadline(ctx, func() error {
+		caps, err := member.control(ptyprotocol.Control{Tag: ptyprotocol.ControlCapabilities})
+		if err != nil {
+			return err
+		}
+		if caps.Tag != ptyprotocol.ReplyCapabilities {
+			return errTerminalProtocol
+		}
+		if !caps.CapResume {
+			return ErrTerminalResumeUnsupported
+		}
+		reply, err := member.control(ptyprotocol.Control{Tag: ptyprotocol.ControlResume})
+		if err != nil {
+			return err
+		}
+		if reply.Tag != ptyprotocol.ReplyApplied || !reply.Applied {
+			return errTerminalProtocol
+		}
+		return nil
+	})
+}

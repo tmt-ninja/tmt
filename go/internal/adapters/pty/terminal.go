@@ -41,22 +41,28 @@ func OpenTerminal(ctx context.Context, root home.Root, identity core.Identity, b
 }
 
 func openTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, runningOnly bool) (*TerminalConnection, error) {
+	client, _, err := openTerminalState(ctx, root, identity, binding, runningOnly)
+	return client, err
+}
+
+func openTerminalState(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, runningOnly bool) (*TerminalConnection, ptyprotocol.ControlReply, error) {
+	var state ptyprotocol.ControlReply
 	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
 	defer cancel()
 	pane, server := binding.PaneID, binding.Server
 	if !filepath.IsAbs(root.Dir) || server.Host != "pty" || !validMember(pane) ||
 		identity.ID == "" || binding.ID == "" || server.ID == "" || server.PID == 0 || server.PID > (1<<31)-1 ||
 		binding.PanePID == 0 || binding.PanePID > (1<<31)-1 {
-		return nil, ErrTerminalUnverified
+		return nil, state, ErrTerminalUnverified
 	}
 	dir := filepath.Join(root.Dir, "pty")
 	path := filepath.Join(dir, pane+".sock")
 	if server.Socket != path || len(path) > 100 {
-		return nil, ErrTerminalUnverified
+		return nil, state, ErrTerminalUnverified
 	}
 	client, err := dialMember(ctx, path, server.PID)
 	if err != nil {
-		return nil, err
+		return nil, state, err
 	}
 	socket := client.socket
 	accepted := false
@@ -76,12 +82,16 @@ func openTerminal(ctx context.Context, root home.Root, identity core.Identity, b
 		if runningOnly && (answer.Ended != nil || answer.Shell) {
 			return ErrTerminalUnverified
 		}
-		return verifyTerminal(ctx, identity, binding, answer)
+		if err := verifyTerminal(ctx, identity, binding, answer); err != nil {
+			return err
+		}
+		state = answer
+		return nil
 	}); err != nil || socket.SetDeadline(time.Time{}) != nil {
-		return nil, ErrTerminalUnverified
+		return nil, state, ErrTerminalUnverified
 	}
 	accepted = true
-	return client, nil
+	return client, state, nil
 }
 
 // dialMember pins a verified peer on the selected root socket.

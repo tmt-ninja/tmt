@@ -4,6 +4,7 @@ package pty
 
 import (
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,23 @@ func TestReadMemberScreenRequiresExactPrivateBinding(t *testing.T) {
 	address := jobFixture(t, ports.ProcessSpec{Path: "/bin/sh", Args: []string{
 		"-c", "stty -echo; read ready; printf '\\033[31mvisible-pty\\033[0m\\n'; read hold",
 	}}, 15*time.Second)
+	root, client, identity, binding := publishPrivateJobBinding(t, address)
+	sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("inspect\r")})
+	waitMemberOutput(t, client, "visible-pty")
+	evidence, text, err := ReadMemberScreen(t.Context(), root, identity, binding)
+	if err != nil || evidence != core.BindingActive || !strings.Contains(text, "visible-pty") || strings.Contains(text, "\x1b") {
+		t.Fatalf("plain screen = %v, %q, %v", evidence, text, err)
+	}
+	binding.ID = "other-binding"
+	if evidence, text, err := ReadMemberScreen(t.Context(), root, identity, binding); evidence != core.BindingUnknown || text != "" || err == nil {
+		t.Fatalf("mismatched binding exposed a screen: %v, %q, %v", evidence, text, err)
+	}
+}
+
+// publishPrivateJobBinding uses the fixture's current supervisor and child
+// incarnations to establish the same marker checked by member API callers.
+func publishPrivateJobBinding(t *testing.T, address *net.UnixAddr) (home.Root, *TerminalConnection, core.Identity, core.Binding) {
+	t.Helper()
 	root := home.Root{Dir: filepath.Dir(filepath.Dir(address.Name))}
 	client := connectMemberService(t, address)
 	state := memberControl(t, client, ptyprotocol.Control{Tag: ptyprotocol.ControlInspect})
@@ -45,14 +63,5 @@ func TestReadMemberScreenRequiresExactPrivateBinding(t *testing.T) {
 		PanePID: state.PanePID, Key: "worker", Marker: string(marker)}); !reply.Applied {
 		t.Fatalf("fixture binding refused: %+v", reply)
 	}
-	sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("inspect\r")})
-	waitMemberOutput(t, client, "visible-pty")
-	evidence, text, err := ReadMemberScreen(t.Context(), root, identity, binding)
-	if err != nil || evidence != core.BindingActive || !strings.Contains(text, "visible-pty") || strings.Contains(text, "\x1b") {
-		t.Fatalf("plain screen = %v, %q, %v", evidence, text, err)
-	}
-	binding.ID = "other-binding"
-	if evidence, text, err := ReadMemberScreen(t.Context(), root, identity, binding); evidence != core.BindingUnknown || text != "" || err == nil {
-		t.Fatalf("mismatched binding exposed a screen: %v, %q, %v", evidence, text, err)
-	}
+	return root, client, identity, binding
 }
