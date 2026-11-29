@@ -124,7 +124,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     and activity evidence. The native `runtime.rs` remembered-state projections
     map to `TestReadRuntimeDisplayReturnsOnlyRecordedTypedEvidence`. Liveness
     matching stays with the CLI.
-- [ ] GO1-15: Resume move, new, retry, driver switching and stale/pending settlement.
+- [ ] GO1-15: Resume move, new and driver switching.
   - Go `TestForgetResumeLaunchAndSessionKeepIndependentEvidence` maps the
     durable forget and forget-again assertions in
     `run-harness.e2e.test.ts::resumes only the exact remembered session, never starts fresh and marks only trustworthy failures stale`.
@@ -137,8 +137,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     and `binding/session.rs::a_resume_goes_stale_only_when_no_start_confirmed_that_exact_session`
     to `TestResumeSettlementUsesNativeWaitStatus`. The native replaced-launch
     fence maps to `TestResumeSettlementRefusesUnprovedSupersededAndConfirmedExit`.
-    The run-harness early exit-31 assertion is covered at storage. CLI wiring
-    and the unchanged harness case still need verification.
+    `TestExactResumeExitUsesTheReapedProcessStatus` and
+    `TestExactResumeExitCarriesOwnedEvidenceBeforeAdmission` map the harness
+    exit status and foreground proof at the CLI boundary. The full unchanged
+    harness case still needs CLI-10 identity display and GO1-16 unregistered-session cleanup.
+  - `TestResumeRetryWaivesOnlyCapturedStaleEvidence` maps
+    `run_command/resume.rs::retry_and_an_undecided_probe_keep_todays_resume`
+    and `a_present_session_resumes_and_a_stale_one_still_needs_retry` to the
+    storage fence. `TestResumeRejectsRetryMismatchBeforeBinding` pins both
+    retry mismatch directions. The provider presence probe remains open in CLI-01.
 - [ ] GO1-16: Match native Gemini resume refusal and unregistered-session cleanup.
   - Native `drivers/gemini.rs` registers no runtime.
     `runtime/session_presence/tests.rs::first_party_drivers_look_only_in_their_own_private_tree`

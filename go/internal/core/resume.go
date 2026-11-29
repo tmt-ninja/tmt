@@ -57,6 +57,7 @@ type ResumeExpectation struct {
 	ProviderSession string
 	Fence           ResumeFence
 	PendingAtMs     *uint64
+	Retry           bool
 }
 
 // RuntimeDisplay is stored session evidence. Callers establish live presence separately.

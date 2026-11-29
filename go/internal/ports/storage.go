@@ -31,7 +31,7 @@ type BindingRepo interface {
 	// ReadRuntimeDisplay shares the read snapshot with identity and binding selection.
 	ReadRuntimeDisplay(core.IdentityID) (*core.RuntimeDisplay, error)
 	// VerifyResume belongs to the same write transaction as the binding change.
-	VerifyResume(core.ResumeSnapshot) error
+	VerifyResume(expected core.ResumeSnapshot, retry bool) error
 	ForgetResume(expected core.Identity) (*core.DriverName, error)
 	ForgetResumeLaunch(expected core.Identity) error
 

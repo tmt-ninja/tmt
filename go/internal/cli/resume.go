@@ -35,7 +35,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return publish(stdout, stderr, app.runResumeForget(ctx, root, inv), false)
 	}
 	fail := func(report *output.Failure) int { return publish(stdout, stderr, report, false) }
-	for _, option := range []string{"move", "new", "retry", "driver", "save"} {
+	for _, option := range []string{"move", "new", "driver", "save"} {
 		if inv.has(option) {
 			// NOT PORTED (CLI-01): Explicit resume mutations outside exact resume.
 			return fail(bindingUnavailable("resume --" + option))
@@ -84,7 +84,8 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		}()
 		store = opened
 	}
-	snapshot, failure := readResumeSnapshot(ctx, store, selection, false)
+	retry := inv.has("retry")
+	snapshot, failure := readResumeSnapshot(ctx, store, selection, false, retry)
 	if failure != nil {
 		return fail(failure)
 	}
@@ -94,16 +95,23 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if failure := preflightResume(ctx, bindings.process, *snapshot); failure != nil {
 		return fail(failure)
 	}
-	plan, failure := prepareExactResume(root, inv, snapshot)
+	plan, failure := prepareExactResume(root, inv, snapshot, retry)
 	if failure != nil {
 		return fail(failure)
 	}
 	bindings.store = store
-	entry, failure := bindings.bind(ctx, claim.pane, claim, plan.binding)
+	entry, failure := bindings.bindExactResume(ctx, claim, plan)
 	if failure != nil {
 		return fail(resumeOutputFailure(failure))
 	}
 	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
+}
+
+func (b bindingCLI) bindExactResume(ctx context.Context, claim callerClaim, plan runPlan) (bindingEntry, *output.Failure) {
+	if plan.binding.resume == nil || plan.resume == nil || plan.binding.resumeRetry != plan.resume.Retry {
+		return bindingEntry{}, resumeConflict()
+	}
+	return b.bind(ctx, claim.pane, claim, plan.binding)
 }
 
 func (app application) runResumeInspect(ctx context.Context, root home.Root, inv invocation) output.Report {
@@ -112,7 +120,7 @@ func (app application) runResumeInspect(ctx context.Context, root home.Root, inv
 		return failure
 	}
 	return withIdentityStore(ctx, root, app.store, resumeStoreFailure(), func(store ports.Store) output.Report {
-		snapshot, failure := readResumeSnapshot(ctx, store, selection, true)
+		snapshot, failure := readResumeSnapshot(ctx, store, selection, true, false)
 		if failure != nil {
 			return failure
 		}
@@ -205,7 +213,7 @@ func resolveResumeIdentity(tx ports.StoreTx, selection identitySelection) (*core
 	return identity, err
 }
 
-func readResumeSnapshot(ctx context.Context, store ports.Store, selection identitySelection, show bool) (*core.ResumeSnapshot, *output.Failure) {
+func readResumeSnapshot(ctx context.Context, store ports.Store, selection identitySelection, show, retry bool) (*core.ResumeSnapshot, *output.Failure) {
 	var snapshot *core.ResumeSnapshot
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
 		identity, err := resolveResumeIdentity(tx, selection)
@@ -222,7 +230,7 @@ func readResumeSnapshot(ctx context.Context, store ports.Store, selection identi
 		if !show {
 			// Reuse storage's eligibility policy before any host effect. The
 			// binding writers check the original snapshot again before mutation.
-			return verifyBindingResume(tx, snapshot)
+			return verifyBindingResume(tx, snapshot, retry)
 		}
 		return nil
 	})
@@ -359,7 +367,7 @@ func preflightResume(ctx context.Context, observe func(context.Context, int) (ru
 }
 
 // NOT PORTED (CLI-01): Provider session presence.
-func prepareExactResume(root home.Root, inv invocation, snapshot *core.ResumeSnapshot) (runPlan, *output.Failure) {
+func prepareExactResume(root home.Root, inv invocation, snapshot *core.ResumeSnapshot, retry bool) (runPlan, *output.Failure) {
 	session := snapshot.Selected
 	if session == nil {
 		return runPlan{}, resumeConflict()
@@ -402,9 +410,9 @@ func prepareExactResume(root home.Root, inv invocation, snapshot *core.ResumeSna
 		command.Env = resumeEnvironment(command.Env, preset.Env)
 	}
 	return runPlan{
-		binding: bindingSelection{id: snapshot.Identity.ID, resume: snapshot}, provider: driver.Name(), command: command,
+		binding: bindingSelection{id: snapshot.Identity.ID, resume: snapshot, resumeRetry: retry}, provider: driver.Name(), command: command,
 		resume: &core.ResumeExpectation{
-			IdentityID: snapshot.Identity.ID, Driver: session.Driver, ProviderSession: session.ProviderSession, Fence: snapshot.Fence,
+			IdentityID: snapshot.Identity.ID, Driver: session.Driver, ProviderSession: session.ProviderSession, Fence: snapshot.Fence, Retry: retry,
 		},
 	}, nil
 }

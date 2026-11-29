@@ -180,7 +180,7 @@ func (r bindingRows) resumeFence(snapshot *core.ResumeSnapshot) (core.ResumeFenc
 	return core.ResumeFence{Version: resumeFenceVersion, Digest: sha256.Sum256(encoded)}, nil
 }
 
-func (r bindingRows) VerifyResume(expected core.ResumeSnapshot) error {
+func (r bindingRows) VerifyResume(expected core.ResumeSnapshot, retry bool) error {
 	current, err := r.ReadResume(expected.Identity.ID)
 	if err != nil {
 		return err
@@ -189,7 +189,7 @@ func (r bindingRows) VerifyResume(expected core.ResumeSnapshot) error {
 		!matchBinding(current.PriorBinding, expected.PriorBinding, false) || current.Fence != expected.Fence {
 		return resumeDrift()
 	}
-	return currentResumeRefusal(current)
+	return resumeRefusal(current, true, retry)
 }
 
 func (r bindingRows) savedResumeForForget(expected core.Identity) (*core.ResumeSnapshot, error) {
@@ -243,7 +243,7 @@ func (r bindingRows) BeginResumeLaunch(intent ports.LaunchIntent) (*ports.Launch
 	if err != nil {
 		return nil, err
 	}
-	if err := resumeRefusalAllowingPending(current); err != nil {
+	if err := resumeRefusal(current, true, intent.Resume.Retry); err != nil {
 		return nil, err
 	}
 	// Distinct launches must never share the pending generation.
@@ -276,7 +276,7 @@ func (r bindingRows) BeginResumeLaunch(intent ports.LaunchIntent) (*ports.Launch
 	pendingAt := intent.CreatedAtMs
 	expected.Fence, expected.PendingAtMs = next.Fence, &pendingAt
 	intent.Resume = &expected
-	changed, err = r.insertLaunchIntent(intent, pendingResumeDigest(next.Fence))
+	changed, err = r.insertLaunchIntent(intent, pendingResumeDigest(next.Fence, expected.Retry))
 	if err := requiredMutation(changed, err, "resume intent was not created"); err != nil {
 		return nil, err
 	}
@@ -298,7 +298,7 @@ func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, erro
 		return false, err
 	}
 	stored, err := r.findLaunchIntent(intent)
-	if err != nil || stored == nil || !stored.matches(intent, pendingResumeDigest(resume.Fence)) {
+	if err != nil || stored == nil || !stored.matches(intent, pendingResumeDigest(resume.Fence, resume.Retry)) {
 		return false, err
 	}
 	confirmed := false
@@ -338,25 +338,21 @@ func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, erro
 	// Native failure_is_trustworthy uses the actual Wait status and launch hook evidence.
 	stale := !confirmed && exit.HooksInstalled && exit.ExitStatus > 0 && exit.ExitStatus <= 128
 	changed, err := affectedOne(r.exec(`UPDATE identity_session_preferences SET resume_pending_at_ms=NULL,
-		stale_at_ms=CASE WHEN ? THEN ? ELSE stale_at_ms END WHERE identity_id=?`,
-		stale, exit.ObservedAtMs, binding.IdentityID))
+		stale_at_ms=CASE WHEN ? THEN NULL WHEN ? THEN ? ELSE stale_at_ms END WHERE identity_id=?`,
+		confirmed, stale, exit.ObservedAtMs, binding.IdentityID))
 	if err := requiredMutation(changed, err, "remembered session changed during resume settlement"); err != nil {
 		return false, err
 	}
 	return stale, nil
 }
 
-func pendingResumeDigest(fence core.ResumeFence) string {
-	digest := sha256.Sum256(append([]byte("tmt-pending-resume:"), fence.Digest[:]...))
+func pendingResumeDigest(fence core.ResumeFence, retry bool) string {
+	prefix := "tmt-pending-resume:"
+	if retry {
+		prefix = "tmt-pending-resume-retry:"
+	}
+	digest := sha256.Sum256(append([]byte(prefix), fence.Digest[:]...))
 	return hex.EncodeToString(digest[:])
-}
-
-func resumeRefusalAllowingPending(snapshot *core.ResumeSnapshot) error {
-	copy := *snapshot
-	selected := *snapshot.Selected
-	selected.PendingAtMs = nil
-	copy.Selected = &selected
-	return currentResumeRefusal(&copy)
 }
 
 func (r bindingRows) launchIntentFingerprint(intent ports.LaunchIntent, binding core.Binding) (string, error) {
@@ -369,7 +365,7 @@ func (r bindingRows) launchIntentFingerprint(intent ports.LaunchIntent, binding 
 	// A resume intent has a distinct persisted digest. Replaying it as a
 	// fresh intent cannot bypass the saved session and preset checks.
 	if intent.Resume.PendingAtMs != nil {
-		return pendingResumeDigest(intent.Resume.Fence), nil
+		return pendingResumeDigest(intent.Resume.Fence, intent.Resume.Retry), nil
 	}
 	return encodeResumeFence(intent.Resume.Fence), nil
 }
@@ -392,10 +388,12 @@ func (r bindingRows) matchingResumeObservation(id core.IdentityID, driver core.D
 		return false, nil
 	}
 	if selected.PendingAtMs != nil {
+		retry := pendingResumeDigest(snapshot.Fence, true) == storedDigest
 		return allowPending && *selected.PendingAtMs == starts && selected.Mode == mode &&
-			pendingResumeDigest(snapshot.Fence) == storedDigest && resumeRefusalAllowingPending(snapshot) == nil, nil
+			(retry || pendingResumeDigest(snapshot.Fence, false) == storedDigest) &&
+			resumeRefusal(snapshot, true, retry) == nil, nil
 	}
-	return encodeResumeFence(snapshot.Fence) == storedDigest && currentResumeRefusal(snapshot) == nil, nil
+	return encodeResumeFence(snapshot.Fence) == storedDigest && resumeRefusal(snapshot, false, false) == nil, nil
 }
 
 func (r bindingRows) verifyResumeLaunch(intent ports.LaunchIntent) error {
@@ -408,9 +406,9 @@ func (r bindingRows) verifyResumeLaunch(intent ports.LaunchIntent) error {
 			*pending != intent.CreatedAtMs {
 			return resumeDrift()
 		}
-		return resumeRefusalAllowingPending(current)
+		return resumeRefusal(current, true, intent.Resume.Retry)
 	}
-	return currentResumeRefusal(current)
+	return resumeRefusal(current, false, false)
 }
 
 func (r bindingRows) exactResumePreferences(intent ports.LaunchIntent) (*core.ResumeSnapshot, error) {
@@ -441,7 +439,7 @@ func resumeDrift() *core.RequestFailure {
 	}
 }
 
-func currentResumeRefusal(snapshot *core.ResumeSnapshot) error {
+func resumeRefusal(snapshot *core.ResumeSnapshot, allowPending, retry bool) error {
 	name, selected := snapshot.Identity.Name, snapshot.Selected
 	if selected == nil {
 		return &core.RequestFailure{
@@ -451,13 +449,13 @@ func currentResumeRefusal(snapshot *core.ResumeSnapshot) error {
 	}
 	result := core.RequestFailure{Code: "RESUME_UNSUPPORTED", Status: 1}
 	switch {
-	case selected.StaleAtMs != nil:
+	case selected.StaleAtMs != nil && !retry:
 		result.Code = "RESUME_UNAVAILABLE"
 		result.Reason = "session_stale"
 		result.Message = fmt.Sprintf("%s's remembered %s session looked gone when it was last resumed. "+
 			"Forget it with: tmt resume --forget %s; try it once more with: tmt resume --retry %s. "+
 			"Start fresh from its notes: tmt resume --new -- %s", name, selected.Driver, name, name, core.CommandWord(string(name)))
-	case selected.PendingAtMs != nil:
+	case selected.PendingAtMs != nil && !allowPending:
 		result.Code = "RESUME_UNAVAILABLE"
 		result.Reason = "session_pending"
 		result.Message = "The remembered session has an unconfirmed resume."

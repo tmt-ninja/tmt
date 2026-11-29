@@ -375,7 +375,7 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	}
 	run := func(inv invocation, path string, args []string) ports.ProcessSpec {
 		t.Helper()
-		plan, failure := prepareExactResume(root, inv, &snapshot)
+		plan, failure := prepareExactResume(root, inv, &snapshot, false)
 		if failure != nil || plan.command.Path != path || !slices.Equal(plan.command.Args, args) {
 			t.Fatalf("resume launch = %+v, failure = %+v", plan.command, failure)
 		}
@@ -402,7 +402,7 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	snapshot.ReplayPreset.Executable = "./fixture-wrapper"
 	run(invocation{}, dir+"/./fixture-wrapper", []string{"--resume", session, "--model", presetModel, "--effort", effort})
 	snapshot.ReplayPreset.Executable = "./missing-wrapper"
-	if _, failure := prepareExactResume(root, invocation{}, &snapshot); failure == nil || failure.Code != "LAUNCH_FAILED" {
+	if _, failure := prepareExactResume(root, invocation{}, &snapshot, false); failure == nil || failure.Code != "LAUNCH_FAILED" {
 		t.Fatalf("missing saved executable fallback: %+v", failure)
 	}
 	snapshot.LaunchPreset = &core.ResumeLaunchPreset{
@@ -416,4 +416,18 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	}
 	snapshot.LaunchPreset.Executable = "/previous/location/other-wrapper"
 	run(invocation{}, filepath.Join(bin, "claude"), []string{"--resume", session})
+}
+
+func TestResumeRejectsRetryMismatchBeforeBinding(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		plan := runPlan{
+			binding: bindingSelection{resume: &core.ResumeSnapshot{}, resumeRetry: retry},
+			resume:  &core.ResumeExpectation{Retry: !retry},
+		}
+		binder := bindingCLI{}
+		bound, failure := binder.bindExactResume(t.Context(), callerClaim{}, plan)
+		if bound.identity != nil || bound.binding != nil || failure == nil || failure.Code != "RUNTIME_CONFLICT" {
+			t.Fatalf("verify retry %t with expectation %t: entry %+v, failure %v", retry, !retry, bound, failure)
+		}
+	}
 }
