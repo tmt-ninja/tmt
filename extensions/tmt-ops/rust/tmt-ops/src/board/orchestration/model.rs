@@ -778,10 +778,6 @@ impl Snapshot {
             jobs,
         })
     }
-    /// The members a plan applies to at the selected time, as Core reports them.
-
-    /// The plan's span around the selected time, and its next start after it, in the read range.
-
     pub fn short(&self, ms: u64) -> String {
         self.short
             .get(&ms)

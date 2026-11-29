@@ -112,8 +112,6 @@ pub fn apply(core: &Core, set: Set) -> Result<String, String> {
     }
 }
 
-/// One unsent edit, frozen to the row whose access the lane checked.
-
 fn choice_entries(granted: &Granted) -> (Vec<MenuEntry>, usize) {
     let choose = &granted.ask.choose;
     let mut entries: Vec<_> = choose
