@@ -2314,6 +2314,45 @@ function OpenPage({
   const renderer = useRef<Awaited<ReturnType<typeof mountRenderer>> | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const structuredStage = useRef<HTMLDivElement>(null);
+  const [structuredColumn, setStructuredColumn] = useState<HTMLDivElement | null>(null);
+  const setStructuredStage = useCallback((node: HTMLDivElement | null) => {
+    structuredStage.current = node;
+    setStructuredColumn(node);
+  }, []);
+  const mountedBlockPage = !design && !embedded && view.pageType === 'blocks' && !!view.blocks;
+  useLayoutEffect(() => {
+    if (!mountedBlockPage || compactBar || !railCollapsed) return;
+    const stage = structuredColumn;
+    const header = toolbar.current;
+    const bar = header?.matches('.tmt-ui-topbar')
+      ? header
+      : header?.querySelector<HTMLElement>('.tmt-ui-topbar');
+    const title = bar?.querySelector<HTMLElement>('.tmt-ui-topbar-title');
+    const shell = stage?.closest<HTMLElement>('.tmt-ui-shell');
+    if (!stage || !bar || !title || !shell) return;
+    const property = '--colab-column-start';
+    const previousMargin = title.style.marginInlineStart;
+    const align = () => {
+      const inset = parseFloat(getComputedStyle(stage).getPropertyValue('--colab-block-inset'));
+      const start = `${stage.getBoundingClientRect().left + inset}px`;
+      if (shell.style.getPropertyValue(property) !== start)
+        shell.style.setProperty(property, start);
+      const margin = parseFloat(getComputedStyle(title).marginInlineStart) || 0;
+      const naturalStart = title.getBoundingClientRect().left - margin;
+      // Align the title slot alone. Search and the shell's controls keep their own placement.
+      const aligned = `max(0px, calc(var(${property}) - ${naturalStart}px))`;
+      if (title.style.marginInlineStart !== aligned) title.style.marginInlineStart = aligned;
+    };
+    const observer = new ResizeObserver(align);
+    observer.observe(stage);
+    observer.observe(bar);
+    align();
+    return () => {
+      observer.disconnect();
+      title.style.marginInlineStart = previousMargin;
+      shell.style.removeProperty(property);
+    };
+  }, [structuredColumn, mountedBlockPage, compactBar, railCollapsed]);
   const selectionLayer = useRef<HTMLDivElement>(null);
   /** The blocks Selection mode reaches by Tab, in page order. */
   const annotationBlocks = () => [
@@ -2820,10 +2859,12 @@ function OpenPage({
       signal: AbortSignal,
       theme?: Theme,
       onReady?: () => void,
+      inlinePreview?: boolean,
     ) =>
       mountRenderer(frameHost, source, {
         signal,
         fitContent: true,
+        inlinePreview,
         theme,
         onState: () => onReady?.(),
         onLink: requestPageLink,
@@ -4099,7 +4140,7 @@ function OpenPage({
                 <div
                   className="structured-page-stage"
                   data-shell-content-column={!embedded || undefined}
-                  ref={structuredStage}
+                  ref={setStructuredStage}
                   onKeyDownCapture={(event) => {
                     // Selection mode: Tab moves from block to block, never into a block's own
                     // controls (a to-do's checkbox), and past the last block to the mode's button
@@ -4181,6 +4222,7 @@ function OpenPage({
                     }
                     pageViewSource={pageViewSource}
                     mountMockup={mountMockup}
+                    fillMockupPreview={!!mountedShell && mountedBlockPage && !compactBar}
                     imageSource={blockImageSource}
                     onDownloadFile={(id) => attachmentDownload.request(id)}
                     questionPage={{

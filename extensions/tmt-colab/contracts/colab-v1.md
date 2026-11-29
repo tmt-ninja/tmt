@@ -2827,7 +2827,8 @@ newer update supersedes an older one. No page-supplied message grants authority.
 After the bootstrap document loads, the parent sends exactly one source-init
 message containing `type:"colab.render.bind"`, `renderId`, `sourceDigest`,
 `source` and `theme` (`"light"` or `"dark"`), and optionally `layout` (`"column"`,
-`"full"`, `"canvas"` or `"freeform"`; absent is `freeform`) and `runtime`, plus one MessagePort. The renderer accepts only these exact fields,
+`"full"`, `"canvas"` or `"freeform"`; absent is `freeform`), `runtime`, `ds`,
+`taskCheckboxes: true`, and `inlinePreview: true`, plus one MessagePort. The renderer accepts only these exact fields,
 valid UUIDv4/digest metadata and source at most 2 MiB UTF-8, from
 `event.source === window.parent`; origin is not an admission predicate for this
 opaque channel. Direct top-level opening cannot initialize source. Invalid or
@@ -2999,7 +3000,9 @@ with `!important` still wins: the frame is a cosmetic projection like the theme 
 code may tamper with it. Every page, whatever its layout, also reserves the marker lane in
 that stylesheet: `<html>` gets a 28 px `padding-inline-end` (`--colab-lane`) from the first
 paint, so a comment's marker never stands on text and the first thread moves none; the
-column above is the width left of the lane. `canvas`, `freeform` and an absent layout set
+column above is the width left of the lane. The mounted desktop mockup preview binds with
+`inlinePreview: true` and uses the full iframe width for its presentation. The authored
+viewport is kept for scaling and for the full-size view. `canvas`, `freeform` and an absent layout set
 nothing else: no `data-colab-layout` and no column. The frame's own spacers are not blocks, and the parent draws its bands
 and question lines on the same column. The layout is the page's verified `meta.layout`; the
 browser binds the frame from the live view, so a change that arrives without a new source

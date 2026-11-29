@@ -5,7 +5,8 @@
 
    Every page reserves a marker lane at the right edge of the frame from its first paint, so a
    comment's number never stands on text and the text never reflows when the first thread appears.
-   The renderer reads the lane's width from `--colab-lane`.
+   The renderer reads the lane's width from `--colab-lane`. An inline desktop mockup preview
+   carries no page markers and uses the full width of its stage.
 
    Colab owns the column width, the side gutters and the vertical rhythm between top-level blocks.
    The `!important` declarations sit in a layer declared before any author style, so an author's
@@ -19,6 +20,10 @@
     --colab-lane: 28px !important;
     box-sizing: border-box !important;
     padding-inline-end: var(--colab-lane) !important;
+  }
+
+  html[data-colab-inline-preview] {
+    --colab-lane: 0px !important;
   }
 
   html:is([data-colab-layout='column'], [data-colab-layout='full']) {

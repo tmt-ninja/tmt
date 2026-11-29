@@ -25,6 +25,8 @@ export interface MockupBlockProps {
    * stage is scaled down past easy reading.
    */
   toolbar?: 'open' | 'collapsed';
+  /** Fit a wide preview to its host column and always offer the authored size. */
+  fillPreview?: boolean;
   /** What the full-size view draws, the children when absent. A host whose content draws only once
    * (a frame mounted on its node) passes a second instance. */
   fullSize?: ReactNode;
@@ -90,6 +92,7 @@ export function MockupBlock({
   onSettingsChange,
   labels,
   toolbar = 'open',
+  fillPreview = false,
   fullSize,
   children,
 }: MockupBlockProps) {
@@ -106,7 +109,7 @@ export function MockupBlock({
   const [availableWidth, setAvailableWidth] = useState(() => boundedWidth(width));
   useEffect(() => setStageWidth(boundedWidth(width)), [width]);
   useEffect(() => setAppearance(theme), [theme]);
-  const viewport = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const min = Number.isFinite(height) ? Math.max(0, Math.min(2000, height)) : 0;
   const [stageHeight, setStageHeight] = useState(min);
@@ -120,7 +123,7 @@ export function MockupBlock({
     return () => observer.disconnect();
   }, [min, stageWidth, unavailable]);
   useLayoutEffect(() => {
-    const node = viewport.current;
+    const node = host.current;
     if (!node) return;
     const update = () => setAvailableWidth(node.clientWidth);
     update();
@@ -129,8 +132,8 @@ export function MockupBlock({
     return () => observer.disconnect();
   }, [unavailable]);
   // A stage wider than its block, at any width, scales down to fit; it never scrolls sideways.
-  const scale = Math.min(1, availableWidth / Math.max(stageWidth, 1));
-  const offerFull = collapsed && !unavailable && scale < MOCKUP_READABLE_SCALE;
+  const scale = Math.min(1, availableWidth / stageWidth);
+  const offerFull = collapsed && !unavailable && (fillPreview || scale < MOCKUP_READABLE_SCALE);
   const choose = (next: number) => {
     setCustom(false);
     setStageWidth(next);
@@ -139,7 +142,7 @@ export function MockupBlock({
   return (
     <div className="tmt-block-mockup-host">
       <UiTheme>
-        <section className="tmt-block-mockup" aria-label={`${system} mockup`}>
+        <section ref={host} className="tmt-block-mockup" aria-label={`${system} mockup`}>
           {collapsed && (
             <div className="tmt-block-mockup-bar">
               <button
@@ -289,17 +292,25 @@ export function MockupBlock({
           ) : (
             <div
               className="tmt-block-mockup-viewport"
-              ref={viewport}
-              style={{ height: stageHeight * scale }}
+              style={{
+                width: fillPreview ? stageWidth * scale : undefined,
+                height: stageHeight * scale,
+              }}
             >
               <DsScope
                 className="tmt-block-mockup-stage"
-                style={{ width: stageWidth, height: stageHeight, transform: `scale(${scale})` }}
+                style={{
+                  width: stageWidth,
+                  height: stageHeight,
+                  transform: `scale(${scale})`,
+                  marginInline: fillPreview ? 0 : undefined,
+                }}
               >
                 <div
                   ref={content}
                   data-theme={appearance === 'viewer' ? undefined : appearance}
                   data-hug={min ? undefined : ''}
+                  style={{ minBlockSize: fillPreview ? min : undefined }}
                 >
                   {children}
                 </div>

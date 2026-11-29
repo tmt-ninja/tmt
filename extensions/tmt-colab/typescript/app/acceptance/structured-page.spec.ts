@@ -145,6 +145,316 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
   });
 });
 
+test('the collapsed desktop board uses one centered column for all block types and its heading', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'desktop-column-owner');
+    const cli = (args: string[], input?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
+    const created = cli(['page', 'create', '--title', '交付流程｜設計審查', '--no-open']);
+    const page = await browser.context.newPage();
+    const png = path.join(world.root, 'release-preview.png');
+    const preview = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1200;
+      canvas.height = 160;
+      const ctx = canvas.getContext('2d')!;
+      ctx.scale(canvas.width / 720, 1);
+      ctx.fillStyle = '#eeefeb';
+      ctx.fillRect(0, 0, 720, 160);
+      ['Ready', 'In review', 'Next'].forEach((label, i) => {
+        const x = 16 + i * 232;
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(x, 16, 224, 128);
+        ctx.fillStyle = '#333830';
+        ctx.font = '18px system-ui';
+        ctx.fillText(label, x + 14, 53);
+        ctx.font = 'bold 32px system-ui';
+        ctx.fillText(String([8, 3, 2][i]), x + 14, 105);
+      });
+      return canvas.toDataURL('image/png').split(',')[1]!;
+    });
+    fs.writeFileSync(png, Buffer.from(preview, 'base64'));
+    const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
+
+    const types = [
+      'callout',
+      'todo',
+      'heading',
+      'paragraph',
+      'list',
+      'question',
+      'table',
+      'mockup',
+      'image',
+    ] as const;
+    const ids = Object.fromEntries(types.map((type) => [type, crypto.randomUUID()]));
+    const block = (type: (typeof types)[number], text?: string, props?: object) => ({
+      op: 'insert',
+      id: ids[type],
+      type,
+      ...(text === undefined ? {} : { text }),
+      ...(props === undefined ? {} : { props }),
+    });
+    const markup =
+      '<main id="release-preview" style="font:16px system-ui;padding:16px;background:#eeefeb;color:#333830"><h2>Release overview</h2><p>Ready · 8　 In review · 3　 Next · 2</p></main>';
+    cli(
+      ['block', 'batch', created.pageId, '--file', '-'],
+      JSON.stringify([
+        block('callout', '表格列出驗收責任，預覽顯示發佈後的頁面。', {
+          tone: 'waiting',
+          heading: '發佈前確認',
+        }),
+        block('todo', '核對工作清單與負責人', { checked: true }),
+        block('heading', '設計摘要', { level: 2 }),
+        block(
+          'paragraph',
+          '本次調整希望讓使用者在同一個畫面核對工作狀態、責任分工和發佈進度。瀏覽頁面時，標題和重要資訊應先出現在閱讀起點，表格也要保有足夠寬度，讓欄名和內容可以一起辨識。',
+        ),
+        block('list', '確認手機版欄位順序'),
+        block('question', '是否核准這次發佈？', { kind: 'short' }),
+        block('table', undefined, {
+          columns: [
+            { id: 'item', name: '項目' },
+            { id: 'owner', name: '負責人' },
+            { id: 'status', name: '狀態' },
+          ],
+        }),
+        {
+          op: 'table',
+          id: ids.table,
+          action: 'add-row',
+          row: crypto.randomUUID(),
+          cells: { item: '工作清單', owner: '設計', status: '已完成' },
+        },
+        {
+          op: 'table',
+          id: ids.table,
+          action: 'add-row',
+          row: crypto.randomUUID(),
+          cells: { item: '發佈預覽', owner: '前端', status: '待驗收' },
+        },
+        block('mockup', undefined, { markup, preset: 'custom', width: 960 }),
+        block('image', undefined, {
+          layout: 'single',
+          images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: '發佈預覽' }],
+        }),
+      ]),
+    );
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+    await page.goto(new URL(created.path, door.origin).href);
+    const shell = page.locator('.tmt-ui-shell');
+    const stage = page.locator('.structured-page-stage[data-shell-content-column]');
+    await expect(stage).toBeVisible();
+    await shell.getByRole('button', { name: 'Collapse side menu', exact: true }).click();
+    await expect(shell).toHaveAttribute('data-rail', 'collapsed');
+    await expect(
+      stage.frameLocator('.tmt-block-mockup-viewport iframe').getByText('Release overview'),
+    ).toBeVisible();
+    await expect(stage.getByRole('img', { name: '發佈預覽' })).toBeVisible();
+    const previewFrame = stage.locator('.tmt-block-mockup-viewport iframe');
+    const previewSurface = previewFrame.contentFrame().locator('#release-preview');
+    const fullSize = stage.getByRole('button', { name: 'Open at full size', exact: true });
+
+    for (const width of [1440, 1280, 1512, 1920]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await expect(shell.locator('.page-outline[data-strip]')).toBeVisible();
+      const rects = await page.evaluate(async (ids) => {
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        const edges = (element: Element) => {
+          const box = element.getBoundingClientRect();
+          return { left: box.left, right: box.right };
+        };
+        const edge = (selector: string) => edges(document.querySelector(selector)!);
+        const blocks = Object.fromEntries(
+          Object.entries(ids).map(([kind, id]) => {
+            const node = document.querySelector(`[data-block-id="${id}"]`)!;
+            const rect = edges(node);
+            const style = getComputedStyle(node);
+            return [
+              kind,
+              {
+                left: rect.left + parseFloat(style.paddingLeft),
+                right: rect.right - parseFloat(style.paddingRight),
+              },
+            ];
+          }),
+        );
+        return {
+          pill: edge('.tmt-ui-shell > .tmt-ui-rail'),
+          strip: edge('.structured-layout > .page-outline[data-strip]'),
+          stage: edge('.structured-page-stage[data-shell-content-column]'),
+          title: edge('.page-mobile-title h1'),
+          crumb: edge('.tmt-ui-topbar-title-prefix .colab-crumb-group'),
+          image: edge('.structured-page-stage .tmt-block-images img'),
+          blocks,
+        };
+      }, ids);
+      const frame = (await previewFrame.boundingBox())!;
+      const surface = (await previewSurface.boundingBox())!;
+      if (process.env.COLAB_CAPTURE_DIR && width === 1440) {
+        await page.screenshot({ path: capturePath('column-board-1440-light.png'), fullPage: true });
+        await test.info().attach('board-column-rects-1440.json', {
+          body: JSON.stringify(rects),
+          contentType: 'application/json',
+        });
+      }
+      const { stage: track, pill, strip, title, crumb, image, blocks } = rects;
+      const lane = pill.right + pill.left;
+      const center = (lane + strip.left) / 2;
+      const near = (actual: number, target: number, what: string) =>
+        expect
+          .soft(Math.abs(actual - target), `${width}px ${what}: ${actual} vs ${target}`)
+          .toBeLessThanOrEqual(1);
+      near(track.right - track.left, 960, 'stage width');
+      near((track.left + track.right) / 2, center, 'stage center');
+      const content = { left: track.left + 56, right: track.right };
+      for (const [type, box] of Object.entries(blocks)) {
+        near(box.left, content.left, `${type} left`);
+        near(box.right, content.right, `${type} right`);
+      }
+      near(title.left, content.left, 'H1 start');
+      near(title.right, content.right, 'H1 end');
+      near(crumb.left, content.left, 'crumb start');
+      near(image.left, content.left, 'image left');
+      near(image.right, content.right, 'image right');
+      near(frame.x, content.left, 'mockup frame left');
+      near(frame.x + frame.width, content.right, 'mockup frame right');
+      near(surface.x, content.left, 'mockup paint left');
+      near(surface.x + surface.width, content.right, 'mockup paint right');
+      await expect.soft(fullSize).toBeVisible();
+      if (process.env.COLAB_CAPTURE_DIR) {
+        console.log('BOARD_COLUMN', width, JSON.stringify(rects));
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await fullSize.click();
+    const dialog = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
+    await expect(dialog).toBeVisible();
+    await expect
+      .poll(async () =>
+        Math.round((await dialog.locator('.tmt-block-mockup-stage').boundingBox())!.width),
+      )
+      .toBe(960);
+    await expect(dialog.frameLocator('iframe').getByText('Release overview')).toBeVisible();
+    if (process.env.COLAB_CAPTURE_DIR) {
+      await page.screenshot({ path: capturePath('column-mockup-full-size-1440-light.png') });
+    }
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(fullSize).toBeFocused();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    await page.reload();
+    await expect(shell.getByRole('button', { name: 'Open navigation' })).toBeVisible();
+    await expect(stage.getByRole('img', { name: '發佈預覽' })).toBeVisible();
+    await expect(shell.locator('.page-outline[data-strip]')).toHaveCount(0);
+    await expect(
+      stage.frameLocator('.tmt-block-mockup-viewport iframe').getByText('Release overview'),
+    ).toBeVisible();
+  });
+});
+
+for (const media of ['image', 'mockup'] as const) {
+  test(`a 390px ${media} keeps its native preview width in the desktop column`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const browser = await pairBrowser(world, 'natural-size-preview-owner');
+      const cli = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const created = cli(['page', 'create', '--title', 'Phone preview', '--no-open']);
+      const page = await browser.context.newPage();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
+      await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+      let props: object;
+      if (media === 'image') {
+        const png = path.join(world.root, 'phone-crop.png');
+        const preview = await page.evaluate(() => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 390;
+          canvas.height = 160;
+          const ctx = canvas.getContext('2d')!;
+          ctx.fillStyle = '#eeefeb';
+          ctx.fillRect(0, 0, 390, 160);
+          ctx.fillStyle = '#333830';
+          ctx.font = '18px system-ui';
+          ctx.fillText('Phone preview', 16, 30);
+          return canvas.toDataURL('image/png').split(',')[1]!;
+        });
+        fs.writeFileSync(png, Buffer.from(preview, 'base64'));
+        const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
+        props = {
+          layout: 'single',
+          images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'Phone crop' }],
+        };
+      } else {
+        props = {
+          markup:
+            '<style>body{margin:0;background:#eef0ed;color:#253429;font:16px system-ui}main{padding:24px}article{background:white;border-radius:12px;padding:16px;margin-top:12px}</style>' +
+            '<main><h2>Phone mockup</h2><article>Review release notes</article><article>Publish the checklist</article></main>',
+          preset: '390',
+          height: 390,
+        };
+      }
+      cli(['block', 'insert', created.pageId, '--type', media, '--props', JSON.stringify(props)]);
+      await page.goto(new URL(created.path, door.origin).href);
+      const stage = page.locator('.structured-page-stage[data-shell-content-column]');
+      await expect(stage).toBeVisible();
+      await expect(page.locator('.tmt-ui-shell')).toHaveAttribute('data-rail', 'collapsed');
+      await expect(stage).toHaveCSS('width', '960px');
+      if (media === 'image') {
+        const image = stage.getByRole('img', { name: 'Phone crop' });
+        await expect(image).toBeVisible();
+        await expect
+          .poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth))
+          .toBe(390);
+        await expect(image).toHaveCSS('width', '390px');
+        await expect(image).toHaveCSS('height', '160px');
+      } else {
+        const viewport = stage.locator('.tmt-block-mockup-viewport');
+        const mockupStage = viewport.locator('.tmt-block-mockup-stage');
+        const frame = viewport.locator('iframe');
+        await expect(frame.contentFrame().getByText('Phone mockup')).toBeVisible();
+        await expect(viewport.locator('.tmt-block-mockup-frame')).not.toHaveAttribute('aria-busy');
+        await expect
+          .poll(async () => {
+            const [rendered, box, clipped] = await Promise.all([
+              frame.boundingBox(),
+              mockupStage.boundingBox(),
+              viewport.boundingBox(),
+            ]);
+            return {
+              width: rendered?.width,
+              height: rendered?.height,
+              sameBox: JSON.stringify(rendered) === JSON.stringify(box),
+              noGutter: JSON.stringify(clipped) === JSON.stringify(box),
+            };
+          })
+          .toEqual({ width: 390, height: 390, sameBox: true, noGutter: true });
+        const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
+        expect((await frame.boundingBox())!.x).toBe(title.x);
+        await stage.getByRole('button', { name: 'Open at full size', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
+        await expect(dialog).toBeVisible();
+        await expect(dialog.locator('.tmt-block-mockup-stage')).toHaveCSS('width', '390px');
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+      }
+      if (process.env.COLAB_CAPTURE_DIR) {
+        await page.screenshot({
+          path: capturePath(`column-native-${media}-390.png`),
+          animations: 'disabled',
+        });
+      }
+    });
+  });
+}
+
 test('the collapsed pill clears Colab columns on wide routes and keeps the phone drawer', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -2112,9 +2422,9 @@ for (const width of [1440, 1280]) {
         await expect(action).toBeVisible();
         const target = (await action.boundingBox())!;
         const row = (await block.boundingBox())!;
-        // Beside an open outline at 1280 the gutter cannot hold the action, so it sits inside its
-        // row's end, which the row keeps free (#6957); elsewhere it stands beside the row.
-        const inside = width === 1280 && !collapsed;
+        // With the rail open at these widths the capped track fills its available space and the
+        // action fits at the row's padded end. The collapsed rail leaves an outside gutter.
+        const inside = !collapsed;
         if (inside) await expect(slot).toHaveAttribute('data-inside', '');
         else await expect(slot).not.toHaveAttribute('data-inside');
         if (inside) {
@@ -2147,12 +2457,12 @@ for (const width of [1440, 1280]) {
           page.locator('.annotation-popover').getByText('Annotate the block', { exact: true }),
         ).toBeVisible();
         if (width !== 1280 || collapsed) return;
-        // The placement never feeds back into its own decision (#6957): from 900 to 1300px the
+        // The placement never feeds back into its own decision (#6957): from 900 to 1600px the
         // row goes inside once and back beside once, steady over three frames at every width,
         // with no ResizeObserver loop.
         await page.keyboard.press('Escape');
         const placements: string[] = [];
-        for (let at = 900; at <= 1300; at += 10) {
+        for (let at = 900; at <= 1600; at += 10) {
           await page.setViewportSize({ width: at, height: 900 });
           const frames = await slot.evaluate(async (node) => {
             const seen: string[] = [];
@@ -2216,33 +2526,45 @@ test('whole-block comments open from the gutter and grip without selecting text'
       ]),
     );
     const page = await browser.context.newPage();
-    // The full-width image needs a clear gutter beside the 1280 px stage.
+    // The full-width image needs a clear gutter beside the desktop stage.
     await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
     await page.setViewportSize({ width: 1440, height: 960 });
     await page.goto(new URL(created.path, door.origin).href);
     await expect(page.getByText('Review the release checklist.')).toBeVisible();
-    const png = path.join(world.root, 'sketch.png');
-    fs.writeFileSync(
-      png,
-      Buffer.from(
-        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwnwEJMOAQBACsjQf5o4qoqgAAAABJRU5ErkJggg==',
-        'base64',
-      ),
-    );
-    const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
-    const image = cli([
-      'block',
-      'insert',
-      created.pageId,
-      '--type',
-      'image',
-      '--props',
-      JSON.stringify({
-        layout: 'single',
-        images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'Release sketch' }],
-      }),
-    ]).blockIds[0] as string;
-    await expect(page.getByRole('img', { name: 'Release sketch' })).toBeVisible();
+    async function insertImage(alt: string, width: number, height: number) {
+      const png = path.join(world.root, `${alt}.png`);
+      const sketch = await page.evaluate(
+        ({ width, height }) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const context = canvas.getContext('2d')!;
+          context.fillStyle = '#eeefeb';
+          context.fillRect(0, 0, width, height);
+          return canvas.toDataURL('image/png').split(',')[1]!;
+        },
+        { width, height },
+      );
+      fs.writeFileSync(png, Buffer.from(sketch, 'base64'));
+      const { attachment } = cli(['attachment', 'attach', created.pageId, png]);
+      return cli([
+        'block',
+        'insert',
+        created.pageId,
+        '--type',
+        'image',
+        '--props',
+        JSON.stringify({
+          layout: 'single',
+          images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt }],
+        }),
+      ]).blockIds[0] as string;
+    }
+
+    const image = await insertImage('Release sketch', 1200, 160);
+    const preview = page.getByRole('img', { name: 'Release sketch' });
+    await expect(preview).toBeVisible();
+    await expect.poll(async () => (await preview.boundingBox())?.width).toBeCloseTo(904, 0);
 
     const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
     const action = (id: string) =>
@@ -2303,6 +2625,8 @@ test('whole-block comments open from the gutter and grip without selecting text'
     ]);
     const crossingY = imageAction!.y + imageAction!.height / 2;
     const crossingX = imageAction!.x + imageAction!.width / 2;
+    expect(crossingY).toBeGreaterThan(imageBox!.y);
+    expect(crossingY).toBeLessThan(imageBox!.y + imageBox!.height);
     await page.mouse.move(imageBox!.x + imageBox!.width - 20, crossingY);
     await page.mouse.move(crossingX, crossingY, { steps: 42 });
     await page.mouse.down();
@@ -2382,6 +2706,19 @@ test('whole-block comments open from the gutter and grip without selecting text'
         block(id).getByRole('button', { name: `Open comment ${ordinal}` }),
       ).toBeAttached();
     }
+
+    await page.setViewportSize({ width: 1440, height: 960 });
+    const smallImage = await insertImage('Status dot', 2, 2);
+    const dot = block(smallImage).getByRole('img', { name: 'Status dot' });
+    await expect(dot).toHaveCSS('width', '2px');
+    await expect(dot).toHaveCSS('height', '2px');
+    await dot.hover();
+    const dotComment = action(smallImage);
+    await expect(dotComment.locator('xpath=../..')).toHaveCSS('opacity', '1');
+    await dotComment.click();
+    await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
+    await composer.getByRole('button', { name: text.threadCollapse, exact: true }).click();
+    await expect(composer).toHaveCount(0);
   });
 });
 

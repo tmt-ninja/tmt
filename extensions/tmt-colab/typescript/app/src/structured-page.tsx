@@ -231,6 +231,7 @@ export interface StructuredPageProps {
   /** Renders a mockup's page source in the sandboxed render frame inside `host` (the router's
    * renderer, with HTML pages' admission); absent draws the mockup unavailable. */
   mountMockup?: MountMockup;
+  fillMockupPreview?: boolean;
   /** The page's question registry and discussion, for question blocks to answer through. */
   questionPage?: QuestionPage;
   /** The page's attachment list and authorized read, for image blocks; absent draws each image in
@@ -1456,6 +1457,7 @@ export type MountMockup = (
   theme?: Theme,
   /** Called when the frame settles: drawn (its components or the design system's notice) or not. */
   onReady?: () => void,
+  inlinePreview?: boolean,
 ) => Promise<{ destroy(): void; setTheme(theme?: Theme): void }>;
 
 /**
@@ -1471,7 +1473,15 @@ const MOCKUP_TOOLBAR: 'open' | 'collapsed' = 'collapsed';
  * untrusted page markup: it renders only in the frame, as an HTML page does, and never enters the
  * parent's DOM. A new source replaces the frame; the full-size view draws a frame of its own.
  */
-function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup }) {
+function MockupFrame({
+  block,
+  mount,
+  fillPreview,
+}: {
+  block: BlockRecord;
+  mount?: MountMockup;
+  fillPreview?: boolean;
+}) {
   const source = mockupSource(block);
   const [failed, setFailed] = useState(false);
   // A new source, or a frame host that has come back, tries again.
@@ -1486,6 +1496,7 @@ function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup
       height={stage.height}
       unavailable={!mount || failed}
       toolbar={MOCKUP_TOOLBAR}
+      fillPreview={fillPreview}
       onSettingsChange={(settings) =>
         setTheme(settings.theme === 'viewer' ? undefined : settings.theme)
       }
@@ -1496,6 +1507,7 @@ function MockupFrame({ block, mount }: { block: BlockRecord; mount?: MountMockup
           source={source}
           mount={mount}
           theme={theme}
+          inlinePreview={fillPreview}
           onFailed={() => setFailed(true)}
         />
       )}
@@ -1509,11 +1521,13 @@ function MockupCanvas({
   mount,
   theme,
   onFailed,
+  inlinePreview,
 }: {
   source: string;
   mount: MountMockup;
   theme?: Theme;
   onFailed?: () => void;
+  inlinePreview?: boolean;
 }) {
   // The stage may draw its content again (a new size, a theme): the frame follows the node it is in.
   const [node, setNode] = useState<HTMLDivElement | null>(null);
@@ -1532,7 +1546,7 @@ function MockupCanvas({
     const drawn = () => {
       if (!controller.signal.aborted) setReady(true);
     };
-    mount(node, source, controller.signal, themeRef.current, drawn).then(
+    mount(node, source, controller.signal, themeRef.current, drawn, inlinePreview).then(
       (handle) => {
         if (controller.signal.aborted) handle.destroy();
         else {
@@ -1550,7 +1564,7 @@ function MockupCanvas({
       frame.current = undefined;
       node.replaceChildren();
     };
-  }, [node, mount, source]);
+  }, [node, mount, source, inlinePreview]);
   return (
     <>
       {!ready && (
@@ -1558,7 +1572,12 @@ function MockupCanvas({
           Loading…
         </p>
       )}
-      <div ref={setNode} className="tmt-block-mockup-frame" aria-busy={!ready || undefined} />
+      <div
+        ref={setNode}
+        className="tmt-block-mockup-frame"
+        data-inline-preview={inlinePreview || undefined}
+        aria-busy={!ready || undefined}
+      />
     </>
   );
 }
@@ -2015,7 +2034,9 @@ function Content({
         <ReadOnlyQuestion block={block} />
       );
     case 'mockup':
-      return <MockupFrame block={block} mount={rest.mountMockup} />;
+      return (
+        <MockupFrame block={block} mount={rest.mountMockup} fillPreview={rest.fillMockupPreview} />
+      );
     case 'image':
       return (
         <StructuredImages
