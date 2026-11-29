@@ -1686,6 +1686,12 @@ fn main() -> ExitCode {
                 {
                     value["error"]["usage"] = json!(usage);
                 }
+                if let Some(counts) = error
+                    .downcast_ref::<tmt_colab::page::ipc::WriteError>()
+                    .and_then(|error| error.attachment_slots())
+                {
+                    value["error"]["attachmentSlots"] = json!(counts);
+                }
                 if let Some((stored, supported)) =
                     schema.and_then(tmt_colab::store::Fault::schema_versions)
                 {

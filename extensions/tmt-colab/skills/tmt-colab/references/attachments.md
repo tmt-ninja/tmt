@@ -31,3 +31,14 @@ This image path is available on the Local Remote object backend. The Firebase MV
 blob resource yet: use text/non-image alternatives or tiny inline icons there, and expect
 `Image not available here` placeholders rather than fetching around the backend. Future blobs
 must follow page membership and epoch admission; this feature supplies no public object URL.
+
+### Recover a full attachment staging pool
+
+`COLAB_ATTACHMENT_SLOTS_FULL` counts unfinished uploads and pending rekey repairs
+across pages in this data root. Inspect with `tmt colab attachment pending --json`.
+For an intended sealed upload, run `tmt colab attachment attach PAGE --resume SLOT
+--json` with the corresponding page and slot. Keep the same slot if the outcome
+is uncertain. For an unwanted slot, run `tmt colab attachment cancel SLOT --json`.
+Cancellation preserves published attachments and rekey repair mappings. A response
+of `retainedObject` means the local slot was freed and stored bytes follow normal
+retention. An uncertain cancellation leaves the slot available to retry.
