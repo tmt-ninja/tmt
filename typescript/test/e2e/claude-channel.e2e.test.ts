@@ -1649,6 +1649,9 @@ describe('Claude channel delivery', { concurrent: false }, () => {
           if (channel) input = contents(worker).join('\n');
           else {
             const lines = named(worker, 'paste').map((event) => String(event.line));
+            // The Enter that submits the wake line reads as one empty paste line after it.
+            expect(lines.at(-1)).toBe('');
+            lines.pop();
             const checklist = sql(fixture, (db) =>
               db.prepare('SELECT id FROM focus_checklists').get()
             ) as { id: string };
