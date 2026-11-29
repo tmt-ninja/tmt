@@ -12,7 +12,6 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   migrate), `sqlite .backup` before the first write, the same busy timeout and
   IMMEDIATE writes as native, `@tmt.` option namespace, restore step on the
   Ben page; binary renamed `tmt` only at merge.
-- [ ] tmt-tui `components/terminal.rs` (vt100 emulator; 18 Rust tests).
 - [ ] Unicode: three Unicode 16 emoji widths (uniseg 1, Rust 2). Name folding
   (stream-safe CGJ, final sigma) is GO1-01 and GO1-02.
 
@@ -408,6 +407,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 
+- [ ] GO2-19: Port vt100 0.16.2 (MIT, with the vte parser states it needs) as `internal/vt100`, limited to the API tmt uses, and keep the crate's MIT notice. Pins: the PTY supervisor snapshot and capture, and tmt-tui `components/terminal.rs` (18 Rust tests). No third-party Go emulator.
 - [x] GO2-17: Fixed Darwin `TestStdioReadinessAndTransferPreserveFlags` failing when the zero-timeout `poll(2)` returned `EINTR`. The fixture now honors the existing low-level retry contract and never waits for data on the empty-pipe check. Production framed stdio, response input, channel reads and handoff already retry against their original deadlines, matching native `framed_stdio.rs::wait` and `response_input.rs`.
 - [x] GO2-01: Native selected-process start reads on Darwin and Linux before the bounded ps fallback. Rust `process/process_info.rs::stopped_and_exited_owned_children_keep_batch_parity` → `TestNativeProcessStartsForLiveStoppedAndGone` and `TestNativeStartTokenMatchesTheBoundedPSFallback`; Linux stat parsing → `TestNativeLinuxStatKeepsTheStartFieldAfterComplexCommand`. Under concurrent test suites, repeated batched ps reads exhausted the swap budget, including the fresh post-swap check. Native reads preserve the persisted token and remove those subprocesses. Each focus ancestry proof also checks both required links from one snapshot (`TestProcessTreeProvesBothSegmentsFromOneSnapshot`), with fresh rechecks and deadlines intact.
 - [x] GO2-02: Launch a missing exact tmux session detached on the explicitly selected socket. Native `tmux/launch.rs` uses exact `has-session`, `new-window` when present and `new-session -d -P -F` when absent. `host-templates.test.ts` first-window, unrelated-session and empty-input assertions map to `TestLaunchCreatesMissingSessionDetachedWithOneWindow` and `TestLaunchDoesNotRetryAfterProbeOrCommandFailure`. The adapter keeps the existing argv, environment and optional owned-pane recording; the published host template remains CLI-44. The two unchanged host-template cases passed Rust 2/2 and Go 1/2. Go passed empty-input refusal and reached the opened-marker assertion at line 138 for missing-session startup; the template omits that marker, so the pair is not in the manifest.

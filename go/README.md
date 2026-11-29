@@ -20,7 +20,7 @@ The plan, ownership and open questions are on #6938.
 | --- | --- |
 | `go.mod`, `cmd/tmt-go`, `internal/ports`, `internal/home`, `internal/flavor`, `internal/archtest`, `test/tmuxtest`, `test/parity`, `.github/workflows/go.yml` | tmt-go-lead |
 | `internal/core`, `internal/adapters/storage`, `test/storagetest` | go-1 |
-| `internal/sys`, `internal/invoke`, `internal/clistyle`, `internal/adapters/{process,tmux,host,pty,delivery,runtime,interrupt,verifiedstop,drivers,channel}`, `test/fixtures`; CLI mandate `cli/run_claude_channel*.go` | go-2 |
+| `internal/sys`, `internal/invoke`, `internal/clistyle`, `internal/vt100`, `internal/adapters/{process,tmux,host,pty,delivery,runtime,interrupt,verifiedstop,drivers,channel}`, `test/fixtures`; CLI mandate `cli/run_claude_channel*.go` | go-2 |
 | `internal/cli`, `internal/output` | go-3 |
 | `internal/adapters/{install,skills,release,config,api,mcp,framedstdio,exthooks,extcmd,tick,digest,orchestration,workspace}`, `test/e2e`; CLI mandates `cli/{api,extcmd,orch,workspace,tick,setup,uninstall}_*.go` | go-4 |
 | `internal/jobcalendar`, `internal/hostgrammar`, `internal/driverprotocol`, `internal/ptyprotocol`, `internal/tuicomponents`, `internal/tui` | lead (ported by core-agy, returned to Core) |
