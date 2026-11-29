@@ -199,15 +199,17 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 	if row := run(); row.Status != "started" || row.Reason != wantReason {
 		t.Fatalf("first restore = %+v", row)
 	}
+	// The fake publishes its exact cwd and argv before it reads the console.
+	// Re-observe the committed binding and peer only after that fixture signal.
+	raw := readBuiltinRevivalProof(t, ctx, proof)
 	records, err := storage.ReadWorkspacePreview(ctx, root, []core.IdentityID{id})
 	if err != nil || len(records) != 1 || records[0].Binding == nil {
 		t.Fatalf("read exact restored binding: %+v (%v)", records, err)
 	}
-	observed, err := pty.ObserveMemberState(ctx, root, records[0].Identity, *records[0].Binding)
-	if err != nil || observed.State != pty.MemberRunning {
+	observed, err := pty.ReadTerminalState(ctx, root, records[0].Identity, *records[0].Binding)
+	if err != nil || observed.Ended != nil || observed.Shell {
 		t.Fatalf("read exact restored member: %+v (%v)", observed, err)
 	}
-	raw := readBuiltinRevivalProof(t, ctx, proof)
 	actual := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 	resolved, err := filepath.EvalSymlinks(actual[0])
 	expected, wantErr := filepath.EvalSymlinks(folder)

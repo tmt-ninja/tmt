@@ -9,7 +9,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -35,30 +34,13 @@ func startWorkspaceBuiltinMember(ctx context.Context, root home.Root, id core.Id
 	case err != nil:
 		return workspaceBuiltinStartFailure(err.Error())
 	}
-	if !workspaceBuiltinStartVerified(ctx, root, id, started) {
+	// StartMember accepts the marker only from the launched supervisor.
+	// ConfirmMemberLaunch checks the exact binding and peer after closing
+	// SQLite before releasing that marker to the supervisor's callers.
+	if started.IdentityID != id {
 		return workspace.BuiltinRestoreStart{Unconfirmed: true}
 	}
 	return workspace.BuiltinRestoreStart{}
-}
-
-// Do not infer a confirmed start from process status or a coincident live
-// member. Re-observe the successor's exact committed binding and its peer.
-func workspaceBuiltinStartVerified(ctx context.Context, root home.Root, id core.IdentityID, started pty.StartedMember) bool {
-	if started.IdentityID != id {
-		return false
-	}
-	records, err := storage.ReadWorkspacePreview(ctx, root, []core.IdentityID{id})
-	if err != nil || len(records) != 1 {
-		return false
-	}
-	record := records[0]
-	binding := record.Binding
-	if record.Identity.ID != id || binding == nil || binding.ID != started.BindingID ||
-		binding.PaneID != started.Pane || binding.Server.Host != "pty" || binding.Server.Socket != started.Socket {
-		return false
-	}
-	current, err := pty.ObserveMemberState(ctx, root, record.Identity, *binding)
-	return err == nil && current.State == pty.MemberRunning
 }
 
 // Keep the same last 2048 bytes on a character boundary as native
