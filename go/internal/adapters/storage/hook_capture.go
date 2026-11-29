@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -29,17 +30,55 @@ func readHookReceipt(r records, id core.HookEventID) (*core.HookCaptureReceipt, 
 }
 
 func (s *Storage) CommitCapture(ctx context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+	return commitCapture(ctx, event, s.transact)
+}
+
+// CommitCaptureWithin uses the Digest worker's remaining budget for Core
+// contention, then restores the opened connection's busy timeout. The caller
+// supplies a deadline that already excludes the completion reserve.
+func (s *Storage) CommitCaptureWithin(ctx context.Context, event core.HookCaptureEvent) (_ core.HookCaptureReceipt, err error) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return core.HookCaptureReceipt{}, errors.New("bounded hook capture requires a deadline")
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return core.HookCaptureReceipt{}, err
+	}
+	defer conn.Close()
+	var previous int
+	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&previous); err != nil {
+		return core.HookCaptureReceipt{}, err
+	}
+	defer func() {
+		if resetErr := setBusyTimeout(context.WithoutCancel(ctx), conn, time.Duration(previous)*time.Millisecond); resetErr != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			err = errors.Join(err, resetErr)
+		}
+	}()
+	return commitCapture(ctx, event, func(ctx context.Context, readOnly bool, fn func(records) error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := setBusyTimeout(ctx, conn, time.Until(deadline)); err != nil {
+			return err
+		}
+		return transactOn(ctx, conn.BeginTx, readOnly, fn)
+	})
+}
+
+func commitCapture(ctx context.Context, event core.HookCaptureEvent, transact func(context.Context, bool, func(records) error) error) (core.HookCaptureReceipt, error) {
 	if !event.Valid() {
 		return core.HookCaptureReceipt{}, errors.New("invalid hook capture event")
 	}
 	var receipt *core.HookCaptureReceipt
-	err := s.transact(ctx, true, func(r records) error {
+	err := transact(ctx, true, func(r records) error {
 		var err error
 		receipt, err = readHookReceipt(r, event.ID)
 		return err
 	})
 	if err == nil && receipt == nil {
-		err = s.transact(ctx, false, func(r records) error {
+		err = transact(ctx, false, func(r records) error {
 			var err error
 			receipt, err = readHookReceipt(r, event.ID)
 			if err != nil || receipt != nil {

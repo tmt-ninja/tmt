@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -340,5 +341,53 @@ func TestClaudePromptAdmitsOrdinaryStopAndKeepsNewerActivity(t *testing.T) {
 	receipt, err := store.CommitCapture(ctx, *event)
 	if err != nil || receipt.Outcome != core.HookCaptureCommitted {
 		t.Fatalf("ordinary Stop receipt = %+v, %v", receipt, err)
+	}
+}
+
+// Native ingest_pending_hook_captures_for_identity_until uses the worker's
+// remaining allowance for a contended Core write and restores its own wait.
+func TestCommitCaptureWithinRestoresWaitAfterBusy(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	root := testRoot(t)
+	writer := testStorageAt(t, root)
+	reader, err := OpenExistingCapture(ctx, root, 0)
+	if err != nil || reader == nil {
+		t.Fatalf("open capture store: %v, %v", reader, err)
+	}
+	defer reader.Close()
+	lock, err := writer.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	event := historicalHookCapture(hookID1, "1f2f8c9c-ecc4-46e5-9230-e08a7bf54f61")
+	started := time.Now()
+	bounded, cancel := context.WithDeadline(ctx, started.Add(120*time.Millisecond))
+	defer cancel()
+	if _, err := reader.CommitCaptureWithin(bounded, event); !isBusy(err) && !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("scoped capture with writer held = %v", err)
+	}
+	if elapsed := time.Since(started); elapsed < 75*time.Millisecond {
+		t.Fatalf("capture inherited zero wait instead of using its worker budget: %s", elapsed)
+	}
+	var wait int
+	if err := reader.db.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&wait); err != nil || wait != 0 {
+		t.Fatalf("restored wait = %d, %v", wait, err)
+	}
+	if err := lock.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.transact(ctx, true, func(r records) error {
+		receipt, err := readHookReceipt(r, event.ID)
+		if err != nil || receipt != nil {
+			t.Fatalf("busy capture changed receipt: %+v, %v", receipt, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if receipt, err := reader.CommitCapture(ctx, event); err != nil || receipt.EventID != event.ID {
+		t.Fatalf("capture after lock release = %+v, %v", receipt, err)
 	}
 }

@@ -54,8 +54,12 @@ func (s *Storage) ReadChangeCursors(ctx context.Context) (cursor, usage uint64, 
 }
 
 func (s *Storage) transact(ctx context.Context, readOnly bool, fn func(records) error) error {
+	return transactOn(ctx, s.db.BeginTx, readOnly, fn)
+}
+
+func transactOn(ctx context.Context, begin func(context.Context, *sql.TxOptions) (*sql.Tx, error), readOnly bool, fn func(records) error) error {
 	// modernc uses plain BEGIN for ReadOnly even with _txlock=immediate.
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
+	tx, err := begin(ctx, &sql.TxOptions{ReadOnly: readOnly})
 	if err != nil {
 		return err
 	}

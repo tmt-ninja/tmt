@@ -503,8 +503,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestHookFlushDispatchReadiesBeforeStorageAndRejectsInvalidLogID`.
   - Native `storage/hook_queue.rs::HookQueue::start_flusher` and
     `hook_queue/worker.rs` start a bounded worker after durable publication
-    or a recovery notification. Preserve an accepted event when spawn fails
-    and leave unknown publication without replay authority.
+    or a recovery notification. `TestHookPublicationKeepsAcceptedEventAfterSpawnFailure`
+    maps native's accepted event and private startup diagnostic. The
+    publication helper preserves the storage classification without replay.
+  - Native `capture.rs::ingest_pending_for_identity` maps to
+    `TestHookDrainBeforeSnapshotCommitsOnlyNativePrefix` and
+    `TestHookDrainForDigestMarksOnlyItsIdentityWithoutAcknowledging`.
+    `TestCommitCaptureWithinRestoresWaitAfterBusy` pins the separate Digest
+    worker allowance and restoration. Provider callback composition is pending.
   - The worker uses the native flusher's existing-schema
     `READ_WRITE, NOFOLLOW` opener with the default SQLite close policy.
     `TestOpenHookFlusherRequiresExistingSchemaAndKeepsDefaultClose` maps
