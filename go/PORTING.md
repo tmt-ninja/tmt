@@ -143,6 +143,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `storage/launch_observations.rs::latest`, including native tie breaks
     and suppression of older diagnostics by a newer diagnostic-free row.
 - [ ] GO1-15: Resume move, new and driver switching.
+  - Native `binding/session.rs::switching_drivers_retains_each_exact_session_and_its_channel`
+    and `run_command/switch_driver.rs::activate` map to
+    `TestResumeDriverRestoresNativeRowsAndKeepsSelectedSessionOnFailure`,
+    `TestResumeDriverActivationAllowsOnlySameSessionProgress` and
+    `TestResumeDriverActivationFencesChannelWithoutRememberedSession`.
+    The retained Claude and selected Codex row bytes come from a main-native
+    fake-provider switch. CLI selection, verified stop and handoff remain open.
   - Go `TestForgetResumeLaunchAndSessionKeepIndependentEvidence` maps the
     durable forget and forget-again assertions in
     `run-harness.e2e.test.ts::resumes only the exact remembered session, never starts fresh and marks only trustworthy failures stale`.

@@ -299,9 +299,23 @@ func validLaunchChannel(admission ports.LaunchAdmission) bool {
 // the driver under the original intent fence and advance that fence only for
 // this admission's own preference write. A lease can never create a resume row.
 func (r bindingRows) selectLaunchChannel(binding core.Binding, intent ports.LaunchIntent, channel bool) (string, error) {
-	id, driver := binding.IdentityID, intent.Driver
-	if err := r.retainOtherLaunchDriver(id, driver); err != nil {
+	id := binding.IdentityID
+	if err := r.selectRememberedDriver(id, intent.Driver, &channel); err != nil {
 		return "", err
+	}
+	if intent.Resume == nil {
+		return launchPreferencesFingerprint(r.records, binding.ID)
+	}
+	snapshot, err := r.readResumePreferences(core.Identity{ID: id})
+	if err != nil {
+		return "", err
+	}
+	return encodeResumeFence(snapshot.Fence), nil
+}
+
+func (r bindingRows) selectRememberedDriver(id core.IdentityID, driver core.DriverName, channel *bool) error {
+	if err := r.retainOtherLaunchDriver(id, driver); err != nil {
+		return err
 	}
 	if _, err := r.exec(`INSERT INTO identity_session_preferences
 		(identity_id, preferred_harness, channel, remembered_harness, runtime_mode, provider_session_id,
@@ -320,19 +334,10 @@ func (r bindingRows) selectLaunchChannel(binding core.Binding, intent ports.Laun
 			stale_at_ms = CASE WHEN remembered_harness = ?2 THEN stale_at_ms ELSE excluded.stale_at_ms END,
 			resume_pending_at_ms = CASE WHEN remembered_harness = ?2 THEN resume_pending_at_ms ELSE excluded.resume_pending_at_ms END`,
 		id, driver, channel); err != nil {
-		return "", err
+		return err
 	}
-	if _, err := r.exec("DELETE FROM identity_resume_records WHERE identity_id=? AND harness=?", id, driver); err != nil {
-		return "", err
-	}
-	if intent.Resume == nil {
-		return launchPreferencesFingerprint(r.records, binding.ID)
-	}
-	snapshot, err := r.readResumePreferences(core.Identity{ID: id})
-	if err != nil {
-		return "", err
-	}
-	return encodeResumeFence(snapshot.Fence), nil
+	_, err := r.exec("DELETE FROM identity_resume_records WHERE identity_id=? AND harness=?", id, driver)
+	return err
 }
 
 func matchesPendingLaunch(stored storedLaunchIntent, runtime core.ProcessIncarnation) bool {

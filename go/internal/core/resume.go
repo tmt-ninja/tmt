@@ -43,11 +43,14 @@ type ResumeSnapshot struct {
 	Identity        Identity
 	PriorBinding    *Binding
 	PreferredDriver *DriverName
-	Selected        *ResumeSession
-	LaunchPreset    *ResumeLaunchPreset
-	ReplayPreset    *ResumeLaunchPreset
-	ResumeModel     *string
-	Fence           ResumeFence
+	// PreferredChannel is the preferred driver's saved nullable channel,
+	// independent of whether a selected session has been learned.
+	PreferredChannel *bool
+	Selected         *ResumeSession
+	LaunchPreset     *ResumeLaunchPreset
+	ReplayPreset     *ResumeLaunchPreset
+	ResumeModel      *string
+	Fence            ResumeFence
 }
 
 // PurgedResumeSession identifies the forgotten session for one diagnostic.

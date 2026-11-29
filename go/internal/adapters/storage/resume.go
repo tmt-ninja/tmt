@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -34,6 +35,74 @@ func (r bindingRows) ReadResume(id core.IdentityID) (*core.ResumeSnapshot, error
 	}
 	snapshot.PriorBinding = prior
 	return snapshot, nil
+}
+
+func (r bindingRows) ReadResumeDriver(id core.IdentityID, driver core.DriverName) (*core.ResumeSnapshot, error) {
+	if !driver.HasNativeResumeRuntime() {
+		return nil, &core.RequestFailure{Code: "RESUME_UNSUPPORTED", Status: 1,
+			Message: "The selected driver cannot switch sessions; no new agent was launched."}
+	}
+	identity, err := r.Identities().FindByID(id)
+	if err != nil || identity == nil {
+		return nil, err
+	}
+	snapshot, err := r.readResumeDriverChoice(*identity, driver)
+	if err != nil {
+		return nil, err
+	}
+	snapshot.PriorBinding, err = r.FindByIdentity(id)
+	return snapshot, err
+}
+
+func (r bindingRows) ActivateResumeDriver(expected core.ResumeSnapshot, binding core.Binding, driver core.DriverName) (*core.ResumeSnapshot, error) {
+	if expected.Identity.ID != binding.IdentityID || expected.PreferredDriver == nil ||
+		*expected.PreferredDriver != driver || !driver.HasNativeResumeRuntime() {
+		return nil, resumeDriverConflict()
+	}
+	current, err := r.ReadResume(binding.IdentityID)
+	if err != nil {
+		return nil, err
+	}
+	if current == nil || !matchBinding(current.PriorBinding, &binding, false) {
+		return nil, resumeDriverConflict()
+	}
+	choice, err := r.readResumeDriverChoice(current.Identity, driver)
+	if err != nil {
+		return nil, err
+	}
+	sameDriver := current.Selected != nil && current.Selected.Driver == driver
+	if !sameResumeDriverSelection(expected, *choice, sameDriver) {
+		return nil, resumeDriverConflict()
+	}
+	if err := r.selectRememberedDriver(binding.IdentityID, driver, choice.PreferredChannel); err != nil {
+		return nil, err
+	}
+	return r.ReadResume(binding.IdentityID)
+}
+
+func resumeDriverConflict() *core.RequestFailure {
+	return requestFailure("IDENTITY_CONFLICT", "The binding or selected driver's resume record changed before launch; no new agent was launched.", 5)
+}
+
+func sameResumeDriverSelection(expected, current core.ResumeSnapshot, sameDriver bool) bool {
+	if !reflect.DeepEqual(expected.PreferredChannel, current.PreferredChannel) {
+		return false
+	}
+	if expected.Selected == nil || current.Selected == nil {
+		return expected.Selected == nil && current.Selected == nil
+	}
+	old, next := *expected.Selected, *current.Selected
+	// A matching preset is derived from metadata rather than provider state.
+	old.HasMatchingPreset, next.HasMatchingPreset = false, false
+	if sameDriver {
+		// Native activation ignores activity progress for the current session
+		// while continuing to fence its recorded starting model.
+		old.State, next.State = nil, nil
+		if !reflect.DeepEqual(expected.ResumeModel, current.ResumeModel) {
+			return false
+		}
+	}
+	return reflect.DeepEqual(old, next)
 }
 
 func (r bindingRows) ReadPreferredDriver(id core.IdentityID) (*core.DriverName, error) {
@@ -123,44 +192,76 @@ func (r bindingRows) attachSampledRateAccount(id core.IdentityID, driver core.Dr
 
 func (r bindingRows) readResumePreferences(identity core.Identity) (*core.ResumeSnapshot, error) {
 	snapshot := &core.ResumeSnapshot{Identity: identity}
-	id := identity.ID
+	row := r.one(`SELECT preferred_harness, remembered_harness, runtime_mode, provider_session_id,
+		channel, driver_state_version, driver_state, stale_at_ms, resume_pending_at_ms
+		FROM identity_session_preferences WHERE identity_id=?`, identity.ID)
+	if err := scanResumeSelection(snapshot, row); err != nil {
+		return nil, err
+	}
+	var err error
+	snapshot.Fence, err = r.resumeFence(snapshot)
+	return snapshot, err
+}
+
+// Project SessionPreferences::launched without writing preferences. Channel
+// belongs to the preferred driver or to the exact retained record.
+func (r bindingRows) readResumeDriverChoice(identity core.Identity, driver core.DriverName) (*core.ResumeSnapshot, error) {
+	snapshot := &core.ResumeSnapshot{Identity: identity}
+	row := r.one(`SELECT ?2,
+		CASE WHEN p.remembered_harness=?2 THEN p.remembered_harness ELSE retained.harness END,
+		CASE WHEN p.remembered_harness=?2 THEN p.runtime_mode ELSE retained.runtime_mode END,
+		CASE WHEN p.remembered_harness=?2 THEN p.provider_session_id ELSE retained.provider_session_id END,
+		CASE WHEN p.remembered_harness IS NOT ?2 AND retained.harness IS NOT NULL THEN retained.channel
+		     WHEN p.preferred_harness=?2 THEN p.channel END,
+		CASE WHEN p.remembered_harness=?2 THEN p.driver_state_version ELSE retained.driver_state_version END,
+		CASE WHEN p.remembered_harness=?2 THEN p.driver_state ELSE retained.driver_state END,
+		CASE WHEN p.remembered_harness=?2 THEN p.stale_at_ms ELSE retained.stale_at_ms END,
+		CASE WHEN p.remembered_harness=?2 THEN p.resume_pending_at_ms ELSE retained.resume_pending_at_ms END
+		FROM identities i
+		LEFT JOIN identity_session_preferences p ON p.identity_id=i.id
+		LEFT JOIN identity_resume_records retained ON retained.identity_id=i.id AND retained.harness=?2
+		WHERE i.id=?1 AND i.retired_at_ms IS NULL`, identity.ID, driver)
+	if err := scanResumeSelection(snapshot, row); err != nil {
+		return nil, err
+	}
+	var err error
+	snapshot.Fence, err = r.resumeFence(snapshot)
+	return snapshot, err
+}
+
+func scanResumeSelection(snapshot *core.ResumeSnapshot, row *sql.Row) error {
 	var remembered *core.DriverName
 	var mode *core.ResumeRuntimeMode
 	var session, document *string
-	var channel *bool
 	var version *uint16
 	var stale, pending *uint64
-	err := r.one(`SELECT preferred_harness, remembered_harness, runtime_mode, provider_session_id,
-		channel, driver_state_version, driver_state, stale_at_ms, resume_pending_at_ms
-		FROM identity_session_preferences WHERE identity_id=?`, id).
-		Scan(&snapshot.PreferredDriver, &remembered, &mode, &session, &channel, &version, &document, &stale, &pending)
+	err := row.Scan(&snapshot.PreferredDriver, &remembered, &mode, &session, &snapshot.PreferredChannel, &version, &document, &stale, &pending)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+		return err
 	}
 	if snapshot.PreferredDriver != nil && !validResumeToken(string(*snapshot.PreferredDriver)) {
-		return nil, errInvalidResumeRow
+		return errInvalidResumeRow
 	}
 	if remembered != nil || mode != nil || session != nil {
 		if remembered == nil || mode == nil || session == nil || !validResumeToken(string(*remembered)) ||
 			!validResumeToken(string(*mode)) || !validStart(*session) {
-			return nil, errInvalidResumeRow
+			return errInvalidResumeRow
 		}
 		selected := &core.ResumeSession{
-			Driver: *remembered, Mode: *mode, ProviderSession: *session, Channel: channel,
+			Driver: *remembered, Mode: *mode, ProviderSession: *session, Channel: snapshot.PreferredChannel,
 			StaleAtMs: stale, PendingAtMs: pending,
 		}
 		if version != nil || document != nil {
 			if version == nil || *version == 0 || document == nil || len(*document) == 0 || len(*document) > 4096 ||
 				!utf8.ValidString(*document) || strings.ContainsFunc(*document, unicode.IsControl) {
-				return nil, errInvalidResumeRow
+				return errInvalidResumeRow
 			}
 			selected.State = &core.ResumeDriverState{Version: *version, JSON: *document}
 		}
 		snapshot.Selected = selected
 	}
 
-	snapshot.Fence, err = r.resumeFence(snapshot)
-	return snapshot, err
+	return nil
 }
 
 func validResumeToken(value string) bool {

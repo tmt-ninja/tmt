@@ -892,6 +892,192 @@ func TestExactResumeReselectsRememberedDriverAtOwnedAdmission(t *testing.T) {
 	}
 }
 
+func TestResumeDriverRestoresNativeRowsAndKeepsSelectedSessionOnFailure(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	const prior = "860a0255-aab1-44e2-af7c-3c5a712e63d0"
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
+		VALUES (?,'claude','claude','default',?,1)`, bindingOwnerID, prior)
+	editResumeFixture(t, store, `INSERT INTO identity_resume_records
+		(identity_id,harness,runtime_mode,provider_session_id,channel)
+		VALUES (?,'codex','embedded',?,0)`, bindingOwnerID, savedResumeSession)
+
+	readChoice := func(driver core.DriverName) *core.ResumeSnapshot {
+		t.Helper()
+		var got *core.ResumeSnapshot
+		err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			var err error
+			got, err = tx.Bindings().ReadResumeDriver(bindingOwnerID, driver)
+			return err
+		})
+		if err != nil || got == nil {
+			t.Fatalf("read %s choice: %+v, %v", driver, got, err)
+		}
+		return got
+	}
+	verifyRows := func(want [2][][]any) {
+		t.Helper()
+		if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			r := bindingRows{tx.(records)}
+			got, err := r.resumeFenceRows(bindingOwnerID, "SELECT * FROM identity_session_preferences WHERE identity_id=?")
+			if err != nil {
+				return err
+			}
+			runtimeRows := [2][][]any{got[0], got[1]}
+			gotBytes, err := json.Marshal(runtimeRows)
+			if err != nil {
+				return err
+			}
+			wantBytes, err := json.Marshal(want)
+			if err != nil {
+				return err
+			}
+			if string(gotBytes) != string(wantBytes) {
+				t.Fatalf("stored rows: %s, want %s", gotBytes, wantBytes)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Native switching_drivers_retains_each_exact_session_and_its_channel
+	// and the main-native fake Codex switch use these exact persisted rows.
+	claudeRows := [2][][]any{
+		{{bindingOwnerID, "claude", "claude", "default", prior, nil, nil, nil, nil, 1}},
+		{{bindingOwnerID, "codex", "embedded", savedResumeSession, nil, nil, nil, nil, 0}},
+	}
+	codexRows := [2][][]any{
+		{{bindingOwnerID, "codex", "codex", "embedded", savedResumeSession, nil, nil, nil, nil, 0}},
+		{{bindingOwnerID, "claude", "default", prior, nil, nil, nil, nil, 1}},
+	}
+	first := readChoice(core.DriverCodex)
+	if first.Selected == nil || first.Selected.ProviderSession != savedResumeSession ||
+		first.Selected.Channel == nil || *first.Selected.Channel {
+		t.Fatalf("retained Codex projection: %+v", first.Selected)
+	}
+	verifyRows(claudeRows)
+	editResumeFixture(t, store, "UPDATE identity_resume_records SET channel=1 WHERE identity_id=?", bindingOwnerID)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ActivateResumeDriver(*first, binding, core.DriverCodex)
+		requireRequestFailure(t, err, "IDENTITY_CONFLICT", 5)
+		if got != nil {
+			t.Fatalf("changed target activated: %+v", got)
+		}
+		return nil
+	})
+	editResumeFixture(t, store, "UPDATE identity_resume_records SET channel=0 WHERE identity_id=?", bindingOwnerID)
+	verifyRows(claudeRows)
+	var active *core.ResumeSnapshot
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		unrelated := binding
+		unrelated.PaneID = "%9"
+		_, err := tx.Bindings().ActivateResumeDriver(*first, unrelated, core.DriverCodex)
+		requireRequestFailure(t, err, "IDENTITY_CONFLICT", 5)
+		active, err = tx.Bindings().ActivateResumeDriver(*first, binding, core.DriverCodex)
+		return err
+	})
+	if active == nil || active.Fence == first.Fence ||
+		!reflect.DeepEqual(active.Selected, first.Selected) || !matchBinding(active.PriorBinding, &binding, false) {
+		t.Fatalf("activated successor: %+v", active)
+	}
+	verifyRows(codexRows)
+
+	intent := pendingResumeFixture(t, store, 601, 2500)
+	exit := ports.ResumeLaunchExit{Intent: intent, Runtime: core.ProcessIncarnation{PID: 602, StartIdentity: "failed-child"},
+		ExitStatus: 31, HooksInstalled: true, ObservedAtMs: 2700, BeforeAdmission: true}
+	settleResumeFixture(t, store, exit, true, false)
+	afterFailure := resumeFixtureSnapshot(t, store, bindingOwnerID).Selected
+	if afterFailure == nil || afterFailure.ProviderSession != savedResumeSession || afterFailure.StaleAtMs == nil ||
+		afterFailure.Channel == nil || *afterFailure.Channel || afterFailure.PendingAtMs != nil {
+		t.Fatalf("failed launch lost selected session or channel: %+v", afterFailure)
+	}
+	original := readChoice(core.DriverClaude)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ActivateResumeDriver(*original, binding, core.DriverClaude)
+		if err == nil && (got == nil || got.Selected == nil || got.Selected.ProviderSession != prior ||
+			got.Selected.Channel == nil || !*got.Selected.Channel) {
+			t.Fatalf("original Claude channel or session lost: %+v", got)
+		}
+		return err
+	})
+	claudeRows[1][0][6] = 2700
+	verifyRows(claudeRows)
+}
+
+func TestResumeDriverActivationAllowsOnlySameSessionProgress(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	seedResumeFixture(t, store)
+	const initial = `{"model":"opus","observed":{"model":"initial","observedAtMs":1}}`
+	const progressed = `{"model":"opus","observed":{"model":"later","observedAtMs":2}}`
+	const changedModel = `{"model":"sonnet","observed":{"model":"later","observedAtMs":2}}`
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET
+		preferred_harness='claude',driver_state_version=5,driver_state=? WHERE identity_id=?`,
+		initial, bindingOwnerID)
+	var choice *core.ResumeSnapshot
+	if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+		var err error
+		choice, err = tx.Bindings().ReadResumeDriver(bindingOwnerID, core.DriverClaude)
+		return err
+	}); err != nil || choice == nil || choice.ResumeModel == nil || *choice.ResumeModel != "opus" {
+		t.Fatalf("initial same-driver selection: %+v, %v", choice, err)
+	}
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state=? WHERE identity_id=?", changedModel, bindingOwnerID)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		_, err := tx.Bindings().ActivateResumeDriver(*choice, binding, core.DriverClaude)
+		requireRequestFailure(t, err, "IDENTITY_CONFLICT", 5)
+		return nil
+	})
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state=? WHERE identity_id=?", progressed, bindingOwnerID)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ActivateResumeDriver(*choice, binding, core.DriverClaude)
+		if err == nil && (got == nil || got.Selected == nil || got.Selected.State == nil ||
+			got.Selected.State.JSON != progressed || got.Selected.ProviderSession != savedResumeSession) {
+			t.Fatalf("same-session progress changed or lost: %+v", got)
+		}
+		return err
+	})
+}
+
+func TestResumeDriverActivationFencesChannelWithoutRememberedSession(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,channel) VALUES (?,'codex',0)`, bindingOwnerID)
+	var choice *core.ResumeSnapshot
+	if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+		var err error
+		choice, err = tx.Bindings().ReadResumeDriver(bindingOwnerID, core.DriverCodex)
+		return err
+	}); err != nil || choice == nil || choice.Selected != nil || choice.PreferredChannel == nil || *choice.PreferredChannel {
+		t.Fatalf("channel preference without a remembered session: %+v, %v", choice, err)
+	}
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=NULL WHERE identity_id=?", bindingOwnerID)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ActivateResumeDriver(*choice, binding, core.DriverCodex)
+		requireRequestFailure(t, err, "IDENTITY_CONFLICT", 5)
+		if got != nil {
+			t.Fatalf("changed nullable channel activated: %+v", got)
+		}
+		return nil
+	})
+	if current := resumeFixtureSnapshot(t, store, bindingOwnerID); current.Selected != nil || current.PreferredChannel != nil {
+		t.Fatalf("refused channel comparison changed preferences: %+v", current)
+	}
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=0 WHERE identity_id=?", bindingOwnerID)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ActivateResumeDriver(*choice, binding, core.DriverCodex)
+		if err == nil && (got == nil || got.Selected != nil || got.PreferredChannel == nil || *got.PreferredChannel) {
+			t.Fatalf("activation lost the unlearned driver's false channel: %+v", got)
+		}
+		return err
+	})
+}
+
 func TestResumeRetryWaivesOnlyCapturedStaleEvidence(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)

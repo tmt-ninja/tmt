@@ -28,6 +28,10 @@ type BindingRepo interface {
 
 	// ReadResume captures saved coordinates for the exact active UUID.
 	ReadResume(core.IdentityID) (*core.ResumeSnapshot, error)
+	// ReadResumeDriver projects the explicit driver choice without selecting it.
+	ReadResumeDriver(core.IdentityID, core.DriverName) (*core.ResumeSnapshot, error)
+	// ActivateResumeDriver selects the same choice after the verified bind or move.
+	ActivateResumeDriver(core.ResumeSnapshot, core.Binding, core.DriverName) (*core.ResumeSnapshot, error)
 	// ReadRuntimeDisplay shares the read snapshot with identity and binding selection.
 	ReadRuntimeDisplay(core.IdentityID) (*core.RuntimeDisplay, error)
 	// ReadPreferredDriver observes only the exact active identity's preference.
