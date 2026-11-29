@@ -12,9 +12,19 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+// hostTmpDir is TMUX_TMPDIR as the test process started, read at package
+// initialization (before any TestMain moves the default namespace), so the
+// host-default assertion keeps naming the real host socket.
+var hostTmpDir = os.Getenv("TMUX_TMPDIR")
+
+var privateNamespace = sync.OnceValues(func() (string, error) {
+	return os.MkdirTemp("", "tmt-go-tmux-namespace-")
+})
 
 // Server is one private tmux server.
 type Server struct {
@@ -24,7 +34,7 @@ type Server struct {
 
 // HostDefaultSocket is the socket a bare tmux would reach for this user.
 func HostDefaultSocket() string {
-	dir := os.Getenv("TMUX_TMPDIR")
+	dir := hostTmpDir
 	if dir == "" {
 		dir = "/tmp"
 	}
@@ -60,11 +70,25 @@ func Start(t *testing.T) *Server {
 	return s
 }
 
+// Namespace is the empty private TMUX_TMPDIR shared by this test process. A
+// TestMain may export it so in-process code sees the same default namespace
+// as the children started with Env.
+func Namespace() (string, error) { return privateNamespace() }
+
 // Env is the environment for any child that must reach this server only.
+//
+// TMUX_TMPDIR is replaced with one empty private directory per test process,
+// so a child that reads tmux's default socket (caller discovery without a
+// selector, as native does) finds no server rather than the host's.
 func Env() []string {
-	var env []string
+	namespace, err := privateNamespace()
+	if err != nil {
+		panic("tmuxtest: private tmux namespace: " + err.Error())
+	}
+	env := []string{"TMUX_TMPDIR=" + namespace}
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=") {
+		if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=") ||
+			strings.HasPrefix(kv, "TMUX_TMPDIR=") {
 			continue
 		}
 		env = append(env, kv)

@@ -52,6 +52,7 @@ func TestRustDigestCompanionIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	tmuxNamespace := t.TempDir()
 	call := func(args ...string) []byte {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, binary, args...)
@@ -59,6 +60,8 @@ func TestRustDigestCompanionIsolation(t *testing.T) {
 		cmd.Env = []string{
 			"HOME=" + userHome, "PATH=" + bin, home.EnvHome + "=" + goHome,
 			"TMT_EXECUTABLE=" + filepath.Join(native, "forbidden-native-tmt"),
+			// An empty private namespace: tmux's default socket is never the host's.
+			"TMUX_TMPDIR=" + tmuxNamespace,
 		}
 		if !flavor.NativeCompatible {
 			cmd.Env = append(cmd.Env, "TMT_HOME="+native)

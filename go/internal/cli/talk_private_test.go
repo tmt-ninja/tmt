@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -319,7 +320,29 @@ var fixtureBuildCache = struct {
 }{results: make(map[string]fixtureBuildResult)}
 
 func TestMain(m *testing.M) {
+	// Caller discovery without a selector reads tmux's default socket, as
+	// native does. Give the whole test process (and every child it starts) a
+	// private default namespace so no test can reach the host tmux server.
+	// TMUX and TMUX_PANE are left alone: the suite runs under env -u, and the
+	// test binary re-executed inside a private pane keeps that pane's claims.
+	namespace, err := tmuxtest.Namespace()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := os.Setenv("TMUX_TMPDIR", namespace); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if moved := filepath.Join(namespace, "tmux-"+strconv.Itoa(os.Getuid()), "default"); moved == tmuxtest.HostDefaultSocket() {
+		fmt.Fprintln(os.Stderr, "private tmux namespace resolves to the host default socket")
+		os.Exit(1)
+	}
 	status := m.Run()
+	if err := os.RemoveAll(namespace); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		status = 1
+	}
 	if fixtureBuildCache.dir != "" {
 		if err := os.RemoveAll(fixtureBuildCache.dir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
