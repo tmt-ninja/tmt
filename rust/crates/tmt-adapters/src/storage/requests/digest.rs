@@ -440,8 +440,13 @@ pub(super) fn settle(
             .map_err(|e| classify(e,"Count successful digest delivery"))?;
     }
     if state == DigestState::Unsent {
+        // A prompt hook may already have handed this claim over and confirmed it (#6985): its
+        // items reached the model, so a failed paste afterwards never releases them. Only a
+        // hook confirms a full checklist before an unsent settlement; a summary's confirmation
+        // comes from this settlement itself.
         db.execute(
-            "UPDATE focus_items SET checklist_id=NULL WHERE checklist_id=?",
+            "UPDATE focus_items SET checklist_id=NULL WHERE checklist_id=?1 AND NOT EXISTS(
+             SELECT 1 FROM focus_checklists WHERE id=?1 AND projection='full' AND confirmed_at_ms IS NOT NULL)",
             [&b.id],
         )
         .map_err(|e| classify(e, "Release definitely-unsent digest membership"))?;

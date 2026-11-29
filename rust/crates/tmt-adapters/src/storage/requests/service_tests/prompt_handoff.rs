@@ -319,3 +319,56 @@ fn a_wake_line_submitted_before_its_paste_settles_is_handed_over() {
     );
     f.storage.close().unwrap();
 }
+
+/// The hook may hand a still-claimed checklist over before the paste reports failure or an
+/// uncertain outcome. Its items reached the model, so they stay confirmed and are never
+/// offered or typed again (#6985).
+#[test]
+fn a_handed_over_checklist_stays_confirmed_when_its_paste_then_fails() {
+    for outcome in [DigestState::Unsent, DigestState::Uncertain] {
+        let (mut f, target, _, sender) = due();
+        held(&mut f, &target, &sender, "req-handed", 100);
+        service(&mut f).make_digest_due(&target).unwrap();
+        let (batch, line) = claim_for_prompt(&mut f.storage, &target, PROMPT_DIGEST_CHARS)
+            .unwrap()
+            .expect("a held item fits a prompt hook");
+        let (handed, _) = prompt_handoff(&mut f.storage, &target, &line, PROMPT_DIGEST_CHARS)
+            .unwrap()
+            .expect("the claimed checklist is handed over");
+        assert!(confirm_prompt_handoff(&mut f.storage, &handed).unwrap());
+        service(&mut f)
+            .settle_digest_handoff(
+                &target,
+                &batch.id,
+                &batch.attempt_token,
+                outcome,
+                DigestCarry::WakeLine,
+            )
+            .unwrap();
+        let (state, confirmed) = checklist_row(&f, &batch.id);
+        assert!(confirmed, "{outcome:?}: still confirmed");
+        assert_eq!(state, outcome.as_str(), "{outcome:?}");
+        let (items, _) = service(&mut f)
+            .digest_checklist_items(&target, Some(&batch.id), 0, 128)
+            .unwrap();
+        assert_eq!(
+            items
+                .iter()
+                .map(|i| i.request_id.as_str())
+                .collect::<Vec<_>>(),
+            ["req-handed"],
+            "{outcome:?}: the item stays with the handed-over checklist"
+        );
+        assert!(
+            claim_at_stop(&mut f, &target).is_none(),
+            "{outcome:?}: not offered again at the next Stop"
+        );
+        assert!(
+            claim_for_prompt(&mut f.storage, &target, PROMPT_DIGEST_CHARS)
+                .unwrap()
+                .is_none(),
+            "{outcome:?}: not typed again at the next idle opportunity"
+        );
+        f.storage.close().unwrap();
+    }
+}
