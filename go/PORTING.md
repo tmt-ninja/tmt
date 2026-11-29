@@ -1020,12 +1020,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestPTYStartReportsReentryFailureAndClosesPrivateSocket`, and
   `TestPTYServeReentryConfirmsCommittedRuntime`. Approved external hosts and
   built-in provider callback context remain open.
-  Handoff. Fresh and saved built-in re-entry shipped. Kept relaunch exposes a nil marker and currently refuses the old live supervisor. Go-2 owns the approved transitional evidence port of native `host/pty.rs::snapshot_from` (req_ef2714f6-6a54-4dfd-bd9b-4b4defe106b6). Use it for the exact CLI rebind. External launch and provider callbacks remain open.
+  The kept case reuses the exact launcher exception from native
+  `host/pty.rs::snapshot_from`. `TestPTYServeReentryConfirmsCommittedRuntime/kept`
+  verifies a successor binding and running foreground on the same supervisor,
+  socket and pane after the original foreground ends.
+  Handoff. Fresh, saved and kept built-in re-entry are wired. Go-2 can run the paired public relaunch fixture. External launch and provider callbacks remain open.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Explicit managed command launch is wired. Port native bare driver, auto-name and remembered/configured command selection before binding.
 - [ ] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
-  Handoff. Explicit supported providers are wired. Port native plain-program and remaining managed-driver dispatch with owner proof and the no-paste plain-program gate.
+  Handoff. Explicit supported providers are wired. Port native plain-program and remaining managed-driver dispatch with owner proof and the no-paste plain-program gate. GO1-46 managed Pi: go-3 owns CLI preparation and exact foreground admission, go-2 owns managed proof and StartupInput, go-1 owns storage and inherits the CLI slice on retirement.
 - [x] `CLI-28` Return the native shell status for a signaled foreground. The Ctrl-C status 130 and lease cleanup assertions in `typescript/test/e2e/codex-channel.e2e.test.ts` are covered by `TestFreshCodexOptInGetsOneDurableChannelReply` with the shared private fake.
 - [ ] `CLI-29` Complete lifecycle callback activity, provider context and Digest continuation.
   Handoff. Existing Claude, Codex and Pi hook entry points are wired. Finish provider-specific activity and Digest continuation with go-2’s callback contracts.

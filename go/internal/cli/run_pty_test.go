@@ -116,7 +116,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "resume", "new"} {
+	for _, resume := range []string{"run", "resume", "new", "kept"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -149,7 +149,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	}
 	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
 	reentry := []string{"run", "--host", "pty", "--save", "--", "Member", provider}
-	if launch != "run" {
+	if launch == "resume" || launch == "new" {
 		identity := privatePTYResumeIdentity(t, ctx, root, session)
 		reentry = []string{"resume", "--host", "pty"}
 		if launch == "new" {
@@ -168,7 +168,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		"CODEX_HOME=" + filepath.Join(world, "codex-home"),
 		"CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-home"),
 		"GEMINI_CLI_HOME=" + filepath.Join(world, "gemini-home"),
-		"TMT_EXECUTABLE=" + bin,
+		"TMT_EXECUTABLE=" + bin, "TMT_PTY_PANE=", "TMT_PTY_SOCKET=",
 	})
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -205,18 +205,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	var entry bindingEntry
-	if err := store.Read(ctx, func(tx ports.StoreTx) error {
-		var err error
-		entry.identity, err = core.FindIdentityByName(tx.Identities(), "Member")
-		if err != nil || entry.identity == nil {
-			return err
-		}
-		entry.binding, err = tx.Bindings().FindByIdentity(entry.identity.ID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	entry := readPrivatePTYEntry(t, ctx, store)
 	if entry.binding == nil || entry.binding.PaneID != id || entry.binding.Server.Host != "pty" ||
 		entry.binding.Session.RuntimeState != "running" || entry.binding.Session.Runtime == nil {
 		t.Fatalf("launch did not confirm an admitted binding: %+v", entry.binding)
@@ -234,6 +223,9 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		t.Fatal(err)
 	}
 	_ = connection.Close()
+	if launch == "kept" {
+		entry = verifyKeptPTYRelaunch(t, ctx, root, store, cmd, entry)
+	}
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -246,6 +238,47 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		observation, err := observer.Observe(ctx, expected.PID)
 		return observation.Match(expected) == runtime.Gone, err
 	})
+}
+
+func readPrivatePTYEntry(t *testing.T, ctx context.Context, store ports.Store) bindingEntry {
+	t.Helper()
+	var entry bindingEntry
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		entry, err = readBindingEntry(tx, "Member")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return entry
+}
+
+func verifyKeptPTYRelaunch(t *testing.T, ctx context.Context, root home.Root, store ports.Store, supervisor *exec.Cmd, old bindingEntry) bindingEntry {
+	t.Helper()
+	// The fake is waiting for stdin in canonical mode. End its read on this
+	// exact terminal without depending on the provider's hook registration.
+	if outcome, err := pty.DeliverMember(ctx, root, *old.identity, *old.binding, "\x04", 0); err != nil || outcome != ports.DeliveryDelivered {
+		t.Fatalf("fixture EOF outcome = %v, err = %v", outcome, err)
+	}
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		state, err := pty.ReadTerminalState(ctx, root, *old.identity, *old.binding)
+		if errors.Is(err, pty.ErrTerminalUnverified) {
+			return false, nil
+		}
+		return err == nil && state.Ended != nil, err
+	})
+	relaunch := exec.CommandContext(ctx, supervisor.Path, "resume", "--host", "pty", "--new", "--", string(old.identity.ID))
+	relaunch.Dir, relaunch.Env = supervisor.Dir, supervisor.Env
+	if out, err := relaunch.CombinedOutput(); err != nil || !strings.Contains(string(out), "started Member on host pty ("+old.binding.PaneID+")") {
+		t.Fatalf("kept relaunch: %v %s", err, out)
+	}
+	fresh := readPrivatePTYEntry(t, ctx, store)
+	if fresh.binding == nil || fresh.binding.ID == old.binding.ID || fresh.binding.IdentityID != old.binding.IdentityID ||
+		fresh.binding.Server != old.binding.Server || fresh.binding.PaneID != old.binding.PaneID || fresh.binding.PanePID == old.binding.PanePID ||
+		fresh.binding.Session.RuntimeState != "running" || fresh.binding.Session.Runtime == nil {
+		t.Fatalf("kept relaunch did not confirm successor binding on the same terminal: %+v", fresh.binding)
+	}
+	return fresh
 }
 
 func privatePTYResumeIdentity(t *testing.T, ctx context.Context, root home.Root, session string) core.IdentityID {

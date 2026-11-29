@@ -274,7 +274,23 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	server := core.ServerEvidence{Host: "pty", ID: talkUUID(), Socket: evidence.Socket,
 		PID: evidence.Supervisor.PID, StartTime: evidence.Supervisor.StartIdentity}
 	var expected *core.BindingID
-	if evidence.Marker != nil {
+	if evidence.Relaunching {
+		old := existing.binding
+		if old == nil || existing.identity == nil || evidence.Marker != nil ||
+			evidence.Depth != 0 || evidence.Program.PID != uint64(os.Getpid()) {
+			return bindingEntry{}, bindingUnverified()
+		}
+		server.ID = old.Server.ID
+		if old.Server != server || old.PaneID != evidence.PaneID ||
+			old.PanePID == evidence.Program.PID && (old.PaneIncarnation == nil || *old.PaneIncarnation == evidence.Program.StartIdentity) {
+			return bindingEntry{}, bindingUnverified()
+		}
+		if failure := preflightResume(ctx, b.process, core.ResumeSnapshot{Identity: *existing.identity, PriorBinding: old}); failure != nil {
+			return bindingEntry{}, failure
+		}
+		// A kept terminal clears its public key while its exact launcher runs.
+		// Storage still compares the old binding on both reservation and activation.
+	} else if evidence.Marker != nil {
 		if existing.binding == nil || existing.identity == nil {
 			return bindingEntry{}, bindingUnverified()
 		}
