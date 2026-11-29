@@ -51,6 +51,27 @@ func ResizePTY(terminal *os.File, cols, rows uint16) error {
 	return errors.Join(err, resizeErr)
 }
 
+// ReadAvailablePTY drains queued bytes from the nonblocking master without
+// waiting for a descendant that still holds the slave. The caller is its sole reader.
+func ReadAvailablePTY(terminal *os.File, buffer []byte) (int, error) {
+	var n int
+	err := controlFile(terminal, func(fd int) error {
+		var err error
+		for {
+			n, err = unix.Read(fd, buffer)
+			if !errors.Is(err, unix.EINTR) {
+				break
+			}
+		}
+		if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EWOULDBLOCK) {
+			n = 0
+			return nil
+		}
+		return err
+	})
+	return n, err
+}
+
 // CommandOnPTY configures an unstarted command to own a fresh session and use
 // the slave descriptor as its controlling terminal and all three streams.
 func CommandOnPTY(command *exec.Cmd, slave *os.File) {
