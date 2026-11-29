@@ -73,7 +73,7 @@ func runHookFlushDatabase(ctx context.Context, root home.Root) (err error) {
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
 	return flushClaimedHookQueue(ctx, queue, claim, store, func(ctx context.Context, event core.HookCaptureEvent, receipt core.HookCaptureReceipt) error {
-		return finishQueuedHookLearning(ctx, root, store, event, receipt.Outcome)
+		return finishQueuedHookFollowUp(ctx, root, store, event, receipt.Outcome)
 	})
 }
 
@@ -97,12 +97,7 @@ func flushClaimedHookQueue(ctx context.Context, queue ports.HookQueue, claim por
 		if err != nil {
 			return err
 		}
-		// Leave the row available to native until all of its follow-up
-		// can be performed. Queued usage adapters are tracked in GO1-43.
-		if event.FollowUp.Usage {
-			return errHookFlushUsage
-		}
-		if event.FollowUp.Learning != nil {
+		if event.FollowUp.Usage || event.FollowUp.Learning != nil {
 			if err := followUp(ctx, event, receipt); err != nil {
 				return err
 			}

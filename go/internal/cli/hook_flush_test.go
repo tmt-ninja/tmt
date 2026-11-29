@@ -117,6 +117,7 @@ func TestHookFlusherLeavesUnsupportedFollowUpsQueued(t *testing.T) {
 			root, queue := hookFlushFixture(t)
 			event := hookFlushTestEvent()
 			event.FollowUp.Usage = true
+			event.Capture.Provider = "unported-provider"
 			if name == "usage_with_learning" {
 				event.FollowUp.Learning = &core.HookCaptureLearning{
 					Provider: "claude",

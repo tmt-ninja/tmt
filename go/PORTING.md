@@ -494,7 +494,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   preference seed in the unchanged `run-harness.e2e.test.ts` resume case.
   Keep that full case out of the manifest until both binaries pass.
 
-- [ ] GO1-42: Recover durable hook captures through the finite `__flush <log-id>` worker.
+- [x] GO1-42: Recover durable hook captures through the finite `__flush <log-id>` worker.
   - Native `tmt-cli/src/hook_flush_command.rs` owns the hidden dispatch,
     detached readiness, claimed drain, and acknowledgement after capture
     and follow-up. Go maps the finite drain in
@@ -510,7 +510,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestHookDrainBeforeSnapshotCommitsOnlyNativePrefix` and
     `TestHookDrainForDigestMarksOnlyItsIdentityWithoutAcknowledging`.
     `TestCommitCaptureWithinRestoresWaitAfterBusy` pins the separate Digest
-    worker allowance and restoration. Provider callback composition is pending.
+    worker allowance and restoration. Claude and Codex callbacks use the
+    scoped drain and the exact publication/fallback classification (3bfd6b8c0c).
   - The worker uses the native flusher's existing-schema
     `READ_WRITE, NOFOLLOW` opener with the default SQLite close policy.
     `TestOpenHookFlusherRequiresExistingSchemaAndKeepsDefaultClose` maps
@@ -531,7 +532,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   the native 64 cap and room/member fallback. The writer preserves the
   shell reservation on rerun.
 
-- [ ] GO1-43: Port queued hook usage follow-up from native
+- [x] GO1-43: Port queued hook usage follow-up from native
   `provider_hook_command::flush_capture_follow_up` before trial.
   `HookUsageStore` rechecks the durable receipt and exact current turn and
   preferences before writing metadata counters or closing the captured wake.
@@ -541,9 +542,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   It and `TestHookUsageUnconsentedAndUnreadableStopsCloseWithoutMeasurement`
   map `wake_ended_boundary_fences_newer_turns_and_closes_unreadable_or_unconsented_stops_unmeasured`.
   `TestHookUsageRequiresReceiptAndRefusesStaleFenceWithoutWrites` pins the
-  queued receipt and drift guards. The provider usage adapters and worker
-  wiring are pending. Until then the worker leaves usage rows unacknowledged
-  with a content-free diagnostic (`TestHookFlusherLeavesUnsupportedFollowUpsQueued/usage`).
+  queued receipt and drift guards. The finite worker dispatches Claude,
+  Codex, Pi and Antigravity with a single per-row follow-up budget. The Stop
+  path stays in provider input. `TestHookFlusherDispatchesQueuedUsageAgainstExactPrivateSource`
+  pins the private provider source, relative locator, durable sample and wake
+  closure. In a private cross-runtime probe, native enqueued one learning and
+  one usage row in the same database. Both the native reference and Go
+  `__flush` drained both rows and retained matching receipts, diagnostic,
+  relative locator and wake outcome. Unknown provider usage stays queued with
+  a content-free diagnostic (`TestHookFlusherLeavesUnsupportedFollowUpsQueued/usage`).
 - [x] GO1-44: Port queued hook learning follow-up from native
   `provider_hook_command::flush_capture_follow_up`. The worker reuses process
   incarnation observation for the live-owner proof in `session_learning.rs::owner_with`.

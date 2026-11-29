@@ -24,8 +24,6 @@ func hookFollowUpCoordinates(event core.HookCaptureEvent) core.HookCaptureEvent 
 }
 
 func finishQueuedHookLearning(ctx context.Context, root home.Root, reader ports.HookLearningStore, event core.HookCaptureEvent, outcome core.HookCaptureOutcome) error {
-	ctx, cancel := context.WithTimeout(ctx, hookFlusherWait)
-	defer cancel()
 	event = hookFollowUpCoordinates(event)
 	owner, err := reader.ReadHookLearningOwner(ctx, event)
 	if err != nil || owner == nil || owner.PID > math.MaxInt32 {
