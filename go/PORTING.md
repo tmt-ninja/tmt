@@ -54,7 +54,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     uses a populated private fixture with 513 identities and 1,024 historical
     batches for comparison against native prepare and ingest. Stop composition
     and the remaining capture/accounting producers are in progress.
-- [ ] GO1-12: Partial usage totals for unmeasured wake turns.
+- [x] GO1-12: Partial usage totals for unmeasured wake turns.
+  - Native `consumption_history/passthrough_tests.rs::wake_ended_boundary_fences_newer_turns_and_closes_unreadable_or_unconsented_stops_unmeasured`
+    maps the older-boundary refusal and unmeasured Stop to
+    `TestUnmeasuredWakeTurnKeepsPartialUsageAndFencesNewerTurns`. It verifies
+    the existing buckets minus the start snapshot and the null fallback
+    when the remaining coverage is inconsistent.
+    `TestCurrentCaptureAdvancesOnlyMatchingTurnActivity` pins the same partial
+    result through the committed Stop capture.
+  - Native `consumption_history/wake_turns.rs` cache-write subtraction tests
+    map to `TestWakeModelsSubtractNativeOptionalCacheWriteEvidence`. Wake
+    retention remains tracked in GO1-05 and usage sampling in GO1-11.
 - [ ] GO1-13: End Digest continuations on a verified prompt or binding detach.
   - Native `storage/consumption_history/passthrough_tests.rs::a_stop_blocked_continuation_stays_open_until_its_own_stop_or_a_prompt`
     maps to Go `TestCurrentCaptureAdvancesOnlyMatchingTurnActivity`: blocked Stop

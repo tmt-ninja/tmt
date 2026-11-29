@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
+	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -296,4 +297,119 @@ func decodeWakeTurn(row scanner) (core.WakeTurn, error) {
 		}
 	}
 	return turn, nil
+}
+
+type wakeUsageBaseline struct {
+	InputTokens       *uint64           `json:"inputTokens"`
+	OutputTokens      *uint64           `json:"outputTokens"`
+	CachedInputTokens *uint64           `json:"cachedInputTokens"`
+	CoveredMs         *uint64           `json:"coveredMs"`
+	ReadAtMs          *uint64           `json:"readAtMs"`
+	Models            []core.UsageModel `json:"models"`
+}
+
+// The synchronous Stop has no end usage reading. It closes only the turn
+// admitted by its boundary and reports the already recorded usage as partial.
+func closeUnmeasuredWakeTurn(r records, identity core.IdentityID, stopMs uint64) error {
+	var started uint64
+	var raw []byte
+	err := r.one(`SELECT started_ms,baseline FROM wake_turns WHERE identity_id=?
+		AND ended_ms IS NULL AND started_ms<=? ORDER BY started_ms DESC LIMIT 1`, identity, stopMs).Scan(&started, &raw)
+	if isNoRows(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var baseline core.UsageTokens
+	var baselineCovered uint64
+	var baselineModels []core.UsageModel
+	first := started
+	if raw != nil {
+		var data wakeUsageBaseline
+		if err := decodeUsageJSON(raw, &data); err != nil {
+			return err
+		}
+		if data.InputTokens == nil || data.OutputTokens == nil || data.CachedInputTokens == nil ||
+			data.CoveredMs == nil || data.ReadAtMs == nil || !core.ValidJSSafeInteger(*data.ReadAtMs) {
+			return errUsageEvidence
+		}
+		baseline = core.UsageTokens{InputTokens: *data.InputTokens, OutputTokens: *data.OutputTokens,
+			CachedInputTokens: *data.CachedInputTokens}
+		if !validUsageTokens(baseline) || !validUsageModels(data.Models, baseline) {
+			return errUsageEvidence
+		}
+		first, baselineCovered, baselineModels = min(started, *data.ReadAtMs), *data.CoveredMs, data.Models
+	}
+	rows, err := readUsageBuckets(r, identity, first/usageFineWidth*usageFineWidth, stopMs/usageFineWidth*usageFineWidth+usageFineWidth, false)
+	if err != nil {
+		return err
+	}
+	var totals core.UsageTokens
+	var covered uint64
+	var models []core.UsageModel
+	for _, row := range rows {
+		next := addUsageTokens(totals, row.UsageTokens)
+		if !withinUsageTokens(totals, next) || covered+row.CoveredMs < covered {
+			return errUsageEvidence
+		}
+		totals, covered = next, covered+row.CoveredMs
+		models = mergeUsageModels(models, row.ByModel)
+	}
+	var input, output, cached *uint64
+	if remaining, ok := subtractUsageTokens(totals, baseline); ok && covered >= baselineCovered && remaining.CachedInputTokens <= remaining.InputTokens {
+		if !validUsageTokens(remaining) {
+			return errUsageEvidence
+		}
+		input, output, cached = &remaining.InputTokens, &remaining.OutputTokens, &remaining.CachedInputTokens
+	}
+	var document *string
+	if models = subtractWakeModels(models, baselineModels); models != nil {
+		encoded, err := json.Marshal(models)
+		if err != nil {
+			return err
+		}
+		value := string(encoded)
+		document = &value
+	}
+	_, err = r.exec(`UPDATE wake_turns SET ended_ms=?3,input_tokens=?4,output_tokens=?5,cached_input_tokens=?6,models=?7,measured=0
+		WHERE identity_id=?1 AND started_ms=?2`, identity, started, stopMs, input, output, cached, document)
+	return err
+}
+
+func subtractUsageTokens(total, baseline core.UsageTokens) (core.UsageTokens, bool) {
+	if !withinUsageTokens(baseline, total) {
+		return core.UsageTokens{}, false
+	}
+	return core.UsageTokens{
+		InputTokens: total.InputTokens - baseline.InputTokens, OutputTokens: total.OutputTokens - baseline.OutputTokens,
+		CachedInputTokens: total.CachedInputTokens - baseline.CachedInputTokens,
+	}, true
+}
+
+func subtractWakeModels(models, baseline []core.UsageModel) []core.UsageModel {
+	if len(models) == 0 {
+		return nil
+	}
+	for _, old := range baseline {
+		index := slices.IndexFunc(models, func(model core.UsageModel) bool { return model.ModelID == old.ModelID })
+		if index < 0 {
+			return nil
+		}
+		current := &models[index]
+		remaining, ok := subtractUsageTokens(current.UsageTokens, old.UsageTokens)
+		if !ok {
+			return nil
+		}
+		current.UsageTokens = remaining
+		if current.CacheWriteTokens != nil && old.CacheWriteTokens != nil && *current.CacheWriteTokens >= *old.CacheWriteTokens {
+			count := *current.CacheWriteTokens - *old.CacheWriteTokens
+			current.CacheWriteTokens = &count
+		} else {
+			current.CacheWriteTokens = nil
+		}
+	}
+	return slices.DeleteFunc(models, func(model core.UsageModel) bool {
+		return model.InputTokens == 0 && model.OutputTokens == 0
+	})
 }

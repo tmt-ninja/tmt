@@ -280,6 +280,9 @@ func TestCurrentCaptureAdvancesOnlyMatchingTurnActivity(t *testing.T) {
 	if _, err := store.db.ExecContext(ctx, "INSERT INTO wake_turns(identity_id,started_ms) VALUES (?,9000)", bindingOwnerID); err != nil {
 		t.Fatal(err)
 	}
+	editResumeFixture(t, store, `INSERT INTO consumption_buckets
+		(identity_id,from_ms,input_tokens,output_tokens,cached_input_tokens,covered_ms,complete,gap,discontinuous)
+		VALUES (?,10000,15,2,5,250,0,1,0)`, bindingOwnerID)
 	// Native a_stop_blocked_continuation_stays_open_until_its_own_stop_or_a_prompt.
 	assertDigestContinuation(t, store, false)
 	handOverDigestContinuation(t, store, digestTestChecklist, digestTestToken, core.DigestStateDelivered)
@@ -294,6 +297,12 @@ func TestCurrentCaptureAdvancesOnlyMatchingTurnActivity(t *testing.T) {
 		json_extract(driver_state,'$.observed.observedAtMs'),(SELECT ended_ms FROM wake_turns)
 		FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).Scan(&phase, &observed, &observedAt, &ended); err != nil || phase != "idle" || observed != model || observedAt != 10000 || ended != 10000 {
 		t.Fatalf("stop state: %q %q %d %d, %v", phase, observed, observedAt, ended, err)
+	}
+
+	wake, err := store.WakeTurns(ctx, core.WakeTurnQuery{FromMs: 10000, ThroughMs: 10000, Limit: 1})
+	if err != nil || len(wake.Turns) != 1 || wake.Turns[0].Measured ||
+		wake.Turns[0].Tokens == nil || *wake.Turns[0].Tokens != (core.UsageTokens{InputTokens: 15, OutputTokens: 2, CachedInputTokens: 5}) {
+		t.Fatalf("Stop did not retain partial usage: %+v, %v", wake, err)
 	}
 
 	// The blocked Stop ended the turn, but the provider is still continuing.

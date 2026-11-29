@@ -157,3 +157,101 @@ func TestRetiredUsageAndWakeTurnPages(t *testing.T) {
 		t.Fatalf("filtered turn with absent tokens = %+v, %v", wake, err)
 	}
 }
+
+func TestUnmeasuredWakeTurnKeepsPartialUsageAndFencesNewerTurns(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	const baseline = `{"inputTokens":80,"outputTokens":5,"cachedInputTokens":5,"coveredMs":500,"readAtMs":9000,"models":[{"modelId":"first","inputTokens":80,"outputTokens":5,"cachedInputTokens":5,"cacheWriteTokens":30}]}`
+	editResumeFixture(t, store, `INSERT INTO wake_turns(identity_id,started_ms,baseline)
+		VALUES (?1,10001,?2),(?1,15000,?2),(?3,10001,?2)`, bindingOwnerID, baseline, bindingOtherID)
+	editResumeFixture(t, store, `INSERT INTO consumption_buckets
+		(identity_id,from_ms,input_tokens,output_tokens,cached_input_tokens,covered_ms,complete,gap,discontinuous,details)
+		VALUES (?1,5000,120,18,10,1000,0,1,0,'{"byModel":[{"modelId":"first","inputTokens":100,"outputTokens":10,"cachedInputTokens":8,"cacheWriteTokens":40}]}'),
+		       (?1,10000,60,20,10,500,0,1,0,'{"byModel":[{"modelId":"first","inputTokens":40,"outputTokens":12,"cachedInputTokens":8},{"modelId":"second","inputTokens":20,"outputTokens":8,"cachedInputTokens":2,"cacheWriteTokens":0}]}'),
+		       (?1,15000,800,600,300,5000,1,0,0,NULL),
+		       (?2,5000,100,200,10,500,0,1,0,NULL)`, bindingOwnerID, bindingOtherID)
+	closeTurn := func(id core.IdentityID, at uint64) {
+		t.Helper()
+		if err := store.transact(ctx, false, func(r records) error {
+			return closeUnmeasuredWakeTurn(r, id, at)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() []core.WakeTurn {
+		t.Helper()
+		page, err := store.WakeTurns(ctx, core.WakeTurnQuery{FromMs: 0, ThroughMs: 30000, Limit: 5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.Turns
+	}
+	closeTurn(bindingOwnerID, 10000)
+	if got := read(); len(got) != 0 {
+		t.Fatalf("older Stop closed a newer turn: %+v", got)
+	}
+	closeTurn(bindingOwnerID, 14999)
+	got := read()
+	if len(got) != 1 || got[0].IdentityID != bindingOwnerID || got[0].StartedAtMs != 10001 ||
+		got[0].EndedAtMs != 14999 || got[0].Measured || got[0].Tokens == nil ||
+		*got[0].Tokens != (core.UsageTokens{InputTokens: 100, OutputTokens: 33, CachedInputTokens: 15}) {
+		t.Fatalf("partial wake turn = %+v", got)
+	}
+	models := got[0].ByModel
+	if len(models) != 2 || models[0].ModelID != "first" || models[0].InputTokens != 60 || models[0].OutputTokens != 17 ||
+		models[0].CachedInputTokens != 11 || models[0].CacheWriteTokens != nil ||
+		models[1].ModelID != "second" || models[1].CacheWriteTokens == nil || *models[1].CacheWriteTokens != 0 {
+		t.Fatalf("partial model evidence = %+v", models)
+	}
+	closeTurn(bindingOwnerID, 14999)
+	if again := read(); !reflect.DeepEqual(got, again) {
+		t.Fatalf("repeated Stop rewrote the turn: %+v", again)
+	}
+	// A rewritten start bucket can no longer account for the baseline.
+	editResumeFixture(t, store, "UPDATE consumption_buckets SET covered_ms=0 WHERE identity_id=?", bindingOtherID)
+	closeTurn(bindingOtherID, 15001)
+	got = read()
+	if len(got) != 2 || got[1].IdentityID != bindingOtherID || got[1].Measured ||
+		got[1].Tokens != nil || got[1].ByModel != nil {
+		t.Fatalf("inconsistent wake usage was reported as evidence: %+v", got)
+	}
+	var stillOpen int
+	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM wake_turns WHERE identity_id=? AND ended_ms IS NULL", bindingOwnerID).
+		Scan(&stillOpen); err != nil || stillOpen != 1 {
+		t.Fatalf("newer wake turn open count = %d, %v", stillOpen, err)
+	}
+}
+
+func TestWakeModelsSubtractNativeOptionalCacheWriteEvidence(t *testing.T) {
+	count := func(number uint64) *uint64 { return &number }
+	model := func(id string, input uint64, cachedWrites *uint64) core.UsageModel {
+		return core.UsageModel{ModelID: id, UsageTokens: core.UsageTokens{InputTokens: input, OutputTokens: 10}, CacheWriteTokens: cachedWrites}
+	}
+	for _, sample := range []struct {
+		name               string
+		total, start, want *uint64
+	}{
+		{"both reported", count(300), count(100), count(200)},
+		{"zero is evidence", count(100), count(100), count(0)},
+		{"total unknown", nil, count(100), nil},
+		{"start unknown", count(300), nil, nil},
+		{"both unknown", nil, nil, nil},
+		{"underflow", count(50), count(100), nil},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			got := subtractWakeModels(
+				[]core.UsageModel{model("claude", 1000, sample.total), model("other", 50, count(7))},
+				[]core.UsageModel{model("claude", 400, sample.start)},
+			)
+			if len(got) != 2 || got[0].InputTokens != 600 || got[0].OutputTokens != 0 ||
+				!reflect.DeepEqual(got[0].CacheWriteTokens, sample.want) ||
+				got[1].CacheWriteTokens == nil || *got[1].CacheWriteTokens != 7 {
+				t.Fatalf("model delta = %+v", got)
+			}
+		})
+	}
+	if got := subtractWakeModels([]core.UsageModel{model("other", 50, nil)}, []core.UsageModel{model("claude", 10, nil)}); got != nil {
+		t.Fatalf("missing baseline model was attributed to another model: %+v", got)
+	}
+}
