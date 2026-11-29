@@ -738,6 +738,9 @@ both runtimes after receiving sync was added.
   leaves the database absent when there is nothing to read.
   `TestWorkspaceBuiltinPublicationProtectsMissingMembersAndAddsNewOnes` maps
   to native `a_member_started_after_an_unexplained_end_joins_the_baseline`.
+  `TestWorkspaceBuiltinPublicationMatchesMainRust` observes the same private
+  live Rust PTY from Go, aligns the capture time, and compares the latest bytes,
+  generation, and index.
   Lifecycle wiring and explicit member removal from the baseline remain open.
   Explicit-socket `workspace save`
   copies the exact latest bytes into a private immutable name. `workspace rm`

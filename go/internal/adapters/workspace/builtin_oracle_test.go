@@ -1,0 +1,234 @@
+package workspace
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+func TestMain(m *testing.M) { os.Exit(tmuxtest.RunGuarded(m)) }
+
+func TestWorkspaceBuiltinPublicationMatchesMainRust(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		t.Skip("set TMT_GO_PARITY_NATIVE to the main-derived Rust binary")
+	}
+	if !filepath.IsAbs(native) {
+		t.Fatal("TMT_GO_PARITY_NATIVE must be absolute")
+	}
+	world, err := os.MkdirTemp("/tmp", "g4-bw-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeDir, goDir, userDir, bin := filepath.Join(world, "native"), filepath.Join(world, "go"),
+		filepath.Join(world, "home"), filepath.Join(world, "bin")
+	keep := false
+	defer func() {
+		if !keep {
+			if err := os.RemoveAll(world); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	for _, dir := range []string{nativeDir, goDir, userDir, bin} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, utility := range []string{"ps", "sh"} {
+		source, err := exec.LookPath(utility)
+		if err != nil || !filepath.IsAbs(source) {
+			t.Fatalf("fixture utility %s = %q (%v)", utility, source, err)
+		}
+		if err := os.Symlink(source, filepath.Join(bin, utility)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := append(tmuxtest.GuardEnv(), "HOME="+userDir, "SHELL=/bin/sh", "PATH="+bin,
+		"TMT_HOME="+nativeDir, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
+		"CODEX_HOME="+filepath.Join(world, "codex"), "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"),
+		"GEMINI_CLI_HOME="+filepath.Join(world, "gemini"))
+	call := func(args ...string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, native, args...)
+		cmd.Dir, cmd.Env = world, env
+		return cmd.CombinedOutput()
+	}
+	const name = "CodecWorker"
+	defer func() {
+		if err := closeBuiltinOracleFixture(filepath.Join(nativeDir, "pty")); err != nil {
+			keep = true
+			t.Errorf("private member cleanup unconfirmed, retained %s: %v", world, err)
+		}
+	}()
+	// Reuse the native plain-shell member fixture. The launch publishes
+	// without a hook or an explicit save and no provider exists in PATH.
+	out, err := call("run", "--host", "pty", "--no-channel", "--save", name,
+		"/bin/sh", "-c", "while IFS= read -r line; do :; done")
+	if err != nil {
+		t.Fatalf("native built-in fixture: %s (%v)", out, err)
+	}
+	nativeRoot := home.Root{Dir: nativeDir, Database: filepath.Join(nativeDir, home.DatabaseName)}
+	read := func(path string) []byte {
+		t.Helper()
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	// The Rust launcher closed its DB before returning. In the isolated
+	// flavor, use a different file inside the same private socket root.
+	if home.DatabaseName != "tmt.db" {
+		for _, suffix := range []string{"", "-wal"} {
+			source := filepath.Join(nativeDir, "tmt.db"+suffix)
+			if _, err := os.Stat(source); os.IsNotExist(err) && suffix != "" {
+				continue
+			}
+			if err := os.WriteFile(nativeRoot.Database+suffix, read(source), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	nativeDocument, err := AcquireBuiltin(nativeRoot, "")
+	if err != nil || len(nativeDocument.snapshot.Members) != 1 ||
+		nativeDocument.snapshot.Members[0].Identity.Name != name || nativeDocument.entry.Generation == nil {
+		t.Fatalf("native capture lacked the running member: %+v (%v)", nativeDocument, err)
+	}
+	records, err := storage.ReadWorkspaceBuiltin(t.Context(), nativeRoot)
+	if err != nil || len(records) != 1 {
+		t.Fatalf("read native private DB: %v (%v)", records, err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	observed, err := observeBuiltinCapture(ctx, nativeRoot, records)
+	if err != nil || len(observed.Members) != 1 {
+		t.Fatalf("Go did not observe the live native member: %+v (%v)", observed, err)
+	}
+	// Align only wall time. Identity, binding, cwd and all other member data
+	// came independently from the read-only Go storage and PTY observers.
+	observed.CapturedAtMs = nativeDocument.snapshot.CapturedAtMs
+	root := home.Root{Dir: goDir, Config: filepath.Join(goDir, "config.json")}
+	published, err := publishBuiltinEvent(t.Context(), root, func(context.Context) (BuiltinSnapshot, error) {
+		return observed, nil
+	})
+	if err != nil || !published {
+		t.Fatalf("Go built-in publication: %v (%v)", published, err)
+	}
+	for _, name := range []string{"latest.json", "generations.json", "auto-" + nativeDocument.entry.Digest + ".json"} {
+		built := filepath.Join("workspace", "pty", name)
+		want, got := read(filepath.Join(nativeDir, built)), read(filepath.Join(goDir, built))
+		if !bytes.Equal(want, got) {
+			t.Fatalf("%s differs\nRust: %s\nGo: %s", name, want, got)
+		}
+	}
+}
+
+// The test creates one native supervisor in a dedicated directory. Close that
+// exact private peer and wait for its socket and lock to disappear.
+func closeBuiltinOracleFixture(dir string) error {
+	sockets, err := filepath.Glob(filepath.Join(dir, "*.sock"))
+	if err != nil || len(sockets) == 0 {
+		return err
+	}
+	if len(sockets) != 1 {
+		return errors.New("unexpected private oracle socket inventory")
+	}
+	path := sockets[0]
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSocket == 0 || !privateOwned(info) {
+		return errors.New("oracle socket is not private")
+	}
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	unix, ok := conn.(*net.UnixConn)
+	if !ok {
+		return errors.New("oracle connection is not a Unix peer")
+	}
+	uid, _, err := sys.UnixPeer(unix)
+	if err != nil || int(uid) != os.Geteuid() {
+		return errors.New("oracle peer owner mismatch")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	if err := conn.SetDeadline(deadline); err != nil {
+		return err
+	}
+	hello := ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientHello, Version: ptyprotocol.Version}
+	if _, err := conn.Write(hello.Encode()); err != nil {
+		return err
+	}
+	welcome, err := readBuiltinOracleFrame(conn)
+	if err != nil {
+		return err
+	}
+	if welcome.Tag != ptyprotocol.ServerWelcome || welcome.Version != ptyprotocol.Version {
+		return errors.New("oracle peer did not welcome the connection")
+	}
+	closeMember := ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientControl,
+		Control: &ptyprotocol.Control{Tag: ptyprotocol.ControlClose}}
+	if _, err := conn.Write(closeMember.Encode()); err != nil {
+		return err
+	}
+	for {
+		message, err := readBuiltinOracleFrame(conn)
+		if err != nil {
+			return err
+		}
+		if message.Control != nil {
+			if message.Control.Tag != ptyprotocol.ReplyApplied || !message.Control.Applied {
+				return errors.New("private oracle supervisor refused close")
+			}
+			break
+		}
+	}
+	lock := strings.TrimSuffix(path, ".sock") + ".lock"
+	for {
+		_, socketErr := os.Lstat(path)
+		_, lockErr := os.Lstat(lock)
+		if os.IsNotExist(socketErr) && os.IsNotExist(lockErr) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("private oracle supervisor kept its socket or lock")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func readBuiltinOracleFrame(r io.Reader) (ptyprotocol.ServerMessage, error) {
+	var header [5]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return ptyprotocol.ServerMessage{}, err
+	}
+	size := binary.BigEndian.Uint32(header[1:])
+	if size > ptyprotocol.MaxPayload {
+		return ptyprotocol.ServerMessage{}, errors.New("oversized oracle frame")
+	}
+	payload := make([]byte, size)
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return ptyprotocol.ServerMessage{}, err
+	}
+	return ptyprotocol.ReadServerMessage(header[0], payload)
+}
