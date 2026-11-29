@@ -121,6 +121,7 @@ func identityShowFailure(failure *output.Failure) *output.Failure {
 func (app application) showIdentity(ctx context.Context, selected identitySelection) output.Report {
 	var member *core.Identity
 	var display *core.RuntimeDisplay
+	var learning *core.SessionLearningDisplay
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		if selected.explicit != nil {
@@ -132,6 +133,14 @@ func (app application) showIdentity(ctx context.Context, selected identitySelect
 			return err
 		}
 		display, err = tx.Bindings().ReadRuntimeDisplay(member.ID)
+		if err != nil {
+			return err
+		}
+		binding, err := tx.Bindings().FindByIdentity(member.ID)
+		if err != nil {
+			return err
+		}
+		learning, err = readBindingLearning(tx.Bindings(), binding, uint64(wallClock{}.NowMs()))
 		return err
 	})
 	if err != nil {
@@ -147,7 +156,7 @@ func (app application) showIdentity(ctx context.Context, selected identitySelect
 		}
 		return identityMissing(*selected.explicit)
 	}
-	return identityDetailReport{identity: *member, resume: bindingResumeJSON(display)}
+	return identityDetailReport{identity: *member, resume: bindingResumeJSON(display), learning: projectBindingLearning(learning, *member, display)}
 }
 
 func createIdentity(ctx context.Context, store ports.Store, raw string) output.Report {
@@ -207,6 +216,7 @@ func readPinnedIdentity(records ports.IdentityRepo, id core.IdentityID, expected
 func (app application) showPinnedIdentity(ctx context.Context, selector, expected string) output.Report {
 	var entry bindingEntry
 	var display *core.RuntimeDisplay
+	var learning *core.SessionLearningDisplay
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		entry.identity, err = readPinnedIdentity(tx.Identities(), core.IdentityID(selector), expected)
@@ -218,6 +228,10 @@ func (app application) showPinnedIdentity(ctx context.Context, selector, expecte
 			return err
 		}
 		display, err = tx.Bindings().ReadRuntimeDisplay(entry.identity.ID)
+		if err != nil {
+			return err
+		}
+		learning, err = readBindingLearning(tx.Bindings(), entry.binding, uint64(wallClock{}.NowMs()))
 		return err
 	})
 	if err != nil {
@@ -228,7 +242,7 @@ func (app application) showPinnedIdentity(ctx context.Context, selector, expecte
 		return identityOperationFailure()
 	}
 	cli := newBindingCLI(app.store, app.caller.lookup)
-	return identityDetailReport{identity: *entry.identity, presence: cli.presence(ctx, entry).presence, resume: bindingResumeJSON(display)}
+	return identityDetailReport{identity: *entry.identity, presence: cli.presence(ctx, entry).presence, resume: bindingResumeJSON(display), learning: projectBindingLearning(learning, *entry.identity, display)}
 }
 
 type identityCreatedReport struct {
@@ -256,6 +270,7 @@ type identityDetailReport struct {
 	identity core.Identity
 	presence string
 	resume   *bindingResumeDocument
+	learning *bindingLearningDocument
 }
 
 func (r identityDetailReport) HumanStream() output.Stream { return output.Stdout }
@@ -265,10 +280,19 @@ func (r identityDetailReport) JSON() any {
 		identityDocument
 		Presence string `json:"presence,omitempty"`
 	}
+	type session struct {
+		Unbound  bool                     `json:"unbound"`
+		Learning *bindingLearningDocument `json:"learning"`
+	}
+	var observed *session
+	if r.learning != nil {
+		observed = &session{Unbound: r.learning.unbound, Learning: r.learning}
+	}
 	return struct {
 		Identity detail                 `json:"identity"`
 		Resume   *bindingResumeDocument `json:"resume,omitempty"`
-	}{detail{identityJSON(&r.identity), r.presence}, r.resume}
+		Session  *session               `json:"session,omitempty"`
+	}{detail{identityJSON(&r.identity), r.presence}, r.resume, observed}
 }
 func (r identityDetailReport) Human(w io.Writer) error {
 	fields := []clistyle.DetailField{
@@ -279,7 +303,11 @@ func (r identityDetailReport) Human(w io.Writer) error {
 	if r.presence != "" {
 		fields = append(fields, clistyle.DetailField{Label: "presence", Value: r.presence})
 	}
-	return clistyle.WriteDetail(w, outputTerminal(w), string(r.identity.Name), fields)
+	term := outputTerminal(w)
+	if err := clistyle.WriteDetail(w, term, string(r.identity.Name), fields); err != nil {
+		return err
+	}
+	return r.learning.writeWarning(w, term, "")
 }
 
 type identityListReport []core.Identity

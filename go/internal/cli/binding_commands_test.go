@@ -438,6 +438,98 @@ func TestListingProjectsOnlyCurrentRuntimeActivity(t *testing.T) {
 	}
 }
 
+func TestListingAndIdentityShowReadTheSameLearningDiagnostic(t *testing.T) {
+	server := tmuxtest.Start(t)
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+	store := bindingCommandStore(t)
+	binder := newBindingCLI(store, func(key string) (string, bool) {
+		value, ok := map[string]string{"TMUX": server.Socket + "," + pid + ",0", "TMUX_PANE": pane}[key]
+		return value, ok
+	})
+	run := func(args ...string) output.Report {
+		t.Helper()
+		inv, failed := parse(args)
+		if failed != nil {
+			t.Fatal(failed)
+		}
+		report := binder.run(t.Context(), inv)
+		if report.ExitStatus() != 0 {
+			t.Fatalf("%v: %+v", args, report.JSON())
+		}
+		return report
+	}
+	run("add", pane, "Worker", "--save", "--json")
+	now := uint64(wallClock{}.NowMs())
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		entry, err := readBindingEntry(tx, "Worker")
+		if err != nil {
+			return err
+		}
+		created, err := tx.Bindings().CreateLaunchIntent(ports.LaunchIntent{
+			Expected: *entry.binding, Owner: core.ProcessIncarnation{PID: 123, StartIdentity: "fixture-owner"},
+			Driver: core.DriverClaude, CreatedAtMs: now, ExpiresAtMs: now + 30_000,
+		})
+		if err == nil && !created {
+			return fmt.Errorf("could not seed launch observation")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	name := "Worker"
+	app := application{store: store}
+	shown := app.showIdentity(t.Context(), identitySelection{explicit: &name})
+	named := run("ls", "Worker", "--json")
+	listed := run("ls", "--json")
+	for _, doc := range []map[string]any{
+		bindingTestJSON(t, shown), bindingTestJSON(t, named),
+		bindingTestJSON(t, listed)["identities"].([]any)[0].(map[string]any),
+	} {
+		session := doc["session"].(map[string]any)
+		learning := session["learning"].(map[string]any)
+		if session["unbound"] != true || learning["step"] != "input" || learning["reason"] != "not_admitted" ||
+			!strings.Contains(learning["nextStep"].(string), "Install with: "+flavor.Binary+" setup claude") {
+			t.Fatalf("unexpected session diagnostic: %+v", doc)
+		}
+		if _, exists := learning["detail"]; exists {
+			t.Fatalf("empty diagnostic detail was serialized: %+v", doc)
+		}
+	}
+	var rendered bytes.Buffer
+	if err := listed.Human(&rendered); err != nil || !strings.Contains(rendered.String(), "The provider session for 'Worker' was not recorded") {
+		t.Fatalf("learning warning: %q, %v", &rendered, err)
+	}
+}
+
+func TestBindingLearningShowsOnlyAdmittedStopDiagnostics(t *testing.T) {
+	identity := core.Identity{ID: "5a68ffbd-a9d3-4000-8872-b07f0ea27c7b", Name: "Worker"}
+	for _, test := range []struct{ detail, hint string }{
+		{"digest_empty:no_items", ""},
+		{"refused:lifecycle:SessionStart", ""},
+		{learningNoAdmittedStart, "Check the provider's start/stop hook ordering."},
+		{"digest_stop:channel_unavailable", "Nothing to do now; the next turn end tries the Digest again."},
+	} {
+		got := projectBindingLearning(&core.SessionLearningDisplay{
+			Driver: core.DriverClaude, Status: "admitted", Step: "storage", Reason: "worker_error", Detail: &test.detail,
+		}, identity, nil)
+		if test.hint == "" {
+			if got != nil {
+				t.Fatalf("ordinary admitted diagnostic was rendered: %+v", got)
+			}
+			continue
+		}
+		if got == nil || got.unbound || got.NextStep != test.hint {
+			t.Fatalf("admitted Stop diagnostic: %+v", got)
+		}
+	}
+	diagnostic := &core.SessionLearningDisplay{Driver: core.DriverClaude, Status: "settled", Step: "storage", Reason: "launch_ended"}
+	got := projectBindingLearning(diagnostic, identity, &core.RuntimeDisplay{Driver: core.DriverClaude})
+	if got == nil || !got.unbound || got.NextStep != "Exit the agent in its pane, then run: "+flavor.Binary+" resume -- "+string(identity.ID) {
+		t.Fatalf("remembered recovery is not pinned to the identity UUID: %+v", got)
+	}
+}
+
 func listingTimestamp(observed *uint64, expected uint64) bool {
 	if expected == 0 {
 		return observed == nil

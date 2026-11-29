@@ -55,10 +55,88 @@ type bindingActivityDocument struct {
 }
 
 type bindingSessionDocument struct {
-	Activity     bindingActivityDocument `json:"activity"`
-	Unbound      any                     `json:"unbound"`
-	Learning     any                     `json:"learning"`
-	StartRefusal *string                 `json:"startRefusal"`
+	Activity     bindingActivityDocument  `json:"activity"`
+	Unbound      any                      `json:"unbound"`
+	Learning     *bindingLearningDocument `json:"learning"`
+	StartRefusal *string                  `json:"startRefusal"`
+}
+
+const learningNoAdmittedStart = "stopped:turn:Stop:no_admitted_start"
+
+type bindingLearningDocument struct {
+	Step     string  `json:"step"`
+	Reason   string  `json:"reason"`
+	NextStep string  `json:"nextStep"`
+	Detail   *string `json:"detail,omitempty"`
+	unbound  bool
+}
+
+func readBindingLearning(repo ports.BindingRepo, binding *core.Binding, now uint64) (*core.SessionLearningDisplay, error) {
+	if binding == nil {
+		return nil, nil
+	}
+	return repo.ReadSessionLearning(binding.ID, now)
+}
+
+func projectBindingLearning(observation *core.SessionLearningDisplay, identity core.Identity, display *core.RuntimeDisplay) *bindingLearningDocument {
+	if observation == nil {
+		return nil
+	}
+	detail := ""
+	if observation.Detail != nil {
+		detail = *observation.Detail
+	}
+	admitted := observation.Status == "admitted"
+	doc := &bindingLearningDocument{Step: observation.Step, Reason: observation.Reason, Detail: observation.Detail, unbound: !admitted}
+	driver := observation.Driver
+	switch {
+	case admitted && detail == learningNoAdmittedStart:
+		doc.NextStep = "Check the provider's start/stop hook ordering."
+	case admitted && strings.HasPrefix(detail, "digest_stop:"):
+		doc.NextStep = "Nothing to do now; the next turn end tries the Digest again."
+	case admitted:
+		return nil
+	case observation.Status == "intent" && observation.Step == "input" && observation.Reason == "not_admitted" && observation.Detail == nil:
+		if driver == "pi" {
+			doc.NextStep = fmt.Sprintf("No %s hook has arrived yet. Launch with `%s run <name> %s` for hooks, then send the agent a prompt in its pane.", driver, flavor.Binary, driver)
+		} else {
+			doc.NextStep = fmt.Sprintf("No %s hook has arrived yet. Install its hooks, then send the agent a prompt in its pane. Install with: %s setup %s", driver, flavor.Binary, driver)
+		}
+	case display != nil && display.Driver == driver:
+		doc.NextStep = fmt.Sprintf("Exit the agent in its pane, then run: %s resume -- %s", flavor.Binary, identity.ID)
+	default:
+		doc.NextStep = "Exit the agent in its pane, then start it again with " + flavor.Binary + " run in that pane."
+		if driver.HasNativeResumeRuntime() || driver == core.DriverGemini || driver == "opencode" || driver == "muse" || driver == "cursor-agent" {
+			action := fmt.Sprintf("Exit the agent in its pane, then run: %s run -- %s %s", flavor.Binary, core.CommandWord(string(identity.Name)), driver)
+			if len(action) <= 256 {
+				doc.NextStep = action
+			}
+		}
+	}
+	return doc
+}
+
+func (doc *bindingLearningDocument) writeWarning(w io.Writer, term clistyle.Terminal, name core.Name) error {
+	if doc == nil {
+		return nil
+	}
+	whose, cause := "", doc.Step+": "+doc.Reason
+	if name != "" {
+		whose = fmt.Sprintf(" for '%s'", name)
+	}
+	if doc.Detail != nil {
+		cause += ", " + *doc.Detail
+	}
+	var message string
+	switch {
+	case doc.unbound:
+		message = fmt.Sprintf("The provider session%s was not recorded (%s). Resume may be unavailable.", whose, cause)
+	case doc.Detail != nil && *doc.Detail == learningNoAdmittedStart:
+		message = fmt.Sprintf("The last Stop%s had no admitted start (%s).", whose, cause)
+	default:
+		message = fmt.Sprintf("The last Digest Stop%s ended without the Digest (%s).", whose, cause)
+	}
+	return clistyle.WriteWarning(w, term, message, doc.NextStep)
 }
 
 type bindingPresence struct {
@@ -497,7 +575,8 @@ func (b bindingCLI) readListEntries(ctx context.Context, inv invocation) (room *
 
 type listedBinding struct {
 	reconciledBinding
-	display *core.RuntimeDisplay
+	display  *core.RuntimeDisplay
+	learning *core.SessionLearningDisplay
 }
 
 func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.MeetingRoom, entries []bindingEntry) ([]bindingPresence, error) {
@@ -541,7 +620,14 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			if err != nil {
 				return rememberedDisplayFailure()
 			}
-			visible = append(visible, listedBinding{reconciledBinding: row, display: display})
+			listed := listedBinding{reconciledBinding: row, display: display}
+			if row.state == core.BindingActive {
+				listed.learning, err = readBindingLearning(tx.Bindings(), row.entry.binding, now)
+				if err != nil {
+					return bindingFailure("IDENTITY_ERROR", "Could not read session learning diagnostics.", 1)
+				}
+			}
+			visible = append(visible, listed)
 		}
 		return nil
 	})
@@ -556,7 +642,12 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			row.binding.Server.Socket != b.here.Pane.Server || row.binding.Server.PID != b.here.Server.PID) {
 			continue
 		}
-		rows = append(rows, b.withRuntimeDisplay(ctx, row, entry.display))
+		row = b.withRuntimeDisplay(ctx, row, entry.display)
+		row.session.Learning = projectBindingLearning(entry.learning, *row.identity, entry.display)
+		if row.session.Learning != nil && row.session.Learning.unbound {
+			row.session.Unbound = true
+		}
+		rows = append(rows, row)
 	}
 	slices.SortFunc(rows, func(a, b bindingPresence) int {
 		return strings.Compare(a.identity.CanonicalName, b.identity.CanonicalName)
@@ -653,7 +744,15 @@ func (r bindingListReport) Human(w io.Writer) error {
 			sections = append(sections, section)
 		}
 	}
-	return clistyle.WriteList(w, term, sections)
+	if err := clistyle.WriteList(w, term, sections); err != nil {
+		return err
+	}
+	for _, row := range r.rows {
+		if err := row.session.Learning.writeWarning(w, term, row.identity.Name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
@@ -761,7 +860,11 @@ func (p bindingPresence) writeDetail(w io.Writer) error {
 		{Label: "cwd", Value: cwd},
 		{Label: "command", Value: command},
 	}
-	return clistyle.WriteDetail(w, outputTerminal(w), string(p.identity.Name), fields)
+	term := outputTerminal(w)
+	if err := clistyle.WriteDetail(w, term, string(p.identity.Name), fields); err != nil {
+		return err
+	}
+	return p.session.Learning.writeWarning(w, term, "")
 }
 
 func detailValue(text string) string {
