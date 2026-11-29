@@ -1,5 +1,7 @@
 //! Shared native installation/upgrade observations mapped to the CLI style component.
 use std::{
+    cell::RefCell,
+    rc::Rc,
     sync::{Arc, Mutex, PoisonError, mpsc},
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -7,7 +9,7 @@ use std::{
 use tmt_adapters::native_install::{Product, ProgressEvent};
 use tmt_cli_style::{
     Interaction,
-    progress::{Progress, SPINNER, SPINNER_TICK, State, Step, StepProgress, Transfer},
+    progress::{Live, SPINNER, SPINNER_TICK, State, Step, StepProgress, Transfer},
 };
 
 fn product_label(product: Product) -> &'static str {
@@ -18,22 +20,33 @@ fn product_label(product: Product) -> &'static str {
     }
 }
 
-pub(crate) struct InstallProgress {
+/// The one owner of standard output while progress shows. Every product block
+/// of one observed run draws through it, under one lock and one spinner, and
+/// anything printed meanwhile goes through [`Screen::note`].
+pub(crate) struct Screen(Rc<Shared>);
+
+struct Shared {
     view: Arc<Mutex<View>>,
+    /// Only a live, colored terminal animates; pipes, `--json`, dumb terminals and
+    /// `NO_COLOR` keep the still mark and their exact bytes.
+    animate: bool,
+    ticker: RefCell<Option<Ticker>>,
+}
+
+/// One product's block on a [`Screen`].
+pub(crate) struct InstallProgress {
+    shared: Rc<Shared>,
+    block: usize,
     product: Product,
     action: &'static str,
     started: Instant,
     step: Step,
     transfer: Option<Transfer>,
-    /// Only a live, colored terminal animates; pipes, `--json`, dumb terminals and
-    /// `NO_COLOR` keep the still mark and their exact bytes.
-    animate: bool,
-    ticker: Option<Ticker>,
 }
 
 /// What both the observing thread and the spinner ticker draw, one at a time.
 struct View {
-    progress: Progress,
+    live: Live,
     enabled: bool,
     animate: bool,
     cursor_hidden: bool,
@@ -46,11 +59,15 @@ struct View {
 
 impl View {
     fn draw(&mut self) {
+        self.paint(None);
+    }
+
+    fn paint(&mut self, note: Option<&str>) {
         if self.output_failed || !self.enabled {
             return;
         }
         let mut output = tmt_cli_style::stream::stdout(false);
-        if self.animate && self.progress.running() && !self.cursor_hidden {
+        if self.animate && self.live.running() && !self.cursor_hidden {
             if tmt_cli_style::progress::hide_cursor(&mut output).is_err() {
                 self.output_failed = true;
                 return;
@@ -58,7 +75,11 @@ impl View {
             self.cursor_hidden = true;
         }
         let terminal = output.terminal();
-        self.output_failed = self.progress.write(&mut output, terminal).is_err();
+        self.output_failed = match note {
+            Some(note) => self.live.note(&mut output, terminal, note),
+            None => self.live.write(&mut output, terminal),
+        }
+        .is_err();
         self.last_draw = Some(Instant::now());
     }
 
@@ -76,7 +97,7 @@ impl View {
     /// Turns the running mark to the frame `now` selects and redraws when it moved.
     /// Nothing turns once no step runs.
     fn tick(&mut self, now: Instant) -> bool {
-        if !self.progress.running() {
+        if !self.live.running() {
             return false;
         }
         let frame = (now.saturating_duration_since(self.since).as_millis()
@@ -86,7 +107,7 @@ impl View {
             return false;
         }
         self.frame = Some(frame);
-        self.progress.frame(frame);
+        self.live.frame(frame);
         self.draw();
         true
     }
@@ -97,7 +118,7 @@ fn lock(view: &Mutex<View>) -> std::sync::MutexGuard<'_, View> {
 }
 
 /// Redraws the spinner every tick between events. It lives only while a step may run and
-/// is joined when the view settles, fails or is dropped.
+/// is joined when no block runs any more or the screen is dropped.
 struct Ticker {
     stop: mpsc::Sender<()>,
     thread: JoinHandle<()>,
@@ -125,13 +146,42 @@ impl Ticker {
     }
 }
 
-impl InstallProgress {
-    pub(crate) fn new(action: &'static str, product: Product, interaction: Interaction) -> Self {
+impl Shared {
+    fn start_ticker(&self) {
+        let mut ticker = self.ticker.borrow_mut();
+        if self.animate && ticker.is_none() {
+            *ticker = Ticker::start(Arc::clone(&self.view), SPINNER_TICK);
+        }
+    }
+
+    /// Joins the ticker and shows the caret again once no block runs.
+    fn rest_if_idle(&self) {
+        if lock(&self.view).live.running() {
+            return;
+        }
+        if let Some(ticker) = self.ticker.borrow_mut().take() {
+            ticker.stop();
+        }
+        lock(&self.view).restore_cursor();
+    }
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        if let Some(ticker) = self.ticker.get_mut().take() {
+            ticker.stop();
+        }
+        lock(&self.view).restore_cursor();
+    }
+}
+
+impl Screen {
+    pub(crate) fn new(interaction: Interaction) -> Self {
         let live = interaction.stdout && !interaction.dumb;
         let animate = live && !interaction.json && tmt_cli_style::Terminal::stdout(false).color;
-        Self {
+        Self(Rc::new(Shared {
             view: Arc::new(Mutex::new(View {
-                progress: Progress::new(&format!("{action} {}", product_label(product)), live),
+                live: Live::new(live),
                 enabled: !interaction.json,
                 animate,
                 cursor_hidden: false,
@@ -140,24 +190,51 @@ impl InstallProgress {
                 since: Instant::now(),
                 frame: None,
             })),
+            animate,
+            ticker: RefCell::new(None),
+        }))
+    }
+
+    /// Adds `product`'s block below every block already on this screen.
+    pub(crate) fn product(&self, action: &'static str, product: Product) -> InstallProgress {
+        let block = lock(&self.0.view)
+            .live
+            .add(&format!("{action} {}", product_label(product)));
+        InstallProgress {
+            shared: Rc::clone(&self.0),
+            block,
             product,
             action,
             started: Instant::now(),
             step: Step::Download,
             transfer: None,
-            animate,
-            ticker: None,
         }
     }
 
+    /// Prints a line above the blocks still in progress; they redraw below it.
+    #[allow(
+        dead_code,
+        reason = "the screen's only path for output during progress"
+    )]
+    pub(crate) fn note(&self, text: &str) {
+        lock(&self.0.view).paint(Some(text));
+    }
+}
+
+impl InstallProgress {
+    /// A screen of its own, for a caller that shows one product at a time.
+    pub(crate) fn new(action: &'static str, product: Product, interaction: Interaction) -> Self {
+        Screen::new(interaction).product(action, product)
+    }
+
     pub(crate) fn observe(&mut self, event: ProgressEvent<'_>) {
-        let mut view = lock(&self.view);
+        let mut view = lock(&self.shared.view);
         let (step, state, transfer, detail) = match event {
             ProgressEvent::Selected {
                 version,
                 archive_bytes,
             } => {
-                view.progress.title(&format!(
+                view.live.block(self.block).title(&format!(
                     "{} {} {version}",
                     self.action,
                     product_label(self.product)
@@ -223,7 +300,7 @@ impl InstallProgress {
         if step == Step::Download {
             self.transfer = transfer;
         }
-        view.progress.update(StepProgress {
+        view.live.block(self.block).update(StepProgress {
             step,
             state,
             transfer,
@@ -236,17 +313,16 @@ impl InstallProgress {
         if !throttled {
             view.draw();
         }
-        let running = view.progress.running();
+        let running = view.live.running();
         drop(view);
-        if self.animate && running && self.ticker.is_none() {
-            self.ticker = Ticker::start(Arc::clone(&self.view), SPINNER_TICK);
+        if running {
+            self.shared.start_ticker();
         }
     }
 
     pub(crate) fn settled(&mut self, warning: bool) {
-        self.stop_ticker();
-        let mut view = lock(&self.view);
-        view.progress.update(StepProgress {
+        let mut view = lock(&self.shared.view);
+        view.live.block(self.block).update(StepProgress {
             step: Step::Activate,
             state: if warning { State::Warning } else { State::Done },
             transfer: None,
@@ -257,33 +333,21 @@ impl InstallProgress {
             },
         });
         view.draw();
-        view.restore_cursor();
+        drop(view);
+        self.shared.rest_if_idle();
     }
 
     pub(crate) fn failed(&mut self) {
-        self.stop_ticker();
-        let mut view = lock(&self.view);
-        view.progress.update(StepProgress {
+        let mut view = lock(&self.shared.view);
+        view.live.block(self.block).update(StepProgress {
             step: self.step,
             state: State::Failed,
             transfer: None,
             detail: "stopped; inspect the reported installation outcome",
         });
         view.draw();
-        view.restore_cursor();
-    }
-
-    fn stop_ticker(&mut self) {
-        if let Some(ticker) = self.ticker.take() {
-            ticker.stop();
-        }
-    }
-}
-
-impl Drop for InstallProgress {
-    fn drop(&mut self) {
-        self.stop_ticker();
-        lock(&self.view).restore_cursor();
+        drop(view);
+        self.shared.rest_if_idle();
     }
 }
 
@@ -688,8 +752,8 @@ mod presentation_tests {
     fn plain(view: &Mutex<View>) -> String {
         let mut bytes = Vec::new();
         lock(view)
-            .progress
-            .write(&mut bytes, tmt_cli_style::Terminal::PLAIN)
+            .live
+            .capture(0, &mut bytes, tmt_cli_style::Terminal::PLAIN)
             .unwrap();
         String::from_utf8(bytes).unwrap()
     }
@@ -697,10 +761,10 @@ mod presentation_tests {
     #[test]
     fn the_running_mark_turns_on_the_clock_without_new_events_and_stops_when_settled() {
         let progress = InstallProgress::new("Upgrading", Product::Cli, quiet());
-        let view = Arc::clone(&progress.view);
+        let view = Arc::clone(&progress.shared.view);
         let start = Instant::now();
         lock(&view).since = start;
-        lock(&view).progress.update(StepProgress {
+        lock(&view).live.block(0).update(StepProgress {
             step: Step::Verify,
             state: State::Running,
             transfer: None,
@@ -716,7 +780,7 @@ mod presentation_tests {
         }
         // One frame per tick from the clock alone; 900 ms is frame 11, which wraps to 1.
         assert_eq!(marks, ['⠋', '⠋', '⠙', '⠹', '⠙']);
-        lock(&view).progress.update(StepProgress {
+        lock(&view).live.block(0).update(StepProgress {
             step: Step::Verify,
             state: State::Done,
             transfer: None,
@@ -744,12 +808,12 @@ mod presentation_tests {
             },
         ] {
             let mut progress = InstallProgress::new("Upgrading", Product::Cli, interaction);
-            assert!(!progress.animate);
+            assert!(!progress.shared.animate);
             // Keep this check's frames off the test's own stdout.
-            lock(&progress.view).enabled = false;
+            lock(&progress.shared.view).enabled = false;
             progress.observe(ProgressEvent::Verifying);
-            assert!(progress.ticker.is_none());
-            assert!(plain(&progress.view).contains("⠹ Verify"));
+            assert!(progress.shared.ticker.borrow().is_none());
+            assert!(plain(&progress.shared.view).contains("⠹ Verify"));
         }
     }
 
@@ -758,23 +822,23 @@ mod presentation_tests {
         // Settled and failed join the ticker and release its share of the view.
         for settle in [true, false] {
             let mut progress = InstallProgress::new("Upgrading", Product::Ops, quiet());
-            progress.animate = true;
+            Rc::get_mut(&mut progress.shared).unwrap().animate = true;
             progress.observe(ProgressEvent::Verifying);
-            assert!(progress.ticker.is_some());
-            assert_eq!(Arc::strong_count(&progress.view), 2);
+            assert!(progress.shared.ticker.borrow().is_some());
+            assert_eq!(Arc::strong_count(&progress.shared.view), 2);
             if settle {
                 progress.settled(false);
             } else {
                 progress.failed();
             }
-            assert!(progress.ticker.is_none());
-            assert_eq!(Arc::strong_count(&progress.view), 1);
+            assert!(progress.shared.ticker.borrow().is_none());
+            assert_eq!(Arc::strong_count(&progress.shared.view), 1);
         }
         // Dropping a view mid-step joins its ticker too.
         let mut progress = InstallProgress::new("Upgrading", Product::Ops, quiet());
-        progress.animate = true;
+        Rc::get_mut(&mut progress.shared).unwrap().animate = true;
         progress.observe(ProgressEvent::Activating);
-        let view = Arc::clone(&progress.view);
+        let view = Arc::clone(&progress.shared.view);
         assert_eq!(Arc::strong_count(&view), 3);
         drop(progress);
         assert_eq!(Arc::strong_count(&view), 1);
@@ -818,8 +882,9 @@ mod presentation_tests {
             view.settled(false);
             for width in [20, 40, 80] {
                 let mut bytes = Vec::new();
-                lock(&view.view)
-                    .progress
+                lock(&view.shared.view)
+                    .live
+                    .block(0)
                     .write(
                         &mut bytes,
                         tmt_cli_style::Terminal {
@@ -845,6 +910,9 @@ mod presentation_tests {
         }
     }
 
+    const PTY_ROWS: u16 = 30;
+    const PTY_COLS: u16 = 80;
+
     fn pty_child_output(mode: &str, env: &[(&str, &str)], use_pty: bool) -> Vec<u8> {
         use std::io::Read;
         use std::process::{Command, Stdio};
@@ -855,11 +923,15 @@ mod presentation_tests {
                 "--exact",
                 "native_progress::presentation_tests::cursor_pty_child_fixture",
                 "--nocapture",
+                "-q",
             ])
             .env("TMT_TEST_CURSOR_MODE", mode)
             .env_remove("NO_COLOR")
             .env_remove("CLICOLOR")
             .env_remove("CLICOLOR_FORCE")
+            // The fixture's only terminal is this private PTY; no tmux is involved.
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
             .env("TERM", "xterm-256color")
             .stdin(Stdio::null())
             .stderr(Stdio::null());
@@ -871,7 +943,13 @@ mod presentation_tests {
             assert!(output.status.success());
             return output.stdout;
         }
-        let pty = nix::pty::openpty(None, None).unwrap();
+        let size = nix::pty::Winsize {
+            ws_row: PTY_ROWS,
+            ws_col: PTY_COLS,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        let pty = nix::pty::openpty(Some(&size), None).unwrap();
         let slave_stdout = Stdio::from(pty.slave);
         let mut child = command.stdout(slave_stdout).spawn().unwrap();
         // Drop slave in parent so master sees EOF once child exits.
@@ -915,6 +993,32 @@ mod presentation_tests {
                     progress.failed();
                 }
             }
+            "note" => {
+                drop(progress);
+                let screen = Screen::new(Interaction::detect(false));
+                let mut ops = screen.product("Upgrading", Product::Ops);
+                let mut digest = screen.product("Upgrading", Product::Digest);
+                ops.observe(ProgressEvent::Verifying);
+                digest.observe(ProgressEvent::Verifying);
+                std::thread::sleep(Duration::from_millis(250));
+                screen.note("warning: printed while both blocks run");
+                std::thread::sleep(Duration::from_millis(250));
+                ops.settled(false);
+                digest.settled(true);
+            }
+            "close" => {
+                drop(progress);
+                let screen = Screen::new(Interaction::detect(false));
+                let mut ops = screen.product("Upgrading", Product::Ops);
+                ops.observe(ProgressEvent::Verifying);
+                std::thread::sleep(Duration::from_millis(250));
+                // The run ends with the block still running: closing the screen
+                // stops every redraw before anything else prints.
+                drop(ops);
+                drop(screen);
+                println!("printed after the screen closed");
+                std::thread::sleep(Duration::from_millis(250));
+            }
             other => panic!("unknown mode {other}"),
         }
     }
@@ -927,7 +1031,7 @@ mod presentation_tests {
         tmt_cli_style::progress::show_cursor(&mut show).unwrap();
         let contains =
             |haystack: &[u8], needle: &[u8]| haystack.windows(needle.len()).any(|w| w == needle);
-        for mode in ["success", "failure", "panic", "interrupt"] {
+        for mode in ["success", "failure", "panic", "interrupt", "note", "close"] {
             let bytes = pty_child_output(mode, &[], true);
             assert!(
                 contains(&bytes, &hide),
@@ -949,6 +1053,15 @@ mod presentation_tests {
                 last_show > last_hide,
                 "mode={mode} must restore cursor after hiding"
             );
+            // Autowrap is off only inside a frame and always comes back.
+            let last_off = bytes.windows(5).rposition(|w| w == b"\x1b[?7l").unwrap();
+            let last_on = bytes.windows(5).rposition(|w| w == b"\x1b[?7h").unwrap();
+            assert!(last_on > last_off, "mode={mode} must restore autowrap");
+            assert_eq!(
+                bytes.windows(5).filter(|w| *w == b"\x1b[?7l").count(),
+                bytes.windows(5).filter(|w| *w == b"\x1b[?7h").count(),
+                "mode={mode} pairs every autowrap change"
+            );
         }
         for (mode, env, use_pty) in [
             ("no_color", &[("NO_COLOR", "1")][..], true),
@@ -960,6 +1073,66 @@ mod presentation_tests {
                 !contains(&bytes, &hide) && !contains(&bytes, &show),
                 "mode={mode} must not emit cursor sequences"
             );
+            // NO_COLOR still replaces its rows in place; it only never animates.
+            if mode != "no_color" {
+                assert!(
+                    !contains(&bytes, b"\x1b[?7l") && !contains(&bytes, b"\x1b[?2026h"),
+                    "mode={mode} must not emit frame sequences"
+                );
+            }
         }
+    }
+
+    fn screen_rows(bytes: &[u8]) -> Vec<String> {
+        let mut parser = vt100::Parser::new(PTY_ROWS, PTY_COLS, 0);
+        parser.process(bytes);
+        assert!(!parser.screen().hide_cursor(), "the caret is shown again");
+        parser
+            .screen()
+            .contents()
+            .lines()
+            .map(|row| row.trim_end().to_owned())
+            .collect()
+    }
+
+    fn row_of(rows: &[String], text: &str) -> usize {
+        let at = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.trim() == text)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        assert_eq!(at.len(), 1, "{text} shows once:\n{}", rows.join("\n"));
+        at[0]
+    }
+
+    #[test]
+    fn output_during_progress_prints_above_every_running_block_through_the_screen() {
+        let rows = screen_rows(&pty_child_output("note", &[], true));
+        let note = row_of(&rows, "warning: printed while both blocks run");
+        let ops = row_of(&rows, "Upgrading ops");
+        let digest = row_of(&rows, "Upgrading digest");
+        assert_eq!((ops, digest), (note + 1, note + 5), "{}", rows.join("\n"));
+        assert!(rows[ops + 3].contains("release and bundled skills ready"));
+        assert!(rows[digest + 3].contains("installed; skills need attention"));
+    }
+
+    #[test]
+    fn a_closed_screen_never_redraws_over_later_output() {
+        let bytes = pty_child_output("close", &[], true);
+        let rows = screen_rows(&bytes);
+        let ops = row_of(&rows, "Upgrading ops");
+        assert_eq!(
+            row_of(&rows, "printed after the screen closed"),
+            ops + 4,
+            "{}",
+            rows.join("\n")
+        );
+        let text = b"printed after the screen closed";
+        let after = bytes.windows(text.len()).position(|w| w == text).unwrap();
+        assert!(
+            !bytes[after..].windows(2).any(|w| w == b"\x1b["),
+            "nothing draws after the screen closed"
+        );
     }
 }
