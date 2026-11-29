@@ -11,6 +11,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"github.com/tmt-ninja/tmt/go/internal/vt100"
 )
 
 const memberClientLimit = 16
@@ -46,6 +47,7 @@ type memberService struct {
 	member  *memberProcess
 	state   memberState
 	size    ptyprotocol.Size
+	screen  *vt100.Parser
 	active  *memberClient
 	clients map[*memberClient]struct{}
 }
@@ -97,6 +99,7 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 		member:  m,
 		state:   memberState{panePID: uint32(m.child.Process.Pid)},
 		size:    size,
+		screen:  vt100.New(size.Rows, size.Cols),
 		clients: make(map[*memberClient]struct{}, memberClientLimit),
 	}
 	var pending []byte
@@ -123,6 +126,9 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 				return err
 			}
 		case frame := <-liveOutput:
+			if frame.Tag == ptyprotocol.ServerOutput {
+				service.screen.Feed(frame.Data)
+			}
 			if frame.Tag == ptyprotocol.ServerExited {
 				service.state.ended = &frame.Exit
 				pending = nil
@@ -268,9 +274,13 @@ func (s *memberService) queue(client *memberClient, frame ptyprotocol.ServerMess
 		_ = client.peer.socket.Close()
 		return
 	}
-	client.queue = append(client.queue, memberWrite{data: data})
-	client.backlog += len(data)
-	client.flush()
+	client.enqueue(data)
+}
+
+func (c *memberClient) enqueue(data []byte) {
+	c.queue = append(c.queue, memberWrite{data: data})
+	c.backlog += len(data)
+	c.flush()
 }
 
 func (s *memberService) broadcast(frame ptyprotocol.ServerMessage) {
@@ -283,6 +293,7 @@ func (s *memberService) resize(size ptyprotocol.Size) {
 	if s.size != size {
 		_ = sys.ResizePTY(s.member.master, size.Cols, size.Rows)
 		s.size = size
+		s.screen.Screen().Resize(size.Rows, size.Cols)
 		s.broadcast(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerResized, Size: size})
 	}
 }
@@ -294,11 +305,7 @@ func (s *memberService) handle(request memberRequest, pending *[]byte) {
 	}
 	switch message.Tag {
 	case ptyprotocol.ClientControl:
-		reply, handled := s.state.bindingControl(*message.Control)
-		if !handled {
-			// NOT PORTED (#6938) GO2-15: Remaining launch and terminal controls.
-			reply = ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyError, Text: "terminal control unavailable"}
-		}
+		reply := s.control(*message.Control, pending)
 		s.queue(client, ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerControl, Control: &reply})
 	case ptyprotocol.ClientResize:
 		client.resized, client.size, s.active = true, message.Size, client
@@ -315,22 +322,14 @@ func (s *memberService) handle(request memberRequest, pending *[]byte) {
 	case ptyprotocol.ClientTakeSole:
 		for other := range s.clients {
 			if other != client {
-				delete(s.clients, other)
-				if s.active == other {
-					s.active = nil
-				}
-				// Keep only the write already in flight, then report eviction.
-				frame := ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerEvicted, Eviction: ptyprotocol.EvictionTakenOver}
-				other.queue = []memberWrite{{data: frame.Encode(), final: true}}
-				other.flush()
+				s.evict(other, ptyprotocol.EvictionTakenOver)
 			}
 		}
 		if client.resized {
 			s.active = client
 			s.resize(client.size)
 		}
-	// NOT PORTED (#6938) GO2-19: Snapshot requires the native screen emulator.
 	case ptyprotocol.ClientSnapshot:
-		_ = client.peer.socket.Close()
+		s.snapshot(client)
 	}
 }

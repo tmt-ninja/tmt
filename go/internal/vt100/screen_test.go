@@ -24,6 +24,11 @@ func TestNativeScreenState(t *testing.T) {
 
 func screenState(t *testing.T, input string) string {
 	t.Helper()
+	return describeScreen(parseScreen(t, input))
+}
+
+func parseScreen(t *testing.T, input string) *Screen {
+	t.Helper()
 	fields := strings.Fields(input)
 	dimension := func(raw string) uint16 {
 		t.Helper()
@@ -45,7 +50,7 @@ func screenState(t *testing.T, input string) string {
 		}
 		parser.Feed(data)
 	}
-	return describeScreen(parser.Screen())
+	return parser.Screen()
 }
 
 func describeScreen(s *Screen) string {
