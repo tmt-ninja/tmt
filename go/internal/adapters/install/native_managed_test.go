@@ -177,10 +177,26 @@ func buildNativeManagedFixture(t *testing.T, executable, version string) {
 
 func runNativeManagedFixture(t *testing.T, executable string, args ...string) ports.Bounded {
 	t.Helper()
+	result := invokeNativeManagedFixture(t, executable, "", args...)
+	if result.ExitCode != 0 || len(result.Stderr) != 0 {
+		t.Fatalf("Go fixture %v: status %d, %s %s", args, result.ExitCode, result.Stdout, result.Stderr)
+	}
+	return result
+}
+
+func invokeNativeManagedFixture(t *testing.T, executable, data string, args ...string) ports.Bounded {
+	t.Helper()
 	scratch := t.TempDir()
+	if data == "" {
+		data = filepath.Join(scratch, flavor.Binary)
+	}
+	native := filepath.Join(scratch, "native")
+	if flavor.NativeCompatible {
+		native = data
+	}
 	env := []string{
 		"HOME=" + scratch, "TMUX_TMPDIR=" + scratch, "PATH=" + filepath.Dir(executable) + ":/usr/bin:/bin",
-		"TMT_HOME=" + filepath.Join(scratch, "native"), "TMT_GO_HOME=" + filepath.Join(scratch, "go"),
+		"TMT_HOME=" + native, "TMT_GO_HOME=" + data,
 		"XDG_CONFIG_HOME=" + filepath.Join(scratch, "config"), "XDG_DATA_HOME=" + filepath.Join(scratch, "data"),
 		"XDG_STATE_HOME=" + filepath.Join(scratch, "state"), "XDG_CACHE_HOME=" + filepath.Join(scratch, "cache"),
 		"HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1",
@@ -188,7 +204,7 @@ func runNativeManagedFixture(t *testing.T, executable string, args ...string) po
 	result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
 		Path: executable, Args: args, Dir: scratch, Env: env, Timeout: 8 * time.Second, MaxOut: 16 << 10,
 	})
-	if err != nil || result.ExitCode != 0 || len(result.Stderr) != 0 {
+	if err != nil || result.Truncated {
 		t.Fatalf("Go fixture %v: status %d, %s %s (%v)", args, result.ExitCode, result.Stdout, result.Stderr, err)
 	}
 	return result

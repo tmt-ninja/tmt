@@ -130,7 +130,7 @@ func checkNativeLauncher(prefix string) error {
 	}
 	launcher := filepath.Join(bin, flavor.Binary)
 	target, err := os.Readlink(launcher)
-	if err == nil && target == filepath.Join("..", "lib", flavor.Binary, "current", flavor.Binary) {
+	if err == nil && target == nativeManagedLinkTarget() {
 		return nil
 	}
 	if errors.Is(err, fs.ErrNotExist) {
@@ -235,4 +235,8 @@ func nativeInstallDigest(value string) bool {
 	}
 	_, err := hex.DecodeString(value)
 	return err == nil
+}
+
+func nativeManagedLinkTarget() string {
+	return filepath.Join("..", "lib", flavor.Binary, "current", flavor.Binary)
 }

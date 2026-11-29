@@ -166,4 +166,78 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 	if _, err := activateNativeRelease(t.Context(), current, selection, evidence, candidate, nil); err == nil {
 		t.Fatal("superseded release could activate again")
 	}
+	proveNativeUninstall(t, prefix, launcher, namespace, newExecutable, native, nativeBytes)
+}
+
+func proveNativeUninstall(t *testing.T, prefix, launcher, namespace, loose, neighbor string, nativeBytes []byte) {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), flavor.Binary)
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const contents = "private TMT state"
+	state := filepath.Join(root, "owned-state")
+	if err := os.WriteFile(state, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(neighbor, filepath.Join(root, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(prefix, "bin", "tmux-team")
+	expected := []string{launcher, namespace}
+	if flavor.NativeCompatible {
+		if err := os.Symlink(nativeManagedLinkTarget(), alias); err != nil {
+			t.Fatal(err)
+		}
+		expected = []string{launcher, alias, namespace}
+	}
+	denied := invokeNativeManagedFixture(t, launcher, root, "uninstall", "--json")
+	if denied.ExitCode != 1 || !bytes.Contains(denied.Stdout, []byte("UNINSTALL_CONSENT_REQUIRED")) || len(denied.Stderr) != 0 {
+		t.Fatalf("unconsented uninstall = %d: %s %s", denied.ExitCode, denied.Stdout, denied.Stderr)
+	}
+	if _, err := ReadNativeInstallation(launcher); err != nil {
+		t.Fatalf("declined uninstall changed release: %v", err)
+	}
+	finish := func(result []byte, want []string, deleted bool) {
+		t.Helper()
+		var report struct {
+			Removed []string
+			Kept    []NativeUninstallKeep
+			Data    struct {
+				Path    string
+				Deleted bool
+			}
+		}
+		if err := json.Unmarshal(result, &report); err != nil || !reflect.DeepEqual(report.Removed, want) ||
+			report.Kept == nil || len(report.Kept) != 0 || report.Data.Path != root || report.Data.Deleted != deleted {
+			t.Fatalf("uninstall report = %s (%v), want removed %v and deleted=%t", result, err, want, deleted)
+		}
+	}
+	defaultResult := invokeNativeManagedFixture(t, launcher, root, "uninstall", "--yes", "--json")
+	if defaultResult.ExitCode != 0 || len(defaultResult.Stderr) != 0 {
+		t.Fatalf("default uninstall = %d: %s %s", defaultResult.ExitCode, defaultResult.Stdout, defaultResult.Stderr)
+	}
+	finish(defaultResult.Stdout, expected, false)
+	for _, absent := range expected {
+		if _, err := os.Lstat(absent); !os.IsNotExist(err) {
+			t.Fatalf("removed path %s still exists: %v", absent, err)
+		}
+	}
+	if retained, err := os.ReadFile(state); err != nil || string(retained) != contents {
+		t.Fatalf("default uninstall changed data: %q (%v)", retained, err)
+	}
+	if target, err := os.Readlink(filepath.Join(root, "outside")); err != nil || target != neighbor {
+		t.Fatalf("default uninstall changed data inventory: %q (%v)", target, err)
+	}
+	purge := invokeNativeManagedFixture(t, loose, root, "uninstall", "--prefix", prefix, "--purge", "--yes", "--json")
+	if purge.ExitCode != 0 || len(purge.Stderr) != 0 {
+		t.Fatalf("purge = %d: %s %s", purge.ExitCode, purge.Stdout, purge.Stderr)
+	}
+	finish(purge.Stdout, []string{root}, true)
+	if _, err := os.Lstat(root); !os.IsNotExist(err) {
+		t.Fatalf("purge left selected data root: %v", err)
+	}
+	if outside, err := os.ReadFile(neighbor); err != nil || !bytes.Equal(outside, nativeBytes) {
+		t.Fatalf("uninstall or purge changed the native neighbor: %v", err)
+	}
 }

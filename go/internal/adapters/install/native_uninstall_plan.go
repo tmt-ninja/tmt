@@ -33,6 +33,13 @@ type NativeUninstallPlan struct {
 	prefix       string
 	installation *NativeInstallation
 	dataInfo     fs.FileInfo
+	dataTarget   string
+	launchers    []nativeUninstallLauncher
+}
+
+type nativeUninstallLauncher struct {
+	name string
+	info fs.FileInfo
 }
 
 func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home.Root, purge bool) (NativeUninstallPlan, error) {
@@ -64,7 +71,6 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 	}
 	plan.prefix = absolute
 
-	launcher := filepath.Join(absolute, "bin", flavor.Binary)
 	namespace := filepath.Join(absolute, "lib", flavor.Binary)
 	managed, managedErr := ReadNativeInstallation(filepath.Join(namespace, "current", flavor.Binary))
 	if managedErr == nil {
@@ -72,23 +78,34 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 			return plan, errors.New("The uninstall prefix does not own the selected managed release.")
 		}
 		plan.installation = &managed
-		if _, err := os.Lstat(launcher); err == nil {
-			plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: managed.Launcher(), Kind: "command"})
-		} else if !errors.Is(err, fs.ErrNotExist) {
+	} else if _, err := os.Lstat(namespace); err == nil {
+		return plan, managedErr
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return plan, err
+	}
+	names := []string{flavor.Binary}
+	if flavor.NativeCompatible {
+		names = append(names, "tmux-team")
+	}
+	for _, name := range names {
+		path := filepath.Join(absolute, "bin", name)
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
 			return plan, err
 		}
+		target, _ := os.Readlink(path)
+		if plan.installation != nil && target == nativeManagedLinkTarget() {
+			plan.launchers = append(plan.launchers, nativeUninstallLauncher{name: name, info: info})
+			plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: path, Kind: "command"})
+		} else {
+			plan.Kept = append(plan.Kept, NativeUninstallKeep{Path: path, Reason: "it is not TMT's command"})
+		}
+	}
+	if plan.installation != nil {
 		plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: managed.root, Kind: "files"})
-	} else {
-		if _, err := os.Lstat(namespace); err == nil {
-			return plan, managedErr
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return plan, err
-		}
-		if _, err := os.Lstat(launcher); err == nil {
-			plan.Kept = append(plan.Kept, NativeUninstallKeep{Path: launcher, Reason: "it is not TMT's command"})
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return plan, err
-		}
 	}
 
 	info, err := os.Lstat(root.Dir)
@@ -102,9 +119,6 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 	if !purge {
 		return plan, nil
 	}
-	if flavor.NativeCompatible {
-		return plan, errors.New("Data purge for the native-compatible installation is unavailable.")
-	}
 	if !info.IsDir() || filepath.Base(root.Dir) != flavor.Binary {
 		return plan, fmt.Errorf("%s is not TMT's data directory; it was not deleted.", root.Dir)
 	}
@@ -115,7 +129,7 @@ func PlanNativeUninstall(executable, requestedPrefix, userHome string, root home
 	if plan.installation != nil && (pathContains(actualData, plan.installation.root) || pathContains(plan.installation.root, actualData)) {
 		return plan, errors.New("The data directory overlaps the managed release.")
 	}
-	plan.dataInfo = info
+	plan.dataInfo, plan.dataTarget = info, actualData
 	plan.Entries = append(plan.Entries, NativeUninstallEntry{Path: root.Dir, Kind: "data"})
 	return plan, nil
 }

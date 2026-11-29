@@ -81,25 +81,11 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 		return NativeActivation{}, err
 	}
 	defer directory.Close()
-	lock, err := sys.OpenEntryNoFollow(directory, "install.lock", os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := openNativeInstallLock(directory)
 	if err != nil {
 		return NativeActivation{}, err
 	}
 	defer lock.Close()
-	lockInfo, err := lock.Stat()
-	if err != nil {
-		return NativeActivation{}, err
-	}
-	if !lockInfo.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(lockInfo) {
-		return NativeActivation{}, errors.New("Publication lock is not a regular file owned by the current user.")
-	}
-	held, err := sys.TryLockExclusive(lock)
-	if err != nil {
-		return NativeActivation{}, err
-	}
-	if !held {
-		return NativeActivation{}, errors.New("Cannot acquire publication lock; another installer may be running.")
-	}
 	if err := confirmNativeCurrent(current); err != nil {
 		return NativeActivation{}, err
 	}
@@ -250,4 +236,27 @@ func syncNativeDirectory(root *os.Root, name string) error {
 	}
 	defer directory.Close()
 	return directory.Sync()
+}
+
+func openNativeInstallLock(directory *os.File) (*os.File, error) {
+	lock, err := sys.OpenEntryNoFollow(directory, "install.lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := lock.Stat()
+	if err == nil && (!info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info)) {
+		err = errors.New("Publication lock is not a regular file owned by the current user.")
+	}
+	if err == nil {
+		held, lockErr := sys.TryLockExclusive(lock)
+		err = lockErr
+		if err == nil && !held {
+			err = errors.New("Cannot acquire publication lock; another installer may be running.")
+		}
+	}
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return lock, nil
 }

@@ -1185,8 +1185,15 @@ both runtimes after receiving sync was added.
   Uninstall planning maps the native command/files/data rows and
   `plan_current_product_removal`. Private fixtures admit the verified Go
   namespace and its launcher, keep a foreign command byte-identical, and
-  require the isolated purge root to be a real directory with the exact
-  flavor name. Uninstall consent and publication remain open.
+  require the purge root to be a real directory with the exact flavor name.
+  The CLI maps native consent, default data preservation and the
+  `uninstall_json_bytes` and command/files labeling assertions. Private
+  executions through both flavors prove that refusal leaves the release
+  runnable, ordinary uninstall preserves data bytes and the purge root
+  rejects substitution and leaves an outside symlink target unchanged.
+  Native-compatible purge uses the native-selected root after explicit
+  approval. The isolated flavor uses its guarded Go root. Removal of
+  provider integrations and former native prefixes remains open.
   Explicit
   `install --dir` publishes the bundled guidance leaves and native
   `skill-installations.json` intent under a shared lock. Its private

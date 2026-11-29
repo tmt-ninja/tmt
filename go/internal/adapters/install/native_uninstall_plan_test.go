@@ -50,12 +50,6 @@ func TestNativeUninstallPlanRequiresExactPurgeRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan, err := PlanNativeUninstall(executable, prefix, t.TempDir(), data, true)
-	if flavor.NativeCompatible {
-		if err == nil || len(plan.Entries) != 0 {
-			t.Fatalf("native-compatible purge plan = %+v (%v)", plan, err)
-		}
-		return
-	}
 	if err != nil || len(plan.Entries) != 1 || plan.Entries[0] != (NativeUninstallEntry{Path: data.Dir, Kind: "data"}) {
 		t.Fatalf("exact purge plan = %+v (%v)", plan, err)
 	}
@@ -72,5 +66,37 @@ func TestNativeUninstallPlanRequiresExactPurgeRoot(t *testing.T) {
 	}
 	if _, err := os.Lstat(data.Dir); err != nil {
 		t.Fatalf("read-only purge plan changed data: %v", err)
+	}
+}
+
+func TestNativeUninstallApplyRefusesSwappedDataDirectory(t *testing.T) {
+	prefix := t.TempDir()
+	root := filepath.Join(t.TempDir(), flavor.Binary)
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanNativeUninstall(filepath.Join(prefix, "absent"), prefix, t.TempDir(), home.Root{Dir: root}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := root + "-retained"
+	if err := os.Rename(root, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(root, "foreign")
+	if err := os.WriteFile(foreign, []byte("foreign contents"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := plan.Apply(t.Context()); err == nil || result.Deleted || len(result.Removed) != 0 {
+		t.Fatalf("stale purge applied: %+v (%v)", result, err)
+	}
+	if data, err := os.ReadFile(foreign); err != nil || string(data) != "foreign contents" {
+		t.Fatalf("replacement directory changed: %q (%v)", data, err)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("planned directory changed: %v", err)
 	}
 }

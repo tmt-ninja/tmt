@@ -102,6 +102,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	switch invocation.path[0] {
 	case "install":
 		return publish(stdout, stderr, app.runInstallGuidance(ctx, root, invocation, stderr), invocation.json)
+	case "uninstall":
+		return app.runUninstall(ctx, invocation, root, userHome, stdout, stderr)
 	case "setup":
 		return publish(stdout, stderr, runSetupStatus(root, invocation), invocation.json)
 	case "mcp":
