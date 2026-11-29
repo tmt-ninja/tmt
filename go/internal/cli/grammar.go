@@ -270,12 +270,13 @@ func init() {
 		"__consumption-sample", "__native-compact-database",
 		"__native-install", "__native-refresh-integrations", "__native-refresh-skills",
 		"__native-rename-database", "__native-schema", "__native-upgrade-extensions",
-		"__pty-serve",
 	} {
 		grammar.children = append(grammar.children, commandSpec{name: name, hidden: true})
 	}
 	grammar.children = append(grammar.children,
 		commandSpec{name: "__flush", summary: "Internal finite hook queue flusher", hidden: true, operands: []operandSpec{required("log-id")}},
+		commandSpec{name: "__pty-serve", summary: "Internal built-in host member supervisor", hidden: true, trailing: true,
+			operands: []operandSpec{required("directory"), required("id"), required("cols"), required("rows"), required("program")}},
 		commandSpec{name: "__reply-notice-worker", summary: "Internal bounded reply notice worker", hidden: true, humanOnly: true, operands: []operandSpec{required("batch-id"), required("log-id")}},
 		commandSpec{name: "__request-observer", summary: "Internal bounded request timeout observer", hidden: true, humanOnly: true, operands: []operandSpec{required("request-id")}},
 		commandSpec{name: "__completion-script", summary: "Internal shell completion script", hidden: true, humanOnly: true, operands: []operandSpec{required("shell")}},

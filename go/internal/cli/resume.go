@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -36,8 +37,23 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return publish(stdout, stderr, app.runResumeForget(ctx, root, inv), false)
 	}
 	fail := func(report *output.Failure) int { return publish(stdout, stderr, report, false) }
+	builtin := inv.options["host"] == "pty"
+	var member *pty.MemberCallerEvidence
+	if builtin {
+		var failure *output.Failure
+		member, failure = app.ptyLaunchCaller(ctx, root)
+		if failure != nil {
+			return fail(failure)
+		}
+		if len(inv.operands) == 0 {
+			return fail(bindingFailure("IDENTITY_REQUIRED", "Specify the saved identity to resume in a built-in member.", 1))
+		}
+		if member == nil {
+			return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
+		}
+	}
 	for _, option := range []string{"move", "new", "driver", "save"} {
-		if inv.has(option) {
+		if inv.has(option) && !(builtin && option == "new") {
 			// NOT PORTED (CLI-01): Explicit resume mutations outside exact resume.
 			return fail(bindingUnavailable("resume --" + option))
 		}
@@ -46,7 +62,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		// NOT PORTED (CLI-23): Resuming with explicit channel overrides.
 		return fail(bindingUnavailable("resume --channel/--no-channel"))
 	}
-	if host := inv.options["host"]; host != "" && host != "tmux" {
+	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" {
 		// NOT PORTED (CLI-25): Resume in built-in or external hosts.
 		return fail(bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3))
 	}
@@ -62,7 +78,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return fail(failure)
 	}
 	var claim callerClaim
-	if selection.explicit != nil || selection.claim != (callerClaim{}) {
+	if member == nil && (selection.explicit != nil || selection.claim != (callerClaim{})) {
 		claim, failure = bindings.callerClaim(ctx)
 		if failure != nil {
 			return fail(failure)
@@ -88,7 +104,18 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		store = opened
 	}
 	bindings.store = store
-	snapshot, failure := bindings.reconcileResumeSnapshot(ctx, selection, claim, stderr)
+	if builtin && inv.has("new") {
+		return app.runFreshPTYResume(ctx, root, inv, bindings, selection, *member, closeStore, stdout, stderr)
+	}
+	var snapshot *core.ResumeSnapshot
+	if member == nil {
+		snapshot, failure = bindings.reconcileResumeSnapshot(ctx, selection, claim, stderr)
+	} else {
+		snapshot, failure = bindings.reconcileResumeAfterDestinationCheck(ctx, selection, stderr, func() bool {
+			fresh, err := pty.ObserveMemberCaller(ctx, root, member.PaneID, member.Socket, os.Getpid())
+			return err == nil && fresh != nil && fresh.Supervisor == member.Supervisor && fresh.Program == member.Program
+		})
+	}
 	if failure != nil {
 		return fail(failure)
 	}
@@ -109,7 +136,12 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return fail(failure)
 	}
 	plan.closeStore = closeStore
-	entry, failure := bindings.bindExactResume(ctx, claim, plan)
+	var entry bindingEntry
+	if member == nil {
+		entry, failure = bindings.bindExactResume(ctx, claim, plan)
+	} else {
+		entry, failure = bindings.bindPTY(ctx, root, *member, plan.binding)
+	}
 	if failure != nil {
 		return fail(resumeOutputFailure(failure))
 	}
@@ -248,6 +280,19 @@ func resolveResumeIdentity(tx ports.StoreTx, selection identitySelection) (*core
 // Reconciliation is its own transaction. Its diagnostics and effects survive
 // a later eligibility failure, and only the returned successor can launch.
 func (b bindingCLI) reconcileResumeSnapshot(ctx context.Context, selection identitySelection, claim callerClaim, stderr io.Writer) (*core.ResumeSnapshot, *output.Failure) {
+	return b.reconcileResumeAfterDestinationCheck(ctx, selection, stderr, func() bool {
+		if b.discover == nil {
+			return false
+		}
+		caller, err := b.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+		return err == nil && caller.Pane == claim.pane && caller.Server.PID == claim.serverPID &&
+			(claim.process.PID == 0 || caller.Process == claim.process && claim.matchesServer(caller.Server))
+	})
+}
+
+func (b bindingCLI) reconcileResumeAfterDestinationCheck(ctx context.Context, selection identitySelection,
+	stderr io.Writer, verified func() bool,
+) (*core.ResumeSnapshot, *output.Failure) {
 	snapshot, failure := readResumeSnapshot(ctx, b.store, selection, true)
 	if failure != nil {
 		return nil, failure
@@ -260,20 +305,14 @@ func (b bindingCLI) reconcileResumeSnapshot(ctx context.Context, selection ident
 			}
 		}
 	}
-	// Never let a syntactically valid but stale destination claim trigger
-	// global cleanup. A marker-free pane can still be the launch destination.
-	if b.discover == nil {
-		return nil, callerPaneMissing()
-	}
-	caller, err := b.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
-	if err != nil || caller.Pane != claim.pane || caller.Server.PID != claim.serverPID ||
-		claim.process.PID != 0 && (caller.Process != claim.process || !claim.matchesServer(caller.Server)) {
+	// Never let a stale destination claim trigger global cleanup.
+	if !verified() {
 		return nil, callerPaneMissing()
 	}
 
 	var purged []core.PurgedResumeSession
 	var successor *core.ResumeSnapshot
-	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
+	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
 		var err error
 		successor, purged, err = tx.Bindings().ReconcileResume(snapshot)
 		return err
@@ -433,7 +472,7 @@ func preflightResume(ctx context.Context, observe func(context.Context, int) (ru
 	}
 	pid := binding.Session.Runtime.PID
 	var observed runtime.Observation
-	if observe != nil && pid > 0 && pid <= math.MaxInt32 && binding.Server.Host == "tmux" {
+	if observe != nil && pid > 0 && pid <= math.MaxInt32 && (binding.Server.Host == "tmux" || binding.Server.Host == "pty") {
 		expected := runtime.Incarnation{PID: int(pid), Start: binding.Session.Runtime.StartIdentity}
 		var err error
 		observed, err = observe(ctx, expected.PID)

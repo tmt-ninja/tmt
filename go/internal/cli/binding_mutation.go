@@ -23,14 +23,15 @@ import (
 const bindingLeaseMs = 10_000
 
 type bindingSelection struct {
-	name       core.ValidatedName
-	id         core.IdentityID
-	save       bool
-	autoNamed  bool
-	renameAuto bool
-	resume     *core.ResumeSnapshot
-	resumePlan core.ResumePlan
-	frozen     *tmux.PaneSnapshot
+	name        core.ValidatedName
+	id          core.IdentityID
+	save        bool
+	autoNamed   bool
+	renameAuto  bool
+	resume      *core.ResumeSnapshot
+	freshResume *core.ResumeSnapshot
+	resumePlan  core.ResumePlan
+	frozen      *tmux.PaneSnapshot
 }
 
 func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Report {
@@ -188,20 +189,32 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			return bindingEntry{}, bindingUnverified()
 		}
 	}
+	target := core.Binding{
+		ID: core.BindingID(talkUUID()), Server: probe.Server, PaneID: pane.ID, PanePID: pane.PID,
+		PaneIncarnation: pane.Incarnation,
+	}
+	identity, reservation, failure := b.reserveBinding(ctx, selected, existing, target)
+	if failure != nil {
+		return bindingEntry{}, failure
+	}
+	return b.publishBinding(ctx, *identity, reservation, existing.binding, selected)
+}
+
+func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelection, existing bindingEntry,
+	target core.Binding,
+) (*core.Identity, core.BindingReservation, *output.Failure) {
+	key := core.EndpointKey{Host: target.Server.Host, ServerID: target.Server.ID, PaneID: target.PaneID}
 	publisher, err := b.process(ctx, os.Getpid())
 	if err != nil || publisher.State != runtime.Alive || !publisher.Incarnation.Valid() {
-		return bindingEntry{}, bindingUnverified()
+		return nil, core.BindingReservation{}, bindingUnverified()
 	}
 	now := b.now()
 	expires, ok := core.CheckedDeadline(now, bindingLeaseMs)
 	if !ok {
-		return bindingEntry{}, bindingUnverified()
+		return nil, core.BindingReservation{}, bindingUnverified()
 	}
 	reservation := core.BindingReservation{
-		Target: core.Binding{
-			ID: core.BindingID(talkUUID()), Server: probe.Server, PaneID: pane.ID, PanePID: pane.PID,
-			PaneIncarnation: pane.Incarnation,
-		},
+		Target:      target,
 		Publisher:   core.ProcessIncarnation{PID: uint64(publisher.Incarnation.PID), StartIdentity: publisher.Incarnation.Start},
 		CreatedAtMs: now, ExpiresAtMs: expires,
 	}
@@ -210,7 +223,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	}
 	var identity *core.Identity
 	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
-		if err := verifyBindingResume(tx, selected.resume, selected.resumePlan); err != nil {
+		if err := verifyBindingLaunchSelection(tx, selected); err != nil {
 			return err
 		}
 		current, err := readBindingSelection(tx, selected)
@@ -268,9 +281,23 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		return nil
 	})
 	if err != nil {
-		return bindingEntry{}, bindingRejected(err)
+		return nil, core.BindingReservation{}, bindingRejected(err)
 	}
-	return b.publishBinding(ctx, *identity, reservation, existing.binding, selected.resume, selected.resumePlan)
+	return identity, reservation, nil
+}
+
+func verifyBindingLaunchSelection(tx ports.StoreTx, selected bindingSelection) error {
+	if selected.freshResume == nil {
+		return verifyBindingResume(tx, selected.resume, selected.resumePlan)
+	}
+	current, err := tx.Bindings().ReadResume(selected.freshResume.Identity.ID)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(current, selected.freshResume) {
+		return resumeConflict()
+	}
+	return nil
 }
 
 func verifyBindingResume(tx ports.StoreTx, expected *core.ResumeSnapshot, plan core.ResumePlan) error {
@@ -305,7 +332,7 @@ func sameBindingEntryForCLI(a, b bindingEntry) bool {
 	return reflect.DeepEqual(a.identity, b.identity) && reflect.DeepEqual(a.binding, b.binding)
 }
 
-func (b bindingCLI) publishBinding(ctx context.Context, identity core.Identity, reservation core.BindingReservation, old *core.Binding, resume *core.ResumeSnapshot, plan core.ResumePlan) (bindingEntry, *output.Failure) {
+func (b bindingCLI) publishBinding(ctx context.Context, identity core.Identity, reservation core.BindingReservation, old *core.Binding, selected bindingSelection) (bindingEntry, *output.Failure) {
 	target := reservation.Target
 	published, err := b.host.PublishBinding(ctx, target, identity)
 	if err != nil || !published {
@@ -319,9 +346,19 @@ func (b bindingCLI) publishBinding(ctx context.Context, identity core.Identity, 
 		b.compensateBinding(ctx, reservation, identity, true)
 		return bindingEntry{}, bindingUnverified()
 	}
+	result, failure := b.activatePublishedBinding(ctx, identity, reservation, old, selected)
+	if failure != nil {
+		b.compensateBinding(ctx, reservation, identity, true)
+	}
+	return result, failure
+}
+
+func (b bindingCLI) activatePublishedBinding(ctx context.Context, identity core.Identity, reservation core.BindingReservation,
+	old *core.Binding, selected bindingSelection,
+) (bindingEntry, *output.Failure) {
 	var result bindingEntry
-	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
-		if err := verifyBindingResume(tx, resume, plan); err != nil {
+	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
+		if err := verifyBindingLaunchSelection(tx, selected); err != nil {
 			return err
 		}
 		fresh, err := tx.Identities().FindByID(identity.ID)
@@ -342,7 +379,6 @@ func (b bindingCLI) publishBinding(ctx context.Context, identity core.Identity, 
 		return nil
 	})
 	if err != nil {
-		b.compensateBinding(ctx, reservation, identity, true)
 		return bindingEntry{}, bindingRejected(err)
 	}
 	return result, nil

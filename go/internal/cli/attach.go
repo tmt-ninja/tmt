@@ -31,6 +31,13 @@ func (app application) runAttach(ctx context.Context, root home.Root, inv invoca
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
+	return app.attachEntry(ctx, root, entry, inv.has("detach-others"), out, stdout, stderr)
+}
+
+func (app application) attachEntry(ctx context.Context, root home.Root, entry bindingEntry, detachOthers bool,
+	out *os.File, stdout, stderr io.Writer,
+) int {
+	diagnostics, _ := stderr.(*os.File)
 	connection, err := pty.OpenTerminal(ctx, root, *entry.identity, *entry.binding)
 	if err != nil {
 		failure := bindingFailure("RECONCILIATION_FAILED", "Could not verify the member for attachment. No pane input occurred.", 1)
@@ -38,7 +45,7 @@ func (app application) runAttach(ctx context.Context, root home.Root, inv invoca
 	}
 	defer connection.Close()
 	diagnosticStyle := clistyle.DiagnosticTerminal(diagnostics, nil)
-	end, err := connection.AttachWithResizeNotice(ctx, app.stdin, out, inv.has("detach-others"), func(notice pty.AttachResizeNotice) error {
+	end, err := connection.AttachWithResizeNotice(ctx, app.stdin, out, detachOthers, func(notice pty.AttachResizeNotice) error {
 		return writeAttachResizeNotice(stderr, diagnosticStyle, notice)
 	})
 	name := string(entry.identity.Name)

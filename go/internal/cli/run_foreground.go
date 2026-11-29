@@ -18,8 +18,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -35,15 +37,29 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	entry bindingEntry, plan runPlan, stdout, stderr io.Writer,
 ) int {
 	app.store = store
-	if entry.binding == nil || entry.identity == nil || app.tmux == nil {
+	if entry.binding == nil || entry.identity == nil {
 		return publish(stdout, stderr, bindingUnverified(), false)
 	}
-	client, err := app.tmux()
-	if err != nil {
-		return publish(stdout, stderr, bindingUnverified(), false)
+	builtin := entry.binding.Server.Host == "pty"
+	var runner ports.Process = process.Runner{}
+	var probeBinding func(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	if builtin {
+		probeBinding = func(ctx context.Context, _ ports.PaneRef) (core.EndpointProbe, error) {
+			return observePTYBinding(ctx, root, *entry.binding)
+		}
+	} else {
+		if app.tmux == nil {
+			return publish(stdout, stderr, bindingUnverified(), false)
+		}
+		client, err := app.tmux()
+		if err != nil {
+			return publish(stdout, stderr, bindingUnverified(), false)
+		}
+		runner, probeBinding = client.Process, client.ProbeBinding
 	}
+	app.caller.probe = probeBinding
 	pane := ports.PaneRef{Server: entry.binding.Server.Socket, PaneID: entry.binding.PaneID}
-	probe, err := client.ProbeBinding(ctx, pane)
+	probe, err := probeBinding(ctx, pane)
 	if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe); err != nil || state != core.BindingActive {
 		return publish(stdout, stderr, bindingUnverified(), false)
 	}
@@ -64,9 +80,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	var claudeLease *channel.ClaudeLease
 	var foreground core.ProcessIncarnation
 	var processSpawned, processReaped, launchStoreClosed bool
-	observer := runtime.Observer{Process: client.Process}
+	observer := runtime.Observer{Process: runner}
 	if plan.codexChannel != nil {
-		lease, err = enrollCodexLaunch(ctx, client.Process, root, entry, probe, intent, *plan.codexChannel)
+		lease, err = enrollCodexLaunch(ctx, runner, root, entry, probe, intent, *plan.codexChannel)
 		if err != nil {
 			return publish(stdout, stderr, channelLaunchFailure(err), false)
 		}
@@ -88,7 +104,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		}
 	}
 	if plan.claudeChannel {
-		claudeLease, err = enrollClaudeLaunch(ctx, client.Process, root, entry, probe, intent, command)
+		claudeLease, err = enrollClaudeLaunch(ctx, runner, root, entry, probe, intent, command)
 		if err != nil {
 			return publish(stdout, stderr, channelLaunchFailure(err), false)
 		}
@@ -218,7 +234,7 @@ observeLaunch:
 	}
 	cancel()
 	tick.Stop()
-	if (lease != nil || claudeLease != nil) && admitted != nil {
+	if (lease != nil || claudeLease != nil || builtin) && admitted != nil {
 		if plan.closeStore != nil {
 			err = plan.closeStore()
 			launchStoreClosed = true
@@ -226,14 +242,21 @@ observeLaunch:
 		if lease != nil && err == nil {
 			ready, stop := context.WithTimeout(ctx, 5*time.Second)
 			var fresh core.EndpointProbe
-			fresh, err = client.ProbeBinding(ready, pane)
+			fresh, err = probeBinding(ready, pane)
 			if err == nil {
 				err = lease.ForegroundAdmitted(ready, *entry.identity, *admitted, fresh)
 			}
 			stop()
 		}
 		if err != nil {
-			_ = warn(stderr, "could not finish message-channel admission; inspect before retrying")
+			_ = warn(stderr, "could not finish launch admission; inspect before retrying")
+		}
+		if builtin && err == nil {
+			if err := pty.ConfirmMemberLaunch(ctx, root, *admitted, *entry.identity); err != nil {
+				_ = warn(stderr, "the agent was launched, but its background readiness receipt failed")
+			} else {
+				_, _ = workspace.CaptureBuiltinEvent(ctx, root)
+			}
 		}
 	}
 	if !waitDone {

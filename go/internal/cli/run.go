@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -44,8 +45,8 @@ func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *
 			return runPlan{}, bindingFailure("CHANNEL_DISABLED", "Message channels require experimental.channel=true.", 1)
 		}
 	}
-	if host := inv.options["host"]; host != "" && host != "tmux" {
-		// NOT PORTED (CLI-25): Built-in and external launch hosts.
+	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" {
+		// NOT PORTED (CLI-25): External launch hosts.
 		return runPlan{}, bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3)
 	}
 	if len(inv.operands) < 2 {
@@ -109,6 +110,17 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if inv.has("resume") {
 		return app.runResume(ctx, root, inv, stdout, stderr)
 	}
+	var member *pty.MemberCallerEvidence
+	if inv.options["host"] == "pty" && len(inv.operands) >= 2 {
+		var failure *output.Failure
+		member, failure = app.ptyLaunchCaller(ctx, root)
+		if failure != nil {
+			return publish(stdout, stderr, failure, false)
+		}
+		if member == nil {
+			return app.startPTYLaunch(ctx, root, inv, false, inv.operands[0], stdout, stderr)
+		}
+	}
 	plan, failure := prepareRun(ctx, root, inv)
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
@@ -122,9 +134,12 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	}
 
 	bindings := newBindingCLI(app.store, app.caller.lookup)
-	claim, failure := bindings.callerClaim(ctx)
-	if failure != nil {
-		return publish(stdout, stderr, failure, false)
+	var claim callerClaim
+	if member == nil {
+		claim, failure = bindings.callerClaim(ctx)
+		if failure != nil {
+			return publish(stdout, stderr, failure, false)
+		}
 	}
 	store := app.store
 	if store == nil {
@@ -143,7 +158,12 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		store = opened
 	}
 	bindings.store = store
-	entry, failure := bindings.bind(ctx, claim.pane, claim, plan.binding)
+	var entry bindingEntry
+	if member == nil {
+		entry, failure = bindings.bind(ctx, claim.pane, claim, plan.binding)
+	} else {
+		entry, failure = bindings.bindPTY(ctx, root, *member, plan.binding)
+	}
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}

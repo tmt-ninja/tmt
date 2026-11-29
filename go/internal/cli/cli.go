@@ -192,6 +192,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			return app.serveClaudeChannel(ctx, root, invocation.operands, stdout)
 		}
 		return app.runChannelServer(ctx, root, invocation, stdout)
+	case "__pty-serve":
+		return runPTYServe(ctx, root, invocation, stdout, stderr)
 	case "__reply-notice-worker", "__request-observer":
 		return app.runNoticeWorker(ctx, root, invocation, stdout, stderr)
 	case "__flush":

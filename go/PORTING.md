@@ -938,7 +938,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Fresh Claude opt-in qualifies before binding, enrolls the hook-prepared command without claiming a session, and records the exact owned foreground before admission. Unacknowledged delivery settles uncertainty and observes the same durable request without paste or retry. The unchanged Claude receipt/durable reply and never-ready/no-paste cases passed on main Rust and nativecompat Go.
   - Exact Codex reaping accepts session changes from the admitted lifecycle writer, including Unknown/Ended, under the original owner and runtime fence. `TestReapedCodexSettlesExactLifecycleChanges` pins the refresh and refuses a superseding binding or incarnation.
 - [ ] `CLI-24` Implement `channel inspect` and `channel recover`.
-- [ ] `CLI-25` Launch through built-in and approved external hosts.
+- [ ] `CLI-25` Explicit built-in PTY launches compose confirmed member readiness
+  and exact saved-session or fresh re-entry. Native `run_command/pty.rs` argv,
+  known startup exits, and committed readiness map to
+  `TestPTYLaunchArgumentsMatchNativeReentry`,
+  `TestPTYStartReportsReentryFailureAndClosesPrivateSocket`, and
+  `TestPTYServeReentryConfirmsCommittedRuntime`. Approved external hosts and
+  built-in provider callback context remain open.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
 - [ ] `CLI-27` Launch arbitrary foreground programs and remaining managed drivers.
@@ -960,7 +966,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [ ] `CLI-44` Complete native launch templates for supported hosts.
 - [ ] `CLI-45` Match native `learn` quick start, guide bytes and reference topics once go-4 lands the assets.
 - [ ] `CLI-46` Complete `storage` with native maintenance guidance after retained-cleanup approval.
-- [ ] `CLI-47` Compose the internal PTY server worker. Channel, reply notice and bounded request observer entry points are wired.
+- [ ] `CLI-47` The ordinary hidden `__pty-serve` member worker accepts the
+  native re-entry argv and reports one owned readiness line. Extra-terminal
+  ownership operands remain open. Channel, reply notice and bounded request
+  observer entry points are wired.
 - [ ] `CLI-48` Compose internal managed-installation setup, refresh, upgrade and database maintenance commands.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.
 

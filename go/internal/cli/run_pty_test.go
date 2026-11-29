@@ -1,0 +1,275 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+func TestPTYServePreservesReentryArguments(t *testing.T) {
+	args := []string{"__pty-serve", "/private/root/pty", "pty_member", "80", "24",
+		"/absolute/tmt", "resume", "--host", "pty", "--new", "--", "-member"}
+	inv, failure := parse(args)
+	if failure != nil || !slices.Equal(inv.operands, args[1:]) {
+		t.Fatalf("operands = %q, failure = %v", inv.operands, failure)
+	}
+	for length := 1; length < 6; length++ {
+		if _, failure := parse(args[:length]); failure == nil {
+			t.Fatalf("accepted incomplete supervisor arguments %q", args[:length])
+		}
+	}
+}
+
+func TestPTYServeRefusesInvalidSizeBeforeStarting(t *testing.T) {
+	inv, failure := parse([]string{"__pty-serve", "/private/root/pty", "pty_member", "1001", "24", "/absolute/tmt"})
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	var stdout, stderr bytes.Buffer
+	status := runPTYServe(t.Context(), home.Root{Dir: "/private/root"}, inv, &stdout, &stderr)
+	if status != 2 || stdout.Len() != 0 || !bytes.Contains(stderr.Bytes(), []byte("A terminal is 1 to 1000 columns and rows")) {
+		t.Fatalf("status %d, stdout %q, stderr %q", status, &stdout, &stderr)
+	}
+}
+
+func TestPTYLaunchArgumentsMatchNativeReentry(t *testing.T) {
+	for _, tc := range []struct {
+		inv    invocation
+		resume bool
+		want   []string
+	}{
+		{
+			inv: invocation{operands: []string{"-member", "claude", "--setting", "x"},
+				options: map[string]string{"save": "", "effort": "high", "channel": ""}},
+			want: []string{"run", "--host", "pty", "--channel", "--save", "--effort", "high", "--", "-member", "claude", "--setting", "x"},
+		},
+		{
+			inv:    invocation{options: map[string]string{"no-channel": "", "move": "", "retry": "", "new": "", "driver": "codex", "model": "example"}},
+			resume: true,
+			want:   []string{"resume", "--host", "pty", "--no-channel", "--move", "--retry", "--new", "--driver", "codex", "--model", "example", "--", "-member"},
+		},
+	} {
+		if got := ptyLaunchArguments(tc.inv, tc.resume, "-member"); !slices.Equal(got, tc.want) {
+			t.Fatalf("arguments = %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
+	world, err := os.MkdirTemp("/tmp", "g3-pty-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(world) })
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	defer cancel()
+	bin := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt-go")
+	cmd := exec.CommandContext(ctx, bin, "run", "--host", "pty", "--", "Member", filepath.Join(world, "nonexistent"))
+	root := filepath.Join(world, "state")
+	cmd.Dir = world
+	cmd.Env = invoke.OverlayEnv(tmuxtest.GuardEnv(), []string{
+		"HOME=" + filepath.Join(world, "home"), flavor.EnvHome + "=" + root,
+		"TMT_PTY_PANE=", "TMT_PTY_SOCKET=",
+	})
+	data, err := cmd.CombinedOutput()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 1 ||
+		!strings.Contains(string(data), "The requested command ended during startup (exit status 1)") ||
+		!strings.Contains(string(data), "Could not find the requested executable") {
+		t.Fatalf("startup outcome: %v %s", err, data)
+	}
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		entries, err := os.ReadDir(filepath.Join(root, "pty"))
+		if err != nil {
+			return false, err
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".sock") || strings.HasSuffix(entry.Name(), ".startup.log") {
+				return false, nil
+			}
+		}
+		return true, nil
+	})
+}
+
+func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
+	for _, resume := range []string{"run", "resume", "new"} {
+		t.Run(resume, func(t *testing.T) {
+			verifyPTYReentry(t, resume)
+		})
+	}
+}
+
+func verifyPTYReentry(t *testing.T, launch string) {
+	t.Helper()
+	world, err := os.MkdirTemp("/tmp", "g3-pty-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(world) })
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	defer cancel()
+	bin, provider := filepath.Join(world, flavor.Binary), filepath.Join(world, "codex")
+	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, provider, "../../test/fixtures/fakeprovider")
+	root, err := home.Resolve(func(key string) (string, bool) {
+		if key == flavor.EnvHome {
+			return filepath.Join(world, "state"), true
+		}
+		return "", false
+	}, filepath.Join(world, "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
+	reentry := []string{"run", "--host", "pty", "--save", "--", "Member", provider}
+	if launch != "run" {
+		identity := privatePTYResumeIdentity(t, ctx, root, session)
+		reentry = []string{"resume", "--host", "pty"}
+		if launch == "new" {
+			reentry = append(reentry, "--new")
+		}
+		reentry = append(reentry, "--", string(identity))
+	}
+	const id = "pty_0123456789abcdef0123456789abcdef"
+	args := []string{"__pty-serve", filepath.Join(root.Dir, "pty"), id, "80", "24", bin}
+	cmd := exec.CommandContext(ctx, bin, append(args, reentry...)...)
+	cmd.Dir = world
+	cmd.Env = invoke.OverlayEnv(tmuxtest.GuardEnv(), []string{
+		"HOME=" + filepath.Join(world, "home"), flavor.EnvHome + "=" + root.Dir,
+		"PATH=" + world + ":/usr/bin:/bin",
+		"XDG_CONFIG_HOME=" + filepath.Join(world, "xdg"),
+		"CODEX_HOME=" + filepath.Join(world, "codex-home"),
+		"CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-home"),
+		"GEMINI_CLI_HOME=" + filepath.Join(world, "gemini-home"),
+		"TMT_EXECUTABLE=" + bin,
+	})
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var diagnostic bytes.Buffer
+	cmd.Stderr = &diagnostic
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := false
+	defer func() {
+		if !done {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	ready, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil || !strings.HasPrefix(ready, "ready ") {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		done = true
+		t.Fatalf("supervisor readiness %q: %v %s", ready, err, &diagnostic)
+	}
+	result, err := pty.AwaitMemberLaunch(ctx, root, id, uint64(cmd.Process.Pid))
+	if err != nil || result.Exited != nil || result.Marker == "" {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		done = true
+		t.Fatalf("launch result %+v: %v %s", result, err, &diagnostic)
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var entry bindingEntry
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		entry.identity, err = core.FindIdentityByName(tx.Identities(), "Member")
+		if err != nil || entry.identity == nil {
+			return err
+		}
+		entry.binding, err = tx.Bindings().FindByIdentity(entry.identity.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if entry.binding == nil || entry.binding.PaneID != id || entry.binding.Server.Host != "pty" ||
+		entry.binding.Session.RuntimeState != "running" || entry.binding.Session.Runtime == nil {
+		t.Fatalf("launch did not confirm an admitted binding: %+v", entry.binding)
+	}
+	boundSession := entry.binding.Session.ProviderSessionID
+	if launch == "resume" {
+		if boundSession == nil || *boundSession != session {
+			t.Fatalf("resume bound session %v, want %s", boundSession, session)
+		}
+	} else if boundSession != nil {
+		t.Fatalf("fresh run unexpectedly admitted session %s", *boundSession)
+	}
+	connection, err := pty.OpenTerminal(ctx, root, *entry.identity, *entry.binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = connection.Close()
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	done = true
+	observer := runtime.Observer{Process: process.Runner{}}
+	providerRuntime := entry.binding.Session.Runtime
+	expected := runtime.Incarnation{PID: int(providerRuntime.PID), Start: providerRuntime.StartIdentity}
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		observation, err := observer.Observe(ctx, expected.PID)
+		return observation.Match(expected) == runtime.Gone, err
+	})
+}
+
+func privatePTYResumeIdentity(t *testing.T, ctx context.Context, root home.Root, session string) core.IdentityID {
+	t.Helper()
+	const id core.IdentityID = "60000000-0000-4000-8000-000000000010"
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertErr := store.Write(ctx, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(core.Identity{ID: id, Name: "Member", CanonicalName: "member", Lifetime: core.LifetimeSaved}, 1000)
+	})
+	if err := errors.Join(insertErr, store.Close()); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO identity_session_preferences
+		(identity_id, preferred_harness, remembered_harness, runtime_mode, provider_session_id, channel)
+		VALUES (?, 'codex', 'codex', 'embedded', ?, 0)`, id, session)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -78,9 +79,9 @@ func newBindingCLI(store ports.Store, lookup func(string) (string, bool)) bindin
 	if client, err := newTmuxClient(); err == nil {
 		b.host = client
 		b.discover = client.DiscoverCaller
-		observer := runtime.Observer{Process: client.Process}
-		b.process, b.ancestry = observer.Observe, observer.InProcessTree
 	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	b.process, b.ancestry = observer.Observe, observer.InProcessTree
 	return b
 }
 
