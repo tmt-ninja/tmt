@@ -11,10 +11,11 @@ import (
 const launchTransitionEnded core.LaunchTransition = "ended"
 
 func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, error) {
-	// NOT PORTED (#6938, GO1-39): Turn and continuation callbacks.
 	shared := event.Mode == core.ResumeRuntimeShared
+	// CaptureStore owns terminal activities and their durable receipts.
+	turnStart := event.Kind == core.CodexHookTurnStarted
 	if (event.Mode != core.ResumeRuntimeEmbedded && !shared) ||
-		!codexLifecycleKind(event.Kind) ||
+		(!codexLifecycleKind(event.Kind) && !turnStart) || (turnStart && !validStart(event.Turn)) ||
 		!safeTime(event.ObservedAtMs) || !safeTime(event.Owner.PID) || !validStart(event.Owner.StartIdentity) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) || !validStart(event.Session) {
 		return false, nil
@@ -30,7 +31,7 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 	session := binding.Session
 	switch launch.status {
 	case "intent", "pending":
-		if shared || session.RuntimeState == "running" || session.Runtime != nil && *session.Runtime == event.Runtime ||
+		if shared || turnStart || session.RuntimeState == "running" || session.Runtime != nil && *session.Runtime == event.Runtime ||
 			event.ObservedAtMs >= launch.expires {
 			return false, nil
 		}
@@ -66,6 +67,9 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 	}
 	if launch.status != "admitted" {
 		return r.observePendingCodexHook(event, *launch)
+	}
+	if turnStart {
+		return r.observeCodexTurnStart(event, launch.digest)
 	}
 	return r.observeAdmittedCodexHook(event, *launch)
 }

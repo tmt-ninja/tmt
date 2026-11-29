@@ -502,3 +502,105 @@ func TestCodexHookSharedLeaseKeepsForegroundAndThread(t *testing.T) {
 		observeCodexFixture(t, store, event, false) // The lease cannot reopen a settled thread.
 	}
 }
+
+func TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence(t *testing.T) {
+	for _, mode := range []core.ResumeRuntimeMode{core.ResumeRuntimeEmbedded, core.ResumeRuntimeShared} {
+		t.Run(string(mode), func(t *testing.T) {
+			store, intent, event := codexHookFixture(t)
+			event.Mode = mode
+			createCodexHookIntent(t, store, intent)
+			turn := event
+			turn.Kind, turn.Turn = core.CodexHookTurnStarted, "turn-one"
+			observeCodexFixture(t, store, turn, false) // Provider activity cannot stage a launch.
+
+			var admitted *core.Binding
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				var err error
+				admission := ports.LaunchAdmission{Intent: intent, Runtime: event.Runtime, ObservedAtMs: 2800}
+				if mode == core.ResumeRuntimeShared {
+					admission.LeaseSession = event.Session
+				}
+				admitted, err = tx.Bindings().AdmitLaunch(admission)
+				return err
+			})
+			if admitted == nil {
+				t.Fatal("foreground admission failed")
+			}
+			turn.Expected, turn.ObservedAtMs = *admitted, 2850
+			observeCodexFixture(t, store, turn, false) // No remembered session yet.
+			event.Expected, event.ObservedAtMs = *admitted, 2850
+			observeCodexFixture(t, store, event, true)
+			started := resumeFixtureSnapshot(t, store, bindingOwnerID)
+			turn.Expected, turn.ObservedAtMs, turn.Model = *started.PriorBinding, 2860, "turn-model"
+
+			for _, mutate := range []func(*ports.CodexHookObservation){
+				func(o *ports.CodexHookObservation) { o.Turn = "" },
+				func(o *ports.CodexHookObservation) { o.Session = "stale-thread" },
+				func(o *ports.CodexHookObservation) { o.Runtime.StartIdentity = "stale-runtime" },
+				func(o *ports.CodexHookObservation) { o.Owner.StartIdentity = "stale-owner" },
+			} {
+				drifted := turn
+				mutate(&drifted)
+				observeCodexFixture(t, store, drifted, false)
+			}
+			observeCodexFixture(t, store, turn, true)
+			working := resumeFixtureSnapshot(t, store, bindingOwnerID)
+			workingState := readDriverState(working.Selected.State)
+			if workingState == nil || workingState.activity == nil || workingState.activity.State != "working" ||
+				!equalOptionalText(workingState.activity.Turn, &turn.Turn) || workingState.activity.LastActivityMs != 2860 ||
+				working.ResumeModel == nil || *working.ResumeModel != event.Model ||
+				!strings.Contains(working.Selected.State.JSON, `"model":"turn-model"`) ||
+				!reflect.DeepEqual(working.PriorBinding, started.PriorBinding) {
+				t.Fatalf("working state = %+v; binding = %+v", working.Selected, working.PriorBinding)
+			}
+			turn.ObservedAtMs++
+			observeCodexFixture(t, store, turn, false)
+			stale := turn
+			stale.Turn, stale.ObservedAtMs = "different-turn", 2859
+			observeCodexFixture(t, store, stale, false)
+
+			prepare := func(at uint64, continued, interrupted bool) *core.HookCaptureEvent {
+				t.Helper()
+				capture, err := store.PrepareHookCapture(t.Context(), ports.HookCapturePreparation{
+					Expected: turn.Expected, Owner: turn.Owner, Runtime: turn.Runtime, Driver: core.DriverCodex,
+					ProviderSession: turn.Session, Turn: &turn.Turn,
+					Continuation: continued, Interrupted: interrupted, ObservedAtMs: at,
+				})
+				if err != nil || capture == nil || capture.Capture == nil || capture.Capture.Batch == nil ||
+					capture.Capture.Provisional || capture.Capture.Admitted != core.HookCaptureCommitted {
+					t.Fatalf("prepared exact capture = %+v, %v", capture, err)
+				}
+				return capture
+			}
+			commit := func(capture *core.HookCaptureEvent) {
+				t.Helper()
+				receipt, err := store.CommitCapture(t.Context(), *capture)
+				if err != nil || receipt.Outcome != core.HookCaptureCommitted {
+					t.Fatalf("capture receipt = %+v, %v", receipt, err)
+				}
+			}
+			finished := prepare(2870, false, false)
+			commit(finished)
+			idle := resumeFixtureSnapshot(t, store, bindingOwnerID)
+			if state := readDriverState(idle.Selected.State); state == nil || state.activity == nil ||
+				state.activity.State != "idle" || state.activity.LastActivityMs != 2870 {
+				t.Fatalf("end activity state = %+v", idle.Selected.State)
+			}
+			commit(prepare(2880, true, false))
+
+			turn.Turn, turn.ObservedAtMs = "turn-two", 2890
+			observeCodexFixture(t, store, turn, true) // Both end paths advanced the fence.
+			var closed uint64
+			if err := store.db.QueryRowContext(t.Context(), "SELECT closed_ms FROM capture_batches WHERE id=?",
+				*finished.Capture.Batch).Scan(&closed); err != nil || closed != 2890 {
+				t.Fatalf("previous capture batch = %d, %v", closed, err)
+			}
+
+			interrupted := prepare(2900, false, true)
+			editResumeFixture(t, store, `UPDATE identity_session_preferences SET channel=1 WHERE identity_id=?`, bindingOwnerID)
+			commit(interrupted)
+			turn.Turn, turn.ObservedAtMs = "turn-three", 2910
+			observeCodexFixture(t, store, turn, false) // Capture did not bless the independent preference change.
+		})
+	}
+}

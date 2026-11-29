@@ -283,30 +283,44 @@ func recordCaptureIdle(r records, c *core.HookPendingCapture) (bool, error) {
 		(activity.State == "idle" && (!c.Continuation || c.NowMs <= activity.LastActivityMs)) {
 		return false, nil
 	}
-	activity.State, activity.SinceMs, activity.LastActivityMs = "idle", c.NowMs, c.NowMs
-	encoded, err := json.Marshal(activity)
-	if err != nil {
-		return false, err
-	}
-	document["activity"] = encoded
-	delete(document, "noStartupIdle")
-	if c.Model != nil && validHookModel(*c.Model) {
-		encoded, err = json.Marshal(struct {
-			Model        string `json:"model"`
-			ObservedAtMs uint64 `json:"observedAtMs"`
-		}{*c.Model, c.NowMs})
+	var owner *core.ProcessIncarnation
+	var fence string
+	if c.Provider == string(core.DriverCodex) {
+		owner, fence, err = codexCaptureFence(r, c)
 		if err != nil {
 			return false, err
 		}
-		document["observed"] = encoded
-		*version = max(*version, 5)
 	}
-	encoded, err = json.Marshal(document)
+	activity.State, activity.SinceMs, activity.LastActivityMs = "idle", c.NowMs, c.NowMs
+	if c.Model != nil {
+		if err := recordHookModel(document, *c.Model, c.NowMs); err != nil {
+			return false, err
+		}
+	}
+	encoded, next, err := activityDocument(document, activity)
 	if err != nil {
 		return false, err
 	}
-	_, err = r.exec("UPDATE identity_session_preferences SET driver_state=?,driver_state_version=? WHERE identity_id=?", string(encoded), *version, c.Identity)
+	_, err = r.exec("UPDATE identity_session_preferences SET driver_state=?,driver_state_version=? WHERE identity_id=?", encoded, next, c.Identity)
+	if err != nil || owner == nil {
+		return err == nil, err
+	}
+	err = refreshCodexActivityFence(r, c.Binding, *owner, fence)
 	return err == nil, err
+}
+
+func recordHookModel(document map[string]json.RawMessage, model string, now uint64) error {
+	if !validHookModel(model) {
+		return nil
+	}
+	value, err := json.Marshal(struct {
+		Model        string `json:"model"`
+		ObservedAtMs uint64 `json:"observedAtMs"`
+	}{model, now})
+	if err == nil {
+		document["observed"] = value
+	}
+	return err
 }
 
 func validHookModel(model string) bool {

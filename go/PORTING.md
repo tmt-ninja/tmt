@@ -313,7 +313,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestAdvisoryWakeRechecksHeldAndChangedRoom`. Advisory preserves attempt
     state and never creates a passthrough capture or acknowledges attention.
 
-- [ ] GO1-39: Codex lifecycle and turn persistence beyond the embedded start/resume/end slice.
+- [x] GO1-39: Codex lifecycle and correlated turn persistence.
   - Native `drivers/codex.rs::provider_end_then_start_turns_over_the_same_embedded_process`
     maps to `TestCodexHookAdmittedLifecycleKeepsExactKeyAndOwner`.
   - Native `session_learning.rs` stages the exact early hook and preserves an
@@ -329,7 +329,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     and `a_channel_start_sets_or_clears_the_observed_model` map to
     `TestCodexHookSharedLeaseKeepsForegroundAndThread` for the writer.
     The callback adapter owns the private lease's live server and generation proof.
-  - Correlated turn and continuation writes remain open.
+  - Native `binding/session/activity.rs::observe` and the
+    `StartedWithoutPrompt` and `Ended` boundaries in
+    `storage/consumption_history.rs` map to
+    `TestCodexCorrelatedTurnStartAndCaptureShareTheLaunchFence`.
+    Each admitted turn starts one batch. Capture owns Stop, Interrupt and
+    continuation settlement. Callback wiring is tracked in GO2-09, and
+    prompt inputs and usage sampling remain under GO1-11.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 

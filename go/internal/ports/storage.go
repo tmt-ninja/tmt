@@ -74,6 +74,7 @@ type LaunchActivityObservation struct {
 // CodexHookObservation carries external proof of the exact launch owner and
 // runtime. A shared observation carries the admitted foreground incarnation,
 // after the caller verifies the private channel lease and exact thread.
+// TurnStarted requires Turn. CaptureStore owns terminal turn events.
 // A false observation leaves storage unchanged; errors retain their cause.
 type CodexHookObservation struct {
 	Expected             core.Binding
