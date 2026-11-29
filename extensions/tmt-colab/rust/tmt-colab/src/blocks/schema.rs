@@ -55,6 +55,12 @@ pub fn keeps_prop(block_type: &str, name: &str, value: &Value) -> bool {
         .is_some_and(|(_, kind)| check_prop(kind, value).is_ok())
 }
 
+/// A prop value pages may still hold but no op may write (#6997): progress is counted from the
+/// page's to-dos alone, so a heading cannot be marked done by hand.
+pub fn retired_prop(block_type: &str, name: &str, value: &Value) -> bool {
+    block_type == "heading" && name == "progress" && value == "done"
+}
+
 pub fn rich(block_type: &str) -> bool {
     matches!(
         block_type,
@@ -78,7 +84,8 @@ fn schema(block_type: &str) -> &'static [(&'static str, Prop)] {
     match block_type {
         "paragraph" => &[("tone", Prop::Enum(&["default", "muted"]))],
         // `progress` overrides whether the heading's section counts as progress (#6619): absent is
-        // automatic, `done` marks it done by hand, `off` keeps it out of the count.
+        // automatic and `off` keeps it out of the count. `done`, the retired hand mark (#6997), is
+        // still read from older pages but counts for nothing, and no op can write it.
         "heading" => &[
             ("level", Prop::Int(2, 3)),
             ("progress", Prop::Enum(&["done", "off"])),

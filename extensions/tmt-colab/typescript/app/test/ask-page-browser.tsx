@@ -267,9 +267,10 @@ const OUTLINE_WORK: Record<number, Record<string, unknown>[]> = {
   ],
   2: [
     { type: 'todo', props: { checked: false }, text: { s: 'Decide the release', marks: [] } },
+    // Registered and unanswered (`questions` below): the answer, not the block, says it waits.
     {
       type: 'question',
-      props: { kind: 'short', state: 'waiting' },
+      props: { kind: 'short' },
       text: { s: 'Ship this week?', marks: [] },
     },
   ],
@@ -506,6 +507,14 @@ export async function mount(
     // Sections are progress (#6619): Overview done, Details (under it) in progress, Decisions
     // waiting on a person.
     ...(options.structuredOutline && {
+      questions: [
+        {
+          id: id(921),
+          title: 'Ship this week?',
+          state: 'open' as const,
+          attribution: { writerId: id(4), timeMs: 1 },
+        },
+      ],
       workFacts: {
         state: 'working' as const,
         known: true,
@@ -529,6 +538,7 @@ export async function mount(
             done: 0,
             total: 1,
             state: 'needs-you' as const,
+            questions: 1,
           },
         ],
       },

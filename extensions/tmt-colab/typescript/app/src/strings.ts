@@ -32,6 +32,9 @@ const waitingOnPr = 'Waiting on a PR';
 export const text = {
   pageOutline: 'Page outline',
   outline: 'Outline',
+  /** The outline panel's pin (#6997): a pinned panel stays open until it is unpinned. */
+  outlinePin: 'Pin outline',
+  outlineUnpin: 'Unpin outline',
   block: 'Block',
   metadata: {
     questions: 'Questions',
@@ -895,6 +898,10 @@ export const text = {
     count: (done: number, total: number) => `${done}/${total}`,
     summary: (done: number, total: number) => `${done}/${total} sections done`,
     outlineSummary: (done: number, total: number) => `${done}/${total} done`,
+    /** The outline's waiting questions (#6997): the panel's line and a section's chip. */
+    questionsWaiting: (count: number) =>
+      count === 1 ? '1 question waits on you' : `${count} questions wait on you`,
+    questionChip: (count: number) => `? ${count}`,
     summaryLabel: (done: number, total: number) =>
       `${done} of ${total} ${total === 1 ? 'section' : 'sections'} done`,
     stuck: (word: string, title: string) => `${word}: stuck at the section “${title}”.`,
@@ -908,7 +915,6 @@ export const text = {
       'not-started': 'Not started',
       unchecked: 'Not checked yet',
     },
-    markDone: 'Mark as done',
     notProgress: 'Not progress',
     automatic: 'Count automatically',
   },

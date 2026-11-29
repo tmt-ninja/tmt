@@ -29,6 +29,10 @@ export interface WorkFactView {
     | 'possibly-stalled'
     | 'discussing'
     | 'unknown';
+  /** On a page of blocks whose waiting questions alone make `state` needs-you, the state its own
+   * status shows instead (#6997): the outline marks the questions. `state` keeps them for the page
+   * list. */
+  ownState?: Exclude<WorkFactView['state'], 'needs-you'>;
   known: boolean;
   titleDiscovery?: {
     state: 'unconfigured' | 'unknown' | 'partial' | 'complete';
@@ -91,6 +95,7 @@ export async function readWorkFacts(
     ...(value && typeof value === 'object' && 'sectionsOmitted' in value
       ? ['sectionsOmitted']
       : []),
+    ...(value && typeof value === 'object' && 'ownState' in value ? ['ownState'] : []),
   ]);
   if ('sections' in value) sectionSummaries(value.sections);
   if ('sectionsOmitted' in value) requireValue(value.sectionsOmitted === true);
@@ -106,19 +111,24 @@ export async function readWorkFacts(
       Array.isArray(value.pulls) &&
       value.pulls.length <= 20,
   );
-  requireValue(
-    [
-      'done',
-      'blocked',
-      'needs-you',
-      'waiting-ci',
-      'waiting-release',
-      'working',
-      'possibly-stalled',
-      'discussing',
-      'unknown',
-    ].includes(value.state as string),
-  );
+  const states = [
+    'done',
+    'blocked',
+    'needs-you',
+    'waiting-ci',
+    'waiting-release',
+    'working',
+    'possibly-stalled',
+    'discussing',
+    'unknown',
+  ];
+  requireValue(states.includes(value.state as string));
+  if ('ownState' in value)
+    requireValue(
+      value.ownState !== 'needs-you' &&
+        value.ownState !== value.state &&
+        states.includes(value.ownState as string),
+    );
   if ('titleDiscovery' in value) {
     const title = value.titleDiscovery;
     exactKeys(title, ['state', 'number', 'explicitCount', 'ignored']);

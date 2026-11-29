@@ -71,25 +71,39 @@ for (const width of [1440, 1100, 800, 390])
       await expect((await openDetails(page)).locator('.page-status-headline')).toContainText(
         'PR #42 is open and its checks passed.',
       );
+      await page.keyboard.press('Escape');
+      // A waiting question alone makes the serve's state Needs you; the page's own status names the
+      // rest of its work, since the outline marks the question (#6997).
+      await page.evaluate(async () => {
+        const path = '/test/work-page-browser.tsx';
+        (await import(path)).mountWorkPage(true, 'work-fields', false, 'needs-you');
+      });
+      await expect(barStatus).toHaveAttribute('data-state', 'working');
+      await expect(barStatus.locator('.page-bar-status-label')).not.toHaveText(/Needs you/);
+      await expect((await openDetails(page)).locator('.page-status-headline')).not.toContainText(
+        'needs your attention',
+      );
+      await page.keyboard.press('Escape');
       await mount(page, 'work-fields');
     }
-    // Sections are progress (#6619), one line under each counted heading (#6953): a pill per to-do
-    // and the count, the state word added when the count does not say it.
+    // Sections are progress (#6619), one line under each counted heading (#6953): one continuous bar
+    // of its checked to-dos (#6997) and the count, the state word added when the count does not say
+    // it. A section waiting on its question keeps its real share.
     const sections = page.locator('.structured-section-heading');
     await expect(sections.locator('.structured-section-count')).toHaveText([
       '2/3',
       '0/1 · Needs you',
     ]);
-    const pills = (at: number) =>
+    const share = (at: number) =>
       sections
         .nth(at)
-        .locator('.tmt-ui-segments > span')
-        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-state')));
-    expect(await pills(0)).toEqual(['done', 'done', 'todo']);
-    expect(await pills(1)).toEqual(['waiting']);
-    await expect(sections.last().locator('.structured-section-count')).toHaveAttribute(
+        .locator('.tmt-ui-progress-bar > span')
+        .evaluate((node) => node.style.width);
+    expect(await share(0)).toBe('66.7%');
+    expect(await share(1)).toBe('0%');
+    await expect(sections.locator('.tmt-ui-segments')).toHaveCount(0);
+    await expect(sections.last().locator('.structured-section-count')).not.toHaveAttribute(
       'data-tone',
-      'waiting',
     );
     // The line sits under the heading, never beside it, so a heading that wraps keeps its width.
     const under = await sections.first().evaluate((node) => {

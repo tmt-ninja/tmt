@@ -15,10 +15,10 @@ const approvedGzipBytes = 27_134;
  * #5821: prose tables scroll under the compact width, 951 -> 999 bytes. Pending GUI approval with the
  * Linux CI measurement on its PR; no headroom. */
 const approvedEditorialGzipBytes = 999;
-/** Work home loads its own CSS. #6619's section state marks and segments plus #6613's
- * drag handle, Next line and rank badge, shared with the #6624 display tags, and #6953's small
- * segments for outline rows, measure at most 1,616 gzip bytes on macOS. */
-const approvedWorkGzipBytes = 1_616;
+/** Work home loads its own CSS. #6619's section state marks plus #6613's drag handle, Next line
+ * and rank badge, shared with the #6624 display tags, and #6997's continuous progress bar (which
+ * replaced #6619's and #6953's segments) measure at most 1,620 gzip bytes on macOS. */
+const approvedWorkGzipBytes = 1_620;
 
 const gzipped = (name: string) =>
   gzipSync(readFileSync(new URL(`../generated/${name}.css`, import.meta.url)), { level: 9 }).length;

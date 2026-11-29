@@ -80,8 +80,7 @@ export {
   BrowserEditorial,
   BrowserVisuallyHidden,
   BrowserCardMeter,
-  BrowserSegments,
-  type BrowserSegmentState,
+  BrowserProgressBar,
   BrowserOverview,
   BrowserChart,
 } from './design-components.js';

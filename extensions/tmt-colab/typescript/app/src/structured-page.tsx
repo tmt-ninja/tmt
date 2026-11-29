@@ -16,7 +16,7 @@ import {
   BrowserAction,
   BrowserIconAction,
   BrowserNotice,
-  BrowserSegments,
+  BrowserProgressBar,
 } from '@tmt/browser-ui/react';
 import { MessageSquare, Plus, TriangleAlert } from 'lucide-react';
 import {
@@ -1261,11 +1261,7 @@ function ActionsPopover({
                   onAction?.(id, block.id);
                 }}
               >
-                {id === 'progress-done'
-                  ? strings.sections.markDone
-                  : id === 'progress-off'
-                    ? strings.sections.notProgress
-                    : strings.sections.automatic}
+                {id === 'progress-off' ? strings.sections.notProgress : strings.sections.automatic}
               </BlockMenuItem>
             ))}
       </BlockMenu>
@@ -1880,12 +1876,12 @@ function Content({
       if (!section) return heading;
       const view = sectionProgress(section);
       // The section's progress is one line under the heading (#6953), never in its text or its
-      // editor: its pills, a to-do each, and its count.
+      // editor: one continuous bar of its checked to-dos (#6997) and its count.
       return (
         <div className="structured-section-heading" data-level={headingLevel(block)}>
           {heading}
           <div className="structured-section-progress" contentEditable={false}>
-            {view.pills.length > 0 && <BrowserSegments states={view.pills} />}
+            {section.total > 0 && <BrowserProgressBar share={view.share} tone={view.tone} />}
             <span className="structured-section-count" data-tone={view.tone}>
               {view.count}
             </span>

@@ -917,14 +917,15 @@ for (const width of [1440, 390])
       // Sections are progress (#6619): each counted heading has its mark and count, and the title
       // row counts done sections.
       await expect(toggle).toContainText('Outline · 1/3 done');
-      // One bar language (#6953): each counted row has its pills and its count, the word when it
-      // says more.
+      // Each counted row has one continuous bar and its count (#6997), the word for a screen reader
+      // when it says more; the waiting section keeps its real count beside its "? 1".
       await expect(outline.locator('.page-outline-section-count')).toHaveText([
         '3/4, In progress',
-        'Done',
-        'Needs you',
+        '2/2, Done',
+        '0/1, Needs you',
       ]);
-      await expect(outline.locator('.page-outline-list .tmt-ui-segments')).toHaveCount(3);
+      await expect(outline.locator('.page-outline-list .tmt-ui-progress-bar')).toHaveCount(3);
+      await expect(outline.locator('.page-outline-list .page-outline-questions')).toHaveCount(1);
       await expect(outline.locator('.page-outline-meter')).toBeVisible();
       expect(Math.abs(control.y - title.y)).toBeLessThanOrEqual(4);
       expect(control.x + control.width).toBeLessThanOrEqual(title.x);
@@ -933,12 +934,15 @@ for (const width of [1440, 390])
       const change = (block: number, props: Record<string, unknown>) =>
         run(page, 'setStructuredProps', { block, props });
       await change(901, { checked: true });
-      await expect(outline.locator('.page-outline-section-count').first()).toHaveText('Done');
+      // Progress is mechanical (#6997): every to-do checked says 4/4 and names Done in words.
+      await expect(outline.locator('.page-outline-section-count').first()).toHaveText('4/4, Done');
       await expect(toggle).toContainText('Outline · 2/3 done');
-      // A heading marked done by hand says Done, never 0/1 beside done pills.
+      // A heading an older page marked done by hand counts nothing (#6997): progress is counted.
       await change(105, { progress: 'done' });
-      await expect(outline.locator('.page-outline-section-count').last()).toHaveText('Done');
-      await expect(toggle).toContainText('Outline · 3/3 done');
+      await expect(outline.locator('.page-outline-section-count').last()).toHaveText(
+        '0/1, Needs you',
+      );
+      await expect(toggle).toContainText('Outline · 2/3 done');
       await change(901, { checked: false });
       await change(105, { progress: null });
       await expect(toggle).toContainText('Outline · 1/3 done');
@@ -989,8 +993,8 @@ for (const width of [1440, 390])
     if (width === 390) {
       await expect(toggle).toContainText('Details');
       // The phone bar shows the current section's progress (#6953): Details has both to-dos done.
-      await expect(toggle.locator('.page-outline-count')).toHaveText('Done');
-      await expect(toggle.locator('.page-outline-count .tmt-ui-segments > span')).toHaveCount(2);
+      await expect(toggle.locator('.page-outline-count')).toHaveText('2/2');
+      await expect(toggle.locator('.page-outline-count .tmt-ui-progress-bar')).toHaveCount(1);
       const heading = page
         .locator('.structured-page-stage')
         .getByRole('heading', { name: 'Details' });
@@ -1345,7 +1349,20 @@ for (const width of [1440, 390])
     if (width === 390) {
       await expect(page.locator('.tmt-ui-shell')).toHaveAttribute('data-rail', 'expanded');
       await expect(strip).toHaveCount(0);
-      await expect(outline.locator('.page-outline-toggle')).toBeVisible();
+      const phoneBar = outline.locator('.page-outline-toggle');
+      await expect(phoneBar).toBeVisible();
+      // The phone list marks the section waiting on its question (#6997), and so does the bar once
+      // the reader is in it.
+      if ((await phoneBar.getAttribute('aria-expanded')) === 'false') await phoneBar.click();
+      await expect(outline.locator('.page-outline-waiting')).toHaveText(/1 question waits on you/);
+      const decisions = outline.getByRole('button', { name: /^Decisions/ });
+      await expect(decisions.locator('.page-outline-questions')).toHaveText(/\? 1/);
+      await decisions.click();
+      await expect(phoneBar.locator('.page-outline-phone')).toHaveText('Decisions');
+      await expect(phoneBar.locator('.page-outline-count .page-outline-questions')).toContainText(
+        '? 1',
+      );
+      await expect(phoneBar.locator('.page-outline-count .tmt-ui-progress-bar')).toHaveCount(1);
       return;
     }
     await expect(page.locator('.tmt-ui-shell')).toHaveAttribute('data-rail', 'collapsed');
@@ -1357,7 +1374,8 @@ for (const width of [1440, 390])
     ).toBeHidden();
     await expect(strip).toHaveAttribute('aria-expanded', 'false');
     // Overview has three of four complete, Details is complete, and Decisions waits for a person:
-    // each bar fills to its share, the waiting one in its tone, under the page's done sections.
+    // each bar fills to its share under the page's done sections, and the waiting one keeps its real
+    // progress with a "?" beside it (#6997).
     await expect(strip.locator('.page-outline-strip-total')).toHaveText('1/3');
     const bars = strip.locator('.page-outline-bar');
     await expect(bars).toHaveCount(3);
@@ -1367,7 +1385,10 @@ for (const width of [1440, 390])
     expect(await share(0)).toBe('75%');
     await expect(bars.nth(1)).not.toHaveAttribute('data-tone');
     expect(await share(1)).toBe('100%');
-    await expect(bars.nth(2)).toHaveAttribute('data-tone', 'waiting');
+    await expect(bars.nth(2)).not.toHaveAttribute('data-tone');
+    expect(await share(2)).toBe('0%');
+    await expect(bars.nth(2).locator('.page-outline-ask')).toHaveText('?');
+    await expect(bars.nth(0).locator('.page-outline-ask')).toHaveCount(0);
     const stripBox = (await strip.boundingBox())!;
     expect(stripBox.x + stripBox.width).toBeGreaterThan(width - 60);
     // The page reads in a centred column, and the title starts where its text does.
@@ -1396,6 +1417,33 @@ for (const width of [1440, 390])
     expect((await float.boundingBox())!.x + (await float.boundingBox())!.width).toBeLessThanOrEqual(
       stripBox.x + 1,
     );
+    // W3 (#6997): the panel says how many questions wait, the waiting row carries "? 1" beside a
+    // continuous bar, and nothing is drawn as one segment per to-do.
+    await expect(float.locator('.page-outline-waiting')).toHaveText(/1 question waits on you/);
+    const decisionsRow = float.getByRole('button', { name: /^Decisions/ });
+    await expect(decisionsRow.locator('.page-outline-questions')).toContainText('? 1');
+    await expect(decisionsRow.locator('.tmt-ui-progress-bar')).toHaveCount(1);
+    await expect(float.locator('.tmt-ui-segments')).toHaveCount(0);
+    // One inset: the head, the meter and the rows' text start at one x, the current row's marker
+    // sits inside the panel, and the last row ends above a bottom pad.
+    const inset = await float.evaluate((panel) => {
+      const box = panel.getBoundingClientRect();
+      const x = (selector: string) => panel.querySelector(selector)!.getBoundingClientRect().left;
+      const current = panel.querySelector('.page-outline-list button[aria-current]')!;
+      const marker = getComputedStyle(current, '::before');
+      const rows = [...panel.querySelectorAll('.page-outline-list li')];
+      return {
+        head: x('.page-outline-float-title'),
+        meter: x('.page-outline-meter'),
+        row: x('.page-outline-list .page-outline-title'),
+        marker: current.getBoundingClientRect().left + parseFloat(marker.left) - box.left,
+        bottom: box.bottom - rows.at(-1)!.getBoundingClientRect().bottom,
+      };
+    });
+    expect(Math.abs(inset.head - inset.row)).toBeLessThanOrEqual(1);
+    expect(Math.abs(inset.meter - inset.row)).toBeLessThanOrEqual(1);
+    expect(inset.marker).toBeGreaterThanOrEqual(8);
+    expect(inset.bottom).toBeGreaterThanOrEqual(8);
     // Details, not the last heading: the page cannot scroll the last section up to the bar, so the
     // outline's scroll position never marks it (as in the expanded outline).
     await float.getByRole('button', { name: /^Details/ }).click();
@@ -1434,6 +1482,55 @@ for (const width of [1440, 390])
     await expect.poll(settled).toBe(true);
     await expect(bars.nth(2)).toHaveAttribute('data-current', '');
     await expect(bars.nth(1)).not.toHaveAttribute('data-current');
+    // The pin (#6997): its icon sits in the middle of its button; pinned, the panel stays open when
+    // the pointer leaves and when a row jumps, and the jump reaches its section.
+    await strip.hover();
+    const pinButton = float.getByRole('button', { name: 'Pin outline', exact: true });
+    const centred = await pinButton.evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      const icon = button.querySelector('svg')!.getBoundingClientRect();
+      return {
+        x: Math.abs(icon.left + icon.width / 2 - (box.left + box.width / 2)),
+        y: Math.abs(icon.top + icon.height / 2 - (box.top + box.height / 2)),
+      };
+    });
+    expect(centred.x).toBeLessThanOrEqual(0.5);
+    expect(centred.y).toBeLessThanOrEqual(0.5);
+    // Pinned reads as on at a glance (W3): the button fills, an inverted tile with a solid pin.
+    const paint = (button: typeof pinButton) =>
+      button.evaluate((node) => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--tmt-ui-color-text)';
+        node.append(probe);
+        const fill = getComputedStyle(probe).color;
+        probe.remove();
+        const css = getComputedStyle(node);
+        const glyph = getComputedStyle(node.querySelector('svg')!).fill;
+        return { filled: css.backgroundColor === fill, solid: glyph === css.color };
+      });
+    expect(await paint(pinButton)).toEqual({ filled: false, solid: false });
+    await pinButton.click();
+    const unpin = float.getByRole('button', { name: 'Unpin outline', exact: true });
+    await expect(unpin).toHaveAttribute('aria-pressed', 'true');
+    await expect(outline).toHaveAttribute('data-pinned', '');
+    await page.mouse.move(700, 450);
+    await expect(float).toBeVisible();
+    expect(await paint(unpin)).toEqual({ filled: true, solid: true });
+    await float.getByRole('button', { name: /^Overview/ }).click();
+    await expect(
+      page.locator('.structured-page-stage').getByRole('heading', { name: 'Overview' }),
+    ).toBeInViewport();
+    await expect(bars.nth(0)).toHaveAttribute('data-current', '');
+    await expect(float).toBeVisible();
+    await expect(strip).toHaveAttribute('aria-expanded', 'true');
+    // The pin is remembered for the next page.
+    await page.reload();
+    await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
+    await expect(outline.locator('.page-outline-float')).toBeVisible();
+    await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
+    await expect(outline).not.toHaveAttribute('data-pinned');
+    await page.mouse.move(700, 450);
+    await expect(float).toBeHidden();
     // Leaving closes the list, and keyboard focus opens it again. Escape returns to the strip.
     await strip.hover();
     await expect(float).toBeVisible();

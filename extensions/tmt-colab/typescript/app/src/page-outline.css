@@ -129,9 +129,6 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .page-outline-count [data-tone='waiting'] {
-    color: var(--tmt-ui-color-waiting);
-  }
   .page-outline-count [data-tone='blocked'] {
     color: var(--tmt-ui-color-blocked);
   }
@@ -140,8 +137,8 @@
   }
 }
 
-/* Sections are progress (#6619), drawn as one bar language (#6953): a row is its title, the section's
-   pills and its count; a section that needs the reader or is blocked says so in that tone. */
+/* Sections are progress (#6619): a row is its title, its waiting questions ("? N", #6997), the
+   section's continuous bar and its count; a blocked section says so in the blocked tone. */
 .page-outline-list button {
   display: flex;
   align-items: center;
@@ -164,9 +161,6 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.page-outline-section-count[data-tone='waiting'] {
-  color: var(--tmt-ui-color-waiting);
-}
 .page-outline-section-count[data-tone='blocked'] {
   color: var(--tmt-ui-color-blocked);
 }
@@ -188,8 +182,9 @@
 
 /* With the wide screen's side menu collapsed (#6833), the outline is a strip at the right edge: the
    page's done sections over a short bar per heading (#6953), filled to its section's share in ink, in
-   the waiting or blocked tone when the section waits on the reader or is blocked, a thin rule for a
-   plain heading, the section being read marked beside it. A pointer over it floats the whole list. */
+   the blocked tone when it is blocked, with a "?" beside it while it waits on the reader (#6997), a
+   thin rule for a plain heading, the section being read marked beside it. A pointer over it floats
+   the whole list; the panel's pin keeps it open (#6997). */
 .page-outline[data-strip] {
   align-items: flex-end;
   overflow: visible;
@@ -237,9 +232,6 @@
   height: 2px;
   background: var(--tmt-ui-surface-rule);
 }
-.page-outline-bar[data-tone='waiting'] {
-  background: var(--tmt-ui-color-waiting);
-}
 .page-outline-bar[data-tone='blocked'] {
   background: var(--tmt-ui-color-blocked);
 }
@@ -260,24 +252,122 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  width: 272px;
+  width: 288px;
   max-height: calc(100dvh - var(--page-bar-size) - 2 * var(--tmt-ui-space-l));
-  padding: var(--tmt-ui-space-s) var(--tmt-ui-space-s) var(--tmt-ui-space-s) 0;
+  /* One inset (#6997): the head, the meter, the waiting line and the rows start at the same x, the
+     current row's marker sits inside it, and the list scrolls inside the panel above a bottom pad. */
+  --page-outline-inset: var(--tmt-ui-space-s);
+  padding: var(--page-outline-inset);
+  overflow: hidden;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius);
   background: var(--tmt-ui-surface-sheet);
   box-shadow: var(--tmt-ui-shadow-overlay);
 }
+/* A pinned panel's pin is filled, an inverted tile with a solid pin (W3, #6997), so pinned reads
+   as on at a glance; its pressed state stays aria-pressed. */
+.page-outline-float-head .tmt-ui-icon-action-control[aria-pressed='true']:not(:disabled) {
+  border-color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-sheet);
+}
+.page-outline-float-head .tmt-ui-icon-action-control[aria-pressed='true']:not(:disabled) svg {
+  fill: currentColor;
+}
+/* Pinned, it stays beside the page as a plain panel. */
+.page-outline[data-pinned] .page-outline-float {
+  border-color: var(--tmt-ui-color-text);
+  box-shadow: none;
+}
 .page-outline-float-head {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: var(--tmt-ui-space-s);
-  margin: 0 0 var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
+  margin: 0 0 var(--tmt-ui-space-xs);
+  padding-inline-start: var(--page-outline-row-inset);
   font-weight: 600;
 }
-.page-outline-float .page-outline-list {
-  margin-top: 0;
+.page-outline-float-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--tmt-ui-space-s);
+  min-width: 0;
+}
+.page-outline-float {
+  --page-outline-row-inset: 10px;
 }
 .page-outline-float .page-outline-meter {
-  margin-inline-start: var(--tmt-ui-space-s);
+  height: 4px;
+  margin: 0 0 var(--tmt-ui-space-s) var(--page-outline-row-inset);
+  border-radius: var(--tmt-ui-radius-pill);
+}
+.page-outline-float .page-outline-list {
+  margin: 0;
+  border-inline-start: 0;
+}
+.page-outline-float .page-outline-list button {
+  position: relative;
+  padding: 6px var(--tmt-ui-space-xs) 6px var(--page-outline-row-inset);
+  border-inline-start: 0;
+  border-radius: var(--tmt-ui-radius-s);
+}
+.page-outline-float .page-outline-list [data-level='3'] button {
+  padding-inline-start: calc(var(--page-outline-row-inset) + 14px);
+}
+.page-outline-float .page-outline-list button[aria-current] {
+  background: var(--tmt-ui-surface-hover);
+}
+.page-outline-float .page-outline-list button[aria-current]::before {
+  position: absolute;
+  inset-block: 7px;
+  inset-inline-start: 2px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--tmt-ui-color-text);
+  content: '';
+}
+
+/* A section waiting on the reader (#6997): "?" beside its strip tick, "? N" on its row and the phone
+   bar, and the panel's line saying how many questions wait. */
+.page-outline-ask {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-waiting-soft);
+  color: var(--tmt-ui-color-waiting);
+  font: 700 10px / 1 var(--tmt-ui-font-body);
+}
+.page-outline-bar > .page-outline-ask {
+  position: absolute;
+  inset-inline-end: calc(100% + 11px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+.page-outline-questions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-waiting-soft);
+  color: var(--tmt-ui-color-waiting);
+  font: 600 var(--tmt-ui-caption-size) / 1 var(--tmt-ui-font-body);
+  white-space: nowrap;
+}
+.page-outline-waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  margin: 0 0 var(--tmt-ui-space-s);
+  /* The rows' text start: in the panel its inset, in the side list past the rule and row padding. */
+  padding-inline-start: var(--page-outline-row-inset, 15px);
+  color: var(--tmt-ui-color-waiting);
+  font: 500 var(--tmt-ui-caption-size) / 1.4 var(--tmt-ui-font-body);
 }

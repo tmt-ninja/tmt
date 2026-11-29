@@ -395,6 +395,8 @@ function markup(value: unknown) {
 
 const SCHEMA: Record<string, Record<string, Prop>> = {
   paragraph: { tone: choice('default', 'muted') },
+  // `done` is the retired hand mark (#6997): older pages may hold it, it counts for nothing, and the
+  // serve refuses an op that writes it.
   heading: { level: int(2, 3), progress: choice('done', 'off') },
   list: { style: choice('bullet', 'number'), indent },
   todo: {

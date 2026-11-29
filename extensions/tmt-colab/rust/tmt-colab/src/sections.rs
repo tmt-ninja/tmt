@@ -28,12 +28,15 @@ pub struct Section {
     pub blocked: bool,
     /// The distinct pull requests the section links to.
     pub pulls: Vec<PullLink>,
-    /// The heading's manual setting: `done` or `off`.
-    pub manual: Option<&'static str>,
+    /// The heading's `progress: off` (#6619): the section stays out of the count.
+    pub excluded: bool,
 }
 
 /// The page's sections in document order, at most [`SECTIONS`], and whether more were left out.
-pub fn sections(blocks: Option<&Value>) -> (Vec<Section>, bool) {
+/// `waiting` holds the question blocks still waiting for an answer (#6997): a question block's
+/// answer lives in the page's discussion, never in its props, so the caller's pending answers
+/// decide it, as they do for an HTML page.
+pub fn sections(blocks: Option<&Value>, waiting: &BTreeSet<&str>) -> (Vec<Section>, bool) {
     let Some(all) = blocks.and_then(Value::as_object) else {
         return (Vec::new(), false);
     };
@@ -61,11 +64,8 @@ pub fn sections(blocks: Option<&Value>) -> (Vec<Section>, bool) {
                 open_questions: 0,
                 blocked: false,
                 pulls: Vec::new(),
-                manual: match block["props"]["progress"].as_str() {
-                    Some("done") => Some("done"),
-                    Some("off") => Some("off"),
-                    _ => None,
-                },
+                // A retired hand-marked `done` (#6997) counts as automatic.
+                excluded: block["props"]["progress"] == "off",
             });
             open.push(found.len() - 1);
             continue;
@@ -80,7 +80,7 @@ pub fn sections(blocks: Option<&Value>) -> (Vec<Section>, bool) {
                         section.done += 1;
                     }
                 }
-                Some("question") if block["props"]["state"] == "waiting" => {
+                Some("question") if waiting.contains(id) => {
                     section.open_questions += 1;
                 }
                 Some("callout") if block["props"]["tone"] == "blocked" => section.blocked = true,
@@ -122,7 +122,7 @@ pub fn html_sections(source: &str, open: &BTreeSet<&str>) -> (Vec<Section>, bool
                     open_questions: 0,
                     blocked: false,
                     pulls: Vec::new(),
-                    manual: None,
+                    excluded: false,
                 });
                 inside.push(found.len() - 1);
                 continue;
@@ -169,11 +169,7 @@ fn counted_sections(mut sections: Vec<Section>) -> (Vec<Section>, bool) {
 impl Section {
     /// Whether the section counts toward the page's progress.
     pub fn counted(&self) -> bool {
-        match self.manual {
-            Some("off") => false,
-            Some(_) => true,
-            None => self.total > 0 || !self.pulls.is_empty() || self.open_questions > 0,
-        }
+        !self.excluded && (self.total > 0 || !self.pulls.is_empty() || self.open_questions > 0)
     }
 
     /// The section's status with these pull request facts, one per link in [`Section::pulls`]
@@ -181,10 +177,6 @@ impl Section {
     pub fn state(&self, prs: Option<&[PullRequestFact]>, now_ms: u64) -> &'static str {
         if !self.counted() {
             return "none";
-        }
-        // A manual done wins; the count still shows the real numbers.
-        if self.manual == Some("done") {
-            return "done";
         }
         let prs = if self.pulls.is_empty() {
             Some(&[][..])
@@ -253,7 +245,8 @@ pub fn progress(sections: &[Section], now_ms: u64) -> Option<crate::page_state::
 }
 
 /// The counted sections as the owner list and the page's status read carry them: `{id, title,
-/// level, done, total, state, manual?}`, with `state` from `state_of`.
+/// level, done, total, state, questions?}`, with `state` from `state_of` and `questions` the
+/// question blocks still waiting (#6997), present only when there are some.
 pub fn summary(sections: &[Section], state_of: impl Fn(&Section) -> &'static str) -> Value {
     Value::Array(
         sections
@@ -264,8 +257,8 @@ pub fn summary(sections: &[Section], state_of: impl Fn(&Section) -> &'static str
                     "id": section.id, "title": section.title, "level": section.level,
                     "done": section.done, "total": section.total, "state": state_of(section),
                 });
-                if let Some(manual) = section.manual {
-                    row["manual"] = serde_json::json!(manual);
+                if section.open_questions > 0 {
+                    row["questions"] = serde_json::json!(section.open_questions);
                 }
                 row
             })
@@ -357,7 +350,7 @@ mod tests {
                 "Plain text.",
             ),
         ]);
-        let (found, omitted) = sections(Some(&blocks));
+        let (found, omitted) = sections(Some(&blocks), &BTreeSet::new());
         assert!(!omitted);
         let view: Vec<_> = found
             .iter()
@@ -431,7 +424,7 @@ mod tests {
                 "root",
                 "g",
                 json!({"type": "heading", "props": {"level": 2, "progress": "done"}}),
-                "Done by hand",
+                "Once marked by hand",
             ),
             ("c1", "root", "h", todo(false), ""),
             ("c2", "root", "i", todo(true), ""),
@@ -448,7 +441,7 @@ mod tests {
             ("f", "root", "n", heading(2), "All checked"),
             ("f1", "root", "o", todo(true), ""),
         ]);
-        let (found, _) = sections(Some(&blocks));
+        let (found, _) = sections(Some(&blocks), &BTreeSet::from(["a3", "b1"]));
         let states: Vec<_> = found
             .iter()
             .map(|s| (s.title.as_str(), s.folded_state(0)))
@@ -458,12 +451,12 @@ mod tests {
             [
                 ("Blocked", "blocked"),
                 ("Asks", "needs-you"),
-                ("Done by hand", "done"),
+                ("Once marked by hand", "working"),
                 ("Not started", "not-started"),
                 ("All checked", "done"),
             ]
         );
-        // The manual done keeps the real count visible.
+        // A retired hand-marked done (#6997) counts its to-dos like any other section.
         assert_eq!((found[2].done, found[2].total), (1, 2));
     }
 
@@ -552,14 +545,24 @@ mod tests {
     fn only_counted_headings_consume_projection_slots() {
         let mut blocks = serde_json::Map::new();
         for i in 0..SECTIONS + 2 {
-            blocks.insert(format!("h{i}"), json!({"type":"heading","parent":"root","pos":format!("{i:03}"), "props":{"level":2,"progress":if i==0 {"off"} else {"done"}}}));
+            let props = if i == 0 {
+                json!({"level":2,"progress":"off"})
+            } else {
+                json!({"level":2})
+            };
+            blocks.insert(
+                format!("h{i}"),
+                json!({"type":"heading","parent":"root","pos":format!("{i:03}a"), "props":props}),
+            );
+            blocks.insert(format!("t{i}"), json!({"type":"todo","parent":"root","pos":format!("{i:03}b"), "props":{"checked":false}}));
         }
-        let (rows, omitted) = sections(Some(&Value::Object(blocks.clone())));
+        let (rows, omitted) = sections(Some(&Value::Object(blocks.clone())), &BTreeSet::new());
         assert!(omitted);
         assert_eq!(rows.len(), SECTIONS);
         assert_eq!(rows.last().unwrap().id, format!("h{SECTIONS}"));
         blocks.remove(&format!("h{}", SECTIONS + 1));
-        assert!(!sections(Some(&Value::Object(blocks))).1);
+        blocks.remove(&format!("t{}", SECTIONS + 1));
+        assert!(!sections(Some(&Value::Object(blocks)), &BTreeSet::new()).1);
     }
 
     #[test]
@@ -587,7 +590,7 @@ mod tests {
                 (*id, *parent, pos.as_str(), block.clone(), text.as_str())
             })
             .collect();
-        let (found, omitted) = sections(Some(&page(&rows)));
+        let (found, omitted) = sections(Some(&page(&rows)), &BTreeSet::new());
         assert!(omitted);
         assert_eq!(found.len(), SECTIONS);
         assert_eq!(found[0].total, SECTIONS + 2);
@@ -601,7 +604,13 @@ mod tests {
             serde_json::from_str(include_str!("../../../contracts/vectors/sections-v1.json"))
                 .unwrap();
         for case in file["cases"].as_array().unwrap() {
-            let (found, omitted) = sections(Some(&case["blocks"]));
+            let waiting: BTreeSet<&str> = case["waiting"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            let (found, omitted) = sections(Some(&case["blocks"]), &waiting);
             let got: Vec<Value> = found
                 .iter()
                 .map(|section| {
@@ -610,8 +619,8 @@ mod tests {
                         "done": section.done, "total": section.total,
                         "state": section.folded_state(0),
                     });
-                    if let Some(manual) = section.manual {
-                        row["manual"] = json!(manual);
+                    if section.open_questions > 0 {
+                        row["questions"] = json!(section.open_questions);
                     }
                     row
                 })

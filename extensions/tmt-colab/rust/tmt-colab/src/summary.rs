@@ -301,17 +301,17 @@ fn fold_details(
     } else {
         Vec::new()
     };
+    // The questions still waiting are the pending answers, on a page of blocks as on an HTML page.
+    let open: std::collections::BTreeSet<&str> = pending
+        .iter()
+        .filter(|item| item.kind == "answer")
+        .map(|item| item.id.as_str())
+        .collect();
     let (sections, sections_omitted) = if !active {
         (Vec::new(), false)
     } else if folded.blocks.is_some() {
-        crate::sections::sections(folded.blocks.as_ref())
+        crate::sections::sections(folded.blocks.as_ref(), &open)
     } else {
-        // An HTML page: its questions still waiting are the pending answers.
-        let open = pending
-            .iter()
-            .filter(|item| item.kind == "answer")
-            .map(|item| item.id.as_str())
-            .collect();
         crate::sections::html_sections(&folded.source, &open)
     };
     let todo_items = todos

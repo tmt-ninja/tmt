@@ -3277,7 +3277,7 @@ back with it on `restore`.
 | Type          | Text  | Props (all optional unless noted)                                                                                                                              |
 | ------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `paragraph`   | rich  | `tone` `default\|muted`                                                                                                                                        |
-| `heading`     | rich  | `level` 2 or 3, `progress` `done\|off` (absent: its section counts automatically, #6619)                                                                       |
+| `heading`     | rich  | `level` 2 or 3, `progress` `off` (absent: its section counts automatically, #6619; a stored `done` counts nothing, #6997)                                      |
 | `list`        | rich  | `style` `bullet\|number`, `indent` 0-2                                                                                                                         |
 | `todo`        | rich  | `checked`, `assignee` (128 bytes), `due` (`YYYY-MM-DD`), `thread` (the comment thread whose Ask made it, #6474), `indent` 0-2                                  |
 | `table`       | none  | `label`, `columns` (at most 32 of `{id, name, width?, hideNarrow?}`; column IDs are stable), `header`, `density` `roomy\|compact`                              |
@@ -6789,9 +6789,13 @@ still be ranked and assigned there (#6688). When Remote's describe request names
 Colab's description claims Home with `homePage: "/work"`.
 
 The owner browser may POST `{pageId}` to `/api/work-facts` only while its owner sync connection
-for that page is open. The reply is `{pageId,known,pulls,state,activity,asOfMs,sections}`: `pulls` holds
+for that page is open. The reply is `{pageId,known,pulls,state,ownState?,activity,asOfMs,sections}`: `pulls` holds
 only admitted PR URLs and bounded derived facts, `activity` is a bounded local owner-agent observation
-or null, and `lastActivityAtMs` is the page's owner-local admitted activity time or null. A page
+or null, and `lastActivityAtMs` is the page's owner-local admitted activity time or null.
+`ownState` (#6997) is present only for a page of blocks whose waiting questions alone make `state`
+`needs-you`: it is the state computed without them, which the page's own status (its bar chip,
+details and band) shows, since its outline marks the questions. `state` keeps them, so the page
+list and Work home's Needs you still find the page; a to-do's facts carry no `ownState`. A page
 with no retained receipts or checkpoints in any epoch has no links or to-dos and is discussing;
 unavailable written pages remain unknown. Activity is read from `identities.status` for the admitted
 owner on page open, visibility, owner sync events and PR refresh, after comparing `changes.cursor`;
@@ -7053,12 +7057,15 @@ CLI's `ls`/`show`. A client treats it as untrusted text.
     `todosOmitted: true` instead of some of them. The times live in the owner's store
     (`work_observed`), so another device reads the same ones.
   - `sections` (#6619) lists the page's counted sections in document order, after the to-dos within
-    the same bound: `{id, title, level, done, total, state, manual?}`. A section is a heading and
+    the same bound: `{id, title, level, done, total, state, questions?}`. A section is a heading and
     what follows it up to the next heading of the same or a higher level, so a heading nests under
     the nearest heading of a lower level and its counts include its sub-sections'. It counts when it
     holds a to-do, a pull request link or a question still waiting, unless the heading's `progress`
-    prop is `off`; `done` counts it as done by hand while `done`/`total` keep the real to-do count.
-    `state` uses the page status vocabulary in its order (done; blocked, from a callout with
+    prop is `off`. Progress is counted, never marked (#6997): `done`/`total` are its checked and all
+    to-dos, and a `progress: done` stored by an earlier build is read and counts nothing. A question
+    block waits while its registered question has no answer (the page's pending answers; an open
+    page, its verified question states), never from the block's props; `questions` is how many wait
+    in the section, omitted at zero. `state` uses the page status vocabulary in its order (done; blocked, from a callout with
     `tone: blocked`; needs-you, from a waiting question; then what its pull requests say) and then
     the to-dos: `working` when some are checked, `not-started` when none are. The list's state is
     what the fold alone decides, else `unchecked`; the page's `/api/work-facts` reply carries the

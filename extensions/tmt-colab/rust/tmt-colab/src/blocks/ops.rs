@@ -211,7 +211,11 @@ impl Editing {
         self.require_parent(parent, block_type)?;
         let position = self.place(parent, &after_of(op)?, None)?;
         let props = op.get("props").cloned().unwrap_or_else(|| json!({}));
-        object(&props)?;
+        require(
+            !object(&props)?
+                .iter()
+                .any(|(name, value)| schema::retired_prop(block_type, name, value)),
+        )?;
         if block_type == "todo"
             && props
                 .get("due")
@@ -297,6 +301,10 @@ impl Editing {
         };
         require(!(set.is_empty() && unset.is_empty()))?;
         require(unset.iter().all(|k| !set.contains_key(*k)))?;
+        require(
+            !set.iter()
+                .any(|(name, value)| schema::retired_prop(&block_type, name, value)),
+        )?;
         let mut props = self.block(key)?["props"]
             .as_object()
             .cloned()

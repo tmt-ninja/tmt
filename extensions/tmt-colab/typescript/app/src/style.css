@@ -2920,8 +2920,8 @@ p.question-history,
   user-select: none;
 }
 
-/* Sections are progress (#6619): under a counted heading, one line of its pills and its count
-   (#6953), in the waiting or blocked tone when the section waits on the reader or is blocked. */
+/* Sections are progress (#6619): under a counted heading, one line of its continuous bar and its
+   count (#6997), in the blocked tone when the section is blocked. */
 .structured-section-progress {
   display: flex;
   align-items: center;
@@ -2931,9 +2931,6 @@ p.question-history,
   font-size: var(--tmt-ui-caption-size);
   font-variant-numeric: tabular-nums;
   user-select: none;
-}
-.structured-section-count[data-tone='waiting'] {
-  color: var(--tmt-ui-color-waiting);
 }
 .structured-section-count[data-tone='blocked'] {
   color: var(--tmt-ui-color-blocked);

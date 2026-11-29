@@ -3447,14 +3447,16 @@ it('a burst of admitted page observations coalesces details reads and rejects th
   const pageId = '10000000-0000-4000-8000-000000000001';
   const pending: ((response: Response) => void)[] = [];
   const fetch = vi.fn(() => new Promise<Response>((resolve) => pending.push(resolve)));
-  let facts = { known: false, state: 'unknown' };
+  let facts: Record<string, unknown> = { known: false, state: 'unknown' };
   let factReads = 0;
+  let factsFail = false;
   vi.stubGlobal('fetch', (input: URL | RequestInfo) => {
     if (!String(input).includes('/api/work-facts')) {
       expect(String(input)).toBe(`https://example.test/colab/api/pages/${pageId}/summary-details`);
       return fetch();
     }
     factReads++;
+    if (factsFail) return Promise.reject(new Error('offline'));
     return Promise.resolve(
       new Response(JSON.stringify({ pageId, ...facts, pulls: [], activity: null, asOfMs: 0 })),
     );
@@ -3522,6 +3524,14 @@ it('a burst of admitted page observations coalesces details reads and rejects th
     facts = { known: true, state: 'working' };
     view('settled');
     await vi.waitFor(() => expect(published.at(-1)!.workFacts?.state).toBe('working'));
+    // A failed read makes the page's own status unknown too (#6997): no older `ownState` stays.
+    facts = { known: true, state: 'needs-you', ownState: 'working' };
+    view('questions');
+    await vi.waitFor(() => expect(published.at(-1)!.workFacts?.ownState).toBe('working'));
+    factsFail = true;
+    view('offline');
+    await vi.waitFor(() => expect(published.at(-1)!.workFacts?.state).toBe('unknown'));
+    expect(published.at(-1)!.workFacts).not.toHaveProperty('ownState');
   } finally {
     unsubscribe();
     live.close();

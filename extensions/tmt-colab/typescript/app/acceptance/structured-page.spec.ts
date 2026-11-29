@@ -65,9 +65,9 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     insert('todo', 'One left');
     const waiting = insert('heading', 'Waiting section', { level: 2 }).blockIds[0];
     insert('todo', 'Follow up');
+    // Waiting because no one has answered it (#6997): nothing in its props says so.
     insert('question', 'Approve the release?', {
       kind: 'single',
-      state: 'waiting',
       choices: ['Approve', 'Revisit'],
       other: false,
     });
@@ -110,8 +110,8 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     await rail.getByRole('button', { name: 'Collapse side menu', exact: true }).press('Enter');
     await expect(rail.getByRole('button', { name: 'Expand side menu', exact: true })).toBeFocused();
     const strip = page.locator('.page-outline-strip');
-    // A short bar per heading, filled to its section's share (#6953): the waiting section in its
-    // tone, a plain heading a thin rule.
+    // A short bar per heading, filled to its section's share (#6953): the waiting section keeps its
+    // real share with a "?" beside it (#6997), a plain heading a thin rule.
     const bars = strip.locator('.page-outline-bar');
     await expect(bars).toHaveCount(5);
     const share = (at: number) =>
@@ -122,11 +122,23 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     await expect(bars.nth(2)).toHaveAttribute('data-plain', '');
     expect(parseFloat(await share(3))).toBeCloseTo(200 / 3, 3);
     await expect(bars.nth(3)).toHaveCSS('width', '20px');
-    await expect(bars.nth(4)).toHaveAttribute('data-tone', 'waiting');
+    await expect(bars.nth(4)).not.toHaveAttribute('data-tone');
+    expect(await share(4)).toBe('0%');
+    await expect(bars.nth(4).locator('.page-outline-ask')).toHaveText('?');
+    await expect(strip.locator('.page-outline-ask')).toHaveCount(1);
     await expect(bars.nth(4)).toBeVisible();
+    // The page's own status no longer says Needs you for a waiting question (#6997): the outline
+    // carries it, and the status names the rest of the page's work.
+    const status = page.locator('.tmt-ui-topbar:visible .page-bar-status');
+    await expect(status).toHaveAttribute('data-state', /^(?!needs-you$|unknown$|unchecked$).+/);
+    await expect(status).not.toContainText('Needs you');
     await strip.hover();
     const list = page.locator('.page-outline-float');
     await expect(list.getByRole('button', { name: /Complete/ })).toBeVisible();
+    await expect(list.locator('.page-outline-waiting')).toHaveText(/1 question waits on you/);
+    await expect(
+      list.getByRole('button', { name: /Waiting section/ }).locator('.page-outline-questions'),
+    ).toContainText('? 1');
     await page.mouse.move(600, 500);
     await expect(list).toBeHidden();
     await strip.focus();
@@ -4154,23 +4166,25 @@ for (const task of ['heading actions', 'annotation'] as const)
           .filter({ has: page.getByRole('heading', { name: 'Details', exact: true }) });
         await expect(heading).toBeFocused();
         await page.keyboard.press('Shift+F10');
-        await expect(page.getByRole('menuitem', { name: 'Mark as done' })).toBeVisible();
+        // Progress is counted from to-dos (#6997): a heading is never marked done by hand.
+        await expect(page.getByRole('menuitem', { name: 'Not progress' })).toBeVisible();
+        await expect(page.getByRole('menuitem', { name: 'Mark as done' })).toHaveCount(0);
         await page.keyboard.press('End');
         const menu = page.getByRole('menu', { name: 'Block actions' });
         for (
           let i = 0;
-          i < 20 && !(await menu.getAttribute('aria-activedescendant'))?.endsWith('progress-done');
+          i < 20 && !(await menu.getAttribute('aria-activedescendant'))?.endsWith('progress-off');
           i++
         )
           await page.keyboard.press('ArrowUp');
-        await expect(menu).toHaveAttribute('aria-activedescendant', /progress-done$/);
+        await expect(menu).toHaveAttribute('aria-activedescendant', /progress-off$/);
         await page.keyboard.press('Enter');
         const id = await heading.getAttribute('data-block-id');
         await expect
           .poll(() => cli(['block', 'get', created.pageId, id!]).block.props.progress)
-          .toBe('done');
+          .toBe('off');
         // Sections follow the page's own blocks at once (#6687), here and in another tab of the
-        // owner: the heading marked done by hand says Done, never 0 of something.
+        // owner: the heading that is not progress leaves the count.
         const other = await browser.context.newPage();
         await other.goto(new URL(created.path, door.address).href);
         const row = (view: typeof page, name: string) =>
@@ -4178,24 +4192,22 @@ for (const task of ['heading actions', 'annotation'] as const)
             .getByRole('navigation', { name: 'Page outline' })
             .getByRole('button', { name: new RegExp(`^${name}`) });
         for (const view of [page, other]) {
-          await expect(row(view, 'Details').locator('.page-outline-section-count')).toHaveText(
-            /^Done/,
-          );
-          // Every pill is done (#6953).
-          await expect(
-            row(view, 'Details').locator('.tmt-ui-segments > span:not([data-state="done"])'),
-          ).toHaveCount(0);
-          await expect(view.locator('.page-outline-progress')).toContainText('1/2 done');
+          await expect(row(view, 'Details').locator('.page-outline-section-count')).toHaveCount(0);
+          await expect(view.locator('.page-outline-progress')).toContainText('0/1 done');
         }
         await page.getByRole('checkbox', { name: 'Send the summary' }).check();
         for (const view of [page, other]) {
+          // Mechanical progress (#6997): its one to-do checked says 1/1, Done named in words.
           await expect(row(view, 'Decisions').locator('.page-outline-section-count')).toHaveText(
-            'Done',
+            '1/1, Done',
           );
-          await expect(view.locator('.page-outline-progress')).toContainText('2/2 done');
+          await expect(view.locator('.page-outline-progress')).toContainText('1/1 done');
           await expect(
-            view.locator('.structured-section-heading').filter({ hasText: 'Decisions' }),
-          ).toContainText('Done');
+            view
+              .locator('.structured-section-heading')
+              .filter({ hasText: 'Decisions' })
+              .locator('.structured-section-count'),
+          ).toHaveText('1/1');
         }
       } else {
         // A heading selected from the outline first: Selection mode does not draw it (#6675).

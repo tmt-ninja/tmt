@@ -45,9 +45,10 @@ with their blocks.
 
 A level 2 or 3 heading starts a section through the next heading of equal or higher rank.
 Its progress includes nested sections. A to-do, PR link or waiting question makes it count
-automatically. Use `block props PAGE HEADING --set progress=done` to mark the section done
-while preserving its actual checked and total counts. Use `--set progress=off` to exclude
-the section or `--unset progress` to resume automatic tracking.
+automatically. Progress is counted from the section's to-dos: check them to move it, since a
+section cannot be marked done by hand. A question waits until someone answers it. Use
+`block props PAGE HEADING --set progress=off` to exclude the section, or `--unset progress` to
+resume automatic tracking.
 
 ## Regions
 
