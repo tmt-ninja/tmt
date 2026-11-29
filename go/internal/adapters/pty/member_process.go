@@ -1,0 +1,96 @@
+//go:build darwin || linux
+
+package pty
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+const memberHangupGrace = 2 * time.Second
+
+type memberProcess struct {
+	socket  *memberSocket
+	master  *os.File
+	child   *exec.Cmd
+	exited  chan struct{}
+	waitErr error // read only after exited closes
+}
+
+// startMemberProcess owns the socket before spawning the child. Only the
+// waiter below reaps it. Program exit leaves the socket and lock available.
+func startMemberProcess(ctx context.Context, root home.Root, id string, size ptyprotocol.Size, spec ports.ProcessSpec) (_ *memberProcess, err error) {
+	if !filepath.IsAbs(spec.Path) || spec.Dir != "" && !filepath.IsAbs(spec.Dir) || len(spec.Stdin) != 0 {
+		return nil, os.ErrInvalid
+	}
+	if _, err := ptyprotocol.NewSize(size.Cols, size.Rows); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	socket, err := openMemberSocket(root, id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, socket.close())
+		}
+	}()
+	master, slave, err := sys.OpenPTY(size.Cols, size.Rows)
+	if err != nil {
+		return nil, err
+	}
+	defer slave.Close()
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, master.Close())
+		}
+	}()
+	child := exec.Command(spec.Path, spec.Args...)
+	child.Dir, child.Env = spec.Dir, spec.Env
+	sys.CommandOnPTY(child, slave)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := child.Start(); err != nil {
+		return nil, err
+	}
+	member := &memberProcess{socket: socket, master: master, child: child, exited: make(chan struct{})}
+	go func() {
+		member.waitErr = child.Wait()
+		close(member.exited)
+	}()
+	return member, nil
+}
+
+// close hangs up the terminal first, then cancels only the exact owned child
+// if it has not reaped within the grace period.
+func (m *memberProcess) close() error {
+	terminalErr := m.master.Close()
+	var reapErr error
+	select {
+	case <-m.exited:
+	case <-time.After(memberHangupGrace):
+		if err := m.child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			reapErr = err
+		}
+		select {
+		case <-m.exited:
+		case <-time.After(time.Second):
+			reapErr = errors.Join(reapErr, process.ErrChildCleanupUnconfirmed)
+		}
+	}
+	return errors.Join(terminalErr, reapErr, m.socket.close())
+}

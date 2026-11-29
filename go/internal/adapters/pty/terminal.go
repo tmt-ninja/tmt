@@ -116,7 +116,7 @@ func validMember(id string) bool {
 
 func privateTerminalPath(path string, kind os.FileMode) bool {
 	info, err := os.Lstat(path)
-	return err == nil && info.Mode().Type() == kind && info.Mode().Perm()&0077 == 0 && sys.FileOwnedByEffectiveUser(info)
+	return err == nil && privateMemberEntry(info, kind)
 }
 
 func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Binding, state ptyprotocol.ControlReply) error {
