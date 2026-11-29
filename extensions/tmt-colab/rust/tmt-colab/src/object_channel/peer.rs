@@ -12,6 +12,8 @@ use crate::{
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
+    io::{ErrorKind, Write},
+    os::unix::net::UnixStream,
     sync::{Arc, Mutex, atomic::Ordering, mpsc},
     thread::{self, JoinHandle},
     time::Instant,
@@ -94,6 +96,7 @@ pub(crate) struct PeerObjects {
     peer: Arc<PeerIdentity>,
     requests: Option<mpsc::SyncSender<Job>>,
     pub(super) replies: mpsc::Receiver<ObjectReply>,
+    reply_ready: UnixStream,
     worker: Option<JoinHandle<()>>,
     pending: Mutex<HashSet<String>>,
 }
@@ -134,6 +137,9 @@ impl PeerObjects {
     pub(crate) fn new(peer: Arc<PeerIdentity>) -> std::io::Result<Self> {
         let (requests, incoming) = mpsc::sync_channel::<Job>(8);
         let (outgoing, replies) = mpsc::sync_channel(8);
+        let (reply_ready, mut notify) = UnixStream::pair()?;
+        reply_ready.set_nonblocking(true)?;
+        notify.set_nonblocking(true)?;
         let identity = Arc::clone(&peer);
         let worker = thread::Builder::new()
             .name("colab-object-peer".into())
@@ -189,12 +195,20 @@ impl PeerObjects {
                     {
                         break;
                     }
+                    // Publish before waking the socket. If this endpoint is full, a wake is
+                    // already pending. A retired endpoint leaves the socket's timer as fallback.
+                    while let Err(error) = notify.write(&[1]) {
+                        if error.kind() != ErrorKind::Interrupted {
+                            break;
+                        }
+                    }
                 }
             })?;
         Ok(Self {
             peer,
             requests: Some(requests),
             replies,
+            reply_ready,
             worker: Some(worker),
             pending: Mutex::new(HashSet::new()),
         })
@@ -230,6 +244,10 @@ impl PeerObjects {
         }
         Ok(())
     }
+    pub(crate) fn reply_ready(&self) -> &UnixStream {
+        &self.reply_ready
+    }
+
     pub(crate) fn take_reply(&self) -> Option<ObjectReply> {
         let reply = self.replies.try_recv().ok()?;
         super::locked(&self.pending).remove(&reply.id);

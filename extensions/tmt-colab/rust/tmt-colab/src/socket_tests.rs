@@ -38,6 +38,23 @@ fn sync_waits_for_writability_only_when_a_frame_is_blocked() {
 }
 
 #[test]
+fn reply_wake_drains_pending_notifications_and_stops_watching_a_closed_worker() {
+    let (socket, _quiet_peer) = UnixStream::pair().unwrap();
+    let (mut wake, mut worker) = UnixStream::pair().unwrap();
+    wake.set_nonblocking(true).unwrap();
+    worker.write_all(&[1, 1, 1]).unwrap();
+
+    assert!(wait_for_sync(&socket, false, Some(&wake)).unwrap());
+    assert_eq!(
+        wake.read(&mut [0]).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+
+    drop(worker);
+    assert!(!wait_for_sync(&socket, false, Some(&wake)).unwrap());
+}
+
+#[test]
 fn response_drains_input_sent_after_its_fin_until_peer_eof() {
     let (mut socket, mut peer) = UnixStream::pair().unwrap();
     peer.set_read_timeout(Some(limits::RESPONSE)).unwrap();
