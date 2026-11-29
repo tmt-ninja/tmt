@@ -119,11 +119,14 @@ const named = (session: Session, event: string) =>
 const contents = (session: Session) =>
   named(session, 'channel').map((item) => String(item.content));
 
-// A pasted Digest ends every request item with the generated closing guidance.
-const pasted = (session: Session, requests: number) =>
-  named(session, 'paste').filter((event) =>
-    String(event.line).endsWith('Report submission errors.')
-  ).length >= requests;
+// A pasted Digest carries one reply command per request and ends with its one closing line.
+const pasted = (session: Session, requests: number) => {
+  const lines = named(session, 'paste').map((event) => String(event.line));
+  return (
+    lines.filter((line) => line.startsWith('tmt reply ')).length >= requests &&
+    lines.some((line) => line.endsWith('Report submission errors.'))
+  );
+};
 
 /**
  * Waits for a mock event. The mock logs `hook-error` when its lifecycle hook fails; that ends the
