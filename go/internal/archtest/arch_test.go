@@ -94,7 +94,11 @@ func TestSQLiteOpenOptionsMatchPortingTable(t *testing.T) {
 		if _, duplicate := documented[site]; duplicate {
 			t.Fatalf("duplicate SQLite open site %s in PORTING.md", site)
 		}
-		documented[site] = strings.Trim(cells[1], "`")
+		options := strings.Trim(cells[1], "`")
+		if options == "none" {
+			options = ""
+		}
+		documented[site] = options
 	}
 	actual := make(map[string]string)
 	for _, file := range load(t) {

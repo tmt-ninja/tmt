@@ -66,7 +66,7 @@ func TestOpenExistingCaptureRequiresCurrentRegularDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	if store, err := OpenExistingCapture(ctx, root, 0); err == nil || store != nil {
-		t.Fatalf("linked capture store = %v, %v", store, err)
+		t.Fatalf("capture store linked to an incompatible file = %v, %v", store, err)
 	}
 	assertFootprintFile(t, file, []byte("untouched"))
 
@@ -86,6 +86,32 @@ func TestOpenExistingCaptureRequiresCurrentRegularDatabase(t *testing.T) {
 	assertFootprintFile(t, older.Database, before)
 	if _, err := os.Lstat(filepath.Join(older.Dir, hookQueueFilename)); !os.IsNotExist(err) {
 		t.Fatalf("incompatible capture store provisioned a queue: %v", err)
+	}
+}
+
+func TestProviderHookOpenAndPreparationFollowDatabaseLink(t *testing.T) {
+	parallelStorageFixture(t)
+	store, input := capturePreparationFixture(t)
+	ctx := t.Context()
+	linked := testRoot(t)
+	if err := os.Mkdir(linked.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(store.path, linked.Database); err != nil {
+		t.Fatal(err)
+	}
+	hook, err := OpenExistingCapture(ctx, linked, 0)
+	if err != nil || hook == nil {
+		t.Fatalf("provider hook open through link = %v, %v", hook, err)
+	}
+	defer hook.Close()
+	before := roomFixtureCursor(t, store)
+	prepared, err := hook.PrepareHookCapture(ctx, input)
+	if err != nil || prepared == nil || prepared.Capture == nil || prepared.Capture.Admitted != core.HookCaptureCommitted {
+		t.Fatalf("capture preparation through link = %+v, %v", prepared, err)
+	}
+	if got := roomFixtureCursor(t, store); got != before {
+		t.Fatalf("capture preparation advanced cursor from %d to %d", before, got)
 	}
 }
 

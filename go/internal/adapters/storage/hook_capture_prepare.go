@@ -19,8 +19,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-// OpenExistingCapture opens an exact-schema store for bounded hook commits.
-// An absent database is a silent no-op and returns a nil store.
+// OpenExistingCapture opens the bounded provider hook store. Like native
+// open_hook_with_wait it follows a database link and disables SQLite's
+// last-close checkpoint. An absent database returns a nil store.
 func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration) (*Storage, error) {
 	if !filepath.IsAbs(root.Dir) || filepath.Clean(root.Database) != filepath.Join(root.Dir, home.DatabaseName) {
 		return nil, errors.New("invalid capture database path")
@@ -35,7 +36,7 @@ func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration
 	params := url.Values{"mode": {"rw"}, "_txlock": {"immediate"},
 		"_pragma": {fmt.Sprintf("busy_timeout(%d)", wait.Milliseconds()), "foreign_keys(ON)"}}
 	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: params.Encode()}
-	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoFollow: true, NoCheckpointOnClose: true})
+	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoCheckpointOnClose: true})
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +54,7 @@ func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration
 }
 
 func existingCaptureDatabase(path string) (bool, error) {
-	file, err := os.Lstat(path)
+	file, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -90,7 +91,8 @@ func (s *Storage) PrepareHookCapture(ctx context.Context, p ports.HookCapturePre
 	}
 	params := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(0)"}}
 	dsn := url.URL{Scheme: "file", Path: s.path, RawQuery: params.Encode()}
-	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{NoFollow: true})
+	// Native CaptureEvent::prepare uses the stock read-only SQLite open.
+	name, err := sqliteopen.ConfigureDSN(dsn, sqliteopen.Options{})
 	if err != nil {
 		return nil, err
 	}

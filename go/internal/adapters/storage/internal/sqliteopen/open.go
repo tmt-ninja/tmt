@@ -29,6 +29,9 @@ func ConfigureDSN(dsn url.URL, options Options) (string, error) {
 	if dsn.Scheme != "file" || dsn.Host != "" || !filepath.IsAbs(dsn.Path) {
 		return "", errors.New("SQLite open options require an absolute local file")
 	}
+	if options == (Options{}) {
+		return dsn.String(), nil
+	}
 	query, err := url.ParseQuery(dsn.RawQuery)
 	if err != nil {
 		return "", err
