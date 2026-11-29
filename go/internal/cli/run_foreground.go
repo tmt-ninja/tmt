@@ -15,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -121,14 +122,14 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	for inspectionErr == nil && startup.Err() == nil {
 		select {
 		case err := <-exited:
-			return foregroundExit(err)
+			return process.ForegroundExit(err)
 		default:
 		}
 		main := app.observeForeground(startup, observer, entry, pane, child.Process.Pid, intent, npmLauncher)
 		if main.PID != 0 {
 			select {
 			case err := <-exited:
-				return foregroundExit(err)
+				return process.ForegroundExit(err)
 			default:
 			}
 			foreground = main
@@ -150,7 +151,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		}
 		select {
 		case err := <-exited:
-			return foregroundExit(err)
+			return process.ForegroundExit(err)
 		case <-startup.Done():
 		case <-tick.C:
 		}
@@ -187,7 +188,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
 	}
-	return foregroundExit(waited)
+	return process.ForegroundExit(waited)
 }
 
 func finishLaunchState(ctx context.Context, root home.Root, store ports.Store, closed bool, binding core.Binding, launchedPID int,
@@ -295,16 +296,4 @@ func (app application) observeForeground(ctx context.Context, observer runtime.O
 		return core.ProcessIncarnation{}
 	}
 	return launcher
-}
-
-func foregroundExit(err error) int {
-	if err == nil {
-		return 0
-	}
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() >= 0 {
-		return exit.ExitCode()
-	}
-	// NOT PORTED (CLI-28): Signal-specific foreground exit status.
-	return 1
 }

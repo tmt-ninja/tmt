@@ -1,0 +1,190 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+func TestFreshCodexOptInGetsOneDurableChannelReply(t *testing.T) {
+	world := t.TempDir()
+	bin := filepath.Join(world, "bin")
+	caseHome := filepath.Join(world, "home")
+	for _, dir := range []string{bin, caseHome, filepath.Join(world, "codex-home"), filepath.Join(world, "claude"), filepath.Join(world, "gemini")} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", caseHome)
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	t.Setenv("TMT_HOME", filepath.Join(world, "native"))
+	server := tmuxtest.Start(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	for _, name := range []string{"claude", "gemini"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 97\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmux, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	t.Setenv(flavor.EnvHome, root.Dir)
+	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	executable, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
+	for _, build := range []struct{ output, source string }{
+		{executable, "../../cmd/tmt-go"},
+		{fake, "../../test/fixtures/fakeprovider"},
+	} {
+		if log, err := privateFixtureBuild(ctx, build.output, build.source).CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", build.source, err, log)
+		}
+	}
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "fake-channel", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-ic", `
+PATH="$1/bin:/usr/bin:/bin"; export PATH
+for provider in codex claude gemini; do
+ [ "$(command -v "$provider")" = "$1/bin/$provider" ] || exit 91
+done
+/bin/stty -echo || exit
+"$2" run --save --channel Worker "$3"
+printf '%s\n' "$?" > "$1/run-exit"
+IFS= read -r keep
+`, "fixture", world, executable, fake},
+			Env: []string{flavor.EnvHome + "=" + root.Dir, "HOME=" + caseHome, "CODEX_HOME=" + filepath.Join(world, "codex-home"),
+				"CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude"), "GEMINI_CLI_HOME=" + filepath.Join(world, "gemini"), "TMT_GO_CODEX_FIXTURE=" + world}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			screen, _ := host.Capture(context.Background(), endpoint, ports.CaptureOpts{})
+			t.Logf("private pane: %s", screen.Text)
+		}
+	})
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var seen *core.Binding
+	var generation string
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			owner, err := core.FindIdentityByName(tx.Identities(), "Worker")
+			if err != nil || owner == nil {
+				return err
+			}
+			seen, err = tx.Bindings().FindByIdentity(owner.ID)
+			return err
+		})
+		if err != nil || seen == nil || seen.Session.ProviderSessionID == nil || seen.Session.RuntimeState != "running" {
+			return false, err
+		}
+		record, err := os.ReadFile(filepath.Join(root.Dir, "channels", "codex", string(seen.ID)+".json"))
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		var lease struct {
+			BindingID  core.BindingID           `json:"bindingId"`
+			Generation string                   `json:"generation"`
+			Ready      *struct{ Thread string } `json:"ready"`
+		}
+		if err := json.Unmarshal(record, &lease); err != nil {
+			return false, err
+		}
+		generation = lease.Generation
+		return lease.BindingID == seen.ID && core.ValidUUID(generation) &&
+			lease.Ready != nil && lease.Ready.Thread == *seen.Session.ProviderSessionID, nil
+	})
+	if *seen.Session.ProviderSessionID != "60000000-0000-4000-8000-000000000001" {
+		t.Fatal("admitted wrong thread")
+	}
+	command := func(args ...string) []byte {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, executable, args...)
+		cmd.Dir = world
+		cmd.Env = tmuxtest.Env()
+		got, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v %s", args, err, got)
+		}
+		return got
+	}
+	var response struct {
+		RequestID string
+		Response  string
+	}
+	got := command("talk", "Worker", "private café", "--urgent", "--timeout", "10s", "--json")
+	if err := json.Unmarshal(got, &response); err != nil || response.RequestID == "" || response.Response != "ack: private café" {
+		t.Fatalf("talk %q: %v", got, err)
+	}
+	var retained struct{ RequestID, Response string }
+	if err := json.Unmarshal(command("result", response.RequestID, "--json"), &retained); err != nil ||
+		retained.RequestID != response.RequestID || retained.Response != response.Response {
+		t.Fatalf("response was not retained: %v", err)
+	}
+	frame, err := os.ReadFile(filepath.Join(world, "queued"))
+	if err != nil || !strings.HasPrefix(string(frame), "private café\n\n") ||
+		strings.Count(string(frame), flavor.Binary+" reply "+response.RequestID+" --receipt ") != 1 {
+		t.Fatalf("fake queue did not retain the one correlated request: %v", err)
+	}
+	server.Run("send-keys", "-t", endpoint.PaneID, "C-c")
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		raw, err := os.ReadFile(filepath.Join(world, "run-exit"))
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if strings.TrimSpace(string(raw)) != "130" {
+			return false, fmt.Errorf("launch status %s", raw)
+		}
+		return true, nil
+	})
+	for _, item := range []string{string(seen.ID) + ".json", generation} {
+		if _, err := os.Stat(filepath.Join(root.Dir, "channels", "codex", item)); !os.IsNotExist(err) {
+			t.Fatalf("channel lease or capability generation not withdrawn: %v", err)
+		}
+	}
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		final, err := tx.Bindings().FindByIdentity(seen.IdentityID)
+		if err != nil || final == nil || final.Session.RuntimeState != "ended" {
+			return fmt.Errorf("foreground exit not settled: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
