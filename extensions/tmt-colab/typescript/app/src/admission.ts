@@ -206,6 +206,26 @@ export class Admission {
       );
     }
   }
+  /** Keep verified author certificates only when this fresh registration restored the old log
+   * as a prefix. Current access still comes from the new catch-up and addressed wraps. */
+  retainAuthors(previous: Admission): boolean {
+    if (
+      this.reader ||
+      previous.reader ||
+      this.space !== previous.space ||
+      this.page !== previous.page ||
+      this.epoch !== previous.epoch ||
+      !equal(this.owner, previous.owner) ||
+      this.registration.deviceId !== previous.registration.deviceId ||
+      !previous.head ||
+      !this.head ||
+      !previous.#raw.every((entry, index) => this.#raw[index] === entry)
+    )
+      return false;
+    for (const [device, author] of previous.#authors)
+      if (!this.#authors.has(device)) this.#authors.set(device, author);
+    return true;
+  }
   async restore() {
     if (this.reader) {
       requireValue((await deriveSpaceId(this.owner)) === this.space);

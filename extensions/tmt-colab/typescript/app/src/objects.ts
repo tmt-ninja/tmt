@@ -102,6 +102,25 @@ export class Objects {
     readonly admission: Admission,
     readonly epoch = admission.epoch,
   ) {}
+  /** Move the last applied stream state to the new admission without changing the retired
+   * connection's authority. The new transport owns future writes. */
+  continueWith(admission: Admission): Objects {
+    const next = new Objects(admission);
+    next.#heads = new Map(this.#heads);
+    next.#ownSigningKeys = new Map(this.#ownSigningKeys);
+    next.#ownerWriters = new Map(this.#ownerWriters);
+    next.#ownerOnlyContent = this.#ownerOnlyContent;
+    next.#seen = new Map(this.#seen);
+    next.#positions = new Map(this.#positions);
+    for (const [stream, prefix] of this.#prefixes)
+      next.#prefixes.set(stream, { head: prefix.head, checkpoints: new Map(prefix.checkpoints) });
+    next.#anchors = new Map(this.#anchors);
+    next.#priorAnchors = new Map(this.#priorAnchors);
+    next.#priorProven = new Set(this.#priorProven);
+    next.#unseen = new Map(this.#unseen);
+    next.ownData = this.ownData;
+    return next;
+  }
   head(stream: string) {
     const h = this.#heads.get(stream);
     return { seq: h?.seq ?? 0n, hash: h?.hash.slice() ?? new Uint8Array(32) };

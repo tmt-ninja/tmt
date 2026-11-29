@@ -25,7 +25,7 @@ import { Fold } from './fold.js';
 import type { AdmittedUpdate, JsonValue, OwnRecord, Projection } from './fold-protocol.js';
 import type { PageView } from './transport.js';
 import { Frames } from './frames.js';
-import { SYNC_DISCONNECTED } from './connection-state.js';
+import { ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { recoveryDiagnostics, type ClientDrop } from './recovery-diagnostics.js';
 import { hex } from './export.js';
 import {
@@ -132,6 +132,14 @@ export const SYNC_ERROR_CODES = [
 
 /** A connection owns one reader/Worker. Queued messages and all local Worker
  * requests share one executor; no authority or keys enter the decoder. */
+/** Same-tab state from an admitted, idle transport. It includes no socket work or epoch keys. */
+export interface RetainedFold {
+  readonly objects: Objects;
+  readonly fold: Fold;
+  readonly baseline: string | null;
+  readonly projection: Projection;
+}
+
 export class Connection {
   get ownerOnlyContent(): boolean {
     return (
@@ -155,7 +163,11 @@ export class Connection {
   }
   #baselineUnproven = false;
   readonly objects: Objects;
-  readonly fold = new Fold();
+  readonly fold: Fold;
+  #running = 0;
+  #resume: RetainedFold | undefined;
+  #retain: ((state: RetainedFold) => void) | undefined;
+  #reuseView: ((previous: Admission) => boolean) | undefined;
   #objectFetch = new AbortController();
   readonly attachmentObjects: AttachmentObjectChannel;
   #objectReplies = new Map<
@@ -226,6 +238,11 @@ export class Connection {
     reading = false,
     readonly readBudget?: TitleReadBudget,
     readonly diagnostics = false,
+    reconnect?: {
+      readonly resume?: RetainedFold;
+      retain(state: RetainedFold): void;
+      reuseView?(previous: Admission): boolean;
+    },
   ) {
     this.attachmentObjects = new AttachmentObjectChannel(
       (request, deadline, progress) => this.objectRequest(request, deadline, progress),
@@ -235,7 +252,11 @@ export class Connection {
         batchMint: () => this.#socket.protocol === 'colab-sync-v2-mint-batch',
       },
     );
-    this.objects = new Objects(admission);
+    this.objects = reconnect?.resume?.objects.continueWith(admission) ?? new Objects(admission);
+    this.fold = reconnect?.resume?.fold ?? new Fold();
+    this.#resume = reconnect?.resume;
+    this.#retain = reconnect?.retain;
+    this.#reuseView = reconnect?.reuseView;
     this.#catchup = new Catchup(admission, sharing, this.objects, admission.epoch, reading);
     this.#frames = new Frames(admission);
     this.ready = new Promise((resolve, reject) => {
@@ -256,7 +277,7 @@ export class Connection {
         this.send('hello', {
           device: admission.reader?.principal ?? admission.registration.deviceId,
           membershipRevision: admission.head?.revision.toString() ?? '0',
-          cursors: [],
+          cursors: this.#resume ? this.objects.cursors() : [],
         });
       } catch (error) {
         this.close(error instanceof Error ? error : new Error('Sync unavailable'));
@@ -319,10 +340,13 @@ export class Connection {
     return !this.#stopped;
   }
   run<T>(fn: () => Promise<T>): Promise<T> {
-    const result = this.#tasks.then(async () => {
-      requireValue(!this.#stopped);
-      return fn();
-    });
+    this.#running++;
+    const result = this.#tasks
+      .then(async () => {
+        requireValue(!this.#stopped);
+        return fn();
+      })
+      .finally(() => this.#running--);
     this.#tasks = result.then(
       () => {},
       () => {},
@@ -491,6 +515,8 @@ export class Connection {
         typeof frame.code === 'string' &&
           (SYNC_ERROR_CODES as readonly string[]).includes(frame.code),
       );
+      if (!this.#complete && this.#resume && frame.code === 'RESYNC_REQUIRED')
+        throw new ResumeRejected('Retained sync position unavailable');
       // A `CONFLICT` while the only append waiting for its receipt is this device's own
       // checkpoint is the serve's answer to it: it holds another checkpoint at that position. It
       // is refused alone; the connection and every other write go on.
@@ -516,9 +542,31 @@ export class Connection {
       const updates = this.#catchup.updates;
       try {
         const baseline = this.#catchup.baseline;
-        if (baseline) {
+        const resume = this.#resume;
+        if (resume && this.#catchup.baselineIdentity !== resume.baseline)
+          throw new ResumeRejected('Retained page baseline changed');
+        // The retained fold stops being restartable when this attempt begins mutating it.
+        this.#resume = undefined;
+        if (baseline) this.#baselineUnproven = true;
+        if (resume && updates.length === 0 && this.#catchup.checkpoints.length === 0) {
+          this.#projection = resume.projection;
+          this.#complete = true;
+          const previous = resume.objects.admission;
+          const before = previous.head,
+            after = this.admission.head;
+          if (
+            !before ||
+            !after ||
+            before.revision !== after.revision ||
+            !equal(before.hash, after.hash) ||
+            !this.#reuseView?.(previous)
+          )
+            this.#emit(this.#projection);
+          this.#resolve(this.#projection);
+          return;
+        }
+        if (baseline && !resume) {
           // The owner signed the baseline, but it may carry source authored in an earlier epoch.
-          this.#baselineUnproven = true;
           const result = await this.fold.run({
             type: 'baseline',
             update: baseline.update,
@@ -979,7 +1027,34 @@ export class Connection {
     this.#objectFetch.abort();
     this.#frames.close();
     this.#catchup.close();
-    this.fold.close();
+    // Only an idle, fully applied state can pair these stream positions with this fold.
+    // A transport close during admission/apply, outstanding writes or decoder failure bootstraps.
+    if (this.#retain && this.#resume && error.message === SYNC_DISCONNECTED) {
+      // A retry that dropped before touching the worker can return the original snapshot.
+      this.#retain(this.#resume);
+    } else {
+      const cursors = this.#retain && this.#complete ? this.objects.cursors() : [];
+      if (
+        this.#retain &&
+        !this.admission.reader &&
+        error.message === SYNC_DISCONNECTED &&
+        this.fold.idle &&
+        this.#running === 0 &&
+        cursors.length > 0 &&
+        cursors.length <= 256 &&
+        this.#receipts.size === 0 &&
+        this.#reply === null &&
+        this.#pageReply === null
+      ) {
+        this.#retain({
+          objects: this.objects,
+          fold: this.fold,
+          baseline: this.#catchup.baselineIdentity,
+          projection: this.#projection,
+        });
+      } else this.fold.close();
+    }
+    this.#resume = undefined;
     this.#socket.onopen =
       this.#socket.onmessage =
       this.#socket.onerror =
