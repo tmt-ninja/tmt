@@ -424,7 +424,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 - [x] GO2-16: Codex npm launcher evidence. Native `drivers/codex/launch_process.rs` exact package/script and direct executable cases → `TestNpmSelectedPackageAndRunningScriptMustAgree` and `TestNpmDirectLaunchRemainsDistinctFromUnprovedShim`. Native `runtime/evidence.rs` immediate-child and pinned-incarnation cases → `TestSelectedLauncherMustHaveOneExactImmediateForegroundProvider` and `TestNpmForegroundRechecksExactLauncherAndUniqueImmediateChild`. Separate bounded `comm=` and `args=` reads preserve Darwin's absolute Node path and still reject forged argv (long-path and different-executable cases of the same foreground test). CLI launch and exit composition is tracked in CLI-01.
 
-- [ ] GO2-18: Match native Digest Stop boundary summary election. After at least one full item fits, native tries the incoming count-only summary and then the full checklist in the same exact launch transaction (`storage/digest_hook.rs::claim_digest_for_launch`). Go currently hands off the full checklist only.
+- [x] GO2-18: Native Digest Stop summary election. After a full item fits, the existing exact-launch writer tries the incoming count-only summary and then the full checklist in one transaction (`storage/digest_hook.rs::claim_digest_for_launch` → `TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull`). The fitted gate remains `TestClaimMeasuresThreadRootAndRefusesOversizeFirstItemForStop`. Private Claude, embedded Codex and shared Codex Stop tests passed on the integrated writer.
 
 ## go-3 (cli, output)
 

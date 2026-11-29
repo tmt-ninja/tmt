@@ -97,7 +97,6 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 					return err
 				}
 			}
-			// NOT PORTED (GO2-18): summary-first election within the exact launch claim.
 			claim, err := digest.ClaimChecklist(ctx, store, digest.ClaimInput{
 				IdentityID: launch.IdentityID, Opportunity: core.DigestOpportunityTurnBoundary,
 				Launch: &core.DigestLaunchFence{
