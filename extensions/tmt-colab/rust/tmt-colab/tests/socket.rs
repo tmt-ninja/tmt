@@ -3927,10 +3927,14 @@ fn root_local_attach_routes_are_refused_for_remote_callers_and_stage_nothing() {
         "a".repeat(32),
         "b".repeat(64)
     );
+    let pending = r#"{"version":1}"#.to_owned();
+    let cancel = format!(r#"{{"version":1,"slot":"{}"}}"#, "a".repeat(32));
     let before = fs::read(layout.directory.join("space.db")).unwrap();
     for (path, body) in [
         (attach_ipc::STAGE_PATH, &stage),
         (attach_ipc::ATTACH_PATH, &attach),
+        (attach_ipc::PENDING_PATH, &pending),
+        (attach_ipc::CANCEL_PATH, &cancel),
     ] {
         // A Remote caller or a browser event never reaches either route.
         for header in [
@@ -3955,8 +3959,13 @@ fn root_local_attach_routes_are_refused_for_remote_callers_and_stage_nothing() {
         for malformed in [
             "{}".to_owned(),
             body.replace(r#""version":1"#, r#""version":1,"path":"/etc""#),
-            body.replace(PAGE, "not-a-page"),
-        ] {
+            r#"{"version":"not-a-version"}"#.to_owned(),
+        ]
+        .into_iter()
+        .chain(
+            body.contains(PAGE)
+                .then(|| body.replace(PAGE, "not-a-page")),
+        ) {
             let refused = server.event(path, "", &malformed);
             assert!(
                 refused.contains("400") && refused.contains("COLAB_INPUT_INVALID"),
@@ -4008,6 +4017,34 @@ fn root_local_attach_routes_are_refused_for_remote_callers_and_stage_nothing() {
         Some("COLAB_STATE_MISSING")
     );
     assert_eq!(fs::read_dir(&slots).unwrap().count(), 1);
+    let limit = tmt_colab::attachments::slots::MAX_SLOTS;
+    for _ in 1..limit {
+        attach_ipc::stage(&layout, PAGE, "notes.txt").unwrap();
+    }
+    let pending = attach_ipc::pending(&layout).unwrap();
+    assert_eq!(pending.counts.limit, limit);
+    assert_eq!(pending.counts.unsealed, limit);
+    assert_eq!(pending.slots.len(), limit);
+    let error = attach_ipc::stage(&layout, PAGE, "notes.txt").unwrap_err();
+    let error = error
+        .downcast_ref::<tmt_colab::page::ipc::WriteError>()
+        .unwrap();
+    assert_eq!(error.code(), "COLAB_ATTACHMENT_SLOTS_FULL");
+    assert_eq!(error.attachment_slots(), Some(&pending.counts));
+    assert_eq!(
+        attach_ipc::cancel(&layout, &staged.slot).unwrap(),
+        attach_ipc::Cancelled::Cancelled
+    );
+    assert_eq!(
+        attach_ipc::cancel(&layout, &staged.slot).unwrap(),
+        attach_ipc::Cancelled::Absent
+    );
+    assert_eq!(
+        attach_ipc::pending(&layout).unwrap().counts.unsealed,
+        limit - 1
+    );
+    assert!(!directory.exists());
+    attach_ipc::stage(&layout, PAGE, "notes.txt").unwrap();
     assert_eq!(fs::read(layout.directory.join("space.db")).unwrap(), before);
 }
 #[test]

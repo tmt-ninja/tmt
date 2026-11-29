@@ -1,4 +1,4 @@
-//! The two root-local routes of a native attach (#2291) through the owned serve socket. The first
+//! Native attachment routes through the owned serve socket. The first
 //! opens a staging slot and names the file the caller streams into; the second tells the serve to
 //! seal, upload and publish what that file holds. The serve never reads a path the caller names
 //! and never answers a browser; the authority is the owner-only socket.
@@ -12,6 +12,8 @@ use tmt_colab_model::{
 
 pub const STAGE_PATH: &str = "/.tmt/colab/local/attachment-stage";
 pub const ATTACH_PATH: &str = "/.tmt/colab/local/attachment-attach";
+pub const PENDING_PATH: &str = "/.tmt/colab/local/attachment-pending";
+pub const CANCEL_PATH: &str = "/.tmt/colab/local/attachment-cancel";
 const VERSION: u8 = 1;
 
 #[derive(Serialize, Deserialize)]
@@ -52,6 +54,69 @@ pub struct Attached {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PendingRequest {
+    version: u8,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CancelRequest {
+    version: u8,
+    slot: String,
+}
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Cancelled {
+    Cancelled,
+    Absent,
+    AlreadyPublished,
+    PendingRepair,
+    RetainedObject,
+}
+
+pub(crate) fn parse_pending(body: &[u8]) -> Result<()> {
+    let request: PendingRequest = serde_json::from_slice(body).map_err(|_| Fault::Invalid)?;
+    check_version(request.version)
+}
+
+pub(crate) fn parse_cancel(body: &[u8]) -> Result<String> {
+    let request: CancelRequest = serde_json::from_slice(body).map_err(|_| Fault::Invalid)?;
+    check_version(request.version)?;
+    Ok(request.slot)
+}
+
+fn check_version(version: u8) -> Result<()> {
+    if version == VERSION {
+        Ok(())
+    } else {
+        Err(Fault::ServerMismatch.into())
+    }
+}
+
+pub fn pending(layout: &Layout) -> Result<super::slots::Pending> {
+    let body = serde_json::to_vec(&PendingRequest { version: VERSION })?;
+    let (code, response) = crate::ipc::exchange(layout, PENDING_PATH, &body).map_err(early)?;
+    if code != 200 {
+        return Err(refusal(code, &response));
+    }
+    serde_json::from_slice(&response).map_err(|_| Fault::Unavailable.into())
+}
+
+pub fn cancel(layout: &Layout, slot: &str) -> Result<Cancelled> {
+    let body = serde_json::to_vec(&CancelRequest {
+        version: VERSION,
+        slot: slot.to_owned(),
+    })?;
+    let socket = crate::ipc::send(layout, CANCEL_PATH, &body).map_err(early)?;
+    let (code, response) = crate::ipc::receive(socket, limits::ATTACHMENT_ATTACH_REPLY)
+        .map_err(|_| Fault::Unavailable)?;
+    if code != 200 {
+        return Err(refusal(code, &response));
+    }
+    serde_json::from_slice(&response).map_err(|_| Fault::Unavailable.into())
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AttachReply {
     attachment: Attached,
 }
@@ -59,9 +124,7 @@ struct AttachReply {
 /// A stage request: the page and filename label, validated like any descriptor's.
 pub(crate) fn parse_stage(body: &[u8]) -> Result<(String, String)> {
     let request: StageRequest = serde_json::from_slice(body).map_err(|_| Fault::Invalid)?;
-    if request.version != VERSION {
-        return Err(Fault::ServerMismatch.into());
-    }
+    check_version(request.version)?;
     values::generated_id(&request.page).map_err(|_| Fault::Invalid)?;
     validate_labels(&request.filename, super::media_type::GENERIC).map_err(|_| Fault::Invalid)?;
     Ok((request.page, request.filename))
@@ -69,9 +132,7 @@ pub(crate) fn parse_stage(body: &[u8]) -> Result<(String, String)> {
 /// An attach request: the page, the slot ID and, for a first attempt, the staged copy's hash.
 pub(crate) fn parse_attach(body: &[u8]) -> Result<(String, String, Option<[u8; 32]>)> {
     let request: AttachRequest = serde_json::from_slice(body).map_err(|_| Fault::Invalid)?;
-    if request.version != VERSION {
-        return Err(Fault::ServerMismatch.into());
-    }
+    check_version(request.version)?;
     values::generated_id(&request.page).map_err(|_| Fault::Invalid)?;
     let digest = request
         .sha256

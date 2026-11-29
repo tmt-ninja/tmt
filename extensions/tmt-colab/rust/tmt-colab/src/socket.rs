@@ -753,6 +753,8 @@ fn serve(
     }
     if request.path == crate::attachments::attach_ipc::STAGE_PATH
         || request.path == crate::attachments::attach_ipc::ATTACH_PATH
+        || request.path == crate::attachments::attach_ipc::PENDING_PATH
+        || request.path == crate::attachments::attach_ipc::CANCEL_PATH
     {
         // Native attach (#2291): stage a file in a slot the serve names, then seal, upload and
         // publish it as the root-local writer. Like the read route, the authority is this owned
@@ -764,14 +766,24 @@ fn serve(
             if request.method != "POST" || request.upgrade {
                 return Err(crate::page::Fault::Invalid.into());
             }
+            use crate::attachments::attach_ipc as attach;
             let slots = slots.ok_or(crate::page::Fault::Unavailable)?;
+            if request.path == attach::PENDING_PATH {
+                attach::parse_pending(&request.body)?;
+                return Ok(serde_json::to_vec(&slots.pending()?)?);
+            }
             let source = registration
                 .and_then(|service| service.lock().ok()?.save_source())
                 .ok_or(crate::page::Fault::Unavailable)?;
-            if request.path == crate::attachments::attach_ipc::STAGE_PATH {
-                attach_stage(&request, slots, objects, &source)
-            } else {
-                attach_run(&request, slots, objects, &source, sync)
+            match request.path.as_str() {
+                attach::STAGE_PATH => attach_stage(&request, slots, objects, &source),
+                attach::CANCEL_PATH => {
+                    let slot = attach::parse_cancel(&request.body)?;
+                    let deadline = request.received + limits::ATTACH_BUDGET;
+                    let result = objects.cancel_root_local(slots, &slot, &source, deadline)?;
+                    Ok(serde_json::to_vec(&result)?)
+                }
+                _ => attach_run(&request, slots, objects, &source, sync),
             }
         })();
         match result {
