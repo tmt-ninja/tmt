@@ -994,8 +994,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `go/internal/adapters/api/testdata/native_conversation_wire.py` with the
     main-derived Rust and nativecompat Go binaries. It pairs active, retired
     and missing members, keep states, positions and no-write paging on a private
-    native-created database. Next port `requests.ack`, `requests.sendNow` and
-    `responses.timeline` with the existing storage owners.
+    native-created database. `requests.ack` uses the same exact revision
+    writer as `x ack`. It settles items in input order and reports revision
+    conflicts from the writer snapshot. The unchanged native answers-and-ack
+    case and `TestOpsRequestAckSettlesMixedBatchInOrder` pin the results.
+    Next port `requests.sendNow` and `responses.timeline`.
     `notes.read` uses the exact active identity lookup and native saved-ID,
     no-follow and 1 MiB rules. Native `notes/tests.rs` read, identity and path
     assertions map to `TestOpsNotesReadRequiresSavedIdentityAndNeverInitializes`

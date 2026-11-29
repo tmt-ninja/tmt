@@ -4,12 +4,13 @@ package core
 // public-safe message, and process exit status. Unexpected repository errors
 // remain separate so callers can render a sanitized fallback.
 type RequestFailure struct {
-	Code       string
-	Message    string
-	Status     int
-	Reason     string
-	Stage      string
-	Suggestion string
+	Code            string
+	Message         string
+	Status          int
+	Reason          string
+	Stage           string
+	Suggestion      string
+	CurrentRevision *uint64 // Set by the attention writer on a revision conflict.
 }
 
 func (f *RequestFailure) Error() string {

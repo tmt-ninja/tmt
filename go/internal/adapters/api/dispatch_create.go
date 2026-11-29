@@ -112,17 +112,9 @@ func (s *requestSession) createDispatch(ctx context.Context, request Request) (o
 
 	sender := "anonymous"
 	if request.Identity != nil {
-		var identity *core.Identity
-		err := s.store.Read(ctx, func(tx ports.StoreTx) error {
-			var err error
-			identity, err = core.ResolveIdentity(tx.Identities(), *request.Identity)
-			return err
-		})
-		if err != nil {
-			return view, unavailable()
-		}
-		if identity == nil {
-			return view, &Fault{Code: "NAME_NOT_FOUND", Message: "Explicit originator identity was not found."}
+		identity, fault := s.resolveExplicitOriginator(ctx, *request.Identity)
+		if fault != nil {
+			return view, fault
 		}
 		in.Originator = core.Originator{Kind: core.OriginatorExplicit, IdentityID: &identity.ID}
 		sender = string(identity.Name)

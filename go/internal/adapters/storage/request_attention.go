@@ -335,7 +335,9 @@ func (s *RequestService) AckX(ctx context.Context, identity core.IdentityID, dir
 			return err
 		}
 		if key.revision != revision {
-			return requestFailure("X_REVISION_CONFLICT", fmt.Sprintf("Exchange is at revision %d, not %d.", key.revision, revision), 5)
+			conflict := requestFailure("X_REVISION_CONFLICT", fmt.Sprintf("Exchange is at revision %d, not %d.", key.revision, revision), 5)
+			conflict.CurrentRevision = &key.revision
+			return conflict
 		}
 		if key.acknowledged {
 			return nil
