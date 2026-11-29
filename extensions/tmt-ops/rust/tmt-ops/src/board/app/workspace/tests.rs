@@ -4493,7 +4493,11 @@ fn nondefault_layer_caption_changes_only_the_header_and_never_overlaps_attention
                         .collect::<String>()
                 };
                 let shown = line(&popup);
-                assert!(shown.contains("OPS / UI · popup"), "{width}: {shown}");
+                let layer = if width == 60 { "p…" } else { "popup" };
+                assert!(
+                    shown.contains(&format!("OPS / UI · {layer}")),
+                    "{width}: {shown}"
+                );
                 assert!(
                     shown.contains("online")
                         && !shown.contains("todo")
@@ -4509,7 +4513,7 @@ fn nondefault_layer_caption_changes_only_the_header_and_never_overlaps_attention
                 assert!(
                     long.contains("online") && !long.contains("todo") && !long.contains("blocked")
                 );
-                if width >= 160 {
+                if width >= 100 {
                     assert!(long.contains(&"x".repeat(32)));
                 } else {
                     assert!(long.contains('…'));
@@ -4525,12 +4529,17 @@ fn named_header_keeps_unknown_attention_before_the_long_layer_caption() {
     let app = capture_case("named-layer-long-partial", crate::look::Look::default());
     for width in [60, 100] {
         let line = paint(&app, width, 36)[0].clone();
-        assert!(line.contains("online"), "{line}");
+        assert!(line.ends_with("● ≥1 online"), "{line}");
         assert!(
             !line.contains("todo") && !line.contains("blocked"),
             "{line}"
         );
-        assert!(line.contains("OPS / UI · ") && line.contains('…'), "{line}");
+        assert!(line.contains("OPS / UI · "), "{line}");
+        if width == 60 {
+            assert!(line.contains('…'), "{line}");
+        } else {
+            assert!(line.contains(&"x".repeat(32)), "{line}");
+        }
     }
 }
 
