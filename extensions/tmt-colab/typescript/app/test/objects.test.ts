@@ -188,6 +188,49 @@ it('verifies scope/signature/hash and chain continuity; exact replay applies not
     new Objects(f.admission).admit(f.context.authorDevice, await f.entry(envelope)),
   ).rejects.toThrow();
 });
+it('opens consecutive authenticated broadcasts concurrently and commits their cursors in order', async () => {
+  const f = await fixture();
+  const objects = new Objects(f.admission);
+  const one = await f.seal();
+  const two = await f.seal(
+    { ...f.context, streamSeq: '2', prevHash: await one.hash() },
+    new Uint8Array([3, 4]),
+  );
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const original = crypto.subtle.decrypt.bind(crypto.subtle);
+  const decrypt = vi.spyOn(crypto.subtle, 'decrypt').mockImplementationOnce(async (...args) => {
+    await held;
+    return original(...args);
+  });
+  const stop = new AbortController();
+  try {
+    const first = await objects.prepareBroadcast(
+      f.context.authorDevice,
+      await f.entry(one),
+      stop.signal,
+    );
+    const second = await objects.prepareBroadcast(
+      f.context.authorDevice,
+      await f.entry(two),
+      stop.signal,
+    );
+    await expect.poll(() => decrypt.mock.calls.length).toBe(2);
+    expect(objects.cursors()).toEqual([]);
+    release();
+    expect((await first!()).update).toEqual(new Uint8Array([1, 2]));
+    expect(objects.cursors()).toMatchObject([{ seq: '1' }]);
+    expect((await second!()).update).toEqual(new Uint8Array([3, 4]));
+    expect(objects.cursors()).toMatchObject([{ seq: '2' }]);
+  } finally {
+    stop.abort();
+    release();
+    decrypt.mockRestore();
+  }
+});
+
 it('opens own ciphertext only after admission, and rejects author substitution and gaps', async () => {
   const f = await fixture(),
     objects = new Objects(f.admission);

@@ -17,6 +17,7 @@ import {
   validateProjection,
   validateOwn,
   retiredDiscussionRecord,
+  type BlockPatch,
   type DecoderCommand,
   type ContentPreparation,
   type Projection,
@@ -26,6 +27,7 @@ const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart
 // One shared content document and one own document per admitted writer; only this module imports/decodes Yjs.
 let committed = new Y.Doc();
 let initialized = false;
+let projectedBlocks: { id: number; blocks: NonNullable<Projection['blocks']> } | undefined;
 const own = new Map<string, Y.Doc>();
 function ownDoc() {
   const doc = new Y.Doc();
@@ -518,10 +520,32 @@ self.onmessage = async (event: MessageEvent<{ id: number; command: DecoderComman
       text(JSON.stringify({ ...projection, own: ownProjection })).length > STATE_BYTES
     )
       throw new Error('Decoder state capacity');
+    let blockPatch: BlockPatch | undefined;
+    if (
+      command.type === 'apply' &&
+      projectedBlocks &&
+      command.blockBase === projectedBlocks.id &&
+      projection.blocks
+    ) {
+      const previous = projectedBlocks.blocks;
+      const changes: BlockPatch['changes'] = {};
+      for (const [key, block] of Object.entries(projection.blocks)) {
+        if (
+          !Object.hasOwn(previous, key) ||
+          JSON.stringify(previous[key]) !== JSON.stringify(block)
+        )
+          changes[key] = block;
+      }
+      for (const key of Object.keys(previous)) {
+        if (!Object.hasOwn(projection.blocks, key)) changes[key] = null;
+      }
+      blockPatch = { base: projectedBlocks.id, changes };
+    }
     // Prepared local bytes have no durable receipt yet. Keep their projection out
     // of committed state so later foreign updates cannot publish an unsaved draft.
     if (command.type === 'apply' || command.type === 'baseline' || command.type === 'checkpoint') {
       initialized = true;
+      projectedBlocks = projection.blocks ? { id, blocks: projection.blocks } : undefined;
       committed.destroy();
       committed = candidate;
       for (const [writer, doc] of changed) {
@@ -533,7 +557,10 @@ self.onmessage = async (event: MessageEvent<{ id: number; command: DecoderComman
       changed.forEach((doc) => doc.destroy());
     }
     if (prepared) self.postMessage({ id, type: 'prepared-content', ...prepared });
-    else self.postMessage({ id, ...projection, own: ownProjection, update });
+    else if (blockPatch) {
+      const { blocks: _blocks, ...rest } = projection;
+      self.postMessage({ id, ...rest, blockPatch, own: ownProjection, update });
+    } else self.postMessage({ id, ...projection, own: ownProjection, update });
   } catch {
     candidate.destroy();
     changed.forEach((doc) => doc.destroy());

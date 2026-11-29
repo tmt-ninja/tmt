@@ -6,6 +6,7 @@ import type { Admission } from '../src/admission.js';
 import { Connection, type RetainedFold } from '../src/connection.js';
 import { ResumeRejected, SYNC_DISCONNECTED } from '../src/connection-state.js';
 import { recoveryDiagnostics } from '../src/recovery-diagnostics.js';
+import type { ReceivedEntry } from '../src/objects.js';
 import type { OwnState } from '../src/fold-protocol.js';
 import { SAVE_SOURCE_BYTES, SaveNotApplied, SaveTooLarge } from '../src/save.js';
 
@@ -69,7 +70,10 @@ vi.mock('../src/objects.js', async (original) => ({
     continueWith() {
       return this;
     }
-    async admit() {
+    async prepareBroadcast(stream: string, entry: ReceivedEntry, _signal: AbortSignal) {
+      return () => this.admit(stream, entry);
+    }
+    async admit(_stream: string, _entry: ReceivedEntry) {
       calls.push('admit');
       return { namespace: 'content', writer: author, update: new Uint8Array([1]) };
     }
@@ -408,6 +412,52 @@ it('verifies live author chains before envelope admission and Worker publication
     connection.close();
   }
 });
+it('prepares the next broadcast while the first is held and ACKs only applied cursors', async () => {
+  const { connection, socket, publish, failed } = await open();
+  const admit = connection.objects.admit.bind(connection.objects);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const prepare = vi
+    .spyOn(connection.objects, 'prepareBroadcast')
+    .mockImplementation(async (_stream, entry) => async () => {
+      if (entry.seq === '1') await held;
+      const update = await admit(author, entry);
+      provenance.cursors = [
+        {
+          streamId: author,
+          namespace: 'content',
+          seq: entry.seq,
+          envelopeHash: entry.envelopeHash,
+        },
+      ];
+      return update!;
+    });
+  socket.send.mockClear();
+  publish.mockClear();
+  try {
+    socket.receive(broadcast());
+    socket.receive({ ...broadcast(), seq: '2' });
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
+    expect(publish).not.toHaveBeenCalled();
+    expect(socket.send).not.toHaveBeenCalled();
+    release();
+    await connection.run(async () => {});
+    expect(publish).toHaveBeenCalledTimes(2);
+    const acks = socket.send.mock.calls.map(([raw]) => JSON.parse(raw));
+    expect(acks).toMatchObject([
+      { type: 'ack', cursors: [{ seq: '1' }] },
+      { type: 'ack', cursors: [{ seq: '2' }] },
+    ]);
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    release();
+    prepare.mockRestore();
+    connection.close();
+  }
+});
+
 it('closes a forged live-chain broadcast before decoding or publishing its envelope', async () => {
   const { connection, socket, publish, failed } = await open(true);
   try {
