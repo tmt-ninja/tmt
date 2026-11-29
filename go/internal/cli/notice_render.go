@@ -58,10 +58,14 @@ func replyNoticeBatchText(notices []output.ReplyNotice) string {
 	var rows strings.Builder
 	for index, notice := range notices {
 		preview := previews[index]
-		fmt.Fprintf(&rows, "\n  ✓ %s%s  %s%s  %s result %s", notice.Recipient,
-			strings.Repeat(" ", nameWidth-clistyle.DisplayWidth(notice.Recipient)), preview,
-			strings.Repeat(" ", previewWidth-clistyle.DisplayWidth(preview)), flavor.Binary, notice.ResultID)
 		body, cut := notice.PasteBody()
+		token := notice.RequestID
+		if body == "" {
+			token = flavor.Binary + " result " + notice.ResultID
+		}
+		fmt.Fprintf(&rows, "\n  ✓ %s%s  %s%s  %s", notice.Recipient,
+			strings.Repeat(" ", nameWidth-clistyle.DisplayWidth(notice.Recipient)), preview,
+			strings.Repeat(" ", previewWidth-clistyle.DisplayWidth(preview)), token)
 		if body == "" {
 			continue
 		}
