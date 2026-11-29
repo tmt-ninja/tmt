@@ -136,7 +136,7 @@ func releaseGoneWaiter(r records, attempt *core.RequestAttempt, gone *core.GoneW
 
 func hasStoredFinal(r records, id core.RequestID) (bool, error) {
 	var exists bool
-	err := r.one("SELECT EXISTS(SELECT 1 FROM request_responses WHERE request_id=?)", id).Scan(&exists)
+	err := r.one("SELECT EXISTS(SELECT 1"+exactResponse+")", id).Scan(&exists)
 	return exists, err
 }
 

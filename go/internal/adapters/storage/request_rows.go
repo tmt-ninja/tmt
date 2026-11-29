@@ -11,20 +11,30 @@ type requestRows struct{ records }
 type responseRows struct{ records }
 
 const routeColumns = "route_kind, host, server_id, socket_path, server_pid, server_start_time, pane_id, pane_pid"
+const attemptRemoteColumns = "remote_ref, remote_target_id, remote_target_name, remote_sender_name"
+
+// Only remote finals need their attempt to supply route evidence. Native
+// retention may leave an expired final after that attempt has been reclaimed.
+const responseFrom = "request_responses r LEFT JOIN request_attempts a ON a.attempt_id=r.attempt_id AND r.route_kind='remote'"
+const responseExists = "(r.route_kind<>'remote' OR a.attempt_id IS NOT NULL)"
+const exactResponse = " FROM " + responseFrom + " WHERE r.request_id=?1 AND " + responseExists
 
 type routeRow struct {
-	kind core.RequestRouteKind
-	host *string
-	id   *string
-	sock *string
-	pid  *uint64
-	time *string
-	pane *string
-	ppid *uint64
+	kind                           core.RequestRouteKind
+	host                           *string
+	id                             *string
+	sock                           *string
+	pid                            *uint64
+	time                           *string
+	pane                           *string
+	ppid                           *uint64
+	remote, targetName, senderName *string
+	targetID                       *core.IdentityID
 }
 
 func (r *routeRow) targets() []any {
-	return []any{&r.kind, &r.host, &r.id, &r.sock, &r.pid, &r.time, &r.pane, &r.ppid}
+	return []any{&r.kind, &r.host, &r.id, &r.sock, &r.pid, &r.time, &r.pane, &r.ppid,
+		&r.remote, &r.targetID, &r.targetName, &r.senderName}
 }
 
 func (r routeRow) route(recipient *core.IdentityID) (core.RequestRoute, error) {
@@ -47,8 +57,14 @@ func (r routeRow) route(recipient *core.IdentityID) (core.RequestRoute, error) {
 			Server: core.ServerEvidence{Host: host, ID: *r.id, Socket: *r.sock, PID: *r.pid, StartTime: *r.time},
 			PaneID: *r.pane, PanePID: *r.ppid,
 		}}, nil
+	case core.RequestRouteRemote:
+		if recipient != nil || r.remote == nil || r.targetName == nil || r.senderName == nil {
+			return core.RequestRoute{}, errors.New("invalid stored remote route")
+		}
+		return core.RequestRoute{Kind: r.kind, Remote: &core.RemoteRequestRoute{
+			Remote: *r.remote, TargetID: r.targetID, TargetName: *r.targetName, SenderName: *r.senderName,
+		}}, nil
 	default:
-		// NOT PORTED (#6938, GO1-04): remote request routes and response reads.
 		return core.RequestRoute{}, fmt.Errorf("unsupported stored request route %q", r.kind)
 	}
 }
@@ -56,18 +72,19 @@ func (r routeRow) route(recipient *core.IdentityID) (core.RequestRoute, error) {
 func routeValues(route core.RequestRoute) ([]any, error) {
 	switch route.Kind {
 	case core.RequestRouteInbox:
-		if route.Pane != nil || route.Recipient == nil || *route.Recipient == "" {
+		if route.Pane != nil || route.Remote != nil || route.Recipient == nil || *route.Recipient == "" {
 			return nil, errors.New("invalid inbox route")
 		}
 		return []any{route.Kind, nil, nil, nil, nil, nil, nil, nil}, nil
 	case core.RequestRoutePane:
-		if route.Pane == nil || route.Recipient != nil {
+		if route.Pane == nil || route.Remote != nil || route.Recipient != nil {
 			return nil, errors.New("invalid pane route")
 		}
 		p := route.Pane
 		return []any{route.Kind, p.Server.Host, p.Server.ID, p.Server.Socket, p.Server.PID,
 			p.Server.StartTime, p.PaneID, p.PanePID}, nil
 	default:
+		// NOT PORTED (#6938, GO1-04): remote request writes and forwarding.
 		return nil, fmt.Errorf("unsupported request route %q", route.Kind)
 	}
 }
@@ -75,7 +92,7 @@ func routeValues(route core.RequestRoute) ([]any, error) {
 const attemptColumns = `attempt_id, request_id, request_kind, COALESCE(origin, 'unknown'),
 	originator_kind, originator_identity_id, recipient_identity_id, room_id, wait_active, status, cadence_reserved,
 	prepared_at_ms, sending_at_ms, settled_at_ms, wait_released_at_ms, response_submitted_at_ms,
-	expires_at_ms, retention_days, retention_expires_at_ms, withdrawn_at_ms, withdrawal_reason, ` + routeColumns
+	expires_at_ms, retention_days, retention_expires_at_ms, withdrawn_at_ms, withdrawal_reason, ` + routeColumns + ", " + attemptRemoteColumns
 
 func readAttempt(row scanner) (*core.RequestAttempt, error) {
 	var a core.RequestAttempt
@@ -200,8 +217,9 @@ func (r requestRows) ReleaseWait(id core.AttemptID, nowMs uint64) error {
 }
 
 func (r responseRows) FindByRequest(id core.RequestID) (*core.FinalResponse, error) {
-	row := r.one(`SELECT request_id, attempt_id, body, body_bytes, submitted_at_ms, response_expires_at_ms,
-		route_recipient_identity_id, `+routeColumns+" FROM request_responses WHERE request_id = ?", id)
+	row := r.one(`SELECT r.request_id,r.attempt_id,r.body,r.body_bytes,r.submitted_at_ms,r.response_expires_at_ms,
+		r.route_recipient_identity_id,r.route_kind,r.host,r.server_id,r.socket_path,r.server_pid,
+		r.server_start_time,r.pane_id,r.pane_pid,a.remote_ref,a.remote_target_id,a.remote_target_name,a.remote_sender_name`+exactResponse, id)
 	return optional(readFinal(row))
 }
 

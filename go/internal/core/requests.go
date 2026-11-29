@@ -33,8 +33,9 @@ type Originator struct {
 type RequestRouteKind string
 
 const (
-	RequestRoutePane  RequestRouteKind = "pane"
-	RequestRouteInbox RequestRouteKind = "inbox"
+	RequestRoutePane   RequestRouteKind = "pane"
+	RequestRouteInbox  RequestRouteKind = "inbox"
+	RequestRouteRemote RequestRouteKind = "remote"
 )
 
 type RequestEndpoint struct {
@@ -43,11 +44,19 @@ type RequestEndpoint struct {
 	PanePID uint64
 }
 
-// RequestRoute carries recorded pane evidence or the inbox recipient.
+// RemoteRequestRoute records the peer destination and the sender at preparation.
+type RemoteRequestRoute struct {
+	Remote                 string
+	TargetID               *IdentityID
+	TargetName, SenderName string
+}
+
+// RequestRoute carries the recorded destination; remote routes have no local recipient.
 type RequestRoute struct {
 	Kind      RequestRouteKind
 	Pane      *RequestEndpoint
 	Recipient *IdentityID
+	Remote    *RemoteRequestRoute
 }
 
 type AttemptStatus string

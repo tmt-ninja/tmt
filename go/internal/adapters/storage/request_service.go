@@ -291,6 +291,9 @@ func (s *RequestService) transition(ctx context.Context, id core.AttemptID, plan
 		if attempt == nil {
 			return requestFailure("REQUEST_STATE_ERROR", "Request attempt was not found.", 1)
 		}
+		if attempt.Route.Kind == core.RequestRouteRemote {
+			return requestState()
+		}
 		change, err := plan(*attempt, now)
 		if change == nil {
 			return err

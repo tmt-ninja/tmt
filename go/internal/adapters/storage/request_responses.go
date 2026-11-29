@@ -76,6 +76,11 @@ func acceptResponse(r records, id core.RequestID, body string, proof core.Receip
 	if attempt == nil {
 		return core.FinalResponse{}, nil, requestFailure("RESPONSE_REQUEST_NOT_FOUND", "Request was not found.", 3)
 	}
+	// Remote final replay uses its stored proof above. Accepting a new peer
+	// final belongs to the remote write path.
+	if attempt.Route.Kind == core.RequestRouteRemote {
+		return core.FinalResponse{}, nil, requestState()
+	}
 	if err := proof.Verify(id, attempt.AttemptID, attempt.Route); err != nil {
 		return core.FinalResponse{}, nil, err
 	}
@@ -232,7 +237,7 @@ func lookupResponse(r records, id core.RequestID, now uint64) (core.ResponseLook
 func selectResultID(r records, input core.RequestID, now uint64) (core.RequestID, error) {
 	var exact bool
 	if err := r.one(`SELECT EXISTS(SELECT 1 FROM request_attempts WHERE request_id = ?1
-		UNION ALL SELECT 1 FROM request_responses WHERE request_id = ?1)`, input).Scan(&exact); err != nil {
+		UNION ALL SELECT 1`+exactResponse+")", input).Scan(&exact); err != nil {
 		return "", err
 	}
 	if exact {

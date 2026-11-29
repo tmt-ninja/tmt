@@ -39,6 +39,15 @@ func responseToken(id RequestID, attempt AttemptID, route RequestRoute) [16]byte
 	case RequestRouteInbox:
 		fields = append(fields, "inbox\x00"...)
 		fields = receiptField(fields, string(*route.Recipient))
+	case RequestRouteRemote:
+		fields = append(fields, "remote\x00"...)
+		fields = receiptField(fields, route.Remote.Remote)
+		var targetID string
+		if route.Remote.TargetID != nil {
+			targetID = string(*route.Remote.TargetID)
+		}
+		fields = receiptField(fields, targetID)
+		fields = receiptField(fields, route.Remote.TargetName)
 	}
 	sum := sha256.Sum256(fields)
 	return [16]byte(sum[:16])

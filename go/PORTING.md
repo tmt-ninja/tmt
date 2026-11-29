@@ -26,7 +26,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestExternalHostTargetsReserveOnlyNewNames` for declaration order,
     conflicts, the 16-host cap, case-sensitive targets and legacy name precedence.
     CLI-42 still needs to pass the verified grammar set into name and target selection.
-- [ ] GO1-04: Remote request routes and response reads.
+- [ ] GO1-04: Retained Remote routes and finals are readable. Native
+  `storage/requests/service_tests/remote_route.rs` maps to
+  `TestRetainedRemoteRequestAndFinalUseTheRecordedOriginatorAndRoute` and
+  `TestOrphanRemoteFinalIsAbsentAndDoesNotShadowAPrefix`. Outgoing X keeps
+  local recipient and receipt absent. Remote request and final writes and
+  forwarding remain open.
 - [ ] GO1-05: Native Digest, flow, capture and decision retention with incremental page reclaim.
   - Native `storage/requests/service_tests/attention.rs::metadata_expiry_hides_show_and_ack_at_deadline_equality`
     and `final_state_distinguishes_expired_body_from_unavailable_body_at_retention_boundary`
@@ -449,10 +454,6 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   preview readers do not hydrate unused retained history or driver documents.
   `TestWorkspaceReadsDoNotProvisionAndRejectOverLimit` pins absent homes and
   the native 1024-identity cap. Workspace command composition stays with go-4.
-- Verification follow-up (go-3): nativecompat
-  `TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane` intermittently
-  failed private TempDir cleanup with `unlinkat .../001: directory not empty`.
-  A fresh suite passed. The owner is investigating the private child lifetime.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 

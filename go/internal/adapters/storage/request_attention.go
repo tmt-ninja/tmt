@@ -248,7 +248,7 @@ func projectFinal(r records, attempt core.RequestAttempt, mode string, now uint6
 		return core.XFinal{Status: core.FinalNotSubmitted}, nil
 	}
 	var bodyBytes, expires uint64
-	err := r.one("SELECT body_bytes, response_expires_at_ms FROM request_responses WHERE request_id = ?", attempt.RequestID).
+	err := r.one("SELECT r.body_bytes,r.response_expires_at_ms"+exactResponse, attempt.RequestID).
 		Scan(&bodyBytes, &expires)
 	switch {
 	case isNoRows(err):
@@ -299,7 +299,7 @@ func (s *RequestService) ShowX(ctx context.Context, identity core.IdentityID, di
 			return err
 		}
 		if item.Final.Status == core.FinalRetained {
-			if err := r.one("SELECT body FROM request_responses WHERE request_id = ?", id).
+			if err := r.one("SELECT r.body"+exactResponse, id).
 				Scan(&detail.Exchange.Final.Response); err != nil {
 				return err
 			}

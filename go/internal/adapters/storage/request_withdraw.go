@@ -24,6 +24,9 @@ func (s *RequestService) Withdraw(ctx context.Context, originator core.IdentityI
 		if !matchesIdentity(attempt.Originator.IdentityID, originator) {
 			return requestFailure("REQUEST_ORIGINATOR_MISMATCH", "Only the recorded originator identity may withdraw; anonymous requests cannot be withdrawn.", 5)
 		}
+		if attempt.Route.Kind == core.RequestRouteRemote {
+			return requestState()
+		}
 		if attempt.Kind != core.RequestKindRequest {
 			return requestFailure("REQUEST_WITHDRAWAL_NOT_REQUIRED", "Announcements cannot be withdrawn as requests.", 5)
 		}
