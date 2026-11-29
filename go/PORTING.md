@@ -351,6 +351,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 
+- [x] GO2-17: Fixed Darwin `TestStdioReadinessAndTransferPreserveFlags` failing when the zero-timeout `poll(2)` returned `EINTR`. The fixture now honors the existing low-level retry contract and never waits for data on the empty-pipe check. Production framed stdio, response input, channel reads and handoff already retry against their original deadlines, matching native `framed_stdio.rs::wait` and `response_input.rs`.
 - [x] GO2-01: Native selected-process start reads on Darwin and Linux before the bounded ps fallback. Rust `process/process_info.rs::stopped_and_exited_owned_children_keep_batch_parity` → `TestNativeProcessStartsForLiveStoppedAndGone` and `TestNativeStartTokenMatchesTheBoundedPSFallback`; Linux stat parsing → `TestNativeLinuxStatKeepsTheStartFieldAfterComplexCommand`. Under concurrent test suites, repeated batched ps reads exhausted the swap budget, including the fresh post-swap check. Native reads preserve the persisted token and remove those subprocesses. Each focus ancestry proof also checks both required links from one snapshot (`TestProcessTreeProvesBothSegmentsFromOneSnapshot`), with fresh rechecks and deadlines intact.
 - [ ] GO2-02: Launch into a missing session only with private-server ownership.
 - [ ] GO2-03: Launch-only Gemini skill discovery from native's shared skill root. Native Gemini registers no runtime or launch hooks.

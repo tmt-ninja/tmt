@@ -3,6 +3,7 @@
 package sys
 
 import (
+	"errors"
 	"io"
 	"os"
 	"testing"
@@ -39,20 +40,43 @@ func TestStdioReadinessAndTransferPreserveFlags(t *testing.T) {
 	if _, err := io.ReadFull(reader, initial[:]); err != nil {
 		t.Fatal(err)
 	}
+	// StdioReady deliberately returns EINTR. Like native callers, retry
+	// interrupted polls within one budget. An empty-pipe check always polls
+	// with timeout zero, including after an interrupt.
+	pollReady := func(file *os.File, write bool, timeout time.Duration) (bool, error) {
+		budget := timeout
+		if budget == 0 {
+			budget = time.Second
+		}
+		deadline := time.Now().Add(budget)
+		for remaining := timeout; ; {
+			ready, err := StdioReady(file, write, remaining)
+			if !errors.Is(err, ErrStdioInterrupted) {
+				return ready, err
+			}
+			left := time.Until(deadline)
+			if left <= 0 {
+				return false, os.ErrDeadlineExceeded
+			}
+			if timeout > 0 {
+				remaining = left
+			}
+		}
+	}
 	beforeRead, beforeWrite := flags(reader), flags(writer)
 	if terminal, err := StdioTerminal(reader); terminal || err != nil {
 		t.Fatalf("terminal probe = %t, %v", terminal, err)
 	}
-	if ready, err := StdioReady(reader, false, 0); ready || err != nil {
+	if ready, err := pollReady(reader, false, 0); ready || err != nil {
 		t.Fatalf("empty read readiness = %t, %v", ready, err)
 	}
-	if ready, err := StdioReady(writer, true, time.Second); !ready || err != nil {
+	if ready, err := pollReady(writer, true, time.Second); !ready || err != nil {
 		t.Fatalf("write readiness = %t, %v", ready, err)
 	}
 	if n, retry, err := StdioWrite(writer, []byte("ok")); n != 2 || retry || err != nil {
 		t.Fatalf("write = %d, %t, %v", n, retry, err)
 	}
-	if ready, err := StdioReady(reader, false, time.Second); !ready || err != nil {
+	if ready, err := pollReady(reader, false, time.Second); !ready || err != nil {
 		t.Fatalf("data read readiness = %t, %v", ready, err)
 	}
 	var buf [2]byte
@@ -65,7 +89,7 @@ func TestStdioReadinessAndTransferPreserveFlags(t *testing.T) {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if ready, err := StdioReady(reader, false, time.Second); !ready || err != nil {
+	if ready, err := pollReady(reader, false, time.Second); !ready || err != nil {
 		t.Fatalf("EOF readiness = %t, %v", ready, err)
 	}
 	if n, retry, err := StdioRead(reader, buf[:]); n != 0 || retry || err != nil {
