@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -131,10 +134,44 @@ func (h publishMarkedHost) PublishBinding(ctx context.Context, target core.Bindi
 func TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	server := tmuxtest.Start(t)
-	first := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "cat"))
-	second := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "cat"))
+	first := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "/bin/cat", "-"))
+	second := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "/bin/cat", "-"))
 	b := newBindingCLI(bindingCommandStore(t), nil)
 	host := b.host.(tmux.Client)
+	// Killing the private server closes its clients before its pane children
+	// have finished exiting. In particular, a login shell may still save
+	// history in the private HOME that TempDir is about to remove.
+	observer := runtime.Observer{Process: host.Process}
+	var children []runtime.Incarnation
+	for _, field := range strings.Fields(server.Run("list-panes", "-a", "-F", "#{pane_pid}")) {
+		pid, err := strconv.Atoi(field)
+		if err != nil {
+			t.Fatalf("bad private pane PID %q: %v", field, err)
+		}
+		got, err := observer.Observe(t.Context(), pid)
+		if err != nil || got.State != runtime.Alive || !got.Incarnation.Valid() {
+			t.Fatalf("could not pin private pane PID %d: %+v, %v", pid, got, err)
+		}
+		children = append(children, got.Incarnation)
+	}
+	if len(children) != 3 {
+		t.Fatalf("expected three private pane processes, got %d", len(children))
+	}
+	t.Cleanup(func() {
+		server.Run("kill-server")
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			for _, child := range children {
+				got, err := observer.Observe(ctx, child.PID)
+				if err != nil || got.Match(child) != runtime.Gone {
+					return false, err
+				}
+			}
+			return true, nil
+		})
+	})
+
 	bind := func(pane, name string, mutate func()) (bindingEntry, *output.Failure) {
 		t.Helper()
 		mark := strings.TrimSpace(server.Run("list-panes", "-a", "-f", "#{pane_marked}", "-F", "#{pane_id}"))
