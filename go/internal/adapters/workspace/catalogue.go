@@ -1,0 +1,198 @@
+package workspace
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	json "encoding/json/v2"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+const (
+	maxDocumentBytes = 1024 * 1024
+	maxReadEntries   = 35 // v1 history predating the six-generation writer limit.
+	maxPanes         = 1024
+)
+
+var errCatalogue = errors.New("Malformed or unsupported workspace generations.")
+var errPrivateDirectory = errors.New("Workspace directory must be private and owned.")
+
+type Generation struct {
+	ID           string
+	CapturedAtMs uint64
+	Panes        uint16
+	Agents       uint16
+	Shrink       bool
+}
+
+// Catalogue keeps durable publication order, including across wall-clock rollback.
+type Catalogue struct {
+	Entries   []Generation
+	Protected *string
+}
+
+// Find selects one committed generation. It never substitutes another generation.
+func (c Catalogue) Find(id string) (Generation, bool) {
+	for _, entry := range c.Entries {
+		if entry.ID == id {
+			return entry, true
+		}
+	}
+	return Generation{}, false
+}
+
+// Preferred chooses the newest agent-bearing generation, with the protected
+// agent-bearing baseline preferred when the newest one is a shrink.
+func (c Catalogue) Preferred() (Generation, bool) {
+	for index := len(c.Entries) - 1; index >= 0; index-- {
+		entry := c.Entries[index]
+		if entry.Agents == 0 {
+			continue
+		}
+		if entry.Shrink && c.Protected != nil {
+			if protected, found := c.Find(*c.Protected); found && protected.Agents > 0 {
+				return protected, true
+			}
+		}
+		return entry, true
+	}
+	return Generation{}, false
+}
+
+// ReadCatalogue acquires the committed index for an exact socket. Only an
+// absent store or index yields nil, so callers cannot treat an invalid index
+// as permission to fall back to legacy recovery bytes.
+func ReadCatalogue(root home.Root, socket string) (*Catalogue, error) {
+	if socket == "" {
+		return nil, errCatalogue
+	}
+	dataRoot, err := os.OpenRoot(root.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer dataRoot.Close()
+	base, err := dataRoot.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	directory, err := openPrivateDirectory(base, "workspace")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+
+	digest := sha256.Sum256([]byte(socket))
+	store, err := openPrivateDirectory(directory, hex.EncodeToString(digest[:]))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	file, err := sys.OpenEntryNoFollow(store, "generations.json", os.O_RDONLY, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || !privateOwned(info) {
+		return nil, errCatalogue
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxDocumentBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	return decodeCatalogue(data)
+}
+
+func openPrivateDirectory(parent *os.File, name string) (*os.File, error) {
+	directory, err := sys.OpenEntryNoFollow(parent, name, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := directory.Stat()
+	if err == nil && info.IsDir() && privateOwned(info) {
+		return directory, nil
+	}
+	_ = directory.Close()
+	if err != nil {
+		return nil, err
+	}
+	return nil, errPrivateDirectory
+}
+
+func privateOwned(info fs.FileInfo) bool {
+	return sys.FileOwnedByEffectiveUser(info) && info.Mode().Perm()&0077 == 0
+}
+
+func decodeCatalogue(data []byte) (*Catalogue, error) {
+	var wire struct {
+		Version   uint64  `json:"version"`
+		Protected *string `json:"protected"`
+		Entries   []struct {
+			ID           string  `json:"id"`
+			CapturedAtMs *uint64 `json:"capturedAtMs"`
+			Panes        *uint16 `json:"panes"`
+			Agents       *uint16 `json:"agents"`
+			Shrink       *bool   `json:"shrink"`
+		} `json:"entries"`
+	}
+	if len(data) > maxDocumentBytes || json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)) != nil ||
+		wire.Version != 1 || len(wire.Entries) == 0 || len(wire.Entries) > maxReadEntries {
+		return nil, errCatalogue
+	}
+	catalogue := &Catalogue{Protected: wire.Protected, Entries: make([]Generation, 0, len(wire.Entries))}
+	seen := make(map[string]struct{}, len(wire.Entries))
+	for _, entry := range wire.Entries {
+		if !validGenerationID(entry.ID) || entry.CapturedAtMs == nil || !core.ValidJSSafeInteger(*entry.CapturedAtMs) ||
+			entry.Panes == nil || *entry.Panes > maxPanes || entry.Agents == nil || *entry.Agents > *entry.Panes || entry.Shrink == nil {
+			return nil, errCatalogue
+		}
+		if _, exists := seen[entry.ID]; exists {
+			return nil, errCatalogue
+		}
+		seen[entry.ID] = struct{}{}
+		catalogue.Entries = append(catalogue.Entries, Generation{entry.ID, *entry.CapturedAtMs, *entry.Panes, *entry.Agents, *entry.Shrink})
+	}
+	if catalogue.Protected != nil {
+		if _, found := seen[*catalogue.Protected]; !found {
+			return nil, errCatalogue
+		}
+	}
+	return catalogue, nil
+}
+
+func validGenerationID(id string) bool {
+	digest, ok := strings.CutPrefix(id, "g:")
+	if !ok || len(digest) != sha256.Size*2 {
+		return false
+	}
+	for i := range len(digest) {
+		ch := digest[i]
+		if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') {
+			return false
+		}
+	}
+	return true
+}

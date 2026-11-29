@@ -1,3 +1,3 @@
-// Package workspace ports the matching tmt-adapters module; unassigned until phase 2.
-// Owner: tmt-go-lead.
+// Package workspace reads private recovery documents. Recovery data never
+// attests to live host or identity authority.
 package workspace

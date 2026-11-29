@@ -612,7 +612,12 @@ both runtimes after receiving sync was added.
   in `rust/crates/tmt-cli/tests/orchestration.rs`. Why advertises Digest claims
   and settlements. Hold and sending producers and other orchestration CLI
   entry points remain pending. Then port workspace capture and restore and the remaining
-  external-command dispatch markers.
+  external-command dispatch markers. Workspace's v1 catalogue reader preserves
+  the 35-entry compatibility bound and selects the protected agent-bearing
+  generation on shrink, in publication order. The v1 boundary and protected
+  selection map to `workspace/generations.rs` and
+  `workspace/saved/tests.rs` in Rust. Snapshot decoding, exact-byte acquisition
+  and publication remain open.
 - [ ] Port Go guide reference topics in native order. Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.
