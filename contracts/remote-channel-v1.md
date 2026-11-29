@@ -2100,6 +2100,10 @@ observed extension Ping and browser Pong frames. The observer never affects forw
 never retains close reason text, application payloads, URLs, identifiers or credentials.
 
 The trusted Colab tab keeps up to 50 recent fixed-category drop and recovery observations.
+A dropped connection records one event. A local recovery close records the client side
+and its known category, including offline; a socket event alone leaves the initiating side
+unknown. The numeric code is present only when a CloseEvent supplied it. The door's
+Close-frame observation remains the source for which endpoint sent a frame first.
 Once a recovered view has had a chance to paint, the tab schedules one best-effort report
 in a later task. It reports the current window through a bounded JSON POST to `/r/<prefix>/x/-/diagnostics`
 on its own loopback origin. The door requires the exact Origin and a current owner-device

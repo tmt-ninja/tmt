@@ -268,6 +268,15 @@ for (const beyondGrace of [false, true]) {
       });
       await readSendReceive(s, 'online positive control');
       expect(s.openedSockets()).toBeGreaterThan(0);
+      if (!beyondGrace) {
+        // This transport-side close reports a real numeric CloseEvent to the page.
+        const previous = s.openedSockets();
+        const closing = [...routes];
+        routes.clear();
+        await Promise.all(closing.map(({ page }) => page.close({ code: 1012 })));
+        await expect.poll(() => s.openedSockets()).toBeGreaterThan(previous);
+        await readSendReceive(s, 'server close');
+      }
       offline = true;
       await s.browser.context.setOffline(true);
       // As in page-save's lost-reply case, default close (1000) is transient, not an ended frame.
@@ -312,7 +321,8 @@ for (const beyondGrace of [false, true]) {
             }),
           ]),
           tab: expect.arrayContaining([
-            expect.objectContaining({ event: 'drop', code: expect.any(Number) }),
+            expect.objectContaining({ event: 'drop', category: 'close-event', code: 1012 }),
+            expect.objectContaining({ event: 'drop', side: 'client', category: 'offline' }),
             ...['reconnect', 'auth', 'sync', 'first-paint', 'attachments-ready'].map((phase) =>
               expect.objectContaining({ event: 'phase', phase, elapsedMs: expect.any(Number) }),
             ),

@@ -49,6 +49,24 @@ enum Recovery {
     None,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum DropSide {
+    Client,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum DropCategory {
+    Offline,
+    SessionEnded,
+    Resync,
+    ConnectionFailure,
+    CloseEvent,
+    SocketError,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(
     tag = "event",
@@ -59,11 +77,10 @@ enum Recovery {
 enum TabEvent {
     Drop {
         at_ms: u64,
-        code: u16,
-        visibility: Visibility,
-    },
-    SocketError {
-        at_ms: u64,
+        side: DropSide,
+        category: DropCategory,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<u16>,
         visibility: Visibility,
     },
     Failure {
@@ -81,10 +98,9 @@ enum TabEvent {
 impl TabEvent {
     fn at_ms(&self) -> u64 {
         match self {
-            Self::Drop { at_ms, .. }
-            | Self::SocketError { at_ms, .. }
-            | Self::Failure { at_ms, .. }
-            | Self::Phase { at_ms, .. } => *at_ms,
+            Self::Drop { at_ms, .. } | Self::Failure { at_ms, .. } | Self::Phase { at_ms, .. } => {
+                *at_ms
+            }
         }
     }
 
@@ -92,9 +108,28 @@ impl TabEvent {
         (now_ms.saturating_sub(MAX_WINDOW_MS)..=now_ms.saturating_add(5_000))
             .contains(&self.at_ms())
             && match self {
-                Self::Drop { code, .. } => (1000..5000).contains(code),
+                Self::Drop {
+                    side,
+                    category,
+                    code,
+                    ..
+                } => {
+                    matches!(
+                        (side, category),
+                        (
+                            DropSide::Client,
+                            DropCategory::Offline
+                                | DropCategory::SessionEnded
+                                | DropCategory::Resync
+                                | DropCategory::ConnectionFailure
+                        ) | (
+                            DropSide::Unknown,
+                            DropCategory::CloseEvent | DropCategory::SocketError
+                        )
+                    ) && code.is_none_or(|code| (1000..5000).contains(&code))
+                }
                 Self::Phase { elapsed_ms, .. } => u64::from(*elapsed_ms) <= MAX_WINDOW_MS,
-                Self::SocketError { .. } | Self::Failure { .. } => true,
+                Self::Failure { .. } => true,
             }
     }
 }
@@ -425,8 +460,12 @@ mod tests {
             diagnostics.closed(TunnelEnd::Browser, TunnelTrace::new(&[], 0, 0));
         }
         let at = (crate::objects::system_clock())();
-        let event = json!({"event":"drop","atMs":at,"code":1006,"visibility":"visible"});
-        assert!(diagnostics.record_tab(&serde_json::to_vec(&[&event]).unwrap()));
+        let event = json!({"event":"drop","atMs":at,"side":"unknown","category":"close-event","code":1006,"visibility":"visible"});
+        let offline = json!({"event":"drop","atMs":at,"side":"client","category":"offline","visibility":"visible"});
+        let mut inconsistent = offline.clone();
+        inconsistent["side"] = json!("unknown");
+        assert!(!diagnostics.record_tab(&serde_json::to_vec(&[inconsistent]).unwrap()));
+        assert!(diagnostics.record_tab(&serde_json::to_vec(&[&event, &offline]).unwrap()));
         let mut invalid = event.clone();
         invalid["detail"] = json!("private");
         assert!(!diagnostics.record_tab(&serde_json::to_vec(&[invalid]).unwrap()));
@@ -434,6 +473,6 @@ mod tests {
         let snapshot = diagnostics.snapshot(MAX_WINDOW_MS);
         assert_eq!(snapshot["door"].as_array().unwrap().len(), 50);
         assert_eq!(snapshot["door"][0]["reason"], "browser");
-        assert_eq!(snapshot["tab"], json!([event]));
+        assert_eq!(snapshot["tab"], json!([event, offline]));
     }
 }

@@ -3,9 +3,17 @@ import { pageHidden } from './page-visibility.js';
 
 type Visibility = 'visible' | 'hidden';
 type Phase = 'reconnect' | 'auth' | 'sync' | 'first-paint' | 'attachments-ready';
+export type ClientDrop = 'offline' | 'session-ended' | 'resync' | 'connection-failure';
+type DropEvent = {
+  event: 'drop';
+  atMs: number;
+  visibility: Visibility;
+  side: 'client' | 'unknown';
+  category: ClientDrop | 'close-event' | 'socket-error';
+  code?: number;
+};
 type Event =
-  | { event: 'drop'; atMs: number; code: number; visibility: Visibility }
-  | { event: 'socket-error'; atMs: number; visibility: Visibility }
+  | DropEvent
   | ({ event: 'failure'; atMs: number } & Classification)
   | { event: 'phase'; atMs: number; phase: Phase; elapsedMs: number };
 
@@ -23,22 +31,16 @@ class RecoveryDiagnostics {
     if (this.#events.length > EVENT_LIMIT) this.#events.shift();
   }
 
-  drop(code: number) {
-    if (code < 1000 || code >= 5000) return;
-    this.#record({
+  drop(side: DropEvent['side'], category: DropEvent['category']): DropEvent {
+    const event: DropEvent = {
       event: 'drop',
-      code,
       atMs: Date.now(),
+      side,
+      category,
       visibility: pageHidden() ? 'hidden' : 'visible',
-    });
-  }
-
-  socketError() {
-    this.#record({
-      event: 'socket-error',
-      atMs: Date.now(),
-      visibility: pageHidden() ? 'hidden' : 'visible',
-    });
+    };
+    this.#record(event);
+    return event;
   }
 
   failure({ cause, recovery }: Classification) {

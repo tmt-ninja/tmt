@@ -926,7 +926,9 @@ export class Live implements PageBinding {
       this.#pendingView = null;
       this.#publish();
       this.#connection = null;
-      open.connection?.close();
+      if (this.#diagnostics)
+        open.connection?.closeForRecovery(sessionEnded ? 'session-ended' : 'resync');
+      else open.connection?.close();
       // A tunnel resync retains the verified Session and Remote port. Only a
       // session fault may replace them and end other mounted tunnels.
       if (!sessionEnded) this.#replaceAsk(this.#remote);
@@ -958,7 +960,12 @@ export class Live implements PageBinding {
     this.ask?.close();
     this.ask = undefined;
     this.#writer.close();
-    connection?.close(failure);
+    if (this.#diagnostics)
+      connection?.closeForRecovery(
+        failure instanceof SessionEndedError ? 'session-ended' : 'connection-failure',
+        failure,
+      );
+    else connection?.close(failure);
     this.#listeners.forEach((v) => v.failed(error));
   }
   async snapshot(): Promise<PageSnapshot> {
