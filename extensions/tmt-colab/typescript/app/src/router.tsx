@@ -2005,6 +2005,7 @@ function OpenPage({
     setPinRequest((previous) => ({ id: (previous?.id ?? 0) + 1, action }));
   const [view, setView] = useState<PageView>({
     discussionPending: snapshot.discussionPending,
+    attachmentsReady: snapshot.attachmentsReady,
     pageType: snapshot.pageType,
     blocks: snapshot.blocks,
     todoNumbers: snapshot.todoNumbers,
@@ -2227,6 +2228,7 @@ function OpenPage({
     sourceDraft.adoptSnapshot(snapshot);
     setView({
       discussionPending: snapshot.discussionPending,
+      attachmentsReady: snapshot.attachmentsReady,
       pageType: snapshot.pageType,
       blocks: snapshot.blocks,
       convertedAt: snapshot.convertedAt,
@@ -2764,8 +2766,12 @@ function OpenPage({
       : undefined;
 
   const blockImageSource = useMemo(
-    () => ({ binding: imageBinding, descriptors: view.attachments ?? [] }),
-    [imageBinding, view.attachments],
+    () => ({
+      binding: imageBinding,
+      descriptors: view.attachments ?? [],
+      ready: !liveError && (view.attachmentsReady ?? !discussionPending),
+    }),
+    [discussionPending, imageBinding, liveError, view.attachments, view.attachmentsReady],
   );
   // A mockup block's markup renders in the same sandboxed frame and runtime admission as an HTML
   // page (#6005): never in the parent's DOM.

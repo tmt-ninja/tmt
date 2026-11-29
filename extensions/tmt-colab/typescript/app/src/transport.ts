@@ -35,6 +35,8 @@ export interface PageView extends Projection {
   /** The document is shown, but its threads and asks are still being verified: `threads`, `asks`
    * and `threadPresentations` are absent, never empty, so nothing unverified reads as verified. */
   readonly discussionPending?: boolean;
+  /** The mounted attachment binding can read its verified document list. */
+  readonly attachmentsReady?: boolean;
   readonly archived?: boolean;
   readonly ownData?: boolean;
   readonly own?: OwnState;
@@ -87,6 +89,8 @@ export interface PageSnapshot extends PageSummary {
   readonly layoutReason?: Projection['layoutReason'];
   /** As on the view: the threads and asks follow through the binding once verified. */
   readonly discussionPending?: boolean;
+  /** The mounted attachment binding can read its verified document list. */
+  readonly attachmentsReady?: boolean;
   readonly shell?: Projection['shell'];
   readonly blocks?: Projection['blocks'];
   readonly convertedAt?: Projection['convertedAt'];

@@ -1666,7 +1666,7 @@ fn declared_roots_serve_only_the_static_shell_and_map_to_the_existing_mount() {
                 reply.split_once("\r\n\r\n").unwrap().1,
                 include_str!("../assets/shell.html")
             );
-            let policy = "content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'\r\n";
+            let policy = "content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'\r\n";
             assert!(reply.contains(policy));
             assert!(!reply.to_ascii_lowercase().contains("set-cookie:"));
             let head = door

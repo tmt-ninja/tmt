@@ -3206,7 +3206,7 @@ for (const width of [1440, 390])
       await expect(drawn.first()).toHaveAttribute('alt', '插入選單的草圖');
       // No alt text: the caption stands in.
       await expect(drawn.nth(1)).toHaveAttribute('alt', '手機上的把手');
-      await expect(drawn.first()).toHaveAttribute('src', /^data:image\/png;base64,/);
+      await expect(drawn.first()).toHaveAttribute('src', /^blob:/);
       // Any other source: never fetched, an honest not-found tile in the image's slot, no Retry.
       await expect(tile('外部圖片')).toHaveText('Image not shown on this page');
       await expect(tile('外部圖片').getByRole('button')).toHaveCount(0);

@@ -11,7 +11,7 @@ import { text as strings } from './strings.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AttachmentInput, StoredAttachment } from './attachment-service.js';
 import type { BlockFiles } from './block-uploads.js';
-import type { DocumentImageInput } from './document-images.js';
+import type { BlockImageSource } from './block-images.js';
 import type { BlockOp, BlockRecord } from './block-model.js';
 import { blockRecords } from './block-projection.js';
 import type { WorkBundleSource } from '@tmt/browser-ui/blocks';
@@ -84,7 +84,7 @@ export function LiveStructuredPage({
   /** The router's sandboxed renderer for mockup blocks. */
   mountMockup?: MountMockup;
   /** The page's attachment list and authorized read, for image blocks. */
-  imageSource?: DocumentImageInput;
+  imageSource?: BlockImageSource;
   /** A file card's Download: the page's confirmed download path. */
   onDownloadFile?(attachmentId: string): void;
   /** Give page actions the editor's flush-and-admit barrier. */

@@ -266,7 +266,7 @@ for (let run = 1; run <= 2; run++) {
       const appPolicy = response!.headers()['content-security-policy'];
       expect(appPolicy).toContain("script-src 'self'; style-src 'self'");
       expect(appPolicy).not.toContain('unsafe-inline');
-      expect(appPolicy).toContain("img-src 'self' data:");
+      expect(appPolicy).toContain("img-src 'self' data: blob:");
       await expectSharedFavicon(page);
       const renderer = await context.request.get(server.origin + mount + 'renderer.html');
       expect(renderer.status()).toBe(200);
@@ -523,7 +523,7 @@ test('public reader serves the shared favicon under its unchanged CSP', async ({
     const entry = await page.goto(server.origin + mount + 'read');
     expect(entry!.status()).toBe(200);
     expect(await entry!.body()).toEqual(await readFile(app + '/reader.html'));
-    expect(entry!.headers()['content-security-policy']).toContain("img-src 'self' data:");
+    expect(entry!.headers()['content-security-policy']).toContain("img-src 'self' data: blob:");
     await expectSharedFavicon(page);
     expect(requests.every((url) => new URL(url).origin === server.origin)).toBe(true);
   } finally {
