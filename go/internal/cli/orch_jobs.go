@@ -134,19 +134,25 @@ func runOrchJobs(ctx context.Context, root home.Root, inv invocation) output.Rep
 	})
 }
 
-func runOrchJob(ctx context.Context, root home.Root, inv invocation) output.Report {
-	selector := inv.operands[0]
-	query := core.OrchJobQuery{Limit: 1, FullMessage: true}
+func orchJobSelector(selector string, now uint64) (core.OrchJobQuery, *core.RequestFailure) {
+	query := core.OrchJobQuery{Limit: 1, FullMessage: true, NowMs: now}
 	if core.ValidUUID(selector) && selector != "00000000-0000-0000-0000-000000000000" {
 		query.JobID = &selector
 	} else {
 		numberText, hasPrefix := strings.CutPrefix(selector, "j")
 		number, err := strconv.ParseUint(strings.TrimPrefix(numberText, "+"), 10, 64)
 		if !hasPrefix || err != nil || number == 0 || !core.ValidJSSafeInteger(number) {
-			failure := orchestration.InvalidJob()
-			return bindingFailure(failure.Code, failure.Message, failure.Status)
+			return query, orchestration.InvalidJob()
 		}
 		query.Number = &number
+	}
+	return query, nil
+}
+
+func runOrchJob(ctx context.Context, root home.Root, inv invocation) output.Report {
+	query, failure := orchJobSelector(inv.operands[0], 0)
+	if failure != nil {
+		return bindingFailure(failure.Code, failure.Message, failure.Status)
 	}
 	return withOrchStore(ctx, root, func(store orchStore, now uint64) output.Report {
 		query.NowMs = now

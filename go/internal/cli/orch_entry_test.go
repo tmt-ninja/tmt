@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 func TestOrchWhyUsesSharedReport(t *testing.T) {
@@ -37,16 +37,9 @@ func TestOrchWhyUsesSharedReport(t *testing.T) {
 
 // The plan-show assertions mirror the native test's UUID-shaped name collision.
 func TestOrchPlanShowSelectsExactNameAndNeverTreatsUUIDAsName(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "existing")
+	root := storagetest.Seed(t, dir)
 	t.Setenv(flavor.EnvHome, dir)
-	root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
-	store, err := storage.Open(t.Context(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
 	db, err := sql.Open("sqlite", root.Database)
 	if err != nil {
 		t.Fatal(err)

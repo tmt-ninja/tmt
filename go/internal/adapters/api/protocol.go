@@ -221,6 +221,12 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 			return encodeFault(operationFault(failure))
 		}
 		value = result
+	case orchestrationWrite:
+		result, fault := s.writeOrchestration(ctx, request.Input, now)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case digestReceivingSync:
 		input, ok := decodeReceivingSync(request.Input)
 		if !ok {
@@ -350,7 +356,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func capabilities() any {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "digest.wake.step", orchestrationRead}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "digest.wake.step", orchestrationRead, orchestrationWrite}, digestOperations...)
 	operations = append(operations, usageOperations...)
 	return map[string]any{
 		"version":    ProtocolVersion,

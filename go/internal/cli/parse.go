@@ -215,7 +215,7 @@ func parse(args []string) (invocation, *output.Failure) {
 			}
 		}
 	}
-	if parsed.json && command.name == "resume" {
+	if parsed.json && slices.Equal(parsed.path, []string{"resume"}) {
 		return fail("USAGE_ERROR", "Unknown option or argument 'json' for resume.\nUsage: "+flavor.Binary+" resume [OPTIONS] [name]\nTry `"+flavor.Binary+" help resume` for supported options.")
 	}
 	if parsed.json && command.name == "run" && parsed.has("resume") {

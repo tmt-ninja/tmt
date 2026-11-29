@@ -388,7 +388,14 @@ both runtimes after receiving sync was added.
   timer commands over the clock lease and minute window.
 - [ ] Port lifecycle-hook enable, disable and delivery with executable verification
   and bounded context contributions.
-- [ ] Complete orchestration job mutations and execution, talk resume and route grants.
+- [ ] Complete orchestration job import and execution, talk resume and route grants.
+  Job configuration writes use one preview digest and exact-row CAS fence in
+  the API and CLI. The preview-only cursor, exact message, sticky pause,
+  no-follow file and nonreused display-number assertions map to
+  `job_help_preview_exact_message_and_cli_api_reads_are_causal` and
+  `cli_pause_reassign_resume_remove_preserves_sticky_pause_and_non_reused_ids`
+  in `rust/crates/tmt-cli/tests/orchestration/jobs.rs`. The unchanged Ops
+  scenarios still need job adoption or execution.
   The talks and routes reads share the policy snapshot and sending rules between
   API and CLI. The present-count and timed-rule assertions map to
   `the_limit_holds_both_directions_and_resume_restarts_the_window` and

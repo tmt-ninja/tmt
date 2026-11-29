@@ -11,6 +11,7 @@ import (
 )
 
 const orchestrationRead = "orchestration.read"
+const orchestrationWrite = "orchestration.write"
 const orchestrationQueryLimit = orchestration.PlanDocumentLimit + 4_096
 
 func decodeWhy(input jsontext.Value, now uint64) (core.OrchJournalQuery, bool) {
@@ -192,4 +193,33 @@ func (wire orchTalkPageFields) query() orchestration.TalkPageQuery {
 		query.Limit = *wire.Limit
 	}
 	return query
+}
+
+func (s *requestSession) writeOrchestration(ctx context.Context, input jsontext.Value, now uint64) (any, *Fault) {
+	query, ok := orchestration.DecodeJobWrite(input)
+	if !ok {
+		return nil, invalid()
+	}
+	if fault := s.open(ctx); fault != nil {
+		return nil, fault
+	}
+	if query.Apply == nil {
+		result, failure := orchestration.PreviewJobWrite(ctx, s.store, query.Mutation, now)
+		if failure != nil {
+			return nil, orchestrationWriteFault(failure)
+		}
+		return result, nil
+	}
+	result, failure := orchestration.ApplyJobWrite(ctx, s.store, query.Mutation, *query.Apply, now)
+	if failure != nil {
+		return nil, orchestrationWriteFault(failure)
+	}
+	return result, nil
+}
+
+func orchestrationWriteFault(failure *core.RequestFailure) *Fault {
+	if failure.Code == "ORCH_STORAGE_UNAVAILABLE" {
+		return &Fault{Code: failure.Code, Message: "Job write could not be confirmed; inspect its definition and canonical receipt before retrying."}
+	}
+	return operationFault(failure)
 }

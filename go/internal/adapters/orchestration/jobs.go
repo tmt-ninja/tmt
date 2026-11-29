@@ -147,7 +147,7 @@ func scheduleForJob(rule core.OrchJobSchedule) jobSchedule {
 	return s
 }
 
-func nextJobRun(schedule jobSchedule, now uint64) (*int64, *core.RequestFailure) {
+func parseJobCalendar(schedule jobSchedule) (*jobcalendar.Schedule, *core.RequestFailure) {
 	encoded, err := json.Marshal(schedule)
 	if err != nil {
 		return nil, InvalidJob()
@@ -158,6 +158,14 @@ func nextJobRun(schedule jobSchedule, now uint64) (*int64, *core.RequestFailure)
 	var parsed jobcalendar.Schedule
 	if err := parsed.UnmarshalJSON(encoded); err != nil {
 		return nil, InvalidJob()
+	}
+	return &parsed, nil
+}
+
+func nextJobRun(schedule jobSchedule, now uint64) (*int64, *core.RequestFailure) {
+	parsed, failure := parseJobCalendar(schedule)
+	if failure != nil {
+		return nil, failure
 	}
 	next, exists, err := parsed.NextAfter(int64(now))
 	if err != nil {

@@ -265,34 +265,42 @@ func ReadCandidateFile(path string) (core.OrchPlan, *core.RequestFailure) {
 }
 
 func readCandidateFile(path string) (core.OrchPlan, error) {
+	data, err := readOrchFile(path, PlanDocumentLimit)
+	if err != nil {
+		return core.OrchPlan{}, err
+	}
+	return DecodeCandidate(data)
+}
+
+func readOrchFile(path string, maximum int) ([]byte, error) {
 	if path == "" || strings.HasSuffix(path, string(os.PathSeparator)) || filepath.Base(path) == "." || filepath.Base(path) == ".." {
-		return core.OrchPlan{}, core.ErrOrchInput
+		return nil, core.ErrOrchInput
 	}
 	parent, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return core.OrchPlan{}, core.ErrOrchInput
+		return nil, core.ErrOrchInput
 	}
 	defer parent.Close()
 	dir, err := parent.Open(".")
 	if err != nil {
-		return core.OrchPlan{}, core.ErrOrchInput
+		return nil, core.ErrOrchInput
 	}
 	defer dir.Close()
 	file, err := sys.OpenEntryNoFollow(dir, filepath.Base(path), os.O_RDONLY, 0)
 	if err != nil {
-		return core.OrchPlan{}, core.ErrOrchInput
+		return nil, core.ErrOrchInput
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return core.OrchPlan{}, core.ErrOrchInput
+		return nil, core.ErrOrchInput
 	}
-	data, err := io.ReadAll(io.LimitReader(file, PlanDocumentLimit+1))
+	data, err := io.ReadAll(io.LimitReader(file, int64(maximum)+1))
 	if err != nil {
-		return core.OrchPlan{}, core.ErrOrchInput
+		return nil, core.ErrOrchInput
 	}
-	if len(data) > PlanDocumentLimit {
-		return core.OrchPlan{}, core.ErrOrchLimit
+	if len(data) > maximum {
+		return nil, core.ErrOrchLimit
 	}
-	return DecodeCandidate(data)
+	return data, nil
 }

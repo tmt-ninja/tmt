@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -199,5 +200,60 @@ func TestPlansAPIUsesNativeScheduleFields(t *testing.T) {
 	if !reflect.DeepEqual(body.Plans[0].Schedule, want) ||
 		!reflect.DeepEqual(body.Plans[0].Fields["receiving"], map[string]any{"mode": "direct"}) {
 		t.Fatalf("native schedule fields = %s", result.Body)
+	}
+}
+
+func TestJobWriteAPIRejectsUnapprovedAndStalePublication(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "store")
+	session := requestSession{root: home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}}
+	t.Cleanup(func() {
+		if err := session.close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	const mutation = `{"kind":"job.add","candidate":{"message":" exact \u0000雪 ","schedule":{"kind":"every","zone":"UTC","seconds":60,"anchorMs":0}}}`
+	call := func(status int, input string) []byte {
+		t.Helper()
+		result, err := session.respond([]byte(`{"version":1,"operation":"orchestration.write","input":` + input + `}`))
+		if err != nil || result.Status != status {
+			t.Fatalf("write = (%d) %s, want (%d), error = %v", result.Status, result.Body, status, err)
+		}
+		return result.Body
+	}
+	unapproved := call(1, `{"phase":"apply","mutation":`+mutation+`,"expectedConfigurationRevision":0,"previewAtMs":1,"previewDigest":"`+strings.Repeat("1", 64)+`","consent":false}`)
+	if !bytes.Contains(unapproved, []byte(`"code":"API_INPUT_INVALID"`)) {
+		t.Fatalf("unapproved = %s", unapproved)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("unapproved write opened storage: %v", err)
+	}
+
+	body := call(0, `{"phase":"preview","mutation":`+mutation+`}`)
+	var preview struct {
+		ConfigurationRevision uint64
+		PreviewAtMs           uint64
+		PreviewDigest         string
+		RequiresConsent       bool
+	}
+	if err := json.Unmarshal(body, &preview); err != nil || !preview.RequiresConsent || preview.PreviewDigest == "" {
+		t.Fatalf("preview = %s, error = %v", body, err)
+	}
+	query := fmt.Sprintf(`{"phase":"apply","mutation":%s,"expectedConfigurationRevision":%d,"previewAtMs":%d,"previewDigest":%q,"consent":true}`,
+		mutation, preview.ConfigurationRevision, preview.PreviewAtMs, preview.PreviewDigest)
+	first := call(0, query)
+	if !bytes.Contains(first, []byte(`"displayId":"j1"`)) {
+		t.Fatalf("first publication = %s", first)
+	}
+	stale := call(1, query)
+	if !bytes.Contains(stale, []byte(`"code":"ORCH_CONFLICT"`)) {
+		t.Fatalf("stale publication = %s", stale)
+	}
+	list, err := session.respond(orchRequest(`{"view":"jobs"}`))
+	var page struct {
+		Jobs []struct{ DisplayID string }
+	}
+	if err != nil || list.Status != 0 || json.Unmarshal(list.Body, &page) != nil || len(page.Jobs) != 1 || page.Jobs[0].DisplayID != "j1" {
+		t.Fatalf("jobs after stale publication = (%d) %s, error = %v", list.Status, list.Body, err)
 	}
 }
