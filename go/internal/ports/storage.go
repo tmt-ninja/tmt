@@ -112,7 +112,8 @@ type PiHookTarget struct {
 }
 
 // PiHookObservation carries verified external process evidence. A nil Owner
-// requires an unowned binding. Starts recheck the original preference fence.
+// requires an unowned binding. Before admission, Owner names the exact proved
+// launcher of an unexpired Pi intent. Starts recheck the original preference fence.
 type PiHookObservation struct {
 	Expected               core.Binding
 	PreferencesFingerprint string
@@ -121,7 +122,9 @@ type PiHookObservation struct {
 	Session, Model         string
 	Kind                   core.PiHookKind
 	StartupReady           bool
-	ObservedAtMs           uint64
+	// StartupInput is verified evidence from the exact managed launch scope.
+	StartupInput bool
+	ObservedAtMs uint64
 }
 
 type RequestRepo interface {

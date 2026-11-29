@@ -631,7 +631,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   path in an empty private directory and compare stdout with
   `internal/adapters/storage/testdata/pi_hook_native_rows.jsonl`.
 - [ ] GO1-46: Managed Pi provisional startup and managed launch readiness.
-  - Handoff. Independent Pi lifecycle is in. Agree the fresh plain managed intent, exact owner and child proof, and per-launch extension composition before wiring provisional state. Native startup Idle requires both verified launch input and decoded startup readiness.
+  - Handoff. Storage admits fresh plain Pi and stages exact startup evidence. Wire go-2’s managed ancestry and version proof into go-3’s launch composer. Initial Idle requires verified launch input and decoded startup readiness.
+  - Native `session_learning.rs::Learning::{defer,ended}` and
+    `run_command/admission.rs::admit_foreground` map to
+    `TestManagedPiPendingReplayEndAndConflictMatchNativeRows`,
+    `TestManagedPiReadinessRequiresBothExactSignals`, and
+    `TestManagedPiForegroundWithoutStageKeepsExactLateStartupIntent`.
+    Reuse the native Pi peer above with an absolute scratch root containing
+    empty `early-end` and `conflict` subdirectories. Pass the root and
+    `managed` arguments to regenerate `testdata/pi_launch_native_rows.txt`.
 - [ ] GO1-47: Pi different-runtime incumbent replacement.
   - Handoff. Same-process turnover is in. Port native gone/live supersession proof, then fence both recorded and candidate incarnations in the writer. This depends on the host proof.
 - [ ] GO1-48: Pi prompt, model and turn activity writes.

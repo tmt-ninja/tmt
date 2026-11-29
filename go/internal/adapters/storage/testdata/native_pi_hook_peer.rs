@@ -23,7 +23,18 @@ const SEED: &str = "INSERT INTO identities(id,name,canonical_name,lifetime,creat
   VALUES ('6c57fcc9-96b1-4022-b071-870b81288814','04de7153-8b12-4665-8fba-718e358fa68c','tmux',
   '%1','server-id','/tmp/go-fixture.sock',456,'server-start',789,'2100','2100','pane-start');";
 
+use tmt_core::binding::session::{
+    ObservedSessionKey, SessionTransition,
+    launch::{
+        LaunchStatus, PendingStart, SessionLearningDiagnostic, SessionLearningReason,
+        SessionLearningStep,
+    },
+};
 fn main() {
+    if std::env::args().nth(2).as_deref() == Some("managed") {
+        managed_rows();
+        return;
+    }
     let path = std::env::args().nth(1).unwrap();
     let path = Path::new(&path);
     assert!(path.is_absolute() && path.parent().unwrap().read_dir().unwrap().next().is_none());
@@ -85,4 +96,150 @@ fn main() {
         }
     }
     storage.close().unwrap();
+}
+
+fn managed_rows() {
+    let root = std::env::args().nth(1).unwrap();
+    for end in [true, false] {
+        let parent = Path::new(&root).join(if end { "early-end" } else { "conflict" });
+        assert!(parent.is_absolute() && parent.read_dir().unwrap().next().is_none());
+        let path = parent.join("tmt.db");
+        let mut storage = Storage::open(&path).unwrap();
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(SEED).unwrap();
+        let owner = ProcessIncarnation::new(42, "owner-start").unwrap();
+        let runtime = ProcessIncarnation::new(120, "pi-runtime").unwrap();
+        let driver = HarnessId::new("pi").unwrap();
+        let event=decode_hook(br#"{"event":"session_start","session_id":"pi-one","reason":"startup","model":"fixture/model","startup_ready":true}"#).unwrap();
+        storage
+            .with_binding_transaction::<_, StorageError>(|r| {
+                let binding = r.entry_by_id(ID)?.unwrap().binding.unwrap();
+                assert!(r.begin_launch_observation(&binding, &owner, &driver, 9000)?);
+                let intent = r.launch_observation(BINDING, &owner)?.unwrap();
+                assert!(r.launch_preferences_match(&intent)?);
+                let mut next = intent.clone();
+                next.status = LaunchStatus::Pending;
+                next.pending = Some(PendingStart {
+                    process: runtime.clone(),
+                    transition: event.transition,
+                    session: event.session.clone(),
+                    mode: RuntimeMode::new("default").unwrap(),
+                    state: event.launch_state(None, &runtime, true, 10000),
+                    observed_at_ms: 10000,
+                });
+                next.diagnostic = Some(SessionLearningDiagnostic::new(
+                    SessionLearningStep::Storage,
+                    SessionLearningReason::NotAdmitted,
+                ));
+                assert!(r.set_launch_observation(&intent, &next)?);
+                Ok(())
+            })
+            .unwrap();
+        report(&db, "pending");
+        storage
+            .with_binding_transaction::<_, StorageError>(|r| {
+                let current = r.launch_observation(BINDING, &owner)?.unwrap();
+                let mut next = current.clone();
+                let reason = if end {
+                    next.pending.as_mut().unwrap().transition = SessionTransition::Ended;
+                    SessionLearningReason::LaunchEnded
+                } else {
+                    next.status = LaunchStatus::Settled;
+                    next.pending = None;
+                    SessionLearningReason::Conflict
+                };
+                next.diagnostic = Some(SessionLearningDiagnostic::new(
+                    SessionLearningStep::Storage,
+                    reason,
+                ));
+                assert!(r.set_launch_observation(&current, &next)?);
+                Ok(())
+            })
+            .unwrap();
+        report(&db, if end { "early-end" } else { "conflict" });
+        if end {
+            storage
+                .with_binding_transaction::<_, StorageError>(|r| {
+                    let prior = r.entry_by_id(ID)?.unwrap().binding.unwrap();
+                    let intent = r.launch_observation(BINDING, &owner)?.unwrap();
+                    let pending = intent
+                        .pending_for(&owner, &runtime, &driver, 11_000)
+                        .unwrap();
+                    let key = ObservedSessionKey {
+                        incarnation: runtime.clone(),
+                        provider_session: Some(pending.session.clone()),
+                    };
+                    let next = prior
+                        .session
+                        .admit_launched(
+                            key.clone(),
+                            owner.clone(),
+                            SessionTransition::Started,
+                            RuntimeLiveness::Alive,
+                            RuntimeLiveness::Alive,
+                        )
+                        .unwrap();
+                    let ended = next.transition(&key, pending.transition, None).unwrap();
+                    assert!(r.set_session_state(BINDING, &prior.session, &ended)?);
+                    let mut prefs = r.session_preferences(ID)?;
+                    prefs.launched(&driver);
+                    prefs.remember(
+                        driver.clone(),
+                        pending.mode.clone(),
+                        pending.session.clone(),
+                    );
+                    prefs.remembered.as_mut().unwrap().state = pending.state.clone();
+                    prefs.channel = Some(false);
+                    assert!(r.set_session_preferences(ID, &prefs)?);
+                    let mut settled = intent.clone();
+                    settled.status = LaunchStatus::Admitted;
+                    settled.pending = None;
+                    settled.diagnostic = None;
+                    assert!(r.set_launch_observation(&intent, &settled)?);
+                    Ok(())
+                })
+                .unwrap();
+            for table in [
+                "bindings",
+                "identity_session_preferences",
+                "launch_observations",
+            ] {
+                let cols: String = db
+                    .query_row(
+                        &format!("SELECT group_concat(name) FROM pragma_table_info('{table}')"),
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                let row: String = db
+                    .query_row(
+                        &format!("SELECT json_array({cols}) FROM {table}"),
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                println!("admitted {row}");
+            }
+        }
+        storage.close().unwrap();
+    }
+}
+fn report(db: &Connection, label: &str) {
+    let cols: String = db
+        .query_row(
+            "SELECT group_concat(name) FROM pragma_table_info('launch_observations')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let row: String = db
+        .query_row(
+            &format!("SELECT json_array({cols}) FROM launch_observations"),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let state:(String,i64)=db.query_row("SELECT runtime_state,(SELECT count(*) FROM identity_session_preferences) FROM bindings",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_eq!(state, ("unknown".into(), 0));
+    println!("{label} {row}");
 }

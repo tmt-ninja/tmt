@@ -58,7 +58,11 @@ type storedLaunchIntent struct {
 }
 
 func validLaunchIntent(in ports.LaunchIntent) bool {
-	return in.Driver.Valid() && safeTime(in.Owner.PID) && validStart(in.Owner.StartIdentity) &&
+	validDriver := in.Driver.Valid()
+	if in.Driver == piDriver {
+		validDriver = in.Resume == nil
+	}
+	return validDriver && safeTime(in.Owner.PID) && validStart(in.Owner.StartIdentity) &&
 		safeTime(in.CreatedAtMs) && safeTime(in.ExpiresAtMs) && in.ExpiresAtMs > in.CreatedAtMs &&
 		in.ExpiresAtMs-in.CreatedAtMs <= launchMaximumLeaseMs
 }
@@ -84,7 +88,8 @@ func (r bindingRows) CreateLaunchIntent(intent ports.LaunchIntent) (bool, error)
 		return false, nil
 	}
 	binding, err := r.FindByIdentity(intent.Expected.IdentityID)
-	if err != nil || !matchBinding(binding, &intent.Expected, false) || binding.Session.RuntimeState == "running" {
+	if err != nil || !matchBinding(binding, &intent.Expected, false) || binding.Session.RuntimeState == "running" ||
+		(intent.Driver == piDriver && !emptyPiLaunchBinding(*binding)) {
 		return false, err
 	}
 	digest, err := r.launchIntentFingerprint(intent, *binding)
@@ -150,6 +155,10 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 			return nil, resumeDrift()
 		}
 		return nil, nil
+	}
+
+	if intent.Driver == piDriver {
+		return r.admitPlainPi(admission, *binding, *stored)
 	}
 
 	transition := core.LaunchTransitionStarted
@@ -279,6 +288,9 @@ func (r bindingRows) reselectResumeDriver(intent ports.LaunchIntent, original st
 
 func validLaunchChannel(admission ports.LaunchAdmission) bool {
 	lease := admission.LeaseSession
+	if admission.Intent.Driver == piDriver {
+		return !admission.AlreadyExited && lease == "" && (admission.Channel == nil || !*admission.Channel)
+	}
 	if admission.AlreadyExited {
 		driver := admission.Intent.Driver
 		return admission.Intent.Resume == nil && lease == "" && admission.Channel != nil && !*admission.Channel &&

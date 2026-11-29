@@ -27,11 +27,16 @@ func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) 
 		return false, nil
 	}
 	binding, err := r.FindByIdentity(event.Expected.IdentityID)
-	if err != nil || !matchBinding(binding, &event.Expected, false) ||
-		!sameOptionalIncarnation(binding.Session.LaunchOwner, event.Owner) {
+	if err != nil || !matchBinding(binding, &event.Expected, false) {
 		return false, err
 	}
 	session := binding.Session
+	if !sameOptionalIncarnation(session.LaunchOwner, event.Owner) {
+		if event.Owner != nil && emptyPiLaunchBinding(*binding) {
+			return r.stagePiHook(event)
+		}
+		return false, nil
+	}
 	if session.RuntimeState == "ended" {
 		return false, nil
 	}
@@ -43,18 +48,25 @@ func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) 
 		}
 		return r.endPiHook(*binding, event.ObservedAtMs)
 	}
-	if !validPiHookStart(*binding, event, sameRuntime, sameSession) {
+	late := event.Owner != nil && sameRuntime && session.RuntimeState == "running" && session.ProviderSessionID == nil
+	if !late && !validPiHookStart(*binding, event, sameRuntime, sameSession) {
 		return false, nil
 	}
 	digest, err := launchPreferencesFingerprint(r.records, binding.ID)
 	if err != nil || digest != event.PreferencesFingerprint {
 		return false, err
 	}
+	if late {
+		intent, err := r.exactPiHookIntent(event)
+		if err != nil || intent == nil || intent.status != "intent" {
+			return false, err
+		}
+	}
 	prefs, err := r.piStartupPreferences(binding.IdentityID)
 	if err != nil || !prefs.allowsPiStart(session, sameSession) {
 		return false, err
 	}
-	if err := r.rememberPiHook(event, prefs); err != nil {
+	if err := r.rememberPiHook(event, prefs, late); err != nil {
 		return false, err
 	}
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running',last_transition=?,
@@ -73,6 +85,10 @@ func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) 
 			}
 		}
 	}
+	if late {
+		ok, err := r.settlePiIntent(event.Expected.ID, *event.Owner, "admitted", nil, nil)
+		return ok, requiredMutation(ok, err, "Pi intent changed during late startup")
+	}
 	return true, nil
 }
 
@@ -81,8 +97,8 @@ func sameOptionalIncarnation(a, b *core.ProcessIncarnation) bool {
 }
 
 // PiObservation::propose permits same-process conversation turnover. The
-// first slice admits an independent initial start but no incumbent replacement
-// or managed provisional launch.
+// direct path preserves same-incarnation ownership. Managed provisional
+// startup and exact late naming use the launch observation separately.
 func validPiHookStart(binding core.Binding, event ports.PiHookObservation, sameRuntime, sameSession bool) bool {
 	session := binding.Session
 	if session.Runtime == nil {
@@ -145,15 +161,19 @@ func (p piStartupPreferences) allowsPiStart(session core.BindingSessionState, sa
 	return recorded == nil || *recorded == piDriver
 }
 
-func (r bindingRows) rememberPiHook(event ports.PiHookObservation, prefs piStartupPreferences) error {
-	state, err := piStartDocument(event, prefs.state)
+func (r bindingRows) rememberPiHook(event ports.PiHookObservation, prefs piStartupPreferences, fresh bool) error {
+	state, err := piStartDocument(event, prefs.state, fresh)
 	if err != nil {
 		return err
 	}
-	if err := r.retainOtherLaunchDriver(event.Expected.IdentityID, piDriver); err != nil {
+	return r.writePiSession(event.Expected.IdentityID, event.Session, state, prefs.channel)
+}
+
+func (r bindingRows) writePiSession(identity core.IdentityID, session string, state *core.ResumeDriverState, channel *bool) error {
+	if err := r.retainOtherLaunchDriver(identity, piDriver); err != nil {
 		return err
 	}
-	if _, err := r.exec("DELETE FROM identity_resume_records WHERE identity_id=? AND harness='pi'", event.Expected.IdentityID); err != nil {
+	if _, err := r.exec("DELETE FROM identity_resume_records WHERE identity_id=? AND harness='pi'", identity); err != nil {
 		return err
 	}
 	var version *uint16
@@ -161,58 +181,64 @@ func (r bindingRows) rememberPiHook(event ports.PiHookObservation, prefs piStart
 	if state != nil {
 		version, doc = &state.Version, &state.JSON
 	}
-	_, err = r.exec(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,
+	_, err := r.exec(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,
 		runtime_mode,provider_session_id,driver_state,driver_state_version,channel) VALUES (?,'pi','pi','default',?,?,?,?)
 		ON CONFLICT(identity_id) DO UPDATE SET preferred_harness='pi',remembered_harness='pi',runtime_mode='default',
 		provider_session_id=excluded.provider_session_id,driver_state=excluded.driver_state,
 		driver_state_version=excluded.driver_state_version,channel=excluded.channel,stale_at_ms=NULL,resume_pending_at_ms=NULL`,
-		event.Expected.IdentityID, event.Session, doc, version, prefs.channel)
+		identity, session, doc, version, channel)
 	return err
 }
 
 // Native Pi driver_state::after_start replaces observed evidence but keeps a
 // readable starting model when Pi supplied none. Ownerless readiness is not
 // managed launch evidence, even when the payload says StartupReady.
-func piStartDocument(event ports.PiHookObservation, previous *decodedDriverState) (*core.ResumeDriverState, error) {
-	document := make(map[string]json.RawMessage)
-	var model *string
+func piStartDocument(event ports.PiHookObservation, previous *decodedDriverState, fresh bool) (*core.ResumeDriverState, error) {
+	type observedModel struct {
+		Model string `json:"model"`
+		At    uint64 `json:"observedAtMs"`
+	}
+	type startupFence struct {
+		Session string `json:"session"`
+		PID     uint64 `json:"pid"`
+		Start   string `json:"start"`
+	}
+	// Preserve the native document's field order, including its v5 Idle shape.
+	document := struct {
+		Model         *string         `json:"model,omitempty"`
+		Activity      *launchActivity `json:"activity,omitempty"`
+		NoStartupIdle *startupFence   `json:"noStartupIdle,omitempty"`
+		Observed      *observedModel  `json:"observed,omitempty"`
+	}{}
 	if previous != nil {
-		model = previous.model
+		document.Model = previous.model
 	}
 	version := uint16(1)
 	if validHookModel(event.Model) {
-		model = &event.Model
-		observed, err := json.Marshal(struct {
-			Model string `json:"model"`
-			At    uint64 `json:"observedAtMs"`
-		}{event.Model, event.ObservedAtMs})
-		if err != nil {
-			return nil, err
-		}
-		document["observed"] = observed
+		document.Model = &event.Model
+		document.Observed = &observedModel{event.Model, event.ObservedAtMs}
 		version = 5
 	}
-	if model != nil {
-		encoded, err := json.Marshal(*model)
-		if err != nil {
-			return nil, err
-		}
-		document["model"] = encoded
-	}
 	if event.Owner != nil {
-		var text string
-		var err error
-		if previous != nil && previous.activity != nil &&
-			previous.activity.PID == event.Runtime.PID && previous.activity.Start == event.Runtime.StartIdentity {
-			text, version, err = activityDocument(document, *previous.activity)
-		} else {
-			text, version, err = suppressStartupIdle(document, event.Session, event.Runtime)
+		switch {
+		case previous != nil && previous.activity != nil && previous.activity.PID == event.Runtime.PID &&
+			previous.activity.Start == event.Runtime.StartIdentity:
+			document.Activity = previous.activity
+		case fresh && event.StartupInput && event.StartupReady:
+			document.Activity = &launchActivity{Session: event.Session, PID: event.Runtime.PID,
+				Start: event.Runtime.StartIdentity, State: "idle", SinceMs: event.ObservedAtMs, LastActivityMs: event.ObservedAtMs}
+		default:
+			document.NoStartupIdle = &startupFence{event.Session, event.Runtime.PID, event.Runtime.StartIdentity}
 		}
-		return &core.ResumeDriverState{Version: version, JSON: text}, err
+		if document.NoStartupIdle != nil {
+			version = 6
+		} else if document.Observed == nil {
+			version = 3
+		}
 	}
-	if len(document) == 0 {
+	if document.Model == nil && document.Activity == nil && document.NoStartupIdle == nil {
 		return nil, nil
 	}
-	text, err := encodeDriverState(document)
-	return &core.ResumeDriverState{Version: version, JSON: text}, err
+	text, err := json.Marshal(document)
+	return &core.ResumeDriverState{Version: version, JSON: string(text)}, err
 }

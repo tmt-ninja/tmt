@@ -1,0 +1,175 @@
+package storage
+
+import (
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+func emptyPiLaunchBinding(binding core.Binding) bool {
+	return binding.Session.Runtime == nil && binding.Session.LaunchOwner == nil && binding.Session.PlainProgram == nil
+}
+
+// The caller has proved exact principal ancestry before supplying Owner.
+func (r bindingRows) exactPiHookIntent(event ports.PiHookObservation) (*storedLaunchIntent, error) {
+	intent, err := r.findLaunchIntent(ports.LaunchIntent{Expected: event.Expected, Owner: *event.Owner})
+	if err != nil || intent == nil || intent.driver != piDriver ||
+		event.ObservedAtMs < intent.starts || event.ObservedAtMs >= intent.expires ||
+		event.PreferencesFingerprint != intent.digest {
+		return nil, err
+	}
+	digest, err := launchPreferencesFingerprint(r.records, event.Expected.ID)
+	if err != nil || digest != intent.digest {
+		return nil, err
+	}
+	return intent, nil
+}
+
+func (r bindingRows) stagePiHook(event ports.PiHookObservation) (bool, error) {
+	if event.Runtime.PID == event.Expected.PanePID || event.Runtime.PID == event.Owner.PID {
+		return false, nil
+	}
+	intent, err := r.exactPiHookIntent(event)
+	if err != nil || intent == nil {
+		return false, err
+	}
+	if intent.status == "pending" {
+		return r.repeatPiPending(event, *intent)
+	}
+	if intent.status != "intent" || event.Kind == core.PiHookEnded {
+		return false, nil
+	}
+	prefs, err := r.piStartupPreferences(event.Expected.IdentityID)
+	if err != nil {
+		return false, err
+	}
+	var previous *decodedDriverState
+	if prefs.remembered != nil && *prefs.remembered == piDriver {
+		previous = prefs.state
+	}
+	state, err := piStartDocument(event, previous, true)
+	if err != nil {
+		return false, err
+	}
+	return affectedOne(r.exec(`UPDATE launch_observations SET status='pending',provider_pid=?,provider_start=?,
+		provider_session=?,runtime_mode='default',observed_at_ms=?,provider_transition=?,driver_state=?,driver_state_version=?,
+		step='storage',reason='not_admitted',detail=NULL WHERE binding_id=? AND owner_pid=? AND owner_start=?`,
+		event.Runtime.PID, event.Runtime.StartIdentity, event.Session, event.ObservedAtMs, event.Kind,
+		state.JSON, state.Version, event.Expected.ID, event.Owner.PID, event.Owner.StartIdentity))
+}
+
+func (r bindingRows) repeatPiPending(event ports.PiHookObservation, intent storedLaunchIntent) (bool, error) {
+	exact := matchesPiPending(intent, event.Runtime) && *intent.session == event.Session
+	if event.Kind == core.PiHookEnded {
+		if !exact {
+			return false, nil
+		}
+		if *intent.transition == launchTransitionEnded {
+			return true, nil
+		}
+		return affectedOne(r.exec(`UPDATE launch_observations SET provider_transition='ended',step='storage',
+			reason='launch_ended',detail=NULL WHERE binding_id=? AND owner_pid=? AND owner_start=?`,
+			event.Expected.ID, event.Owner.PID, event.Owner.StartIdentity))
+	}
+	if exact && string(*intent.transition) == string(event.Kind) {
+		return true, nil
+	}
+	changed, err := r.settlePiIntent(event.Expected.ID, *event.Owner, "settled", new("storage"), new("conflict"))
+	return false, requiredMutation(changed, err, "Pi intent changed during conflicting startup")
+}
+
+func matchesPiPending(intent storedLaunchIntent, runtime core.ProcessIncarnation) bool {
+	return intent.mode != nil && *intent.mode == "default" && intent.runtimePID != nil &&
+		*intent.runtimePID == runtime.PID && intent.runtimeKey != nil && *intent.runtimeKey == runtime.StartIdentity &&
+		intent.transition != nil && core.PiHookKind(*intent.transition).Valid() &&
+		intent.session != nil && validStart(*intent.session) && intent.observedAt != nil &&
+		*intent.observedAt >= intent.starts && *intent.observedAt < intent.expires
+}
+
+func (r bindingRows) settlePiIntent(binding core.BindingID, owner core.ProcessIncarnation, status string, step, reason *string) (bool, error) {
+	return affectedOne(r.exec(`UPDATE launch_observations SET status=?,step=?,reason=?,detail=NULL,
+		provider_pid=NULL,provider_start=NULL,provider_session=NULL,runtime_mode=NULL,provider_transition=NULL,
+		observed_at_ms=NULL,driver_state=NULL,driver_state_version=NULL
+		WHERE binding_id=? AND owner_pid=? AND owner_start=?`, status, step, reason, binding, owner.PID, owner.StartIdentity))
+}
+
+// Native admission learns pending Pi only when the exact live foreground is
+// proved. Without a pending start, leave the intent usable for late startup.
+func (r bindingRows) admitPlainPi(admission ports.LaunchAdmission, binding core.Binding, stored storedLaunchIntent) (*core.Binding, error) {
+	runtime, owner := admission.Runtime, admission.Intent.Owner
+	if !emptyPiLaunchBinding(binding) || runtime.PID == owner.PID || runtime.PID == binding.PanePID {
+		return nil, nil
+	}
+	if stored.status == "pending" && (!matchesPiPending(stored, runtime) || *stored.observedAt > admission.ObservedAtMs) {
+		ok, err := r.settlePiIntent(binding.ID, owner, "settled", new("storage"), new("conflict"))
+		return nil, requiredMutation(ok, err, "Pi intent changed during foreground conflict")
+	}
+	state, transition := "running", core.PiHookStarted
+	if stored.status == "pending" && *stored.transition == launchTransitionEnded {
+		state, transition = "unknown", core.PiHookEnded
+	}
+	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,
+		runtime_start_identity=?,observed_provider_session_id=?,launch_owner_pid=?,launch_owner_start_identity=?,
+		runtime_start_refusal=NULL,plain_program=NULL WHERE id=?`, state, transition, runtime.PID,
+		runtime.StartIdentity, stored.session, owner.PID, owner.StartIdentity, binding.ID))
+	if err := requiredMutation(ok, err, "binding changed during Pi foreground admission"); err != nil {
+		return nil, err
+	}
+	if err := r.closeBindingCapture(binding.ID, admission.ObservedAtMs); err != nil {
+		return nil, err
+	}
+	if state != "running" {
+		if err := endDigestContinuation(r.records, binding.IdentityID, admission.ObservedAtMs); err != nil {
+			return nil, err
+		}
+	}
+	if stored.session != nil {
+		if err := r.admitPiPending(admission, binding, stored); err != nil {
+			return nil, err
+		}
+	} else if err := r.keepPiLateIntent(admission, binding); err != nil {
+		return nil, err
+	}
+	return r.FindByIdentity(binding.IdentityID)
+}
+
+func (r bindingRows) admitPiPending(admission ports.LaunchAdmission, binding core.Binding, stored storedLaunchIntent) error {
+	prefs, err := r.piStartupPreferences(binding.IdentityID)
+	if err != nil {
+		return err
+	}
+	channel := prefs.channel
+	if admission.Channel != nil {
+		channel = admission.Channel
+	}
+	var state *core.ResumeDriverState
+	if stored.driverState != nil && stored.version != nil {
+		state = &core.ResumeDriverState{Version: *stored.version, JSON: *stored.driverState}
+	}
+	if err := r.writePiSession(binding.IdentityID, *stored.session, state, channel); err != nil {
+		return err
+	}
+	ok, err := r.settlePiIntent(binding.ID, admission.Intent.Owner, "admitted", nil, nil)
+	return requiredMutation(ok, err, "Pi pending intent changed during foreground admission")
+}
+
+func (r bindingRows) keepPiLateIntent(admission ports.LaunchAdmission, binding core.Binding) error {
+	prefs, err := r.piStartupPreferences(binding.IdentityID)
+	if err != nil {
+		return err
+	}
+	channel := prefs.channel
+	if admission.Channel != nil {
+		channel = admission.Channel
+	}
+	if err := r.selectRememberedDriver(binding.IdentityID, piDriver, channel); err != nil {
+		return err
+	}
+	digest, err := launchPreferencesFingerprint(r.records, binding.ID)
+	if err != nil {
+		return err
+	}
+	owner := admission.Intent.Owner
+	ok, err := affectedOne(r.exec(`UPDATE launch_observations SET preferences_fingerprint=?
+		WHERE binding_id=? AND owner_pid=? AND owner_start=? AND status='intent'`, digest, binding.ID, owner.PID, owner.StartIdentity))
+	return requiredMutation(ok, err, "Pi intent changed during foreground preference selection")
+}
