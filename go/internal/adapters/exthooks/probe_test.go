@@ -57,11 +57,11 @@ func TestProbePinsEnvironmentAndApprovedExecutable(t *testing.T) {
 		}
 		return ports.Bounded{Stdout: []byte("TMT-HOOKS/1\nlifecycle_observations_v1\nfuture_v9\ncontext_v1\n")}, nil
 	})
-	consent, err := Probe(t.Context(), runner, root, "fixture", dir, core, time.UnixMilli(1234))
+	consent, err := probe(t.Context(), runner, root, "fixture", dir, core)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if consent.Path != resolved || consent.Name != "fixture" || consent.ConsentedAtMs != 1234 ||
+	if consent.Path != resolved || consent.Name != "fixture" ||
 		consent.Digest != fmt.Sprintf("%x", sha256.Sum256(body)) || !consent.Verified(LifecycleCapability) ||
 		!slices.Equal(consent.Capabilities, []string{ContextCapability, "future_v9", LifecycleCapability}) {
 		t.Fatalf("unexpected consent: %+v", consent)
@@ -121,7 +121,7 @@ func TestProbeRejectsUnsupportedResponsesAndReplacedExecutable(t *testing.T) {
 				}
 				return ports.Bounded{Stdout: []byte(tc.stdout)}, tc.err
 			})
-			_, err := Probe(t.Context(), runner, home.Root{Dir: dir}, "fixture", dir, filepath.Join(dir, "core"), time.UnixMilli(0))
+			_, err := probe(t.Context(), runner, home.Root{Dir: dir}, "fixture", dir, filepath.Join(dir, "core"))
 			var fault *Fault
 			if !errors.As(err, &fault) || fault.Code != tc.code {
 				t.Fatalf("Probe error = %v, want %s", err, tc.code)

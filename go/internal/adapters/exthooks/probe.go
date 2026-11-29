@@ -27,9 +27,9 @@ const (
 	probeOutput    = 1024
 )
 
-// Probe negotiates capabilities with the resolved executable and returns its
+// probe negotiates capabilities with the resolved executable and returns its
 // current consent evidence. The caller publishes that evidence separately.
-func Probe(ctx context.Context, runner ports.Process, root home.Root, name, searchPath, coreExecutable string, now time.Time) (Consent, error) {
+func probe(ctx context.Context, runner ports.Process, root home.Root, name, searchPath, coreExecutable string) (Consent, error) {
 	path, err := extcmd.Resolve(name, searchPath)
 	if err != nil {
 		return Consent{}, unavailableConsent(err)
@@ -84,7 +84,7 @@ func Probe(ctx context.Context, runner ports.Process, root home.Root, name, sear
 	}
 	return Consent{
 		Name: name, Path: path, Digest: digest, Fingerprint: fingerprint, Protocol: ProtocolVersion,
-		Capabilities: capabilities, ConsentedAtMs: uint64(max(0, now.UnixMilli())),
+		Capabilities: capabilities,
 	}, nil
 }
 

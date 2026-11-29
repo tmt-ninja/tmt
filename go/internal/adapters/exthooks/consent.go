@@ -61,9 +61,17 @@ func List(root home.Root) ([]Consent, error) {
 		return nil, unavailableConsent(err)
 	}
 	defer dir.Close()
+	data, err := readConsentAt(dir, nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeConsents(data)
+}
+
+func readConsentAt(dir *os.File, validate func(*os.File) error) ([]byte, error) {
 	file, err := sys.OpenEntryNoFollow(dir, consentName, os.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		return []Consent{}, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, unavailableConsent(err)
@@ -76,6 +84,11 @@ func List(root home.Root) ([]Consent, error) {
 	if !info.Mode().IsRegular() || info.Size() > consentLimit {
 		return nil, unavailableConsent(errors.New("invalid hook settings file type or size"))
 	}
+	if validate != nil {
+		if err := validate(file); err != nil {
+			return nil, unavailableConsent(err)
+		}
+	}
 	body, err := io.ReadAll(io.LimitReader(file, consentLimit+1))
 	if err != nil {
 		return nil, unavailableConsent(err)
@@ -83,10 +96,13 @@ func List(root home.Root) ([]Consent, error) {
 	if len(body) > consentLimit {
 		return nil, unavailableConsent(errors.New("hook settings exceed the size limit"))
 	}
-	return decodeConsents(body)
+	return body, nil
 }
 
 func decodeConsents(body []byte) ([]Consent, error) {
+	if body == nil {
+		return []Consent{}, nil
+	}
 	var document struct {
 		Version    *uint8            `json:"version"`
 		Extensions *[]jsontext.Value `json:"extensions"`
