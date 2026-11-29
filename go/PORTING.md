@@ -281,6 +281,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     pin the first final's marker, the person replier, the ordinary held
     companion and no quiet-only idle wake. `DigestHeldWakes` mirrors
     native `storage/requests.rs::digest_held_wakes` for the flush preflight.
+  - #7001 names anonymous automation requests in held Digest items and live
+    request frames through the same canonical dispatch receipt. Native
+    `storage/orchestration/jobs/tests.rs::a_scheduled_request_is_sent_by_its_job_never_by_unknown`
+    maps to `TestScheduledRequestNamesJobInWakeAndDigest`. It also pins the
+    missing-run `cron` fallback and absent sender identity.
 - [x] GO1-20: Selected Digest checklist snapshot and summary-only counts after settlement.
   - `TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull` maps
     `storage/digest_hook.rs::claim_digest_for_launch` for the GO2-18

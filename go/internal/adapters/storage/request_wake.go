@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"crypto/rand"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -271,7 +272,12 @@ func readClaimedWakePayload(r records, q releasedWakeIntent, now uint64) (*core.
 			return nil, err
 		}
 		if identity != nil {
-			sender = sendNowSenderLabel(string(identity.Name))
+			sender = requestSenderPreview(string(identity.Name))
+		}
+	} else if attempt.Origin == core.RequestOriginAutomation {
+		sender, err = automationSenderLabel(r, q.RequestID)
+		if err != nil {
+			return nil, err
 		}
 	}
 	root, err := readRequestThreadRoot(r, q.RequestID, now)
@@ -281,9 +287,32 @@ func readClaimedWakePayload(r records, q releasedWakeIntent, now uint64) (*core.
 	return &core.ReleasedWakePayload{Attempt: *attempt, Message: *prompt, SenderName: sender, ThreadRoot: root}, nil
 }
 
+// Native orchestration/jobs/read.rs::job_for_request attributes an anonymous
+// automation request through the latest canonical dispatch receipt.
+func automationSenderLabel(r records, requestID core.RequestID) (string, error) {
+	var number uint64
+	var title *string
+	err := r.one(`SELECT j.number,j.title FROM orchestration_job_runs r
+		JOIN orchestration_jobs j ON j.id=r.job_id
+		JOIN office_dispatch_operations o ON o.operation_id=r.operation_id
+		WHERE EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(o.receipt) THEN o.receipt ELSE '{}' END,'$.items')
+			WHERE json_extract(value,'$.requestId')=?)
+		ORDER BY r.id DESC LIMIT 1`, requestID).Scan(&number, &title)
+	switch {
+	case isNoRows(err):
+		return "cron", nil
+	case err != nil:
+		return "", err
+	case title != nil:
+		return requestSenderPreview("cron " + *title), nil
+	default:
+		return "cron #" + strconv.FormatUint(number, 10), nil
+	}
+}
+
 // Native previews replace line separators, display controls and bidi markers
 // with spaces, and count Unicode scalars rather than bytes.
-func sendNowSenderLabel(name string) string {
+func requestSenderPreview(name string) string {
 	name = strings.ReplaceAll(name, "\r\n", "\n")
 	var label strings.Builder
 	var count int

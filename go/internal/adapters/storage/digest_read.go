@@ -66,6 +66,12 @@ func hydrateDigestItem(r records, item *core.DigestItem, now uint64) error {
 		if err != nil {
 			return err
 		}
+	} else if attempt.Origin == core.RequestOriginAutomation {
+		label, err := automationSenderLabel(r, item.RequestID)
+		if err != nil {
+			return err
+		}
+		item.SenderName = new(core.Name(label))
 	}
 	policy, err := deliveryPolicy(r, item.RequestID)
 	if err != nil {

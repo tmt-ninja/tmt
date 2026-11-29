@@ -2,6 +2,7 @@ package storage
 
 import (
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -197,5 +198,62 @@ func TestScheduledJobRunRequiresNativeSlotAndActiveRoomMember(t *testing.T) {
 	if err := store.db.QueryRowContext(ctx, "SELECT room_id FROM request_attempts WHERE request_id=?",
 		result.Acceptance.Receipt.Items[0].RequestID).Scan(&gotRoom); err != nil || gotRoom != room.ID {
 		t.Fatalf("queued request room = %q, %v", gotRoom, err)
+	}
+}
+
+// Native a_scheduled_request_is_sent_by_its_job_never_by_unknown reads the
+// canonical receipt in a live request frame. The held projection uses it too.
+func TestScheduledRequestNamesJobInWakeAndDigest(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	title := "Hourly status"
+	first := jobDefinitionFixture("Post the hourly status")
+	first.Title = &title
+	titled := jobRunFixture(t, store, first)
+	untitled := jobRunFixture(t, store, jobDefinitionFixture("Untitled reminder"))
+	editResumeFixture(t, store, "UPDATE orchestration_settings SET time_zone='UTC' WHERE id=1")
+	clock := &requestClock{ms: 60_000}
+	service := NewRequestService(store, clock)
+
+	for _, tc := range []struct {
+		job    *core.OrchJob
+		sender string
+	}{
+		{titled, "cron Hourly status"},
+		{untitled, "cron #" + strconv.FormatUint(untitled.Number, 10)},
+	} {
+		now := uint64(clock.ms)
+		result, err := service.RunJob(ctx, core.OrchJobRunInput{
+			JobID: tc.job.ID, Revision: tc.job.Revision, SlotMs: clock.ms,
+			Originator: core.Originator{Kind: core.OriginatorUnknown}, RetentionDays: 1,
+		})
+		if err != nil || result.Acceptance == nil || len(result.Acceptance.Receipt.Items) != 1 {
+			t.Fatalf("scheduled job: %+v %v", result, err)
+		}
+		requestID := result.Acceptance.Receipt.Items[0].RequestID
+		proof := requireClaim(t, service, core.ReleasedWakeQuery{RecipientID: bindingOwnerID, RequestID: requestID})
+		read := func(want string) {
+			t.Helper()
+			payload, err := service.ReadClaimedWake(ctx, proof)
+			if err != nil || payload == nil || payload.SenderName != want || payload.Attempt.Originator.IdentityID != nil {
+				t.Fatalf("scheduled live sender: %+v %v, want %q", payload, err, want)
+			}
+			page, err := store.ReadChecklist(ctx, core.DigestChecklistQuery{IdentityID: bindingOwnerID, NowMs: now, Limit: 128})
+			if err != nil || len(page.Items) == 0 {
+				t.Fatalf("scheduled Digest inventory: %+v %v", page, err)
+			}
+			item := page.Items[len(page.Items)-1]
+			if item.RequestID != requestID || item.SenderName == nil || string(*item.SenderName) != want ||
+				item.SenderID != nil || item.FromUser {
+				t.Fatalf("scheduled Digest sender: %+v, want %q", item, want)
+			}
+		}
+		editResumeFixture(t, store, `INSERT INTO focus_items(identity_id,request_id,kind,source,created_at_ms)
+			VALUES (?,?,'fyi','incoming',?)`, bindingOwnerID, requestID, now)
+		read(tc.sender)
+		editResumeFixture(t, store, "DELETE FROM orchestration_job_runs WHERE id=?", result.Acceptance.RunID)
+		read("cron")
+		clock.ms += 60_000
 	}
 }
