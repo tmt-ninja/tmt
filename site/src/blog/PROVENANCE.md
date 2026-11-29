@@ -47,6 +47,11 @@ Verified original Colab source commit: `2981a7ba178cc60c35a8c42445f11377e1e4b205
   23–30 October 2026 (2.9× tokens per line, 3.9× lead fixes, 1.0× dollars per
   1,000 lines) in the same palette.
   SHA-256: `3a504e07330556580e3d3b76d51788c1f6264bbe85424453233645476f5c74f5`.
+  `small-prs-and-agent-reviewers.png` charts that article's before/after ratios for
+  17–30 October against 1–15 November 2026 (reviews per ticket 1.30 → 1.02, CI runs
+  per ticket 1.44 → 1.23, reviews per 1,000 lines 1.84 → 1.29) under the headline Ben
+  chose on 29 November 2026, in the same palette.
+  SHA-256: `1c14d1c28ec2afbcde2b27bc5ea78605b71daf12892eab9a34fcc71f091cdfb5`.
 
 The owner-approved blog home mock (1 November 2026, #5908) supplies the shared
 sticky header/footer, index questions, statistics and date/article/key-number rows.
