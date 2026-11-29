@@ -73,9 +73,12 @@ type PaneRef struct {
 
 // PaneEvidence is what the host reports about a pane without changing it.
 type PaneEvidence struct {
-	Pane       PaneRef
-	Session    string
-	Window     string
+	Pane    PaneRef
+	Session string
+	Window  string
+	// PaneIndex is #{pane_index} from the same selected row, for display
+	// only: it is never identity, presence or routing evidence.
+	PaneIndex  string
 	Command    string // current foreground command
 	PID        int
 	CurrentDir string
