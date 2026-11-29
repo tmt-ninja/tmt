@@ -209,7 +209,6 @@ fn a_new_projection_is_built_after_the_stale_one_and_its_report_are_released() {
             cache_key(&old),
             super::Projection {
                 rows: std::rc::Rc::from([]),
-                exchanges: std::rc::Rc::from([]),
             },
         )),
         savings: None,
@@ -228,12 +227,11 @@ fn a_new_projection_is_built_after_the_stale_one_and_its_report_are_released() {
         assert_eq!(
             weak.strong_count(),
             0,
-            "the old report must not be alive while rows and ranking are built"
+            "the old report must not be alive while rows are built"
         );
         built = true;
         super::Projection {
             rows: std::rc::Rc::from([]),
-            exchanges: std::rc::Rc::from([]),
         }
     });
     assert!(built);

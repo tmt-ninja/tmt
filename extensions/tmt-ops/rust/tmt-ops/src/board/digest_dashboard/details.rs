@@ -131,16 +131,6 @@ fn settled_counts(app: &App, ids: &[&str]) -> Option<String> {
 }
 
 /// The pane title: what the tab describes and over which window.
-pub(super) fn title(app: &App) -> String {
-    let rows = app.workspace_rows();
-    let name = rows
-        .iter()
-        .find(|row| Some(&row.target) == app.workspace.selected.as_ref())
-        .map_or("none".into(), |row| row.title.clone());
-    format!("{name} · {}", app.digest_window().label())
-}
-
-/// What the supplier holds now: modes, held messages and its own clocks.
 pub(super) fn delivery(app: &App, now_ms: u64, row: Option<&Value>) -> Vec<String> {
     let rows = app.workspace_rows();
     let selected = selection(&rows, app, row);

@@ -39,6 +39,7 @@ pub(super) fn token_text(reading: Option<(u128, bool)>) -> String {
         )
     })
 }
+#[cfg(test)]
 pub(super) fn activity(report: Option<&Report>, ids: &[&str]) -> Vec<Option<u64>> {
     let Some(report) = report else {
         return vec![None; 24];
