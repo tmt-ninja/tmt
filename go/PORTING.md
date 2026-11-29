@@ -1134,6 +1134,11 @@ both runtimes after receiving sync was added.
   PR releases, retirement of older verified generations, extension and
   provider integration follow-ups, and refresh from the new binary remain
   open. The result reports a skill-refresh warning after activation.
+  Uninstall planning maps the native command/files/data rows and
+  `plan_current_product_removal`. Private fixtures admit the verified Go
+  namespace and its launcher, keep a foreign command byte-identical, and
+  require the isolated purge root to be a real directory with the exact
+  flavor name. Uninstall consent and publication remain open.
   Explicit
   `install --dir` publishes the bundled guidance leaves and native
   `skill-installations.json` intent under a shared lock. Its private

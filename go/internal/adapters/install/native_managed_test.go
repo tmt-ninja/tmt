@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -94,6 +95,12 @@ func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
 	if err != nil || managed.Executable() != executable || managed.Target() != target ||
 		managed.State() != (release.NativeInstalledVersion{Version: pin, Channel: release.NativeAlpha, PinnedVersion: pin}) {
 		t.Fatalf("current managed release = %+v (%v)", managed, err)
+	}
+	uninstall, err := PlanNativeUninstall(executable, "", prefix, home.Root{Dir: filepath.Join(t.TempDir(), flavor.Binary)}, false)
+	if err != nil || len(uninstall.Entries) != 2 ||
+		uninstall.Entries[0] != (NativeUninstallEntry{Path: launcher, Kind: "command"}) ||
+		uninstall.Entries[1] != (NativeUninstallEntry{Path: namespace, Kind: "files"}) {
+		t.Fatalf("active uninstall plan = %+v (%v)", uninstall, err)
 	}
 	result := runNativeManagedFixture(t, launcher, "upgrade", "--json")
 	var state struct {
