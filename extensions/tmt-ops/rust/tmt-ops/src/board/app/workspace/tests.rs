@@ -3370,15 +3370,21 @@ fn capture_workspace_packet() {
 }
 
 #[test]
-fn overview_never_claims_zero_from_incomplete_rosters_and_reports_the_global_observed_states() {
+fn overview_keeps_only_online_in_the_header_and_reports_incomplete_rosters() {
     for squads in [0, 8, 36] {
         let mut app = populated_board(squads, 150);
         app.shell.tab = OpsTab::Agents;
 
         let complete = paint(&app, 160, 36).join("\n");
         assert!(complete.contains("● 150 online"), "{complete}");
-        assert!(complete.contains("✗ 1 blocked"), "{complete}");
-        assert!(complete.contains("○ … todo"), "{complete}");
+        assert!(
+            !complete.lines().next().unwrap().contains("blocked"),
+            "{complete}"
+        );
+        assert!(
+            !complete.lines().next().unwrap().contains("todo"),
+            "{complete}"
+        );
         assert_eq!(
             crate::board::overview::monitor::scene(&app, app.workspace_snapshot().unwrap())
                 .summary
@@ -3390,7 +3396,10 @@ fn overview_never_claims_zero_from_incomplete_rosters_and_reports_the_global_obs
         home.workspace.roster.observation = OpsObservation::Partial;
         app.overview_rows.borrow_mut().clear(); // A real roster receipt invalidates the same cache.
         let partial = paint(&app, 100, 36).join("\n");
-        assert!(partial.contains("totals unknown"), "{partial}");
+        assert!(
+            partial.lines().next().unwrap().contains("● ≥150 online"),
+            "{partial}"
+        );
         assert!(!partial.contains("Nothing needs you"));
         app.workspace.selected = Some(OpsTarget::Pool);
         assert_eq!(app.workspace_begin(Kind::Remove), Effect::None);
@@ -4484,9 +4493,15 @@ fn nondefault_layer_caption_changes_only_the_header_and_never_overlaps_attention
                         .collect::<String>()
                 };
                 let shown = line(&popup);
-                assert!(shown.contains("OPS / UI · popup"), "{width}: {shown}");
+                let layer = if width == 60 { "p…" } else { "popup" };
                 assert!(
-                    shown.contains("online") && shown.contains("todo") && shown.contains("blocked")
+                    shown.contains(&format!("OPS / UI · {layer}")),
+                    "{width}: {shown}"
+                );
+                assert!(
+                    shown.contains("online")
+                        && !shown.contains("todo")
+                        && !shown.contains("blocked")
                 );
                 assert!(!line(&ordinary).contains("· popup"));
                 assert_eq!(
@@ -4496,9 +4511,9 @@ fn nondefault_layer_caption_changes_only_the_header_and_never_overlaps_attention
                 named.view_layer = crate::board::ViewLayer::parse(&"x".repeat(32)).unwrap();
                 let long = line(&draw(&named));
                 assert!(
-                    long.contains("online") && long.contains("todo") && long.contains("blocked")
+                    long.contains("online") && !long.contains("todo") && !long.contains("blocked")
                 );
-                if width >= 160 {
+                if width >= 100 {
                     assert!(long.contains(&"x".repeat(32)));
                 } else {
                     assert!(long.contains('…'));
@@ -4514,12 +4529,16 @@ fn named_header_keeps_unknown_attention_before_the_long_layer_caption() {
     let app = capture_case("named-layer-long-partial", crate::look::Look::default());
     for width in [60, 100] {
         let line = paint(&app, width, 36)[0].clone();
-        assert!(line.contains("online") && line.contains("todo") && line.contains("blocked"));
-        assert!(line.contains("totals unknown"));
-        if width == 100 {
-            assert!(line.contains("OPS / UI · ") && line.contains('…'));
+        assert!(line.ends_with("● ≥1 online"), "{line}");
+        assert!(
+            !line.contains("todo") && !line.contains("blocked"),
+            "{line}"
+        );
+        assert!(line.contains("OPS / UI · "), "{line}");
+        if width == 60 {
+            assert!(line.contains('…'), "{line}");
         } else {
-            assert!(!line.contains(" · x"));
+            assert!(line.contains(&"x".repeat(32)), "{line}");
         }
     }
 }

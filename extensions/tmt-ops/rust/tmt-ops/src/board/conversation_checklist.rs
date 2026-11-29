@@ -9,7 +9,7 @@ use std::{
 pub(in crate::board) mod activity;
 mod draft;
 mod summary;
-pub(in crate::board) use summary::{Counts, Summary, Total, open_item};
+pub(in crate::board) use summary::{Counts, Summary, open_item};
 pub(in crate::board) mod overlay;
 mod page;
 mod rows;
@@ -168,7 +168,6 @@ pub(in crate::board) struct State {
     background_at: Option<Instant>,
     /// Global admitted lists, independent of search and the viewport.
     scope: Option<BTreeSet<Key>>,
-    total: Option<Total>,
     /// An unsent form outlives the overlay that showed it.
     drafts: BTreeMap<Key, Draft>,
     asks: BTreeMap<String, AskState>,
@@ -277,32 +276,6 @@ impl State {
         });
         self.scope = Some(scope);
         self.background_at = None;
-        self.recount();
-    }
-
-    fn recount(&mut self) {
-        let mut total = Total::default();
-        let keys: Box<dyn Iterator<Item = &Key> + '_> = match &self.scope {
-            Some(keys) => Box::new(keys.iter()),
-            None if self.lists.is_empty() => {
-                self.total = None;
-                return;
-            }
-            None => Box::new(self.lists.keys()),
-        };
-        for key in keys {
-            total.observe(self.summary(key));
-        }
-        self.total = Some(total);
-    }
-
-    pub fn total(&self) -> Option<Total> {
-        self.total
-    }
-
-    #[cfg(test)]
-    pub fn total_label(&self) -> String {
-        self.total.map_or_else(|| "… todo".into(), Total::label)
     }
 
     pub fn row_label(&self, target: &super::workspace::OpsTarget) -> Option<String> {
@@ -380,7 +353,6 @@ impl State {
             }
         };
         self.read = Some(key.clone());
-        self.recount();
         Some(Task {
             key: key.clone(),
             work: if key.member().is_some() {
@@ -459,7 +431,6 @@ impl State {
                     || self.drafts.contains_key(key)
             });
         }
-        self.recount();
         written
     }
 
@@ -482,7 +453,6 @@ impl State {
         entry.at = now;
         entry.summary = Summary::Counts(Counts::of(&current.items));
         self.background_at = None;
-        self.recount();
     }
 
     fn adopt(&mut self, completed: Completed, now: Instant) -> Option<Written> {

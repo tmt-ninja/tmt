@@ -115,7 +115,6 @@ fn admitted_room_reads_and_writes_update_the_held_header_count() {
     };
     app.checklist = Some(c);
     app.finished_checklist(lane.complete(&f.core, task));
-    assert_eq!(app.notes.total_label(), "1 todo");
     assert_eq!(app.notes.room_label(ROOM), "Checklist · 1 todo");
     let c = app.checklist.as_mut().unwrap();
     c.screen = Screen::Details(id(ITEM));
@@ -126,7 +125,6 @@ fn admitted_room_reads_and_writes_update_the_held_header_count() {
     };
     app.finished_checklist(lane.complete(&f.core, task));
     assert_eq!(f.literal()["items"][0]["completion"], "complete");
-    assert_eq!(app.notes.total_label(), "0 todo");
     assert_eq!(app.notes.room_label(ROOM), "Checklist · 0 todo");
     assert!(
         app.checklist

@@ -289,7 +289,6 @@ fn background_counts_are_serial_minutely_and_do_not_retain_the_list_body() {
         state.preview(&other).is_none(),
         "background retains counts only"
     );
-    assert_eq!(state.total_label(), "5 todo");
     assert!(
         state
             .offer_background(Some(&selected), now + BACKGROUND - Duration::from_millis(1))
@@ -311,38 +310,6 @@ fn background_counts_are_serial_minutely_and_do_not_retain_the_list_body() {
             .offer_background(Some(&selected), now + BACKGROUND)
             .is_some()
     );
-}
-
-#[test]
-fn global_totals_deduplicate_conversations_and_keep_missing_observations_unknown() {
-    let now = Instant::now();
-    let first = key();
-    let other = Key {
-        room: ALICE.into(),
-        ..key()
-    };
-    let mut state = State::reading();
-    assert_eq!(state.total_label(), "… todo");
-    state.reconcile([first.clone(), first.clone(), other.clone()].into_iter());
-    let read = state.offer(Some(&first), now).unwrap();
-    state.finished(
-        reading(
-            &read,
-            Ok(Counts {
-                todo: 2,
-                ..Counts::default()
-            }),
-        ),
-        now,
-    );
-    assert_eq!(state.total_label(), "2 todo · partial");
-    let read = state.offer(Some(&other), now).unwrap();
-    state.finished(reading(&read, Err("unavailable".into())), now);
-    assert_eq!(state.total_label(), "2 todo · partial");
-    state.reconcile([other].into_iter());
-    assert_eq!(state.total_label(), "— todo");
-    state.reconcile(std::iter::empty());
-    assert_eq!(state.total_label(), "0 todo", "known empty roster");
 }
 
 #[test]
@@ -392,7 +359,10 @@ fn a_failed_selected_preview_after_background_counts_waits_before_retrying() {
     );
     let selected = state.offer(Some(&key), now).unwrap();
     state.finished(reading(&selected, Err("busy".into())), now);
-    assert_eq!(state.total_label(), "2 todo", "retain the admitted counts");
+    assert!(matches!(
+        state.summary(&key),
+        Some(Summary::Counts(Counts { todo: 2, .. }))
+    ));
     assert!(
         state
             .offer(Some(&key), now + Duration::from_millis(1))
@@ -420,7 +390,6 @@ fn a_removed_conversations_late_read_does_not_leave_a_retained_entry() {
         now,
     );
     assert!(state.lists.is_empty());
-    assert_eq!(state.total_label(), "0 todo");
 }
 
 #[test]
@@ -686,13 +655,16 @@ mod header {
     }
 
     #[test]
-    fn todo_counts_reach_the_global_header_and_member_state_together() {
+    fn todo_counts_reach_the_checklist_tab_and_member_state() {
         let mut app = board();
         let key = select_member(&mut app);
         answer(&mut app, &key, Ok(Counts { links: 3, todo: 5 }));
         let text = screen(&app);
         let header = text.lines().next().unwrap();
-        assert!(header.contains("○ 5 todo"), "{header}");
+        assert!(
+            header.trim_end().ends_with("● 1 online") && !header.contains("todo"),
+            "{header}"
+        );
         let member = text
             .lines()
             .find(|line| line.contains("└ worker") && line.contains("working"))
@@ -707,7 +679,7 @@ mod header {
     }
 
     #[test]
-    fn done_publication_updates_every_count_and_a_late_read_cannot_restore_it() {
+    fn done_publication_updates_visible_counts_and_a_late_read_cannot_restore_it() {
         let mut app = board();
         let key = select_member(&mut app);
         answer(
@@ -778,7 +750,11 @@ mod header {
             now,
         );
         let text = screen(&app);
-        assert!(text.lines().next().unwrap().contains("○ 1 todo"), "{text}");
+        let header = text.lines().next().unwrap();
+        assert!(
+            header.trim_end().ends_with("● 1 online") && !header.contains("todo"),
+            "{header}"
+        );
         assert!(text.contains("Checklist 1"), "{text}");
         assert!(
             text.lines().any(|line| line.contains("worker")

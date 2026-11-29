@@ -123,7 +123,7 @@ fn room_current(count: u8) -> crate::checklist::Current {
 }
 
 #[test]
-fn ten_linked_room_items_and_an_empty_conversation_count_once_in_the_header() {
+fn room_checklist_counts_stay_available_beside_an_empty_conversation() {
     let room = Key::room(ROOM);
     let conversation = key();
     let targets = [
@@ -156,7 +156,6 @@ fn ten_linked_room_items_and_an_empty_conversation_count_once_in_the_header() {
         },
         now,
     );
-    assert_eq!(state.total_label(), "10 todo · partial");
     let next = state.offer_background(None, now).unwrap();
     assert_eq!(next.key, conversation);
     state.finished(
@@ -167,17 +166,9 @@ fn ten_linked_room_items_and_an_empty_conversation_count_once_in_the_header() {
         },
         now,
     );
-    assert_eq!(state.total_label(), "10 todo");
     assert_eq!(state.row_label(&targets[0]).as_deref(), Some("○ 10 todo"));
     assert_eq!(state.room_label(ROOM), "Checklist · 10 todo");
     assert!(state.preview(&room).is_none(), "room counts retain no body");
-    let selected = state.offer(Some(&conversation), now).unwrap();
-    state.finished(reading(&selected, Ok(Counts { links: 1, todo: 2 })), now);
-    assert_eq!(
-        state.total_label(),
-        "12 todo",
-        "room and conversation are independent lists"
-    );
     assert!(
         state
             .write(
@@ -224,15 +215,8 @@ fn a_selected_room_refreshes_counts_without_a_preview_and_late_reads_cannot_undo
         },
         now + FRESH,
     );
-    assert_eq!(state.total_label(), "10 todo");
+    assert_eq!(state.room_label(ROOM), "Checklist · 10 todo");
     assert!(state.read.is_none());
-    state.reconcile(std::iter::empty());
-    state.observe_room(&room_current(10), now + FRESH);
-    assert_eq!(
-        state.total_label(),
-        "0 todo",
-        "removed rooms never reenter the total through a modal"
-    );
 }
 
 #[test]
@@ -452,7 +436,6 @@ fn an_unavailable_room_is_not_zero_and_its_first_retry_waits() {
         },
         now,
     );
-    assert_eq!(state.total_label(), "— todo");
     assert_eq!(state.room_label(ROOM), "Checklist");
     assert!(
         state
@@ -468,6 +451,5 @@ fn an_unavailable_room_is_not_zero_and_its_first_retry_waits() {
         },
         now + RETRY,
     );
-    assert_eq!(state.total_label(), "0 todo");
     assert_eq!(state.room_label(ROOM), "Checklist · 0 todo");
 }

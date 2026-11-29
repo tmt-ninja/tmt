@@ -568,8 +568,11 @@ mod tests {
                     .iter()
                     .all(|hit| hit.target != crate::board::app::HitTarget::AllRoomTimers)
             );
-            // Positive todo counts use the existing attention role under the preview.
-            assert_eq!(buffer[(find(0, "○"), 0)].fg, expected);
+            assert_eq!(
+                buffer[(find(0, "● 1 online"), 0)].fg,
+                app.look().role(Role::Muted).fg.unwrap_or_default(),
+                "the online count uses the preview's muted role"
+            );
             let tabs: String = (0..110).map(|x| buffer[(x, tabs_y)].symbol()).collect();
             assert!(!tabs.contains('◆'));
             if override_text.is_empty() {
