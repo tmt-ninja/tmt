@@ -853,7 +853,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 
 - [ ] GO2-21: Native Pi `__hook` lifecycle, activity and capture.
-  Handoff: independent lifecycle, exact replacement, UI activity and before-agent prompt admission are wired. Managed tmux callbacks now check the exact principal launcher ancestry, binding and scope before storage, including StartupInput. Next wire the launch-only private bridge and pair with go-3 foreground admission; built-in PTY callbacks, provider context and resume model projection remain separate.
+  Handoff: independent lifecycle, exact replacement, UI activity and before-agent prompt admission are wired. Managed tmux callbacks now check the exact principal launcher ancestry, binding and scope before storage, including StartupInput. The native private bridge adapter is ready. Next go-3 composes it into CLI launch preparation and direct foreground admission; built-in PTY callbacks, provider context and resume model projection remain separate.
   `drivers/pi.rs::hooks_decode_lifecycle_and_activity_and_transcript_usage`
   maps to `TestPiHookLifecycleAndActivity` and the existing usage tests.
   `prompt_text_and_settled_final_text_respect_bounds_abort_and_tool_turns`
@@ -903,13 +903,20 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   and refused a forged launcher start before admitting an exact late
   startup. `TestPiHookRequiresExactBindingAndNamedLiveAncestor` covers the
   managed principal and its stale and out-of-tree refusals.
+  Pi launch preparation reuses the single shipped renderer with
+  `PiLifecycle::startup_input` and `prepare_launch_with_runner` semantics.
+  `TestManagedPiLaunchUsesPrivateBridgeAndNativeStartupEvidence` and
+  `TestManagedPiVersionGatesNativeReadinessFloor` pin both bridge variants,
+  private placement, the version floor and insertion before the delimiter.
+  The CLI owner composes the adapter with the exact environment scope and
+  pending intent before spawning Pi.
 
 - [ ] GO2-21 Pi legacy transcript-final fallback. Handoff: supplied
   `agent_settled` finals and consented usage are wired. For older payloads
   lacking `final_text`, follow native `observe_turn` and
   `PiLifecycle::turn_observation`: read only after explicit Pi per-launch
   usage consent, use the exact supplied session path or native exact-session
-  fallback, and preserve the no-follow bounded transcript tail and 16 KiB
+  fallback, and preserve the no-follow 1 MiB transcript tail and 16 KiB
   final cap. Activity-only and interrupted events must not read an answer.
 
 - [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go.
@@ -994,8 +1001,28 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     passthrough, missing request and strict input. The fixture used an
     already-scrubbed native database for expired rows and checked unchanged
     rows and change cursor around the API reads.
-    The private `forms.list` request returned an
-    empty collection on Rust and `API_INPUT_INVALID` on Go.
+    Kept replies handoff: lead approved the typed `ListKeptReplies`,
+    `ReadKeptReply` and `RemoveKeptReply` port for go-1 after trial
+    storage. Decode `keptReplies.list/show/remove` in
+    `api/requests.rs::decode_kept` order, then load settings and use
+    `ReadConfiguredPerson` as the sole owner for all three operations.
+    List defaults to 32, caps at 64, and returns an empty array plus a
+    nullable cursor. Show/remove use a canonical request or safe
+    `rsp_<sequence>` key and `KEPT_REPLY_NOT_FOUND` on an owner-scoped
+    miss. The native private fixture seeds a pinned request and captured
+    final on a shared response plus a terminal pin and another owner's
+    request. Pin request precedence, 160-character excerpts, tie-ordered
+    cursor, cross-owner refusal, and deletion only after the last pin.
+    The private `forms.list` request returned an empty collection on
+    Rust and `API_INPUT_INVALID` on Go. Next map `api/forms.rs` over
+    the exact stored form and live binding. For answer, mark sent before
+    the first planned key, then verify the same provider closed the
+    form. Preserve safe refusal and never replay an unconfirmed send.
+    `dispatch.create` needs the native input and policy over the
+    existing dispatch writer. The narrower direct MCP and room paths
+    do not yet cover the composed native dispatch modes, keep gate or
+    per-recipient wake. Reuse the atomically stored operation receipt
+    before any wake and compare exact originator and audience behavior.
   - **Usage and tool inventory.** Handoff: comparison fixtures identify the first missing reads; port consumption changes/limits, then inventory and mutations with the existing usage and installation owners. Missing `consumption.changes`,
     `consumption.limits`, `drivers.models` and `skills.list` affect live
     meters, account limits, model choice and installed skills. The private

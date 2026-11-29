@@ -43,18 +43,28 @@ func PreparePiExtension(ctx context.Context) (PiExtension, error) {
 	if err != nil {
 		return PiExtension{}, err
 	}
-	quoted, err := json.Marshal(launcher)
+	ready := piStartupReady(ctx, cwd, findProviderCommand(cwd, path, "pi"))
+	source, err := RenderPiExtension(launcher, ready)
 	if err != nil {
 		return PiExtension{}, err
 	}
-	ready := piStartupReady(ctx, cwd, findProviderCommand(cwd, path, "pi"))
-	source := strings.NewReplacer("__TMT_HOOK_BIN__", string(quoted), "__TMT_STARTUP_READY__", strconv.FormatBool(ready)).
-		Replace(piExtensionSource)
 	directory := piAgentDirectory(home, cwd, os.Getenv("PI_CODING_AGENT_DIR"))
 	return PiExtension{mod: providerMod{
 		target: filepath.Join(directory, "extensions", "tmt"),
-		files:  []providerModFile{{name: "index.js", body: []byte(source)}},
+		files:  []providerModFile{{name: "index.js", body: source}},
 	}}, nil
+}
+
+// RenderPiExtension renders the one shipped Pi bridge for setup or a
+// managed launch. The caller selects the verified launcher and readiness.
+func RenderPiExtension(launcher string, ready bool) ([]byte, error) {
+	quoted, err := json.Marshal(launcher)
+	if err != nil {
+		return nil, err
+	}
+	source := strings.NewReplacer("__TMT_HOOK_BIN__", string(quoted), "__TMT_STARTUP_READY__", strconv.FormatBool(ready)).
+		Replace(piExtensionSource)
+	return []byte(source), nil
 }
 
 func (p PiExtension) Path() string { return filepath.Join(p.mod.target, "index.js") }
