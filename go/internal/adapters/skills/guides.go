@@ -1,7 +1,6 @@
 package skills
 
 import (
-	"errors"
 	"io/fs"
 	"slices"
 	"strings"
@@ -20,23 +19,18 @@ func ReadGuide(name string) ([]byte, error) {
 	return readGuideAsset("guides/" + name + "/SKILL.md")
 }
 
-// Topics returns the bundled references for a skill in filename order.
-// A known skill without references returns an empty list.
+var mainTopics = []string{"run", "setup", "config", "install", "identities", "attention", "context"}
+
+// Topics returns the bundled references for a skill in the authored order.
 func Topics(name string) ([]string, error) {
-	if !slices.Contains(names[:], name) {
+	switch name {
+	case "tmt":
+		return slices.Clone(mainTopics), nil
+	case "tmt-inbox":
+		return []string{}, nil
+	default:
 		return nil, fs.ErrNotExist
 	}
-	entries, err := guides.ReadDir("guides/" + name + "/references")
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	topics := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if topic, ok := strings.CutSuffix(entry.Name(), ".md"); ok && !entry.IsDir() && validTopic(topic) {
-			topics = append(topics, topic)
-		}
-	}
-	return topics, nil
 }
 
 // ReadTopic renders the embedded reference. References are served

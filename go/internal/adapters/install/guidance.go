@@ -1,0 +1,264 @@
+package install
+
+import (
+	"crypto/rand"
+	json "encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+const intentName = "skill-installations.json"
+const intentLimit = 1 << 20
+const targetLimit = 4096
+
+type GuidePublication struct {
+	Skill   string `json:"skill"`
+	Target  string `json:"target"`
+	Changed bool   `json:"changed"`
+}
+
+type GuidanceReport struct {
+	Installed []GuidePublication `json:"installed"`
+}
+
+type guideIntent struct {
+	Targets []string `json:"targets"`
+	Version uint8    `json:"version"`
+}
+
+var invalidIntent = errors.New("Invalid or oversized skill installation manifest; preserve it for inspection.")
+
+// InstallGuidance publishes the bundled names beneath one explicitly selected
+// skills directory. The persistent registry records intent, never authority.
+func InstallGuidance(root home.Root, directory string) (report GuidanceReport, err error) {
+	defer func() {
+		if err != nil {
+			message := "Skill installation failed: " + err.Error()
+			for _, item := range report.Installed {
+				message += "; installed target: " + item.Target
+			}
+			err = errors.New(message)
+		}
+	}()
+	if directory == "" || !filepath.IsAbs(root.Dir) {
+		return report, errors.New("Use a non-empty --dir without a provider or all.")
+	}
+	targetDir, err := filepath.Abs(directory)
+	if err != nil {
+		return report, err
+	}
+	actualDir, err := resolveExistingAncestors(targetDir)
+	if err != nil {
+		return report, err
+	}
+	global, err := resolveExistingAncestors(root.Dir)
+	if err != nil {
+		return report, err
+	}
+	source, err := resolveExistingAncestors(filepath.Join(global, "skill-assets"))
+	if err != nil {
+		return report, err
+	}
+	names := skills.Names()
+	targets := make([]string, 0, len(names))
+	for _, name := range names {
+		target := filepath.Join(actualDir, name)
+		if !utf8.ValidString(targetDir) || containsPath(target, source) || containsPath(source, target) {
+			return report, fmt.Errorf("Skill target overlaps bundled source: %s", filepath.Join(targetDir, name))
+		}
+		if err := rejectExecutableTarget(target); err != nil {
+			return report, err
+		}
+		targets = append(targets, filepath.Join(targetDir, name))
+	}
+	if err := os.MkdirAll(global, 0700); err != nil {
+		return report, err
+	}
+	state, err := os.OpenRoot(global)
+	if err != nil {
+		return report, err
+	}
+	defer state.Close()
+	stateDir, err := state.Open(".")
+	if err != nil {
+		return report, err
+	}
+	defer stateDir.Close()
+	lock, err := sys.OpenEntryNoFollow(stateDir, "skill-install.lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return report, err
+	}
+	defer func() { err = errors.Join(err, lock.Close()) }()
+	info, err := lock.Stat()
+	if err != nil {
+		return report, err
+	}
+	if !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) {
+		return report, errors.New("Invalid skill installation lock.")
+	}
+	locked, err := sys.TryLockExclusive(lock)
+	if err != nil {
+		return report, err
+	}
+	if !locked {
+		return report, errors.New("Cannot acquire the skill installation lock: another installation is active.")
+	}
+	intent, err := readGuideIntent(stateDir)
+	if err != nil {
+		return report, err
+	}
+	generation, err := skills.Install(home.Root{Dir: global})
+	if err != nil {
+		return report, err
+	}
+	if _, err := os.Lstat(filepath.Join(actualDir, "tmux-team")); err == nil {
+		return report, fmt.Errorf("Unmanaged or modified former skill targets were preserved: %s", filepath.Join(targetDir, "tmux-team"))
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return report, err
+	}
+	if err := rememberGuideIntent(state, intent, targets); err != nil {
+		return report, err
+	}
+	if err := os.MkdirAll(actualDir, 0755); err != nil {
+		return report, err
+	}
+	destination, err := os.OpenRoot(actualDir)
+	if err != nil {
+		return report, err
+	}
+	defer destination.Close()
+	for i, name := range names {
+		if err := rejectExecutableTarget(filepath.Join(actualDir, name)); err != nil {
+			return report, err
+		}
+		changed, err := publishGuide(destination, name, filepath.Join(generation, name))
+		if err != nil {
+			return report, fmt.Errorf("Could not publish skill at %s: %w", targets[i], err)
+		}
+		report.Installed = append(report.Installed, GuidePublication{Skill: name, Target: targets[i], Changed: changed})
+	}
+	return report, nil
+}
+
+func resolveExistingAncestors(path string) (string, error) {
+	var suffix []string
+	for path != "" {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			slices.Reverse(suffix)
+			return filepath.Join(append([]string{resolved}, suffix...)...), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) || filepath.Dir(path) == path {
+			return "", err
+		}
+		suffix = append(suffix, filepath.Base(path))
+		path = filepath.Dir(path)
+	}
+	return "", os.ErrInvalid
+}
+
+func containsPath(parent, path string) bool {
+	rel, err := filepath.Rel(parent, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// A skills directory cannot be used to replace an executable leaf or a link
+// to one. Check only metadata of a link target, then publish the selected leaf.
+func rejectExecutableTarget(target string) error {
+	info, err := os.Stat(target)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode().IsRegular() {
+		return fmt.Errorf("Skill target is a file, not a skills directory entry: %s", target)
+	}
+	return nil
+}
+
+func readGuideIntent(dir *os.File) ([]string, error) {
+	file, err := sys.OpenEntryNoFollow(dir, intentName, os.O_RDONLY, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, invalidIntent
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) {
+		return nil, invalidIntent
+	}
+	body, err := io.ReadAll(io.LimitReader(file, intentLimit+1))
+	var intent guideIntent
+	if err != nil || len(body) > intentLimit || json.Unmarshal(body, &intent, json.RejectUnknownMembers(true)) != nil ||
+		intent.Version != 1 || intent.Targets == nil || len(intent.Targets) > targetLimit {
+		return nil, invalidIntent
+	}
+	for _, target := range intent.Targets {
+		if !filepath.IsAbs(target) || filepath.Base(target) == string(filepath.Separator) || !utf8.ValidString(target) {
+			return nil, invalidIntent
+		}
+	}
+	slices.Sort(intent.Targets)
+	return slices.Compact(intent.Targets), nil
+}
+
+func rememberGuideIntent(state *os.Root, existing, targets []string) error {
+	retained := append(slices.Clone(existing), targets...)
+	slices.Sort(retained)
+	retained = slices.Compact(retained)
+	if slices.Equal(existing, retained) {
+		return nil
+	}
+	body, err := json.Marshal(guideIntent{Version: 1, Targets: retained})
+	if err != nil || len(body) > intentLimit || len(retained) > targetLimit {
+		return invalidIntent
+	}
+	stage := ".tmt-install-" + rand.Text()
+	file, err := state.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer state.Remove(stage)
+	_, writeErr := file.Write(body)
+	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return state.Rename(stage, intentName)
+}
+
+func publishGuide(directory *os.Root, name, source string) (bool, error) {
+	if current, err := directory.Readlink(name); err == nil && current == source {
+		return false, nil
+	}
+	stage := ".tmt-install-" + rand.Text()
+	if err := directory.Symlink(source, stage); err != nil {
+		return false, err
+	}
+	defer directory.Remove(stage)
+	info, err := directory.Lstat(name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	if err == nil && info.IsDir() {
+		if err := directory.RemoveAll(name); err != nil {
+			return false, err
+		}
+	}
+	err = directory.Rename(stage, name)
+	return err == nil, err
+}

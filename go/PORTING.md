@@ -879,8 +879,14 @@ both runtimes after receiving sync was added.
   The CLI fixture compares main Rust when the recorded identity is absent.
   Built-in revival awaits CLI-25 and independent post-start readiness evidence.
   Tmux agent and external-command revival remain open.
-- [ ] Port Go guide reference topics in native order. Complete setup, owned skill
+- [ ] Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.
-- [ ] Finish installation and upgrade parity and the consented Go uninstall.
+- [ ] Install and upgrade parity and consented Go uninstall. Explicit
+  `install --dir` publishes the bundled guidance leaves and native
+  `skill-installations.json` intent under a shared lock. Its private
+  oracle maps to native `custom_install_uses_exact_target_and_does_not_invent_provider`
+  and the repeated no-op assertion. The native-compatible build publishes both
+  exact main Rust entry bodies. Provider targets, managed former-name retirement,
+  Pi and Herdr remain open. Installer refuses a target that resolves to a file.
   Its experiment scope is the Go executable and Go home.

@@ -1,0 +1,156 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+func TestInstallExplicitGuidanceMatchesNativeTargetsAndRepeat(t *testing.T) {
+	world := t.TempDir()
+	t.Setenv("HOME", filepath.Join(world, "home"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "xdg"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(world, "data"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(world, "state"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(world, "cache"))
+	t.Setenv("CODEX_HOME", filepath.Join(world, "codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(world, "claude"))
+	t.Setenv("GEMINI_CLI_HOME", filepath.Join(world, "gemini"))
+	t.Setenv("TMT_HOME", filepath.Join(world, "unused-native"))
+	goRoot := filepath.Join(world, "go")
+	t.Setenv(flavor.EnvHome, goRoot)
+	if err := os.Mkdir(filepath.Join(world, "home"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(world, "go skills")
+	app := systemApplication()
+	run := func(wantStatus int, args ...string) []byte {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if status := app.run(t.Context(), args, &stdout, &stderr); status != wantStatus || stderr.Len() != 0 {
+			t.Fatalf("Go %v: status %d, %s %s", args, status, &stdout, &stderr)
+		}
+		return stdout.Bytes()
+	}
+	decode := func(body []byte) install.GuidanceReport {
+		t.Helper()
+		var r install.GuidanceReport
+		if err := json.Unmarshal(body, &r); err != nil || len(r.Installed) != 2 {
+			t.Fatalf("install report = %s (%v)", body, err)
+		}
+		return r
+	}
+	run(1, "install", "codex", "--dir", target, "--json")
+	run(2, "install", "--extension", "--dir", target, "--json")
+	if _, err := os.Lstat(goRoot); !os.IsNotExist(err) {
+		t.Fatalf("refused arguments created install state: %v", err)
+	}
+	first := decode(run(0, "install", "--dir", target, "--json"))
+	second := decode(run(0, "install", "--dir", target, "--json"))
+	for i, skill := range skills.Names() {
+		wantTarget := filepath.Join(target, skill)
+		wantFirst := install.GuidePublication{Skill: skill, Target: wantTarget, Changed: true}
+		wantSecond := install.GuidePublication{Skill: skill, Target: wantTarget, Changed: false}
+		if first.Installed[i] != wantFirst || second.Installed[i] != wantSecond {
+			t.Fatalf("target %d: %+v then %+v", i, first.Installed[i], second.Installed[i])
+		}
+		source, err := os.Readlink(wantTarget)
+		if err != nil || filepath.Base(source) != skill ||
+			filepath.Base(filepath.Dir(filepath.Dir(source))) != "skill-assets" {
+			t.Fatalf("skill link %s = %s (%v)", wantTarget, source, err)
+		}
+		want, err := skills.ReadGuide(skill)
+		body, readErr := os.ReadFile(filepath.Join(wantTarget, "SKILL.md"))
+		if err != nil || readErr != nil || !bytes.Equal(body, want) {
+			t.Fatalf("guide bytes at %s differ: %v, %v", wantTarget, err, readErr)
+		}
+	}
+	goRegistry := readInstallRegistry(t, goRoot, target)
+	if _, err := os.Lstat(filepath.Join(goRoot, flavor.DatabaseName)); !os.IsNotExist(err) {
+		t.Fatalf("install opened SQLite: %v", err)
+	}
+
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		return
+	}
+	if !filepath.IsAbs(native) {
+		t.Fatal("native oracle path must be absolute")
+	}
+	nativeRoot, nativeTarget := filepath.Join(world, "rust"), filepath.Join(world, "rust skills")
+	call := func() install.GuidanceReport {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, native, "install", "--dir", nativeTarget, "--json")
+		cmd.Dir = world
+		cmd.Env = append(tmuxtest.GuardEnv(), "PATH=/usr/bin:/bin", "HOME="+filepath.Join(world, "home"),
+			"TMT_HOME="+nativeRoot, "XDG_CONFIG_HOME="+filepath.Join(world, "native-xdg"),
+			"XDG_DATA_HOME="+filepath.Join(world, "native-data"), "XDG_STATE_HOME="+filepath.Join(world, "native-state"),
+			"XDG_CACHE_HOME="+filepath.Join(world, "native-cache"), "CODEX_HOME="+filepath.Join(world, "native-codex"),
+			"CLAUDE_CONFIG_DIR="+filepath.Join(world, "native-claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "native-gemini"))
+		body, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("native install = %s (%v)", body, err)
+		}
+		r := decode(body)
+		for i := range r.Installed {
+			if filepath.Dir(r.Installed[i].Target) != nativeTarget {
+				t.Fatalf("native published outside its explicit directory: %+v", r)
+			}
+			r.Installed[i].Target = filepath.Join(target, filepath.Base(r.Installed[i].Target))
+		}
+		return r
+	}
+	if rust := call(); !reflect.DeepEqual(rust, first) {
+		t.Fatalf("initial report differs: Go %+v, native %+v", first, rust)
+	}
+	if rust := call(); !reflect.DeepEqual(rust, second) {
+		t.Fatalf("repeat report differs: Go %+v, native %+v", second, rust)
+	}
+	if nativeRegistry := readInstallRegistry(t, nativeRoot, nativeTarget); !reflect.DeepEqual(nativeRegistry, goRegistry) {
+		t.Fatalf("registry differs: Go %v, native %v", goRegistry, nativeRegistry)
+	}
+	if flavor.NativeCompatible {
+		for _, name := range skills.Names() {
+			goBytes, goErr := os.ReadFile(filepath.Join(target, name, "SKILL.md"))
+			nativeBytes, nativeErr := os.ReadFile(filepath.Join(nativeTarget, name, "SKILL.md"))
+			if goErr != nil || nativeErr != nil || !bytes.Equal(goBytes, nativeBytes) {
+				t.Fatalf("installed %s bytes differ from main Rust: %v, %v", name, goErr, nativeErr)
+			}
+		}
+	}
+}
+
+func readInstallRegistry(t *testing.T, state, target string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(state, "skill-installations.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Version int
+		Targets []string
+	}
+	if json.Unmarshal(raw, &wire) != nil || wire.Version != 1 || len(wire.Targets) != 2 {
+		t.Fatalf("registry = %s", raw)
+	}
+	for i := range wire.Targets {
+		if filepath.Dir(wire.Targets[i]) != target {
+			t.Fatalf("registry target outside fixture: %s", raw)
+		}
+		wire.Targets[i] = filepath.Base(wire.Targets[i])
+	}
+	return wire.Targets
+}
