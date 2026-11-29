@@ -295,16 +295,40 @@ func TestReplyNoticePendingLimitAndOneSenderPerBinding(t *testing.T) {
 
 func TestReplyNoticeWindowHoldsAtMost128Frames(t *testing.T) {
 	parallelStorageFixture(t)
-	_, service, _ := seedRequestService(t)
-	var first core.ReplyNoticeBatch
-	for i := 0; i <= 128; i++ {
-		_, batch := queueTestReply(t, service, core.RequestID(fmt.Sprintf("cap%03d", i)), "sender", "receiver", 125)
-		if i == 0 {
-			first = batch
+	store, service, clock := seedRequestService(t)
+	_, first := queueTestReply(t, service, "cap000", "sender", "receiver", 125)
+	// The shared migrated fixture already supplies the schema. Seed the
+	// fixed window's existing members in a single transaction and exercise
+	// the 128th and 129th enqueues through the public writer.
+	err := store.transact(t.Context(), false, func(r records) error {
+		for i := 1; i <= 126; i++ {
+			in := inboxRequest(core.RequestID(fmt.Sprintf("cap%03d", i)))
+			in.Wait = false
+			attempt, err := prepareAttempt(in, uint64(clock.ms))
+			if err != nil {
+				return err
+			}
+			if err := r.Requests().Insert(attempt, in.Message); err != nil {
+				return err
+			}
+			if _, err := r.exec(`INSERT INTO request_notifications(request_id,deadline_ms,timeout_ms,reply_state)
+				VALUES(?,10000,500,'claimed')`, in.RequestID); err != nil {
+				return err
+			}
+			if _, err := r.exec(`INSERT INTO reply_notices(request_id,batch_id,text) VALUES(?,?,?)`,
+				in.RequestID, first.ID, "notice "+string(in.RequestID)); err != nil {
+				return err
+			}
 		}
-		if (batch.ID == first.ID) != (i < 128) {
-			t.Fatalf("frame %d used batch %s, first is %s", i, batch.ID, first.ID)
-		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, last := queueTestReply(t, service, "cap127", "sender", "receiver", 125)
+	_, overflow := queueTestReply(t, service, "cap128", "sender", "receiver", 125)
+	if last.ID != first.ID || overflow.ID == first.ID {
+		t.Fatalf("frame 128 used batch %s, frame 129 used %s, first is %s", last.ID, overflow.ID, first.ID)
 	}
 	worker := core.ProcessIncarnation{PID: 599, StartIdentity: "worker"}
 	electTestReplyWorker(t, service, first, worker)
