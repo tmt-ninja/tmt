@@ -431,3 +431,119 @@ func TestResumeRejectsRetryMismatchBeforeBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeReconcileMissesAndKeepsCommittedPurge(t *testing.T) {
+	server := tmuxtest.Start(t)
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	pid := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pid}"))
+	t.Setenv("TMUX", server.Socket+","+pid+",0")
+	t.Setenv("TMUX_PANE", pane)
+
+	for _, name := range []string{"Orphan", "Absent"} {
+		t.Run(name, func(t *testing.T) {
+			world := t.TempDir()
+			t.Setenv("HOME", filepath.Join(world, "home"))
+			root := storagetest.Seed(t, filepath.Join(world, "state"))
+			t.Setenv(home.EnvHome, root.Dir)
+			ctx := t.Context()
+			store, err := storage.Open(ctx, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			members := []struct {
+				id                   core.IdentityID
+				name, driver, thread string
+			}{
+				{"da3c6d1e-f088-4e0e-a839-7b126d4eb840", "Orphan", "removed-fixture-driver", "orphan-thread"},
+				{"da3c6d1e-f088-4e0e-a839-7b126d4eb841", "Gemini", "gemini", "gemini-thread"},
+				{"da3c6d1e-f088-4e0e-a839-7b126d4eb842", "Keep", "pi", "pi-thread"},
+			}
+			if err := store.Write(ctx, func(tx ports.StoreTx) error {
+				for _, row := range members {
+					member := core.Identity{ID: row.id, Name: core.Name(row.name), CanonicalName: strings.ToLower(row.name), Lifetime: core.LifetimeSaved}
+					if err := tx.Identities().Insert(member, 1000); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			db, err := sql.Open("sqlite", root.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			for _, row := range members {
+				if _, err := db.ExecContext(ctx, `INSERT INTO identity_session_preferences
+					(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+					VALUES(?,'claude',?,'default',?)`, row.id, row.driver, row.thread); err != nil {
+					t.Fatal(err)
+				}
+			}
+			app := systemApplication()
+			app.store = store
+			app.launch = func(context.Context, home.Root, ports.Store, bindingEntry, runPlan, io.Writer, io.Writer) int {
+				t.Fatal("refused resume launched a process")
+				return 0
+			}
+			run := func(target string, want int) string {
+				t.Helper()
+				var out, stderr bytes.Buffer
+				status := app.run(ctx, []string{"run", "--resume", "--", target}, &out, &stderr)
+				if status != want || out.Len() != 0 {
+					t.Fatalf("resume %q: exit %d, stdout %q, stderr %q", target, status, &out, &stderr)
+				}
+				return stderr.String()
+			}
+			check := func(purged bool) {
+				t.Helper()
+				err := store.Read(ctx, func(tx ports.StoreTx) error {
+					for i, row := range members {
+						state, err := tx.Bindings().ReadResume(row.id)
+						if err != nil {
+							return err
+						}
+						if state == nil || state.PreferredDriver == nil || *state.PreferredDriver != "claude" {
+							t.Fatalf("member %q lost preferred driver: %+v", row.name, state)
+						}
+						if purged && i < 2 {
+							if state.Selected != nil {
+								t.Fatalf("member %q kept unregistered selection: %+v", row.name, state.Selected)
+							}
+						} else if state.Selected == nil || string(state.Selected.Driver) != row.driver || state.Selected.ProviderSession != row.thread {
+							t.Fatalf("member %q changed remembered selection: %+v", row.name, state.Selected)
+						}
+					}
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if diagnostic := run("da3c6d1e-f088-4e0e-a839-7b126d4eb899", 3); strings.Contains(diagnostic, "forgot ") {
+				t.Fatalf("unknown UUID purged sessions: %q", diagnostic)
+			}
+			check(false)
+
+			diagnostic := run(name, 1)
+			for _, want := range []string{
+				"forgot Orphan's remembered removed-fixture-driver session",
+				"forgot Gemini's remembered gemini session",
+				name + " has no remembered session to resume",
+			} {
+				if strings.Count(diagnostic, want) != 1 {
+					t.Fatalf("missing or duplicated %q in %q", want, diagnostic)
+				}
+			}
+			check(true)
+			if diagnostic := run(name, 1); strings.Contains(diagnostic, "forgot ") {
+				t.Fatalf("refused resume reported the committed purge again: %q", diagnostic)
+			}
+			if got := server.Run("show-options", "-sqv", tmux.ServerIDOption); got != "" {
+				t.Fatalf("refused resume initialized the private server: %q", got)
+			}
+		})
+	}
+}

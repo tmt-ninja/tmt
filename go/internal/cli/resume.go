@@ -84,22 +84,19 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		}()
 		store = opened
 	}
+	bindings.store = store
 	retry := inv.has("retry")
-	snapshot, failure := readResumeSnapshot(ctx, store, selection, false, retry)
+	snapshot, failure := bindings.reconcileResumeSnapshot(ctx, selection, claim, retry, stderr)
 	if failure != nil {
 		return fail(failure)
 	}
 	if app.launch == nil {
 		return fail(bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the foreground launch. No agent was launched.", 1))
 	}
-	if failure := preflightResume(ctx, bindings.process, *snapshot); failure != nil {
-		return fail(failure)
-	}
 	plan, failure := prepareExactResume(root, inv, snapshot, retry)
 	if failure != nil {
 		return fail(failure)
 	}
-	bindings.store = store
 	entry, failure := bindings.bindExactResume(ctx, claim, plan)
 	if failure != nil {
 		return fail(resumeOutputFailure(failure))
@@ -120,7 +117,7 @@ func (app application) runResumeInspect(ctx context.Context, root home.Root, inv
 		return failure
 	}
 	return withIdentityStore(ctx, root, app.store, resumeStoreFailure(), func(store ports.Store) output.Report {
-		snapshot, failure := readResumeSnapshot(ctx, store, selection, true, false)
+		snapshot, failure := readResumeSnapshot(ctx, store, selection, false)
 		if failure != nil {
 			return failure
 		}
@@ -213,11 +210,73 @@ func resolveResumeIdentity(tx ports.StoreTx, selection identitySelection) (*core
 	return identity, err
 }
 
-func readResumeSnapshot(ctx context.Context, store ports.Store, selection identitySelection, show, retry bool) (*core.ResumeSnapshot, *output.Failure) {
+// Reconciliation is its own transaction. Its diagnostics and effects survive
+// a later eligibility failure, and only the returned successor can launch.
+func (b bindingCLI) reconcileResumeSnapshot(ctx context.Context, selection identitySelection, claim callerClaim, retry bool, stderr io.Writer) (*core.ResumeSnapshot, *output.Failure) {
+	snapshot, failure := readResumeSnapshot(ctx, b.store, selection, true)
+	if failure != nil {
+		return nil, failure
+	}
+	if snapshot != nil && snapshot.Selected != nil && snapshot.PriorBinding != nil {
+		session := snapshot.PriorBinding.Session.ProviderSessionID
+		if session != nil && *session == snapshot.Selected.ProviderSession {
+			if failure := preflightResume(ctx, b.process, *snapshot); failure != nil {
+				return nil, failure
+			}
+		}
+	}
+	// Never let a syntactically valid but stale destination claim trigger
+	// global cleanup. A marker-free pane can still be the launch destination.
+	if b.discover == nil {
+		return nil, callerPaneMissing()
+	}
+	caller, err := b.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+	if err != nil || caller.Pane != claim.pane || caller.Server.PID != claim.serverPID ||
+		claim.process.PID != 0 && (caller.Process != claim.process || !claim.matchesServer(caller.Server)) {
+		return nil, callerPaneMissing()
+	}
+
+	var purged []core.PurgedResumeSession
+	var successor *core.ResumeSnapshot
+	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
+		var err error
+		successor, purged, err = tx.Bindings().ReconcileResume(snapshot)
+		return err
+	})
+	if err != nil {
+		return nil, resumeOutputFailure(err)
+	}
+	for _, row := range purged {
+		_ = warn(stderr, fmt.Sprintf("%s: forgot %s's remembered %s session; that driver is no longer registered.", flavor.Binary, row.Name, row.Driver))
+	}
+	if successor == nil {
+		if snapshot != nil || selection.explicit == nil {
+			return nil, resumeConflict()
+		}
+		name := *selection.explicit
+		failure := bindingFailure("RESUME_UNAVAILABLE",
+			fmt.Sprintf("%s has no remembered session to resume. Start fresh with: "+flavor.Binary+" run %s", name, name), 1)
+		failure.Reason = "no_remembered_session"
+		return nil, failure
+	}
+	err = b.store.Read(ctx, func(tx ports.StoreTx) error {
+		return verifyBindingResume(tx, successor, retry)
+	})
+	if err != nil {
+		return nil, resumeOutputFailure(err)
+	}
+	return successor, nil
+}
+
+func readResumeSnapshot(ctx context.Context, store ports.Store, selection identitySelection, allowTextMiss bool) (*core.ResumeSnapshot, *output.Failure) {
 	var snapshot *core.ResumeSnapshot
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
 		identity, err := resolveResumeIdentity(tx, selection)
 		if err != nil {
+			if failure, ok := err.(*output.Failure); allowTextMiss && selection.explicit != nil &&
+				!core.IsCanonicalIdentityID(*selection.explicit) && ok && failure.Code == "NAME_NOT_FOUND" {
+				return nil
+			}
 			return err
 		}
 		snapshot, err = tx.Bindings().ReadResume(identity.ID)
@@ -227,11 +286,7 @@ func readResumeSnapshot(ctx context.Context, store ports.Store, selection identi
 		if snapshot == nil {
 			return resumeConflict()
 		}
-		if !show {
-			// Reuse storage's eligibility policy before any host effect. The
-			// binding writers check the original snapshot again before mutation.
-			return verifyBindingResume(tx, snapshot, retry)
-		}
+
 		return nil
 	})
 	if err != nil {
