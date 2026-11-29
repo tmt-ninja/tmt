@@ -293,3 +293,6 @@ mod tests {
         assert_eq!(ACQUISITION + PUBLISH_COMBINE, PUBLISH_REPLY - RESPONSE);
     }
 }
+
+/// Maximum outstanding Local HTTP read proofs retained by the Colab serve.
+pub const OBJECT_HTTP_PERMITS: usize = 512;

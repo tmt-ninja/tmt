@@ -36,6 +36,9 @@ use tmt_extension_objects::{
 )]
 pub enum ObjectRequest {
     Config {},
+    HttpRead {
+        selector: AttachmentSelector,
+    },
     History {
         history_id: String,
         epoch: String,
@@ -115,7 +118,9 @@ pub(crate) fn error_code(
         Some(page::Fault::Missing)
             if matches!(
                 request,
-                ObjectRequest::Read { .. } | ObjectRequest::Verify { .. }
+                ObjectRequest::Read { .. }
+                    | ObjectRequest::Verify { .. }
+                    | ObjectRequest::HttpRead { .. }
             ) =>
         {
             "not-found"
@@ -134,7 +139,15 @@ pub(crate) fn error_code(
     }
 }
 impl PeerObjects {
+    #[cfg(test)]
     pub(crate) fn new(peer: Arc<PeerIdentity>) -> std::io::Result<Self> {
+        Self::with_http_reads(peer, super::http_reads::HttpReads::default())
+    }
+
+    pub(super) fn with_http_reads(
+        peer: Arc<PeerIdentity>,
+        http_reads: super::http_reads::HttpReads,
+    ) -> std::io::Result<Self> {
         let (requests, incoming) = mpsc::sync_channel::<Job>(8);
         let (outgoing, replies) = mpsc::sync_channel(8);
         let (reply_ready, mut notify) = UnixStream::pair()?;
@@ -172,14 +185,20 @@ impl PeerObjects {
                     if identity.closed.load(Ordering::Acquire) {
                         break;
                     }
-                    let (value, fence) =
-                        match execute(&identity, &mut retained, &mut history, &mut reading, &job) {
-                            Ok(pair) => pair,
-                            Err(error) => {
-                                let code = error_code(error.as_ref(), &job.request);
-                                (serde_json::json!({"error":{"code":code}}), None)
-                            }
-                        };
+                    let (value, fence) = match execute(
+                        &identity,
+                        &mut retained,
+                        &mut history,
+                        &mut reading,
+                        &http_reads,
+                        &job,
+                    ) {
+                        Ok(pair) => pair,
+                        Err(error) => {
+                            let code = error_code(error.as_ref(), &job.request);
+                            (serde_json::json!({"error":{"code":code}}), None)
+                        }
+                    };
                     if identity.closed.load(Ordering::Acquire) {
                         break;
                     }
@@ -287,6 +306,7 @@ fn execute(
     retained: &mut BTreeMap<String, FrozenUpload>,
     history: &mut Option<super::history::History>,
     reading: &mut VecDeque<ReadCapture>,
+    http_reads: &super::http_reads::HttpReads,
     job: &Job,
 ) -> crate::Result<(serde_json::Value, Option<Arc<RequestCapture>>)> {
     if Instant::now() >= job.deadline
@@ -345,6 +365,13 @@ fn execute(
                 return Err(error);
             }
         }
+    }
+    let http = matches!(job.request, ObjectRequest::HttpRead { .. });
+    if http && !peer.client.supports_http_read()? {
+        return Ok((
+            serde_json::json!({"ok":{"result":"http-unavailable"}}),
+            None,
+        ));
     }
     let write = matches!(
         job.request,
@@ -507,11 +534,10 @@ fn execute(
                 count: *count,
             })
         }
-        ObjectRequest::Read {
-            selector,
-            offset,
-            count,
-        } => {
+        ObjectRequest::Read { selector, .. } | ObjectRequest::HttpRead { selector } => {
+            if http && !matches!(selector, AttachmentSelector::DocumentCurrent { .. }) {
+                return Err(page::Fault::Invalid.into());
+            }
             reading.retain(|kept| kept.scope == job.scope);
             let kept = reading
                 .iter()
@@ -550,13 +576,17 @@ fn execute(
             reading.push_back(kept);
             let descriptor = capture.descriptor();
             let bytes = values::decimal(&descriptor.payload_bytes, false)?;
-            if !(1..=32_768).contains(count)
-                || *offset >= bytes
-                || u64::from(*count) > bytes - offset
+            let (offset, count) = match &job.request {
+                ObjectRequest::Read { offset, count, .. } => (*offset, *count),
+                _ => (0, 1),
+            };
+            if !(1..=32_768).contains(&count)
+                || offset >= bytes
+                || u64::from(count) > bytes - offset
             {
                 return Err(page::Fault::Invalid.into());
             }
-            let call = Call::Read(ReadInput {
+            let input = ReadInput {
                 namespace: Bytes32::from_bytes(attachments::namespace(
                     &descriptor.space,
                     &descriptor.page,
@@ -570,11 +600,21 @@ fn execute(
                 payload_sha256: Sha256Hex::parse(&descriptor.payload_sha256)
                     .map_err(|_| page::Fault::Invalid)?,
                 payload_bytes: bytes,
-                offset: *offset,
-                count: *count,
-            });
+                offset,
+                count,
+            };
             target = CapturedTarget::Read(capture);
-            call
+            if http {
+                Call::MintRead(tmt_extension_objects::Retained {
+                    namespace: input.namespace,
+                    opaque_key: input.opaque_key,
+                    policy: input.policy,
+                    payload_sha256: input.payload_sha256,
+                    payload_bytes: input.payload_bytes,
+                })
+            } else {
+                Call::Read(input)
+            }
         }
     };
     drop(view);
@@ -585,6 +625,7 @@ fn execute(
         }
         Call::Config(input) => AdmitInput::Config(input.clone()),
         Call::Read(input) => AdmitInput::Read(input.clone()),
+        Call::MintRead(input) => AdmitInput::MintRead(input.clone()),
         Call::Begin(input) => AdmitInput::Begin(input.clone()),
         Call::Status(input) => AdmitInput::Status(input.clone()),
         Call::Part(input) => retained
@@ -663,6 +704,11 @@ fn execute(
         )
     {
         retained.remove(&id.to_string());
+    }
+    if let Outcome::Success(tmt_extension_objects::Success::MintedRead { id, proof }) = &outcome
+        && !http_reads.insert(*id, *proof, Arc::clone(&capture))
+    {
+        return Err(page::Fault::Capacity.into());
     }
     let mut projected = project_result(ResultFrame {
         generation: peer.client.generation(),

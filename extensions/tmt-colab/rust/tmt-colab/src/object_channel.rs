@@ -24,6 +24,7 @@ mod client;
 pub mod cloud_sync;
 pub mod documents;
 mod history;
+mod http_reads;
 pub(crate) mod namespace;
 mod peer;
 pub(crate) mod rekey;
@@ -201,6 +202,13 @@ impl Drop for ObjectChannel {
     }
 }
 impl Client {
+    pub(crate) fn supports_http_read(&self) -> std::result::Result<bool, Error> {
+        Ok(self
+            .0
+            .bus()?
+            .supports(tmt_extension_objects::Method::MintRead))
+    }
+
     /// The upgrade response can reach the extension before Remote's established
     /// notice. Wait on that notice within the original request's bound, never
     /// turn the forwarded origin header alone into standing.
@@ -465,6 +473,7 @@ pub(crate) struct ChannelOwner {
     /// How many channels this serve has established, so a waiter can tell a new one arrived.
     started: AtomicU64,
     current: Mutex<Option<ObjectChannel>>,
+    http_reads: http_reads::HttpReads,
     discover: Arc<dyn Fn() -> Option<(String, String)> + Send + Sync>,
 }
 impl ChannelOwner {
@@ -473,6 +482,7 @@ impl ChannelOwner {
             stopped: AtomicBool::new(false),
             started: AtomicU64::new(0),
             current: Mutex::new(None),
+            http_reads: http_reads::HttpReads::default(),
             discover,
         }
     }
@@ -536,17 +546,24 @@ impl ChannelOwner {
         let origin = origin.ok_or(Missing::WithoutOrigin)?;
         let client = self.client().ok_or(Missing::Unavailable)?;
         let origin = Origin::Mounted(Uuid4::parse(origin).map_err(|_| Missing::Unavailable)?);
-        PeerObjects::new(Arc::new(admission::PeerIdentity {
-            client,
-            origin,
-            principal,
-            forwarded,
-            reader,
-            closed: Arc::new(AtomicBool::new(false)),
-            admission,
-        }))
+        PeerObjects::with_http_reads(
+            Arc::new(admission::PeerIdentity {
+                client,
+                origin,
+                principal,
+                forwarded,
+                reader,
+                closed: Arc::new(AtomicBool::new(false)),
+                admission,
+            }),
+            self.http_reads.clone(),
+        )
         .map_err(|_| Missing::Unavailable)
     }
+    pub(crate) fn confirm_http_read(&self, id: Uuid4, proof: Uuid4) -> bool {
+        !self.stopped.load(Ordering::Acquire) && self.http_reads.confirm(id, proof)
+    }
+
     pub(crate) fn accept(
         &self,
         stream: UnixStream,
@@ -593,6 +610,7 @@ impl ChannelOwner {
     }
     pub(crate) fn close(&self) {
         self.stopped.store(true, Ordering::Release);
+        self.http_reads.clear();
         let previous = locked(&self.current).take();
         drop(previous);
     }
