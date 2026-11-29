@@ -757,8 +757,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `__pty-serve` and `resume --host pty [--new] -- UUID`.
     Missing `terminal.open`, `terminal.list`, `terminal.close`,
     `terminal.relaunch`, `terminal.run`, `terminal.saved.move`, `terminal.saved.remove`,
-    `terminal.saved.openShell`, the saved target of `terminal.command.run`,
-    `terminal.command.keep` and `shell.run` affect
+    `terminal.saved.openShell` and `shell.run` affect
     preview, in-board attach/relaunch, kept terminals and Talk commands.
     `terminal.saved.list/get` use the exact native metadata/output reader.
     Native `api/shell.rs::decode_saved` and `output_document` map to
@@ -774,7 +773,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestOpsCommandTargetRefusesUnavailableDirectoryAndInvalidInput`.
     Paired private tmux requests matched exact live directory, missing,
     offline and changed-marker cases.
-    `terminal.command.run` supports local and exact member targets. The
+    `terminal.command.run` supports local, exact member, and saved targets. The
     native `api/shell.rs::execute_saved` dedicated-session and single-run gates
     map to `TestOpsRunCommandStreamsOnceAndKeepsExactFinalOutput`. Native
     `api.rs::decode` authority maps to
@@ -791,6 +790,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     65,536-byte truncation and signal versus exit. An additional pair
     matches exact member execution and cwd, binding, and incarnation
     drift refusals with no command effects.
+    Native `api/shell.rs::execute_saved` and
+    `api_command.rs::Response::with_keep_reply_tag` map to
+    `TestOpsCommandKeepOwnsExactRunAndRawOutput` and
+    `TestOpsCommandKeepPreservesReplyTagOnStaleSchema`. Saved reruns preflight the
+    revision before starting, a keep uses only the exact session-owned run
+    result, and exact replay returns the originally kept metadata. Refused
+    keeps retain the pending result. Twelve paired native wire cases cover
+    success and refusal frames, explicit zero reply tags, a tagged stale-schema
+    exit, revision checks, the 65th-save refusal, and output reread from both
+    private databases.
     `capabilities.session.terminalCommandOutput` is now true. Go's
     capability command list still omits `room` and `notes`.
   - **CLI launch and recovery.** `host templates --json` differed on the same

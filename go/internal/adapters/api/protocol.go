@@ -188,12 +188,21 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 	if fault != nil {
 		return encodeFault(fault)
 	}
+	var keep opsKeepCommand
+	var keepOK bool
+	if request.Operation == opsTerminalCommandKeep {
+		keep, keepOK = decodeOpsKeepCommand(request.Input)
+	}
+	var keepTag *uint64
+	if keepOK && s.commandRun.input != nil {
+		keepTag = keep.ReplyTag
+	}
 	ctx := context.Background()
 	now := uint64(time.Now().UnixMilli())
 	if fault := s.checkSchema(ctx); fault != nil {
 		response, err := encodeFault(fault)
 		response.Stale = fault.Code == "API_SESSION_STALE"
-		return response, err
+		return withOpsKeepReply(response, err, keepTag)
 	}
 
 	var value any
@@ -213,6 +222,17 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 			return encodeFault(fault)
 		}
 		value = result
+	case opsTerminalCommandKeep:
+		if !keepOK {
+			return encodeFault(invalid())
+		}
+		result, fault := s.respondOpsCommandKeep(ctx, keep)
+		if fault != nil {
+			response, err := encodeFault(fault)
+			return withOpsKeepReply(response, err, keepTag)
+		}
+		body, err := json.Marshal(result)
+		return withOpsKeepReply(SessionResponse{Body: body}, err, keepTag)
 	case opsTerminalCommandRun:
 		result, fault, err := s.respondOpsCommandRun(ctx, request, &s.commandRun)
 		if err != nil {
@@ -417,7 +437,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalSavedList, opsTerminalSavedGet}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 

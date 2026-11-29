@@ -24,6 +24,8 @@ const opsTerminalCommandRun = "terminal.command.run"
 type opsCommandSession struct {
 	input, output *os.File
 	used          bool
+	pending       *core.KeepSavedCommand
+	kept          *opsSavedTerminalDocument
 }
 
 type opsRunCommand struct {
@@ -127,10 +129,11 @@ func (s *requestSession) respondOpsCommandRun(ctx context.Context, request Reque
 	if input.stream && session.output == nil {
 		return nil, &Fault{Code: "TERMINAL_COMMAND_STREAM_UNAVAILABLE", Message: "Live output needs a dedicated framed session. Nothing was started."}, nil
 	}
-	command, cwd, fault := s.prepareOpsCommand(ctx, input)
+	launch, fault := s.prepareOpsCommand(ctx, input)
 	if fault != nil {
 		return nil, fault, nil
 	}
+	command, cwd := launch.Output.Command, launch.Output.Cwd
 	stats, err := os.Stat(cwd)
 	if err != nil || !stats.IsDir() {
 		return nil, &Fault{Code: "TERMINAL_COMMAND_DIRECTORY_UNAVAILABLE", Message: "The confirmed directory is unavailable. Nothing was started."}, nil
@@ -153,30 +156,55 @@ func (s *requestSession) respondOpsCommandRun(ctx context.Context, request Reque
 	case run.Cancelled:
 		return nil, &Fault{Code: "SHELL_RUN_CANCELLED", Message: "Shell cancelled; its process group was terminated and reaped."}, nil
 	default:
-		return opsCommandResult{RunID: newOpsUUID(), Command: command, Cwd: cwd,
-			StartedMs: started, EndedMs: max(started, uint64(time.Now().UnixMilli())),
-			ExitCode: run.ExitCode, Signal: run.Signal, TimedOut: run.TimedOut, Truncated: run.Truncated,
-			Stdout: invoke.LossyUTF8(string(run.Stdout)), Stderr: invoke.LossyUTF8(string(run.Stderr))}, nil, nil
+		launch.RunID = newOpsUUID()
+		output := &launch.Output
+		output.StartedMs, output.EndedMs = started, max(started, uint64(time.Now().UnixMilli()))
+		output.ExitCode, output.Signal = run.ExitCode, run.Signal
+		output.TimedOut, output.Truncated = run.TimedOut, run.Truncated
+		output.Stdout, output.Stderr = run.Stdout, run.Stderr
+		session.pending = &launch
+		return opsCommandResult{RunID: launch.RunID, Command: command, Cwd: cwd,
+			StartedMs: output.StartedMs, EndedMs: output.EndedMs,
+			ExitCode: output.ExitCode, Signal: output.Signal, TimedOut: output.TimedOut, Truncated: output.Truncated,
+			Stdout: invoke.LossyUTF8(string(output.Stdout)), Stderr: invoke.LossyUTF8(string(output.Stderr))}, nil, nil
 	}
 }
 
-func (s *requestSession) prepareOpsCommand(ctx context.Context, input opsRunCommand) (command, cwd string, fault *Fault) {
+func (s *requestSession) prepareOpsCommand(ctx context.Context, input opsRunCommand) (core.KeepSavedCommand, *Fault) {
+	var launch core.KeepSavedCommand
 	switch target := input.target.(type) {
 	case opsLocalCommand:
-		return *input.command, target.Cwd, nil
+		launch.ID = newOpsUUID()
+		launch.Output.Command, launch.Output.Cwd = *input.command, target.Cwd
 	case opsMemberCommand:
 		current, fault := s.observeOpsCommandTarget(ctx, target.IdentityID)
 		if fault != nil {
-			return "", "", fault
+			return launch, fault
 		}
 		if current != target.opsCommandTarget {
-			return "", "", &Fault{Code: "TERMINAL_COMMAND_TARGET_CHANGED", Message: "The member's launch or directory changed. Confirm a fresh target. Nothing was started."}
+			return launch, &Fault{Code: "TERMINAL_COMMAND_TARGET_CHANGED", Message: "The member's launch or directory changed. Confirm a fresh target. Nothing was started."}
 		}
-		return *input.command, target.Cwd, nil
+		launch.ID = newOpsUUID()
+		launch.Output.Command, launch.Output.Cwd = *input.command, target.Cwd
+		launch.Placement = core.SavedTerminalPlacement{IdentityID: &target.IdentityID, RoomID: target.RoomID}
+	case opsSavedCommand:
+		row, err := s.store.ReadSavedTerminal(ctx, target.TerminalID)
+		if err != nil {
+			return launch, opsSavedCommandFault(err)
+		}
+		if row == nil {
+			return launch, opsSavedTerminalMissing()
+		}
+		if row.Revision != target.ExpectedRevision {
+			return launch, opsSavedCommandFault(&core.SavedTerminalFailure{Code: core.SavedTerminalRevisionConflict})
+		}
+		launch.ID = row.ID
+		launch.ExpectedRevision = &target.ExpectedRevision
+		launch.Output.Command, launch.Output.Cwd = row.Command, row.Cwd
 	default:
-		// NOT PORTED (#6938) GO2-20: saved command target and revision.
-		return "", "", unavailable()
+		return launch, invalid()
 	}
+	return launch, nil
 }
 
 func opsCommandProgress(output *os.File) process.ShellObserver {
