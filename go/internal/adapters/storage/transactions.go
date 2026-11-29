@@ -54,6 +54,9 @@ func (s *Storage) ReadChangeCursors(ctx context.Context) (cursor, usage uint64, 
 }
 
 func (s *Storage) transact(ctx context.Context, readOnly bool, fn func(records) error) error {
+	if !readOnly && s.lifecycleSink != nil {
+		return s.transactWithLifecycle(ctx, fn)
+	}
 	if readOnly || s.trial == nil {
 		return transactOn(ctx, s.db.BeginTx, readOnly, fn)
 	}

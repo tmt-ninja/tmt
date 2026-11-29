@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/internal/sqliteopen"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -31,6 +33,7 @@ type Storage struct {
 	path           string
 	skipCheckpoint bool
 	trial          *trialBackupGate
+	lifecycleSink  func([]core.LifecycleObservation)
 	closeOnce      sync.Once
 	closeErr       error
 }
@@ -47,7 +50,12 @@ func Open(ctx context.Context, root home.Root) (*Storage, error) {
 		return nil, errors.New("invalid tmt-go database path")
 	}
 	if root.TrialNative {
-		return openTrialStorage(ctx, root)
+		store, err := openTrialStorage(ctx, root)
+		if err != nil {
+			return nil, err
+		}
+		store.lifecycleSink = ports.LifecycleCaptureSink(ctx)
+		return store, nil
 	}
 	if err := secureDirectory(root.Dir); err != nil {
 		return nil, fmt.Errorf("secure storage directory: %w", err)
@@ -66,7 +74,7 @@ func Open(ctx context.Context, root home.Root) (*Storage, error) {
 		}
 		return nil, cause
 	}
-	return &Storage{db: db, path: root.Database}, nil
+	return &Storage{db: db, path: root.Database, lifecycleSink: ports.LifecycleCaptureSink(ctx)}, nil
 }
 
 func coreSQLiteDSN(path string) url.URL {
