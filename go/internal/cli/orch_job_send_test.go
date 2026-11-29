@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,27 +43,65 @@ func TestJobWakeNoticeBoundsAndSanitizesNativeDisplay(t *testing.T) {
 	}
 }
 
+type jobWakeFixture struct {
+	name    string
+	content []byte
+}
+
+// Build once under the test process's original Go cache configuration. Each
+// run installs regular executable copies into its own fake-only PATH.
+var buildJobWakeFixtures = sync.OnceValues(func() ([]jobWakeFixture, error) {
+	dir, err := os.MkdirTemp("", "tmt-job-wake-build-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	var fixtures []jobWakeFixture
+	for _, build := range []struct{ name, source string }{
+		{"codex", "../../test/fixtures/fakeprovider"},
+		{flavor.Binary, "../../cmd/tmt-go"},
+	} {
+		path := filepath.Join(dir, build.name)
+		if out, err := privateFixtureBuild(ctx, path, build.source).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("build %s: %w\n%s", build.source, err, out)
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		fixtures = append(fixtures, jobWakeFixture{name: build.name, content: content})
+	}
+	return fixtures, nil
+})
+
 // Maps the native manual-send receipt, sticky pause and held-slot assertions,
 // with actual advisory pane input confined to the private fixture server.
 func TestJobSendPrivateWakePreservesAttentionAndNeverReplays(t *testing.T) {
-	world, bin := t.TempDir(), t.TempDir()
-	root := filepath.Join(world, "data")
-	t.Setenv("HOME", world)
-	t.Setenv("SHELL", "/bin/sh")
-	t.Setenv(flavor.EnvHome, root)
-	ctx, cancel := context.WithTimeout(t.Context(), 55*time.Second)
-	defer cancel()
-	fake, binary := filepath.Join(bin, "codex"), filepath.Join(bin, flavor.Binary)
-	for _, build := range [][2]string{{fake, "../../test/fixtures/fakeprovider"}, {binary, "../../cmd/tmt-go"}} {
-		cmd := privateFixtureBuild(ctx, build[0], build[1])
-		if got, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", build[1], err, got)
-		}
-	}
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Skip("tmux is required for private job delivery")
 	}
+	fixtures, err := buildJobWakeFixtures()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world, bin := t.TempDir(), t.TempDir()
+	for _, fixture := range fixtures {
+		if err := os.WriteFile(filepath.Join(bin, fixture.name), fixture.content, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := filepath.Join(world, "data")
+	binary := filepath.Join(bin, flavor.Binary)
+	t.Setenv("HOME", world)
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	t.Setenv("TMT_HOME", filepath.Join(world, "native"))
+	t.Setenv(flavor.EnvHome, root)
+	ctx, cancel := context.WithTimeout(t.Context(), 55*time.Second)
+	defer cancel()
 	tmuxPath, err = filepath.Abs(tmuxPath)
 	if err != nil {
 		t.Fatal(err)
