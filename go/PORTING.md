@@ -624,8 +624,12 @@ both runtimes after receiving sync was added.
   the 35-entry compatibility bound and selects the protected agent-bearing
   generation on shrink, in publication order. The v1 boundary and protected
   selection map to `workspace/generations.rs` and
-  `workspace/saved/tests.rs` in Rust. Snapshot decoding, exact-byte acquisition
-  and publication remain open.
+  `workspace/saved/tests.rs` in Rust. The v1 snapshot codec keeps linked
+  windows and literal argv, and acquires the exact digest and topology through
+  one private store descriptor. Its wire and selection tests map to
+  `codec_preserves_literal_external_arguments_and_linked_windows` and
+  `generations_select_the_protected_layout_and_require_pinned_smaller_consent`.
+  CLI inspection, publication and restore remain open.
 - [ ] Port Go guide reference topics in native order. Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.

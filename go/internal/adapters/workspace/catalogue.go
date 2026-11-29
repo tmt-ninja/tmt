@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	json "encoding/json/v2"
 	"errors"
 	"io"
@@ -70,13 +69,22 @@ func (c Catalogue) Preferred() (Generation, bool) {
 // absent store or index yields nil, so callers cannot treat an invalid index
 // as permission to fall back to legacy recovery bytes.
 func ReadCatalogue(root home.Root, socket string) (*Catalogue, error) {
+	store, err := openSocketStore(root, socket)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	return readCatalogue(store)
+}
+
+func openSocketStore(root home.Root, socket string) (*os.File, error) {
 	if socket == "" {
 		return nil, errCatalogue
 	}
 	dataRoot, err := os.OpenRoot(root.Dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -87,27 +95,27 @@ func ReadCatalogue(root home.Root, socket string) (*Catalogue, error) {
 	}
 	defer base.Close()
 	directory, err := openPrivateDirectory(base, "workspace")
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
 	if err != nil {
 		return nil, err
 	}
 	defer directory.Close()
 
-	digest := sha256.Sum256([]byte(socket))
-	store, err := openPrivateDirectory(directory, hex.EncodeToString(digest[:]))
+	return openPrivateDirectory(directory, digestHex([]byte(socket)))
+}
+
+func readCatalogue(store *os.File) (*Catalogue, error) {
+	data, err := readPrivateDocument(store, "generations.json", errCatalogue)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer store.Close()
-	file, err := sys.OpenEntryNoFollow(store, "generations.json", os.O_RDONLY, 0)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	return decodeCatalogue(data)
+}
+
+func readPrivateDocument(store *os.File, name string, invalid error) ([]byte, error) {
+	file, err := sys.OpenEntryNoFollow(store, name, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -117,13 +125,16 @@ func ReadCatalogue(root home.Root, socket string) (*Catalogue, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || !privateOwned(info) {
-		return nil, errCatalogue
+		return nil, invalid
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxDocumentBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	return decodeCatalogue(data)
+	if len(data) > maxDocumentBytes {
+		return nil, invalid
+	}
+	return data, nil
 }
 
 func openPrivateDirectory(parent *os.File, name string) (*os.File, error) {
