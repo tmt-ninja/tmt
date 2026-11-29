@@ -26,6 +26,7 @@ func registerOrchGrammar() {
 	registerJobsGrammar(orch.child("job"))
 	registerJobWriteGrammar(orch.child("job"))
 	registerJobImportGrammar(orch.child("job"))
+	registerJobSendGrammar(orch.child("job"))
 	registerTalksGrammar(orch)
 	why := orch.child("why")
 	why.summary = "Read retained receiving decision facts"
@@ -134,6 +135,12 @@ type orchStore interface {
 }
 
 func withOrchStore(ctx context.Context, root home.Root, run func(orchStore, uint64) output.Report) output.Report {
+	return withOrchDatabase(ctx, root, func(db *storage.Storage, now uint64) output.Report {
+		return run(db, now)
+	})
+}
+
+func withOrchDatabase(ctx context.Context, root home.Root, run func(*storage.Storage, uint64) output.Report) output.Report {
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {

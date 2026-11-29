@@ -434,7 +434,13 @@ both runtimes after receiving sync was added.
   timer commands over the clock lease and minute window.
 - [ ] Port lifecycle-hook enable, disable and delivery with executable verification
   and bounded context contributions.
-- [ ] Complete orchestration job execution, talk resume and route grants.
+- [ ] Complete scheduled job execution through the tick, talk resume and route grants.
+  The manual CLI and job-run API share canonical admission and an advisory
+  wake after a fresh queued acceptance. Receipt recovery never wakes again.
+  Sticky pause, held-slot retention, exact automation and unchanged recipient
+  attention map to `manual_send_is_one_canonical_automated_request_without_resuming_or_consuming_hold`
+  in `rust/crates/tmt-cli/tests/orchestration/jobs.rs` and the native dispatch
+  wake tests. The live fixture uses a private socket and fake-only PATH.
   Frozen job adoption uses an explicit bounded file, exact source digest and an
   immutable receipt. Preview opens no database. The large exact message,
   receipt recovery and linked-source refusal map to

@@ -1,0 +1,147 @@
+package cli
+
+import (
+	"context"
+	json "encoding/json/v2"
+	"fmt"
+	"io"
+	"strconv"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+)
+
+func registerJobSendGrammar(group *commandSpec) {
+	send := group.child("send")
+	send.summary = "Send a job once without resuming or consuming its held slot"
+	send.operands = []operandSpec{required("job")}
+	send.options = []string{"identity", "operation-id", "yes"}
+}
+
+func orchJobSendCommand(inv invocation) bool {
+	return len(inv.path) == 3 && inv.path[1] == "job" && inv.path[2] == "send"
+}
+
+type orchJobSendReport struct {
+	preview orchestration.JobRunPreview
+	run     *orchestration.JobRunView
+}
+
+func (r orchJobSendReport) JSON() any {
+	if r.run != nil {
+		return r.run
+	}
+	return r.preview
+}
+
+func (orchJobSendReport) HumanStream() output.Stream { return output.Stdout }
+func (orchJobSendReport) ExitStatus() int            { return 0 }
+
+func (r orchJobSendReport) Human(w io.Writer) error {
+	if r.run == nil {
+		return nil
+	}
+	run := "null"
+	if r.run.RunID != nil {
+		run = strconv.FormatUint(*r.run.RunID, 10)
+	}
+	return clistyle.WriteDetail(w, outputTerminal(w), "Job accepted", []clistyle.DetailField{
+		{Label: "operation", Value: string(r.preview.OperationID)}, {Label: "run", Value: run},
+	})
+}
+
+func printOrchJobSendPreview(w io.Writer, preview orchestration.JobRunPreview) error {
+	message, err := json.Marshal(preview.Message)
+	if err != nil {
+		return err
+	}
+	return clistyle.WriteDetail(w, outputTerminal(w), "Send job once", []clistyle.DetailField{
+		{Label: "job", Value: preview.DisplayID}, {Label: "operation", Value: string(preview.OperationID)},
+		{Label: "message", Value: string(message)},
+	})
+}
+
+func (app application) runOrchJobSend(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
+	operation := core.DispatchOperationID(inv.options["operation-id"])
+	if !inv.has("operation-id") {
+		operation = core.DispatchOperationID(talkUUID())
+	}
+	if !operation.Valid() {
+		failure := bindingFailure("ORCH_INPUT_INVALID", "Operation ID must be a non-nil UUID.", 1)
+		return publish(stdout, stderr, jobSendRetry(failure, operation), inv.json)
+	}
+	report := withOrchDatabase(ctx, root, func(store *storage.Storage, now uint64) output.Report {
+		settings, err := loadSettings(root)
+		if err != nil {
+			return bindingFailure("CONFIG_ERROR", "Could not read job settings.", 1)
+		}
+		query, failure := orchJobSelector(inv.operands[0], now)
+		if failure != nil {
+			return bindingFailure(failure.Code, failure.Message, failure.Status)
+		}
+		preview, failure := orchestration.ReadJobRunPreview(ctx, store, query, operation)
+		if failure != nil {
+			return jobWriteCLIFailure(failure)
+		}
+		originator, selectionFailure := app.roomDispatchSender(ctx, store, inv)
+		if selectionFailure != nil {
+			return selectionFailure
+		}
+		if !inv.json {
+			if err := printOrchJobSendPreview(stdout, preview); err != nil {
+				return bindingFailure("OUTPUT_ERROR", "Could not print the send preview.", 1)
+			}
+		}
+		result := orchJobSendReport{preview: preview}
+		approved := inv.has("yes")
+		if !approved && !inv.json {
+			approved, err = askOrchWriteConsent(app.stdin, stderr, "Send this job once (its manual pause stays)", "Not sent.")
+			if err != nil {
+				return bindingFailure("OUTPUT_ERROR", "Could not read send consent.", 1)
+			}
+		}
+		if !approved {
+			return result
+		}
+		slot := wallClock{}.NowMs()
+		command := orchestration.JobRunRequest{JobID: preview.JobID, Revision: preview.Revision, SlotMs: slot, ManualOperationID: &operation}
+		view, failure := app.executeOrchJob(ctx, root, store, command, originator, settings)
+		if failure != nil {
+			return jobWriteCLIFailure(failure)
+		}
+		result.run = &view
+		return result
+	})
+	if failure, ok := report.(*output.Failure); ok {
+		report = jobSendRetry(failure, operation)
+	}
+	return publish(stdout, stderr, report, inv.json)
+}
+
+func jobSendRetry(failure *output.Failure, operation core.DispatchOperationID) *output.Failure {
+	failure.Suggestion = fmt.Sprintf("Retain operation ID %s; recover its canonical dispatch receipt before retrying.", operation)
+	return failure
+}
+
+func (app application) jobAPIExecution(root home.Root) api.JobExecution {
+	return func(ctx context.Context, store *storage.Storage, input orchestration.JobRunRequest, originator core.Originator) (orchestration.JobRunView, *core.RequestFailure) {
+		settings, err := loadSettings(root)
+		if err != nil {
+			return orchestration.JobRunView{}, &core.RequestFailure{Code: "CONFIG_ERROR", Message: "Could not read job settings.", Status: 1}
+		}
+		return app.executeOrchJob(ctx, root, store, input, originator, settings)
+	}
+}
+
+func (app application) executeOrchJob(ctx context.Context, root home.Root, store *storage.Storage, input orchestration.JobRunRequest, originator core.Originator, settings resolvedConfig) (orchestration.JobRunView, *core.RequestFailure) {
+	service := storage.NewRequestService(store, wallClock{})
+	delay := time.Duration(min(settings["pasteEnterDelayMs"].value.(float64), 500) * float64(time.Millisecond))
+	return orchestration.RunJob(ctx, service, input, originator, settings["exchange.retentionDays"].value.(uint64),
+		app.jobAdvisoryWake(root, store, service, delay))
+}
