@@ -160,6 +160,14 @@ impl App {
         super::input_field::Info {
             name: projection.recipient,
             focused: projection.focused,
+            cut: self
+                .input
+                .as_ref()
+                .is_some_and(|input| matches!(input.compose, Compose::Talk { .. }))
+                && projection.focused
+                && projection
+                    .text
+                    .is_some_and(|text| !text.selection().is_empty()),
             shell: self
                 .input
                 .as_ref()
