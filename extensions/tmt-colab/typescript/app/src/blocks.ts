@@ -304,9 +304,15 @@ function choices(value: unknown) {
 }
 function images(value: unknown) {
   for (const image of list(value, 100)) {
-    const map = keys(image, ['src'], ['alt', 'caption', 'tag', 'filename', 'status']);
+    const map = keys(image, ['src'], ['alt', 'caption', 'tag', 'filename', 'status', 'preview']);
     nonempty(map.src, 2048);
     requireValue(imageSource(map.src));
+    if (Object.hasOwn(map, 'preview'))
+      requireValue(
+        attachmentToken(map.src) !== null &&
+          attachmentToken(map.preview)?.length === 36 &&
+          map.src !== map.preview,
+      );
     for (const key of ['alt', 'caption', 'tag', 'filename'])
       if (Object.hasOwn(map, key)) plain(map[key], 1024);
     if (Object.hasOwn(map, 'status'))

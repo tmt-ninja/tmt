@@ -234,3 +234,41 @@ test.describe('on a touch screen', () => {
     await expect(dialog).toBeVisible();
   });
 });
+
+test('a preview fits until the exact original resolves and never becomes the download', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const harness = await page.evaluateHandle(async () => {
+    const fixture = '/blocks-harness.tsx';
+    return (await import(fixture)).mountWideImages(true);
+  });
+  await page.getByRole('button', { name: 'Image 1: open viewer' }).click();
+  const dialog = page.getByRole('dialog');
+  const canvas = dialog.locator('.tmt-block-image-viewer-canvas');
+  const originalSize = dialog.getByRole('button', { name: 'Actual size' });
+  const image = dialog.getByRole('img');
+  await expect.poll(() => harness.evaluate((fixture) => fixture.requested(0))).toBe(true);
+  await expect.poll(() => image.evaluate((node) => (node as HTMLImageElement).naturalWidth)).toBe(300);
+  await expect(originalSize).toBeDisabled();
+  await expect(canvas).not.toHaveAttribute('data-scale', /.+/);
+  await expect(dialog.getByRole('link', { name: /Download/ })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Next image' }).click();
+  await expect.poll(() => harness.evaluate((fixture) => fixture.requested(1))).toBe(true);
+  expect(await harness.evaluate((fixture) => fixture.cancelled(0))).toBe(true);
+  await harness.evaluate((fixture) => fixture.resolve(0));
+  await expect(image).toHaveAttribute('alt', 'Wide two');
+  const preview = await image.getAttribute('src');
+  await expect(originalSize).toBeDisabled();
+  await harness.evaluate((fixture) => fixture.resolve(1));
+  await expect.poll(() => image.evaluate((node) => (node as HTMLImageElement).naturalWidth)).toBe(2400);
+  await expect(originalSize).toBeEnabled();
+  expect(Number(await canvas.getAttribute('data-scale'))).toBeLessThan(1);
+  await originalSize.click();
+  await expect(canvas).toHaveAttribute('data-scale', '1.000');
+  const download = dialog.getByRole('link', { name: /Download/ });
+  await expect(download).toHaveAttribute('href', (await image.getAttribute('src'))!);
+  expect(await download.getAttribute('href')).not.toBe(preview);
+});

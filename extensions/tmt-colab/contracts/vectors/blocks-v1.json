@@ -1023,6 +1023,42 @@
           }
         }
       }
+    },
+    {
+      "name": "an image may name an ordinary attachment as its preview",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:10000000-0000-4000-8000-000000000001",
+                "preview": "colab-attachment:20000000-0000-4000-8000-000000000002"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "an original may still use a short attachment reference",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:10000000",
+                "preview": "colab-attachment:20000000-0000-4000-8000-000000000002"
+              }
+            ]
+          }
+        }
+      }
     }
   ],
   "invalid": [
@@ -29427,6 +29463,78 @@
           "pos": "V",
           "props": {},
           "cells": {}
+        }
+      }
+    },
+    {
+      "name": "a preview must use the full attachment reference",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:10000000-0000-4000-8000-000000000001",
+                "preview": "colab-attachment:20000000"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a preview must be an attachment",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:10000000-0000-4000-8000-000000000001",
+                "preview": "https://example.com/tile.webp"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "only attachment-backed originals can have previews",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "https://example.com/original.png",
+                "preview": "colab-attachment:20000000-0000-4000-8000-000000000002"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "the original is not its own preview",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:10000000-0000-4000-8000-000000000001",
+                "preview": "colab-attachment:10000000-0000-4000-8000-000000000001"
+              }
+            ]
+          }
         }
       }
     }

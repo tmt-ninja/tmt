@@ -602,6 +602,21 @@ fn save(
                 Some(page::Fault::StructuredPage)
             ) =>
         {
+            if let Some(old) = replaces {
+                let mut view = source()?;
+                let revision = page::revision(&view.store, &view.keyring, &descriptor.page)?;
+                let prepared = super::rekey::prepare_blocks(
+                    &mut view,
+                    &descriptor.page,
+                    &revision,
+                    (old, &descriptor.attachment_id),
+                    Some(change),
+                )?;
+                let page::PublicationPreparation::Write(frozen) = prepared else {
+                    return Err(page::Fault::Invalid.into());
+                };
+                return committed(&publisher.publish(&view.keyring, &frozen)?);
+            }
             let (prepared, _) = page::blocks::prepare(
                 source,
                 &page::blocks::BlockBatch {

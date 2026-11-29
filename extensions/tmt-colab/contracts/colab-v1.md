@@ -3218,8 +3218,9 @@ lands with the code that implements it; nothing below describes behavior that is
 A page of blocks has `meta.pageType = "blocks"`, an `html` text and the content root `blocks`, a
 `Y.Map` from block ID to block. A new page's `html` is empty. A page converted in place keeps its
 old HTML there as a frozen legacy source: it is never rendered, `page write` and `page patch`
-refuse the page, structured edits leave it byte for byte, and a new epoch baseline carries it
-over unchanged; it counts toward the page limits as it did before. The root exists only on a page
+refuse the page, and a new epoch baseline carries it over unchanged. After the advance, native
+attachment rekey may repair exact legacy image references; other structured edits leave it byte
+for byte; it counts toward the page limits as it did before. The root exists only on a page
 of blocks, which holds none until its first block (an absent root reads as `{}`); a `blocks` root
 on any other page is refused by every fold, with one exception: a page reverted to HTML has no
 `pageType` and keeps the root a revert can only empty, never drop (a Yjs root type persists), and
@@ -3436,12 +3437,18 @@ every added descriptor must be sealed against exactly that root, and the isolate
 it. Each added descriptor must also name this space, page and epoch and be witnessed by its
 creator's own-stream creation proof, as for an HTML save.
 
-A reference is a string in an image's `props.images[].src` or a file's `props.files[].href` that
-starts with `colab-attachment:`; its token is the full attachment ID or the first 8 lowercase hex
+A reference is a string in an image's `props.images[].src` or `props.images[].preview`, or a
+file's `props.files[].href`, that starts with `colab-attachment:`; its token is the full attachment ID or the first 8 lowercase hex
 digits of exactly one ID on the page (the grammar of an HTML `<img>`). Anything else needs no
 attachment and is not judged here: the block schema's URL rule (above) refuses what may not appear,
-such as a `data:` URI. A batch is refused as `COLAB_BLOCK_ATTACHMENT`, with
-nothing written, when:
+such as a `data:` URI. The optional image `preview` must use a full attachment ID and may
+only accompany an attachment-backed original. A new pair must resolve to two different
+descriptors on the page, including when the original uses a short token. Both are ordinary
+document attachments with the same admission, expiry and collection rules. A block tile prefers
+its listed preview and falls back to the original when the preview is absent. The viewer and
+download resolve only the exact original for full-size display or export. Acceptance of the
+field does not create a preview from a page open or upload. A batch is refused as
+`COLAB_BLOCK_ATTACHMENT`, with nothing written, when:
 
 - a reference it adds (live afterwards, not live before) is malformed or names no descriptor of the
   list the batch leaves; or
@@ -8602,8 +8609,15 @@ a slot that records the attachment it `replaces`, and runs the native attach pip
 the current epoch as the local writer, a new `attachmentId`, upload, creation proof, then one Save
 whose `DocumentChange` removes the old ID and sets the new descriptor, bound to the source digest.
 Readers therefore see the old complete reference or the new complete one, never a half swap.
-A second ordinary owner Save repairs complete `img src` values containing `colab-attachment:`
-references to the old full ID or unique id8 with the new full ID, from the latest verified source and without an attachment delta.
+On a page of blocks, the native replacement slot publishes the descriptor swap and exact
+structured reference changes in the same revision-fenced write. It rewrites image originals,
+previews and file references on live and restorable blocks; it also repairs exact image
+references in retained legacy HTML. It preserves unrelated edits, and a stale or uncertain
+publication reconciles the same replacement from the page before retrying. An older replacement
+slot whose descriptor already swapped can perform the same reference-only repair.
+
+On an HTML page, a second ordinary owner Save repairs complete `img src` values containing
+`colab-attachment:` references to the old full ID or unique id8 with the new full ID, from the latest verified source and without an attachment delta.
 Unrelated source bytes remain unchanged, including prose, examples, comments and other attributes;
 ambiguous short references are left alone. If the editable values do not agree with the parsed
 images, the source stays unchanged and the repair waits. A stale Save

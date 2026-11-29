@@ -1274,6 +1274,249 @@
       "expect": {
         "list": null
       }
+    },
+    {
+      "name": "an image may add an admitted preview",
+      "source": "",
+      "before": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001-0000-4000-8000-000000000000"
+              }
+            ]
+          }
+        }
+      },
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001-0000-4000-8000-000000000000",
+                "preview": "colab-attachment:00000002-0000-4000-8000-000000000000"
+              }
+            ]
+          }
+        }
+      },
+      "current": [
+        "00000001-0000-4000-8000-000000000000"
+      ],
+      "set": [
+        "00000002-0000-4000-8000-000000000000"
+      ],
+      "expect": {
+        "list": [
+          "00000001-0000-4000-8000-000000000000",
+          "00000002-0000-4000-8000-000000000000"
+        ]
+      }
+    },
+    {
+      "name": "a preview not held by the page is refused",
+      "source": "",
+      "before": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001-0000-4000-8000-000000000000"
+              }
+            ]
+          }
+        }
+      },
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001-0000-4000-8000-000000000000",
+                "preview": "colab-attachment:00000002-0000-4000-8000-000000000000"
+              }
+            ]
+          }
+        }
+      },
+      "current": [
+        "00000001-0000-4000-8000-000000000000"
+      ],
+      "expect": {
+        "refused": "attachment"
+      }
+    },
+    {
+      "name": "a preview cannot alias a short original",
+      "source": "",
+      "before": {},
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001",
+                "preview": "colab-attachment:00000001-0000-4000-8000-000000000000"
+              }
+            ]
+          }
+        }
+      },
+      "current": [
+        "00000001-0000-4000-8000-000000000000"
+      ],
+      "expect": {
+        "refused": "attachment"
+      }
+    },
+    {
+      "name": "a listed preview cannot be removed while a live image uses it",
+      "source": "",
+      "before": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001-0000-4000-8000-000000000000",
+                "preview": "colab-attachment:00000002-0000-4000-8000-000000000000"
+              }
+            ]
+          }
+        }
+      },
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001-0000-4000-8000-000000000000",
+                "preview": "colab-attachment:00000002-0000-4000-8000-000000000000"
+              }
+            ]
+          }
+        }
+      },
+      "current": [
+        "00000001-0000-4000-8000-000000000000",
+        "00000002-0000-4000-8000-000000000000"
+      ],
+      "remove": [
+        "00000002-0000-4000-8000-000000000000"
+      ],
+      "expect": {
+        "refused": "attachment"
+      }
+    },
+    {
+      "name": "a new preview pair requires a resolved original",
+      "source": "",
+      "before": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001-0000-4000-8000-000000000000"
+              }
+            ]
+          }
+        }
+      },
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001-0000-4000-8000-000000000000",
+                "preview": "colab-attachment:00000002-0000-4000-8000-000000000000"
+              }
+            ]
+          }
+        }
+      },
+      "current": [
+        "00000002-0000-4000-8000-000000000000"
+      ],
+      "expect": {
+        "refused": "attachment"
+      }
+    },
+    {
+      "name": "a dangling preview pair does not block unrelated edits",
+      "source": "",
+      "before": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001-0000-4000-8000-000000000000",
+                "preview": "colab-attachment:00000002-0000-4000-8000-000000000000"
+              }
+            ]
+          }
+        }
+      },
+      "next": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001-0000-4000-8000-000000000000",
+                "preview": "colab-attachment:00000002-0000-4000-8000-000000000000"
+              }
+            ]
+          }
+        },
+        "10000000-0000-4000-8000-000000000002": {
+          "type": "paragraph",
+          "parent": "root",
+          "pos": "V",
+          "props": {},
+          "text": {
+            "s": "hello",
+            "marks": []
+          }
+        }
+      },
+      "current": [
+        "00000001-0000-4000-8000-000000000000"
+      ],
+      "expect": {
+        "list": null
+      }
     }
   ],
   "kept": [
@@ -1332,6 +1575,72 @@
       "source": "",
       "current": [
         "00000001-0000-4000-8000-000000000000"
+      ],
+      "expect": []
+    },
+    {
+      "name": "a live image keeps both its original and preview",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001-0000-4000-8000-000000000000",
+                "preview": "colab-attachment:00000002-0000-4000-8000-000000000000"
+              }
+            ]
+          }
+        }
+      },
+      "source": "",
+      "current": [
+        "00000001-0000-4000-8000-000000000000",
+        "00000002-0000-4000-8000-000000000000",
+        "00000003-0000-4000-8000-000000000000"
+      ],
+      "expect": [
+        "00000001-0000-4000-8000-000000000000",
+        "00000002-0000-4000-8000-000000000000"
+      ]
+    },
+    {
+      "name": "a restorable image keeps both its original and preview",
+      "blocks": {
+        "10000000-0000-4000-8000-000000000001": {
+          "type": "image",
+          "parent": "root",
+          "pos": "V",
+          "props": {
+            "images": [
+              {
+                "src": "colab-attachment:00000001-0000-4000-8000-000000000000",
+                "preview": "colab-attachment:00000002-0000-4000-8000-000000000000"
+              }
+            ]
+          },
+          "deleted": 5
+        }
+      },
+      "source": "",
+      "current": [
+        "00000001-0000-4000-8000-000000000000",
+        "00000002-0000-4000-8000-000000000000"
+      ],
+      "expect": [
+        "00000001-0000-4000-8000-000000000000",
+        "00000002-0000-4000-8000-000000000000"
+      ]
+    },
+    {
+      "name": "a purged image holds neither its original nor preview",
+      "blocks": {},
+      "source": "",
+      "current": [
+        "00000001-0000-4000-8000-000000000000",
+        "00000002-0000-4000-8000-000000000000"
       ],
       "expect": []
     },

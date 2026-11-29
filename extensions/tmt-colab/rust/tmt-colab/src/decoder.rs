@@ -1350,16 +1350,27 @@ fn edited_structured_projection(
             expected = crate::conversion::revert(base, &edit.body)?;
         }
         StructuredKind::Blocks if base["meta"]["pageType"].as_str() == Some("blocks") => {
-            let crate::blocks::ops::Applied { next, steps, .. } =
-                crate::blocks::ops::apply(&base["blocks"], &edit.body, &edit.attribution)
-                    .map_err(|_| DecodeFault::InvalidInput)?;
+            let current = attachment_descriptors(&base["meta"])?;
+            let crate::blocks::ops::Applied { next, steps, .. } = crate::blocks::ops::apply_structured(
+                &base["blocks"], &edit.action, &edit.body, &edit.attribution, &current,
+            )
+            .map_err(|_| DecodeFault::InvalidInput)?;
             block_steps = Some(steps);
             // An attach or detach rides in the same publication, bound to the page's html root
             // (empty, or the frozen legacy source); the references the batch adds must resolve.
             let change = crate::blocks::attachments::change(&edit.body)
                 .map_err(|_| DecodeFault::InvalidInput)?;
-            let current = attachment_descriptors(&base["meta"])?;
             let source = base["html"].as_str().ok_or(DecodeFault::InvalidInput)?;
+            if edit.action == crate::page::blocks::REKEY {
+                expected["html"] = crate::attachments::rekey::repair_source(
+                    source,
+                    edit.body["old"].as_str().ok_or(DecodeFault::InvalidInput)?,
+                    edit.body["new"].as_str().ok_or(DecodeFault::InvalidInput)?,
+                    &current,
+                )
+                .ok_or(DecodeFault::InvalidInput)?
+                .into();
+            }
             if let Some(list) = crate::blocks::attachments::admit(
                 &base["blocks"],
                 &next,

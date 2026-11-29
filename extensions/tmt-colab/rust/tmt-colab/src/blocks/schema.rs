@@ -247,9 +247,18 @@ fn images(value: &Value) -> Result<()> {
         keys(
             image,
             &["src"],
-            &["alt", "caption", "tag", "filename", "status"],
+            &["alt", "caption", "tag", "filename", "status", "preview"],
         )?;
-        require(text::image_source(nonempty(&image["src"], 2048)?))?;
+        let src = nonempty(&image["src"], 2048)?;
+        require(text::image_source(src))?;
+        if let Some(preview) = image.get("preview") {
+            let preview = nonempty(preview, 53)?;
+            require(
+                text::attachment_token(src).is_some()
+                    && text::attachment_token(preview).is_some_and(|id| id.len() == 36)
+                    && src != preview,
+            )?;
+        }
         for key in ["alt", "caption", "tag", "filename"] {
             image.get(key).map(|v| plain(v, 1024)).transpose()?;
         }

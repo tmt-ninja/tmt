@@ -1108,8 +1108,16 @@ impl Snapshot {
             }
             let empty = crate::blocks::schema::empty();
             let before = base.blocks.as_ref().unwrap_or(&empty);
-            let applied = crate::blocks::ops::apply(before, &edit.body, &edit.attribution)
-                .map_err(crate::page::Fault::from)?;
+            let current: Vec<tmt_colab_model::attachment::Descriptor> =
+                match base.meta.get("attachments") {
+                    Some(list) => serde_json::from_value(list.clone())
+                        .map_err(|_| crate::page::Fault::Invalid)?,
+                    None => Vec::new(),
+                };
+            let applied = crate::blocks::ops::apply_structured(
+                before, &edit.action, &edit.body, &edit.attribution, &current,
+            )
+            .map_err(crate::page::Fault::from)?;
             // The mockups it adds or changes must pass the page check.
             crate::blocks::mockups::check(before, &applied.next)
                 .map_err(crate::page::Fault::from)?;
@@ -1126,12 +1134,6 @@ impl Snapshot {
             // creator's own-stream proof, as an HTML save's are.
             let change =
                 crate::blocks::attachments::change(&edit.body).map_err(crate::page::Fault::from)?;
-            let current: Vec<tmt_colab_model::attachment::Descriptor> =
-                match base.meta.get("attachments") {
-                    Some(list) => serde_json::from_value(list.clone())
-                        .map_err(|_| crate::page::Fault::Invalid)?,
-                    None => Vec::new(),
-                };
             crate::blocks::attachments::admit(
                 before,
                 &applied.next,

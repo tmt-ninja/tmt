@@ -715,5 +715,48 @@ pub fn apply(base: &Value, body: &Value, attribution: &Value) -> Result<Applied>
     })
 }
 
+/// Native replacement slots use a compact mapping so rekey remains atomic even when
+/// one attachment is referenced by more blocks than an editor batch can carry.
+pub fn apply_structured(
+    base: &Value,
+    action: &str,
+    body: &Value,
+    attribution: &Value,
+    current: &[tmt_colab_model::attachment::Descriptor],
+) -> Result<Applied> {
+    match action {
+        crate::page::blocks::ACTION => apply(base, body, attribution),
+        crate::page::blocks::REKEY => {
+            keys(body, &["old", "new"], &["attachments"])?;
+            let old = id(&body["old"])?;
+            let new = id(&body["new"])?;
+            require(old != new)?;
+            if let Some(change) = super::attachments::change(body)? {
+                require(change.remove.as_slice() == [old])?;
+                require(matches!(change.set.as_slice(), [descriptor] if descriptor.attachment_id == new))?;
+                require(current.iter().any(|descriptor| descriptor.attachment_id == old))?;
+            } else {
+                require(!current.iter().any(|descriptor| descriptor.attachment_id == old))?;
+                require(current.iter().any(|descriptor| descriptor.attachment_id == new))?;
+            }
+            let short_is_unique = !current.iter().any(|item| {
+                item.attachment_id != old
+                    && item.attachment_id != new
+                    && item.attachment_id.starts_with(&old[..8])
+            });
+            let mut blocks = object(base)?.clone();
+            let steps = super::attachments::rewrite(&mut blocks, old, new, short_is_unique);
+            let next = Value::Object(blocks);
+            schema::validate(&next)?;
+            Ok(Applied {
+                next,
+                steps,
+                receipt: json!({"ops": [], "droppedHunks": []}),
+            })
+        }
+        _ => Err(Invalid.into()),
+    }
+}
+
 #[cfg(test)]
 mod tests;

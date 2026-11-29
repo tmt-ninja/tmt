@@ -22,6 +22,7 @@ const SIZES = ['s', 'm', 'l'] as const;
 /** One image of an image block, read from its untrusted props as plain values. */
 export interface BlockImageSpec {
   reference: string;
+  preview?: string;
   alt: string;
   caption?: string;
   tag?: string;
@@ -47,12 +48,14 @@ export function blockImages(block: BlockRecord): {
     const value = item as Record<string, unknown>;
     const reference = text(value.src);
     if (reference === undefined) return [];
+    const preview = text(value.preview);
     const caption = text(value.caption);
     const tag = text(value.tag);
     const filename = text(value.filename);
     return [
       {
         reference,
+        ...(preview && { preview }),
         // An agent may leave out alt text; the caption or the file's name stands in for it.
         alt: text(value.alt)?.trim() || caption || filename || 'Image',
         ...(caption && { caption }),
@@ -98,6 +101,14 @@ function descriptorOf(reference: string, descriptors: DocumentImageInput['descri
     token.length === 8 ? d.attachmentId.startsWith(token) : d.attachmentId === token,
   );
   return matches.length === 1 ? matches[0] : undefined;
+}
+
+function previewOf(spec: BlockImageSpec, descriptors: DocumentImageInput['descriptors'] = []) {
+  const original = descriptorOf(spec.reference, descriptors);
+  const preview = spec.preview && descriptorOf(spec.preview, descriptors);
+  return original && preview && preview.attachmentId !== original.attachmentId
+    ? preview
+    : undefined;
 }
 
 export function holds(
@@ -149,8 +160,10 @@ function useBlockImages(
   const wanted = useMemo(() => {
     const entries = new Map<string, NonNullable<ReturnType<typeof descriptorOf>>>();
     if (!uploading) {
-      for (const { reference } of images) {
-        const descriptor = descriptorOf(reference, descriptors);
+      for (const image of images) {
+        const preview = previewOf(image, descriptors);
+        const descriptor = preview ?? descriptorOf(image.reference, descriptors);
+        const reference = preview ? image.preview! : image.reference;
         if (descriptor) entries.set(reference, descriptor);
       }
     }
@@ -185,7 +198,17 @@ function useBlockImages(
     },
     [session, wanted],
   );
-  return { anchor, found, retry };
+  const originals = useMemo(() => {
+    const loads = new Map<string, (signal: AbortSignal) => Promise<string>>();
+    if (!session) return loads;
+    for (const image of images) {
+      const descriptor = descriptorOf(image.reference, descriptors);
+      if (descriptor && previewOf(image, descriptors))
+        loads.set(image.reference, (signal) => session.load(descriptor, signal));
+    }
+    return loads;
+  }, [descriptors, images, session]);
+  return { anchor, found, retry, originals };
 }
 
 /** The honest copy of a tile the page does not draw. */
@@ -207,6 +230,7 @@ export function drawnImage(
   found: ReadonlyMap<string, DocumentImage>,
   source: DocumentImageInput | undefined,
   retry?: (reference: string) => void,
+  loadOriginal?: BlockImage['loadOriginal'],
 ): BlockImage {
   const base = {
     src: '',
@@ -219,14 +243,19 @@ export function drawnImage(
   if (!IMAGE_REFERENCE.test(spec.reference)) return notFound(NOTICES.outside);
   if (!holds(spec.reference, source?.descriptors)) return notFound(NOTICES.missing);
   if (!source?.binding) return notFound(NOTICES['not-here']);
-  const image = found.get(spec.reference);
+  const preview = previewOf(spec, source.descriptors);
+  const reference = preview ? spec.preview! : spec.reference;
+  const image = found.get(reference);
   if (!image) return { ...base, status: 'loading' };
-  if ('url' in image) return { ...base, src: image.url, status: 'ready' };
+  if ('url' in image)
+    return preview
+      ? { ...base, preview: image.url, status: 'ready', loadOriginal }
+      : { ...base, src: image.url, status: 'ready' };
   if (image.reason === 'unavailable')
     return {
       ...base,
       status: 'error',
-      ...(retry && { onRetry: () => retry(spec.reference) }),
+      ...(retry && { onRetry: () => retry(reference) }),
     };
   return notFound(NOTICES[image.reason]);
 }
@@ -247,7 +276,9 @@ export function StructuredImages({
   onDownload?(attachmentId: string): void;
 }) {
   const { images, files, variant, layout, size } = useMemo(() => blockImages(block), [block]);
-  const { anchor, found, retry } = useBlockImages(source, images, !!upload || variant === 'file');
+  const { anchor, found, retry, originals } = useBlockImages(
+    source, images, !!upload || variant === 'file',
+  );
   if (upload) {
     // The spec's grey tile while the file uploads, then `× Failed to load` with Retry.
     const alt = images[0]?.alt ?? files[0]?.name ?? 'File';
@@ -268,7 +299,12 @@ export function StructuredImages({
       <span ref={anchor} hidden />
       <ImageBlock
         images={
-          variant === 'file' ? [] : images.map((image) => drawnImage(image, found, source, retry))
+          variant === 'file'
+            ? []
+            : images.map((image, index) => ({
+                ...drawnImage(image, found, source, retry, originals.get(image.reference)),
+                id: JSON.stringify([image.reference, index]),
+              }))
         }
         files={files.map(({ reference, ...file }) => {
           // Only a file the page lists can be downloaded, and never through a plain link.

@@ -261,3 +261,38 @@ it('does not mint a raster URL if access ends while the policy probe is pending'
     url.mockRestore();
   }
 });
+
+it('opens the exact admitted original on demand and releases viewer demand on navigation', async () => {
+  const original = descriptor(1);
+  const tile = descriptor(2);
+  const reads: string[] = [];
+  const session = new BlockImageSession(
+    {
+      open: async (_reference: AttachmentReference, file: attachment.AttachmentDescriptor) => {
+        reads.push(file.attachmentId);
+        return raster.slice();
+      },
+    } as unknown as AttachmentBinding,
+    undefined,
+    async () => true,
+  );
+  try {
+    session.sync([original, tile]);
+    const signal = new AbortController();
+    const previewUrl = await session.load(tile, signal.signal);
+    expect(reads).toEqual([tile.attachmentId]);
+    const cancelled = new AbortController();
+    const stale = session.load(original, cancelled.signal);
+    cancelled.abort();
+    await expect(stale).rejects.toThrow('unavailable');
+    expect(reads).toEqual([tile.attachmentId]);
+    const originalUrl = await session.load(original, signal.signal);
+    expect(originalUrl).not.toBe(previewUrl);
+    expect(await session.load(original, signal.signal)).toBe(originalUrl);
+    expect(reads).toEqual([tile.attachmentId, original.attachmentId]);
+    session.sync([tile]);
+    await expect(session.load(original, signal.signal)).rejects.toThrow('unavailable');
+  } finally {
+    session.close();
+  }
+});

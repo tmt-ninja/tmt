@@ -28,6 +28,7 @@ const identity = (descriptor: Descriptor) => JSON.stringify(descriptor);
 /** One block page's verified full-size raster copies, bounded reads, and display URL lifetime. */
 export class BlockImageSession {
   private readonly entries = new Map<string, Entry>();
+  private listed = new Map<string, string>();
   private active = 0;
   private bytes = 0;
   private scheduled = false;
@@ -48,11 +49,11 @@ export class BlockImageSession {
   }
 
   sync(descriptors: readonly Descriptor[]): void {
-    const listed = new Map(
+    this.listed = new Map(
       descriptors.map((descriptor) => [descriptor.attachmentId, identity(descriptor)]),
     );
     for (const entry of this.entries.values()) {
-      if (listed.get(entry.descriptor.attachmentId) !== entry.key) this.drop(entry);
+      if (this.listed.get(entry.descriptor.attachmentId) !== entry.key) this.drop(entry);
     }
   }
 
@@ -67,6 +68,7 @@ export class BlockImageSession {
       URL.revokeObjectURL(entry.result.url);
     this.entries.delete(entry.descriptor.attachmentId);
     this.bytes -= entry.chargedBytes;
+    this.notify(entry);
   }
 
   result(descriptor: Descriptor): ImageDisplay | undefined {
@@ -103,6 +105,32 @@ export class BlockImageSession {
     watched.listeners.add(listener);
     this.schedule();
     return () => watched.listeners.delete(listener);
+  }
+
+  /** A viewer joins the same queue and cache as tiles. Abort releases only its demand. */
+  load(descriptor: Descriptor, signal: AbortSignal): Promise<string> {
+    const admitted = () =>
+      this.standing() && this.listed.get(descriptor.attachmentId) === identity(descriptor);
+    return new Promise((resolve, reject) => {
+      let stop: (() => void) | undefined;
+      const finish = (url?: string) => {
+        signal.removeEventListener('abort', cancelled);
+        stop?.();
+        if (url) resolve(url);
+        else reject(new Error('Image is unavailable'));
+      };
+      const cancelled = () => finish();
+      const check = () => {
+        if (signal.aborted || !admitted()) return finish();
+        const result = this.result(descriptor);
+        if (result) finish('url' in result ? result.url : undefined);
+      };
+      if (signal.aborted || !admitted()) return finish();
+      this.retry(descriptor);
+      stop = this.watch(descriptor, { priority: () => 0, changed: check });
+      signal.addEventListener('abort', cancelled, { once: true });
+      check();
+    });
   }
 
   retry(descriptor: Descriptor): void {

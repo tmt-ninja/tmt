@@ -607,6 +607,19 @@ fn prepare_content(
             let meta = doc.get_or_insert_map("meta");
             let mut tx = doc.transact_mut();
             blocks_doc::apply(&mut tx, &blocks, &steps)?;
+            if expected["html"] != before["html"] {
+                let html = tx.get_text("html").ok_or(DecodeFault::Rejected)?;
+                let old = before["html"].as_str().ok_or(DecodeFault::Rejected)?;
+                let new = expected["html"].as_str().ok_or(DecodeFault::Rejected)?;
+                for hunk in content_hunks(old, new).iter().rev() {
+                    if hunk.remove > 0 {
+                        html.remove_range(&mut tx, hunk.start as u32, hunk.remove as u32);
+                    }
+                    if !hunk.insert.is_empty() {
+                        html.insert(&mut tx, hunk.start as u32, hunk.insert);
+                    }
+                }
+            }
             // The registry entry of a new question block lands in the same update.
             if expected["meta"].get("questions") != before["meta"].get("questions")
                 && let Some(questions) = expected["meta"].get("questions")

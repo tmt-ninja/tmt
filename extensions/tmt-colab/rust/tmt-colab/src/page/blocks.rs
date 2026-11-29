@@ -13,6 +13,8 @@ use tmt_colab_model::attachment::DocumentChange;
 
 /// The action name the decoder's structured edit carries.
 pub const ACTION: &str = "blocks.batch";
+/// Private action of the admitted native replacement-slot owner.
+pub(crate) const REKEY: &str = "blocks.attachment-rekey";
 
 pub struct BlockBatch {
     pub page: String,

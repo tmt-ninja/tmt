@@ -24,7 +24,7 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 use tmt_colab_model::{
-    attachment::{AttachmentSelector, Descriptor},
+    attachment::{AttachmentSelector, Descriptor, DocumentChange},
     crypto,
 };
 
@@ -291,49 +291,54 @@ fn repair(
         if slot.record.done_ms.is_none() {
             slot.finish(crate::registration::now_ms()?)?;
         }
-        let Some(repaired) =
-            rekey::repair_source(&folded.source, &old, &descriptor.attachment_id, &listed)
-        else {
-            return Err(page::Fault::Unavailable.into());
-        };
-        if repaired == folded.source {
-            slot.repaired()?;
-            return Ok(true);
-        }
         let result = (|| -> Result<()> {
-            match page::prepare_publication_with_clock(
-                &view.store,
-                &view.keyring,
-                &slot.record.page,
-                crate::decoder::ContentEdit {
-                    source: &repaired,
-                    publisher_agent: None,
-                    layout: None,
-                    attachments: None,
-                },
-                page::PublishOptions {
-                    expected_revision: Some(&revision),
-                    base_source_sha256: Some(crypto::digest(folded.source.as_bytes())),
-                    operation_id: Some(&page::fresh_id()?),
-                    base: None,
-                    checked: None,
-                },
-                &mut view.decoder,
-                &|| Ok(crate::registration::now_ms()?),
-            )? {
-                page::PublicationPreparation::Noop { .. } => Ok(()),
-                page::PublicationPreparation::Write(frozen) => {
-                    let published = lane.publish(&view.keyring, &frozen)?;
-                    match published.record.outcome {
-                        crate::publication::Outcome::Committed { .. } => Ok(()),
-                        crate::publication::Outcome::Rejected { code, .. } => {
-                            Err(page::Fault::from(code).into())
-                        }
-                        crate::publication::Outcome::Unknown { .. } => {
-                            Err(page::Fault::Unavailable.into())
-                        }
-                    }
+            let prepared = if folded.blocks.is_some() {
+                prepare_blocks(
+                    &mut view,
+                    &slot.record.page,
+                    &revision,
+                    (&old, &descriptor.attachment_id),
+                    None,
+                )?
+            } else {
+                let repaired = rekey::repair_source(
+                    &folded.source, &old, &descriptor.attachment_id, &listed,
+                )
+                .ok_or(page::Fault::Unavailable)?;
+                if repaired == folded.source {
+                    return Ok(());
                 }
+                page::prepare_publication_with_clock(
+                    &view.store,
+                    &view.keyring,
+                    &slot.record.page,
+                    crate::decoder::ContentEdit {
+                        source: &repaired,
+                        publisher_agent: None,
+                        layout: None,
+                        attachments: None,
+                    },
+                    page::PublishOptions {
+                        expected_revision: Some(&revision),
+                        base_source_sha256: Some(crypto::digest(folded.source.as_bytes())),
+                        operation_id: Some(&page::fresh_id()?),
+                        base: None,
+                        checked: None,
+                    },
+                    &mut view.decoder,
+                    &|| Ok(crate::registration::now_ms()?),
+                )?
+            };
+            let page::PublicationPreparation::Write(frozen) = prepared else {
+                return Ok(());
+            };
+            let published = lane.publish(&view.keyring, &frozen)?;
+            match published.record.outcome {
+                crate::publication::Outcome::Committed { .. } => Ok(()),
+                crate::publication::Outcome::Rejected { code, .. } => {
+                    Err(page::Fault::from(code).into())
+                }
+                crate::publication::Outcome::Unknown { .. } => Err(page::Fault::Unavailable.into()),
             }
         })();
         match result {
@@ -347,6 +352,36 @@ fn repair(
     }
     Err(page::Fault::StaleBase.into())
 }
+/// The attachment swap and its structured references share one read revision and write.
+pub(super) fn prepare_blocks(
+    view: &mut page::save::Source,
+    page_id: &str,
+    revision: &str,
+    (old, new): (&str, &str),
+    change: Option<DocumentChange>,
+) -> Result<page::PublicationPreparation> {
+    let mut body = serde_json::json!({ "old": old, "new": new });
+    if let Some(change) = change {
+        body["attachments"] = serde_json::to_value(change)?;
+    }
+    let operation = page::fresh_id()?;
+    page::prepare_structured_publication(
+        &view.store,
+        &view.keyring,
+        page_id,
+        page::StructuredAction {
+            kind: crate::decoder::StructuredKind::Blocks,
+            action: page::blocks::REKEY,
+            body: &body,
+            expected_revision: Some(revision),
+            display_agent: None,
+            operation_id: Some(&operation),
+        },
+        &mut view.decoder,
+        &|| Ok(crate::registration::now_ms()?),
+    )
+}
+
 /// A slot holding the old attachment's plaintext, read back through the root-local read.
 fn stage(
     lane: &dyn Lane,

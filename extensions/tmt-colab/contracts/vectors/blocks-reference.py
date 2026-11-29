@@ -294,6 +294,16 @@ doc = {
     "valid": valid,
     "invalid": invalid,
 }
+preview_ref = "colab-attachment:20000000-0000-4000-8000-000000000002"
+original_ref = "colab-attachment:10000000-0000-4000-8000-000000000001"
+def tile_schema(src, preview):
+    return {bid(1): block("image", props={"images": [{"src": src, "preview": preview}]})}
+ok("an image may name an ordinary attachment as its preview", tile_schema(original_ref, preview_ref))
+ok("an original may still use a short attachment reference", tile_schema("colab-attachment:10000000", preview_ref))
+bad("a preview must use the full attachment reference", tile_schema(original_ref, "colab-attachment:20000000"))
+bad("a preview must be an attachment", tile_schema(original_ref, "https://example.com/tile.webp"))
+bad("only attachment-backed originals can have previews", tile_schema("https://example.com/original.png", preview_ref))
+bad("the original is not its own preview", tile_schema(original_ref, original_ref))
 text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
 
 # The page around the blocks: which metadata a page of blocks may carry (the decoder's projection
@@ -387,8 +397,11 @@ def aid(n):
     return f"{n:08x}-0000-4000-8000-000000000000"
 TWIN = "00000001-0000-4000-8000-0000000000ff"
 LEGACY_SOURCE = "<p>The old page.</p>"
-def image(src, **extra):
-    return block("image", props={"images": [{"src": src}]}, **extra)
+def image(src, preview=None, **extra):
+    item = {"src": src}
+    if preview is not None:
+        item["preview"] = preview
+    return block("image", props={"images": [item]}, **extra)
 def ref(n):
     return "colab-attachment:" + aid(n)
 cases = []
@@ -443,6 +456,12 @@ case("on a converted page the descriptors are bound to its frozen legacy source"
 case("removing what the page does not hold is refused", {}, {}, invalid_change, remove=[aid(9)])
 case("a change that adds and removes the same ID is refused", {}, {}, invalid_change, current=[aid(1)], set=[aid(1)], remove=[aid(1)])
 case("an empty change is no change", {}, {}, unchanged, current=[aid(1)])
+case("an image may add an admitted preview", {A: image(ref(1))}, {A: image(ref(1), ref(2))}, {"list": [aid(1), aid(2)]}, current=[aid(1)], set=[aid(2)])
+case("a preview not held by the page is refused", {A: image(ref(1))}, {A: image(ref(1), ref(2))}, refused, current=[aid(1)])
+case("a preview cannot alias a short original", {}, {A: image(SHORT, ref(1))}, refused, current=[aid(1)])
+case("a listed preview cannot be removed while a live image uses it", {A: image(ref(1), ref(2))}, {A: image(ref(1), ref(2))}, refused, current=[aid(1), aid(2)], remove=[aid(2)])
+case("a new preview pair requires a resolved original", {A: image(ref(1))}, {A: image(ref(1), ref(2))}, refused, current=[aid(2)])
+case("a dangling preview pair does not block unrelated edits", {A: image(ref(1), ref(2))}, {A: image(ref(1), ref(2)), B: para()}, unchanged, current=[aid(1)])
 # Which descriptors the 30-day sweep keeps on a page of blocks: those a block still references,
 # live or deleted and not yet purged. A purged block is simply absent from `blocks`.
 kept = []
@@ -451,6 +470,9 @@ def keeps(name, blocks, current, expect, source=""):
 keeps("a descriptor a live block references is kept", {A: image(ref(1))}, [aid(1)], [aid(1)])
 keeps("a descriptor only a deleted block references is kept, so an undo or a restore keeps its image", {A: image(ref(1), deleted=5)}, [aid(1)], [aid(1)])
 keeps("a purged block references nothing, so its descriptor is no longer kept", {}, [aid(1)], [])
+keeps("a live image keeps both its original and preview", {A: image(ref(1), ref(2))}, [aid(1), aid(2), aid(3)], [aid(1), aid(2)])
+keeps("a restorable image keeps both its original and preview", {A: image(ref(1), ref(2), deleted=5)}, [aid(1), aid(2)], [aid(1), aid(2)])
+keeps("a purged image holds neither its original nor preview", {}, [aid(1), aid(2)], [])
 keeps("a descriptor no block references is not kept", {A: image("https://example.com/a.png")}, [aid(1)], [])
 keeps("only the referenced one of two descriptors is kept", {A: image(ref(2))}, [aid(1), aid(2)], [aid(2)])
 keeps("two blocks that name one descriptor keep it once", {A: image(ref(1)), B: image(ref(1), deleted=5)}, [aid(1)], [aid(1)])

@@ -25,6 +25,7 @@ function live(blocks: Readonly<Record<string, BlockEntry>>): Set<string> {
     const props = block.props as Record<string, unknown>;
     for (const [list, key] of [
       ['images', 'src'],
+      ['images', 'preview'],
       ['files', 'href'],
     ] as const) {
       const items = props[list];
@@ -36,6 +37,20 @@ function live(blocks: Readonly<Record<string, BlockEntry>>): Set<string> {
     }
   }
   return found;
+}
+
+function previewPairs(blocks: Readonly<Record<string, BlockEntry>>) {
+  const pairs = new Map<string, readonly [string, string]>();
+  for (const block of Object.values(blocks)) {
+    if (Object.hasOwn(block, 'deleted')) continue;
+    const images = block.props.images;
+    if (!Array.isArray(images)) continue;
+    for (const image of images) {
+      if (typeof image?.src === 'string' && typeof image.preview === 'string')
+        pairs.set(JSON.stringify([image.src, image.preview]), [image.src, image.preview]);
+    }
+  }
+  return pairs;
 }
 
 /** The token of a reference the renderer resolves: 8 lowercase hex digits (a unique ID prefix) or
@@ -96,6 +111,16 @@ export function admitAttachments(
     if (value === undefined || resolve(value, list) === undefined) {
       throw new AttachmentRefusal('attachment');
     }
+  }
+  const oldPairs = previewPairs(before);
+  for (const [key, [src, preview]] of previewPairs(next)) {
+    if (oldPairs.has(key)) continue;
+    const srcToken = token(src);
+    const previewToken = token(preview);
+    const original = srcToken && resolve(srcToken, list);
+    const tile = previewToken && resolve(previewToken, list);
+    if (!original || !tile || original.attachmentId === tile.attachmentId)
+      throw new AttachmentRefusal('attachment');
   }
   // A set may not make a live short reference ambiguous (see `admit` in `blocks/attachments.rs`).
   for (const reference of now) {

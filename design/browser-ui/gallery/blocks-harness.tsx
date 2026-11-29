@@ -78,22 +78,43 @@ export function mountImages(layout: 'carousel' | 'grid' | 'single' = 'carousel')
 }
 
 /** Two 2400x1500 images, wider and taller than any test window, each with a grid to pan over. */
-export function mountWideImages() {
+export function mountWideImages(delayed = false) {
   const host = document.createElement('main');
   document.body.replaceChildren(host);
   const wide = (fill: string) =>
     `data:image/svg+xml;utf8,${encodeURIComponent(
       `<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1500"><defs><pattern id="g" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M100 0H0V100" fill="none" stroke="#888" stroke-width="2"/></pattern></defs><rect width="2400" height="1500" fill="${fill}"/><rect width="2400" height="1500" fill="url(#g)"/></svg>`,
     )}`;
+  const original = [wide('#f4efe6'), wide('#e6eef4')];
+  const pending = new Map<number, { resolve(url: string): void; signal: AbortSignal }>();
+  const preview = (fill: string) =>
+    `data:image/svg+xml;utf8,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="180"><rect width="300" height="180" fill="${fill}"/></svg>`,
+    )}`;
+  const images = original.map((src, at) => ({
+    id: String(at),
+    src: delayed ? '' : src,
+    alt: at === 0 ? 'Wide one' : 'Wide two',
+    caption: at === 0 ? 'Wide first' : 'Wide second',
+    ...(delayed && {
+      preview: preview(at === 0 ? '#f4efe6' : '#e6eef4'),
+      loadOriginal: (signal: AbortSignal) =>
+        new Promise<string>((resolve) => pending.set(at, { resolve, signal })),
+    }),
+  }));
   createRoot(host).render(
     <ImageBlock
       layout="carousel"
-      images={[
-        { src: wide('#f4efe6'), alt: 'Wide one', caption: 'Wide first' },
-        { src: wide('#e6eef4'), alt: 'Wide two', caption: 'Wide second' },
-      ]}
+      images={images}
     />,
   );
+  return {
+    requested: (at: number) => pending.has(at),
+    cancelled: (at: number) => pending.get(at)?.signal.aborted,
+    resolve(at: number) {
+      pending.get(at)?.resolve(original[at]!);
+    },
+  };
 }
 
 export function mountMockup() {

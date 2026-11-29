@@ -1,10 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FileText } from 'lucide-react';
 import { Button, Dialog, UiTheme } from '../ui/index.js';
-import { ImageViewer } from './image-viewer.js';
+import { ImageViewer, imageIdentity, imageTileKey } from './image-viewer.js';
 
 export interface BlockImage {
+  /** Full-size source when already available. */
   src: string;
+  id?: string;
+  preview?: string;
+  loadOriginal?(signal: AbortSignal): Promise<string>;
+  onDownload?(): void;
   alt: string;
   caption?: string;
   tag?: string;
@@ -115,7 +120,7 @@ export function ImageBlock({
             >
               {images.map((image, at) => (
                 <figure
-                  key={`${image.src}-${at}`}
+                  key={imageIdentity(image, at)}
                   hidden={layout === 'single' && at !== index && !open}
                 >
                   {!image.alt?.trim() ? (
@@ -130,7 +135,7 @@ export function ImageBlock({
                     >
                       <span>{image.notice || 'File not found'}</span>
                     </div>
-                  ) : image.status === 'error' || failed.has(image.src) ? (
+                  ) : image.status === 'error' || failed.has(imageTileKey(image, at)) ? (
                     <div
                       className="tmt-block-image-placeholder tmt-block-image-failed"
                       role="group"
@@ -146,7 +151,7 @@ export function ImageBlock({
                           onClick={() => {
                             setFailed((old) => {
                               const next = new Set(old);
-                              next.delete(image.src);
+                              next.delete(imageTileKey(image, at));
                               return next;
                             });
                             image.onRetry?.();
@@ -167,11 +172,11 @@ export function ImageBlock({
                         <span className="tmt-block-image-placeholder" />
                       ) : (
                         <img
-                          src={image.src}
+                          src={image.preview ?? image.src}
                           alt={image.alt}
                           onError={() => {
                             if (!image.hostResolved)
-                              setFailed((old) => new Set(old).add(image.src));
+                              setFailed((old) => new Set(old).add(imageTileKey(image, at)));
                           }}
                         />
                       )}
@@ -248,6 +253,7 @@ export function ImageBlock({
             <ImageViewer
               key={session}
               images={images}
+              open={open}
               index={index}
               failed={failed}
               onMove={move}

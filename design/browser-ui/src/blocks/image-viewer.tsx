@@ -9,6 +9,10 @@ import {
 import { Button, DialogContent, DialogTitle } from '../ui/index.js';
 import type { BlockImage } from './image-block.js';
 
+export const imageIdentity = (image: BlockImage, index: number) => image.id ?? String(index);
+export const imageTileKey = (image: BlockImage, index: number) =>
+  JSON.stringify([imageIdentity(image, index), image.preview ?? image.src]);
+
 interface Size {
   width: number;
   height: number;
@@ -73,6 +77,7 @@ function zoomAbout(view: View, scale: number, point: Point, image: Size, box: Si
  */
 export function ImageViewer({
   images,
+  open,
   index,
   failed,
   onMove,
@@ -80,6 +85,7 @@ export function ImageViewer({
   onCloseAutoFocus,
 }: {
   images: readonly BlockImage[];
+  open: boolean;
   index: number;
   failed: ReadonlySet<string>;
   onMove(delta: number): void;
@@ -87,10 +93,49 @@ export function ImageViewer({
   /** The host returns focus to the image that opened the viewer. */
   onCloseAutoFocus(): void;
 }) {
-  const current = images[Math.min(index, images.length - 1)];
+  const at = Math.min(index, images.length - 1);
+  const current = images[at];
+  const id = current ? imageIdentity(current, at) : undefined;
+  const load = current?.loadOriginal;
+  const [attempt, setAttempt] = useState(0);
+  const [original, setOriginal] = useState<{
+    id: typeof id;
+    load: typeof load;
+    attempt: number;
+    url?: string;
+  }>();
+  useEffect(() => {
+    if (!open || !load || current?.src) return;
+    const request = new AbortController();
+    void Promise.resolve()
+      .then(() => {
+        if (request.signal.aborted) return;
+        return load(request.signal);
+      })
+      .then(
+        (url) => {
+          if (!request.signal.aborted) setOriginal({ id, load, attempt, url });
+        },
+        () => {
+          if (!request.signal.aborted) setOriginal({ id, load, attempt });
+        },
+      );
+    return () => request.abort();
+  }, [open, id, current?.src, load, attempt]);
+  const resolved =
+    original?.id === id && original?.load === load && original?.attempt === attempt
+      ? original
+      : undefined;
+  const originalUrl = current?.src || resolved?.url;
+  const displayedUrl = originalUrl || current?.preview;
   const canvas = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<Size>();
-  const [natural, setNatural] = useState<Size>();
+  const [measured, setNatural] = useState<{ url: string; id: typeof id; size: Size }>();
+  const natural = measured?.url === displayedUrl && measured?.id === id ? measured?.size : undefined;
+  const remember = (node: HTMLImageElement) => {
+    if (!displayedUrl || !node.naturalWidth) return;
+    setNatural({ url: displayedUrl, id, size: { width: node.naturalWidth, height: node.naturalHeight } });
+  };
   // `undefined` while fitted: the fit follows the canvas as it resizes.
   const [zoomed, setZoomed] = useState<View>();
   const [dragging, setDragging] = useState(false);
@@ -109,14 +154,17 @@ export function ImageViewer({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [current?.src]);
-  // Another image opens fitted.
-  useEffect(() => {
-    setNatural(undefined);
+  }, [id]);
+  // A different item or a newly loaded original opens fitted.
+  useLayoutEffect(() => {
     setZoomed(undefined);
-  }, [current?.src]);
+    setDragging(false);
+    pointers.current.clear();
+    gesture.current = undefined;
+  }, [id, displayedUrl]);
 
   const ready = natural && box && box.width > 0 && box.height > 0 ? { natural, box } : undefined;
+  const canZoom = !!originalUrl && !!ready;
   const fit = ready ? fitScale(ready.natural, ready.box) : 1;
   const view: View | undefined = ready
     ? zoomed
@@ -136,7 +184,7 @@ export function ImageViewer({
     setZoomed(Math.abs(next.scale - fit) < 0.001 ? undefined : next);
   };
   const zoomTo = (scale: number, point = centre()) => {
-    if (!ready || !view) return;
+    if (!canZoom || !ready || !view) return;
     set(zoomAbout(view, scale, point, ready.natural, ready.box));
   };
   const step = (direction: 1 | -1) => {
@@ -174,7 +222,7 @@ export function ImageViewer({
     const listener = (event: WheelEvent) => wheel.current(event);
     node.addEventListener('wheel', listener, { passive: false });
     return () => node.removeEventListener('wheel', listener);
-  }, [current?.src]);
+  }, [id]);
 
   const local = (event: { clientX: number; clientY: number }): Point => {
     const bounds = canvas.current!.getBoundingClientRect();
@@ -192,7 +240,8 @@ export function ImageViewer({
   const begin = (touch: boolean) => {
     const points = [...pointers.current.values()];
     if (!view || points.length === 0) gesture.current = undefined;
-    else if (points.length >= 2) gesture.current = { kind: 'pinch', ...pinch(), view };
+    else if (points.length >= 2)
+      gesture.current = canZoom ? { kind: 'pinch', ...pinch(), view } : undefined;
     else gesture.current = { kind: pannable ? 'pan' : 'swipe', from: points[0]!, view, touch };
   };
   const down = (event: PointerEvent<HTMLDivElement>) => {
@@ -278,7 +327,7 @@ export function ImageViewer({
     !current ||
     current.status === 'error' ||
     current.status === 'not-found' ||
-    failed.has(current.src);
+    failed.has(imageTileKey(current, at));
   const percent = `${Math.round((view?.scale ?? 1) * 100)}%`;
   return (
     <DialogContent
@@ -295,7 +344,7 @@ export function ImageViewer({
         className="tmt-block-image-viewer-canvas"
         data-pannable={pannable || undefined}
         data-dragging={dragging || undefined}
-        data-scale={view ? view.scale.toFixed(3) : undefined}
+        data-scale={canZoom && view ? view.scale.toFixed(3) : undefined}
         onPointerDown={unavailable ? undefined : down}
         onPointerMove={move}
         onPointerUp={up}
@@ -320,22 +369,16 @@ export function ImageViewer({
                   : '× Failed to load'}
               </span>
             </div>
-          ) : (
+          ) : displayedUrl && (
             <img
-              key={current.src}
-              src={current.src}
+              key={displayedUrl}
+              src={displayedUrl}
               alt={current.alt}
               draggable={false}
               ref={(node) => {
-                if (node?.complete && node.naturalWidth && !natural)
-                  setNatural({ width: node.naturalWidth, height: node.naturalHeight });
+                if (node?.complete && !natural) remember(node);
               }}
-              onLoad={(event) =>
-                setNatural({
-                  width: event.currentTarget.naturalWidth,
-                  height: event.currentTarget.naturalHeight,
-                })
-              }
+              onLoad={(event) => remember(event.currentTarget)}
               style={
                 view && natural
                   ? {
@@ -381,18 +424,18 @@ export function ImageViewer({
           variant="outline"
           size="icon-xs"
           aria-label="Zoom out"
-          disabled={!view || view.scale <= fit + 0.001}
+          disabled={!canZoom || !view || view.scale <= fit + 0.001}
           onClick={() => step(-1)}
         >
           −
         </Button>
-        <span className="tmt-block-image-viewer-scale">{percent}</span>
+        {canZoom && <span className="tmt-block-image-viewer-scale">{percent}</span>}
         <Button
           type="button"
           variant="outline"
           size="icon-xs"
           aria-label="Zoom in"
-          disabled={!view || view.scale >= MAX_SCALE - 0.001}
+          disabled={!canZoom || !view || view.scale >= MAX_SCALE - 0.001}
           onClick={() => step(1)}
         >
           +
@@ -401,18 +444,29 @@ export function ImageViewer({
           type="button"
           variant="outline"
           size="xs"
-          disabled={!view}
+          disabled={!canZoom}
           aria-label={zoomed ? 'Fit to window' : 'Actual size'}
           onClick={() => (zoomed ? setZoomed(undefined) : zoomTo(actual))}
         >
           {zoomed ? 'Fit' : '1:1'}
         </Button>
-        {current?.src && (
+        {resolved && !originalUrl ? (
+          <>
+            <span role="status">× Failed to load original</span>
+            <Button type="button" variant="outline" size="xs" onClick={() => setAttempt(attempt + 1)}>
+              Retry
+            </Button>
+          </>
+        ) : current?.onDownload ? (
+          <Button type="button" variant="outline" size="xs" onClick={current.onDownload}>
+            Download
+          </Button>
+        ) : originalUrl && (
           <Button variant="outline" size="xs" asChild>
             <a
-              href={current.src}
-              download={current.filename || 'image'}
-              aria-label={`Download ${current.filename || 'image'}`}
+              href={originalUrl}
+              download={current?.filename || 'image'}
+              aria-label={`Download ${current?.filename || 'image'}`}
             >
               Download
             </a>

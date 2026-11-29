@@ -16,6 +16,8 @@ use tmt_colab_model::attachment::{Descriptor, DocumentChange};
 use super::ops::Refusal;
 
 const REFERENCE: &str = "colab-attachment:";
+const FIELDS: [(&str, &str); 3] =
+    [("images", "src"), ("images", "preview"), ("files", "href")];
 
 /// The typed attachment change a batch body carries (`{"set"?: [descriptor], "remove"?: [id]}`),
 /// or `None` when it carries none. The same type and shared vectors as an HTML save's.
@@ -45,7 +47,7 @@ fn references(blocks: &Value, tombstoned: bool) -> BTreeSet<String> {
         .values()
         .filter(|b| tombstoned || b.get("deleted").is_none())
     {
-        for (list, key) in [("images", "src"), ("files", "href")] {
+        for (list, key) in FIELDS {
             let Some(items) = block["props"].get(list).and_then(Value::as_array) else {
                 continue;
             };
@@ -59,6 +61,17 @@ fn references(blocks: &Value, tombstoned: bool) -> BTreeSet<String> {
         }
     }
     found
+}
+
+fn preview_pairs(blocks: &Value) -> BTreeSet<(&str, &str)> {
+    blocks
+        .as_object()
+        .into_iter()
+        .flat_map(|blocks| blocks.values())
+        .filter(|block| block.get("deleted").is_none())
+        .flat_map(|block| block["props"]["images"].as_array().into_iter().flatten())
+        .filter_map(|image| Some((image["src"].as_str()?, image["preview"].as_str()?)))
+        .collect()
 }
 
 /// The token of a reference the renderer resolves: 8 lowercase hex digits (a unique ID prefix) or
@@ -142,6 +155,14 @@ pub fn admit(
             return Err(Refusal::Attachment);
         }
     }
+    let old_pairs = preview_pairs(before);
+    for &(src, preview) in preview_pairs(next).difference(&old_pairs) {
+        let original = token(src).and_then(|token| resolve(token, list));
+        let tile = token(preview).and_then(|token| resolve(token, list));
+        if !matches!((original, tile), (Some(a), Some(b)) if a.attachment_id != b.attachment_id) {
+            return Err(Refusal::Attachment);
+        }
+    }
     // A set may not make a live short reference ambiguous: a token that named exactly one descriptor
     // before names several now, and its image would draw the error state. A prefix two descriptors
     // already shared is not judged again, and a reference that is new in the batch was judged above.
@@ -166,6 +187,46 @@ pub fn admit(
         }
     }
     Ok(after)
+}
+
+/// Rewrite only attachment fields owned by blocks, including retained tombstones.
+pub(super) fn rewrite(
+    blocks: &mut serde_json::Map<String, Value>,
+    old: &str,
+    new: &str,
+    short_is_unique: bool,
+) -> Vec<super::ops::Step> {
+    let mut steps = Vec::new();
+    let replacement = Value::String(format!("{REFERENCE}{new}"));
+    for (id, block) in blocks {
+        for (list, keys) in [("images", &["src", "preview"][..]), ("files", &["href"][..])] {
+            let Some(items) = block["props"].get_mut(list).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            let mut changed = false;
+            for item in items.iter_mut() {
+                for key in keys {
+                    let Some(reference) = item.get_mut(*key) else {
+                        continue;
+                    };
+                    if reference.as_str().and_then(token).is_some_and(|token| {
+                        token == old || (short_is_unique && token == &old[..8])
+                    }) {
+                        *reference = replacement.clone();
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                steps.push(super::ops::Step::Prop {
+                    id: id.clone(),
+                    key: list.into(),
+                    value: Some(Value::Array(items.clone())),
+                });
+            }
+        }
+    }
+    steps
 }
 
 #[cfg(test)]
