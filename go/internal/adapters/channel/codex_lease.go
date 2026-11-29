@@ -6,9 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -66,6 +69,11 @@ func startCodexFromRecord(ctx context.Context, root home.Root, record codexRecor
 	if err == nil {
 		serverPlan := plan
 		serverPlan.selected.Env = invoke.OverlayEnv(plan.selected.Env, record.hookEnv())
+		observerCommand := serverPlan.selected
+		observerCommand.Dir = plan.baseCWD
+		if override := codex.ObserverOverride(observerCommand, os.Getenv("TMT_EXECUTABLE")); override != "" {
+			serverPlan.server = append(slices.Clone(plan.server), "-c", override)
+		}
 		l.server, err = startOwnedCodex(ctx, root, record.Generation, serverPlan, observer)
 	}
 	if err == nil {

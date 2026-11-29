@@ -124,7 +124,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 		command = codex.PrepareManagedLaunch(command, root.Dir, expectation != nil)
 		before := command.Args
-		command = codex.RegisterEmbeddedLifecycle(command, executable)
+		command = codex.RegisterEmbeddedObservers(command, executable)
 		hooksInstalled = !slices.Equal(before, command.Args)
 	case core.DriverGemini:
 		// Plain launch only, with no initial Idle claim.

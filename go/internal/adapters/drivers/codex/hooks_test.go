@@ -22,7 +22,7 @@ func TestNativeCodexLaunchCompositionPreservesSources(t *testing.T) {
 
 	args := []string{"resume", "-c", `hooks.SessionStart=[{hooks=[{type="command",command="echo local",timeout=4}]}]`, "exact", "--", "initial prompt"}
 	original := ports.ProcessSpec{Path: "/fake/codex", Dir: paths.cwd, Args: args}
-	command, err := addLaunchHooks(original, "/tmp/tmt'go", paths, false)
+	command, err := addLaunchHooks(original, "/tmp/tmt'go", paths, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestNativeCodexLaunchRefusesUnsupportedHookSources(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			paths := providerPaths{home: t.TempDir(), system: t.TempDir(), cwd: t.TempDir()}
 			fixtureSetting(t, paths.home, tc.name, tc.value)
-			_, err := addLaunchHooks(ports.ProcessSpec{Path: "/fake/codex"}, "/tmp/tmt-go", paths, false)
+			_, err := addLaunchHooks(ports.ProcessSpec{Path: "/fake/codex"}, "/tmp/tmt-go", paths, true)
 			if !errors.Is(err, ErrHookSources) {
 				t.Fatalf("source refusal = %v", err)
 			}
@@ -105,7 +105,7 @@ func fixtureSetting(t *testing.T, dir, name, value string) {
 	}
 }
 
-func TestEmbeddedLifecycleRegistersOnlyImplementedEvents(t *testing.T) {
+func TestEmbeddedObserversRegisterOnlyImplementedEvents(t *testing.T) {
 	paths := providerPaths{home: t.TempDir(), system: t.TempDir(), cwd: t.TempDir()}
 	owned := `{"hooks":{"SessionStart":[{"hooks":[{"command":"'/existing/tmt' __hook codex","type":"command","timeout":3}]}]}}`
 	fixtureSetting(t, paths.home, "hooks.json", owned)
@@ -115,12 +115,13 @@ func TestEmbeddedLifecycleRegistersOnlyImplementedEvents(t *testing.T) {
 		t.Fatal("embedded registration did not respect the explicit launch mode")
 	}
 	original := ports.ProcessSpec{Path: "/fake/codex", Dir: paths.cwd, Args: args}
-	command, err := addLaunchHooks(original, "/fixture/tmt", paths, true)
+	command, err := addLaunchHooks(original, "/fixture/tmt", paths, false)
 	if err != nil || len(command.Args) != len(args)+2 {
 		t.Fatalf("lifecycle registration = %q, %v", command.Args, err)
 	}
 	hooks, _, err := hookSettings([]byte(command.Args[2]))
-	if err != nil || len(hooks) != 1 || hooks["SessionEnd"] == nil || !slices.Equal(command.Args[3:], args[1:]) {
+	if err != nil || len(hooks) != 4 || hooks["SessionEnd"] == nil || hooks["UserPromptSubmit"] == nil ||
+		hooks["Interrupt"] == nil || hooks["Stop"] == nil || strings.Contains(command.Args[2], "__digest-hook") || !slices.Equal(command.Args[3:], args[1:]) {
 		t.Fatalf("lifecycle override = %q, %v", command.Args, err)
 	}
 }

@@ -110,7 +110,7 @@ func observerHook(command string) map[string]any {
 	return map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": int64(3)}}}
 }
 
-func composeHooks(hooks map[string]any, sources []hookDocument, launcher string, lifecycleOnly bool) (string, error) {
+func composeHooks(hooks map[string]any, sources []hookDocument, launcher string, includeDigest bool) (string, error) {
 	serialized, err := json.Marshal(hooks)
 	if err != nil {
 		return "", ErrHookSources
@@ -129,11 +129,7 @@ func composeHooks(hooks map[string]any, sources []hookDocument, launcher string,
 		return nil
 	}
 	quoted := quoteLauncher(launcher)
-	events := []string{"SessionStart", "SessionEnd"}
-	if !lifecycleOnly {
-		events = append(events, "UserPromptSubmit", "Stop", "Interrupt")
-	}
-	for _, event := range events {
+	for _, event := range []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "Stop", "Interrupt"} {
 		count := 0
 		for _, doc := range sources {
 			owned, err := ownedHookCount(doc, event)
@@ -155,7 +151,7 @@ func composeHooks(hooks map[string]any, sources []hookDocument, launcher string,
 			}
 		}
 	}
-	if !lifecycleOnly {
+	if includeDigest {
 		if err := appendHook("Stop", quoted+" __digest-hook codex --discover-launch"); err != nil {
 			return "", err
 		}

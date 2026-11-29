@@ -254,34 +254,43 @@ func AddLaunchHooks(command ports.ProcessSpec, launcher string) (ports.ProcessSp
 	if err != nil {
 		return ports.ProcessSpec{}, err
 	}
-	return addLaunchHooks(command, launcher, paths, false)
+	return addLaunchHooks(command, launcher, paths, true)
 }
 
-// RegisterEmbeddedLifecycle adds only callbacks with an implemented embedded
-// writer. Unsafe or unreadable hook sources leave the selected command intact.
-func RegisterEmbeddedLifecycle(command ports.ProcessSpec, launcher string) ports.ProcessSpec {
-	if filepath.Base(command.Path) != "codex" || !embeddedLifecycleLaunch(command.Args) {
+// RegisterEmbeddedObservers adds invocation-only embedded observers.
+// Unsafe or unreadable hook sources leave the selected command intact.
+func RegisterEmbeddedObservers(command ports.ProcessSpec, launcher string) ports.ProcessSpec {
+	if !embeddedLifecycleLaunch(command.Args) {
 		return command
+	}
+	override := ObserverOverride(command, launcher)
+	if override == "" {
+		return command
+	}
+	return insertHookOverride(command, override)
+}
+
+// ObserverOverride is the native per-invocation settings override for an
+// embedded process or the app-server of an already selected channel plan.
+func ObserverOverride(command ports.ProcessSpec, launcher string) string {
+	if filepath.Base(command.Path) != "codex" {
+		return ""
 	}
 	cwd := command.Dir
 	if cwd == "" {
 		var err error
 		cwd, err = os.Getwd()
 		if err != nil {
-			return command
+			return ""
 		}
 	}
-	commandDir := command
-	commandDir.Dir = cwd
-	home := codexLaunchHome(commandDir)
+	command.Dir = cwd
+	home := codexLaunchHome(command)
 	if home == "" || !filepath.IsAbs(cwd) {
-		return command
+		return ""
 	}
-	composed, err := addLaunchHooks(command, launcher, providerPaths{home: home, cwd: cwd, system: "/etc/codex"}, true)
-	if err != nil {
-		return command
-	}
-	return composed
+	override, _ := launchHookOverride(command.Args, launcher, providerPaths{home: home, cwd: cwd, system: "/etc/codex"}, false)
+	return override
 }
 
 func embeddedLifecycleLaunch(args []string) bool {
@@ -314,22 +323,34 @@ func embeddedLifecycleLaunch(args []string) bool {
 	return embedded
 }
 
-func addLaunchHooks(command ports.ProcessSpec, launcher string, paths providerPaths, lifecycleOnly bool) (ports.ProcessSpec, error) {
-	if !filepath.IsAbs(launcher) || !utf8.ValidString(launcher) || strings.ContainsFunc(launcher, unicode.IsControl) {
-		return ports.ProcessSpec{}, ErrHookSources
-	}
-	hooks, cwd, err := invocationSettings(command.Args, paths.cwd)
+func addLaunchHooks(command ports.ProcessSpec, launcher string, paths providerPaths, includeDigest bool) (ports.ProcessSpec, error) {
+	override, err := launchHookOverride(command.Args, launcher, paths, includeDigest)
 	if err != nil {
 		return ports.ProcessSpec{}, err
+	}
+	return insertHookOverride(command, override), nil
+}
+
+func launchHookOverride(args []string, launcher string, paths providerPaths, includeDigest bool) (string, error) {
+	if !filepath.IsAbs(launcher) || !utf8.ValidString(launcher) || strings.ContainsFunc(launcher, unicode.IsControl) {
+		return "", ErrHookSources
+	}
+	hooks, cwd, err := invocationSettings(args, paths.cwd)
+	if err != nil {
+		return "", err
 	}
 	sources, err := persistentSources(paths, cwd)
 	if err != nil {
-		return ports.ProcessSpec{}, err
+		return "", err
 	}
-	value, err := composeHooks(hooks, sources, launcher, lifecycleOnly)
+	value, err := composeHooks(hooks, sources, launcher, includeDigest)
 	if err != nil {
-		return ports.ProcessSpec{}, err
+		return "", err
 	}
+	return "hooks=" + value, nil
+}
+
+func insertHookOverride(command ports.ProcessSpec, override string) ports.ProcessSpec {
 	position := slices.Index(command.Args, "--")
 	if position < 0 {
 		position = len(command.Args)
@@ -337,8 +358,8 @@ func addLaunchHooks(command ports.ProcessSpec, launcher string, paths providerPa
 	if len(command.Args) > 0 && command.Args[0] == "resume" {
 		position = 1
 	}
-	command.Args = slices.Insert(slices.Clone(command.Args), position, "-c", "hooks="+value)
-	return command, nil
+	command.Args = slices.Insert(slices.Clone(command.Args), position, "-c", override)
+	return command
 }
 
 func finite(value float64) bool { return !math.IsInf(value, 0) && !math.IsNaN(value) }

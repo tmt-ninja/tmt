@@ -18,7 +18,7 @@ func runCodexHookFixture(dir, executable string) error {
 	if !privateReplyExecutable(executable) || !filepath.IsAbs(dir) {
 		return errors.New("fake Codex hooks require a private fixture and explicit launcher")
 	}
-	if err := checkFakeLifecycleRegistration(os.Args[1:], executable); err != nil {
+	if err := checkFakeObserverRegistration(os.Args[1:], executable); err != nil {
 		return err
 	}
 	const first = "60000000-0000-4000-8000-000000000001"
@@ -72,7 +72,7 @@ func runCodexHookFixture(dir, executable string) error {
 	return input.Err()
 }
 
-func checkFakeLifecycleRegistration(args []string, executable string) error {
+func checkFakeObserverRegistration(args []string, executable string) error {
 	for i, option := range args {
 		if option != "-c" || i+1 == len(args) || !strings.HasPrefix(args[i+1], "hooks=") {
 			continue
@@ -87,26 +87,34 @@ func checkFakeLifecycleRegistration(args []string, executable string) error {
 				Hooks []handler `toml:"hooks"`
 			} `toml:"hooks"`
 		}
-		if toml.Unmarshal([]byte(args[i+1]), &settings) != nil || len(settings.Hooks) != 2 {
-			return errors.New("fake Codex did not receive the exact lifecycle hook events")
+		if toml.Unmarshal([]byte(args[i+1]), &settings) != nil || len(settings.Hooks) != 5 {
+			return errors.New("fake Codex did not receive the exact observer events")
 		}
 		want := "'" + strings.ReplaceAll(executable, "'", "'\\''") + "' __hook codex"
-		for _, event := range []string{"SessionStart", "SessionEnd"} {
+		for _, event := range []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "Stop", "Interrupt"} {
+			command := want
+			if event == "Stop" {
+				command += " --activity-only"
+			}
 			group := settings.Hooks[event]
 			if len(group) != 1 || len(group[0].Hooks) != 1 ||
-				group[0].Hooks[0] != (handler{Command: want, Type: "command", Timeout: 3}) {
+				group[0].Hooks[0] != (handler{Command: command, Type: "command", Timeout: 3}) {
 				return fmt.Errorf("fake Codex received invalid %s registration", event)
 			}
 		}
 		return nil
 	}
-	return errors.New("fake Codex did not receive a lifecycle hook override")
+	return errors.New("fake Codex did not receive an observer override")
 }
 
 func runSharedHookFixture(dir, executable string) {
 	if !privateReplyExecutable(executable) || os.Getenv("TMT_CODEX_CHANNEL_BINDING") == "" ||
 		os.Getenv("TMT_CODEX_CHANNEL_GENERATION") == "" {
 		_ = os.WriteFile(filepath.Join(dir, "shared-hook-error"), []byte("missing scoped fixture environment"), 0600)
+		return
+	}
+	if err := checkFakeObserverRegistration(os.Args[1:], executable); err != nil {
+		_ = os.WriteFile(filepath.Join(dir, "shared-hook-error"), []byte(err.Error()), 0600)
 		return
 	}
 	lifecycle := map[string]string{
