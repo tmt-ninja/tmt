@@ -102,6 +102,7 @@ var migrationNames = [...]string{
 	"bound channel receipt evidence to its attempt deadline",
 	"widen driver_state cap from 1024 to 4096 bytes",
 	"retain person-marked reply intent and pins",
+	"mark confirmation-only replies quiet",
 }
 
 const SchemaVersion = len(migrationNames)

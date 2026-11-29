@@ -44,8 +44,8 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "100"},
-		{"SELECT name FROM _migrations WHERE version = 100", "retain person-marked reply intent and pins"},
+		{"SELECT COUNT(*) FROM _migrations", "101"},
+		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -86,6 +86,42 @@ func TestOpenCurrentSchema(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestHookFlusherRequiresSchema101(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	root := testRoot(t)
+	seedCurrentStorage(t, root)
+
+	flusher, err := OpenHookFlusher(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := flusher.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reconstruct schema 100 in this empty private fixture by reversing the
+	// single additive migration. The native strict hook opener also refuses it.
+	// The stock fixture checkpoints the reversal before we snapshot bytes.
+	db := openFootprintFixture(t, root.Database)
+	_, err = db.ExecContext(ctx, `DROP TABLE quiet_responses;
+		DELETE FROM _migrations WHERE version=101`)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 101, found 100") {
+		if flusher != nil {
+			_ = flusher.Close()
+		}
+		t.Fatalf("legacy flusher = %v, %v", flusher, err)
+	}
+	assertFootprintFile(t, root.Database, before)
 }
 
 func TestConcurrentFreshOpen(t *testing.T) {
@@ -225,7 +261,7 @@ func TestIncompatibleMigrationHistoryIsRefused(t *testing.T) {
 	}{
 		{"missing version", "DELETE FROM _migrations WHERE version = 1", "not contiguous", 2},
 		{"renamed version", "UPDATE _migrations SET name = 'different' WHERE version = 1", "has changed", 1},
-		{"unknown version", "INSERT INTO _migrations VALUES (101, 'future', 'now')", "newer than supported", SchemaVersion},
+		{"unknown version", "INSERT INTO _migrations SELECT MAX(version)+1, 'future', 'now' FROM _migrations", "newer than supported", SchemaVersion},
 		{"extra history column", "ALTER TABLE _migrations ADD COLUMN custom TEXT", "does not match", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
