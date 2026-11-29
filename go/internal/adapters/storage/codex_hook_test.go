@@ -407,3 +407,98 @@ func TestCodexCompactionFitsBoundedDriverState(t *testing.T) {
 		t.Fatalf("bounded compaction fallback version=%d size=%d error=%v", version, len(got), err)
 	}
 }
+
+func TestCodexHookSharedLeaseKeepsForegroundAndThread(t *testing.T) {
+	admitChannel := func(t *testing.T, enabled bool) (*Storage, ports.CodexHookObservation) {
+		t.Helper()
+		store, intent, event := codexHookFixture(t)
+		event.Mode = core.ResumeRuntimeShared
+		createCodexHookIntent(t, store, intent)
+		observeCodexFixture(t, store, event, false) // Cannot stage from a channel callback.
+
+		var admitted *core.Binding
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			var err error
+			admitted, err = tx.Bindings().AdmitLaunch(ports.LaunchAdmission{
+				Intent: intent, Runtime: event.Runtime, ObservedAtMs: 2800,
+				LeaseSession: event.Session, Channel: &enabled,
+			})
+			return err
+		})
+		assertCodexHookBinding(t, admitted, event, "running", "started")
+		event.Expected, event.ObservedAtMs = *admitted, 2850
+		return store, event
+	}
+	t.Run("verified lease independent of saved preference", func(t *testing.T) {
+		store, event := admitChannel(t, false)
+		observeCodexFixture(t, store, event, true)
+		started := resumeFixtureSnapshot(t, store, bindingOwnerID)
+		if started.Selected == nil || started.Selected.Channel == nil || *started.Selected.Channel {
+			t.Fatalf("verified channel startup rewrote the saved preference: %+v", started.Selected)
+		}
+	})
+	store, event := admitChannel(t, true)
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET channel=0 WHERE identity_id=?`, bindingOwnerID)
+	observeCodexFixture(t, store, event, false)
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET channel=1 WHERE identity_id=?`, bindingOwnerID)
+	ready := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	if ready.Selected != nil {
+		t.Fatalf("lease invented a remembered session: %+v", ready.Selected)
+	}
+
+	for _, mutate := range []func(*ports.CodexHookObservation){
+		func(o *ports.CodexHookObservation) { o.Kind = core.CodexHookForked },
+		func(o *ports.CodexHookObservation) { o.Kind = core.CodexHookTurnStarted },
+		func(o *ports.CodexHookObservation) { o.Session = "different-thread" },
+		func(o *ports.CodexHookObservation) { o.Owner.StartIdentity = "reused-owner" },
+		func(o *ports.CodexHookObservation) { o.Runtime.StartIdentity = "reused-foreground" },
+		func(o *ports.CodexHookObservation) { o.Runtime.PID++ },
+		func(o *ports.CodexHookObservation) { o.Expected.PaneID = "%2" },
+	} {
+		drifted := event
+		mutate(&drifted)
+		observeCodexFixture(t, store, drifted, false)
+	}
+	observeCodexFixture(t, store, event, true)
+	started := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	if !reflect.DeepEqual(started.PriorBinding, &event.Expected) || started.Selected == nil ||
+		started.Selected.Mode != core.ResumeRuntimeShared || started.Selected.Channel == nil || !*started.Selected.Channel ||
+		started.Selected.State == nil || !strings.Contains(started.Selected.State.JSON, `"observedAtMs":2850`) {
+		t.Fatalf("shared startup lost exact admission or model evidence: %+v", started)
+	}
+
+	for _, kind := range []core.CodexHookKind{core.CodexHookResumed, core.CodexHookCleared, core.CodexHookCompacted} {
+		event.Kind = kind
+		event.ObservedAtMs++
+		observeCodexFixture(t, store, event, true)
+		event.Expected = *resumeFixtureSnapshot(t, store, bindingOwnerID).PriorBinding
+		assertCodexHookBinding(t, &event.Expected, event, "running", string(kind))
+	}
+	previous := event.Expected
+	event.Kind, event.Model = core.CodexHookStarted, ""
+	event.ObservedAtMs++
+	observeCodexFixture(t, store, event, true)
+	after := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	if !reflect.DeepEqual(after.PriorBinding, &previous) || after.ResumeModel == nil || *after.ResumeModel != "gpt-5.4" ||
+		after.Selected.State == nil || strings.Contains(after.Selected.State.JSON, `"observed":`) {
+		t.Fatalf("shared restart changed the compacted binding or kept stale observation: %+v", after)
+	}
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET channel=0 WHERE identity_id=?`, bindingOwnerID)
+	beforeEnd := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	event.Kind = core.CodexHookEnded
+	event.ObservedAtMs++
+	observeCodexFixture(t, store, event, true)
+	ended := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	assertCodexHookBinding(t, ended.PriorBinding, event, "unknown", "ended")
+	if !reflect.DeepEqual(ended.Selected, beforeEnd.Selected) {
+		t.Fatal("shared end changed remembered preferences")
+	}
+	event.Expected = *ended.PriorBinding
+	for _, kind := range []core.CodexHookKind{
+		core.CodexHookStarted, core.CodexHookResumed, core.CodexHookCleared, core.CodexHookCompacted,
+		core.CodexHookForked, core.CodexHookEnded,
+	} {
+		event.Kind = kind
+		observeCodexFixture(t, store, event, false) // The lease cannot reopen a settled thread.
+	}
+}

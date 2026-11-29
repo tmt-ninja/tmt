@@ -325,7 +325,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     map to the embedded transition assertions in
     `TestCodexHookEmbeddedTransitionsFenceThreadChanges`. Compaction keeps
     the turn and usage counters while dropping stale context usage.
-  - Shared-channel events and correlated turn and continuation writes remain open.
+  - Native `drivers/codex/channel_hooks/tests.rs::channel_server_resume_and_end_preserve_foreground_but_require_exact_live_proof`
+    and `a_channel_start_sets_or_clears_the_observed_model` map to
+    `TestCodexHookSharedLeaseKeepsForegroundAndThread` for the writer.
+    The callback adapter owns the private lease's live server and generation proof.
+  - Correlated turn and continuation writes remain open.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 

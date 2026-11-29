@@ -11,9 +11,10 @@ import (
 const launchTransitionEnded core.LaunchTransition = "ended"
 
 func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, error) {
-	// NOT PORTED (#6938, GO1-39): Shared, turn and continuation callbacks.
-	if event.Mode != core.ResumeRuntimeEmbedded ||
-		!embeddedCodexLifecycle(event.Kind) ||
+	// NOT PORTED (#6938, GO1-39): Turn and continuation callbacks.
+	shared := event.Mode == core.ResumeRuntimeShared
+	if (event.Mode != core.ResumeRuntimeEmbedded && !shared) ||
+		!codexLifecycleKind(event.Kind) ||
 		!safeTime(event.ObservedAtMs) || !safeTime(event.Owner.PID) || !validStart(event.Owner.StartIdentity) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) || !validStart(event.Session) {
 		return false, nil
@@ -29,7 +30,7 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 	session := binding.Session
 	switch launch.status {
 	case "intent", "pending":
-		if session.RuntimeState == "running" || session.Runtime != nil && *session.Runtime == event.Runtime ||
+		if shared || session.RuntimeState == "running" || session.Runtime != nil && *session.Runtime == event.Runtime ||
 			event.ObservedAtMs >= launch.expires {
 			return false, nil
 		}
@@ -40,6 +41,17 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 		}
 	default:
 		return false, nil
+	}
+	if shared {
+		if session.RuntimeState != "running" || session.ProviderSessionID == nil ||
+			*session.ProviderSessionID != event.Session || event.Kind == core.CodexHookForked {
+			return false, nil
+		}
+		// Native fences preferences for starting events. A verified End only
+		// closes the exact admitted key and does not learn preferences.
+		if event.Kind == core.CodexHookEnded {
+			return r.observeAdmittedCodexHook(event, *launch)
+		}
 	}
 
 	digest, err := launchPreferencesFingerprint(r.records, binding.ID)
@@ -58,7 +70,7 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 	return r.observeAdmittedCodexHook(event, *launch)
 }
 
-func embeddedCodexLifecycle(kind core.CodexHookKind) bool {
+func codexLifecycleKind(kind core.CodexHookKind) bool {
 	switch kind {
 	case core.CodexHookStarted, core.CodexHookResumed, core.CodexHookCleared,
 		core.CodexHookCompacted, core.CodexHookForked, core.CodexHookEnded:
@@ -136,10 +148,14 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 	if err := r.rememberLaunch(binding.IdentityID, core.DriverCodex, launch); err != nil {
 		return false, err
 	}
-	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running', last_transition=?,
-		observed_provider_session_id=?, runtime_start_refusal=NULL WHERE id=?`, event.Kind, event.Session, binding.ID))
-	if err := requiredMutation(ok, err, "binding changed during Codex observation"); err != nil {
-		return false, err
+	// A verified channel startup learns the provider state and leaves the
+	// existing transition intact, even if the previous event was a compact.
+	if event.Mode != core.ResumeRuntimeShared || event.Kind != core.CodexHookStarted {
+		ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running', last_transition=?,
+			observed_provider_session_id=?, runtime_start_refusal=NULL WHERE id=?`, event.Kind, event.Session, binding.ID))
+		if err := requiredMutation(ok, err, "binding changed during Codex observation"); err != nil {
+			return false, err
+		}
 	}
 	if !sameThread {
 		if err := r.closeCodexHookCapture(binding.ID, event.ObservedAtMs); err != nil {
@@ -150,7 +166,7 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 	if err != nil {
 		return false, err
 	}
-	ok, err = affectedOne(r.exec(`UPDATE launch_observations SET preferences_fingerprint=?, step=NULL, reason=NULL, detail=NULL
+	ok, err := affectedOne(r.exec(`UPDATE launch_observations SET preferences_fingerprint=?, step=NULL, reason=NULL, detail=NULL
 		WHERE binding_id=? AND owner_pid=? AND owner_start=?`, digest, binding.ID, event.Owner.PID, event.Owner.StartIdentity))
 	err = requiredMutation(ok, err, "launch changed during Codex observation")
 	return err == nil, err
