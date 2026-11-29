@@ -28,15 +28,31 @@ type SnapshotEntry struct {
 // Inventory reads one exact socket's recovery entries in reverse publication
 // order, followed by named entries. Every entry is decoded and verified.
 func Inventory(root home.Root, socket string) ([]SnapshotEntry, error) {
-	result := []SnapshotEntry{}
 	store, err := openSocketStore(root, socket)
 	if errors.Is(err, fs.ErrNotExist) {
-		return result, nil
+		return []SnapshotEntry{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	defer store.Close()
+	return inventoryStore(store, func(name string, catalogue *Catalogue, entry *Generation) (SnapshotEntry, error) {
+		var doc Document
+		var err error
+		if entry == nil {
+			doc, err = acquireSnapshot(store, socket, name)
+		} else {
+			doc, err = acquireGeneration(store, socket, catalogue, *entry)
+		}
+		if err != nil {
+			return SnapshotEntry{}, err
+		}
+		return inventoryEntry(doc, nil), nil
+	})
+}
+
+func inventoryStore(store *os.File, read func(string, *Catalogue, *Generation) (SnapshotEntry, error)) ([]SnapshotEntry, error) {
+	result := []SnapshotEntry{}
 	names, err := manualNames(store)
 	if err != nil {
 		return nil, err
@@ -47,29 +63,31 @@ func Inventory(root home.Root, socket string) ([]SnapshotEntry, error) {
 	}
 	if catalogue != nil {
 		for index := len(catalogue.Entries) - 1; index >= 0; index-- {
-			doc, err := acquireGeneration(store, socket, catalogue, catalogue.Entries[index])
+			entry := &catalogue.Entries[index]
+			doc, err := read("auto-"+entry.ID[2:]+".json", catalogue, entry)
 			if err != nil {
 				return nil, err
 			}
-			result = append(result, inventoryEntry(doc, nil))
+			result = append(result, doc)
 		}
 	} else {
-		doc, err := acquireSnapshot(store, socket, "latest.json")
+		doc, err := read("latest.json", nil, nil)
 		if err == nil {
-			result = append(result, inventoryEntry(doc, nil))
+			result = append(result, doc)
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 	}
 	for _, name := range names {
-		doc, err := acquireSnapshot(store, socket, "saved-"+name+".json")
+		doc, err := read("saved-"+name+".json", nil, nil)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // A concurrent removal is equivalent to absence.
 		}
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, inventoryEntry(doc, &name))
+		doc.Name = &name
+		result = append(result, doc)
 	}
 	return result, nil
 }
@@ -113,4 +131,51 @@ func inventoryEntry(doc Document, name *string) SnapshotEntry {
 		entry.Shrink = doc.Generation.Shrink
 	}
 	return entry
+}
+
+// RecordedSockets returns bounded, advisory recovery choices. A decoded
+// document must agree with the hashed directory key before it can name a socket.
+func RecordedSockets(root home.Root) []string {
+	directory, err := openWorkspaceDirectory(root)
+	if err != nil {
+		return nil
+	}
+	defer directory.Close()
+	dirs, err := directory.ReadDir(256)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil
+	}
+	var result []string
+	for _, child := range dirs {
+		key := child.Name()
+		if !validGenerationID("g:" + key) {
+			continue
+		}
+		if socket := recordedSocket(directory, key); socket != "" {
+			result = append(result, socket)
+		}
+	}
+	sort.Strings(result)
+	return result
+}
+
+func recordedSocket(directory *os.File, key string) string {
+	store, err := openPrivateDirectory(directory, key)
+	if err != nil {
+		return ""
+	}
+	defer store.Close()
+	catalogue, err := readCatalogue(store)
+	var doc Document
+	if err == nil && catalogue != nil {
+		last := catalogue.Entries[len(catalogue.Entries)-1]
+		doc, err = acquireGeneration(store, "", catalogue, last)
+	} else if err == nil {
+		doc, err = acquireSnapshot(store, "", "latest.json")
+	}
+	socket := doc.Snapshot.Server.Socket
+	if err != nil || digestHex([]byte(socket)) != key {
+		return ""
+	}
+	return socket
 }

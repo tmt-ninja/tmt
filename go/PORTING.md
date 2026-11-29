@@ -704,8 +704,11 @@ both runtimes after receiving sync was added.
   The saved layout tests reuse native tmux 3.8 producer bytes and the native
   checksum, float projection, metadata and geometry refusals. The private
   main-Rust publication test compares the CLI preview JSON, human detail and
-  absence of newly created database sidecars. Built-in and implicit preview and
-  inventory, publication and restore remain open. Explicit-socket `workspace save`
+  absence of newly created database sidecars. Implicit tmux commands keep the
+  exact inherited socket. Built-in v1 inventory and named save/rm use the
+  private pty directory and match main Rust on legacy recovery bytes.
+  Implicit built-in inventory offers bounded, hash-checked socket hints when
+  empty. Built-in preview and publication remain open. Explicit-socket `workspace save`
   copies the exact latest bytes into a private immutable name. `workspace rm`
   removes only the validated named snapshot for that socket. Their unit tests
   map to native `named_copy_is_exact_private_and_independent_of_automatic_latest`

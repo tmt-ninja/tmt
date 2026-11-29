@@ -28,36 +28,51 @@ func (r workspaceNamedReport) Human(w io.Writer) error {
 	return err
 }
 
-func runWorkspaceNamed(root home.Root, inv invocation) output.Report {
+func runWorkspaceNamed(root home.Root, inv invocation, builtin bool) output.Report {
 	socket := inv.options["socket"]
-	if !filepath.IsAbs(socket) || strings.ContainsRune(socket, 0) {
+	host := "tmux"
+	if builtin {
+		host = "pty"
+	} else if !filepath.IsAbs(socket) || strings.ContainsRune(socket, 0) {
 		return bindingFailure("USAGE_ERROR", "--socket requires an absolute tmux socket path.", 1)
 	}
 	name := inv.operands[0]
 	if inv.path[1] == "save" {
-		entry, err := workspace.SaveNamed(root, socket, name)
+		var entry workspace.SnapshotEntry
+		var err error
+		if builtin {
+			entry, err = workspace.SaveBuiltinNamed(root, name)
+		} else {
+			entry, err = workspace.SaveNamed(root, socket, name)
+		}
 		if err != nil {
 			return workspaceSnapshotFailure(err, "WORKSPACE_SAVE_UNAVAILABLE", false)
 		}
 		body := struct {
 			Version int    `json:"version"`
 			Host    string `json:"host"`
-			Socket  string `json:"socket"`
+			Socket  string `json:"socket,omitempty"`
 			workspace.SnapshotEntry
-		}{Version: 1, Host: "tmux", Socket: socket, SnapshotEntry: entry}
+		}{Version: 1, Host: host, Socket: socket, SnapshotEntry: entry}
 		age := time.Duration(max(0, wallClock{}.NowMs()-int64(entry.CapturedAtMs))) * time.Millisecond
 		return workspaceNamedReport{body: body, text: fmt.Sprintf("Saved workspace %q (captured %s).", name, clistyle.RelativeTime(age))}
 	}
-	if err := workspace.RemoveNamed(root, socket, name); err != nil {
+	var err error
+	if builtin {
+		err = workspace.RemoveBuiltinNamed(root, name)
+	} else {
+		err = workspace.RemoveNamed(root, socket, name)
+	}
+	if err != nil {
 		return workspaceSnapshotFailure(err, "WORKSPACE_REMOVE_UNAVAILABLE", false)
 	}
 	body := struct {
 		Version int    `json:"version"`
 		Host    string `json:"host"`
-		Socket  string `json:"socket"`
+		Socket  string `json:"socket,omitempty"`
 		Name    string `json:"name"`
 		Removed bool   `json:"removed"`
-	}{Version: 1, Host: "tmux", Socket: socket, Name: name, Removed: true}
+	}{Version: 1, Host: host, Socket: socket, Name: name, Removed: true}
 	return workspaceNamedReport{body: body, text: fmt.Sprintf("Removed workspace %q.", name)}
 }
 
