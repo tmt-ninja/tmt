@@ -60,7 +60,7 @@ func ObserveMemberState(ctx context.Context, root home.Root, identity core.Ident
 		if err != nil {
 			return err
 		}
-		if err := verifyTerminal(ctx, identity, binding, state); err != nil {
+		if _, err := verifyTerminal(ctx, identity, binding, state); err != nil {
 			return err
 		}
 		result.Paused = state.Paused
@@ -73,7 +73,7 @@ func ObserveMemberState(ctx context.Context, root home.Root, identity core.Ident
 			cwd, hasCwd := sys.ProcessCwd(int(state.PanePID))
 			// The kernel read is advisory. Prove the same exact running
 			// pair again before returning any observation from it.
-			if err := verifyTerminal(ctx, identity, binding, state); err != nil {
+			if _, err := verifyTerminal(ctx, identity, binding, state); err != nil {
 				return err
 			}
 			result.State = MemberRunning

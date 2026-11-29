@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
@@ -20,12 +21,17 @@ func TestTerminalStateAndResumeUseExactPrivateMember(t *testing.T) {
 	if err != nil || initial.Paused || initial.Ended != nil || initial.Shell {
 		t.Fatalf("running member = %+v, %v", initial, err)
 	}
+	requireTerminalProbe(t, initial.Probe, binding, identity, true)
 	sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("start\r")})
 	control := connectMemberService(t, address)
 	waitMemberPaused(t, control, true)
 
 	wrong := binding
 	wrong.ID = "different"
+	if state, err := ReadTerminalState(t.Context(), root, identity, wrong); !errors.Is(err, ErrTerminalUnverified) ||
+		state.Probe.State != core.EndpointProbeUnknown || len(state.Probe.Panes) != 0 {
+		t.Fatalf("unverified member exposed a probe: %+v, %v", state, err)
+	}
 	if err := ResumeTerminal(t.Context(), root, identity, wrong); !errors.Is(err, ErrTerminalUnverified) {
 		t.Fatalf("changed binding resume = %v", err)
 	}
@@ -45,7 +51,38 @@ func TestTerminalStateAndResumeUseExactPrivateMember(t *testing.T) {
 	if err != nil || ended.Paused || ended.Ended == nil || *ended.Ended != (ptyprotocol.Exit{Kind: ptyprotocol.ExitCode, Value: 7}) {
 		t.Fatalf("ended member = %+v, %v", ended, err)
 	}
+	requireTerminalProbe(t, ended.Probe, binding, identity, false)
 	if err := ResumeTerminal(t.Context(), root, identity, binding); err != nil {
 		t.Fatalf("idempotent ended resume: %v", err)
+	}
+
+	if _, err := RelaunchTerminal(t.Context(), root, identity, binding, ptyprotocol.RelaunchShell,
+		[]string{"/bin/sh", "-c", "read end"}); err != nil {
+		t.Fatal(err)
+	}
+	shell, err := ReadTerminalState(t.Context(), root, identity, binding)
+	if err != nil || !shell.Shell || shell.Ended != nil {
+		t.Fatalf("kept shell = %+v, %v", shell, err)
+	}
+	requireTerminalProbe(t, shell.Probe, binding, identity, false)
+	sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("end\r")})
+	waitRelaunchExit(t, client, 0)
+}
+
+func requireTerminalProbe(t *testing.T, probe core.EndpointProbe, binding core.Binding, identity core.Identity, running bool) {
+	t.Helper()
+	if probe.State != core.EndpointProbeLive || probe.Server != binding.Server || len(probe.Panes) != 1 {
+		t.Fatalf("incomplete verified probe: %+v", probe)
+	}
+	pane := probe.Panes[0]
+	if pane.ID != binding.PaneID || pane.PID != binding.PanePID || pane.Marker == nil || *pane.Marker != binding.Marker(identity) {
+		t.Fatalf("probe did not preserve the authenticated pane marker: %+v", pane)
+	}
+	if running {
+		if pane.Incarnation == nil || *pane.Incarnation != *binding.PaneIncarnation {
+			t.Fatalf("probe did not preserve the observed live start: %+v", pane)
+		}
+	} else if pane.Incarnation != nil {
+		t.Fatalf("kept terminal reported a live pane incarnation: %+v", pane)
 	}
 }

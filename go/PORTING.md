@@ -919,7 +919,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestOpsTerminalStreamNamesExactSocketAndPane`. Twelve paired wire
     decode and refusal cases match. `TestTerminalStateAndResumeUseExactPrivateMember`
     pins the real paused-to-running transition, no effect on a wrong binding,
-    repeatability and retained exit status on a private PTY.
+    repeatability and retained exit status on a private PTY. For CLI-02
+    channel delivery, `TerminalState.Probe` carries the same authenticated
+    marker and observed starts. The test requires a live pane incarnation
+    for the running program, no live pane incarnation for an ended member
+    or kept shell, and no probe after refusal.
     The kept portion of `terminal.relaunch` now verifies the exact member
     and uses capabilities, one relaunch control and the admission wait on
     the same connection. `TestRelaunchTerminalRequiresExactKeptMemberAndKeepsKnownExit`

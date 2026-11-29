@@ -45,8 +45,8 @@ func openTerminal(ctx context.Context, root home.Root, identity core.Identity, b
 	return client, err
 }
 
-func openTerminalState(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, runningOnly bool) (*TerminalConnection, ptyprotocol.ControlReply, error) {
-	var state ptyprotocol.ControlReply
+func openTerminalState(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, runningOnly bool) (*TerminalConnection, TerminalState, error) {
+	var state TerminalState
 	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
 	defer cancel()
 	pane, server := binding.PaneID, binding.Server
@@ -82,13 +82,14 @@ func openTerminalState(ctx context.Context, root home.Root, identity core.Identi
 		if runningOnly && (answer.Ended != nil || answer.Shell) {
 			return ErrTerminalUnverified
 		}
-		if err := verifyTerminal(ctx, identity, binding, answer); err != nil {
+		probe, err := verifyTerminal(ctx, identity, binding, answer)
+		if err != nil {
 			return err
 		}
-		state = answer
+		state = TerminalState{Paused: answer.Paused, Ended: answer.Ended, Shell: answer.Shell, Probe: probe}
 		return nil
 	}); err != nil || socket.SetDeadline(time.Time{}) != nil {
-		return nil, state, ErrTerminalUnverified
+		return nil, TerminalState{}, ErrTerminalUnverified
 	}
 	accepted = true
 	return client, state, nil
@@ -148,14 +149,14 @@ func privateTerminalPath(path string, kind os.FileMode) bool {
 	return err == nil && privateMemberEntry(info, kind)
 }
 
-func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Binding, state ptyprotocol.ControlReply) error {
+func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Binding, state ptyprotocol.ControlReply) (core.EndpointProbe, error) {
 	if state.Tag != ptyprotocol.ReplyState || state.Marker == nil || state.Relaunching ||
 		uint64(state.SupervisorPID) != binding.Server.PID || uint64(state.PanePID) != binding.PanePID {
-		return ErrTerminalUnverified
+		return core.EndpointProbe{}, ErrTerminalUnverified
 	}
 	marker, err := terminalMarker(state.Marker)
 	if err != nil {
-		return err
+		return core.EndpointProbe{}, err
 	}
 	pids := []int{int(state.SupervisorPID)}
 	running := state.Ended == nil && !state.Shell
@@ -163,28 +164,30 @@ func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Bi
 	if running {
 		ok, err := observer.IsProcessParent(ctx, int(state.PanePID), int(state.SupervisorPID))
 		if err != nil || !ok || binding.PaneIncarnation == nil {
-			return ErrTerminalUnverified
+			return core.EndpointProbe{}, ErrTerminalUnverified
 		}
 		pids = append(pids, int(state.PanePID))
 	}
 	starts, err := observer.ObserveStarts(ctx, pids)
 	if err != nil || starts[pids[0]].Start == "" || starts[pids[0]].Start != binding.Server.StartTime {
-		return ErrTerminalUnverified
+		return core.EndpointProbe{}, ErrTerminalUnverified
 	}
 	var paneStart *string
 	if running {
 		start := starts[pids[1]].Start
 		if start == "" {
-			return ErrTerminalUnverified
+			return core.EndpointProbe{}, ErrTerminalUnverified
 		}
 		paneStart = &start
 	}
-	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
-		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: paneStart, Marker: marker}}}
+	server := binding.Server
+	server.ID, server.PID, server.StartTime = marker.ServerID, uint64(state.SupervisorPID), starts[pids[0]].Start
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server,
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: uint64(state.PanePID), Incarnation: paneStart, Marker: marker}}}
 	if proof, _ := core.EvaluateBinding(identity, &binding, probe); proof != core.BindingActive {
-		return ErrTerminalUnverified
+		return core.EndpointProbe{}, ErrTerminalUnverified
 	}
-	return nil
+	return probe, nil
 }
 
 func terminalMarker(text *string) (*core.BindingMarker, error) {

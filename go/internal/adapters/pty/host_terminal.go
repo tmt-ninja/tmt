@@ -16,6 +16,9 @@ type TerminalState struct {
 	Paused bool
 	Ended  *ptyprotocol.Exit
 	Shell  bool
+	// Probe contains the authenticated marker and observed process starts.
+	// A kept ended or shell terminal has no live pane incarnation.
+	Probe core.EndpointProbe
 }
 
 // ReadTerminalState verifies the exact member without attaching.
@@ -25,7 +28,7 @@ func ReadTerminalState(ctx context.Context, root home.Root, identity core.Identi
 		return TerminalState{}, err
 	}
 	defer member.Close()
-	return TerminalState{Paused: state.Paused, Ended: state.Ended, Shell: state.Shell}, nil
+	return state, nil
 }
 
 var ErrTerminalResumeUnsupported = errors.New("the built-in terminal does not support resume")
