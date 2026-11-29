@@ -7,7 +7,6 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,7 +100,7 @@ func inventoryPlugins(config, cwd string) []inventoryRoot {
 			if raw.Kind() != '{' || json.Unmarshal(raw, &install) != nil {
 				return nil
 			}
-			if !validInventoryName(plugin) || install.Path == nil || *install.Path == "" {
+			if !ValidOwnedName(plugin) || install.Path == nil || *install.Path == "" {
 				continue
 			}
 			path := *install.Path
@@ -129,15 +128,12 @@ func inventoryPublished(global string) []inventoryRoot {
 	}
 	store := filepath.Join(global, assets)
 	paths := []string{filepath.Join(store, generation)}
-	data, err := readInventoryIndex(filepath.Join(global, "skill-owners.json"))
-	if err == nil {
-		owned, ok := inventoryOwnerPaths(store, data)
-		if !ok {
-			return nil
-		}
-		paths = append(paths, owned...)
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	owners, err := ReadOwners(global)
+	if err != nil {
 		return nil
+	}
+	for _, record := range owners {
+		paths = append(paths, filepath.Join(store, "owners", record.Owner, record.Digest))
 	}
 	slices.Sort(paths)
 	paths = slices.Compact(paths)
@@ -146,32 +142,6 @@ func inventoryPublished(global string) []inventoryRoot {
 		roots = append(roots, inventoryRoot{path, inventorySource{Kind: "tmt"}})
 	}
 	return roots
-}
-
-func inventoryOwnerPaths(store string, data []byte) ([]string, bool) {
-	var doc struct {
-		Version uint32 `json:"version"`
-		Skills  map[string]struct {
-			Owner   string                    `json:"owner"`
-			Digest  string                    `json:"digest"`
-			Targets []string                  `json:"targets"`
-			Extra   map[string]jsontext.Value `json:",unknown"`
-		} `json:"skills"`
-	}
-	if json.Unmarshal(data, &doc, json.RejectUnknownMembers(true)) != nil || doc.Version != 1 || doc.Skills == nil {
-		return nil, false
-	}
-	paths := make([]string, 0, len(doc.Skills))
-	for name, record := range doc.Skills {
-		owner, digest := record.Owner, record.Digest
-		if !validInventoryName(name) || !validInventoryName(owner) || len(owner) > 32 || owner[0] < 'a' ||
-			owner == "core" || len(digest) != 64 || filepath.Base(digest) != digest ||
-			record.Targets == nil || slices.ContainsFunc(record.Targets, func(path string) bool { return !filepath.IsAbs(path) }) {
-			return nil, false
-		}
-		paths = append(paths, filepath.Join(store, "owners", owner, digest))
-	}
-	return paths, true
 }
 
 func withinInventoryRoot(path, root string) bool {

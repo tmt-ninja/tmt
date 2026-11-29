@@ -1,0 +1,491 @@
+//go:build darwin || linux
+
+package install
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+const maxOwnedSkills = 16
+const maxOwnedFiles = 64
+const maxOwnedFileBytes = 1 << 20
+const skillAssetDir = "skill-assets"
+
+type SkillFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type OwnedSkill struct {
+	Name  string      `json:"name"`
+	Files []SkillFile `json:"files"`
+}
+
+type OwnedPublication struct {
+	Name    string  `json:"name"`
+	Agent   *string `json:"agent"`
+	Target  string  `json:"target"`
+	Changed bool    `json:"changed"`
+	Backup  *string `json:"backup"`
+}
+
+type OwnedRemoval struct {
+	Removed []string `json:"removed"`
+	Kept    []string `json:"kept"`
+}
+
+type SkillFault struct {
+	Code    string
+	Message string
+}
+
+func (f *SkillFault) Error() string { return f.Message }
+
+func invalidOwnedSkill(message string, args ...any) error {
+	return &SkillFault{"SKILL_INVALID", fmt.Sprintf(message, args...)}
+}
+
+func claimedOwnedSkill(name, owner string) error {
+	return &SkillFault{"SKILL_OWNED_ELSEWHERE", fmt.Sprintf("Skill %s belongs to %s; nothing was published.", name, owner)}
+}
+
+func validateSkillOwner(owner string) error {
+	if !skills.ValidOwner(owner) {
+		return invalidOwnedSkill("Owner '%s' must be a lowercase extension name other than core.", owner)
+	}
+	return nil
+}
+
+func validateOwnedSkills(owner string, input []OwnedSkill) error {
+	if err := validateSkillOwner(owner); err != nil {
+		return err
+	}
+	if len(input) < 1 || len(input) > maxOwnedSkills {
+		return invalidOwnedSkill("Supply 1 to %d skills.", maxOwnedSkills)
+	}
+	names := make(map[string]bool)
+	for _, skill := range input {
+		if !skills.ValidOwnedName(skill.Name) || names[skill.Name] {
+			return invalidOwnedSkill("Skill name '%s' is invalid or repeated.", skill.Name)
+		}
+		names[skill.Name] = true
+		if slices.Contains(skills.Names(), skill.Name) {
+			return claimedOwnedSkill(skill.Name, "core")
+		}
+		if len(skill.Files) < 1 || len(skill.Files) > maxOwnedFiles {
+			return invalidOwnedSkill("Skill %s needs 1 to %d files.", skill.Name, maxOwnedFiles)
+		}
+		paths := make(map[string]bool)
+		for _, file := range skill.Files {
+			if !validOwnedFile(file.Path) || paths[file.Path] || len(file.Content) > maxOwnedFileBytes {
+				return invalidOwnedSkill("File '%s' in skill %s is not acceptable.", file.Path, skill.Name)
+			}
+			paths[file.Path] = true
+		}
+		if !paths["SKILL.md"] {
+			return invalidOwnedSkill("Skill %s has no top-level SKILL.md.", skill.Name)
+		}
+		for path := range paths {
+			for parent := filepath.Dir(path); parent != "."; parent = filepath.Dir(parent) {
+				if paths[parent] {
+					return invalidOwnedSkill("Skill %s uses a file as a directory.", skill.Name)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validOwnedFile(path string) bool {
+	return len(path) <= 512 &&
+		!slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool {
+			return part == "" || len(part) > 255 || strings.HasPrefix(part, ".")
+		})
+}
+
+// InstallOwnedSkills publishes the native optional roots under the installation lock.
+// It never reads or writes provider settings or opens identity storage.
+func InstallOwnedSkills(root home.Root, owner string, input []OwnedSkill, force bool) ([]OwnedPublication, error) {
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return nil, &SkillFault{"SKILL_INSTALL_FAILED", "Could not determine the home directory for agent skills."}
+	}
+	cwd, err := sys.PhysicalWorkingDirectory()
+	if err != nil {
+		return nil, &SkillFault{"SKILL_INSTALL_FAILED", "Could not determine the home directory for agent skills."}
+	}
+	if err := validateOwnedSkills(owner, input); err != nil {
+		return nil, err
+	}
+	global, err := resolveExistingAncestors(root.Dir)
+	if err != nil {
+		return nil, err
+	}
+	providers, shared := providerGuidanceTargets(userHome, cwd, os.Getenv)
+	path := filepath.SplitList(os.Getenv("PATH"))
+	roots := make(map[string]*string)
+	for _, provider := range providers {
+		if provider.detected(cwd, path) {
+			roots[provider.directory] = new(provider.agent)
+		}
+	}
+	if len(roots) == 0 {
+		roots[shared] = nil
+	}
+	published := make([]OwnedPublication, 0)
+	err = withSkillInstallLock(global, func(state *os.Root, stateDir *os.File) error {
+		registered, err := readGuideIntent(stateDir)
+		if err != nil {
+			return err
+		}
+		for _, target := range registered {
+			if !slices.Contains(skills.Names(), filepath.Base(target)) {
+				continue
+			}
+			if present, err := skillPathExists(target); err != nil {
+				return err
+			} else if present {
+				parent := filepath.Dir(target)
+				if _, exists := roots[parent]; !exists {
+					roots[parent] = nil
+				}
+			}
+		}
+		owners, err := skills.ReadOwners(global)
+		if err != nil {
+			return err
+		}
+		assets, err := resolveExistingAncestors(filepath.Join(global, skillAssetDir))
+		if err != nil {
+			return err
+		}
+		if assets != filepath.Join(global, skillAssetDir) {
+			return errors.New("managed skill store is not a directory: skill-assets")
+		}
+		plan, err := planOwnedSkills(roots, assets, owners, owner, input, force)
+		if err != nil {
+			return err
+		}
+		for _, skill := range input {
+			digest := ownedSkillDigest(skill.Name, skill.Files)
+			if err := materializeOwnedSkill(state, owner, digest, skill); err != nil {
+				return err
+			}
+			record := owners[skill.Name]
+			record.Owner, record.Digest = owner, digest
+			if record.Targets == nil {
+				record.Targets = make([]string, 0)
+			}
+			for _, target := range plan {
+				if target.Name == skill.Name && !slices.Contains(record.Targets, target.Target) {
+					record.Targets = append(record.Targets, target.Target)
+				}
+			}
+			owners[skill.Name] = record
+		}
+		if err := writeSkillOwners(state, global, owners); err != nil {
+			return err
+		}
+		for _, item := range plan {
+			itemSource := ownedSkillPath(assets, owner, owners[item.Name].Digest, item.Name)
+			result, err := publishOwnedSkill(item, itemSource, assets)
+			if err != nil {
+				return err
+			}
+			published = append(published, result)
+		}
+		return nil
+	})
+	return published, err
+}
+
+type ownedTarget struct {
+	OwnedPublication
+	actual    string
+	prior     os.FileInfo
+	unmanaged bool
+}
+
+func planOwnedSkills(roots map[string]*string, assets string, owners map[string]skills.OwnerRecord, owner string, input []OwnedSkill, force bool) ([]ownedTarget, error) {
+	var plan []ownedTarget
+	directories := slices.Sorted(maps.Keys(roots))
+	for _, skill := range input {
+		if record, exists := owners[skill.Name]; exists && record.Owner != owner && !force {
+			return nil, claimedOwnedSkill(skill.Name, record.Owner)
+		}
+		for _, root := range directories {
+			target := filepath.Join(root, skill.Name)
+			actual, err := checkedOwnedTarget(assets, target)
+			if err != nil {
+				return nil, err
+			}
+			prior, err := ownedTargetInfo(actual)
+			if err != nil {
+				return nil, err
+			}
+			holder, exists, err := ownedTargetHolder(assets, actual, owners)
+			if err != nil {
+				return nil, err
+			}
+			current, err := ownedTargetInfo(actual)
+			if err != nil {
+				return nil, err
+			}
+			if !sameSkillEntry(prior, current) {
+				return nil, fmt.Errorf("Skill target changed before publication: %s", target)
+			}
+			if !force && exists && holder != owner {
+				if holder != "" {
+					return nil, claimedOwnedSkill(skill.Name, holder)
+				}
+				return nil, &SkillFault{"SKILL_CONFLICT", fmt.Sprintf("Refusing unmanaged skill path: %s.", target)}
+			}
+			plan = append(plan, ownedTarget{
+				OwnedPublication: OwnedPublication{Name: skill.Name, Agent: roots[root], Target: target},
+				actual:           actual, prior: prior, unmanaged: exists && holder == "",
+			})
+		}
+	}
+	return plan, nil
+}
+
+func checkedOwnedTarget(assets, target string) (string, error) {
+	parent, err := resolveExistingAncestors(filepath.Dir(target))
+	if err != nil {
+		return "", err
+	}
+	location := filepath.Join(parent, filepath.Base(target))
+	if containsPath(location, assets) || containsPath(assets, location) {
+		return "", fmt.Errorf("Skill target overlaps bundled source: %s", target)
+	}
+	return location, nil
+}
+
+func skillPathExists(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func ownedTargetInfo(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return info, err
+}
+
+func sameSkillEntry(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+func publishOwnedSkill(item ownedTarget, source, assets string) (OwnedPublication, error) {
+	out := item.OwnedPublication
+	actual, err := checkedOwnedTarget(assets, out.Target)
+	if err != nil {
+		return out, err
+	}
+	if actual != item.actual {
+		return out, fmt.Errorf("Skill target changed before publication: %s", out.Target)
+	}
+	parent := filepath.Dir(actual)
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		return out, err
+	}
+	root, err := os.OpenRoot(filepath.Dir(parent))
+	if err != nil {
+		return out, err
+	}
+	defer root.Close()
+	destination, err := root.OpenRoot(filepath.Base(parent))
+	if err != nil {
+		return out, err
+	}
+	defer destination.Close()
+	if link, err := destination.Readlink(out.Name); err == nil && link == source {
+		return out, nil
+	}
+	current, err := destination.Lstat(out.Name)
+	if errors.Is(err, fs.ErrNotExist) {
+		current, err = nil, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	if !sameSkillEntry(item.prior, current) {
+		return out, fmt.Errorf("Skill target changed before publication: %s", out.Target)
+	}
+	if item.unmanaged {
+		backup, err := backupOwnedSkill(root, filepath.Base(parent), out.Name, out.Target)
+		if err != nil {
+			return out, err
+		}
+		out.Backup = &backup
+	}
+	if item.prior == nil || out.Backup != nil {
+		err = destination.Symlink(source, out.Name)
+		out.Changed = err == nil
+	} else {
+		out.Changed, err = publishGuide(destination, out.Name, source, false)
+	}
+	if err != nil {
+		message := fmt.Sprintf("Could not publish skill at %s: %v", out.Target, err)
+		if out.Backup != nil {
+			message += "; recoverable backup: " + *out.Backup
+		}
+		return out, errors.New(message)
+	}
+	return out, nil
+}
+
+func backupOwnedSkill(root *os.Root, parent, name, target string) (string, error) {
+	const directory = ".tmt-skill-backups"
+	if err := root.Mkdir(directory, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	if info, err := root.Lstat(directory); err != nil || !info.IsDir() {
+		return "", errors.New("Skill backup location is not a directory.")
+	}
+	leaf := fmt.Sprintf("%s.backup-%d-%s", name, time.Now().UnixMilli(), installUUID())
+	path := filepath.Join(directory, leaf)
+	if _, err := root.Lstat(path); err == nil {
+		return "", errors.New("Skill backup path is occupied.")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	if err := root.Rename(filepath.Join(parent, name), path); err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(target)), path), nil
+}
+
+func writeSkillOwners(state *os.Root, global string, owners map[string]skills.OwnerRecord) error {
+	body, err := skills.EncodeOwners(owners)
+	if err != nil {
+		return err
+	}
+	if err := replaceSkillRecord(state, skills.OwnersFile, body); err != nil {
+		return fmt.Errorf("Could not write skill file %s: %w", filepath.Join(global, skills.OwnersFile), err)
+	}
+	return nil
+}
+
+func RemoveOwnedSkills(root home.Root, owner string, selection *[]string) (OwnedRemoval, error) {
+	out := OwnedRemoval{Removed: []string{}, Kept: []string{}}
+	if err := validateSkillOwner(owner); err != nil {
+		return out, err
+	}
+	if selection != nil {
+		names := make(map[string]bool)
+		if len(*selection) == 0 || len(*selection) > maxOwnedSkills || slices.ContainsFunc(*selection, func(name string) bool {
+			duplicate := names[name]
+			names[name] = true
+			return duplicate || !skills.ValidOwnedName(name)
+		}) {
+			return out, invalidOwnedSkill("Select 1 to %d distinct skill names.", maxOwnedSkills)
+		}
+	}
+	global, err := resolveExistingAncestors(root.Dir)
+	if err != nil {
+		return out, err
+	}
+	err = withSkillInstallLock(global, func(state *os.Root, stateDir *os.File) error {
+		owners, err := skills.ReadOwners(global)
+		if err != nil {
+			return err
+		}
+		assets, err := resolveExistingAncestors(filepath.Join(global, skillAssetDir))
+		if err != nil {
+			return err
+		}
+		if assets != filepath.Join(global, skillAssetDir) {
+			return errors.New("managed skill store is not a directory: skill-assets")
+		}
+		retired := make(map[string]bool)
+		for _, name := range slices.Sorted(maps.Keys(owners)) {
+			record := owners[name]
+			if record.Owner != owner || selection != nil && !slices.Contains(*selection, name) {
+				continue
+			}
+			seen := make(map[string]bool)
+			for _, target := range record.Targets {
+				retired[target] = true
+				actual, err := checkedOwnedTarget(assets, target)
+				if err != nil {
+					return err
+				}
+				if seen[actual] {
+					continue
+				}
+				seen[actual] = true
+				holder, exists, err := ownedTargetHolder(assets, actual, owners)
+				if err != nil {
+					return err
+				}
+				switch {
+				case holder == owner:
+					if err := removeOwnedLink(actual, assets, owner, owners); err != nil {
+						return err
+					}
+					out.Removed = append(out.Removed, target)
+				case exists:
+					out.Kept = append(out.Kept, target)
+				}
+			}
+			delete(owners, name)
+		}
+		existing, err := readGuideIntent(stateDir)
+		if err != nil {
+			return err
+		}
+		retained := slices.DeleteFunc(slices.Clone(existing), func(path string) bool { return retired[path] })
+		if err := writeGuideIntent(state, existing, retained); err != nil {
+			return err
+		}
+		return writeSkillOwners(state, global, owners)
+	})
+	return out, err
+}
+
+func removeOwnedLink(target, assets, owner string, owners map[string]skills.OwnerRecord) error {
+	directory, err := os.OpenRoot(filepath.Dir(target))
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	leaf := filepath.Base(target)
+	// Pin the target directory and refuse a substituted non-link entry.
+	link, err := directory.Readlink(leaf)
+	if err != nil {
+		return err
+	}
+	holder, _, err := ownedTargetHolder(assets, target, owners)
+	if err != nil {
+		return err
+	}
+	fresh, err := directory.Readlink(leaf)
+	if err != nil {
+		return err
+	}
+	if holder != owner || fresh != link {
+		return fmt.Errorf("Skill target changed before removal: %s", target)
+	}
+	return directory.Remove(leaf)
+}

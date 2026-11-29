@@ -1091,8 +1091,23 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     with the main-derived Rust and nativecompat Go binaries. It compares
     exact stamps and ordered roots, owner fallback, no-follow behavior,
     strict input and the live and changed-marker states on a private socket.
-    Coordinate `skills.install` and `skills.remove` with the installer
-    owner for consent, receipts and publication.
+    `skills.install` and `skills.remove` follow native `api/skills.rs`
+    and `skill_installation/owned.rs`. Consent gates the installer before
+    identity storage or filesystem effects. The installer stages bounded
+    content-addressed files, then commits owner intent before link publication.
+    The inventory reads the same owner ledger. Force backs up unmanaged
+    entries without following their links. Removal checks exact ownership and
+    keeps changed targets. Neither operation edits provider settings.
+    The three unchanged `test/native/api.test.ts` cases in the parity
+    manifest cover consent, conflicts, force backups and selected removal.
+    Run `go/internal/adapters/api/testdata/native_owned_skills_wire.py`
+    with the main-derived Rust and nativecompat Go binaries to match four
+    private publication roots, exact ledger bytes, content digests, replay
+    and removal. The fixture checks that settings and identity storage stay
+    untouched.
+    `TestOwnedSkillForceBacksUpTheLinkAndRemovalKeepsChangedEntries`
+    also pins a foreign link, a changed source and a linked ledger in a
+    private provider home.
   - **Terminal and command API.** `pane.screen` now reads the exact verified
     live pane. Native `api/pane.rs` resource, UTF-8 cap and absent-binding
     assertions map to `TestOpsPaneScreenMatchesContract` and

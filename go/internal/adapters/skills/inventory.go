@@ -225,7 +225,7 @@ func readInventoryEntry(candidate inventoryCandidate) (inventoryEntry, bool) {
 	if name == "" {
 		name = candidate.name
 	}
-	if !validInventoryName(name) {
+	if !ValidOwnedName(name) {
 		return inventoryEntry{}, false
 	}
 	if candidate.source.Plugin != "" {
@@ -253,7 +253,8 @@ func inventoryField(text, prefix string) string {
 	return ""
 }
 
-func validInventoryName(name string) bool {
+// ValidOwnedName accepts one native skill name.
+func ValidOwnedName(name string) bool {
 	return len(name) > 0 && len(name) <= 64 && name[0] != '-' &&
 		strings.IndexFunc(name, func(r rune) bool { return !('a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '-') }) == -1
 }

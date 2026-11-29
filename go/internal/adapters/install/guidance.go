@@ -113,59 +113,66 @@ func publishGuidance(root home.Root, selected []guidanceTarget, force bool) (rep
 		selection.directory = targetDir
 		directories = append(directories, checkedGuidanceTarget{guidanceTarget: selection, actual: actualDir})
 	}
+	err = withSkillInstallLock(global, func(state *os.Root, stateDir *os.File) error {
+		intent, err := readGuideIntent(stateDir)
+		if err != nil {
+			return err
+		}
+		generation, err := skills.Install(home.Root{Dir: global})
+		if err != nil {
+			return err
+		}
+		intent, err = retireFormerGuidance(state, home.Root{Dir: global}, source, generation, intent, directories, &report)
+		if err != nil {
+			return err
+		}
+		if err := rememberGuideIntent(state, intent, targets); err != nil {
+			return err
+		}
+		for _, directory := range directories {
+			if err := publishGuidanceDirectory(&report, directory, generation, source, names, force); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return report, err
+}
+
+func withSkillInstallLock(global string, work func(*os.Root, *os.File) error) (err error) {
 	if err := os.MkdirAll(global, 0700); err != nil {
-		return report, err
+		return err
 	}
 	state, err := os.OpenRoot(global)
 	if err != nil {
-		return report, err
+		return err
 	}
 	defer state.Close()
 	stateDir, err := state.Open(".")
 	if err != nil {
-		return report, err
+		return err
 	}
 	defer stateDir.Close()
 	lock, err := sys.OpenEntryNoFollow(stateDir, "skill-install.lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return report, err
+		return err
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
 	info, err := lock.Stat()
 	if err != nil {
-		return report, err
+		return err
 	}
 	if !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) {
-		return report, errors.New("Invalid skill installation lock.")
+		return errors.New("Invalid skill installation lock.")
 	}
 	locked, err := sys.TryLockExclusive(lock)
 	if err != nil {
-		return report, err
+		return err
 	}
 	if !locked {
-		return report, errors.New("Cannot acquire the skill installation lock: another installation is active.")
+		return errors.New("Cannot acquire the skill installation lock: another installation is active.")
 	}
-	intent, err := readGuideIntent(stateDir)
-	if err != nil {
-		return report, err
-	}
-	generation, err := skills.Install(home.Root{Dir: global})
-	if err != nil {
-		return report, err
-	}
-	intent, err = retireFormerGuidance(state, home.Root{Dir: global}, source, generation, intent, directories, &report)
-	if err != nil {
-		return report, err
-	}
-	if err := rememberGuideIntent(state, intent, targets); err != nil {
-		return report, err
-	}
-	for _, directory := range directories {
-		if err := publishGuidanceDirectory(&report, directory, generation, source, names, force); err != nil {
-			return report, err
-		}
-	}
-	return report, nil
+	return work(state, stateDir)
 }
 
 func publishGuidanceDirectory(report *GuidanceReport, directory checkedGuidanceTarget, generation, sourceRoot string, names []string, force bool) error {
@@ -288,6 +295,10 @@ func writeGuideIntent(state *os.Root, existing, retained []string) error {
 	if err != nil || len(body) > intentLimit || len(retained) > targetLimit {
 		return invalidIntent
 	}
+	return replaceSkillRecord(state, intentName, body)
+}
+
+func replaceSkillRecord(state *os.Root, name string, body []byte) error {
 	stage := ".tmt-install-" + rand.Text()
 	file, err := state.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -298,7 +309,7 @@ func writeGuideIntent(state *os.Root, existing, retained []string) error {
 	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
 		return err
 	}
-	return state.Rename(stage, intentName)
+	return state.Rename(stage, name)
 }
 
 func publishGuide(directory *os.Root, name, source string, replaceDirectory bool) (bool, error) {
