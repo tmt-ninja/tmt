@@ -69,6 +69,7 @@ type BindingRepo interface {
 	ObserveCodexHook(CodexHookObservation) (bool, error)
 	ReadPiHookTarget(core.EndpointKey) (*PiHookTarget, error)
 	ObservePiHook(PiHookObservation) (bool, error)
+	ObservePiActivity(PiActivityObservation) (bool, error)
 }
 
 // DigestPromptObservation is an exact prompt observed by an admitted provider hook.
@@ -140,6 +141,31 @@ type PiHookObservation struct {
 	// IncumbentEvidence applies to Expected.Session.Runtime, with zero meaning unproved.
 	IncumbentEvidence PiIncumbentEvidence
 	ObservedAtMs      uint64
+}
+
+// PiActivityKind describes a decoded Pi UI prompt lifecycle event.
+type PiActivityKind string
+
+const (
+	PiActivityInputPrompt  PiActivityKind = "input-prompt"
+	PiActivityToolFinished PiActivityKind = "tool-finished"
+	PiActivityTurnEnded    PiActivityKind = "turn-ended"
+)
+
+func (k PiActivityKind) Valid() bool {
+	return k == PiActivityInputPrompt || k == PiActivityToolFinished || k == PiActivityTurnEnded
+}
+
+// PiActivityObservation carries exact verified process evidence for an admitted Pi session.
+type PiActivityObservation struct {
+	Expected               core.Binding
+	PreferencesFingerprint string
+	Owner                  *core.ProcessIncarnation
+	Runtime                core.ProcessIncarnation
+	Session, Model         string
+	Kind                   PiActivityKind
+	InitialPrompt          bool
+	ObservedAtMs           uint64
 }
 
 type RequestRepo interface {

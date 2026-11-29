@@ -31,6 +31,10 @@ use tmt_core::binding::session::{
     },
 };
 fn main() {
+    if std::env::args().nth(2).as_deref() == Some("activity") {
+        activity_rows();
+        return;
+    }
     if std::env::args().nth(2).as_deref() == Some("managed") {
         managed_rows();
         return;
@@ -326,5 +330,68 @@ fn replacement_rows() {
             .unwrap();
         assert!(closed >= 9000);
         storage.close().unwrap();
+    }
+}
+
+fn activity_rows() {
+    use tmt_adapters::runtime::driver_state::after_activity;
+    use tmt_core::binding::session::{
+        DriverState, ProviderSessionId,
+        activity::{Event, EventKind},
+    };
+    let session = ProviderSessionId::new("pi-one").unwrap();
+    let process = ProcessIncarnation::new(120, "pi-runtime").unwrap();
+    let initial = DriverState::new(
+        6,
+        r#"{"model":"fixture/start","noStartupIdle":{"session":"pi-one","pid":120,"start":"pi-runtime"}}"#,
+    ).unwrap();
+    let observe = |previous: &DriverState, kind, model, now| {
+        after_activity(
+            Some(previous),
+            &session,
+            &process,
+            &Event { kind, turn: None },
+            model,
+            now,
+        )
+    };
+    assert!(
+        observe(
+            &initial,
+            EventKind::InputPrompt { initial: false },
+            None,
+            11000
+        )
+        .is_none()
+    );
+    assert!(observe(&initial, EventKind::TurnEnded, None, 11000).is_none());
+    let waiting = observe(
+        &initial,
+        EventKind::InputPrompt { initial: true },
+        Some("fixture/wait"),
+        12000,
+    )
+    .unwrap();
+    assert!(
+        observe(
+            &waiting,
+            EventKind::InputPrompt { initial: true },
+            None,
+            12100
+        )
+        .is_none()
+    );
+    assert!(observe(&waiting, EventKind::ToolFinished, None, 11999).is_none());
+    let idle = observe(&waiting, EventKind::TurnEnded, None, 13000).unwrap();
+    let working = observe(
+        &waiting,
+        EventKind::ToolFinished,
+        Some("fixture/tool"),
+        14000,
+    )
+    .unwrap();
+    assert!(observe(&idle, EventKind::ToolFinished, None, 15000).is_none());
+    for state in [waiting, idle, working] {
+        println!("{} {}", state.version(), state.document());
     }
 }

@@ -272,7 +272,7 @@ func codexCompactedDocument(document map[string]json.RawMessage, previous *decod
 		delete(document, "observed")
 	}
 	if document["consumption"] != nil {
-		encoded, err := fitCompactionConsumption(document)
+		encoded, err := fitDriverConsumption(document, encodeDriverState)
 		if !errors.Is(err, errOversizedDriverState) {
 			return encoded, 4, err
 		}
@@ -286,8 +286,8 @@ func codexCompactedDocument(document map[string]json.RawMessage, previous *decod
 	return encoded, version, err
 }
 
-func fitCompactionConsumption(document map[string]json.RawMessage) (string, error) {
-	encoded, err := encodeDriverState(document)
+func fitDriverConsumption(document map[string]json.RawMessage, encode func(map[string]json.RawMessage) (string, error)) (string, error) {
+	encoded, err := encode(document)
 	if !errors.Is(err, errOversizedDriverState) {
 		return encoded, err
 	}
@@ -314,7 +314,7 @@ func fitCompactionConsumption(document map[string]json.RawMessage) (string, erro
 			return "", err
 		}
 		document["consumption"] = raw
-		encoded, err = encodeDriverState(document)
+		encoded, err = encode(document)
 		if !errors.Is(err, errOversizedDriverState) {
 			return encoded, err
 		}

@@ -650,7 +650,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     scratch root containing empty `gone` and `alive-ended` subdirectories,
     and the `replacement` argument.
 - [ ] GO1-48: Pi prompt, model and turn activity writes.
-  - Handoff. The decoder already exposes Pi prompt and activity kinds. Agree the exact current-session and turn contract before adding the activity writer.
+  - Handoff. Storage writes exact admitted UI activity. Go-2 wires UI prompt events. Agree and port the separate before-agent prompt and capture start, including native passthrough and Digest bookkeeping.
+  - Native `Activity::observe`, `driver_state::after_activity`, and the
+    `observe_activity_event` waiting guard map to
+    `TestPiUIActivityMatchesNativeState` and `TestPiUIActivityRefusalsAreReadOnly`.
+    Run the native Pi peer with a scratch path and the `activity` argument
+    to regenerate `pi_activity_native_rows.txt`.
 - [ ] GO1-49: Pi final capture and continuation handoff.
   - Handoff. Pi final decoding is in. Connect admitted turn evidence to capture and post-commit handoff after the GO1-48 activity writer.
 
