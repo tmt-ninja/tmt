@@ -172,6 +172,18 @@ func TestWorkspaceBuiltinPublicationProtectsMissingMembersAndAddsNewOnes(t *test
 	if err != nil || encodeErr != nil || !next.entry.Protected || next.entry.Shrink || !bytes.Equal(next.bytes, want) {
 		t.Fatalf("new member did not join protected baseline: %s, %v, %v", next.bytes, err, encodeErr)
 	}
+	if forgot, err := ForgetBuiltinMember(t.Context(), root, "c", 5); err != nil || !forgot {
+		t.Fatalf("forget stopped member: %v, %v", forgot, err)
+	}
+	reduced, err := AcquireBuiltin(root, "")
+	want, encodeErr = EncodeBuiltin(build(5, "a", "b", "d"))
+	if err != nil || encodeErr != nil || !reduced.entry.Protected || reduced.entry.Shrink || !bytes.Equal(reduced.bytes, want) {
+		t.Fatalf("intentional stop did not advance protected baseline: %s, %v, %v", reduced.bytes, err, encodeErr)
+	}
+	if forgot, err := ForgetBuiltinMember(t.Context(), root, "c", 6); err != nil || forgot {
+		t.Fatalf("repeated forget = %v, %v", forgot, err)
+	}
+
 }
 
 func TestWorkspaceBuiltinEventChecksPolicyAndPrivateStoreBeforeCapture(t *testing.T) {

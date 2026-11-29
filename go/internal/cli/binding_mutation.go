@@ -559,7 +559,21 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 			}
 		}
 	}
-	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
+	if err := b.retireIdentity(ctx, identity, binding, active); err != nil {
+		return bindingRejected(err)
+	}
+	return bindingReport{document: struct {
+		Removed  bool             `json:"removed"`
+		Identity identityDocument `json:"identity"`
+	}{true, identityJSON(&identity)}, render: func(w io.Writer) error {
+		return success(w, fmt.Sprintf("Removed identity '%s'; exchanges are retained", identity.Name))
+	}}
+}
+
+// retireIdentity uses the same exact binding writer for CLI removal and an
+// API removal whose host and recorded process have already been checked.
+func (b bindingCLI) retireIdentity(ctx context.Context, identity core.Identity, binding *core.Binding, active bool) error {
+	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
 		changed, err := tx.Identities().Retire(identity, binding, true, b.now())
 		if err != nil {
 			return err
@@ -570,19 +584,14 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		return nil
 	})
 	if err != nil {
-		return bindingRejected(err)
+		return err
 	}
 	if active {
 		if _, err := b.clearMarker(ctx, *binding, identity); err != nil {
 			return bindingFailure("CLEANUP_ERROR", "Could not clean up command resources. Effects may already have occurred.", 1)
 		}
 	}
-	return bindingReport{document: struct {
-		Removed  bool             `json:"removed"`
-		Identity identityDocument `json:"identity"`
-	}{true, identityJSON(&identity)}, render: func(w io.Writer) error {
-		return success(w, fmt.Sprintf("Removed identity '%s'; exchanges are retained", identity.Name))
-	}}
+	return nil
 }
 
 func (b bindingCLI) checkRemovable(ctx context.Context, identity core.Identity, binding core.Binding) *output.Failure {

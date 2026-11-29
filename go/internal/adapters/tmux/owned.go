@@ -161,3 +161,20 @@ func (c Client) paneAbsent(ctx context.Context, binding core.Binding) bool {
 	}
 	return true
 }
+
+// PaneHasLaunchOrigin reads only the exact marked pane's launch origin. An
+// empty result on a verified pane proves it was not marked as opened by TMT.
+func (c Client) PaneHasLaunchOrigin(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	doc, _, err := c.bindingDocument(ctx, binding, identity)
+	if err != nil {
+		return false, err
+	}
+	if doc == nil {
+		return false, errors.New("pane ownership could not be verified")
+	}
+	recorded, err := c.run(ctx, binding.Server.Socket, 1024, nil,
+		"show-options", "-q", "-p", "-t", binding.PaneID, "-v", openedOption)
+	return strings.TrimSpace(recorded) != "", err
+}

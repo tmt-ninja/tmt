@@ -10,10 +10,13 @@ import (
 	"math"
 	"reflect"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/verifiedstop"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -87,50 +90,100 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 	if identity == nil {
 		return identityMissing(selector)
 	}
+	return app.stopBoundIdentity(ctx, inv.has("close"), *identity, binding, nil)
+}
+
+type stopAPIFence struct {
+	resume    core.ResumeSnapshot
+	signalled bool
+	evidence  func(context.Context) core.BindingEvidence
+	root      home.Root
+}
+
+func (app application) stopBoundIdentity(ctx context.Context, closePane bool, identity core.Identity,
+	binding *core.Binding, fence *stopAPIFence,
+) output.Report {
 	stopped := stopReport{Identity: stopIdentity{ID: identity.ID, Name: identity.Name}, Outcome: "not_running"}
 	if binding == nil || binding.Session.Runtime == nil {
-		return app.finishStop(ctx, inv.has("close"), stopped, *identity, binding)
+		return app.finishStop(ctx, closePane, stopped, identity, binding)
 	}
-	if binding.Session.RuntimeState == "ended" {
+	if binding.Session.RuntimeState == "ended" && fence == nil {
 		stopped.Outcome = "already_ended"
-		return app.finishStop(ctx, inv.has("close"), stopped, *identity, binding)
+		return app.finishStop(ctx, closePane, stopped, identity, binding)
 	}
-	if binding.Server.Host != "tmux" || app.tmux == nil || binding.Session.LaunchOwner == nil ||
-		binding.PanePID > math.MaxInt32 || binding.Session.Runtime.PID > math.MaxInt32 {
+	if binding.PanePID > math.MaxInt32 || binding.Session.Runtime.PID > math.MaxInt32 {
 		return stopRefused()
 	}
-	client, err := app.tmux()
-	if err != nil {
-		return stopRefused()
+	var client tmux.Client
+	var err error
+	observer := runtime.Observer{Process: process.Runner{}}
+	if fence == nil {
+		if binding.Server.Host != "tmux" || app.tmux == nil || binding.Session.LaunchOwner == nil {
+			return stopRefused()
+		}
+		client, err = app.tmux()
+		if err != nil {
+			return stopRefused()
+		}
+		observer.Process = client.Process
 	}
-	observer := runtime.Observer{Process: client.Process}
 	expected := runtime.Incarnation{PID: int(binding.Session.Runtime.PID), Start: binding.Session.Runtime.StartIdentity}
 	visible, err := observer.Observe(ctx, expected.PID)
 	if err != nil {
 		return bindingFailure("PROCESS_ERROR", "Could not observe the recorded agent.", 1)
 	}
 	if visible.Match(expected) == runtime.Gone {
+		if fence != nil {
+			stopped.Outcome = "already_ended"
+			return app.finishAPIStop(ctx, closePane, stopped, identity, *binding, fence)
+		}
 		if err := settleForeground(ctx, app.store, *binding, ""); err != nil {
 			return bindingFailure("IDENTITY_ERROR", "Could not mark the recorded agent ended.", 1)
 		}
 		stopped.Outcome = "already_ended"
-		return app.finishStop(ctx, inv.has("close"), stopped, *identity, binding)
+		return app.finishStop(ctx, closePane, stopped, identity, binding)
 	}
-	if visible.Match(expected) != runtime.Alive || expected.PID == int(binding.PanePID) {
+	if visible.Match(expected) != runtime.Alive {
+		if fence != nil {
+			return bindingFailure("RUNTIME_CONFLICT", "The old agent is suspended or its process could not be verified.", 1)
+		}
 		return stopRefused()
+	}
+	if expected.PID == int(binding.PanePID) {
+		if fence != nil {
+			return bindingFailure("RUNTIME_CONFLICT", "The agent is the pane process; stopping it would close the pane.", 1)
+		}
+		return stopRefused()
+	}
+	if fence != nil && fence.evidence(ctx) != core.BindingActive {
+		return bindingFailure("RUNTIME_CONFLICT", "The old agent is alive but its pane ownership is no longer verified.", 1)
 	}
 
 	stopper := verifiedstop.Stopper{Observer: observer}
 	ref := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	prove := func(ctx context.Context) (runtime.Incarnation, error) {
+		if fence != nil {
+			saved := fence.resume.Selected
+			if fence.evidence(ctx) != core.BindingActive ||
+				saved.Driver == core.DriverCodex && saved.Mode != "embedded" {
+				return runtime.Incarnation{}, nil
+			}
+			return observer.MainInPane(ctx, expected.PID, int(binding.PanePID), string(saved.Driver))
+		}
 		probe, err := client.ProbeBinding(ctx, ref)
 		if err != nil {
 			return runtime.Incarnation{}, err
 		}
-		provider, err := observer.ProveBoundMain(ctx, *identity, *binding, probe)
+		provider, err := observer.ProveBoundMain(ctx, identity, *binding, probe)
 		return provider.Incarnation, err
 	}
 	if main, err := prove(ctx); err != nil || main != expected {
+		if fence != nil {
+			saved := fence.resume.Selected
+			return bindingFailure("RESUME_UNSUPPORTED", fmt.Sprintf(
+				"The %s driver cannot prove a private main foreground for this %s runtime; shared/channel servers are not stopped.",
+				saved.Driver, saved.Mode), 1)
+		}
 		return stopRefused()
 	}
 
@@ -138,6 +191,15 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 	// Wait only after releasing SQLite's writer so the owner can settle.
 	var pending verifiedstop.Pending
 	err = app.store.Write(ctx, func(tx ports.StoreTx) error {
+		if fence != nil {
+			recorded, err := tx.Bindings().ReadResume(identity.ID)
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(recorded, &fence.resume) {
+				return bindingFailure("IDENTITY_CONFLICT", "The member's saved identity, binding or session changed before the stop.", 5)
+			}
+		}
 		fresh, err := tx.Bindings().FindByIdentity(identity.ID)
 		if err != nil {
 			return err
@@ -155,6 +217,9 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 			}
 		}
 		pending, err = stopper.Request(ctx, expected, int(binding.PanePID), prove)
+		if fence != nil {
+			fence.signalled = pending.Signalled()
+		}
 		return err
 	})
 	if err != nil {
@@ -167,14 +232,65 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 	if err := pending.Wait(ctx); err != nil {
 		return stopTransportFailure(err)
 	}
-	if err := settleForeground(ctx, app.store, *binding, ""); err != nil {
-		return bindingFailure("IDENTITY_ERROR", "Could not mark the recorded agent ended; it may have already stopped.", 1)
+	if fence == nil || binding.Session.LaunchOwner != nil {
+		if err := settleForeground(ctx, app.store, *binding, ""); err != nil {
+			return bindingFailure("IDENTITY_ERROR", "Could not mark the recorded agent ended; it may have already stopped.", 1)
+		}
 	}
 	stopped.Outcome = "already_ended"
 	if pending.Signalled() {
 		stopped.Outcome = "stopped"
 	}
-	return app.finishStop(ctx, inv.has("close"), stopped, *identity, binding)
+	if fence != nil {
+		return app.finishAPIStop(ctx, closePane, stopped, identity, *binding, fence)
+	}
+	return app.finishStop(ctx, closePane, stopped, identity, binding)
+}
+
+func (app application) finishAPIStop(ctx context.Context, closePane bool, stopped stopReport,
+	identity core.Identity, binding core.Binding, fence *stopAPIFence,
+) output.Report {
+	if binding.Server.Host == "pty" {
+		_, _ = workspace.ForgetBuiltinMember(ctx, fence.root, identity.ID, uint64(wallClock{}.NowMs()))
+	}
+	if !closePane {
+		return stopped
+	}
+	if fence.evidence(ctx) == core.BindingEndpointLost {
+		stopped.Pane = "gone"
+		return stopped
+	}
+	if binding.Server.Host == "pty" {
+		expected := endedCloseBinding(binding)
+		err := app.store.Write(ctx, func(tx ports.StoreTx) error {
+			allowed, err := tx.Bindings().CanClosePane(expected, uint64(wallClock{}.NowMs()))
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return pty.ErrTerminalUnverified
+			}
+			return pty.CloseVerifiedMember(ctx, fence.root, identity, expected)
+		})
+		if err == nil {
+			stopped.Pane = "closed"
+			return stopped
+		}
+	}
+	reason := "its host cannot say whether TMT opened that pane"
+	if binding.Server.Host == "tmux" && app.tmux != nil {
+		if client, err := app.tmux(); err == nil {
+			if opened, err := client.PaneHasLaunchOrigin(ctx, binding, identity); err == nil && !opened {
+				reason = "TMT did not open that pane"
+			} else if err == nil && binding.Session.LaunchOwner != nil {
+				return app.finishStop(ctx, true, stopped, identity, &binding)
+			}
+		}
+	} else if binding.Server.Host != "pty" {
+		reason = "its host cannot close a pane"
+	}
+	return bindingFailure("PANE_NOT_CLOSED", fmt.Sprintf(
+		"%s's agent was stopped, but its pane was left open: %s. Close the pane yourself if you no longer need it.", identity.Name, reason), 1)
 }
 
 func (app application) finishStop(ctx context.Context, closePane bool, stopped stopReport, identity core.Identity, binding *core.Binding) output.Report {
@@ -194,15 +310,7 @@ func (app application) finishStop(ctx context.Context, closePane bool, stopped s
 	if app.tmux == nil || binding.Server.Host != "tmux" {
 		return kept("its host cannot close a pane")
 	}
-	// EndLaunch changes these three fields. Use the exact settled projection
-	// when the binding was originally read before stopping the agent.
-	expected := *binding
-	if expected.Session.RuntimeState == "running" {
-		ended := "ended"
-		expected.Session.RuntimeState = ended
-		expected.Session.LastTransition = &ended
-		expected.Session.PlainProgram = nil
-	}
+	expected := endedCloseBinding(*binding)
 	var allowed bool
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
@@ -231,6 +339,19 @@ func (app application) finishStop(ctx context.Context, closePane bool, stopped s
 		return kept("its host cannot say whether " + flavor.Binary + " opened that pane")
 	}
 	return stopped
+}
+
+func endedCloseBinding(binding core.Binding) core.Binding {
+	// EndLaunch changes these three fields. Use the exact settled projection
+	// when the binding was originally read before stopping the agent.
+	expected := binding
+	if expected.Session.RuntimeState == "running" {
+		ended := "ended"
+		expected.Session.RuntimeState = ended
+		expected.Session.LastTransition = &ended
+		expected.Session.PlainProgram = nil
+	}
+	return expected
 }
 
 func stopRefused() *output.Failure {

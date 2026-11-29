@@ -37,6 +37,7 @@ type Fault struct {
 	Message   string             `json:"message"`
 	Supported *versionRange      `json:"supported,omitempty"`
 	Current   map[string]*string `json:"current,omitempty"`
+	Signalled *bool              `json:"signalled,omitempty"`
 }
 
 func (f *Fault) Error() string { return f.Message }
@@ -110,6 +111,7 @@ type Server struct {
 	ResolveUserName  func() (string, error)
 	DispatchDelivery DispatchDelivery
 	SendNow          SendNowExecution
+	IdentityAction   IdentityActionExecution
 }
 
 type requestSession struct {
@@ -120,13 +122,14 @@ type requestSession struct {
 	resolveUserName  func() (string, error)
 	dispatchDelivery DispatchDelivery
 	sendNow          SendNowExecution
+	identityAction   IdentityActionExecution
 	commandRun       opsCommandSession
 	lifecycle        *exthooks.Collector
 }
 
 func (s Server) newRequestSession() requestSession {
 	return requestSession{root: s.Root, executeJob: s.ExecuteJob, captureWorkspace: s.CaptureWorkspace,
-		resolveUserName: s.ResolveUserName, dispatchDelivery: s.DispatchDelivery, sendNow: s.SendNow, lifecycle: exthooks.NewCollector(s.Root, process.Runner{})}
+		resolveUserName: s.ResolveUserName, dispatchDelivery: s.DispatchDelivery, sendNow: s.SendNow, identityAction: s.IdentityAction, lifecycle: exthooks.NewCollector(s.Root, process.Runner{})}
 }
 
 func (s *requestSession) close() error {
@@ -229,6 +232,12 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 
 	var value any
 	switch request.Operation {
+	case opsIdentityStop, opsIdentityRemove:
+		result, fault := s.respondIdentityAction(ctx, request)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case opsIdentitiesStatus:
 		result, fault := s.respondIdentitiesStatus(ctx, request, now)
 		if fault != nil {
@@ -603,7 +612,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsRoomsWrite, opsRoomsRetire, opsIdentityMetadataApply, opsIdentityRename, opsIdentitiesStatus, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsRoomsWrite, opsRoomsRetire, opsIdentityMetadataApply, opsIdentityRename, opsIdentitiesStatus, opsIdentityStop, opsIdentityRemove, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 

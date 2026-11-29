@@ -991,7 +991,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     with the main-derived Rust and nativecompat Go binaries to compare
     live waiting, marker drift, stale status, retired and missing UUIDs
     and unchanged change cursors on a private socket.
-    Next: guarded `identity.stop` and `identity.remove`.
+    `identity.stop` and `identity.remove` select the exact active UUID
+    and previewed name before any host operation. They share the CLI
+    one-TERM path and exact retirement writer. Stop rechecks remembered
+    coordinates and host evidence at the writer and preserves the native
+    signalled flag on refusals. An intentional built-in stop advances an
+    existing protected recovery baseline. Run
+    `go/internal/adapters/api/testdata/native_identity_action_wire.py`
+    with the main-derived Rust and nativecompat Go binaries. It checks
+    refusal before effects, exactly one private TERM, kept-pane rendering,
+    stale previews, shared-runtime refusal and removal replay.
+    Auxiliary terminal cleanup and the resulting `terminalsLeft` in
+    stop/remove depend on the unported auxiliary supervisor below.
     The `identityHooks.register`, `identityHooks.pending`,
     `identityHooks.attempt` and `identityHooks.ack` retirement lifecycle
     operations are missing for the Ops cron companion.

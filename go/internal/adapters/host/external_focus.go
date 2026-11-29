@@ -241,11 +241,8 @@ func (d *externalDriver) observePanes(ctx context.Context, server core.ServerEvi
 func ObserveExternalCommandDirectory(ctx context.Context, root home.Root, runner ports.Process,
 	identity core.Identity, binding core.Binding,
 ) (cwd, start string, err error) {
-	if !validFocusServer(binding.Server) {
-		return "", "", nil
-	}
-	driver, _, err := externalDriverFor(ctx, root, runner, binding.Server.Host)
-	if err != nil || driver == nil || !driver.supports(driverprotocol.OpSnapshot) || !driver.grammar.IsPaneID(binding.PaneID) {
+	driver, err := externalBindingDriver(ctx, root, runner, binding, driverprotocol.OpSnapshot)
+	if err != nil {
 		return "", "", err
 	}
 	probe, err := driver.observePanesWithDirectory(ctx, binding.Server, []string{binding.PaneID}, &cwd)
@@ -257,6 +254,40 @@ func ObserveExternalCommandDirectory(ctx context.Context, root home.Root, runner
 		return "", "", nil
 	}
 	return cwd, *pane.Incarnation, nil
+}
+
+// ProbeExternalBinding reads one exact pane from an approved host driver.
+func ProbeExternalBinding(ctx context.Context, root home.Root, runner ports.Process, binding core.Binding) (core.EndpointProbe, error) {
+	driver, err := externalBindingDriver(ctx, root, runner, binding, driverprotocol.OpSnapshot)
+	if err != nil {
+		return core.EndpointProbe{}, err
+	}
+	return driver.observePanes(ctx, binding.Server, []string{binding.PaneID})
+}
+
+// ClearExternalBinding retires only the recorded marker via the host CAS.
+func ClearExternalBinding(ctx context.Context, root home.Root, runner ports.Process, binding core.Binding) error {
+	driver, err := externalBindingDriver(ctx, root, runner, binding, driverprotocol.OpClear)
+	if err != nil {
+		return err
+	}
+	_, err = callExternalDriver[driverprotocol.ClearRequest, driverprotocol.ClearResponse](ctx, driver,
+		driverprotocol.ClearRequest{Socket: binding.Server.Socket, PaneID: binding.PaneID, BindingID: string(binding.ID)})
+	return err
+}
+
+func externalBindingDriver(ctx context.Context, root home.Root, runner ports.Process, binding core.Binding, op driverprotocol.Op) (*externalDriver, error) {
+	if !validFocusServer(binding.Server) {
+		return nil, ErrDriverUnavailable
+	}
+	driver, _, err := externalDriverFor(ctx, root, runner, binding.Server.Host)
+	if err != nil {
+		return nil, err
+	}
+	if driver == nil || !driver.supports(op) || !driver.grammar.IsPaneID(binding.PaneID) {
+		return nil, ErrDriverUnavailable
+	}
+	return driver, nil
 }
 
 func (d *externalDriver) observePanesWithDirectory(ctx context.Context, server core.ServerEvidence, panes []string, cwd *string) (core.EndpointProbe, error) {

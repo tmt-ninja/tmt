@@ -50,6 +50,7 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 		ResolveUserName:  configuredUserNameResolver(root),
 		DispatchDelivery: app.apiDispatchDelivery(root),
 		SendNow:          app.apiSendNow(root),
+		IdentityAction:   app.apiIdentityAction(root),
 	}
 	if app.stdin == nil {
 		fmt.Fprintln(stderr, "error: api requires stdin")

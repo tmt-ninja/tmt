@@ -64,3 +64,28 @@ func ResumeTerminal(ctx context.Context, root home.Root, identity core.Identity,
 		return nil
 	})
 }
+
+// CloseVerifiedMember asks an authenticated, ended member supervisor to close.
+// This control has no authority to stop a running or suspended program.
+func CloseVerifiedMember(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) error {
+	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	member, state, err := openTerminalState(ctx, root, identity, binding, false)
+	if err != nil {
+		return err
+	}
+	defer member.Close()
+	if state.Ended == nil && !state.Shell {
+		return ErrTerminalUnverified
+	}
+	return member.withDeadline(ctx, func() error {
+		reply, err := member.control(ptyprotocol.Control{Tag: ptyprotocol.ControlClose})
+		if err != nil {
+			return err
+		}
+		if reply.Tag != ptyprotocol.ReplyApplied || !reply.Applied {
+			return errTerminalProtocol
+		}
+		return nil
+	})
+}

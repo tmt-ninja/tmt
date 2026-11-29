@@ -8,8 +8,10 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -51,6 +53,62 @@ func publishBuiltinEvent(ctx context.Context, root home.Root, capture func(conte
 		return false, err
 	}
 	return store.commitBuiltin(snapshot, latest, baseline, catalogue)
+}
+
+// ForgetBuiltinMember advances the existing protected baseline after an
+// intentional stop. It never initializes a workspace capture store.
+func ForgetBuiltinMember(ctx context.Context, root home.Root, id core.IdentityID, nowMs uint64) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	retry := time.NewTicker(25 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		store, err := openPublicationKey(root, builtinStoreKey)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return false, nil
+		case errors.Is(err, ErrSnapshotBusy):
+			select {
+			case <-retry.C:
+				continue
+			case <-ctx.Done():
+				return false, ctx.Err()
+			}
+		case err != nil:
+			return false, err
+		default:
+			defer store.close()
+			return store.forgetBuiltinMember(id, nowMs)
+		}
+	}
+}
+
+func (s *publicationStore) forgetBuiltinMember(id core.IdentityID, nowMs uint64) (bool, error) {
+	_, baseline, catalogue, err := s.builtinPrevious()
+	if err != nil || catalogue == nil || catalogue.Protected == nil || baseline == nil {
+		return false, err
+	}
+	snapshot := baseline.snapshot
+	members := slices.DeleteFunc(slices.Clone(snapshot.Members), func(member BuiltinMember) bool {
+		return member.Identity.ID == string(id)
+	})
+	if len(members) == len(snapshot.Members) {
+		return false, nil
+	}
+	snapshot.Members, snapshot.CapturedAtMs = members, nowMs
+	body, err := EncodeBuiltin(snapshot)
+	if err != nil {
+		return false, err
+	}
+	entry, err := s.retain(body, snapshot.CapturedAtMs, len(snapshot.Members), snapshot.agents())
+	if err != nil {
+		return false, err
+	}
+	catalogue.appendJudged(entry, false)
+	return s.commitGeneration(catalogue, body, func(name string) (string, error) {
+		document, err := readBuiltinDocument(s.directory, name)
+		return document.entry.Digest, err
+	})
 }
 
 func ensureBuiltinStore(root home.Root) error {
