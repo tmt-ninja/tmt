@@ -26,8 +26,8 @@ func (d Driver) LaunchCommand(launch ports.AgentLaunch) (ports.ProcessSpec, erro
 	if launch.Model != "" {
 		args = append(args, "--model", launch.Model)
 	}
-	// NOT PORTED (GO2-03): launch-only Gemini skill discovery has no
-	// qualified adapter; the native basic driver uses a global skill root.
+	// Gemini discovers skills from the shared user root. Launch keeps its
+	// provider environment and leaves skill publication to approved setup.
 	return drivers.Command(d.Name(), d.Executable, launch, append(args, launch.Extra...))
 }
 

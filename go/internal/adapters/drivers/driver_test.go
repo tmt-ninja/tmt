@@ -64,6 +64,42 @@ func TestPlainDriverLaunchArguments(t *testing.T) {
 	}
 }
 
+func TestGeminiLaunchPreservesSharedSkillDiscovery(t *testing.T) {
+	home, state := t.TempDir(), t.TempDir()
+	config := filepath.Join(home, ".gemini")
+	t.Setenv("HOME", home)
+	t.Setenv("GEMINI_CLI_HOME", config)
+	skills := filepath.Join(home, ".agents", "skills", "tmt")
+	if err := os.MkdirAll(skills, 0700); err != nil {
+		t.Fatal(err)
+	}
+	skill := filepath.Join(skills, "SKILL.md")
+	if err := os.WriteFile(skill, []byte("fixture skill\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(t.TempDir(), "fake-gemini")
+	if err := os.WriteFile(fake, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	command, err := (gemini.Driver{Executable: fake}).LaunchCommand(ports.AgentLaunch{
+		HomeDir: state, Dir: home, Extra: []string{"--", "fixture prompt"},
+	})
+	if err != nil || command.Path != fake || command.Dir != home ||
+		!slices.Equal(command.Args, []string{"--", "fixture prompt"}) ||
+		!slices.Contains(command.Env, "HOME="+home) || !slices.Contains(command.Env, "GEMINI_CLI_HOME="+config) {
+		t.Fatalf("Gemini launch changed skill discovery: argv=%q dir=%q, %v", command.Args, command.Dir, err)
+	}
+	if data, err := os.ReadFile(skill); err != nil || string(data) != "fixture skill\n" {
+		t.Fatalf("shared skill changed: %q, %v", data, err)
+	}
+	if _, err := os.Lstat(config); !os.IsNotExist(err) {
+		t.Fatalf("launch created provider files: %v", err)
+	}
+	if entries, err := os.ReadDir(state); err != nil || len(entries) != 0 {
+		t.Fatalf("launch wrote managed assets: %v, %v", entries, err)
+	}
+}
+
 func TestDriversRefuseAmbiguousManagedResume(t *testing.T) {
 	for _, d := range []ports.Driver{
 		claude.Driver{Executable: "/bin/sh"}, codex.Driver{Executable: "/bin/sh"}, gemini.Driver{Executable: "/bin/sh"},
