@@ -49,14 +49,7 @@ func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, ide
 	if err != nil || source == nil {
 		return nil, err
 	}
-	fields := usage.Document(target.State)
-	previous := usage.Previous(fields["consumption"])
-	contextUsage := latestUsageContext(source.Tail, observedAtMs)
-	var reading *usage.State
-	if contextUsage != nil || previous != nil {
-		reading = nextUsageCounter(source, previous, target.State != nil && previous == nil, observedAtMs)
-	}
-	next, counter := usage.Encode(fields, contextUsage, reading)
+	next, counter := sampleCodexUsage(source, target, observedAtMs)
 	alive, err = runtime.VerifyUsageProcesses(ctx, runner, target)
 	if err != nil || !alive {
 		return nil, err
@@ -83,4 +76,50 @@ func codexUsageConsented(root home.Root, paths providerPaths) bool {
 		return false
 	}
 	return usage.SettingsAllowed(root, "codex", filepath.Join(paths.home, "hooks.json"))
+}
+
+// CollectQueuedUsage samples the exact admitted Stop path. Native queued
+// observation does not discover a session file when no path was supplied.
+func CollectQueuedUsage(ctx context.Context, root home.Root, target core.RuntimeUsageTarget, sourcePath *string,
+	observedAtMs uint64) (*core.RuntimeUsageObservation, error) {
+	if target.Driver != core.DriverCodex || target.Mode != core.ResumeRuntimeEmbedded && target.Mode != core.ResumeRuntimeShared ||
+		!filepath.IsAbs(root.Dir) || !runtime.QueuedUsageEligible(target, observedAtMs) {
+		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	paths, err := currentProviderPaths()
+	if err != nil || !codexUsageConsented(root, paths) {
+		return nil, nil
+	}
+	sessions := filepath.Join(paths.home, "sessions")
+	locator := usage.RelativeLocator(sessions, sourcePath)
+	result := &core.RuntimeUsageObservation{Expected: target, Locator: locator, ObservedAtMs: observedAtMs}
+	if locator == nil {
+		return result, nil
+	}
+	source, err := usage.ReadScopedSource(ctx, sessions, *locator)
+	if err != nil {
+		return nil, err
+	}
+	if source != nil {
+		result.NextState, result.Reading = sampleCodexUsage(source, target, observedAtMs)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func sampleCodexUsage(source *usage.Source, target core.RuntimeUsageTarget, observedAtMs uint64) (*core.ResumeDriverState, *core.ConsumptionReading) {
+	fields := usage.Document(target.State)
+	previous := usage.Previous(fields["consumption"])
+	contextUsage := latestUsageContext(source.Tail, observedAtMs)
+	var reading *usage.State
+	if contextUsage != nil || previous != nil {
+		reading = nextUsageCounter(source, previous, target.State != nil && previous == nil, observedAtMs)
+	}
+	return usage.Encode(fields, contextUsage, reading)
+
 }

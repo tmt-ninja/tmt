@@ -78,6 +78,49 @@ func CollectAppendedUsage(ctx context.Context, runner ports.Process, identity co
 	if err != nil || source == nil {
 		return nil, err
 	}
+	next, counter := appendedUsage(ctx, source, target, observedAtMs, input)
+	alive, err = VerifyUsageProcesses(ctx, runner, target)
+	if err != nil || !alive {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &core.RuntimeUsageObservation{
+		Expected: target, NextState: next, Reading: counter, Locator: &source.Locator, ObservedAtMs: observedAtMs,
+	}, nil
+}
+
+// QueuedUsageEligible checks the durable coordinates supplied by the worker's
+// exact Stop snapshot. Queued observation does not depend on a live process.
+func QueuedUsageEligible(target core.RuntimeUsageTarget, observedAtMs uint64) bool {
+	return target.Binding.ID != "" && target.Binding.IdentityID != "" && target.Fence != "" &&
+		target.Session != "" && observedAtMs != 0 && observedAtMs <= usage.MaxInteger
+}
+
+// CollectQueuedAppendedUsage shares the metadata scan without the live
+// sampler's endpoint checks. An admitted but unreadable source is a gap.
+func CollectQueuedAppendedUsage(ctx context.Context, target core.RuntimeUsageTarget, locator *string,
+	observedAtMs uint64, input AppendUsageInput) (*core.RuntimeUsageObservation, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	source, err := input.Read(ctx)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	result := &core.RuntimeUsageObservation{Expected: target, Locator: locator, ObservedAtMs: observedAtMs}
+	if err == nil && source != nil {
+		result.NextState, result.Reading = appendedUsage(ctx, source, target, observedAtMs, input)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func appendedUsage(ctx context.Context, source *usage.Source, target core.RuntimeUsageTarget, observedAtMs uint64,
+	input AppendUsageInput) (*core.ResumeDriverState, *core.ConsumptionReading) {
 	fields := usage.Document(target.State)
 	previous := usage.Previous(fields["consumption"])
 	contextReading := usage.LatestContext(source, observedAtMs, input.Context)
@@ -96,15 +139,6 @@ func CollectAppendedUsage(ctx context.Context, runner ports.Process, identity co
 		input.Adjust(&adjusted)
 		reading = &adjusted
 	}
-	next, counter := usage.Encode(fields, contextReading, reading)
-	alive, err = VerifyUsageProcesses(ctx, runner, target)
-	if err != nil || !alive {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return &core.RuntimeUsageObservation{
-		Expected: target, NextState: next, Reading: counter, Locator: &source.Locator, ObservedAtMs: observedAtMs,
-	}, nil
+	return usage.Encode(fields, contextReading, reading)
+
 }

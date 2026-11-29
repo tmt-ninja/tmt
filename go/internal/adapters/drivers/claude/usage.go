@@ -29,30 +29,65 @@ func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, ide
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	projects, consented := claudeUsageProjects(root)
+	if !consented {
+		return nil, nil
+	}
+	return runtime.CollectAppendedUsage(ctx, runner, identity, target, probe, observedAtMs, claudeUsageInput(projects, target.Locator))
+}
+
+// CollectQueuedUsage reads only the admitted Stop coordinate. It never falls
+// back to a live sampler locator or reads final text from the transcript.
+func CollectQueuedUsage(ctx context.Context, root home.Root, target core.RuntimeUsageTarget, sourcePath *string,
+	observedAtMs uint64) (*core.RuntimeUsageObservation, error) {
+	if target.Driver != core.DriverClaude || target.Mode != "default" || !filepath.IsAbs(root.Dir) ||
+		!runtime.QueuedUsageEligible(target, observedAtMs) {
+		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	projects, consented := claudeUsageProjects(root)
+	if !consented {
+		return nil, nil
+	}
+	locator := usage.RelativeLocator(projects, sourcePath)
+	return runtime.CollectQueuedAppendedUsage(ctx, target, locator, observedAtMs, claudeUsageInput(projects, locator))
+}
+
+func claudeUsageProjects(root home.Root) (string, bool) {
 	dir, err := os.Getwd()
 	if err != nil {
-		return nil, nil
+		return "", false
 	}
 	paths := digestLaunchSettings{dir: dir, env: os.Environ()}
 	config, err := paths.configRoot()
 	if err != nil {
-		return nil, nil
+		return "", false
 	}
 	hooks, err := paths.global(true)
 	if err != nil {
-		return nil, nil
+		return "", false
 	}
 	stops, err := hooks.groups("Stop")
 	if err != nil {
-		return nil, nil
+		return "", false
 	}
 	owned, err := claudeSetupOwnsEvent(stops, "")
 	if err != nil || !owned || !usage.SettingsAllowed(root, "claude", filepath.Join(config, "settings.json")) {
-		return nil, nil
+		return "", false
 	}
-	return runtime.CollectAppendedUsage(ctx, runner, identity, target, probe, observedAtMs, runtime.AppendUsageInput{
+	return filepath.Join(config, "projects"), true
+}
+
+func claudeUsageInput(projects string, locator *string) runtime.AppendUsageInput {
+
+	return runtime.AppendUsageInput{
 		Read: func(ctx context.Context) (*usage.Source, error) {
-			return usage.ReadScopedSource(ctx, filepath.Join(config, "projects"), *target.Locator)
+			if locator == nil {
+				return nil, nil
+			}
+			return usage.ReadScopedSource(ctx, projects, *locator)
 		},
 		Parse: claudeUsageMessage, Context: claudeUsageContext, TracksCacheWrite: true,
 		ScanBudget: func(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -61,7 +96,7 @@ func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, ide
 			}
 			return context.WithCancel(ctx)
 		},
-	})
+	}
 }
 
 type claudeUsageEvent struct {

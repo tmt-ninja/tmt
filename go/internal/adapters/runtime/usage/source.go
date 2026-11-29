@@ -67,6 +67,20 @@ func ValidLocator(name string) bool {
 		!strings.ContainsFunc(name, unicode.IsControl)
 }
 
+// RelativeLocator admits one native absolute hook coordinate lexically
+// beneath its provider root. Reading still needs the no-follow descriptor.
+func RelativeLocator(root string, sourcePath *string) *string {
+	if sourcePath == nil || !filepath.IsAbs(root) || !filepath.IsAbs(*sourcePath) ||
+		filepath.Clean(*sourcePath) != *sourcePath {
+		return nil
+	}
+	relative, err := filepath.Rel(root, *sourcePath)
+	if err != nil || !ValidLocator(relative) {
+		return nil
+	}
+	return &relative
+}
+
 func openUsageFile(root *os.Root, name string) (*os.File, error) {
 	dir, err := OpenDir(root, filepath.Dir(name))
 	if err != nil {

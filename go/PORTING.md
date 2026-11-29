@@ -630,6 +630,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   queue completion before asserting the same finals, phases, refusals,
   continuation confirmation, and reaped runtime. Usage follow-up is
   tracked separately in GO1-43.
+- GO1-43 queued Claude and Codex usage: native
+  `provider_hook_command.rs::flush_capture_follow_up` uses the durable
+  Stop fence and consent before bounded turn metadata. Native Claude
+  `turn_observation` and Codex `turn_state_with_family` read only the
+  supplied admitted project/session transcript. Their Go readers reuse
+  the metadata and counter decoders, without endpoint/process probes or
+  a fallback to live discovery. `TestClaudeQueuedUsageUsesOnlyConsentedStopMetadata`
+  and `TestCodexQueuedUsageRequiresTheAdmittedStopSource` pin no consent,
+  exact preserved fence, a consented gap, real counter values and fake
+  message text excluded from the result. Pi/Agy and the finite worker
+  composition follow separately.
 - [x] GO2-18: Native Digest Stop summary election. After a full item fits, the existing exact-launch writer tries the incoming count-only summary and then the full checklist in one transaction (`storage/digest_hook.rs::claim_digest_for_launch` → `TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull`). The fitted gate remains `TestClaimMeasuresThreadRootAndRefusesOversizeFirstItemForStop`. Private Claude, embedded Codex and shared Codex Stop tests passed on the integrated writer.
 
 - [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go. At
