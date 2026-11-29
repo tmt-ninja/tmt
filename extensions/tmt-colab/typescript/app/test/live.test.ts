@@ -30,7 +30,7 @@ import {
 } from '../src/save.js';
 import { digest, encodeBinary, text as bytesOf } from '@tmt/colab-client';
 
-type ReconnectOptions = ConstructorParameters<typeof Connection>[8];
+type ReconnectOptions = ConstructorParameters<typeof Connection>[9];
 
 const connections = vi.hoisted(
   () =>
@@ -177,6 +177,7 @@ vi.mock('../src/connection.js', () => ({
       _protocols: unknown,
       _reading: unknown,
       _readBudget: unknown,
+      _diagnostics?: boolean,
       readonly reconnectOptions?: ReconnectOptions,
     ) {
       retryFixture.witnessNext = false;

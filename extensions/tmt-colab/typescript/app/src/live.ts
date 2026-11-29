@@ -746,6 +746,22 @@ export class Live implements PageBinding {
           this.#diagnostics,
           {
             resume,
+            reuseView: (previous) => {
+              const retained = this.#threadProjection;
+              if (
+                !this.#owns(open) ||
+                this.#pendingView ||
+                this.#processingViews ||
+                !retained ||
+                retained.admission !== previous ||
+                retained.view.own !== this.#admitted.own ||
+                retained.view.ownerOnlyContent !== c.ownerOnlyContent ||
+                retained.view.ownerOnlyWorkBundle !== c.ownerOnlyWorkBundle
+              )
+                return false;
+              this.#threadProjection = { ...retained, connection: c, admission: a };
+              return true;
+            },
             retain: (state) => {
               if (!this.#owns(open)) return state.fold.close();
               this.#discardFold();

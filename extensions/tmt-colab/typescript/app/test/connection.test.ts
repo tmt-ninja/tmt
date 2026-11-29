@@ -55,6 +55,7 @@ vi.mock('../src/catchup.js', () => ({
 vi.mock('../src/objects.js', async (original) => ({
   ...(await original<typeof import('../src/objects.js')>()),
   Objects: class {
+    constructor(readonly admission: Admission) {}
     ownData = false;
     get ownerOnlyContent() {
       return provenance.ownerOnly;
@@ -278,6 +279,51 @@ it.each([
   await rejected;
   expect(closedFolds).toHaveBeenCalledOnce();
   expect(publish).not.toHaveBeenCalled();
+});
+
+it('reuses an admitted zero-entry fold without worker apply or publication', async () => {
+  let retained: RetainedFold | undefined;
+  const retain = (state: RetainedFold) => {
+    retained = state;
+  };
+  const first = await open(false, undefined, { retain });
+  Object.assign(first.connection.admission, {
+    head: { revision: 3n, hash: new Uint8Array(32) },
+  });
+  provenance.cursors = [
+    {
+      streamId: author,
+      namespace: 'content',
+      seq: '4',
+      envelopeHash: encodeBinary(new Uint8Array(32)),
+    },
+  ];
+  await first.connection.run(async () => {});
+  first.connection.close(new Error(SYNC_DISCONNECTED));
+  expect(retained).toBeDefined();
+  const publish = vi.fn();
+  const reuseView = vi.fn(() => true);
+  const replacement = new Connection(
+    first.connection.admission,
+    new URL('https://example.test/colab/'),
+    'private',
+    publish,
+    vi.fn(),
+    undefined,
+    false,
+    undefined,
+    undefined,
+    { resume: retained, retain, reuseView },
+  );
+  try {
+    Socket.current.receive({ ...scope, type: 'catchup', streams: [], more: false });
+    expect(await replacement.ready).toMatchObject({ source: 'initial', title: 'Title' });
+    expect(reuseView).toHaveBeenCalledExactlyOnceWith(first.connection.admission);
+    expect(calls).toEqual([]);
+    expect(publish).not.toHaveBeenCalled();
+  } finally {
+    replacement.close();
+  }
 });
 
 function broadcast(chains = true) {

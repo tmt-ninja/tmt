@@ -137,6 +137,7 @@ export interface RetainedFold {
   readonly objects: Objects;
   readonly fold: Fold;
   readonly baseline: string | null;
+  readonly projection: Projection;
 }
 
 export class Connection {
@@ -166,6 +167,7 @@ export class Connection {
   #running = 0;
   #resume: RetainedFold | undefined;
   #retain: ((state: RetainedFold) => void) | undefined;
+  #reuseView: ((previous: Admission) => boolean) | undefined;
   #objectFetch = new AbortController();
   readonly attachmentObjects: AttachmentObjectChannel;
   #objectReplies = new Map<
@@ -239,6 +241,7 @@ export class Connection {
     reconnect?: {
       readonly resume?: RetainedFold;
       retain(state: RetainedFold): void;
+      reuseView?(previous: Admission): boolean;
     },
   ) {
     this.attachmentObjects = new AttachmentObjectChannel(
@@ -253,6 +256,7 @@ export class Connection {
     this.fold = reconnect?.resume?.fold ?? new Fold();
     this.#resume = reconnect?.resume;
     this.#retain = reconnect?.retain;
+    this.#reuseView = reconnect?.reuseView;
     this.#catchup = new Catchup(admission, sharing, this.objects, admission.epoch, reading);
     this.#frames = new Frames(admission);
     this.ready = new Promise((resolve, reject) => {
@@ -544,6 +548,23 @@ export class Connection {
         // The retained fold stops being restartable when this attempt begins mutating it.
         this.#resume = undefined;
         if (baseline) this.#baselineUnproven = true;
+        if (resume && updates.length === 0 && this.#catchup.checkpoints.length === 0) {
+          this.#projection = resume.projection;
+          this.#complete = true;
+          const previous = resume.objects.admission;
+          const before = previous.head,
+            after = this.admission.head;
+          if (
+            !before ||
+            !after ||
+            before.revision !== after.revision ||
+            !equal(before.hash, after.hash) ||
+            !this.#reuseView?.(previous)
+          )
+            this.#emit(this.#projection);
+          this.#resolve(this.#projection);
+          return;
+        }
         if (baseline && !resume) {
           // The owner signed the baseline, but it may carry source authored in an earlier epoch.
           const result = await this.fold.run({
@@ -1029,6 +1050,7 @@ export class Connection {
           objects: this.objects,
           fold: this.fold,
           baseline: this.#catchup.baselineIdentity,
+          projection: this.#projection,
         });
       } else this.fold.close();
     }
