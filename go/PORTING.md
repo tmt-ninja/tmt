@@ -144,7 +144,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - `TestResumeRetryWaivesOnlyCapturedStaleEvidence` maps
     `run_command/resume.rs::retry_and_an_undecided_probe_keep_todays_resume`
     and `a_present_session_resumes_and_a_stale_one_still_needs_retry` to the
-    storage fence. `TestResumeRejectsRetryMismatchBeforeBinding` pins both
+    storage fence. `TestResumeRejectsPlanMismatchBeforeBinding` pins both
     retry mismatch directions. The provider presence probe remains open in CLI-01.
 - [ ] GO1-16: Match native Gemini resume refusal and unregistered-session cleanup.
   - Native `drivers/gemini.rs` registers no runtime.
@@ -167,6 +167,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     Codex argument order.
   - Go `TestResumeStateModelReadsNativeVersions` maps the launch-model
     and unreadable-document assertions in `runtime/driver_state.rs`.
+  - Flagless Codex transport follows native
+    `channel/tests.rs::exact_resume_reuses_preference_unless_a_flag_overrides_it`.
+    `TestResumeChannelPlanFencesLeaseAndLifecycleMode` and
+    `TestVerifyResumeRequiredChannelMatchesSavedSelection` cover the storage
+    boundaries from `codex-channel.e2e.test.ts` for exact default resume,
+    strict refusal, thread mismatch and disabled experimental channels.
+    The CLI plan, preflight and thread argv assertions are in
+    `TestResumeUsesExactSnapshotThroughPrivateBinding`.
+    Claude composition and explicit channel overrides remain open.
 - [x] GO1-18: Exact send-now release, guarded claim and settlement.
 - [ ] GO1-19: Reply and timeout notice production.
 - [x] GO1-20: Selected Digest checklist snapshot and summary-only counts after settlement.
@@ -365,6 +374,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     Each admitted turn starts one batch. Capture owns Stop, Interrupt and
     continuation settlement. Callback wiring is tracked in GO2-09, and
     prompt inputs and usage sampling remain under GO1-11.
+
+- [ ] GO1-40: On exact foreground admission, mirror native
+  `SessionPreferences::launched` when the remembered driver differs from the
+  preferred driver. Advance the owned preferences fence and clear the old
+  driver's channel metadata together with preferred-driver reselection.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 

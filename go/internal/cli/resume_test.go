@@ -35,7 +35,11 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 	providers := t.TempDir()
 	t.Setenv("PATH", providers+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for _, name := range []string{"claude", "codex"} {
-		if err := os.WriteFile(filepath.Join(providers, name), []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil {
+		program := "#!/bin/sh\nexit 99\n"
+		if name == "codex" {
+			program = "#!/bin/sh\n[ \"$1\" = --version ] || exit 99\nprintf 'codex-cli %s\\n' \"${FIXTURE_CODEX_VERSION:-0.0.0}\"\n"
+		}
+		if err := os.WriteFile(filepath.Join(providers, name), []byte(program), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,9 +119,40 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 	change(`INSERT INTO identity_session_preferences
 		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
 		VALUES(?,'codex','codex','shared',?,1)`, id, session)
-	if _, diagnostic := run(1, "run", "--resume", string(id)); !strings.Contains(diagnostic, "requires a provider channel") || len(launches) != 0 {
-		t.Fatalf("enrolled resume was launched or misreported: %q", diagnostic)
+	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
+		t.Fatal(err)
 	}
+	if _, diagnostic := run(1, "run", "--resume", string(id)); !strings.Contains(diagnostic,
+		flavor.Binary+" resume --no-channel -- Worker") || len(launches) != 0 {
+		t.Fatalf("required unsupported channel fell back or lost its hint: %q", diagnostic)
+	}
+	if got := server.Run("show-options", "-sqv", tmux.ServerIDOption); got != "" {
+		t.Fatalf("channel preflight refusal initialized the private server: %q", got)
+	}
+	t.Setenv("FIXTURE_CODEX_VERSION", "0.160.0")
+	run(17, "resume", "Worker")
+	if first := launches[0]; first.codexChannel == nil || first.channelChoice != nil ||
+		first.resume.Channel == nil || !*first.resume.Channel || !slices.Equal(first.command.Args, []string{"resume", session}) {
+		t.Fatalf("inherited channel did not preserve the exact session and preference: %+v", first)
+	}
+	if err := os.Remove(root.Config); err != nil {
+		t.Fatal(err)
+	}
+	run(17, "run", "--resume", string(id))
+	if second := launches[1]; second.codexChannel != nil || second.channelChoice != nil ||
+		second.resume.Channel == nil || *second.resume.Channel || !slices.Equal(second.command.Args, []string{"resume", session, "--no-daemon"}) {
+		t.Fatalf("disabled experiment did not preserve a plain exact resume: %+v", second)
+	}
+	if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+		state, err := tx.Bindings().ReadResume(id)
+		if err == nil && (state == nil || state.Selected == nil || state.Selected.Channel == nil || !*state.Selected.Channel) {
+			t.Fatal("flagless launch rewrote the saved channel preference")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	launches = nil
 	change(`UPDATE identity_session_preferences SET channel=0 WHERE identity_id=?`, id)
 	change(`UPDATE identity_session_preferences SET stale_at_ms=2000 WHERE identity_id=?`, id)
 	if _, diagnostic := run(1, "resume", "Worker"); !strings.Contains(diagnostic, "session looked gone") || len(launches) != 0 {
@@ -375,7 +410,7 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	}
 	run := func(inv invocation, path string, args []string) ports.ProcessSpec {
 		t.Helper()
-		plan, failure := prepareExactResume(root, inv, &snapshot, false)
+		plan, failure := prepareExactResume(t.Context(), root, inv, &snapshot, core.ResumePlan{})
 		if failure != nil || plan.command.Path != path || !slices.Equal(plan.command.Args, args) {
 			t.Fatalf("resume launch = %+v, failure = %+v", plan.command, failure)
 		}
@@ -402,7 +437,7 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	snapshot.ReplayPreset.Executable = "./fixture-wrapper"
 	run(invocation{}, dir+"/./fixture-wrapper", []string{"--resume", session, "--model", presetModel, "--effort", effort})
 	snapshot.ReplayPreset.Executable = "./missing-wrapper"
-	if _, failure := prepareExactResume(root, invocation{}, &snapshot, false); failure == nil || failure.Code != "LAUNCH_FAILED" {
+	if _, failure := prepareExactResume(t.Context(), root, invocation{}, &snapshot, core.ResumePlan{}); failure == nil || failure.Code != "LAUNCH_FAILED" {
 		t.Fatalf("missing saved executable fallback: %+v", failure)
 	}
 	snapshot.LaunchPreset = &core.ResumeLaunchPreset{
@@ -418,17 +453,29 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	run(invocation{}, filepath.Join(bin, "claude"), []string{"--resume", session})
 }
 
-func TestResumeRejectsRetryMismatchBeforeBinding(t *testing.T) {
-	for _, retry := range []bool{false, true} {
-		plan := runPlan{
-			binding: bindingSelection{resume: &core.ResumeSnapshot{}, resumeRetry: retry},
-			resume:  &core.ResumeExpectation{Retry: !retry},
-		}
-		binder := bindingCLI{}
-		bound, failure := binder.bindExactResume(t.Context(), callerClaim{}, plan)
-		if bound.identity != nil || bound.binding != nil || failure == nil || failure.Code != "RUNTIME_CONFLICT" {
-			t.Fatalf("verify retry %t with expectation %t: entry %+v, failure %v", retry, !retry, bound, failure)
-		}
+func TestResumeRejectsPlanMismatchBeforeBinding(t *testing.T) {
+	plain, required := false, true
+	for _, tc := range []struct {
+		name                      string
+		verification, expectation core.ResumePlan
+	}{
+		{"retry", core.ResumePlan{Retry: true}, core.ResumePlan{}},
+		{"legacy versus plain", core.ResumePlan{}, core.ResumePlan{Channel: &plain}},
+		{"plain versus required", core.ResumePlan{Channel: &plain}, core.ResumePlan{Channel: &required}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, plans := range [][2]core.ResumePlan{{tc.verification, tc.expectation}, {tc.expectation, tc.verification}} {
+				plan := runPlan{
+					binding: bindingSelection{resume: &core.ResumeSnapshot{}, resumePlan: plans[0]},
+					resume:  &core.ResumeExpectation{ResumePlan: plans[1]},
+				}
+				binder := bindingCLI{}
+				bound, failure := binder.bindExactResume(t.Context(), callerClaim{}, plan)
+				if bound.identity != nil || bound.binding != nil || failure == nil || failure.Code != "RUNTIME_CONFLICT" {
+					t.Fatalf("mismatched resume plan reached binding: entry %+v, failure %v", bound, failure)
+				}
+			}
+		})
 	}
 }
 

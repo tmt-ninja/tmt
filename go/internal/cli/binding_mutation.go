@@ -23,14 +23,14 @@ import (
 const bindingLeaseMs = 10_000
 
 type bindingSelection struct {
-	name        core.ValidatedName
-	id          core.IdentityID
-	save        bool
-	autoNamed   bool
-	renameAuto  bool
-	resume      *core.ResumeSnapshot
-	resumeRetry bool
-	frozen      *tmux.PaneSnapshot
+	name       core.ValidatedName
+	id         core.IdentityID
+	save       bool
+	autoNamed  bool
+	renameAuto bool
+	resume     *core.ResumeSnapshot
+	resumePlan core.ResumePlan
+	frozen     *tmux.PaneSnapshot
 }
 
 func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Report {
@@ -210,7 +210,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	}
 	var identity *core.Identity
 	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
-		if err := verifyBindingResume(tx, selected.resume, selected.resumeRetry); err != nil {
+		if err := verifyBindingResume(tx, selected.resume, selected.resumePlan); err != nil {
 			return err
 		}
 		current, err := readBindingSelection(tx, selected)
@@ -270,14 +270,14 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if err != nil {
 		return bindingEntry{}, bindingRejected(err)
 	}
-	return b.publishBinding(ctx, *identity, reservation, existing.binding, selected.resume, selected.resumeRetry)
+	return b.publishBinding(ctx, *identity, reservation, existing.binding, selected.resume, selected.resumePlan)
 }
 
-func verifyBindingResume(tx ports.StoreTx, expected *core.ResumeSnapshot, retry bool) error {
+func verifyBindingResume(tx ports.StoreTx, expected *core.ResumeSnapshot, plan core.ResumePlan) error {
 	if expected == nil {
 		return nil
 	}
-	err := tx.Bindings().VerifyResume(*expected, retry)
+	err := tx.Bindings().VerifyResume(*expected, plan)
 	var failure *core.RequestFailure
 	if errors.As(err, &failure) {
 		return &output.Failure{Code: failure.Code, Message: failure.Message, Status: failure.Status,
@@ -305,7 +305,7 @@ func sameBindingEntryForCLI(a, b bindingEntry) bool {
 	return reflect.DeepEqual(a.identity, b.identity) && reflect.DeepEqual(a.binding, b.binding)
 }
 
-func (b bindingCLI) publishBinding(ctx context.Context, identity core.Identity, reservation core.BindingReservation, old *core.Binding, resume *core.ResumeSnapshot, retry bool) (bindingEntry, *output.Failure) {
+func (b bindingCLI) publishBinding(ctx context.Context, identity core.Identity, reservation core.BindingReservation, old *core.Binding, resume *core.ResumeSnapshot, plan core.ResumePlan) (bindingEntry, *output.Failure) {
 	target := reservation.Target
 	published, err := b.host.PublishBinding(ctx, target, identity)
 	if err != nil || !published {
@@ -321,7 +321,7 @@ func (b bindingCLI) publishBinding(ctx context.Context, identity core.Identity, 
 	}
 	var result bindingEntry
 	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
-		if err := verifyBindingResume(tx, resume, retry); err != nil {
+		if err := verifyBindingResume(tx, resume, plan); err != nil {
 			return err
 		}
 		fresh, err := tx.Identities().FindByID(identity.ID)
@@ -388,7 +388,7 @@ func (b bindingCLI) reuseBinding(ctx context.Context, observed bindingEntry, sel
 	identity := observed.identity
 	now := b.now()
 	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
-		if err := verifyBindingResume(tx, selected.resume, selected.resumeRetry); err != nil {
+		if err := verifyBindingResume(tx, selected.resume, selected.resumePlan); err != nil {
 			return err
 		}
 		current, err := tx.Identities().FindByID(identity.ID)

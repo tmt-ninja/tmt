@@ -31,7 +31,7 @@ type BindingRepo interface {
 	// ReadRuntimeDisplay shares the read snapshot with identity and binding selection.
 	ReadRuntimeDisplay(core.IdentityID) (*core.RuntimeDisplay, error)
 	// VerifyResume belongs to the same write transaction as the binding change.
-	VerifyResume(expected core.ResumeSnapshot, retry bool) error
+	VerifyResume(expected core.ResumeSnapshot, plan core.ResumePlan) error
 	// ReconcileResume runs after attachment preflight in a write transaction.
 	// A nil expected snapshot represents an explicit valid name with no identity.
 	ReconcileResume(expected *core.ResumeSnapshot) (*core.ResumeSnapshot, []core.PurgedResumeSession, error)

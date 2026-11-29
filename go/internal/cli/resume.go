@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
@@ -72,31 +73,42 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	}
 
 	store := app.store
+	var closeStore func() error
 	if store == nil {
 		opened, err := storage.Open(ctx, root)
 		if err != nil {
 			return fail(resumeStoreFailure())
 		}
+		closeStore = sync.OnceValue(opened.Close)
 		defer func() {
-			if err := opened.Close(); err != nil {
+			if err := closeStore(); err != nil {
 				_ = warn(stderr, "could not close remembered session state")
 			}
 		}()
 		store = opened
 	}
 	bindings.store = store
-	retry := inv.has("retry")
-	snapshot, failure := bindings.reconcileResumeSnapshot(ctx, selection, claim, retry, stderr)
+	snapshot, failure := bindings.reconcileResumeSnapshot(ctx, selection, claim, stderr)
 	if failure != nil {
 		return fail(failure)
+	}
+	selected, failure := resolveResumePlan(root, snapshot, inv.has("retry"))
+	if failure != nil {
+		return fail(failure)
+	}
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		return verifyBindingResume(tx, snapshot, selected)
+	}); err != nil {
+		return fail(resumeOutputFailure(err))
 	}
 	if app.launch == nil {
 		return fail(bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the foreground launch. No agent was launched.", 1))
 	}
-	plan, failure := prepareExactResume(root, inv, snapshot, retry)
+	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected)
 	if failure != nil {
 		return fail(failure)
 	}
+	plan.closeStore = closeStore
 	entry, failure := bindings.bindExactResume(ctx, claim, plan)
 	if failure != nil {
 		return fail(resumeOutputFailure(failure))
@@ -105,10 +117,33 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 }
 
 func (b bindingCLI) bindExactResume(ctx context.Context, claim callerClaim, plan runPlan) (bindingEntry, *output.Failure) {
-	if plan.binding.resume == nil || plan.resume == nil || plan.binding.resumeRetry != plan.resume.Retry {
+	if plan.binding.resume == nil || plan.resume == nil || !sameResumePlan(plan.binding.resumePlan, plan.resume.ResumePlan) {
 		return bindingEntry{}, resumeConflict()
 	}
 	return b.bind(ctx, claim.pane, claim, plan.binding)
+}
+
+func sameResumePlan(a, b core.ResumePlan) bool {
+	if a.Retry != b.Retry || (a.Channel == nil) != (b.Channel == nil) {
+		return false
+	}
+	return a.Channel == nil || *a.Channel == *b.Channel
+}
+
+func resolveResumePlan(root home.Root, snapshot *core.ResumeSnapshot, retry bool) (core.ResumePlan, *output.Failure) {
+	plan := core.ResumePlan{Retry: retry}
+	session := snapshot.Selected
+	if session == nil || session.Driver != core.DriverCodex {
+		return plan, nil
+	}
+	settings, err := loadSettings(root)
+	if err != nil {
+		return core.ResumePlan{}, talkConfigFailure()
+	}
+	required := settings["experimental.channel"].value == true && snapshot.PreferredDriver != nil &&
+		*snapshot.PreferredDriver == session.Driver && session.Channel != nil && *session.Channel
+	plan.Channel = &required
+	return plan, nil
 }
 
 func (app application) runResumeInspect(ctx context.Context, root home.Root, inv invocation) output.Report {
@@ -212,7 +247,7 @@ func resolveResumeIdentity(tx ports.StoreTx, selection identitySelection) (*core
 
 // Reconciliation is its own transaction. Its diagnostics and effects survive
 // a later eligibility failure, and only the returned successor can launch.
-func (b bindingCLI) reconcileResumeSnapshot(ctx context.Context, selection identitySelection, claim callerClaim, retry bool, stderr io.Writer) (*core.ResumeSnapshot, *output.Failure) {
+func (b bindingCLI) reconcileResumeSnapshot(ctx context.Context, selection identitySelection, claim callerClaim, stderr io.Writer) (*core.ResumeSnapshot, *output.Failure) {
 	snapshot, failure := readResumeSnapshot(ctx, b.store, selection, true)
 	if failure != nil {
 		return nil, failure
@@ -258,12 +293,6 @@ func (b bindingCLI) reconcileResumeSnapshot(ctx context.Context, selection ident
 			fmt.Sprintf("%s has no remembered session to resume. Start fresh with: "+flavor.Binary+" run %s", name, name), 1)
 		failure.Reason = "no_remembered_session"
 		return nil, failure
-	}
-	err = b.store.Read(ctx, func(tx ports.StoreTx) error {
-		return verifyBindingResume(tx, successor, retry)
-	})
-	if err != nil {
-		return nil, resumeOutputFailure(err)
 	}
 	return successor, nil
 }
@@ -422,7 +451,7 @@ func preflightResume(ctx context.Context, observe func(context.Context, int) (ru
 }
 
 // NOT PORTED (CLI-01): Provider session presence.
-func prepareExactResume(root home.Root, inv invocation, snapshot *core.ResumeSnapshot, retry bool) (runPlan, *output.Failure) {
+func prepareExactResume(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan) (runPlan, *output.Failure) {
 	session := snapshot.Selected
 	if session == nil {
 		return runPlan{}, resumeConflict()
@@ -454,22 +483,48 @@ func prepareExactResume(root home.Root, inv invocation, snapshot *core.ResumeSna
 		return runPlan{}, resumeConflict()
 	}
 	model, effort := resumeSettings(inv, snapshot, driver.Name())
-	command, err := driver.LaunchCommand(ports.AgentLaunch{
+	launch := ports.AgentLaunch{
 		Identity: snapshot.Identity.ID, Name: snapshot.Identity.Name, Dir: dir, HomeDir: root.Dir,
 		Resume: session.ProviderSession, Model: model, Effort: effort,
-	})
+	}
+	plan := runPlan{
+		binding: bindingSelection{id: snapshot.Identity.ID, resume: snapshot, resumePlan: selected}, provider: driver.Name(),
+		resume: &core.ResumeExpectation{
+			IdentityID: snapshot.Identity.ID, Driver: session.Driver, ProviderSession: session.ProviderSession,
+			Fence: snapshot.Fence, ResumePlan: selected,
+		},
+	}
+	if selected.Channel != nil && *selected.Channel {
+		selectedDriver, ok := driver.(codex.Driver)
+		if !ok {
+			return runPlan{}, resumeConflict()
+		}
+		if selectedDriver.Executable == "" {
+			selectedDriver.Executable, err = exec.LookPath(selectedDriver.Name())
+			if err != nil {
+				return runPlan{}, inheritedResumeChannelFailure(snapshot.Identity.Name, channelLaunchFailure(err))
+			}
+		}
+		qualified, failure := prepareCodexChannel(ctx, root, plan, selectedDriver, launch)
+		if failure != nil {
+			return runPlan{}, inheritedResumeChannelFailure(snapshot.Identity.Name, failure)
+		}
+		return qualified, nil
+	}
+	plan.command, err = driver.LaunchCommand(launch)
 	if err != nil {
 		return runPlan{}, bindingFailure("RUNTIME_ERROR", "Could not prepare runtime resume.", 1)
 	}
 	if preset := snapshot.ReplayPreset; preset != nil {
-		command.Env = resumeEnvironment(command.Env, preset.Env)
+		plan.command.Env = resumeEnvironment(plan.command.Env, preset.Env)
 	}
-	return runPlan{
-		binding: bindingSelection{id: snapshot.Identity.ID, resume: snapshot, resumeRetry: retry}, provider: driver.Name(), command: command,
-		resume: &core.ResumeExpectation{
-			IdentityID: snapshot.Identity.ID, Driver: session.Driver, ProviderSession: session.ProviderSession, Fence: snapshot.Fence, Retry: retry,
-		},
-	}, nil
+	return plan, nil
+}
+
+func inheritedResumeChannelFailure(name core.Name, failure *output.Failure) *output.Failure {
+	failure.Suggestion = "This session was launched with a message channel; resume without it: " +
+		flavor.Binary + " resume --no-channel -- " + core.CommandWord(string(name))
+	return failure
 }
 
 func resumeSettings(inv invocation, snapshot *core.ResumeSnapshot, executable string) (model, effort string) {

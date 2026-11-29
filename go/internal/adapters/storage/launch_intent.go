@@ -199,6 +199,13 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 
 func validLaunchChannel(admission ports.LaunchAdmission) bool {
 	lease := admission.LeaseSession
+	if resume := admission.Intent.Resume; resume != nil && resume.PendingAtMs != nil && resume.Channel != nil {
+		// Flagless resume may use a proved lease without changing the saved choice.
+		if admission.Channel != nil || *resume.Channel != (lease != "") ||
+			lease != "" && lease != resume.ProviderSession {
+			return false
+		}
+	}
 	if lease == "" && admission.Channel == nil {
 		return true
 	}

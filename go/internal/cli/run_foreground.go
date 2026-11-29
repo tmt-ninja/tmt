@@ -215,7 +215,7 @@ observeLaunch:
 		waited = <-exited
 	}
 	if status, verified := exactResumeWaitStatus(child.ProcessState, waited); intent.Resume != nil && verified {
-		markedStale, settleErr := settleExactResume(ctx, store, *intent, admitted, ownedForeground,
+		markedStale, settleErr := finishResumeState(ctx, root, store, launchStoreClosed, *intent, admitted, ownedForeground,
 			child.Process.Pid, status, hooksInstalled, observer.Observe)
 		if settleErr != nil {
 			_ = warn(stderr, "could not settle the remembered resume after exit; inspect identity status before retrying")
@@ -257,6 +257,23 @@ func exactResumeWaitStatus(state *os.ProcessState, waited error) (uint32, bool) 
 		}
 	}
 	return 0, false
+}
+
+func finishResumeState(ctx context.Context, root home.Root, store ports.Store, closed bool, intent hookLaunchIntent,
+	admitted *core.Binding, owned core.ProcessIncarnation, childPID int, status uint32, hooksInstalled bool,
+	observe func(context.Context, int) (runtime.Observation, error),
+) (bool, error) {
+	if !closed {
+		return settleExactResume(ctx, store, intent, admitted, owned, childPID, status, hooksInstalled, observe)
+	}
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	opened, err := storage.Open(finish, root)
+	if err != nil {
+		return false, err
+	}
+	markedStale, err := settleExactResume(finish, opened, intent, admitted, owned, childPID, status, hooksInstalled, observe)
+	return markedStale, errors.Join(err, opened.Close())
 }
 
 func settleExactResume(ctx context.Context, store ports.Store, intent hookLaunchIntent, admitted *core.Binding,

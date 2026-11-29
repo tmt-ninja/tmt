@@ -28,7 +28,10 @@ func prepareCodexChannel(ctx context.Context, root home.Root, plan runPlan, driv
 	if err != nil {
 		return runPlan{}, channelLaunchFailure(err)
 	}
-	codexPlan, err := channel.PlanCodexLaunch(plan.command, launch.Dir, "")
+	if plan.binding.resume != nil && plan.binding.resume.ReplayPreset != nil {
+		plan.command.Env = resumeEnvironment(plan.command.Env, plan.binding.resume.ReplayPreset.Env)
+	}
+	codexPlan, err := channel.PlanCodexLaunch(plan.command, launch.Dir, launch.Resume)
 	if err != nil {
 		return runPlan{}, channelLaunchFailure(err)
 	}
@@ -36,8 +39,11 @@ func prepareCodexChannel(ctx context.Context, root home.Root, plan runPlan, driv
 	if err != nil {
 		return runPlan{}, channelLaunchFailure(err)
 	}
-	choice := true
-	plan.codexChannel, plan.channelChoice, plan.channelNote = &qualified, &choice, advisory
+	plan.codexChannel, plan.channelNote = &qualified, advisory
+	if plan.resume == nil {
+		choice := true
+		plan.channelChoice = &choice
+	}
 	return plan, nil
 }
 
