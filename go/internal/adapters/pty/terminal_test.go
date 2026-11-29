@@ -196,11 +196,16 @@ func TestAttachAuthenticatesAndDetachesOnTheSameConnection(t *testing.T) {
 		Tag: ptyprotocol.ReplyState, SupervisorPID: uint32(pid), PanePID: uint32(child.Process.Pid), Marker: new(string(markerBytes)),
 	}})
 	resize := read(ptyprotocol.ClientResize)
+	if want := (ptyprotocol.Size{Cols: 1000, Rows: 24}); resize.Size != want {
+		t.Fatalf("local size sent to member = %+v, want %+v", resize.Size, want)
+	}
 	read(ptyprotocol.ClientTakeSole)
 	read(ptyprotocol.ClientSnapshot)
 	send(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerSnapshotStart})
 	send(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerSnapshotData, Data: []byte("verified-frame")})
 	send(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerSnapshotEnd, Size: resize.Size})
+	send(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerResized, Size: ptyprotocol.Size{Cols: 73, Rows: 19}})
+	send(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerOutput, Data: []byte("peer-resize-received")})
 	select {
 	case <-output.painted:
 	case <-ctx.Done():
@@ -223,6 +228,39 @@ func TestAttachAuthenticatesAndDetachesOnTheSameConnection(t *testing.T) {
 	}
 	if !strings.Contains(view, "\x1b[?2004l\x1b[?1004l") || !strings.Contains(view, "\x1b[?25h\x1b[?1049lattach-detached") {
 		t.Fatalf("attach did not reset modes and leave the alternate screen before returning: %q", view)
+	}
+	if notice, alternate := strings.Index(view, "local-clamp"), strings.Index(view, "\x1b[?1049h"); notice < 0 ||
+		alternate < notice || strings.Contains(view, "\x1b[8;") {
+		t.Fatalf("notice did not precede alternate screen or peer resized the outer terminal: %q", view)
+	}
+}
+
+func TestAttachReportsChangedLocalClamps(t *testing.T) {
+	var notices []AttachResizeNotice
+	dimensions := attachDimensions{notice: func(notice AttachResizeNotice) error {
+		notices = append(notices, notice)
+		return nil
+	}}
+	for _, step := range []struct {
+		cols, rows int
+		raw        bool
+		want       ptyprotocol.Size
+		notices    int
+	}{
+		{1001, 24, false, ptyprotocol.Size{Cols: 1000, Rows: 24}, 1},
+		{1001, 24, true, ptyprotocol.Size{Cols: 1000, Rows: 24}, 1},
+		{1002, 24, true, ptyprotocol.Size{Cols: 1000, Rows: 24}, 2},
+		{92, 31, true, ptyprotocol.Size{Cols: 92, Rows: 31}, 2},
+		{0, 0, true, ptyprotocol.Size{Cols: 1, Rows: 1}, 3},
+	} {
+		size, err := dimensions.observe(step.cols, step.rows, step.raw)
+		if err != nil || size != step.want || len(notices) != step.notices {
+			t.Fatalf("step %+v: size=%+v notices=%+v error=%v", step, size, notices, err)
+		}
+	}
+	if notices[0].Raw || !notices[1].Raw || !notices[2].Raw ||
+		notices[0].Size != notices[1].Size || notices[2].Size != (ptyprotocol.Size{Cols: 1, Rows: 1}) {
+		t.Fatalf("resize notices = %+v", notices)
 	}
 }
 
@@ -270,7 +308,7 @@ type attachFixtureOutput struct {
 
 func (o *attachFixtureOutput) Write(data []byte) (int, error) {
 	n, err := o.buffer.Write(data)
-	if !o.seen && bytes.Contains(o.buffer.Bytes(), []byte("verified-frame")) {
+	if !o.seen && bytes.Contains(o.buffer.Bytes(), []byte("peer-resize-received")) {
 		o.seen = true
 		close(o.painted)
 	}
@@ -301,6 +339,11 @@ func TestAttachFixtureHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
+	setSize := exec.Command("/bin/stty", "rows", "24", "cols", "1001")
+	setSize.Stdin = os.Stdin
+	if err := setSize.Run(); err != nil {
+		t.Fatal(err)
+	}
 	terminalModes := func() [3]string {
 		t.Helper()
 		command := exec.Command("/bin/stty", "-a")
@@ -326,7 +369,13 @@ func TestAttachFixtureHelper(t *testing.T) {
 		return modes
 	}
 	before := terminalModes()
-	end, err := client.Attach(t.Context(), os.Stdin, os.Stdout, true)
+	end, err := client.AttachWithResizeNotice(t.Context(), os.Stdin, os.Stdout, true, func(notice AttachResizeNotice) error {
+		if notice.Raw || notice.Size != (ptyprotocol.Size{Cols: 1000, Rows: 24}) {
+			return errors.New("unexpected resize notice")
+		}
+		_, err := io.WriteString(os.Stdout, "local-clamp\n")
+		return err
+	})
 	if err != nil || end.Kind != AttachDetached || end.ExitStatus() != 0 {
 		t.Fatalf("attach = %+v, %v", end, err)
 	}
@@ -334,6 +383,11 @@ func TestAttachFixtureHelper(t *testing.T) {
 	// Compare the input modes changed by raw attachment.
 	if after := terminalModes(); before != after {
 		t.Fatalf("terminal modes before = %v, after = %v", before, after)
+	}
+	physicalSize := exec.Command("/bin/stty", "size")
+	physicalSize.Stdin = os.Stdin
+	if size, err := physicalSize.Output(); err != nil || strings.TrimSpace(string(size)) != "24 1001" {
+		t.Fatalf("peer changed physical terminal size: %q, %v", size, err)
 	}
 	_, _ = io.WriteString(os.Stdout, "attach-detached\n")
 }

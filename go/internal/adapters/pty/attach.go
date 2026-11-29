@@ -53,7 +53,22 @@ func (e AttachEnd) ExitStatus() int {
 
 // Attach takes over this authenticated connection once. The member remains
 // running on detach, client eviction or invocation cancellation.
-func (c *TerminalConnection) Attach(ctx context.Context, input, output *os.File, detachOthers bool) (end AttachEnd, returned error) {
+func (c *TerminalConnection) Attach(ctx context.Context, input, output *os.File, detachOthers bool) (AttachEnd, error) {
+	return c.AttachWithResizeNotice(ctx, input, output, detachOthers, nil)
+}
+
+// AttachResizeNotice reports a clamp of the outer terminal's physical size.
+// Raw tells the presenter whether output needs explicit carriage returns.
+type AttachResizeNotice struct {
+	Size ptyprotocol.Size
+	Raw  bool
+}
+
+// AttachWithResizeNotice reports local clamps before entering raw mode and
+// when the physical dimensions change during attachment.
+func (c *TerminalConnection) AttachWithResizeNotice(ctx context.Context, input, output *os.File, detachOthers bool,
+	notice func(AttachResizeNotice) error,
+) (end AttachEnd, returned error) {
 	if c.socket == nil || input == nil || output == nil || !sys.StdioIsTerminal(input) || !sys.StdioIsTerminal(output) {
 		return AttachEnd{}, errors.New("attachment requires a verified connection and an interactive terminal")
 	}
@@ -63,6 +78,10 @@ func (c *TerminalConnection) Attach(ctx context.Context, input, output *os.File,
 		return AttachEnd{}, err
 	}
 	defer signals.close()
+	dimensions := attachDimensions{notice: notice}
+	if _, err := dimensions.read(output, false); err != nil {
+		return AttachEnd{}, err
+	}
 	var state *term.State
 	if err := withTerminal(input, func(fd int) error {
 		var err error
@@ -75,7 +94,9 @@ func (c *TerminalConnection) Attach(ctx context.Context, input, output *os.File,
 		returned = errors.Join(returned, withTerminal(input, func(fd int) error { return term.Restore(fd, state) }))
 	}()
 	return withAttachScreen(output, func() (AttachEnd, error) {
-		return c.relay(ctx, input, output, signals, detachOthers)
+		return c.relay(ctx, input, output, signals, detachOthers, func() (ptyprotocol.Size, error) {
+			return dimensions.read(output, true)
+		})
 	})
 }
 
@@ -95,8 +116,10 @@ func withAttachScreen(output io.Writer, relay func() (AttachEnd, error)) (end At
 	return relay()
 }
 
-func (c *TerminalConnection) relay(ctx context.Context, input, output *os.File, signals *attachSignals, detachOthers bool) (AttachEnd, error) {
-	local, err := terminalSize(output)
+func (c *TerminalConnection) relay(ctx context.Context, input, output *os.File, signals *attachSignals, detachOthers bool,
+	localSize func() (ptyprotocol.Size, error),
+) (AttachEnd, error) {
+	local, err := localSize()
 	if err != nil {
 		return AttachEnd{}, err
 	}
@@ -120,7 +143,7 @@ func (c *TerminalConnection) relay(ctx context.Context, input, output *os.File, 
 			return AttachEnd{}, err
 		}
 		if signals.resized.Swap(false) {
-			screen.local, err = terminalSize(output)
+			screen.local, err = localSize()
 			if err == nil {
 				err = c.attachSend(ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientResize, Size: screen.local})
 			}
@@ -207,7 +230,12 @@ func (c *TerminalConnection) attachSend(message ptyprotocol.ClientMessage) error
 	return c.send(message)
 }
 
-func terminalSize(file *os.File) (ptyprotocol.Size, error) {
+type attachDimensions struct {
+	lastCols, lastRows int
+	notice             func(AttachResizeNotice) error
+}
+
+func (d *attachDimensions) read(file *os.File, raw bool) (ptyprotocol.Size, error) {
 	var cols, rows int
 	err := withTerminal(file, func(fd int) error {
 		var err error
@@ -217,8 +245,18 @@ func terminalSize(file *os.File) (ptyprotocol.Size, error) {
 	if err != nil {
 		return ptyprotocol.Size{}, err
 	}
-	return ptyprotocol.NewSize(uint16(max(1, min(cols, int(ptyprotocol.MaxDimension)))),
-		uint16(max(1, min(rows, int(ptyprotocol.MaxDimension)))))
+	return d.observe(cols, rows, raw)
+}
+
+func (d *attachDimensions) observe(cols, rows int, raw bool) (ptyprotocol.Size, error) {
+	limit := int(ptyprotocol.MaxDimension)
+	size := ptyprotocol.Size{Cols: uint16(max(1, min(cols, limit))), Rows: uint16(max(1, min(rows, limit)))}
+	changed := cols != d.lastCols || rows != d.lastRows
+	d.lastCols, d.lastRows = cols, rows
+	if d.notice != nil && (!raw || changed) && (int(size.Cols) != cols || int(size.Rows) != rows) {
+		return size, d.notice(AttachResizeNotice{Size: size, Raw: raw})
+	}
+	return size, nil
 }
 
 func withTerminal(file *os.File, action func(int) error) error {
