@@ -2,10 +2,13 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +17,56 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+func TestReadChangeCursorsReadsUsageFirstAndPreservesBothValues(t *testing.T) {
+	ctx := t.Context()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	store := &Storage{db: db}
+
+	// Either cursor can fail. With both missing, only the usage read should
+	// be reported. A later change failure never returns the usage value alone.
+	cursor, usage, err := store.ReadChangeCursors(ctx)
+	if cursor != 0 || usage != 0 || err == nil || !strings.HasPrefix(err.Error(), "read usage cursor:") {
+		t.Fatalf("both cursors missing = %d, %d, %v", cursor, usage, err)
+	}
+	editResumeFixture(t, store, "CREATE TABLE usage_cursor(id INTEGER PRIMARY KEY, value INTEGER); INSERT INTO usage_cursor VALUES (1, 7)")
+	cursor, usage, err = store.ReadChangeCursors(ctx)
+	if cursor != 0 || usage != 0 || err == nil || !strings.HasPrefix(err.Error(), "read change cursor:") {
+		t.Fatalf("change cursor missing = %d, %d, %v", cursor, usage, err)
+	}
+	editResumeFixture(t, store, "CREATE TABLE change_cursor(id INTEGER PRIMARY KEY, value INTEGER); INSERT INTO change_cursor VALUES (1, 31)")
+	editResumeFixture(t, store, "PRAGMA query_only=ON")
+	for range 2 {
+		cursor, usage, err = store.ReadChangeCursors(ctx)
+		if cursor != 31 || usage != 7 || err != nil {
+			t.Fatalf("cursor read = %d, %d, %v", cursor, usage, err)
+		}
+	}
+}
+
+func TestReadChangeCursorsMissingDatabaseReturnsErrorWithoutCreatingIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "absent.db")
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	store := &Storage{db: db}
+	cursor, usage, err := store.ReadChangeCursors(t.Context())
+	if cursor != 0 || usage != 0 || err == nil {
+		t.Fatalf("missing database = %d, %d, %v", cursor, usage, err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("missing database read created files: %v, %v", entries, err)
+	}
+}
 
 func testStorage(t testing.TB) *Storage {
 	t.Helper()

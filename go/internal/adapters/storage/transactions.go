@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -11,6 +12,7 @@ import (
 )
 
 var _ ports.Store = (*Storage)(nil)
+var _ ports.ChangeCursorStore = (*Storage)(nil)
 
 type records struct {
 	ctx      context.Context
@@ -31,6 +33,24 @@ func (s *Storage) Read(ctx context.Context, fn func(ports.StoreTx) error) error 
 
 func (s *Storage) Write(ctx context.Context, fn func(ports.StoreTx) error) error {
 	return s.transact(ctx, false, func(r records) error { return fn(r) })
+}
+
+func (s *Storage) ReadChangeCursors(ctx context.Context) (cursor, usage uint64, err error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer conn.Close()
+
+	// Match native api/changes.rs: two reads on the same connection, with
+	// usage first so a later change cursor cannot hide a newer usage stamp.
+	if err := conn.QueryRowContext(ctx, "SELECT value FROM usage_cursor WHERE id=1").Scan(&usage); err != nil {
+		return 0, 0, fmt.Errorf("read usage cursor: %w", err)
+	}
+	if err := conn.QueryRowContext(ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&cursor); err != nil {
+		return 0, 0, fmt.Errorf("read change cursor: %w", err)
+	}
+	return cursor, usage, nil
 }
 
 func (s *Storage) transact(ctx context.Context, readOnly bool, fn func(records) error) error {

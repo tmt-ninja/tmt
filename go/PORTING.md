@@ -499,6 +499,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   maps to `TestWorkspaceBuiltinReadsOnlyActivePTYBindings` for the built-in
   host filter. Workspace command composition stays with go-4.
 
+- GO2-20: The storage read behind native `api/changes.rs::cursor` and
+  `api.rs::changes_cursor_advances_with_writes_and_never_with_reads` maps to
+  `TestReadChangeCursorsReadsUsageFirstAndPreservesBothValues`. The storage
+  read uses one connection and no write transaction.
+  `TestReadChangeCursorsMissingDatabaseReturnsErrorWithoutCreatingIt` covers
+  a missing database on a connection opened without creation.
+
 ## go-2 (sys, process, tmux, host, drivers, channel)
 
 - [x] GO1-19 adapter dependency: Native `tmux/input.rs` viewer and rounding tests map to `TestInputActivityMatchesNativeViewerEvidence`; `TestInputActivityReadsOnlyVerifiedBindingSocket` verifies read-only exact socket, binding rejection and typed cleanup failure. Native detached-worker entry and `only_stale_generated_log_files_are_pruned_and_each_pass_is_bounded` map to the process facade plus `TestNewDetachedSessionChangesOnlyTheChild` and `TestPruneDetachedLogsKeepsForeignAndFreshEntries`.

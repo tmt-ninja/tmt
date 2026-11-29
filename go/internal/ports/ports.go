@@ -26,6 +26,11 @@ type Store interface {
 	Close() error
 }
 
+// ChangeCursorStore reads the usage cursor before the general change cursor.
+type ChangeCursorStore interface {
+	ReadChangeCursors(ctx context.Context) (cursor, usage uint64, err error)
+}
+
 // StoreTx exposes the repositories of one transaction. go-1 defines each
 // repository interface in this package (ports/storage.go) as it ports them.
 type StoreTx interface {
