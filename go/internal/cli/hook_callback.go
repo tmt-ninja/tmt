@@ -89,7 +89,7 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 		return hookReport{}
 	}
 	if provider == "pi" {
-		return app.runPiLifecycle(ctx, root, body, raw != "")
+		return app.runPiHook(ctx, root, body, raw != "")
 	}
 	if provider == "codex" {
 		var scope *hookCoordinates

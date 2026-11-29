@@ -15,10 +15,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-func (app application) runPiLifecycle(ctx context.Context, root home.Root, body []byte, managed bool) output.Report {
+func (app application) runPiHook(ctx context.Context, root home.Root, body []byte, managed bool) output.Report {
 	event, report := decodePiHookReport(body)
-	// GO2-21: Managed launch scope, activity and capture have separate admission paths.
-	if report.unavailable || event.Transition == "" || managed {
+	activity := piUIActivity(event)
+	// NOT PORTED (GO2-21): Managed launch scope, main prompts and capture.
+	if report.unavailable || (event.Transition == "" && activity == "") || managed {
 		return report
 	}
 	claim, probe, failure := app.caller.observe(ctx)
@@ -36,12 +37,12 @@ func (app application) runPiLifecycle(ctx context.Context, root home.Root, body 
 	}
 	app.drainProviderSnapshot(ctx, root, store)
 	observer := runtime.Observer{Process: process.Runner{}}
-	err := observePiLifecycle(ctx, store, observer, claim, probe, event, os.Getpid())
+	err := observePiHook(ctx, store, observer, claim, probe, event, activity, os.Getpid())
 	return piHookReport{unavailable: err != nil}
 }
 
-func observePiLifecycle(ctx context.Context, store ports.Store, observer runtime.Observer, claim callerClaim,
-	probe core.EndpointProbe, event pi.Hook, caller int,
+func observePiHook(ctx context.Context, store ports.Store, observer runtime.Observer, claim callerClaim,
+	probe core.EndpointProbe, event pi.Hook, activity ports.PiActivityKind, caller int,
 ) error {
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	var target *ports.PiHookTarget
@@ -64,6 +65,21 @@ func observePiLifecycle(ctx context.Context, store ports.Store, observer runtime
 		return err
 	}
 	candidate := core.ProcessIncarnation{PID: uint64(proved.PID), StartIdentity: proved.Start}
+	if activity != "" {
+		session := binding.Session
+		if session.RuntimeState != "running" || session.LaunchOwner != nil || session.Runtime == nil || *session.Runtime != candidate ||
+			session.ProviderSessionID == nil || *session.ProviderSessionID != event.Session {
+			return nil
+		}
+		return store.Write(ctx, func(tx ports.StoreTx) error {
+			_, err := tx.Bindings().ObservePiActivity(ports.PiActivityObservation{
+				Expected: binding, PreferencesFingerprint: target.PreferencesFingerprint, Runtime: candidate,
+				Session: event.Session, Model: event.Model, Kind: activity, InitialPrompt: event.InitialPrompt,
+				ObservedAtMs: uint64(time.Now().UnixMilli()),
+			})
+			return err
+		})
+	}
 	kind := core.PiHookKind(event.Transition)
 	incumbent := ports.PiIncumbentUnproved
 	if previous := binding.Session.Runtime; previous != nil && *previous != candidate {
@@ -95,6 +111,22 @@ func observePiLifecycle(ctx context.Context, store ports.Store, observer runtime
 		})
 		return err
 	})
+}
+
+// The UI prompt boundary carries no turn ID. Main prompt and settled events
+// retain their separate capture paths, and standalone model selection writes nothing.
+func piUIActivity(event pi.Hook) ports.PiActivityKind {
+	switch event.Kind {
+	case pi.HookPromptStart:
+		return ports.PiActivityInputPrompt
+	case pi.HookPromptEnd:
+		if event.Activity == pi.HookTurnEnded {
+			return ports.PiActivityTurnEnded
+		}
+		return ports.PiActivityToolFinished
+	default:
+		return ""
+	}
 }
 
 type piHookReport struct {
