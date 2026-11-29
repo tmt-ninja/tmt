@@ -776,9 +776,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `dispatch.show`, `requests.list`, `requests.show`, `requests.ack`,
     `requests.sendNow`, `responses.recent`, `responses.timeline`,
     `keptReplies.list`, `keptReplies.show`, `keptReplies.remove`,
-    `forms.list`, `forms.answer` and `notes.read` affect sending, request
-    detail, unread acknowledgment, recent/full responses, kept replies,
-    provider forms and Notes. The private `forms.list` request returned an
+    `forms.list` and `forms.answer` affect sending, request detail, unread
+    acknowledgment, recent/full responses, kept replies and provider forms.
+    `notes.read` uses the exact active identity lookup and native saved-ID,
+    no-follow and 1 MiB rules. Native `notes/tests.rs` read, identity and path
+    assertions map to `TestOpsNotesReadRequiresSavedIdentityAndNeverInitializes`
+    and `TestOpsNotesReadRejectsLinksInvalidTextAndOversize`. Nine paired
+    wire cases matched on separate private roots, including exact content
+    and inode preservation, invalid input, missing identity/notebook,
+    invalid UTF-8, oversize, symlink and FIFO refusal.
+    The private `forms.list` request returned an
     empty collection on Rust and `API_INPUT_INVALID` on Go.
   - **Usage and tool inventory.** Missing `consumption.changes`,
     `consumption.limits`, `drivers.models` and `skills.list` affect live
