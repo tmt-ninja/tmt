@@ -39,3 +39,29 @@ func OpenEntryNoFollow(dir *os.File, name string, flags int, perm os.FileMode) (
 func SocketConnectionRefused(err error) bool {
 	return errors.Is(err, unix.ECONNREFUSED)
 }
+
+// UnlinkEntry removes a single directory-relative name without following links.
+// The directory flag selects rmdir semantics and refuses files and symlinks.
+func UnlinkEntry(dir *os.File, name string, directory bool) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+		return errors.New("invalid directory entry")
+	}
+	flags := 0
+	if directory {
+		flags = unix.AT_REMOVEDIR
+	}
+	conn, err := dir.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var unlinkErr error
+	if err := conn.Control(func(fd uintptr) {
+		unlinkErr = unix.Unlinkat(int(fd), name, flags)
+	}); err != nil {
+		return err
+	}
+	if unlinkErr != nil {
+		return &os.PathError{Op: "unlinkat", Path: name, Err: unlinkErr}
+	}
+	return nil
+}

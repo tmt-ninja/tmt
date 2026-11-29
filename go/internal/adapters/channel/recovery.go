@@ -7,9 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -56,13 +61,91 @@ type EnrollmentReport struct {
 	Recover            *string             `json:"recover"`
 }
 
+// RecoveryRefusal preserves the report observed before attempting recovery.
+type RecoveryRefusal struct {
+	Cause           error
+	Report          *EnrollmentReport
+	Path            string
+	OtherGeneration bool
+}
+
+func (e *RecoveryRefusal) Error() string { return e.Cause.Error() }
+func (e *RecoveryRefusal) Unwrap() error { return e.Cause }
+
 type RecoveryResult struct {
-	BindingID  string    `json:"bindingId"`
-	Generation string    `json:"generation"`
-	Driver     string    `json:"driver,omitempty"`
-	Recovered  bool      `json:"recovered"`
-	Removed    []string  `json:"removed,omitempty"`
-	Kept       *[]string `json:"kept,omitempty"`
+	Report     *EnrollmentReport `json:"-"`
+	BindingID  string            `json:"bindingId"`
+	Generation string            `json:"generation"`
+	Driver     string            `json:"driver,omitempty"`
+	Recovered  bool              `json:"recovered"`
+	Removed    []string          `json:"removed,omitempty"`
+	Kept       *[]string         `json:"kept,omitempty"`
+}
+
+const recoveryBudget = 5 * time.Second
+
+// InspectEnrollments reads the first-party enrollment records in registry order.
+func InspectEnrollments(ctx context.Context, runner ports.Process, root home.Root, bindingID string) ([]EnrollmentReport, error) {
+	if !core.ValidUUID(bindingID) {
+		return nil, ErrRecoveryID
+	}
+	ctx, cancel := context.WithTimeout(ctx, recoveryBudget)
+	defer cancel()
+	reports := []EnrollmentReport{}
+	for _, inspect := range []func(context.Context, ports.Process, home.Root, string) (*EnrollmentReport, error){inspectClaude, inspectCodex} {
+		report, err := inspect(ctx, runner, root, bindingID)
+		if err != nil {
+			return nil, err
+		}
+		if report != nil {
+			reports = append(reports, *report)
+		}
+	}
+	return reports, nil
+}
+
+// RecoverEnrollment removes only the exact named generation. An exact outcome
+// takes precedence over unreadable evidence from a different driver.
+func RecoverEnrollment(ctx context.Context, runner ports.Process, root home.Root, bindingID, generation string) (RecoveryResult, error) {
+	absent := RecoveryResult{BindingID: bindingID, Generation: generation}
+	if !core.ValidUUID(bindingID) || !core.ValidUUID(generation) {
+		return absent, ErrRecoveryID
+	}
+	ctx, cancel := context.WithTimeout(ctx, recoveryBudget)
+	defer cancel()
+	var invalid, other error
+	for _, recover := range []func(context.Context, ports.Process, home.Root, string, string) (RecoveryResult, error){recoverClaude, recoverCodex} {
+		result, err := recover(ctx, runner, root, bindingID, generation)
+		var evidence *EvidenceError
+		var refusal *RecoveryRefusal
+		switch {
+		case result.Recovered:
+			return result, err
+		case errors.As(err, &evidence):
+			invalid = err
+		case errors.As(err, &refusal) && refusal.OtherGeneration:
+			other = err
+		case err != nil:
+			return result, err
+		}
+	}
+	if invalid != nil {
+		return absent, invalid
+	}
+	return absent, other
+}
+
+func recoveryRefusal(report *EnrollmentReport, generation string) *RecoveryRefusal {
+	switch {
+	case report.Generation != generation:
+		return &RecoveryRefusal{Cause: ErrEnrollmentChanged, Report: report, OtherGeneration: true}
+	case report.State == EnrollmentRunning:
+		return &RecoveryRefusal{Cause: ErrEnrollmentLive, Report: report}
+	case report.State == EnrollmentUnverifiable:
+		return &RecoveryRefusal{Cause: ErrEnrollmentUnverifiable, Report: report}
+	default:
+		return nil
+	}
 }
 
 // InspectClaude reads an exact enrollment and never creates the lock file.
@@ -72,6 +155,10 @@ func InspectClaude(ctx context.Context, runner ports.Process, root home.Root, bi
 	}
 	ctx, cancel := context.WithTimeout(ctx, evidenceBudget)
 	defer cancel()
+	return inspectClaude(ctx, runner, root, bindingID)
+}
+
+func inspectClaude(ctx context.Context, runner ports.Process, root home.Root, bindingID string) (*EnrollmentReport, error) {
 	dir, record, err := readEnrollment(root, bindingID)
 	if dir != nil {
 		defer dir.close()
@@ -93,6 +180,11 @@ func RecoverClaude(ctx context.Context, runner ports.Process, root home.Root, bi
 	}
 	ctx, cancel := context.WithTimeout(ctx, evidenceBudget)
 	defer cancel()
+	return recoverClaude(ctx, runner, root, bindingID, generation)
+}
+
+func recoverClaude(ctx context.Context, runner ports.Process, root home.Root, bindingID, generation string) (RecoveryResult, error) {
+	result := RecoveryResult{BindingID: bindingID, Generation: generation}
 	dir, record, err := readEnrollment(root, bindingID)
 	if dir != nil {
 		defer dir.close()
@@ -100,76 +192,111 @@ func RecoverClaude(ctx context.Context, runner ports.Process, root home.Root, bi
 	if err != nil || record == nil {
 		return result, err
 	}
-	if record.Generation != generation {
-		return result, ErrEnrollmentChanged
+	report := enrollmentReport(ctx, runner, root, dir, *record)
+	if refusal := recoveryRefusal(&report, generation); refusal != nil {
+		return result, refusal
 	}
-	switch enrollmentReport(ctx, runner, root, dir, *record).State {
-	case EnrollmentRunning:
-		return result, ErrEnrollmentLive
-	case EnrollmentUnverifiable:
-		return result, ErrEnrollmentUnverifiable
+	fail := func(cause error, path string) (RecoveryResult, error) {
+		return result, &RecoveryRefusal{Cause: cause, Report: &report, Path: path}
 	}
 	lock, err := dir.lock(ctx)
 	if err != nil {
-		return result, errors.Join(ErrRecoveryFailed, err)
+		return fail(ErrRecoveryFailed, filepath.Join(ClaudeDirectory(root), lockName))
 	}
 	defer lock.Close()
 	current, err := dir.readClaude(bindingID)
 	if err != nil || current != nil && !sameRecord(*current, *record) {
-		return result, ErrEnrollmentChanged
+		return fail(ErrEnrollmentChanged, report.Record)
 	}
 	if current == nil {
 		return result, nil
 	}
 	if ctx.Err() != nil || checkChannelPath(dir, root) != nil {
-		return result, ErrRecoveryFailed
+		return fail(ErrRecoveryFailed, report.Record)
 	}
 	// Remove the socket first so a failed unlink retains the evidence needed
 	// for a retry. A regular file or symlink at the socket name stays put.
 	removes, keeps, err := recoveryPaths(root, dir, bindingID)
 	if err != nil {
-		return result, errors.Join(ErrRecoveryFailed, err)
+		return fail(ErrRecoveryFailed, socketPath(root, bindingID))
 	}
 	if len(removes) > 1 {
-		if err := dir.root.Remove(bindingID + ".sock"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return result, errors.Join(ErrRecoveryFailed, err)
+		if err := sys.UnlinkEntry(dir.file, bindingID+".sock", false); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fail(ErrRecoveryFailed, socketPath(root, bindingID))
 		}
 	}
-	if err := dir.root.Remove(bindingID + ".json"); err != nil {
-		return result, errors.Join(ErrRecoveryFailed, err)
+	if err := sys.UnlinkEntry(dir.file, bindingID+".json", false); err != nil {
+		return fail(ErrRecoveryFailed, report.Record)
 	}
-	result.Driver, result.Recovered, result.Removed, result.Kept = "claude", true, removes, &keeps
+	result.Driver, result.Recovered, result.Removed, result.Kept, result.Report = "claude", true, removes, &keeps, &report
 	return result, nil
 }
 
 func readEnrollment(root home.Root, bindingID string) (*channelDir, *claudeRecord, error) {
 	dir, err := openChannelDir(root, false)
-	if errors.Is(err, errNoChannelDirectory) {
+	if errors.Is(err, errNoChannelDirectory) || errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
 	}
-	if err != nil {
-		return nil, nil, &EvidenceError{Fault: ChannelUnverifiable, Path: ClaudeDirectory(root)}
+	if err == nil {
+		record, readErr := dir.readClaude(bindingID)
+		if readErr == nil {
+			return dir, record, nil
+		}
 	}
-	record, err := dir.readClaude(bindingID)
-	if err != nil {
-		return dir, nil, invalidRecord(root, bindingID)
+	path, socket := recordPath(root, bindingID), socketPath(root, bindingID)
+	action := "a tool that preserves the non-UTF-8 bytes of its record and socket paths (no runnable command can name them)"
+	if utf8.ValidString(path) && utf8.ValidString(socket) {
+		action = "rm -- " + quotedRecoveryPath(path) + " " + quotedRecoveryPath(socket)
 	}
-	return dir, record, nil
+	detail := fmt.Sprintf("It names no process that could be verified, so it cannot be recovered with `%s channel recover`. After confirming that the session it belonged to is gone, remove it with: %s.", flavor.Binary, action)
+	return dir, nil, &EvidenceError{Fault: ChannelInvalidRecord, Path: path, Detail: detail}
+}
+
+func quotedRecoveryPath(path string) string {
+	return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
+}
+
+func enrollmentLocation(pane *paneRecord) string {
+	if pane == nil {
+		return "its pane (the record names none)"
+	}
+	return fmt.Sprintf("pane %s on the tmux server at %s", pane.PaneID, pane.SocketPath)
 }
 
 func enrollmentReport(ctx context.Context, runner ports.Process, root home.Root, dir *channelDir, record claudeRecord) EnrollmentReport {
 	report := EnrollmentReport{
 		Driver: "claude", Record: recordPath(root, record.BindingID), Generation: record.Generation,
-		Pane: record.Pane, ForegroundRecorded: record.foregroundRecorded(), State: EnrollmentEnded,
+		Pane: record.Pane, ForegroundRecorded: record.foregroundRecorded(),
 	}
 	if record.IdentityID != "" {
 		report.IdentityID = &record.IdentityID
 	}
+	observeEnrollment(ctx, runner, &report, record.processes())
+	location := enrollmentLocation(report.Pane)
+	report.Verification = fmt.Sprintf("Every process this enrollment recorded must be gone; TMT checks them itself. Recovery leaves %s and every process alone.", location)
+	if !report.ForegroundRecorded {
+		report.Verification = fmt.Sprintf("The launch ended before it recorded its provider process, so TMT cannot check it. Before recovering, confirm that no provider process started by launch owner %d (started %s) still runs in %s.",
+			record.LaunchOwner.PID, record.LaunchOwner.Start, location)
+	}
+	var err error
+	report.Removes, report.Keeps, err = recoveryPaths(root, dir, record.BindingID)
+	if err != nil {
+		report.Removes, report.Keeps = []string{report.Record}, []string{}
+	}
+	if ctx.Err() == nil && (report.State == EnrollmentEnded || report.State == EnrollmentUnconfirmed) {
+		command := recoverCommand(record.BindingID, record.Generation)
+		report.Recover = &command
+	}
+	return report
+}
+
+func observeEnrollment(ctx context.Context, runner ports.Process, report *EnrollmentReport, processes []recordedProcess) {
+	report.State = EnrollmentEnded
 	if !report.ForegroundRecorded {
 		report.State = EnrollmentUnconfirmed
 	}
 	observer := runtime.Observer{Process: runner}
-	for _, entry := range record.processes() {
+	for _, entry := range processes {
 		state := "unobservable"
 		switch observeRecorded(ctx, observer, entry.process) {
 		case runtime.Alive, runtime.Suspended:
@@ -184,22 +311,6 @@ func enrollmentReport(ctx context.Context, runner ports.Process, root home.Root,
 		}
 		report.Processes = append(report.Processes, EnrollmentProcess{Role: entry.role, PID: entry.process.PID, Start: entry.process.Start, State: state})
 	}
-	report.Verification = "Every recorded process must be gone. Recovery leaves the pane and processes alone."
-	if !report.ForegroundRecorded {
-		location := "the pane where the launch ran"
-		if record.Pane != nil {
-			location = fmt.Sprintf("pane %s on %s", record.Pane.PaneID, record.Pane.SocketPath)
-		}
-		report.Verification = fmt.Sprintf("Before recovering, confirm that no provider process started by launch owner %d (started %s) still runs in %s.",
-			record.LaunchOwner.PID, record.LaunchOwner.Start, location)
-	}
-	var err error
-	report.Removes, report.Keeps, err = recoveryPaths(root, dir, record.BindingID)
-	if err == nil && ctx.Err() == nil && (report.State == EnrollmentEnded || report.State == EnrollmentUnconfirmed) {
-		command := recoverCommand(record.BindingID, record.Generation)
-		report.Recover = &command
-	}
-	return report
 }
 
 func recoveryPaths(root home.Root, dir *channelDir, bindingID string) ([]string, []string, error) {
