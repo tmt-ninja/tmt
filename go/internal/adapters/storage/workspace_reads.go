@@ -43,6 +43,11 @@ func ReadWorkspaceSocket(ctx context.Context, root home.Root, exactSocket string
 	return readWorkspaceIdentities(ctx, root, "b.socket_path=?", []any{exactSocket})
 }
 
+// ReadWorkspaceBuiltin observes exact active bindings on the built-in host.
+func ReadWorkspaceBuiltin(ctx context.Context, root home.Root) ([]WorkspaceIdentity, error) {
+	return readWorkspaceIdentities(ctx, root, "b.transport=?", []any{"pty"})
+}
+
 type workspaceIdentityRow struct {
 	WorkspaceIdentity
 	bindingID *core.BindingID

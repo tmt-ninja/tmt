@@ -90,6 +90,9 @@ func TestWorkspaceReadsDoNotProvisionAndRejectOverLimit(t *testing.T) {
 	if rows, err := ReadWorkspaceSocket(ctx, root, "/tmp/fixture.sock"); err != nil || len(rows) != 0 {
 		t.Fatalf("missing capture: %+v %v", rows, err)
 	}
+	if rows, err := ReadWorkspaceBuiltin(ctx, root); err != nil || len(rows) != 0 {
+		t.Fatalf("missing built-in capture: %+v %v", rows, err)
+	}
 	if _, err := os.Lstat(root.Dir); !os.IsNotExist(err) {
 		t.Fatalf("workspace read provisioned its missing home: %v", err)
 	}
@@ -120,5 +123,30 @@ func TestWorkspaceReadsDoNotProvisionAndRejectOverLimit(t *testing.T) {
 	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=6000 WHERE id='60000000-0000-4000-8000-000000001025'")
 	if rows, err := ReadWorkspaceSocket(ctx, root, socket); err != nil || len(rows) != 1024 {
 		t.Fatalf("native 1024-row boundary refused: %d %v", len(rows), err)
+	}
+}
+
+func TestWorkspaceBuiltinReadsOnlyActivePTYBindings(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	builtin := reservationFixture(bindingID1, bindingOwnerID, "member-1")
+	builtin.Target.Server.Host = "pty"
+	binding := publishBindingFixture(t, store, builtin)
+	publishBindingFixture(t, store, reservationFixture(bindingID2, bindingOtherID, "%2"))
+	editResumeFixture(t, store, "INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel) VALUES (?,'codex',0)", bindingOwnerID)
+	const retired = "757d5538-4d65-4239-88b8-bd2ec5e1ee99"
+	editResumeFixture(t, store, "INSERT INTO identities(id,name,canonical_name,lifetime,created_at,updated_at) SELECT ?,'Old','old',lifetime,created_at,updated_at FROM identities WHERE id=?",
+		retired, bindingOwnerID)
+	old := reservationFixture(core.BindingID(retired), core.IdentityID(retired), "member-2")
+	old.Target.Server.Host = "pty"
+	publishBindingFixture(t, store, old)
+	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=6000 WHERE id=?", retired)
+	root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
+	rows, err := ReadWorkspaceBuiltin(ctx, root)
+	if err != nil || len(rows) != 1 || rows[0].Identity.ID != bindingOwnerID ||
+		!reflect.DeepEqual(rows[0].Binding, &binding) || rows[0].PreferredDriver == nil || *rows[0].PreferredDriver != core.DriverCodex ||
+		rows[0].Channel == nil || *rows[0].Channel || rows[0].Remembered != nil {
+		t.Fatalf("built-in workspace rows = %+v, %v", rows, err)
 	}
 }

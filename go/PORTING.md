@@ -482,7 +482,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestWorkspaceReadsShareExactCurrentReadOnlyProjection`. The capture and
   preview readers do not hydrate unused retained history or driver documents.
   `TestWorkspaceReadsDoNotProvisionAndRejectOverLimit` pins absent homes and
-  the native 1024-identity cap. Workspace command composition stays with go-4.
+  the native 1024-identity cap. Native `storage/bindings.rs::builtin_workspace_identities`
+  maps to `TestWorkspaceBuiltinReadsOnlyActivePTYBindings` for the built-in
+  host filter. Workspace command composition stays with go-4.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 
