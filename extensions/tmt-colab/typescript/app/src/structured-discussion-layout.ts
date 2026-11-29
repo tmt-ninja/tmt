@@ -60,10 +60,12 @@ export function useStructuredDiscussionLayout(
         );
         return;
       }
-      // Keep the outline column and the centred stage's original starting edge: the stage is centred
-      // whenever the strip's lane is held, with or without the strip drawn in it (#6951).
-      const centred = area.querySelector('.page-outline[data-strip]');
-      const offset = centred ? column.left - stage.parentElement!.getBoundingClientRect().left : 0;
+      // The reservation pins the stage to its grid track's start. Measure the distance from
+      // there to the natural start, including the slack on either side of the 960px column.
+      const alignment = stage.style.justifySelf;
+      stage.style.justifySelf = 'start';
+      const offset = column.left - stage.getBoundingClientRect().left;
+      stage.style.justifySelf = alignment;
       area.dataset.discussionSpace = 'beside';
       area.style.setProperty('--discussion-column-width', `${available}px`);
       area.style.setProperty('--discussion-column-start', `${offset}px`);

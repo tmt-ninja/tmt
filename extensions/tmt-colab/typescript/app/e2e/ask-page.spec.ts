@@ -838,11 +838,23 @@ for (const [width, theme, collapsed, headings] of [
     const naturalMarker = (await low.boundingBox())!;
     await first.click();
     await expect(discussion.getByText('Comment on paragraph 0.', { exact: true })).toBeVisible();
+    const card = (await discussion.boundingBox())!;
     if (width === 2200 || width === 390) {
       const after = (await stage.boundingBox())!;
-      expect([after.x, after.width]).toEqual([before.x, before.width]);
+      if (width === 2200 && process.env.COLAB_CAPTURE_DIR) {
+        await page.screenshot({
+          path: capturePath('6999-discussion-open-2200.png'),
+          animations: 'disabled',
+        });
+        console.log(JSON.stringify({ before, after, card, naturalMarker }));
+      }
+      // Keep the centered stage's starting edge. On desktop reserve only the part of its
+      // marker lane that overlaps Discussion; the phone keeps its width and scroll clearance.
+      const overlap =
+        width === 2200 ? Math.max(0, naturalMarker.x + naturalMarker.width + 8 - card.x) : 0;
+      expect(after.x).toBeCloseTo(before.x, 0);
+      expect(after.width).toBeCloseTo(before.width - overlap, 0);
     }
-    const card = (await discussion.boundingBox())!;
     if (collapsed) {
       const after = (await stage.boundingBox())!;
       expect(after.x).toBe(before.x);
@@ -944,15 +956,24 @@ for (const width of [1440, 390])
       expect(lines).toBeLessThanOrEqual(2.05);
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      // Collapsing slides the column shut to the left (#6611): the content and the title take its
-      // room back, and the toggle keeps its place as an icon, so the same place expands it again.
-      await expect.poll(async () => (await stage.boundingBox())!.x).toBe(expanded.x - (188 - 34));
-      expect((await stage.boundingBox())!.width).toBe(expanded.width + 188 - 34);
+      // The 34px outline leaves a wider track. Center the stage in that track, up to 960px,
+      // while the toggle stays in place and the title follows the stage's starting edge.
       const closed = (await toggle.boundingBox())!;
       expect([closed.x, closed.y, closed.width]).toEqual([control.x, control.y, 34]);
+      const grid = await stage.locator('..').evaluate((node) => ({
+        width: node.getBoundingClientRect().width,
+        left: node.getBoundingClientRect().left,
+        gap: parseFloat(getComputedStyle(node).columnGap),
+      }));
+      const inset = closed.width + grid.gap;
+      const trackWidth = grid.width - inset;
+      const columnWidth = Math.min(960, trackWidth);
+      const columnStart = grid.left + inset + (trackWidth - columnWidth) / 2;
+      await expect.poll(async () => (await stage.boundingBox())!.x).toBeCloseTo(columnStart, 0);
+      expect((await stage.boundingBox())!.width).toBeCloseTo(columnWidth, 0);
       await expect(toggle).toHaveAccessibleName(/^Outline( · |$)/);
       const titleX = (await page.locator('.page-mobile-title h1').boundingBox())!.x;
-      expect(titleX).toBe(title.x - (188 - 34));
+      expect(titleX - columnStart).toBeCloseTo(title.x - expanded.x, 0);
       // A click draws no focus frame, even after a key press such as a shortcut's modifier.
       await page.keyboard.press('Shift');
       await expect(toggle).toHaveCSS('outline-style', 'none');

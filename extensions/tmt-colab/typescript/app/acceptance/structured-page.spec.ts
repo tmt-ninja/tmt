@@ -2325,9 +2325,9 @@ for (const width of [1440, 1280]) {
         await expect(action).toBeVisible();
         const target = (await action.boundingBox())!;
         const row = (await block.boundingBox())!;
-        // Beside an open outline at 1280 the gutter cannot hold the action, so it sits inside its
-        // row's end, which the row keeps free (#6957); elsewhere it stands beside the row.
-        const inside = width === 1280 && !collapsed;
+        // With the rail open at these widths the capped track fills its available space and the
+        // action fits at the row's padded end. The collapsed rail leaves an outside gutter.
+        const inside = !collapsed;
         if (inside) await expect(slot).toHaveAttribute('data-inside', '');
         else await expect(slot).not.toHaveAttribute('data-inside');
         if (inside) {
@@ -2360,12 +2360,12 @@ for (const width of [1440, 1280]) {
           page.locator('.annotation-popover').getByText('Annotate the block', { exact: true }),
         ).toBeVisible();
         if (width !== 1280 || collapsed) return;
-        // The placement never feeds back into its own decision (#6957): from 900 to 1300px the
+        // The placement never feeds back into its own decision (#6957): from 900 to 1600px the
         // row goes inside once and back beside once, steady over three frames at every width,
         // with no ResizeObserver loop.
         await page.keyboard.press('Escape');
         const placements: string[] = [];
-        for (let at = 900; at <= 1300; at += 10) {
+        for (let at = 900; at <= 1600; at += 10) {
           await page.setViewportSize({ width: at, height: 900 });
           const frames = await slot.evaluate(async (node) => {
             const seen: string[] = [];
