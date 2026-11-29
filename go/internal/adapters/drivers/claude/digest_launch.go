@@ -74,19 +74,9 @@ func (plan *digestLaunchSettings) global(includeUser bool) (claudeHookSettings, 
 	if !includeUser {
 		return nil, nil
 	}
-	var config string
-	for i := len(plan.env) - 1; i >= 0; i-- {
-		if value, ok := strings.CutPrefix(plan.env[i], "CLAUDE_CONFIG_DIR="); ok {
-			config = claudeAbsolutePath(plan.dir, value)
-			break
-		}
-	}
-	if config == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, errClaudeSettings
-		}
-		config = filepath.Join(home, ".claude")
+	config, err := plan.configRoot()
+	if err != nil {
+		return nil, err
 	}
 	value, exists, err := readClaudeSettings(filepath.Join(config, "settings.json"))
 	if err != nil || !exists {
@@ -94,6 +84,24 @@ func (plan *digestLaunchSettings) global(includeUser bool) (claudeHookSettings, 
 	}
 	_, hooks, err := decodeClaudeSettings(value)
 	return hooks, err
+}
+
+func (plan *digestLaunchSettings) configRoot() (string, error) {
+	var config string
+	for i := len(plan.env) - 1; i >= 0; i-- {
+		if value, ok := strings.CutPrefix(plan.env[i], "CLAUDE_CONFIG_DIR="); ok && value != "" {
+			config = claudeAbsolutePath(plan.dir, value)
+			break
+		}
+	}
+	if config == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", errClaudeSettings
+		}
+		config = filepath.Join(home, ".claude")
+	}
+	return config, nil
 }
 
 func claudeAbsolutePath(dir, value string) string {

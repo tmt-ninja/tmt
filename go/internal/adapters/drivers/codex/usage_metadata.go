@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
@@ -36,7 +37,7 @@ func readUsageAllowance(line []byte) (*core.UsageRateLimits, *core.UsageCredits)
 		return nil, nil
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, record.Timestamp)
-	if err != nil || parsed.UnixMilli() <= 0 || uint64(parsed.UnixMilli()) > maxUsageInteger {
+	if err != nil || parsed.UnixMilli() <= 0 || uint64(parsed.UnixMilli()) > usage.MaxInteger {
 		return nil, nil
 	}
 	stamp := uint64(parsed.UnixMilli())
@@ -53,9 +54,9 @@ func usageRateLimits(raw json.RawMessage, stamp uint64) *core.UsageRateLimits {
 		if window == nil {
 			continue
 		}
-		if window.Minutes == nil || *window.Minutes == 0 || *window.Minutes > maxUsageInteger ||
+		if window.Minutes == nil || *window.Minutes == 0 || *window.Minutes > usage.MaxInteger ||
 			window.Used == nil || *window.Used < 0 || *window.Used > 100 ||
-			window.Resets == nil || *window.Resets == 0 || *window.Resets > maxUsageInteger/1000 {
+			window.Resets == nil || *window.Resets == 0 || *window.Resets > usage.MaxInteger/1000 {
 			return nil
 		}
 		windows = append(windows, core.UsageRateWindow{
@@ -100,11 +101,11 @@ type usageAttribution struct {
 
 // readUsageAttribution follows only turn and settings metadata. A missing
 // new turn model invalidates attribution for its delta, not the totals.
-func readUsageAttribution(source *usageSource, previous *usageCounterState, reset bool) *usageAttribution {
+func readUsageAttribution(source *usage.Source, previous *usage.State, reset bool) *usageAttribution {
 	var out usageAttribution
 	var model *string
 	var turn string
-	offset := source.cursor.Offset - uint64(len(source.tail))
+	offset := source.Cursor.Offset - uint64(len(source.Tail))
 	var seen core.UsageTokens
 	var seenCache *uint64
 	attributable := !reset && previous != nil && previous.Cursor.Offset >= offset
@@ -118,7 +119,7 @@ func readUsageAttribution(source *usageSource, previous *usageCounterState, rese
 		}
 		seenCache = previous.Value.CacheWriteTokens
 	}
-	for line := range bytes.SplitAfterSeq(source.tail, []byte{'\n'}) {
+	for line := range bytes.SplitAfterSeq(source.Tail, []byte{'\n'}) {
 		offset += uint64(len(line))
 		if len(line) == 0 || line[len(line)-1] != '\n' {
 			break
@@ -145,7 +146,7 @@ func readUsageAttribution(source *usageSource, previous *usageCounterState, rese
 		case env.Type == "turn_context":
 			turn = event.Turn
 			model = nil
-			if validUsageModel(event.Model) {
+			if usage.ValidModel(event.Model) {
 				model = &event.Model
 			}
 		case env.Type == "event_msg" && (event.Type == "task_started" || event.Type == "turn_started"):
@@ -179,13 +180,6 @@ func readUsageAttribution(source *usageSource, previous *usageCounterState, rese
 	return &out
 }
 
-func validUsageModel(model string) bool {
-	return len(model) > 0 && len(model) <= 128 && model[0] != '-' &&
-		!strings.ContainsFunc(model, func(r rune) bool {
-			return !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune("-._:/[]@", r))
-		})
-}
-
 func addUsageDelta(rows *[]core.UsageModel, model *string, next, old core.UsageTokens, cache, priorCache *uint64) bool {
 	if next.InputTokens < old.InputTokens || next.OutputTokens < old.OutputTokens || next.CachedInputTokens < old.CachedInputTokens {
 		*rows = nil
@@ -195,7 +189,7 @@ func addUsageDelta(rows *[]core.UsageModel, model *string, next, old core.UsageT
 		InputTokens: next.InputTokens - old.InputTokens, OutputTokens: next.OutputTokens - old.OutputTokens,
 		CachedInputTokens: next.CachedInputTokens - old.CachedInputTokens,
 	}
-	if !validUsageTotals(delta) || model == nil && (delta.InputTokens != 0 || delta.OutputTokens != 0) {
+	if !usage.ValidTotals(delta) || model == nil && (delta.InputTokens != 0 || delta.OutputTokens != 0) {
 		*rows = nil
 		return false
 	}

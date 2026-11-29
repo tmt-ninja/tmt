@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -25,7 +26,7 @@ func usageFixtureLine(input, output, cached uint64) string {
 
 func TestCodexUsageCountersKeepExactCursorAndResetOnEvidenceLoss(t *testing.T) {
 	first := "{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-5.5\",\"turn_id\":\"fixture\"}}\n" + usageFixtureLine(120, 25, 30)
-	source := usageSource{tail: []byte(first), cursor: usageCursor{Device: 2, Inode: 3, Offset: uint64(len(first))}}
+	source := usage.Source{Tail: []byte(first), Cursor: usage.Cursor{Device: 2, Inode: 3, Offset: uint64(len(first))}}
 	base := nextUsageCounter(&source, nil, false, 10)
 	if base == nil || base.Value.Sequence != 1 || base.Value.InputTokens != 120 || base.Value.OutputTokens != 25 ||
 		base.Value.CachedInputTokens != 30 || !base.Value.Complete || base.Value.Gap || base.Value.ModelID == nil ||
@@ -37,7 +38,7 @@ func TestCodexUsageCountersKeepExactCursorAndResetOnEvidenceLoss(t *testing.T) {
 		t.Fatalf("unchanged sample advanced: %+v", got)
 	}
 	second := first + usageFixtureLine(140, 30, 35)
-	source.tail, source.cursor.Offset = []byte(second+"{"), uint64(len(second)+1)
+	source.Tail, source.Cursor.Offset = []byte(second+"{"), uint64(len(second)+1)
 	grown := nextUsageCounter(&source, base, false, 30)
 	if grown == nil || grown.Value.Epoch != base.Value.Epoch || grown.Value.Sequence != 2 ||
 		grown.Value.Complete || grown.Value.Gap || grown.Value.IncompleteReason == nil ||
@@ -45,23 +46,23 @@ func TestCodexUsageCountersKeepExactCursorAndResetOnEvidenceLoss(t *testing.T) {
 		grown.Value.DeltaByModel[0].InputTokens != 20 {
 		t.Fatalf("partial sample = %+v", grown)
 	}
-	document := usageCounterDocument(grown)
-	if decoded := readPreviousUsage(document); !reflect.DeepEqual(decoded, grown) {
+	document := usage.CounterDocument(grown)
+	if decoded := usage.Previous(document); !reflect.DeepEqual(decoded, grown) {
 		t.Fatalf("stored counter = %s, decoded %+v", document, decoded)
 	}
-	source.tail, source.cursor.Offset = []byte(second+`{"type":"other"}`+"\n"), uint64(len(second+`{"type":"other"}`+"\n"))
+	source.Tail, source.Cursor.Offset = []byte(second+`{"type":"other"}`+"\n"), uint64(len(second+`{"type":"other"}`+"\n"))
 	caught := nextUsageCounter(&source, grown, false, 40)
 	if caught == nil || !caught.Value.Complete || caught.Value.Sequence != 3 || caught.Value.Epoch != grown.Value.Epoch {
 		t.Fatalf("caught-up sample = %+v", caught)
 	}
 	replaced := usageFixtureLine(3, 4, 2)
-	source.tail, source.cursor = []byte(replaced), usageCursor{Device: 2, Inode: 4, Offset: uint64(len(replaced))}
+	source.Tail, source.Cursor = []byte(replaced), usage.Cursor{Device: 2, Inode: 4, Offset: uint64(len(replaced))}
 	reset := nextUsageCounter(&source, caught, false, 50)
 	if reset == nil || reset.Value.Sequence != 1 || !reset.Value.Gap || reset.Value.Complete || reset.Value.Epoch == caught.Value.Epoch {
 		t.Fatalf("replacement = %+v", reset)
 	}
 	bad := first + strings.Replace(usageFixtureLine(140, 30, 35), `"total_tokens":170`, `"total_tokens":1`, 1)
-	source.tail, source.cursor.Offset = []byte(bad), uint64(len(bad))
+	source.Tail, source.Cursor.Offset = []byte(bad), uint64(len(bad))
 	if got := nextUsageCounter(&source, base, false, 60); got != nil {
 		t.Fatalf("corrupt newest counter reused older metadata: %+v", got)
 	}
