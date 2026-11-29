@@ -24,6 +24,11 @@ type opsRoomDocument struct {
 	MemberIDs []core.IdentityID `json:"memberIds"`
 }
 
+func projectOpsRoom(room core.MeetingRoom) opsRoomDocument {
+	return opsRoomDocument{ID: room.ID, Name: room.Name, Revision: room.Revision,
+		Retired: room.Retired, MemberIDs: append([]core.IdentityID{}, room.MemberIDs...)}
+}
+
 type opsRosterDocument struct {
 	Room    opsRoomDocument   `json:"room"`
 	Members []opsRosterMember `json:"members"`
@@ -108,8 +113,7 @@ func readOpsRoster(ctx context.Context, store ports.Store, input opsRosterInput,
 		if room == nil {
 			return &Fault{Code: "ROOM_NOT_FOUND", Message: "Active room was not found."}
 		}
-		result.Room = opsRoomDocument{ID: room.ID, Name: room.Name, Revision: room.Revision,
-			Retired: room.Retired, MemberIDs: append([]core.IdentityID{}, room.MemberIDs...)}
+		result.Room = projectOpsRoom(*room)
 		result.Members = make([]opsRosterMember, 0, len(room.MemberIDs))
 		for _, id := range room.MemberIDs {
 			member, err := readOpsRosterMember(tx.Identities(), id, input.MetadataPrefix, now)

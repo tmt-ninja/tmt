@@ -250,6 +250,7 @@ jobs:
                   ("test/native/binding.test.ts", "aligns Unicode and variable-length names in the human ls list"),
                   ("test/native/api.test.ts", "ends an incomplete session frame after publishing only the preceding complete response"),
                   ("test/native/api.test.ts", "bounds incomplete and oversized input before opening storage"),
+                  ("test/native/api.test.ts", "shares room resources and rejects stale or unattributed writes without mutation"),
                   ("test/native/api.test.ts", "records who made a request: a person by default, automation only when an extension declares it"),
                   ("test/native/api.test.ts", "recovers immutable dispatches and pages concurrent history without acknowledging work"),
                   ("test/native/api.test.ts", "pages the committed conversation without sorting clocks or acknowledging bodies"),

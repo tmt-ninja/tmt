@@ -94,7 +94,7 @@ func Decode(body []byte) (Request, *Fault) {
 
 func requiresOriginator(operation string) bool {
 	switch operation {
-	case "dispatch.create", "orchestration.job.run", "rooms.write", "rooms.retire", opsRequestsSendNow, opsRequestsAck:
+	case "dispatch.create", "orchestration.job.run", opsRoomsWrite, opsRoomsRetire, opsRequestsSendNow, opsRequestsAck:
 		return true
 	default:
 		return false
@@ -228,6 +228,16 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 
 	var value any
 	switch request.Operation {
+	case opsRoomsWrite, opsRoomsRetire:
+		respond := s.respondOpsRoomWrite
+		if request.Operation == opsRoomsRetire {
+			respond = s.respondOpsRoomRetire
+		}
+		result, fault := respond(ctx, request)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case opsSkillsInstall, opsSkillsRemove:
 		respond := respondSkillInstall
 		if request.Operation == opsSkillsRemove {
@@ -572,7 +582,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsRoomsWrite, opsRoomsRetire, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 

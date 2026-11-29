@@ -969,14 +969,19 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     preserve duplicates, input order and the change cursor. The private
     paired scoped and unscoped boards settled on `0 todo`, rendered Digest
     and Orchestration, and exited 0 on both CLIs.
-  - **People and workspace API.** Handoff: inventory recorded; match native reads and mutations with go-1 storage and lead approval after usage/tools. Missing `rooms.write`, `rooms.retire`,
-    `identity.meta.apply`, `identity.rename`, `identity.stop`,
-    `identity.remove` and `identities.status` affect management,
-    move/rename/close and identity status.
+  - **People and workspace API.** `rooms.write` and `rooms.retire` share
+    the CLI room repository, with native attribution, bounds, fault codes
+    and conditional revisions. Run
+    `go/internal/adapters/api/testdata/native_room_write_wire.py` with the
+    main-derived Rust and nativecompat Go binaries to compare successful,
+    stale, missing and replay responses and verify unchanged change cursors.
+    The unchanged native room API case in the parity manifest checks the
+    shared CLI read and rejection of an unattributed write.
+    Next: `identity.meta.apply`, `identity.rename`, `identity.stop`,
+    `identity.remove` and `identities.status` for identity management.
     The `identityHooks.register`, `identityHooks.pending`,
     `identityHooks.attempt` and `identityHooks.ack` retirement lifecycle
-    operations are missing for the Ops cron companion. Existing CLI room and
-    identity reads do not provide the corresponding API mutations.
+    operations are missing for the Ops cron companion.
   - **Conversation and unread API.** Handoff: `responses.recent`, `requests.show`,
     kept replies, forms and dispatch creation are wired. Native
     `requests/history.rs` backs recipient and room history, originator results
