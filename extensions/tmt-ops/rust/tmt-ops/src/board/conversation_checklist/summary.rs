@@ -17,39 +17,3 @@ pub(in crate::board) enum Summary {
     /// The admitted read's words for why the list could not be read.
     Unavailable(String),
 }
-
-#[cfg(test)]
-/// A test projection of all admitted summaries.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::board) struct Total {
-    pub todo: usize,
-    known: usize,
-    pending: usize,
-    unavailable: usize,
-}
-
-#[cfg(test)]
-impl Total {
-    pub(super) fn observe(&mut self, summary: Option<&Summary>) {
-        match summary {
-            Some(Summary::Counts(counts)) => {
-                self.todo = self.todo.saturating_add(counts.todo);
-                self.known += 1;
-            }
-            Some(Summary::Unavailable(_)) => self.unavailable += 1,
-            None | Some(Summary::Pending) => self.pending += 1,
-        }
-    }
-
-    pub fn label(self) -> String {
-        if self.known == 0 && self.unavailable > 0 {
-            "— todo".into()
-        } else if self.known == 0 && self.pending > 0 {
-            "… todo".into()
-        } else if self.pending + self.unavailable > 0 {
-            format!("{} todo · partial", self.todo)
-        } else {
-            format!("{} todo", self.todo)
-        }
-    }
-}

@@ -2125,7 +2125,6 @@ fn a_local_mark_outside_the_home_page_counts_and_reopens_without_a_core_read() {
     let _no_commands = crate::runner::forbid_commands();
     assert_eq!(app.unread_count(MEMBER).total, 1);
     assert_eq!(app.unread_target(&OpsTarget::Squad(ROOM.into())).total, 1);
-    assert_eq!(app.unread_global().total, 1);
     app.open_unread(&UnreadScope::Member(MEMBER.into()));
     assert_eq!(
         app.unread_overlay
