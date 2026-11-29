@@ -686,13 +686,16 @@ mod header {
     }
 
     #[test]
-    fn todo_counts_reach_the_global_header_and_member_state_together() {
+    fn todo_counts_reach_the_checklist_tab_and_member_state() {
         let mut app = board();
         let key = select_member(&mut app);
         answer(&mut app, &key, Ok(Counts { links: 3, todo: 5 }));
         let text = screen(&app);
         let header = text.lines().next().unwrap();
-        assert!(header.contains("○ 5 todo"), "{header}");
+        assert!(
+            header.trim_end().ends_with("● 1 online") && !header.contains("todo"),
+            "{header}"
+        );
         let member = text
             .lines()
             .find(|line| line.contains("└ worker") && line.contains("working"))
@@ -707,7 +710,7 @@ mod header {
     }
 
     #[test]
-    fn done_publication_updates_every_count_and_a_late_read_cannot_restore_it() {
+    fn done_publication_updates_visible_counts_and_a_late_read_cannot_restore_it() {
         let mut app = board();
         let key = select_member(&mut app);
         answer(
@@ -778,7 +781,11 @@ mod header {
             now,
         );
         let text = screen(&app);
-        assert!(text.lines().next().unwrap().contains("○ 1 todo"), "{text}");
+        let header = text.lines().next().unwrap();
+        assert!(
+            header.trim_end().ends_with("● 1 online") && !header.contains("todo"),
+            "{header}"
+        );
         assert!(text.contains("Checklist 1"), "{text}");
         assert!(
             text.lines().any(|line| line.contains("worker")

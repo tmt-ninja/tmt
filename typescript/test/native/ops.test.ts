@@ -6404,23 +6404,27 @@ describe('large board responsiveness', () => {
       const pane = tmux(['display-message', '-p', '#{pane_id}']);
       const quoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
       let sequence = 0;
+      let active: { trace: string; exit: string } | undefined;
       const captures: { named: boolean; layer?: string; width: number; text: string }[] = [];
       const screen = () => tmux(['capture-pane', '-p', '-t', pane]);
+      const ready = (trace: string) =>
+        existsSync(trace) && readFileSync(trace, 'utf8').includes('fresh_board');
       const launch = async (args: string[], layer?: string) => {
         const named = layer !== undefined;
         const trace = path.join(sandbox.root, `view-${sequence++}.jsonl`);
+        const exit = `${trace}.exit`;
+        active = { trace, exit };
         tmux([
           'send-keys',
           '-t',
           pane,
           '-l',
-          `TMT_OPS_TIMING_TRACE=${quoted(trace)} ${quoted(sandbox.cli.executable)} ops ui ${args.map(quoted).join(' ')}`,
+          `TMT_OPS_TIMING_TRACE=${quoted(trace)} ${quoted(sandbox.cli.executable)} ops ui ${args.map(quoted).join(' ')}; printf '%s\\n' "$?" > ${quoted(exit)}`,
         ]);
         tmux(['send-keys', '-t', pane, 'Enter']);
         await vi.waitFor(
           () => {
-            expect(existsSync(trace)).toBe(true);
-            expect(readFileSync(trace, 'utf8')).toContain('fresh_board');
+            expect(ready(trace)).toBe(true);
             const header = screen().split('\n')[0];
             expect(header).toContain(named ? `OPS / UI · ${layer}` : 'OPS / UI');
             if (!named) expect(header).not.toContain('· popup');
@@ -6437,9 +6441,9 @@ describe('large board responsiveness', () => {
               const header = screen().split('\n')[0];
               if (width >= 100) expect(header).toContain('OPS / UI');
               if (named || width >= 100) expect(header).toContain('online');
-              if (named) expect(header).toContain('todo');
+              expect(header).not.toContain('todo');
               expect(header).not.toContain('need you');
-              if (named) expect(header).toContain('blocked');
+              expect(header).not.toContain('blocked');
             },
             { timeout: 10_000, interval: 25 }
           );
@@ -6448,14 +6452,23 @@ describe('large board responsiveness', () => {
         tmux(['resize-window', '-t', 'views', '-x', '160', '-y', '36']);
       };
       const quit = async () => {
-        tmux(['send-keys', '-t', pane, 'q']);
-        await vi.waitFor(
-          () =>
-            expect(tmux(['display-message', '-p', '-t', pane, '#{pane_current_command}'])).not.toBe(
-              'tmt-ops'
-            ),
+        if (!active) return;
+        const { trace, exit } = active;
+        await vi.waitFor(() => expect(ready(trace) || existsSync(exit)).toBe(true), {
+          timeout: 30_000,
+          interval: 50,
+        });
+        if (!existsSync(exit)) tmux(['send-keys', '-t', pane, 'q']);
+        const status = await vi.waitFor(
+          () => {
+            const line = existsSync(exit) ? readFileSync(exit, 'utf8') : '';
+            expect(line).toMatch(/^\d+\n$/);
+            return line.trim();
+          },
           { timeout: 10_000, interval: 25 }
         );
+        active = undefined;
+        expect(status).toBe('0');
       };
       try {
         await launch(['--view', 'popup', '--popup'], 'popup');
@@ -6502,11 +6515,15 @@ describe('large board responsiveness', () => {
           writeFileSync(process.env.TMT_VIEW_LAYER_CAPTURES, JSON.stringify(captures));
         }
       } finally {
-        scratch.stop();
-        await vi.waitFor(() => expect(() => process.kill(server, 0)).toThrow(), {
-          timeout: 10_000,
-          interval: 25,
-        });
+        try {
+          await quit();
+        } finally {
+          scratch.stop();
+          await vi.waitFor(() => expect(() => process.kill(server, 0)).toThrow(), {
+            timeout: 10_000,
+            interval: 25,
+          });
+        }
       }
     });
   }, 120_000);
