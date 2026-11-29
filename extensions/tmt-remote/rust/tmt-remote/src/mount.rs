@@ -657,8 +657,8 @@ impl Mounts {
     pub(crate) fn confirm_object_read(
         &self,
         extension: &str,
-        id: tmt_extension_objects::Uuid4,
-        proof: tmt_extension_objects::Uuid4,
+        id: &str,
+        proof: &str,
         deadline: Instant,
     ) -> bool {
         (|| -> io::Result<bool> {

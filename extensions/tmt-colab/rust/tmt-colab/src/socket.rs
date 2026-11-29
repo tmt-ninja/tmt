@@ -505,13 +505,9 @@ fn serve(
             && request.body.is_empty()
             && request.owner.is_none()
             && crate::short_links::mounted_root(request.mount.as_deref()).is_some()
-            && pair.split_once('/').is_some_and(|(id, proof)| {
-                use tmt_extension_objects::Uuid4;
-                Uuid4::parse(id)
-                    .ok()
-                    .zip(Uuid4::parse(proof).ok())
-                    .is_some_and(|(id, proof)| objects.confirm_http_read(id, proof))
-            });
+            && pair
+                .split_once('/')
+                .is_some_and(|(id, proof)| objects.confirm_http_read(id, proof));
         let _ = response_as(
             &mut socket,
             if valid { 204 } else { 404 },

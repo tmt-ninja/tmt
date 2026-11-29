@@ -560,8 +560,12 @@ impl ChannelOwner {
         )
         .map_err(|_| Missing::Unavailable)
     }
-    pub(crate) fn confirm_http_read(&self, id: Uuid4, proof: Uuid4) -> bool {
-        !self.stopped.load(Ordering::Acquire) && self.http_reads.confirm(id, proof)
+    pub(crate) fn confirm_http_read(&self, id: &str, proof: &str) -> bool {
+        !self.stopped.load(Ordering::Acquire)
+            && Uuid4::parse(id)
+                .ok()
+                .zip(Uuid4::parse(proof).ok())
+                .is_some_and(|(id, proof)| self.http_reads.confirm(id, proof))
     }
 
     pub(crate) fn accept(

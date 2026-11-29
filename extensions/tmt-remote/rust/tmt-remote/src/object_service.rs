@@ -168,6 +168,7 @@ pub struct ObjectService<'s> {
     recovery: Mutex<std::sync::Weak<Reactivation>>,
     storage: LocalFs<'s>,
     http_reads: HttpReads,
+    http_extension: Option<&'static str>,
     bounds: ServiceBounds,
     /// Outstanding entries shared by every bus of the installation.
     budget: Budget,
@@ -238,6 +239,7 @@ impl<'s> ObjectService<'s> {
             recovery: Mutex::new(std::sync::Weak::new()),
             storage,
             http_reads: HttpReads::default(),
+            http_extension: None,
             bounds,
             budget: Budget::new(bounds.installation.requests, bounds.installation.callbacks),
             origins,
@@ -251,6 +253,12 @@ impl<'s> ObjectService<'s> {
             #[cfg(test)]
             first_request: Mutex::new(None),
         }))
+    }
+
+    /// Offer HTTP reads to the extension selected by serve composition.
+    pub fn with_http_read_offer(mut self, extension: &'static str) -> Self {
+        self.http_extension = Some(extension);
+        self
     }
 
     /// Share the lease-bound read permits with the mounted door.
@@ -431,7 +439,7 @@ impl<'s> ObjectService<'s> {
                     Err(Fault::UnsupportedSync)
                 }
             })
-        } else if name == "colab" {
+        } else if self.http_extension == Some(name) {
             negotiate_http(setup, connect)
         } else {
             negotiate(setup, connect)

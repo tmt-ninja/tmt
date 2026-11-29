@@ -136,9 +136,11 @@ impl HttpReads {
             return hidden();
         }
         let deadline = permit.expires.min(Instant::now() + limits::MOUNT_RESPONSE);
+        let id = id.to_string();
+        let proof = proof.to_string();
         let authorized = || {
             permit.current()
-                && mounts.confirm_object_read(extension, id, proof, deadline)
+                && mounts.confirm_object_read(extension, &id, &proof, deadline)
                 && permit.current()
         };
         if !authorized() {
