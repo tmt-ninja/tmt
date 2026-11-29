@@ -523,6 +523,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - CLI-01 direct Claude and Codex session presence maps `runtime/session_presence/tests.rs::first_party_drivers_look_only_in_their_own_private_tree` and `an_archived_codex_thread_is_doubt_not_gone` to `TestSessionPresenceUsesOnlyExactProviderNames`. The named symlink, linked project and entry/deadline bounds map to `TestSessionPresenceDistinguishesUntrustedEntriesAndBounds`. CLI applies retry and saved-wrapper policy.
 - GO1-11 Pi and Antigravity collection use native setup consent and scoped append-only sources. Native `runtime/consumption/tests.rs::pi_reads_assistant_message_and_usage_entries_and_attributes_deltas`, `agy_response_models_override_hook_fallback_and_invalid_explicit_models_stay_unknown` and `the_current_agy_hook_does_not_attribute_historical_baseline_responses` map to `TestPiUsageAttributesAssistantAndUsageDeltas`, `TestAgyUsageExplicitModelOverridesHookFallback` and `TestAgyUsageBaselinesHistoryWithoutHookAttribution`. The source and consent tests use temporary homes and JSONL metadata.
 - GO1-11 Claude collection uses native `drivers/claude.rs::sampling_turn` and the shared append-only counter from `runtime/consumption.rs::appended_until`. Native `recorded_claude_groups_count_once_and_hook_replays_do_not_advance` maps to `TestClaudeUsageAppendsGroupsOnceWithoutReplayingHistory`. `TestClaudeUsageCollectorRequiresOwnedSettingsAndScopedLocator` pins consent, the exact process/binding fence and no locator discovery. The collector returns metadata only.
+- [ ] GO1-11 Claude first source locator: native seeds the relative locator from an admitted consented hook before sampling. The Go collector requires that locator and only reads it. A verified-hook locator write and caller scheduling are separate from the collector and the existing exact sample writer.
 - [ ] GO1-11 Claude allowance projection: native `drivers/claude/allowance.rs` merges account cache and mod windows. The transcript collector currently preserves a previous allowance and does not read the account configuration or the pushed allowance file.
 - GO1-11 Codex collection maps native `runtime/sampling.rs::source_locator_is_private_relative_and_rejects_escapes` and `codex_discovery_requires_exact_session_and_refuses_ambiguity_and_symlinks` to `TestCodexUsageLocatorRejectsLinksEscapesAndAmbiguity`. Native `runtime/consumption/tests.rs` cumulative, partial, invalid-newest, replacement, optional account metadata and attribution assertions map to `TestCodexUsageCountersKeepExactCursorAndResetOnEvidenceLoss`. `TestCodexUsageCollectionRequiresConsentAndReadableExactSource` covers owned setup/opt-out, the exact endpoint fence, stale runtime, readable no-counter and unreachable source boundaries. The collector emits the existing observation; scheduling, family collection and Stop follow-up remain separate.
 - Built-in workspace cwd uses native `tmt-sys::process_cwd`. `TestProcessCwdReadsOnlyAnAbsoluteExistingProcessPath` checks the live kernel result. Darwin's `a_directory_needs_the_exact_size_a_terminator_and_utf8` maps to `TestVnodeCwdRequiresExactResponseAndTerminatedPath`; Linux pins deleted-directory refusal in `TestProcessCwdOmitsDeletedDirectory`. The workspace caller owns exact parent and incarnation rechecks.
@@ -537,6 +538,75 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [x] GO2-16: Codex npm launcher evidence. Native `drivers/codex/launch_process.rs` exact package/script and direct executable cases → `TestNpmSelectedPackageAndRunningScriptMustAgree` and `TestNpmDirectLaunchRemainsDistinctFromUnprovedShim`. Native `runtime/evidence.rs` immediate-child and pinned-incarnation cases → `TestSelectedLauncherMustHaveOneExactImmediateForegroundProvider` and `TestNpmForegroundRechecksExactLauncherAndUniqueImmediateChild`. Separate bounded `comm=` and `args=` reads preserve Darwin's absolute Node path and still reject forged argv (long-path and different-executable cases of the same foreground test). CLI launch and exit composition is tracked in CLI-01.
 
 - [x] GO2-18: Native Digest Stop summary election. After a full item fits, the existing exact-launch writer tries the incoming count-only summary and then the full checklist in one transaction (`storage/digest_hook.rs::claim_digest_for_launch` → `TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull`). The fitted gate remains `TestClaimMeasuresThreadRootAndRefusesOversizeFirstItemForStop`. Private Claude, embedded Codex and shared Codex Stop tests passed on the integrated writer.
+
+- [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go. At
+  `7cd27fdb69`, the same main-derived `tmt-ops` binary ran through public
+  `tmt ops ui` dispatch against both Core binaries. Each run had a private
+  HOME, TMT_HOME, XDG config/cache and exact private tmux socket. The fixture
+  created a saved `worker`, a `squad-parity` room and its membership using
+  public commands. Native rendered the worker, Digest and settled
+  Orchestration, then quit with status 0. Go rendered the opening frame and
+  `API_INPUT_INVALID`; navigating to Digest did not produce its view. In the
+  paired `ui --squad parity` run, native rendered the worker and quit with
+  status 0, while Go refused with status 1 before terminal admission.
+  - **Startup and refresh.** `rooms.roster` is the first scoped-launch blocker.
+    `extensions/tmt-ops/rust/tmt-ops/src/squad.rs::resolve_launch` sends the
+    exact room and `metadataPrefix`. The same request returns the room and
+    worker on Rust and `API_INPUT_INVALID` on Go. A diagnostic relay of the
+    unscoped Go run also observed `user.identity` and `changes.cursor`
+    refusals. Add those and the configured-person read `user.person` for
+    actor selection and refresh. Ops already handles a missing change cursor
+    as an older Core, so the cursor refusal alone does not explain the blank
+    view. `config show`, `storage.root` and NDJSON session transport answered.
+  - **People and workspace API.** Missing `rooms.write`, `rooms.retire`,
+    `identity.meta.apply`, `identity.rename`, `identity.stop`,
+    `identity.remove`, `identities.status` and `references.resolve` affect
+    management, move/rename/close, caller references and checklist targets.
+    The `identityHooks.register`, `identityHooks.pending`,
+    `identityHooks.attempt` and `identityHooks.ack` retirement lifecycle
+    operations are missing for the Ops cron companion. Existing CLI room and
+    identity reads do not provide the corresponding API mutations.
+  - **Conversation and unread API.** Missing `dispatch.create`,
+    `dispatch.show`, `requests.list`, `requests.show`, `requests.ack`,
+    `requests.sendNow`, `responses.recent`, `responses.timeline`,
+    `keptReplies.list`, `keptReplies.show`, `keptReplies.remove`,
+    `forms.list`, `forms.answer` and `notes.read` affect sending, request
+    detail, unread acknowledgment, recent/full responses, kept replies,
+    provider forms and Notes. The private `forms.list` request returned an
+    empty collection on Rust and `API_INPUT_INVALID` on Go.
+  - **Usage and tool inventory.** Missing `consumption.changes`,
+    `consumption.limits`, `drivers.models` and `skills.list` affect live
+    meters, account limits, model choice and installed skills. The private
+    `consumption.limits` and `drivers.models` requests succeeded on Rust
+    and refused on Go. `skills.install` and `skills.remove` are also missing
+    for the Ops playbook companion.
+  - **Terminal and command API.** Missing `pane.screen`, `terminal.stream`,
+    `terminal.open`, `terminal.list`, `terminal.close`, `terminal.resume`,
+    `terminal.relaunch`, `terminal.run`, `terminal.saved.list`,
+    `terminal.saved.get`, `terminal.saved.move`, `terminal.saved.remove`,
+    `terminal.saved.openShell`, `terminal.command.target`,
+    `terminal.command.run`, `terminal.command.keep` and `shell.run` affect
+    preview, in-board attach/relaunch, kept terminals and Talk commands.
+    `capabilities.session.terminalCommandOutput` is false in Go and true
+    in Rust. Go's capability command list also omits `room` and `notes`.
+  - **CLI launch and recovery.** `host templates --json` differed on the same
+    empty fixture. Native tmux launch wraps the command, keeps a shell and
+    publishes the opened marker. The Go template omits that wrapper and
+    marker. Built-in launch also requires the complete native template and
+    PTY entry points (CLI-25, CLI-44, CLI-47). Remaining board paths rely on
+    discovery + guarded `add --expect/--identity` (CLI-04, CLI-05), external
+    and built-in `focus` (CLI-03), `resume --move` and tool switching
+    (CLI-01), and workspace restore (CLI-34). These paths were identified
+    from the board callers and existing port items. They were outside the
+    private startup run.
+  - **Companions and comparison boundary.** Board commands include
+    `digest status`, `digest global`, `digest usage report`,
+    `colab open` and `remote open --open`. No companion other than Ops was
+    installed in either test PATH. Those commands need paired companion
+    evidence. The comparison used no browser or provider process. Seed
+    reads `ls`, `ls --room`, `room show`, `identity show` and the offline
+    `whoami` refusal matched after normalizing fixture UUIDs and paths.
+    No production paths or board fixtures were changed.
 
 ## go-3 (cli, output)
 
