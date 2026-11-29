@@ -92,7 +92,7 @@ A diagram's text is its Mermaid source, drawn in the design system's look:
 `block insert PAGE --type diagram --props '{"title":"Release"}' --text $'flowchart LR\n  A[Build] --> B{Green?}\n  B -->|yes| C[Ship]'`.
 Supported: `flowchart` (or `graph`), `sequenceDiagram`, `stateDiagram-v2`, `gantt`, `classDiagram`.
 Use `flowchart TD` for a long flow. The renderer removes styling, directives and links.
-See [Structured pages](https://github.com/pj-tmt/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#structured-pages)
+See [Structured pages](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#structured-pages-6004)
 for diagram bounds, chart fields and every block's props.
 
 ## Ops file

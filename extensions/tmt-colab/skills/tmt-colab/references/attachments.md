@@ -10,7 +10,7 @@ It supplies a checked raster display copy to the sandbox; author HTML gets no st
 URL or network permission. The page's 2 MiB HTML cap still applies: do not embed large base64 images.
 Keep `data:` images for tiny inline icons only. Unknown or inaccessible
 images show a placeholder. Ending access clears display copies.
-See the [attachment contract](https://github.com/pj-tmt/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#attachments)
+See the [attachment contract](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-colab/contracts/colab-v1.md#attachment-access-across-page-lifecycle-1856)
 for limits and re-sealing. Future blobs must follow page membership and epoch admission; this feature supplies no public object URL.
 
 ## Files sent with a message
