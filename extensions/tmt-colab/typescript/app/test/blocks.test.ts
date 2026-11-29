@@ -159,9 +159,10 @@ it('the actual Worker projects a page of blocks from nested Yjs types and refuse
     };
     vi.stubGlobal('self', surface);
     await import('../src/fold.worker.js');
+    let request = 0;
     return async (command: DecoderCommand) => {
       surface.postMessage.mockClear();
-      await surface.onmessage({ data: { id: 1, command } });
+      await surface.onmessage({ data: { id: ++request, command } });
       return surface.postMessage.mock.calls[0][0];
     };
   };
@@ -243,6 +244,54 @@ it('the actual Worker projects a page of blocks from nested Yjs types and refuse
         },
       }),
     );
+
+    const doc = new Y.Doc();
+    try {
+      doc.getText('html');
+      const meta = doc.getMap('meta');
+      meta.set('title', 'Blocks');
+      meta.set('pageType', 'blocks');
+      const entries = doc.getMap('blocks');
+      const first = block('paragraph', { text: new Y.Text('old') });
+      const second = block('paragraph', { text: new Y.Text('remove') });
+      const unchanged = block('paragraph', { text: new Y.Text('keep') });
+      entries.set(id(1), first);
+      entries.set(id(2), second);
+      entries.set(id(3), unchanged);
+      const send = await open();
+      const before = await send({ type: 'apply', updates: [Y.encodeStateAsUpdate(doc)] });
+      const cut = Y.encodeStateVector(doc);
+      doc.transact(() => {
+        (first.get('text') as Y.Text).insert(3, ' text');
+        first.set('pos', 'W');
+        entries.delete(id(2));
+      });
+      const delta = await send({
+        type: 'apply',
+        updates: [Y.encodeStateAsUpdate(doc, cut)],
+        blockBase: before.id,
+      });
+      expect(delta.blocks).toBeUndefined();
+      expect(delta.blockPatch).toEqual({
+        base: before.id,
+        changes: {
+          [id(1)]: {
+            type: 'paragraph',
+            parent: 'root',
+            pos: 'W',
+            props: {},
+            text: { s: 'old text', marks: [] },
+          },
+          [id(2)]: null,
+        },
+      });
+      const merged = { ...before.blocks, [id(1)]: delta.blockPatch.changes[id(1)] };
+      delete merged[id(2)];
+      const snapshot = await send({ type: 'apply', updates: [] });
+      expect(merged).toEqual(snapshot.blocks);
+    } finally {
+      doc.destroy();
+    }
 
     // The same blocks on a page with no `pageType` are not a page; nor is a wrong shape.
     const wrong: [string, (blocks: Y.Map<unknown>, meta: Y.Map<unknown>) => void][] = [

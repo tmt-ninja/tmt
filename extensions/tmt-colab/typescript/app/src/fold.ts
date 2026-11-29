@@ -1,3 +1,5 @@
+import { BLOCKS } from './blocks.js';
+import { id as blockId, object } from './closed.js';
 import { attachment, exactKeys, generatedId, requireValue } from '@tmt/colab-client';
 import {
   BASELINE_UPDATE_BYTES,
@@ -78,8 +80,10 @@ export class Fold {
     reject(error: Error): void;
     writers: Set<string>;
     commit: boolean;
+    blockBase?: number;
   } | null = null;
   #writers = new Set<string>();
+  #blocks: { id: number; blocks: NonNullable<FoldResult['blocks']> } | undefined;
   #next = 0;
   #closed = false;
   #closedReason: DecoderCloseReason = 'Decoder unavailable: closed';
@@ -160,6 +164,7 @@ export class Fold {
           ...(Object.hasOwn(event.data as object, 'pageType') ? ['pageType'] : []),
           ...(Object.hasOwn(event.data as object, 'shell') ? ['shell'] : []),
           ...(Object.hasOwn(event.data as object, 'blocks') ? ['blocks'] : []),
+          ...(Object.hasOwn(event.data as object, 'blockPatch') ? ['blockPatch'] : []),
           ...(Object.hasOwn(event.data as object, 'work') ? ['work'] : []),
           ...(Object.hasOwn(event.data as object, 'pageState') ? ['pageState'] : []),
           ...WORK_FIELD_KEYS.filter((key) => Object.hasOwn(event.data as object, key)),
@@ -176,6 +181,28 @@ export class Fold {
         const value = event.data as unknown as FoldResult & { id: number; error?: string };
         if (!this.#pending || value.id !== this.#pending.id || value.error)
           throw new Error('Rejected decoder output');
+        if (Object.hasOwn(event.data as object, 'blockPatch')) {
+          const { blockPatch } = event.data;
+          exactKeys(blockPatch, ['base', 'changes']);
+          const previous = this.#blocks;
+          requireValue(
+            previous !== undefined &&
+              blockPatch.base === previous.id &&
+              blockPatch.base === this.#pending.blockBase &&
+              !Object.hasOwn(value, 'blocks'),
+          );
+          const entries = Object.entries(object(blockPatch.changes));
+          requireValue(entries.length <= 2 * BLOCKS);
+          const blocks = { ...previous.blocks };
+          for (const [key, block] of entries) {
+            blockId(key);
+            if (block === null) {
+              requireValue(Object.hasOwn(blocks, key));
+              delete blocks[key];
+            } else blocks[key] = block as (typeof blocks)[string];
+          }
+          value.blocks = blocks;
+        }
         validateProjection(value);
         validateOwn(value.own);
         requireValue(
@@ -214,7 +241,10 @@ export class Fold {
         if (!(value.update instanceof Uint8Array) || value.update.length > UPDATE_BYTES)
           throw new Error('Invalid decoder output');
         const pending = this.#pending;
-        if (pending.commit) this.#writers = pending.writers;
+        if (pending.commit) {
+          this.#writers = pending.writers;
+          this.#blocks = value.blocks ? { id: pending.id, blocks: value.blocks } : undefined;
+        }
         this.#pending = null;
         clearTimeout(this.#timer);
         pending.resolve({
@@ -255,8 +285,11 @@ export class Fold {
       }
     };
   }
-  run(command: FoldCommand): Promise<FoldResult> {
-    return this.#run(command) as Promise<FoldResult>;
+  run(command: FoldCommand, incremental = false): Promise<FoldResult> {
+    const base = incremental ? this.#blocks?.id : undefined;
+    return this.#run(
+      command.type === 'apply' && base !== undefined ? { ...command, blockBase: base } : command,
+    ) as Promise<FoldResult>;
   }
   /** Private preparation seam; never commits or publishes these deltas. */
   prepareContent(
@@ -349,6 +382,9 @@ export class Fold {
             }
           : {}),
         writers,
+        ...(command.type === 'apply' && command.blockBase !== undefined
+          ? { blockBase: command.blockBase }
+          : {}),
         commit:
           command.type !== 'check' &&
           command.type !== 'prepare-own' &&
@@ -379,6 +415,7 @@ export class Fold {
     this.#closed = true;
     clearTimeout(this.#timer);
     this.#worker.terminate();
+    this.#blocks = undefined;
     this.#pending?.reject(new Error('Decoder failed or exceeded its time budget'));
     this.#pending = null;
   }

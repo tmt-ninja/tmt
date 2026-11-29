@@ -35,6 +35,7 @@ import {
   UPDATE_ENVELOPE_BYTES,
   type ObjectEntry,
   type ReceivedEntry,
+  type PreparedUpdate,
 } from './objects.js';
 import {
   compactReport,
@@ -133,6 +134,31 @@ export const SYNC_ERROR_CODES = [
 /** A connection owns one reader/Worker. Queued messages and all local Worker
  * requests share one executor; no authority or keys enter the decoder. */
 /** Same-tab state from an admitted, idle transport. It includes no socket work or epoch keys. */
+function broadcastEntry(frame: Record<string, unknown>) {
+  exactKeys(frame, [
+    'version',
+    'type',
+    'space',
+    'page',
+    'epoch',
+    'streamId',
+    'seq',
+    'envelopeHash',
+    'envelope',
+    ...(Object.hasOwn(frame, 'chains') ? ['chains'] : []),
+  ]);
+  const pos = { streamId: frame.streamId, seq: frame.seq, envelopeHash: frame.envelopeHash };
+  position(pos);
+  requireValue(
+    typeof frame.streamId === 'string' &&
+      (typeof frame.envelope === 'string' || frame.envelope instanceof JoinedEnvelope),
+  );
+  return {
+    stream: frame.streamId,
+    entry: { seq: pos.seq, envelopeHash: pos.envelopeHash, envelope: frame.envelope },
+  };
+}
+
 export interface RetainedFold {
   readonly objects: Objects;
   readonly fold: Fold;
@@ -184,6 +210,7 @@ export class Connection {
   readonly ready: Promise<Projection>;
   #socket: WebSocket;
   #frames: Frames;
+  #prepared: Promise<void> = Promise.resolve();
   #catchup: Catchup;
   #tasks = Promise.resolve();
   #queued = 0;
@@ -300,9 +327,26 @@ export class Connection {
         if (this.readBudget.remainingBytes < 0)
           return this.close(new Error('Title read byte budget exhausted'));
       }
-      void this.run(async () => {
-        const frame = this.#frames.receive(raw);
-        if (frame) await this.#receive(frame);
+      let frame: ReturnType<Frames['receive']>;
+      try {
+        frame = this.#frames.receive(raw);
+      } catch (error) {
+        this.close(error instanceof Error ? error : new Error('Invalid sync message'));
+        return;
+      }
+      // Only consecutive live broadcasts share a preparation window; any other frame is a barrier.
+      // The existing ordered queue still commits, folds, publishes and sends ACKs.
+      const prepared =
+        this.#complete && frame?.type === 'broadcast'
+          ? this.#prepared.then(async () => {
+              this.#objectFetch.signal.throwIfAborted();
+              const { stream, entry } = broadcastEntry(frame);
+              if (Object.hasOwn(frame, 'chains')) await this.admission.chains(frame.chains);
+              return this.objects.prepareBroadcast(stream, entry, this.#objectFetch.signal);
+            })
+          : undefined;
+      const applied = this.#enqueue(async () => {
+        if (frame) await this.#receive(frame, await prepared);
         // Partial chunks acknowledge only earlier admitted cursors. ACK grants
         // no application authority and never treats incomplete bytes as an object.
         this.send('ack', { cursors: this.objects.cursors() });
@@ -311,6 +355,13 @@ export class Connection {
           this.close(error instanceof Error ? error : new Error('Invalid sync message')),
         )
         .finally(() => this.#queued--);
+      if (frame)
+        this.#prepared = prepared
+          ? prepared.then(
+              (entry) => (entry ? undefined : applied),
+              () => applied,
+            )
+          : applied;
     };
     if (diagnostics) {
       socket.addEventListener(
@@ -340,6 +391,12 @@ export class Connection {
     return !this.#stopped;
   }
   run<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.#enqueue(fn);
+    // A local operation may advance the writer or change admission state.
+    this.#prepared = this.#tasks;
+    return result;
+  }
+  #enqueue<T>(fn: () => Promise<T>): Promise<T> {
     this.#running++;
     const result = this.#tasks
       .then(async () => {
@@ -486,19 +543,19 @@ export class Connection {
   /** The latest apply: a commit whose stream position the objects already show may still be
    * folding, and `applied()` waits for it. */
   #applying: Promise<void> = Promise.resolve();
-  #apply(stream: string, entry: ReceivedEntry): Promise<void> {
-    const run = this.#applyNow(stream, entry);
+  #apply(stream: string, entry: ReceivedEntry, prepared?: PreparedUpdate): Promise<void> {
+    const run = this.#applyNow(stream, entry, prepared);
     this.#applying = run.catch(() => {});
     return run;
   }
-  async #applyNow(stream: string, entry: ReceivedEntry) {
-    const update = await this.objects.admit(stream, entry);
+  async #applyNow(stream: string, entry: ReceivedEntry, prepared?: PreparedUpdate) {
+    const update = await (prepared ? prepared() : this.objects.admit(stream, entry));
     if (!update) {
       if (!this.#stopped) this.#emit(this.#projection);
       return;
     }
     try {
-      const projection = await this.fold.run({ type: 'apply', ...this.#batch([update]) });
+      const projection = await this.fold.run({ type: 'apply', ...this.#batch([update]) }, true);
       if (!this.#stopped) this.#emit(projection);
     } finally {
       update.update.fill(0);
@@ -508,7 +565,7 @@ export class Connection {
   applied(): Promise<void> {
     return this.#applying;
   }
-  async #receive(frame: Record<string, unknown>) {
+  async #receive(frame: Record<string, unknown>, prepared?: PreparedUpdate | null) {
     if (frame.type === 'error') {
       exactKeys(frame, ['version', 'type', 'space', 'page', 'epoch', 'code']);
       requireValue(
@@ -598,30 +655,10 @@ export class Connection {
       return;
     }
     if (frame.type === 'broadcast') {
-      exactKeys(frame, [
-        'version',
-        'type',
-        'space',
-        'page',
-        'epoch',
-        'streamId',
-        'seq',
-        'envelopeHash',
-        'envelope',
-        ...(Object.hasOwn(frame, 'chains') ? ['chains'] : []),
-      ]);
-      if (Object.hasOwn(frame, 'chains')) await this.admission.chains(frame.chains);
-      const pos = { streamId: frame.streamId, seq: frame.seq, envelopeHash: frame.envelopeHash };
-      position(pos);
-      requireValue(
-        typeof frame.streamId === 'string' &&
-          (typeof frame.envelope === 'string' || frame.envelope instanceof JoinedEnvelope),
-      );
-      await this.#apply(frame.streamId, {
-        seq: pos.seq,
-        envelopeHash: pos.envelopeHash,
-        envelope: frame.envelope,
-      });
+      const { stream, entry } = broadcastEntry(frame);
+      if (prepared === undefined && Object.hasOwn(frame, 'chains'))
+        await this.admission.chains(frame.chains);
+      await this.#apply(stream, entry, prepared ?? undefined);
     } else if (frame.type === 'checkpoint') {
       // The serve stored a checkpoint. The notice names it and grants nothing: no cut moves, no
       // cursor advances and nothing is decoded. A read that needs the page revision settles it.

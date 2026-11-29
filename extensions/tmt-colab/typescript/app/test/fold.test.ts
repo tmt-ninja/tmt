@@ -1046,3 +1046,55 @@ it('opens a writer with retired proposal records and retains them when a new com
     vi.unstubAllGlobals();
   }
 });
+
+it('applies only a block patch tied to the committed Worker response', async () => {
+  const worker = {
+    postMessage: vi.fn(),
+    terminate: vi.fn(),
+    onmessage: null as unknown as (event: unknown) => void,
+  };
+  const fold = new Fold(worker as unknown as Worker);
+  const first = '10000000-0000-4000-8000-000000000001';
+  const second = '10000000-0000-4000-8000-000000000002';
+  const block = {
+    type: 'paragraph',
+    parent: 'root',
+    pos: 'V',
+    props: {},
+    text: { s: 'old', marks: [] },
+  };
+  const page = {
+    source: '',
+    title: 'Blocks',
+    pageType: 'blocks',
+    own: {},
+    update: new Uint8Array(),
+  };
+  const command = { type: 'apply' as const, updates: [] };
+
+  const initial = fold.run(command);
+  worker.onmessage({ data: { id: 1, ...page, blocks: { [first]: block, [second]: block } } });
+  const before = await initial;
+
+  const changed = { ...block, pos: 'W', text: { s: 'new', marks: [] } };
+  const incremental = fold.run(command, true);
+  expect(worker.postMessage).toHaveBeenLastCalledWith({
+    id: 2,
+    command: { ...command, blockBase: 1 },
+  });
+  worker.onmessage({
+    data: {
+      id: 2,
+      ...page,
+      blockPatch: { base: 1, changes: { [first]: changed, [second]: null } },
+    },
+  });
+  expect((await incremental).blocks).toEqual({ [first]: changed });
+  expect(before.blocks).toEqual({ [first]: block, [second]: block });
+
+  const stale = fold.run(command, true);
+  const rejection = expect(stale).rejects.toThrow('Decoder failed');
+  worker.onmessage({ data: { id: 3, ...page, blockPatch: { base: 1, changes: {} } } });
+  await rejection;
+  expect(worker.terminate).toHaveBeenCalledOnce();
+});

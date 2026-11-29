@@ -46,7 +46,8 @@ export const BASELINE_UPDATE_BYTES = STATE_BYTES + UPDATE_BYTES + 1024;
 export const WORK_FIELD_KEYS = ['owner', 'priority', 'next', 'blocked'] as const;
 export type OwnRoot = 'threads' | 'intents' | 'messages' | 'replies';
 export type FoldCommand =
-  | { type: 'apply' | 'check'; updates: Uint8Array[]; own?: OwnUpdate[] }
+  | { type: 'apply'; updates: Uint8Array[]; own?: OwnUpdate[]; blockBase?: number }
+  | { type: 'check'; updates: Uint8Array[]; own?: OwnUpdate[] }
   | { type: 'checkpoint'; update: Uint8Array; writer?: string }
   /** The state encoding of one writer's own document, or an empty update when it must not be
    * published as a checkpoint (see `encodeOwn` in the worker). Reads only; commits nothing. */
@@ -84,6 +85,12 @@ export function validateCreationRecipient(value: unknown): asserts value is Crea
   generatedId(value.machineId);
   coreId(value.agentId);
 }
+/** A block map delta against the last committed worker reply named by the apply request. */
+export interface BlockPatch {
+  base: number;
+  changes: Record<string, BlockEntry | null>;
+}
+
 export interface Projection {
   creator?: PageCreator;
   questions?: RegisteredQuestion[];
