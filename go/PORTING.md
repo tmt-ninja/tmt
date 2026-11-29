@@ -433,6 +433,20 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   preference seed in the unchanged `run-harness.e2e.test.ts` resume case.
   Keep that full case out of the manifest until both binaries pass.
 
+- CLI-17 storage uses `ports.PassthroughWaker` for an exact wake claim, raw
+  payload and settlement. Native `storage/requests/service_tests/passthrough.rs`
+  person-only silent admission, pre-input capture, pending-only withdrawal and
+  oldest reverse answer map to `TestPassthroughOnlyAnActivePersonMayPublishSilentInboxInput`,
+  `TestPassthroughCapturePrecedesTransportAndRetainsOnlyAdmittedEvidence` and
+  `TestPassthroughSentFoldsExactWorkingTurnAndAnswersOldestWithoutHint`.
+  Native `delivery_state.rs` already-running turn and later-turn refusal map to
+  the last test and `TestPassthroughDoesNotFoldIntoTurnThatStartedAfterPreparation`.
+  CLI transport and provider prompt-to-new-turn correlation remain open.
+- Verification follow-up (go-3): nativecompat
+  `TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane` intermittently
+  failed private TempDir cleanup with `unlinkat .../001: directory not empty`.
+  A fresh suite passed. The owner is investigating the private child lifetime.
+
 ## go-2 (sys, process, tmux, host, drivers, channel)
 
 - [x] GO2-19: Port vt100 0.16.2 (MIT, with the vte parser states it needs) as `internal/vt100`, limited to the API tmt uses, and keep the crate's MIT notice. Pins: the PTY supervisor snapshot and capture, and tmt-tui `components/terminal.rs` (18 Rust tests). `TestNativeScreenState` records all nine screen tests from `terminal/tests.rs` as Rust-derived per-cell goldens, including their distinct intermediate states. The first slice matched 700/700 seeded private differential streams for its implemented screen operations. Eight further goldens and 1,100 seeded private differential streams cover editing, styled erasure, scroll ranges, reverse index and origin mode. `TestNativeFormattedScreen` and 1,822 private Rust/Go cases compare formatted state byte for byte. A further 900 seeded CSI/OSC/UTF-8/wide-cell/resize streams matched byte for byte for all 895 native successes. Five streams hit a native panic after clipping a wide cell; `TestExpectedDivergenceOverwritingClippedWideCell` pins the minimized native panic and the live Go replacement. `TestMemberSnapshotAndCaptureUseOrderedNativeScreen` maps snapshot ordering, alternate screen, styled state, bracketed paste and plain capture to the private service. Under mandate `b8b804d0f4`, `TestTerminalFrameNativeCases` and `TestTerminalInputNativeCases` map all 18 native tests by their exact subtest names. The unsupported CapsLock input is represented by the Go key model's unsupported discriminant. No third-party Go emulator.

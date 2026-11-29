@@ -119,6 +119,7 @@ func TestAdvisoryWakeRefusesReplayAfterUnknownAndSkipsPassthrough(t *testing.T) 
 	passthrough.RequestID, passthrough.AttemptID = sendNowOther, "passthrough-attempt"
 	passthrough.Wait = false
 	passthrough.DeliveryPolicy = &core.RequestDeliveryPolicy{Kind: core.DigestKindFyi, Mode: core.RequestDeliveryPassthrough, Automatic: true}
+	editResumeFixture(t, store, "INSERT INTO identity_metadata VALUES (?,'user','true')", *passthrough.Originator.IdentityID)
 	if _, err := service.Enqueue(ctx, passthrough); err != nil {
 		t.Fatal(err)
 	}

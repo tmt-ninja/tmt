@@ -41,7 +41,16 @@ func liveWakeRequest(a core.RequestAttempt, now uint64) bool {
 	return a.ResponseSubmittedAtMs == nil && a.Withdrawal == nil && now < a.ExpiresAtMs && now < a.RetentionExpiresAtMs
 }
 
+type releasedWakeIntent struct {
+	core.ReleasedWakeQuery
+	mode core.RequestDeliveryMode
+}
+
 func (s *RequestService) ClaimReleasedWake(ctx context.Context, q core.ReleasedWakeQuery) (core.ReleasedWakeClaim, error) {
+	return s.claimWake(ctx, releasedWakeIntent{ReleasedWakeQuery: q, mode: core.RequestDeliveryRequest})
+}
+
+func (s *RequestService) claimWake(ctx context.Context, q releasedWakeIntent) (core.ReleasedWakeClaim, error) {
 	if q.RequestID == "" || q.RecipientID == "" {
 		return core.ReleasedWakeClaim{}, requestState()
 	}
@@ -72,7 +81,7 @@ func (s *RequestService) ClaimReleasedWake(ctx context.Context, q core.ReleasedW
 	if claim.Claimed {
 		s.wakeLock.Lock()
 		if s.wakes == nil {
-			s.wakes = make(map[core.WakeClaimGeneration]core.ReleasedWakeQuery)
+			s.wakes = make(map[core.WakeClaimGeneration]releasedWakeIntent)
 		}
 		s.wakes[generation] = q
 		s.wakeLock.Unlock()
@@ -81,7 +90,7 @@ func (s *RequestService) ClaimReleasedWake(ctx context.Context, q core.ReleasedW
 	return claim, nil
 }
 
-func claimReleasedWake(r records, q core.ReleasedWakeQuery, cal digestCalendar, now uint64) (core.ReleasedWakeClaim, error) {
+func claimReleasedWake(r records, q releasedWakeIntent, cal digestCalendar, now uint64) (core.ReleasedWakeClaim, error) {
 	var claim core.ReleasedWakeClaim
 	attempt, err := (requestRows{r}).FindByID(q.RequestID)
 	if err != nil {
@@ -102,7 +111,7 @@ func claimReleasedWake(r records, q core.ReleasedWakeQuery, cal digestCalendar, 
 		return claim, nil
 	}
 	policy, err := deliveryPolicy(r, q.RequestID)
-	if err != nil || !ordinaryInboxRequest(*attempt, policy) {
+	if err != nil || attempt.Kind != core.RequestKindRequest || !policy.automatic || policy.mode != string(q.mode) {
 		return claim, err
 	}
 	if q.ReceiptDeadlineMs != nil && now >= *q.ReceiptDeadlineMs {
@@ -125,6 +134,11 @@ func claimReleasedWake(r records, q core.ReleasedWakeQuery, cal digestCalendar, 
 	}
 	if err := recordWakeCapture(r, *attempt, "pending", now); err != nil {
 		return claim, err
+	}
+	if q.mode == core.RequestDeliveryPassthrough {
+		if err := startPassthroughCapture(r, attempt.RequestID, now); err != nil {
+			return claim, err
+		}
 	}
 	claim.State, claim.Claimed = core.WakeClaimed, true
 	return claim, nil
@@ -183,10 +197,10 @@ func activeWakeRecipient(r records, request core.RequestID, recipient core.Ident
 	return eligible, err
 }
 
-func (s *RequestService) readWakeProof(proof core.ReleasedWakeProof) (core.ReleasedWakeQuery, error) {
+func (s *RequestService) readWakeProof(proof core.ReleasedWakeProof) (releasedWakeIntent, error) {
 	query, ok := s.wakes[proof.Generation]
 	if !ok || query.RequestID != proof.RequestID || query.RecipientID != proof.RecipientID {
-		return core.ReleasedWakeQuery{}, requestState()
+		return releasedWakeIntent{}, requestState()
 	}
 	return query, nil
 }
@@ -210,7 +224,7 @@ func (s *RequestService) ReadClaimedWake(ctx context.Context, proof core.Release
 	return payload, nil
 }
 
-func readClaimedWakePayload(r records, q core.ReleasedWakeQuery, now uint64) (*core.ReleasedWakePayload, error) {
+func readClaimedWakePayload(r records, q releasedWakeIntent, now uint64) (*core.ReleasedWakePayload, error) {
 	attempt, err := (requestRows{r}).FindByID(q.RequestID)
 	if err != nil || attempt == nil {
 		return nil, err
@@ -246,6 +260,9 @@ func readClaimedWakePayload(r records, q core.ReleasedWakeQuery, now uint64) (*c
 	}
 	if err != nil {
 		return nil, err
+	}
+	if q.mode == core.RequestDeliveryPassthrough {
+		return &core.ReleasedWakePayload{Attempt: *attempt, Message: *prompt}, nil
 	}
 	sender := "unknown"
 	if attempt.Originator.IdentityID != nil {
@@ -302,12 +319,18 @@ func (s *RequestService) SettleReleasedWake(ctx context.Context, in core.Release
 	})
 }
 
-func settleReleasedWakeRows(r records, q core.ReleasedWakeQuery, outcome core.WakeState, now uint64) error {
+func settleReleasedWakeRows(r records, q releasedWakeIntent, outcome core.WakeState, now uint64) error {
 	if err := settleWakeState(r, q.RequestID, q.RecipientID, q.ReceiptDeadlineMs, outcome, now); err != nil {
 		return err
 	}
-	if err := settleWakeCapture(r, q.RequestID, outcome, now); err != nil || outcome != core.WakeSent {
+	if err := settleWakeCapture(r, q.RequestID, outcome, now); err != nil {
 		return err
+	}
+	if q.mode == core.RequestDeliveryPassthrough {
+		return settlePassthroughCapture(r, q, outcome, now)
+	}
+	if outcome != core.WakeSent {
+		return nil
 	}
 	attention, err := getAttention(r, incomingAttention, q.RecipientID, q.RequestID, now)
 	if err != nil || attention.acknowledged {

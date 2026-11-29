@@ -23,6 +23,11 @@ type AdvisoryWaker interface {
 	SettleAdvisoryWake(context.Context, core.AdvisoryWakeProof, core.WakeState) error
 }
 
+// PassthroughWaker claims typed input without granting a response receipt.
+type PassthroughWaker interface {
+	ClaimPassthroughWake(ctx context.Context, requestID core.RequestID, recipientID core.IdentityID) (core.ReleasedWakeClaim, error)
+}
+
 // RequestService is the durable request boundary for CLI. Each mutation owns
 // its transaction; host delivery and observer waits happen between calls.
 type RequestService interface {

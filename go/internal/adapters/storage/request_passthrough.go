@@ -1,0 +1,111 @@
+package storage
+
+import (
+	"context"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+var _ ports.PassthroughWaker = (*RequestService)(nil)
+
+func isPassthroughInput(in core.PrepareRequest) bool {
+	return in.DeliveryPolicy != nil && in.DeliveryPolicy.Mode == core.RequestDeliveryPassthrough
+}
+
+func admitPassthroughInput(r records, in core.PrepareRequest) error {
+	invalid := func() error {
+		return requestFailure("REQUEST_INPUT_INVALID", "Passthrough is a person's own message to an identified agent.", 1)
+	}
+	if in.Kind != core.RequestKindRequest || in.Route.Kind != core.RequestRouteInbox || in.Originator.IdentityID == nil {
+		return invalid()
+	}
+	person, err := digestIsUser(r, *in.Originator.IdentityID)
+	if err != nil {
+		return err
+	}
+	if !person {
+		return invalid()
+	}
+	return nil
+}
+
+func (s *RequestService) ClaimPassthroughWake(ctx context.Context, requestID core.RequestID, recipientID core.IdentityID) (core.ReleasedWakeClaim, error) {
+	return s.claimWake(ctx, releasedWakeIntent{
+		ReleasedWakeQuery: core.ReleasedWakeQuery{RequestID: requestID, RecipientID: recipientID},
+		mode:              core.RequestDeliveryPassthrough,
+	})
+}
+
+func startPassthroughCapture(r records, id core.RequestID, now uint64) error {
+	// A prompt hook may observe the pasted text before delivery settles.
+	_, err := r.exec(`INSERT INTO request_passthrough(request_id,delivered_at_ms,state)
+		VALUES(?,?,'pending') ON CONFLICT(request_id) DO NOTHING`, id, now)
+	return err
+}
+
+func settlePassthroughCapture(r records, q releasedWakeIntent, outcome core.WakeState, now uint64) error {
+	switch outcome {
+	case core.WakeUnavailable:
+		// An exact prompt may already have bound this capture; that evidence
+		// survives even when the sender could not confirm the input.
+		_, err := r.exec("DELETE FROM request_passthrough WHERE request_id=? AND state='pending'", q.RequestID)
+		return err
+	case core.WakeUncertain:
+		return nil
+	}
+	attempt, err := r.Requests().FindByID(q.RequestID)
+	if err != nil {
+		return err
+	}
+	if attempt == nil || attempt.Originator.IdentityID == nil {
+		return requestState()
+	}
+	if err := foldPassthroughIntoRunningTurn(r, *attempt, q.RecipientID, now); err != nil {
+		return err
+	}
+	// The typed input is already in the pane. Saving it as the answer to
+	// the oldest reverse request never claims an advisory hint.
+	answers, err := openRequests(r, *attempt.Originator.IdentityID, &q.RecipientID, 1, now)
+	if err != nil || len(answers) == 0 {
+		return err
+	}
+	reverse, err := r.Requests().FindByID(answers[0].RequestID)
+	if err != nil {
+		return err
+	}
+	if reverse == nil {
+		return requestState()
+	}
+	var prompt *string
+	err = r.one(`SELECT CASE WHEN message_expires_at_ms>? AND message_bytes IS NOT NULL THEN message_text END
+		FROM request_attempts WHERE request_id=?`, now, attempt.RequestID).Scan(&prompt)
+	if err != nil || prompt == nil {
+		return err
+	}
+	_, err = storeFinal(r, *reverse, *prompt, now)
+	return err
+}
+
+func foldPassthroughIntoRunningTurn(r records, attempt core.RequestAttempt, recipient core.IdentityID, now uint64) error {
+	evidence, err := digestRecipientEvidence(r, recipient)
+	if err != nil || evidence.driver == nil || *evidence.driver != core.DriverClaude {
+		return err
+	}
+	// Native folds_queued_text is true only for Claude. Match the current
+	// remembered session and runtime and the turn active before preparation.
+	activity := evidence.activity()
+	if activity == nil || evidence.binding.Session.RuntimeState != "running" || core.DigestPhase(activity.State) != core.DigestPhaseWorking {
+		return nil
+	}
+	typedAt := attempt.PreparedAtMs
+	if attempt.SendingAtMs != nil {
+		typedAt = *attempt.SendingAtMs
+	}
+	if activity.SinceMs > typedAt {
+		return nil
+	}
+	_, err = r.exec(`UPDATE request_passthrough SET state='bound',bound_session=?,bound_turn=?,bound_at_ms=?,folded=1
+		WHERE request_id=? AND state='pending'`, activity.Session, activity.Turn, now, attempt.RequestID)
+	return err
+}

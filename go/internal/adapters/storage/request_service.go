@@ -18,7 +18,7 @@ type RequestService struct {
 	clock ports.Clock
 
 	wakeLock      sync.Mutex
-	wakes         map[core.WakeClaimGeneration]core.ReleasedWakeQuery
+	wakes         map[core.WakeClaimGeneration]releasedWakeIntent
 	advisoryWakes map[core.WakeClaimGeneration]core.AdvisoryWakeProof
 }
 
@@ -79,6 +79,13 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 	var prepared core.PreparedRequest
 	var unavailable bool
 	err := s.transact(ctx, false, func(r records, now uint64) error {
+		if isPassthroughInput(in) {
+			if err := admitPassthroughInput(r, in); err != nil {
+				return err
+			}
+			in.Wait = false
+			notifications = nil
+		}
 		if in.RoomID != nil {
 			room, err := (roomRows{r}).FindActive(*in.RoomID)
 			if err != nil {
@@ -147,7 +154,7 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 		}
 	}
 	if enqueue || hold != nil {
-		status, err := queueAttempt(r, attempt, now)
+		status, err := queueAttempt(r, attempt, now, !isPassthroughInput(in))
 		if err != nil || status == core.AttemptDefinitelyFailed {
 			return core.PreparedRequest{}, status == core.AttemptDefinitelyFailed, err
 		}
@@ -241,7 +248,7 @@ func prepareAttempt(in core.PrepareRequest, now uint64) (core.RequestAttempt, er
 	}, nil
 }
 
-func queueAttempt(r records, attempt core.RequestAttempt, now uint64) (core.AttemptStatus, error) {
+func queueAttempt(r records, attempt core.RequestAttempt, now uint64, publishRecipientAttention bool) (core.AttemptStatus, error) {
 	recipient := *attempt.Route.Recipient
 	active, err := (identityRows{r}).FindByID(recipient)
 	if err != nil {
@@ -253,8 +260,10 @@ func queueAttempt(r records, attempt core.RequestAttempt, now uint64) (core.Atte
 	if active == nil {
 		transition.To = core.AttemptDefinitelyFailed
 		transition.ReleaseWait = attempt.WaitActive
-	} else if err := raiseAttention(r, attempt.RequestID, recipient, true); err != nil {
-		return "", err
+	} else if publishRecipientAttention {
+		if err := raiseAttention(r, attempt.RequestID, recipient, true); err != nil {
+			return "", err
+		}
 	}
 	return transition.To, changeAttempt(r, &transition)
 }
