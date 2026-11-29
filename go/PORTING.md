@@ -213,6 +213,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `digest_admission_atomically_publishes_detached_attention_and_notice_policy` to
     `TestNoticeEnqueuePublishesPolicyAndAttentionTogether` and the independent
     result/timeout references to `TestNoticeDigestHoldsReplyAndTimeoutIndependently`.
+  - `request/service/wake.rs::settle_request_delivery` and the exact incoming
+    lookup in `reply-batching.e2e.test.ts` map to
+    `TestLiveInboxWakeKeepsIncomingReceiptAfterAcknowledgment`.
   - Native `storage/requests/reply_batch.rs` and
     `service_tests/notification.rs::proven_dead_sender_releases_the_pane_without_replaying_attempted_input`,
     `separate_deferred_notices_serialize_per_pane_and_release_after_settlement`

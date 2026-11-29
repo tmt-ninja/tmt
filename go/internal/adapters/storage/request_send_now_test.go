@@ -19,6 +19,43 @@ func requireClaim(t *testing.T, s *RequestService, q core.ReleasedWakeQuery) cor
 	return core.ReleasedWakeProof{RequestID: q.RequestID, RecipientID: q.RecipientID, Generation: *claim.Generation}
 }
 
+func TestLiveInboxWakeKeepsIncomingReceiptAfterAcknowledgment(t *testing.T) {
+	parallelStorageFixture(t)
+	_, service, _ := seedRequestService(t)
+	ctx := t.Context()
+	input := inboxRequest(sendNowID)
+	prepared, err := service.EnqueueWithNotifications(ctx, input, core.NotificationPolicy{
+		DeadlineMs: 10_000,
+		TimeoutMs:  1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	query := core.ReleasedWakeQuery{RequestID: input.RequestID, RecipientID: "receiver"}
+	proof := requireClaim(t, service, query)
+	payload, err := service.ReadClaimedWake(ctx, proof)
+	if err != nil || payload == nil || payload.Message != input.Message {
+		t.Fatalf("live wake payload = %+v, %v", payload, err)
+	}
+	before, err := service.ShowX(ctx, query.RecipientID, core.XIncoming, query.RequestID)
+	if err != nil || before.Exchange.Revision == 0 || before.Exchange.Acknowledged {
+		t.Fatalf("incoming exchange before settlement = %+v, %v", before, err)
+	}
+
+	// Native settle_request_delivery acknowledges the incoming revision. The
+	// reply-batching harness then obtains its proof with exact x show --incoming.
+	if err := service.SettleReleasedWake(ctx, core.ReleasedWakeSettlement{Proof: proof, Outcome: core.WakeSent}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := service.ShowX(ctx, query.RecipientID, core.XIncoming, query.RequestID)
+	if err != nil || after.Exchange.Revision != before.Exchange.Revision ||
+		!after.Exchange.Acknowledged || after.Exchange.Delivery != core.AttemptQueued ||
+		after.Receipt == nil || *after.Receipt != prepared.Receipt {
+		t.Fatalf("incoming exchange after settlement = %+v, %v", after, err)
+	}
+}
+
 func TestSendNowReleasesOnlyExactIncomingHoldAndUsesNativeSelector(t *testing.T) {
 	parallelStorageFixture(t)
 	store, service, _ := seedRequestService(t)
