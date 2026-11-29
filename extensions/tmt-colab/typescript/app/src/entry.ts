@@ -46,10 +46,11 @@ export function rendererBase(): string {
  * search reads Colab's pages through it from a document that is not Colab's. Null for a script that
  * did not come from a same-origin Colab mount (the dev server, a copy). */
 export function mountOfModule(script: string | URL, origin = location.origin): URL | null {
-  const mount = new URL('../', script);
-  return mount.origin === origin && /^\/r\/[a-z2-7]{16}\/x\/colab\/$/.test(mount.pathname)
-    ? mount
-    : null;
+  const url = new URL(script);
+  const path = /^(\/r\/[a-z2-7]{16}\/x\/colab\/)assets\/(?:[a-f0-9]{64}\/)?colab-module\.js$/.exec(
+    url.pathname,
+  )?.[1];
+  return url.origin === origin && path ? new URL(path, origin) : null;
 }
 export function entryMount(): URL {
   const supplied =

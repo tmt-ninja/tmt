@@ -38,6 +38,8 @@ it('names the paired mount a module script was loaded from, and nothing else', (
   const script = `${door}/r/abcdefghijklmnop/x/colab/assets/colab-module.js`;
   expect(mountOfModule(script, door)?.href).toBe(`${door}/r/abcdefghijklmnop/x/colab/`);
   expect(mountOfModule(new URL(script), door)?.href).toBe(`${door}/r/abcdefghijklmnop/x/colab/`);
+  const versioned = script.replace('/assets/', `/assets/${'ab'.repeat(32)}/`);
+  expect(mountOfModule(versioned, door)?.href).toBe(`${door}/r/abcdefghijklmnop/x/colab/`);
   for (const other of [
     // The dev server, another module's script, another origin, a script outside any mount.
     `${door}/src/colab-module.tsx`,

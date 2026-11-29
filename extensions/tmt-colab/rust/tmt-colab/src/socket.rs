@@ -1668,30 +1668,60 @@ fn serve(
     }
     if request.method == "GET"
         && request.owner.is_some()
-        && let Some((kind, bytes)) = browser.app.as_ref().and_then(|app| app.find(&request.path))
+        && let Some(app) = &browser.app
     {
-        let policy = if request.path == "/renderer.html" {
-            assets::RENDERER_POLICY
-        } else {
-            assets::POLICY
-        };
-        // Preserve the verified internal mount when legacy entry discovery canonicalizes
-        // the visible location. Assets and API never resolve relative to the short URL.
-        if matches!(request.path.as_str(), "/" | "/index.html")
-            && let Some(mount) = crate::short_links::mounted_root(request.mount.as_deref())
-            && let Ok(html) = std::str::from_utf8(bytes)
+        if request.path == "/assets/colab-module.js"
+            && let Some(location) = app.versioned_module_location()
         {
-            let html = html.replace(
-                "</head>",
-                &format!("<meta name=\"tmt-colab-mount\" content=\"{mount}\"></head>"),
+            let _ = response_with_headers(
+                &mut socket,
+                307,
+                b"",
+                "text/plain; charset=utf-8",
+                assets::POLICY,
+                &format!("Location: {location}\r\n"),
             );
-            let _ = response_with_policy(&mut socket, 200, html.as_bytes(), kind, policy);
-        } else if assets::is_runtime_chunk(&request.path) {
-            let _ = response_immutable(&mut socket, bytes, kind, policy);
-        } else {
-            let _ = response_with_policy(&mut socket, 200, bytes, kind, policy);
+            return;
         }
-        return;
+        if let Some((kind, bytes)) = app.versioned_asset(&request.path) {
+            let _ = if kind == "text/javascript; charset=utf-8" {
+                write_response(
+                    &mut socket,
+                    200,
+                    bytes,
+                    kind,
+                    assets::POLICY,
+                    PRIVATE_IMMUTABLE,
+                    limits::RESPONSE,
+                )
+            } else {
+                response_with_policy(&mut socket, 200, bytes, kind, assets::POLICY)
+            };
+            return;
+        }
+        if let Some((kind, bytes)) = app.find(&request.path) {
+            let policy = if request.path == "/renderer.html" {
+                assets::RENDERER_POLICY
+            } else {
+                assets::POLICY
+            };
+            if matches!(request.path.as_str(), "/" | "/index.html")
+                && let Ok(html) = std::str::from_utf8(bytes)
+            {
+                let mut html = app.version_index(html);
+                // Legacy entry discovery can canonicalize the visible URL to a short link.
+                if let Some(mount) = crate::short_links::mounted_root(request.mount.as_deref()) {
+                    html = html.replace(
+                        "</head>",
+                        &format!("<meta name=\"tmt-colab-mount\" content=\"{mount}\"></head>"),
+                    );
+                }
+                let _ = response_with_policy(&mut socket, 200, html.as_bytes(), kind, policy);
+            } else {
+                let _ = response_with_policy(&mut socket, 200, bytes, kind, policy);
+            }
+            return;
+        }
     }
     // A page's deep link (Home's recent pages, #4218): the app keeps one mounted entry, so the
     // owner is sent on to it with the page as the fragment target it already accepts. Static
@@ -2240,6 +2270,7 @@ fn response_immutable(
     write_response(socket, 200, body, kind, policy, IMMUTABLE, limits::RESPONSE)
 }
 const IMMUTABLE: &str = "Cache-Control: public, max-age=31536000, immutable\r\n";
+const PRIVATE_IMMUTABLE: &str = "Cache-Control: private, max-age=31536000, immutable\r\n";
 const NO_STORE: &str = "Cache-Control: no-store\r\n";
 /// One response written, and its peer's close awaited, within `wait` altogether. `headers` carries the
 /// response's `Cache-Control` line (`NO_STORE` or `IMMUTABLE`) and any others.
