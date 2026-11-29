@@ -197,3 +197,43 @@ func TestApprovedDependencies(t *testing.T) {
 		}
 	}
 }
+
+// TestTmuxGuardedPackages fails any test package that can reach tmux (it
+// starts processes, drives tmux, or runs the CLI) without a TestMain that
+// enters the host tmux guard itself. A plain `go test` is then guarded too,
+// whatever the caller's or CI's environment holds.
+func TestTmuxGuardedPackages(t *testing.T) {
+	reaches := map[string]bool{
+		"os/exec":                          true,
+		module + "/test/tmuxtest":          true,
+		module + "/internal/cli":           true,
+		module + "/internal/adapters/tmux": true,
+	}
+	need := map[string]string{}
+	guarded := map[string]bool{}
+	for _, f := range load(t) {
+		if !f.test {
+			continue
+		}
+		for _, imp := range f.imports {
+			if reaches[imp] {
+				need[f.pkg] = imp
+			}
+		}
+		data, err := os.ReadFile(f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(data)
+		if strings.Contains(text, "func TestMain(") &&
+			(strings.Contains(text, "tmuxtest.RunGuarded(") || strings.Contains(text, "tmuxtest.BeginGuard(") ||
+				(f.pkg == "test/tmuxtest" && (strings.Contains(text, "RunGuarded(") || strings.Contains(text, "BeginGuard(")))) {
+			guarded[f.pkg] = true
+		}
+	}
+	for pkg, imp := range need {
+		if !guarded[pkg] {
+			t.Errorf("%s: its tests import %s but no TestMain enters the tmux guard (tmuxtest.RunGuarded or BeginGuard)", pkg, imp)
+		}
+	}
+}
