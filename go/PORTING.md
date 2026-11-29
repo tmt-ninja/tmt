@@ -706,6 +706,14 @@ both runtimes after receiving sync was added.
   Go, compares encoded snapshots after aligning wall time, and pins cadence
   and global capture disable. Event-triggered bootstrap, built-in capture and
   external-command marker foreground proof remain open.
+  Pure workspace restore admission maps native
+  `retained_tmux_38_layout_admits_the_original_four_panes`,
+  `zoom_correspondence_uses_full_leaf_ids_not_visible_pane_dimensions`,
+  `physical_geometry_restores_window_local_border_status_and_refuses_mismatch`
+  and `reversed_v2_indexes_keep_historical_panes_with_their_geometry`.
+  Session planning pins skipped markers, fresh merges, name collisions and
+  invocation-owned shared windows. The fenced host effects and CLI restore
+  remain open.
 - [ ] Port Go guide reference topics in native order. Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.

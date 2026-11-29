@@ -26,15 +26,16 @@ type layoutCell struct {
 }
 
 type savedLayout struct {
-	tiled    layoutCell
-	floating []uint32 // frontmost first
+	tiled           layoutCell
+	floating        []uint32
+	creationOrdered bool // frontmost first
 }
 
 func parseSavedLayout(value string) (savedLayout, error) {
 	if len(value) > maxLayoutBytes {
 		return savedLayout{}, errLayout
 	}
-	if strings.HasPrefix(strings.TrimLeft(value, " \t\r\n"), "{") {
+	if isJSONLayout(value) {
 		return parseJSONLayout(value)
 	}
 	if len(value) < 6 || value[4] != ',' {
@@ -46,12 +47,8 @@ func parseSavedLayout(value string) (savedLayout, error) {
 		}
 	}
 	checksum, _ := strconv.ParseUint(value[:4], 16, 16)
-	var actual uint16
 	body := value[5:]
-	for i := range len(body) {
-		actual = bits.RotateLeft16(actual, -1) + uint16(body[i])
-	}
-	if uint16(checksum) != actual {
+	if uint16(checksum) != savedLayoutChecksum(body) {
 		return savedLayout{}, errLayout
 	}
 	parser := legacyLayoutParser{remaining: body, panes: make(map[uint32]bool)}
@@ -59,7 +56,19 @@ func parseSavedLayout(value string) (savedLayout, error) {
 	if parser.invalid || parser.remaining != "" || !validLayoutRoot(root) {
 		return savedLayout{}, errLayout
 	}
-	return savedLayout{tiled: root}, nil
+	return savedLayout{tiled: root, creationOrdered: true}, nil
+}
+
+func isJSONLayout(value string) bool {
+	return strings.HasPrefix(strings.TrimLeft(value, " \t\r\n"), "{")
+}
+
+func savedLayoutChecksum(body string) uint16 {
+	var checksum uint16
+	for i := range len(body) {
+		checksum = bits.RotateLeft16(checksum, -1) + uint16(body[i])
+	}
+	return checksum
 }
 
 func validLayoutRoot(root layoutCell) bool {
@@ -178,6 +187,8 @@ type layoutFloat struct {
 type jsonLayoutParser struct {
 	panes, indexes, last map[uint32]bool
 	active               bool
+	previousIndex        uint32
+	creationOrdered      bool
 	floating             []layoutFloat
 	invalid              bool
 }
@@ -185,6 +196,7 @@ type jsonLayoutParser struct {
 func parseJSONLayout(value string) (savedLayout, error) {
 	parser := jsonLayoutParser{
 		panes: make(map[uint32]bool), indexes: make(map[uint32]bool), last: make(map[uint32]bool),
+		creationOrdered: true,
 	}
 	var document map[string]jsontext.Value
 	// tmux emits literal ASCII keys, types and pane IDs without escapes.
@@ -219,7 +231,7 @@ func parseJSONLayout(value string) (savedLayout, error) {
 	if !validLayoutRoot(root) {
 		return savedLayout{}, errLayout
 	}
-	return savedLayout{tiled: root, floating: floating}, nil
+	return savedLayout{tiled: root, floating: floating, creationOrdered: parser.creationOrdered}, nil
 }
 
 func (p *jsonLayoutParser) number(value jsontext.Value, limit uint64) uint32 {
@@ -309,6 +321,9 @@ func (p *jsonLayoutParser) leaf(fields map[string]jsontext.Value, depth int) uin
 			p.invalid = true
 		}
 		p.floating = append(p.floating, layoutFloat{pane, uint16(p.number(z, math.MaxUint16))})
+	} else {
+		p.creationOrdered = p.creationOrdered && p.previousIndex <= index
+		p.previousIndex = index
 	}
 	return pane
 }
