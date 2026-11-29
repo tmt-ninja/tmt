@@ -374,8 +374,6 @@ fn painted_panes_drag_without_row_effects_and_keyboard_uses_the_same_geometry() 
     for (tab, width, id) in [
         (OpsTab::Agents, 160, Id::AgentsColumns),
         (OpsTab::Agents, 100, Id::AgentsRows),
-        (OpsTab::Digest, 160, Id::DigestColumns),
-        (OpsTab::Digest, 100, Id::DigestRows),
     ] {
         let mut app = app(tab);
         paint(&mut app, width, 51);
@@ -529,7 +527,7 @@ fn retained_controls_carry_ratios_but_not_drag_or_hover() {
 #[test]
 fn tiny_one_pane_and_hidden_conversation_have_no_phantom_boundary() {
     use crate::board::shell::OpsTab;
-    for tab in [OpsTab::Agents, OpsTab::Digest] {
+    for tab in [OpsTab::Agents, OpsTab::Activity] {
         for (width, height) in [(0, 0), (60, 8), (100, 8)] {
             let mut app = app(tab);
             paint(&mut app, width, height);
@@ -621,7 +619,7 @@ fn capture_pane_resize_packet() {
     use tmt_cli_style::{Depth, Theme, theme::Base};
     let output = std::env::var("TMT_RESIZE_PACKET").expect("task-owned evidence path");
     let mut captures = Vec::new();
-    for tab in [OpsTab::Agents, OpsTab::Digest] {
+    for tab in [OpsTab::Agents, OpsTab::Activity] {
         for width in [160, 148, 103, 100, 60] {
             for (name, base, depth) in [
                 ("tmt", Base::Tmt, Depth::TrueColor),
@@ -821,8 +819,6 @@ fn every_visible_boundary_uses_real_painted_hits_and_restores_its_default() {
     for (tab, width, id) in [
         (OpsTab::Agents, 160, Id::AgentsColumns),
         (OpsTab::Agents, 100, Id::AgentsRows),
-        (OpsTab::Digest, 160, Id::DigestColumns),
-        (OpsTab::Digest, 100, Id::DigestRows),
         (OpsTab::Agents, 148, Id::AgentsUsage),
     ] {
         let mut app = populated_app(tab, crate::look::Look::default());

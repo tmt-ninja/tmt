@@ -426,7 +426,7 @@ fn removal_quoting_is_literal_and_never_leaks_into_other_scopes() {
     );
     key(&mut app, KeyCode::Esc);
     assert!(hidden(&app));
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
     assert!(!app.bindings().values().any(|a| a.text == "remove-member"));
     app.workspace_begin(Kind::RemoveMember);
     assert!(
@@ -670,7 +670,7 @@ fn member_footer_uses_effective_crud_bindings_and_never_advertises_future_action
     assert!(!text.contains("S switch tool"));
     assert!(!text.contains("R resume"));
     assert!(!text.contains("d remove"));
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
     let digest = paint(&app, 150, 43).join("\n");
     assert!(!digest.contains("d remove"));
     assert!(!digest.contains("n new"));
@@ -769,7 +769,7 @@ fn switch_tool_respects_authored_keys_and_is_absent_outside_agents() {
     );
     assert_eq!(app.bindings()["S"].text, "help");
     assert_eq!(app.bindings()["z"].text, "switch-tool");
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
     assert!(!app.bindings().values().any(|a| a.text == "switch-tool"));
     app.shell.tab = OpsTab::Agents;
     app.focus = 1;

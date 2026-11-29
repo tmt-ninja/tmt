@@ -24,8 +24,7 @@ pub(super) fn startup_destination(
     match explicit.unwrap_or(preference) {
         StartupTab::Last => None,
         StartupTab::Agents => Some(OpsTab::Agents),
-        StartupTab::Digest => Some(OpsTab::Digest),
-        StartupTab::Orchestration => Some(OpsTab::Orchestration),
+        StartupTab::Activity => Some(OpsTab::Activity),
     }
 }
 

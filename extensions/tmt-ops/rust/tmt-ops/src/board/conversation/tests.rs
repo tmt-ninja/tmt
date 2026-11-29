@@ -790,7 +790,7 @@ fn returning_to_agents_keeps_uuid_and_link_while_only_observed_questions_are_dis
     let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
     for (key, tab) in [
         ('1', OpsTab::Agents),
-        ('2', OpsTab::Digest),
+        ('2', OpsTab::Activity),
         ('1', OpsTab::Agents),
     ] {
         app.focus = 0;
@@ -810,11 +810,11 @@ fn returning_to_agents_keeps_uuid_and_link_while_only_observed_questions_are_dis
             .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n");
-        if tab == OpsTab::Digest {
-            assert!(text.contains("Exchanges"), "{text}");
+        if tab == OpsTab::Activity {
+            assert!(text.contains("Route matrix"), "{text}");
             assert!(
                 !text.contains("worker line 089"),
-                "Digest shows status details"
+                "Activity shows rules without admitting Talk output"
             );
         } else if tab == OpsTab::Agents {
             assert!(
@@ -833,7 +833,7 @@ fn returning_to_agents_keeps_uuid_and_link_while_only_observed_questions_are_dis
         } else {
             unreachable!()
         }
-        if tab == OpsTab::Digest {
+        if tab == OpsTab::Activity {
             assert_eq!(
                 app.workspace.selected,
                 Some(crate::board::workspace::OpsTarget::DigestAll)
@@ -841,7 +841,11 @@ fn returning_to_agents_keeps_uuid_and_link_while_only_observed_questions_are_dis
         } else {
             assert_eq!(app.workspace.selected.as_ref(), Some(&selected));
         }
-        assert!(app.conversation.borrow().pane.is_some());
+        assert_eq!(
+            app.conversation.borrow().pane.is_some(),
+            tab == OpsTab::Agents,
+            "only the Agents frame owns the Talk pane"
+        );
     }
 }
 
@@ -1483,7 +1487,7 @@ fn ten_long_pane_outputs_share_scroll_follow_and_leave_real_exchange_reachable()
 }
 
 #[test]
-fn digest_details_do_not_admit_recent_output_even_with_the_shared_scroll_pane() {
+fn activity_does_not_admit_recent_talk_output() {
     let mut app = workspace_fixture();
     workspace(&mut app, 160, 36);
     let key = app
@@ -1503,19 +1507,24 @@ fn digest_details_do_not_admit_recent_output_even_with_the_shared_scroll_pane() 
             },
         ]),
     );
-    workspace(&mut app, 160, 36);
-    assert!(draw(&app, 160, 36).contains("Agents-only pane capture"));
-    app.shell.tab = crate::board::shell::OpsTab::Digest;
-    workspace(&mut app, 160, 36);
-    assert!(
-        app.scrolls.visible(Pane::Replies),
-        "Digest Details is genuinely painted"
+    let agents = frame_words(&workspace_frame(&app));
+    assert!(agents.contains("Agents-only pane capture"), "{agents}");
+    assert_eq!(
+        app.perform(&crate::action::Action::parse("activity").unwrap()),
+        app::Effect::None
     );
+    let activity = frame_words(&workspace_frame(&app));
+    assert!(activity.contains("Agents by TOK"), "{activity}");
+    assert!(activity.contains("Rules"), "{activity}");
+    assert!(!activity.contains("Agents-only pane capture"));
     assert!(
         app.pane_output_read().is_none(),
-        "Details is not a conversation read owner"
+        "Activity is not a conversation read owner"
     );
-    assert!(app.selected_read().is_none());
+    assert!(matches!(
+        app.selected_read(),
+        Some(crate::board::refresh::SelectedRead::Orchestration(_))
+    ));
 }
 
 #[test]

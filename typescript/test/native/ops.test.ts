@@ -6194,7 +6194,7 @@ describe('large board responsiveness', () => {
           interval: 50,
         });
         tmux(['send-keys', '-t', pane, '2']);
-        await vi.waitFor(() => expect(screen()).toContain('Estimate basis…'), {
+        await vi.waitFor(() => expect(screen()).toContain('1d ▾'), {
           timeout: 10_000,
           interval: 25,
         });
@@ -6211,9 +6211,31 @@ describe('large board responsiveness', () => {
           timeout: 5_000,
           interval: 25,
         });
-        // The control opens the Evidence window over the board; Esc closes it again.
         const evidence = 'Estimate basis · Evidence';
         expect(screen()).not.toContain(evidence);
+        // Give the Settings and Actions lists room to show the rows we click.
+        tmux(['resize-window', '-t', pane, '-y', '44']);
+        tmux(['send-keys', '-t', pane, ',']);
+        await vi.waitFor(() => expect(screen()).toContain('Actions'), {
+          timeout: 5_000,
+          interval: 25,
+        });
+        click('Actions');
+        await vi.waitFor(() => expect(screen()).toContain('› Actions'), {
+          timeout: 5_000,
+          interval: 25,
+        });
+        tmux(['send-keys', '-t', pane, 'Enter']);
+        await vi.waitFor(() => expect(screen()).toContain('┌ Actions '), {
+          timeout: 5_000,
+          interval: 25,
+        });
+        // The board-wide actions are listed after the key bindings.
+        tmux(['send-keys', '-t', pane, '-N', '40', 'Down']);
+        await vi.waitFor(() => expect(screen()).toMatch(/›\s*Checklist/), {
+          timeout: 5_000,
+          interval: 25,
+        });
         click('Estimate basis…');
         await vi.waitFor(() => expect(screen()).toContain(evidence), {
           timeout: 5_000,
@@ -6224,6 +6246,7 @@ describe('large board responsiveness', () => {
           timeout: 5_000,
           interval: 25,
         });
+        tmux(['send-keys', '-t', pane, 'Escape']);
         tmux(['send-keys', '-t', pane, 'q']);
         await vi.waitFor(
           () =>

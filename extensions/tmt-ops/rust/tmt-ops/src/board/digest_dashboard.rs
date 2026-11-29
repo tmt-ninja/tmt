@@ -11,6 +11,53 @@ pub(in crate::board) use details::Basis as EstimateBasis;
 pub(in crate::board) use render::open_basis;
 mod table;
 
+pub(super) fn paint_activity_summary(
+    frame: &mut ratatui::Frame,
+    app: &App,
+    area: ratatui::layout::Rect,
+) -> ratatui::layout::Rect {
+    use ratatui::layout::Rect;
+    let band_height = summary::height(app, area.width, area.height);
+    summary::paint(
+        frame,
+        app,
+        Rect {
+            height: band_height,
+            ..area
+        },
+    );
+    let mut body = Rect::new(
+        area.x,
+        area.y + band_height,
+        area.width,
+        area.height - band_height,
+    );
+    let budget = allowance::budget_height(app, body.width, body.height.saturating_sub(10));
+    allowance::paint_budgets(
+        frame,
+        app,
+        Rect {
+            height: budget,
+            ..body
+        },
+    );
+    body.y += budget;
+    body.height -= budget;
+    body
+}
+
+pub(super) fn paint_activity_agents(
+    frame: &mut ratatui::Frame,
+    app: &App,
+    area: ratatui::layout::Rect,
+) {
+    table::paint(frame, app, area);
+}
+
+pub(super) fn activity_visible_rows(app: &App) -> Vec<usize> {
+    table::active_rows(app, &app.workspace_rows())
+}
+
 fn paint_grid(
     frame: &mut ratatui::Frame,
     app: &crate::board::app::App,
@@ -92,7 +139,6 @@ impl SavingsKey {
 #[derive(Clone)]
 struct Projection {
     rows: Rc<[OpsTreeRow]>,
-    exchanges: Rc<[crate::board::exchange_matrix::ExchangeParticipant]>,
 }
 
 struct Key {
@@ -123,7 +169,7 @@ impl Cache {
     }
 
     /// Holds the projection `build` makes for `key`. The stale one is released first: it pins
-    /// the previous usage report through its key, and rows plus ranking are built while the
+    /// the previous usage report through its key, and rows are built while the
     /// new report is held, so keeping it would put both generations on the heap at once.
     fn rebuild(&mut self, key: Key, build: impl FnOnce() -> Projection) -> Projection {
         self.held = None;
@@ -149,19 +195,7 @@ fn projection(app: &App, snapshot: &OpsWorkspaceSnapshot) -> Projection {
     }
     cache.rebuild(key, || {
         let rows: Rc<[OpsTreeRow]> = projected_rows(app, snapshot, None).into();
-        let exchanges = crate::board::exchange_matrix::by_traffic(
-            rows.iter()
-                .filter_map(|row| {
-                    Some(crate::board::exchange_matrix::ExchangeParticipant {
-                        id: metrics::id(row)?.into(),
-                        name: row.title.clone(),
-                    })
-                })
-                .collect(),
-            metrics::report(app).and_then(|report| report.exchange.as_ref()),
-        )
-        .into();
-        Projection { rows, exchanges }
+        Projection { rows }
     })
 }
 
@@ -231,13 +265,6 @@ pub(super) fn savings(app: &App) -> Rc<SavingsSummary> {
     cache.savings.insert((key, summary)).1.clone()
 }
 
-fn exchange_participants(app: &App) -> Rc<[crate::board::exchange_matrix::ExchangeParticipant]> {
-    app.workspace_snapshot().map_or_else(
-        || Rc::from([]),
-        |snapshot| projection(app, snapshot).exchanges,
-    )
-}
-
 /// Session scope uses exactly the admitted Digest identities, including its
 /// current search, while saved hiding remains an Agents/Overview preference.
 /// The status row and Details for `all` share one count per held status and row set.
@@ -262,7 +289,6 @@ pub(super) fn held_text(app: &crate::board::app::App) -> Rc<str> {
     let text = Rc::from(model::held_text(&app.labels, Some(&identities)));
     cache.held_text.insert((key, text)).1.clone()
 }
-pub(super) use render::{details_clock_mark, render};
 
 #[cfg(test)]
 pub(in crate::board) mod tests;

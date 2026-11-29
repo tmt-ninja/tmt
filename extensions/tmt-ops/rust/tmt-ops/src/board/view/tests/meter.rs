@@ -357,7 +357,7 @@ fn help_roster_and_disabled_custom_w_do_not_change_on_meter_only_ticks() {
 fn digest_aggregate_rejects_named_meter_region_and_status_for_either_configured_flag() {
     for enabled in [false, true] {
         let mut app = workspace_board();
-        app.shell.tab = crate::board::shell::OpsTab::Digest;
+        app.shell.tab = crate::board::shell::OpsTab::Activity;
         assert!(!app.loading());
         assert!(crate::tabs::aggregate(app.current.as_deref().unwrap()));
         app.meter = Some(Meter::new(

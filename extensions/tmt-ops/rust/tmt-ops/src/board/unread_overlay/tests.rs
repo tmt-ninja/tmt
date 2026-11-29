@@ -1215,7 +1215,7 @@ fn unread_list_detail_uses_the_board_body_instead_of_a_fixed_modal_cap() {
         "the top bar and tabs remain outside: {outer:?}"
     );
     assert!(screen.contains("Agents"), "{screen}");
-    assert!(screen.contains("Digest"), "{screen}");
+    assert!(screen.contains("2  Activity"), "{screen}");
 }
 
 #[test]

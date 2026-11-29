@@ -439,6 +439,7 @@ pub enum Choice {
     OrchestrationApply(Box<serde_json::Value>),
     /// Run an Orchestration task the person confirmed (a job's pause, resume or run now).
     OrchestrationTask(Box<super::orchestration::write::Task>),
+    MatrixScope(super::orchestration::route_matrix::MatrixScope),
     /// A rule between menu groups: painted, never chosen.
     Rule,
     /// The muted line above a menu's rows: painted, never chosen, not counted.
@@ -740,6 +741,8 @@ pub(super) enum Overlay {
     QuotaDetails,
     EstimateBasis,
     OrchestrationWhy,
+    ActivityPlan,
+    ActivityJob,
     Unread,
     Discovery,
     MemberSession,
@@ -756,7 +759,7 @@ pub(super) enum Overlay {
 }
 impl Overlay {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 27] = [
+    pub(super) const ALL: [Self; 29] = [
         Self::Workspace,
         Self::Recovery,
         Self::Help,
@@ -771,6 +774,8 @@ impl Overlay {
         Self::QuotaDetails,
         Self::EstimateBasis,
         Self::OrchestrationWhy,
+        Self::ActivityPlan,
+        Self::ActivityJob,
         Self::Unread,
         Self::Discovery,
         Self::MemberSession,
@@ -802,6 +807,8 @@ impl Overlay {
                 Self::QuotaDetails => "quota-details",
                 Self::EstimateBasis => "estimate-basis",
                 Self::OrchestrationWhy => "orchestration-why",
+                Self::ActivityPlan => "activity-plan",
+                Self::ActivityJob => "activity-job",
                 Self::Unread => "unread",
                 Self::Discovery => "discovery",
                 Self::MemberSession => "member-session",
@@ -923,7 +930,6 @@ pub struct App {
     pub(in crate::board) digest_window: crate::config::DigestWindow,
     pub(in crate::board) digest_cost: bool,
     pub(in crate::board) digest_each: usize,
-    pub(in crate::board) digest_inline: Option<super::digest::Inline>,
     /// The Details tab shown on the Digest tab.
     pub(super) estimate_basis: Option<RefCell<super::digest_dashboard::EstimateBasis>>,
     pub(in crate::board) digest_allowance: super::digest_dashboard::AllowanceScroll,
@@ -2459,10 +2465,7 @@ impl App {
                     collapsed.insert(Pane::Replies);
                 }
             }
-            super::shell::OpsTab::Orchestration => {
-                collapsed.extend([Pane::Rows, Pane::Replies]);
-            }
-            super::shell::OpsTab::Digest => {
+            super::shell::OpsTab::Activity => {
                 let policy = self.digest_panels();
                 if !policy.shown(crate::config::DigestPanel::List) {
                     collapsed.insert(Pane::Rows);
@@ -2488,7 +2491,13 @@ impl App {
     ) -> Option<super::conversation::layout::Placement> {
         use super::conversation::layout::{self, Preference};
         let snapshot = self.workspace_snapshot()?;
-        let mut placement = if self.shell.tab == super::shell::OpsTab::Agents {
+        if self.shell.tab == super::shell::OpsTab::Activity {
+            return Some(layout::Placement {
+                list: super::activity_tab::usage_area(self, area),
+                conversation: None,
+            });
+        }
+        let placement = {
             // The Usage band is the top of the tab, as on Overview; the columns sit below it.
             let usage = self.overview_usage_band(area);
             let below = ratatui::layout::Rect::new(
@@ -2525,19 +2534,14 @@ impl App {
                 };
             }
             placement
-        } else {
-            self.digest_placement(area)
         };
         use crate::action::ResizeBoundary as Boundary;
-        if self.shell.tab == super::shell::OpsTab::Agents {
-            placement = self.pane_resize.panes(
-                placement,
-                Boundary::AgentsColumns,
-                Boundary::AgentsRows,
-                self.agents_list_min_columns(),
-            );
-        }
-        Some(placement)
+        Some(self.pane_resize.panes(
+            placement,
+            Boundary::AgentsColumns,
+            Boundary::AgentsRows,
+            self.agents_list_min_columns(),
+        ))
     }
 
     pub fn focused_pane(&self) -> Option<Pane> {
@@ -3012,7 +3016,7 @@ impl App {
                 choice: Choice::Action(Action::parse("quota-details").expect("quota action")),
             });
         }
-        if self.shell.tab == super::shell::OpsTab::Digest {
+        if self.shell.tab == super::shell::OpsTab::Activity {
             entries.push(MenuEntry {
                 chip: None,
                 separator: false,
@@ -3340,7 +3344,7 @@ impl App {
                 to: send.name.clone(),
             }
         };
-        if self.shell.tab == super::shell::OpsTab::Digest
+        if self.shell.tab == super::shell::OpsTab::Activity
             && matches!(verb, Verb::Talk | Verb::Reply)
         {
             // The admitted UUID remains the recipient; the existing conversation
@@ -3469,6 +3473,7 @@ impl App {
                 })
             }
             Choice::OrchestrationTask(task) => Effect::Orchestration(*task),
+            Choice::MatrixScope(scope) => self.matrix_pick(scope),
             Choice::Unavailable(reason) => self.say(reason),
             Choice::CloseTerminal { identity, terminal } => {
                 self.close_terminal_confirmed(&identity, &terminal)
@@ -3560,10 +3565,7 @@ impl App {
             Choice::Action(action) => self.perform(&action),
             Choice::Cron(request) => Effect::Act(Request::Cron(request)),
             Choice::Dismiss => Effect::None,
-            Choice::Digest(set) => {
-                self.digest_inline = None;
-                Effect::Act(Request::Digest(set))
-            }
+            Choice::Digest(set) => Effect::Act(Request::Digest(set)),
             Choice::DigestBarsMenu => self.digest_bars_menu(),
             Choice::DigestBars(each) => {
                 self.digest_each = each;
@@ -4305,6 +4307,15 @@ impl App {
             Some(Overlay::QuotaDetails)
         } else if self.estimate_basis.is_some() {
             Some(Overlay::EstimateBasis)
+        } else if self
+            .orchestration
+            .form
+            .as_ref()
+            .is_some_and(|form| form.shown)
+        {
+            Some(Overlay::ActivityPlan)
+        } else if self.orchestration.job_text.is_some() {
+            Some(Overlay::ActivityJob)
         } else if self.orchestration.why.is_some() {
             Some(Overlay::OrchestrationWhy)
         } else if self.unread_overlay.is_some() {
@@ -4381,6 +4392,16 @@ impl App {
             }
             Overlay::EstimateBasis => self.estimate_basis_event(event),
             Overlay::OrchestrationWhy => self.orchestration_why_event(event),
+            Overlay::ActivityPlan => Some(self.activity_plan_event(event)),
+            Overlay::ActivityJob => {
+                if matches!(event, Event::Key(key) if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')))
+                {
+                    self.orchestration.job_text = None;
+                } else {
+                    self.orchestration.job_text.as_ref()?.input(event);
+                }
+                Some(Effect::None)
+            }
             Overlay::Unread => self.unread_overlay_event(event),
             Overlay::MemberSession => self.member_session_event(event),
             Overlay::OfflineResume => self.offline_resume_event(event),
@@ -4579,13 +4600,6 @@ impl App {
             }
             return Effect::Quit;
         }
-        if self.menu.is_none()
-            && !self.modal_open()
-            && self.input.is_none()
-            && let Some(effect) = self.digest_inline_key(key)
-        {
-            return effect;
-        }
         if let Some(effect) = self.standalone_moving_key(key) {
             return effect;
         }
@@ -4637,11 +4651,7 @@ impl App {
             && let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name))
             && matches!(
                 action.verb,
-                Verb::Ui(
-                    crate::action::OpsUiAction::Agents
-                        | crate::action::OpsUiAction::DigestDashboard
-                        | crate::action::OpsUiAction::Orchestration
-                )
+                Verb::Ui(crate::action::OpsUiAction::Agents | crate::action::OpsUiAction::Activity)
             )
         {
             let mut cleanup = Effect::None;
@@ -5146,7 +5156,7 @@ impl App {
             _ => None,
         };
         if let Some(lines) = lines {
-            if self.shell.tab == super::shell::OpsTab::Digest
+            if self.shell.tab == super::shell::OpsTab::Activity
                 && self
                     .digest_allowance
                     .wheel((event.column, event.row).into(), lines > 0)
@@ -5525,7 +5535,7 @@ impl App {
         {
             return self.cycle_token_window();
         }
-        if self.shell.tab == super::shell::OpsTab::Orchestration
+        if self.shell.tab == super::shell::OpsTab::Activity
             && !self.modal_open()
             && let Some(effect) = self.orchestration_mouse(event)
         {
@@ -5542,8 +5552,7 @@ impl App {
         if let (MouseEventKind::Down(MouseButton::Left), Some(hit)) = (event.kind, tab) {
             let action = match hit.tab {
                 0 => crate::action::OpsUiAction::Agents,
-                1 => crate::action::OpsUiAction::DigestDashboard,
-                2 => crate::action::OpsUiAction::Orchestration,
+                1 => crate::action::OpsUiAction::Activity,
                 _ => return Effect::None,
             };
             self.focus = 0;
@@ -5609,7 +5618,7 @@ impl App {
     }
 
     pub(super) fn selected_read(&self) -> Option<super::refresh::SelectedRead> {
-        if self.shell.tab == super::shell::OpsTab::Orchestration && self.unread_overlay.is_none() {
+        if self.shell.tab == super::shell::OpsTab::Activity && self.unread_overlay.is_none() {
             return Some(super::refresh::SelectedRead::Orchestration(
                 self.orchestration.read(),
             ));
@@ -7555,7 +7564,7 @@ mod token_window_tests {
         assert_eq!(app.go("other".into()), Effect::None);
         assert_eq!(app.current.as_deref(), Some(super::super::ALL));
         app.workspace_action(crate::action::OpsUiAction::Agents);
-        app.workspace_action(crate::action::OpsUiAction::DigestDashboard);
+        app.workspace_action(crate::action::OpsUiAction::Activity);
         app.sample_home(Ok(&receipt), time + Duration::from_secs(10));
         assert_eq!(
             app.home_usage("product", time + Duration::from_secs(10))

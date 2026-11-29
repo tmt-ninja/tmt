@@ -2,6 +2,7 @@
 //! `tmt ops squad ls`, paints from it, and reloads in the background.
 
 pub(crate) mod activity;
+mod activity_tab;
 mod agents_focus;
 mod agents_live;
 mod app;
@@ -1023,7 +1024,7 @@ fn session(
         // Window or Digest visibility changes wake the same reader; member selection does not.
         let labels_want = crate::labels::ReadDemand {
             window: app.digest_window(),
-            digest_visible: app.shell.tab == shell::OpsTab::Digest,
+            digest_visible: app.shell.tab == shell::OpsTab::Activity,
         };
         if labels_want != labels_published {
             labels_published = labels_want;
@@ -1035,7 +1036,7 @@ fn session(
             usage_wants(want.clone());
             wanted = want;
         }
-        if app.shell.tab == shell::OpsTab::Orchestration {
+        if app.shell.tab == shell::OpsTab::Activity {
             dirty |= app.orchestration.tick(crate::status::now_ms());
             // The board search is the members filter here; Core matches it.
             let members = app.search.as_str().trim().to_owned();
@@ -1304,7 +1305,14 @@ fn session(
                             && app.selected_read()
                                 == Some(refresh::SelectedRead::Orchestration(read.clone()))
                         {
+                            let held = app.orchestration.selected_pair_is_held();
                             app.orchestration.apply(read, observation);
+                            if !held && app.orchestration.selected_pair_is_held() {
+                                app.set_notice(
+                                    Some("Talk limit holding messages · r release".into()),
+                                    false,
+                                );
+                            }
                             dirty = true;
                         }
                         Effect::None
@@ -1496,6 +1504,9 @@ fn session(
                         Effect::None
                     }
                     Ok(BoardEvent::Labels(supplied)) => {
+                        if let Some(notice) = activity_tab::delivery_notice(app, &supplied) {
+                            app.set_notice(Some(notice), false);
+                        }
                         app.overview_rows.borrow_mut().clear();
                         dirty |= app.labels != supplied;
                         app.labels = supplied;

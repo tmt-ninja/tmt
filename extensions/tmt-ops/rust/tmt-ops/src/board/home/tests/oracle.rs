@@ -321,10 +321,22 @@ fn capture_frame(
     height: u16,
     styles: &mut Styles,
 ) -> Value {
+    capture_rendered_frame(app, state, look_name, width, height, styles, |frame| {
+        crate::board::view::render(frame, app);
+    })
+}
+
+fn capture_rendered_frame(
+    app: &App,
+    state: &str,
+    look_name: &str,
+    width: u16,
+    height: u16,
+    styles: &mut Styles,
+    render: impl FnOnce(&mut ratatui::Frame),
+) -> Value {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal
-        .draw(|frame| crate::board::view::render(frame, app))
-        .unwrap();
+    terminal.draw(render).unwrap();
     let mut captured = buffer_json(terminal.backend().buffer(), styles);
     captured["state"] = json!(state);
     captured["look"] = json!(look_name);
@@ -1500,15 +1512,107 @@ fn action_needed_frames(styles: &mut Styles) -> Vec<Value> {
 }
 
 #[inline(never)]
-fn orchestration_frames(styles: &mut Styles) -> Vec<Value> {
+fn activity_frames(styles: &mut Styles) -> Vec<Value> {
+    let scenes = [
+        ("activity-loading", "orchestration-loading"),
+        ("activity-overview", "orchestration-roster"),
+        ("activity-populated", "orchestration-roster"),
+        ("activity-why-resolved", "activity-why-resolved"),
+        ("activity-plan-preview", "orchestration-plans"),
+        ("activity-why", "orchestration-why"),
+        ("activity-preview", "orchestration-preview"),
+        ("activity-jobs", "orchestration-jobs"),
+        ("activity-plan-edit", "orchestration-plans"),
+    ];
     let mut frames = Vec::new();
     for (look_name, look) in looks() {
-        for scene in crate::board::orchestration::tests::captures::SCENES {
-            for width in [160, 100, 80, 60] {
-                for height in [36, 8] {
-                    let app = crate::board::orchestration::tests::captures::case(scene, look);
-                    frames.push(capture_frame(&app, scene, look_name, width, height, styles));
+        for (scene, fixture) in scenes {
+            for width in [240, 160, 100] {
+                let mut app = crate::board::orchestration::tests::captures::case(fixture, look);
+                if scene == "activity-populated" {
+                    let mut populated = crate::board::digest_dashboard::tests::impact::capture_case(
+                        "digest-spec",
+                        look,
+                    );
+                    populated.orchestration = app.orchestration;
+                    app = populated;
+                } else if scene == "activity-plan-preview" {
+                    app = crate::board::orchestration::plan_form::preview_case(look);
+                } else if scene == "activity-plan-edit" {
+                    app.activity_plan_open(false);
                 }
+                let mut captured = capture_frame(&app, scene, look_name, width, 36, styles);
+                captured["activityFocus"] = json!(format!("{:?}", app.orchestration.focus()));
+                captured["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
+                let expected: &[&str] = match scene {
+                    "activity-populated" => {
+                        &["TOK saved", "≈ $", "lasts past reset", "out ", "TOK used"]
+                    }
+                    "activity-why-resolved" => &["Why ·", "Quiet hours"],
+                    "activity-plan-preview" => &[
+                        "Affects 2 agents",
+                        "batch 30m → batch 5m",
+                        "leads only → anyone",
+                        "[ ]",
+                    ],
+                    _ => &[],
+                };
+                let lines = captured["lines"].as_array().unwrap();
+                for word in expected {
+                    assert!(
+                        lines
+                            .iter()
+                            .any(|line| line.as_str().is_some_and(|line| line.contains(word))),
+                        "{scene} / {look_name} / {width}: missing {word:?}"
+                    );
+                }
+                frames.push(captured);
+            }
+        }
+    }
+    frames
+}
+
+#[inline(never)]
+fn activity_matrix_frames(styles: &mut Styles) -> Vec<Value> {
+    use crate::board::orchestration::tests::captures::{ROUTE_SCENES, route_case};
+    let (look_name, look) = looks()[0];
+    let mut frames = Vec::new();
+    for &scene in ROUTE_SCENES {
+        for width in [240, 160, 100] {
+            let app = route_case(scene, look, width);
+            let mut frame = capture_frame(&app, scene, look_name, width, 36, styles);
+            frame["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
+            frames.push(frame);
+        }
+    }
+    let narrow = route_case("activity-matrix-restricted", look, 80);
+    frames.push(capture_frame(
+        &narrow,
+        "activity-matrix-narrow",
+        look_name,
+        80,
+        36,
+        styles,
+    ));
+    frames
+}
+
+/// Preserve the short viewport with a selection beyond the first row and column.
+#[inline(never)]
+fn matrix_roster_frames(styles: &mut Styles) -> Vec<Value> {
+    use crate::board::orchestration;
+    let scene = "orchestration-roster";
+    let mut frames = Vec::new();
+    for (look_name, look) in looks() {
+        for width in [160, 100, 80, 60] {
+            for height in [36, 8] {
+                let mut app = orchestration::tests::captures::case(scene, look);
+                app.orchestration.section = orchestration::Section::Talks;
+                app.orchestration.matrix.expanded = true;
+                let mut captured = capture_frame(&app, scene, look_name, width, height, styles);
+                captured["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
+                frames.push(captured);
             }
         }
     }
@@ -1527,7 +1631,7 @@ fn opening_frames(styles: &mut Styles) -> Vec<Value> {
         };
         for (state, tab) in [
             ("opening-cold", None),
-            ("opening-reload", Some(OpsTab::Digest)),
+            ("opening-reload", Some(OpsTab::Activity)),
         ] {
             for (width, height) in [(160, 36), (100, 24), (60, 8)] {
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -1957,7 +2061,9 @@ macro_rules! oracle_groups {
         $group!(7, 8, mention_picker_frames($styles));
         $group!(7, 360, skills_picker_frames($styles));
         $group!(7, 32, visibility_frames($styles));
-        $group!(7, 608, orchestration_frames($styles));
+        $group!(7, 108, activity_frames($styles));
+        $group!(7, 55, activity_matrix_frames($styles));
+        $group!(7, 32, matrix_roster_frames($styles));
         $group!(7, 12, agents_work_frames($styles));
         $group!(7, 12, opening_frames($styles));
         $group!(8, 52, kept_replies_frames($styles));

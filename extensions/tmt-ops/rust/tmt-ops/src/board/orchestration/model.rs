@@ -51,6 +51,17 @@ pub(in crate::board) struct Field<T> {
     pub value: T,
     pub source: Source,
 }
+impl Field<Option<u32>> {
+    fn read_limit(v: &Value) -> Option<Self> {
+        Some(Self {
+            value: match v.get("value")? {
+                Value::Null => None,
+                n => Some(u32::try_from(n.as_u64()?).ok()?),
+            },
+            source: Source::read(&v["source"])?,
+        })
+    }
+}
 #[derive(Clone, Debug)]
 pub(in crate::board) enum Receiving {
     Direct,
@@ -178,7 +189,6 @@ impl Member {
                 source: Source::read(source)?,
             })
         };
-        let (limit, limit_source) = field("talkLimit")?;
         let receiving = &e["receiving"];
         receiving.get("value")?;
         Some(Self {
@@ -197,13 +207,7 @@ impl Member {
                 },
                 sending: text("sending")?,
                 routine: text("routine")?,
-                talk_limit: Field {
-                    value: match limit {
-                        Value::Null => None,
-                        n => Some(u32::try_from(n.as_u64()?).ok()?),
-                    },
-                    source: Source::read(limit_source)?,
-                },
+                talk_limit: Field::read_limit(&e["talkLimit"])?,
             },
             active_plans: strings(&v["activePlans"])?,
             next_change_at_ms: match &v["nextChangeAtMs"] {
@@ -411,12 +415,13 @@ impl Route {
 #[derive(Clone, Debug)]
 pub(in crate::board) struct TalkPair {
     pub ids: (String, String),
-    pub names: (String, String),
     pub count: u64,
     pub limit: Option<u64>,
+    limits: [Option<Field<Option<u32>>>; 2],
     pub held: bool,
     pub held_count: u64,
     pub last_at_ms: Option<u64>,
+    pub window_start_ms: Option<u64>,
 }
 impl TalkPair {
     pub(super) fn read(v: &Value) -> Option<Self> {
@@ -425,17 +430,18 @@ impl TalkPair {
             return None;
         };
         let name = |m: &Value| m["name"].as_str().map(str::to_owned);
+        let _names = (name(first)?, name(second)?);
         Some(Self {
             ids: (
                 first["identityId"].as_str()?.to_owned(),
                 second["identityId"].as_str()?.to_owned(),
             ),
-            names: (name(first)?, name(second)?),
             count: v["count"].as_u64()?,
             limit: match &v["limit"] {
                 Value::Null => None,
                 n => Some(n.as_u64()?),
             },
+            limits: [first, second].map(|member| Field::read_limit(&member["talkLimit"])),
             held: match v["state"].as_str()? {
                 "held" => true,
                 "open" => false,
@@ -443,6 +449,17 @@ impl TalkPair {
             },
             held_count: v["heldCount"].as_u64()?,
             last_at_ms: v["lastAtMs"].as_u64(),
+            window_start_ms: v["windowStartMs"].as_u64(),
+        })
+    }
+
+    /// Use the source of the reported pair limit. Core prefers the recipient on a tie.
+    pub(super) fn limit_source(&self, recipient: &str) -> Option<&Source> {
+        let limit = self.limit?;
+        let index = usize::from(self.ids.1 == recipient);
+        [index, 1 - index].into_iter().find_map(|index| {
+            let field = self.limits[index].as_ref()?;
+            (field.value.map(u64::from) == Some(limit)).then_some(&field.source)
         })
     }
 }
@@ -452,6 +469,8 @@ impl TalkPair {
 pub(in crate::board) struct Sending {
     pub routes: Option<BTreeMap<(String, String), Route>>,
     pub talks: Option<Vec<TalkPair>>,
+    pub leads: Option<Vec<String>>,
+    pub talks_truncated: bool,
     /// More members than one bounded matrix read covers.
     pub truncated: bool,
 }
@@ -466,149 +485,6 @@ impl Sending {
             .find(|p| (p.ids.0 == a && p.ids.1 == b) || (p.ids.0 == b && p.ids.1 == a))
     }
 }
-/// Where the parts of a day start in the 7-day strip, as local hours: night from midnight, day from
-/// 08:00, evening from 16:00. The approved wireframe's `tmt orch --range 7d` output counts plans per
-/// "night · day · evening"; its figures fit these thirds.
-const DAY_PARTS: [i8; 2] = [8, 16];
-/// One cell of the timeline strip: a span of the read range and how many plans are in effect in it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::board) struct StripCell {
-    pub start_ms: u64,
-    pub end_ms: u64,
-    /// The highest plan count of any Core interval in the cell; 0 is base only.
-    pub count: usize,
-    /// The start of the first Core interval inside the cell: what a click selects.
-    pub at_ms: u64,
-    /// Every plan in effect somewhere in the cell: the plans list marks the selected one's cells.
-    pub plan_ids: BTreeSet<String>,
-}
-/// The timeline strip of the read range, laid out on the worker: cells, axis ticks and labels.
-#[derive(Clone, Debug, Default)]
-pub(in crate::board) struct Strip {
-    pub axis: &'static str,
-    pub row: &'static str,
-    pub cells: Vec<StripCell>,
-    pub ticks: Vec<(u64, String)>,
-    /// One cell per Core interval (1 day): a base-only span is dotted across its width.
-    pub spans: bool,
-}
-impl Strip {
-    fn new(document: &Overview, zone: &jiff::tz::TimeZone) -> Result<Self, String> {
-        let fail = |_| "Orchestration time cannot be displayed.".to_owned();
-        let (start, end) = (document.range.start_ms, document.range.end_ms);
-        let zoned = |ms: u64| {
-            jiff::Timestamp::from_millisecond(ms as i64)
-                .map(|t| t.to_zoned(zone.clone()))
-                .map_err(fail)
-        };
-        let local = |date: jiff::civil::Date, hour: i8| -> Result<(u64, jiff::Zoned), String> {
-            let at = date
-                .at(hour, 0, 0, 0)
-                .to_zoned(zone.clone())
-                .map_err(fail)?;
-            Ok((at.timestamp().as_millisecond().max(0) as u64, at))
-        };
-        // The local days the range covers, by their midnights.
-        let mut days = vec![zoned(start)?.date()];
-        while let Some(last) = days.last()
-            && local(last.tomorrow().map_err(fail)?, 0)?.0 < end
-            && days.len() < 31
-        {
-            days.push(last.tomorrow().map_err(fail)?);
-        }
-        let mut timeline: Vec<&Interval> = document.timeline.iter().collect();
-        timeline.sort_by_key(|interval| interval.start_ms);
-        let cell = |from: u64, to: u64| {
-            let inside = timeline
-                .iter()
-                .filter(|i| i.start_ms < to && from < i.end_ms);
-            StripCell {
-                start_ms: from,
-                end_ms: to,
-                count: inside.clone().map(|i| i.plan_ids.len()).max().unwrap_or(0),
-                at_ms: inside
-                    .clone()
-                    .map(|i| i.start_ms.max(from))
-                    .next()
-                    .unwrap_or(from),
-                plan_ids: inside.flat_map(|i| i.plan_ids.iter().cloned()).collect(),
-            }
-        };
-        let day_end = |date: jiff::civil::Date| -> Result<u64, String> {
-            Ok(local(date.tomorrow().map_err(fail)?, 0)?.0.min(end))
-        };
-        let mut strip = Self::default();
-        if days.len() == 1 {
-            strip.axis = "TIME";
-            strip.row = "in effect";
-            strip.spans = true;
-            // Core's intervals, with the time none of them covers as base-only spans.
-            let mut from = start;
-            for interval in timeline
-                .iter()
-                .filter(|i| i.start_ms < end && start < i.end_ms)
-            {
-                let (at, until) = (interval.start_ms.max(start), interval.end_ms.min(end));
-                if from < at {
-                    strip.cells.push(cell(from, at));
-                }
-                if from < until {
-                    strip.cells.push(cell(at.max(from), until));
-                }
-                from = from.max(until);
-            }
-            if from < end || strip.cells.is_empty() {
-                strip.cells.push(cell(from, end));
-            }
-            for hour in (0..24).step_by(3) {
-                let (at, zoned) = local(days[0], hour)?;
-                strip
-                    .ticks
-                    .push((at.max(start), zoned.strftime("%H").to_string()));
-            }
-            strip.ticks.push((end, "24".into()));
-        } else if days.len() <= 7 {
-            strip.axis = "DAY";
-            strip.row = "night·day·eve";
-            for date in &days {
-                let (midnight, zoned) = local(*date, 0)?;
-                let midnight = midnight.max(start);
-                strip
-                    .ticks
-                    .push((midnight, zoned.strftime("%a").to_string()));
-                let mut bounds = vec![midnight];
-                for hour in DAY_PARTS {
-                    bounds.push(local(*date, hour)?.0);
-                }
-                bounds.push(day_end(*date)?);
-                for pair in bounds.windows(2) {
-                    strip.cells.push(cell(pair[0], pair[1]));
-                }
-            }
-        } else {
-            strip.axis = "DATE";
-            strip.row = "in effect";
-            let mut month = None;
-            for (index, date) in days.iter().enumerate() {
-                let (midnight, zoned) = local(*date, 0)?;
-                let midnight = midnight.max(start);
-                strip.cells.push(cell(midnight, day_end(*date)?));
-                if index % 5 == 0 {
-                    // The month name stands before the first tick and the first of a new month.
-                    let label = if month == Some(date.month()) {
-                        zoned.strftime("%-d").to_string()
-                    } else {
-                        zoned.strftime("%b %-d").to_string()
-                    };
-                    month = Some(date.month());
-                    strip.ticks.push((midnight, label));
-                }
-            }
-        }
-        Ok(strip)
-    }
-}
-/// Time-zone lookup and formatting occur on the worker, never while painting.
 #[derive(Clone, Debug)]
 pub(in crate::board) struct Snapshot {
     pub document: Overview,
@@ -618,7 +494,6 @@ pub(in crate::board) struct Snapshot {
     pub short: BTreeMap<u64, String>,
     /// Clock time alone on the selected time's day, weekday and clock time on any other.
     pub clock: BTreeMap<u64, String>,
-    pub strip: Strip,
     pub writes: bool,
     /// Core's jobs, evaluated now, ordered by next run; paused, then ownerless, last.
     pub jobs: Jobs,
@@ -642,29 +517,18 @@ pub(in crate::board) struct PlanRow {
     pub priority: i64,
     /// `everyone`, the named members, or the pattern, as the targets say.
     pub who: String,
-    /// Whether a target is a pattern or everyone: who it is depends on current names.
-    pub open: bool,
     pub when: String,
     pub sets: String,
-    /// The fields the plan neither sets nor implies through a state.
-    pub leaves: Vec<&'static str>,
 }
 impl PlanRow {
     fn read(plan: &Value, members: &[Member], zone: &jiff::tz::TimeZone) -> Self {
-        let mut open = false;
         let who: Vec<String> = plan["targets"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|target| match target["kind"].as_str() {
-                Some("all") => {
-                    open = true;
-                    "everyone".to_owned()
-                }
-                Some("pattern") => {
-                    open = true;
-                    target["pattern"].as_str().unwrap_or("?").to_owned()
-                }
+                Some("all") => "everyone".to_owned(),
+                Some("pattern") => target["pattern"].as_str().unwrap_or("?").to_owned(),
                 _ => {
                     let id = target["id"].as_str().unwrap_or_default();
                     members
@@ -687,14 +551,6 @@ impl PlanRow {
                 if overrides == 1 { "" } else { "s" }
             ));
         }
-        let state = fields.get("state").is_some();
-        let leaves = PLAN_FIELDS
-            .iter()
-            .filter(|(key, _)| {
-                fields.get(*key).is_none() && !(state && matches!(*key, "receiving" | "routine"))
-            })
-            .map(|(_, word)| *word)
-            .collect();
         Self {
             id: plan["id"].as_str().unwrap_or_default().to_owned(),
             name: plan["name"].as_str().unwrap_or("?").to_owned(),
@@ -705,19 +561,17 @@ impl PlanRow {
             } else {
                 who.join(", ")
             },
-            open,
             when: schedule_text(&plan["schedule"], zone),
             sets: if sets.is_empty() {
                 "nothing".into()
             } else {
                 sets.join(" · ")
             },
-            leaves,
         }
     }
 }
 /// A plan field's value in words.
-fn field_value(key: &str, value: &Value) -> String {
+pub(super) fn field_value(key: &str, value: &Value) -> String {
     match (key, value) {
         ("talkLimit", Value::Null) => "unlimited".into(),
         ("talkLimit", n) => format!("{n}/h"),
@@ -848,7 +702,11 @@ impl Snapshot {
             instants.extend([interval.start_ms, interval.end_ms]);
         }
         for pair in sending.talks.iter().flatten() {
-            instants.extend(pair.last_at_ms);
+            instants.extend(
+                [pair.last_at_ms, pair.window_start_ms]
+                    .into_iter()
+                    .flatten(),
+            );
         }
         for route in sending.routes.iter().flat_map(|r| r.values()) {
             if let RouteSource::Grant { until_ms } = route.source {
@@ -889,7 +747,6 @@ impl Snapshot {
                 .map(|t| t.to_zoned(zone.clone()))
                 .map_err(|_| "Orchestration time cannot be displayed.".to_owned())
         };
-        let strip = Strip::new(&document, &zone)?;
         let day = zoned(document.at_ms)?.date();
         let mut times = BTreeMap::new();
         let mut short = BTreeMap::new();
@@ -917,67 +774,9 @@ impl Snapshot {
             times,
             short,
             clock,
-            strip,
             writes,
             jobs,
         })
-    }
-    /// The members a plan applies to at the selected time, as Core reports them.
-    pub fn plan_members(&self, id: &str) -> Vec<&Member> {
-        self.document
-            .members
-            .iter()
-            .filter(|m| m.active_plans.iter().any(|p| p == id))
-            .collect()
-    }
-    /// The plan's span around the selected time, and its next start after it, in the read range.
-    pub fn plan_now_next(&self, id: &str) -> (Option<u64>, Option<u64>) {
-        let at = self.document.at_ms;
-        let mut spans: Vec<&Interval> = self
-            .document
-            .timeline
-            .iter()
-            .filter(|i| i.plan_ids.iter().any(|p| p == id))
-            .collect();
-        spans.sort_by_key(|i| i.start_ms);
-        // Neighbouring intervals that both hold the plan are one span of it.
-        let mut merged: Vec<(u64, u64)> = Vec::new();
-        for i in spans {
-            match merged.last_mut() {
-                Some(last) if last.1 >= i.start_ms => last.1 = last.1.max(i.end_ms),
-                _ => merged.push((i.start_ms, i.end_ms)),
-            }
-        }
-        // A span the read range cuts short ends where Core's slot for the plan ends, as its
-        // members' sources say.
-        let slot_end = self
-            .plan_members(id)
-            .iter()
-            .flat_map(|m| {
-                let e = &m.effective;
-                [
-                    &e.state.source,
-                    &e.receiving.source,
-                    &e.sending.source,
-                    &e.routine.source,
-                    &e.talk_limit.source,
-                ]
-            })
-            .filter(|source| source.plan_id.as_deref() == Some(id))
-            .filter_map(|source| source.slot.as_ref().map(|slot| slot.end_ms))
-            .max();
-        let until = merged
-            .iter()
-            .find(|(start, end)| *start <= at && at < *end)
-            .map(|(_, end)| match slot_end {
-                Some(slot) if *end >= self.document.range.end_ms => slot.max(*end),
-                _ => *end,
-            });
-        let next = merged
-            .iter()
-            .find(|(start, _)| *start > at)
-            .map(|(start, _)| *start);
-        (until, next)
     }
     pub fn short(&self, ms: u64) -> String {
         self.short
@@ -985,6 +784,17 @@ impl Snapshot {
             .cloned()
             .unwrap_or_else(|| self.time(ms))
     }
+    pub fn plans_in_priority_order(&self) -> Vec<(usize, &PlanRow)> {
+        let mut rows: Vec<_> = self.plan_rows.iter().enumerate().collect();
+        rows.sort_by(|(_, a), (_, b)| {
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        rows
+    }
+
     pub fn clock(&self, ms: u64) -> String {
         self.clock
             .get(&ms)

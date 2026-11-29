@@ -895,7 +895,7 @@ fn leaving_the_conversation_never_reuses_its_old_frame_rectangle() {
     let mut app = fixture("literal passage");
     draw(&mut app, 100, 36);
     assert!(!app.conversation.borrow().source_surfaces.is_empty());
-    app.shell.tab = crate::board::shell::OpsTab::Digest;
+    app.shell.tab = crate::board::shell::OpsTab::Activity;
     draw(&mut app, 100, 36);
     let state = app.conversation.borrow();
     assert!(state.response_area.is_none());

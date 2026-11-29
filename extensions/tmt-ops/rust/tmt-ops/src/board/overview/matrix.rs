@@ -178,7 +178,7 @@ impl Matrix {
             .into_iter()
             .filter(|_| app.input.is_none())
             .find(|(_, action)| {
-                action.verb == crate::action::Verb::Ui(crate::action::OpsUiAction::DigestDashboard)
+                action.verb == crate::action::Verb::Ui(crate::action::OpsUiAction::Activity)
             });
         let destination = binding.map_or_else(
             || "Digest for all".into(),

@@ -47,12 +47,8 @@ pub(in crate::board) fn tabs(app: &App, area: Rect) -> Line<'static> {
         .position(|tab| *tab == app.shell.tab)
         .unwrap_or(0);
     use crate::action::OpsUiAction;
-    let keys = [
-        (OpsUiAction::Agents, "1"),
-        (OpsUiAction::DigestDashboard, "2"),
-        (OpsUiAction::Orchestration, "3"),
-    ]
-    .map(|(action, preferred)| crate::board::keycap::key(app, action, preferred));
+    let keys = [(OpsUiAction::Agents, "1"), (OpsUiAction::Activity, "2")]
+        .map(|(action, preferred)| crate::board::keycap::key(app, action, preferred));
     let labels = tabs.map(OpsTab::label);
     let paint = |compact| {
         crate::board::tab_strip::line(&labels, &keys, selected, area, app.look(), compact)
@@ -64,7 +60,7 @@ pub(in crate::board) fn tabs(app: &App, area: Rect) -> Line<'static> {
     let shortest_chip =
         unicode_width::UnicodeWidthStr::width(format!(" Scope {scope} × ").as_str());
     let (line, hits) = if scope != 0
-        && matches!(app.shell.tab, OpsTab::Agents | OpsTab::Digest)
+        && matches!(app.shell.tab, OpsTab::Agents | OpsTab::Activity)
         && line.width() + shortest_chip > usize::from(area.width)
     {
         paint(true)

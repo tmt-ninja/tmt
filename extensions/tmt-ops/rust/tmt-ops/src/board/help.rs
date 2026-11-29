@@ -348,7 +348,7 @@ pub(super) fn model(app: &App) -> KeyHelp {
     ];
     if matches!(
         app.shell.tab,
-        super::shell::OpsTab::Agents | super::shell::OpsTab::Digest
+        super::shell::OpsTab::Agents | super::shell::OpsTab::Activity
     ) {
         sections.push(section("usage-chart", "usage chart", &[
             ("controls", "focus the chart control with its effective binding; ↑↓ change the control, ←→ choose a value or bar, Enter opens Range or Each and applies; Esc closes"),
@@ -359,7 +359,7 @@ pub(super) fn model(app: &App) -> KeyHelp {
     }
     if matches!(
         app.shell.tab,
-        super::shell::OpsTab::Agents | super::shell::OpsTab::Digest
+        super::shell::OpsTab::Agents | super::shell::OpsTab::Activity
     ) && super::home::limits_enabled(app)
         && app.limits.as_ref().is_none_or(|values| !values.is_empty())
     {
@@ -402,10 +402,10 @@ pub(super) fn model(app: &App) -> KeyHelp {
         ("coverage", "— means unavailable; known zero is 0. (N of M) counts included members. A null 30d percentage stays unavailable until Core has full gap-free coverage."),
         ("unit", "Click the estimate, choose Savings unit in the Actions menu, or press a key bound to savings-unit, to cycle tokens, percent of input and cost; the choice is shared by Agents views; Digest u changes window totals only and its chart stays TOK. In Agents, click the TOK or ≈$ word of the column heading (hover shows the unit it switches to), or any TOK figure, to switch the column between tokens and cost; the sort for that column is the one mark cell before the word. Percent is not available for all time. Cost is an estimate at list price for uncached input, never money saved or a bill; Estimate basis lists the price table behind it."),
     ]));
-    sections.push(section("digest-tab", "Digest tab", &[
+    sections.push(section("activity-tab", "Activity tab", &[
         ("chart", "TOK used plus estimated saved input; Per bar combines whole hourly (1d) or daily (7d/30d) buckets. No dollar bars or invented finer data."),
-        ("panel", "One selected-agent panel: Delivery, Saved, Models and Timers; Estimate basis opens sources. All is read-only. Next eligible is not a send promise."),
-        ("o mode", "Up/Down field, Left/Right value, Enter apply or open chooser, Esc discard. Auto caps and Interval use the public Digest writer; Use default removes the override. Workspace switches stay in settings."),
+        ("sections", "Tab and Shift+Tab move between chart, usage, Rules, effective settings, Talks and Jobs."),
+        ("rules", "Enter edits a plan, n makes a plan, and Space toggles it. Verify the preview before confirming. w opens Why. In Talks, r releases a held pair."),
     ]));
     sections.push(section("chat-delivery", "chat delivery", &[
         ("direct message", "A person's eligible message goes straight to the agent's pane. Core settles the oldest open request after delivery; capture hooks do not decide eligibility."),

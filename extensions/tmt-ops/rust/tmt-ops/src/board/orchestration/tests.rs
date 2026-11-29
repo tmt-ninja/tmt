@@ -140,20 +140,14 @@ fn overview_uses_one_public_read_for_every_table_and_inspector_fact() {
             app.orchestration.read(),
             Observation::Ready(Box::new(snapshot)),
         );
+        app.orchestration.section = super::Section::Jobs;
         let painted = screen(&app);
-        assert!(painted.contains("Who may message whom"), "{reason}");
-        assert!(painted.contains("Talks this hour"), "{reason}");
+        assert!(painted.contains("Route matrix"), "{reason}");
         assert!(
             painted.contains(&format!("✕ Could not read jobs · {reason}")),
             "{reason}"
         );
         assert!(painted.contains("Retry"), "{reason}");
-        for _ in 0..2 {
-            app.key(ratatui::crossterm::event::KeyEvent::new(
-                ratatui::crossterm::event::KeyCode::Tab,
-                ratatui::crossterm::event::KeyModifiers::NONE,
-            ));
-        }
         assert_eq!(app.orchestration.focus(), super::Section::Jobs);
         app.key(ratatui::crossterm::event::KeyEvent::new(
             ratatui::crossterm::event::KeyCode::Char('n'),
@@ -165,14 +159,11 @@ fn overview_uses_one_public_read_for_every_table_and_inspector_fact() {
             Some(format!("Could not read jobs · {reason}").as_str())
         );
     }
-    // The range keys change the one overview read's range.
-    let mut app = matrix_app();
-    for (press, days) in ['7', '0', 'd'].into_iter().zip([7, 30, 1]) {
-        app.key(ratatui::crossterm::event::KeyEvent::new(
-            ratatui::crossterm::event::KeyCode::Char(press),
-            ratatui::crossterm::event::KeyModifiers::NONE,
-        ));
-        assert_eq!(app.orchestration.read().query.input()["rangeDays"], days);
+    // Ranges on the held view use the same public overview selector.
+    let mut state = state();
+    for days in [7, 30, 1] {
+        state.range(days);
+        assert_eq!(state.read().query.input()["rangeDays"], days);
     }
 }
 #[test]
@@ -329,7 +320,7 @@ fn a_slot_boundary_requests_one_new_read_without_a_cursor_change() {
 fn first_orchestration_demand_does_not_need_a_workspace_snapshot() {
     let mut app = super::super::app::App::default();
     assert!(app.shell.select_digit(
-        '3',
+        '2',
         super::super::shell::OpsInputOwner::List,
         &mut app.workspace.selected
     ));
@@ -343,7 +334,7 @@ fn first_orchestration_demand_does_not_need_a_workspace_snapshot() {
 fn held_rendering_does_no_core_io_and_never_fabricates_jobs_or_routes() {
     let mut app = super::super::app::App::default();
     app.shell.select_digit(
-        '3',
+        '2',
         super::super::shell::OpsInputOwner::List,
         &mut app.workspace.selected,
     );
@@ -371,10 +362,7 @@ fn held_rendering_does_no_core_io_and_never_fabricates_jobs_or_routes() {
     // People read names, short times and where a value comes from, never identities or revisions.
     assert!(!text.contains("10000000-"), "{text}");
     assert!(!text.contains("revision"), "{text}");
-    assert!(
-        text.contains("Orchestration · Thu 00:00 UTC · ● following now"),
-        "{text}"
-    );
+    assert!(text.contains("Route matrix"), "{text}");
     let rows: Vec<String> = text
         .chars()
         .collect::<Vec<_>>()
@@ -505,7 +493,7 @@ fn routes_pages_follow_next_after_until_core_says_the_end() {
 fn matrix_app() -> super::super::app::App {
     let mut app = super::super::app::App::default();
     app.shell.select_digit(
-        '3',
+        '2',
         super::super::shell::OpsInputOwner::List,
         &mut app.workspace.selected,
     );
@@ -531,83 +519,54 @@ fn screen(app: &super::super::app::App) -> String {
         .collect()
 }
 #[test]
-fn the_matrix_paints_core_verdicts_and_the_held_pair_without_reads() {
-    let app = matrix_app();
-    assert_eq!(app.orchestration.target.as_deref(), Some(OTHER));
+fn activity_matrix_paints_core_verdicts_and_real_mouse_hits_without_reads() {
+    use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     let _commands = crate::runner::forbid_commands();
-    let text = screen(&app);
-    assert!(text.contains("From ↓ To →"));
-    assert!(text.contains("✕"));
-    assert!(text.contains("◆"));
-    assert!(text.contains("needs you"), "{text}");
-    assert!(text.contains("✕ blocked"), "{text}");
-    let look = crate::look::Look::default();
-    let mut app = captures::case("orchestration-matrix", look);
-    let buffer = paint(&app, 160, 36);
-    let header = find(&buffer, "From ↓ To →").expect("matrix header");
-    let (worker, peer) = (header.1 + 1, header.1 + 2);
-    let blocked = find_in_row(&buffer, worker, "✕").expect("worker → peer is blocked");
-    let held = find_in_row(&buffer, peer, "◆").expect("peer → worker needs a person");
-    assert_ne!(
-        buffer[(blocked, worker)].style(),
-        buffer[(held, peer)].style()
-    );
-    assert!(
-        app.orchestration
+    for (scene, glyph) in [
+        ("activity-matrix-restricted", "✕"),
+        ("activity-matrix-held", "◆"),
+    ] {
+        let mut app = captures::route_case(scene, crate::look::Look::default(), 160);
+        let (from, to) = super::route_matrix::selected(&app).unwrap();
+        let (from, to) = (from.identity_id.clone(), to.identity_id.clone());
+        let buffer = paint(&app, 160, 36);
+        let rect = app
+            .orchestration
             .hits
             .borrow()
             .iter()
-            .any(|(rect, control)| {
-                matches!(control, super::input::Control::Cell(0, 1))
-                    && rect.y == worker
-                    && (rect.x..rect.right()).contains(&blocked)
+            .find_map(|(rect, control)| {
+                (matches!(control, super::Control::MatrixCell(_, _, None))
+                    && buffer[(rect.x + 2, rect.y)].symbol() == glyph)
+                    .then_some(*rect)
             })
-    );
-    let target = app
-        .orchestration
-        .hits
-        .borrow()
-        .iter()
-        .find_map(|(rect, control)| {
-            matches!(control, super::input::Control::Cell(1, 0)).then_some(*rect)
-        })
-        .expect("reverse route hit");
-    app.orchestration_mouse(ratatui::crossterm::event::MouseEvent {
-        kind: ratatui::crossterm::event::MouseEventKind::Down(
-            ratatui::crossterm::event::MouseButton::Left,
-        ),
-        column: target.x,
-        row: target.y,
-        modifiers: ratatui::crossterm::event::KeyModifiers::NONE,
-    });
-    assert_eq!(app.orchestration.selected.as_deref(), Some(OTHER));
-    assert_eq!(app.orchestration.target.as_deref(), Some(MEMBER));
-
-    let roster = captures::case("orchestration-roster", look);
-    let buffer = paint(&roster, 160, 36);
-    let (_, legend_y) = find(&buffer, "direct").expect("tile legend");
-    assert!(find_in_row(&buffer, legend_y, "needs you").is_some());
-    assert!(find_in_row(&buffer, legend_y, "unknown").is_some());
-    assert!(
-        find(
-            &buffer,
-            "5 remote-4 · night-1 → remote-4 ✕ blocked by Shift B · Night until 06:00"
-        )
-        .is_some()
-    );
-    let (_, header_y) = find(&buffer, "From ↓ To →").expect("numbered header");
-    assert_eq!(buffer[(51, header_y + 1)].symbol(), " ", "gap before REACH");
-    let format_end = super::surface::compact_route_end;
-    assert_eq!(
-        format_end("Thu 06:00".into(), 0, 24 * 60 * 60 * 1000),
-        "06:00"
-    );
-    assert_eq!(
-        format_end("Thu 06:00".into(), 0, 25 * 60 * 60 * 1000),
-        "Thu 06:00"
-    );
-    assert_eq!(format_end("1000 ms".into(), 0, 1000), "1000 ms");
+            .unwrap();
+        let opposite = app
+            .orchestration
+            .hits
+            .borrow()
+            .iter()
+            .find_map(|(rect, control)| match *control {
+                super::Control::MatrixCell(row, col, None) if row == 0 && col == 0 => Some(*rect),
+                _ => None,
+            })
+            .unwrap();
+        assert_ne!(
+            buffer[(rect.x + 2, rect.y)].style(),
+            buffer[(opposite.x + 2, opposite.y)].style()
+        );
+        app.orchestration_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: opposite.x,
+            row: opposite.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        let (next_from, next_to) = super::route_matrix::selected(&app).unwrap();
+        assert_eq!(next_from.identity_id, next_to.identity_id);
+        assert_ne!(from, to);
+    }
 }
+
 fn paint(app: &super::super::app::App, width: u16, height: u16) -> ratatui::buffer::Buffer {
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
@@ -622,13 +581,6 @@ fn row_text(buffer: &ratatui::buffer::Buffer, y: u16) -> Vec<(u16, String)> {
         .collect()
 }
 /// The first cell of the list column (left of the inspector) where `needle` starts.
-fn find(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<(u16, u16)> {
-    (0..buffer.area.height).find_map(|y| {
-        find_in_row(buffer, y, needle)
-            .filter(|x| *x < buffer.area.width * 45 / 100)
-            .map(|x| (x, y))
-    })
-}
 fn find_in_row(buffer: &ratatui::buffer::Buffer, y: u16, needle: &str) -> Option<u16> {
     let cells = row_text(buffer, y);
     let wanted: Vec<String> = needle.chars().map(String::from).collect();
@@ -638,114 +590,89 @@ fn find_in_row(buffer: &ratatui::buffer::Buffer, y: u16, needle: &str) -> Option
         .map(|w| w[0].0)
 }
 /// A list row's selection: the first and second rows that start with these names differ.
-fn assert_selected_row_differs(scene: &str, first: &str, second: &str) {
-    for (name, look) in crate::board::home::tests::oracle::looks() {
-        let buffer = paint(&captures::case(scene, look), 160, 36);
-        let a = find(&buffer, first).unwrap_or_else(|| panic!("{scene}: {first}"));
-        let b = find(&buffer, second).unwrap_or_else(|| panic!("{scene}: {second}"));
-        assert_ne!(
-            buffer[a].style(),
-            buffer[b].style(),
-            "{scene} {name}: the selected row is visible at {a:?} {b:?}\n{}",
-            (0..12)
-                .map(|y| row_text(&buffer, y)
-                    .into_iter()
-                    .map(|(_, s)| s)
-                    .collect::<String>())
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-    }
-}
 #[test]
-fn the_selected_plan_and_member_rows_are_visible_in_every_look() {
-    assert_selected_row_differs(
-        "orchestration-plans",
-        "Shift B · Night night-*",
-        "Quiet hours     everyone",
-    );
-    assert_selected_row_differs("orchestration-table-selection", "worker", "peer");
-    assert_selected_row_differs("orchestration-jobs", "j1 core-1", "j2 gui-1");
-    // The plans list says when and for whom in words; the inspector reads Core's matches, its
-    // span around the selected time and the next start in the range; the strip names only the
-    // selected plan's spans.
-    let app = captures::case("orchestration-plans", crate::look::Look::default());
-    let painted = screen(&app);
-    for text in [
-        "weekdays 22:00–06:00",
-        "every day 22:00–08:00",
-        "Mon Wed 09:00–18:00 · every 2 weeks",
-        "○ Shift A · Day   core-1, gui-1",
-        "night-1, night-2  (night-*)",
-        "state Awake · sending leads only",
-        "in effect until Thu 06:00",
-        "not in this range · 7 widens",
-        "Effect at 23:00 · 2 members",
-        "Plans · 3",
-        "2 in effect",
-    ] {
-        assert!(painted.contains(text), "{text}");
+fn activity_keeps_selected_rules_visible_with_their_scopes_and_schedules() {
+    for (name, look) in crate::board::home::tests::oracle::looks() {
+        let app = captures::case("orchestration-plans", look);
+        let buffer = paint(&app, 240, 50);
+        let row = |label| {
+            (0..buffer.area.height)
+                .find_map(|y| find_in_row(&buffer, y, label).map(|x| (x, y)))
+                .unwrap_or_else(|| panic!("{name}: missing {label}"))
+        };
+        assert_ne!(
+            buffer[row("Shift B · Night")].style(),
+            buffer[row("Quiet hours")].style()
+        );
+        let shown = lines_at(&app, 240, 50).join("\n");
+        for label in [
+            "weekdays 22:00–06:00",
+            "every day 22:00–08:00",
+            "Mon Wed 09:00–18:00 · every 2 weeks",
+            "Shift A · Day",
+            "night-*",
+            "core-1, gui-1",
+            "state Awake · sending leads only",
+        ] {
+            assert!(shown.contains(label), "{name}: {label}\n{shown}");
+        }
     }
-    let strip = row_text(&paint(&app, 160, 36), 5)
-        .into_iter()
-        .map(|(_, s)| s)
-        .collect::<String>();
-    assert!(
-        strip.contains(" Shift B · Night") && !strip.contains("Quiet hours") && strip.contains('·'),
-        "{strip}"
-    );
-    // With the plans list closed, the strip counts plans again.
-    let mut app = app;
-    app.orchestration.plans = false;
-    let strip = row_text(&paint(&app, 160, 36), 5)
-        .into_iter()
-        .map(|(_, s)| s)
-        .collect::<String>();
-    assert!(!strip.contains("Shift B") && strip.contains('2'), "{strip}");
 }
+
 #[test]
 fn allow_once_previews_core_route_allow_until_the_slot_ends_and_only_for_a_blocked_cell() {
     use super::super::app::Effect;
     use super::write::{Step, Task};
-    let mut app = matrix_app();
+    let look = crate::look::Look::default();
+    let mut app = captures::route_case("activity-matrix-restricted", look, 160);
+    let (from, to) = super::route_matrix::selected(&app).unwrap();
+    let (from, to) = (from.identity_id.clone(), to.identity_id.clone());
     let key = |c| {
         ratatui::crossterm::event::KeyEvent::new(
             ratatui::crossterm::event::KeyCode::Char(c),
             ratatui::crossterm::event::KeyModifiers::NONE,
         )
     };
-    let Some(Effect::Orchestration(Task {
+    crate::status::with_now_ms(1_794_405_600_000, || app.key(key('a')));
+    let menu = app.menu.take().expect("restricted route offers durations");
+    assert_eq!(
+        menu.entries
+            .iter()
+            .map(|entry| entry.key.as_str())
+            .collect::<Vec<_>>(),
+        ["1", "4", "u"]
+    );
+    let Effect::Orchestration(Task {
         step: Step::Preview { mutation, .. },
-    })) = Some(app.key(key('a')))
+    }) = app.choose(menu.entries[2].choice.clone())
     else {
-        panic!("allow once starts Core's preview")
+        panic!("duration starts the Core preview");
     };
     assert_eq!(
         mutation,
-        json!({"kind":"route.allow","fromId":MEMBER,"toId":OTHER,"untilMs":2000})
+        json!({"kind":"route.allow","fromId":from,"toId":to,
+        "untilMs":1_794_430_800_000u64})
     );
-    // The reverse route is held, not blocked: nothing to allow, a notice instead.
-    app.orchestration.selected = Some(OTHER.into());
-    app.orchestration.target = Some(MEMBER.into());
-    assert!(matches!(Some(app.key(key('a'))), Some(Effect::None)));
-    let Some(Effect::Orchestration(Task {
+    let mut app = captures::route_case("activity-matrix-held", look, 160);
+    let (from, to) = super::route_matrix::selected(&app).unwrap();
+    let (from, to) = (from.identity_id.clone(), to.identity_id.clone());
+    assert_eq!(app.key(key('a')), Effect::None);
+    assert!(app.menu.is_none());
+    let Effect::Orchestration(Task {
         step: Step::Preview { mutation, .. },
-    })) = Some(app.key(key('r')))
+    }) = app.key(key('r'))
     else {
-        panic!("resume starts Core's preview for a held pair")
+        panic!("resume starts the Core preview for the held pair");
     };
-    assert_eq!(
-        mutation,
-        json!({"kind":"talks.resume","aId":OTHER,"bId":MEMBER})
-    );
-    // `o` on a plan previews `plan.set` with only `enabled` flipped; `e` names the command.
-    let mut app = captures::case("orchestration-plans", crate::look::Look::default());
+    assert_eq!(mutation, json!({"kind":"talks.resume","aId":from,"bId":to}));
+
+    let mut app = captures::case("orchestration-plans", look);
     let plan = app.orchestration.snapshot().unwrap().document.plans[0].clone();
-    let Some(Effect::Orchestration(Task {
+    let Effect::Orchestration(Task {
         step: Step::Preview { title, mutation },
-    })) = Some(app.key(key('o')))
+    }) = app.key(key(' '))
     else {
-        panic!("o starts Core's preview")
+        panic!("Space starts Core's preview");
     };
     assert_eq!(title, "Turn off Shift B · Night");
     let mut candidate = plan.clone();
@@ -755,29 +682,16 @@ fn allow_once_previews_core_route_allow_until_the_slot_ends_and_only_for_a_block
         json!({"kind":"plan.set","plan":plan["id"],"candidate":candidate})
     );
     assert!(matches!(app.key(key('e')), Effect::None));
-    assert_eq!(
-        app.notice.as_deref(),
-        Some(
-            "Edit with tmt orch plan set 'Shift B · Night' --file plan.json (its current plan: tmt orch plan show 'Shift B · Night' --json)"
-        )
-    );
-    // A name with shell syntax stays one literal word.
-    let mut snapshot = app.orchestration.snapshot().unwrap().clone();
-    snapshot.plan_rows[0].name = "Bob's $(rm -rf x) `y` $HOME".into();
-    let read = app.orchestration.read();
-    app.orchestration
-        .apply(read, Observation::Ready(Box::new(snapshot)));
-    app.key(key('e'));
-    assert_eq!(
-        app.notice.as_deref(),
-        Some(
-            "Edit with tmt orch plan set 'Bob'\\''s $(rm -rf x) `y` $HOME' --file plan.json (its current plan: tmt orch plan show 'Bob'\\''s $(rm -rf x) `y` $HOME' --json)"
-        )
+    assert!(
+        app.orchestration
+            .form
+            .as_ref()
+            .is_some_and(|form| form.shown)
     );
     // `w` on the night-1 → core-1 cell opens Why over the frame: core-1's page, since what Core
     // records on delivery belongs to the recipient, each row with the plan and slot from its
     // sources; `a` reads night-1's own page; Esc closes.
-    let mut app = captures::case("orchestration-why", crate::look::Look::default());
+    let mut app = captures::case("activity-why-resolved", crate::look::Look::default());
     assert_eq!(
         app.overlay(),
         Some(super::super::app::Overlay::OrchestrationWhy)
@@ -807,7 +721,20 @@ fn allow_once_previews_core_route_allow_until_the_slot_ends_and_only_for_a_block
         ("10000000-0000-4000-8000-000000000107", None)
     );
     assert!(screen(&app).contains("Why · night-1 "));
-    let mut app = captures::case("orchestration-why", crate::look::Look::default());
+
+    let mut traffic = captures::route_case("activity-matrix-traffic", look, 160);
+    let (from, to) = super::route_matrix::selected(&traffic).unwrap();
+    let pair_title = format!("Why · {} ⇄ {} · {}", from.name, to.name, to.name);
+    let recipient = to.identity_id.clone();
+    let Effect::Orchestration(Task {
+        step: Step::Why { identity_id, .. },
+    }) = traffic.key(key('w'))
+    else {
+        panic!("Traffic opens the recipient's decisions for the pair");
+    };
+    assert_eq!(identity_id, recipient);
+    assert!(screen(&traffic).contains(&pair_title));
+    let mut app = captures::case("activity-why-resolved", crate::look::Look::default());
     // At the last row `↓` reads the page before, once; the dialog keeps the rows it has.
     app.orchestration
         .why
@@ -834,7 +761,7 @@ fn allow_once_previews_core_route_allow_until_the_slot_ends_and_only_for_a_block
     ));
     assert!(app.orchestration.why.is_none());
     // A member without recorded decisions says so.
-    let mut app = captures::case("orchestration-why", crate::look::Look::default());
+    let mut app = captures::case("activity-why-resolved", crate::look::Look::default());
     app.finished_orchestration(super::write::Completed {
         task: Task {
             step: Step::Why {
@@ -901,233 +828,31 @@ fn a_confirmed_preview_applies_exactly_it_and_a_conflict_saves_nothing() {
 }
 
 #[test]
-fn the_footer_is_fitted_from_bound_keys_and_keeps_help_at_every_width() {
-    let app = matrix_app();
-    for width in [160u16, 100, 80, 60] {
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 36)).unwrap();
-        terminal
-            .draw(|frame| super::super::view::render(frame, &app))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let last: String = (0..width)
-            .map(|x| buffer[(x, 35)].symbol().to_owned())
-            .collect();
-        assert!(last.contains("? help"), "{width}: {last}");
-        if width >= 100 {
-            assert!(last.contains("a allow once"), "{width}: {last}");
-        }
-    }
-    // The keys are the tab's own scope, listed by help and open to rebinding.
-    assert_eq!(
-        app.workspace_scope(),
-        crate::config::OpsKeyScope::Orchestration
+fn activity_footer_fits_help_and_shows_only_focused_controls() {
+    let mut app = captures::route_case(
+        "activity-matrix-restricted",
+        crate::look::Look::default(),
+        160,
     );
-    let bindings = app.bindings();
-    assert_eq!(bindings["r"].text, "release-held");
-    assert_eq!(bindings["a"].text, "allow-once");
-    // Tab moves Who may message whom → Talks → Jobs → back; the footer offers only what the
-    // focused section does.
-    let mut app = app;
-    let tab = ratatui::crossterm::event::KeyEvent::new(
-        ratatui::crossterm::event::KeyCode::Tab,
-        ratatui::crossterm::event::KeyModifiers::NONE,
-    );
-    let footer = |app: &super::super::app::App| {
-        let buffer = paint(app, 160, 36);
-        row_text(&buffer, 35)
-            .into_iter()
-            .map(|(_, s)| s)
-            .collect::<String>()
-    };
-    let mut seen = Vec::new();
-    for _ in 0..3 {
-        app.key(tab);
-        seen.push(app.orchestration.focus());
+    let footer = |app: &super::super::app::App, width| lines_at(app, width, 36).pop().unwrap();
+    for width in [160, 100, 80, 60] {
+        let shown = footer(&app, width);
+        assert!(shown.contains("? help"), "{shown}");
+        assert!(!shown.contains("p pause"), "{shown}");
     }
-    assert_eq!(
-        seen,
-        vec![
-            super::Section::Talks,
-            super::Section::Jobs,
-            super::Section::Routes
-        ]
-    );
-    app.key(tab);
-    app.key(tab);
-    let jobs = footer(&app);
-    for hint in [
-        "↑↓ job",
-        "Tab section",
-        "p pause",
-        "x run now",
-        "e edit",
-        "n new",
-        "? help",
-    ] {
-        assert!(jobs.contains(hint), "{hint}: {jobs}");
-    }
+    assert_eq!(app.bindings()["a"].text, "allow-once");
+    assert_eq!(app.bindings()["r"].text, "release-held");
+    assert!(footer(&app, 160).contains("a allow once"));
+    app.orchestration.matrix.expanded = false;
+    app.orchestration.section = super::Section::Jobs;
+    let shown = footer(&app, 160);
     assert!(
-        !jobs.contains("allow once") && !jobs.contains("[ earlier"),
-        "{jobs}"
+        shown.contains("↑↓ job") && shown.contains("p pause") && shown.contains("? help"),
+        "{shown}"
     );
-    // ⏎ on a plan shows only the members it applies to, named as such; ⏎ again shows all. A read
-    // that no longer lists the plan shows all members with a note.
-    let enter = ratatui::crossterm::event::KeyEvent::new(
-        ratatui::crossterm::event::KeyCode::Enter,
-        ratatui::crossterm::event::KeyModifiers::NONE,
-    );
-    let mut plans = captures::case("orchestration-plans", crate::look::Look::default());
-    let plans_footer = footer(&plans);
-    for hint in [
-        "↑↓ plan",
-        "its members",
-        "o on/off",
-        "e edit",
-        "P members",
-        "[ ] time",
-        "? help",
-    ] {
-        assert!(plans_footer.contains(hint), "{hint}: {plans_footer}");
-    }
-    // A key pair is one hint or none, in every scene's footer.
-    for scene in captures::SCENES {
-        let line = footer(&captures::case(scene, crate::look::Look::default()));
-        assert!(
-            !line.contains("earlier") && !line.contains("later"),
-            "{scene}: {line}"
-        );
-    }
-    plans.key(enter);
-    assert!(!plans.orchestration.plans);
-    let only = screen(&plans);
-    assert!(only.contains("members of Shift B · Night"), "{only}");
-    let members = |app: &super::super::app::App| {
-        let snapshot = app.orchestration.snapshot().unwrap();
-        app.orchestration
-            .members(snapshot)
-            .iter()
-            .map(|m| m.name.clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(members(&plans), ["night-1", "night-2"]);
-    assert!(footer(&plans).contains("all members"));
-    plans.key(enter);
-    assert_eq!(members(&plans).len(), 12);
-    plans.key(enter);
-    plans.orchestration.plans = true;
-    plans.key(enter);
-    let mut snapshot = plans.orchestration.snapshot().unwrap().clone();
-    snapshot.document.plans.clear();
-    snapshot.plan_rows.clear();
-    let read = plans.orchestration.read();
-    plans
-        .orchestration
-        .apply(read, Observation::Ready(Box::new(snapshot)));
-    assert!(plans.orchestration.only_plan.is_none());
-    assert_eq!(
-        plans.orchestration.note.as_deref(),
-        Some("that plan is gone · all members")
-    );
-    // Every section offers at most eight hints, its own keys first: board-wide quit yields
-    // before them, and End focus while no focus is active.
-    let hints = |line: &str| line.split("  ").filter(|h| !h.trim().is_empty()).count();
-    assert!(hints(&jobs) <= 8, "{jobs}");
-    app.key(tab);
-    let routes = footer(&app);
-    assert!(hints(&routes) <= 8, "{routes}");
-    for hint in ["↑↓←→ cell", "a allow once", "f focus", "? help"] {
-        assert!(routes.contains(hint), "{hint}: {routes}");
-    }
-    // Below 110 columns the route and member blocks stack under the matrix, and Talks and Jobs
-    // fold to their rule until Tab focuses one; the job's block then replaces them.
-    let narrow = |app: &super::super::app::App| {
-        let buffer = paint(app, 100, 36);
-        (0..36)
-            .map(|y| {
-                row_text(&buffer, y)
-                    .into_iter()
-                    .map(|(_, s)| s)
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-    };
-    let rows = narrow(&app);
-    let at = |rows: &[String], needle: &str| rows.iter().position(|r| r.contains(needle));
-    let matrix = at(&rows, "From ↓ To →").unwrap();
-    let route = at(&rows, "── worker → peer").unwrap();
-    let member = at(&rows, "── worker ──").unwrap();
-    let talks = at(&rows, "Talks this hour · 1 pair ").unwrap();
-    let jobs_rule = at(&rows, "── Jobs · 4").unwrap();
-    assert!(
-        matrix < route && route < member && member < talks,
-        "{rows:#?}"
-    );
-    // Talks folds to its rule; one blank row parts it from Jobs when nothing is cut.
-    assert!(jobs_rule <= talks + 2, "{rows:#?}");
-    assert!(at(&rows, "PAIR").is_none() && at(&rows, " ID OWNER").is_none());
-    assert!(
-        rows.iter()
-            .any(|r| r.contains("1 pair · 4 jobs · Tab opens Talks or Jobs"))
-    );
-    let mut jobs_app = captures::case("orchestration-matrix", crate::look::Look::default());
-    jobs_app.key(tab);
-    jobs_app.key(tab);
-    let rows = narrow(&jobs_app);
-    assert!(
-        at(&rows, "── j2 · UI check").is_some() && at(&rows, "── worker ──").is_none(),
-        "{rows:#?}"
-    );
-    assert!(
-        at(&rows, " ID OWNER").is_some() && at(&rows, "PAIR").is_none(),
-        "{rows:#?}"
-    );
-    // At 60 columns the header takes its short words and drops whole parts, never mid-phrase.
-    let header = row_text(
-        &paint(
-            &captures::case("orchestration-roster", crate::look::Look::default()),
-            60,
-            36,
-        ),
-        3,
-    )
-    .into_iter()
-    .map(|(_, s)| s)
-    .collect::<String>();
-    assert_eq!(
-        header.trim_end(),
-        " Orchestration · Wed 23:00 Asia/Tokyo · ● now · 2 plans"
-    );
-    // A refresh failure is never the part that drops: other parts go first.
-    for width in [100u16, 80, 60] {
-        let header = row_text(
-            &paint(
-                &captures::case("orchestration-refresh-failed", crate::look::Look::default()),
-                width,
-                36,
-            ),
-            3,
-        )
-        .into_iter()
-        .map(|(_, s)| s)
-        .collect::<String>();
-        assert!(header.contains("◆ Refresh fail"), "{width}: {header}");
-        // Parts that do not fit drop whole: no part ends cut except the reason at 60.
-        if width == 80 {
-            assert_eq!(
-                header.trim_end(),
-                " Orchestration · ◆ Refresh failed · Core did not answer within 10 s"
-            );
-        }
-    }
-    assert!(
-        !routes.contains("q quit") && !routes.contains("end focus"),
-        "{routes}"
-    );
-    app.key(tab);
-    let talks = footer(&app);
-    assert!(hints(&talks) <= 8 && talks.contains("↑↓ pair"), "{talks}");
+    assert!(!shown.contains("allow once"), "{shown}");
 }
+
 #[test]
 fn job_keys_confirm_pause_and_run_and_leave_a_tmt_orch_job_read_only() {
     use super::super::app::Effect;
@@ -1139,7 +864,7 @@ fn job_keys_confirm_pause_and_run_and_leave_a_tmt_orch_job_read_only() {
             ratatui::crossterm::event::KeyModifiers::NONE,
         ))
     };
-    use ratatui::crossterm::event::KeyCode::{Char, Down, Tab};
+    use ratatui::crossterm::event::KeyCode::{Char, Down};
     // A confirm applies only through a button it painted.
     let confirm = |app: &mut super::super::app::App| {
         paint(app, 160, 36);
@@ -1152,8 +877,7 @@ fn job_keys_confirm_pause_and_run_and_leave_a_tmt_orch_job_read_only() {
             .as_deref()
             .is_some_and(|n| n.contains("Tab to Jobs"))
     );
-    press(&mut app, Tab);
-    press(&mut app, Tab);
+    app.orchestration.section = super::Section::Jobs;
     // The first job by next run: peer's ready j2. Pause confirms first, then sends exactly it.
     assert!(matches!(press(&mut app, Char('p')), Effect::None));
     assert_eq!(
@@ -1230,32 +954,50 @@ fn a_confirm_too_tall_for_the_terminal_offers_only_cancel_and_asks_for_room() {
     );
 }
 
+#[test]
+fn activity_matrix_uses_one_limit_for_both_directions_and_keeps_header_navigation() {
+    use super::route_matrix::{Header, actions};
+    use crate::action::OpsUiAction as Ui;
+    use crate::board::app::Effect;
+    use crate::look::Look;
+
+    let mut app = captures::route_case("activity-matrix-held", Look::default(), 160);
+    let (from, to) = super::route_matrix::selected(&app).unwrap();
+    let snapshot = app.orchestration.snapshot().unwrap();
+    for (a, b) in [(from, to), (to, from)] {
+        let pair = snapshot
+            .sending
+            .pair(&a.identity_id, &b.identity_id)
+            .unwrap();
+        assert_eq!((pair.count, pair.limit, pair.held), (20, Some(20), true));
+    }
+    assert_eq!(actions(&app), (false, true));
+    assert!(matches!(
+        app.orchestration_bound(Ui::ReleaseHeld),
+        Some(Effect::Orchestration(_))
+    ));
+    app.orchestration_bound(Ui::OrchestrationSection);
+    assert!(app.orchestration.matrix.traffic);
+    for _ in 0..3 {
+        app.orchestration_bound(Ui::Fold);
+    }
+    assert_eq!(app.orchestration.matrix.header, Some(Header::Sender));
+    assert_eq!(actions(&app), (false, false));
+
+    let mut failed = captures::route_case("activity-matrix-unavailable", Look::default(), 160);
+    assert_eq!(actions(&failed), (false, false));
+    assert_eq!(
+        failed.orchestration_bound(Ui::ReleaseHeld),
+        Some(Effect::Refresh)
+    );
+}
+
 /// HOME oracle scenes of the Orchestration tab (#5890 review): its own states, painted from the
 /// same handwritten public wire facts as the tests above.
 pub(in crate::board) mod captures {
+    use super::super::super::app::App;
     use super::super::write::{Completed, Step, Task};
     use super::*;
-    pub(in crate::board) const SCENES: &[&str] = &[
-        "orchestration-loading",
-        "orchestration-unsupported",
-        "orchestration-table",
-        "orchestration-matrix",
-        "orchestration-plans",
-        "orchestration-why",
-        "orchestration-preview",
-        "orchestration-roster",
-        "orchestration-table-selection",
-        "orchestration-empty",
-        "orchestration-failed",
-        "orchestration-refresh-failed",
-        "orchestration-week",
-        "orchestration-month",
-        "orchestration-history",
-        "orchestration-jobs",
-        "orchestration-jobs-paused",
-        "orchestration-plan-members",
-        "orchestration-why-paged",
-    ];
     const WED_23: u64 = 1_794_405_600_000;
     /// Wed 00:00 Asia/Tokyo: the local day every roster range starts from.
     const WED_00: u64 = WED_23 - 23 * HOUR;
@@ -1467,6 +1209,123 @@ pub(in crate::board) mod captures {
         }
         Ok(value)
     }
+    pub(in crate::board) const ROUTE_SCENES: &[&str] = &[
+        "activity-matrix",
+        "activity-matrix-restricted",
+        "activity-matrix-allow",
+        "activity-matrix-granted",
+        "activity-matrix-held",
+        "activity-matrix-traffic",
+        "activity-matrix-layer",
+        "activity-matrix-plan-preview",
+        "activity-matrix-header",
+        "activity-matrix-digest-off",
+        "activity-matrix-loading",
+        "activity-matrix-unavailable",
+        "activity-matrix-single",
+        "activity-matrix-large",
+        "activity-matrix-leads",
+        "activity-matrix-allowed",
+        "activity-matrix-limit",
+        "activity-matrix-conflict",
+    ];
+
+    pub(in crate::board) fn route_case(scene: &str, look: crate::look::Look, width: u16) -> App {
+        use super::super::{
+            Control, Section,
+            route_matrix::{Header, MatrixScope},
+        };
+        let mut app = case("orchestration-loading", look);
+        app.orchestration.section = Section::Talks;
+        app.orchestration.matrix.expanded = width < 200 || scene == "activity-matrix-large";
+        if scene != "activity-matrix-loading" {
+            let read = app.orchestration.read();
+            let observation = read.read_with(|op, input| {
+                let view = input["view"].as_str().unwrap_or_default().to_owned();
+                let mut value = roster_api(op, input)?;
+                if view == "overview" && scene == "activity-matrix-single" {
+                    value["members"].as_array_mut().unwrap().truncate(1);
+                }
+                if view == "talks" {
+                    value["leads"] = json!([
+                        {"identityId":roster_id(0),"name":ROSTER[0].0,"retired":false},
+                        {"identityId":roster_id(3),"name":ROSTER[3].0,"retired":false},
+                    ]);
+                }
+                Ok(value)
+            });
+            app.orchestration.apply(read, observation);
+        }
+        let position = |name| {
+            ROSTER
+                .iter()
+                .position(|(member, _)| *member == name)
+                .unwrap()
+        };
+        let (from, to) = match scene {
+            "activity-matrix-restricted" | "activity-matrix-allow" => ("night-1", "remote-4"),
+            "activity-matrix-granted" | "activity-matrix-allowed" => ("night-1", "gui-1"),
+            "activity-matrix-held" | "activity-matrix-limit" => (ROSTER[1].0, ROSTER[2].0),
+            _ => (ROSTER[0].0, ROSTER[1].0),
+        };
+        app.orchestration.selected = Some(roster_id(position(from)));
+        app.orchestration.target = Some(roster_id(position(to)));
+        match scene {
+            "activity-matrix-allow" => {
+                crate::status::with_now_ms(WED_23, || app.orchestration_control(Control::Allow));
+            }
+            "activity-matrix-traffic" => app.orchestration.matrix.traffic = true,
+            "activity-matrix-header" => app.orchestration.matrix.header = Some(Header::Recipient),
+            "activity-matrix-digest-off" => {
+                app.labels = crate::labels::Supplied::from_document(
+                    "digest",
+                    &json!({
+                        "version":1,"observedAtMs":WED_23,"members":[],
+                        "global":{"enabled":false,"default":"auto","text":"Digest: off"}
+                    }),
+                    false,
+                );
+            }
+            "activity-matrix-unavailable" => {
+                let read = app.orchestration.read();
+                app.orchestration
+                    .apply(read, Observation::Failed("Core unavailable.".into()));
+            }
+            "activity-matrix-large" => {
+                let read = app.orchestration.read();
+                if let Observation::Ready(mut value) = read.read_with(roster_api) {
+                    let template = value.document.members[0].clone();
+                    for index in 0..40 {
+                        let mut member = template.clone();
+                        member.identity_id = roster_id(80 + index);
+                        member.name = format!("agent-{index:02}");
+                        value.document.members.push(member);
+                    }
+                    app.orchestration.apply(read, Observation::Ready(value));
+                    app.orchestration.target = Some(roster_id(117));
+                }
+            }
+            "activity-matrix-leads" => {
+                app.matrix_pick(MatrixScope::Leads);
+            }
+            "activity-matrix-layer" => app.orchestration.plan_selection = Some(NIGHT.into()),
+            "activity-matrix-plan-preview" => {
+                app.confirm = super::super::plan_form::preview_case(look).confirm;
+            }
+            "activity-matrix-allowed" => {
+                app.set_notice(Some("Route allowed until 06:00.".into()), false)
+            }
+            "activity-matrix-limit" => {
+                app.set_notice(Some("Pair limit reached · r release".into()), false)
+            }
+            "activity-matrix-conflict" => app.set_notice(
+                Some("Rules changed · review a fresh preview.".into()),
+                false,
+            ),
+            _ => {}
+        }
+        app
+    }
     pub(in crate::board) fn case(
         scene: &str,
         look: crate::look::Look,
@@ -1474,7 +1333,7 @@ pub(in crate::board) mod captures {
         let mut app =
             crate::board::app::workspace::tests::capture_case("idle-alert-overview", look);
         assert!(app.shell.select_digit(
-            '3',
+            '2',
             super::super::super::shell::OpsInputOwner::List,
             &mut app.workspace.selected,
         ));
@@ -1493,9 +1352,7 @@ pub(in crate::board) mod captures {
             "orchestration-loading" => return app,
             "orchestration-unsupported" => Observation::Unavailable,
             "orchestration-table" => Observation::Ready(Box::new(ready())),
-            "orchestration-plans" | "orchestration-plan-members" => {
-                app.orchestration.read().read_with(plans_api)
-            }
+            "orchestration-plans" => app.orchestration.read().read_with(plans_api),
             "orchestration-roster"
             | "orchestration-week"
             | "orchestration-month"
@@ -1503,7 +1360,8 @@ pub(in crate::board) mod captures {
             | "orchestration-jobs"
             | "orchestration-jobs-paused"
             | "orchestration-why"
-            | "orchestration-why-paged" => app.orchestration.read().read_with(roster_api),
+            | "orchestration-why-paged"
+            | "activity-why-resolved" => app.orchestration.read().read_with(roster_api),
             "orchestration-table-selection" => {
                 Observation::Ready(Box::new(observe(older_core_pair)))
             }
@@ -1513,13 +1371,6 @@ pub(in crate::board) mod captures {
         let read = app.orchestration.read();
         app.orchestration.apply(read.clone(), observation);
         match scene {
-            "orchestration-plans" | "orchestration-empty" => app.orchestration.plans = true,
-            "orchestration-plan-members" => {
-                // `⏎` on Shift B in the plans list: the matrix shows its members only.
-                app.orchestration.plans = true;
-                app.orchestration.plan_selection = Some(NIGHT.into());
-                let _ = app.orchestration_bound(crate::action::OpsUiAction::PlanOnly);
-            }
             "orchestration-roster" => {
                 // Selection away from the first row and column, past the rows a short frame shows.
                 app.orchestration.selected = Some(roster_id(6));
@@ -1536,11 +1387,14 @@ pub(in crate::board) mod captures {
                 read,
                 Observation::Failed("Core did not answer within 10 s".into()),
             ),
-            "orchestration-why" | "orchestration-why-paged" => {
+            "orchestration-why" | "orchestration-why-paged" | "activity-why-resolved" => {
                 // `w` on the night-1 → core-1 cell, then Core's page: decisions to core-1 and
                 // to others, with the plan behind each from its sources.
                 app.orchestration.selected = Some(roster_id(6));
                 app.orchestration.target = Some(roster_id(2));
+                if scene == "activity-why-resolved" {
+                    app.orchestration.section = super::super::Section::Talks;
+                }
                 let _ = app.orchestration_bound(crate::action::OpsUiAction::Why);
                 // Core's page for core-1, the cell's recipient: its own Digest claims and
                 // settlements (holds are journaled per request, never on a member's page), with
@@ -1615,90 +1469,29 @@ pub(in crate::board) mod captures {
 }
 
 #[test]
-fn orchestration_matrix_more_hint_renders_exact_row_and_column_counts() {
-    use super::input::Control;
-    let mut app = matrix_app();
-    let mut snapshot = observe(pair_api);
-    let template = snapshot.document.members[0].clone();
-    snapshot.document.members = (0..60)
-        .map(|n| {
-            let mut member = template.clone();
-            member.identity_id = format!("10000000-0000-4000-8000-{n:012}");
-            // Long names that share their start and end: cut alike, they would read the same.
-            member.name = format!("core-ops-member-{n}-of-the-night-squad");
-            member
-        })
-        .collect();
-    app.orchestration.apply(
-        app.orchestration.read(),
-        Observation::Ready(Box::new(snapshot)),
-    );
-    let text = screen(&app);
-    let hits = app.orchestration.hits.borrow();
-    let rows = hits
+fn activity_matrix_numbers_visible_columns_and_names_the_selected_column() {
+    let app = captures::route_case("activity-matrix-large", crate::look::Look::default(), 100);
+    let rows = lines_at(&app, 100, 36);
+    let header = rows
         .iter()
-        .filter_map(|(_, control)| match control {
-            Control::Cell(row, _) => Some(row + 1),
-            _ => None,
-        })
-        .max()
+        .find(|line| line.contains("From ↓ · Sends"))
         .unwrap();
-    let columns = hits
-        .iter()
-        .filter_map(|(_, control)| match control {
-            Control::Cell(_, column) => Some(column + 1),
-            _ => None,
-        })
-        .max()
-        .unwrap();
-    assert!(rows < 60 && columns < 60);
-    // The counts sit in the section rule's note, so the legend stays whole.
-    let expected = format!("{} more ↓ · {} more → ━", 60 - rows, 60 - columns);
-    assert!(text.contains(&expected), "expected {expected}: {text}");
-    assert!(text.contains("* partial"), "{text}");
+    let labels: Vec<&str> = header[24..].split_whitespace().collect();
+    let distinct: std::collections::BTreeSet<_> = labels.iter().collect();
     assert!(
-        text.contains("blocked") && text.contains("needs you"),
-        "{text}"
-    );
-    // Two different visible names never render as the same text.
-    let lines: Vec<String> = text
-        .chars()
-        .collect::<Vec<_>>()
-        .chunks(160)
-        .map(|row| row.iter().collect())
-        .collect();
-    let header = lines.iter().find(|l| l.contains("From ↓ To →")).unwrap();
-    let columns: Vec<&str> = header[..header.find('│').unwrap_or(header.len())]
-        .split("From ↓ To →")
-        .nth(1)
-        .unwrap()
-        .split_whitespace()
-        .collect();
-    let distinct: std::collections::BTreeSet<_> = columns.iter().collect();
-    assert!(
-        columns.len() > 1 && distinct.len() == columns.len(),
+        labels.len() > 1 && labels.len() == distinct.len(),
         "{header}"
     );
-    drop(hits);
-    // A strip cell selects the start of its interval, as `[` and `]` would.
-    let rect = app
-        .orchestration
-        .hits
-        .borrow()
-        .iter()
-        .find(|(_, control)| matches!(control, Control::At(2000)))
-        .map(|(rect, _)| *rect)
-        .expect("a strip cell for the interval at 2000");
-    app.orchestration_mouse(ratatui::crossterm::event::MouseEvent {
-        kind: ratatui::crossterm::event::MouseEventKind::Down(
-            ratatui::crossterm::event::MouseButton::Left,
-        ),
-        column: rect.x,
-        row: rect.y,
-        modifiers: ratatui::crossterm::event::KeyModifiers::NONE,
-    });
-    assert_eq!(app.orchestration.query.at_ms, 2000);
-    assert!(!app.orchestration.follow_now);
+    assert!(
+        labels.iter().all(|label| label.parse::<usize>().is_ok()),
+        "{header}"
+    );
+    let (_, to) = super::route_matrix::selected(&app).unwrap();
+    assert!(
+        rows.iter()
+            .any(|line| line.contains("▸ ") && line.contains(&to.name))
+    );
+    assert!(rows.iter().any(|line| line.contains("offscreen")));
 }
 
 fn lines_at(app: &super::super::app::App, width: u16, height: u16) -> Vec<String> {
@@ -1715,53 +1508,12 @@ fn lines_at(app: &super::super::app::App, width: u16, height: u16) -> Vec<String
 
 /// The job inspector lists Core's recent runs newest first in today's words (#6436), and a short
 /// inspector keeps its other lines, giving up runs for one `+N more runs` line.
-#[test]
-fn the_job_inspector_lists_recent_runs_and_gives_up_runs_before_other_lines() {
-    let app = captures::case("orchestration-jobs", crate::look::Look::default());
-    let text = lines_at(&app, 160, 36).join("\n");
-    let order = [
-        "21:30 ✓ accepted",
-        "21:00 ✕ blocked · route restricted",
-        "20:30 ◆ held for a person",
-        "20:00 ✕ not accepted · owner unavailable",
-        "19:30 ✓ accepted",
-    ];
-    let mut at = 0;
-    for run in order {
-        let found = text[at..]
-            .find(run)
-            .unwrap_or_else(|| panic!("{run} after the last:\n{text}"));
-        at += found + run.len();
-    }
-    assert!(text.contains("Message"), "{text}");
-
-    // Stacked under the first section, runs keep the one row `Last run` had, so the matrix
-    // above keeps every member row it showed.
-    for width in [60u16, 80] {
-        let stacked = lines_at(&app, width, 36).join("\n");
-        assert!(stacked.contains("21:30 ✓ accepted · +4 more"), "{stacked}");
-        assert!(!stacked.contains("21:00 ✕ blocked"), "{stacked}");
-    }
-}
-
 /// A short side inspector gives up runs before any other line.
-#[test]
-fn a_short_side_inspector_gives_up_runs_before_other_lines() {
-    let app = captures::case("orchestration-jobs", crate::look::Look::default());
-    let short = lines_at(&app, 160, 14).join("\n");
-    assert!(short.contains("21:30 ✓ accepted"), "{short}");
-    assert!(
-        short.contains("more runs") || short.contains("· +4 more"),
-        "{short}"
-    );
-    assert!(short.contains("Run now"), "the keys stay:\n{short}");
-}
-
 /// The Why footer says what Core's coverage lists, and drops that parenthetical rather than wrap
 /// a third line in a narrow dialog.
 #[test]
 fn the_why_footer_follows_core_coverage_and_drops_it_when_narrow() {
-    let app = captures::case("orchestration-why", crate::look::Look::default());
+    let app = captures::case("activity-why-resolved", crate::look::Look::default());
     let wide = lines_at(&app, 160, 36).join("\n");
     assert!(
         wide.contains("(claims, settlements, routes and talk limits)"),

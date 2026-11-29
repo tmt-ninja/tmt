@@ -4,8 +4,7 @@
 pub enum OpsUiAction {
     ResizePane,
     Agents,
-    DigestDashboard,
-    Orchestration,
+    Activity,
     QuotaDetails,
     SavingsUnit,
     UsageControls,
@@ -279,17 +278,10 @@ const SPECS: &[OpsUiSpec] = &[
     ),
     spec!(Agents, "agents", "Agents", "show the squad workspace", 20),
     spec!(
-        DigestDashboard,
-        "digest-dashboard",
-        "Digest",
-        "show the Digest tab",
-        20
-    ),
-    spec!(
-        Orchestration,
-        "orchestration",
-        "Orchestration",
-        "show plan and member policies at the selected time",
+        Activity,
+        "activity",
+        "Activity",
+        "show usage, rules and jobs",
         20
     ),
     spec!(

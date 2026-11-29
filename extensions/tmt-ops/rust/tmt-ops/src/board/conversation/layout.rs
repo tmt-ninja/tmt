@@ -64,39 +64,6 @@ pub fn agents_tree(area: Rect, preference: Preference, conversation_focused: boo
     }
 }
 
-/// Digest keeps its full hourly table beside a five-person exchange matrix only
-/// when both fit; narrower terminals stack, then yield to the focused pane.
-pub fn digest(area: Rect, reader_focused: bool) -> Placement {
-    if area.width >= 145 && area.height >= 12 {
-        let left = 98.min(area.width.saturating_sub(47));
-        Placement {
-            list: Some(Rect::new(area.x, area.y, left, area.height)),
-            conversation: Some(Rect::new(
-                area.x + left + 1,
-                area.y,
-                area.width - left - 1,
-                area.height,
-            )),
-        }
-    } else if area.width >= 60 && area.height >= 12 {
-        let top = (area.height / 2).max(5);
-        Placement {
-            list: Some(Rect::new(area.x, area.y, area.width, top)),
-            conversation: Some(Rect::new(
-                area.x,
-                area.y + top,
-                area.width,
-                area.height - top,
-            )),
-        }
-    } else {
-        Placement {
-            list: (!reader_focused).then_some(area),
-            conversation: reader_focused.then_some(area),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,36 +97,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn digest_stays_bounded_and_focus_survives_tiny_sizes() {
-        for width in [0, 1, 59, 60, 80, 100, 144, 145, 160] {
-            for height in [0, 1, 8, 11, 12, 24, 44] {
-                for focused in [false, true] {
-                    let area = Rect::new(2, 3, width, height);
-                    let placement = digest(area, focused);
-                    for pane in [placement.list, placement.conversation]
-                        .into_iter()
-                        .flatten()
-                    {
-                        assert_eq!(pane.intersection(area), pane);
-                    }
-                    if let (Some(list), Some(reader)) = (placement.list, placement.conversation) {
-                        assert!(list.intersection(reader).is_empty());
-                    } else {
-                        assert_eq!(placement.conversation.is_some(), focused);
-                    }
-                }
-            }
-        }
-        assert_eq!(
-            digest(Rect::new(0, 0, 160, 36), false).list.unwrap().width,
-            98
-        );
-        assert_eq!(
-            digest(Rect::new(0, 0, 80, 36), false).list.unwrap().width,
-            80
-        );
     }
 }

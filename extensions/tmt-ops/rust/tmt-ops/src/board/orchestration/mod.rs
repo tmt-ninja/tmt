@@ -2,11 +2,14 @@
 mod input;
 mod load;
 mod model;
+pub(super) mod plan_form;
+pub(in crate::board) mod route_matrix;
 pub(super) mod surface;
 #[cfg(test)]
 pub(in crate::board) mod tests;
 pub(in crate::board) mod why;
 pub(in crate::board) mod write;
+pub(in crate::board) use input::Control;
 pub(in crate::board) use load::{Observation, Read};
 use model::{Query, Snapshot};
 use std::sync::Arc;
@@ -17,6 +20,9 @@ pub(in crate::board) enum Section {
     /// Who may message whom, the Members table or the plans list.
     #[default]
     Routes,
+    Chart,
+    Usage,
+    Effective,
     Talks,
     Jobs,
 }
@@ -31,14 +37,14 @@ pub(in crate::board) struct State {
     pub selected: Option<String>,
     /// The matrix column: the recipient of the selected route.
     pub target: Option<String>,
+    pub matrix: route_matrix::Selection,
     /// The last journal read, for the member it was read for.
     /// The Why dialog, while open.
+    pub form: Option<Box<plan_form::Form>>,
+    pub job_text: Option<super::activity_tab::JobText>,
     pub why: Option<std::cell::RefCell<why::Why>>,
-    pub plans: bool,
     pub plan_selection: Option<String>,
-    /// `⏎` on a plan: the matrix and member rows show only the members it applies to at the
-    /// selected time. Verdicts still come from every plan.
-    pub only_plan: Option<String>,
+    pub bucket: usize,
     cursor: Option<u64>,
     pub hits: std::cell::RefCell<Vec<(ratatui::layout::Rect, input::Control)>>,
     /// The last paint was too small to show the tab: its footer then offers moves only.
@@ -96,10 +102,12 @@ impl Default for State {
             follow_now: true,
             selected: None,
             target: None,
+            matrix: Default::default(),
             why: None,
-            plans: false,
+            form: None,
+            job_text: None,
             plan_selection: None,
-            only_plan: None,
+            bucket: 0,
             report: None,
             failure: None,
             unavailable: false,
@@ -116,6 +124,7 @@ impl State {
         Read {
             query: self.query.clone(),
             cursor: self.cursor,
+            follow_now: self.follow_now,
         }
     }
     pub fn observe_cursor(&mut self, cursor: Option<u64>) {
@@ -125,6 +134,26 @@ impl State {
         self.hits.borrow_mut().clear();
     }
     /// The selected job's row, when Core lists it.
+    pub fn delivery_tag(&self, id: &str) -> Option<String> {
+        let member = self
+            .snapshot()?
+            .document
+            .members
+            .iter()
+            .find(|member| member.identity_id == id)?;
+        let effective = &member.effective;
+        if effective.state.source.kind == "focus" || effective.receiving.source.kind == "focus" {
+            return Some("focus".into());
+        }
+        (effective.receiving.source.kind == "plan").then(|| match &effective.receiving.value {
+            Some(model::Receiving::Batch { interval_ms }) if interval_ms % 60_000 == 0 => {
+                format!("◷ {}m", interval_ms / 60_000)
+            }
+            Some(receiving) => receiving.label(),
+            None => "—".into(),
+        })
+    }
+
     pub fn selected_job(&self) -> Option<&crate::cron_service::rows::JobRow> {
         let id = self.job.as_ref()?;
         self.snapshot()?
@@ -134,46 +163,24 @@ impl State {
             .iter()
             .find(|job| &job.job_id == id)
     }
-    /// The members the matrix and member rows show: all of them, or with `⏎` on a plan, those it
-    /// applies to at the selected time.
-    pub fn members<'a>(&self, snapshot: &'a Snapshot) -> Vec<&'a model::Member> {
-        match &self.only_plan {
-            Some(id) => snapshot.plan_members(id),
-            None => snapshot.document.members.iter().collect(),
-        }
-    }
-    /// The plan `⏎` filters the members by, while Core still lists it.
-    pub fn only_plan_row(&self) -> Option<&model::PlanRow> {
-        let id = self.only_plan.as_ref()?;
-        self.snapshot()?.plan_rows.iter().find(|p| &p.id == id)
-    }
     /// The plan selected in the plans list.
     pub fn selected_plan(&self) -> Option<&model::PlanRow> {
         let id = self.plan_selection.as_ref()?;
         self.snapshot()?.plan_rows.iter().find(|p| &p.id == id)
     }
-    /// Why the jobs read failed, when it did; the rest of the tab still shows.
-    pub fn jobs_failure(&self) -> Option<&str> {
-        match &self.snapshot()?.jobs {
-            model::Jobs::Failed(reason) => Some(reason),
-            _ => None,
-        }
-    }
-    /// The sections Tab moves through: Talks and Jobs only when Core reports them.
+    /// The matrix stays reachable while loading or when Core cannot supply routes.
     pub fn sections(&self) -> Vec<Section> {
-        let Some(snapshot) = self.snapshot() else {
-            return vec![Section::Routes];
-        };
-        let mut sections = vec![Section::Routes];
-        if snapshot
-            .sending
-            .talks
-            .as_ref()
-            .is_some_and(|t| !t.is_empty())
+        let mut sections = vec![
+            Section::Chart,
+            Section::Usage,
+            Section::Routes,
+            Section::Effective,
+            Section::Talks,
+        ];
+        if self
+            .snapshot()
+            .is_some_and(|s| !matches!(s.jobs, model::Jobs::Unavailable))
         {
-            sections.push(Section::Talks);
-        }
-        if !matches!(snapshot.jobs, model::Jobs::Unavailable) {
             sections.push(Section::Jobs);
         }
         sections
@@ -194,23 +201,16 @@ impl State {
     }
     /// What the selected matrix cell offers: (a blocked route to allow once, a held pair to
     /// release). Both are false without a reported route matrix or in the plans list.
-    pub fn cell_actions(&self) -> (bool, bool) {
-        let Some(snapshot) = self.snapshot().filter(|_| !self.plans) else {
-            return (false, false);
-        };
-        let (Some(from), Some(to)) = (self.selected.as_deref(), self.target.as_deref()) else {
-            return (false, false);
-        };
-        let blocked = snapshot
-            .sending
-            .route(from, to)
-            .is_some_and(|route| route.verdict == model::Verdict::Blocked);
-        let held = snapshot
-            .sending
-            .pair(from, to)
-            .is_some_and(|pair| pair.held);
-        (blocked, held)
+    pub fn selected_pair_is_held(&self) -> bool {
+        self.snapshot()
+            .and_then(|snapshot| {
+                snapshot
+                    .sending
+                    .pair(self.selected.as_deref()?, self.target.as_deref()?)
+            })
+            .is_some_and(|pair| pair.held)
     }
+
     pub fn apply(&mut self, read: Read, observation: Observation) {
         if read != self.read() {
             return;
@@ -257,30 +257,6 @@ impl State {
                         .plans
                         .first()
                         .and_then(|plan| plan["id"].as_str().map(str::to_owned));
-                }
-                // A plan filter outlives a read only while Core still lists the plan; the selected
-                // members stay among the members it shows.
-                if let Some(id) = &self.only_plan {
-                    if snapshot.plan_rows.iter().all(|p| &p.id != id) {
-                        self.only_plan = None;
-                        self.note = Some("that plan is gone · all members".into());
-                    } else {
-                        let shown = snapshot.plan_members(id);
-                        let keep = |at: &Option<String>| {
-                            at.as_ref()
-                                .is_some_and(|id| shown.iter().any(|m| &m.identity_id == id))
-                        };
-                        if !keep(&self.selected) {
-                            self.selected = shown.first().map(|m| m.identity_id.clone());
-                        }
-                        if !keep(&self.target) {
-                            self.target = shown
-                                .iter()
-                                .map(|m| &m.identity_id)
-                                .find(|id| Some(*id) != self.selected.as_ref())
-                                .cloned();
-                        }
-                    }
                 }
                 let jobs = snapshot
                     .jobs
@@ -368,6 +344,7 @@ impl State {
         }
     }
     /// The person chose a time: a pending edge step no longer decides where the view lands.
+    #[cfg(test)]
     pub fn at(&mut self, at: u64) {
         self.edge = None;
         self.note = None;

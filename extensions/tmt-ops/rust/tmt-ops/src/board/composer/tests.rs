@@ -1050,7 +1050,7 @@ fn colab_link_and_exact_source_context_survive_composer_reader_and_tab_transitio
     assert_eq!(quote.range, 0..url.len());
     assert_eq!(quote.text, url);
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    for tab in ['1', '2'] {
+    for tab in ['2', '1'] {
         app.key(KeyEvent::new(KeyCode::Char(tab), KeyModifiers::NONE));
         draw(&mut app, 100, 36);
         if tab == '2' {

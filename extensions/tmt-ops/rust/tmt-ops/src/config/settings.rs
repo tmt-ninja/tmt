@@ -411,10 +411,8 @@ mod tests {
             ("last", StartupTab::Last),
             ("agents", StartupTab::Agents),
             ("work", StartupTab::Agents),
-            ("2", StartupTab::Digest),
-            ("digest", StartupTab::Digest),
-            ("3", StartupTab::Orchestration),
-            ("orchestration", StartupTab::Orchestration),
+            ("2", StartupTab::Activity),
+            ("activity", StartupTab::Activity),
         ] {
             let cfg = config(&format!("[board]\nstartup_tab = {value:?} # retained\n"));
             assert_eq!(cfg.startup_tab(), (expected, None));
@@ -429,7 +427,15 @@ mod tests {
             assert!(row.editable);
             assert!(!cfg.can_edit_setting("board.startup_tab", Some("worker")));
         }
-        for value in ["\"invalid\"", "7", "true", "{}"] {
+        for value in [
+            "\"invalid\"",
+            "\"digest\"",
+            "\"orchestration\"",
+            "3",
+            "7",
+            "true",
+            "{}",
+        ] {
             let cfg = config(&format!("[board]\nstartup_tab = {value} # keep this\n"));
             let original = cfg.document.to_string();
             assert_eq!(cfg.startup_tab().0, StartupTab::Last);
@@ -455,8 +461,8 @@ mod tests {
                 .is_err()
         );
         let draft = cfg
-            .preview_setting(None, "board.startup_tab", "digest")
+            .preview_setting(None, "board.startup_tab", "activity")
             .unwrap();
-        assert_eq!(draft.startup_tab(), (StartupTab::Digest, None));
+        assert_eq!(draft.startup_tab(), (StartupTab::Activity, None));
     }
 }

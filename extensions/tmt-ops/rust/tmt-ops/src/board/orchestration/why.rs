@@ -54,6 +54,7 @@ pub(in crate::board) struct Why {
     /// Opened on a matrix cell: (sender, recipient) names. The page is then the recipient's,
     /// since what Core records on delivery belongs to the receiving member.
     pub route: Option<(String, String)>,
+    undirected: bool,
     /// The member `a` switches to: the cell's sender, and back.
     pub other: Option<(String, String)>,
     pub items: Vec<Value>,
@@ -80,6 +81,7 @@ impl Why {
             identity_id,
             name,
             route,
+            undirected: false,
             other,
             items: Vec::new(),
             next_before: None,
@@ -91,6 +93,10 @@ impl Why {
             scene: None,
             template: None,
         }
+    }
+    pub(super) fn for_pair(mut self) -> Self {
+        self.undirected = true;
+        self
     }
     /// One page from Core: the first replaces, a later one (read with `before`) appends.
     pub fn page(&mut self, before: Option<u64>, page: &Value) {
@@ -131,10 +137,11 @@ impl Why {
         true
     }
     fn on_recipient(&self) -> bool {
-        self.route.as_ref().is_some_and(|(_, to)| to == &self.name)
+        !self.undirected && self.route.as_ref().is_some_and(|(_, to)| to == &self.name)
     }
     fn title(&self) -> String {
         match &self.route {
+            Some((a, b)) if self.undirected => format!("Why · {a} ⇄ {b} · {}", self.name),
             Some((from, to)) if self.on_recipient() => {
                 format!("Why · {from} → {to} · {to}'s receiving")
             }

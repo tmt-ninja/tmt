@@ -727,7 +727,7 @@ pub(in crate::board) fn stacked(
             })
             .collect(),
         used_role: Token(Role::Text),
-        saved_role: Token(Role::Accent),
+        saved_role: Token(Role::Working),
         missing_role: Token(if points.is_empty() {
             Role::Muted
         } else {
@@ -758,7 +758,7 @@ mod digest_stack_tests {
         let look = crate::look::Look::default();
         super::stacked(&mut buffer, area, &[(Some(14), Some(2))], look);
         assert_eq!(buffer[(0, 1)].symbol(), "▂");
-        assert_eq!(buffer[(0, 1)].fg, look.role(Role::Accent).fg.unwrap());
+        assert_eq!(buffer[(0, 1)].fg, look.role(Role::Working).fg.unwrap());
         assert_eq!(buffer[(0, 1)].bg, look.role(Role::Text).fg.unwrap());
         assert_eq!(buffer[(0, 0)].symbol(), "█");
         assert_eq!(buffer[(0, 0)].fg, look.role(Role::Text).fg.unwrap());
@@ -782,7 +782,7 @@ mod digest_stack_tests {
         assert_eq!(
             buffer[(2, 1)].fg,
             crate::look::Look::default()
-                .role(tmt_cli_style::Role::Accent)
+                .role(tmt_cli_style::Role::Working)
                 .fg
                 .unwrap()
         );

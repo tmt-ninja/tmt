@@ -42,32 +42,10 @@ impl App {
             OpsTab::Agents => !self
                 .overview_panels()
                 .shown(crate::config::OverviewPanel::Usage),
-            OpsTab::Orchestration => true,
-            OpsTab::Digest => !self
+            OpsTab::Activity => !self
                 .digest_panels()
                 .shown(crate::config::DigestPanel::Chart),
         }
-    }
-    pub(in crate::board) fn digest_placement(
-        &self,
-        area: ratatui::layout::Rect,
-    ) -> crate::board::conversation::layout::Placement {
-        use crate::board::conversation::layout::{self, Placement};
-        let policy = self.digest_panels();
-        let placement = if !policy.shown(crate::config::DigestPanel::List) {
-            Placement {
-                list: None,
-                conversation: Some(area),
-            }
-        } else {
-            layout::digest(area, self.focused() == crate::config::Pane::Replies)
-        };
-        self.pane_resize.panes(
-            placement,
-            crate::action::ResizeBoundary::DigestColumns,
-            crate::action::ResizeBoundary::DigestRows,
-            94,
-        )
     }
     pub(in crate::board) fn overview_usage_band(
         &self,
@@ -130,12 +108,12 @@ impl App {
         let Some(snapshot) = self.workspace_snapshot() else {
             return self.say("The workspace has not loaded.");
         };
-        if !matches!(self.shell.tab, OpsTab::Agents | OpsTab::Digest) {
+        if !matches!(self.shell.tab, OpsTab::Agents | OpsTab::Activity) {
             return self.say("Panels are configurable in Agents and Digest.");
         }
         self.panels_picker = Some(Picker::open(
             snapshot.preferences.clone(),
-            self.shell.tab == OpsTab::Digest,
+            self.shell.tab == OpsTab::Activity,
         ));
         self.menu = None;
         self.invalidate_frame_geometry();

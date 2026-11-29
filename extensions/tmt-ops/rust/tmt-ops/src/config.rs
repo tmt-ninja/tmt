@@ -94,8 +94,7 @@ pub enum StartupTab {
     #[default]
     Last,
     Agents,
-    Digest,
-    Orchestration,
+    Activity,
 }
 impl StartupTab {
     pub fn parse(value: &str) -> Option<Self> {
@@ -103,8 +102,7 @@ impl StartupTab {
             "last" => Some(Self::Last),
             // Overview was merged into Agents: its name and saved value open Agents.
             "overview" | "agents" | "1" => Some(Self::Agents),
-            "digest" | "2" => Some(Self::Digest),
-            "orchestration" | "3" => Some(Self::Orchestration),
+            "activity" | "2" => Some(Self::Activity),
             _ => None,
         }
     }
@@ -112,16 +110,14 @@ impl StartupTab {
         Self::parse(value)
             .filter(|tab| *tab != Self::Last)
             .ok_or_else(|| {
-                "Tab must be agents, digest or orchestration (also 1–3; overview opens agents)."
-                    .into()
+                "Tab must be agents or activity (also 1–2; overview opens agents).".into()
             })
     }
     pub fn name(self) -> &'static str {
         match self {
             Self::Last => "last",
             Self::Agents => "agents",
-            Self::Digest => "digest",
-            Self::Orchestration => "orchestration",
+            Self::Activity => "activity",
         }
     }
 }
@@ -2053,7 +2049,7 @@ impl Config {
             Some(tab) => (tab, None),
             None => (
                 StartupTab::Last,
-                Some("Ignored board.startup_tab: use last, agents, digest or orchestration (overview opens agents).".into()),
+                Some("Ignored board.startup_tab: use last, agents or activity (overview opens agents).".into()),
             ),
         }
     }
@@ -4898,7 +4894,7 @@ filter = "not pending"
         )
         .unwrap();
         let mut cfg = Config::read(path.clone()).unwrap();
-        cfg.set_setting(None, "board.startup_tab", "digest")
+        cfg.set_setting(None, "board.startup_tab", "activity")
             .unwrap();
         let saved = fs::read_to_string(&path).unwrap();
         assert!(
@@ -4908,7 +4904,7 @@ filter = "not pending"
         );
         assert_eq!(
             Config::read(path.clone()).unwrap().startup_tab(),
-            (StartupTab::Digest, None)
+            (StartupTab::Activity, None)
         );
         assert!(cfg.set_setting(None, "board.startup_tab", "bad").is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), saved);

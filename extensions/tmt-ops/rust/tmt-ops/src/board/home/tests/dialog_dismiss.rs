@@ -133,6 +133,12 @@ fn close_rule_test(overlay: Overlay) -> &'static str {
         Overlay::Checklist => "checklist::tests::the_squad_checklist_follows_the_close_rule",
         Overlay::QuotaDetails => "home::tests::light_dismiss::every_peek_follows_the_close_rule",
         Overlay::EstimateBasis => "home::tests::light_dismiss::every_peek_follows_the_close_rule",
+        Overlay::ActivityJob => {
+            "board::activity_tab::tests::the_activity_job_follows_the_close_rule"
+        }
+        Overlay::ActivityPlan => {
+            "orchestration::plan_form::tests::the_activity_plan_follows_the_close_rule"
+        }
         Overlay::OrchestrationWhy => {
             "home::tests::light_dismiss::every_peek_follows_the_close_rule"
         }

@@ -83,7 +83,7 @@ fn latest_pending_value_wins_without_a_queue_of_cursor_moves() {
     let now = Instant::now();
     assert!(writer.offer(saved(), now));
     let mut latest = saved();
-    latest.shell = OpsTab::Digest;
+    latest.shell = OpsTab::Activity;
     assert!(!writer.offer(latest.clone(), now), "one outstanding job");
     writer.publish(now, false);
     assert_eq!(ViewState::read(&view_file(&scratch)), Some(latest.clone()));
@@ -111,7 +111,7 @@ fn failed_publication_preserves_the_old_file_and_retries_on_a_later_tick() {
     let original = fs::read(view_file(&scratch)).unwrap();
     let writer = Writer::new(view_file(&scratch), Some(saved()));
     let mut next = saved();
-    next.shell = OpsTab::Digest;
+    next.shell = OpsTab::Activity;
     assert!(writer.offer(next.clone(), now));
     writer.publish_with(now, false, |path, bytes| {
         assert!(
@@ -135,7 +135,7 @@ fn a_change_during_publication_is_retained_for_the_next_tick() {
     let writer = Writer::new(view_file(&scratch), None);
     assert!(writer.offer(saved(), now));
     let mut next = saved();
-    next.shell = OpsTab::Digest;
+    next.shell = OpsTab::Activity;
     writer.publish_with(now, false, |path, bytes| {
         assert!(writer.0.try_lock().is_ok());
         assert!(!writer.offer(next.clone(), now));
@@ -300,7 +300,7 @@ fn rename_and_reordering_do_not_change_the_saved_uuid_or_room_context() {
 fn a_proven_gone_digest_target_uses_its_ordinary_visible_cold_default() {
     let scratch = Scratch::missing("view-state");
     let mut hint = saved();
-    hint.shell = OpsTab::Digest;
+    hint.shell = OpsTab::Activity;
     write(&view_file(&scratch), &hint);
     let mut app = cold();
     let workspace = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;
@@ -320,7 +320,7 @@ fn a_proven_gone_digest_target_uses_its_ordinary_visible_cold_default() {
     );
     let mut session = Session::load(view_file(&scratch), false, false);
     assert!(session.tick(&mut app, Instant::now()).0);
-    assert_eq!(app.shell.tab, OpsTab::Digest);
+    assert_eq!(app.shell.tab, OpsTab::Activity);
     assert_eq!(app.workspace.selected, Some(OpsTarget::DigestAll));
     assert!(app.workspace_selection_visible());
 }
@@ -330,10 +330,10 @@ fn exec_resume_and_explicit_startup_win_over_the_saved_destination_and_target() 
     let scratch = Scratch::missing("view-state");
     write(&view_file(&scratch), &saved());
     let mut app = cold();
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
     let mut exec = Session::load(view_file(&scratch), true, false);
     assert!(!exec.tick(&mut app, Instant::now()).0);
-    assert_eq!(app.shell.tab, OpsTab::Digest);
+    assert_eq!(app.shell.tab, OpsTab::Activity);
     let mut app = cold();
     app.shell.tab = OpsTab::Agents;
     app.workspace.selected = Some(OpsTarget::Squad(ROOM.into()));
@@ -387,11 +387,11 @@ fn a_clean_exit_flushes_the_last_changed_projection_inside_the_coalescing_window
     let mut session = Session::load(view_file(&scratch), false, false);
     let now = Instant::now();
     session.tick(&mut app, now);
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
     session.flush(&mut app, now);
     assert_eq!(
         ViewState::read(&view_file(&scratch)).unwrap().shell,
-        OpsTab::Digest
+        OpsTab::Activity
     );
 }
 
@@ -807,8 +807,7 @@ fn startup_tab_precedence_is_flag_then_preference_then_retained_view() {
     use crate::config::StartupTab;
     let fixed = [
         (StartupTab::Agents, OpsTab::Agents),
-        (StartupTab::Digest, OpsTab::Digest),
-        (StartupTab::Orchestration, OpsTab::Orchestration),
+        (StartupTab::Activity, OpsTab::Activity),
     ];
     assert_eq!(startup_destination(None, StartupTab::Last, false), None);
     for (preference, expected) in fixed {
@@ -956,7 +955,7 @@ fn saved_range_tok_restarts_from_confirmed_preferences_and_survives_refresh() {
 
         let mut restarted = App::new(Some(crate::board::ALL.into()));
         restarted.apply(preferences_snapshot(&path));
-        for tab in [OpsTab::Agents, OpsTab::Digest] {
+        for tab in [OpsTab::Agents, OpsTab::Activity] {
             restarted.shell.tab = tab;
             assert_eq!(restarted.tok_range(), range, "{tab:?} after restart");
             restarted.apply(preferences_snapshot(&path));
@@ -1345,13 +1344,13 @@ fn pending_hint_does_not_restore_a_tab_after_navigation_before_the_first_roster(
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let scratch = Scratch::missing("view-state");
     let mut hint = saved();
-    hint.shell = OpsTab::Digest;
+    hint.shell = OpsTab::Activity;
     hint.selected = Some(OpsTarget::DigestAll);
     write(&view_file(&scratch), &hint);
     let mut state = Session::load(view_file(&scratch), false, false);
     let mut app = board();
     app.view = None;
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
     app.workspace.selected = None;
     assert!(!state.tick(&mut app, Instant::now()).0);
     input(

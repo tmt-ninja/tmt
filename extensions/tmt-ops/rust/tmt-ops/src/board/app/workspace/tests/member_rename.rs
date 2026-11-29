@@ -28,9 +28,9 @@ fn rename(app: &mut App, name: &str) -> Rename {
 fn rename_shortcut_is_bound_and_hidden_target_cannot_begin() {
     let mut app = board();
     assert_eq!(app.bindings()["r"].text, "rename");
-    let tab = OpsTab::Digest;
+    let tab = OpsTab::Activity;
     app.shell.tab = tab;
-    assert!(!app.bindings().contains_key("r"));
+    assert_eq!(app.bindings()["r"].text, "release-held");
     app.workspace_begin(Kind::RenameMember);
     assert!(app.workspace_form.is_none());
     app.shell.tab = OpsTab::Agents;

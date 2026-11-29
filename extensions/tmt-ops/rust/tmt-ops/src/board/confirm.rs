@@ -55,6 +55,13 @@ impl Confirm {
 
     pub(super) fn render(&self, frame: &mut Frame, app: &App, body: Rect) {
         let look = app.look();
+        let route_preview = match &self.choice {
+            Choice::OrchestrationApply(document) => {
+                super::orchestration::route_matrix::Preview::new(app, document)
+            }
+            _ => None,
+        };
+        let preview_height = route_preview.as_ref().map_or(0, |preview| preview.height());
         // The body wraps inside the content-sized dialog rather than being cut (#5890 review).
         let longest = self
             .lines
@@ -66,14 +73,16 @@ impl Confirm {
             .max(self.dialog_full().footer_width().into())
             .saturating_add(4)
             .max(40);
-        let width = longest.min(usize::from(body.width));
+        let width = longest
+            .max(if route_preview.is_some() { 95 } else { 0 })
+            .min(usize::from(body.width));
         let lines: Vec<String> = self
             .lines
             .iter()
             .flat_map(|line| super::notes::wrap(line, width.saturating_sub(4)))
             .collect();
         // Frame, body, one empty row, then the buttons: like the other dialogs.
-        let height = lines.len().saturating_add(4);
+        let height = lines.len().saturating_add(4 + preview_height);
         let size = [
             u16::try_from(width).unwrap_or(u16::MAX),
             u16::try_from(height).unwrap_or(u16::MAX),
@@ -82,7 +91,7 @@ impl Confirm {
         let areas = full.areas(body, size, false);
         // Never offer an action whose question cannot be shown in full: a short terminal keeps
         // only Cancel and asks for room, as the close dialog does.
-        let short = lines.len() > usize::from(areas.content.height);
+        let short = lines.len() + preview_height > usize::from(areas.content.height);
         // A terminal too short for the body has no row for a note either: the title asks for room.
         let dialog = if short {
             Dialog {
@@ -104,11 +113,26 @@ impl Confirm {
         );
         app.peek_areas.set(Overlay::Confirm, Some(areas.outer));
         let content = areas.content;
+        if !short && let Some(preview) = route_preview {
+            preview.paint(
+                frame,
+                app,
+                Rect {
+                    height: preview_height as u16,
+                    ..content
+                },
+            );
+        }
         let shown = if short { Vec::new() } else { lines };
         for (row, line) in shown.iter().take(usize::from(content.height)).enumerate() {
             strip::paint_left(
                 frame.buffer_mut(),
-                Rect::new(content.x, content.y + row as u16, content.width, 1),
+                Rect::new(
+                    content.x,
+                    content.y + (preview_height + row) as u16,
+                    content.width,
+                    1,
+                ),
                 Line::styled(
                     super::view::fit(line, usize::from(content.width)),
                     look.role(Role::Text),

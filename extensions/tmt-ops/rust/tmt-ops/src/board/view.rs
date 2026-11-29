@@ -252,7 +252,7 @@ pub(in crate::board) fn render_frame(
         strip::paint_left(frame.buffer_mut(), summary, line);
         if matches!(
             app.shell.tab,
-            super::shell::OpsTab::Agents | super::shell::OpsTab::Digest
+            super::shell::OpsTab::Agents | super::shell::OpsTab::Activity
         ) {
             scope_chip(frame, app, summary, used);
         }

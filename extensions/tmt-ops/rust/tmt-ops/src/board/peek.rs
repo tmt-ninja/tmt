@@ -60,6 +60,7 @@ impl Overlay {
                 | Self::QuotaDetails
                 | Self::EstimateBasis
                 | Self::OrchestrationWhy
+                | Self::ActivityJob
                 | Self::MonitorDetails
         )
     }
@@ -129,6 +130,12 @@ impl App {
             Overlay::EstimateBasis => {
                 self.estimate_basis = None;
                 self.invalidate_frame_geometry();
+            }
+            Overlay::ActivityJob => self.orchestration.job_text = None,
+            Overlay::ActivityPlan => {
+                if let Some(form) = &mut self.orchestration.form {
+                    form.shown = false;
+                }
             }
             Overlay::OrchestrationWhy => {
                 self.orchestration.why = None;
