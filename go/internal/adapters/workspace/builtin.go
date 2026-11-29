@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
@@ -72,21 +73,23 @@ func (s BuiltinSnapshot) agents() int {
 	return len(ids)
 }
 
-type builtinDocument struct {
-	bytes []byte
-	entry SnapshotEntry
+// BuiltinDocument pins an exact built-in recovery document and its inventory entry.
+type BuiltinDocument struct {
+	snapshot BuiltinSnapshot
+	bytes    []byte
+	entry    SnapshotEntry
 }
 
-func readBuiltinDocument(store *os.File, name string) (builtinDocument, error) {
+func readBuiltinDocument(store *os.File, name string) (BuiltinDocument, error) {
 	data, err := readPrivateDocument(store, name, errSnapshot)
 	if err != nil {
-		return builtinDocument{}, err
+		return BuiltinDocument{}, err
 	}
 	builtin, err := DecodeBuiltin(data)
 	if err != nil {
-		return builtinDocument{}, err
+		return BuiltinDocument{}, err
 	}
-	return builtinDocument{bytes: data, entry: SnapshotEntry{
+	return BuiltinDocument{snapshot: builtin, bytes: data, entry: SnapshotEntry{
 		Digest: digestHex(data), CapturedAtMs: builtin.CapturedAtMs, Panes: len(builtin.Members), Agents: builtin.agents(),
 	}}, nil
 }
@@ -102,19 +105,71 @@ func InventoryBuiltin(root home.Root) ([]SnapshotEntry, error) {
 	}
 	defer store.Close()
 	return inventoryStore(store, func(name string, catalogue *Catalogue, entry *Generation) (SnapshotEntry, error) {
-		doc, err := readBuiltinDocument(store, name)
-		if err != nil {
-			return SnapshotEntry{}, err
-		}
-		if entry != nil {
-			if doc.entry.Digest != entry.ID[2:] || doc.entry.CapturedAtMs != entry.CapturedAtMs ||
-				doc.entry.Panes != int(entry.Panes) || doc.entry.Agents != int(entry.Agents) {
-				return SnapshotEntry{}, errCatalogue
-			}
-			doc.entry.Generation = &entry.ID
-			doc.entry.Shrink = entry.Shrink
-			doc.entry.Protected = catalogue.Protected != nil && *catalogue.Protected == entry.ID
-		}
-		return doc.entry, nil
+		doc, err := readBuiltinSelection(store, name, catalogue, entry)
+		return doc.entry, err
 	})
+}
+
+func readBuiltinSelection(store *os.File, name string, catalogue *Catalogue, entry *Generation) (BuiltinDocument, error) {
+	doc, err := readBuiltinDocument(store, name)
+	if err != nil || entry == nil {
+		return doc, err
+	}
+	if doc.entry.Digest != entry.ID[2:] || doc.entry.CapturedAtMs != entry.CapturedAtMs ||
+		doc.entry.Panes != int(entry.Panes) || doc.entry.Agents != int(entry.Agents) {
+		return BuiltinDocument{}, errCatalogue
+	}
+	doc.entry.Generation = &entry.ID
+	doc.entry.Shrink = entry.Shrink
+	doc.entry.Protected = catalogue.Protected != nil && *catalogue.Protected == entry.ID
+	return doc, nil
+}
+
+// AcquireBuiltin opens a named or committed built-in snapshot without host IO.
+func AcquireBuiltin(root home.Root, selector string) (BuiltinDocument, error) {
+	generation := strings.HasPrefix(selector, "g:")
+	if selector != "" && !(generation && validGenerationID(selector) || validSnapshotName(selector)) {
+		return BuiltinDocument{}, ErrInvalidSelector
+	}
+	store, err := openStoreKey(root, builtinStoreKey)
+	if err != nil {
+		return BuiltinDocument{}, err
+	}
+	defer store.Close()
+	if selector != "" && !generation {
+		doc, err := readBuiltinDocument(store, "saved-"+selector+".json")
+		if err != nil {
+			return BuiltinDocument{}, err
+		}
+		// Named selection still refuses a malformed committed catalogue.
+		if _, err := readCatalogue(store); err != nil {
+			return BuiltinDocument{}, err
+		}
+		doc.entry.Name = &selector
+		return doc, nil
+	}
+	catalogue, err := readCatalogue(store)
+	if err != nil {
+		return BuiltinDocument{}, err
+	}
+	if catalogue == nil {
+		if generation {
+			return BuiltinDocument{}, fs.ErrNotExist
+		}
+		return readBuiltinDocument(store, "latest.json")
+	}
+	entry, found := catalogue.Preferred()
+	if generation {
+		entry, found = catalogue.Find(selector)
+		if !found {
+			return BuiltinDocument{}, fs.ErrNotExist
+		}
+	} else if !found {
+		entry = catalogue.Entries[len(catalogue.Entries)-1]
+	}
+	doc, err := readBuiltinSelection(store, "auto-"+entry.ID[2:]+".json", catalogue, &entry)
+	if err == nil && generation {
+		doc.entry.Name = &selector
+	}
+	return doc, err
 }

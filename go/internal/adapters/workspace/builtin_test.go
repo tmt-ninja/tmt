@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -47,10 +49,50 @@ func TestWorkspaceBuiltinCodecAndGenerationInventory(t *testing.T) {
 		!rows[0].Protected || rows[0].Panes != 2 || rows[0].Agents != 1 {
 		t.Fatalf("built-in inventory = %+v, %v", rows, err)
 	}
+	for _, selector := range []string{"", id} {
+		doc, err := AcquireBuiltin(root, selector)
+		if err != nil || !bytes.Equal(doc.bytes, wire) || doc.entry.Generation == nil ||
+			*doc.entry.Generation != id || !doc.entry.Protected {
+			t.Fatalf("acquire %q = %+v, %v", selector, doc.entry, err)
+		}
+		if selector != "" && (doc.entry.Name == nil || *doc.entry.Name != selector) {
+			t.Fatalf("explicit generation selector = %+v", doc.entry)
+		}
+	}
 	if err := os.WriteFile(path, index(2), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := InventoryBuiltin(root); err == nil {
 		t.Fatal("accepted generation with mismatched distinct-member count")
+	}
+}
+
+// The action order follows native builtin.rs::the_preview_uses_current_durable_state_never_the_recorded_annotation.
+func TestWorkspaceBuiltinPreviewUsesCurrentDurableState(t *testing.T) {
+	base := t.TempDir()
+	gone := filepath.Join(base, "gone")
+	stale := uint64(2)
+	remembered := &core.ResumeSession{Driver: "codex", Mode: "independent", ProviderSession: "session"}
+	staleSession := *remembered
+	staleSession.StaleAtMs = &stale
+	for _, test := range []struct {
+		action string
+		active bool
+		live   pty.MemberState
+		cwd    *string
+		saved  *core.ResumeSession
+	}{
+		{action: "identity_missing", cwd: &base},
+		{action: "live", active: true, live: pty.MemberRunning, cwd: &base, saved: remembered},
+		{action: "folder_missing", active: true, cwd: &gone, saved: remembered},
+		{action: "stale_requires_retry", active: true, cwd: &base, saved: &staleSession},
+		{action: "resumable", active: true, cwd: &base, saved: remembered},
+		{action: "ended", active: true, live: pty.MemberEnded, cwd: &base, saved: remembered},
+		{action: "no_remembered_session", active: true, cwd: &base},
+	} {
+		member := BuiltinMember{Cwd: test.cwd, Identity: SnapshotIdentity{ID: "old-id", Name: "Recorded"}}
+		if got := builtinMemberAction(member, test.saved, test.live, test.active); got != test.action {
+			t.Errorf("want %q, got %q", test.action, got)
+		}
 	}
 }

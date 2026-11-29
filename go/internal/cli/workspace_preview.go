@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
@@ -162,4 +164,56 @@ func (app application) workspaceCapture(root home.Root) workspace.CaptureSocket 
 		}
 		return workspace.ObserveSnapshot(ctx, root, server, client)
 	}
+}
+
+type workspaceSocketHint struct {
+	*output.Failure
+	sockets []string
+}
+
+func (r workspaceSocketHint) JSON() any {
+	return map[string]any{
+		"error": map[string]string{
+			"code": r.Code, "message": r.Message, "suggestion": r.Suggestion,
+		},
+		"socketStores": r.sockets,
+	}
+}
+
+func runBuiltinWorkspacePreview(ctx context.Context, root home.Root, inv invocation, implicit bool) output.Report {
+	var selector string
+	if len(inv.operands) != 0 {
+		selector = inv.operands[0]
+	}
+	document, err := workspace.AcquireBuiltin(root, selector)
+	if err != nil {
+		if implicit && errors.Is(err, fs.ErrNotExist) {
+			entries, inventoryErr := workspace.InventoryBuiltin(root)
+			if inventoryErr == nil && len(entries) == 0 {
+				if sockets := workspace.RecordedSockets(root); len(sockets) != 0 {
+					failure := bindingFailure("WORKSPACE_SNAPSHOT_NOT_FOUND",
+						"No built-in member snapshot exists. Nothing was changed.", 3)
+					failure.Suggestion = "tmux workspace snapshots exist; select one with " +
+						flavor.Binary + " workspace show --socket " + core.CommandWord(sockets[0])
+					return workspaceSocketHint{Failure: failure, sockets: sockets}
+				}
+			}
+		}
+		return workspaceSnapshotFailure(err, "WORKSPACE_PLAN_UNAVAILABLE", false)
+	}
+	preview, err := document.Preview(ctx, root)
+	if err != nil {
+		return bindingFailure("WORKSPACE_PLAN_UNAVAILABLE", "Could not read the workspace plan: "+err.Error(), 1)
+	}
+	age := time.Duration(max(0, wallClock{}.NowMs()-int64(preview.CapturedAtMs))) * time.Millisecond
+	var lines strings.Builder
+	fmt.Fprintf(&lines, "Built-in members (captured %s):", clistyle.RelativeTime(age))
+	for _, member := range preview.Members {
+		folder := "(folder unknown)"
+		if member.Cwd != nil {
+			folder = *member.Cwd
+		}
+		fmt.Fprintf(&lines, "\n  %s  %s  %s", member.Name, strings.ReplaceAll(member.Action, "_", " "), folder)
+	}
+	return workspaceNamedReport{body: preview, text: lines.String()}
 }

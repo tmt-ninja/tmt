@@ -117,11 +117,18 @@ func TestWorkspaceBuiltinManagementAndImplicitSelection(t *testing.T) {
 		return got
 	}
 	compare("workspace", "ls", "--json")
+	var preview workspace.BuiltinPreview
+	raw := compare("workspace", "show", "--host", "pty", "--json")
+	if err := json.Unmarshal(raw, &preview); err != nil || len(preview.Members) != 1 ||
+		preview.Members[0].Action != "identity_missing" || preview.Members[0].Name != "Worker" {
+		t.Fatalf("built-in preview = %s (%v)", raw, err)
+	}
 	compare("workspace", "save", "--host", "pty", "archive", "--json")
 	named := filepath.Join(root, "workspace", "pty", "saved-archive.json")
 	if got, err := os.ReadFile(named); err != nil || string(got) != builtinFixture+"\n" {
 		t.Fatalf("built-in save did not preserve bytes: %s, %v", got, err)
 	}
+	compare("workspace", "show", "archive", "--json")
 	compare("workspace", "rm", "archive", "--json")
 	if _, err := os.Lstat(named); !os.IsNotExist(err) {
 		t.Fatalf("built-in rm left exact entry: %v", err)

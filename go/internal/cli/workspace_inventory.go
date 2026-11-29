@@ -22,7 +22,7 @@ func registerWorkspaceGrammar() {
 	restore.operands = []operandSpec{optional("snapshot")}
 	options = append(options, optionSpec{name: "layout-only", help: "Create only the saved layout and plain shells"})
 	show := command.child("show")
-	show.options = []string{"socket"}
+	show.options = []string{"socket", "host"}
 	show.operands = []operandSpec{optional("snapshot")}
 	list := command.child("ls")
 	list.aliases = []string{"list"}

@@ -708,7 +708,13 @@ both runtimes after receiving sync was added.
   exact inherited socket. Built-in v1 inventory and named save/rm use the
   private pty directory and match main Rust on legacy recovery bytes.
   Implicit built-in inventory offers bounded, hash-checked socket hints when
-  empty. Built-in preview and publication remain open. Explicit-socket `workspace save`
+  empty. Built-in preview uses the current exact UUID and a read-only verified
+  PTY peer. `TestWorkspaceBuiltinManagementAndImplicitSelection` compares its
+  JSON with main Rust on separate private roots. `TestWorkspaceMemberObservation`
+  pins the runtime and kept-terminal states through Hello and Inspect.
+  `TestWorkspaceBuiltinPreviewUsesCurrentDurableState` maps to native
+  `the_preview_uses_current_durable_state_never_the_recorded_annotation`. Built-in
+  publication and exact cwd observation remain open. Explicit-socket `workspace save`
   copies the exact latest bytes into a private immutable name. `workspace rm`
   removes only the validated named snapshot for that socket. Their unit tests
   map to native `named_copy_is_exact_private_and_independent_of_automatic_latest`

@@ -46,9 +46,10 @@ func (app application) workspaceCommand(ctx context.Context, root home.Root, inv
 	case "save", "rm":
 		return runWorkspaceNamed(root, inv, builtin)
 	case "show":
-		if !builtin {
-			return app.runWorkspacePreview(ctx, root, inv)
+		if builtin {
+			return runBuiltinWorkspacePreview(ctx, root, inv, implicit)
 		}
+		return app.runWorkspacePreview(ctx, root, inv)
 	case "restore":
 		if !builtin && inv.has("layout-only") {
 			return app.runWorkspaceRestore(ctx, root, inv, stderr)
