@@ -160,6 +160,7 @@ fn run_at(paths: Option<&ConfigPaths>, request: Invocation) -> Result<Report, Fa
             request_id,
             receipt,
             input,
+            quiet,
         } => {
             let proof = decode_reply_receipt(&receipt, &request_id).map_err(|error| {
                 Failure::new(error.code(), error.to_string(), 1).caused_by(error)
@@ -170,7 +171,7 @@ fn run_at(paths: Option<&ConfigPaths>, request: Invocation) -> Result<Report, Fa
                 proof,
                 body,
             };
-            (request_id, Some(input))
+            (request_id, Some((input, quiet)))
         }
         Invocation::Result { request_id } => (request_id, None),
         _ => unreachable!("response dispatch only accepts reply/result"),
@@ -199,11 +200,15 @@ fn run_at(paths: Option<&ConfigPaths>, request: Invocation) -> Result<Report, Fa
     // Invalid clocks fail closed through the service's safe-integer validation.
     // Sample inside its transaction, not once before acquiring the writer lock.
     let pending = match submission {
-        Some(input) => {
+        Some((input, quiet)) => {
             let gone_waiter = crate::delivery::gone_waiter(&mut storage, &request_id);
-            let accepted = RequestService::new(&mut storage, wall_time_ms)
-                .submit_response_with_hint(input, gone_waiter.as_ref())
-                .map_err(|error| response_failure(error, &paths.global_dir, true));
+            let mut service = RequestService::new(&mut storage, wall_time_ms);
+            let accepted = if quiet {
+                service.submit_quiet_response_with_hint(input, gone_waiter.as_ref())
+            } else {
+                service.submit_response_with_hint(input, gone_waiter.as_ref())
+            }
+            .map_err(|error| response_failure(error, &paths.global_dir, true));
             accepted.map(|(response, hint)| {
                 let notification = hint
                     .as_ref()

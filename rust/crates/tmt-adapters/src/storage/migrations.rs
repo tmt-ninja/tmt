@@ -486,6 +486,7 @@ const MIGRATIONS: &[Migration] = &[
         "retain person-marked reply intent and pins",
         "schema/100.sql"
     ),
+    migration!("mark confirmation-only replies quiet", "schema/101.sql"),
 ];
 
 pub(super) fn apply(connection: &mut Connection) -> Result<(), StorageError> {

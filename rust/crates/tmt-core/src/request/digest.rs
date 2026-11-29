@@ -340,19 +340,26 @@ pub fn hold_originator_notice<E>(
         super::notification::HintKind::Timeout => (DigestSource::Timeout, DigestKind::Fyi),
     };
     let held = records.has_digest_item(identity, &attempt.request_id, source)?;
+    // A quiet reply is always held, Digest or not: it never wakes the sender, never
+    // goes unseen, and joins the next batch something else opens or the sender's next
+    // turn boundary (#6985).
+    let quiet = kind == super::notification::HintKind::Reply
+        && records.response_quiet(&attempt.request_id)?;
     if !held {
-        // The replier is the sender of a result notice. A person's reply is never held.
+        // The replier is the sender of a result notice. A person's reply is never held,
+        // unless it is quiet: then holding is what keeps it from waking anyone.
         let from_user = match (kind, attempt.recipient_identity_id.as_deref()) {
             (super::notification::HintKind::Reply, Some(replier)) => {
                 records.identity_is_user(replier)?
             }
             _ => false,
         };
-        if from_user
+        if (from_user && !quiet)
             || !records.identity_is_active(identity)?
-            || !records
-                .digest_policy(identity)?
-                .is_some_and(|p| p.holds(attempt.recipient_identity_id.as_deref(), false, now))
+            || !(quiet
+                || records
+                    .digest_policy(identity)?
+                    .is_some_and(|p| p.holds(attempt.recipient_identity_id.as_deref(), false, now)))
         {
             return Ok(false);
         }

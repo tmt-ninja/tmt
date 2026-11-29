@@ -182,6 +182,7 @@ function expectNativeSchema(
     { version: 98, name: 'bound channel receipt evidence to its attempt deadline' },
     { version: 99, name: 'widen driver_state cap from 1024 to 4096 bytes' },
     { version: 100, name: 'retain person-marked reply intent and pins' },
+    { version: 101, name: 'mark confirmation-only replies quiet' },
   ];
   expect(migrated.migrations.slice(8)).toEqual(additions);
   expect(migrated.tables.map(({ name }) => name)).toEqual(
@@ -264,6 +265,7 @@ function expectNativeSchema(
       'room_change_floor',
       'wake_turns',
       'saved_terminals',
+      'quiet_responses',
     ].sort()
   );
   expect(table(migrated, 'office_avatar_catalog').rows).toEqual([

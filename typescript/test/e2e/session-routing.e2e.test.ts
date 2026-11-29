@@ -108,7 +108,7 @@ describe('session-aware durable routing', { concurrent: false }, () => {
         const id = String(sent.requestId);
         expectNoObserver(fixture, id);
         fixture.releaseReplyGate(id);
-        const hint = `▚ ✓ receiver · no observer · tmt result ${id.slice(4, 12)}`;
+        const hint = `▚ ✓ receiver · no observer · ${id}`;
         await fixture.waitForEvent((event) => event.event === 'input' && event.line === hint);
         await fixture.waitForEvent(
           (event) => event.event === 'submitted' && event.requestId === id
@@ -171,14 +171,13 @@ describe('session-aware durable routing', { concurrent: false }, () => {
             .events()
             .filter(
               (event) =>
-                event.event === 'input' && event.line?.includes(`tmt result ${id.slice(4, 12)}`)
+                event.event === 'input' && event.line === `▚ ✓ receiver · held reply · ${id}`
             );
           expect(inputs.filter((event) => event.pid === sender.pid)).toEqual([]);
           if (transition === 'rebound') {
             const hint = await fixture.waitForEvent(
               (event) =>
-                event.event === 'input' &&
-                event.line === `▚ ✓ receiver · held reply · tmt result ${id.slice(4, 12)}`
+                event.event === 'input' && event.line === `▚ ✓ receiver · held reply · ${id}`
             );
             expect(hint.pid).toBe(replacement.pid);
             expect(rows(fixture)[0]?.reply_state).toBe('sent');
@@ -230,7 +229,7 @@ describe('session-aware durable routing', { concurrent: false }, () => {
           expect(replied.code).toBe(0);
           expect(replied.json).toMatchObject({ status: 'submitted', requestId: id, notification });
           expect(rows(fixture)[0]).toMatchObject({ reply_state: notification });
-          const hint = `▚ ✓ receiver · question · tmt result ${id.slice(4, 12)}`;
+          const hint = `▚ ✓ receiver · question · ${id}`;
           if (hints > 0) {
             await fixture.waitForEvent((event) => event.event === 'input' && event.line === hint);
           } else {
@@ -282,9 +281,7 @@ describe('session-aware durable routing', { concurrent: false }, () => {
         expect((await fixture.runJsonCli(['result', id])).code).toBe(3);
         fixture.releaseReplyGate(id);
         await fixture.waitForEvent(
-          (event) =>
-            event.event === 'input' &&
-            event.line === `▚ ✓ receiver · late · tmt result ${id.slice(4, 12)}`
+          (event) => event.event === 'input' && event.line === `▚ ✓ receiver · late · ${id}`
         );
         await fixture.waitForEvent(
           (event) => event.event === 'submitted' && event.requestId === id
@@ -450,7 +447,7 @@ describe('session-aware durable routing', { concurrent: false }, () => {
           reply_state: 'sent',
           timeout_state: 'not_attempted',
         });
-        const hint = `▚ ✓ receiver · detached · tmt result ${id.slice(4, 12)}`;
+        const hint = `▚ ✓ receiver · detached · ${id}`;
         await fixture.waitForEvent((event) => event.event === 'input' && event.line === hint);
         expect(
           fixture.events().filter((event) => event.event === 'input' && event.line === hint)
@@ -501,7 +498,7 @@ describe('session-aware durable routing', { concurrent: false }, () => {
           { pane: recipient.pane }
         )
       );
-      const hint = `▚ ✓ offline · worker crash · tmt result ${id.slice(4, 12)}`;
+      const hint = `▚ ✓ offline · worker crash · ${id}`;
       await fixture.waitForEvent((event) => event.event === 'input' && event.line === hint);
       await fixture.waitFor(
         () => rows(fixture)[0]?.reply_state === 'sent',

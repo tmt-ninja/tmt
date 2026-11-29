@@ -268,12 +268,14 @@ async function emitInstalledHooks(
   }
 }
 
-// The durable response a reply hint points at, or undefined: a notice whose first
-// line ends in `tmt result <operand>` and whose request already has a stored final.
+// The durable response a reply hint points at, or undefined: a notice whose first line
+// ends in its request's correlation token and whose request already has a stored final.
+// A reply shown with its body ends in the full request ID; one without a body ends in
+// `tmt result <operand>` (#6985).
 function readHintResponse(content) {
-  // The result command ends the notice's first line; an inlined reply body follows it.
-  const hint = /\btmt result (\S+)$/.exec(content.split('\n')[0]);
-  if (!hint) return undefined;
+  const token = /(?:\btmt result (\S+)| · (req_[0-9a-f-]{36}))$/.exec(content.split('\n')[0]);
+  if (!token) return undefined;
+  const hint = [token[0], token[1] ?? token[2]];
   // The response is committed before the hint is sent, so the row exists by
   // the time the hint first reaches the provider. Read-only, no side effects.
   const database = new Database(process.env.MOCK_DB, { readonly: true });

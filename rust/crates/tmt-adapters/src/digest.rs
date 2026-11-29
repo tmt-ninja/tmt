@@ -17,7 +17,8 @@ use tmt_core::{
     },
     driver::{ActionResult, Driver, InterfacePresence, InterfaceStatus},
     request::{
-        RequestAttempt, RequestError, RequestPrompt, RequestRepository, RequestService, WakeState,
+        RequestAttempt, RequestError, RequestOrigin, RequestPrompt, RequestRepository,
+        RequestService, WakeState,
         digest::{
             DigestChecklist, DigestItem, DigestOpportunity, DigestProjection, DigestSource,
             DigestState,
@@ -188,6 +189,13 @@ fn sender(
         .transpose()?
         .flatten()
         .map(|identity| preview(&identity.name));
+    // A scheduled run has no sending identity: it is named by its job, never `unknown`.
+    let name = match name {
+        None if id.is_none() && attempt.origin == RequestOrigin::Automation => {
+            Some(automation_name(storage, &attempt.request_id)?)
+        }
+        name => name,
+    };
     let from_user = match id.as_deref() {
         Some(id) => RequestService::new(&mut *storage, wall_time_ms).identity_is_user(id)?,
         None => false,
@@ -196,6 +204,18 @@ fn sender(
         id,
         name,
         from_user,
+    })
+}
+
+/// `cron <title>`, `cron #<number>` for an untitled job, or `cron` once its run is gone.
+fn automation_name(
+    storage: &mut Storage,
+    request_id: &str,
+) -> Result<String, RequestError<StorageError>> {
+    Ok(match storage.job_for_request(request_id)? {
+        Some((_, Some(title))) => preview(&format!("cron {title}")),
+        Some((number, None)) => format!("cron #{number}"),
+        None => "cron".to_owned(),
     })
 }
 
@@ -666,7 +686,9 @@ pub fn flush(
 ) -> Result<Option<DigestState>, RequestError<StorageError>> {
     let views =
         RequestService::new(&mut *storage, wall_time_ms).digest_policies(&[identity.into()])?;
-    if views[0].held_count == 0 {
+    // Quiet replies never open a delivery: they wait for a batch something else opens
+    // or for the turn boundary a provider hook claims (#6985).
+    if views[0].held_count == 0 || !storage.digest_held_wakes(identity, wall_time_ms())? {
         return Ok(None);
     }
     let can_report_idle = storage

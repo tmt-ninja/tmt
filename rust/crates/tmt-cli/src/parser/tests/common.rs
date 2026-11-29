@@ -203,6 +203,7 @@ fn literal_option_words_remain_data_when_the_grammar_requires_values() {
             request_id: "request-1".into(),
             receipt: "receipt".into(),
             input: ContentInput::Inline("--json".into()),
+            quiet: false,
         }
     );
 }

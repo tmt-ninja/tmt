@@ -18,6 +18,11 @@ impl Storage {
         super::requests::digest_continuation_open(self.connection()?, identity)
     }
 
+    /// Whether anything held may open an idle delivery; quiet replies alone may not (#6985).
+    pub fn digest_held_wakes(&mut self, identity: &str, now: u64) -> Result<bool, StorageError> {
+        super::requests::digest_held_wakes(self.connection()?, identity, now)
+    }
+
     pub fn claim_digest_for_launch(
         &mut self,
         expected: &IdentityContextSnapshot,
