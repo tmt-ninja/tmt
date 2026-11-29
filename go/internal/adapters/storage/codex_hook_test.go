@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -84,9 +85,6 @@ func TestCodexHookPendingLifecycleFencesForegroundAdmission(t *testing.T) {
 	for _, mutate := range []func(*ports.CodexHookObservation){
 		func(o *ports.CodexHookObservation) { o.Kind = "" },
 		func(o *ports.CodexHookObservation) { o.Kind = core.CodexHookEnded }, // No pending start.
-		func(o *ports.CodexHookObservation) { o.Kind = core.CodexHookCleared },
-		func(o *ports.CodexHookObservation) { o.Kind = core.CodexHookCompacted },
-		func(o *ports.CodexHookObservation) { o.Kind = core.CodexHookForked },
 		func(o *ports.CodexHookObservation) { o.Kind = core.CodexHookTurnStarted },
 		func(o *ports.CodexHookObservation) { o.Kind = core.CodexHookTurnEnded },
 		func(o *ports.CodexHookObservation) { o.Kind = core.CodexHookContinuationEnded },
@@ -298,5 +296,114 @@ func assertCodexHookBinding(t *testing.T, binding *core.Binding, event ports.Cod
 		session.Runtime == nil || *session.Runtime != event.Runtime || session.LaunchOwner == nil || *session.LaunchOwner != event.Owner {
 		t.Fatalf("binding session = %+v, want %s/%s with owner %+v, runtime %+v, thread %q",
 			session, state, transition, event.Owner, event.Runtime, event.Session)
+	}
+}
+
+func TestCodexHookEmbeddedTransitionsFenceThreadChanges(t *testing.T) {
+	store, intent, event := codexHookFixture(t)
+	const original = `{"model":"saved-model",
+		"usage":{"tokens":150,"windowTokens":1000,"observedAtMs":2400},
+		"activity":{"session":"dbe69285-6405-4f2b-a643-755b742f5a8e","pid":602,"start":"codex-child","state":"working","turn":"turn","sinceMs":2300,"lastActivityMs":2400},
+		"consumption":{"value":{"inputTokens":3,"outputTokens":2,"cachedInputTokens":1,"epoch":"a0be3c52-44c8-44e5-922b-44a0201a9715","sequence":1,"observedAtMs":2400,"complete":true,"gap":false}}}`
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state,driver_state_version)
+		VALUES (?,'codex','codex','embedded',?,?,4)`, bindingOwnerID, event.Session, original)
+	createCodexHookIntent(t, store, intent)
+	admitted := admitCodexFixture(t, store, intent, event.Runtime)
+	if admitted == nil || admitted.Session.ProviderSessionID != nil {
+		t.Fatalf("unnamed launch = %+v", admitted)
+	}
+
+	event.Kind, event.ObservedAtMs, event.Model = core.CodexHookCompacted, 2850, ""
+	event.Expected = *admitted
+	drifted := event
+	drifted.Runtime.StartIdentity = "reused-child"
+	observeCodexFixture(t, store, drifted, false)
+	observeCodexFixture(t, store, event, true)
+	got := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	assertCodexHookBinding(t, got.PriorBinding, event, "running", "compacted")
+	prior := readDriverState(&core.ResumeDriverState{Version: 4, JSON: original})
+	if got.Selected == nil || got.Selected.State == nil || got.Selected.State.Version != 4 {
+		t.Fatalf("compacted driver state = %+v", got.Selected)
+	}
+	compacted := readDriverState(got.Selected.State)
+	if compacted == nil || compacted.model == nil || *compacted.model != "saved-model" ||
+		!reflect.DeepEqual(compacted.activity, prior.activity) || string(compacted.consumption) != string(prior.consumption) ||
+		strings.Contains(got.Selected.State.JSON, `"usage":`) {
+		t.Fatalf("compaction did not preserve turn and counters independently of context usage: %s", got.Selected.State.JSON)
+	}
+
+	event.Expected, event.ObservedAtMs = *got.PriorBinding, 2860
+	observeCodexFixture(t, store, event, true) // Compact the same named running thread.
+	other := event
+	other.Session, other.ObservedAtMs = "different-thread", 2870
+	observeCodexFixture(t, store, other, false)
+	other.Kind = core.CodexHookForked
+	observeCodexFixture(t, store, other, false)
+	other.Kind = core.CodexHookCleared
+	observeCodexFixture(t, store, other, true)
+	cleared := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	assertCodexHookBinding(t, cleared.PriorBinding, other, "running", "cleared")
+	if state := readDriverState(cleared.Selected.State); state == nil || state.consumption != nil {
+		t.Fatalf("clear retained the previous thread's consumption: %+v", state)
+	}
+
+	event.Expected, event.Kind, event.ObservedAtMs = *cleared.PriorBinding, core.CodexHookEnded, 2880
+	observeCodexFixture(t, store, event, false) // Stale end for the old thread.
+	event.Session = other.Session
+	observeCodexFixture(t, store, event, true)
+	ended := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	event.Expected, event.Kind, event.ObservedAtMs = *ended.PriorBinding, core.CodexHookCompacted, 2890
+	observeCodexFixture(t, store, event, false)
+	event.Kind, event.Session = core.CodexHookForked, "fork-after-end"
+	observeCodexFixture(t, store, event, true)
+	assertCodexHookBinding(t, resumeFixtureSnapshot(t, store, bindingOwnerID).PriorBinding, event, "running", "forked")
+}
+
+func TestCodexHookEmbeddedTransitionsAdmitExactProvisionalKey(t *testing.T) {
+	for _, kind := range []core.CodexHookKind{core.CodexHookCleared, core.CodexHookCompacted, core.CodexHookForked} {
+		t.Run(string(kind), func(t *testing.T) {
+			store, intent, event := codexHookFixture(t)
+			createCodexHookIntent(t, store, intent)
+			event.Kind = kind
+			observeCodexFixture(t, store, event, true)
+			before := roomFixtureCursor(t, store)
+			observeCodexFixture(t, store, event, true)
+			if roomFixtureCursor(t, store) != before {
+				t.Fatal("exact replay changed the staged observation")
+			}
+			drifted := event
+			drifted.Session = "unverified-thread"
+			observeCodexFixture(t, store, drifted, false)
+			admitted := admitCodexFixture(t, store, intent, event.Runtime)
+			assertCodexHookBinding(t, admitted, event, "running", string(kind))
+		})
+	}
+}
+
+func TestCodexCompactionFitsBoundedDriverState(t *testing.T) {
+	event := ports.CodexHookObservation{
+		Session: codexFixtureThread, Runtime: core.ProcessIncarnation{PID: 602, StartIdentity: "codex-child"},
+	}
+	// Inflate optional evidence to exercise the serialized byte budget.
+	// Startup suppression and model observation yield before the counters.
+	document := map[string]json.RawMessage{
+		"model":    json.RawMessage(`"model"`),
+		"observed": json.RawMessage(`{"model":"new","observedAtMs":2600}`),
+	}
+	base := `{"value":{"inputTokens":3,"outputTokens":2,"cachedInputTokens":1,"complete":true,"gap":false}}`
+	previous := &decodedDriverState{
+		consumption: []byte(strings.Replace(base, `"gap":false`, `"gap":false,"rateLimits":{"windows":["`+strings.Repeat("x", 3870)+`"]}`, 1)),
+	}
+	got, version, err := codexCompactedDocument(document, previous, event)
+	if err != nil || version != 5 || len(got) > 4096 || !strings.Contains(got, `"rateLimits":`) ||
+		strings.Contains(got, `"noStartupIdle":`) {
+		t.Fatalf("bounded compaction version=%d size=%d error=%v", version, len(got), err)
+	}
+	previous.consumption = []byte(strings.Replace(base, `"gap":false`, `"gap":false,"rateLimits":{"windows":["`+strings.Repeat("x", 4080)+`"]}`, 1))
+	got, version, err = codexCompactedDocument(document, previous, event)
+	if err != nil || version != 4 || len(got) > 4096 || !strings.Contains(got, `"inputTokens":3`) ||
+		strings.Contains(got, `"rateLimits":`) || strings.Contains(got, `"observed":`) {
+		t.Fatalf("bounded compaction fallback version=%d size=%d error=%v", version, len(got), err)
 	}
 }

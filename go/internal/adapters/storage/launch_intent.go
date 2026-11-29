@@ -249,7 +249,7 @@ func matchesPendingLaunch(stored storedLaunchIntent, runtime core.ProcessIncarna
 		stored.observedAt != nil && *stored.observedAt >= stored.starts && *stored.observedAt < stored.expires &&
 		stored.transition != nil && (*stored.transition == core.LaunchTransitionStarted ||
 		*stored.transition == core.LaunchTransitionResumed ||
-		stored.driver == core.DriverCodex && *stored.transition == launchTransitionEnded)
+		stored.driver == core.DriverCodex && embeddedCodexLifecycle(core.CodexHookKind(*stored.transition)))
 }
 
 // Remember the admitted session while retaining a previous driver independently.

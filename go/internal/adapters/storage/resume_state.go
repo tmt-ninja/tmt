@@ -34,8 +34,9 @@ func resumeStateModel(session *core.ResumeSession) *string {
 }
 
 type decodedDriverState struct {
-	model    *string
-	activity *launchActivity
+	model       *string
+	activity    *launchActivity
+	consumption jsontext.Value
 }
 
 func readDriverState(state *core.ResumeDriverState) *decodedDriverState {
@@ -105,6 +106,7 @@ func readDriverState(state *core.ResumeDriverState) *decodedDriverState {
 		suppressed && !validResumeStartupSuppression(document.NoStartupIdle) {
 		return nil
 	}
+	result.consumption = document.Consumption
 	return &result
 }
 

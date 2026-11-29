@@ -72,7 +72,7 @@ type LaunchActivityObservation struct {
 }
 
 // CodexHookObservation carries external proof of the exact launch owner and
-// runtime. Only embedded Started, Resumed and Ended are admitted in GO2-09.
+// runtime. Embedded session lifecycle events are admitted in GO2-09.
 // A false observation leaves storage unchanged; errors retain their cause.
 type CodexHookObservation struct {
 	Expected             core.Binding

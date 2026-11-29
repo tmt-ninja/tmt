@@ -320,8 +320,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     early provider end through foreground admission. Go covers these paths in
     `TestCodexHookPendingLifecycleFencesForegroundAdmission` and
     `TestCodexHookEarlyEndAdmitsUnknownAndKeepsTheThread`.
-  - Shared-channel events, clear/compact/fork, and correlated turn and
-    continuation writes remain open.
+  - Native `drivers/codex.rs::an_embedded_compact_names_a_running_launch_owned_unnamed_key`
+    and `a_fork_names_only_an_unnamed_launch_and_never_replaces_a_named_key`
+    map to the embedded transition assertions in
+    `TestCodexHookEmbeddedTransitionsFenceThreadChanges`. Compaction keeps
+    the turn and usage counters while dropping stale context usage.
+  - Shared-channel events and correlated turn and continuation writes remain open.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 

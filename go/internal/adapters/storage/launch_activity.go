@@ -227,14 +227,24 @@ func storeLaunchActivity(document map[string]json.RawMessage, field string, vers
 		return "", 0, err
 	}
 	document[field] = encoded
-	encoded, err = json.Marshal(document)
+	result, err := encodeDriverState(document)
 	if err != nil {
 		return "", 0, err
 	}
-	if len(encoded) > 4096 {
-		return "", 0, errors.New("launch activity exceeds the driver state limit")
+	return result, version, nil
+}
+
+var errOversizedDriverState = errors.New("launch activity exceeds the driver state limit")
+
+func encodeDriverState(document map[string]json.RawMessage) (string, error) {
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		return "", err
 	}
-	return string(encoded), version, nil
+	if len(encoded) > 4096 {
+		return "", errOversizedDriverState
+	}
+	return string(encoded), nil
 }
 
 func loadActivityDocument(raw *string, version *uint16) (map[string]json.RawMessage, *launchActivity, bool) {

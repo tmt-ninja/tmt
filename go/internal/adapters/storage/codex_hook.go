@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -10,9 +11,9 @@ import (
 const launchTransitionEnded core.LaunchTransition = "ended"
 
 func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, error) {
-	// NOT PORTED (#6938, GO1-39): Shared, clear/compact/fork, turn and continuation callbacks.
+	// NOT PORTED (#6938, GO1-39): Shared, turn and continuation callbacks.
 	if event.Mode != core.ResumeRuntimeEmbedded ||
-		(event.Kind != core.CodexHookStarted && event.Kind != core.CodexHookResumed && event.Kind != core.CodexHookEnded) ||
+		!embeddedCodexLifecycle(event.Kind) ||
 		!safeTime(event.ObservedAtMs) || !safeTime(event.Owner.PID) || !validStart(event.Owner.StartIdentity) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) || !validStart(event.Session) {
 		return false, nil
@@ -55,6 +56,16 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 		return r.observePendingCodexHook(event, *launch)
 	}
 	return r.observeAdmittedCodexHook(event, *launch)
+}
+
+func embeddedCodexLifecycle(kind core.CodexHookKind) bool {
+	switch kind {
+	case core.CodexHookStarted, core.CodexHookResumed, core.CodexHookCleared,
+		core.CodexHookCompacted, core.CodexHookForked, core.CodexHookEnded:
+		return true
+	default:
+		return false
+	}
 }
 
 func (r bindingRows) observePendingCodexHook(event ports.CodexHookObservation, launch storedLaunchIntent) (bool, error) {
@@ -103,8 +114,16 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 		err = r.closeCodexHookCapture(binding.ID, event.ObservedAtMs)
 		return err == nil, err
 	}
-	if (session.RuntimeState != "running" && !turnover) ||
-		(!turnover && session.ProviderSessionID != nil && !sameThread && event.Kind != core.CodexHookResumed) {
+	if session.RuntimeState != "running" && !turnover {
+		return false, nil
+	}
+	// Compaction refreshes the current conversation and cannot reopen an ended
+	// one. Clear and explicit resume may turn over a named live conversation.
+	if turnover && event.Kind == core.CodexHookCompacted {
+		return false, nil
+	}
+	if !turnover && session.ProviderSessionID != nil && !sameThread &&
+		event.Kind != core.CodexHookCleared && event.Kind != core.CodexHookResumed {
 		return false, nil
 	}
 
@@ -177,9 +196,91 @@ func (r bindingRows) codexStartDocument(event ports.CodexHookObservation) (strin
 		}
 		document["model"] = encoded
 	}
+	if event.Kind == core.CodexHookCompacted && previous != nil {
+		return codexCompactedDocument(document, previous, event)
+	}
 	if previous != nil && previous.activity != nil &&
 		previous.activity.PID == event.Runtime.PID && previous.activity.Start == event.Runtime.StartIdentity {
 		return activityDocument(document, *previous.activity)
 	}
 	return suppressStartupIdle(document, event.Session, event.Runtime)
+}
+
+// Compaction leaves the source counters and turn evidence intact. Version
+// selection and optional-field trimming follow native driver_state::Document.
+func codexCompactedDocument(document map[string]json.RawMessage, previous *decodedDriverState, event ports.CodexHookObservation) (string, uint16, error) {
+	if previous.activity != nil {
+		activity, err := json.Marshal(previous.activity)
+		if err != nil {
+			return "", 0, err
+		}
+		document["activity"] = activity
+	}
+	if previous.consumption != nil {
+		document["consumption"] = json.RawMessage(previous.consumption)
+	}
+	if previous.activity == nil || previous.activity.PID != event.Runtime.PID ||
+		previous.activity.Start != event.Runtime.StartIdentity {
+		encoded, version, err := suppressStartupIdle(document, event.Session, event.Runtime)
+		if !errors.Is(err, errOversizedDriverState) {
+			return encoded, version, err
+		}
+		delete(document, "noStartupIdle")
+	}
+	if document["observed"] != nil {
+		encoded, err := encodeDriverState(document)
+		if !errors.Is(err, errOversizedDriverState) {
+			return encoded, 5, err
+		}
+		delete(document, "observed")
+	}
+	if document["consumption"] != nil {
+		encoded, err := fitCompactionConsumption(document)
+		if !errors.Is(err, errOversizedDriverState) {
+			return encoded, 4, err
+		}
+		delete(document, "consumption")
+	}
+	version := uint16(1)
+	if document["activity"] != nil {
+		version = 3
+	}
+	encoded, err := encodeDriverState(document)
+	return encoded, version, err
+}
+
+func fitCompactionConsumption(document map[string]json.RawMessage) (string, error) {
+	encoded, err := encodeDriverState(document)
+	if !errors.Is(err, errOversizedDriverState) {
+		return encoded, err
+	}
+	var consumption, value map[string]json.RawMessage
+	if err := json.Unmarshal(document["consumption"], &consumption); err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal(consumption["value"], &value); err != nil {
+		return "", err
+	}
+	for _, optional := range [][]string{
+		{"credits", "serviceTier"}, {"rateLimits"}, {"deltaByModel", "modelId"}, {"cacheWriteTokens"},
+	} {
+		for _, field := range optional {
+			delete(value, field)
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return "", err
+		}
+		consumption["value"] = raw
+		raw, err = json.Marshal(consumption)
+		if err != nil {
+			return "", err
+		}
+		document["consumption"] = raw
+		encoded, err = encodeDriverState(document)
+		if !errors.Is(err, errOversizedDriverState) {
+			return encoded, err
+		}
+	}
+	return "", errOversizedDriverState
 }
