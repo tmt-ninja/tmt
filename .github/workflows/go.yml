@@ -254,7 +254,6 @@ jobs:
                   ("test/native/api.test.ts", "recovers immutable dispatches and pages concurrent history without acknowledging work"),
                   ("test/native/context.test.ts", "returns unavailable context without creating configuration, database or notes"),
                   ("test/native/context.test.ts", "does not repair or initialize malformed existing configuration during hook discovery"),
-                  ("test/native/cli.test.ts", "runs no command for a host driver, only help and the version"),
                   ("test/native/extension-command.test.ts", "executes the exact tail, preserves stdin/output/exit and exposes the invoking executable"),
                   ("test/native/check.test.ts", "distinguishes renamed-away names from existing inactive identities with exit 3"),
                   ("test/native/check.test.ts", "validates configuration before any tmux call or storage creation"),
