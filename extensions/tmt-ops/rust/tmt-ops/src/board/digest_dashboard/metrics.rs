@@ -154,6 +154,7 @@ pub(super) fn held(app: &App, ids: &[&str]) -> Option<u64> {
         total.checked_add(status.members.get(*id)?.held_count?)
     })
 }
+#[cfg(test)]
 pub(super) fn mode(app: &App, id: Option<&str>) -> String {
     let Some(id) = id else { return "—".into() };
     let Some((status, false)) = app.labels.digest() else {
@@ -168,6 +169,7 @@ pub(super) fn mode(app: &App, id: Option<&str>) -> String {
             crate::labels::digest::Mode::Interval => format!("timed {}", member.setting_value),
         })
 }
+#[cfg(test)]
 pub(super) fn name(app: &App, id: Option<&str>) -> String {
     id.map_or("unknown".into(), |id| {
         app.workspace_snapshot()

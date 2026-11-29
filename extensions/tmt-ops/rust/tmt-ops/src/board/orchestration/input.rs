@@ -7,12 +7,14 @@ use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 #[derive(Clone, Copy, Debug)]
 pub(in crate::board) enum Control {
     Range(u8),
+    #[cfg(test)]
     Member(usize),
     Plan(usize),
     Plans,
     PreviousTime,
     NextTime,
     /// A timeline cell: the start of the first interval inside it.
+    #[cfg(test)]
     At(u64),
     Now,
     /// A matrix cell: sender row, recipient column.
@@ -46,6 +48,7 @@ pub(in crate::board) enum Control {
     /// Turn the selected plan on or off, after Core's preview.
     PlanToggle,
     /// Show only the selected plan's members, or all members again.
+    #[cfg(test)]
     PlanOnly,
     /// Say which command edits the selected plan.
     PlanEdit,
@@ -282,6 +285,7 @@ impl App {
             | Control::PlanEdit
             | Control::JobOpen => {}
             Control::Why => {}
+            #[cfg(test)]
             Control::PlanOnly => {
                 if state.plans {
                     if state.plan_selection.is_none() {
@@ -381,6 +385,7 @@ impl App {
             Control::Range(days) => state.range(days),
             Control::Plans => state.plans = !state.plans,
             Control::Now => state.now(crate::status::now_ms()),
+            #[cfg(test)]
             Control::Member(index) => {
                 state.selected = state
                     .snapshot()
@@ -397,6 +402,7 @@ impl App {
             Control::PreviousTime | Control::NextTime => {
                 state.step(matches!(control, Control::NextTime));
             }
+            #[cfg(test)]
             Control::At(at) => state.at(at),
         }
         self.invalidate_frame_geometry();
@@ -453,7 +459,7 @@ impl App {
         let effect = super::why::read(&why, None);
         self.orchestration.why = Some(std::cell::RefCell::new(why));
         self.invalidate_frame_geometry();
-        return effect;
+        effect
     }
     /// Enter on the selected job opens its full stored message.
     fn orchestration_job_message(&self) -> Effect {

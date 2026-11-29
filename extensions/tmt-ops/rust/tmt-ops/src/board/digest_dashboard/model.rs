@@ -1,4 +1,6 @@
-use crate::labels::{Supplied, digest::SettingSource};
+use crate::labels::Supplied;
+#[cfg(test)]
+use crate::labels::digest::SettingSource;
 use tmt_cli_style::mark::Mark;
 
 pub(in crate::board) fn held_text(
@@ -74,6 +76,7 @@ pub(super) fn tick_notice(supplied: &Supplied) -> Option<String> {
 }
 
 /// Supplier labels own wording and actions; truncation never invents a status.
+#[cfg(test)]
 pub(in crate::board) fn labels(
     supplied: &Supplied,
     id: &str,
@@ -93,6 +96,7 @@ pub(in crate::board) fn labels(
 
 /// A member's delivery as the supplier holds it now: mode and who set it, held messages and the
 /// supplier's own clocks. `name` turns an identity into its roster name.
+#[cfg(test)]
 pub(in crate::board) fn delivery(
     supplied: &Supplied,
     id: &str,

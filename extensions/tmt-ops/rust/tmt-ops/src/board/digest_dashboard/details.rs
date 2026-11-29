@@ -90,6 +90,7 @@ impl Panel {
 
 /// The selected row and the identities it stands for.
 struct Selection<'a> {
+    #[cfg(test)]
     all: bool,
     ids: Vec<&'a str>,
     id: Option<&'a str>,
@@ -104,6 +105,7 @@ fn selection<'a>(
         .iter()
         .find(|row| Some(&row.target) == app.workspace.selected.as_ref());
     Selection {
+        #[cfg(test)]
         all: selected.is_some_and(|row| metrics::id(row).is_none()),
         ids: selected.map_or_else(Vec::new, |row| metrics::identities(row, rows)),
         id: row.and_then(|row| row["id"].as_str()),

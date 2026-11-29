@@ -178,6 +178,7 @@ impl State {
         }
     }
     /// The plan `⏎` filters the members by, while Core still lists it.
+    #[cfg(test)]
     pub fn only_plan_row(&self) -> Option<&model::PlanRow> {
         let id = self.only_plan.as_ref()?;
         self.snapshot()?.plan_rows.iter().find(|p| &p.id == id)
@@ -230,6 +231,7 @@ impl State {
             .is_some_and(|pair| pair.held)
     }
 
+    #[cfg(test)]
     pub fn cell_actions(&self) -> (bool, bool) {
         let Some(snapshot) = self.snapshot().filter(|_| !self.plans) else {
             return (false, false);
@@ -404,6 +406,7 @@ impl State {
         }
     }
     /// The person chose a time: a pending edge step no longer decides where the view lands.
+    #[cfg(test)]
     pub fn at(&mut self, at: u64) {
         self.edge = None;
         self.note = None;

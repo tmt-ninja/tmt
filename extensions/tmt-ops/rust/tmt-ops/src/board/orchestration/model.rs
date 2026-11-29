@@ -411,6 +411,7 @@ impl Route {
 #[derive(Clone, Debug)]
 pub(in crate::board) struct TalkPair {
     pub ids: (String, String),
+    #[cfg(test)]
     pub names: (String, String),
     pub count: u64,
     pub limit: Option<u64>,
@@ -426,12 +427,14 @@ impl TalkPair {
             return None;
         };
         let name = |m: &Value| m["name"].as_str().map(str::to_owned);
+        let _names = (name(first)?, name(second)?);
         Some(Self {
             ids: (
                 first["identityId"].as_str()?.to_owned(),
                 second["identityId"].as_str()?.to_owned(),
             ),
-            names: (name(first)?, name(second)?),
+            #[cfg(test)]
+            names: _names,
             count: v["count"].as_u64()?,
             limit: match &v["limit"] {
                 Value::Null => None,
@@ -473,9 +476,11 @@ impl Sending {
 /// Where the parts of a day start in the 7-day strip, as local hours: night from midnight, day from
 /// 08:00, evening from 16:00. The approved wireframe's `tmt orch --range 7d` output counts plans per
 /// "night · day · evening"; its figures fit these thirds.
+#[cfg(test)]
 const DAY_PARTS: [i8; 2] = [8, 16];
 /// One cell of the timeline strip: a span of the read range and how many plans are in effect in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub(in crate::board) struct StripCell {
     pub start_ms: u64,
     pub end_ms: u64,
@@ -488,6 +493,7 @@ pub(in crate::board) struct StripCell {
 }
 /// The timeline strip of the read range, laid out on the worker: cells, axis ticks and labels.
 #[derive(Clone, Debug, Default)]
+#[cfg(test)]
 pub(in crate::board) struct Strip {
     pub axis: &'static str,
     pub row: &'static str,
@@ -496,6 +502,7 @@ pub(in crate::board) struct Strip {
     /// One cell per Core interval (1 day): a base-only span is dotted across its width.
     pub spans: bool,
 }
+#[cfg(test)]
 impl Strip {
     fn new(document: &Overview, zone: &jiff::tz::TimeZone) -> Result<Self, String> {
         let fail = |_| "Orchestration time cannot be displayed.".to_owned();
@@ -622,6 +629,7 @@ pub(in crate::board) struct Snapshot {
     pub short: BTreeMap<u64, String>,
     /// Clock time alone on the selected time's day, weekday and clock time on any other.
     pub clock: BTreeMap<u64, String>,
+    #[cfg(test)]
     pub strip: Strip,
     pub writes: bool,
     /// Core's jobs, evaluated now, ordered by next run; paused, then ownerless, last.
@@ -647,10 +655,12 @@ pub(in crate::board) struct PlanRow {
     /// `everyone`, the named members, or the pattern, as the targets say.
     pub who: String,
     /// Whether a target is a pattern or everyone: who it is depends on current names.
+    #[cfg(test)]
     pub open: bool,
     pub when: String,
     pub sets: String,
     /// The fields the plan neither sets nor implies through a state.
+    #[cfg(test)]
     pub leaves: Vec<&'static str>,
 }
 impl PlanRow {
@@ -691,7 +701,9 @@ impl PlanRow {
                 if overrides == 1 { "" } else { "s" }
             ));
         }
+        #[cfg(test)]
         let state = fields.get("state").is_some();
+        #[cfg(test)]
         let leaves = PLAN_FIELDS
             .iter()
             .filter(|(key, _)| {
@@ -709,6 +721,7 @@ impl PlanRow {
             } else {
                 who.join(", ")
             },
+            #[cfg(test)]
             open,
             when: schedule_text(&plan["schedule"], zone),
             sets: if sets.is_empty() {
@@ -716,6 +729,7 @@ impl PlanRow {
             } else {
                 sets.join(" · ")
             },
+            #[cfg(test)]
             leaves,
         }
     }
@@ -893,6 +907,7 @@ impl Snapshot {
                 .map(|t| t.to_zoned(zone.clone()))
                 .map_err(|_| "Orchestration time cannot be displayed.".to_owned())
         };
+        #[cfg(test)]
         let strip = Strip::new(&document, &zone)?;
         let day = zoned(document.at_ms)?.date();
         let mut times = BTreeMap::new();
@@ -921,6 +936,7 @@ impl Snapshot {
             times,
             short,
             clock,
+            #[cfg(test)]
             strip,
             writes,
             jobs,
@@ -935,6 +951,7 @@ impl Snapshot {
             .collect()
     }
     /// The plan's span around the selected time, and its next start after it, in the read range.
+    #[cfg(test)]
     pub fn plan_now_next(&self, id: &str) -> (Option<u64>, Option<u64>) {
         let at = self.document.at_ms;
         let mut spans: Vec<&Interval> = self

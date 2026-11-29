@@ -422,6 +422,10 @@ fn status_row(frame: &mut Frame, app: &App, area: Rect) {
     }
     let usage = match app.usage_report.view_for(app.digest_range()) {
         View::Loading => "Usage loading…",
+        View::Failed(reason) if !reason.is_empty() => {
+            parts.push((format!("Usage unavailable · {reason}"), Role::Muted, None));
+            ""
+        }
         View::Failed(_) => "Usage unavailable",
         View::Report(_) if app.usage_report.refresh_error(app.digest_range()).is_some() => {
             "Usage stale · refresh failed"

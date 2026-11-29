@@ -1,15 +1,19 @@
 //! Held Orchestration facts through the shared rule, key/value, empty-state and row styles.
+#[cfg(test)]
+use super::model::{Receiving, RouteSource, Verdict};
 use super::{
     super::app::App,
     input::Control,
-    model::{Member, Receiving, RouteSource, Snapshot, Source, Verdict},
+    model::{Member, Snapshot, Source},
 };
 use crate::cron_service::rows::{JobRow, JobState};
+#[cfg(test)]
 use crate::{action::OpsUiAction as Ui, look::Look};
+#[cfg(test)]
+use ratatui::style::{Modifier, Style};
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Modifier, Style},
     text::{Line, Span},
 };
 use tmt_cli_style::{
@@ -41,6 +45,7 @@ fn line(area: Rect, y: u16) -> Rect {
     Rect::new(area.x, y, area.width, u16::from(y < area.bottom()))
 }
 /// A member state as its mark, word and role: the one place these colours are chosen.
+#[cfg(test)]
 fn state_mark(state: &str) -> (&'static str, &'static str, Role) {
     match state {
         "awake" => ("●", "Awake", Role::Working),
@@ -51,6 +56,7 @@ fn state_mark(state: &str) -> (&'static str, &'static str, Role) {
 }
 /// The selected matrix cell: the conversation tint (reverse without colours) under the cell's own
 /// foreground, bold, so it stands out of its selected row in every look.
+#[cfg(test)]
 fn crosshair(look: Look, value: Style) -> Style {
     let style = look.conversation().add_modifier(Modifier::BOLD);
     match value.fg {
@@ -684,6 +690,7 @@ fn failed(frame: &mut Frame, app: &App, area: Rect, message: &str) {
 }
 /// The tab's one header line: where and when on the left, the bound controls on the right. When
 /// both do not fit, the status uses its short words, then the controls give way.
+#[cfg(test)]
 fn header(frame: &mut Frame, app: &App, area: Rect) {
     let controls = if app.orchestration.snapshot().is_some() {
         controls(app)
@@ -762,6 +769,7 @@ fn header(frame: &mut Frame, app: &App, area: Rect) {
         x += wide;
     }
 }
+#[cfg(test)]
 fn status(app: &App, short: bool) -> Vec<Span<'static>> {
     let state = &app.orchestration;
     let look = app.look();
@@ -837,11 +845,13 @@ fn status(app: &App, short: bool) -> Vec<Span<'static>> {
     status
 }
 /// The label column of the timeline strip.
+#[cfg(test)]
 const STRIP_LABEL: u16 = 15;
 /// The timeline strip: the range's axis, the plans in effect per cell, and the selected time with
 /// the earlier and later controls. Cells are laid out by their instants, so every range and day
 /// length lands on the same columns as its axis; a column covering several cells shows the
 /// highest count.
+#[cfg(test)]
 fn timeline(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
     let state = &app.orchestration;
     let look = app.look();
@@ -1052,6 +1062,7 @@ fn timeline(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
     }
 }
 /// Range, plans and now as keycap controls, from the keys bound now; an unbound one keeps no cap.
+#[cfg(test)]
 fn controls(app: &App) -> Vec<(Option<Control>, Vec<Span<'static>>)> {
     let state = &app.orchestration;
     let look = app.look();
@@ -1103,6 +1114,7 @@ fn controls(app: &App) -> Vec<(Option<Control>, Vec<Span<'static>>)> {
     }
     row
 }
+#[cfg(test)]
 fn plans(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
     let state = &app.orchestration;
     let look = app.look();
@@ -1230,6 +1242,7 @@ fn plans(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
         hint(frame, y, below, MoreDirection::Down);
     }
 }
+#[cfg(test)]
 fn table(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
     let state = &app.orchestration;
     let look = app.look();
@@ -1300,6 +1313,7 @@ fn table(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
     }
 }
 /// Why no member row shows: the plan filter names its plan and when, else the query matched none.
+#[cfg(test)]
 fn no_members(app: &App, snapshot: &Snapshot) -> String {
     match app.orchestration.only_plan_row() {
         Some(plan) => format!(
@@ -1327,6 +1341,7 @@ fn sending_word(value: &str) -> &str {
 }
 /// One matrix result, independent of its presentation and selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(test)]
 enum RouteTile {
     SelfCell,
     Unknown,
@@ -1336,6 +1351,7 @@ enum RouteTile {
     Blocked,
     NeedsPerson,
 }
+#[cfg(test)]
 impl RouteTile {
     fn appearance(self) -> (&'static str, Role) {
         match self {
@@ -1350,6 +1366,7 @@ impl RouteTile {
     }
 }
 
+#[cfg(test)]
 fn tile_style(look: Look, tile: RouteTile, selected: bool) -> Style {
     let (_, role) = tile.appearance();
     let value = tmt_cli_style::theme::screen::matrix_tile(&look.theme, role, look.depth);
@@ -1360,6 +1377,7 @@ fn tile_style(look: Look, tile: RouteTile, selected: bool) -> Style {
     }
 }
 
+#[cfg(test)]
 fn route_tile(
     same: bool,
     verdict: Option<&Verdict>,
@@ -1385,11 +1403,13 @@ fn route_tile(
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
+#[cfg(test)]
 struct Reach {
     reachable: usize,
     known: usize,
     partial: bool,
 }
+#[cfg(test)]
 impl Reach {
     fn role(&self) -> Role {
         if self.known == 0 {
@@ -1403,6 +1423,7 @@ impl Reach {
         }
     }
 }
+#[cfg(test)]
 fn reach(tiles: impl IntoIterator<Item = RouteTile>) -> Reach {
     let mut out = Reach::default();
     for tile in tiles {
@@ -1420,6 +1441,7 @@ fn reach(tiles: impl IntoIterator<Item = RouteTile>) -> Reach {
 }
 
 /// Keep the date context for distant or unrecognized times; a nearby weekday can be omitted.
+#[cfg(test)]
 pub(super) fn compact_route_end(clock: String, at_ms: u64, end_ms: u64) -> String {
     const DAY_MS: u64 = 24 * 60 * 60 * 1000;
     if end_ms >= at_ms
@@ -1442,9 +1464,11 @@ pub(super) fn compact_route_end(clock: String, at_ms: u64, end_ms: u64) -> Strin
 }
 
 /// The widest a matrix name column grows, in cells.
+#[cfg(test)]
 const NAME_CAP: usize = 13;
 /// Labels no wider than `width` that never show two different names as the same text: a long
 /// name keeps both ends, then its tail, then its position.
+#[cfg(test)]
 fn distinct_labels(names: &[&str], width: usize) -> Vec<String> {
     let cut = |name: &str, truncate| {
         grid::fit(&safe(name), width, Align::Left, truncate)
@@ -1507,6 +1531,7 @@ fn distinct_labels(names: &[&str], width: usize) -> Vec<String> {
 /// crosshair and its recipient a bold name. Every cell is Core's verdict (`✕` blocked, `◆` needs a
 /// person) or, when allowed, the recipient's receiving. Nothing is inferred here. Returns the
 /// section rule's note (how many senders and recipients lie outside the view) and the rows used.
+#[cfg(test)]
 fn matrix(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) -> (String, u16) {
     let state = &app.orchestration;
     let look = app.look();
@@ -1778,6 +1803,7 @@ fn matrix(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) -> (Str
 /// whether a blank row parts them. Everything fits: each gets its content and a blank row parts
 /// them. Otherwise nothing is parted, the focused section takes its rows first, up to its content,
 /// and the others keep their rule, column names and one row before sharing what is left in order.
+#[cfg(test)]
 fn section_rows(full: [u16; 3], focus: super::Section, height: u16) -> ([u16; 3], u16) {
     let gaps = full[1..].iter().filter(|rows| **rows > 0).count() as u16;
     if full.iter().sum::<u16>() + gaps <= height {
@@ -1802,6 +1828,7 @@ fn section_rows(full: [u16; 3], focus: super::Section, height: u16) -> ([u16; 3]
     (sizes, 0)
 }
 /// Talks this hour: one row per pair Core counts, its limit, last message and whether it is held.
+#[cfg(test)]
 fn talk_rows(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
     let look = app.look();
     let Some(pairs) = &snapshot.sending.talks else {
@@ -1940,6 +1967,7 @@ fn talk_rows(frame: &mut Frame, app: &App, snapshot: &Snapshot, area: Rect) {
     }
 }
 /// `1 pair`, `2 pairs`: a count with its noun in the right number.
+#[cfg(test)]
 fn count(n: impl std::fmt::Display, one: &str) -> String {
     let n = n.to_string();
     if n == "1" {
@@ -1949,6 +1977,7 @@ fn count(n: impl std::fmt::Display, one: &str) -> String {
     }
 }
 /// The bottom line of the left column: what the tab counts.
+#[cfg(test)]
 fn totals_line(snapshot: &Snapshot) -> String {
     let mut parts = vec![
         count(snapshot.document.members.len(), "member"),
@@ -2227,11 +2256,13 @@ fn window(len: usize, room: usize, selected: Option<usize>) -> (usize, usize, us
 }
 /// The inspector: the selected route, then the selected member, one key/value line per field with
 /// where it comes from. Lines that do not fit end in a count of what is below.
+#[cfg(test)]
 fn inspector(frame: &mut Frame, app: &App, snapshot: Option<&Snapshot>, area: Rect) {
     place(frame, app, inspector_lines(app, snapshot, area.width), area);
 }
 /// What the inspector shows, as lines: the selected plan or job when one is focused, else the
 /// selected route and member.
+#[cfg(test)]
 fn inspector_lines(app: &App, snapshot: Option<&Snapshot>, width: u16) -> Vec<InspectorLine> {
     let look = app.look();
     let member = snapshot.and_then(|snapshot| {
@@ -2521,6 +2552,7 @@ fn inspector_lines(app: &App, snapshot: Option<&Snapshot>, width: u16) -> Vec<In
     lines
 }
 /// How many rows `lines` take, with two Row lines side by side when `two`.
+#[cfg(test)]
 fn stacked_height(lines: &[InspectorLine], two: bool) -> u16 {
     let mut rows = 0u16;
     let mut index = 0;
@@ -2540,6 +2572,7 @@ fn stacked_height(lines: &[InspectorLine], two: bool) -> u16 {
 }
 /// The stacked inspector under the first section: as `place`, with consecutive key/value rows
 /// two to a line when `two` (90 columns and wider).
+#[cfg(test)]
 fn place_columns(frame: &mut Frame, app: &App, lines: Vec<InspectorLine>, area: Rect, two: bool) {
     let lines = fit_runs(lines, area.height, two);
     if !two {
@@ -2595,6 +2628,7 @@ fn place_columns(frame: &mut Frame, app: &App, lines: Vec<InspectorLine>, area: 
     }
 }
 /// The inspector lines from the top of `area`; what does not fit ends in a count of what is below.
+#[cfg(test)]
 fn place(frame: &mut Frame, app: &App, lines: Vec<InspectorLine>, area: Rect) {
     let lines = fit_runs(lines, area.height, false);
     let rows = usize::from(area.height);
@@ -2621,6 +2655,7 @@ fn place(frame: &mut Frame, app: &App, lines: Vec<InspectorLine>, area: Rect) {
 }
 /// The selected job: its schedule and next run, what holds it, its last run and message, then
 /// what it offers. A job made with `tmt orch job` is read-only here.
+#[cfg(test)]
 fn job_lines(app: &App, snapshot: &Snapshot, job: &JobRow, width: u16) -> Vec<InspectorLine> {
     let look = app.look();
     let (_, mark, role) = job_state(snapshot, job);
@@ -2737,6 +2772,7 @@ fn job_lines(app: &App, snapshot: &Snapshot, job: &JobRow, width: u16) -> Vec<In
 }
 /// The selected plan: when, for whom, what it sets and leaves, whether it is in effect now, its
 /// next start in the read range, its keys, and the members it applies to at the selected time.
+#[cfg(test)]
 fn plan_lines(app: &App, snapshot: &Snapshot, plan: &super::model::PlanRow) -> Vec<InspectorLine> {
     let look = app.look();
     let at = snapshot.document.at_ms;
@@ -2896,6 +2932,7 @@ fn plan_lines(app: &App, snapshot: &Snapshot, plan: &super::model::PlanRow) -> V
     lines
 }
 /// One inspector line before it is placed.
+#[cfg(test)]
 enum InspectorLine {
     Rule(String, Line<'static>),
     Row(&'static str, String, Role, Option<String>),
@@ -2911,6 +2948,7 @@ enum InspectorLine {
 }
 
 /// The runs as one line, the newest with a count of the rest.
+#[cfg(test)]
 fn one_line_runs(mut lines: Vec<InspectorLine>) -> Vec<InspectorLine> {
     let runs: Vec<usize> = lines
         .iter()
@@ -2930,6 +2968,7 @@ fn one_line_runs(mut lines: Vec<InspectorLine>) -> Vec<InspectorLine> {
 
 /// A short inspector gives up runs, never its other lines: past the first run, what does not
 /// fit in `rows` becomes one `+N more runs` line.
+#[cfg(test)]
 fn fit_runs(mut lines: Vec<InspectorLine>, rows: u16, two: bool) -> Vec<InspectorLine> {
     let runs: Vec<usize> = lines
         .iter()
@@ -2957,6 +2996,7 @@ fn fit_runs(mut lines: Vec<InspectorLine>, rows: u16, two: bool) -> Vec<Inspecto
     // Not even a separate more line fits: the newest run says how many follow it.
     one_line_runs(lines)
 }
+#[cfg(test)]
 impl InspectorLine {
     fn paint(self, frame: &mut Frame, app: &App, area: Rect) {
         let look = app.look();

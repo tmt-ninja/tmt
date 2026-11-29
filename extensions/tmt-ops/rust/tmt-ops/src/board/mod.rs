@@ -1504,7 +1504,7 @@ fn session(
                         Effect::None
                     }
                     Ok(BoardEvent::Labels(supplied)) => {
-                        if let Some(notice) = activity_tab::delivery_notice(&app, &supplied) {
+                        if let Some(notice) = activity_tab::delivery_notice(app, &supplied) {
                             app.set_notice(Some(notice), false);
                         }
                         app.overview_rows.borrow_mut().clear();

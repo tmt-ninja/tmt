@@ -110,6 +110,7 @@ impl Supplied {
     }
 
     /// Range-keyed settled delivery evidence, independent of live status.
+    #[cfg(test)]
     pub(crate) fn settled(&self, window: DigestWindow) -> Option<&digest::SettledReport> {
         self.settled.get(window)
     }

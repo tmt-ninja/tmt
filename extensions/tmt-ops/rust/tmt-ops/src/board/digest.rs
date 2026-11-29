@@ -160,6 +160,7 @@ pub(in crate::board) struct Inline {
     pub visible: std::cell::Cell<bool>,
 }
 impl Inline {
+    #[cfg(test)]
     pub fn lines(&self) -> Vec<String> {
         if self.granted.is_none() {
             return vec!["Checking Digest access… · Esc cancel".into()];
