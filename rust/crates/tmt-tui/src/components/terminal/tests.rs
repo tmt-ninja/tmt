@@ -389,3 +389,15 @@ fn without_a_mouse_mode_the_wheel_is_arrows_on_the_alternate_screen_and_nothing_
         "a program that asked only for presses does not get a wheel, nor arrows"
     );
 }
+
+#[test]
+fn a_resize_that_clips_a_wide_cell_survives_a_write_over_its_remaining_half() {
+    // #6984: vt100 0.16.2 panicked on the last write.
+    let mut screen = Screen::new(8, 2);
+    screen.feed("\x1b[1;7H界".as_bytes());
+    screen.resize(7, 2);
+    screen.feed(b"\x1b[1;7Hx");
+    let frame = screen.frame();
+    assert_eq!((frame.cols, frame.rows), (7, 2));
+    assert_eq!(frame.row_text(0), "      x");
+}
