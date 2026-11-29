@@ -984,7 +984,9 @@ both runtimes after receiving sync was added.
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
   hooks, allowance state, AGY settings links, and no writes or database.
-  Provider settings mutations remain gated pending explicit approval.
+  The in-memory native settings plan preserves untouched bytes, opaque numbers
+  and reversible insertions. Fake-only native writes verify Claude, Codex and
+  AGY add/remove bytes. Provider settings mutations remain gated pending approval.
 - [ ] Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.

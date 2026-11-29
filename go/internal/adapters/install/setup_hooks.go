@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -21,54 +22,38 @@ type setupHookEvent struct {
 var setupLifecycle = []setupHookEvent{{name: "SessionStart"}, {name: "SessionEnd"}, {name: "UserPromptSubmit"}}
 
 func inspectSetupSettings(body []byte, provider string) (bool, error) {
-	if body == nil {
-		return false, nil
-	}
-	root, err := setupHookObject(body)
-	if err != nil {
-		return false, err
-	}
-	container := "hooks"
-	var events []setupHookEvent
+	_, stop, err := planSetupDocument(body, provider, "/", false, true)
+	return stop, err
+}
+
+func setupHookEvents(provider string) (string, []setupHookEvent) {
 	switch provider {
 	case "claude":
-		events = []setupHookEvent{
-			{name: "Notification"}, {name: "PostToolUse"}, {name: "PostToolUseFailure"},
-			{name: "PreToolUse", matcher: "AskUserQuestion|ExitPlanMode"}, {name: "PermissionRequest"},
-		}
+		return "hooks", append(slices.Clone(setupLifecycle),
+			setupHookEvent{name: "Notification"}, setupHookEvent{name: "PostToolUse"},
+			setupHookEvent{name: "PostToolUseFailure"},
+			setupHookEvent{name: "PreToolUse", matcher: "AskUserQuestion|ExitPlanMode"},
+			setupHookEvent{name: "PermissionRequest"})
 	case "codex":
-		events = []setupHookEvent{{name: "Interrupt"}}
+		return "hooks", append(slices.Clone(setupLifecycle), setupHookEvent{name: "Interrupt"})
 	case "agy":
-		container = "tmt"
-		events = []setupHookEvent{
+		return "tmt", []setupHookEvent{
 			{name: "SessionStart"}, {name: "PreInvocation"},
 			{name: "PreToolUse", matcher: "ask_question"}, {name: "PostToolUse", matcher: "ask_question"},
 		}
+	default:
+		return "", nil
 	}
-	if provider != "agy" {
-		events = append(append([]setupHookEvent(nil), setupLifecycle...), events...)
-	}
-	if root[container] == nil {
-		return false, nil
-	}
-	hooks, err := setupHookObject(root[container])
-	if err != nil {
-		return false, err
-	}
-	for _, event := range events {
-		if _, err := setupEventOwned(hooks[event.name], provider, event.matcher); err != nil {
-			return false, err
-		}
-	}
-	// Native Keep skips turn-end entries that did not establish exact ownership.
-	stop, _ := setupEventOwned(hooks["Stop"], provider, "")
-	return stop, nil
 }
 
 func setupHookObject(body []byte) (map[string]jsontext.Value, error) {
-	var fields map[string]jsontext.Value
-	if json.Unmarshal(body, &fields) != nil || fields == nil {
-		return nil, invalidSetupSettings
+	layout, err := setupObjectSpans(body)
+	if err != nil {
+		return nil, err
+	}
+	fields := make(map[string]jsontext.Value, len(layout.fields))
+	for key, span := range layout.fields {
+		fields[key] = body[span.start:span.end]
 	}
 	return fields, nil
 }
@@ -78,32 +63,32 @@ func setupEventOwned(body []byte, provider, matcher string) (bool, error) {
 		return false, nil
 	}
 	var entries []jsontext.Value
-	if json.Unmarshal(body, &entries) != nil || entries == nil {
+	if json.Unmarshal(body, &entries, jsontext.AllowDuplicateNames(true)) != nil || entries == nil {
 		return false, invalidSetupSettings
 	}
 	seen := false
 	for _, entry := range entries {
-		owned, err := setupEntryOwned(entry, provider, matcher)
+		launcher, err := setupEntryLauncher(entry, provider, matcher)
 		if err != nil {
 			return false, err
 		}
-		if owned && seen {
+		if launcher != "" && seen {
 			return false, editedSetupHook
 		}
-		seen = seen || owned
+		seen = seen || launcher != ""
 	}
 	return seen, nil
 }
 
-func setupEntryOwned(body []byte, provider, matcher string) (bool, error) {
+func setupEntryLauncher(body []byte, provider, matcher string) (string, error) {
 	entry, err := setupHookObject(body)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	grouped := provider != "agy" || matcher != ""
 	handlers := []jsontext.Value{body}
-	if grouped && (json.Unmarshal(entry["hooks"], &handlers) != nil || handlers == nil) {
-		return false, invalidSetupSettings
+	if grouped && (json.Unmarshal(entry["hooks"], &handlers, jsontext.AllowDuplicateNames(true)) != nil || handlers == nil) {
+		return "", invalidSetupSettings
 	}
 	suffix := " __hook " + provider
 	var owned map[string]jsontext.Value
@@ -111,34 +96,34 @@ func setupEntryOwned(body []byte, provider, matcher string) (bool, error) {
 	for _, handler := range handlers {
 		fields, err := setupHookObject(handler)
 		if err != nil {
-			return false, err
+			return "", err
 		}
 		if fields["command"] == nil {
 			continue
 		}
 		var command string
 		if json.Unmarshal(fields["command"], &command) != nil || bytes.Equal(bytes.TrimSpace(fields["command"]), []byte("null")) {
-			return false, invalidSetupSettings
+			return "", invalidSetupSettings
 		}
 		if strings.Contains(command, "__hook "+provider) {
 			if owned != nil {
-				return false, editedSetupHook
+				return "", editedSetupHook
 			}
 			owned, ownedCommand = fields, command
 		}
 	}
 	if owned == nil {
-		return false, nil
+		return "", nil
 	}
 	quoted, exact := strings.CutSuffix(ownedCommand, suffix)
 	if !exact || len(quoted) < 2 || quoted[0] != '\'' || quoted[len(quoted)-1] != '\'' {
-		return false, editedSetupHook
+		return "", editedSetupHook
 	}
 	launcher := strings.ReplaceAll(quoted[1:len(quoted)-1], "'\\''", "'")
 	if !filepath.IsAbs(launcher) || core.CommandWord(launcher) != quoted ||
 		len(owned) != 3 || !setupStringEquals(owned["type"], "command") ||
 		!bytes.Equal(bytes.TrimSpace(owned["timeout"]), []byte("3")) {
-		return false, editedSetupHook
+		return "", editedSetupHook
 	}
 	if grouped {
 		fieldCount := 1
@@ -147,10 +132,10 @@ func setupEntryOwned(body []byte, provider, matcher string) (bool, error) {
 		}
 		if len(handlers) != 1 || len(entry) != fieldCount ||
 			matcher != "" && !setupStringEquals(entry["matcher"], matcher) {
-			return false, editedSetupHook
+			return "", editedSetupHook
 		}
 	}
-	return true, nil
+	return launcher, nil
 }
 
 func setupStringEquals(body []byte, expected string) bool {
