@@ -124,6 +124,7 @@ var options = []optionSpec{
 	{name: "message", value: true, help: "Submit exact inline content"},
 	{name: "stdin", help: "Read complete input through EOF"},
 	{name: "receipt", value: true, help: "Receipt supplied by talk"},
+	{name: "quiet", help: "A pure acknowledgement only: never wakes the sender, who gets it with their next batch or turn"},
 	{name: "from", value: true, help: "Only requests from this identity"},
 	{name: "request", value: true, help: "Answer this open request ID"},
 	{name: "where", value: true, repeat: true},
@@ -228,7 +229,7 @@ var grammar = commandSpec{
 		{name: "unbind", summary: "Detach this pane; retire temporary identity"},
 		{name: "whoami", summary: "Show this pane's verified identity", options: []string{"context"}},
 		{name: "reply", summary: "Submit an exact final response",
-			operands: []operandSpec{required("request-id")}, options: []string{"file", "message", "stdin", "receipt"}},
+			operands: []operandSpec{required("request-id")}, options: []string{"file", "message", "stdin", "receipt", "quiet"}},
 		{name: "send-now", summary: "Send an eligible queued message now", operands: []operandSpec{required("request-id")}, options: []string{"identity"}},
 		{name: "result", summary: "Retrieve a retained final response", operands: []operandSpec{required("request-id")}},
 		{name: "room", summary: "Manage shared communication rooms (not access controls)", children: []commandSpec{

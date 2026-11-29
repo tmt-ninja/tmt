@@ -58,7 +58,14 @@ func (app application) reply(ctx context.Context, root home.Root, inv invocation
 	var hint *core.OriginatorHint
 	var err error
 	if notices, ok := app.requests.(ports.RequestNoticeService); ok {
-		final, hint, err = notices.SubmitResponseWithHint(ctx, input, goneNoticeWaiter(ctx, notices, input.RequestID))
+		waiter := goneNoticeWaiter(ctx, notices, input.RequestID)
+		if inv.has("quiet") {
+			final, hint, err = notices.SubmitQuietResponseWithHint(ctx, input, waiter)
+		} else {
+			final, hint, err = notices.SubmitResponseWithHint(ctx, input, waiter)
+		}
+	} else if inv.has("quiet") {
+		return responseServiceFailure(nil)
 	} else {
 		final, err = app.requests.SubmitResponse(ctx, input)
 	}

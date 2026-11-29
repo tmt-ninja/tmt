@@ -49,6 +49,42 @@ func TestReplyPassesExactInputAndPublishesOnlyAcknowledgment(t *testing.T) {
 	}
 }
 
+type quietResponseFake struct {
+	responseFake
+	ports.RequestNoticeService
+}
+
+func (quietResponseFake) ReadNotification(context.Context, core.RequestID) (*core.RequestNotification, error) {
+	return nil, nil
+}
+
+func (f quietResponseFake) SubmitQuietResponseWithHint(_ context.Context, input core.SubmitResponse, _ *core.GoneWaiter) (core.FinalResponse, *core.OriginatorHint, error) {
+	final, err := f.submit(input)
+	return final, nil, err
+}
+
+func TestQuietReplySelectsQuietFinalWriter(t *testing.T) {
+	t.Setenv(flavor.EnvHome, t.TempDir())
+	const id = "req_12345678-0000-4000-8000-000000000000"
+	const receipt = "v2_AAAAAAAAAAAAAAAAAAAAAA"
+	const body = "Done"
+	var submitted bool
+	service := quietResponseFake{responseFake: responseFake{submit: func(input core.SubmitResponse) (core.FinalResponse, error) {
+		if want := (core.SubmitResponse{RequestID: id, Receipt: receipt, Body: body}); input != want || submitted {
+			t.Fatalf("submitted %+v (repeated: %t), want %+v once", input, submitted, want)
+		}
+		submitted = true
+		return core.FinalResponse{RequestID: id, Body: body, BodyBytes: uint64(len(body)), SubmittedAtMs: 42}, nil
+	}}}
+	args := []string{"reply", id, "--receipt", receipt, "--quiet", "--message", body, "--json"}
+	assertResponse(t, application{requests: service}, args, 0, map[string]any{
+		"status": "submitted", "requestId": id, "bodyBytes": float64(len(body)), "submittedAtMs": float64(42),
+	})
+	if !submitted {
+		t.Fatal("quiet final was not written")
+	}
+}
+
 func TestReplyRejectsInvalidInputBeforeCallingService(t *testing.T) {
 	t.Setenv(flavor.EnvHome, t.TempDir())
 	app := application{requests: responseFake{}}
