@@ -677,9 +677,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   maps to `TestPiHookPromptAndSettledFinal`.
   `placeholder_models_are_rejected_and_omitted_on_resume` decoder cases map
   to `TestPiHookOmitsPlaceholderModels`. `TestPiHookPinsWireBounds` pins
-  the native payload cap and opaque provider-session validation. CLI routing,
-  exact independent Pi runtime proof, the session writer, prompt/turn
-  composition and resume model projection remain pending.
+  the native payload cap and opaque provider-session validation. Native
+  `drivers/pi/caller.rs::command_tail` and `is_rpc_tail` map to
+  `TestPiHookClassifiesIndependentAndRPCCommands`.
+  `runtime/evidence.rs::observe_main_in_pane` and the binding proof map
+  to `TestPiHookRequiresExactBindingAndNamedLiveAncestor`, including
+  drift, RPC ancestry, and PID reuse refusals. CLI routing, the session
+  writer, prompt/turn composition and resume model projection remain pending.
 
 - [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go. At
   `7cd27fdb69`, the same main-derived `tmt-ops` binary ran through public

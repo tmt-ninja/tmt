@@ -1,0 +1,105 @@
+//go:build darwin || linux
+
+package runtime
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+// Native drivers/pi/caller.rs classifies argv only after proving the executable.
+func TestPiHookClassifiesIndependentAndRPCCommands(t *testing.T) {
+	const command = "/fake with spaces/pi"
+	for _, test := range []struct {
+		args string
+		want bool
+	}{
+		{command, true}, {"pi --mode tui", true}, {"pi --mode rpc", false},
+		{"/elsewhere/pi --mode=rpc", false}, {"pi --prompt -- --mode rpc", true},
+		{command + "x --mode tui", false}, {"other pi", false},
+		{"pi-rpc", false}, {"pi --mode\u2003rpc", false},
+	} {
+		if got := independentPiCommand(command, test.args); got != test.want {
+			t.Fatalf("Pi argv %q: independent = %t, want %t", test.args, got, test.want)
+		}
+	}
+	if independentPiCommand("/fixture/not-pi", "pi") {
+		t.Fatal("argv alone granted Pi authority")
+	}
+}
+
+func TestPiHookRequiresExactBindingAndNamedLiveAncestor(t *testing.T) {
+	const snapshot = "10 1 sh\n20 10 pi\n30 20 sh\n40 30 tmt-go"
+	const live = "Sun Nov 29 10:30:00 2026 S"
+	const start = "ps-v1:Sun Nov 29 10:30:00 2026"
+	identity := core.Identity{ID: "identity", Name: "Fixture", CanonicalName: "fixture"}
+	server := core.ServerEvidence{Host: "tmux", ID: "server", Socket: "/fixture/private", PID: 9, StartTime: "server-start"}
+	binding := core.Binding{ID: "binding", IdentityID: identity.ID, Server: server,
+		PaneID: "%1", PanePID: 10, PaneIncarnation: new("pane-start")}
+	for _, test := range []struct {
+		name, rows, args string
+		moved, reused    bool
+		markerChanged    bool
+		want             int
+	}{
+		{name: "independent", want: 20},
+		{name: "sibling", rows: strings.Replace(snapshot, "40 30", "40 10", 1)},
+		{name: "generic descendant", rows: strings.Replace(snapshot, "20 10 pi", "20 10 node", 1)},
+		{name: "nested provider", rows: strings.Replace(snapshot, "30 20 sh", "30 20 codex", 1)},
+		{name: "RPC intermediary", rows: strings.Replace(snapshot, "30 20 sh", "30 20 pi-rpc", 1)},
+		{name: "RPC mode", args: "/fixture/pi --mode rpc"},
+		{name: "argv disagrees", args: "/fixture/fake"},
+		{name: "caller moved", moved: true},
+		{name: "PID reused", reused: true},
+		{name: "binding changed", markerChanged: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			marker := binding.Marker(identity)
+			if test.markerChanged {
+				marker.BindingID = "other-binding"
+			}
+			probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
+				ID: binding.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker,
+			}}}
+			snapshots := 0
+			observer := Observer{Process: ancestryRunner(func(spec ports.ProcessSpec) ports.Bounded {
+				if spec.Args[0] == "-A" {
+					snapshots++
+					rows := snapshot
+					if test.rows != "" {
+						rows = test.rows
+					}
+					if test.moved && snapshots == 2 {
+						rows = strings.Replace(rows, "40 30", "40 10", 1)
+					}
+					return ports.Bounded{Stdout: []byte(rows)}
+				}
+				switch spec.Args[3] {
+				case "comm=":
+					return ports.Bounded{Stdout: []byte("/fixture/pi")}
+				case "args=":
+					args := test.args
+					if args == "" {
+						args = "/fixture/pi --mode tui"
+					}
+					return ports.Bounded{Stdout: []byte(args)}
+				}
+				value := live
+				if test.reused && snapshots == 2 {
+					value = "Sun Nov 29 10:31:00 2026 S"
+				}
+				return ports.Bounded{Stdout: []byte(value)}
+			})}
+			got, err := observer.ProvePiHook(t.Context(), identity, binding, probe, 40)
+			if err != nil || got.PID != test.want || test.want != 0 && got.Start != start {
+				t.Fatalf("proof = %+v, %v, want PID %d", got, err, test.want)
+			}
+			if test.markerChanged && snapshots != 0 {
+				t.Fatal("mismatching binding started a process probe")
+			}
+		})
+	}
+}
