@@ -1,0 +1,205 @@
+//go:build darwin || linux
+
+package pty
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"slices"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+)
+
+// MemberCallerEvidence names a running launcher and its actual supervisor.
+// Server UUID assignment and binding selection are done by the caller.
+type MemberCallerEvidence struct {
+	PaneID     string
+	Socket     string
+	Supervisor core.ProcessIncarnation
+	Program    core.ProcessIncarnation
+	Depth      int
+	Marker     *core.BindingMarker
+	processID  int
+}
+
+func exactMemberPath(root home.Root, id, socket string) bool {
+	host, valid := (core.HostTargets{}).PaneIDHost(id)
+	return valid && host == "pty" && filepath.IsAbs(root.Dir) && len(socket) <= 100 &&
+		socket == filepath.Join(root.Dir, "pty", id+".sock")
+}
+
+// ObserveMemberCaller checks a supplied socket and pane claim against the
+// kernel peer, the supervisor's state and the caller's pinned process chain.
+// A valid kept terminal with no running member, or one that is not the
+// process's ancestor, yields nil.
+func ObserveMemberCaller(ctx context.Context, root home.Root, id, socket string, processID int) (*MemberCallerEvidence, error) {
+	if !exactMemberPath(root, id, socket) || processID <= 0 {
+		return nil, ErrTerminalUnverified
+	}
+	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	client, err := dialMember(ctx, socket, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	var evidence *MemberCallerEvidence
+	err = client.withDeadline(ctx, func() error {
+		if err := client.hello(); err != nil {
+			return err
+		}
+		proof, err := client.observeCaller(ctx, id, socket, processID)
+		evidence = proof
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return evidence, nil
+}
+
+func (c *TerminalConnection) observeCaller(ctx context.Context, id, socket string, processID int) (*MemberCallerEvidence, error) {
+	inspect := ptyprotocol.Control{Tag: ptyprotocol.ControlInspect}
+	first, err := c.control(inspect)
+	if err != nil {
+		return nil, err
+	}
+	if first.Tag != ptyprotocol.ReplyState || uint64(first.SupervisorPID) != c.peerPID {
+		return nil, ErrTerminalUnverified
+	}
+	if first.Ended != nil || first.Shell {
+		return nil, nil
+	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	chain, err := observer.CallerAncestry(ctx, processID)
+	if err != nil {
+		return nil, err
+	}
+	depth := slices.Index(chain, int(first.PanePID))
+	if depth < 0 {
+		return nil, nil
+	}
+	if depth+1 >= len(chain) || chain[depth+1] != int(first.SupervisorPID) {
+		return nil, ErrTerminalUnverified
+	}
+
+	segment := chain[:depth+2]
+	initial, err := observer.ObserveStarts(ctx, segment)
+	if err != nil {
+		return nil, err
+	}
+	fresh, err := c.control(inspect)
+	if err != nil {
+		return nil, err
+	}
+	if fresh.Tag != ptyprotocol.ReplyState || fresh.SupervisorPID != first.SupervisorPID ||
+		fresh.PanePID != first.PanePID || fresh.Ended != nil || fresh.Shell {
+		return nil, ErrTerminalUnverified
+	}
+	current, err := observer.ObserveStarts(ctx, segment)
+	if err != nil {
+		return nil, err
+	}
+	for _, pid := range segment {
+		start, ok := initial[pid]
+		if !ok || start.Start == "" || current[pid] != start {
+			return nil, ErrTerminalUnverified
+		}
+	}
+	marker, err := terminalMarker(fresh.Marker)
+	if err != nil {
+		return nil, err
+	}
+	return &MemberCallerEvidence{
+		PaneID: id, Socket: socket, Depth: depth, Marker: marker, processID: processID,
+		Supervisor: core.ProcessIncarnation{PID: c.peerPID, StartIdentity: current[int(first.SupervisorPID)].Start},
+		Program:    core.ProcessIncarnation{PID: uint64(first.PanePID), StartIdentity: current[int(first.PanePID)].Start},
+	}, nil
+}
+
+// WaitLauncher waits until the parent launcher is listening for the result.
+func (e MemberCallerEvidence) WaitLauncher(ctx context.Context, root home.Root) error {
+	return e.withCurrentCaller(ctx, root, func(connection *TerminalConnection) error {
+		reply, err := connection.control(ptyprotocol.Control{Tag: ptyprotocol.ControlWaitLauncher})
+		if err != nil {
+			return err
+		}
+		if reply.Tag != ptyprotocol.ReplyApplied || !reply.Applied {
+			return ErrTerminalUnverified
+		}
+		return nil
+	})
+}
+
+// PublishBinding conditionally installs the marker for the current launcher
+// after Core reserves the binding. It uses the same authenticated socket as
+// its final process proof, and the supervisor rechecks the program PID and key.
+func (e MemberCallerEvidence) PublishBinding(ctx context.Context, root home.Root, binding core.Binding, identity core.Identity, expected *core.BindingID) (bool, error) {
+	name, err := core.ValidateExistingName(string(identity.Name))
+	if err != nil || name.CanonicalName() != identity.CanonicalName || binding.IdentityID != identity.ID ||
+		identity.ID == "" || binding.ID == "" || !core.ValidUUID(binding.Server.ID) ||
+		binding.Server.Host != "pty" || binding.PaneID != e.PaneID || binding.Server.Socket != e.Socket ||
+		binding.Server.PID != e.Supervisor.PID || binding.Server.StartTime != e.Supervisor.StartIdentity ||
+		binding.PanePID != e.Program.PID || binding.PaneIncarnation == nil || *binding.PaneIncarnation != e.Program.StartIdentity ||
+		expected != nil && *expected == "" {
+		return false, ErrTerminalUnverified
+	}
+	marker, err := json.Marshal(driverprotocol.Marker{
+		Name: string(identity.Name), CanonicalName: identity.CanonicalName, IdentityID: string(identity.ID),
+		BindingID: string(binding.ID), ServerID: binding.Server.ID, PanePID: binding.PanePID,
+	})
+	if err != nil || len(marker) > 2048 {
+		return false, ErrTerminalUnverified
+	}
+	request := ptyprotocol.Control{Tag: ptyprotocol.ControlPublishIf, PanePID: uint32(binding.PanePID),
+		Key: string(binding.ID), Marker: string(marker)}
+	if expected != nil {
+		key := string(*expected)
+		request.ExpectedKey = &key
+	}
+	var applied bool
+	err = e.withCurrentCaller(ctx, root, func(connection *TerminalConnection) error {
+		reply, err := connection.control(request)
+		if err != nil {
+			return err
+		}
+		if reply.Tag != ptyprotocol.ReplyApplied {
+			return ErrTerminalUnverified
+		}
+		applied = reply.Applied
+		return nil
+	})
+	return applied, err
+}
+
+func (e MemberCallerEvidence) withCurrentCaller(ctx context.Context, root home.Root, action func(*TerminalConnection) error) error {
+	if !exactMemberPath(root, e.PaneID, e.Socket) || e.Supervisor.PID == 0 || e.processID <= 0 {
+		return ErrTerminalUnverified
+	}
+	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	client, err := dialMember(ctx, e.Socket, e.Supervisor.PID)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.withDeadline(ctx, func() error {
+		if err := client.hello(); err != nil {
+			return err
+		}
+		current, err := client.observeCaller(ctx, e.PaneID, e.Socket, e.processID)
+		if err != nil {
+			return err
+		}
+		if current == nil || current.Supervisor != e.Supervisor || current.Program != e.Program {
+			return ErrTerminalUnverified
+		}
+		return action(client)
+	})
+}

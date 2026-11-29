@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
@@ -91,4 +92,26 @@ func (c *TerminalConnection) awaitLaunch() (MemberLaunchResult, error) {
 		}
 		return MemberLaunchResult{}, errors.New("the supervisor did not confirm the managed launch")
 	}
+}
+
+// ConfirmMemberLaunch releases the listening parent only after the caller has
+// committed the exact binding and its published marker is verified.
+func ConfirmMemberLaunch(ctx context.Context, root home.Root, binding core.Binding, identity core.Identity) error {
+	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	client, err := OpenTerminal(ctx, root, identity, binding)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.withDeadline(ctx, func() error {
+		reply, err := client.control(ptyprotocol.Control{Tag: ptyprotocol.ControlLaunchReady, PanePID: uint32(binding.PanePID)})
+		if err != nil {
+			return err
+		}
+		if reply.Tag != ptyprotocol.ReplyApplied || !reply.Applied {
+			return ErrTerminalUnverified
+		}
+		return nil
+	})
 }

@@ -31,6 +31,7 @@ const terminalBudget = 3 * time.Second
 type TerminalConnection struct {
 	socket  *net.UnixConn
 	decoder *ptyprotocol.Decoder
+	peerPID uint64
 }
 
 // OpenTerminal inspects the same connection that Attach will take over. It
@@ -64,25 +65,11 @@ func OpenTerminal(ctx context.Context, root home.Root, identity core.Identity, b
 		if err := client.hello(); err != nil {
 			return err
 		}
-		request := ptyprotocol.Control{Tag: ptyprotocol.ControlInspect}
-		if err := client.send(ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientControl, Control: &request}); err != nil {
+		answer, err := client.control(ptyprotocol.Control{Tag: ptyprotocol.ControlInspect})
+		if err != nil {
 			return err
 		}
-		for {
-			answer, err := client.receive()
-			if err != nil {
-				return err
-			}
-			switch answer.Tag {
-			case ptyprotocol.ServerOutput, ptyprotocol.ServerResized, ptyprotocol.ServerExited:
-				continue
-			case ptyprotocol.ServerControl:
-				if answer.Control != nil {
-					return verifyTerminal(ctx, identity, binding, *answer.Control)
-				}
-			}
-			return ErrTerminalUnverified
-		}
+		return verifyTerminal(ctx, identity, binding, answer)
 	}); err != nil || socket.SetDeadline(time.Time{}) != nil {
 		return nil, ErrTerminalUnverified
 	}
@@ -101,11 +88,11 @@ func dialMember(ctx context.Context, path string, supervisorPID uint64) (*Termin
 	}
 	socket := conn.(*net.UnixConn)
 	uid, pid, err := sys.UnixPeer(socket)
-	if err != nil || uid != uint32(os.Geteuid()) || uint64(pid) != supervisorPID {
+	if err != nil || uid != uint32(os.Geteuid()) || pid <= 0 || supervisorPID != 0 && uint64(pid) != supervisorPID {
 		_ = socket.Close()
 		return nil, ErrTerminalUnverified
 	}
-	return &TerminalConnection{socket: socket, decoder: ptyprotocol.NewDecoder()}, nil
+	return &TerminalConnection{socket: socket, decoder: ptyprotocol.NewDecoder(), peerPID: uint64(pid)}, nil
 }
 
 func (c *TerminalConnection) hello() error {
@@ -149,12 +136,10 @@ func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Bi
 		uint64(state.SupervisorPID) != binding.Server.PID || uint64(state.PanePID) != binding.PanePID {
 		return ErrTerminalUnverified
 	}
-	var wire driverprotocol.Marker
-	if json.Unmarshal([]byte(*state.Marker), &wire) != nil {
-		return ErrTerminalUnverified
+	marker, err := terminalMarker(state.Marker)
+	if err != nil {
+		return err
 	}
-	marker := core.BindingMarker{Name: core.Name(wire.Name), CanonicalName: wire.CanonicalName, IdentityID: core.IdentityID(wire.IdentityID),
-		BindingID: core.BindingID(wire.BindingID), ServerID: wire.ServerID, PanePID: wire.PanePID}
 	pids := []int{int(state.SupervisorPID)}
 	running := state.Ended == nil && !state.Shell
 	observer := runtime.Observer{Process: process.Runner{}}
@@ -178,11 +163,45 @@ func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Bi
 		paneStart = &start
 	}
 	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
-		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: paneStart, Marker: &marker}}}
+		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: paneStart, Marker: marker}}}
 	if proof, _ := core.EvaluateBinding(identity, &binding, probe); proof != core.BindingActive {
 		return ErrTerminalUnverified
 	}
 	return nil
+}
+
+func terminalMarker(text *string) (*core.BindingMarker, error) {
+	if text == nil {
+		return nil, nil
+	}
+	var wire driverprotocol.Marker
+	if json.Unmarshal([]byte(*text), &wire) != nil {
+		return nil, ErrTerminalUnverified
+	}
+	return &core.BindingMarker{Name: core.Name(wire.Name), CanonicalName: wire.CanonicalName,
+		IdentityID: core.IdentityID(wire.IdentityID), BindingID: core.BindingID(wire.BindingID),
+		ServerID: wire.ServerID, PanePID: wire.PanePID}, nil
+}
+
+func (c *TerminalConnection) control(request ptyprotocol.Control) (ptyprotocol.ControlReply, error) {
+	if err := c.send(ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientControl, Control: &request}); err != nil {
+		return ptyprotocol.ControlReply{}, err
+	}
+	for {
+		frame, err := c.receive()
+		if err != nil {
+			return ptyprotocol.ControlReply{}, err
+		}
+		switch frame.Tag {
+		case ptyprotocol.ServerOutput, ptyprotocol.ServerResized, ptyprotocol.ServerExited:
+			continue
+		case ptyprotocol.ServerControl:
+			if frame.Control != nil {
+				return *frame.Control, nil
+			}
+		}
+		return ptyprotocol.ControlReply{}, errTerminalProtocol
+	}
 }
 
 func (c *TerminalConnection) receive() (ptyprotocol.ServerMessage, error) {
