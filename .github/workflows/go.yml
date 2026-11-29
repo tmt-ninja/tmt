@@ -147,6 +147,81 @@ jobs:
         run: |
           image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           docker build --tag "$image" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
+      - name: Verify mixed Go and native SQLite
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="tmt-go-parity:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-native"
+          peer_dir="$RUNNER_TEMP/tmt-go-parity/mixed"
+          reports="$RUNNER_TEMP/tmt-go-parity/reports"
+          peer_source="$GITHUB_WORKSPACE/go/internal/adapters/storage/internal/sqliteopen/testdata/native_peer.rs"
+          mkdir -p "$peer_dir"
+
+          # Reuse the native-tests stage of the image built immediately above.
+          docker build --target native-tests --tag "$image" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
+          python3 - "$image" "$peer_source" "$peer_dir" <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          image, source, output = sys.argv[1:]
+          container = ["docker", "run", "--rm", "--network", "none"]
+          # Ask the same locked dev-profile tmt-cli build for its compiled
+          # dependency paths. Fail on ambiguity instead of selecting a glob.
+          cargo = subprocess.check_output([
+              *container, image, "cargo", "build", "--locked", "--offline",
+              "--profile", "dev", "-p", "tmt-cli", "--message-format=json",
+          ], text=True)
+          messages = [json.loads(line) for line in cargo.splitlines() if line]
+
+          def exactly_one(values, label):
+              if len(values) != 1:
+                  raise SystemExit(f"Expected one {label} from tmt-cli, found {sorted(values)}")
+              return next(iter(values))
+
+          artifacts = [m for m in messages if m["reason"] == "compiler-artifact"]
+          rusqlite = exactly_one({
+              path for m in artifacts if m["target"]["name"] == "rusqlite"
+              for path in m["filenames"] if path.endswith(".rlib")
+          }, "rusqlite archive")
+          sqlite_sys = exactly_one({
+              m["package_id"] for m in artifacts if m["target"]["name"] == "libsqlite3_sys"
+          }, "libsqlite3-sys package")
+          sqlite_out = exactly_one({
+              m["out_dir"] for m in messages
+              if m["reason"] == "build-script-executed" and m["package_id"] == sqlite_sys
+          }, "bundled SQLite output directory")
+          subprocess.run([
+              *container, "--mount", f"type=bind,source={source},target=/native_peer.rs,readonly",
+              "--mount", f"type=bind,source={output},target=/mixed",
+              image, "sh", "-eu", "-c",
+              'test -f "$1/libsqlite3.a"; exec rustc --edition 2024 '
+              '-L dependency=/native/rust/target/debug/deps -L "native=$1" '
+              '--extern "rusqlite=$2" /native_peer.rs -o /mixed/native-peer',
+              "mixed-sqlite", sqlite_out, rusqlite,
+          ], check=True)
+          PY
+
+          cd go
+          env -u TMUX -u TMUX_PANE TMT_GO_SQLITE_RUST_PEER="$peer_dir/native-peer" \
+            go test -json -tags nativecompat -count=1 -timeout 1m \
+              ./internal/adapters/storage/internal/sqliteopen -run '^TestMixedNativeSQLiteProcess$' \
+            | tee "$reports/mixed-sqlite.json"
+          python3 - "$reports/mixed-sqlite.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          events = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
+          terminal = [
+              event["Action"] for event in events
+              if event.get("Test") == "TestMixedNativeSQLiteProcess"
+              and event["Action"] in ("pass", "fail", "skip")
+          ]
+          if terminal != ["pass"]:
+              raise SystemExit(f"Mixed SQLite test must run and pass exactly once; got {terminal}")
+          PY
       - name: Run unchanged TypeScript cases on both executables
         working-directory: .
         run: |
