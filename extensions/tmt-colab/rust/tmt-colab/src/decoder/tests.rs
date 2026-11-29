@@ -696,8 +696,27 @@ fn encoded_bytes_match_canonical_vectors_chunk_edges_and_raw_containment() {
             format!("\"{encoded}\"")
         );
     }
-    for length in [767, 768, 769, 1535, 1536, 1537, STATE_BYTES] {
-        let raw = (0..length).map(|i| (i % 256) as u8).collect::<Vec<_>>();
+    let mut state = 0x6789_0123_4567_abcd_u64;
+    for length in (0..64).chain([
+        767,
+        768,
+        769,
+        3071,
+        3072,
+        3073,
+        6143,
+        6144,
+        6145,
+        STATE_BYTES,
+    ]) {
+        let raw = (0..length)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state as u8
+            })
+            .collect::<Vec<_>>();
         let (encoded, hash) = SerializedInput::serialize(&EncodedBytes(&raw))
             .unwrap()
             .finish();
@@ -706,11 +725,85 @@ fn encoded_bytes_match_canonical_vectors_chunk_edges_and_raw_containment() {
         assert_eq!(hash, URL_SAFE_NO_PAD.encode(Sha256::digest(&old)));
         let text: String = serde_json::from_slice(&encoded).unwrap();
         assert_eq!(binary(&text, length).unwrap(), raw);
-        assert!(matches!(
-            binary(&text, length - 1),
-            Err(DecodeFault::InvalidInput)
-        ));
+        if length > 0 {
+            assert!(matches!(
+                binary(&text, length - 1),
+                Err(DecodeFault::InvalidInput)
+            ));
+        }
+        if length == STATE_BYTES {
+            let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            assert!(alphabet.iter().all(|byte| text.as_bytes().contains(byte)));
+        }
     }
+}
+
+#[test]
+fn raw_base64_fragment_refuses_noncanonical_or_nonstring_fields() {
+    for invalid in [
+        r#"null"#,
+        r#"["AA"]"#,
+        r#""AA" "#,
+        r#""AA","extra":"AA""#,
+        r#""A""#,
+        r#""AB""#,
+        r#""AA==""#,
+        r#""+w""#,
+        r#""/w""#,
+        r#""a b""#,
+        r#""\u0041A""#,
+        r#""🐈""#,
+    ] {
+        assert!(
+            matches!(
+                quoted_base64_fragment(invalid),
+                Err(DecodeFault::InvalidInput)
+            ),
+            "{invalid}"
+        );
+    }
+    assert_eq!(quoted_base64_fragment(r#""""#).unwrap().get(), r#""""#);
+    let mut malformed = format!("\"{}AB\"", "A".repeat(4096));
+    assert!(quoted_base64_fragment(&malformed).is_err());
+    malformed.replace_range(4098..4099, "A");
+    assert!(quoted_base64_fragment(&malformed).is_ok());
+}
+
+#[test]
+fn prepared_content_wire_keeps_the_owned_json_bytes_and_hash() {
+    fn request<B>(baseline: B, updates: Vec<B>) -> impl Serialize
+    where
+        B: Serialize,
+    {
+        WireContentPreparation {
+            version: 1,
+            baseline,
+            updates,
+            expected_base: serde_json::json!({"html":"old \"text\"", "meta":{"title":"T"}}),
+            source: "new \n🐈",
+            publisher_agent: None,
+            structured: None,
+            layout: None,
+            attachments: None::<()>,
+        }
+    }
+    let raw = [&b"\x00\xff"[..], "🐈".as_bytes(), &b""[..]];
+    let expected = serde_json::to_vec(&request(
+        URL_SAFE_NO_PAD.encode(raw[0]),
+        raw[1..]
+            .iter()
+            .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
+            .collect(),
+    ))
+    .unwrap();
+    let (bytes, hash) = SerializedInput::serialize(&request(
+        EncodedBytes(raw[0]),
+        raw[1..].iter().map(|bytes| EncodedBytes(bytes)).collect(),
+    ))
+    .unwrap()
+    .finish();
+    assert_eq!(bytes, expected);
+    assert_eq!(hash, URL_SAFE_NO_PAD.encode(Sha256::digest(&expected)));
 }
 
 #[test]

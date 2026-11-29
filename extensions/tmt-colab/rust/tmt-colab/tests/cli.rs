@@ -13771,8 +13771,10 @@ fn capacity_recovery_accepts_one_local_edit_and_replays_its_receipt() {
         }
         let next = format!("<p>{}</p>", recovery_fixture_text(&mut random, 450_000));
         if serving {
-            // Startup can finish a pending lossless combine. Use the revision serve exposes.
+            // Startup can finish a lossless combine and write the refreshed title on a
+            // separate connection. Let that write finish before sampling the recovery fence.
             pilot.start();
+            wait_for_title_rows(&layout.directory.join("space.db"), 1);
         }
         let before = pilot.call(&["page", "read", page, "--json"]);
         let old_revision = before["revision"].as_str().unwrap();
