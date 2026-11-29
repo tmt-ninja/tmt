@@ -1509,7 +1509,10 @@ fn activity_does_not_admit_recent_talk_output() {
     );
     let agents = frame_words(&workspace_frame(&app));
     assert!(agents.contains("Agents-only pane capture"), "{agents}");
-    app.shell.tab = crate::board::shell::OpsTab::Activity;
+    assert_eq!(
+        app.perform(&crate::action::Action::parse("activity").unwrap()),
+        app::Effect::None
+    );
     let activity = frame_words(&workspace_frame(&app));
     assert!(activity.contains("Agents by TOK"), "{activity}");
     assert!(activity.contains("Rules"), "{activity}");
@@ -1518,7 +1521,10 @@ fn activity_does_not_admit_recent_talk_output() {
         app.pane_output_read().is_none(),
         "Activity is not a conversation read owner"
     );
-    assert!(app.selected_read().is_none());
+    assert!(matches!(
+        app.selected_read(),
+        Some(crate::board::refresh::SelectedRead::Orchestration(_))
+    ));
 }
 
 #[test]
