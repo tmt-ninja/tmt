@@ -27,8 +27,20 @@ func TestFixtureImageCopiesAreCurrentAndIndependent(t *testing.T) {
 		t.Fatalf("schema image differs: %v", err)
 	}
 	files, err := os.ReadDir(first.Dir)
-	if err != nil || len(files) != 1 || files[0].Name() != filepath.Base(first.Database) {
-		t.Fatalf("fixture image left extra files: %v, %v", files, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFiles := map[string]bool{filepath.Base(first.Database): true}
+	if first.TrialNative {
+		wantFiles[fixtureQueueName] = true
+	}
+	if len(files) != len(wantFiles) {
+		t.Fatalf("fixture image has %d files, want %d", len(files), len(wantFiles))
+	}
+	for _, file := range files {
+		if !wantFiles[file.Name()] {
+			t.Fatalf("unexpected fixture file %q", file.Name())
+		}
 	}
 	info, err := os.Stat(first.Database)
 	if err != nil || info.Mode().Perm() != 0600 {

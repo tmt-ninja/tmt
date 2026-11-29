@@ -39,6 +39,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     use a private `TMT_HOME` to create one identity with native, list it with
     Go, then create a second identity with Go. Stock SQLite read-only must
     open the daily backup as schema 101 and see only the native-seeded row.
+    To rehearse restore, use SQLite's backup API from that daily image into
+    an independent private database, set WAL mode, and confirm the trial
+    binary lists exactly the pre-write rows from the restored root.
+    Trial-tag hook-flusher tests use fixture copies of both already-migrated
+    databases, so the tests exercise trial admission without provisioning.
 - [x] GO1-01: Match native NFKC on long combining runs and preserve literal joiners.
 - [x] GO1-02: Match native final-sigma context across unbounded case-ignorable runs. Both name-folding fixes use Rust-derived fixtures and leave stored names and keys untouched.
 - [ ] GO1-03: Registered external host target grammars.
