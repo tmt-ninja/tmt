@@ -1507,11 +1507,10 @@ fn activity_does_not_admit_recent_talk_output() {
             },
         ]),
     );
-    workspace(&mut app, 160, 36);
-    assert!(draw(&app, 160, 36).contains("Agents-only pane capture"));
+    let agents = frame_words(&workspace_frame(&app));
+    assert!(agents.contains("Agents-only pane capture"), "{agents}");
     app.shell.tab = crate::board::shell::OpsTab::Activity;
-    workspace(&mut app, 160, 36);
-    let activity = draw(&app, 160, 36);
+    let activity = frame_words(&workspace_frame(&app));
     assert!(activity.contains("Agents by TOK"), "{activity}");
     assert!(activity.contains("Rules"), "{activity}");
     assert!(!activity.contains("Agents-only pane capture"));

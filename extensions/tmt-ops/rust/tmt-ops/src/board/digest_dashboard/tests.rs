@@ -767,13 +767,25 @@ fn switched_board(enabled: bool, text: &str) -> crate::board::app::App {
 }
 
 #[test]
-fn the_digest_tab_shows_the_supplier_switch_but_all_is_read_only() {
+fn activity_shows_the_supplier_switch_but_all_is_read_only() {
     use crate::board::app::Effect;
-    for (enabled, text) in [(true, "Digest ● on"), (false, "Digest ○ off")] {
+    for (enabled, text, expected) in [
+        (true, "Digest ● on", "● on"),
+        (false, "Digest ○ off", "○ off"),
+    ] {
         let mut app = switched_board(enabled, text);
         press(&mut app, '2');
         let shown = paint(&mut app, 160, 36);
-        assert!(shown.contains(text));
+        let (_, status) = shown
+            .split_once("Digest ")
+            .unwrap_or_else(|| panic!("Digest prefix is visible: {shown}"));
+        let (status, _) = status
+            .split_once("Range ")
+            .unwrap_or_else(|| panic!("Digest range is visible: {shown}"));
+        assert!(
+            status.split(" · ").any(|part| part.trim() == expected),
+            "the supplier switch is a separate status segment: {status}"
+        );
         assert!(app.chip_hits.borrow().is_empty());
         assert_eq!(
             app.perform(&crate::action::Action::parse("digest").unwrap()),
