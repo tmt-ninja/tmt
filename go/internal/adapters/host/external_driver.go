@@ -214,33 +214,11 @@ func callExternalDriver[Request any, Answer driverprotocol.Answer[*driverprotoco
 ) (Answer, error) {
 	var zero Answer
 	op := zero.Op()
-	if !d.unchanged() {
-		return zero, ErrDriverUnavailable
-	}
-	bounds := op.Bounds()
-	ctx, cancel := context.WithTimeout(ctx, bounds.Deadline)
-	defer cancel()
-	deadline, _ := ctx.Deadline()
-	remaining := time.Until(deadline)
-	if remaining <= 0 {
-		return zero, context.DeadlineExceeded
-	}
-	request, err := json.Marshal(driverprotocol.Request[Request]{DeadlineMs: uint64(remaining.Milliseconds()), Body: body})
-	if err != nil || len(request) > driverprotocol.MaxRequestBytes {
-		return zero, errors.New("invalid external host request")
-	}
-	got, err := d.runner.Run(ctx, ports.ProcessSpec{
-		Path: "/usr/bin/env", Env: d.env, Stdin: request, Timeout: remaining, MaxOut: bounds.MaxOutputBytes,
-		Args: []string{driverprotocol.CallEnv + "=1", d.record.Path, driverprotocol.Subcommand,
-			strconv.FormatUint(uint64(driverprotocol.Protocol), 10), op.String()},
-	})
+	output, err := d.run(ctx, op, body)
 	if err != nil {
-		return zero, fmt.Errorf("driver %s %s: %w", d.record.Name, op, err)
+		return zero, err
 	}
-	if got.Truncated || got.ExitCode != 0 {
-		return zero, fmt.Errorf("driver %s failed %s", d.record.Name, op)
-	}
-	answer, refusal, invalid := driverprotocol.Decode[*driverprotocol.Grammar, Answer](d.grammar, got.Stdout)
+	answer, refusal, invalid := driverprotocol.Decode[*driverprotocol.Grammar, Answer](d.grammar, output)
 	if invalid != nil {
 		return zero, invalid
 	}
@@ -248,4 +226,39 @@ func callExternalDriver[Request any, Answer driverprotocol.Answer[*driverprotoco
 		return zero, refusal
 	}
 	return answer, nil
+}
+
+var errDriverCallNotStarted = errors.New("the host driver call did not start")
+
+func (d *externalDriver) run(ctx context.Context, op driverprotocol.Op, body any) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(errDriverCallNotStarted, err)
+	}
+	if !d.unchanged() {
+		return nil, ErrDriverUnavailable
+	}
+	bounds := op.Bounds()
+	ctx, cancel := context.WithTimeout(ctx, bounds.Deadline)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return nil, errors.Join(errDriverCallNotStarted, context.DeadlineExceeded)
+	}
+	request, err := json.Marshal(driverprotocol.Request[any]{DeadlineMs: uint64(remaining.Milliseconds()), Body: body})
+	if err != nil || len(request) > driverprotocol.MaxRequestBytes {
+		return nil, fmt.Errorf("%w: invalid external host request", errDriverCallNotStarted)
+	}
+	got, err := d.runner.Run(ctx, ports.ProcessSpec{
+		Path: "/usr/bin/env", Env: d.env, Stdin: request, Timeout: remaining, MaxOut: bounds.MaxOutputBytes,
+		Args: []string{driverprotocol.CallEnv + "=1", d.record.Path, driverprotocol.Subcommand,
+			strconv.FormatUint(uint64(driverprotocol.Protocol), 10), op.String()},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("driver %s %s: %w", d.record.Name, op, err)
+	}
+	if got.Truncated || got.ExitCode != 0 {
+		return nil, fmt.Errorf("driver %s failed %s", d.record.Name, op)
+	}
+	return got.Stdout, nil
 }

@@ -64,15 +64,27 @@ func GuardedPaste(ctx context.Context, host PasteHost, runner ports.Process, roo
 		// Direct paste must not bypass a newly attached binding's channel.
 		return ports.DeliveryNotStarted, nil, errors.New("the pane has a binding and must use bound delivery")
 	}
-	evidence, err := channel.CheckPaneEvidence(ctx, runner, root, channel.PaneAddress{
+	skipped, err := CheckChannelEvidence(ctx, runner, root, channel.PaneAddress{
 		Server: probe.Server, PaneID: pane.ID, PanePID: pane.PID,
 	}, bindingID)
-	if err != nil || evidence.Enrolled {
-		return ports.DeliveryNotStarted, evidence.Skipped, ErrChannelEvidence
+	if err != nil {
+		return ports.DeliveryNotStarted, skipped, err
 	}
 	if err := ctx.Err(); err != nil {
-		return ports.DeliveryNotStarted, evidence.Skipped, err
+		return ports.DeliveryNotStarted, skipped, err
 	}
 	outcome, err := host.Deliver(ctx, target.Pane, input)
-	return outcome, evidence.Skipped, err
+	return outcome, skipped, err
+}
+
+// CheckChannelEvidence is the shared final fence before a terminal prompt
+// or raw input. The address comes from the current exact endpoint proof.
+func CheckChannelEvidence(ctx context.Context, runner ports.Process, root home.Root, address channel.PaneAddress,
+	bindingID core.BindingID,
+) ([]string, error) {
+	evidence, err := channel.CheckPaneEvidence(ctx, runner, root, address, bindingID)
+	if err != nil || evidence.Enrolled {
+		return evidence.Skipped, ErrChannelEvidence
+	}
+	return evidence.Skipped, nil
 }

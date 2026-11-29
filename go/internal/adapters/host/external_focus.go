@@ -22,7 +22,7 @@ import (
 
 var (
 	ErrExternalFocusUnsupported = errors.New("external host focus is unavailable for this caller")
-	ErrExternalFocusChanged     = errors.New("external host focus target changed")
+	ErrExternalFocusChanged     = errors.New("the external host endpoint changed")
 )
 
 const externalFocusBudget = 3 * time.Second
@@ -99,7 +99,7 @@ func ObserveExternalFocusCaller(ctx context.Context, root home.Root, runner port
 	if !validFocusServer(server) {
 		return nil, ErrExternalFocusUnsupported
 	}
-	evidence, err := driver.focusSnapshot(ctx, server, []string{answer.Pane.ID})
+	evidence, err := driver.observePanes(ctx, server, []string{answer.Pane.ID})
 	if err != nil {
 		return nil, focusCallerError(err)
 	}
@@ -186,7 +186,7 @@ func focusExternalPane(ctx context.Context, root home.Root, runner ports.Process
 	if pane != caller.PaneID {
 		panes = append(panes, pane)
 	}
-	probe, err := driver.focusSnapshot(ctx, server, panes)
+	probe, err := driver.observePanes(ctx, server, panes)
 	if err != nil {
 		return empty, err
 	}
@@ -232,7 +232,7 @@ func (d *externalDriver) callerFocusServer(ctx context.Context, expected core.Se
 	return expected, nil
 }
 
-func (d *externalDriver) focusSnapshot(ctx context.Context, server core.ServerEvidence, panes []string) (core.EndpointProbe, error) {
+func (d *externalDriver) observePanes(ctx context.Context, server core.ServerEvidence, panes []string) (core.EndpointProbe, error) {
 	// Native external/session.rs::observe uses a scoped snapshot and local
 	// process starts. The driver's own server tokens are not evidence.
 	result := core.EndpointProbe{Server: server}

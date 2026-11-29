@@ -184,7 +184,7 @@ func fixtureDriverApproval(t *testing.T) (home.Root, driverRecord) {
 	}
 	caps, err := json.Marshal(driverprotocol.Capabilities{
 		Protocols: []uint32{1}, Kind: "host", Name: "fixture", Version: "1",
-		Ops: []string{"server", "snapshot", "caller", "focus"}, CallerEnv: []string{"FIXTURE_PANE"}, PaneID: driverprotocol.PaneIDSyntax{Prefix: "fixture_"},
+		Ops: []string{"server", "snapshot", "caller", "focus", "input", "prompt"}, CallerEnv: []string{"FIXTURE_PANE"}, PaneID: driverprotocol.PaneIDSyntax{Prefix: "fixture_"},
 	})
 	if err != nil {
 		t.Fatal(err)

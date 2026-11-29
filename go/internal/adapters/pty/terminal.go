@@ -37,6 +37,10 @@ type TerminalConnection struct {
 // OpenTerminal inspects the same connection that Attach will take over. It
 // accepts only the exact member socket under the resolved Go root.
 func OpenTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (*TerminalConnection, error) {
+	return openTerminal(ctx, root, identity, binding, false)
+}
+
+func openTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, runningOnly bool) (*TerminalConnection, error) {
 	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
 	defer cancel()
 	pane, server := binding.PaneID, binding.Server
@@ -68,6 +72,9 @@ func OpenTerminal(ctx context.Context, root home.Root, identity core.Identity, b
 		answer, err := client.control(ptyprotocol.Control{Tag: ptyprotocol.ControlInspect})
 		if err != nil {
 			return err
+		}
+		if runningOnly && (answer.Ended != nil || answer.Shell) {
+			return ErrTerminalUnverified
 		}
 		return verifyTerminal(ctx, identity, binding, answer)
 	}); err != nil || socket.SetDeadline(time.Time{}) != nil {

@@ -61,6 +61,9 @@ var ErrOutputLimit = errors.New("child output limit exceeded")
 // stopped or reaped. The original run and cleanup errors remain in the chain.
 var ErrChildCleanupUnconfirmed = errors.New("child cleanup unconfirmed")
 
+// ErrChildNotStarted classifies an operating-system refusal to start a child.
+var ErrChildNotStarted = errors.New("child did not start")
+
 func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 	if !filepath.IsAbs(spec.Path) {
 		return ports.Bounded{}, errors.New("child executable must be absolute")
@@ -113,7 +116,7 @@ func (r Runner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded,
 		return ports.Bounded{}, err
 	}
 	if err := cmd.Start(); err != nil {
-		return ports.Bounded{}, fmt.Errorf("start child: %w", err)
+		return ports.Bounded{}, fmt.Errorf("start child: %w: %w", ErrChildNotStarted, err)
 	}
 	_ = stdin.Close()
 	_ = childOut.Close()
