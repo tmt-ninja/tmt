@@ -42,22 +42,26 @@ func TestMixedNativeSQLiteProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runRust := func(phase string) {
+	runRust := func(phase, want string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, peer, path, phase)
 		cmd.Dir = directory
 		cmd.Env = tmuxtest.Env()
-		if output, err := cmd.CombinedOutput(); err != nil {
+		output, err := cmd.CombinedOutput()
+		if err != nil {
 			t.Fatalf("Rust peer %s: %v\n%s", phase, err, output)
 		}
+		if string(output) != want+"\n" {
+			t.Fatalf("Rust peer %s completion = %q, want %q", phase, output, want)
+		}
 	}
-	runRust("before-commit")
+	runRust("before-commit", "before-commit snapshot=37 writer=busy")
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	runRust("after-commit")
+	runRust("after-commit", "after-commit snapshot=42 inserted=1")
 	checkSum(t, strict, 51)
 	if err := strict.Close(); err != nil {
 		t.Fatal(err)
@@ -73,5 +77,5 @@ func TestMixedNativeSQLiteProcess(t *testing.T) {
 	if fixtureBytes(t, path) != mainBefore || fixtureBytes(t, path+"-wal") != walBefore {
 		t.Fatal("opted-in last Go close changed database or WAL bytes")
 	}
-	runRust("after-close")
+	runRust("after-close", "after-close snapshot=51")
 }

@@ -17,6 +17,7 @@ fn main() {
     drop(reader);
     if phase == "after-close" {
         assert_eq!(sum, 51);
+        println!("after-close snapshot={sum}");
         return;
     }
 
@@ -31,12 +32,12 @@ fn main() {
             Err(Error::SqliteFailure(failure, _)) if failure.code == ErrorCode::DatabaseBusy => (),
             other => panic!("expected SQLITE_BUSY, got {other:?}"),
         }
+        println!("before-commit snapshot={sum} writer=busy");
     } else {
         assert_eq!(phase, "after-commit");
         assert_eq!(sum, 42);
-        assert_eq!(
-            writer.execute("INSERT INTO proof VALUES(9)", []).unwrap(),
-            1
-        );
+        let inserted = writer.execute("INSERT INTO proof VALUES(9)", []).unwrap();
+        assert_eq!(inserted, 1);
+        println!("after-commit snapshot={sum} inserted={inserted}");
     }
 }
