@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,9 +38,11 @@ func (tx fakeHookLaunchTx) Bindings() ports.BindingRepo { return tx.repo }
 type fakeHookLaunchRepo struct {
 	ports.BindingRepo
 	creates   []ports.LaunchIntent
+	begins    []ports.LaunchIntent
 	accept    bool
 	createErr error
 	admit     func(ports.LaunchAdmission) (*core.Binding, error)
+	settle    func(ports.ResumeLaunchExit) (bool, error)
 }
 
 func (r *fakeHookLaunchRepo) CreateLaunchIntent(intent ports.LaunchIntent) (bool, error) {
@@ -47,8 +50,23 @@ func (r *fakeHookLaunchRepo) CreateLaunchIntent(intent ports.LaunchIntent) (bool
 	return r.accept, r.createErr
 }
 
+func (r *fakeHookLaunchRepo) BeginResumeLaunch(intent ports.LaunchIntent) (*ports.LaunchIntent, error) {
+	r.begins = append(r.begins, intent)
+	if !r.accept || r.createErr != nil {
+		return nil, r.createErr
+	}
+	next := *intent.Resume
+	next.PendingAtMs = &intent.CreatedAtMs
+	intent.Resume = &next
+	return &intent, nil
+}
+
 func (r *fakeHookLaunchRepo) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding, error) {
 	return r.admit(admission)
+}
+
+func (r *fakeHookLaunchRepo) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, error) {
+	return r.settle(exit)
 }
 
 func TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn(t *testing.T) {
@@ -79,7 +97,7 @@ func TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn(t *testing.T) {
 			store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: tc.accept}}
 			c := hookLaunchCoordinator{store: store, now: func() time.Time { return now }}
 			input := ports.ProcessSpec{Path: "/bin/sh", Args: tc.args, Env: []string{hookLaunchEnv + "=old", "TMT_EXECUTABLE=/old/tmt", "CLAUDE_CONFIG_DIR=" + root.Dir}}
-			command, intent, err := c.prepare(t.Context(), root, binding, tc.provider, input, owner, executable, true, nil)
+			command, intent, hooksInstalled, err := c.prepare(t.Context(), root, binding, tc.provider, input, owner, executable, true, nil)
 			if len(store.repo.creates) != 1 || store.repo.creates[0].Expected.ID != binding.ID ||
 				store.repo.creates[0].Resume != nil || store.repo.creates[0].Owner != owner || store.repo.creates[0].Driver != tc.provider ||
 				store.repo.creates[0].CreatedAtMs != uint64(now.UnixMilli()) ||
@@ -107,7 +125,7 @@ func TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn(t *testing.T) {
 					found = true
 				}
 			}
-			if wantScope := tc.hooks || tc.provider == core.DriverCodex; found != wantScope ||
+			if wantScope := tc.hooks || tc.provider == core.DriverCodex; hooksInstalled != tc.hooks || found != wantScope ||
 				slices.Contains(command.Args, "--settings") != tc.hooks {
 				t.Fatalf("callback env present = %t, argv = %q", found, command.Args)
 			}
@@ -221,7 +239,7 @@ func TestHookLaunchCoordinatorPersistsExactRuntime(t *testing.T) {
 
 			now := time.UnixMilli(2200)
 			c := hookLaunchCoordinator{store: store, now: func() time.Time { return now }}
-			_, intent, err := c.prepare(ctx, root, *binding, provider, ports.ProcessSpec{Path: "/bin/sh", Env: []string{"CLAUDE_CONFIG_DIR=" + dir}}, owner, exe, true, nil)
+			_, intent, _, err := c.prepare(ctx, root, *binding, provider, ports.ProcessSpec{Path: "/bin/sh", Env: []string{"CLAUDE_CONFIG_DIR=" + dir}}, owner, exe, true, nil)
 			if err != nil || intent == nil {
 				t.Fatalf("prepare intent = %+v, %v", intent, err)
 			}
@@ -272,12 +290,14 @@ func TestHookLaunchResumePassesFenceAndPreservesTypedFailures(t *testing.T) {
 	store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: true}}
 	c := hookLaunchCoordinator{store: store, now: func() time.Time { return time.UnixMilli(100) }}
 	prepare := func() (*hookLaunchIntent, error) {
-		_, intent, err := c.prepare(t.Context(), root, binding, core.DriverCodex,
+		_, intent, _, err := c.prepare(t.Context(), root, binding, core.DriverCodex,
 			ports.ProcessSpec{Path: "/bin/sh"}, owner, executable, true, expectation)
 		return intent, err
 	}
 	intent, err := prepare()
-	if err != nil || intent == nil || intent.Resume != expectation || store.repo.creates[0].Resume != expectation {
+	if err != nil || intent == nil || intent.Resume == nil || intent.Resume.PendingAtMs == nil ||
+		*intent.Resume.PendingAtMs != intent.CreatedAtMs || intent.Resume.ProviderSession != expectation.ProviderSession ||
+		len(store.repo.creates) != 0 || len(store.repo.begins) != 1 || store.repo.begins[0].Resume != expectation {
 		t.Fatalf("intent = %+v, error = %v", intent, err)
 	}
 	rejected := &core.RequestFailure{Code: "RUNTIME_CONFLICT", Status: 5, Reason: "fixture"}
@@ -292,7 +312,7 @@ func TestHookLaunchResumePassesFenceAndPreservesTypedFailures(t *testing.T) {
 
 	main := core.ProcessIncarnation{PID: 53, StartIdentity: hookStart}
 	store.repo.admit = func(sent ports.LaunchAdmission) (*core.Binding, error) {
-		if sent.Intent.Resume != expectation {
+		if sent.Intent.Resume != intent.Resume {
 			t.Fatalf("admit lost expectation: %+v", sent.Intent)
 		}
 		return nil, rejected
@@ -304,6 +324,46 @@ func TestHookLaunchResumePassesFenceAndPreservesTypedFailures(t *testing.T) {
 	if _, err := c.admit(t.Context(), intent, main, "", nil); !isResumeDrift(err) ||
 		!strings.Contains(err.Error(), "Inspect the pane") {
 		t.Fatalf("refused admission error = %v", err)
+	}
+}
+
+func TestExactResumeExitUsesTheReapedProcessStatus(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		want    uint32
+	}{
+		{"exit 31", 31}, {"exit 0", 0}, {"kill -TERM $$", 143},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", tc.command)
+			err := cmd.Run()
+			status, ok := exactResumeWaitStatus(cmd.ProcessState, err)
+			if !ok || status != tc.want {
+				t.Fatalf("wait status = %d, valid = %t, wait error = %v", status, ok, err)
+			}
+		})
+	}
+	if _, ok := exactResumeWaitStatus(nil, errors.New("generic wait failure")); ok {
+		t.Fatal("generic wait error authorized resume settlement")
+	}
+}
+
+func TestExactResumeExitCarriesOwnedEvidenceBeforeAdmission(t *testing.T) {
+	owned := core.ProcessIncarnation{PID: 53, StartIdentity: hookStart}
+	intent := hookLaunchIntent{Resume: &core.ResumeExpectation{PendingAtMs: new(uint64(100))}}
+	var calls int
+	store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{settle: func(exit ports.ResumeLaunchExit) (bool, error) {
+		calls++
+		if !exit.BeforeAdmission || exit.Runtime != owned || exit.Intent.Resume != intent.Resume || exit.ExitStatus != 31 || !exit.HooksInstalled {
+			t.Fatalf("early resume exit = %+v", exit)
+		}
+		return true, nil
+	}}}
+	if stale, err := settleExactResume(t.Context(), store, intent, nil, owned, 52, 31, true, nil); stale || err != nil || calls != 0 {
+		t.Fatalf("unowned exit: stale %t, error %v, calls %d", stale, err, calls)
+	}
+	if stale, err := settleExactResume(t.Context(), store, intent, nil, owned, 53, 31, true, nil); !stale || err != nil || calls != 1 {
+		t.Fatalf("exact exit: stale %t, error %v, calls %d", stale, err, calls)
 	}
 }
 

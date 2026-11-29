@@ -5,12 +5,14 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
 	"os/exec"
 	"os/signal"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
@@ -18,7 +20,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -44,7 +48,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		return publish(stdout, stderr, bindingUnverified(), false)
 	}
 
-	command, intent, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, true, plan.resume)
+	command, intent, hooksInstalled, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, true, plan.resume)
 	if err != nil || intent == nil {
 		var typed *core.RequestFailure
 		if errors.As(err, &typed) && typed != nil {
@@ -106,14 +110,18 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	processSpawned = true
 	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
 	defer cancel()
-	// Native preserves the owned child on the non-npm channel path even
-	// when exec changes its executable name. Sample before Wait can reap it.
+	// Capture the exact owned child before Wait can reap it. An early
+	// resume exit uses this evidence for pending settlement, not delivery.
 	directChannel := lease != nil && npmLauncher == nil && inspectionErr == nil
 	var owned runtime.Observation
-	if directChannel {
+	var ownedForeground core.ProcessIncarnation
+	if directChannel || intent.Resume != nil && npmLauncher == nil && inspectionErr == nil {
 		owned, _ = observer.ObserveOwnedChild(startup, child.Process)
 		if owned.Incarnation.Valid() && owned.Incarnation.PID == child.Process.Pid {
-			foreground = core.ProcessIncarnation{PID: uint64(owned.Incarnation.PID), StartIdentity: owned.Incarnation.Start}
+			ownedForeground = core.ProcessIncarnation{PID: uint64(owned.Incarnation.PID), StartIdentity: owned.Incarnation.Start}
+		}
+		if directChannel {
+			foreground = ownedForeground
 		}
 	}
 	exited := make(chan error, 1)
@@ -128,11 +136,15 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	defer tick.Stop()
 	var admitted *core.Binding
 	var admissionFailure *output.Failure
+	var waited error
+	var waitDone bool
 	// An invalid npm shim still runs, without any path to direct admission.
+observeLaunch:
 	for inspectionErr == nil && startup.Err() == nil {
 		select {
-		case err := <-exited:
-			return process.ForegroundExit(err)
+		case waited = <-exited:
+			waitDone = true
+			break observeLaunch
 		default:
 		}
 		var main core.ProcessIncarnation
@@ -146,8 +158,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		}
 		if main.PID != 0 {
 			select {
-			case err := <-exited:
-				return process.ForegroundExit(err)
+			case waited = <-exited:
+				waitDone = true
+				break observeLaunch
 			default:
 			}
 			foreground = main
@@ -168,8 +181,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 			break
 		}
 		select {
-		case err := <-exited:
-			return process.ForegroundExit(err)
+		case waited = <-exited:
+			waitDone = true
+			break observeLaunch
 		case <-startup.Done():
 		case <-tick.C:
 		}
@@ -194,10 +208,28 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 			_ = warn(stderr, "could not publish Codex message-channel readiness; inspect before retrying")
 		}
 	}
-	if admitted == nil && admissionFailure == nil {
-		_ = warn(stderr, "command started, but runtime ownership could not be recorded; automatic delivery is not established")
+	if !waitDone {
+		if admitted == nil && admissionFailure == nil {
+			_ = warn(stderr, "command started, but runtime ownership could not be recorded; automatic delivery is not established")
+		}
+		waited = <-exited
 	}
-	waited := <-exited
+	if status, verified := exactResumeWaitStatus(child.ProcessState, waited); intent.Resume != nil && verified {
+		markedStale, settleErr := settleExactResume(ctx, store, *intent, admitted, ownedForeground,
+			child.Process.Pid, status, hooksInstalled, observer.Observe)
+		if settleErr != nil {
+			_ = warn(stderr, "could not settle the remembered resume after exit; inspect identity status before retrying")
+		} else if markedStale {
+			name := string(entry.identity.Name)
+			word := core.CommandWord(name)
+			if strings.HasPrefix(name, "-") {
+				word = "-- " + word
+			}
+			_ = warn(stderr, fmt.Sprintf("%s exited before confirming %s's resumed session; marked it stale.", intent.Driver, name))
+			_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "forget it with "+flavor.Binary+" resume --forget "+word+
+				", or try once more with "+flavor.Binary+" resume --retry "+word)
+		}
+	}
 	if admissionFailure != nil {
 		return publish(stdout, stderr, admissionFailure, false)
 	}
@@ -207,6 +239,54 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		}
 	}
 	return process.ForegroundExit(waited)
+}
+
+// A generic wait error cannot authorize a stale mark. Read ordinary status
+// directly from the reaped process, and prove matching signal status separately.
+func exactResumeWaitStatus(state *os.ProcessState, waited error) (uint32, bool) {
+	if state == nil {
+		return 0, false
+	}
+	if code := state.ExitCode(); code >= 0 {
+		return uint32(code), true
+	}
+	var actual *exec.ExitError
+	if errors.As(waited, &actual) && actual.ProcessState == state {
+		if code := process.ForegroundExit(waited); code > 128 {
+			return uint32(code), true
+		}
+	}
+	return 0, false
+}
+
+func settleExactResume(ctx context.Context, store ports.Store, intent hookLaunchIntent, admitted *core.Binding,
+	owned core.ProcessIncarnation, childPID int, status uint32, hooksInstalled bool,
+	observe func(context.Context, int) (runtime.Observation, error),
+) (bool, error) {
+	settled := owned
+	if admitted != nil {
+		if admitted.Session.Runtime == nil {
+			return false, nil
+		}
+		settled = *admitted.Session.Runtime
+	}
+	if settled.PID == 0 || settled.StartIdentity == "" ||
+		(admitted == nil && settled.PID != uint64(childPID)) ||
+		!reapedForegroundGone(ctx, settled, childPID, observe) {
+		return false, nil
+	}
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	var markedStale bool
+	err := store.Write(finish, func(tx ports.StoreTx) error {
+		var err error
+		markedStale, err = tx.Bindings().SettleResumeLaunch(ports.ResumeLaunchExit{
+			Intent: intent, Runtime: settled, ExitStatus: status, HooksInstalled: hooksInstalled,
+			ObservedAtMs: uint64(wallClock{}.NowMs()), BeforeAdmission: admitted == nil,
+		})
+		return err
+	})
+	return markedStale && err == nil, err
 }
 
 func finishLaunchState(ctx context.Context, root home.Root, store ports.Store, closed bool, binding core.Binding, driver core.DriverName, launchedPID int,

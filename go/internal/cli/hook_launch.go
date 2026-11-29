@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,22 +35,23 @@ type hookLaunchCoordinator struct {
 func (app application) prepareHookLaunch(ctx context.Context, root home.Root, binding core.Binding, provider string,
 	command ports.ProcessSpec, startupInput bool,
 ) (ports.ProcessSpec, *hookLaunchIntent, error) {
-	return app.prepareHookLaunchWithResume(ctx, root, binding, provider, command, startupInput, nil)
+	prepared, intent, _, err := app.prepareHookLaunchWithResume(ctx, root, binding, provider, command, startupInput, nil)
+	return prepared, intent, err
 }
 
 func (app application) prepareHookLaunchWithResume(ctx context.Context, root home.Root, binding core.Binding, provider string,
 	command ports.ProcessSpec, startupInput bool, expectation *core.ResumeExpectation,
-) (ports.ProcessSpec, *hookLaunchIntent, error) {
+) (ports.ProcessSpec, *hookLaunchIntent, bool, error) {
 	executable, err := os.Executable()
 	if err != nil {
-		return ports.ProcessSpec{}, nil, err
+		return ports.ProcessSpec{}, nil, false, err
 	}
 	observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, os.Getpid())
 	if err != nil {
-		return ports.ProcessSpec{}, nil, err
+		return ports.ProcessSpec{}, nil, false, err
 	}
 	if observed.State != runtime.Alive || observed.Incarnation.PID != os.Getpid() {
-		return ports.ProcessSpec{}, nil, errHookLaunchChanged
+		return ports.ProcessSpec{}, nil, false, errHookLaunchChanged
 	}
 	owner := core.ProcessIncarnation{PID: uint64(observed.Incarnation.PID), StartIdentity: observed.Incarnation.Start}
 	coordinator := hookLaunchCoordinator{store: app.store, now: time.Now}
@@ -80,13 +82,13 @@ func (app application) admitHookLaunchWithChannel(ctx context.Context, _ home.Ro
 // The caller has already verified the binding and the launch-owner incarnation.
 func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, binding core.Binding,
 	provider core.DriverName, command ports.ProcessSpec, owner core.ProcessIncarnation, executable string, startupInput bool, expectation *core.ResumeExpectation,
-) (ports.ProcessSpec, *hookLaunchIntent, error) {
+) (ports.ProcessSpec, *hookLaunchIntent, bool, error) {
 	if c.store == nil || !filepath.IsAbs(root.Dir) || !filepath.IsAbs(executable) || !invoke.IsExecutable(executable) ||
 		binding.ID == "" || binding.IdentityID == "" || binding.PaneIncarnation == nil || !validHookIncarnation(owner) {
-		return ports.ProcessSpec{}, nil, errors.New("invalid managed launch coordinates")
+		return ports.ProcessSpec{}, nil, false, errors.New("invalid managed launch coordinates")
 	}
 	if err := ctx.Err(); err != nil {
-		return ports.ProcessSpec{}, nil, err
+		return ports.ProcessSpec{}, nil, false, err
 	}
 
 	env := make([]string, 0, len(command.Env))
@@ -96,53 +98,65 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		}
 	}
 	overlay := []string{home.EnvHome + "=" + root.Dir, "TMT_EXECUTABLE=" + executable}
+	var hooksInstalled bool
 	switch provider {
 	case core.DriverClaude:
 		launch := hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner,
 			StartupInput: startupInput && claude.StartsAtPrompt(command)}
 		data, err := json.Marshal(launch)
 		if err != nil {
-			return ports.ProcessSpec{}, nil, err
+			return ports.ProcessSpec{}, nil, false, err
 		}
 		command, err = claude.AddDigestLaunchHooks(command, executable, core.HookCaptureLaunch{
 			IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: owner.PID,
 			OwnerStart: owner.StartIdentity, StartupInput: launch.StartupInput,
 		})
 		if err != nil {
-			return ports.ProcessSpec{}, nil, err
+			return ports.ProcessSpec{}, nil, false, err
 		}
+		hooksInstalled = true
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 	case core.DriverCodex:
 		data, err := json.Marshal(hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner})
 		if err != nil {
-			return ports.ProcessSpec{}, nil, err
+			return ports.ProcessSpec{}, nil, false, err
 		}
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
 		command = codex.PrepareManagedLaunch(command, root.Dir, expectation != nil)
+		before := command.Args
 		command = codex.RegisterEmbeddedLifecycle(command, executable)
+		hooksInstalled = !slices.Equal(before, command.Args)
 	case core.DriverGemini:
 		// Plain launch only, with no initial Idle claim.
 	default:
-		return ports.ProcessSpec{}, nil, errors.New("unsupported managed launch provider")
+		return ports.ProcessSpec{}, nil, false, errors.New("unsupported managed launch provider")
 	}
 	command.Env = invoke.OverlayEnv(env, overlay)
 
 	now := c.now()
 	intent := hookLaunchIntent{Expected: binding, Owner: owner, Driver: provider,
 		CreatedAtMs: uint64(now.UnixMilli()), ExpiresAtMs: uint64(now.Add(hookLaunchLifetime).UnixMilli()), Resume: expectation}
-	var created bool
+	var committed *hookLaunchIntent
 	err := c.store.Write(ctx, func(tx ports.StoreTx) error {
-		var err error
-		created, err = tx.Bindings().CreateLaunchIntent(intent)
+		repo := tx.Bindings()
+		if expectation != nil {
+			var err error
+			committed, err = repo.BeginResumeLaunch(intent)
+			return err
+		}
+		created, err := repo.CreateLaunchIntent(intent)
+		if created {
+			committed = &intent
+		}
 		return err
 	})
 	if err != nil {
-		return ports.ProcessSpec{}, nil, err
+		return ports.ProcessSpec{}, nil, false, err
 	}
-	if !created {
-		return ports.ProcessSpec{}, nil, hookLaunchConflict(expectation, false)
+	if committed == nil {
+		return ports.ProcessSpec{}, nil, false, hookLaunchConflict(expectation, false)
 	}
-	return command, &intent, nil
+	return command, committed, hooksInstalled, nil
 }
 
 // admit sends one writer request for the independently verified foreground
