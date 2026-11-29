@@ -2,6 +2,7 @@ package sys
 
 import (
 	"strconv"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -20,3 +21,5 @@ func openPTYSlave(master int) (int, string, error) {
 	fd, err := unix.Open(name, unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	return fd, name, err
 }
+
+func ptyWaitContinued(status syscall.WaitStatus) bool { return status.Continued() }

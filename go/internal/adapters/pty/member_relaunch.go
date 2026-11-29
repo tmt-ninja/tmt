@@ -51,7 +51,7 @@ func (s *memberService) relaunch(kind ptyprotocol.RelaunchKind, program []string
 	state.shell = kind == ptyprotocol.RelaunchShell
 	if !state.shell {
 		state.replaced = &memberBinding{panePID: state.panePID, key: state.key, marker: state.marker}
-		state.panePID, state.key, state.marker = uint32(s.member.child.Process.Pid), "", ""
+		state.panePID, state.key, state.marker = uint32(s.member.child.pid), "", ""
 		s.launchReady, s.launcherListening = false, false
 	}
 	s.startOutput()

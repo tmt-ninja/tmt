@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
@@ -70,12 +69,12 @@ func TestMemberSocketAndOwnedChildHaveSeparateLifetimes(t *testing.T) {
 		t.Fatalf("owned child terminal echo = %q, %v", line, err)
 	}
 	select {
-	case <-member.exited:
+	case <-member.child.exited:
 	case <-time.After(3 * time.Second):
 		t.Fatal("owned child was not reaped")
 	}
-	if got := process.ForegroundExit(member.waitErr); got != 7 {
-		t.Fatalf("owned child exit = %d, %v", got, member.waitErr)
+	if got := member.child.exit; got != (ptyprotocol.Exit{Kind: ptyprotocol.ExitCode, Value: 7}) || member.child.waitErr != nil {
+		t.Fatalf("owned child exit = %+v, %v", got, member.child.waitErr)
 	}
 	assertEndpoint()
 	if replacement, err := openMemberSocket(root, id); replacement != nil || !errors.Is(err, ErrMemberOccupied) {

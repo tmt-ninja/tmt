@@ -10,11 +10,16 @@ import (
 
 func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) ptyprotocol.ControlReply {
 	if reply, handled := s.state.bindingControl(request); handled {
+		if request.Tag == ptyprotocol.ControlInspect {
+			reply.Paused = s.paused()
+		}
 		return reply
 	}
 	switch request.Tag {
 	case ptyprotocol.ControlCapabilities:
-		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyCapabilities, CapClose: true, CapRelaunch: true}
+		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyCapabilities, CapClose: true, CapRelaunch: true, CapResume: true}
+	case ptyprotocol.ControlResume:
+		return s.resume()
 	case ptyprotocol.ControlRelaunch:
 		return s.relaunch(request.RelaunchKind, request.Program)
 	case ptyprotocol.ControlClose:

@@ -23,7 +23,7 @@ func ServeMember(ctx context.Context, root home.Root, id string, size ptyprotoco
 	if err != nil {
 		return err
 	}
-	if err := ready(uint32(member.child.Process.Pid)); err != nil {
+	if err := ready(uint32(member.child.pid)); err != nil {
 		return errors.Join(err, member.close())
 	}
 	return member.serve(ctx, size)

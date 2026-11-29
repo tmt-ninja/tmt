@@ -4,7 +4,6 @@ package pty
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
@@ -15,13 +14,14 @@ import (
 // the final wait status in order. The callback consumes data before returning. An inherited slave kept open by a descendant
 // cannot postpone the wait status once the owned child has been reaped.
 func (m *memberProcess) streamOutput(ctx context.Context, publish func(ptyprotocol.ServerMessage) error) error {
+	child := m.child
 	readFinished := make(chan struct{})
 	wakeFinished := make(chan struct{})
 	go func() {
 		defer close(wakeFinished)
 		select {
 		case <-ctx.Done():
-		case <-m.exited:
+		case <-child.exited:
 		case <-readFinished:
 			return
 		}
@@ -51,7 +51,7 @@ func (m *memberProcess) streamOutput(ctx context.Context, publish func(ptyprotoc
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-m.exited:
+	case <-child.exited:
 	}
 	// A reaped child can still have bytes queued in the kernel. Read directly
 	// on the nonblocking master because the Go read deadline has already fired.
@@ -69,13 +69,8 @@ func (m *memberProcess) streamOutput(ctx context.Context, publish func(ptyprotoc
 		}
 	}
 
-	value, signaled, ok := sys.ProcessExitStatus(m.child.ProcessState)
-	if !ok {
-		return fmt.Errorf("terminal child wait status unavailable: %v", m.waitErr)
+	if child.waitErr != nil {
+		return child.waitErr
 	}
-	exit := ptyprotocol.Exit{Kind: ptyprotocol.ExitCode, Value: int32(value)}
-	if signaled {
-		exit.Kind = ptyprotocol.ExitSignal
-	}
-	return publish(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerExited, Exit: exit})
+	return publish(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerExited, Exit: child.exit})
 }

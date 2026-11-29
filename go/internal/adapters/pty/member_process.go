@@ -28,9 +28,7 @@ type memberProcess struct {
 	env               []string
 	dir               string
 	inputMu           sync.Mutex
-	child             *exec.Cmd
-	exited            chan struct{}
-	waitErr           error // read only after exited closes
+	child             *memberChild
 	closeTerminalOnce sync.Once
 	closeTerminalErr  error
 }
@@ -86,12 +84,9 @@ func (m *memberProcess) startChild(slave *os.File, path, argv0 string, args []st
 	if err := child.Start(); err != nil {
 		return err
 	}
-	exited := make(chan struct{})
-	m.child, m.exited, m.waitErr = child, exited, nil
-	go func() {
-		m.waitErr = child.Wait()
-		close(exited)
-	}()
+	owned := &memberChild{pid: child.Process.Pid, exited: make(chan struct{}), signals: make(chan memberSignal)}
+	m.child = owned
+	go owned.watch(m.master, child.Process)
 	return nil
 }
 
@@ -107,19 +102,24 @@ func (m *memberProcess) closeTerminal() error {
 }
 
 func (m *memberProcess) hangUpChild() error {
-	terminalErr := m.master.Close()
-	var reapErr error
+	child := m.child
+	ctx, cancel := context.WithTimeout(context.Background(), memberHangupGrace)
+	defer cancel()
+	_ = child.signal(ctx, sys.PTYHangup)
+	_ = child.signal(ctx, sys.PTYContinue)
 	select {
-	case <-m.exited:
-	case <-time.After(memberHangupGrace):
-		if err := m.child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			reapErr = err
-		}
-		select {
-		case <-m.exited:
-		case <-time.After(time.Second):
-			reapErr = errors.Join(reapErr, process.ErrChildCleanupUnconfirmed)
-		}
+	case <-child.exited:
+		return errors.Join(child.waitErr, m.master.Close())
+	case <-ctx.Done():
 	}
-	return errors.Join(terminalErr, reapErr)
+	killCtx, stop := context.WithTimeout(context.Background(), memberHangupGrace)
+	defer stop()
+	_ = child.signal(killCtx, sys.PTYKill)
+	terminalErr := m.master.Close()
+	select {
+	case <-child.exited:
+		return errors.Join(child.waitErr, terminalErr)
+	case <-killCtx.Done():
+		return errors.Join(process.ErrChildCleanupUnconfirmed, terminalErr)
+	}
 }

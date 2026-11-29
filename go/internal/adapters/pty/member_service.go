@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os/exec"
 	"sync"
 	"time"
 
@@ -42,7 +41,7 @@ type memberProgress struct {
 }
 
 type memberInput struct {
-	child *exec.Cmd
+	child *memberChild
 	data  []byte
 }
 
@@ -52,6 +51,7 @@ type memberRequest struct {
 }
 
 type memberService struct {
+	ctx               context.Context
 	member            *memberProcess
 	state             memberState
 	size              ptyprotocol.Size
@@ -64,7 +64,11 @@ type memberService struct {
 	startOutput       func()
 }
 
-func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err error) {
+func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) error {
+	return m.serveWithAdmission(ctx, size, 90*time.Second)
+}
+
+func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol.Size, admission time.Duration) (err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	requests := make(chan memberRequest)
 	joined := make(chan *memberClient)
@@ -117,7 +121,7 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 				m.inputMu.Lock()
 				if input.child == m.child {
 					select {
-					case <-m.exited:
+					case <-input.child.exited:
 					default:
 						_, _ = m.master.Write(input.data)
 					}
@@ -137,8 +141,9 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 	}()
 
 	service := memberService{
+		ctx:         ctx,
 		member:      m,
-		state:       memberState{panePID: uint32(m.child.Process.Pid)},
+		state:       memberState{panePID: uint32(m.child.pid)},
 		size:        size,
 		screen:      vt100.New(size.Rows, size.Cols),
 		clients:     make(map[*memberClient]struct{}, memberClientLimit),
@@ -147,13 +152,26 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 	var pending []byte
 	closedTerminal := make(chan error, 1)
 	var flushDeadline <-chan time.Time
-	var flushTimer *time.Timer
+	var flushTimer, admissionTimer *time.Timer
+	var admissionDeadline <-chan time.Time
+	var admissionHangup bool
 	defer func() {
 		if flushTimer != nil {
 			flushTimer.Stop()
 		}
+		if admissionTimer != nil {
+			admissionTimer.Stop()
+		}
 	}()
 	for {
+		if service.state.replaced != nil && admissionTimer == nil && !service.closing {
+			admissionTimer = time.NewTimer(admission)
+			admissionDeadline = admissionTimer.C
+		}
+		if admissionTimer != nil && (service.state.replaced == nil || service.closing) {
+			admissionTimer.Stop()
+			admissionTimer, admissionDeadline, admissionHangup = nil, nil, false
+		}
 		if flushDeadline != nil && service.state.ended != nil && service.drained() {
 			return nil
 		}
@@ -172,6 +190,16 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-admissionDeadline:
+			if admissionHangup {
+				_ = m.child.signal(ctx, sys.PTYKill)
+				admissionDeadline = nil
+			} else {
+				_ = m.child.signal(ctx, sys.PTYHangup)
+				_ = m.child.signal(ctx, sys.PTYContinue)
+				admissionHangup = true
+				admissionTimer.Reset(memberHangupGrace)
+			}
 		case err := <-closedTerminal:
 			if err != nil {
 				return err

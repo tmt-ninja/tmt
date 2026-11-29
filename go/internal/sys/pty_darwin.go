@@ -1,6 +1,7 @@
 package sys
 
 import (
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -24,4 +25,10 @@ func openPTYSlave(master int) (int, string, error) {
 	name := unix.ByteSliceToString(path[:])
 	fd, err := unix.Open(name, unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	return fd, name, err
+}
+
+// Darwin WIFCONTINUED encodes SIGCONT in the stop word. Go's shared BSD
+// decoder checks SIGSTOP instead, so use Darwin's native macro here.
+func ptyWaitContinued(status syscall.WaitStatus) bool {
+	return status&0x7f == 0x7f && status>>8 == syscall.WaitStatus(syscall.SIGCONT)
 }

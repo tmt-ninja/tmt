@@ -43,7 +43,7 @@ func TestMemberServiceSerializesBindingAndTerminalFrames(t *testing.T) {
 	}()
 	first := connectMemberService(t, address)
 	second := connectMemberService(t, address)
-	pid := uint32(member.child.Process.Pid)
+	pid := uint32(member.child.pid)
 	inspect := ptyprotocol.Control{Tag: ptyprotocol.ControlInspect}
 	state := memberControl(t, first, inspect)
 	if state.PanePID != pid || state.SupervisorPID != uint32(os.Getpid()) || state.Marker != nil {

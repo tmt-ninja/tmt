@@ -116,5 +116,5 @@ func launchControlFixture(t *testing.T) (*net.UnixAddr, uint32) {
 			t.Error("member service did not stop")
 		}
 	})
-	return address, uint32(member.child.Process.Pid)
+	return address, uint32(member.child.pid)
 }
