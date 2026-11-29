@@ -564,6 +564,43 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   live and reused owners. Rows that still need unported usage stay queued,
   including mixed rows (`TestHookFlusherLeavesUnsupportedFollowUpsQueued/usage_with_learning`).
 
+  To repeat the GO1-43/44 cross-runtime probe from `go/`, use the native
+  parity target's Rust toolchain and matching dependency and SQLite library
+  paths documented in README's Mixed SQLite check. Set
+  `TMT_NATIVE_{CORE,ADAPTERS,SERDE_JSON}_RLIB` to the corresponding rlibs
+  in that same build's `debug/deps` directory. Run in a private directory:
+
+  ```sh
+  set -eu
+  scratch=$(mktemp -d)
+  mkdir -m 700 "$scratch/native" "$scratch/mixed" "$scratch/home" "$scratch/tmux"
+  rustc --edition 2024 \
+    -L "dependency=$TMT_NATIVE_DEBUG/deps" \
+    -L "native=$TMT_NATIVE_SQLITE_LIB_DIR" \
+    --extern "rusqlite=$TMT_NATIVE_RUSQLITE_RLIB" \
+    --extern "serde_json=$TMT_NATIVE_SERDE_JSON_RLIB" \
+    --extern "tmt_core=$TMT_NATIVE_CORE_RLIB" \
+    --extern "tmt_adapters=$TMT_NATIVE_ADAPTERS_RLIB" \
+    internal/adapters/storage/testdata/native_queued_peer.rs -o "$scratch/peer"
+  GOMAXPROCS=3 GOFLAGS=-p=3 go build -tags nativecompat -o "$scratch/tmt" ./cmd/tmt-go
+  env -u TMUX -u TMUX_PANE HOME="$scratch/home" TMUX_TMPDIR="$scratch/tmux" \
+    "$scratch/peer" "$TMT_NATIVE_DEBUG/tmt" "$scratch/native" > "$scratch/native.out"
+  env -u TMUX -u TMUX_PANE HOME="$scratch/home" TMUX_TMPDIR="$scratch/tmux" \
+    "$scratch/peer" "$scratch/tmt" "$scratch/mixed" > "$scratch/go.out"
+  cmp "$scratch/native.out" "$scratch/go.out"
+  ```
+
+  Both runs must report
+  `queue=0 receipts=2 diagnostic=refused:turn:Stop relative_locator=fixture/session.jsonl wake_closed=true`.
+  The probe also refuses transcript text or an absolute locator in sampled rows.
+
+- CLI-13 storage projects the exact active caller endpoint, bounded role and
+  content-free counts in one current-schema snapshot. Native
+  `storage/context/tests.rs` endpoint precheck, bounded role, independent
+  acknowledgments and strict retention assertions map to
+  `TestReadCallerContextUsesExactEndpointAndNativeAttentionCounts`; absent
+  storage maps to `TestReadCallerContextDoesNotProvisionAnAbsentStore`.
+  CLI host proof and rendering are tracked under CLI-13.
 - CLI-17 storage uses `ports.PassthroughWaker` for an exact wake claim, raw
   payload and settlement. Native `storage/requests/service_tests/passthrough.rs`
   person-only silent admission, pre-input capture, pending-only withdrawal and

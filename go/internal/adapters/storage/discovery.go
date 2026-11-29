@@ -29,7 +29,7 @@ type DiscoveryPage struct {
 // host and socket. It opens existing current-schema state without provisioning.
 func ReadDiscovery(ctx context.Context, root home.Root, host, socket string) (DiscoveryPage, error) {
 	page := DiscoveryPage{Entries: []DiscoveryEntry{}}
-	err := withCurrentReadOnlyDatabase(ctx, root, "discovery", func(r records) error {
+	err := withCurrentReadOnlyDatabase(ctx, root, "discovery", 0, func(r records) error {
 		return readDiscoveryPage(r, host, socket, &page)
 	})
 	if err != nil {
@@ -39,8 +39,8 @@ func ReadDiscovery(ctx context.Context, root home.Root, host, socket string) (Di
 }
 
 // withCurrentReadOnlyDatabase observes only existing current-schema state
-// at zero busy timeout. A missing home or database is an empty observation.
-func withCurrentReadOnlyDatabase(ctx context.Context, root home.Root, use string, read func(records) error) error {
+// with a caller-supplied busy timeout. A missing home or database is an empty observation.
+func withCurrentReadOnlyDatabase(ctx context.Context, root home.Root, use string, waitMs uint64, read func(records) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -67,7 +67,7 @@ func withCurrentReadOnlyDatabase(ctx context.Context, root home.Root, use string
 	if !file.Mode().IsRegular() {
 		return fmt.Errorf("%s database is not a regular file", use)
 	}
-	return withExistingSQLiteReadOnly(ctx, base, database, 0, func(tx *sql.Tx) error {
+	return withExistingSQLiteReadOnly(ctx, base, database, waitMs, func(tx *sql.Tx) error {
 		if err := validateHistoryTable(ctx, tx); err != nil {
 			return err
 		}

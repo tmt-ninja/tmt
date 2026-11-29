@@ -82,7 +82,7 @@ func scanWorkspaceIdentity(row scanner) (workspaceIdentityRow, error) {
 
 func readWorkspaceIdentities(ctx context.Context, root home.Root, predicate string, args []any) ([]WorkspaceIdentity, error) {
 	identities := []WorkspaceIdentity{}
-	err := withCurrentReadOnlyDatabase(ctx, root, "workspace", func(r records) error {
+	err := withCurrentReadOnlyDatabase(ctx, root, "workspace", 0, func(r records) error {
 		query := "SELECT i." + strings.ReplaceAll(identityColumns, ", ", ", i.") + `,b.id,p.preferred_harness,
 			p.remembered_harness,p.runtime_mode,p.provider_session_id,p.stale_at_ms,p.resume_pending_at_ms,p.channel
 			FROM identities i LEFT JOIN bindings b ON b.identity_id=i.id
