@@ -200,3 +200,23 @@ func restoreSplits(cell layoutCell, splits []restoreSplit) []restoreSplit {
 	}
 	return restoreSplits(cell.children[len(cell.children)-1], splits)
 }
+
+// PreparedLayout freezes the document and the geometry admitted for one restore.
+type PreparedLayout struct {
+	document Document
+	windows  []restoreWindow
+}
+
+// PrepareLayout validates all geometry before any host observation or effect.
+func PrepareLayout(document Document) (PreparedLayout, error) {
+	windows, err := prepareRestoreGeometry(document.Snapshot)
+	if err != nil {
+		return PreparedLayout{}, err
+	}
+	return PreparedLayout{document: document, windows: windows}, nil
+}
+
+// Counts reports the exact selected snapshot's panes and agents.
+func (r PreparedLayout) Counts() (panes, agents int) {
+	return len(r.document.Snapshot.Panes), r.document.Snapshot.agentCount()
+}

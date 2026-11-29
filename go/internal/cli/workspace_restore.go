@@ -1,0 +1,189 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+)
+
+// prepareWorkspaceRestore freezes the selected bytes, verifies geometry and
+// resolves consent before the caller constructs a tmux client.
+func (app application) prepareWorkspaceRestore(root home.Root, inv invocation, stderr io.Writer) (workspace.PreparedLayout, *output.Failure) {
+	socket := inv.options["socket"]
+	if !filepath.IsAbs(socket) || strings.ContainsRune(socket, 0) {
+		return workspace.PreparedLayout{}, bindingFailure("USAGE_ERROR", "--socket requires an absolute tmux socket path.", 1)
+	}
+	selector := ""
+	if len(inv.operands) > 0 {
+		selector = inv.operands[0]
+		if selector == "" {
+			return workspace.PreparedLayout{}, workspaceSnapshotFailure(workspace.ErrInvalidSelector, "WORKSPACE_RESTORE_UNAVAILABLE", false)
+		}
+	}
+	document, err := workspace.Acquire(root, socket, selector, inv.options["expect"])
+	if err != nil {
+		return workspace.PreparedLayout{}, workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", selector == "")
+	}
+	prepared, err := workspace.PrepareLayout(document)
+	if err != nil {
+		return workspace.PreparedLayout{}, bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE",
+			"Could not restore workspace layout: The saved workspace layout is not one "+flavor.Binary+
+				" can recreate, so nothing was restored. Restore a different saved workspace, or save the current one again", 1)
+	}
+	if !document.RequiresConfirmation {
+		return prepared, nil
+	}
+	if selector == "" && document.Generation != nil {
+		selector = document.Generation.ID
+	}
+	baseline := document.Baseline
+	panes, agents := prepared.Counts()
+	retry := fmt.Sprintf(
+		"Selected %s has %d panes and %d agents; protected %s has %d panes and %d agents. Nothing was restored. To choose the smaller workspace explicitly, run %s workspace restore %s --expect %s --socket '%s' --layout-only.",
+		selector, panes, agents, baseline.ID, baseline.Panes, baseline.Agents, flavor.Binary, selector, document.Digest,
+		strings.ReplaceAll(socket, "'", "'\\''"),
+	)
+	diagnostic, terminal := stderr.(*os.File)
+	if inv.json || app.stdin == nil || !terminal ||
+		clistyle.DetectInteraction(false, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
+		return workspace.PreparedLayout{}, bindingFailure("WORKSPACE_SMALLER_CONSENT_REQUIRED", retry, 1)
+	}
+	question := fmt.Sprintf("Restore this smaller workspace (%d panes, %d agents)", panes, agents)
+	approved, err := askOrchWriteConsent(app.stdin, stderr, question, "Nothing was restored.")
+	if err != nil {
+		return workspace.PreparedLayout{}, bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
+	}
+	if !approved {
+		return workspace.PreparedLayout{}, bindingFailure("WORKSPACE_RESTORE_DECLINED", "Nothing was restored.", 1)
+	}
+	return prepared, nil
+}
+
+type workspaceRestoreReport struct {
+	Version    uint8   `json:"version"`
+	Socket     string  `json:"socket"`
+	Name       *string `json:"name"`
+	Generation *string `json:"generation"`
+	Digest     string  `json:"digest"`
+	LayoutOnly bool    `json:"layoutOnly"`
+	Status     string  `json:"status"`
+	Report     *string `json:"report"`
+	workspace.LayoutRestoreResult
+}
+
+func (r workspaceRestoreReport) JSON() any                  { return r }
+func (r workspaceRestoreReport) HumanStream() output.Stream { return output.Stdout }
+func (r workspaceRestoreReport) ExitStatus() int {
+	if r.Status == "partial" {
+		return 1
+	}
+	return 0
+}
+
+func (r workspaceRestoreReport) Human(w io.Writer) error {
+	var text strings.Builder
+	counts := make(map[string]int)
+	for _, session := range r.Sessions {
+		key := session.Action
+		if session.RestoredAs != nil {
+			key += "-beside"
+		}
+		counts[key]++
+	}
+	fmt.Fprintf(&text, "Workspace on %s: %d sessions created", r.Socket, counts["created"])
+	if n := counts["created-beside"]; n != 0 {
+		fmt.Fprintf(&text, ", %d restored beside a name in use", n)
+	}
+	if n := counts["merged-beside"]; n != 0 {
+		fmt.Fprintf(&text, ", %d added to the fresh default session", n)
+	}
+	fmt.Fprintf(&text, ", %d already restored", counts["skip_existing"])
+	if r.Status == "partial" {
+		text.WriteString(", partial restore")
+	}
+	text.WriteString(".\n")
+	for _, session := range r.Sessions {
+		if session.RestoredAs != nil {
+			switch session.Action {
+			case "merged":
+				fmt.Fprintf(&text, "  %q: its windows were added to your session %q, after your window\n", session.Name, *session.RestoredAs)
+			case "created":
+				fmt.Fprintf(&text, "  %q: the name is in use, so it was restored as %q\n", session.Name, *session.RestoredAs)
+			}
+		}
+	}
+	for _, fallback := range r.Fallbacks {
+		fmt.Fprintf(&text, "  Pane %s opened in %s: its recorded directory %s is missing\n", fallback.Pane, fallback.Used, fallback.Wanted)
+	}
+	for _, session := range r.Sessions {
+		if session.RestoredAs == nil {
+			fmt.Fprintf(&text, "  %q: %s\n", session.Name, session.Action)
+		}
+		if session.RetainedBootstrap != nil {
+			fmt.Fprintf(&text, "    Bootstrap retained: %s\n", *session.RetainedBootstrap)
+		}
+	}
+	for _, pane := range r.Revival {
+		fmt.Fprintf(&text, "  %q: %s\n", pane.Name, pane.Message)
+	}
+	for _, failure := range r.Failures {
+		fmt.Fprintf(&text, "  %s\n", failure)
+	}
+	if r.Status == "partial" && r.Report != nil {
+		fmt.Fprintf(&text, "  Full report: %s\n", *r.Report)
+	}
+	_, err := io.WriteString(w, text.String())
+	return err
+}
+
+func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
+	prepared, failure := app.prepareWorkspaceRestore(root, inv, stderr)
+	if failure != nil {
+		return failure
+	}
+	if app.tmux == nil {
+		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "The selected host does not support layout restoration.", 1)
+	}
+	client, err := app.tmux()
+	if err != nil {
+		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
+	}
+	document := prepared.Document()
+	result, err := prepared.Restore(ctx, client, root, len(inv.operands) > 0)
+	if err != nil {
+		failure := bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "Could not restore workspace layout: "+err.Error(), 1)
+		if path, writeErr := workspace.WriteRestoreReport(root, map[string]any{
+			"version": 1, "status": "failed",
+			"error": map[string]string{"code": failure.Code, "message": failure.Message},
+		}); writeErr == nil {
+			failure.Message += " (report: " + path + ")"
+		}
+		return failure
+	}
+	report := workspaceRestoreReport{
+		Version: 1, Socket: document.Snapshot.Server.Socket, Digest: document.Digest, LayoutOnly: true,
+		Status: "completed", LayoutRestoreResult: result,
+	}
+	if len(inv.operands) > 0 {
+		report.Name = &inv.operands[0]
+	}
+	if document.Generation != nil {
+		report.Generation = &document.Generation.ID
+	}
+	if len(report.Failures) != 0 {
+		report.Status = "partial"
+	}
+	if path, err := workspace.WriteRestoreReport(root, report); err == nil {
+		report.Report = &path
+	}
+	return report
+}

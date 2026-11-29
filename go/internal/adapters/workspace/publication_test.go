@@ -111,3 +111,38 @@ func TestWorkspacePublicationRefusesCorruptProjectionAndKeepsForeignFiles(t *tes
 		t.Fatalf("recorded publication created absent socket store: %t, %v ", published, err)
 	}
 }
+
+func TestWorkspaceRestoreAcceptanceRespectsConcurrentGenerationChoice(t *testing.T) {
+	root, socket, _ := namedFixture(t)
+	publish := func(at, panes int) {
+		t.Helper()
+		snapshot, err := DecodeSnapshot(snapshotFixture(t, socket, at, panes))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if published, err := PublishRecorded(root, snapshot); err != nil || !published {
+			t.Fatalf("publication %d = %t, %v", at, published, err)
+		}
+	}
+	publish(1, 2)
+	publish(2, 1)
+	old, err := ReadCatalogue(root, socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish(3, 3)
+	if accepted, err := AcceptRestoredGeneration(root, socket, old.Entries[1].ID, old.Protected); err != nil || accepted {
+		t.Fatalf("stale restore changed concurrent protection: %t, %v", accepted, err)
+	}
+	current, err := ReadCatalogue(root, socket)
+	if err != nil || current.Protected == nil || *current.Protected != current.Entries[2].ID {
+		t.Fatalf("concurrent generation lost: %+v, %v", current, err)
+	}
+	if accepted, err := AcceptRestoredGeneration(root, socket, old.Entries[1].ID, current.Protected); err != nil || !accepted {
+		t.Fatalf("current restore choice refused: %t, %v", accepted, err)
+	}
+	current, err = ReadCatalogue(root, socket)
+	if err != nil || current.Protected == nil || *current.Protected != old.Entries[1].ID {
+		t.Fatalf("accepted restore did not change protected generation: %+v, %v", current, err)
+	}
+}

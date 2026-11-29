@@ -62,15 +62,7 @@ func (store *publicationStore) commitCapture(snapshot Snapshot, previous *Docume
 		return false, err
 	}
 	catalogue.append(entry)
-	index, err := json.Marshal(struct {
-		Version   uint64       `json:"version"`
-		Protected *string      `json:"protected"`
-		Entries   []Generation `json:"entries"`
-	}{Version: 1, Protected: catalogue.Protected, Entries: catalogue.Entries})
-	if err != nil {
-		return false, err
-	}
-	if err := store.publishFile("generations.json", index, publishReplace); err != nil {
+	if err := store.commitCatalogue(catalogue); err != nil {
 		return false, err
 	}
 	if err := store.publishFile("latest.json", body, publishReplace); err != nil {
@@ -80,6 +72,48 @@ func (store *publicationStore) commitCapture(snapshot Snapshot, previous *Docume
 		return false, err
 	}
 	return true, nil
+}
+
+// AcceptRestoredGeneration moves the protected generation only if an explicit
+// successful restore observed the same baseline as the current writer.
+func AcceptRestoredGeneration(root home.Root, socket, selected string, expectedProtected *string) (bool, error) {
+	store, err := openPublicationStore(root, socket)
+	if err != nil {
+		return false, err
+	}
+	defer store.close()
+	catalogue, err := readCatalogue(store.directory)
+	if err != nil || catalogue == nil {
+		return false, err
+	}
+	if catalogue.Protected == nil || expectedProtected == nil {
+		if catalogue.Protected != expectedProtected {
+			return false, nil
+		}
+	} else if *catalogue.Protected != *expectedProtected {
+		return false, nil
+	}
+	if _, found := catalogue.Find(selected); !found {
+		return false, nil
+	}
+	if catalogue.Protected != nil && *catalogue.Protected == selected {
+		return true, nil
+	}
+	catalogue.Protected = &selected
+	err = store.commitCatalogue(catalogue)
+	return err == nil, err
+}
+
+func (s *publicationStore) commitCatalogue(catalogue *Catalogue) error {
+	index, err := json.Marshal(struct {
+		Version   uint64       `json:"version"`
+		Protected *string      `json:"protected"`
+		Entries   []Generation `json:"entries"`
+	}{Version: 1, Protected: catalogue.Protected, Entries: catalogue.Entries})
+	if err != nil {
+		return err
+	}
+	return s.publishFile("generations.json", index, publishReplace)
 }
 
 // previous refuses unreadable legacy bytes even when the index is usable. The

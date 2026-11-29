@@ -718,8 +718,12 @@ both runtimes after receiving sync was added.
   `physical_geometry_restores_window_local_border_status_and_refuses_mismatch`
   and `reversed_v2_indexes_keep_historical_panes_with_their_geometry`.
   Session planning pins skipped markers, fresh merges, name collisions and
-  invocation-owned shared windows. The fenced host effects and CLI restore
-  remain open.
+  invocation-owned shared windows. Explicit `workspace restore --layout-only`
+  freezes its digest and shrink admission before tmux access. Each post-bootstrap
+  write uses the same-queue server and exact target fence. Private fixtures pin
+  absent bootstrap, replacement-server refusal, repeat markers, fresh merge,
+  linked-window ownership, and compare pane geometry and cwd with main Rust.
+  Agent and external-command revival and built-in restore remain open.
 - [ ] Port Go guide reference topics in native order. Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.
