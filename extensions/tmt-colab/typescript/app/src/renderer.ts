@@ -291,6 +291,8 @@ export async function mountRenderer(
     /** The frame is part of a page (a mockup block, #6005): it takes its content's height, with
      * no viewport-high floor. Absent, a page's frame is at least the viewport. */
     fitContent?: boolean;
+    /** A desktop block preview uses the full iframe width, without a page annotation lane. */
+    inlinePreview?: boolean;
     /** The theme the frame paints instead of the app's (a mockup stage's Light or Dark); the
      * handle's `setTheme` changes it, and absent follows the app. */
     theme?: Theme;
@@ -1845,6 +1847,7 @@ export async function mountRenderer(
         theme: frameTheme(),
         ...(taskCheckboxes ? { taskCheckboxes: true } : {}),
         ...(options.layout ? { layout: options.layout } : {}),
+        ...(options.inlinePreview ? { inlinePreview: true } : {}),
         ...(boundRuntime ? { runtime: boundRuntime } : {}),
         ...(bundle && ds ? { ds: { script: ds.script, style: ds.style } } : {}),
       },

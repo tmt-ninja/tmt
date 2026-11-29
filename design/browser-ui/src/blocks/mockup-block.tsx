@@ -25,6 +25,8 @@ export interface MockupBlockProps {
    * stage is scaled down past easy reading.
    */
   toolbar?: 'open' | 'collapsed';
+  /** Fit the preview to its host column and always offer the authored size. */
+  fillPreview?: boolean;
   /** What the full-size view draws, the children when absent. A host whose content draws only once
    * (a frame mounted on its node) passes a second instance. */
   fullSize?: ReactNode;
@@ -90,6 +92,7 @@ export function MockupBlock({
   onSettingsChange,
   labels,
   toolbar = 'open',
+  fillPreview = false,
   fullSize,
   children,
 }: MockupBlockProps) {
@@ -129,8 +132,9 @@ export function MockupBlock({
     return () => observer.disconnect();
   }, [unavailable]);
   // A stage wider than its block, at any width, scales down to fit; it never scrolls sideways.
-  const scale = Math.min(1, availableWidth / Math.max(stageWidth, 1));
-  const offerFull = collapsed && !unavailable && scale < MOCKUP_READABLE_SCALE;
+  const fit = availableWidth / stageWidth;
+  const scale = fillPreview ? fit : Math.min(1, fit);
+  const offerFull = collapsed && !unavailable && (fillPreview || scale < MOCKUP_READABLE_SCALE);
   const choose = (next: number) => {
     setCustom(false);
     setStageWidth(next);
@@ -294,7 +298,12 @@ export function MockupBlock({
             >
               <DsScope
                 className="tmt-block-mockup-stage"
-                style={{ width: stageWidth, height: stageHeight, transform: `scale(${scale})` }}
+                style={{
+                  width: stageWidth,
+                  height: stageHeight,
+                  transform: `scale(${scale})`,
+                  marginInline: fillPreview ? 0 : undefined,
+                }}
               >
                 <div
                   ref={content}

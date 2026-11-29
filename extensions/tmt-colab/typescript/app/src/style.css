@@ -759,6 +759,9 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   padding: var(--tmt-ui-space-m);
   background: var(--tmt-ui-surface-paper);
 }
+.tmt-block-mockup-frame[data-inline-preview] {
+  padding: 0;
+}
 /* While the frame waits for its design system, the stage says so quietly instead of a notice. */
 .tmt-block-mockup-loading {
   margin: 0;
@@ -2954,6 +2957,88 @@ p.question-history,
     )
     calc(var(--colab-lane) + 92px + var(--colab-title-centre));
 }
+/* The mounted desktop page has one column for blocks and its title. The working track
+   keeps an equal gap next to the collapsed menu lane and outline strip. */
+@media (min-width: 901px) {
+  .tmt-ui-shell:has(.structured-layout > .structured-page-stage[data-shell-content-column]) {
+    --colab-column-max: 960px;
+    --colab-outline-width: 188px;
+    --colab-outline-gap: 40px;
+    --colab-layout-end: calc(var(--colab-lane) + 12px);
+    --colab-track-start: calc(
+      var(--tmt-ui-header-padding-inline) + var(--colab-outline-width) + var(--colab-outline-gap)
+    );
+    --colab-track-end: var(--colab-layout-end);
+    --colab-column-slack: max(
+      0px,
+      (100% - var(--colab-track-start) - var(--colab-track-end) - var(--colab-column-max)) / 2
+    );
+    --colab-column-title-start: calc(
+      var(--colab-track-start) + var(--colab-column-slack) + var(--colab-block-inset)
+    );
+  }
+  .tmt-ui-shell:has(
+    .structured-layout .page-outline-toggle[aria-expanded='false'],
+    .structured-layout > .page-outline[data-closed]
+  ) {
+    --colab-outline-width: 34px;
+  }
+  .tmt-ui-shell[data-rail='collapsed']:has(.structured-layout > .page-outline[data-strip]) {
+    --colab-outline-strip-width: 40px;
+    --colab-pill-lane: calc(var(--tmt-ui-rail-pill-width) + 32px);
+    --colab-track-start: calc(
+      var(--colab-pill-lane) + var(--colab-outline-gap) - var(--tmt-ui-rail-target, 0px)
+    );
+    --colab-track-end: calc(
+      var(--colab-layout-end) + var(--colab-outline-strip-width) + var(--colab-outline-gap)
+    );
+  }
+  .structured-layout:has(> .page-outline[data-strip]):has(
+      > .structured-page-stage[data-shell-content-column]
+    ) {
+    grid-template-columns: minmax(0, 1fr) var(--colab-outline-strip-width, 40px);
+    margin-inline-start: var(--colab-track-start, var(--tmt-ui-header-padding-inline));
+  }
+  .tmt-ui-shell
+    .structured-layout:has(> .structured-page-stage[data-shell-content-column])
+    > .structured-page-stage {
+    justify-self: center;
+    width: 100%;
+    max-width: var(--colab-column-max);
+  }
+  .tmt-ui-shell
+    .workspace:has(.structured-layout > .structured-page-stage[data-shell-content-column])
+    > .page-mobile-title {
+    padding-inline: var(--colab-column-title-start)
+      calc(var(--colab-track-end) + var(--colab-column-slack));
+  }
+  .tmt-ui-shell .structured-page-stage[data-shell-content-column] .tmt-block-doc-body > .tmt-block {
+    max-width: none;
+  }
+  .tmt-ui-shell
+    .structured-page-stage[data-shell-content-column]
+    .tmt-block-images[data-layout='single']
+    figure {
+    inline-size: 100%;
+  }
+  .tmt-ui-shell
+    .structured-page-stage[data-shell-content-column]
+    .tmt-block-images[data-layout='single']
+    figure
+    > button {
+    display: block;
+    inline-size: 100%;
+  }
+  .tmt-ui-shell
+    .structured-page-stage[data-shell-content-column]
+    .tmt-block-images[data-layout='single']
+    figure
+    img {
+    inline-size: 100%;
+    block-size: auto;
+  }
+}
+
 /* The shared shell moves the destination layout. Interpolating the outline tracks while
    swapping their order can momentarily give the block column the outline's narrow track. */
 .tmt-ui-shell[data-rail-motion] .structured-layout,

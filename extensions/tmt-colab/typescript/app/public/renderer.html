@@ -492,7 +492,16 @@
             [...doc.documentElement.attributes].map((a) => [a.name, a.value]),
           ]);
         }
-        function install(renderId, port, theme, layout, boundSource, withRuntime, taskCheckboxes) {
+        function install(
+          renderId,
+          port,
+          theme,
+          layout,
+          boundSource,
+          withRuntime,
+          taskCheckboxes,
+          inlinePreview,
+        ) {
           let sourceDigest = renderId.split(':')[1];
           // Once this frame offers saved tasks, a temporary loss of admission pauses them.
           // A reader frame that has never offered saved tasks keeps ordinary native toggles.
@@ -517,7 +526,8 @@
           };
           // Presentation only: author code can tamper with this projection.
           document.documentElement.dataset.theme = theme;
-          // Only a framed layout selects the column rules; every page gets the frame's marker lane.
+          // A block preview uses its stage width; pages reserve their marker lane.
+          if (inlinePreview) document.documentElement.dataset.colabInlinePreview = '';
           const framed = layout === 'column' || layout === 'full';
           if (framed) document.documentElement.dataset.colabLayout = layout;
           const utf8 = new TextEncoder();
@@ -1150,7 +1160,7 @@
           // END GENERATED PAGE ICONS
           // BEGIN GENERATED PAGE FRAME
           const pageFrame =
-            '@layer colab-frame { html { --colab-lane: 28px !important; box-sizing: border-box !important; padding-inline-end: var(--colab-lane) !important; } html:is([data-colab-layout="column"], [data-colab-layout="full"]) { --colab-column: 1280px !important; --colab-gutter: 16px !important; margin-inline: 0 !important; padding-inline-start: 0 !important; border-inline: 0 !important; > body { display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important; align-items: stretch !important; justify-content: flex-start !important; box-sizing: border-box !important; row-gap: 16px !important; column-gap: 0 !important; width: auto !important; min-width: 0 !important; max-width: none !important; margin-inline: 0 !important; padding-inline: 0 !important; border-inline: 0 !important; > :not( script, style, template, noscript, link, meta, [hidden], [data-colab-highlight], [data-colab-block-slot], [data-colab-chip-slot] ) { box-sizing: border-box !important; flex: none !important; align-self: center !important; width: min(var(--colab-column), 100% - 2 * var(--colab-gutter)) !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; &[data-width="full"] { --colab-side: max(var(--colab-gutter), (100% - var(--colab-column)) / 2) !important; align-self: stretch !important; width: auto !important; margin-inline-end: calc(-1 * var(--colab-lane)) !important; padding-inline: var(--colab-side) calc(var(--colab-side) + var(--colab-lane)) !important; border-inline: 0 !important; } & ~ :not( script, style, template, noscript, link, meta, [hidden], [data-colab-highlight], [data-colab-block-slot], [data-colab-chip-slot] ) { &[data-gap="tight"] { margin-block-start: -8px !important; } &[data-gap="loose"] { margin-block-start: 24px !important; } } } > [data-colab-block-slot] { margin-block-start: -16px !important; } > [data-colab-rule] { margin-block-end: -10px !important; &[data-gap="tight"] { margin-block-end: -2px !important; } &[data-gap="loose"] { margin-block-end: -34px !important; } } } } [data-colab-rule] { display: block !important; margin: 0 0 6px !important; padding: 0 !important; border: 0 !important; background: none !important; pointer-events: none !important; user-select: none !important; > span { all: initial !important; display: inline-block !important; box-sizing: border-box !important; max-width: 100% !important; padding: 2px 8px !important; border-radius: var(--tmt-ui-radius-l, 4px) !important; background: var(--colab-rule-surface) !important; color: var(--colab-rule-ink) !important; font: 500 11px/16px var(--tmt-ui-font-mono, ui-monospace, monospace) !important; overflow-wrap: anywhere !important; user-select: none !important; } } :root[data-tmt-ui-viewport] :is(.tmt-ui-dialog, [data-slot="dialog-overlay"], [data-slot="sheet-overlay"]):not( [data-tmt-ds-scope] * ), :root[data-tmt-ui-viewport] :is(.tmt-ui-dialog, .tmt-ui-drawer):not([data-tmt-ds-scope] *)::backdrop { inset: var(--tmt-ui-viewport-top) 0 calc(100% - var(--tmt-ui-viewport-top) - var(--tmt-ui-viewport-height)) !important; } :root[data-tmt-ui-viewport] .tmt-ui-dialog:not([data-tmt-ds-scope] *) { max-height: calc(var(--tmt-ui-viewport-height) - 2 * var(--tmt-ui-space-l)) !important; } :root[data-tmt-ui-viewport] .tmt-block-menu[data-placement="sheet"]:not([data-tmt-ds-scope] *) { max-height: calc(0.6 * var(--tmt-ui-viewport-height, 100vh)) !important; } :root[data-tmt-ui-viewport] .tmt-ui-shell:not([data-tmt-ds-scope] *) { min-height: var(--tmt-ui-viewport-height, 100vh) !important; } :root[data-tmt-ui-viewport] .tmt-ui-rail:not([data-tmt-ds-scope] *) { height: var(--tmt-ui-viewport-height, 100vh) !important; } :root[data-tmt-ui-viewport] .tmt-ui-drawer:not([data-tmt-ds-scope] *) { top: calc(var(--tmt-ui-viewport-top) + var(--tmt-ui-drawer-gutter)) !important; bottom: auto !important; height: calc(var(--tmt-ui-viewport-height) - 2 * var(--tmt-ui-drawer-gutter)) !important; } }';
+            '@layer colab-frame { html { --colab-lane: 28px !important; box-sizing: border-box !important; padding-inline-end: var(--colab-lane) !important; } html[data-colab-inline-preview] { --colab-lane: 0px !important; } html:is([data-colab-layout="column"], [data-colab-layout="full"]) { --colab-column: 1280px !important; --colab-gutter: 16px !important; margin-inline: 0 !important; padding-inline-start: 0 !important; border-inline: 0 !important; > body { display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important; align-items: stretch !important; justify-content: flex-start !important; box-sizing: border-box !important; row-gap: 16px !important; column-gap: 0 !important; width: auto !important; min-width: 0 !important; max-width: none !important; margin-inline: 0 !important; padding-inline: 0 !important; border-inline: 0 !important; > :not( script, style, template, noscript, link, meta, [hidden], [data-colab-highlight], [data-colab-block-slot], [data-colab-chip-slot] ) { box-sizing: border-box !important; flex: none !important; align-self: center !important; width: min(var(--colab-column), 100% - 2 * var(--colab-gutter)) !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; &[data-width="full"] { --colab-side: max(var(--colab-gutter), (100% - var(--colab-column)) / 2) !important; align-self: stretch !important; width: auto !important; margin-inline-end: calc(-1 * var(--colab-lane)) !important; padding-inline: var(--colab-side) calc(var(--colab-side) + var(--colab-lane)) !important; border-inline: 0 !important; } & ~ :not( script, style, template, noscript, link, meta, [hidden], [data-colab-highlight], [data-colab-block-slot], [data-colab-chip-slot] ) { &[data-gap="tight"] { margin-block-start: -8px !important; } &[data-gap="loose"] { margin-block-start: 24px !important; } } } > [data-colab-block-slot] { margin-block-start: -16px !important; } > [data-colab-rule] { margin-block-end: -10px !important; &[data-gap="tight"] { margin-block-end: -2px !important; } &[data-gap="loose"] { margin-block-end: -34px !important; } } } } [data-colab-rule] { display: block !important; margin: 0 0 6px !important; padding: 0 !important; border: 0 !important; background: none !important; pointer-events: none !important; user-select: none !important; > span { all: initial !important; display: inline-block !important; box-sizing: border-box !important; max-width: 100% !important; padding: 2px 8px !important; border-radius: var(--tmt-ui-radius-l, 4px) !important; background: var(--colab-rule-surface) !important; color: var(--colab-rule-ink) !important; font: 500 11px/16px var(--tmt-ui-font-mono, ui-monospace, monospace) !important; overflow-wrap: anywhere !important; user-select: none !important; } } :root[data-tmt-ui-viewport] :is(.tmt-ui-dialog, [data-slot="dialog-overlay"], [data-slot="sheet-overlay"]):not( [data-tmt-ds-scope] * ), :root[data-tmt-ui-viewport] :is(.tmt-ui-dialog, .tmt-ui-drawer):not([data-tmt-ds-scope] *)::backdrop { inset: var(--tmt-ui-viewport-top) 0 calc(100% - var(--tmt-ui-viewport-top) - var(--tmt-ui-viewport-height)) !important; } :root[data-tmt-ui-viewport] .tmt-ui-dialog:not([data-tmt-ds-scope] *) { max-height: calc(var(--tmt-ui-viewport-height) - 2 * var(--tmt-ui-space-l)) !important; } :root[data-tmt-ui-viewport] .tmt-block-menu[data-placement="sheet"]:not([data-tmt-ds-scope] *) { max-height: calc(0.6 * var(--tmt-ui-viewport-height, 100vh)) !important; } :root[data-tmt-ui-viewport] .tmt-ui-shell:not([data-tmt-ds-scope] *) { min-height: var(--tmt-ui-viewport-height, 100vh) !important; } :root[data-tmt-ui-viewport] .tmt-ui-rail:not([data-tmt-ds-scope] *) { height: var(--tmt-ui-viewport-height, 100vh) !important; } :root[data-tmt-ui-viewport] .tmt-ui-drawer:not([data-tmt-ds-scope] *) { top: calc(var(--tmt-ui-viewport-top) + var(--tmt-ui-drawer-gutter)) !important; bottom: auto !important; height: calc(var(--tmt-ui-viewport-height) - 2 * var(--tmt-ui-drawer-gutter)) !important; } }';
           // END GENERATED PAGE FRAME
           const accent = 'var(--tmt-ui-color-annotation-rule-selected)';
           const accentTint = (percent) => `color-mix(in srgb,${accent} ${percent}%,transparent)`;
@@ -3692,8 +3702,10 @@
                 (Object.hasOwn(value, 'layout') ? 1 : 0) +
                 (Object.hasOwn(value, 'runtime') ? 1 : 0) +
                 (Object.hasOwn(value, 'ds') ? 1 : 0) +
-                (Object.hasOwn(value, 'taskCheckboxes') ? 1 : 0) ||
+                (Object.hasOwn(value, 'taskCheckboxes') ? 1 : 0) +
+                (Object.hasOwn(value, 'inlinePreview') ? 1 : 0) ||
             (Object.hasOwn(value, 'taskCheckboxes') && value.taskCheckboxes !== true) ||
+            (Object.hasOwn(value, 'inlinePreview') && value.inlinePreview !== true) ||
             (Object.hasOwn(value, 'layout') &&
               !['column', 'full', 'canvas', 'freeform'].includes(value.layout)) ||
             (Object.hasOwn(value, 'runtime') && !runtimeBundle(value.runtime)) ||
@@ -3731,6 +3743,7 @@
               value.source,
               !!value.runtime && !!value.ds,
               value.taskCheckboxes === true,
+              value.inlinePreview === true,
             );
           const acknowledgement =
             '<script>window.__colabRenderStart();delete window.__colabRenderStart;<\/script>';
