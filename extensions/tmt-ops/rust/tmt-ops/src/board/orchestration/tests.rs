@@ -721,6 +721,19 @@ fn allow_once_previews_core_route_allow_until_the_slot_ends_and_only_for_a_block
         ("10000000-0000-4000-8000-000000000107", None)
     );
     assert!(screen(&app).contains("Why · night-1 "));
+
+    let mut traffic = captures::route_case("activity-matrix-traffic", look, 160);
+    let (from, to) = super::route_matrix::selected(&traffic).unwrap();
+    let pair_title = format!("Why · {} ⇄ {} · {}", from.name, to.name, to.name);
+    let recipient = to.identity_id.clone();
+    let Effect::Orchestration(Task {
+        step: Step::Why { identity_id, .. },
+    }) = traffic.key(key('w'))
+    else {
+        panic!("Traffic opens the recipient's decisions for the pair");
+    };
+    assert_eq!(identity_id, recipient);
+    assert!(screen(&traffic).contains(&pair_title));
     let mut app = captures::case("activity-why-resolved", crate::look::Look::default());
     // At the last row `↓` reads the page before, once; the dialog keeps the rows it has.
     app.orchestration
@@ -1339,9 +1352,7 @@ pub(in crate::board) mod captures {
             "orchestration-loading" => return app,
             "orchestration-unsupported" => Observation::Unavailable,
             "orchestration-table" => Observation::Ready(Box::new(ready())),
-            "orchestration-plans" | "orchestration-plan-members" => {
-                app.orchestration.read().read_with(plans_api)
-            }
+            "orchestration-plans" => app.orchestration.read().read_with(plans_api),
             "orchestration-roster"
             | "orchestration-week"
             | "orchestration-month"
@@ -1360,10 +1371,6 @@ pub(in crate::board) mod captures {
         let read = app.orchestration.read();
         app.orchestration.apply(read.clone(), observation);
         match scene {
-            "orchestration-plan-members" => {
-                // `⏎` on Shift B in the plans list: the matrix shows its members only.
-                app.orchestration.plan_selection = Some(NIGHT.into());
-            }
             "orchestration-roster" => {
                 // Selection away from the first row and column, past the rows a short frame shows.
                 app.orchestration.selected = Some(roster_id(6));

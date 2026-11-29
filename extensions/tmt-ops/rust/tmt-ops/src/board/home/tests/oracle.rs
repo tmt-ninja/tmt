@@ -1598,27 +1598,21 @@ fn activity_matrix_frames(styles: &mut Styles) -> Vec<Value> {
     frames
 }
 
-/// The original route-matrix scene keys now exercise the live Activity matrix.
+/// Preserve the short viewport with a selection beyond the first row and column.
 #[inline(never)]
-fn retained_matrix_frames(styles: &mut Styles) -> Vec<Value> {
+fn matrix_roster_frames(styles: &mut Styles) -> Vec<Value> {
     use crate::board::orchestration;
+    let scene = "orchestration-roster";
     let mut frames = Vec::new();
     for (look_name, look) in looks() {
-        for scene in [
-            "orchestration-matrix",
-            "orchestration-roster",
-            "orchestration-plan-members",
-        ] {
-            for width in [160, 100, 80, 60] {
-                for height in [36, 8] {
-                    let mut app = orchestration::tests::captures::case(scene, look);
-                    app.orchestration.section = orchestration::Section::Talks;
-                    app.orchestration.matrix.expanded = true;
-                    let mut captured = capture_frame(&app, scene, look_name, width, height, styles);
-                    captured["activityHits"] =
-                        json!(format!("{:?}", app.orchestration.hits.borrow()));
-                    frames.push(captured);
-                }
+        for width in [160, 100, 80, 60] {
+            for height in [36, 8] {
+                let mut app = orchestration::tests::captures::case(scene, look);
+                app.orchestration.section = orchestration::Section::Talks;
+                app.orchestration.matrix.expanded = true;
+                let mut captured = capture_frame(&app, scene, look_name, width, height, styles);
+                captured["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
+                frames.push(captured);
             }
         }
     }
@@ -2069,7 +2063,7 @@ macro_rules! oracle_groups {
         $group!(7, 32, visibility_frames($styles));
         $group!(7, 108, activity_frames($styles));
         $group!(7, 55, activity_matrix_frames($styles));
-        $group!(7, 96, retained_matrix_frames($styles));
+        $group!(7, 32, matrix_roster_frames($styles));
         $group!(7, 12, agents_work_frames($styles));
         $group!(7, 12, opening_frames($styles));
         $group!(8, 52, kept_replies_frames($styles));

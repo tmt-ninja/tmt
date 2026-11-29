@@ -324,7 +324,7 @@ impl App {
             ),
             None => super::why::Why::new(who.identity_id.clone(), who.name.clone(), None, None),
         };
-        let why = if state.focus() == super::Section::Talks && target.is_some() {
+        let why = if cell && state.matrix.traffic && target.is_some() {
             why.for_pair()
         } else {
             why

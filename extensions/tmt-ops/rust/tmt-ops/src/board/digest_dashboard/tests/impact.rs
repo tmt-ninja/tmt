@@ -158,20 +158,10 @@ fn install_chart(app: &mut App, scene: &str, now: u64) {
         Delivery,
         model::{Point, WindowSeries},
     };
-    let window = if scene == "digest-chart-month" {
-        DigestWindow::Month
-    } else {
-        DigestWindow::Day
-    };
-    let bucket = if window == DigestWindow::Month {
-        86_400_000
-    } else {
-        3_600_000
-    };
-    let count = if window == DigestWindow::Month {
-        30
-    } else {
-        24
+    let (window, bucket, count) = match scene {
+        "digest-chart-week" => (DigestWindow::Week, 86_400_000, 7),
+        "digest-chart-month" => (DigestWindow::Month, 86_400_000, 30),
+        _ => (DigestWindow::Day, 3_600_000, 24),
     };
     let from = now - window.range().milliseconds();
     let mut report = super::super::metrics::report(app).unwrap().clone();
@@ -347,7 +337,15 @@ fn both_totals_units_keep_independent_coverage_and_money_never_enters_the_chart(
         }
         app.digest_cost = true;
         let compact = summary_lines(&app, 160, 3);
-        assert!(compact[1].contains("list price"));
+        let cost = crate::board::savings::savings_value(&sum, crate::config::SavingsUnit::Cost);
+        if let Some(estimate) = cost.0 {
+            let amount = estimate.strip_suffix(" at list price").unwrap();
+            assert!(compact[1].starts_with(&format!("{amount} saved")));
+            assert!(compact[1].contains("list price"), "{scene}: {}", compact[1]);
+        } else {
+            assert!(compact[1].contains("TOK saved"), "{scene}: {}", compact[1]);
+            assert!(!compact[1].contains('$'), "{scene}: {}", compact[1]);
+        }
         let full = summary_lines(&app, 160, 8);
         assert!(full[2].contains("█ used  █ saved") && !full[2].contains("used $"));
     }
@@ -571,15 +569,21 @@ fn money_never_skips_an_unfit_context_field() {
 #[test]
 fn activity_chart_bucket_count_and_focus_follow_the_selected_window() {
     let _no_commands = crate::runner::forbid_commands();
-    let mut app = capture_case("digest-chart-day", crate::look::Look::default());
-    app.orchestration.section = crate::board::orchestration::Section::Chart;
-    for (window, buckets) in [
-        (DigestWindow::Day, 24),
-        (DigestWindow::Week, 7),
-        (DigestWindow::Month, 30),
+    for (scene, window, buckets) in [
+        ("digest-chart-day", DigestWindow::Day, 24),
+        ("digest-chart-week", DigestWindow::Week, 7),
+        ("digest-chart-month", DigestWindow::Month, 30),
     ] {
-        app.digest_window = window;
-        assert_eq!(super::super::chart_buckets(&app).len(), buckets);
+        let mut app = capture_case(scene, crate::look::Look::default());
+        app.orchestration.section = crate::board::orchestration::Section::Chart;
+        assert_eq!(app.digest_window(), window);
+        let chart = super::super::chart_buckets(&app);
+        assert_eq!(chart.len(), buckets);
+        assert!(
+            chart
+                .iter()
+                .all(|bucket| bucket.used.is_some() && bucket.saved.is_some())
+        );
         for width in [100, 120, 160] {
             let rows = summary_lines(&app, width, 8);
             assert!(rows[5].contains(&format!("Bucket 1/{buckets}")));

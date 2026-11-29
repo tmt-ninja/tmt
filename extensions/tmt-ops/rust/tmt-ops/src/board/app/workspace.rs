@@ -884,7 +884,6 @@ impl App {
                 ("o", "digest"),
                 ("u", "savings-unit"),
                 ("[", "digest-previous-window"),
-                ("]", "cycle-tok-range"),
             ] {
                 keys.insert(
                     key.into(),

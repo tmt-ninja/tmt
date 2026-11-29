@@ -841,7 +841,11 @@ fn returning_to_agents_keeps_uuid_and_link_while_only_observed_questions_are_dis
         } else {
             assert_eq!(app.workspace.selected.as_ref(), Some(&selected));
         }
-        assert!(app.conversation.borrow().pane.is_some());
+        assert_eq!(
+            app.conversation.borrow().pane.is_some(),
+            tab == OpsTab::Agents,
+            "only the Agents frame owns the Talk pane"
+        );
     }
 }
 
@@ -1508,11 +1512,12 @@ fn activity_does_not_admit_recent_talk_output() {
     app.shell.tab = crate::board::shell::OpsTab::Activity;
     workspace(&mut app, 160, 36);
     let activity = draw(&app, 160, 36);
-    assert!(activity.contains("Route matrix"));
+    assert!(activity.contains("Agents by TOK"), "{activity}");
+    assert!(activity.contains("Rules"), "{activity}");
     assert!(!activity.contains("Agents-only pane capture"));
     assert!(
         app.pane_output_read().is_none(),
-        "Details is not a conversation read owner"
+        "Activity is not a conversation read owner"
     );
     assert!(app.selected_read().is_none());
 }

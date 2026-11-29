@@ -156,9 +156,11 @@ fn a_row_shows_left_the_worst_projection_and_the_reset() {
         assert_eq!(separator.fg, ratatui::style::Color::Reset);
         assert!(!separator.modifier.contains(ratatui::style::Modifier::BOLD));
     }
+    let outcome = &frame[((x + 6) as u16, y as u16)];
+    assert_eq!(outcome.symbol(), "✗");
     assert_eq!(
-        frame[(239, y as u16)].fg,
-        app.look().role(tmt_cli_style::Role::Muted).fg.unwrap()
+        outcome.fg,
+        app.look().role(tmt_cli_style::Role::Blocked).fg.unwrap()
     );
 }
 
@@ -301,11 +303,11 @@ fn a_narrow_frame_keeps_allowance_to_one_line_under_the_window_totals() {
             .iter()
             .position(|row| row.starts_with("Allowance "))
             .unwrap();
-        if width < 120 {
-            assert!(rows[..at].iter().any(|row| row.contains("TOK saved")));
-        } else {
-            assert!(rows.iter().any(|row| row.contains("≈ $ saved")));
-        }
+        assert!(rows[..at].iter().any(|row| row.contains("TOK saved")));
+        assert!(
+            rows[..at].iter().all(|row| !row.contains("at list price")),
+            "quota evidence alone cannot price the saved tokens: {width}"
+        );
         assert!(rows[at].contains("Claude") && rows[at].contains("26%"));
         assert!(!rows[at].contains("r…"), "reset label must not be cut");
     }

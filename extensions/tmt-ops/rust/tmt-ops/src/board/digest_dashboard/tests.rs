@@ -1656,7 +1656,7 @@ fn the_stopped_tick_notice_is_the_only_waiting_part_of_the_summary_and_outlives_
         row("! No tick for 10 min").fg,
         waiting.fg.unwrap_or_default()
     );
-    assert_eq!(row("Digest ● on").fg, plain.fg.unwrap_or_default());
+    assert_eq!(row("● on (auto)").fg, plain.fg.unwrap_or_default());
     assert_ne!(waiting.fg, plain.fg);
     // A narrow strip drops the trailing savings caption before the stopped tick.
     let narrow = {

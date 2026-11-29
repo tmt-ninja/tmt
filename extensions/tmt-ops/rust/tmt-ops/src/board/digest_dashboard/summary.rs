@@ -444,6 +444,8 @@ fn status_row(frame: &mut Frame, app: &App, area: Rect) {
                 .text
                 .trim_start_matches("Digest:")
                 .trim_start_matches("Digest ")
+                .trim_start()
+                .trim_start_matches(['●', '○'])
                 .trim();
             let ascii = matches!(
                 app.cron_glyphs,

@@ -253,7 +253,15 @@ fn tile_row(row: &Row, zone: &jiff::tz::TimeZone, ascii: bool) -> Vec<(ds::TextS
         span(label, Role::Text, false),
         span(on.repeat(filled), role, false),
         span(off.repeat(10 - filled), Role::Dim, false),
-        span(format!(" {:.0}% · ", weekly.left), Role::Text, true),
+        span(format!(" {:.0}%", weekly.left), Role::Text, true),
+        (
+            ds::TextSpan {
+                text: " · ".into(),
+                role: ds::Token(Role::Text),
+                bold: false,
+            },
+            true,
+        ),
         span(outlook, role, false),
     ];
     if role != Role::Blocked {
