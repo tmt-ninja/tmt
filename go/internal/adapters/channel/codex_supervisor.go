@@ -111,7 +111,7 @@ func launchCodexSupervisor(ctx context.Context, req codexSupervisorRequest, env 
 	if env == nil {
 		env = os.Environ()
 	}
-	cmd.Env = invoke.OverlayEnv(withoutCodexCapability(env), []string{home.EnvHome + "=" + req.root.Dir})
+	cmd.Env = invoke.OverlayEnv(withoutCodexCapability(env), []string{home.EnvHome + "=" + req.root.Dir, "TMT_EXECUTABLE=" + req.executable})
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = child, child, os.Stderr
 	sys.OwnProcessGroup(cmd)
 	if err := ctx.Err(); err != nil {
@@ -190,6 +190,7 @@ func codexLauncherLease(ctx context.Context, req CodexEnrollment, record codexRe
 	if err != nil {
 		return nil, err
 	}
+	command.Env = invoke.OverlayEnv(command.Env, record.hookEnv())
 	return &codexLease{
 		root: req.Root, record: record, endpoint: transport, endpointProcess: endpoint, observer: observer,
 		cwd: cwd, command: command, build: req.ClientVersion,

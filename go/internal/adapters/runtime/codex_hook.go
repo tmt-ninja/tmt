@@ -70,7 +70,7 @@ func (o Observer) ProveEmbeddedCodexHook(ctx context.Context, identity core.Iden
 		return Incarnation{}, errors.New("Codex process arguments unavailable")
 	}
 	if !independent {
-		// NOT PORTED (GO2-09): shared app-server callback enrollment proof.
+		// A shared server is proved through its private channel record.
 		return Incarnation{}, nil
 	}
 	liveOwner, err := o.Observe(ctx, owner.PID)
@@ -110,4 +110,20 @@ func embeddedCodexHookCommand(command, args string) (embedded, parsed bool) {
 		return false, false
 	}
 	return !slices.Contains(strings.Fields(tail), "app-server"), true
+}
+
+// ProveSharedCodexHook pins the ready server's exact live incarnation,
+// command and position on the callback's own ancestry.
+func (o Observer) ProveSharedCodexHook(ctx context.Context, caller int, server Incarnation) (bool, error) {
+	if caller == server.PID || !server.Valid() {
+		return false, nil
+	}
+	chain, err := o.CallerAncestry(ctx, caller)
+	if err != nil || !slices.Contains(chain, server.PID) {
+		return false, err
+	}
+	return o.ProbeLaunchCommand(ctx, server, func(command, args string) bool {
+		embedded, parsed := embeddedCodexHookCommand(command, args)
+		return parsed && !embedded
+	})
 }

@@ -49,6 +49,9 @@ func runCodexChannel(dir, executable string) error {
 		if err != nil {
 			return err
 		}
+		if os.Getenv("TMT_GO_CODEX_SHARED_HOOK_FIXTURE") == "1" {
+			go runSharedHookFixture(dir, executable)
+		}
 		return serve(dir, string(token))
 	}
 	if !privateReplyExecutable(executable) || !slices.Contains(os.Args, "--remote") || os.Getenv("TMT_CODEX_ENDPOINT_TOKEN") == "" {

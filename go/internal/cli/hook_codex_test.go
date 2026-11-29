@@ -172,7 +172,7 @@ func TestCommitCodexHookPinsTypedObservationAndPropagatesStorageFailure(t *testi
 		expected:   core.Binding{ID: "fixture"},
 		owner:      core.ProcessIncarnation{PID: 61, StartIdentity: hookStart},
 		main:       core.ProcessIncarnation{PID: 62, StartIdentity: hookStart},
-		observedAt: 1700000000123,
+		observedAt: 1700000000123, mode: core.ResumeRuntimeEmbedded,
 	}
 	for _, tc := range []struct {
 		event codex.HookTransition

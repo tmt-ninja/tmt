@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -45,6 +46,7 @@ type codexHookEvidence struct {
 	owner      core.ProcessIncarnation
 	main       core.ProcessIncarnation
 	observedAt uint64
+	mode       core.ResumeRuntimeMode
 }
 
 type embeddedCodexHookProof interface {
@@ -80,7 +82,7 @@ func prepareCodexHook(ctx context.Context, store ports.Store, launch *hookCoordi
 		return nil, err
 	}
 	return &codexHookEvidence{expected: capture.Binding, owner: capture.Owner, main: incarnation,
-		observedAt: capture.ObservedAtMs}, nil
+		observedAt: capture.ObservedAtMs, mode: core.ResumeRuntimeEmbedded}, nil
 }
 
 func refusesCodexThreadTransition(session core.BindingSessionState, event codex.LifecycleHook) bool {
@@ -108,6 +110,9 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	}
 	if !accepted {
 		return hookReport{}
+	}
+	if scope, present := channel.ReadCodexHookScope(app.caller.lookup); present {
+		return app.runSharedCodexLifecycle(ctx, root, scope, event)
 	}
 	claim, probe, failure := app.caller.observe(ctx)
 	if failure != nil {
@@ -167,7 +172,7 @@ func commitCodexHook(ctx context.Context, store ports.Store, event codex.Lifecyc
 		_, err := tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{
 			Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
 			Session: event.Session, Model: model, Kind: kind,
-			Mode: core.ResumeRuntimeEmbedded, ObservedAtMs: evidence.observedAt,
+			Mode: evidence.mode, ObservedAtMs: evidence.observedAt,
 		})
 		return err
 	})

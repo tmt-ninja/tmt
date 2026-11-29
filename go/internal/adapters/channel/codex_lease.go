@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -63,7 +64,9 @@ func startCodexFromRecord(ctx context.Context, root home.Root, record codexRecor
 		err = ErrEnrollment
 	}
 	if err == nil {
-		l.server, err = startOwnedCodex(ctx, root, record.Generation, plan, observer)
+		serverPlan := plan
+		serverPlan.selected.Env = invoke.OverlayEnv(plan.selected.Env, record.hookEnv())
+		l.server, err = startOwnedCodex(ctx, root, record.Generation, serverPlan, observer)
 	}
 	if err == nil {
 		l.endpoint, l.endpointProcess = l.server.endpoint, l.server.process

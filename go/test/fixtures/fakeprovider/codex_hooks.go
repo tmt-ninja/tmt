@@ -99,3 +99,34 @@ func checkFakeLifecycleRegistration(args []string, executable string) error {
 	}
 	return errors.New("fake Codex did not receive a lifecycle hook override")
 }
+
+func runSharedHookFixture(dir, executable string) {
+	if !privateReplyExecutable(executable) || os.Getenv("TMT_CODEX_CHANNEL_BINDING") == "" ||
+		os.Getenv("TMT_CODEX_CHANNEL_GENERATION") == "" {
+		_ = os.WriteFile(filepath.Join(dir, "shared-hook-error"), []byte("missing scoped fixture environment"), 0600)
+		return
+	}
+	for _, stage := range []struct{ name, payload string }{
+		{"clear", `{"hook_event_name":"SessionStart","source":"clear","session_id":"` + threadID + `"}`},
+		{"fork", `{"hook_event_name":"SessionStart","source":"fork","session_id":"` + threadID + `"}`},
+		{"end", `{"hook_event_name":"SessionEnd","session_id":"` + threadID + `"}`},
+		{"restart", `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + threadID + `"}`},
+	} {
+		if _, err := waitFile(filepath.Join(dir, "shared-hook-"+stage.name)); err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		command := exec.CommandContext(ctx, executable, "__hook", "codex")
+		command.Stdin = strings.NewReader(stage.payload)
+		output, err := command.CombinedOutput()
+		cancel()
+		if err != nil {
+			_ = os.WriteFile(filepath.Join(dir, "shared-hook-error"), []byte(err.Error()), 0600)
+			return
+		}
+		path := filepath.Join(dir, "shared-result-"+stage.name)
+		if os.WriteFile(path+".tmp", output, 0600) != nil || os.Rename(path+".tmp", path) != nil {
+			return
+		}
+	}
+}
