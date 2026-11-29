@@ -2735,7 +2735,18 @@ test('an attached image draws on a page of blocks and comes back on undo', async
       const block = page.locator(`[data-block-id="${image}"]`);
       const drawn = block.getByRole('img', { name: 'Sketch' });
       await expect(drawn).toBeVisible({ timeout: 30_000 });
-      await expect(drawn).toHaveAttribute('src', /^data:image\/png;base64,/);
+      await expect(drawn).toHaveAttribute('src', /^blob:/);
+      const url = (await drawn.getAttribute('src'))!;
+      const decodes = () =>
+        page.evaluate(async (src) => {
+          const image = new Image();
+          image.src = src;
+          return image.decode().then(
+            () => true,
+            () => false,
+          );
+        }, url);
+      expect(await decodes()).toBe(true);
       // An agent's insert draws the block without selecting it.
       expect(await block.getAttribute('aria-label')).toBe('image');
       await expect
@@ -2771,8 +2782,14 @@ test('an attached image draws on a page of blocks and comes back on undo', async
       ) as { path: string };
       expect(fs.readFileSync(kept.path)).toEqual(fs.readFileSync(file));
       await page.getByRole('button', { name: 'Undo' }).click();
-      await expect(drawn).toBeVisible({ timeout: 30_000 });
+      await expect(drawn).toHaveAttribute('src', url, { timeout: 30_000 });
       await expect.poll(() => listed()?.deleted, { timeout: 30_000 }).toBeUndefined();
+      revokeMachine(world, 'structured-image');
+      await expect(page.locator('.tmt-ui-notice')).toContainText(text.failurePairingRemoved, {
+        timeout: 90_000,
+      });
+      await expect(drawn).toHaveCount(0);
+      expect(await decodes()).toBe(false);
       await page.close();
     } finally {
       fs.rmSync(out, { recursive: true, force: true });

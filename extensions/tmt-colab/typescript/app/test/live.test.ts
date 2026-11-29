@@ -830,6 +830,7 @@ it('the first snapshot shows the document at once; threads and asks follow once 
     ]);
     expect(first.source).toBe('verified');
     expect(first.discussionPending).toBe(true);
+    expect(first.attachmentsReady).toBe(false);
     // Absent, never empty: nothing unverified can read as "no threads".
     expect(first.threads).toBeUndefined();
     expect(first.asks).toBeUndefined();
@@ -841,6 +842,13 @@ it('the first snapshot shows the document at once; threads and asks follow once 
       attachmentSettled = true;
     });
     expect(await live.discussion.attachments.limits()).toEqual({ reason: 'unavailable' });
+    // Before any object request, the document read is rejected by the availability fence.
+    const earlyRead = await live.discussion.attachments
+      .read(documentRead)
+      .catch((error: Error) => error);
+    expect(earlyRead).toBeInstanceOf(Error);
+    expect((earlyRead as Error).stack).toContain('#fenced');
+    expect((earlyRead as Error).message).not.toBe('reached the snapshot');
     await vi.advanceTimersByTimeAsync(0);
     expect(attachmentSettled).toBe(false);
     const seen: PageView[] = [];
@@ -855,8 +863,12 @@ it('the first snapshot shows the document at once; threads and asks follow once 
     expect(attachmentSettled).toBe(true);
     await vi.waitFor(() => expect(seen).toHaveLength(2));
     expect(seen[1].discussionPending).toBeUndefined();
+    expect(seen[1].attachmentsReady).toBe(true);
     expect(seen[1].threads).toEqual([]);
     expect(await live.discussion.attachments.limits()).toEqual({ payloadBytes: 4096 });
+    await expect(live.discussion.attachments.read(documentRead)).rejects.toThrow(
+      'reached the snapshot',
+    );
     expect(seen[1].asks).toEqual([]);
     const verified = await live.snapshot();
     expect(verified.discussionPending).toBeUndefined();

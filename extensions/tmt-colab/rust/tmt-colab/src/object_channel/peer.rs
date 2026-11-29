@@ -11,7 +11,7 @@ use crate::{
 };
 use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
     sync::{Arc, Mutex, atomic::Ordering, mpsc},
     thread::{self, JoinHandle},
     time::Instant,
@@ -140,7 +140,7 @@ impl PeerObjects {
             .spawn(move || {
                 let mut retained = BTreeMap::new();
                 let mut history: Option<super::history::History> = None;
-                let mut reading: Option<ReadCapture> = None;
+                let mut reading = VecDeque::new();
                 loop {
                     let job = if let Some(active) = &history {
                         match incoming.recv_timeout(
@@ -256,11 +256,9 @@ fn original(frozen: &FrozenUpload) -> BeginInput {
     input
 }
 
-/// The capture of the attachment this peer reads now. A browser reads an object in 32 KiB chunks,
-/// one request each; every chunk of the same object, in the same scope, reuses the capture the
-/// first one admitted while it still passes `recheck_until` (the session's epoch, the page
-/// revision and cuts it was taken at), instead of verifying and decoding the page again per chunk.
-/// Each chunk's request still rechecks it before and after the Remote call, as a fresh one would.
+/// A small per-peer LRU keeps the captures of concurrently read objects. Each chunk still
+/// rechecks epoch, authority, revision and cuts before and after the Remote call.
+const READ_CAPTURES: usize = 8;
 struct ReadCapture {
     scope: crate::sync::SyncScope,
     selector: AttachmentSelector,
@@ -270,7 +268,7 @@ fn execute(
     peer: &Arc<PeerIdentity>,
     retained: &mut BTreeMap<String, FrozenUpload>,
     history: &mut Option<super::history::History>,
-    reading: &mut Option<ReadCapture>,
+    reading: &mut VecDeque<ReadCapture>,
     job: &Job,
 ) -> crate::Result<(serde_json::Value, Option<Arc<RequestCapture>>)> {
     if Instant::now() >= job.deadline
@@ -496,18 +494,19 @@ fn execute(
             offset,
             count,
         } => {
+            reading.retain(|kept| kept.scope == job.scope);
             let kept = reading
-                .as_ref()
-                .filter(|kept| kept.scope == job.scope && kept.selector == *selector)
-                .map(|kept| Arc::clone(&kept.capture))
+                .iter()
+                .position(|kept| kept.selector == *selector)
+                .and_then(|index| reading.remove(index))
                 .filter(|kept| {
-                    kept.recheck_until(&view.store, &view.keyring, job.deadline)
+                    kept.capture
+                        .recheck_until(&view.store, &view.keyring, job.deadline)
                         .is_ok()
                 });
-            let capture = match kept {
-                Some(capture) => capture,
+            let kept = match kept {
+                Some(kept) => kept,
                 None => {
-                    *reading = None;
                     let owner = peer
                         .admission
                         .attachment_read_owner(&peer.principal, &job.scope)?;
@@ -519,14 +518,18 @@ fn execute(
                         &mut view.decoder,
                         job.deadline,
                     )?);
-                    *reading = Some(ReadCapture {
+                    ReadCapture {
                         scope: job.scope.clone(),
                         selector: selector.clone(),
-                        capture: Arc::clone(&capture),
-                    });
-                    capture
+                        capture,
+                    }
                 }
             };
+            let capture = Arc::clone(&kept.capture);
+            if reading.len() == READ_CAPTURES {
+                reading.pop_front();
+            }
+            reading.push_back(kept);
             let descriptor = capture.descriptor();
             let bytes = values::decimal(&descriptor.payload_bytes, false)?;
             if !(1..=32_768).contains(count)

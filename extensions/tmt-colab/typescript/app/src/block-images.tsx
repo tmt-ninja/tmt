@@ -1,13 +1,19 @@
 import { type BlockFile, type BlockImage, ImageBlock } from '@tmt/browser-ui/blocks';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
+import { BlockImageSession } from './block-image-session.js';
 import type { BlockRecord } from './block-model.js';
 import type { BlockUpload } from './use-block-editing.js';
-import {
-  type DocumentImage,
-  type DocumentImageInput,
-  DocumentImages,
-  IMAGE_REFERENCE,
-} from './document-images.js';
+import { type DocumentImage, type DocumentImageInput, IMAGE_REFERENCE } from './document-images.js';
 
 /** The image block's layouts and sizes, as the validator takes them. */
 const LAYOUTS = ['carousel', 'grid', 'single'] as const;
@@ -84,75 +90,102 @@ export function blockImages(block: BlockRecord): {
   };
 }
 
-/** Whether `reference` names exactly one file of the page's verified list (an 8-digit prefix or a
- * full ID), as the read resolves it. */
+/** The one verified descriptor named by a full ID or an unambiguous 8-digit prefix. */
+function descriptorOf(reference: string, descriptors: DocumentImageInput['descriptors'] = []) {
+  if (!IMAGE_REFERENCE.test(reference)) return undefined;
+  const token = reference.slice('colab-attachment:'.length);
+  const matches = descriptors.filter((d) =>
+    token.length === 8 ? d.attachmentId.startsWith(token) : d.attachmentId === token,
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function holds(
   reference: string,
   descriptors: DocumentImageInput['descriptors'] | undefined,
-): boolean {
-  if (!IMAGE_REFERENCE.test(reference)) return false;
-  const token = reference.slice('colab-attachment:'.length);
-  return (
-    (descriptors ?? []).filter((d) =>
-      token.length === 8 ? d.attachmentId.startsWith(token) : d.attachmentId === token,
-    ).length === 1
-  );
+) {
+  return descriptorOf(reference, descriptors) !== undefined;
 }
 
-/** The full ID of the one file of the page's list that `reference` names, as `holds` resolves it. */
 export function attachmentOf(
   reference: string,
   descriptors: DocumentImageInput['descriptors'] | undefined,
 ): string | undefined {
-  if (!holds(reference, descriptors)) return undefined;
-  const token = reference.slice('colab-attachment:'.length);
-  return descriptors!.find((d) => d.attachmentId.startsWith(token))!.attachmentId;
+  return descriptorOf(reference, descriptors)?.attachmentId;
 }
 
-/**
- * The page's `colab-attachment:` images, through the same authorized, bounded read as an HTML
- * page's images (`DocumentImages`: this page's verified attachment list, raster types only, a byte
- * budget). Only references the page holds are read; `retry` reads a failed one again. Without a
- * source (a reader with no attachment access) nothing is read.
- */
-export function useBlockImages(
+export interface BlockImageSource extends DocumentImageInput {
+  ready?: boolean;
+}
+
+export const BlockImagesContext = createContext<BlockImageSession | undefined>(undefined);
+
+export function useBlockImageSession(source: BlockImageSource | undefined) {
+  const binding = source?.ready === false ? undefined : source?.binding;
+  const scope = binding?.scope?.();
+  const [session, setSession] = useState<BlockImageSession>();
+  useLayoutEffect(() => {
+    if (!binding || scope === 'closed' || scope === 'blocked') return;
+    const next = new BlockImageSession(binding, scope);
+    setSession(next);
+    return () => next.close();
+  }, [binding, scope]);
+  const current = session?.matches(binding, scope) ? session : undefined;
+  useLayoutEffect(() => {
+    current?.sync(source?.descriptors ?? []);
+  }, [current, source?.descriptors]);
+  return current;
+}
+
+function useBlockImages(
   source: DocumentImageInput | undefined,
-  references: readonly string[],
-): { found: ReadonlyMap<string, DocumentImage>; retry(reference: string): void } {
-  const [found, setFound] = useState<ReadonlyMap<string, DocumentImage>>(new Map());
-  const [attempt, setAttempt] = useState(0);
-  const descriptors = JSON.stringify(source?.descriptors ?? []);
-  const wanted = useMemo(
-    () => [...new Set(references.filter((reference) => holds(reference, source?.descriptors)))],
-    // The list's contents, not its identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [references.join('\n'), descriptors],
-  );
-  const scope = source?.binding?.scope?.();
+  images: readonly BlockImageSpec[],
+  uploading: boolean,
+) {
+  const session = useContext(BlockImagesContext);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [, refresh] = useReducer((version: number) => version + 1, 0);
+  const descriptors = source?.descriptors;
+  const wanted = useMemo(() => {
+    const entries = new Map<string, NonNullable<ReturnType<typeof descriptorOf>>>();
+    if (!uploading) {
+      for (const { reference } of images) {
+        const descriptor = descriptorOf(reference, descriptors);
+        if (descriptor) entries.set(reference, descriptor);
+      }
+    }
+    return entries;
+  }, [descriptors, images, uploading]);
   useEffect(() => {
-    if (!source || !wanted.length) return;
-    let standing = true;
-    const images = new DocumentImages(source, () => standing);
-    void images.resolve(wanted, (image) =>
-      setFound((now) => new Map(now).set(image.reference, image)),
-    );
-    return () => {
-      standing = false;
-      images.close();
+    if (!session || !wanted.size) return;
+    const listener = {
+      priority() {
+        const rect = anchor.current?.closest('[data-block-id]')?.getBoundingClientRect();
+        return rect ? Math.max(rect.top - window.innerHeight, -rect.bottom, 0) : Infinity;
+      },
+      changed: refresh,
     };
-    // A new list, scope, set of references or a retry reads again; the source object itself may
-    // be new on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wanted, descriptors, scope, source?.binding, attempt]);
-  const retry = useCallback((reference: string) => {
-    setFound((now) => {
-      const next = new Map(now);
-      next.delete(reference);
-      return next;
-    });
-    setAttempt((n) => n + 1);
-  }, []);
-  return { found, retry };
+    const stop = [...new Set(wanted.values())].map((descriptor) =>
+      session.watch(descriptor, listener),
+    );
+    // Account for budget decisions made when the requests registered.
+    refresh();
+    return () => stop.forEach((unwatch) => unwatch());
+  }, [session, wanted]);
+
+  const found = new Map<string, DocumentImage>();
+  for (const [reference, descriptor] of wanted) {
+    const result = session?.result(descriptor);
+    if (result) found.set(reference, { reference, ...result });
+  }
+  const retry = useCallback(
+    (reference: string) => {
+      const descriptor = wanted.get(reference);
+      if (descriptor) session?.retry(descriptor);
+    },
+    [session, wanted],
+  );
+  return { anchor, found, retry };
 }
 
 /** The honest copy of a tile the page does not draw. */
@@ -214,10 +247,7 @@ export function StructuredImages({
   onDownload?(attachmentId: string): void;
 }) {
   const { images, files, variant, layout, size } = useMemo(() => blockImages(block), [block]);
-  const { found, retry } = useBlockImages(
-    source,
-    upload ? [] : images.map((image) => image.reference),
-  );
+  const { anchor, found, retry } = useBlockImages(source, images, !!upload || variant === 'file');
   if (upload) {
     // The spec's grey tile while the file uploads, then `× Failed to load` with Retry.
     const alt = images[0]?.alt ?? files[0]?.name ?? 'File';
@@ -234,18 +264,21 @@ export function StructuredImages({
     );
   }
   return (
-    <ImageBlock
-      images={
-        variant === 'file' ? [] : images.map((image) => drawnImage(image, found, source, retry))
-      }
-      files={files.map(({ reference, ...file }) => {
-        // Only a file the page lists can be downloaded, and never through a plain link.
-        const id = reference && attachmentOf(reference, source?.descriptors);
-        return id && onDownload ? { ...file, onDownload: () => onDownload(id) } : file;
-      })}
-      variant={variant}
-      layout={layout}
-      size={size}
-    />
+    <>
+      <span ref={anchor} hidden />
+      <ImageBlock
+        images={
+          variant === 'file' ? [] : images.map((image) => drawnImage(image, found, source, retry))
+        }
+        files={files.map(({ reference, ...file }) => {
+          // Only a file the page lists can be downloaded, and never through a plain link.
+          const id = reference && attachmentOf(reference, source?.descriptors);
+          return id && onDownload ? { ...file, onDownload: () => onDownload(id) } : file;
+        })}
+        variant={variant}
+        layout={layout}
+        size={size}
+      />
+    </>
   );
 }

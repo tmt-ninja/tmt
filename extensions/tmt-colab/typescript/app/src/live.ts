@@ -282,8 +282,7 @@ export class Live implements PageBinding {
       },
       reopen: (from) => this.#reopenForObjects(from),
       publish: (records) => this.#writer.submitOwnRecords(records),
-      available: () =>
-        !this.#closed && !this.#error && !this.#opening?.pending && this.#discussionVerified,
+      available: () => this.#attachmentsReady(),
       scope: () => (this.#error ? 'blocked' : disclosureScope(this.#connection)),
     });
     this.files = new LiveDocumentFiles({
@@ -429,6 +428,9 @@ export class Live implements PageBinding {
       : undefined;
     this.ask = facade;
   }
+  #attachmentsReady(): boolean {
+    return !this.#closed && !this.#error && !this.#opening?.pending && this.#discussionVerified;
+  }
   /** Each listener receives its own detached copy, so none can change what another sees. */
   #view(): PageView {
     const current =
@@ -437,6 +439,7 @@ export class Live implements PageBinding {
         this.#progressKey;
     const view = structuredClone({
       ...this.#projection,
+      attachmentsReady: this.#attachmentsReady() && !!this.#connection?.active,
       workFacts: this.#workFacts,
       todoNumbers: this.#todoNumbers,
       progress: current ? this.#progress : null,
@@ -700,6 +703,7 @@ export class Live implements PageBinding {
     } finally {
       if (ready && this.#owns(open)) {
         open.pending = false;
+        if (this.#discussionVerified) this.#publish();
         this.#observe();
         this.#refreshWorkFacts();
       }

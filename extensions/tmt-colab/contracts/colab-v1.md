@@ -889,8 +889,11 @@ no external font service is used. App and native guidance responses share this
 exact parent CSP, including guidance served without an app build:
 
 ```text
-default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'
+default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'
 ```
+
+The trusted parent uses page-scoped blob URLs for validated full-size block rasters. It revokes
+those URLs when the descriptor or access changes or the page closes.
 
 The exact owner-only `/renderer.html` route uses its own response policy instead
 of the app policy, whether served from the embedded table or `--app-dir`:
