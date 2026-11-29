@@ -157,7 +157,7 @@ pub(in crate::board) fn render_panel(frame: &mut Frame, app: &App, area: Rect, n
             matches!(state.focus, Some(Focus::Bars | Focus::Quota))
         } else {
             !app.usage_controls
-                && (app.shell.tab != OpsTab::Digest
+                && (app.shell.tab != OpsTab::Activity
                     || !matches!(state.focus, Some(Focus::Range | Focus::Each)))
         };
         if release_focus {

@@ -94,7 +94,7 @@ fn the_first_admitted_frame_shows_board_chrome_without_live_data() {
     for width in [60, 100, 160] {
         let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
         terminal
-            .draw(|frame| opening(frame, crate::look::Look::default(), Some(OpsTab::Digest)))
+            .draw(|frame| opening(frame, crate::look::Look::default(), Some(OpsTab::Activity)))
             .unwrap();
         let buffer = terminal.backend().buffer();
         let lines = buffer_text(buffer);
@@ -1094,7 +1094,7 @@ fn quota_clock_tracks_its_visible_projection_and_stays_out_of_digest() {
                 .iter()
                 .any(|surface| matches!(surface, super::ClockSurface::OverviewUsageQuota { .. }))
         );
-        app.shell.tab = crate::board::shell::OpsTab::Digest;
+        app.shell.tab = crate::board::shell::OpsTab::Activity;
         draw(&app, 160, 36);
         assert!(
             !app.frame_clocks
@@ -1125,7 +1125,7 @@ fn editor_help_distinguishes_portable_newlines_from_enhanced_shift_enter() {
 fn policy_chips_keep_actual_workspace_row_height_hits_and_selection_at_each_width() {
     use crate::board::{app::RowTarget, shell::OpsTab};
     crate::status::with_now_ms(1_000, || {
-        for tab in [OpsTab::Agents, OpsTab::Digest] {
+        for tab in [OpsTab::Agents, OpsTab::Activity] {
             for width in [40, 80, 160] {
                 for (base, depth) in [
                     (tmt_cli_style::Base::Tmt, tmt_cli_style::Depth::TrueColor),
@@ -1227,10 +1227,7 @@ fn policy_chips_keep_actual_workspace_row_height_hits_and_selection_at_each_widt
                         let line = (*x..*x + *cells)
                             .map(|column| buffer[(column, *y)].symbol())
                             .collect::<String>();
-                        let label = match tab {
-                            OpsTab::Digest => "—",
-                            OpsTab::Agents | OpsTab::Orchestration => "—",
-                        };
+                        let label = "—";
                         assert!(line.contains(label), "{tab:?}/{width}/{depth:?}: {line}");
                         if tab == OpsTab::Agents {
                             assert!(
@@ -1285,7 +1282,7 @@ fn supplied_digest_zero_held_and_mode_changes_replace_old_labels_and_keep_the_ch
     use crate::board::app::workspace::tests::{MEMBER, ROOM};
     use crate::board::shell::OpsTab;
     use crate::labels::{Choose, Label, Supplied};
-    for tab in [OpsTab::Agents, OpsTab::Digest] {
+    for tab in [OpsTab::Agents, OpsTab::Activity] {
         for width in [80, 100, 160] {
             crate::status::with_now_ms(1000, || {
                 let mut app = workspace_board();
@@ -1356,7 +1353,7 @@ fn supplied_digest_zero_held_and_mode_changes_replace_old_labels_and_keep_the_ch
                     if width == 160 && tab != crate::board::shell::OpsTab::Agents {
                         assert_eq!(screen.contains("Latest in 4:58"), held, "{context}");
                     }
-                    if tab == OpsTab::Digest {
+                    if tab == OpsTab::Activity {
                         assert!(screen.contains(text), "{context}");
                         assert!(
                             app.chip_hits.borrow().is_empty(),
@@ -1438,7 +1435,7 @@ fn applied_search_and_footer_notices_fit_whole_effective_hints() {
             footer.contains("Esc clear filter"),
             "{tab:?}/{width}: {footer}"
         );
-        for tab in [OpsTab::Agents, OpsTab::Digest] {
+        for tab in [OpsTab::Agents, OpsTab::Activity] {
             let mut app = workspace_board();
             app.shell.tab = tab;
             app.finished(Err("Could not show worker".into()));

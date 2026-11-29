@@ -592,7 +592,7 @@ fn eventually(what: &str, mut condition: impl FnMut() -> bool) {
 
 fn inline_board() -> App {
     let mut app = app();
-    app.shell.tab = crate::board::shell::OpsTab::Digest;
+    app.shell.tab = crate::board::shell::OpsTab::Activity;
     assert!(matches!(
         app.digest_row(app.selected),
         Effect::Act(Request::DigestOpen(_))
@@ -693,7 +693,7 @@ fn digest_inline_custom_choice_uses_the_granted_writer() {
 #[test]
 fn digest_inline_freezes_the_requested_row_not_the_selected_member() {
     let mut app = app();
-    app.shell.tab = crate::board::shell::OpsTab::Digest;
+    app.shell.tab = crate::board::shell::OpsTab::Activity;
     const OTHER: &str = "66666666-6666-4666-8666-666666666666";
     let workspace = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;
     let mut other = workspace.roster.members[MEMBER].clone();

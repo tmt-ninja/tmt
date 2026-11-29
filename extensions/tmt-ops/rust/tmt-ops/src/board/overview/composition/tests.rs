@@ -107,7 +107,7 @@ fn removed_count_cells_cannot_retain_their_old_timer_authority() {
         .cloned()
         .expect("positive control: an actual count hit");
     // Digest does not paint the tree's count cell.
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
 
     paint(&mut app, 100, 36);
     assert!(app.cron_scope_hits.borrow().is_empty());
@@ -254,7 +254,7 @@ fn authored_selected_scope_timers_never_widens_a_hidden_missing_or_other_tab_sco
     });
     app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
     assert!(app.cron_list.is_none());
-    app.shell.tab = crate::board::shell::OpsTab::Digest;
+    app.shell.tab = crate::board::shell::OpsTab::Activity;
     app.workspace.selected = None;
     app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
     assert!(app.cron_list.is_none());

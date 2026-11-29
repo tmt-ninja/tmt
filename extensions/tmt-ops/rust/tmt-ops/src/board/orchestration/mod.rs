@@ -2,11 +2,13 @@
 mod input;
 mod load;
 mod model;
+mod plan_form;
 pub(super) mod surface;
 #[cfg(test)]
 pub(in crate::board) mod tests;
 pub(in crate::board) mod why;
 pub(in crate::board) mod write;
+pub(in crate::board) use input::Control;
 pub(in crate::board) use load::{Observation, Read};
 use model::{Query, Snapshot};
 use std::sync::Arc;
@@ -17,6 +19,9 @@ pub(in crate::board) enum Section {
     /// Who may message whom, the Members table or the plans list.
     #[default]
     Routes,
+    Chart,
+    Usage,
+    Effective,
     Talks,
     Jobs,
 }
@@ -33,9 +38,12 @@ pub(in crate::board) struct State {
     pub target: Option<String>,
     /// The last journal read, for the member it was read for.
     /// The Why dialog, while open.
+    pub form: Option<Box<plan_form::Form>>,
+    pub job_text: Option<super::activity_tab::JobText>,
     pub why: Option<std::cell::RefCell<why::Why>>,
     pub plans: bool,
     pub plan_selection: Option<String>,
+    pub bucket: usize,
     /// `⏎` on a plan: the matrix and member rows show only the members it applies to at the
     /// selected time. Verdicts still come from every plan.
     pub only_plan: Option<String>,
@@ -97,8 +105,11 @@ impl Default for State {
             selected: None,
             target: None,
             why: None,
-            plans: false,
+            form: None,
+            job_text: None,
+            plans: true,
             plan_selection: None,
+            bucket: 0,
             only_plan: None,
             report: None,
             failure: None,
@@ -125,6 +136,26 @@ impl State {
         self.hits.borrow_mut().clear();
     }
     /// The selected job's row, when Core lists it.
+    pub fn delivery_tag(&self, id: &str) -> Option<String> {
+        let member = self
+            .snapshot()?
+            .document
+            .members
+            .iter()
+            .find(|member| member.identity_id == id)?;
+        let effective = &member.effective;
+        if effective.state.source.kind == "focus" || effective.receiving.source.kind == "focus" {
+            return Some("focus".into());
+        }
+        (effective.receiving.source.kind == "plan").then(|| match &effective.receiving.value {
+            Some(model::Receiving::Batch { interval_ms }) if interval_ms % 60_000 == 0 => {
+                format!("◷ {}m", interval_ms / 60_000)
+            }
+            Some(receiving) => receiving.label(),
+            None => "—".into(),
+        })
+    }
+
     pub fn selected_job(&self) -> Option<&crate::cron_service::rows::JobRow> {
         let id = self.job.as_ref()?;
         self.snapshot()?
@@ -161,10 +192,15 @@ impl State {
     }
     /// The sections Tab moves through: Talks and Jobs only when Core reports them.
     pub fn sections(&self) -> Vec<Section> {
+        let mut sections = vec![
+            Section::Chart,
+            Section::Usage,
+            Section::Routes,
+            Section::Effective,
+        ];
         let Some(snapshot) = self.snapshot() else {
-            return vec![Section::Routes];
+            return sections;
         };
-        let mut sections = vec![Section::Routes];
         if snapshot
             .sending
             .talks
@@ -194,6 +230,16 @@ impl State {
     }
     /// What the selected matrix cell offers: (a blocked route to allow once, a held pair to
     /// release). Both are false without a reported route matrix or in the plans list.
+    pub fn selected_pair_is_held(&self) -> bool {
+        self.snapshot()
+            .and_then(|snapshot| {
+                snapshot
+                    .sending
+                    .pair(self.selected.as_deref()?, self.target.as_deref()?)
+            })
+            .is_some_and(|pair| pair.held)
+    }
+
     pub fn cell_actions(&self) -> (bool, bool) {
         let Some(snapshot) = self.snapshot().filter(|_| !self.plans) else {
             return (false, false);

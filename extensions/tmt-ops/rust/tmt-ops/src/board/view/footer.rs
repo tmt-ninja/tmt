@@ -24,7 +24,7 @@ pub(in crate::board) fn hint_word(app: &App, action: &crate::action::Action) -> 
                 .unwrap_or("?")
         );
     }
-    if app.shell.tab == crate::board::shell::OpsTab::Digest {
+    if app.shell.tab == crate::board::shell::OpsTab::Activity {
         match action.verb {
             Verb::Talk | Verb::Ui(crate::action::OpsUiAction::Inspect) => {
                 return "chat in Agents".into();
@@ -513,174 +513,89 @@ fn agents_legend(app: &App) -> Option<Hints> {
     Some(Hints { keys, tail })
 }
 
-/// The Orchestration tab's line, from its bound keys: moves first, then `? help` and `q quit`,
-/// then only the actions that apply to what is selected now (#5890 review).
-fn orchestration_pairs(app: &App, width: usize) -> Vec<Hint> {
+/// Activity footer reflects the focused section and the effective map.
+fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
     use crate::action::{OpsUiAction as Ui, Verb};
+    use crate::board::orchestration::Section;
     let bindings = app.bindings();
-    let key = |action: Ui, preferred: &str| {
-        effective_key(app, &bindings, Verb::Ui(action), preferred).map(|key| match key.as_str() {
-            "up" => "↑".to_owned(),
-            "down" => "↓".to_owned(),
-            other => key_label(other).to_owned(),
-        })
-    };
     let state = &app.orchestration;
-    let mut hints: Vec<Hint> = Vec::new();
-    let mut tail: Vec<Hint> = Vec::new();
-    for (action, preferred, word) in [(Ui::Help, "?", "help"), (Ui::Quit, "q", "quit")] {
-        if let Some(key) = key(action, preferred) {
-            tail.push((key, word.into()));
+    let writable = state.snapshot().is_some_and(|snapshot| snapshot.writes);
+    let mut actions = vec![(Ui::OrchestrationSection, "tab", "section")];
+    let mut moves = Vec::new();
+    match state.focus() {
+        Section::Chart => {
+            moves.push(("←→".into(), "bucket".into()));
+            actions.extend([
+                (Ui::UsageControls, "b", "range"),
+                (Ui::SavingsUnit, "$", "TOK/$"),
+            ]);
         }
-    }
-    let Some(snapshot) = state.snapshot() else {
-        // Loading or an unsupported Core: nothing to move through or act on yet. A failed first
-        // read offers the retry its section names.
-        if state.failure.is_some()
-            && !state.unavailable
-            && let Some(key) = effective_key(app, &bindings, Verb::Refresh, "ctrl-r")
-        {
-            hints.push((key_label(&key).to_owned(), "retry".into()));
+        Section::Usage => {
+            moves.push(("↑↓".into(), "agent".into()));
+            actions.extend([
+                (Ui::Search, "/", "filter"),
+                (Ui::DigestDetails, "]", "estimate basis"),
+            ]);
         }
-        return fit_hints(hints, tail, width);
-    };
-    let focus = state.focus();
-    let routes = focus == crate::board::orchestration::Section::Routes;
-    let jobs = focus == crate::board::orchestration::Section::Jobs;
-    let matrix = routes && !state.plans && snapshot.sending.routes.is_some();
-    let pair = |a: Option<String>, b: Option<String>, word: &str| {
-        let keys = format!("{}{}", a.unwrap_or_default(), b.unwrap_or_default());
-        (!keys.is_empty()).then(|| (keys, word.to_owned()))
-    };
-    // On the matrix the four arrows move one cell: one hint, as the page writes it.
-    let rows = pair(key(Ui::Previous, "up"), key(Ui::Next, "down"), "cell");
-    let columns = pair(key(Ui::Fold, "left"), key(Ui::Expand, "right"), "cell");
-    if matrix && let (Some((a, _)), Some((b, _))) = (&rows, &columns) {
-        hints.push((format!("{a}{b}"), "cell".into()));
-    } else {
-        hints.extend(pair(
-            key(Ui::Previous, "up"),
-            key(Ui::Next, "down"),
-            if jobs {
-                "job"
-            } else if !routes {
-                "pair"
-            } else if state.plans {
-                "plan"
-            } else {
-                "member"
-            },
-        ));
-        // In the plans list `[` and `]` move the time; `←→` still do, unlisted.
-        if routes && !state.plans {
-            hints.extend(pair(
-                key(Ui::Fold, "left"),
-                key(Ui::Expand, "right"),
-                "time",
-            ));
-        }
-    }
-    if state.enlarge.get() {
-        // The tab asks for room: nothing it cannot show is offered, only the moves.
-        return fit_hints(hints, tail, width);
-    }
-    let (blocked, held) = state.cell_actions();
-    let sections = state.sections().len() > 1;
-    // A plan selected in the plans list: only then do its keys apply.
-    let plan = routes && state.plans && state.selected_plan().is_some();
-    let job = state.selected_job().filter(|_| jobs);
-    let jobs_failed = jobs && state.jobs_failure().is_some();
-    if jobs_failed && let Some(key) = effective_key(app, &bindings, Verb::Refresh, "ctrl-r") {
-        hints.push((key_label(&key).to_owned(), "retry".into()));
-    }
-    let writable = job.is_some_and(|job| job.key.is_some());
-    let owned = job.is_some_and(|job| job.state != crate::cron_service::rows::JobState::NoOwner);
-    // Only what the focused section offers, at most eight with the moves.
-    let actions = [
-        (Ui::OrchestrationSection, "tab", sections),
-        (
-            Ui::PlanOnly,
-            "enter",
-            routes && (plan || state.only_plan.is_some()),
-        ),
-        (Ui::PlanToggle, "o", plan && snapshot.writes),
-        (Ui::OrchestrationEdit, "e", plan),
-        (Ui::AllowOnce, "a", blocked && !jobs),
-        (Ui::ReleaseHeld, "r", held && !jobs),
-        (Ui::JobPause, "p", writable && owned),
-        (Ui::JobRun, "x", writable),
-        (Ui::OrchestrationEdit, "e", writable),
-        (Ui::JobNew, "n", jobs && !jobs_failed),
-        (Ui::FocusHour, "f", routes && !state.plans),
-        (Ui::EndFocus, "F", routes && !state.plans),
-        (Ui::Why, "w", !state.plans && !jobs),
-        (Ui::OrchestrationPlans, "P", routes),
-        (Ui::OrchestrationEarlier, "[", routes),
-        (Ui::OrchestrationNow, "N", !state.follow_now),
-        (Ui::Search, "/", routes),
-    ];
-    for (action, preferred, applies) in actions {
-        // `[` and `]` are one hint, `[ ] time`, or none: a pair is never split.
-        if action == Ui::OrchestrationEarlier {
-            if applies
-                && let (Some(a), Some(b)) =
-                    (key(action, preferred), key(Ui::OrchestrationLater, "]"))
-            {
-                hints.push((format!("{a} {b}"), "time".into()));
-            }
-            continue;
-        }
-        if applies && let Some(key) = key(action, preferred) {
-            let word = match action {
-                Ui::Search if app.search.is_empty() => "filter",
-                Ui::OrchestrationPlans if state.plans => "members",
-                Ui::PlanOnly if !state.plans => "all members",
-                Ui::JobPause
-                    if job.is_some_and(|job| {
-                        job.state == crate::cron_service::rows::JobState::Paused
-                    }) =>
-                {
-                    "resume"
+        Section::Routes => {
+            moves.push(("↑↓".into(), "plan".into()));
+            if writable {
+                actions.extend([
+                    (Ui::JobNew, "n", "new plan"),
+                    (Ui::FocusHour, "f", "focus agent"),
+                ]);
+                if state.selected_plan().is_some() {
+                    actions.extend([
+                        (Ui::PlanOnly, "enter", "edit"),
+                        (Ui::PlanToggle, "space", "toggle"),
+                    ]);
                 }
-                _ => action.spec().label,
-            };
-            hints.push((key, word.into()));
+            }
+            actions.push((Ui::Why, "w", "why"));
+        }
+        Section::Effective => actions.push((Ui::Why, "w", "why")),
+        Section::Talks => {
+            moves.push(("↑↓".into(), "pair".into()));
+            actions.push((Ui::Why, "w", "why"));
+            if writable && state.selected_pair_is_held() {
+                actions.push((Ui::ReleaseHeld, "r", "release"));
+            }
+        }
+        Section::Jobs => {
+            moves.push(("↑↓".into(), "job".into()));
+            if let Some(job) = state.selected_job() {
+                actions.push((Ui::PlanOnly, "enter", "show text"));
+                if job.key.is_some() {
+                    actions.extend([
+                        (Ui::JobPause, "p", "pause/resume"),
+                        (Ui::JobRun, "x", "run"),
+                        (Ui::OrchestrationEdit, "e", "edit"),
+                    ]);
+                }
+            }
+            actions.push((Ui::JobNew, "n", "new job"));
         }
     }
-    // At most eight hints: the section's own keys first, so board-wide `q quit` yields first,
-    // then `F end focus` unless the selected member is in a focus.
-    let moves = hints.len().min(2);
-    let mut actions = hints.split_off(moves);
-    let in_focus = state.selected.as_ref().is_some_and(|id| {
-        snapshot
-            .document
-            .members
-            .iter()
-            .any(|m| &m.identity_id == id && m.effective.routine.source.kind == "focus")
-    });
-    let end_focus = key(Ui::EndFocus, "F");
-    if moves + tail.len() + actions.len() > 8 {
-        tail.retain(|(_, word)| word != "quit");
-    }
-    if moves + tail.len() + actions.len() > 8
-        && !in_focus
-        && let Some(at) = actions
-            .iter()
-            .position(|(k, _)| Some(k) == end_focus.as_ref())
+    if state.focus() == Section::Usage
+        && app.workspace_selected_member().is_some()
+        && let Some(key) = effective_key(app, &bindings, Verb::Digest, "o")
     {
-        actions.remove(at);
+        moves.push((key_label(&key).to_owned(), "delivery mode".into()));
     }
-    let room = 8usize.saturating_sub(moves + tail.len());
-    // Moves and help lead and stay; each action follows only while the whole line fits.
-    let mut line = fit_hints(hints, tail, width);
-    for action in actions.into_iter().take(room) {
-        line.push(action);
-        if hint_text(&line).width() > width {
-            line.pop();
-            break;
-        }
-    }
-    line
+    moves.extend(
+        actions
+            .into_iter()
+            .filter_map(|(action, preferred, label)| {
+                let binding = effective_key(app, &bindings, Verb::Ui(action), preferred)?;
+                let key = if binding == "space" {
+                    "Space"
+                } else {
+                    key_label(&binding)
+                };
+                Some((key.to_owned(), label.to_owned()))
+            }),
+    );
+    fit_hints(moves, vec![("?".into(), "help".into())], width)
 }
 
 fn digest_pairs(app: &App, width: usize) -> Vec<Hint> {
@@ -771,11 +686,8 @@ fn help_only(verb: crate::action::Verb) -> bool {
 }
 
 fn workspace_pairs(app: &App, width: usize) -> Vec<Hint> {
-    if app.shell.tab == crate::board::shell::OpsTab::Digest && !app.searching {
-        return digest_pairs(app, width);
-    }
-    if app.shell.tab == crate::board::shell::OpsTab::Orchestration && !app.searching {
-        return orchestration_pairs(app, width);
+    if app.shell.tab == crate::board::shell::OpsTab::Activity && !app.searching {
+        return activity_pairs(app, width);
     }
     if app.usage_chart_available() && app.usage_chart.borrow().focused() {
         let scrollable = app.usage_chart.borrow().scrollable();
@@ -798,7 +710,7 @@ fn workspace_pairs(app: &App, width: usize) -> Vec<Hint> {
     let mut entries: Vec<_> = bindings
         .iter()
         .filter(|(event, action)| {
-            if app.shell.tab == crate::board::shell::OpsTab::Digest {
+            if app.shell.tab == crate::board::shell::OpsTab::Activity {
                 let useful = matches!(
                     action.verb,
                     Verb::NextPane
@@ -838,8 +750,7 @@ fn workspace_pairs(app: &App, width: usize) -> Vec<Hint> {
                     action.verb,
                     Verb::Ui(
                         OpsUiAction::Agents
-                            | OpsUiAction::DigestDashboard
-                            | OpsUiAction::Orchestration
+                            | OpsUiAction::Activity
                             | OpsUiAction::First
                             | OpsUiAction::Last
                             | OpsUiAction::PageUp
@@ -863,7 +774,7 @@ fn workspace_pairs(app: &App, width: usize) -> Vec<Hint> {
             } else {
                 action.order()
             },
-            app.shell.tab == crate::board::shell::OpsTab::Digest && event.as_str() == "backtab",
+            app.shell.tab == crate::board::shell::OpsTab::Activity && event.as_str() == "backtab",
         )
     });
     let mut seen = std::collections::BTreeSet::new();
@@ -1157,8 +1068,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
                     app,
                     usize::from(hint_area.width.saturating_sub(u16::from(matches!(
                         app.shell.tab,
-                        crate::board::shell::OpsTab::Agents
-                            | crate::board::shell::OpsTab::Orchestration
+                        crate::board::shell::OpsTab::Agents | crate::board::shell::OpsTab::Activity
                     )))),
                 )
             },
@@ -1175,10 +1085,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         } else {
             hint_line(&text, look)
         };
-        if matches!(
-            app.shell.tab,
-            crate::board::shell::OpsTab::Agents | crate::board::shell::OpsTab::Orchestration
-        ) {
+        if matches!(app.shell.tab, crate::board::shell::OpsTab::Agents) {
             line.spans.insert(0, Span::raw(" "));
         }
         line

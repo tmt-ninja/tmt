@@ -287,7 +287,7 @@ fn an_explicit_digest_member_selection_uses_the_supplied_picker() {
     press(&mut app, '2');
     assert_eq!(app.workspace.selected, Some(OpsTarget::DigestAll));
     select_worker(&mut app);
-    assert_eq!(app.shell.tab, crate::board::shell::OpsTab::Digest);
+    assert_eq!(app.shell.tab, crate::board::shell::OpsTab::Activity);
     assert_eq!(app.workspace.selected, selected);
     assert_eq!(app.workspace_rows().len(), 2);
     let shown = paint(&mut app, 160, 36);
@@ -430,7 +430,7 @@ fn quota_details_open_from_current_cells_and_menu_without_retargeting_or_replayi
 fn quota_detail_scroll_uses_current_modal_viewport_and_resize_revokes_it() {
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
     let mut app = board();
-    app.shell.tab = crate::board::shell::OpsTab::Digest;
+    app.shell.tab = crate::board::shell::OpsTab::Activity;
     app.limits = Some(
         (0..12)
             .map(|i| crate::board::limits::Standing {
@@ -612,7 +612,7 @@ fn quota_window_frames_show_partial_full_near_empty_and_unknown_in_both_shells()
 #[test]
 fn disabled_subscription_sampling_never_promises_an_in_flight_read() {
     let mut app = board();
-    app.shell.tab = crate::board::shell::OpsTab::Digest;
+    app.shell.tab = crate::board::shell::OpsTab::Activity;
     app.open_quota_details();
     let shown = paint(&mut app, 100, 36);
     assert!(shown.contains("Subscription sampling is disabled"));
@@ -683,7 +683,7 @@ fn scoped_digest_summary_follows_its_rows_and_saved_hiding_stays_outside_digest(
     let mut preferences = snapshot.preferences.clone();
     preferences.hidden.insert(room.clone());
     snapshot.set_preferences(preferences);
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
     app.workspace.visibility.scope = vec![room];
     app.workspace_reconcile();
     assert_eq!(app.workspace_rows().len(), 2);
@@ -1385,7 +1385,7 @@ fn capture_savings_packet() {
                             app.workspace.selected = Some(OpsTarget::Squad(ROOM.into()));
                         }
                         if scene == "digest" {
-                            app.shell.tab = OpsTab::Digest;
+                            app.shell.tab = OpsTab::Activity;
                         }
                         app.workspace_reconcile();
                         app.key(ratatui::crossterm::event::KeyEvent::new(
@@ -1432,7 +1432,7 @@ fn fixed_digest_layout_keeps_geometry_and_hits_bounded_at_tiny_sizes() {
     use ratatui::{Terminal, backend::TestBackend};
     let _no_commands = crate::runner::forbid_commands();
     let mut app = board();
-    app.shell.tab = crate::board::shell::OpsTab::Digest;
+    app.shell.tab = crate::board::shell::OpsTab::Activity;
     app.labels = supplied(serde_json::json!(3), false);
     for width in [0, 1, 20, 59, 60, 80, 100, 144, 145, 160] {
         for height in [0, 1, 4, 8, 12, 18, 24, 44] {

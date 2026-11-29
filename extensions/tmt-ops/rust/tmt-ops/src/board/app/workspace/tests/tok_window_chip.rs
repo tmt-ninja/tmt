@@ -160,7 +160,7 @@ fn the_agents_range_and_the_digest_window_are_separate_settings() {
     let agents = paint(&app, 160, 40).join("\n");
     assert!(agents.contains("TOK 10m"), "{agents}");
     assert!(chip(&app).is_some());
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
     let digest = paint(&app, 160, 40).join("\n");
     assert!(digest.contains("1d ▾"), "{digest}");
     assert!(

@@ -72,6 +72,16 @@ pub(super) fn render(frame: &mut Frame, app: &App, body: Rect, look: crate::look
     if let Some(basis) = &app.estimate_basis {
         basis.borrow_mut().render(frame, app, body);
     }
+    if app.overlay() == Some(Overlay::ActivityPlan)
+        && let Some(form) = &app.orchestration.form
+    {
+        set(Overlay::ActivityPlan, Some(form.paint(frame, app, body)));
+    }
+    if app.overlay() == Some(Overlay::ActivityJob)
+        && let Some(job) = &app.orchestration.job_text
+    {
+        set(Overlay::ActivityJob, Some(job.paint(frame, app, body)));
+    }
     if let Some(why) = &app.orchestration.why {
         why.borrow_mut().render(frame, app, body);
     }

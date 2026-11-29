@@ -1474,7 +1474,7 @@ pub(in crate::board) mod captures {
         let mut app =
             crate::board::app::workspace::tests::capture_case("idle-alert-overview", look);
         assert!(app.shell.select_digit(
-            '3',
+            '2',
             super::super::super::shell::OpsInputOwner::List,
             &mut app.workspace.selected,
         ));

@@ -295,7 +295,7 @@ fn long_ranges_render_exact_buckets_and_reject_old_or_inactive_demand() {
                 // Agents shows the same Usage band, so it asks for the same history.
                 app.shell.tab = OpsTab::Agents;
                 assert_eq!(app.retained_history_request(), Some(request));
-                app.shell.tab = OpsTab::Digest;
+                app.shell.tab = OpsTab::Activity;
                 assert_eq!(app.retained_history_request(), Some(request));
                 paint(&mut app, 148, 51);
             }
@@ -704,7 +704,7 @@ fn shortest_digest_body_keeps_its_last_member_row_instead_of_a_chart_summary() {
     crate::status::with_now_ms(fixtures::NOW, || {
         let mut app = board();
         fixtures::populate(&mut app);
-        app.shell.tab = OpsTab::Digest;
+        app.shell.tab = OpsTab::Activity;
         // The workspace has no boundary band, so the shortest frame is one row lower.
         let shortest = text(&paint(&mut app, 60, 7));
         assert!(!app.usage_chart.borrow().visible);

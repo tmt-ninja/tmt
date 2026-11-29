@@ -221,9 +221,9 @@ fn grammar() -> Command {
                 .arg(Arg::new("view").long("view").value_name("NAME")
                     .value_parser(board::ViewLayer::parse).default_value("default")
                     .help("Retain this board's view in a named layer (1–32 lowercase letters, digits or hyphens)"))
-                .arg(Arg::new("tab").long("tab").value_name("agents|digest|orchestration")
+                .arg(Arg::new("tab").long("tab").value_name("agents|activity")
                     .value_parser(config::StartupTab::flag)
-                    .help("Open this tab (also 1–3; overview opens Agents), overriding the startup preference and retained tab"))
+                    .help("Open this tab (also 1–2; overview opens Agents), overriding the startup preference and retained tab"))
                 .arg(Arg::new("reset-view").long("reset-view").action(ArgAction::SetTrue)
                     .help("Clear the selected view layer before opening the board (terminal required)"))
                 .arg(Arg::new("tabs").long("tabs").value_name("NAMES")
@@ -1683,10 +1683,8 @@ mod tests {
         for (name, expected) in [
             ("agents", config::StartupTab::Agents),
             ("1", config::StartupTab::Agents),
-            ("digest", config::StartupTab::Digest),
-            ("2", config::StartupTab::Digest),
-            ("3", config::StartupTab::Orchestration),
-            ("orchestration", config::StartupTab::Orchestration),
+            ("activity", config::StartupTab::Activity),
+            ("2", config::StartupTab::Activity),
         ] {
             let parsed = grammar()
                 .try_get_matches_from(["tmt-ops", "ui", "--tab", name])

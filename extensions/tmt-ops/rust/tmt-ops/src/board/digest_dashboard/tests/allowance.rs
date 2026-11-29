@@ -38,7 +38,7 @@ fn standing(
 
 fn digest(limits: Vec<Standing>) -> App {
     let mut app = quota_board();
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
     app.local_zone = Some(jiff::tz::TimeZone::UTC);
     app.limits = Some(limits);
     app

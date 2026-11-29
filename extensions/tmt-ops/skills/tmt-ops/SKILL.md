@@ -202,12 +202,12 @@ edit the user's notes for it.
 
 ## Startup tab
 
-`tmt ops ui --tab agents|digest|orchestration` opens a fixed destination.
-The aliases `1` through `3` match the tab strip. The retired `overview` opens
-Agents. A retained Work destination also opens Agents. The flag wins over the
+`tmt ops ui --tab agents|activity` opens a fixed destination.
+The aliases `1` and `2` match the tab strip. The retired `overview` opens
+Agents. Retired saved destinations open Agents. The flag wins over the
 global `[board] startup_tab` preference, which accepts the same destinations
 and `last` (default). `last` keeps the selected view layer's saved destination. Edit **startup tab** in Ops Config or
-run `tmt ops sq config set board.startup_tab digest`. Invalid authored values are
+run `tmt ops sq config set board.startup_tab activity`. Invalid authored values are
 ignored with a notice and left untouched; an invalid flag or edit is rejected.
 In-place reload keeps its current destination rather than reapplying this cold
 startup choice. Without an interactive terminal, the flag validates and the
@@ -309,8 +309,7 @@ Boards started before this behavior shipped need one manual restart.
 
 ## Board appearance
 
-The board opens one `OPS / UI` shell with `1 Agents`, `2 Digest` and
-`3 Orchestration`. Agents rows show the leading Colab ticket bound to each
+The board opens one `OPS / UI` shell with `1 Agents` and `2 Activity`. Agents rows show the leading Colab ticket bound to each
 member when one is known. Talk's `#` picker finds Colab work and Checklist items.
 Shortcut caps precede tab and filter labels and show effective configured keys;
 unbound actions have no cap. Selected tabs use a brighter neutral cap.
@@ -323,13 +322,13 @@ On a member, `l` opens board labels: `1`–`9` choose the first nine, `0` clears
 and arrows or the mouse reach the rest and the editor. Labels are private board
 preferences, not member metadata or extension-supplied labels. Their chip appears
 beside the name and the selected member's identity line names the label.
-Digest first opens on `all`. Switching destinations remembers each selection for
+Activity first opens on `all`. Switching destinations remembers each selection for
 this board session; explicit named views and reload restores keep their selected UUID.
-Existing Core-owned policy controls stay in place. A squad's theme applies to Agents/Digest.
+Existing Core-owned policy controls stay in place. A squad's theme applies to Agents and Activity.
 Member conversation status, selected-squad usage and the Measure Digest table show `Est. ctx avoided`: Digest's estimate of context input tokens avoided by batching,
 not billed tokens, cost or turns saved. The Digest window is 1d (default), 7d or 30d; choose it
-with the Range control at the top of the Digest tab or in workspace settings (`,`). It applies to
-every estimate and, on the Digest tab, to its usage figures too; the Agents TOK range stays
+with the Range control at the top of Activity or in workspace settings (`,`). It applies to
+every estimate and, on Activity, to its usage figures too; the Agents TOK range stays
 separate. The board remembers it per named view, like the pane sizes; an older
 `workspace.digest_window` in Config is accepted and ignored. `—` means unavailable; known zero
 is `0`. Partial sums show `(N of M)` included members.
@@ -340,7 +339,7 @@ Click any estimate to cycle its unit on every view at once: tokens (default), pe
 (`12% of input`) and cost (`≈ $12.40 at list price`). The saved preference is
 `workspace.savings_unit` (`tokens`, `percent`, `cost`).
 Cost is an estimate at list price for uncached input, never money saved or a bill;
-the Digest tab's `Estimate basis…` window lists the price
+Activity's `Estimate basis…` window lists the price
 table, where it came from (fetched, cached or built-in) and each member's quote basis.
 A sum of percents needs one shared interval and a sum of costs one price table;
 otherwise it reads `— (intervals differ)` or `— (prices differ)`. The `savings-unit`
@@ -890,7 +889,7 @@ migration notices and preserves authored TOML. `--tabs` is refused. Launch with
 `tmt ops ui --squad product --squad infra`, to show only those squads for this
 session, opening Agents on the first named squad. Scope overrides saved hides,
 excludes Common pool, and appears as a chip at the right end of the
-`1 Agents  2 Digest  3 Orchestration` tab strip: `Scope: product +1 ×`, or `Scope: 2 squads ×`
+`1 Agents  2 Activity` tab strip: `Scope: product +1 ×`, or `Scope: 2 squads ×`
 when a whole name does not fit.
 Click × or press Escape outside an editor, search or overlay to clear it;
 explicit bindings win. Duplicate room IDs collapse and an unknown
@@ -1157,84 +1156,27 @@ Core owns digest and held items; Squad stores no policy. The command passes thro
 Core errors, including when an older Core has no digest operation. Digest delays
 ordinary deliveries; owner and urgent messages can still interrupt.
 
-## Orchestration tab
+## Activity tab
 
-`4` opens **Orchestration**: Core's plans and every member's effective state and
-receiving policy at a selected time, read through the public `orchestration.read`
-views. One header line names the selected time and zone, whether it follows now and
-how many plans are in effect, with the range, **Plans** and (away from now) **Now**
-controls on the right. Below it, a timeline strip shows the range: how many plans
-are in effect (`·` for Base only) and a `▲` under the selected time, with the plans in
-effect then and the **earlier** and **later** controls. `d` reads the selected calendar
-day by hour; `7` reads seven days from the selected day in thirds (night 00–08, day
-08–16, evening 16–24); `0` reads thirty days, one cell per day. A cell narrower than a
-change shows the higher count. Clicking a cell selects the start of the first change
-inside it and stops following now. `[` and `]` step to the previous or next policy
-change; past the range they read the next range once and, when nothing changes there,
-stay and say `no earlier change` or `no later change`. `N` returns to now, `P` lists
-plans and `/` filters members. When Core reports routes, the **Who may message whom** section
-holds a **From ↓ To →** matrix: numbered rows and columns share the same member order.
-Tiles show `●` direct, `▲` urgent only, `◷` batch, `✕` blocked, `◆` needs a person
-and `?` unknown; self is blank. The legend repeats these marks, and the selected route
-names the actual batch interval when known. REACH counts direct, urgent and batch
-routes over known routes; `*` marks an incomplete count. **Talks this hour** lists each pair
-with its count, limit, last message and whether it is held; arrows move the selected
-cell, whose sender row and route stay highlighted. An older Core without those views
-shows a **Members** table instead, without talks. At 110 columns and wider, the
-inspector on the right shows the selected route, then the selected member, one line
-per field with where its value comes from (`← Base`, a plan name or `Personal
-focus`). Narrower, the same blocks stack under the first section (two key/value pairs
-to a line from 90 columns), and Talks and Jobs fold to their rule until `Tab` focuses
-one. While loading, after a failed first read (with `ctrl-r` to retry) and with
-no plans configured, the section says so; a failed refresh keeps the last data and
-says so in the header.
+`2` opens **Activity**. The saved-token estimate and allowance span the top,
+followed by Agents by usage, Rules, the selected agent's effective settings,
+and Talks and Jobs. At 200 columns or more, Agents, Rules and settings, and
+Talks and Jobs have three columns. At 120–199 the board uses two columns;
+below 120 it stacks them. Tab and Shift+Tab move between sections. In the
+chart, ←→ selects a bucket. The Range control selects 1d, 7d or 30d.
 
-**Jobs** lists Core's jobs as they stand now (the rule says `now` when the selected
-time is not): id, owner, title, schedule, next run and state (`● ready`, `◆ held ·
-<plan>` or `<member> focus`, `⏸ paused by <name>`, `○ no owner`), ordered by next run
-with paused and ownerless jobs last. A held job's next run is when its hold ends. The
-line under the sections counts members, plans, pairs and jobs. `Tab` moves between
-Who may message whom, Talks this hour and Jobs; `↑↓` moves within the focused section
-and the footer lists only its keys, at most eight (`q quit` yields first). With Jobs focused, the inspector shows the selected
-job's owner, schedule, next run, what holds it, its last run and message; `p` pauses or
-resumes it and `x` runs it once now, each after a confirm, and `e` and `n` open the
-Timers edit and new-job forms. A job made with `tmt orch job` is shown read-only. The
-selected member's own jobs follow its settings in the inspector.
+Rules shows active and inactive plans, personal focus and Base. The effective
+settings identify the source that supplied the value and show the next change
+Core reports. In Rules, `n` creates, Enter edits and Space toggles a plan.
+The editor can preview Save or Delete. The board applies only the exact Core
+preview you confirm. A conflict keeps the draft so you can reload and preview
+again. `f` focuses the selected member for an hour, `F` ends focus, and `w`
+opens **Why** for the selected member or talk pair. In Talks, `r` releases the
+selected held pair after confirmation.
 
-**Plans** (`P`) replaces the first section with Core's plans: on or off, name, who
-(`everyone`, member names or a pattern), when (`weekdays 09:00–18:00`, `every day
-22:00–08:00`, `Mon Wed 22:00–06:00 · every 2 weeks`) and priority; Talks and Jobs stay
-below. The strip then marks only the selected plan's spans. The inspector shows when,
-who it applies to now (Core's matches, then the target), what it sets, what it leaves
-and where those come from, whether it is in effect at the selected time and its next
-start in the range (`not in this range` names the key that widens it), then the
-members it applies to with their state, receiving and sending. `⏎` shows only those
-members in the matrix (`members of <plan>`; verdicts still come from every plan) and
-`⏎` again shows all; `o` turns the plan on or off after Core's preview; `e` names the
-`tmt orch plan set` command, since plans are added and edited with commands.
-
-Changes always show Core's preview first and save only that exact preview after you
-confirm: `a` allows a blocked route once until the sender's current slot ends (at
-most 24 hours), `f` focuses the selected member for one hour, `F` ends that focus,
-and `r` releases a held pair's messages through normal delivery. `w` opens **Why** over the
-frame at any width: Core's recorded decisions for the selected member, newest first,
-each with its time, result, reason and the plan and slot behind it. With a matrix cell
-selected it reads the recipient's page, since what Core records on delivery belongs to
-the receiving member, and `a` reads the sender's. `↓` at the end reads the next page,
-`Esc` closes. A member's page holds its Digest claims and settlements (holds are
-recorded per request), and the dialog says so. If Orchestration changed after the
-preview, nothing is saved; preview again. A Core without `orchestration.write`
-refuses changes with a notice. The tab never interrupts running work. `--tab` and
-`board.startup_tab` do not offer it yet.
-
-These keys are the defaults of the tab's own key scope, so `?` lists them and a
-`[bind]` entry can move them: `orchestration-day`, `orchestration-week`,
-`orchestration-month`, `orchestration-earlier`, `orchestration-later`,
-`orchestration-now`, `orchestration-plans`, `allow-once`, `focus-hour`, `end-focus`,
-`release-held`, `why`, `orchestration-section`, `job-pause`, `job-run`,
-`orchestration-edit` (a job's form, or a plan's command), `job-new`, `plan-toggle` and
-`plan-only`; the list moves (`previous`, `next`, `fold`, `expand`,
-`first`, `last`) move through members, plans, matrix cells, talk pairs or jobs there.
+Jobs uses the existing cron actions. Enter shows the selected job's message,
+`p` pauses or resumes it, `x` runs it once, and `e` edits an Ops job. A job
+managed by `tmt orch job` stays read-only on the board.
 
 ## Cron on the board
 

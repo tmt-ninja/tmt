@@ -226,36 +226,37 @@ fn tile_row(row: &Row, zone: &jiff::tz::TimeZone, ascii: bool) -> Vec<(ds::TextS
             span("  no recent reading".into(), Role::Muted, false),
         ];
     };
-    let (outlook, runs_out) = match weekly.worst() {
-        Outcome::RunsOut(at) => (
-            format!(
-                "{} runs out {}",
-                if ascii { "x" } else { "✗" },
-                clock(at, zone)
-            ),
-            true,
-        ),
-        Outcome::Lasts(_) => ("lasts past reset".into(), false),
-        Outcome::Unknown => ("—".into(), false),
+    let (outlook, role) = match weekly.worst() {
+        Outcome::RunsOut(at) => {
+            let minutes = weekly.resets_at_ms.saturating_sub(at) / 60_000;
+            let early = if minutes >= 60 {
+                format!("{}h early", minutes / 60)
+            } else {
+                format!("{minutes}m early")
+            };
+            (
+                format!(
+                    "{} out {} · {early}",
+                    if ascii { "x" } else { "✗" },
+                    clock(at, zone)
+                ),
+                Role::Blocked,
+            )
+        }
+        Outcome::Lasts(_) => ("lasts past reset".into(), Role::Working),
+        Outcome::Unknown => ("—".into(), Role::Muted),
     };
+    let filled = (weekly.left.clamp(0.0, 100.0) / 10.0).round() as usize;
+    let on = if ascii { "#" } else { "▰" };
+    let off = if ascii { "-" } else { "▱" };
     let mut parts = vec![
         span(label, Role::Text, false),
-        span(format!("{:.0}%", weekly.left), Role::Text, true),
-        (
-            ds::TextSpan {
-                text: " · ".into(),
-                role: ds::Token(Role::Text),
-                bold: false,
-            },
-            true,
-        ),
-        span(
-            outlook,
-            if runs_out { Role::Waiting } else { Role::Text },
-            false,
-        ),
+        span(on.repeat(filled), role, false),
+        span(off.repeat(10 - filled), Role::Dim, false),
+        span(format!(" {:.0}% · ", weekly.left), Role::Text, true),
+        span(outlook, role, false),
     ];
-    if !runs_out {
+    if role != Role::Blocked {
         parts.push(span(
             format!("  resets {}", clock(weekly.resets_at_ms, zone)),
             Role::Muted,

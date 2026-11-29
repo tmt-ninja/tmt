@@ -58,6 +58,7 @@ fn crosshair(look: Look, value: Style) -> Style {
         _ => style,
     }
 }
+#[cfg(test)]
 pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
     app.orchestration.invalidate();
     app.orchestration
@@ -339,6 +340,317 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
         inspector(frame, app, snapshot.filter(|_| !state.unavailable), right);
     }
 }
+pub(in crate::board) fn paint_activity(frame: &mut Frame, app: &App, rules: Rect, feed: Rect) {
+    use super::super::section_rule;
+    use super::Section;
+
+    let state = &app.orchestration;
+    state.invalidate();
+    state.enlarge.set(rules.width < 20 || rules.height < 2);
+    if rules.is_empty() {
+        return;
+    }
+    let heading = |frame: &mut Frame, area: Rect, title: &str, focused| {
+        section_rule::paint(
+            frame.buffer_mut(),
+            area,
+            title,
+            Line::default(),
+            focused,
+            app.look(),
+        );
+    };
+    heading(
+        frame,
+        Rect { height: 1, ..rules },
+        "Rules",
+        state.focus() == Section::Routes,
+    );
+    let rules = Rect::new(rules.x, rules.y + 1, rules.width, rules.height - 1);
+    let Some(snapshot) = state.snapshot() else {
+        let message = state.failure.as_deref().unwrap_or(if state.unavailable {
+            "Rules unavailable"
+        } else {
+            "Loading rules…"
+        });
+        text(frame, app, line(rules, rules.y), message, Role::Muted);
+        return;
+    };
+    let digest = app
+        .labels
+        .digest()
+        .filter(|(_, stale)| !*stale)
+        .map(|(status, _)| status);
+    let mut layers = Vec::new();
+    if digest
+        .and_then(|status| status.global.as_ref())
+        .is_some_and(|global| !global.enabled)
+    {
+        layers.push(("● Digest off".into(), Role::Waiting));
+    }
+    for member in &snapshot.document.members {
+        let source = &member.effective.state.source;
+        if source.kind == "focus" {
+            let until = source.slot.as_ref().map_or_else(String::new, |slot| {
+                format!(" · until {}", snapshot.clock(slot.end_ms))
+            });
+            layers.push((
+                format!("● Personal focus · {}{until}", member.name),
+                Role::Working,
+            ));
+        }
+    }
+    let mut plans_in_order: Vec<_> = snapshot.plan_rows.iter().enumerate().collect();
+    plans_in_order.sort_by_key(|(_, plan)| std::cmp::Reverse(plan.priority));
+    let at = snapshot.document.at_ms;
+    let plans = usize::from(rules.height.saturating_sub(1)).min(
+        if rules.width >= 52 && rules.height >= 13 {
+            usize::from(rules.height - 8)
+        } else {
+            usize::from(rules.height / 2).max(1)
+        },
+    );
+    let mut plan_lines = Vec::new();
+    for (index, plan) in plans_in_order {
+        let active = snapshot.document.timeline.iter().any(|slot| {
+            slot.start_ms <= at && at < slot.end_ms && slot.plan_ids.contains(&plan.id)
+        }) || snapshot
+            .document
+            .members
+            .iter()
+            .any(|member| member.active_plans.contains(&plan.id));
+        let schedule = if plan.enabled && !active {
+            snapshot
+                .document
+                .timeline
+                .iter()
+                .find(|slot| slot.start_ms > at && slot.plan_ids.contains(&plan.id))
+                .map_or_else(
+                    || plan.when.clone(),
+                    |slot| format!("starts {}", snapshot.clock(slot.start_ms)),
+                )
+        } else {
+            plan.when.clone()
+        };
+        let mark = if !plan.enabled {
+            "off"
+        } else if active {
+            "●"
+        } else {
+            "○"
+        };
+        plan_lines.push((
+            index,
+            plan,
+            format!(
+                "{mark} {} · {} · {schedule} · {}",
+                plan.name, plan.who, plan.sets
+            ),
+        ));
+    }
+    let focus_rows = layers.len().min(plans.saturating_sub(1));
+    for (offset, (label, role)) in layers.into_iter().take(focus_rows).enumerate() {
+        text(
+            frame,
+            app,
+            line(rules, rules.y + offset as u16),
+            &label,
+            role,
+        );
+    }
+    let room = plans.saturating_sub(focus_rows + 1);
+    let selected = plan_lines
+        .iter()
+        .position(|(_, plan, _)| Some(&plan.id) == state.plan_selection.as_ref());
+    let (start, shown, _, _) = window(plan_lines.len(), room, selected);
+    for (offset, (index, plan, label)) in plan_lines.into_iter().skip(start).take(shown).enumerate()
+    {
+        let row = line(rules, rules.y + (focus_rows + offset) as u16);
+        let chosen =
+            state.focus() == Section::Routes && Some(&plan.id) == state.plan_selection.as_ref();
+        strip::paint_left(
+            frame.buffer_mut(),
+            row,
+            Line::styled(
+                cell(&label, usize::from(row.width)),
+                app.look().selected(chosen, app.look().role(Role::Text)),
+            ),
+        );
+        state.hits.borrow_mut().push((row, Control::Plan(index)));
+    }
+    if plans > 0 {
+        text(
+            frame,
+            app,
+            line(rules, rules.y + (focus_rows + shown) as u16),
+            "Base",
+            Role::Dim,
+        );
+    }
+    let details = Rect::new(
+        rules.x,
+        rules.y + plans as u16,
+        rules.width,
+        rules.height - plans as u16,
+    );
+    if !details.is_empty() {
+        let selection = app
+            .workspace_selected_member()
+            .and_then(|target| match target {
+                super::super::workspace::OpsTarget::Member { identity_id, .. } => Some(identity_id),
+                _ => None,
+            });
+        let member = selection
+            .as_ref()
+            .and_then(|id| {
+                snapshot
+                    .document
+                    .members
+                    .iter()
+                    .find(|member| &member.identity_id == id)
+            })
+            .or_else(|| {
+                snapshot
+                    .document
+                    .members
+                    .iter()
+                    .find(|member| Some(&member.identity_id) == state.selected.as_ref())
+            });
+        effective(frame, app, snapshot, member, details);
+    }
+
+    if feed.is_empty() {
+        return;
+    }
+    let talks_height = snapshot.sending.talks.as_ref().map_or(0, |pairs| {
+        let room = if state.focus() == Section::Talks {
+            feed.height * 2 / 3
+        } else {
+            feed.height / 2
+        };
+        (2 + pairs.len().max(1)).min(usize::from(room)) as u16
+    });
+    if talks_height > 0 {
+        talk_rows(
+            frame,
+            app,
+            snapshot,
+            Rect {
+                height: talks_height,
+                ..feed
+            },
+        );
+    }
+    let jobs = Rect::new(
+        feed.x,
+        feed.y + talks_height,
+        feed.width,
+        feed.height - talks_height,
+    );
+    if !jobs.is_empty() {
+        job_rows(frame, app, snapshot, jobs);
+    }
+}
+
+fn effective(
+    frame: &mut Frame,
+    app: &App,
+    snapshot: &Snapshot,
+    member: Option<&Member>,
+    area: Rect,
+) {
+    use super::Section;
+    super::super::section_rule::paint(
+        frame.buffer_mut(),
+        line(area, area.y),
+        &member.map_or_else(
+            || "Effective settings".into(),
+            |member| format!("Effective · {}", member.name),
+        ),
+        Line::default(),
+        app.orchestration.focus() == Section::Effective,
+        app.look(),
+    );
+    app.orchestration.hits.borrow_mut().push((
+        line(area, area.y),
+        Control::SelectSection(Section::Effective),
+    ));
+    let Some(member) = member else {
+        return;
+    };
+    let effective = &member.effective;
+    let value = |source: &Source| snapshot.document.source_label(source);
+    let digest = app
+        .labels
+        .digest()
+        .filter(|(_, stale)| !*stale)
+        .and_then(|(status, _)| status.members.get(&member.identity_id));
+    let rows = [
+        (
+            "State",
+            effective.state.value.clone(),
+            value(&effective.state.source),
+        ),
+        (
+            "Receiving",
+            receiving_label(member),
+            value(&effective.receiving.source),
+        ),
+        (
+            "Sending",
+            sending_word(&effective.sending.value).into(),
+            value(&effective.sending.source),
+        ),
+        (
+            "Routine",
+            effective.routine.value.clone(),
+            value(&effective.routine.source),
+        ),
+        (
+            "Talk limit",
+            effective
+                .talk_limit
+                .value
+                .map_or_else(|| "unlimited".into(), |n| format!("{n}/h")),
+            value(&effective.talk_limit.source),
+        ),
+        (
+            "Digest mode",
+            digest.map_or_else(
+                || "Unavailable".into(),
+                |setting| setting.setting_value.clone(),
+            ),
+            digest.map_or_else(String::new, |setting| match setting.setting_source {
+                crate::labels::digest::SettingSource::Default => "Workspace".into(),
+                crate::labels::digest::SettingSource::Member => "Member setting".into(),
+            }),
+        ),
+    ];
+    for (index, (name, setting, source)) in rows.into_iter().enumerate() {
+        let source = if source.is_empty() {
+            source
+        } else {
+            format!("  ← {source}")
+        };
+        text(
+            frame,
+            app,
+            line(area, area.y + 1 + index as u16),
+            &format!("{name:<10} {setting}{source}"),
+            Role::Text,
+        );
+    }
+    if let Some(at) = member.next_change_at_ms {
+        text(
+            frame,
+            app,
+            line(area, area.y + 7),
+            &format!("Next change · {}", snapshot.clock(at)),
+            Role::Muted,
+        );
+    }
+}
+
 fn empty(frame: &mut Frame, app: &App, area: Rect, message: &str, action: Option<(&str, &str)>) {
     if area.height > 0 {
         super::super::empty_state::paint(
@@ -1480,7 +1792,10 @@ fn section_rows(full: [u16; 3], focus: super::Section, height: u16) -> ([u16; 3]
     let mut sizes = [full[0].min(3), full[1].min(4), full[2].min(4)];
     let mut left = height.saturating_sub(sizes.iter().sum::<u16>());
     let first = match focus {
-        super::Section::Routes => 0,
+        super::Section::Routes
+        | super::Section::Chart
+        | super::Section::Usage
+        | super::Section::Effective => 0,
         super::Section::Talks => 1,
         super::Section::Jobs => 2,
     };

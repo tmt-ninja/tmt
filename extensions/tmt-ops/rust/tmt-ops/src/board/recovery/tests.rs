@@ -47,7 +47,7 @@ fn app_save_query_owns_typing_but_its_action_list_allows_destination_keys() {
         app.key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE)),
         Effect::None
     );
-    assert_eq!(app.shell.tab, OpsTab::Digest);
+    assert_eq!(app.shell.tab, OpsTab::Activity);
     assert!(!app.recovery_shown());
     assert!(app.recovery.as_ref().unwrap().pending.is_none());
     assert_eq!(
@@ -1055,7 +1055,7 @@ fn app_snapshot_action_is_available_on_every_tab_without_replacing_its_owner() {
         action::{OpsUiAction, Verb},
         board::{app::Effect, shell::OpsTab},
     };
-    for tab in [OpsTab::Agents, OpsTab::Digest] {
+    for tab in [OpsTab::Agents, OpsTab::Activity] {
         let mut app = crate::board::app::workspace::tests::board();
         app.shell.tab = tab;
         assert!(
@@ -1170,7 +1170,7 @@ fn top_bar_snapshot_padding_uses_the_existing_recovery_owner_on_every_tab() {
         },
     };
     use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-    for tab in [OpsTab::Agents, OpsTab::Digest] {
+    for tab in [OpsTab::Agents, OpsTab::Activity] {
         let mut app = crate::board::app::workspace::tests::board();
         app.shell.tab = tab;
         let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
@@ -1204,7 +1204,7 @@ fn help_has_one_effective_snapshot_binding_and_no_retired_reservation() {
     for (tab, expected) in [
         (OpsTab::Agents, 1),
         (OpsTab::Agents, 1),
-        (OpsTab::Digest, 1),
+        (OpsTab::Activity, 1),
     ] {
         app.shell.tab = tab;
         let value = crate::board::help::model(&app).value().to_string();

@@ -4,12 +4,8 @@ use crate::board::app::App;
 use ratatui::{Frame, layout::Rect};
 
 pub(super) fn render_body(frame: &mut Frame, app: &App, area: Rect) {
-    if app.shell.tab == crate::board::shell::OpsTab::Orchestration {
-        crate::board::orchestration::surface::render(frame, app, area);
-    } else if app.workspace_snapshot().is_some()
-        && app.shell.tab == crate::board::shell::OpsTab::Digest
-    {
-        crate::board::digest_dashboard::render(frame, app, area);
+    if app.shell.tab == crate::board::shell::OpsTab::Activity {
+        super::super::activity_tab::render(frame, app, area);
     } else {
         let area = if app.shell.tab == crate::board::shell::OpsTab::Agents
             && app.composer_projection().is_some()

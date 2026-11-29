@@ -212,7 +212,7 @@ impl App {
     /// Starts changing the digest of the row at `index`: Core is asked, on the
     /// lane, whether the person at the board may; the dropdown opens once it says so.
     pub(super) fn digest_row(&mut self, index: usize) -> Effect {
-        if self.shell.tab == super::shell::OpsTab::Digest {
+        if self.shell.tab == super::shell::OpsTab::Activity {
             let Some(RowTarget::Workspace(target)) = self.row_target(index) else {
                 return self.say("Workspace Digest switches are in ? settings.");
             };
@@ -306,7 +306,7 @@ impl App {
         if self.modal_open() || self.input.is_some() {
             return;
         }
-        if self.shell.tab == super::shell::OpsTab::Digest {
+        if self.shell.tab == super::shell::OpsTab::Activity {
             if let Some(inline) = self
                 .digest_inline
                 .as_mut()
@@ -369,7 +369,7 @@ impl App {
         key: ratatui::crossterm::event::KeyEvent,
     ) -> Option<Effect> {
         use ratatui::crossterm::event::KeyCode;
-        if self.shell.tab != super::shell::OpsTab::Digest {
+        if self.shell.tab != super::shell::OpsTab::Activity {
             return None;
         }
         let inline = self.digest_inline.as_mut()?;

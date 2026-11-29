@@ -196,7 +196,7 @@ impl App {
     }
 
     pub(in crate::board) fn cycle_tok_range(&mut self) -> Effect {
-        if self.shell.tab == OpsTab::Digest {
+        if self.shell.tab == OpsTab::Activity {
             let windows = crate::config::DigestWindow::ALL;
             let at = windows
                 .iter()
@@ -256,12 +256,12 @@ impl App {
     ) -> Option<super::super::usage_report::Request> {
         let snapshot = self.workspace_snapshot()?;
         // The Measure pane's exchange matrix reads the same report at every range.
-        let range = if self.shell.tab == OpsTab::Digest {
+        let range = if self.shell.tab == OpsTab::Activity {
             self.digest_range()
         } else {
             self.tok_range()
         };
-        (self.shell.tab == OpsTab::Digest
+        (self.shell.tab == OpsTab::Activity
             || self.tok_range().live_window().is_none()
             || (self.shell.tab == OpsTab::Agents
                 && (self.tok_money() || self.right_tab == super::super::shell::RightTab::Measure)))
@@ -270,7 +270,7 @@ impl App {
                     range,
                     std::sync::Arc::clone(&snapshot.identity_ids),
                 );
-                request.window_series = self.shell.tab == OpsTab::Digest;
+                request.window_series = self.shell.tab == OpsTab::Activity;
                 if request.window_series {
                     let now = crate::status::now_ms();
                     let utc = jiff::tz::TimeZone::UTC;
@@ -338,7 +338,7 @@ impl App {
     }
     /// Digest toggles its own totals; other surfaces update the shared preference.
     pub(in crate::board) fn cycle_savings_unit(&mut self) -> Effect {
-        if self.shell.tab == OpsTab::Digest {
+        if self.shell.tab == OpsTab::Activity {
             self.digest_cost = !self.digest_cost;
             return Effect::None;
         }
@@ -477,7 +477,7 @@ impl App {
         if let Some(rows) = self.frame_workspace_rows.borrow().as_ref() {
             return Rc::clone(rows);
         }
-        if self.shell.tab == OpsTab::Digest
+        if self.shell.tab == OpsTab::Activity
             && let Some(snapshot) = self.workspace_snapshot()
         {
             return crate::board::digest_dashboard::rows(self, snapshot);
@@ -559,8 +559,7 @@ impl App {
             OpsTab::Agents => self
                 .overview_panels()
                 .shown(crate::config::OverviewPanel::Monitor),
-            OpsTab::Digest => self.digest_panels().shown(crate::config::DigestPanel::List),
-            OpsTab::Orchestration => false,
+            OpsTab::Activity => self.digest_panels().shown(crate::config::DigestPanel::List),
         };
         target_shown && self.workspace_selection_state() == SelectionState::Visible
     }
@@ -648,7 +647,7 @@ impl App {
     }
 
     pub(in crate::board) fn workspace_scope(&self) -> OpsKeyScope {
-        if self.shell.tab == super::super::shell::OpsTab::Orchestration {
+        if self.shell.tab == super::super::shell::OpsTab::Activity {
             return OpsKeyScope::Orchestration;
         }
         if self.workspace_snapshot().is_none() {
@@ -735,7 +734,7 @@ impl App {
             keys.retain(|_, action| action.verb != Verb::Ui(OpsUiAction::RemoveMember));
         }
         // Details tabs exist only on the Digest tab, so the key is not offered elsewhere.
-        if self.shell.tab != OpsTab::Digest {
+        if self.shell.tab != OpsTab::Activity {
             keys.retain(|_, action| action.verb != Verb::Ui(OpsUiAction::DigestDetails));
         }
         // Switching tools belongs to the selected Agents row, even when an
@@ -853,7 +852,7 @@ impl App {
                 if unchanged
                     && (source.is_some_and(|source| source == "workspace default")
                         || ((matches!(event.as_str(), "i" | "z")
-                            || (self.shell.tab == OpsTab::Digest
+                            || (self.shell.tab == OpsTab::Activity
                                 && matches!(event.as_str(), "u" | "["))
                             || (self.shell.tab == OpsTab::Agents && event == "b"))
                             && source.is_none()))
@@ -880,7 +879,7 @@ impl App {
                 Action::parse("cycle-activity-window").expect("factory activity action"),
             );
         }
-        if self.shell.tab == OpsTab::Digest {
+        if self.shell.tab == OpsTab::Activity {
             for (key, action) in [
                 ("o", "digest"),
                 ("u", "savings-unit"),
@@ -945,10 +944,6 @@ impl App {
             .unwrap_or_default()
     }
     pub(in crate::board) fn workspace_reconcile(&mut self) {
-        if self.shell.tab == OpsTab::Orchestration {
-            self.workspace.selected = None;
-            return;
-        }
         self.digest_rows.get_mut().clear();
         if self
             .search_preview_tab
@@ -1015,7 +1010,7 @@ impl App {
             }
         }
         let rows = self.workspace_rows();
-        if self.shell.tab == OpsTab::Digest
+        if self.shell.tab == OpsTab::Activity
             && self.workspace.selected.as_ref().is_some_and(|target| {
                 !matches!(target, OpsTarget::Member { .. } | OpsTarget::DigestAll)
             })
@@ -1067,14 +1062,14 @@ impl App {
         self.focus = 1;
         self.unread.displayed.clear();
     }
-    pub(super) fn workspace_select(&mut self, index: usize) {
+    pub(in crate::board) fn workspace_select(&mut self, index: usize) {
         let rows = self.workspace_rows();
         let index = index.min(rows.len().saturating_sub(1));
         let Some(row) = rows.get(index) else {
             return;
         };
         self.workspace.selected = Some(row.target.clone());
-        if self.shell.tab == OpsTab::Digest {
+        if self.shell.tab == OpsTab::Activity {
             // These rows already carry current admission and ordering. Cursor
             // movement changes an anchor, not the acquired workspace/query.
             self.selected = index;
@@ -1161,7 +1156,7 @@ impl App {
 
     pub(in crate::board) fn workspace_action(&mut self, action: OpsUiAction) -> Effect {
         use OpsUiAction::*;
-        if self.shell.tab == super::super::shell::OpsTab::Orchestration
+        if self.shell.tab == super::super::shell::OpsTab::Activity
             && let Some(effect) = self.orchestration_bound(action)
         {
             return effect;
@@ -1185,7 +1180,7 @@ impl App {
                 return self
                     .select_digest_window(windows[(at + windows.len() - 1) % windows.len()]);
             }
-            UsageControls if self.shell.tab == OpsTab::Digest => return self.digest_bars_menu(),
+            UsageControls if self.shell.tab == OpsTab::Activity => return self.digest_bars_menu(),
             UsageControls => return super::super::overview::chart::host::focus(self),
             Unread => return self.workspace_unread(),
             KeepReply => return self.toggle_keep_reply(),
@@ -1193,11 +1188,10 @@ impl App {
                 self.open_help(false);
                 return Effect::None;
             }
-            Agents | DigestDashboard | Orchestration => {
+            Agents | Activity => {
                 let digit = match action {
                     Agents => '1',
-                    DigestDashboard => '2',
-                    _ => '3',
+                    _ => '2',
                 };
                 let owner = self.workspace_input_owner();
                 if !self
@@ -1242,7 +1236,7 @@ impl App {
             | OrchestrationNow | OrchestrationEarlier | OrchestrationLater | AllowOnce
             | FocusHour | EndFocus | ReleaseHeld | Why | OrchestrationSection | JobPause
             | JobRun | OrchestrationEdit | JobNew | PlanToggle | PlanOnly => {
-                return self.say("This key acts on the Orchestration tab (3).");
+                return self.say("This key acts on the Activity tab (2).");
             }
             ClearScope => {
                 self.workspace.visibility.scope.clear();
@@ -1287,7 +1281,7 @@ impl App {
                 return self.select_right_tab(super::super::shell::RightTab::Measure);
             }
             PaneTalk | PaneMeasure => return Effect::None,
-            MonitorDetails if self.shell.tab == OpsTab::Digest => {
+            MonitorDetails if self.shell.tab == OpsTab::Activity => {
                 let Some(snapshot) = self.workspace_snapshot() else {
                     return Effect::None;
                 };
@@ -1314,10 +1308,10 @@ impl App {
                 return self.overview_details();
             }
             DigestDetails => {
-                if self.shell.tab != crate::board::shell::OpsTab::Digest {
-                    return self.say("Details tabs are on the Digest tab.");
+                if self.shell.tab != crate::board::shell::OpsTab::Activity {
+                    return self.say("Estimate basis is on Activity.");
                 }
-                return self.say("Digest uses one panel; Estimate basis opens its sources.");
+                return super::super::digest_dashboard::open_basis(self);
             }
             WorkspaceSnapshots => return self.open_recovery(),
             OpenWeb => return Effect::Act(Request::OpenWeb),
@@ -1420,10 +1414,9 @@ impl App {
             Manage | CreateSquad | RemoveMembership | MoveMembership | OrderMember => {
                 return self.workspace_management(action);
             }
-            ResizePane | Agents | DigestDashboard | Orchestration | QuotaDetails | SavingsUnit
-            | UsageControls | CycleTokRange | CycleActivityWindow | DigestPreviousWindow
-            | Unread | Help | Quit | ScrollUp | ScrollDown | ScrollPageUp | ScrollPageDown
-            | ScrollTop | ScrollBottom => {
+            ResizePane | Agents | Activity | QuotaDetails | SavingsUnit | UsageControls
+            | CycleTokRange | CycleActivityWindow | DigestPreviousWindow | Unread | Help | Quit
+            | ScrollUp | ScrollDown | ScrollPageUp | ScrollPageDown | ScrollTop | ScrollBottom => {
                 unreachable!("shell actions handled first")
             }
         }
@@ -1514,6 +1507,13 @@ impl App {
             return self.perform(&Action::parse("talk").expect("factory Talk action"));
         }
         if let Some(action) = event_name(key).and_then(|name| self.bindings().remove(&name)) {
+            if self.shell.tab == OpsTab::Activity
+                && action.verb == crate::action::Verb::Ui(OpsUiAction::OrchestrationSection)
+                && key.code == KeyCode::BackTab
+            {
+                return self
+                    .orchestration_control(super::super::orchestration::Control::PreviousSection);
+            }
             return self.perform(&action);
         }
         if key.code == KeyCode::Char('C')
@@ -1751,7 +1751,7 @@ impl App {
                 choice: Choice::Action(Action::parse(action).expect("workspace setting action")),
             });
         }
-        if matches!(self.shell.tab, OpsTab::Agents | OpsTab::Digest) {
+        if matches!(self.shell.tab, OpsTab::Agents | OpsTab::Activity) {
             entries.push(MenuEntry {
                 chip: None,
                 separator: false,

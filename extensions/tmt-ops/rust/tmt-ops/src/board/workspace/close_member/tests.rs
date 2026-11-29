@@ -651,7 +651,7 @@ fn a_remove_conflict_keeps_the_confirmed_stop_and_kept_pane_reason_visible() {
     });
     let screen = paint(&app, 100, 36);
     assert!(screen.contains("Pane left open · User-opened pane."));
-    app.shell.tab = crate::board::shell::OpsTab::Digest;
+    app.shell.tab = crate::board::shell::OpsTab::Activity;
     assert_eq!(app.workspace_begin(Kind::RemoveMember), Effect::None);
     assert!(
         matches!(

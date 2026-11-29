@@ -15,7 +15,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(super) fn fixture() -> App {
     let mut app = board();
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
     app.labels = supplied(serde_json::json!(3), false);
     let snapshot = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;
     snapshot.preferences.tok_range = TokRange::Day;
@@ -224,7 +224,7 @@ fn table_has_read_only_all_and_stable_ranked_uuids_and_real_member_enters_agents
     paint(&mut app, 160, 40);
     assert!(app.workspace_message_target().is_none());
     assert!(matches!(key(&mut app, KeyCode::Enter), Effect::None));
-    assert_eq!(app.shell.tab, OpsTab::Digest);
+    assert_eq!(app.shell.tab, OpsTab::Activity);
     assert!(app.input.is_none());
     app.workspace.selected = Some(rows[1].target.clone());
     app.workspace_reconcile();
@@ -614,7 +614,7 @@ fn digest_event_draw_timing() {
     crate::status::with_now_ms(187_000_000, || {
         for count in [150, 1_000, 10_000] {
             let mut app = crate::board::app::workspace::tests::populated_board(36, count);
-            app.shell.tab = crate::board::shell::OpsTab::Digest;
+            app.shell.tab = crate::board::shell::OpsTab::Activity;
             app.view
                 .as_mut()
                 .unwrap()
@@ -783,7 +783,7 @@ fn digest_retained_pick_capture_keeps_the_selected_member() {
     use crate::board::app::workspace::tests::{MEMBER, ROOM};
 
     let app = capture_case("digest-retained-pick", crate::look::Look::default());
-    assert_eq!(app.shell.tab, OpsTab::Digest);
+    assert_eq!(app.shell.tab, OpsTab::Activity);
     assert_eq!(
         app.workspace.selected,
         Some(OpsTarget::Member {

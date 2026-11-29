@@ -1500,15 +1500,24 @@ fn action_needed_frames(styles: &mut Styles) -> Vec<Value> {
 }
 
 #[inline(never)]
-fn orchestration_frames(styles: &mut Styles) -> Vec<Value> {
+fn activity_frames(styles: &mut Styles) -> Vec<Value> {
+    let scenes = [
+        ("activity-loading", "orchestration-loading"),
+        ("activity-overview", "orchestration-roster"),
+        ("activity-why", "orchestration-why"),
+        ("activity-preview", "orchestration-preview"),
+        ("activity-jobs", "orchestration-jobs"),
+        ("activity-plan-edit", "orchestration-plans"),
+    ];
     let mut frames = Vec::new();
     for (look_name, look) in looks() {
-        for scene in crate::board::orchestration::tests::captures::SCENES {
-            for width in [160, 100, 80, 60] {
-                for height in [36, 8] {
-                    let app = crate::board::orchestration::tests::captures::case(scene, look);
-                    frames.push(capture_frame(&app, scene, look_name, width, height, styles));
+        for (scene, fixture) in scenes {
+            for width in [240, 160, 100] {
+                let mut app = crate::board::orchestration::tests::captures::case(fixture, look);
+                if scene == "activity-plan-edit" {
+                    app.activity_plan_open(false);
                 }
+                frames.push(capture_frame(&app, scene, look_name, width, 36, styles));
             }
         }
     }
@@ -1527,7 +1536,7 @@ fn opening_frames(styles: &mut Styles) -> Vec<Value> {
         };
         for (state, tab) in [
             ("opening-cold", None),
-            ("opening-reload", Some(OpsTab::Digest)),
+            ("opening-reload", Some(OpsTab::Activity)),
         ] {
             for (width, height) in [(160, 36), (100, 24), (60, 8)] {
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -1957,7 +1966,7 @@ macro_rules! oracle_groups {
         $group!(7, 8, mention_picker_frames($styles));
         $group!(7, 360, skills_picker_frames($styles));
         $group!(7, 32, visibility_frames($styles));
-        $group!(7, 608, orchestration_frames($styles));
+        $group!(7, 72, activity_frames($styles));
         $group!(7, 12, agents_work_frames($styles));
         $group!(7, 12, opening_frames($styles));
         $group!(8, 52, kept_replies_frames($styles));

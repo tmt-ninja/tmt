@@ -369,22 +369,18 @@ pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
     let mut entries = if scope == OpsKeyScope::Orchestration {
         vec![
             ("1", "agents"),
-            ("2", "digest-dashboard"),
-            ("3", "orchestration"),
+            ("2", "activity"),
             ("up", "previous"),
             ("down", "next"),
             ("left", "fold"),
             ("right", "expand"),
             ("home", "first"),
             ("end", "last"),
-            ("d", "orchestration-day"),
-            ("7", "orchestration-week"),
-            ("0", "orchestration-month"),
-            ("P", "orchestration-plans"),
-            ("N", "orchestration-now"),
-            ("[", "orchestration-earlier"),
-            ("]", "orchestration-later"),
-            ("a", "allow-once"),
+            ("b", "usage-controls"),
+            ("d", "digest-previous-window"),
+            ("$", "savings-unit"),
+            ("]", "digest-details"),
+            ("o", "digest"),
             ("f", "focus-hour"),
             ("F", "end-focus"),
             ("r", "release-held"),
@@ -395,7 +391,7 @@ pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
             ("x", "job-run"),
             ("e", "orchestration-edit"),
             ("n", "job-new"),
-            ("o", "plan-toggle"),
+            ("space", "plan-toggle"),
             ("enter", "plan-only"),
             ("/", "search"),
             ("?", "help"),
@@ -407,8 +403,7 @@ pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
     } else if scope.is_reader() {
         vec![
             ("1", "agents"),
-            ("2", "digest-dashboard"),
-            ("3", "orchestration"),
+            ("2", "activity"),
             ("]", "digest-details"),
             ("up", "scroll-up"),
             ("k", "scroll-up"),
@@ -437,8 +432,7 @@ pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
     } else {
         vec![
             ("1", "agents"),
-            ("2", "digest-dashboard"),
-            ("3", "orchestration"),
+            ("2", "activity"),
             ("up", "previous"),
             ("down", "next"),
             ("left", "fold"),
@@ -1613,7 +1607,7 @@ mod tests {
     }
     #[test]
     fn reader_digit_overrides_are_active_and_leave_the_authored_config_unchanged() {
-        let config = config("[bind]\n1='copy $name'\n2='agents'\n3='digest-dashboard'\n");
+        let config = config("[bind]\n1='copy $name'\n2='agents'\n3='activity'\n");
         let original = config.document.to_string();
         let reader = config
             .workspace_keys(OpsKeyScope::Reader, None, None)
@@ -1631,11 +1625,7 @@ mod tests {
     fn source_reader_and_destination_defaults_are_unique_and_yield_to_authored_keys() {
         for scope in [OpsKeyScope::Member, OpsKeyScope::Reader] {
             let defaults = defaults(scope);
-            for (event, verb) in [
-                ("1", "agents"),
-                ("2", "digest-dashboard"),
-                ("3", "orchestration"),
-            ] {
+            for (event, verb) in [("1", "agents"), ("2", "activity")] {
                 assert_eq!(defaults[event].text, verb);
                 assert_eq!(
                     defaults

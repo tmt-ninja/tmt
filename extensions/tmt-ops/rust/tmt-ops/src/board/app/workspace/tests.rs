@@ -937,8 +937,8 @@ fn startup_navigation_uses_shell_tabs_without_recipient_authority() {
     let mut app = App::new(Some(crate::board::ALL.into()));
     app.tabs = vec!["private-squad".into()];
     for (digit, expected) in [
-        ('2', OpsTab::Digest),
-        ('3', OpsTab::Orchestration),
+        ('2', OpsTab::Activity),
+        ('3', OpsTab::Activity),
         ('1', OpsTab::Agents),
     ] {
         assert_eq!(key(&mut app, KeyCode::Char(digit)), Effect::None);
@@ -1774,7 +1774,7 @@ fn supplied_label_choice_hit_at_look(look: crate::look::Look) {
             // At 160 columns the Agents tree clips this suffix, but its
             // conversation header still shows the supplier's muted-role label.
             // Selected rows use the contrast policy; other surfaces keep the role.
-            if tab == OpsTab::Digest {
+            if tab == OpsTab::Activity {
                 assert!(
                     held.iter()
                         .any(|cells| Some(cells[0].bg) == look.selection().bg)
@@ -1848,7 +1848,7 @@ fn supplied_label_choice_hit_at_look(look: crate::look::Look) {
 #[test]
 fn in_place_reload_keeps_shell_expansion_and_exact_selection_without_new_recipient_authority() {
     let mut app = board();
-    app.shell.tab = OpsTab::Digest;
+    app.shell.tab = OpsTab::Activity;
     app.workspace.pool_expanded = true;
     let resume = app.resume().unwrap();
     let mut replacement = board();
@@ -1859,7 +1859,7 @@ fn in_place_reload_keeps_shell_expansion_and_exact_selection_without_new_recipie
     replacement.workspace.selected = Some(OpsTarget::Pool);
     replacement.carry(resume);
     replacement.restore_pending();
-    assert_eq!(replacement.shell.tab, OpsTab::Digest);
+    assert_eq!(replacement.shell.tab, OpsTab::Activity);
     assert!(replacement.workspace.expanded.contains(ROOM));
     assert!(replacement.workspace.pool_expanded);
     assert_eq!(replacement.workspace.selected, app.workspace.selected);
@@ -1907,7 +1907,7 @@ fn squad_theme_scope_is_observed_in_agents_and_digest_while_overview_keeps_the_s
         .workspace
         .squad_looks
         .insert(ROOM.into(), look);
-    for tab in [OpsTab::Agents, OpsTab::Digest] {
+    for tab in [OpsTab::Agents, OpsTab::Activity] {
         app.shell.tab = tab;
         assert_eq!(app.look().theme.base.name(), "tmt-light");
         assert_eq!(app.workspace_squad().unwrap().name, "product");
@@ -2703,7 +2703,7 @@ pub(in crate::board) fn install_hourly_tokens(
         },
     );
     // The report the shown tab reads: the Digest tab has its own window.
-    let range = if app.shell.tab == crate::board::shell::OpsTab::Digest {
+    let range = if app.shell.tab == crate::board::shell::OpsTab::Activity {
         app.digest_range()
     } else {
         app.tok_range()
@@ -2857,7 +2857,7 @@ pub(in crate::board) fn visibility_capture_case(scene: &str, look: crate::look::
             app.workspace.visibility.scope = vec![ids[1].clone()];
             app.workspace.selected = Some(OpsTarget::Squad(ids[1].clone()));
             if scene == "scope-digest" {
-                app.shell.tab = OpsTab::Digest;
+                app.shell.tab = OpsTab::Activity;
             }
         }
         _ => app.workspace.selected = Some(OpsTarget::Hidden),
@@ -2917,7 +2917,7 @@ pub(in crate::board) fn capture_case(scene: &str, look: crate::look::Look) -> Ap
             app.view_layer = crate::board::ViewLayer::parse(&"x".repeat(32)).unwrap();
             home.workspace.roster.observation = OpsObservation::Partial;
         }
-        "digest" => app.shell.tab = OpsTab::Digest,
+        "digest" => app.shell.tab = OpsTab::Activity,
         "digest-allowance" | "digest-allowance-tokens" => {
             let with_tokens = scene == "digest-allowance-tokens";
             use crate::board::limits::{Provider, Rates, Reading, Standing, Window};
@@ -2938,7 +2938,7 @@ pub(in crate::board) fn capture_case(scene: &str, look: crate::look::Look) -> Ap
                 trend: None,
                 rates,
             };
-            app.shell.tab = OpsTab::Digest;
+            app.shell.tab = OpsTab::Activity;
             app.local_zone = Some(jiff::tz::TimeZone::UTC);
             app.limits = Some(vec![
                 sampled(
@@ -4366,7 +4366,7 @@ fn cold_view_hints_cannot_set_or_clear_session_visibility() {
     let hint = crate::board::view_state::ViewState {
         controls: None,
         scrolls: Vec::new(),
-        shell: OpsTab::Digest,
+        shell: OpsTab::Activity,
         expanded: Default::default(),
         pool_expanded: true,
         selected: Some(OpsTarget::Pool),
@@ -5102,9 +5102,9 @@ fn capture_search_notice_packet() {
     let mut captures = Vec::new();
     crate::status::with_now_ms(1_791_600_000_000, || {
         let _no_commands = crate::runner::forbid_commands();
-        for tab in [OpsTab::Agents, OpsTab::Digest] {
+        for tab in [OpsTab::Agents, OpsTab::Activity] {
             for scene in ["idle", "typing", "applied", "no-match", "notice", "failure"] {
-                if tab == OpsTab::Digest && !matches!(scene, "notice" | "failure") {
+                if tab == OpsTab::Activity && !matches!(scene, "notice" | "failure") {
                     continue;
                 }
                 for width in [103, 148] {
@@ -5249,7 +5249,7 @@ fn capture_keycaps_packet() {
     let mut captures = Vec::new();
     crate::status::with_now_ms(1_791_600_000_000, || {
         let _no_commands = crate::runner::forbid_commands();
-        for tab in [OpsTab::Agents, OpsTab::Digest] {
+        for tab in [OpsTab::Agents, OpsTab::Activity] {
             for scene in [
                 "default", "custom", "unbound", "reader", "typing", "search", "loading", "actions",
             ] {

@@ -197,7 +197,7 @@ fn app_checklist_text_captures_q_digits_and_its_buttons_allow_destination_keys()
         app.key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE)),
         Effect::None
     );
-    assert_eq!(app.shell.tab, OpsTab::Digest);
+    assert_eq!(app.shell.tab, OpsTab::Activity);
     assert!(!app.checklist_shown());
     assert_eq!(
         app.checklist

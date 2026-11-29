@@ -19,12 +19,8 @@ use tmt_cli_style::{Role, grid::Align};
 use tmt_tui::components::strip;
 use unicode_width::UnicodeWidthStr;
 
-pub(super) fn height(_app: &App, width: u16, available: u16) -> u16 {
-    if available >= 18 {
-        if width >= 120 { 6 } else { 7 }
-    } else {
-        3.min(available)
-    }
+pub(super) fn height(_app: &App, _width: u16, available: u16) -> u16 {
+    if available >= 18 { 7 } else { 3.min(available) }
 }
 
 /// One unit's amount without its coverage: a conflict names itself, missing is `—`.
@@ -141,68 +137,64 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
     }
     super::allowance::forget(app);
     status_row(frame, app, Rect { height: 1, ..area });
-    let rows = app.workspace_rows();
-    let ids = rows.iter().filter_map(metrics::id).collect::<Vec<_>>();
+    let row = |offset| {
+        Rect::new(
+            area.x,
+            area.y + offset,
+            area.width,
+            u16::from(offset < area.height),
+        )
+    };
     let sum = super::savings(app);
-    let totals = if app.digest_cost {
-        format!(
-            "Window list-price equivalent · saved {} · not a bill",
-            amount(&sum, SavingsUnit::Cost)
-        )
-    } else {
-        format!(
-            "TOK {} · saved {} · saved % {}",
-            metrics::token_text(metrics::tokens(metrics::report(app), &ids)),
-            amount(&sum, SavingsUnit::Tokens),
-            sum.percent
-                .value
-                .map_or("unavailable".into(), crate::board::savings::percent_text)
-        )
-    };
-    let line = |frame: &mut Frame, y: u16, text: String, role: Role| {
-        if y < area.height {
-            paint_text(
-                frame,
-                app,
-                Rect::new(area.x, area.y + y, area.width, 1),
-                text,
-                role,
-            );
+    let saved = amount(&sum, SavingsUnit::Tokens);
+    let cost = sum
+        .cost
+        .value
+        .map(|_| format!("  ·  ≈ {} at list price", amount(&sum, SavingsUnit::Cost)))
+        .unwrap_or_default();
+    let evidence = if let Some(percent) = &sum.percent.value {
+        let percent = crate::board::savings::percent_text(*percent);
+        if sum.percent.included < sum.total {
+            format!(
+                "  ·  {percent} · data incomplete ({}/{} agents)",
+                sum.percent.included, sum.total
+            )
+        } else {
+            format!("  ·  {percent}")
         }
+    } else {
+        let detail = crate::board::savings::savings_value(&sum, SavingsUnit::Percent);
+        format!(
+            "  ·  data incomplete ({})",
+            detail.2.unwrap_or("no comparable input coverage")
+        )
     };
-    if area.height < 6 {
-        line(frame, 1, totals, Role::Text);
-        return;
-    }
-    {
-        use ds::Component;
-        use tmt_tui::components::design_system as ds;
-        let legend = Rect::new(area.x, area.y + 1, area.width, 1);
-        super::paint_grid(frame, app, legend, |grid| {
-            let span = |text: &str, role| ds::TextSpan {
-                text: text.into(),
-                role: ds::Token(role),
-                bold: false,
-            };
-            ds::Text::render(
-                &ds::TextProps {
-                    spans: vec![
-                        span("█ used  ", Role::Muted),
-                        span("█", Role::Accent),
-                        span(" saved", Role::Muted),
-                    ],
-                },
-                ds::Rect {
-                    x: 0,
-                    y: 0,
-                    width: legend.width,
-                    height: 1,
-                },
-                grid,
-            );
-        });
+    let green = app.look().role(Role::Working).add_modifier(Modifier::BOLD);
+    let label = if app.digest_cost && !cost.is_empty() {
+        format!("≈ {} saved", amount(&sum, SavingsUnit::Cost))
+    } else {
+        format!("{saved} TOK saved")
+    };
+    let tail = if app.digest_cost && !cost.is_empty() {
+        format!("  ·  {saved} TOK · list price{evidence}")
+    } else {
+        format!("{cost}{evidence}")
+    };
+    if area.height > 1 {
+        strip::paint_left(
+            frame.buffer_mut(),
+            row(1),
+            Line::from(vec![
+                Span::styled(label, green),
+                Span::styled(tail, app.look().role(Role::Muted)),
+            ]),
+        );
     }
     let buckets = super::chart_buckets(app);
+    if area.height < 7 {
+        super::allowance::paint_inline(frame, app, row(2));
+        return;
+    }
     let each = app.digest_each.max(1);
     let each = if buckets.len().is_multiple_of(each) {
         each
@@ -211,132 +203,93 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
     };
     let grouped = buckets
         .chunks(each)
-        .map(|chunk| Bucket {
-            used: chunk
-                .iter()
-                .try_fold(0u64, |sum, p| sum.checked_add(p.used?)),
-            saved: chunk
-                .iter()
-                .try_fold(0u64, |sum, p| sum.checked_add(p.saved?)),
+        .map(|chunk| {
+            (
+                chunk
+                    .iter()
+                    .try_fold(0u64, |sum, point| sum.checked_add(point.used?)),
+                chunk
+                    .iter()
+                    .try_fold(0u64, |sum, point| sum.checked_add(point.saved?)),
+            )
         })
         .collect::<Vec<_>>();
-    let side = if area.width >= 120 { 40 } else { 0 };
+    let legend = if app.orchestration.focus() == crate::board::orchestration::Section::Chart {
+        "Used / saved · ←→ select bucket"
+    } else {
+        "Used / saved"
+    };
+    paint_text(frame, app, row(2), legend.into(), Role::Muted);
     crate::board::spark_row::stacked(
         frame.buffer_mut(),
-        Rect::new(
-            area.x,
-            area.y + 2,
-            area.width - side - u16::from(side > 0),
-            2,
-        ),
-        &grouped
-            .iter()
-            .map(|p| (p.used, p.saved))
-            .collect::<Vec<_>>(),
+        Rect {
+            height: 2,
+            ..row(3)
+        },
+        &grouped,
         app.look(),
     );
-    if side > 0 {
-        use ds::Component;
-        use tmt_tui::components::design_system as ds;
-        let table = Rect::new(area.right() - side, area.y + 1, side, 3);
-        let columns = [("TOK", 8), ("saved", 8), ("saved %", 8), ("≈ $ saved", 12)]
-            .into_iter()
-            .map(|(header, width)| ds::TotalsColumn {
-                header: header.into(),
-                width,
-                role: ds::Token(Role::Text),
-                right_aligned: true,
-            })
-            .collect();
-        let values = vec![
-            metrics::token_text(metrics::tokens(metrics::report(app), &ids)),
-            amount(&sum, SavingsUnit::Tokens),
-            sum.percent
-                .value
-                .map_or("—".into(), crate::board::savings::percent_text),
-            amount(&sum, SavingsUnit::Cost),
-        ];
-        super::paint_grid(frame, app, table, |grid| {
-            ds::TotalsTable::render(
-                &ds::TotalsTableProps {
-                    columns,
-                    rows: vec![ds::TotalsRow {
-                        values,
-                        selected: false,
-                        id: None,
-                    }],
-                },
-                ds::Rect {
-                    x: 0,
-                    y: 0,
-                    width: table.width,
-                    height: table.height,
-                },
-                grid,
-            );
-        });
-    }
-    let chart_width = area.width - side - u16::from(side > 0);
-    let (start, middle) = match app.digest_window() {
-        crate::config::DigestWindow::Day => ("−24h", "−12h"),
-        crate::config::DigestWindow::Week => ("−7d", "−3.5d"),
-        crate::config::DigestWindow::Month => ("−30d", "−15d"),
-    };
-    let end = "now";
-    let width = usize::from(chart_width);
-    let start_width = start.width();
-    let end_width = end.width();
-    if width > start_width + end_width {
-        let mut labels = vec![(0, start), (width - end_width, end)];
-        let mid_x = width.saturating_sub(middle.width()) / 2;
-        if mid_x > start_width && mid_x + middle.width() < width - end_width {
-            labels.push((mid_x, middle));
-        }
-        for (x, label) in labels {
-            paint_text(
-                frame,
-                app,
-                Rect::new(area.x + x as u16, area.y + 4, label.width() as u16, 1),
-                label.into(),
-                Role::Muted,
-            );
-        }
-    }
-    if side == 0 && area.height > 6 {
-        line(frame, 5, totals, Role::Text);
-    }
-    let definition = "saved = context the agents did not reread (estimate, list price)";
-    let definition_width = definition.width() as u16;
-    let allowance_width = if area.width >= 140 {
-        area.width.saturating_sub(definition_width + 2)
-    } else {
-        area.width
-    };
-    super::allowance::paint_inline(
-        frame,
-        app,
-        Rect::new(
-            area.x,
-            area.y + if side > 0 { 5 } else { 6 },
-            allowance_width,
-            1,
-        ),
-    );
-    if allowance_width < area.width {
+    if let Some((used, saved)) =
+        grouped.get((app.orchestration.bucket / each).min(grouped.len().saturating_sub(1)))
+    {
+        let index = (app.orchestration.bucket / each).min(grouped.len() - 1);
+        let number = |value: &Option<u64>| {
+            value
+                .map(u128::from)
+                .map_or_else(|| "—".into(), crate::source::tokens)
+        };
+        let top = top_agent(app, index * each, each).unwrap_or_else(|| "—".into());
         paint_text(
             frame,
             app,
-            Rect::new(
-                area.right() - definition_width,
-                area.y + if side > 0 { 5 } else { 6 },
-                definition_width,
-                1,
+            row(5),
+            format!(
+                "Bucket {}/{} · {} TOK used · {} TOK saved · top {top}",
+                index + 1,
+                grouped.len(),
+                number(used),
+                number(saved)
             ),
-            definition.into(),
-            Role::Muted,
+            Role::Text,
         );
     }
+    super::allowance::paint_inline(frame, app, row(6));
 }
+
+fn top_agent(app: &App, start: usize, count: usize) -> Option<String> {
+    let report = metrics::report(app)?;
+    let rows = app.workspace_rows();
+    let mut totals = Vec::new();
+    let mut bounds = None;
+    for row in rows.iter() {
+        let Some(id) = metrics::id(row) else {
+            continue;
+        };
+        let series = report.seat(id)?.window_series.as_ref()?;
+        let range = (series.from_ms, series.bucket_ms, series.points.len());
+        if *bounds.get_or_insert(range) != range {
+            return None;
+        }
+        let total =
+            series
+                .points
+                .get(start..start + count)?
+                .iter()
+                .try_fold(0u64, |sum, point| {
+                    point
+                        .complete
+                        .then(|| sum.checked_add(point.tokens))
+                        .flatten()
+                })?;
+        totals.push((total, &row.title));
+    }
+    totals
+        .into_iter()
+        .filter(|(total, _)| *total > 0)
+        .max_by(|(a, name_a), (b, name_b)| a.cmp(b).then_with(|| name_b.cmp(name_a)))
+        .map(|(_, name)| name.clone())
+}
+
 fn paint_text(frame: &mut Frame, app: &App, area: Rect, text: String, role: Role) {
     use ds::Component;
     use tmt_tui::components::design_system as ds;
@@ -499,7 +452,7 @@ fn status_row(frame: &mut Frame, app: &App, area: Rect) {
         if let Some(tick) = status.tick {
             let zone = app.local_zone.clone().unwrap_or(jiff::tz::TimeZone::UTC);
             let at = model::observation_clock(tick.last_at_ms, crate::status::now_ms(), &zone);
-            parts.push((format!("tick {at}"), Role::Muted, None));
+            parts.push((format!("last tick {at}"), Role::Muted, None));
         }
     }
     // The supplier's own switch text usually names Digest already; the row names it once.

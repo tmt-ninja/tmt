@@ -27,6 +27,9 @@ pub(in crate::board) enum Control {
     Why,
     /// Tab: the next section of the left column.
     Section,
+    PreviousSection,
+    SelectSection(super::Section),
+    Bucket(bool),
     /// A Talks row: its pair becomes the selected route.
     Talk(usize),
     /// A Jobs row.
@@ -42,6 +45,8 @@ pub(in crate::board) enum Control {
     PlanOnly,
     /// Say which command edits the selected plan.
     PlanEdit,
+    PlanNew,
+    JobOpen,
 }
 impl App {
     /// A bound action on the Orchestration tab: its own controls, and the list moves read as moves
@@ -50,8 +55,35 @@ impl App {
         &mut self,
         action: crate::action::OpsUiAction,
     ) -> Option<Effect> {
+        use super::Section;
         use crate::action::OpsUiAction as Ui;
+        let focus = self.orchestration.focus();
         let control = match action {
+            Ui::Fold | Ui::Expand if focus == Section::Chart => {
+                Control::Bucket(action == Ui::Expand)
+            }
+            Ui::Previous | Ui::Next | Ui::First | Ui::Last if focus == Section::Usage => {
+                let rows = super::super::digest_dashboard::activity_visible_rows(self);
+                let at = rows
+                    .iter()
+                    .position(|index| *index == self.selected)
+                    .unwrap_or(0);
+                let position = match action {
+                    Ui::Previous => at.saturating_sub(1),
+                    Ui::Next => (at + 1).min(rows.len().saturating_sub(1)),
+                    Ui::First => 0,
+                    _ => rows.len().saturating_sub(1),
+                };
+                if let Some(&index) = rows.get(position) {
+                    self.workspace_select(index);
+                }
+                return Some(Effect::None);
+            }
+            Ui::Previous | Ui::Next | Ui::First | Ui::Last
+                if matches!(focus, Section::Chart | Section::Effective) =>
+            {
+                return Some(Effect::None);
+            }
             Ui::OrchestrationDay => Control::Range(1),
             Ui::OrchestrationWeek => Control::Range(7),
             Ui::OrchestrationMonth => Control::Range(30),
@@ -74,9 +106,13 @@ impl App {
                 Control::PlanEdit
             }
             Ui::OrchestrationEdit => Control::JobEdit,
-            Ui::JobNew => Control::JobNew,
-            Ui::PlanToggle => Control::PlanToggle,
-            Ui::PlanOnly => Control::PlanOnly,
+            Ui::JobNew if self.orchestration.focus() == super::Section::Jobs => Control::JobNew,
+            Ui::JobNew => Control::PlanNew,
+            Ui::PlanToggle if focus == Section::Routes => Control::PlanToggle,
+            Ui::PlanToggle => return Some(Effect::None),
+            Ui::PlanOnly if self.orchestration.focus() == super::Section::Jobs => Control::JobOpen,
+            Ui::PlanOnly if focus == Section::Routes => Control::PlanEdit,
+            Ui::PlanOnly => return Some(Effect::None),
             Ui::Fold | Ui::Expand => {
                 let state = &self.orchestration;
                 let snapshot = state.snapshot()?;
@@ -197,9 +233,16 @@ impl App {
             .map(|(_, c)| *c)?;
         Some(self.orchestration_control(control))
     }
-    fn orchestration_control(&mut self, control: Control) -> Effect {
-        if self.shell.tab != OpsTab::Orchestration {
+    pub(in crate::board) fn orchestration_control(&mut self, control: Control) -> Effect {
+        if self.shell.tab != OpsTab::Activity {
             return Effect::None;
+        }
+        match control {
+            Control::PlanNew | Control::PlanEdit => {
+                return self.activity_plan_open(matches!(control, Control::PlanNew));
+            }
+            Control::JobOpen => return self.orchestration_job_message(),
+            _ => {}
         }
         if let Some(effect) = self.orchestration_action(control) {
             return effect;
@@ -213,7 +256,10 @@ impl App {
             | Control::JobRun
             | Control::JobEdit
             | Control::JobNew
-            | Control::PlanToggle => {}
+            | Control::PlanToggle
+            | Control::PlanNew
+            | Control::PlanEdit
+            | Control::JobOpen => {}
             Control::Why => {
                 // The selected member's decisions; with a matrix cell, those to its recipient.
                 let Some(snapshot) = state.snapshot() else {
@@ -229,9 +275,10 @@ impl App {
                 let Some(who) = find(&state.selected) else {
                     return Effect::None;
                 };
-                let cell = snapshot.sending.routes.is_some()
-                    && !state.plans
-                    && state.focus() == super::Section::Routes;
+                let cell = state.focus() == super::Section::Talks
+                    || (snapshot.sending.routes.is_some()
+                        && !state.plans
+                        && state.focus() == super::Section::Routes);
                 // On a cell, what Core records on delivery belongs to the recipient: its page
                 // first, and `a` reads the sender's.
                 let why = match find(&state.target)
@@ -251,27 +298,6 @@ impl App {
                 state.why = Some(std::cell::RefCell::new(why));
                 self.invalidate_frame_geometry();
                 return effect;
-            }
-            Control::PlanEdit => {
-                let Some(plan) = state.selected_plan() else {
-                    return Effect::None;
-                };
-                // Literal POSIX words: a plan name never runs when the command is pasted.
-                let command = |words: &[&str]| super::super::command_line::command_line(words);
-                let notice = format!(
-                    "Edit with {} (its current plan: {})",
-                    command(&[
-                        "tmt",
-                        "orch",
-                        "plan",
-                        "set",
-                        &plan.name,
-                        "--file",
-                        "plan.json"
-                    ]),
-                    command(&["tmt", "orch", "plan", "show", &plan.name, "--json"]),
-                );
-                return self.say(notice);
             }
             Control::PlanOnly => {
                 if state.plans {
@@ -304,13 +330,28 @@ impl App {
                     return Effect::None;
                 }
             }
-            Control::Section => {
+            Control::Bucket(forward) => {
+                let buckets = super::super::digest_dashboard::chart_buckets(self).len();
+                let index = &mut self.orchestration.bucket;
+                *index = if forward {
+                    index.saturating_add(1).min(buckets.saturating_sub(1))
+                } else {
+                    index.saturating_sub(1)
+                };
+            }
+            Control::SelectSection(section) => state.section = section,
+            Control::Section | Control::PreviousSection => {
                 let sections = state.sections();
                 let at = sections
                     .iter()
                     .position(|s| *s == state.focus())
                     .unwrap_or(0);
-                state.section = sections[(at + 1) % sections.len()];
+                let step = if matches!(control, Control::PreviousSection) {
+                    sections.len() - 1
+                } else {
+                    1
+                };
+                state.section = sections[(at + step) % sections.len()];
             }
             Control::Talk(index) => {
                 let pair = state
@@ -356,6 +397,7 @@ impl App {
                     .map(|m| m.identity_id.clone());
             }
             Control::Plan(index) => {
+                state.section = super::Section::Routes;
                 state.plan_selection = state
                     .snapshot()
                     .and_then(|s| s.document.plans.get(index))
@@ -367,9 +409,9 @@ impl App {
             Control::At(at) => state.at(at),
         }
         self.invalidate_frame_geometry();
-        self.orchestration_job_message()
+        Effect::None
     }
-    /// With Jobs focused, the selected job's full message is read once.
+    /// Enter on the selected job opens its full stored message.
     fn orchestration_job_message(&self) -> Effect {
         let state = &self.orchestration;
         let Some(job) = state
@@ -378,13 +420,6 @@ impl App {
         else {
             return Effect::None;
         };
-        if state
-            .job_message
-            .as_ref()
-            .is_some_and(|(id, _)| id == &job.job_id)
-        {
-            return Effect::None;
-        }
         Effect::Orchestration(super::write::Task {
             step: super::write::Step::JobMessage {
                 job_id: job.job_id.clone(),
@@ -588,7 +623,15 @@ impl App {
                 )
             }
             Control::Focus(on) => {
-                let who = member(&state.selected)?;
+                let selected_usage =
+                    self.workspace_selected_member()
+                        .and_then(|target| match target {
+                            super::super::workspace::OpsTarget::Member { identity_id, .. } => {
+                                Some(identity_id.clone())
+                            }
+                            _ => None,
+                        });
+                let who = member(&selected_usage).or_else(|| member(&state.selected))?;
                 if on {
                     preview(
                         format!("Focus {} for one hour", who.name),
@@ -627,6 +670,11 @@ impl App {
         completed: super::write::Completed,
     ) -> Effect {
         use super::write::{Step, preview_lines};
+        if matches!(&completed.task.step, Step::Preview { .. })
+            && let Some(form) = &mut self.orchestration.form
+        {
+            form.waiting = false;
+        }
         match (completed.task.step, completed.result) {
             (Step::Preview { title, .. }, Ok(preview)) => {
                 let names = self
@@ -646,10 +694,11 @@ impl App {
                     Some("route.allow") => "Allow once",
                     Some("focus.set") => "Focus",
                     Some("focus.clear") => "End focus",
-                    Some("plan.set") if preview["mutation"]["candidate"]["enabled"] == true => {
-                        "Turn on"
-                    }
-                    Some("plan.set") => "Turn off",
+                    Some("plan.add") => "Save",
+                    Some("plan.rm") => "Delete",
+                    Some("plan.set") if title.starts_with("Turn on") => "Turn on",
+                    Some("plan.set") if title.starts_with("Turn off") => "Turn off",
+                    Some("plan.set") => "Save",
                     _ => "Apply",
                 };
                 self.confirm(
@@ -659,8 +708,24 @@ impl App {
                     super::super::app::Choice::OrchestrationApply(Box::new(preview)),
                 )
             }
-            (Step::Apply(_), Ok(_)) => {
-                self.set_notice(Some("Orchestration saved".into()), false);
+            (Step::Apply(preview), Ok(_)) => {
+                let notice = match preview["mutation"]["kind"].as_str() {
+                    Some("plan.add") => "Plan added",
+                    Some("plan.set") => "Plan saved",
+                    Some("plan.rm") => "Plan deleted",
+                    Some("talks.resume") => "Held talk released",
+                    _ => "Orchestration saved",
+                };
+                if notice.starts_with("Plan")
+                    && self
+                        .orchestration
+                        .form
+                        .as_ref()
+                        .is_some_and(|form| form.shown)
+                {
+                    self.orchestration.form = None;
+                }
+                self.set_notice(Some(notice.into()), false);
                 Effect::Refresh
             }
             (Step::Job { .. }, Ok(done)) => {
@@ -670,6 +735,18 @@ impl App {
             }
             (Step::JobMessage { job_id }, Ok(page)) => {
                 if let Some(message) = page["job"]["definition"]["message"].as_str() {
+                    let title = self
+                        .orchestration
+                        .selected_job()
+                        .filter(|job| job.job_id == job_id)
+                        .map_or_else(|| "Scheduled job".into(), |job| job.name().to_string());
+                    if self.shell.tab == OpsTab::Activity
+                        && self.orchestration.job.as_ref() == Some(&job_id)
+                    {
+                        self.orchestration.job_text = Some(
+                            super::super::activity_tab::JobText::new(title, message.to_owned()),
+                        );
+                    }
                     self.orchestration.job_message = Some((job_id, message.to_owned()));
                     self.invalidate_frame_geometry();
                 }

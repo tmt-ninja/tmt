@@ -42,8 +42,7 @@ impl App {
             OpsTab::Agents => !self
                 .overview_panels()
                 .shown(crate::config::OverviewPanel::Usage),
-            OpsTab::Orchestration => true,
-            OpsTab::Digest => !self
+            OpsTab::Activity => !self
                 .digest_panels()
                 .shown(crate::config::DigestPanel::Chart),
         }
@@ -130,12 +129,12 @@ impl App {
         let Some(snapshot) = self.workspace_snapshot() else {
             return self.say("The workspace has not loaded.");
         };
-        if !matches!(self.shell.tab, OpsTab::Agents | OpsTab::Digest) {
+        if !matches!(self.shell.tab, OpsTab::Agents | OpsTab::Activity) {
             return self.say("Panels are configurable in Agents and Digest.");
         }
         self.panels_picker = Some(Picker::open(
             snapshot.preferences.clone(),
-            self.shell.tab == OpsTab::Digest,
+            self.shell.tab == OpsTab::Activity,
         ));
         self.menu = None;
         self.invalidate_frame_geometry();

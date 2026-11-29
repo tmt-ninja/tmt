@@ -11,6 +11,53 @@ pub(in crate::board) use details::Basis as EstimateBasis;
 pub(in crate::board) use render::open_basis;
 mod table;
 
+pub(super) fn paint_activity_summary(
+    frame: &mut ratatui::Frame,
+    app: &App,
+    area: ratatui::layout::Rect,
+) -> ratatui::layout::Rect {
+    use ratatui::layout::Rect;
+    let band_height = summary::height(app, area.width, area.height);
+    summary::paint(
+        frame,
+        app,
+        Rect {
+            height: band_height,
+            ..area
+        },
+    );
+    let mut body = Rect::new(
+        area.x,
+        area.y + band_height,
+        area.width,
+        area.height - band_height,
+    );
+    let budget = allowance::budget_height(app, body.width, body.height.saturating_sub(10));
+    allowance::paint_budgets(
+        frame,
+        app,
+        Rect {
+            height: budget,
+            ..body
+        },
+    );
+    body.y += budget;
+    body.height -= budget;
+    body
+}
+
+pub(super) fn paint_activity_agents(
+    frame: &mut ratatui::Frame,
+    app: &App,
+    area: ratatui::layout::Rect,
+) {
+    table::paint(frame, app, area);
+}
+
+pub(super) fn activity_visible_rows(app: &App) -> Vec<usize> {
+    table::active_rows(app, &app.workspace_rows())
+}
+
 fn paint_grid(
     frame: &mut ratatui::Frame,
     app: &crate::board::app::App,

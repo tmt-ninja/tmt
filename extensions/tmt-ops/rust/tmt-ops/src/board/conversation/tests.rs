@@ -790,7 +790,7 @@ fn returning_to_agents_keeps_uuid_and_link_while_only_observed_questions_are_dis
     let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
     for (key, tab) in [
         ('1', OpsTab::Agents),
-        ('2', OpsTab::Digest),
+        ('2', OpsTab::Activity),
         ('1', OpsTab::Agents),
     ] {
         app.focus = 0;
@@ -810,7 +810,7 @@ fn returning_to_agents_keeps_uuid_and_link_while_only_observed_questions_are_dis
             .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n");
-        if tab == OpsTab::Digest {
+        if tab == OpsTab::Activity {
             assert!(text.contains("Exchanges"), "{text}");
             assert!(
                 !text.contains("worker line 089"),
@@ -833,7 +833,7 @@ fn returning_to_agents_keeps_uuid_and_link_while_only_observed_questions_are_dis
         } else {
             unreachable!()
         }
-        if tab == OpsTab::Digest {
+        if tab == OpsTab::Activity {
             assert_eq!(
                 app.workspace.selected,
                 Some(crate::board::workspace::OpsTarget::DigestAll)
@@ -1505,7 +1505,7 @@ fn digest_details_do_not_admit_recent_output_even_with_the_shared_scroll_pane() 
     );
     workspace(&mut app, 160, 36);
     assert!(draw(&app, 160, 36).contains("Agents-only pane capture"));
-    app.shell.tab = crate::board::shell::OpsTab::Digest;
+    app.shell.tab = crate::board::shell::OpsTab::Activity;
     workspace(&mut app, 160, 36);
     assert!(
         app.scrolls.visible(Pane::Replies),

@@ -66,7 +66,7 @@ fn assert_remove(app: &App, room_id: &str, revision: u64) {
 #[test]
 fn flat_lists_remove_the_only_membership_and_keep_the_selected_uuid() {
     {
-        let tab = OpsTab::Digest;
+        let tab = OpsTab::Activity;
         let mut app = flat(1, tab);
         let selected = app.workspace.selected.clone();
         assert_eq!(
@@ -86,7 +86,7 @@ fn flat_lists_remove_the_only_membership_and_keep_the_selected_uuid() {
 #[test]
 fn multiple_memberships_require_a_room_choice_before_any_review() {
     {
-        let tab = OpsTab::Digest;
+        let tab = OpsTab::Activity;
         let mut app = flat(2, tab);
         let selected = app.workspace.selected.clone();
         assert_eq!(
@@ -132,7 +132,7 @@ fn common_pool_member_has_no_membership_instead_of_a_refresh_problem() {
 #[test]
 fn a_flat_partial_roster_needs_refresh_even_with_one_observed_membership() {
     {
-        let tab = OpsTab::Digest;
+        let tab = OpsTab::Activity;
         for observation in [OpsObservation::Partial, OpsObservation::Unavailable] {
             let mut app = flat(1, tab);
             let roster = &mut app
@@ -217,7 +217,7 @@ fn agents_choose_the_exact_second_membership_without_flat_resolution() {
 #[test]
 fn picker_cancel_and_destination_keys_never_apply_a_membership() {
     for exit in [KeyCode::Esc, KeyCode::Char('q'), KeyCode::Char('1')] {
-        let mut app = flat(2, OpsTab::Digest);
+        let mut app = flat(2, OpsTab::Activity);
         let selected = app.workspace.selected.clone();
         app.perform(&crate::action::Action::parse("remove-membership").unwrap());
         paint(&app, 60, 18);
@@ -236,7 +236,7 @@ fn picker_cancel_and_destination_keys_never_apply_a_membership() {
             if exit == KeyCode::Char('1') {
                 OpsTab::Agents
             } else {
-                OpsTab::Digest
+                OpsTab::Activity
             }
         );
     }
@@ -253,7 +253,7 @@ fn choosing_revalidates_membership_selection_and_complete_evidence() {
         "partial",
         "missing-details",
     ] {
-        let mut app = flat(2, OpsTab::Digest);
+        let mut app = flat(2, OpsTab::Activity);
         app.perform(&crate::action::Action::parse("remove-membership").unwrap());
         let choice = app.menu.as_ref().unwrap().entries[1].choice.clone();
         app.menu = None;
@@ -286,7 +286,7 @@ fn choosing_revalidates_membership_selection_and_complete_evidence() {
 
 #[test]
 fn chosen_room_freezes_current_revision_and_only_its_member_timer_impact() {
-    let mut app = flat(2, OpsTab::Digest);
+    let mut app = flat(2, OpsTab::Activity);
     let mut jobs = crate::board::cronboard::test_views(2, "research", SECOND_ROOM);
     for job in &mut jobs {
         job.job.owner_id = Some(MEMBER.into());
@@ -342,7 +342,7 @@ fn chosen_room_freezes_current_revision_and_only_its_member_timer_impact() {
 fn all_squad_required_actions_share_flat_context_and_known_absence_reasons() {
     for kind in [Kind::Add, Kind::Lead, Kind::RenameSquad] {
         {
-            let tab = OpsTab::Digest;
+            let tab = OpsTab::Activity;
             let mut app = flat(0, tab);
             assert_eq!(app.workspace_begin(kind), Effect::None);
             assert!(app.workspace_form.is_none() && app.menu.is_none());
@@ -364,7 +364,7 @@ fn all_squad_required_actions_share_flat_context_and_known_absence_reasons() {
                 .id,
             ROOM
         );
-        let mut multiple = flat(2, OpsTab::Digest);
+        let mut multiple = flat(2, OpsTab::Activity);
         assert_eq!(multiple.workspace_begin(kind), Effect::None);
         assert!(multiple.workspace_form.is_none());
         let choice = multiple.menu.as_ref().unwrap().entries[1].choice.clone();
@@ -419,7 +419,7 @@ fn incomplete_room_names_its_actual_observation_or_held_read_failure() {
         );
         assert!(app.workspace_form.is_none() && app.menu.is_none());
     }
-    let mut app = flat(1, OpsTab::Digest);
+    let mut app = flat(1, OpsTab::Activity);
     let home = app.view.as_mut().unwrap().home.as_mut().unwrap();
     home.workspace.roster.membership_complete = false;
     home.failures.push(json!({"squad":"product", "error":{"code":"BUSY", "message":"room lock is busy\ntry later\u{001b}[31m"}}));
@@ -437,7 +437,7 @@ fn incomplete_room_names_its_actual_observation_or_held_read_failure() {
 
 #[test]
 fn picker_pointer_uses_only_current_painted_entry_geometry() {
-    let mut app = flat(2, OpsTab::Digest);
+    let mut app = flat(2, OpsTab::Activity);
     app.perform(&crate::action::Action::parse("remove-membership").unwrap());
     let text = paint(&app, 80, 24);
     let (y, line) = text
@@ -473,7 +473,7 @@ fn picker_pointer_uses_only_current_painted_entry_geometry() {
 
 #[test]
 fn picker_keys_work_after_geometry_invalidation_without_a_repaint() {
-    let mut app = flat(2, OpsTab::Digest);
+    let mut app = flat(2, OpsTab::Activity);
     app.perform(&crate::action::Action::parse("remove-membership").unwrap());
     paint(&app, 80, 24);
     app.invalidate_frame_geometry();
@@ -485,7 +485,7 @@ fn picker_keys_work_after_geometry_invalidation_without_a_repaint() {
 #[test]
 fn unknown_membership_absence_is_not_reported_as_a_known_empty_pool() {
     {
-        let tab = OpsTab::Digest;
+        let tab = OpsTab::Activity;
         let mut app = flat(0, tab);
         app.view
             .as_mut()
@@ -513,7 +513,7 @@ fn unknown_membership_absence_is_not_reported_as_a_known_empty_pool() {
 
 #[test]
 fn picker_order_is_independent_of_roster_acquisition_order() {
-    let mut app = flat(2, OpsTab::Digest);
+    let mut app = flat(2, OpsTab::Activity);
     app.view
         .as_mut()
         .unwrap()
