@@ -125,18 +125,50 @@ func TestAdmitHookLaunchDoesNotRenewOrRecoverStaleIntent(t *testing.T) {
 	calls := 0
 	store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{admit: func(sent ports.LaunchAdmission) (*core.Binding, error) {
 		calls++
-		if sent.Intent != *intent || sent.Runtime != main || sent.ObservedAtMs != 180 {
+		if sent.Intent != *intent || sent.Runtime != main || sent.ObservedAtMs != 180 || sent.LeaseSession != "" || sent.Channel != nil {
 			t.Fatalf("admit = %+v", sent)
 		}
 		return &binding, nil
 	}}}
 	c := hookLaunchCoordinator{store: store, now: func() time.Time { return now }}
-	if got, err := c.admit(t.Context(), intent, main); err != nil || got != &binding {
+	if got, err := c.admit(t.Context(), intent, main, "", nil); err != nil || got != &binding {
 		t.Fatalf("admit = %+v, %v", got, err)
 	}
 	now = time.UnixMilli(190)
-	if got, err := c.admit(t.Context(), intent, main); !errors.Is(err, errHookLaunchChanged) || got != nil || calls != 1 {
+	if got, err := c.admit(t.Context(), intent, main, "", nil); !errors.Is(err, errHookLaunchChanged) || got != nil || calls != 1 {
 		t.Fatalf("expired admit = %+v, %v, writes %d", got, err, calls)
+	}
+}
+
+func TestAdmitHookLaunchForwardsVerifiedThreadAndChannelInOneWrite(t *testing.T) {
+	intent := &hookLaunchIntent{Driver: core.DriverCodex, Owner: core.ProcessIncarnation{
+		PID: uint64(os.Getpid()), StartIdentity: hookStart,
+	}, CreatedAtMs: 1, ExpiresAtMs: uint64(time.Now().Add(time.Minute).UnixMilli())}
+	main := core.ProcessIncarnation{PID: 21, StartIdentity: hookStart}
+	thread := "10000000-0000-4000-8000-000000000001"
+	failure := &core.RequestFailure{Code: "RUNTIME_CONFLICT", Status: 5, Reason: "changed_launch"}
+	for _, tc := range []struct {
+		name, lease string
+		channel     *bool
+	}{
+		{"verified channel", thread, new(true)},
+		{"explicit plain", "", new(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{admit: func(sent ports.LaunchAdmission) (*core.Binding, error) {
+				calls++
+				if sent.Intent != *intent || sent.Runtime != main || sent.LeaseSession != tc.lease || sent.Channel != tc.channel {
+					t.Fatalf("wrong launch admission forwarded: %+v", sent)
+				}
+				return nil, failure
+			}}}
+			app := application{store: store}
+			got, err := app.admitHookLaunchWithChannel(t.Context(), home.Root{}, intent, main, tc.lease, tc.channel)
+			if got != nil || err != failure || calls != 1 {
+				t.Fatalf("admission = %+v, %v, writes %d", got, err, calls)
+			}
+		})
 	}
 }
 
@@ -209,7 +241,7 @@ func TestHookLaunchCoordinatorPersistsExactRuntime(t *testing.T) {
 				}
 			}
 			now = time.UnixMilli(2400)
-			got, err := c.admit(ctx, intent, child)
+			got, err := c.admit(ctx, intent, child, "", nil)
 			if err != nil || got == nil || got.ID != binding.ID || got.Session.RuntimeState != "running" ||
 				got.Session.Runtime == nil || *got.Session.Runtime != child ||
 				got.Session.LaunchOwner == nil || *got.Session.LaunchOwner != owner {
@@ -220,7 +252,7 @@ func TestHookLaunchCoordinatorPersistsExactRuntime(t *testing.T) {
 				provider == core.DriverCodex && session != nil {
 				t.Fatalf("admitted provider session = %v", session)
 			}
-			if again, err := c.admit(ctx, intent, child); again != nil || !errors.Is(err, errHookLaunchChanged) {
+			if again, err := c.admit(ctx, intent, child, "", nil); again != nil || !errors.Is(err, errHookLaunchChanged) {
 				t.Fatalf("repeated admit = %+v, %v", again, err)
 			}
 		})
@@ -264,11 +296,11 @@ func TestHookLaunchResumePassesFenceAndPreservesTypedFailures(t *testing.T) {
 		}
 		return nil, rejected
 	}
-	if _, err := c.admit(t.Context(), intent, main); err != rejected {
+	if _, err := c.admit(t.Context(), intent, main, "", nil); err != rejected {
 		t.Fatalf("admit error = %v", err)
 	}
 	store.repo.admit = func(ports.LaunchAdmission) (*core.Binding, error) { return nil, nil }
-	if _, err := c.admit(t.Context(), intent, main); !isResumeDrift(err) ||
+	if _, err := c.admit(t.Context(), intent, main, "", nil); !isResumeDrift(err) ||
 		!strings.Contains(err.Error(), "Inspect the pane") {
 		t.Fatalf("refused admission error = %v", err)
 	}

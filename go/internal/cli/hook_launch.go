@@ -58,14 +58,22 @@ func (app application) prepareHookLaunchWithResume(ctx context.Context, root hom
 
 // admitHookLaunch commits an independently verified foreground observation
 // while the parent run invocation still owns that launch.
-func (app application) admitHookLaunch(ctx context.Context, _ home.Root, intent *hookLaunchIntent,
+func (app application) admitHookLaunch(ctx context.Context, root home.Root, intent *hookLaunchIntent,
 	main core.ProcessIncarnation,
+) (*core.Binding, error) {
+	return app.admitHookLaunchWithChannel(ctx, root, intent, main, "", nil)
+}
+
+// admitHookLaunchWithChannel accepts a thread only from the exact launch
+// lease's foreground proof. It forwards the choice in the same writer request.
+func (app application) admitHookLaunchWithChannel(ctx context.Context, _ home.Root, intent *hookLaunchIntent,
+	main core.ProcessIncarnation, leaseSession string, selectedChannel *bool,
 ) (*core.Binding, error) {
 	if intent == nil || intent.Owner.PID != uint64(os.Getpid()) {
 		return nil, errHookLaunchChanged
 	}
 	coordinator := hookLaunchCoordinator{store: app.store, now: time.Now}
-	return coordinator.admit(ctx, intent, main)
+	return coordinator.admit(ctx, intent, main, leaseSession, selectedChannel)
 }
 
 // prepare records the intent before handing the caller a launchable command.
@@ -133,7 +141,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 
 // admit sends one writer request for the independently verified foreground
 // incarnation. The writer decides whether matching staged evidence is present.
-func (c hookLaunchCoordinator) admit(ctx context.Context, intent *hookLaunchIntent, main core.ProcessIncarnation) (*core.Binding, error) {
+func (c hookLaunchCoordinator) admit(ctx context.Context, intent *hookLaunchIntent, main core.ProcessIncarnation, leaseSession string, selectedChannel *bool) (*core.Binding, error) {
 	now := uint64(c.now().UnixMilli())
 	if c.store == nil || intent == nil || !validHookIncarnation(main) || now < intent.CreatedAtMs || now >= intent.ExpiresAtMs {
 		return nil, errHookLaunchChanged
@@ -144,7 +152,10 @@ func (c hookLaunchCoordinator) admit(ctx context.Context, intent *hookLaunchInte
 	var binding *core.Binding
 	err := c.store.Write(ctx, func(tx ports.StoreTx) error {
 		var err error
-		binding, err = tx.Bindings().AdmitLaunch(ports.LaunchAdmission{Intent: *intent, Runtime: main, ObservedAtMs: now})
+		binding, err = tx.Bindings().AdmitLaunch(ports.LaunchAdmission{
+			Intent: *intent, Runtime: main, ObservedAtMs: now,
+			LeaseSession: leaseSession, Channel: selectedChannel,
+		})
 		return err
 	})
 	if err != nil {
