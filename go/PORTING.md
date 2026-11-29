@@ -910,8 +910,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `identityHooks.attempt` and `identityHooks.ack` retirement lifecycle
     operations are missing for the Ops cron companion. Existing CLI room and
     identity reads do not provide the corresponding API mutations.
-  - **Conversation and unread API.** Handoff: recent responses are available through the landed `RecentResponseReader`; next derive requests.show from the existing orchestration request projection. Other operations still need scoped native reads/writes. Missing `dispatch.create`,
-    `dispatch.show`, `requests.list`, `requests.show`, `requests.ack`,
+  - **Conversation and unread API.** Handoff: `responses.recent` and `requests.show` are wired. Next port kept replies, forms and dispatch creation with the existing storage and policy owners. Missing `dispatch.create`,
+    `requests.list`, `requests.ack`,
     `requests.sendNow`, `responses.timeline`,
     `keptReplies.list`, `keptReplies.show`, `keptReplies.remove`,
     `forms.list` and `forms.answer` affect sending, request detail, unread
@@ -931,6 +931,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     wire cases matched paging, expired coverage, optional capture, unknown
     identities and refusal frames. Each API read preserved the stored
     response rows and change cursor.
+    `requests.show` uses `RequestHistoryReader`, the existing exact
+    request summary and final join, with no writes. Ten paired private cases
+    map native `request_history.rs::decode_history_request`,
+    `item_document` and `encode_history_detail`: retained Unicode and NUL,
+    independent prompt/final expiry, historical keep, elapsed and answered
+    passthrough, missing request and strict input. The fixture used an
+    already-scrubbed native database for expired rows and checked unchanged
+    rows and change cursor around the API reads.
     The private `forms.list` request returned an
     empty collection on Rust and `API_INPUT_INVALID` on Go.
   - **Usage and tool inventory.** Handoff: comparison fixtures identify the first missing reads; port consumption changes/limits, then inventory and mutations with the existing usage and installation owners. Missing `consumption.changes`,
