@@ -190,8 +190,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [x] GO1-18: Exact send-now release, guarded claim and settlement.
 - [ ] GO1-19: Reply and timeout notice production. Notice policy, atomic reply and
   timeout claims, exact waiter release, read context and first-claim Digest diversion
-  live in `ports.RequestNoticeService`. CLI composition, batching and pre-transport
-  diversion remain open.
+  live in `ports.RequestNoticeService`. Fixed worker windows, send ownership and
+  pre-transport Digest diversion live in `ports.ReplyNoticeBatchStore`. CLI
+  rendering, process verification and transport remain open. Unrelated empty
+  batch housekeeping remains deferred.
   - `storage/requests/service_tests/notification.rs` maps to
     `TestNoticeReplyReplayDoesNotWrite`, `TestNoticeBadReceiptCannotReleaseWaiter`,
     `TestNoticeDeliveredWaitLeavesAttentionUnread`, `TestNoticeAnswerPreflightAndWaiterFence`,
@@ -200,6 +202,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `digest_admission_atomically_publishes_detached_attention_and_notice_policy` to
     `TestNoticeEnqueuePublishesPolicyAndAttentionTogether` and the independent
     result/timeout references to `TestNoticeDigestHoldsReplyAndTimeoutIndependently`.
+  - Native `storage/requests/reply_batch.rs` and
+    `service_tests/notification.rs::proven_dead_sender_releases_the_pane_without_replaying_attempted_input`,
+    `separate_deferred_notices_serialize_per_pane_and_release_after_settlement`
+    map to `TestReplyNoticeGoneWorkerRetiresOnlyAttemptedFrames`,
+    `TestReplyNoticePendingLimitAndOneSenderPerBinding` and
+    `TestReplyNoticeDuplicateQueueIsImmutable`. The tests pin exact worker
+    fencing, original deadlines, immutable frames and no uncertain replay.
+    `TestReplyNoticeWindowHoldsAtMost128Frames` pins native batch membership.
+  - `TestReplyNoticeHeldFallbackNeverAdmitsRemainingFrames` maps native
+    `mark_reply_notice_fallback_attempted`: an unattempted held member moves
+    atomically to Digest and blocks the joined input. Native `delivery::notify`
+    rechecks Digest only, pinned by `TestReplyNoticeImmediateTimeoutChecksFinalOnlyAtClaim`.
 - [x] GO1-20: Selected Digest checklist snapshot and summary-only counts after settlement.
   - `TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull` maps
     `storage/digest_hook.rs::claim_digest_for_launch` for the GO2-18

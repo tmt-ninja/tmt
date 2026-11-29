@@ -44,3 +44,56 @@ type NoticeContext struct {
 	Prompt, Reply *string
 	ResultID      RequestID
 }
+
+type ReplyNoticeBatchID string
+
+type ReplyNoticeBatch struct {
+	ID                       ReplyNoticeBatchID
+	OriginatorID             IdentityID
+	BindingID                BindingID
+	DueMs, WindowMs, QuietMs uint64
+	Worker                   *ProcessIncarnation
+	Sending, Pending         bool
+}
+
+type ReplyNoticeQueue struct {
+	Hint              OriginatorHint
+	BindingID         BindingID
+	Text              string
+	WindowMs, QuietMs uint64
+}
+
+type ReplyNoticeFrame struct {
+	RequestID RequestID
+	Text      string
+}
+
+type ReplyNoticeSendKind string
+
+const (
+	ReplyNoticeReady   ReplyNoticeSendKind = "ready"
+	ReplyNoticeWaiting ReplyNoticeSendKind = "waiting"
+	ReplyNoticeLost    ReplyNoticeSendKind = "lost"
+)
+
+func (kind ReplyNoticeSendKind) Valid() bool {
+	return kind == ReplyNoticeReady || kind == ReplyNoticeWaiting || kind == ReplyNoticeLost
+}
+
+type ReplyNoticeSendClaim struct {
+	Kind     ReplyNoticeSendKind
+	Frames   []ReplyNoticeFrame
+	Blocking *ReplyNoticeBatch
+}
+
+type ReplyNoticeAdmission string
+
+const (
+	ReplyNoticeHeld          ReplyNoticeAdmission = "held"
+	ReplyNoticeAdmissionLost ReplyNoticeAdmission = "lost"
+	ReplyNoticeAdmitted      ReplyNoticeAdmission = "admitted"
+)
+
+func (admission ReplyNoticeAdmission) Valid() bool {
+	return admission == ReplyNoticeHeld || admission == ReplyNoticeAdmissionLost || admission == ReplyNoticeAdmitted
+}
