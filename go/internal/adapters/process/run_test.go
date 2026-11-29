@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -15,6 +17,32 @@ import (
 func shell(script string) ports.ProcessSpec {
 	return ports.ProcessSpec{
 		Path: "/bin/sh", Args: []string{"-c", script}, Timeout: 30 * time.Second, MaxOut: 64,
+	}
+}
+
+func TestForegroundExitPreservesCodeAndSignal(t *testing.T) {
+	for _, test := range []struct {
+		command string
+		want    int
+	}{
+		{"exit 0", 0},
+		{"exit 7", 7},
+		{"exit 130", 130},
+		{`kill -INT "$$"`, 130},
+		{`kill -TERM "$$"`, 143},
+	} {
+		t.Run(test.command, func(t *testing.T) {
+			err := exec.CommandContext(t.Context(), "/bin/sh", "-c", test.command).Run()
+			if err != nil {
+				err = fmt.Errorf("foreground: %w", err)
+			}
+			if got := ForegroundExit(err); got != test.want {
+				t.Fatalf("ForegroundExit(%v) = %d, want %d", err, got, test.want)
+			}
+		})
+	}
+	if got := ForegroundExit(errors.New("wait failed")); got != 1 {
+		t.Fatalf("failed wait = %d, want 1", got)
 	}
 }
 

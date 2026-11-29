@@ -21,6 +21,20 @@ func OwnsProcessGroup() bool {
 	return syscall.Getpgrp() == os.Getpid()
 }
 
+// ForegroundExitStatus converts a reaped process to the shell's exit status.
+func ForegroundExitStatus(state *os.ProcessState) (int, bool) {
+	if state == nil {
+		return 0, false
+	}
+	if code := state.ExitCode(); code >= 0 {
+		return code, true
+	}
+	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return 128 + int(status.Signal()), true
+	}
+	return 0, false
+}
+
 // WaitChild waits for a child without reaping it on context failure. This must
 // be the sole waiter so the caller can safely signal the group before reaping.
 func WaitChild(ctx context.Context, child *os.Process) (int, error) {

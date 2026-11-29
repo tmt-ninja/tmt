@@ -34,6 +34,21 @@ func SupervisedProbes() (Runner, error) {
 
 var _ ports.Process = Runner{}
 
+// ForegroundExit converts a completed foreground wait to the shell's exit
+// status. An error without a completed wait returns the generic failure code.
+func ForegroundExit(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if code, ok := sys.ForegroundExitStatus(exit.ProcessState); ok {
+			return code
+		}
+	}
+	return 1
+}
+
 // NativeProcessStarts provides the local runtime observer with kernel evidence.
 func (Runner) NativeProcessStarts(ctx context.Context, pids []int) ([]sys.ProcessStart, bool) {
 	return sys.ReadProcessStarts(ctx, pids)

@@ -57,8 +57,7 @@ func (d Driver) launchCommand(launch ports.AgentLaunch, embedded bool) (ports.Pr
 	if embedded && embeddedByDefault(launch.Extra) {
 		args = append(args, "--no-daemon")
 	}
-	// NOT PORTED (GO2-08, GO2-09, GO2-10): managed skills, callback wiring
-	// and qualified channel startup.
+	// NOT PORTED (GO2-08, GO2-09): managed skills and callback wiring.
 	command, err := drivers.Command(d.Name(), d.Executable, launch, append(args, launch.Extra...))
 	if err == nil && d.HookExecutable != "" {
 		// An unsupported provider config layer leaves the original launch intact.
