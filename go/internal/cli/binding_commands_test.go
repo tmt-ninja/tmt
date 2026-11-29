@@ -115,7 +115,7 @@ func TestBindingCommandsUseOnlyGoMetadataOnPrivateTmux(t *testing.T) {
 		t.Fatal(err)
 	}
 	claimed, refusal := cli.bind(t.Context(), ports.PaneRef{Server: server.Socket, PaneID: pane},
-		0, bindingSelection{name: automatic, autoNamed: true})
+		callerClaim{}, bindingSelection{name: automatic, autoNamed: true})
 	if refusal != nil || claimed.identity == nil || !claimed.identity.AutoNamed {
 		t.Fatalf("automatic binding = %+v, %v", claimed, refusal)
 	}

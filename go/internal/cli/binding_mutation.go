@@ -35,14 +35,14 @@ type bindingSelection struct {
 func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Report {
 	selection := bindingSelection{save: inv.has("save"), renameAuto: inv.path[0] == "name"}
 	var ref ports.PaneRef
-	var callerPID uint64
+	var caller callerClaim
 	var rawName string
 	if selection.renameAuto {
-		claim, failure := b.callerClaim()
+		claim, failure := b.callerClaim(ctx)
 		if failure != nil {
 			return failure
 		}
-		ref, callerPID, rawName = claim.pane, claim.serverPID, inv.operands[0]
+		ref, caller, rawName = claim.pane, claim, inv.operands[0]
 	} else {
 		if inv.has("expect") || inv.has("identity") {
 			// NOT PORTED (CLI-05): Discovery-guarded add.
@@ -59,7 +59,7 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 			return failure
 		}
 		var failure *output.Failure
-		ref, failure = b.resolve(ctx, b.socket(inv.options["socket"]), target)
+		ref, failure = b.resolve(ctx, inv.options["socket"], target)
 		if failure != nil {
 			return failure
 		}
@@ -69,7 +69,7 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		return bindingRejected(err)
 	}
 	selection.name = name
-	entry, failure := b.bind(ctx, ref, callerPID, selection)
+	entry, failure := b.bind(ctx, ref, caller, selection)
 	if failure != nil {
 		return failure
 	}
@@ -78,20 +78,39 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 
 func bindingSuccess(entry bindingEntry) output.Report {
 	return bindingReport{
-		document: boundIdentityJSON(entry.identity, entry.binding.PaneID),
+		document: struct {
+			boundIdentityDocument
+			Session bindingCallerSession `json:"session"`
+		}{boundIdentityJSON(entry.identity, entry.binding.PaneID), bindingCallerSession{}},
 		render: func(w io.Writer) error {
 			return success(w, fmt.Sprintf("Bound %s identity '%s' on pane %s", entry.identity.Lifetime, entry.identity.Name, entry.binding.PaneID))
 		},
 	}
 }
 
+func (b bindingCLI) callerPaneExists(ctx context.Context, ref ports.PaneRef, caller callerClaim) bool {
+	if caller.process.PID == 0 {
+		return b.paneDetails(ctx, ref) != nil
+	}
+	host, ok := b.host.(markedHost)
+	if !ok {
+		return false
+	}
+	seen, err := host.Discover(ctx, ref.Server, ref.PaneID)
+	if err != nil || seen.Truncated || len(seen.Candidates) != 1 {
+		return false
+	}
+	pane := seen.Candidates[0]
+	return pane.Pane == ref && caller.matchesServer(pane.Server) && pane.Process == caller.process
+}
+
 // bind is shared by add/name and the run composition. The supplied reference
-// is an exact pane on an explicit socket. callerPID is set for a caller claim.
-func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, callerPID uint64, selected bindingSelection) (bindingEntry, *output.Failure) {
+// is an exact pane on an explicit socket. caller pins the server and any ancestry evidence.
+func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerClaim, selected bindingSelection) (bindingEntry, *output.Failure) {
 	if selected.resume != nil && (selected.id != selected.resume.Identity.ID || selected.save || selected.renameAuto || selected.autoNamed) {
 		return bindingEntry{}, bindingUnverified()
 	}
-	if b.host == nil || b.process == nil || b.paneDetails(ctx, ref) == nil {
+	if b.host == nil || b.process == nil || !b.callerPaneExists(ctx, ref, caller) {
 		if selected.frozen != nil {
 			return bindingEntry{}, bindingUnverified()
 		}
@@ -103,7 +122,8 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, callerPID uint6
 	}
 	probe, err := b.host.ProbeBinding(ctx, ref)
 	pane := bindingPane(probe, ref)
-	if err != nil || pane == nil || probe.Server.ID != serverID || (callerPID != 0 && probe.Server.PID != callerPID) {
+	if err != nil || pane == nil || probe.Server.ID != serverID || (caller.serverPID != 0 && probe.Server.PID != caller.serverPID) ||
+		!caller.matchesEndpoint(probe.Server, pane) {
 		return bindingEntry{}, bindingUnverified()
 	}
 	if selected.frozen != nil && !b.stillFrozen(ctx, *selected.frozen, probe.Server, pane) {

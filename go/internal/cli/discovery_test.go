@@ -150,7 +150,7 @@ func TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane(t *testing.T)
 			t.Fatal(err)
 		}
 		b.host = publishMarkedHost{host, mutate}
-		return b.bind(t.Context(), frozen.Pane, frozen.Server.PID, bindingSelection{name: validated, frozen: frozen})
+		return b.bind(t.Context(), frozen.Pane, callerClaim{serverPID: frozen.Server.PID}, bindingSelection{name: validated, frozen: frozen})
 	}
 	entry, failure := bind(first, "Frozen", func() { server.Run("select-pane", "-t", second, "-m") })
 	if failure != nil || entry.binding == nil || entry.binding.PaneID != first {

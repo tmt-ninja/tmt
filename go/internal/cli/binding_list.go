@@ -120,22 +120,25 @@ func (p bindingPresence) listed() bindingListDocument {
 	return row
 }
 
+type bindingCallerSession struct {
+	Unbound any `json:"unbound"`
+}
+
 func (b bindingCLI) whoami(ctx context.Context, inv invocation) output.Report {
 	if inv.has("context") {
 		// NOT PORTED (CLI-13): Bounded caller context.
 		return bindingUnavailable("--context")
 	}
-	claim, failure := b.callerClaim()
+	claim, failure := b.callerClaim(ctx)
 	if failure != nil {
 		return failure
 	}
 	if b.host == nil {
 		return bindingPaneMissing(claim.pane.PaneID)
 	}
-	pane := b.paneDetails(ctx, claim.pane)
 	probe, err := b.host.ProbeBinding(ctx, claim.pane)
-	if err != nil || (probe.State == core.EndpointProbeLive && (probe.Server.PID != claim.serverPID || bindingPane(probe, claim.pane) == nil)) ||
-		(probe.State != core.EndpointProbeLive && pane == nil) {
+	if err != nil || (probe.State == core.EndpointProbeLive && (!claim.matchesProbe(probe) || bindingPane(probe, claim.pane) == nil)) ||
+		(probe.State != core.EndpointProbeLive && !b.callerPaneExists(ctx, claim.pane, claim)) {
 		return callerPaneMissing()
 	}
 	var identity *core.Identity
@@ -170,18 +173,15 @@ func (b bindingCLI) whoami(ctx context.Context, inv invocation) output.Report {
 			}
 		}
 	}
-	type sessionDocument struct {
-		Unbound any `json:"unbound"`
-	}
-	var session *sessionDocument
+	var session *bindingCallerSession
 	if identity != nil {
-		session = &sessionDocument{}
+		session = &bindingCallerSession{}
 	}
 	return bindingReport{document: struct {
 		boundIdentityDocument
-		Session       *sessionDocument `json:"session,omitempty"`
-		InterfaceKind string           `json:"interfaceKind"`
-		SessionState  string           `json:"sessionState"`
+		Session       *bindingCallerSession `json:"session,omitempty"`
+		InterfaceKind string                `json:"interfaceKind"`
+		SessionState  string                `json:"sessionState"`
 	}{boundIdentityJSON(identity, claim.pane.PaneID), session, "container", state}, render: func(w io.Writer) error {
 		if identity != nil {
 			_, err := fmt.Fprintf(w, "%s (%s) on pane %s\n", identity.Name, identity.Lifetime, claim.pane.PaneID)
@@ -195,13 +195,14 @@ func (b bindingCLI) whoami(ctx context.Context, inv invocation) output.Report {
 }
 
 func (b bindingCLI) listHere(ctx context.Context) (*tmux.PaneSnapshot, *output.Failure) {
-	claim, failure := b.callerClaim()
+	claim, failure := b.callerClaim(ctx)
 	host, ok := b.host.(markedHost)
 	if failure == nil && ok {
 		seen, err := host.Discover(ctx, claim.pane.Server, claim.pane.PaneID)
 		if err == nil && !seen.Truncated && len(seen.Candidates) == 1 {
 			pane := seen.Candidates[0]
 			if pane.Pane == claim.pane && pane.Server.PID == claim.serverPID &&
+				(claim.process.PID == 0 || pane.Process == claim.process && claim.matchesServer(pane.Server)) &&
 				!pane.Linked && pane.Session != "" && pane.Process.StartIdentity != "" {
 				return &pane, nil
 			}

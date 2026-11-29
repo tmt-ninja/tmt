@@ -186,6 +186,10 @@ jobs:
                   ("test/native/digest-delivery.test.ts", "advertises only digest operations and rejects the retired feature names without creating state"),
               ],
               "e2e": [
+                  ("test/e2e/caller-context.e2e.test.ts", "discovers the originating pane from a real tmux child process with missing TMUX_PANE"),
+                  ("test/e2e/caller-context.e2e.test.ts", "discovers the originating pane from a real tmux child process with missing TMUX and TMUX_PANE"),
+                  ("test/e2e/caller-context.e2e.test.ts", "resolves the this alias from the real pane ancestry with both variables missing"),
+                  ("test/e2e/caller-context.e2e.test.ts", "does not report a stripped descendant as outside tmux in human output"),
                   ("test/e2e/codex-channel.e2e.test.ts", "explicit opt-in enrolls on a qualified build and cleans the owned endpoint on Ctrl-C"),
                   ("test/e2e/notes-path.e2e.test.ts", "uses the verified saved identity implicitly and remains available explicitly offline"),
                   ("test/e2e/cli-errors.e2e.test.ts", "preserves missing target and binding conflict exits without extra output"),

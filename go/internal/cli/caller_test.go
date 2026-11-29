@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -141,6 +142,59 @@ func TestCallerSelectionWithPrivateTmuxEvidence(t *testing.T) {
 		return core.EndpointProbe{}, nil
 	}
 	verify(invocation{options: map[string]string{"identity": "worker"}}, identity, "")
+}
+
+func TestCallerAncestryCompletesOnlyMissingEvidence(t *testing.T) {
+	socket, pane := "/private/tmp/caller-test.sock", "%12"
+	ref := ports.PaneRef{Server: socket, PaneID: pane}
+	server := core.ServerEvidence{Host: "tmux", Socket: socket, PID: 23, StartTime: "server-start"}
+	process := core.ProcessIncarnation{PID: 24, StartIdentity: "pane-start"}
+	for _, tc := range []struct {
+		name, tmux, pane     string
+		wantSocket, wantPane string
+		wantPID              uint64
+		discovered           bool
+		failure              string
+	}{
+		{name: "complete claim", tmux: socket + ",23,0", pane: pane},
+		{name: "missing pane", tmux: socket + ",23,0", wantSocket: socket, wantPID: 23, discovered: true},
+		{name: "missing tmux", pane: pane, wantPane: pane, discovered: true},
+		{name: "both missing", discovered: true},
+		{name: "malformed tmux", tmux: "bad", failure: "PANE_NOT_FOUND"},
+		{name: "aliased pane", pane: "session:0.1", failure: "PANE_NOT_FOUND"},
+		{name: "wrong partial server", tmux: socket + ",29,0", wantSocket: socket, wantPID: 29, discovered: true, failure: "PANE_NOT_FOUND"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookup := func(key string) (string, bool) {
+				value, found := map[string]string{"TMUX": tc.tmux, "TMUX_PANE": tc.pane}[key]
+				return value, found
+			}
+			called := false
+			discover := func(_ context.Context, socket string, pid uint64, pane string, child int) (tmux.PaneSnapshot, error) {
+				called = true
+				if socket != tc.wantSocket || pid != tc.wantPID || pane != tc.wantPane || child != os.Getpid() {
+					t.Fatalf("ancestry query = %q %d %q %d", socket, pid, pane, child)
+				}
+				return tmux.PaneSnapshot{Pane: ref, Server: server, Process: process}, nil
+			}
+			claim, failure := resolveCallerClaim(t.Context(), lookup, discover)
+			if called != tc.discovered || failureCode(failure) != tc.failure {
+				t.Fatalf("discovered = %t, failure = %v", called, failure)
+			}
+			if failure != nil {
+				return
+			}
+			if claim.pane != ref || claim.serverPID != server.PID || tc.discovered && claim.process != process {
+				t.Fatalf("claim = %+v", claim)
+			}
+			if tc.discovered {
+				reused := "reused-start"
+				if claim.matchesEndpoint(server, &core.PaneObservation{ID: pane, PID: process.PID, Incarnation: &reused}) {
+					t.Fatal("ancestry claim accepted a reused pane process")
+				}
+			}
+		})
+	}
 }
 
 func failureCode(failure *output.Failure) string {

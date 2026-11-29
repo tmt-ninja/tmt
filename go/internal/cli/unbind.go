@@ -33,7 +33,7 @@ func (r unbindReport) Human(w io.Writer) error {
 
 func (app application) runUnbind(ctx context.Context, root home.Root) output.Report {
 	cli := newBindingCLI(app.store, app.caller.lookup)
-	claim, failure := cli.callerClaim()
+	claim, failure := cli.callerClaim(ctx)
 	if failure != nil {
 		return failure
 	}
@@ -56,7 +56,7 @@ func (b bindingCLI) unbind(ctx context.Context, claim callerClaim) output.Report
 	if probe.State != core.EndpointProbeLive {
 		// A newly opened server may have no Go metadata. Confirm the pane
 		// without creating an ID or treating incomplete evidence as ownership.
-		if b.paneDetails(ctx, pane) == nil {
+		if !b.callerPaneExists(ctx, pane, claim) {
 			return callerPaneMissing()
 		}
 		var recorded bool
@@ -75,7 +75,7 @@ func (b bindingCLI) unbind(ctx context.Context, claim callerClaim) output.Report
 		}
 		return unbound
 	}
-	if probe.Server.PID != claim.serverPID || bindingPane(probe, pane) == nil {
+	if !claim.matchesProbe(probe) || bindingPane(probe, pane) == nil {
 		return callerPaneMissing()
 	}
 

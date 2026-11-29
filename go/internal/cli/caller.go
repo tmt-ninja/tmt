@@ -16,11 +16,14 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-// callerSelector verifies one explicit tmux claim. Host I/O is kept outside
+type callerDiscovery func(context.Context, string, uint64, string, int) (tmux.PaneSnapshot, error)
+
+// callerSelector resolves the caller before verifying a binding. Host I/O is kept outside
 // the storage transaction, and explicit identity selectors never call it.
 type callerSelector struct {
-	lookup func(string) (string, bool)
-	probe  func(context.Context, ports.PaneRef) (core.EndpointProbe, error)
+	discover callerDiscovery
+	lookup   func(string) (string, bool)
+	probe    func(context.Context, ports.PaneRef) (core.EndpointProbe, error)
 }
 
 func newTmuxClient() (tmux.Client, error) {
@@ -34,6 +37,13 @@ func newTmuxClient() (tmux.Client, error) {
 func systemCaller(client func() (tmux.Client, error)) callerSelector {
 	return callerSelector{
 		lookup: os.LookupEnv,
+		discover: func(ctx context.Context, socket string, serverPID uint64, pane string, processID int) (tmux.PaneSnapshot, error) {
+			tmuxClient, err := client()
+			if err != nil {
+				return tmux.PaneSnapshot{}, err
+			}
+			return tmuxClient.DiscoverCaller(ctx, socket, serverPID, pane, processID)
+		},
 		probe: func(ctx context.Context, pane ports.PaneRef) (core.EndpointProbe, error) {
 			tmuxClient, err := client()
 			if err != nil {
@@ -61,38 +71,94 @@ func (s callerSelector) selectIdentity(ctx context.Context, inv invocation) (ide
 type callerClaim struct {
 	pane      ports.PaneRef
 	serverPID uint64
+	server    core.ServerEvidence
+	process   core.ProcessIncarnation
 }
 
 func (s callerSelector) observe(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure) {
 	if s.lookup == nil || s.probe == nil {
 		return callerClaim{}, core.EndpointProbe{}, identityRequired()
 	}
-	tmux, _ := s.lookup("TMUX")
-	pane, _ := s.lookup("TMUX_PANE")
-	if tmux == "" && pane == "" {
-		// NOT PORTED (CLI-08): Bounded tmux caller discovery by process ancestry.
-		return callerClaim{}, core.EndpointProbe{}, identityRequired()
-	}
-	claim, ok := parseCallerClaim(tmux, pane)
-	if !ok {
-		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+	claim, failure := resolveCallerClaim(ctx, s.lookup, s.discover)
+	if failure != nil {
+		return callerClaim{}, core.EndpointProbe{}, failure
 	}
 	observed, err := s.probe(ctx, claim.pane)
-	if err != nil || observed.State != core.EndpointProbeLive ||
-		observed.Server.Host != "tmux" || observed.Server.Socket != claim.pane.Server ||
-		observed.Server.PID != claim.serverPID || observed.Server.ID == "" || observed.Server.StartTime == "" {
+	if err != nil || observed.Server.ID == "" || observed.Server.StartTime == "" || !claim.matchesProbe(observed) {
 		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
 	}
-	for _, pane := range observed.Panes {
-		if pane.ID == claim.pane.PaneID && pane.PID > 0 {
-			return claim, observed, nil
+	return claim, observed, nil
+}
+
+func resolveCallerClaim(ctx context.Context, lookup func(string) (string, bool), discover callerDiscovery) (callerClaim, *output.Failure) {
+	raw, _ := lookup("TMUX")
+	pane, _ := lookup("TMUX_PANE")
+	if raw != "" && pane != "" {
+		if claim, ok := parseCallerClaim(raw, pane); ok {
+			return claim, nil
+		}
+		return callerClaim{}, callerPaneMissing()
+	}
+	if pane != "" && !validCallerPane(pane) {
+		return callerClaim{}, callerPaneMissing()
+	}
+	var socket string
+	var pid uint64
+	if raw != "" {
+		var valid bool
+		socket, pid, _, valid = parseTmuxClaim(raw)
+		if !valid {
+			return callerClaim{}, callerPaneMissing()
 		}
 	}
-	return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+	if discover != nil {
+		snapshot, err := discover(ctx, socket, pid, pane, os.Getpid())
+		if err == nil && ctx.Err() == nil &&
+			filepath.IsAbs(snapshot.Pane.Server) && snapshot.Server.Socket == snapshot.Pane.Server &&
+			snapshot.Server.Host == "tmux" && snapshot.Server.PID != 0 && snapshot.Server.StartTime != "" &&
+			validCallerPane(snapshot.Pane.PaneID) && snapshot.Process.PID != 0 && snapshot.Process.StartIdentity != "" &&
+			(socket == "" || snapshot.Pane.Server == socket && snapshot.Server.PID == pid) &&
+			(pane == "" || snapshot.Pane.PaneID == pane) {
+			return callerClaim{pane: snapshot.Pane, serverPID: snapshot.Server.PID, server: snapshot.Server, process: snapshot.Process}, nil
+		}
+	}
+	if raw == "" && pane == "" {
+		return callerClaim{}, identityRequired()
+	}
+	return callerClaim{}, callerPaneMissing()
+}
+
+func (c callerClaim) matchesProbe(probe core.EndpointProbe) bool {
+	if probe.State != core.EndpointProbeLive ||
+		probe.Server.Host != "tmux" || probe.Server.Socket != c.pane.Server || probe.Server.PID != c.serverPID {
+		return false
+	}
+	for _, pane := range probe.Panes {
+		if pane.ID == c.pane.PaneID && pane.PID > 0 {
+			return c.matchesEndpoint(probe.Server, &pane)
+		}
+	}
+	return false
+}
+
+func (c callerClaim) matchesEndpoint(server core.ServerEvidence, pane *core.PaneObservation) bool {
+	if c.process.PID == 0 {
+		return true
+	}
+	return c.matchesServer(server) && pane.PID == c.process.PID &&
+		pane.Incarnation != nil && *pane.Incarnation == c.process.StartIdentity
+}
+
+func (c callerClaim) matchesServer(server core.ServerEvidence) bool {
+	expected := c.server
+	if expected.ID == "" {
+		expected.ID = server.ID
+	}
+	return expected == server
 }
 
 func parseCallerClaim(tmux, pane string) (callerClaim, bool) {
-	if !strings.HasPrefix(pane, "%") || !decimalText(pane[1:]) {
+	if !validCallerPane(pane) {
 		return callerClaim{}, false
 	}
 	socket, pid, _, ok := parseTmuxClaim(tmux)
@@ -100,6 +166,10 @@ func parseCallerClaim(tmux, pane string) (callerClaim, bool) {
 		return callerClaim{}, false
 	}
 	return callerClaim{pane: ports.PaneRef{Server: socket, PaneID: pane}, serverPID: pid}, true
+}
+
+func validCallerPane(pane string) bool {
+	return strings.HasPrefix(pane, "%") && decimalText(pane[1:])
 }
 
 func parseTmuxClaim(tmux string) (socket string, pid uint64, session string, ok bool) {

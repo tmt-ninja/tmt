@@ -115,7 +115,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	}
 
 	bindings := newBindingCLI(app.store, app.caller.lookup)
-	claim, failure := bindings.callerClaim()
+	claim, failure := bindings.callerClaim(ctx)
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
@@ -136,7 +136,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		store = opened
 	}
 	bindings.store = store
-	entry, failure := bindings.bind(ctx, claim.pane, claim.serverPID, plan.binding)
+	entry, failure := bindings.bind(ctx, claim.pane, claim, plan.binding)
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}

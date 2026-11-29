@@ -31,12 +31,13 @@ type bindingHost interface {
 }
 
 type bindingCLI struct {
-	store   ports.Store
-	host    bindingHost
-	lookup  func(string) (string, bool)
-	process func(context.Context, int) (runtime.Observation, error)
-	here    *tmux.PaneSnapshot
-	now     func() uint64
+	store    ports.Store
+	host     bindingHost
+	lookup   func(string) (string, bool)
+	discover callerDiscovery
+	process  func(context.Context, int) (runtime.Observation, error)
+	here     *tmux.PaneSnapshot
+	now      func() uint64
 }
 
 // runBinding is the invocation boundary for delegated binding commands.
@@ -74,6 +75,7 @@ func newBindingCLI(store ports.Store, lookup func(string) (string, bool)) bindin
 	}
 	if client, err := newTmuxClient(); err == nil {
 		b.host = client
+		b.discover = client.DiscoverCaller
 		b.process = (runtime.Observer{Process: client.Process}).Observe
 	}
 	return b
@@ -155,11 +157,9 @@ func boundIdentityJSON(identity *core.Identity, pane string) boundIdentityDocume
 	return boundIdentityDocument{Bound: true, ID: identity.ID, Name: identity.Name, Pane: pane, Lifetime: identity.Lifetime}
 }
 
-func (b bindingCLI) callerClaim() (callerClaim, *output.Failure) {
-	tmux, _ := b.lookup("TMUX")
-	pane, _ := b.lookup("TMUX_PANE")
-	claim, ok := parseCallerClaim(tmux, pane)
-	if !ok {
+func (b bindingCLI) callerClaim(ctx context.Context) (callerClaim, *output.Failure) {
+	claim, failure := resolveCallerClaim(ctx, b.lookup, b.discover)
+	if failure != nil {
 		return callerClaim{}, bindingFailure("PANE_NOT_FOUND", "Not running inside a resolvable tmux pane.", 3)
 	}
 	return claim, nil
@@ -184,7 +184,16 @@ func (b bindingCLI) socket(explicit string) string {
 }
 
 func (b bindingCLI) resolve(ctx context.Context, socket, target string) (ports.PaneRef, *output.Failure) {
-	if b.host == nil || !filepath.IsAbs(socket) || !core.IsPaneTarget(target) {
+	if socket == "" {
+		if raw, _ := b.lookup("TMUX"); raw != "" {
+			var valid bool
+			socket, _, _, valid = parseTmuxClaim(raw)
+			if !valid {
+				return ports.PaneRef{}, bindingPaneMissing(target)
+			}
+		}
+	}
+	if b.host == nil || (socket != "" && !filepath.IsAbs(socket)) || !core.IsPaneTarget(target) {
 		return ports.PaneRef{}, bindingPaneMissing(target)
 	}
 	target = core.TargetText(target)
@@ -194,7 +203,7 @@ func (b bindingCLI) resolve(ctx context.Context, socket, target string) (ports.P
 		return ports.PaneRef{}, bindingPaneMissing(target)
 	case err != nil:
 		return ports.PaneRef{}, bindingUnverified()
-	case pane.Server != socket || pane.PaneID == "":
+	case !filepath.IsAbs(pane.Server) || (socket != "" && pane.Server != socket) || pane.PaneID == "":
 		return ports.PaneRef{}, bindingPaneMissing(target)
 	default:
 		return pane, nil
