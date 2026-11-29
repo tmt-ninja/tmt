@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"database/sql"
 	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -11,6 +12,34 @@ const (
 	launchMaximumLeaseMs = 24 * 60 * 60 * 1000
 	launchRetainedCount  = 8
 )
+
+func (r bindingRows) ReadSessionLearning(bindingID core.BindingID, nowMs uint64) (*core.SessionLearningDisplay, error) {
+	if !core.ValidJSSafeInteger(nowMs) {
+		return nil, errInvalidResumeRow
+	}
+	var diagnostic core.SessionLearningDisplay
+	var step, reason *string
+	// Match native launch_observations.rs::latest. A newest row without
+	// diagnostics still supersedes older rows.
+	err := r.one(`SELECT driver,status,step,reason,detail FROM launch_observations
+		WHERE binding_id=? AND expires_at_ms>?
+		ORDER BY created_at_ms DESC,owner_pid DESC,owner_start DESC LIMIT 1`, bindingID, nowMs).
+		Scan(&diagnostic.Driver, &diagnostic.Status, &step, &reason, &diagnostic.Detail)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if step == nil && reason == nil && diagnostic.Detail == nil {
+		return nil, nil
+	}
+	if step == nil || reason == nil {
+		return nil, errInvalidResumeRow
+	}
+	diagnostic.Step, diagnostic.Reason = *step, *reason
+	return &diagnostic, nil
+}
 
 type storedLaunchIntent struct {
 	driver      core.DriverName

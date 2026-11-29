@@ -128,6 +128,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     map the account projection to `TestRuntimeDisplayAttachesOnlyTheExactSampledAccount`.
     The account joins only on the sampled driver, session, provider and
     limit observation time inside the display read snapshot.
+  - `TestReadSessionLearningUsesOnlyTheNewestUnexpiredLaunch` maps
+    `storage/launch_observations.rs::latest`, including native tie breaks
+    and suppression of older diagnostics by a newer diagnostic-free row.
 - [ ] GO1-15: Resume move, new and driver switching.
   - Go `TestForgetResumeLaunchAndSessionKeepIndependentEvidence` maps the
     durable forget and forget-again assertions in

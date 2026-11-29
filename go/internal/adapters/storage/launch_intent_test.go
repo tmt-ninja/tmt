@@ -456,6 +456,60 @@ func TestFreshClaudeChannelChoicePreservesVerifiedStartup(t *testing.T) {
 	}
 }
 
+func TestReadSessionLearningUsesOnlyTheNewestUnexpiredLaunch(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	read := func(id core.BindingID, nowMs uint64) *core.SessionLearningDisplay {
+		t.Helper()
+		cursor := roomFixtureCursor(t, store)
+		var result *core.SessionLearningDisplay
+		err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			var err error
+			result, err = tx.Bindings().ReadSessionLearning(id, nowMs)
+			return err
+		})
+		if err != nil || roomFixtureCursor(t, store) != cursor {
+			t.Fatalf("diagnostic read changed the store or failed: %+v %v", result, err)
+		}
+		return result
+	}
+	insert := func(owner uint64, start string, created, expires uint64, step, reason, detail *string) {
+		t.Helper()
+		editResumeFixture(t, store, `INSERT INTO launch_observations(binding_id,preferences_fingerprint,owner_pid,owner_start,
+			driver,created_at_ms,expires_at_ms,status,step,reason,detail)
+			VALUES(?,lower(hex(zeroblob(32))),?,?,'codex',?,?,'settled',?,?,?)`,
+			binding.ID, owner, start, created, expires, step, reason, detail)
+	}
+	if got := read(binding.ID, 0); got != nil {
+		t.Fatalf("binding without launches = %+v", got)
+	}
+	input, decode, storage := "input", "decode", "storage"
+	notAdmitted, workerError := "not_admitted", "worker_error"
+	detail := "refused:lifecycle:SessionStart"
+	insert(900, "z", 3000, 7000, &input, &notAdmitted, nil)
+	insert(800, "z", 3100, 6800, &input, &notAdmitted, nil)
+	insert(801, "a", 3100, 6600, &decode, &workerError, nil)
+	insert(801, "b", 3100, 6500, &storage, &workerError, &detail)
+	if got := read(binding.ID, 3200); got == nil || got.Driver != core.DriverCodex || got.Status != "settled" ||
+		got.Step != storage || got.Reason != workerError || got.Detail == nil || *got.Detail != detail {
+		t.Fatalf("native ordering chose another launch: %+v", got)
+	}
+	insert(1, "new", 3200, 6400, nil, nil, nil)
+	if got := read(binding.ID, 6399); got != nil {
+		t.Fatalf("newer diagnostic-free launch revived old evidence: %+v", got)
+	}
+	if got := read(binding.ID, 6500); got == nil || got.Step != decode || got.Detail != nil {
+		t.Fatalf("strict expiry did not remove launches at their deadline: %+v", got)
+	}
+	if got := read(bindingID2, 3200); got != nil {
+		t.Fatalf("another binding inherited this launch: %+v", got)
+	}
+	if got := read(binding.ID, 7000); got != nil {
+		t.Fatalf("expired diagnostics remained visible: %+v", got)
+	}
+}
+
 func TestRecordLaunchedExitPreservesFreshDriverWithoutLearningSession(t *testing.T) {
 	parallelStorageFixture(t)
 	// Native BindingSessionState::record_launched_exit and the initial

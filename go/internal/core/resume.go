@@ -87,6 +87,15 @@ type RuntimeDisplay struct {
 	Activity      *RuntimeActivity
 }
 
+// SessionLearningDisplay is a stored diagnostic for the newest launch.
+// It provides no evidence of process liveness, session ownership or delivery.
+type SessionLearningDisplay struct {
+	Driver       DriverName
+	Status       string
+	Step, Reason string
+	Detail       *string
+}
+
 type RuntimeObservedModel struct {
 	Model        string
 	ObservedAtMs uint64
