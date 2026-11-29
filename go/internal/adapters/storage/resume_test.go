@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -440,5 +441,84 @@ func TestResumeStateModelReadsNativeVersions(t *testing.T) {
 		if tc.want == "" && got != nil || tc.want != "" && (got == nil || *got != tc.want) {
 			t.Errorf("version %d, %s: model = %v, want %q", tc.version, tc.document, got, tc.want)
 		}
+	}
+}
+
+func TestReadRuntimeDisplayReturnsOnlyRecordedTypedEvidence(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	read := func(id core.IdentityID) *core.RuntimeDisplay {
+		t.Helper()
+		cursor := roomFixtureCursor(t, store)
+		var display *core.RuntimeDisplay
+		if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			var err error
+			display, err = tx.Bindings().ReadRuntimeDisplay(id)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if roomFixtureCursor(t, store) != cursor {
+			t.Fatal("read changed the storage cursor")
+		}
+		return display
+	}
+	editResumeFixture(t, store, `INSERT INTO identity_session_preferences(identity_id,preferred_harness) VALUES (?,'codex')`, bindingOtherID)
+	if got := read(bindingOtherID); got != nil {
+		t.Fatalf("preferred driver was promoted to remembered: %+v", got)
+	}
+	seedResumeFixture(t, store)
+	if got := read("alice"); got != nil {
+		t.Fatalf("exact ID matched a name: %+v", got)
+	}
+
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET stale_at_ms=99 WHERE identity_id=?`, bindingOwnerID)
+	stale := uint64(99)
+	base := core.RuntimeDisplay{Driver: core.DriverClaude, Mode: "default", Session: savedResumeSession, StaleAtMs: &stale}
+	for _, unreadable := range []struct {
+		version uint16
+		raw     string
+	}{
+		{7, `{"model":"unreadable"}`},
+		{5, `{"model":"plausible","observed":{"model":"later","observedAtMs":0}}`},
+		{5, `{"model":"plausible","observed":{"model":"later","observedAtMs":20},"unknown":true}`},
+		{5, "not JSON"},
+	} {
+		editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state_version=?,driver_state=? WHERE identity_id=?`,
+			unreadable.version, unreadable.raw, bindingOwnerID)
+		if got := read(bindingOwnerID); !reflect.DeepEqual(got, &base) {
+			t.Fatalf("unreadable version %d inferred optional state: %+v", unreadable.version, got)
+		}
+	}
+
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state_version=5,driver_state=? WHERE identity_id=?`,
+		`{"observed":{"model":"observed-only","observedAtMs":20}}`, bindingOwnerID)
+	want := base
+	want.ObservedModel = &core.RuntimeObservedModel{Model: "observed-only", ObservedAtMs: 20}
+	if got := read(bindingOwnerID); !reflect.DeepEqual(got, &want) {
+		t.Fatalf("observation inferred other state: %+v", got)
+	}
+
+	const document = `{"model":"starting","observed":{"model":"actual","observedAtMs":21},"usage":{"tokens":0,"observedAtMs":22},"activity":{"session":"recorded-activity-session","pid":42,"start":"birth","state":"waiting","turn":null,"sinceMs":13,"lastActivityMs":19},"consumption":{"value":{"inputTokens":3,"outputTokens":2,"cachedInputTokens":1,"cacheWriteTokens":0,"epoch":"a0be3c52-44c8-44e5-922b-44a0201a9715","sequence":1,"observedAtMs":23,"complete":true,"gap":false},"family":{"input":1,"output":1,"cached":0}}}`
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state_version=5,driver_state=? WHERE identity_id=?`,
+		document, bindingOwnerID)
+	starting := "starting"
+	zero := uint64(0)
+	want.StartingModel = &starting
+	want.ObservedModel = &core.RuntimeObservedModel{Model: "actual", ObservedAtMs: 21}
+	want.Usage = &core.RuntimeUsage{Tokens: 0, ObservedAtMs: 22}
+	want.Activity = &core.RuntimeActivity{
+		Session: "recorded-activity-session", Runtime: core.ProcessIncarnation{PID: 42, StartIdentity: "birth"},
+		Phase: core.DigestPhaseWaiting, SinceMs: 13, LastActivityMs: 19,
+	}
+	want.Consumption = &core.ConsumptionReading{UsageTokens: core.UsageTokens{InputTokens: 3, OutputTokens: 2, CachedInputTokens: 1},
+		CacheWriteTokens: &zero, Epoch: "a0be3c52-44c8-44e5-922b-44a0201a9715", Sequence: 1, ObservedAtMs: 23, Complete: true}
+	if got := read(bindingOwnerID); !reflect.DeepEqual(got, &want) {
+		t.Fatalf("stored projection = %+v", got)
+	}
+
+	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=100 WHERE id=?", bindingOwnerID)
+	if got := read(bindingOwnerID); got != nil {
+		t.Fatalf("retired session still projected: %+v", got)
 	}
 }

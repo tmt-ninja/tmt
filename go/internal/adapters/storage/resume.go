@@ -36,6 +36,46 @@ func (r bindingRows) ReadResume(id core.IdentityID) (*core.ResumeSnapshot, error
 	return snapshot, nil
 }
 
+func (r bindingRows) ReadRuntimeDisplay(id core.IdentityID) (*core.RuntimeDisplay, error) {
+	var result core.RuntimeDisplay
+	var version *uint16
+	var document *string
+	err := r.one(`SELECT p.remembered_harness, p.runtime_mode, p.provider_session_id,
+		p.stale_at_ms, p.driver_state_version, p.driver_state
+		FROM identity_session_preferences p JOIN identities i ON i.id=p.identity_id
+		WHERE p.identity_id=? AND i.retired_at_ms IS NULL AND p.remembered_harness IS NOT NULL`, id).
+		Scan(&result.Driver, &result.Mode, &result.Session, &result.StaleAtMs, &version, &document)
+	if err != nil {
+		return optional(&result, err)
+	}
+	if !validResumeToken(string(result.Driver)) || !validResumeToken(string(result.Mode)) || !validStart(result.Session) {
+		return nil, errInvalidResumeRow
+	}
+	if document == nil || version == nil || len(*document) > 4096 || !utf8.ValidString(*document) ||
+		strings.ContainsFunc(*document, unicode.IsControl) || !readsRuntimeDisplayState(result.Driver) {
+		return &result, nil
+	}
+	state := readDriverState(&core.ResumeDriverState{Version: *version, JSON: *document})
+	if state == nil {
+		return &result, nil
+	}
+	if state.model != nil && concreteRuntimeModel(result.Driver, *state.model) {
+		result.StartingModel = state.model
+	}
+	if state.observed != nil && concreteRuntimeModel(result.Driver, state.observed.Model) {
+		result.ObservedModel = state.observed
+	}
+	result.Usage, result.Consumption = state.usage, state.reading
+	if activity := state.activity; activity != nil {
+		result.Activity = &core.RuntimeActivity{
+			Session: activity.Session, Runtime: core.ProcessIncarnation{PID: activity.PID, StartIdentity: activity.Start},
+			Phase: core.DigestPhase(activity.State), Turn: activity.Turn,
+			SinceMs: activity.SinceMs, LastActivityMs: activity.LastActivityMs,
+		}
+	}
+	return &result, nil
+}
+
 func (r bindingRows) readResumePreferences(identity core.Identity) (*core.ResumeSnapshot, error) {
 	snapshot := &core.ResumeSnapshot{Identity: identity}
 	id := identity.ID

@@ -15,28 +15,42 @@ func resumeStateModel(session *core.ResumeSession) *string {
 	if session == nil || session.State == nil {
 		return nil
 	}
-	switch session.Driver {
-	case core.DriverClaude, core.DriverCodex, "agy", "pi":
-	default:
+	if !readsRuntimeDisplayState(session.Driver) {
 		return nil
 	}
 	document := readDriverState(session.State)
-	if document == nil || document.model == nil {
+	if document == nil || document.model == nil || !concreteRuntimeModel(session.Driver, *document.model) {
 		return nil
 	}
-	if session.Driver == "pi" {
-		switch strings.ToLower(*document.model) {
+	return document.model
+}
+
+func readsRuntimeDisplayState(driver core.DriverName) bool {
+	switch driver {
+	case core.DriverClaude, core.DriverCodex, "agy", "pi":
+		return true
+	default:
+		return false
+	}
+}
+
+func concreteRuntimeModel(driver core.DriverName, model string) bool {
+	if driver == "pi" {
+		switch strings.ToLower(model) {
 		case "unknown", "auto", "default":
-			return nil
+			return false
 		}
 	}
-	return document.model
+	return true
 }
 
 type decodedDriverState struct {
 	model       *string
 	activity    *launchActivity
 	consumption jsontext.Value
+	reading     *core.ConsumptionReading
+	usage       *core.RuntimeUsage
+	observed    *core.RuntimeObservedModel
 }
 
 func readDriverState(state *core.ResumeDriverState) *decodedDriverState {
@@ -99,10 +113,19 @@ func readDriverState(state *core.ResumeDriverState) *decodedDriverState {
 	if activity {
 		result.activity = readDriverActivity(document.Activity)
 	}
-	if usage && !validResumeUsage(document.Usage) ||
+	if usage {
+		result.usage = readResumeUsage(document.Usage)
+	}
+	if observed {
+		result.observed = readResumeObserved(document.Observed)
+	}
+	if consumption {
+		result.reading = readResumeConsumption(document.Consumption)
+	}
+	if usage && result.usage == nil ||
 		activity && result.activity == nil ||
-		consumption && !validResumeConsumption(document.Consumption) ||
-		observed && !validResumeObserved(document.Observed) ||
+		consumption && result.reading == nil ||
+		observed && result.observed == nil ||
 		suppressed && !validResumeStartupSuppression(document.NoStartupIdle) {
 		return nil
 	}
@@ -110,7 +133,7 @@ func readDriverState(state *core.ResumeDriverState) *decodedDriverState {
 	return &result
 }
 
-func validResumeUsage(data jsontext.Value) bool {
+func readResumeUsage(data jsontext.Value) *core.RuntimeUsage {
 	var usage struct {
 		Tokens       *uint64        `json:"tokens"`
 		ObservedAtMs uint64         `json:"observedAtMs"`
@@ -118,10 +141,17 @@ func validResumeUsage(data jsontext.Value) bool {
 	}
 	if json.Unmarshal(data, &usage, json.RejectUnknownMembers(true)) != nil ||
 		usage.Tokens == nil || !core.ValidJSSafeInteger(*usage.Tokens) || !safeTime(usage.ObservedAtMs) {
-		return false
+		return nil
 	}
-	var window uint64
-	return usage.WindowTokens == nil || json.Unmarshal(usage.WindowTokens, &window) == nil && safeTime(window)
+	result := &core.RuntimeUsage{Tokens: *usage.Tokens, ObservedAtMs: usage.ObservedAtMs}
+	if usage.WindowTokens != nil {
+		var window uint64
+		if json.Unmarshal(usage.WindowTokens, &window) != nil || !safeTime(window) {
+			return nil
+		}
+		result.WindowTokens = &window
+	}
+	return result
 }
 
 func readDriverActivity(data jsontext.Value) *launchActivity {
@@ -140,13 +170,16 @@ func readDriverActivity(data jsontext.Value) *launchActivity {
 	return nil
 }
 
-func validResumeObserved(data jsontext.Value) bool {
+func readResumeObserved(data jsontext.Value) *core.RuntimeObservedModel {
 	var observed struct {
 		Model        *string `json:"model"`
 		ObservedAtMs uint64  `json:"observedAtMs"`
 	}
-	return json.Unmarshal(data, &observed, json.RejectUnknownMembers(true)) == nil &&
-		observed.Model != nil && validResumeModel(observed.Model) && safeTime(observed.ObservedAtMs)
+	if json.Unmarshal(data, &observed, json.RejectUnknownMembers(true)) != nil ||
+		observed.Model == nil || !validResumeModel(observed.Model) || !safeTime(observed.ObservedAtMs) {
+		return nil
+	}
+	return &core.RuntimeObservedModel{Model: *observed.Model, ObservedAtMs: observed.ObservedAtMs}
 }
 
 func validResumeStartupSuppression(data jsontext.Value) bool {
@@ -173,7 +206,7 @@ func (c resumeConsumptionCounts) tokens() (core.UsageTokens, bool) {
 	return tokens, validUsageTokens(tokens)
 }
 
-func validResumeConsumption(data jsontext.Value) bool {
+func readResumeConsumption(data jsontext.Value) *core.ConsumptionReading {
 	var consumption struct {
 		Value  jsontext.Value `json:"value"`
 		Cursor *struct {
@@ -191,30 +224,31 @@ func validResumeConsumption(data jsontext.Value) bool {
 		} `json:"family"`
 	}
 	if json.Unmarshal(data, &consumption, json.RejectUnknownMembers(true)) != nil {
-		return false
+		return nil
 	}
 	reading, ok := resumeConsumptionReading(consumption.Value)
 	if !ok {
-		return false
+		return nil
 	}
 	if family := consumption.Family; family != nil {
 		tokens, valid := family.tokens()
 		if !valid || !validOptionalResumeBool(family.Incomplete) || !withinUsageTokens(tokens, reading.UsageTokens) {
-			return false
+			return nil
 		}
 	}
 	if cursor := consumption.Cursor; cursor != nil {
 		if cursor.Dev == nil || cursor.Ino == nil || cursor.Offset == nil ||
 			!validOptionalResumeBool(cursor.Discard) || !validResumeCursorHash(cursor.Last) || !validResumeCursorHash(cursor.Request) ||
 			(cursor.Last == nil) != (cursor.Counts == nil) || cursor.Last == nil && cursor.Request != nil {
-			return false
+			return nil
 		}
 		if cursor.Counts != nil {
-			_, valid := cursor.Counts.tokens()
-			return valid
+			if _, valid := cursor.Counts.tokens(); !valid {
+				return nil
+			}
 		}
 	}
-	return true
+	return &reading
 }
 
 func validResumeCursorHash(hash *string) bool {

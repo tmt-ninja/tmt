@@ -116,6 +116,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     persisted lease, preference and saved-session fences. Same-process
     clear and session switching remain open.
 - [ ] GO1-14: Exact resume for Claude and Codex, including the read-only preset projection.
+  - CLI-10 storage projects typed recorded session, model, usage, consumption
+    and activity evidence. The native `runtime.rs` remembered-state projections
+    map to `TestReadRuntimeDisplayReturnsOnlyRecordedTypedEvidence`. Liveness
+    matching stays with the CLI.
 - [ ] GO1-15: Resume forget, move, new, retry, driver switching and stale/pending settlement.
   - Go `TestForgetResumeLaunchAndSessionKeepIndependentEvidence` maps the
     durable forget and forget-again assertions in

@@ -57,3 +57,35 @@ type ResumeExpectation struct {
 	ProviderSession string
 	Fence           ResumeFence
 }
+
+// RuntimeDisplay is stored session evidence. Callers establish live presence separately.
+type RuntimeDisplay struct {
+	Driver        DriverName
+	Mode          ResumeRuntimeMode
+	Session       string
+	StartingModel *string
+	StaleAtMs     *uint64
+	ObservedModel *RuntimeObservedModel
+	Usage         *RuntimeUsage
+	Consumption   *ConsumptionReading
+	Activity      *RuntimeActivity
+}
+
+type RuntimeObservedModel struct {
+	Model        string
+	ObservedAtMs uint64
+}
+
+type RuntimeUsage struct {
+	Tokens       uint64
+	WindowTokens *uint64
+	ObservedAtMs uint64
+}
+
+type RuntimeActivity struct {
+	Session                 string
+	Runtime                 ProcessIncarnation
+	Phase                   DigestPhase
+	Turn                    *string
+	SinceMs, LastActivityMs uint64
+}

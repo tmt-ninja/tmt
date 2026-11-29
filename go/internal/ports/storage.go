@@ -28,6 +28,8 @@ type BindingRepo interface {
 
 	// ReadResume captures saved coordinates for the exact active UUID.
 	ReadResume(core.IdentityID) (*core.ResumeSnapshot, error)
+	// ReadRuntimeDisplay shares the read snapshot with identity and binding selection.
+	ReadRuntimeDisplay(core.IdentityID) (*core.RuntimeDisplay, error)
 	// VerifyResume belongs to the same write transaction as the binding change.
 	VerifyResume(core.ResumeSnapshot) error
 	ForgetResume(expected core.Identity) (*core.DriverName, error)
