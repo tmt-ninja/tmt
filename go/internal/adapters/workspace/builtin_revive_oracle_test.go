@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -95,8 +96,6 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
 	userHome, folder, bin := filepath.Join(world, "home"), filepath.Join(world, "work"), filepath.Join(world, "bin")
 	root, err := home.Resolve(func(key string) (string, bool) {
 		return filepath.Join(world, "state"), key == flavor.EnvHome
@@ -117,6 +116,19 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 			t.Error(err)
 		}
 	}()
+	if !native {
+		// Keep the socket path short even when the test's TMPDIR is long.
+		// The process-wide migration is fixture setup, outside the restore deadline.
+		seed := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+		if err := os.Mkdir(root.Dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.CopyFS(root.Dir, os.DirFS(seed.Dir)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	for _, dir := range []string{userHome, folder, bin, filepath.Join(world, "codex-home"), filepath.Join(world, "claude-home"), filepath.Join(world, "gemini-home")} {
 		if err := os.Mkdir(dir, 0700); err != nil {
 			t.Fatal(err)
@@ -137,15 +149,33 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "CODEX_HOME="+filepath.Join(world, "codex-home"),
 		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-home"), "GEMINI_CLI_HOME="+filepath.Join(world, "gemini-home"),
 		"RESTORE_PROOF="+proof)
-	const id core.IdentityID = "60000000-0000-4000-8000-000000000010"
+	id := core.IdentityID("60000000-0000-4000-8000-000000000010")
 	const providerSession = "ed3e0815-19b0-468f-897d-c4217150d2df"
-	seedBuiltinRevival(t, ctx, root, id, providerSession, folder)
 	nativeDB := filepath.Join(root.Dir, "tmt.db")
-	if native && root.Database != nativeDB {
-		if err := os.Rename(root.Database, nativeDB); err != nil {
+	database := root.Database
+	if native {
+		cmd := exec.CommandContext(ctx, executable, "identity", "create", "Recovered", "--json")
+		cmd.Dir, cmd.Env = world, env
+		body, err := cmd.CombinedOutput()
+		var result struct{ Identity core.Identity }
+		if decodeErr := json.Unmarshal(body, &result); err != nil || decodeErr != nil || !core.ValidUUID(string(result.Identity.ID)) {
+			t.Fatalf("create native fixture: %v, decode %v\n%s", err, decodeErr, body)
+		}
+		id = result.Identity.ID
+		database = nativeDB
+	} else {
+		store, err := storage.Open(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeErr := store.Write(ctx, func(tx ports.StoreTx) error {
+			return tx.Identities().Insert(core.Identity{ID: id, Name: "Recovered", CanonicalName: "recovered", Lifetime: core.LifetimeSaved}, 1000)
+		})
+		if err := errors.Join(writeErr, store.Close()); err != nil {
 			t.Fatal(err)
 		}
 	}
+	seedBuiltinRevival(t, ctx, root, database, id, providerSession, folder)
 
 	run := func() BuiltinRestoreRow {
 		t.Helper()
@@ -228,19 +258,9 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 	}
 }
 
-func seedBuiltinRevival(t *testing.T, ctx context.Context, root home.Root, id core.IdentityID, session, folder string) {
+func seedBuiltinRevival(t *testing.T, ctx context.Context, root home.Root, database string, id core.IdentityID, session, folder string) {
 	t.Helper()
-	store, err := storage.Open(ctx, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeErr := store.Write(ctx, func(tx ports.StoreTx) error {
-		return tx.Identities().Insert(core.Identity{ID: id, Name: "Recovered", CanonicalName: "recovered", Lifetime: core.LifetimeSaved}, 1000)
-	})
-	if err := errors.Join(writeErr, store.Close()); err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", root.Database)
+	db, err := sql.Open("sqlite", database)
 	if err != nil {
 		t.Fatal(err)
 	}
