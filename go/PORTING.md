@@ -270,6 +270,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `mark_reply_notice_fallback_attempted`: an unattempted held member moves
     atomically to Digest and blocks the joined input. Native `delivery::notify`
     rechecks Digest only, pinned by `TestReplyNoticeImmediateTimeoutChecksFinalOnlyAtClaim`.
+  - #7001 migration 101 is a byte copy of native. Native
+    `request/digest.rs:342–362` (`hold_originator_notice`) bypasses the
+    person-replier and policy gates for quiet replies while requiring an
+    active originator. Native `storage/requests/service_tests/digest.rs`
+    `a_quiet_reply_with_no_digest_waits_for_the_senders_next_turn_boundary`
+    and `a_quiet_reply_waits_in_the_senders_digest_and_never_opens_a_delivery`
+    map to `TestQuietReplyWithNoDigestWaitsForTurnBoundary` and
+    `TestQuietReplyJoinsOrdinaryHeldReplyWithoutChangingReplay`. The tests
+    pin the first final's marker, the person replier, the ordinary held
+    companion and no quiet-only idle wake. `DigestHeldWakes` mirrors
+    native `storage/requests.rs::digest_held_wakes` for the flush preflight.
 - [x] GO1-20: Selected Digest checklist snapshot and summary-only counts after settlement.
   - `TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull` maps
     `storage/digest_hook.rs::claim_digest_for_launch` for the GO2-18

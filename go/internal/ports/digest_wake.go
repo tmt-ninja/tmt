@@ -11,6 +11,8 @@ import (
 type DigestWakeStore interface {
 	WakeCandidates(context.Context, uint64) (core.DigestWakeCandidates, error)
 	WakePending(context.Context, core.IdentityID) (bool, error)
+	// DigestHeldWakes reports whether an unclaimed retained item may open an idle flush.
+	DigestHeldWakes(context.Context, core.DigestDueQuery) (bool, error)
 	WakeReleased(context.Context, core.DigestDueQuery) (bool, error)
 	AdvanceWakeScan(context.Context, *core.IdentityID) error
 }

@@ -271,3 +271,100 @@ func TestNoticeContextDoesNotReturnShadowedPrefix(t *testing.T) {
 		t.Fatalf("shadowed prefix: %+v %v", context, err)
 	}
 }
+
+func TestQuietReplyWithNoDigestWaitsForTurnBoundary(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	service := NewRequestService(store, &requestClock{ms: 10_000})
+	in := holdRequest()
+	in.Wait = false
+
+	// Native hold_originator_notice also bypasses the person replier gate.
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO identity_metadata VALUES (?, 'user', 'true')", *in.Recipient); err != nil {
+		t.Fatal(err)
+	}
+	reply := enqueueQuietReplyFixture(t, service, in)
+	first, hint, err := service.SubmitQuietResponseWithHint(ctx, reply, nil)
+	if err != nil || hint != nil || first.Body != reply.Body {
+		t.Fatalf("quiet final: %+v %+v %v", first, hint, err)
+	}
+	var marked bool
+	if err := store.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM quiet_responses WHERE request_id=?)", reply.RequestID).
+		Scan(&marked); err != nil || !marked {
+		t.Fatalf("quiet marker: %t %v", marked, err)
+	}
+	if notice, err := service.ReadNotification(ctx, reply.RequestID); err != nil || notice == nil || notice.Reply != core.WakeNotAttempted {
+		t.Fatalf("quiet final changed reply transport state: %+v %v", notice, err)
+	}
+	before := noticeChanges(t, store)
+	replayed, hint, err := service.SubmitResponseWithHint(ctx, reply, nil)
+	if err != nil || hint != nil || replayed.Body != first.Body || replayed.SubmittedAtMs != first.SubmittedAtMs {
+		t.Fatalf("ordinary replay of quiet final: %+v %+v %v", replayed, hint, err)
+	}
+	query := core.DigestDueQuery{IdentityID: *in.Originator.IdentityID, NowMs: 10_000}
+	if wakes, err := store.DigestHeldWakes(ctx, query); err != nil || wakes {
+		t.Fatalf("quiet-only idle wake: %t %v", wakes, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+	claim, err := store.Claim(ctx, core.DigestClaim{
+		IdentityID: query.IdentityID, NowMs: query.NowMs, Opportunity: core.DigestOpportunityTurnBoundary,
+		Kind: core.DigestProjectionFull, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
+	})
+	if err != nil || claim == nil {
+		t.Fatalf("turn boundary: %+v %v", claim, err)
+	}
+	batch, err := store.ReadChecklist(ctx, core.DigestChecklistQuery{
+		IdentityID: query.IdentityID, NowMs: query.NowMs, ChecklistID: &claim.ID, Limit: 128,
+	})
+	if err != nil || len(batch.Items) != 1 || batch.Items[0].RequestID != in.RequestID ||
+		batch.Items[0].Source != core.DigestSourceResult || batch.Items[0].Final.Response == nil ||
+		*batch.Items[0].Final.Response != first.Body {
+		t.Fatalf("quiet boundary item: %+v %v", batch, err)
+	}
+}
+
+func TestQuietReplyJoinsOrdinaryHeldReplyWithoutChangingReplay(t *testing.T) {
+	parallelStorageFixture(t)
+	store := holdStorageFixture(t)
+	ctx := t.Context()
+	service := NewRequestService(store, &requestClock{ms: 10_000})
+	in := holdRequest()
+	in.Originator.IdentityID, in.Recipient, in.Route.Recipient = in.Recipient, in.Originator.IdentityID, in.Originator.IdentityID
+	in.Wait = false
+	quiet := enqueueQuietReplyFixture(t, service, in)
+	if _, hint, err := service.SubmitQuietResponseWithHint(ctx, quiet, nil); err != nil || hint != nil {
+		t.Fatalf("quiet final: %+v %v", hint, err)
+	}
+	query := core.DigestDueQuery{IdentityID: *in.Originator.IdentityID, NowMs: 10_000}
+	if wakes, err := store.DigestHeldWakes(ctx, query); err != nil || wakes {
+		t.Fatalf("quiet final opened delivery: %t %v", wakes, err)
+	}
+
+	in.RequestID, in.AttemptID = noticeTestID, core.AttemptID("a_"+string(noticeTestID))
+	ordinary := enqueueQuietReplyFixture(t, service, in)
+	if _, hint, err := service.SubmitResponseWithHint(ctx, ordinary, nil); err != nil || hint != nil {
+		t.Fatalf("ordinary held final: %+v %v", hint, err)
+	}
+	before := noticeChanges(t, store)
+	if _, hint, err := service.SubmitQuietResponseWithHint(ctx, ordinary, nil); err != nil || hint != nil {
+		t.Fatalf("quiet replay of ordinary final: %+v %v", hint, err)
+	}
+	if wakes, err := store.DigestHeldWakes(ctx, query); err != nil || !wakes {
+		t.Fatalf("ordinary held final did not open a delivery: %t %v", wakes, err)
+	}
+	page, err := store.ReadChecklist(ctx, core.DigestChecklistQuery{IdentityID: query.IdentityID, NowMs: query.NowMs, Limit: 128})
+	if err != nil || len(page.Items) != 2 || page.Items[0].RequestID != quiet.RequestID || page.Items[1].RequestID != ordinary.RequestID {
+		t.Fatalf("shared inventory: %+v %v", page, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+}
+
+func enqueueQuietReplyFixture(t *testing.T, service *RequestService, in core.PrepareRequest) core.SubmitResponse {
+	t.Helper()
+	prepared, err := service.EnqueueWithNotifications(t.Context(), in, core.NotificationPolicy{DeadlineMs: 11_000, TimeoutMs: 1000})
+	if err != nil || prepared.DigestUntilMs != nil {
+		t.Fatalf("enqueued attempt: %+v %v", prepared, err)
+	}
+	return core.SubmitResponse{RequestID: in.RequestID, Receipt: prepared.Receipt, Body: "Done"}
+}

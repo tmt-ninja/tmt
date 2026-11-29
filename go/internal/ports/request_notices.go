@@ -21,6 +21,8 @@ type RequestNoticeService interface {
 	// before relying on the caller-proved GoneWaiter.
 	ResolveAnswerNoticeTarget(context.Context, core.AnswerRequest) (core.RequestID, error)
 	SubmitResponseWithHint(context.Context, core.SubmitResponse, *core.GoneWaiter) (core.FinalResponse, *core.OriginatorHint, error)
+	// SubmitQuietResponseWithHint retains the first final's quietness across replay.
+	SubmitQuietResponseWithHint(context.Context, core.SubmitResponse, *core.GoneWaiter) (core.FinalResponse, *core.OriginatorHint, error)
 	AnswerWithHint(context.Context, core.AnswerRequest, *core.GoneWaiter) (core.AnswerResult, *core.OriginatorHint, error)
 }
 

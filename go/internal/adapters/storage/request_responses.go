@@ -9,15 +9,19 @@ import (
 )
 
 func (s *RequestService) SubmitResponse(ctx context.Context, in core.SubmitResponse) (core.FinalResponse, error) {
-	final, _, err := s.submitResponseWithHint(ctx, in, nil, false)
+	final, _, err := s.submitResponseWithHint(ctx, in, nil, false, false)
 	return final, err
 }
 
 func (s *RequestService) SubmitResponseWithHint(ctx context.Context, in core.SubmitResponse, gone *core.GoneWaiter) (core.FinalResponse, *core.OriginatorHint, error) {
-	return s.submitResponseWithHint(ctx, in, gone, true)
+	return s.submitResponseWithHint(ctx, in, gone, true, false)
 }
 
-func (s *RequestService) submitResponseWithHint(ctx context.Context, in core.SubmitResponse, gone *core.GoneWaiter, claim bool) (core.FinalResponse, *core.OriginatorHint, error) {
+func (s *RequestService) SubmitQuietResponseWithHint(ctx context.Context, in core.SubmitResponse, gone *core.GoneWaiter) (core.FinalResponse, *core.OriginatorHint, error) {
+	return s.submitResponseWithHint(ctx, in, gone, true, true)
+}
+
+func (s *RequestService) submitResponseWithHint(ctx context.Context, in core.SubmitResponse, gone *core.GoneWaiter, claim, quiet bool) (core.FinalResponse, *core.OriginatorHint, error) {
 	proof, err := core.DecodeReceipt(in.Receipt, in.RequestID)
 	if err != nil {
 		return core.FinalResponse{}, nil, err
@@ -28,6 +32,9 @@ func (s *RequestService) submitResponseWithHint(ctx context.Context, in core.Sub
 	notice, err := s.responseNotice(ctx, gone, claim)
 	if err != nil {
 		return core.FinalResponse{}, nil, err
+	}
+	if notice != nil {
+		notice.quiet = quiet
 	}
 	var final core.FinalResponse
 	var hint *core.OriginatorHint
@@ -99,6 +106,11 @@ func acceptResponse(r records, id core.RequestID, body string, proof core.Receip
 	final, err := storeFinal(r, *attempt, body, now)
 	if err != nil || notice == nil {
 		return final, nil, err
+	}
+	if notice.quiet {
+		if _, err := r.exec("INSERT INTO quiet_responses(request_id) VALUES (?) ON CONFLICT DO NOTHING", id); err != nil {
+			return core.FinalResponse{}, nil, err
+		}
 	}
 	hint, err := claimOriginatorHint(r, *attempt, core.HintReply, notice.calendar, now)
 	return final, hint, err

@@ -106,6 +106,7 @@ func (s *RequestService) ReadNotification(ctx context.Context, id core.RequestID
 type responseNotice struct {
 	gone     *core.GoneWaiter
 	calendar digestCalendar
+	quiet    bool
 }
 
 func (s *RequestService) responseNotice(ctx context.Context, gone *core.GoneWaiter, claim bool) (*responseNotice, error) {

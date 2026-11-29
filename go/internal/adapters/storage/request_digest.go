@@ -97,21 +97,24 @@ func holdOriginatorHint(r records, identity core.Identity, attempt core.RequestA
 		source, label = core.DigestSourceResult, core.DigestKindResult
 		actor = attempt.Recipient
 	}
-	var held bool
-	err := r.one(`SELECT EXISTS(SELECT 1 FROM focus_items WHERE identity_id=? AND request_id=? AND source=?)`,
-		identity.ID, attempt.RequestID, source).Scan(&held)
+	var held, quiet bool
+	err := r.one(`SELECT EXISTS(SELECT 1 FROM focus_items WHERE identity_id=?1 AND request_id=?2 AND source=?3),
+		?3='result' AND EXISTS(SELECT 1 FROM quiet_responses WHERE request_id=?2)`,
+		identity.ID, attempt.RequestID, source).Scan(&held, &quiet)
 	if err != nil || held {
 		return held, err
 	}
 	if actor != nil {
 		person, err := digestIsUser(r, *actor)
-		if err != nil || person {
+		if err != nil || person && !quiet {
 			return false, err
 		}
 	}
-	policy, err := digestPolicy(r, identity.ID)
-	if err != nil || policy == nil || now >= policy.UntilMs || matchesIdentity(attempt.Recipient, policy.OwnerID) {
-		return false, err
+	if !quiet {
+		policy, err := digestPolicy(r, identity.ID)
+		if err != nil || policy == nil || now >= policy.UntilMs || matchesIdentity(attempt.Recipient, policy.OwnerID) {
+			return false, err
+		}
 	}
 	recipient, err := digestRecipientEvidence(r, identity.ID)
 	if err != nil {
