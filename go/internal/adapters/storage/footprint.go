@@ -244,8 +244,7 @@ func inspectColabFootprint(ctx context.Context, base *os.Root, path string) (*Co
 	if wal != nil {
 		result.WALBytes = *wal
 	}
-	remaining := footprintEntryLimit
-	done, err := walkFootprintDirectory(ctx, root, ".", &remaining, func(entry fs.DirEntry) error {
+	_, err = walkFootprintDirectory(ctx, root, ".", nil, func(entry fs.DirEntry) error {
 		if !isColabFootprintBackup(entry.Name()) || !entry.Type().IsRegular() {
 			return nil
 		}
@@ -260,10 +259,6 @@ func inspectColabFootprint(ctx context.Context, base *os.Root, path string) (*Co
 	})
 	if err != nil {
 		return nil, err
-	}
-	if !done {
-		// NOT PORTED (#6938, GO1-10): native backup discovery has no entry limit.
-		return nil, errors.New("Colab footprint directory exceeds its inspection limit")
 	}
 	slices.SortFunc(result.Backups, func(a, b StoreFile) int { return strings.Compare(a.Path, b.Path) })
 	return &result, nil
@@ -281,8 +276,8 @@ func isColabFootprintBackup(name string) bool {
 	return !strings.ContainsFunc(version, func(c rune) bool { return c < '0' || c > '9' })
 }
 
-// Directory enumeration is capped without reading an entire huge directory at
-// once. One extra entry distinguishes an exact fit from a truncated report.
+// Read entries in batches. A nonnil remaining budget caps a notes walk.
+// One extra entry distinguishes an exact fit from a truncated report.
 func walkFootprintDirectory(ctx context.Context, root *os.Root, path string, remaining *int, visit func(fs.DirEntry) error) (bool, error) {
 	f, err := root.Open(path)
 	if err != nil {
@@ -293,15 +288,21 @@ func walkFootprintDirectory(ctx context.Context, root *os.Root, path string, rem
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		entries, err := f.ReadDir(min(*remaining+1, 256))
+		batch := 256
+		if remaining != nil {
+			batch = min(*remaining+1, batch)
+		}
+		entries, err := f.ReadDir(batch)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return false, err
 		}
 		for _, entry := range entries {
-			if *remaining == 0 {
-				return false, nil
+			if remaining != nil {
+				if *remaining == 0 {
+					return false, nil
+				}
+				*remaining -= 1
 			}
-			*remaining -= 1
 			if err := visit(entry); err != nil {
 				return false, err
 			}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -93,6 +94,32 @@ func TestInspectFootprintMeasuresStoresWithoutCreatingSidecars(t *testing.T) {
 			t.Fatalf("sidecar %s stat = %v", suffix, err)
 		}
 	}
+}
+
+func TestInspectFootprintReadsAllNativeColabBackups(t *testing.T) {
+	root := testRoot(t)
+	writeFootprintFixture(t, root.Dir, "colab/space.db", "colab")
+	dir := filepath.Join(root.Dir, "colab")
+	count := footprintEntryLimit + 1
+	backup := func(number int) string {
+		return filepath.Join(dir, fmt.Sprintf("space.db.pre-v%05d.bak", number))
+	}
+	for i := count - 1; i >= 0; i-- {
+		if err := os.WriteFile(backup(i), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := InspectFootprint(t.Context(), root)
+	if err != nil || got.Colab == nil || len(got.Colab.Backups) != count {
+		t.Fatalf("Colab backup enumeration failed or truncated: %v", err)
+	}
+	for i, row := range got.Colab.Backups {
+		if row.Path != backup(i) || row.Bytes != 1 {
+			t.Fatalf("backup %d = %+v", i, row)
+		}
+	}
+	assertFootprintFile(t, filepath.Join(dir, "space.db"), []byte("colab"))
+	assertFootprintFile(t, backup(count-1), []byte("x"))
 }
 
 func TestInspectFootprintObservesCommittedWALPages(t *testing.T) {

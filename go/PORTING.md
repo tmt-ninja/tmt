@@ -42,7 +42,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestReadDiscoveryPreservesOwnershipAndFiltersHostSocket` add committed
     WAL-only visibility with no SHM creation. `TestInspectionRefusesUnindexedWALDrift`
     pins refusal on file drift.
-- [ ] GO1-10: Enumerate the full native Colab backup set in footprint.
+- [x] GO1-10: Enumerate the full native Colab backup set in footprint.
+  - Native `storage/footprint.rs::every_present_store_is_measured_without_changing_it`
+    maps its exact backup names, sizes, order and untouched-data assertions
+    to `TestInspectFootprintMeasuresStoresWithoutCreatingSidecars`. The native
+    full-set walk also matches `TestInspectFootprintReadsAllNativeColabBackups`
+    with more entries than the notes inspection budget.
 - [ ] GO1-11: Reply callbacks, provider capture and flow accounting.
   - Native `storage/capture_batches/tests.rs::rejected_turn_ends_distinguish_missing_starts_from_duplicates_interrupts_and_clock_rollback`
     and the continuation assertions in `binding/session/activity.rs` map to
