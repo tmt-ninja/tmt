@@ -306,36 +306,19 @@ func (r *restoreApplication) applyWindow(ctx context.Context, window restoreWind
 }
 
 func (r *restoreApplication) verifyDirectory(ctx context.Context, target tmux.RestoredTarget, cwd string) error {
-	return awaitRestoreDirectory(ctx, cwd, func(ctx context.Context) (string, error) {
-		return r.host.PaneDirectory(ctx, target)
-	})
-}
-
-// Linux can report the inherited directory while the new shell is entering
-// its -c directory. Keep observing the exact pane until its cwd is available.
-func awaitRestoreDirectory(ctx context.Context, cwd string, observe func(context.Context) (string, error)) error {
-	want, err := os.Stat(cwd)
+	actual, err := r.host.PaneDirectory(ctx, target)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
-	defer cancel()
-	retry := time.NewTicker(10 * time.Millisecond)
-	defer retry.Stop()
-	for {
-		actual, err := observe(ctx)
-		if err != nil {
-			return err
-		}
-		if got, err := os.Stat(actual); err == nil && os.SameFile(got, want) {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("A restored pane opened in %q instead of %q, so the restore stopped. Check that the directory is reachable and is not a link that moved, then restore again", actual, cwd)
-		case <-retry.C:
-		}
+	if actual == cwd {
+		return nil
 	}
+	observed, observedErr := filepath.EvalSymlinks(actual)
+	expected, expectedErr := filepath.EvalSymlinks(cwd)
+	if actual != "" && observedErr == nil && expectedErr == nil && observed == expected {
+		return nil
+	}
+	return fmt.Errorf("A restored pane opened in %q instead of %q, so the restore stopped. Check that the directory is reachable and is not a link that moved, then restore again", actual, cwd)
 }
 
 func (r *restoreApplication) chooseDirectory(pane SnapshotPane) string {

@@ -1,8 +1,6 @@
 package workspace
 
 import (
-	"context"
-	"errors"
 	"slices"
 	"testing"
 )
@@ -69,27 +67,5 @@ func TestWorkspaceRestoreGeometryHandlesZoomAndBorderStatus(t *testing.T) {
 	second.Height = 20
 	if _, err := prepareRestoreGeometry(snapshot); err == nil {
 		t.Fatal("accepted a pane with inconsistent geometry")
-	}
-}
-
-func TestWorkspaceRestoreWaitsForCreatedPaneDirectoryEvidence(t *testing.T) {
-	inherited, expected := t.TempDir(), t.TempDir()
-	reads := 0
-	if err := awaitRestoreDirectory(t.Context(), expected, func(context.Context) (string, error) {
-		reads++
-		if reads == 1 {
-			return inherited, nil
-		}
-		return expected, nil
-	}); err != nil || reads != 2 {
-		t.Fatalf("startup cwd evidence = %d observations, %v", reads, err)
-	}
-	unsafe := errors.New("pane identity changed")
-	reads = 0
-	if err := awaitRestoreDirectory(t.Context(), expected, func(context.Context) (string, error) {
-		reads++
-		return "", unsafe
-	}); !errors.Is(err, unsafe) || reads != 1 {
-		t.Fatalf("changed pane was re-observed: %d, %v", reads, err)
 	}
 }

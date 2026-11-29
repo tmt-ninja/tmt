@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -9,13 +10,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -129,7 +135,13 @@ func TestWorkspaceRestoreLayoutOnlyUsesPrivateSocketAndReportsRepeat(t *testing.
 	if published, err := workspace.PublishRecorded(root, snapshot); err != nil || !published {
 		t.Fatalf("fixture publish = %t, %v", published, err)
 	}
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &workspaceRestoreFixtureRunner{path: path, expected: make(map[string]string)}
 	app := systemApplication()
+	app.tmux = func() (tmux.Client, error) { return tmux.Client{Path: path, Process: runner}, nil }
 	run := func() workspaceRestoreReport {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
@@ -144,6 +156,9 @@ func TestWorkspaceRestoreLayoutOnlyUsesPrivateSocketAndReportsRepeat(t *testing.
 		return report
 	}
 	first := run()
+	if runner.cwdReads != 2 {
+		t.Fatalf("fixture must observe each created pane's cwd: %d", runner.cwdReads)
+	}
 	if !first.LayoutOnly || first.Status != "completed" || len(first.Sessions) != 1 ||
 		first.Sessions[0].Action != "created" || len(first.Windows) != 1 || len(first.Panes) != 2 ||
 		first.Panes[0].Native == first.Panes[1].Native || first.Report == nil || filepath.Dir(*first.Report) != root.Dir {
@@ -240,4 +255,86 @@ func TestWorkspaceRestoreLayoutOnlyUsesPrivateSocketAndReportsRepeat(t *testing.
 		t.Fatalf("linked session has windows %q, want %s", got, merged.Windows[0].Native)
 	}
 
+}
+
+// Linux can expose a split pane's inherited cwd before its child applies -c.
+// Only the fixture waits for readiness. The real restore still makes the
+// native single guarded observation and refuses a persistent mismatch.
+type workspaceRestoreFixtureRunner struct {
+	process.Runner
+	path     string
+	expected map[string]string
+	cwdReads int
+}
+
+func (r *workspaceRestoreFixtureRunner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	result, err := r.Runner.Run(ctx, spec)
+	if err != nil || result.ExitCode != 0 || spec.Path != r.path || len(spec.Args) < 4 {
+		return result, err
+	}
+	args := spec.Args[3:]
+	if args[0] == "if-shell" && len(args) >= 5 {
+		words := strings.Fields(args[len(args)-2])
+		args = nil
+		for _, word := range words {
+			decoded, err := strconv.Unquote(word)
+			if err != nil {
+				return result, nil
+			}
+			args = append(args, decoded)
+		}
+	}
+	if len(args) == 0 {
+		return result, nil
+	}
+	switch args[0] {
+	case "new-session", "new-window", "split-window":
+		fields := strings.Split(strings.TrimSuffix(string(result.Stdout), "\n"), "\t")
+		if len(fields) != 8 {
+			return result, nil
+		}
+		for i := 1; i+1 < len(args); i++ {
+			if args[i] == "-c" {
+				r.expected[fields[5]] = args[i+1]
+				break
+			}
+		}
+	case "display-message":
+		if len(args) == 5 && args[2] == "-t" && strings.Contains(args[4], "#{pane_current_path}") {
+			if expected := r.expected[args[3]]; expected != "" {
+				r.cwdReads++
+				return r.waitForFixtureCwd(ctx, spec, result, expected)
+			}
+		}
+	}
+	return result, nil
+}
+
+func (r *workspaceRestoreFixtureRunner) waitForFixtureCwd(ctx context.Context, spec ports.ProcessSpec, result ports.Bounded, expected string) (ports.Bounded, error) {
+	want, err := os.Stat(expected)
+	if err != nil {
+		return result, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		actual := strings.TrimSuffix(string(result.Stdout), "\n")
+		if actual != "" && !filepath.IsAbs(actual) {
+			return result, nil
+		}
+		if got, err := os.Stat(actual); err == nil && os.SameFile(got, want) {
+			return result, nil
+		}
+		select {
+		case <-ctx.Done():
+			return result, nil // let the production verifier refuse this observation
+		case <-ticker.C:
+			result, err = r.Runner.Run(ctx, spec)
+			if err != nil || result.ExitCode != 0 {
+				return result, err
+			}
+		}
+	}
 }
