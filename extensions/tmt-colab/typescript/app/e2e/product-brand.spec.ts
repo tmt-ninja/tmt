@@ -81,11 +81,9 @@ for (const width of [1440, 390])
               : 'colab';
           const name = `${routeName}-${width}-${theme}`;
           await page.screenshot({ path: join(captures, `${name}.png`), fullPage: true });
-          if (width === 390)
-            await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-          // The existing phone drawer hides its brand head; retain that layout contract.
-          if (width === 390) await expect(mark).toBeHidden();
-          else await expect(mark).toBeVisible();
+          // The pill opens the menu, whose head carries the mark at every width (#7026).
+          await page.locator('.tmt-ui-shell-open').click();
+          await expect(mark).toBeVisible();
           await page
             .locator('.tmt-ui-rail')
             .screenshot({ path: join(captures, `${name}-rail.png`) });

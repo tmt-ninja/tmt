@@ -989,6 +989,68 @@ function createIcon(name, doc = document) {
 	return svg;
 }
 //#endregion
+//#region src/remote-menu.ts
+function remoteMenu(actions, shell = void 0) {
+	if (!shell) return () => {};
+	const href = (view) => new URL(remotePath(view), location.href).href;
+	let projection;
+	function paint() {
+		const view = projection?.current.connection;
+		const showing = remoteItem(location.pathname)?.id;
+		const item = (id) => {
+			return {
+				id,
+				label: REMOTE_ITEMS.find((candidate) => candidate.id === id).label,
+				href: href(id),
+				current: showing === id
+			};
+		};
+		const recovery = view?.action;
+		shell.setMenu({
+			title: "Remote",
+			groups: [{ items: [{
+				...item("remotes"),
+				current: [
+					"remotes",
+					"create",
+					"join"
+				].includes(showing ?? ""),
+				total: projection?.rows.length
+			}] }, {
+				label: "This machine",
+				items: [item("members"), item("my-devices")],
+				action: recovery ? {
+					icon: "link",
+					label: recovery,
+					onActivate: () => actions.recover(recovery)
+				} : void 0
+			}],
+			settings: {
+				...item("settings"),
+				label: "Remote settings",
+				current: showing === "settings" || showing === "service"
+			}
+		});
+	}
+	paint();
+	window.addEventListener("popstate", paint, { signal: shell.signal });
+	const refresh = () => {
+		paint();
+		actions.refresh();
+	};
+	const entered = (event) => {
+		const menu = event.target?.closest?.(".tmt-ui-module-menu, .tmt-ui-rail-sub");
+		if (menu && !menu.contains(event.relatedTarget)) refresh();
+	};
+	document.addEventListener("pointerover", entered, { signal: shell.signal });
+	document.addEventListener("focusin", entered, { signal: shell.signal });
+	return (next) => {
+		projection = next;
+		if (next.current.connection.word === "connected" && next.address) shell.describe(next.address);
+		paint();
+	};
+}
+//#endregion
 //#region ../../../../design/browser-ui/src/overlay.ts
 /** Modified, repeated and composing keys cannot dismiss an actionable layer. */
 function admitsOverlayEscape(event) {
@@ -1586,92 +1648,6 @@ function mountBrowserMenu(container, initial) {
 			root.remove();
 			rows.clear();
 		}
-	};
-}
-//#endregion
-//#region ../../../../design/browser-ui/src/rail-state.ts
-/**
-* Whether the wide screen's side menu (the shell's rail) is collapsed (#6833): one value per
-* device and origin, the shell's to apply and any host's to read, so a page's outline can follow
-* it. A browser without storage keeps the menu expanded and remembers nothing.
-*/
-var railStorageKey = "tmt-shell-rail";
-var listeners = /* @__PURE__ */ new Set();
-var collapsed = read();
-function read() {
-	try {
-		return globalThis.localStorage?.getItem(railStorageKey) === "collapsed";
-	} catch {
-		return false;
-	}
-}
-globalThis.addEventListener?.("storage", (event) => {
-	if (event.key !== "tmt-shell-rail" && event.key !== null) return;
-	const next = read();
-	if (next === collapsed) return;
-	collapsed = next;
-	for (const listener of listeners) listener();
-});
-//#endregion
-//#region src/remote-menu.ts
-function remoteMenu(actions, shell = void 0) {
-	if (!shell) return () => {};
-	const href = (view) => new URL(remotePath(view), location.href).href;
-	let projection;
-	function paint() {
-		const view = projection?.current.connection;
-		const showing = remoteItem(location.pathname)?.id;
-		const item = (id) => {
-			return {
-				id,
-				label: REMOTE_ITEMS.find((candidate) => candidate.id === id).label,
-				href: href(id),
-				current: showing === id
-			};
-		};
-		const recovery = view?.action;
-		shell.setMenu({
-			title: "Remote",
-			groups: [{ items: [{
-				...item("remotes"),
-				current: [
-					"remotes",
-					"create",
-					"join"
-				].includes(showing ?? ""),
-				total: projection?.rows.length
-			}] }, {
-				label: "This machine",
-				items: [item("members"), item("my-devices")],
-				action: recovery ? {
-					icon: "link",
-					label: recovery,
-					onActivate: () => actions.recover(recovery)
-				} : void 0
-			}],
-			settings: {
-				...item("settings"),
-				label: "Remote settings",
-				current: showing === "settings" || showing === "service"
-			}
-		});
-	}
-	paint();
-	window.addEventListener("popstate", paint, { signal: shell.signal });
-	const refresh = () => {
-		paint();
-		actions.refresh();
-	};
-	const entered = (event) => {
-		const menu = event.target?.closest?.(".tmt-ui-module-menu, .tmt-ui-rail-sub");
-		if (menu && !menu.contains(event.relatedTarget)) refresh();
-	};
-	document.addEventListener("pointerover", entered, { signal: shell.signal });
-	document.addEventListener("focusin", entered, { signal: shell.signal });
-	return (next) => {
-		projection = next;
-		if (next.current.connection.word === "connected" && next.address) shell.describe(next.address);
-		paint();
 	};
 }
 //#endregion

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openSideMenu, sideMenuOpener } from './side-menu.js';
 
 for (const renderer of ['native', 'react'])
   for (const theme of ['light', 'dark'])
@@ -9,29 +10,58 @@ for (const renderer of ['native', 'react'])
         await page.setViewportSize({ width, height: 1000 });
         await page.goto(`/?frame=rail&renderer=${renderer}&theme=${theme}`);
         const rail = page.locator('nav.tmt-ui-rail');
-        const open = page.getByRole('button', { name: 'Open navigation', exact: true });
-        if (width === 390) {
-          await open.click();
-          // The drawer covers its button, so opening it takes focus to the current item.
-          await expect(rail.locator('[aria-current="page"]')).toBeFocused();
-          // The open drawer dims the page under a scrim, and Search starts at the rail's top
-          // inset with no band above it.
-          const shell = page.locator('.tmt-ui-shell');
-          expect(
-            await shell.evaluate((node) => getComputedStyle(node, '::before').backgroundColor),
-          ).not.toBe('rgba(0, 0, 0, 0)');
-          const search = rail.getByRole('button', { name: /Search/ });
-          const inset = await rail.evaluate((node) =>
-            parseFloat(getComputedStyle(node).getPropertyValue('--tmt-ui-rail-padding-top')),
-          );
-          expect((await search.boundingBox())!.y).toBeCloseTo(inset, 0);
-        }
+        const open = sideMenuOpener(page);
+        // The pill floats the menu over the page (#7026), so opening it takes focus to the current
+        // item, and a scrim dims the page behind it.
+        await openSideMenu(page);
+        await expect(rail.locator('[aria-current="page"]')).toBeFocused();
+        // The menu's head starts inside its top edge, with the mark at the menu's top inset, and
+        // Search follows the head with no band between.
+        const head = rail.locator('.tmt-ui-shell-brand');
+        const [menuBox, headBox, markBox, searchBox] = await Promise.all(
+          [
+            rail,
+            head,
+            head.locator('svg').first(),
+            rail.getByRole('button', { name: 'Search TMT', exact: true }),
+          ].map((item) => item.boundingBox()),
+        );
+        const edge = await rail.evaluate((node) => {
+          const style = getComputedStyle(node);
+          return {
+            border: parseFloat(style.borderTopWidth),
+            inset: parseFloat(style.getPropertyValue('--tmt-ui-rail-padding-top')),
+          };
+        });
+        expect(headBox!.y - menuBox!.y).toBeCloseTo(edge.border, 0);
+        expect(markBox!.y - headBox!.y).toBeCloseTo(edge.inset, 0);
+        expect(searchBox!.y).toBeCloseTo(headBox!.y + headBox!.height, 0);
+        expect(
+          await page
+            .locator('.tmt-ui-shell')
+            .evaluate((node) => getComputedStyle(node, '::before').backgroundColor),
+        ).not.toBe('rgba(0, 0, 0, 0)');
         const selected = rail.locator('[aria-current="page"]');
         await expect(selected).toHaveCount(1);
         await expect(selected).toHaveAttribute('data-id', 'all');
         const module = rail.locator('[data-id="colab"]');
         await expect(module).not.toHaveAttribute('aria-current');
-        await expect(module).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        // The current page's module is the menu's one ink row (#7026): the text colour fills it and
+        // its words take the sheet's colour.
+        const tone = await rail.evaluate((node) => {
+          const probe = document.createElement('span');
+          node.append(probe);
+          probe.style.color = 'var(--tmt-ui-color-text)';
+          const ink = getComputedStyle(probe).color;
+          probe.style.color = 'var(--tmt-ui-surface-sheet)';
+          const sheet = getComputedStyle(probe).color;
+          probe.remove();
+          return { ink, sheet };
+        });
+        await expect(module).toHaveAttribute('data-module-current', '');
+        await expect(module).toHaveCSS('background-color', tone.ink);
+        await expect(module).toHaveCSS('color', tone.sheet);
+        await expect(rail.locator('[data-module-current]')).toHaveCount(1);
         expect(await module.evaluate((node) => getComputedStyle(node, '::before').content)).toBe(
           'none',
         );
@@ -98,7 +128,7 @@ for (const renderer of ['native', 'react'])
           contentType: 'image/png',
         });
         await rail.locator('[data-id="project"]').click();
-        if (width === 390) await open.click();
+        await openSideMenu(page);
         await expect(selected).toHaveCount(1);
         await expect(selected).toHaveAttribute('data-id', 'project');
         expect(await paints()).toEqual(original);
@@ -115,7 +145,7 @@ for (const renderer of ['native', 'react'])
         await expect(manage).toBeFocused();
         await page.keyboard.press('Enter');
         await expect(page.getByRole('status')).toHaveText('Manage 1');
-        if (width === 390) await open.click();
+        await openSideMenu(page);
         const add = rail.getByRole('button', { name: 'New project', exact: true });
         await expect(add).not.toHaveAttribute('aria-current');
         const plus = add.locator('svg');
@@ -126,19 +156,19 @@ for (const renderer of ['native', 'react'])
         await page.keyboard.press('Enter');
         await expect(page.getByRole('status')).toHaveText('New 1');
         await page.getByRole('button', { name: 'Select module', exact: true }).click();
-        if (width === 390) await open.click();
+        await openSideMenu(page);
         await expect(selected).toHaveCount(1);
         await expect(selected).toHaveAttribute('data-id', 'colab');
-        if (width === 390) {
-          await page.keyboard.press('Escape');
-          await expect(open).toBeFocused();
-          await expect(rail).toBeHidden();
-          // A press on the scrim beside the drawer closes it.
-          await open.click();
-          await expect(rail).toBeVisible();
-          await page.mouse.click(370, 500);
-          await expect(rail).toBeHidden();
-        }
+        const shell = page.locator('.tmt-ui-shell');
+        await page.keyboard.press('Escape');
+        await expect(open).toBeFocused();
+        await expect(shell).not.toHaveAttribute('data-nav-open');
+        await expect(rail).toBeHidden();
+        // A press on the scrim beside it closes it; a phone's menu leaves only its inset.
+        await openSideMenu(page);
+        await expect(shell).toHaveAttribute('data-nav-open', '');
+        await page.mouse.click(width - 4, 500);
+        await expect(shell).not.toHaveAttribute('data-nav-open');
         await page.getByRole('button', { name: 'Unmount rail', exact: true }).click();
         await expect(rail).toHaveCount(0);
         await expect(page.getByRole('tooltip')).toHaveCount(0);
@@ -149,6 +179,7 @@ for (const key of ['Enter', ' '])
     page,
   }) => {
     await page.goto('/?frame=rail&renderer=native');
+    await openSideMenu(page);
     const manage = page
       .locator('nav.tmt-ui-rail')
       .getByRole('button', { name: 'Manage projects', exact: true });
@@ -172,11 +203,14 @@ for (const key of ['Enter', ' '])
         { once: true },
       );
     }, key);
+    await openSideMenu(page);
     await manage.focus();
     await page.keyboard.press(key === ' ' ? 'Space' : key);
     await expect(status).toHaveText('Manage 0');
     await expect(status).toHaveAttribute('data-command-calls', '1');
     await expect(status).toHaveAttribute('data-add-calls', '0');
+    // The command closed the menu; reopen it to reach the button again.
+    await openSideMenu(page);
     await manage.evaluate(async (button) => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       (button as HTMLButtonElement).click();
@@ -193,6 +227,7 @@ for (const key of ['Enter', ' '])
         { once: true },
       );
     }, key);
+    await openSideMenu(page);
     await manage.focus();
     await page.keyboard.press(key === ' ' ? 'Space' : key);
     await expect(status).toHaveAttribute('data-command-calls', '1');
@@ -251,6 +286,7 @@ for (const renderer of ['native', 'react'])
     page,
   }) => {
     await page.goto(`/?frame=rail&icons=true&renderer=${renderer}`);
+    await openSideMenu(page);
     const menu = page.locator('nav.tmt-ui-rail .tmt-ui-rail-sub');
     await expect(menu.locator('a[data-id="all"] > svg')).toHaveAttribute('aria-hidden', 'true');
     await expect(menu.locator('a[data-id="project"] > svg')).toHaveAttribute('aria-hidden', 'true');
@@ -273,7 +309,7 @@ for (const renderer of ['native', 'react'])
         );
         const row = page.locator('li[data-menu-item="project"]');
         const link = row.locator(':scope > a');
-        const hamburger = page.getByRole('button', { name: 'Open navigation' });
+        const hamburger = sideMenuOpener(page);
         if (width === 390) {
           // A tap focuses the current row but leaves it at rest: its icon, no grip, no actions.
           await hamburger.click();
@@ -296,6 +332,9 @@ for (const renderer of ['native', 'react'])
           await page.keyboard.press('Escape');
           await hamburger.click();
           await expect(link).toBeFocused();
+        } else {
+          // A wide screen floats the menu from the pill's head (#6997).
+          await openSideMenu(page);
         }
         const icon = row.locator(':scope > .tmt-ui-swap > svg[data-swap=rest], :scope > a > svg');
         const grip = row.locator('[data-rail-part="drag"]');
@@ -322,7 +361,10 @@ for (const renderer of ['native', 'react'])
         expect(hit.y + hit.height / 2).toBeCloseTo(slot.y + slot.height / 2, 0);
         expect((await label.boundingBox())!.x).toBe(initial.x);
         await capture('hover');
-        await page.mouse.move(width - 5, 895);
+        // Off the row: a phone's corner, or the floated menu's own foot (past its edge closes it).
+        const menu = (await page.locator('nav.tmt-ui-rail').boundingBox())!;
+        if (width === 390) await page.mouse.move(width - 5, 895);
+        else await page.mouse.move(menu.x + menu.width - 10, 895);
         // At 390 the tap left the link focused without focus-visible; refocus it by keyboard modality.
         await link.blur();
         await page.keyboard.press('Shift');
@@ -370,7 +412,7 @@ for (const renderer of ['native', 'react'])
       const page = await context.newPage();
       await page.goto(`/?frame=rail&interactive=true&icons=true&renderer=${renderer}`);
       expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-      await page.getByRole('button', { name: 'Open navigation' }).click();
+      await sideMenuOpener(page).click();
       const row = page.locator('li[data-menu-item="project"]');
       await row.locator(':scope > a').focus();
       await expect(row.locator(':scope > .tmt-ui-swap > svg[data-swap=rest]')).toHaveCSS(

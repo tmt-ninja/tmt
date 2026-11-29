@@ -149,9 +149,10 @@ for (const width of [1440, 390])
       // Nothing waits and nothing shows; no Remote chip and no access chip.
       await expect(header.getByText('Nothing waits')).toBeHidden();
       await expect(header.locator('.remote-header-chip')).toHaveCount(0);
-      // Search is the bar's own control, first at the left, before the page's actions.
+      // Search is in the pill's menu (#7026); the bar leads with the pill, then the page's actions.
       expect(await names(page)).toEqual(['More']);
-      await expect(page.getByRole('button', { name: 'Search TMT', exact: true })).toBeVisible();
+      await expect(header.getByRole('button', { name: /^tmt · / })).toBeVisible();
+      await expect(header.getByRole('button', { name: 'Search TMT', exact: true })).toHaveCount(0);
       await expect(header.locator('.page-connection')).toHaveText('Private · Live');
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(`header-idle-${width}-${theme}.png`) });
@@ -248,8 +249,18 @@ test.describe('the shell bar', () => {
   }
   // The ask-page fixture keeps a hidden earlier router beside the live one.
   const bar = (page: Page) => page.locator('.tmt-ui-shell-bar:visible');
-  const search = (page: Page) => page.getByRole('button', { name: 'Search TMT', exact: true });
-  const common = (page: Page) => bar(page).locator('.tmt-ui-topbar-common');
+  // The bar's pill opens the menu, which holds Search, the theme and pairing (#7026).
+  const pill = (page: Page) => bar(page).getByRole('button', { name: /^tmt · / });
+  const menu = (page: Page) => page.locator('nav.tmt-ui-rail:visible');
+  const openMenu = async (page: Page) => {
+    if ((await pill(page).getAttribute('aria-expanded')) !== 'true') await pill(page).click();
+    await expect(menu(page)).toBeVisible();
+  };
+  // Closed, the menu keeps its field in the tree: it still mirrors the dialog's state.
+  const search = (page: Page) =>
+    page
+      .locator('nav.tmt-ui-rail')
+      .getByRole('button', { name: 'Search TMT', exact: true, includeHidden: true });
   const dialog = (page: Page) => page.getByRole('dialog', { name: 'Search pages', exact: true });
   const views = [
     { width: 1440, scheme: 'light' },
@@ -304,14 +315,16 @@ test.describe('the shell bar', () => {
     }) => {
       await look(page);
       await mountSwitcher(page);
+      await openMenu(page);
       const control = search(page);
       await expect(control).toBeVisible();
-      // The bar owns the one shortcut and the one Search control.
-      await expect(page.getByRole('button', { name: 'Search TMT', exact: true })).toHaveCount(1);
+      // The menu owns the one Search control and the bar the one shortcut.
+      await expect(
+        page.getByRole('button', { name: 'Search TMT', exact: true }).locator('visible=true'),
+      ).toHaveCount(1);
       await expect(control).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K$/);
-      const hint = control.locator('kbd');
-      if (width === 1440) await expect(hint).toHaveText(/^(⌘K|Ctrl K)$/);
-      else await expect(hint).toBeHidden();
+      await expect(control.locator('kbd')).toHaveText(/^(⌘K|Ctrl K)$/);
+      await page.keyboard.press('Escape');
       const shortcut = await page.evaluate(() =>
         /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? 'Meta+k' : 'Control+k',
       );
@@ -325,30 +338,34 @@ test.describe('the shell bar', () => {
       await page.keyboard.press('Escape');
       await expect(dialog(page)).toHaveCount(0);
       await expect(control).toHaveAttribute('aria-expanded', 'false');
-      // Opened from the control, Escape returns focus to it.
-      await control.focus();
-      await page.keyboard.press(shortcut);
+      // Opened from the menu's field, the menu closes and Escape returns focus to the pill.
+      await openMenu(page);
+      await control.click();
       await expect(dialog(page)).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(dialog(page)).toHaveCount(0);
-      await expect(control).toBeFocused();
+      await expect(pill(page)).toBeFocused();
     });
   }
 
-  test('Search leads the rail and Theme precedes Remote at 1440', async ({ page }) => {
+  test('Search leads the menu above Home, and the foot shows the theme and pairing at 1440', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await mountHome(page);
-    const control = search(page);
-    const remote = common(page).getByRole('button', { name: 'Remote: 3 live sessions' });
-    const theme = common(page).getByRole('button', { name: /^Theme:/ });
-    const home = page.locator('nav.tmt-ui-rail:visible a[data-id="home"]');
-    const [searchBox, homeBox, themeBox, remoteBox] = await Promise.all(
-      [control, home, theme, remote].map((node) => node.boundingBox()),
+    await openMenu(page);
+    // The fixture keeps a hidden earlier shell beside the visible one: read the open menu's own.
+    const control = menu(page).getByRole('button', { name: 'Search TMT', exact: true });
+    const home = menu(page).locator('a[data-id="home"]');
+    const [searchBox, homeBox] = await Promise.all(
+      [control, home].map((node) => node.boundingBox()),
     );
     expect(searchBox!.y + searchBox!.height).toBeLessThan(homeBox!.y);
-    expect(themeBox!.x + themeBox!.width).toBeLessThanOrEqual(remoteBox!.x);
+    await expect(menu(page).getByRole('group', { name: 'Theme', exact: true })).toBeVisible();
+    await expect(menu(page).locator('.tmt-ui-rail-pairing')).toContainText('3 live sessions');
     await expect(page.locator('.remote-header-chip:visible')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /^Remote:/ })).toHaveCount(1);
+    for (const name of [/^Theme/, /^Remote:/])
+      await expect(bar(page).getByRole('button', { name })).toHaveCount(0);
   });
 
   test('the rail mark keeps its ninja paint while a hidden shell shares the document', async ({
@@ -363,7 +380,7 @@ test.describe('the shell bar', () => {
     );
     const shape = source.match(/<path[^>]* d="([^"]+)"/)![1]!;
     const result = await page.evaluate(() => {
-      const marks = [...document.querySelectorAll<SVGElement>('.tmt-ui-shell-brand > svg')];
+      const marks = [...document.querySelectorAll<SVGElement>('.tmt-ui-shell-open-mark > svg')];
       const visible = marks.find((mark) => mark.getBoundingClientRect().width > 0)!;
       return {
         marks: marks.length,
@@ -388,18 +405,15 @@ test.describe('the shell bar', () => {
     });
   });
 
-  test('at 390 the Remote link and Search both stay in the bar', async ({ page }) => {
+  test('at 390 the pill leads the bar and the menu fills the window', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 900 });
     await mountHome(page);
-    const remote = common(page).getByRole('button', { name: 'Remote: 3 live sessions' });
-    await expect(remote).toBeVisible();
-    const box = (await search(page).boundingBox())!;
+    const box = (await pill(page).boundingBox())!;
     expect(box.x).toBeGreaterThan(0);
     expect(box.x + box.width).toBeLessThanOrEqual(390);
-    const remoteBox = (await remote.boundingBox())!;
-    expect(remoteBox.x + remoteBox.width).toBeLessThanOrEqual(390);
-    // No search hint on a phone: the control is its icon alone.
-    await expect(search(page).locator('kbd')).toBeHidden();
+    await openMenu(page);
+    expect((await menu(page).boundingBox())!.width).toBe(390 - 16);
+    await expect(menu(page).locator('.tmt-ui-rail-pairing')).toContainText('3 live sessions');
   });
 
   for (const mount of [mountPage, mountHome])
@@ -410,7 +424,7 @@ test.describe('the shell bar', () => {
         320,
       );
       expect(await bar(page).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-      const box = (await search(page).boundingBox())!;
+      const box = (await pill(page).boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(320);
     });
@@ -420,11 +434,8 @@ test('the busiest page status and global controls fit at 320', async ({ page }) 
   await open(page, 320, 'light', { shared: true, remoteOffline: true, waiting: true });
   const bar = page.locator('.tmt-ui-topbar:visible');
   const controls = [
-    bar.getByRole('button', { name: 'Open navigation', exact: true }),
-    bar.getByRole('button', { name: 'Search TMT', exact: true }),
+    bar.getByRole('button', { name: /^tmt · / }),
     bar.locator('.page-header-meta'),
-    bar.getByRole('button', { name: /^Theme:/ }),
-    bar.getByRole('button', { name: /^Remote:/ }),
     bar.getByRole('button', { name: 'More', exact: true }),
   ];
   const boxes = await Promise.all(controls.map((control) => control.boundingBox()));

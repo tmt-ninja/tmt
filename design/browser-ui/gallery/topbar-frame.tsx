@@ -101,6 +101,7 @@ const destinations = [
 ] as const;
 const view: ShellView = {
   rail: {
+    paired: true,
     main: [
       { id: 'home', label: 'Home', icon: 'house', href: '/', current: true },
       { id: 'colab', label: 'Colab', icon: 'file-text', href: '/colab/', current: false },

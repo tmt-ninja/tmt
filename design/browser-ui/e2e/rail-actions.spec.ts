@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openSideMenu } from './side-menu.js';
 
 for (const renderer of ['native', 'react'])
   for (const theme of ['light', 'dark'])
@@ -7,11 +8,14 @@ for (const renderer of ['native', 'react'])
         await page.setViewportSize({ width, height: 1000 });
         await page.goto(`/?frame=rail&interactive=true&renderer=${renderer}&theme=${theme}`);
         const rail = page.locator('nav.tmt-ui-rail');
-        const open = async () => {
-          if (width === 390 && !(await rail.isVisible()))
-            await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-        };
+        // The drawer, or a wide screen's menu floated from the pill (#6997).
+        const open = () => openSideMenu(page);
         await open();
+        // The pointer at rest: a phone's corner, or the floated menu's own foot (past its edge
+        // closes it).
+        const menu = (await rail.boundingBox())!;
+        const rest = () =>
+          page.mouse.move(width === 390 ? width - 5 : menu.x + menu.width - 10, 995);
         const row = (id: string) => rail.locator(`li[data-menu-item="${id}"]`);
         const link = (id: string) => row(id).locator('a');
         const host = page.locator('[data-host-order]');
@@ -26,7 +30,7 @@ for (const renderer of ['native', 'react'])
             contentType: 'image/png',
           });
         };
-        await page.mouse.move(width - 5, 995);
+        await rest();
         await expect(
           row('empty').getByRole('button', { name: 'Edit Remote', exact: true }),
         ).toBeHidden();
@@ -58,7 +62,7 @@ for (const renderer of ['native', 'react'])
         await expect(link('empty').locator('.tmt-ui-shell-count')).toBeHidden();
         expect(await link('empty').boundingBox()).toEqual(geometry);
         await capture('hover');
-        await page.mouse.move(width - 5, 995);
+        await rest();
         // Keyboard focus reveals the row's actions (a key press makes the focus keyboard focus).
         await page.keyboard.press('Shift');
         await link('empty').focus();
@@ -110,7 +114,7 @@ for (const renderer of ['native', 'react'])
         await page.keyboard.press('Alt+ArrowUp');
         await expect(host).toHaveAttribute('data-reorder-requests', '3');
         await command('Toggle reorder availability');
-        await page.mouse.move(width - 5, 995);
+        await rest();
         await row('notes').hover();
         const handle = row('notes').locator('[data-rail-part="drag"]');
         await expect(handle.locator('svg circle')).toHaveCount(6);

@@ -15,6 +15,7 @@ import * as c from '@tmt/colab-client';
 import type { PageView } from '../src/transport.js';
 import { text as copy } from '../src/strings.js';
 import * as Y from 'yjs'; // Test-only producer. Foreign update decoding stays in the app Worker.
+import { chooseTheme } from '../test/shell-menu.js';
 const v = JSON.parse(
   readFileSync(new URL('../../../contracts/vectors/authority-v1.json', import.meta.url), 'utf8'),
 );
@@ -2645,7 +2646,7 @@ test('parent export downloads exact frozen baseline files, ignores drafts and re
     .evaluate((button: HTMLButtonElement) => button.click());
   expect(requested).toBe(0);
   await page.screenshot({ path: capturePath('export-light.png'), fullPage: true });
-  await (await pageAction(page, 'Theme: Dark')).click();
+  await chooseTheme(page, 'Dark');
   await (await pageAction(page, 'Export page')).click();
   await page.screenshot({ path: capturePath('export-dark.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });

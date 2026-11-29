@@ -89,7 +89,7 @@ for (const width of [1440, 800])
 
 for (const width of [1440, 800])
   for (const block of ['two', 'nested'] as const)
-    test(`at ${width}px the ${block} block's handle is on the screen and clear of the sidebar`, async ({
+    test(`at ${width}px the ${block} block's handle is on the screen and inside the page`, async ({
       page,
     }) => {
       await mountShell(page, width);
@@ -99,12 +99,9 @@ for (const width of [1440, 800])
       const handle = target.locator(':scope > [data-slot="block-handle"]');
       await expect(handle).toBeVisible();
       const box = (await handle.boundingBox())!;
-      // Both buttons are inside the window, and beside the sidebar where there is one.
+      // Both buttons are inside the window; the closed menu floats and takes no room (#7026).
       expect(box.x).toBeGreaterThanOrEqual(0);
-      if (width === 1440) {
-        const rail = (await page.locator('.tmt-ui-rail').boundingBox())!;
-        expect(box.x).toBeGreaterThanOrEqual(rail.x + rail.width);
-      }
+      await expect(page.locator('.tmt-ui-rail')).toBeHidden();
       // And inside the page root, so a pointer on the way to them has not left the page.
       const root = (await page.locator('.structured-page-stage .tmt-block-doc').boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(root.x);

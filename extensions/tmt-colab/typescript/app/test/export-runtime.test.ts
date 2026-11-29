@@ -17,10 +17,23 @@ it('keeps app shell enhancements out of frame and export styles while styling au
       'utf8',
     ),
   ) as { classes: string[] };
-  for (const selector of ['[data-rail-pill]', '--tmt-ui-rail-progress']) {
-    expect(shared).toContain(selector);
-    expect(staticCss).not.toContain(selector);
-    expect(pageUiStyle).not.toContain(selector);
+  // Every shell rule is shared now (#7026): a page's authored shell, such as the tmt GUI system's
+  // `<tmt-ui-shell open>`, draws the same pill and menu as the app. The app's own section is empty,
+  // so nothing app-only can reach a frame or an export, and the frame and export styles carry the
+  // pill and menu rules an authored shell needs.
+  const start = '/* App shell rules */';
+  const end = '/* App shell end */';
+  expect(shared.slice(shared.indexOf(start) + start.length, shared.indexOf(end)).trim()).toBe('');
+  for (const css of [staticCss, pageUiStyle]) {
+    expect(css).not.toContain(start);
+    for (const rule of [
+      '.tmt-ui-shell-open',
+      '--tmt-ui-shell-open-width',
+      'data-nav-open',
+      '.tmt-ui-rail-pairing',
+      '.tmt-ui-rail-theme',
+    ])
+      expect(css).toContain(rule);
   }
   for (const className of ['tmt-ui-rail', 'tmt-ui-shell', 'tmt-ui-topbar', 'tmt-ui-action']) {
     expect(classes).toContain(className);

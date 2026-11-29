@@ -331,8 +331,9 @@ for (const width of [1440, 390])
         await page.screenshot({ path: `${directory}/link-${width}-${theme}.png` });
       }
       // A press outside the confirmation dismisses it; the bar's empty middle is outside (the page's
-      // title row sits right under the bar, where the confirmation is drawn).
-      await page.locator('.tmt-ui-topbar:visible').click({ position: { x: 190, y: 28 } });
+      // title row sits right under the bar, where the confirmation is drawn). The pill and the path
+      // lead the bar and its status ends it, so its centre is empty at every width (#7026).
+      await page.locator('.tmt-ui-topbar:visible').click();
       await expect(bar(page)).toHaveCount(0);
       await forge(page, 'data:text/html,private');
       await expect(bar(page)).toHaveAccessibleName(

@@ -21,16 +21,11 @@ export async function showResolvedOn(page: Page) {
  * where a host's shell mounts Colab (the hosted mount keeps its own header). */
 const BAR_BUTTONS = '.tmt-ui-topbar:visible button:visible, .tmt-ui-header:visible button:visible';
 
-/** Resolve page actions: Comments and Chat are in the dock; page tools are in More. */
-export async function pageAction(host: Page | Locator, name: string): Promise<Locator> {
-  const directName =
-    name === 'Files' ? /^Files(?: \(\d+\)| \d+)?$/ : name === 'Agents' ? 'Agent status' : name;
+/** Every action starts from nothing open: a modal drawer is dismissed from its covered header, and
+ * the non-modal Comments and Chat panels (which leave the header live) through their own Close.
+ * True when something was open. */
+export async function dismissOpen(host: Page | Locator): Promise<boolean> {
   const page = 'page' in host ? host.page() : host;
-  const header = host
-    .locator('.page-header-actions:visible, .tmt-ui-header:visible:has(+ main .reader-status-row)')
-    .first();
-  // Every action starts from nothing open: a modal drawer is dismissed from its covered header, and
-  // the non-modal Comments panel (which leaves the header live) through its own Close.
   const drawer = page.locator('.tmt-ui-drawer[open]');
   const comments = commentsRegion(page);
   const chat = page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])');
@@ -53,15 +48,20 @@ export async function pageAction(host: Page | Locator, name: string): Promise<Lo
   };
   const anythingOpen = async () =>
     (await drawer.isVisible()) || (await comments.isVisible()) || (await chat.isVisible());
-  if (await anythingOpen()) await dismissDrawer();
-  if (name.startsWith('Theme:')) {
-    // Theme is the shared top bar's menu, not a page action.
-    await page
-      .locator('.tmt-ui-topbar-common:visible')
-      .getByRole('button', { name: /^Theme:/ })
-      .click();
-    return page.getByRole('menuitemradio', { name: name.slice('Theme: '.length), exact: true });
-  }
+  if (!(await anythingOpen())) return false;
+  await dismissDrawer();
+  return true;
+}
+
+/** Resolve page actions: Comments and Chat are in the dock; page tools are in More. */
+export async function pageAction(host: Page | Locator, name: string): Promise<Locator> {
+  const directName =
+    name === 'Files' ? /^Files(?: \(\d+\)| \d+)?$/ : name === 'Agents' ? 'Agent status' : name;
+  const page = 'page' in host ? host.page() : host;
+  const header = host
+    .locator('.page-header-actions:visible, .tmt-ui-header:visible:has(+ main .reader-status-row)')
+    .first();
+  await dismissOpen(host);
   if (name === 'Chat' || name === 'Comments') {
     const action = name === 'Chat' ? chatAction(host) : commentsAction(host);
     await action.waitFor();
@@ -93,8 +93,7 @@ export async function pageAction(host: Page | Locator, name: string): Promise<Lo
     } catch (error) {
       // A deep link such as `#t=` opens its drawer once the page has loaded, which can be after the
       // check above; dismiss that drawer and press again.
-      if (!(await anythingOpen())) throw error;
-      await dismissDrawer();
+      if (!(await dismissOpen(host))) throw error;
       await trigger.click();
     }
   }

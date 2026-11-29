@@ -1,8 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { pageAction } from '../test/page-actions.js';
 import { rgb, tokens } from './tokens.js';
 import { expectAnswered } from './question-line.js';
+import { chooseTheme } from '../test/shell-menu.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
@@ -211,7 +211,7 @@ for (const width of [1440, 390])
       await run(page, 'mount');
       await run(page, 'change', mixedSource);
       const root = page.locator('#ask-page-fixture');
-      await (await pageAction(root, theme === 'dark' ? 'Theme: Dark' : 'Theme: Light')).click();
+      await chooseTheme(root, theme === 'dark' ? 'Dark' : 'Light');
       const trigger = root.getByRole('button', { name: 'Needs you: 3', exact: true });
       await expect(trigger).toBeVisible();
       await expect(root.locator('[data-inline-reading]')).not.toHaveAttribute('data-detached');
@@ -371,7 +371,7 @@ for (const width of [1440, 390])
       await run(page, 'mount');
       await run(page, 'change', waitingPage(50, 50, 20));
       const root = page.locator('#ask-page-fixture');
-      await (await pageAction(root, theme === 'dark' ? 'Theme: Dark' : 'Theme: Light')).click();
+      await chooseTheme(root, theme === 'dark' ? 'Dark' : 'Light');
       const trigger = root.getByRole('button', { name: 'Needs you: 120', exact: true });
       await expect(trigger).toBeVisible();
       await expect(trigger.locator('.tmt-ui-count')).toHaveText('99+');

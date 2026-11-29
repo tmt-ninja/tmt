@@ -1,10 +1,10 @@
 import { anchorQuote } from '../src/thread-records.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { pageAction } from '../test/page-actions.js';
 import type { ThreadView } from '../src/thread-records.js';
 import { destination, id } from '../test/ask-fixtures.js';
 import { expectAnswered } from './question-line.js';
+import { chooseTheme } from '../test/shell-menu.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
@@ -536,12 +536,7 @@ for (const [width, theme] of [
       }));
       const remount = async (groupOptions = {}, options = {}) => {
         const surface = await mount(page, { ...groupOptions, darkPage }, options);
-        await (
-          await pageAction(
-            page.locator('#ask-page-fixture'),
-            theme === 'dark' ? 'Theme: Dark' : 'Theme: Light',
-          )
-        ).click();
+        await chooseTheme(page.locator('#ask-page-fixture'), theme === 'dark' ? 'Dark' : 'Light');
         return surface;
       };
       const group = await remount(

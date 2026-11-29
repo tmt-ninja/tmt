@@ -1,6 +1,25 @@
 import { capturePath } from './captures.js';
 import { expect, test, type Page } from '@playwright/test';
+import { openModuleNavigation } from '../test/home-list.js';
+
+/** A wide screen's module rows are in the menu the pill floats (#6997); a phone's are in its drawer,
+ * which a case opens itself. A dialog or a pick closes the floated menu, so a case opens it again. */
+const openWideMenu = async (page: Page) => {
+  if ((page.viewportSize()?.width ?? 1440) > 900) await openModuleNavigation(page);
+};
 test.use({ actionTimeout: 5000 });
+/** The list's own controls sit under the open menu's scrim, which takes presses: Escape closes the
+ * menu before a case presses one (#7026). */
+async function closeMenu(page: Page) {
+  const pill = page
+    .locator('#list-fixture')
+    .getByRole('button', { name: /^tmt · / })
+    .locator('visible=true')
+    .first();
+  if ((await pill.getAttribute('aria-expanded')) !== 'true') return;
+  await page.keyboard.press('Escape');
+  await expect(pill).toHaveAttribute('aria-expanded', 'false');
+}
 /** Automatic pins by default: only explicit pins become shortcuts, so the record starts empty. */
 async function mount(
   page: Page,
@@ -15,6 +34,7 @@ async function mount(
     },
     { size, pinned },
   );
+  await openWideMenu(page);
 }
 const record = (page: Page) =>
   page.evaluate(async () => {
@@ -27,6 +47,13 @@ const rail = (page: Page) => page.locator('#list-fixture .tmt-ui-rail-sub');
 const manageShortcuts = (page: Page) =>
   rail(page).getByRole('button', { name: 'Manage', exact: true });
 const railShortcuts = (page: Page) => rail(page).locator('a[data-id^="shortcut:"]');
+/** Where focus returns when Manage's dialog closes: Manage's command closed the menu, so the bar's
+ * pill that opens it (#7026). */
+const menuOpener = (page: Page) =>
+  page
+    .locator('#list-fixture')
+    .getByRole('button', { name: /^tmt · / })
+    .locator('visible=true');
 const selected = (page: Page) => rail(page).locator('[aria-current="page"]');
 test('shortcut read failure offers retry inside the rail', async ({ page }) => {
   await page.addInitScript(() => {
@@ -52,6 +79,7 @@ test('read-only shortcuts retain a disabled Manage control with an explanation',
     const path = '/test/page-list-browser.tsx';
     await (await import(path)).mountPageList('unmanaged', '/', 'automatic');
   });
+  await openWideMenu(page);
   const manage = manageShortcuts(page);
   await expect(manage).toBeDisabled();
   await expect(manage).toHaveAttribute('title', 'Read-only access');
@@ -88,7 +116,8 @@ for (const width of [390, 1440])
             await import(path)
           ).mountPageList(state === 'read-only' ? 'unmanaged' : 'work', '/', 'automatic');
         }, state);
-        if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
+        await openWideMenu(page);
+        if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
         if (state === 'read-only') await expect(manageShortcuts(page)).toBeDisabled();
         else await expect(rail(page).getByRole('alert')).toContainText('could not be read');
         await page.screenshot({ path: capturePath(`menu-${state}-${width}-${theme}.png`) });
@@ -103,7 +132,7 @@ for (const width of [390, 1440])
       await page.evaluate((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
-      if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
+      if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
       await expect(railShortcuts(page)).toHaveCount(0);
       await expect(rail(page)).not.toContainText('Dashboards');
       await page.screenshot({ path: capturePath(`menu-rail-empty-${width}-${theme}.png`) });
@@ -111,7 +140,8 @@ for (const width of [390, 1440])
         const path = '/test/page-list-browser.tsx';
         await (await import(path)).mountPageList('shells', '/', 'automatic');
       });
-      if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
+      await openWideMenu(page);
+      if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
       await expect(rail(page).locator('.tmt-ui-rail-sub-group > span')).toHaveText([
         'Shortcuts',
         'Dashboards',
@@ -125,6 +155,7 @@ for (const width of [390, 1440])
 test('shortcut actions live in Manage and the editor returns to its opener', async ({ page }) => {
   await mount(page);
   const opener = page.getByRole('button', { name: 'Save as shortcut', exact: true });
+  await closeMenu(page);
   await opener.click();
   const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
   await page.keyboard.press('Escape');
@@ -141,6 +172,7 @@ test('shortcut actions live in Manage and the editor returns to its opener', asy
   await expect(
     rail(page).getByRole('button', { name: 'Delete Design', exact: true, includeHidden: true }),
   ).toHaveCount(0);
+  await openWideMenu(page);
   await manageShortcuts(page).click();
   const dialog = page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
   await expect(dialog.getByRole('button', { name: 'Edit Design', exact: true })).toBeVisible();
@@ -159,14 +191,16 @@ test('shortcut actions live in Manage and the editor returns to its opener', asy
   await expect(dialog.getByRole('button', { name: 'Edit Design', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).not.toBeVisible();
-  await expect(manageShortcuts(page)).toBeFocused();
+  await expect(menuOpener(page)).toBeFocused();
 });
 test('Save current filters, edit the shortcut, retain drafts on failed storage and keep owner writes untouched', async ({
   page,
 }) => {
   await mount(page);
+  await closeMenu(page);
   await page.getByRole('button', { name: 'Filter', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Include archived', exact: true }).click();
+  await closeMenu(page);
   await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('My work');
@@ -211,10 +245,13 @@ test('Manage creates and reorders explicit shortcuts and the side menu follows i
     const path = '/test/page-list-browser.tsx';
     await (await import(path)).mountPageList('stages', '/?scope=design', 'automatic');
   });
+  await openWideMenu(page);
+  await closeMenu(page);
   await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
   const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
   await save.getByRole('textbox', { name: 'Name', exact: true }).fill('Design');
   await save.getByRole('button', { name: 'Save', exact: true }).click();
+  await openWideMenu(page);
   await manageShortcuts(page).click();
   const dialog = page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
   await expect(dialog.getByRole('button', { name: 'Design', exact: true })).toBeVisible();
@@ -251,11 +288,13 @@ test('saved shortcuts survive remount, propagate same-page changes and keep lega
   page,
 }) => {
   await mount(page);
+  await closeMenu(page);
   await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Persistent');
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await mount(page);
+  await openWideMenu(page);
   await manageShortcuts(page).click();
   const manage = page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
   await expect(manage.getByRole('button', { name: 'Persistent', exact: true })).toBeVisible();
@@ -283,6 +322,7 @@ for (const width of [390, 1440])
       ).toBeVisible();
       await page.mouse.move(width - 1, 899);
       await page.screenshot({ path: capturePath(`shortcuts-hero-${width}-${theme}.png`) });
+      await closeMenu(page);
       await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
       const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
       await save.getByRole('textbox', { name: 'Name', exact: true }).fill('Design reviews');
@@ -290,7 +330,8 @@ for (const width of [390, 1440])
       await page.mouse.move(width - 1, 899);
       await page.screenshot({ path: capturePath(`shortcuts-save-${width}-${theme}.png`) });
       await save.getByRole('button', { name: 'Save', exact: true }).click();
-      if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
+      if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
+      await openWideMenu(page);
       await manageShortcuts(page).click();
       const manage = page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
       await manage.getByRole('button', { name: 'Design reviews', exact: true }).click();
@@ -307,16 +348,17 @@ for (const width of [390, 1440])
       );
       await manage.getByRole('button', { name: 'Back to shortcuts' }).click();
       await manage.getByRole('button', { name: 'Done', exact: true }).click();
-      if (width === 390)
-        await expect(page.getByRole('button', { name: 'Open navigation' })).toBeFocused();
-      else await expect(manageShortcuts(page)).toBeFocused();
+      if (width === 390) await expect(page.getByRole('button', { name: /^tmt · / })).toBeFocused();
+      else await expect(menuOpener(page)).toBeFocused();
     });
   }
 
 test('Clear filters also clears manual state and include archived', async ({ page }) => {
   await mount(page);
+  await closeMenu(page);
   await page.getByRole('button', { name: 'Filter', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'To do', exact: true }).click();
+  await closeMenu(page);
   await page.getByRole('button', { name: 'Filter', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Include archived', exact: true }).click();
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
@@ -329,6 +371,7 @@ test('another tab receives storage updates; a separate browser profile has no sa
   browser,
 }) => {
   await mount(page);
+  await openWideMenu(page);
   await manageShortcuts(page).click();
   const peer = await page.context().newPage();
   await peer.goto('/');
@@ -376,6 +419,7 @@ test('sticky chrome never transfers shortcut focus into New page', async ({ page
 
 test('an external deletion does not remount an active Edit draft', async ({ page }) => {
   await mount(page);
+  await closeMenu(page);
   await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
   let dialog = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Original');
@@ -415,6 +459,8 @@ test('Save records the displayed default view when a linked project is gone', as
     const path = '/test/page-list-browser.tsx';
     await (await import(path)).mountPageList('stages', '/?scope=gone', 'automatic');
   });
+  await openWideMenu(page);
+  await closeMenu(page);
   await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
   // The shortcut preview, stored conditions and list agree on the default view.
@@ -477,6 +523,7 @@ test('a failed migration write leaves it to retry on the next load', async ({ pa
     const path = '/test/page-list-browser.tsx';
     await (await import(path)).mountPageList('stages', '/', ['ops']);
   });
+  await openWideMenu(page);
   await expect(rail(page).locator('a[data-id="all"]')).toBeVisible();
   await expect(railShortcuts(page)).toHaveCount(0);
   expect(await record(page)).toBeNull();
@@ -502,6 +549,7 @@ test('no shortcut record is read or written before the space is defined', async 
     const path = '/test/page-list-browser.tsx';
     await (await import(path)).mountPageList('stages', '/', ['design'], false);
   });
+  await openWideMenu(page);
   await expect(page.getByRole('button', { name: 'Save as shortcut', exact: true })).toBeVisible();
   expect(
     await page.evaluate(
@@ -515,6 +563,7 @@ test('no shortcut record is read or written before the space is defined', async 
 
 test('Manage uses shared field labels and multi-select page-state chips', async ({ page }) => {
   await mount(page);
+  await openWideMenu(page);
   await manageShortcuts(page).click();
   const dialog = page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
   await dialog.getByRole('button', { name: 'New shortcut', exact: true }).click();
@@ -555,6 +604,7 @@ test('the side menu lists the shortcuts, selects exactly one row and opens the l
   await expect(rail(page).getByRole('button', { name: 'New shortcut', exact: true })).toHaveCount(
     0,
   );
+  await closeMenu(page);
   await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
   const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
   await save.getByRole('textbox', { name: 'Name', exact: true }).fill('Mine');
@@ -573,150 +623,45 @@ test('the side menu lists the shortcuts, selects exactly one row and opens the l
   await expect(selected(page)).toHaveCount(1);
   await expect(railShortcuts(page)).toHaveAttribute('aria-current', 'page');
   // All pages opens the plain list and is the one selected row.
+  await openWideMenu(page);
   await rail(page).locator('a[data-id="all"]').click();
   await expect(page).not.toHaveURL(/shortcut=/);
   await expect(selected(page)).toHaveCount(1);
   await expect(selected(page)).toHaveAttribute('data-id', 'all');
   await expect(page.locator('#list-fixture .tmt-ui-topbar-title-current')).toHaveText('List');
   // The shortcut row opens the list with it.
+  await openWideMenu(page);
   await railShortcuts(page).click();
   await expect(page).toHaveURL(/shortcut=/);
   await expect(railShortcuts(page)).toHaveAttribute('aria-current', 'page');
   // From settings, the group's Manage opens the list first, then its dialog.
+  await openWideMenu(page);
   await rail(page).locator('a[data-id="colab-settings"]').click();
   await expect(selected(page)).toHaveAttribute('data-id', 'colab-settings');
   await expect(selected(page)).toHaveCount(1);
+  await openWideMenu(page);
   await rail(page).getByRole('button', { name: 'Manage', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Manage shortcuts', exact: true })).toBeVisible();
   await expect(selected(page)).toHaveAttribute('data-id', 'all');
 });
 
-// #6833: with the side menu collapsed, the bar's Go to carries Colab's own rows, the ones the rail
-// draws in its order (All pages, Templates, the saved shortcuts with Manage, Colab settings), and
-// each does what its rail row does.
-test("a collapsed side menu's Go to carries Colab's own rows and each one acts", async ({
-  page,
-}) => {
-  await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await mount(page);
-  // A new page's pointer may rest on the rail's edge zone (Linux); read the page with it over it.
-  await page.mouse.move(720, 450);
-  await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
-  const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
-  await save.getByRole('textbox', { name: 'Name', exact: true }).fill('Mine');
-  await save.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.locator('#list-fixture .tmt-ui-shell')).toHaveAttribute(
-    'data-rail',
-    'collapsed',
-  );
-  await expect(rail(page).locator('.tmt-ui-module-menu-label')).toHaveText([
-    'All pages',
-    'Templates',
-    'Mine',
-    'Colab settings',
-  ]);
-  const places = await page
-    .locator('#list-fixture a.tmt-ui-rail-item .tmt-ui-rail-label')
-    .allTextContents();
-  const goTo = page
-    .locator('#list-fixture .tmt-ui-topbar')
-    .getByRole('button', { name: 'Go to', exact: true });
-  const menu = page.getByRole('menu', { name: 'Go to' });
-  await goTo.click();
-  await expect(menu.getByRole('menuitem')).toHaveText([
-    ...places,
-    'All pages',
-    'Templates',
-    'Mine',
-    'Manage',
-    'Colab settings',
-  ]);
-  await expect(menu.locator('.tmt-ui-menu-heading')).toHaveText(['Colab', 'Shortcuts']);
-  const choose = async (name: string) => {
-    if (!(await menu.isVisible())) await goTo.click();
-    await menu.getByRole('menuitem', { name, exact: true }).click();
-    await expect(menu).toBeHidden();
-  };
-  await choose('Templates');
-  await expect(page).toHaveURL(/#\/templates/);
-  await expect(selected(page)).toHaveAttribute('data-id', 'templates');
-  await choose('Colab settings');
-  await expect(page).toHaveURL(/#\/settings/);
-  await expect(selected(page)).toHaveAttribute('data-id', 'colab-settings');
-  await choose('Mine');
-  await expect(page).toHaveURL(/shortcut=/);
-  await expect(railShortcuts(page)).toHaveAttribute('aria-current', 'page');
-  await choose('All pages');
-  await expect(page).not.toHaveURL(/shortcut=/);
-  await expect(selected(page)).toHaveAttribute('data-id', 'all');
-  await choose('Manage');
-  await expect(page.getByRole('dialog', { name: 'Manage shortcuts', exact: true })).toBeVisible();
-});
-
-// #6843's Work List: there, collapsed, Go to still carries the Colab group, and All pages leads back
-// to the list from elsewhere.
-test("on Work List a collapsed side menu's Go to carries the Colab group", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
-  await page.evaluate(async () => {
-    const path = '/test/page-list-browser.tsx';
-    await (await import(path)).mountPageList('stages', '/work/list', ['design']);
-  });
-  await page.mouse.move(720, 450);
-  await expect(page).toHaveURL(/#\/work\/list/);
-  const goTo = page
-    .locator('#list-fixture .tmt-ui-topbar')
-    .getByRole('button', { name: 'Go to', exact: true });
-  const menu = page.getByRole('menu', { name: 'Go to' });
-  const places = await page
-    .locator('#list-fixture a.tmt-ui-rail-item .tmt-ui-rail-label')
-    .allTextContents();
-  await goTo.click();
-  await expect(menu.locator('.tmt-ui-menu-heading')).toHaveText(['Colab', 'Shortcuts']);
-  await expect(menu.getByRole('menuitem')).toHaveText([
-    ...places,
-    'All pages',
-    'Templates',
-    'design',
-    'Manage',
-    'Colab settings',
-  ]);
-  await menu.getByRole('menuitem', { name: 'Templates', exact: true }).click();
-  await expect(page).toHaveURL(/#\/templates/);
-  await goTo.click();
-  await menu.getByRole('menuitem', { name: 'All pages', exact: true }).click();
-  await expect(page).toHaveURL(/#\/work\/list/);
-  await expect(selected(page)).toHaveAttribute('data-id', 'all');
-});
-
-// With many saved shortcuts the Go to popover stays inside the window and scrolls inside, at 1440
-// and at the narrowest width the side menu collapses at; its last row is still reached and acts.
-for (const width of [1440, 901])
-  test(`a collapsed side menu's Go to stays inside the window with 20 shortcuts at ${width}`, async ({
-    page,
-  }) => {
-    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
+// With many saved shortcuts the menu stays inside the window and scrolls inside, wide and on a
+// phone (#7026); its last row is still reached and acts.
+for (const width of [1440, 901, 390])
+  test(`the menu stays inside the window with 20 shortcuts at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 });
     const names = Array.from({ length: 20 }, (_, n) => `Project ${String(n + 1).padStart(2, '0')}`);
     await mount(page, 'stages', names);
-    await page.mouse.move(width / 2, 350);
+    await openModuleNavigation(page);
     await expect(railShortcuts(page)).toHaveCount(20);
-    await page
-      .locator('#list-fixture .tmt-ui-topbar')
-      .getByRole('button', { name: 'Go to', exact: true })
-      .click();
-    const menu = page.getByRole('menu', { name: 'Go to' });
-    await expect(menu.getByRole('menuitem', { name: 'Project 20', exact: true })).toBeAttached();
-    const surface = menu.locator('xpath=..');
+    const surface = page.locator('#list-fixture nav.tmt-ui-rail');
     const box = (await surface.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(700);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     expect(await surface.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
-    const last = menu.getByRole('menuitem', { name: 'Colab settings', exact: true });
+    const last = rail(page).getByRole('link', { name: 'Colab settings', exact: true });
     await last.scrollIntoViewIfNeeded();
     await last.click();
     await expect(selected(page)).toHaveAttribute('data-id', 'colab-settings');
@@ -739,6 +684,7 @@ test('sidebar shortcut exposes honest counts; its commands live in Manage withou
   await expect(link.locator('.tmt-ui-attention-dot')).toHaveAttribute('aria-hidden', 'true');
   await link.hover();
   await expect(link.locator('..').getByRole('button', { includeHidden: true })).toHaveCount(0);
+  await openWideMenu(page);
   await manageShortcuts(page).click();
   const manage = page.getByRole('dialog', { name: 'Manage shortcuts' });
   await expect(manage.getByRole('button', { name: 'Edit All work' })).toBeVisible();
@@ -768,6 +714,7 @@ test('Manage edit, delete and keyboard reorder keep shortcut identity and focus'
     .first()
     .click();
   await expect(page).toHaveURL(/#\/pages\//);
+  await openWideMenu(page);
   await manageShortcuts(page).click();
   const manage = page.getByRole('dialog', { name: 'Manage shortcuts' });
   await manage.getByRole('button', { name: 'Edit Third' }).click();
@@ -799,7 +746,7 @@ test('Manage edit, delete and keyboard reorder keep shortcut identity and focus'
   await expect(manage.getByText('No shortcuts yet.')).toBeVisible();
   await expect(manage.getByRole('button', { name: 'New shortcut' })).toBeFocused();
   await manage.getByRole('button', { name: 'Done', exact: true }).click();
-  await expect(manageShortcuts(page)).toBeFocused();
+  await expect(menuOpener(page)).toBeFocused();
 });
 
 test('a failed Manage delete keeps the shortcut and reports the failure', async ({ page }) => {
@@ -810,6 +757,7 @@ test('a failed Manage delete keeps the shortcut and reports the failure', async 
     const { pageListSpace } = await import('/test/page-list-browser.tsx' as string);
     new ShortcutStore(pageListSpace).save({ name: 'Keep me', search: {} });
   });
+  await openWideMenu(page);
   await manageShortcuts(page).click();
   const manage = page.getByRole('dialog', { name: 'Manage shortcuts' });
   await page.evaluate(() => {
@@ -836,6 +784,7 @@ test('unknown sidebar counts appear only after the required summaries arrive', a
     const { pageListSpace } = await import(fixturePath);
     new ShortcutStore(pageListSpace).save({ name: 'Working', search: { stage: 'in-progress' } });
   });
+  await openWideMenu(page);
   const row = railShortcuts(page).filter({ hasText: 'Working' });
   await expect(row).toBeVisible();
   await expect(row.locator('.tmt-ui-shell-count')).toHaveCount(0);
@@ -855,6 +804,7 @@ test('Manage drag persists a move to the target index', async ({ page }) => {
     for (const name of ['First', 'Second', 'Third']) store.save({ name, search: {} });
   });
   await expect(railShortcuts(page)).toHaveCount(3);
+  await openWideMenu(page);
   await manageShortcuts(page).click();
   const manage = page.getByRole('dialog', { name: 'Manage shortcuts' });
   const row = (name: string) =>
@@ -895,7 +845,7 @@ for (const width of [390, 1440])
         store.save({ name: 'PM', search: { project: ['pm'] } });
         store.save({ name: 'Blog', search: { project: ['blog'] } });
       });
-      if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
+      if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
       const row = railShortcuts(page).filter({ hasText: 'All work' });
       await expect(row).toBeVisible();
       await page.screenshot({ path: capturePath(`menu-rail-${width}-${theme}.png`) });
@@ -904,6 +854,7 @@ for (const width of [390, 1440])
       await row.focus();
       await expect(row).toBeFocused();
       await page.screenshot({ path: info.outputPath('focus.png') });
+      await openWideMenu(page);
       await manageShortcuts(page).click();
       const manage = page.getByRole('dialog', { name: 'Manage shortcuts' });
       await expect(manage).toHaveCSS('width', width === 390 ? '358px' : '512px');
@@ -919,14 +870,16 @@ for (const width of [390, 1440])
       ]);
       await page.screenshot({ path: info.outputPath('reordered.png') });
       await manage.getByRole('button', { name: 'Done', exact: true }).click();
-      if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
+      if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
+      await openWideMenu(page);
       await railShortcuts(page).filter({ hasText: 'Spec' }).click();
-      if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
+      if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
       await expect(railShortcuts(page).filter({ hasText: 'Spec' })).toHaveAttribute(
         'aria-current',
         'page',
       );
       await page.screenshot({ path: info.outputPath('selected.png') });
+      await openWideMenu(page);
       await manageShortcuts(page).click();
       await manage.getByRole('button', { name: 'Edit All work' }).click();
       await expect(manage.getByRole('textbox', { name: 'Name' })).toHaveValue('All work');
@@ -941,6 +894,7 @@ test('shortcut save action and preview follow the page-list mock', async ({ page
   await expect(save.locator('svg.lucide-bookmark')).toBeVisible();
   await expect(hero.getByRole('button', { name: 'Manage shortcuts', exact: true })).toHaveCount(0);
   await expect(rail(page).getByRole('button', { name: 'Manage', exact: true })).toBeVisible();
+  await closeMenu(page);
   await save.click();
   const dialog = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
   await expect(dialog).toHaveCSS('width', '400px');
@@ -958,10 +912,12 @@ test('Manage shortcut rows, project and Also chips, and preview follow the mock'
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mount(page);
+  await closeMenu(page);
   await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
   const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
   await save.getByRole('textbox', { name: 'Name', exact: true }).fill('My filter');
   await save.getByRole('button', { name: 'Save', exact: true }).click();
+  await openWideMenu(page);
   await manageShortcuts(page).click();
   const dialog = page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
   await expect(dialog).toHaveCSS('width', '512px');
@@ -1024,6 +980,7 @@ for (const width of [390, 1440])
           width,
         );
       }
+      await closeMenu(page);
       await filter.click();
       await page.getByRole('menuitemcheckbox', { name: 'To do', exact: true }).click();
       await filter.click();
@@ -1068,11 +1025,13 @@ for (const theme of ['light', 'dark'] as const)
     await page.setViewportSize({ width: 390, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
     await mount(page);
+    await closeMenu(page);
     await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
     const save = page.getByRole('dialog', { name: 'Save as shortcut' });
     await save.getByRole('textbox', { name: 'Name' }).fill('My shortcut');
     await save.getByRole('button', { name: 'Save', exact: true }).click();
-    await page.getByRole('button', { name: 'Open navigation' }).click();
+    await page.getByRole('button', { name: /^tmt · / }).click();
+    await openWideMenu(page);
     await manageShortcuts(page).click();
     const dialog = page.getByRole('dialog', { name: 'Manage shortcuts' });
     await expect(dialog.getByRole('button', { name: 'My shortcut', exact: true })).toBeVisible();
@@ -1095,6 +1054,7 @@ for (const width of [390, 1440])
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
       await mount(page);
+      await closeMenu(page);
       await page.getByRole('button', { name: 'Filter', exact: true }).click();
       await expect(
         page.getByRole('menuitemcheckbox', { name: 'To do', exact: true }),
@@ -1110,12 +1070,14 @@ for (const width of [390, 1440])
       ).toBeVisible();
       await page.screenshot({ path: info.outputPath('filter-open.png') });
       await page.keyboard.press('Escape');
-      if (width === 390) await page.getByRole('button', { name: 'Open navigation' }).click();
+      if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
+      await openWideMenu(page);
       await manageShortcuts(page).click();
       const manage = page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
       await expect(manage.getByText('No shortcuts yet.')).toBeVisible();
       await page.screenshot({ path: capturePath(`menu-empty-${width}-${theme}.png`) });
       await manage.getByRole('button', { name: 'Done', exact: true }).click();
+      await closeMenu(page);
       await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
       const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
       await save.getByRole('textbox', { name: 'Name' }).fill('Retained draft');

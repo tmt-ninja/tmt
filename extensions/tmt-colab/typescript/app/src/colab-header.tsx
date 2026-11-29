@@ -9,13 +9,7 @@ import {
   type Ref,
   type RefCallback,
 } from 'react';
-import {
-  BrowserHeader,
-  BrowserMenu,
-  BrowserTopBar,
-  useShellBar,
-  useShellTools,
-} from '@tmt/browser-ui/react';
+import { BrowserHeader, BrowserMenu, BrowserTopBar, useShellBar } from '@tmt/browser-ui/react';
 import { createPortal } from 'react-dom';
 import { text } from './strings.js';
 import './colab-header.css';
@@ -189,7 +183,6 @@ export function ColabHeader({
       ? undefined
       : text.brandIdentity(deviceName ? `local · ${deviceName}` : 'local');
   const bar = useShellBar();
-  const tools = useShellTools();
   const shared = useContext(SharedTopBar) && bar !== null;
   if (embedded)
     return (
@@ -198,9 +191,6 @@ export function ColabHeader({
         {status}
       </header>
     );
-  // In the shell the rail names the module and the search and the presence chip sit in the bar's
-  // own cluster; the header keeps the page's title, status and actions.
-  const clustered = !shared && bar !== null && tools !== null;
   useLayoutEffect(() => {
     if (!shared) return;
     assign(barRef, bar);
@@ -249,7 +239,7 @@ export function ColabHeader({
       actions={
         shared || brandOnly ? undefined : (
           <>
-            {!clustered && !reader && <QuickSwitcherControl />}
+            {!reader && <QuickSwitcherControl />}
             {reader && <ReaderTheme />}
             {actions}
             {remoteMenu && !reader && (
@@ -261,9 +251,9 @@ export function ColabHeader({
         )
       }
       status={
-        shared ? undefined : (!clustered && chip) || status !== undefined ? (
+        shared ? undefined : chip || status !== undefined ? (
           <>
-            {!clustered && chip}
+            {chip}
             {status}
           </>
         ) : undefined
@@ -335,13 +325,7 @@ export function ColabHeader({
         actions={actions}
       />
     );
-  return (
-    <>
-      {createPortal(header, bar)}
-      {tools && createPortal(<QuickSwitcherControl />, tools.search)}
-      {tools && chip && createPortal(chip, tools.chip)}
-    </>
-  );
+  return createPortal(header, bar);
 }
 
 /** A crumb before the title, with its own separator after it. */

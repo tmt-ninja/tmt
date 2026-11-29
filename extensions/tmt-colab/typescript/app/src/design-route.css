@@ -144,17 +144,10 @@
   .tmt-ui-topbar:has(.design-header-title) .tmt-ui-topbar-controls {
     display: contents;
   }
-  .tmt-ui-topbar:has(.design-header-title) .tmt-ui-topbar-common {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  /* One row on a phone: the actions sit beside the common controls, and New design system shows
-   * only its icon (its label stays the accessible name). */
-  .tmt-ui-topbar:has(.design-header-title) {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
+  /* One row on a phone: the actions sit beside the title, and New design system shows only its
+   * icon (its label stays the accessible name). */
   .tmt-ui-topbar:has(.design-header-title) .tmt-ui-topbar-actions {
-    grid-column: 3;
+    grid-column: 2;
     grid-row: 1;
   }
   /* A selected system adds Open in Colab and Publish, which do not fit beside the title on a

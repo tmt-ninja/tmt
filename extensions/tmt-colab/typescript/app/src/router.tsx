@@ -194,7 +194,6 @@ import { SessionLimitError } from './session-limit-error.js';
 import { SessionLimitBody } from './session-limit.js';
 import { ExportPanel } from './export-panel.js';
 import { BrowserDrawer, BrowserPanel } from '@tmt/browser-ui/react';
-import { useRailCollapsed } from './use-rail.js';
 import { AgentStatusPanel } from './agent-status-panel.js';
 import { AgentPresentation, useAgentPresentation } from './agent-directory.js';
 import { ChatPanel } from './chat-panel.js';
@@ -1918,14 +1917,14 @@ function OpenPage({
   const toolbar = useRef<HTMLElement>(null);
   const [workBandSize, setWorkBandSize] = useState(0);
   const [barLabels, setBarLabels] = useState<readonly string[]>([]);
-  // The shell's side menu, collapsed: the bar leads with the way back and the outline becomes a
-  // strip, only for the route's own page, not one hosted in a panel or Design (#6833).
-  const mountedShell = useContext(ShellHostSlot)?.main.closest('.tmt-ui-shell');
-  const railCollapsed = useRailCollapsed(mountedShell ?? undefined) && !embedded;
   const [addingSubpage, setAddingSubpage] = useState(false);
   // A phone viewer's sub-pages, opened from the page menu (#6652).
   const [viewerSheet, setViewerSheet] = useState(false);
   const compactBar = useMedia('(max-width: 900px)');
+  // A wide screen's menu floats over the page (#6833, #7026): the bar leads with the way back and
+  // the outline becomes a strip, only for the route's own page, not one hosted in a panel or Design.
+  const railCollapsed = !compactBar && !embedded;
+  const mountedShell = useContext(ShellHostSlot)?.main.closest('.tmt-ui-shell');
   const uiTheme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const [manualStateOpen, setManualStateOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -3061,19 +3060,19 @@ function OpenPage({
       },
     };
   }, []);
-  const [htmlGutter, setHtmlGutter] = useState(false);
-  // The collapsed side menu's outline strip needs only its own 40px of gutter (#6833).
+  // An HTML page's outline is the strip when its 40px fits beside the intact reading column
+  // (#6833), else the compact menu under its bar button. A column of its own beside the page is
+  // never reached since #7026: a wide full page always has the strip's room first, Design pages
+  // draw no HTML outline, and the shell panel and phones are too narrow for the column.
   const [htmlStripGutter, setHtmlStripGutter] = useState(false);
   useEffect(() => {
     const node = host.current;
     if (!node) return;
     const markerLane = 28;
     const authorColumn = 1280;
-    const outlineAndGap = 228;
     const strip = 40;
     const measure = () => {
       const gutter = (node.clientWidth - markerLane - authorColumn) / 2;
-      setHtmlGutter(view.layout === 'column' && gutter >= outlineAndGap);
       setHtmlStripGutter(view.layout === 'column' && gutter >= strip);
     };
     const observer = new ResizeObserver(measure);
@@ -4200,12 +4199,12 @@ function OpenPage({
               ref={htmlOutline}
               className="html-outline"
               data-theme={pageScheme}
-              data-compact={(!htmlGutter && !(railCollapsed && htmlStripGutter)) || undefined}
+              data-compact={!(railCollapsed && htmlStripGutter) || undefined}
             >
               <PageOutline
                 headings={htmlHeadings}
                 locate={locateHtmlHeading}
-                compact={!htmlGutter}
+                compact
                 sections={htmlSections}
                 collapsedRail={railCollapsed && htmlStripGutter}
                 waiting={waitingQuestions.size}

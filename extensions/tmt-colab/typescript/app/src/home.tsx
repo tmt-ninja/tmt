@@ -1277,6 +1277,8 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
             setShortcutDialog(undefined);
             if (shortcutFromMenu.current) {
               requestAnimationFrame(() => {
+                // Manage where the menu still shows it, else the bar's pill that opens the menu
+                // (#7026).
                 const opener = [
                   ...document.querySelectorAll<HTMLElement>(
                     '.tmt-ui-rail-group-text-action, .tmt-ui-shell-open',
@@ -1286,7 +1288,11 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
               });
             }
           }}
-          focusFallback={() => document.querySelector<HTMLElement>('.tmt-ui-shell-open')}
+          focusFallback={() =>
+            [...document.querySelectorAll<HTMLElement>('.tmt-ui-shell-open')].find(
+              (node) => node.getClientRects().length > 0,
+            ) ?? null
+          }
           onDeleted={(id) => {
             if (search.shortcut === id) void navigate({ search: {}, replace: true });
           }}

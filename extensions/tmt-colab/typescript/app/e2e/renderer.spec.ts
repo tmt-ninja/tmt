@@ -9,6 +9,7 @@ import type { Page } from '@playwright/test';
 import { rgb, tokens } from './tokens.js';
 import { readFrameStyle } from './frame-style.js';
 import { servePageRuntime } from './page-runtime.js';
+import { chooseTheme } from '../test/shell-menu.js';
 
 let capture: Server;
 let origin: string;
@@ -148,7 +149,7 @@ test('space home opens a local page, scripts run, source stays in trusted chrome
   await expect(page.getByRole('textbox')).toHaveAttribute('readonly', '');
   await page.screenshot({ path: '/tmp/1187-page-light.png', fullPage: true });
   const renderId = await page.locator('iframe').getAttribute('data-render-id');
-  await (await pageAction(page, 'Theme: Dark')).click();
+  await chooseTheme(page, 'Dark');
   await expect(frame.getByRole('button', { name: 'Try the page: 1' })).toBeVisible();
   await expect(page.locator('iframe')).toHaveAttribute('data-render-id', renderId!);
   // Wait for the child compositor to paint after the parent theme update.

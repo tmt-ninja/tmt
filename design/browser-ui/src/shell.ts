@@ -7,11 +7,14 @@ import {
 } from './shell-menu-interactions.js';
 import { countText } from './static.js';
 import { keyTurn } from './trusted-activation.js';
-import { createShellTopBar, type ShellCommonControls, type ShellTopBar } from './topbar.js';
-import { mountBrowserMenu, type BrowserMenuHostItem } from './menu-host.js';
-import { railCollapsed, setRailCollapsed, subscribeRail } from './rail-state.js';
+import {
+  createShellTopBar,
+  type ShellCommonControls,
+  type ShellRemoteStatus,
+  type ShellTopBar,
+} from './topbar.js';
+import { applyTheme, setStoredTheme, type ThemeChoice } from './theme.js';
 export type { ShellCommonControls, ShellRemoteStatus, ShellTopBar } from './topbar.js';
-export { railCollapsed, railStorageKey, setRailCollapsed, subscribeRail } from './rail-state.js';
 
 /**
  * The one TMT web shell (#3937, Colab page c5ccd17a): a full-width global rail,
@@ -149,7 +152,8 @@ export interface ShellMenu {
   settings?: ShellMenuItem;
 }
 export interface ShellView {
-  rail: { main: ShellItem[]; bottom: ShellItem[] };
+  /** `paired`: this browser reads the owner's composed answer, so the menu shows it paired. */
+  rail: { main: ShellItem[]; bottom: ShellItem[]; paired?: boolean };
   menu?: ShellMenu;
 }
 export interface ShellPlace {
@@ -371,7 +375,7 @@ export function shellRail(
       current: settings,
     },
   ];
-  return { main, bottom };
+  return { main, bottom, paired: answer !== undefined };
 }
 
 /** A described module's own menu: entries in order, grouped, then its settings pages. */
@@ -439,12 +443,6 @@ function attention(document: Document): HTMLElement {
   return dot;
 }
 
-/** The bar's right-hand cluster: a module fills `search` and `chip`; an empty slot takes no room. */
-export interface ShellTools {
-  readonly search: HTMLElement;
-  readonly chip: HTMLElement;
-}
-
 /** Explicit nested layer host; omitted for the product's viewport and browser top layer. */
 export interface ShellLayerHost {
   root: HTMLElement;
@@ -452,7 +450,6 @@ export interface ShellLayerHost {
 }
 
 export interface ShellControls {
-  readonly tools: ShellTools;
   /** Root-only common bindings; route modules never receive this method. */
   setCommonControls(options: ShellCommonControls | undefined): void;
   /** True while common controls are installed and the shell is not disposed. */
@@ -462,7 +459,7 @@ export interface ShellControls {
   clearTopBar(): void;
   update(view: ShellView): void;
   /** The drawn module menu's geometry; undefined when there is nothing new to keep: none is drawn,
-   * the rail is hidden (a closed phone drawer), or the rows are the ones measured last (an update
+   * the menu is closed, or the rows are the ones measured last (an update
    * that kept every element only changed text and attributes, never a one-line row's height). */
   menuGeometry(): ShellMenuGeometry | undefined;
   dispose(): void;
@@ -486,14 +483,21 @@ export function visibleCurrent(menu: ShellMenu | undefined): ShellMenuItem | und
 }
 
 let branchIds = 0;
+let menuIds = 0;
+/** The menu's theme choices, in the order the control shows them. */
+const THEME_CHOICES: readonly { key: ThemeChoice; label: string }[] = [
+  { key: 'light', label: 'Light' },
+  { key: 'system', label: 'Auto' },
+  { key: 'dark', label: 'Dark' },
+];
 
 /**
- * Render the rail and module menu into `root`, the `.tmt-ui-shell` element that holds
- * `.tmt-ui-shell-content` with the host's `.tmt-ui-shell-bar` (its one header) and
- * `.tmt-ui-shell-main`. On wide screens the TMT mark and the bar form one header row
- * (TMT, then the host's `<module> / <page>`), over the rail, the module menu column and the main
- * area; phones show the same nested tree inside the navigation drawer. `select` may take over a plain click
- * on an item (an SPA route or Colab's search); it returns true when it handled the click.
+ * Render the navigation into `root`, the `.tmt-ui-shell` element that holds `.tmt-ui-shell-content`
+ * with the host's `.tmt-ui-shell-bar` (its one header) and `.tmt-ui-shell-main` (#7026). The bar
+ * starts with the `tmt · <module>` pill; it opens the whole menu (search, Home, the modules with the
+ * current one's pages nested under it, then TMT settings, the theme and this browser's pairing)
+ * over the page, which never moves. A phone's menu fills the window. `select` may take over a plain
+ * click on an item (an SPA route or Colab's search); it returns true when it handled the click.
  */
 export function mountShell(
   root: HTMLElement,
@@ -503,37 +507,44 @@ export function mountShell(
 ): ShellControls {
   const document = root.ownerDocument;
   root.classList.add('tmt-ui-shell');
+  let latest = view;
+  // The one way to the menu at every width (#7026): the bar's first item, `tmt · <module> ▾`, with a
+  // dot while this browser is paired. Its name is its text; a phone shows the module alone.
   const open = document.createElement('button');
   open.type = 'button';
   open.className = 'tmt-ui-shell-open';
-  open.setAttribute('aria-label', 'Open navigation');
   open.setAttribute('aria-expanded', 'false');
-  open.append(icon(document, 'menu'));
-  // The rail's head: the TMT mark and wordmark. It is the one place the brand sits; pages carry
-  // no breadcrumb.
+  const openMark = document.createElement('span');
+  openMark.className = 'tmt-ui-shell-open-mark';
+  openMark.setAttribute('aria-hidden', 'true');
+  openMark.innerHTML = brandMarkSvg({ size: 24 });
+  const openWord = document.createElement('span');
+  openWord.className = 'tmt-ui-shell-open-word';
+  openWord.textContent = 'tmt · ';
+  const openModule = document.createElement('span');
+  openModule.className = 'tmt-ui-shell-open-module';
+  const openDot = document.createElement('span');
+  openDot.className = 'tmt-ui-shell-open-dot';
+  open.append(openMark, openWord, openModule, icon(document, 'chevron-down'), openDot);
+  // The menu's head: the TMT mark and wordmark, and its close button.
   const brand = document.createElement('div');
   brand.className = 'tmt-ui-shell-brand';
-  brand.innerHTML = brandMarkSvg({ size: 32 });
-  const text = document.createElement('span');
-  text.className = 'tmt-ui-shell-brand-text';
+  brand.innerHTML = brandMarkSvg({ size: 28 });
   const word = document.createElement('span');
   word.className = 'tmt-ui-shell-brand-word';
   word.textContent = 'tmt';
-  const sub = document.createElement('span');
-  sub.className = 'tmt-ui-shell-brand-sub';
-  sub.textContent = 'terminal team';
-  text.append(word, sub);
-  // The wide screen's side menu collapses from its head (#6833); a phone keeps its drawer.
-  const apple = /Mac|iPhone|iPad|iPod/.test(document.defaultView!.navigator.platform);
-  const keys = apple ? 'Meta+Backslash' : 'Control+Backslash';
-  const collapse = document.createElement('button');
-  collapse.type = 'button';
-  collapse.className = 'tmt-ui-rail-collapse';
-  collapse.setAttribute('aria-keyshortcuts', keys);
-  brand.append(text, collapse);
+  const shut = document.createElement('button');
+  shut.type = 'button';
+  shut.className = 'tmt-ui-shell-close';
+  shut.setAttribute('aria-label', 'Close menu');
+  shut.title = 'Close menu';
+  shut.append(icon(document, 'panel-left-close'));
+  brand.append(word, shut);
   const rail = document.createElement('nav');
   rail.className = 'tmt-ui-rail';
+  rail.id = `tmt-ui-shell-menu-${++menuIds}`;
   rail.setAttribute('aria-label', 'TMT');
+  open.setAttribute('aria-controls', rail.id);
   const syncRailScroll = () => rail.toggleAttribute('data-scrolled', rail.scrollTop > 0);
   rail.addEventListener('scroll', syncRailScroll, { passive: true });
   const menu = document.createElement('nav');
@@ -542,248 +553,130 @@ export function mountShell(
   const bar = root.querySelector<HTMLElement>(
     ':scope > .tmt-ui-shell-content > .tmt-ui-shell-bar',
   )!;
-  const shellContent = bar.parentElement!;
   const railSearch = document.createElement('div');
   railSearch.className = 'tmt-ui-rail-search-section';
-  // While the side menu is collapsed, the bar's controls reach the rail's places (#6833).
-  const goTo = document.createElement('span');
-  goTo.className = 'tmt-ui-shell-goto';
-  const topBar = createShellTopBar(root, bar, open, railSearch, layerHost, goTo);
-  bar.after(menu);
-  // The cluster is the bar's second layer: it sits over the bar's right end and tells the host
-  // header how much room to leave (`--tmt-ui-shell-tools-width`). A React shell draws the element
-  // itself, so its modules can portal into the slots on their first render.
-  const slotOf = (parent: HTMLElement, name: 'search' | 'chip') => {
-    const existing = parent.querySelector<HTMLElement>(`:scope > .tmt-ui-shell-tools-${name}`);
-    if (existing) return existing;
-    const created = document.createElement('div');
-    created.className = `tmt-ui-shell-tools-${name}`;
-    parent.append(created);
-    return created;
+  // The menu's foot: TMT settings (the bottom list render draws), the theme and the pairing line.
+  const foot = document.createElement('div');
+  foot.className = 'tmt-ui-rail-foot';
+  const scope = layerHost?.root;
+  const themeRoot = scope ?? document.documentElement;
+  const themes = document.createElement('div');
+  themes.className = 'tmt-ui-rail-theme';
+  themes.setAttribute('role', 'group');
+  themes.setAttribute('aria-label', 'Theme');
+  const choice = (): ThemeChoice => {
+    const explicit = themeRoot.getAttribute('data-theme');
+    return explicit === 'light' || explicit === 'dark' ? explicit : 'system';
   };
-  const drawn = root.querySelector<HTMLElement>(
-    ':scope > .tmt-ui-shell-content > .tmt-ui-shell-tools',
+  const themeButtons = THEME_CHOICES.map(({ key, label }) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.choice = key;
+    button.textContent = label;
+    button.onclick = () => {
+      if (scope) applyTheme(key, scope);
+      else setStoredTheme(key, document.documentElement);
+      syncTheme();
+    };
+    return button;
+  });
+  const syncTheme = () => {
+    const current = choice();
+    for (const button of themeButtons)
+      button.setAttribute('aria-pressed', String(button.dataset.choice === current));
+  };
+  themes.append(...themeButtons);
+  syncTheme();
+  const observeTheme = new MutationObserver(syncTheme);
+  observeTheme.observe(themeRoot, { attributes: true, attributeFilter: ['data-theme'] });
+  // This browser's pairing: the owner's answer reached it, or Remote confirmed its live sessions,
+  // which it adds once the root installs its controls. It opens Remote.
+  const pairing = document.createElement('a');
+  pairing.className = 'tmt-ui-rail-pairing';
+  const pairingDot = document.createElement('span');
+  pairingDot.className = 'tmt-ui-rail-pairing-dot';
+  pairingDot.setAttribute('aria-hidden', 'true');
+  const pairingText = document.createElement('span');
+  pairing.append(pairingDot, pairingText);
+  let remote: ShellRemoteStatus | undefined;
+  const remoteHref = () =>
+    remote?.href ?? latest.rail.main.find((item) => item.id === 'remote')?.href ?? '/remote/';
+  const syncPairing = () => {
+    const paired = latest.rail.paired === true || remote?.kind === 'confirmed';
+    pairing.toggleAttribute('data-paired', paired);
+    pairing.href = remoteHref();
+    const live = remote?.kind === 'confirmed' ? remote.liveSessions : 0;
+    pairingText.textContent = `${paired ? 'Paired' : 'Not paired'}${
+      live ? ` · ${live} live ${live === 1 ? 'session' : 'sessions'}` : ''
+    }`;
+    openDot.hidden = !paired;
+    open.setAttribute('aria-description', paired ? 'Paired' : 'Not paired');
+  };
+  pairing.onclick = (event) => {
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    setOpen(false);
+    if (select?.('remote', pairing.getAttribute('href')!)) event.preventDefault();
+  };
+  const topBar = createShellTopBar(
+    root,
+    bar,
+    open,
+    railSearch,
+    layerHost,
+    (status) => {
+      remote = status;
+      syncPairing();
+    },
+    () => setOpen(false),
   );
-  const toolsRoot = drawn ?? document.createElement('div');
-  if (!drawn) {
-    toolsRoot.className = 'tmt-ui-shell-tools';
-    bar.after(toolsRoot);
-  }
-  const tools: ShellTools = {
-    search: slotOf(toolsRoot, 'search'),
-    chip: slotOf(toolsRoot, 'chip'),
-  };
+  bar.after(menu);
+  // Only a host header without the shared bar reads the pill's width, so only then does the root
+  // carry it: a page under the shared bar keeps no inline style. A hidden pill reserves nothing,
+  // and the stylesheet's 0px default stands.
   const reserve = () => {
-    // An empty cluster reserves nothing: the stylesheet's 0px default stands and the root keeps no
-    // inline style.
-    const width = toolsRoot.offsetWidth;
-    if (width > 0) root.style.setProperty('--tmt-ui-shell-tools-width', `${width}px`);
-    else root.style.removeProperty('--tmt-ui-shell-tools-width');
+    const width =
+      !root.hasAttribute('data-topbar') && bar.querySelector('.tmt-ui-header')
+        ? open.offsetWidth
+        : 0;
+    if (width > 0) root.style.setProperty('--tmt-ui-shell-open-width', `${width}px`);
+    else root.style.removeProperty('--tmt-ui-shell-open-width');
   };
-  const watchTools = typeof ResizeObserver === 'function' ? new ResizeObserver(reserve) : undefined;
-  watchTools?.observe(toolsRoot);
+  const watchOpen = typeof ResizeObserver === 'function' ? new ResizeObserver(reserve) : undefined;
+  watchOpen?.observe(open);
+  const watchBar = new MutationObserver(reserve);
+  watchBar.observe(bar, { childList: true });
+  watchBar.observe(root, { attributes: true, attributeFilter: ['data-topbar'] });
   reserve();
 
-  // A nested (docs) shell keeps its own collapsed state; the product's shell keeps the device's.
-  let localCollapsed = false;
-  const local = new Set<() => void>();
-  const rail$ = layerHost
-    ? {
-        get: () => localCollapsed,
-        set: (next: boolean) => {
-          localCollapsed = next;
-          for (const listener of local) listener();
-        },
-        subscribe: (listener: () => void) => (local.add(listener), () => local.delete(listener)),
-      }
-    : { get: railCollapsed, set: setRailCollapsed, subscribe: subscribeRail };
-  const win = document.defaultView!;
-  const wide = win.matchMedia('(min-width: 901px)');
-  const icons = {
-    menu: icon(document, 'menu'),
-    expand: icon(document, 'panel-left-open'),
-    pin: icon(document, 'panel-left-open'),
-    collapse: icon(document, 'panel-left-close'),
+  const isOpen = () => root.hasAttribute('data-nav-open');
+  function setOpen(shown: boolean) {
+    if (shown === isOpen()) return;
+    root.toggleAttribute('data-nav-open', shown);
+    open.setAttribute('aria-expanded', String(shown));
+    if (!shown) hideTip();
+  }
+  // Opening takes focus to the current item, shown when a keyboard opened it; closing returns it to
+  // the pill when it was in the menu, or when a keyboard closed it.
+  const show = (shown: boolean, keyboard: boolean) => {
+    const returnFocus = !shown && rail.contains(document.activeElement);
+    setOpen(shown);
+    if (shown)
+      (
+        rail.querySelector<HTMLElement>('[aria-current="page"]') ??
+        rail.querySelector<HTMLElement>('a[href]')
+      )?.focus({ focusVisible: keyboard } as FocusOptions);
+    else if (returnFocus || keyboard) open.focus({ focusVisible: keyboard } as FocusOptions);
   };
-  const hint = (label: string) => `${label} (${apple ? '⌘\\' : 'Ctrl+\\'})`;
-  const syncOpen = () => {
-    const expand = wide.matches && rail$.get();
-    open.setAttribute('aria-label', expand ? 'Expand side menu' : 'Open navigation');
-    const collapseLabel = expand ? 'Expand side menu' : 'Collapse side menu';
-    collapse.setAttribute('aria-label', collapseLabel);
-    collapse.title = hint(collapseLabel);
-    collapse.replaceChildren(expand ? icons.pin : icons.collapse);
-    if (expand) {
-      open.setAttribute('aria-keyshortcuts', keys);
-      open.title = hint('Expand side menu');
-      open.setAttribute('aria-expanded', 'false');
-    } else {
-      open.removeAttribute('aria-keyshortcuts');
-      open.removeAttribute('title');
-      open.setAttribute('aria-expanded', String(root.dataset.drawer === 'open'));
-    }
-    open.replaceChildren(expand ? icons.expand : icons.menu);
-  };
-  const setDrawer = (shown: boolean) => {
-    root.dataset.drawer = shown ? 'open' : 'closed';
-    open.setAttribute('aria-expanded', String(shown && !(wide.matches && rail$.get())));
-  };
-  // The floating rail closes once the pointer is past its edge, whatever element the pointer was
-  // over when it appeared, unless focus is inside it.
-  const away = (event: PointerEvent) => {
-    if (event.pointerType === 'touch' || rail.contains(document.activeElement)) return;
-    if (event.clientX > rail.getBoundingClientRect().right) setPeek(false);
-  };
-  const setPeek = (shown: boolean) => {
-    if (shown === 'railPeek' in root.dataset) return;
-    if (shown) root.dataset.railPeek = '';
-    else delete root.dataset.railPeek;
-    if (shown) document.addEventListener('pointermove', away);
-    else document.removeEventListener('pointermove', away);
-  };
-  const wideRail = () => wide.matches && rail$.get();
-  const pillWidth = () =>
-    Number.parseFloat(win.getComputedStyle(root).getPropertyValue('--tmt-ui-rail-pill-width'));
-  const pill = () => root.hasAttribute('data-rail-pill');
-  const activeToggle = () => (wide.matches && (!wideRail() || pill()) ? collapse : open);
-  const laneProperty = '--tmt-ui-rail-lane';
-  let main: HTMLElement | null = null;
-  let column: HTMLElement | null = null;
-  const syncPill = () => {
-    const focused = document.activeElement;
-    const wasPill = pill();
-    const width = pillWidth();
-    const show = wideRail() && Number.isFinite(width);
-    root.toggleAttribute('data-rail-pill', show);
-    const currentLane = root.style.getPropertyValue(laneProperty);
-    if (show) {
-      let gutter = 0;
-      if (main && column?.getClientRects().length) {
-        // Measure at the natural width without changing the reserved lane or its position.
-        const targetProperty = '--tmt-ui-rail-target';
-        if (currentLane) main.style.setProperty(targetProperty, '0px');
-        gutter = column.getBoundingClientRect().left - main.getBoundingClientRect().left;
-        if (column.dataset.shellContentColumn === 'padded')
-          gutter += Number.parseFloat(win.getComputedStyle(column).paddingLeft);
-        if (currentLane) main.style.removeProperty(targetProperty);
-      }
-      const need = width + 32;
-      const nextLane = gutter < need ? `${need}px` : '';
-      if (nextLane !== currentLane) {
-        if (nextLane) root.style.setProperty(laneProperty, nextLane);
-        else root.style.removeProperty(laneProperty);
-      }
-    } else if (currentLane && !root.hasAttribute('data-rail-from-pill')) {
-      root.style.removeProperty(laneProperty);
-    }
-    if (show !== wasPill && (focused === open || rail.contains(focused))) {
-      activeToggle().focus({ preventScroll: true });
-    }
-  };
-  let geometryFrame: number | undefined;
-  const geometry = new ResizeObserver(() => {
-    // The lane changes the observed main and column. Write it outside resize delivery.
-    geometryFrame ??= win.requestAnimationFrame(() => {
-      geometryFrame = undefined;
-      syncPill();
-    });
-  });
-  geometry.observe(root);
-  const findColumn = () => {
-    const shown = shellContent.querySelector<HTMLElement>(':scope > .tmt-ui-shell-main');
-    const routeChanged = main !== shown;
-    if (routeChanged) {
-      if (main) geometry.unobserve(main);
-      main = shown;
-      if (main) geometry.observe(main);
-    }
-    const next =
-      [...(main?.querySelectorAll<HTMLElement>('[data-shell-content-column]') ?? [])].find(
-        (element) => element.getClientRects().length > 0,
-      ) ?? null;
-    if (!routeChanged && column === next) return;
-    if (column) geometry.unobserve(column);
-    column = next;
-    if (column) geometry.observe(column);
-    syncPill();
-  };
-  const content = new MutationObserver(findColumn);
-  content.observe(shellContent, {
-    childList: true,
-    subtree: true,
-    attributeFilter: ['data-shell-content-column', 'hidden'],
-  });
-  findColumn();
-
-  // Apply the stored layout before enabling motion. A user's toggle animates between two layouts;
-  // the main column uses its final width throughout the shift.
-  const applyRail = () => {
-    root.dataset.rail = wideRail() ? 'collapsed' : 'expanded';
-    if (!wideRail()) setPeek(false);
-    syncOpen();
-    syncPill();
-  };
-  const stopRail = rail$.subscribe(applyRail);
-  const stopMotion = () => {
-    root.removeAttribute('data-rail-motion');
-    root.removeAttribute('data-rail-from-pill');
-    root.style.removeProperty('--tmt-ui-rail-pill-height');
-    if (!wideRail()) root.style.removeProperty(laneProperty);
-  };
-  const onWidth = () => {
-    stopMotion();
-    applyRail();
-  };
-  const completeMotion = (event: TransitionEvent) => {
-    if (event.target === root && event.propertyName === '--tmt-ui-rail-progress') stopMotion();
-  };
-  root.addEventListener('transitionend', completeMotion);
-  wide.addEventListener('change', onWidth);
-  const animate = win.matchMedia('(prefers-reduced-motion: no-preference)');
-  const toggleRail = (next: boolean, keyboard: boolean) => {
-    const hadFocus = rail.contains(document.activeElement) || open === document.activeElement;
-    const measurePill = () => {
-      root.style.removeProperty('--tmt-ui-rail-pill-height');
-      root.style.setProperty('--tmt-ui-rail-pill-height', `${rail.offsetHeight}px`);
-    };
-    const moving = animate.matches && Number.isFinite(pillWidth());
-    root.toggleAttribute('data-rail-motion', moving);
-    const fromPill = moving && !next && pill();
-    if (fromPill) measurePill();
-    root.toggleAttribute('data-rail-from-pill', fromPill);
-    rail$.set(next);
-    if (moving && pill()) measurePill();
-    if (!hadFocus && !keyboard) return;
-    activeToggle().focus({ focusVisible: keyboard } as FocusOptions);
-  };
-  collapse.onclick = (event) => toggleRail(!rail$.get(), event.detail === 0);
-  const shortcut = (event: KeyboardEvent) => {
-    if (
-      event.code !== 'Backslash' ||
-      event.altKey ||
-      event.shiftKey ||
-      !(apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) ||
-      !wide.matches ||
-      event.defaultPrevented
-    )
-      return;
-    if (layerHost && (!(event.target instanceof Node) || !layerHost.root.contains(event.target)))
-      return;
-    event.preventDefault();
-    toggleRail(!rail$.get(), true);
-  };
-  document.addEventListener('keydown', shortcut);
-  // Authored Shell stages keep the existing edge peek. The app replaces it with the pill and
-  // a top-bar fallback, which do not cover the content.
-  const edge = document.createElement('div');
-  edge.className = 'tmt-ui-rail-edge';
-  edge.setAttribute('aria-hidden', 'true');
-  edge.addEventListener('pointerenter', (event) => {
-    if (event.pointerType !== 'touch' && wideRail() && !Number.isFinite(pillWidth())) setPeek(true);
-  });
+  open.onclick = (event) => show(!isOpen(), event.detail === 0);
+  shut.onclick = (event) => show(false, event.detail === 0);
+  // Focus moving on to a control outside closes it; focus leaving for nowhere (another window) does
+  // not, and neither does focus leaving a scoped stage, whose menu answers only to its own scope.
+  // A press outside closes it below.
   rail.addEventListener('focusout', (event) => {
-    if ('railPeek' in root.dataset && !rail.contains(event.relatedTarget as Node | null))
-      setPeek(false);
+    const next = event.relatedTarget as Node | null;
+    if (!isOpen() || !next || rail.contains(next) || open.contains(next)) return;
+    if (layerHost && !layerHost.root.contains(next)) return;
+    setOpen(false);
   });
   // Unavailable items keep their reason beside the hovered or focused item, in the top layer.
   const tip = document.createElement('div');
@@ -805,10 +698,9 @@ export function mountShell(
     }
   };
   const showTip = (anchor: HTMLElement) => {
-    const text =
-      anchor.dataset.note ??
-      (pill() ? anchor.querySelector('.tmt-ui-rail-label')?.textContent : undefined);
-    if (!text || root.dataset.drawer === 'open') return hideTip();
+    // The menu shows its labels; a row's note (why it is unavailable, its counts) is the tip.
+    const text = anchor.dataset.note;
+    if (!text) return hideTip();
     release();
     const scope = layerHost?.root;
     release = claimIconActionTooltip(scope ?? document, hideTip);
@@ -871,39 +763,21 @@ export function mountShell(
   const tipFor = (anchor: HTMLElement, text: string) => {
     anchor.dataset.note = text;
   };
-  // Opening the drawer takes focus to the current item, since the drawer covers its button;
-  // Escape returns it to the button. A keyboard opening (a click with no pointer detail) shows
-  // that focus; a tap or click does not, so the row stays at rest (shell.css).
-  open.onclick = (event) => {
-    if (wide.matches && rail$.get()) return toggleRail(false, event.detail === 0);
-    const shown = root.dataset.drawer !== 'open';
-    setDrawer(shown);
-    if (shown)
-      (
-        rail.querySelector<HTMLElement>('[aria-current="page"]') ??
-        rail.querySelector<HTMLElement>('a[href]')
-      )?.focus({ focusVisible: event.detail === 0 } as FocusOptions);
-  };
   const close = (event: KeyboardEvent) => {
     if (layerHost && (!(event.target instanceof Node) || !layerHost.root.contains(event.target)))
       return;
-    if (event.key === 'Escape' && root.dataset.drawer === 'open') {
-      setDrawer(false);
-      open.focus();
-    }
-    if (event.key === 'Escape' && 'railPeek' in root.dataset) {
-      const inside = rail.contains(document.activeElement);
-      setPeek(false);
-      if (inside) open.focus();
-    }
+    if (event.key !== 'Escape' || !isOpen()) return;
+    const inside = rail.contains(document.activeElement) || document.activeElement === open;
+    setOpen(false);
+    if (inside) open.focus();
   };
   document.addEventListener('keydown', close);
-  // A press outside the open drawer closes it, as an overlay does.
+  // A press outside the open menu closes it, as an overlay does; the scrim is outside.
   const outside = (event: PointerEvent) => {
     const target = event.target as Node;
     if (layerHost && !layerHost.root.contains(target)) return;
-    if (root.dataset.drawer === 'open' && !rail.contains(target) && !open.contains(target))
-      setDrawer(false);
+    if (rail.contains(target) || open.contains(target)) return;
+    setOpen(false);
   };
   document.addEventListener('pointerdown', outside);
 
@@ -919,13 +793,12 @@ export function mountShell(
     anchor.onclick = (event) => {
       if (anchor.getAttribute('aria-disabled') === 'true') return event.preventDefault();
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      setDrawer(false);
-      setPeek(false);
+      setOpen(false);
       if (select?.(anchor.dataset.id!, anchor.getAttribute('href')!)) event.preventDefault();
     };
     return anchor;
   };
-  // One child tree serves the wide rail and phone drawer.
+  // One child tree serves the wide float and the phone's full menu.
   const menuEntry = (
     className: string,
     item: ShellMenuItem,
@@ -1015,7 +888,7 @@ export function mountShell(
     button.onclick = (event) => {
       const admitted = turn.admit(event);
       if (event.defaultPrevented || !admitted || button.disabled) return;
-      setDrawer(false);
+      setOpen(false);
       activate();
     };
     return button;
@@ -1031,7 +904,7 @@ export function mountShell(
       current,
       (name) => icon(document, name),
       (action) => {
-        setDrawer(false);
+        setOpen(false);
         action.onActivate();
       },
       (message) => {
@@ -1062,7 +935,7 @@ export function mountShell(
     button.setAttribute('aria-expanded', String(expanded));
     button.setAttribute('aria-label', `${expanded ? 'Hide' : 'Show'} ${item.label}`);
     button.append(icon(document, 'chevron-right'));
-    // Opening or closing a branch is not navigation: the phone drawer stays open.
+    // Opening or closing a branch is not navigation: the menu stays open.
     button.onclick = () => live()?.toggle?.();
     row.append(button);
     if (!expanded) return;
@@ -1249,9 +1122,11 @@ export function mountShell(
   // Hosts repaint on every data refresh. An unchanged view keeps its nodes, and a view with the same
   // rows patches them in place, so a press in progress, hover, keyboard focus and an open tip survive.
   let shown = '';
-  let latest = view;
   const render = (next: ShellView) => {
     latest = next;
+    const here = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
+    openModule.textContent = here?.label ?? 'Home';
+    syncPairing();
     // Callback identity is not view state, but adding/removing a reorder affordance is.
     const key = JSON.stringify(
       [next, next.menu?.groups.map((group) => Boolean(group.reorder))],
@@ -1283,7 +1158,9 @@ export function mountShell(
       railList(next.rail.main, current, selected, undefined, next.menu),
       railList(next.rail.bottom, current, selected, 'tmt-ui-rail-bottom', next.menu),
     ];
-    const live = [...rail.children].slice(2);
+    const live = [
+      ...rail.querySelectorAll(':scope > ul.tmt-ui-rail-items, :scope > * > ul.tmt-ui-rail-items'),
+    ];
     const pairs = lists.flatMap((list, index) => {
       const shown = live[index];
       return shown ? [[shown, list] as const] : [];
@@ -1305,7 +1182,8 @@ export function mountShell(
     for (const controls of previous) controls.dispose();
     hideTip();
     const railTop = rail.scrollTop;
-    rail.replaceChildren(brand, railSearch, ...lists);
+    foot.replaceChildren(lists[1]!, themes, pairing);
+    rail.replaceChildren(brand, railSearch, lists[0]!, foot);
     // Keep the same scroll owner across refreshes; shrinking content clamps its position.
     rail.scrollTop = railTop;
     syncRailScroll();
@@ -1332,116 +1210,15 @@ export function mountShell(
       }
     }
   };
-  setDrawer(false);
-  root.prepend(edge);
-  applyRail();
-  // The bar's Go to menu while the side menu is collapsed (#6833): the rail's places, then the
-  // current module's own menu in the rail's order, built from the view the rail draws (one
-  // source). Its trigger is an app switcher's grid, never the list icon the page outline uses; its
-  // name is its tooltip. The rail keeps its read-failure alert and placeholder rows to itself.
-  type GoToEntry =
-    | { link: { id: string; href: string; disabled?: boolean } }
-    | { action: ShellMenuAction };
-  let goToEntries = new Map<string, GoToEntry>();
-  const goToOptions = (next: ShellView) => {
-    const entries = new Map<string, GoToEntry>();
-    const items: BrowserMenuHostItem[] = [];
-    // A row without its own icon keeps an empty glyph, so every label starts on one edge.
-    const glyph = (name: ShellIcon | undefined) => {
-      if (name) return icon(document, name);
-      const blank = icon(document, 'list');
-      blank.replaceChildren();
-      return blank;
-    };
-    for (const place of [...next.rail.main, ...next.rail.bottom]) {
-      entries.set(`place:${place.id}`, { link: place });
-      items.push({
-        key: `place:${place.id}`,
-        label: place.label,
-        leadingIcon: icon(document, place.icon),
-        ...(place.disabled ? { disabled: true, disabledReason: place.note } : {}),
-      });
-    }
-    const menu = next.menu?.placeholder ? undefined : next.menu;
-    menu?.groups.forEach((group, index) => {
-      // The module's title heads its first unnamed group; a named group keeps the rail's heading.
-      let lead: Partial<BrowserMenuHostItem> =
-        (group.label ?? (index === 0 ? menu.title : undefined))
-          ? { heading: group.label ?? menu.title }
-          : { separated: true };
-      const push = (key: string, entry: GoToEntry, item: Omit<BrowserMenuHostItem, 'key'>) => {
-        entries.set(key, entry);
-        items.push({ key, ...item, ...lead });
-        lead = {};
-      };
-      for (const item of group.items)
-        push(
-          `menu:${index}:${item.id}`,
-          { link: item },
-          {
-            label: item.label,
-            leadingIcon: glyph(item.icon ?? group.fallbackIcon),
-            ...(item.disabled ? { disabled: true, disabledReason: item.note } : {}),
-          },
-        );
-      for (const [kind, action] of [
-        ['action', group.action],
-        ['add', group.add],
-      ] as const)
-        if (action)
-          push(
-            `${kind}:${index}`,
-            { action },
-            {
-              label: action.label,
-              leadingIcon: glyph(kind === 'add' ? 'plus' : group.action?.icon),
-              ...(action.disabledReason
-                ? { disabled: true, disabledReason: action.disabledReason }
-                : {}),
-            },
-          );
-    });
-    if (menu?.settings) {
-      entries.set('settings', { link: menu.settings });
-      items.push({
-        key: 'settings',
-        label: menu.settings.label,
-        leadingIcon: glyph(menu.settings.icon),
-        separated: true,
-      });
-    }
-    goToEntries = entries;
-    return {
-      label: 'Go to',
-      icon: icon(document, 'layout-grid'),
-      items,
-      onSelect: (key: string) => {
-        const entry = goToEntries.get(key);
-        if (!entry) return;
-        if ('action' in entry) {
-          if (!entry.action.disabledReason) entry.action.onActivate();
-          return;
-        }
-        if (entry.link.disabled) return;
-        if (!select?.(entry.link.id, entry.link.href)) win.location.assign(entry.link.href);
-      },
-    };
-  };
-  const goToMenu = mountBrowserMenu(goTo, goToOptions(view));
-  const draw = (next: ShellView) => {
-    render(next);
-    goToMenu.update(goToOptions(next));
-  };
-  draw(view);
+  render(view);
   /** The menu list measured last: an update that keeps it drew the same rows. */
   let measured: Element | undefined;
   return {
-    tools,
     setCommonControls: topBar.setCommonControls,
     topBarReady: topBar.topBarReady,
     setTopBar: topBar.setTopBar,
     clearTopBar: topBar.clear,
-    update: draw,
+    update: render,
     menuGeometry() {
       const list = rail.querySelector('ul.tmt-ui-rail-sub:not([data-placeholder])');
       if (!list?.getClientRects().length || list === measured) return undefined;
@@ -1453,26 +1230,13 @@ export function mountShell(
       menuInteractions = [];
       announcement.remove();
       topBar.dispose();
-      watchTools?.disconnect();
-      root.style.removeProperty('--tmt-ui-shell-tools-width');
-      if (!drawn) toolsRoot.remove();
+      watchOpen?.disconnect();
+      watchBar.disconnect();
+      root.style.removeProperty('--tmt-ui-shell-open-width');
       document.removeEventListener('keydown', close);
-      document.removeEventListener('keydown', shortcut);
       document.removeEventListener('pointerdown', outside);
-      root.removeEventListener('transitionend', completeMotion);
-      wide.removeEventListener('change', onWidth);
-      stopRail();
-      goToMenu.dispose();
-      goTo.remove();
-      setPeek(false);
-      edge.remove();
-      content.disconnect();
-      geometry.disconnect();
-      if (geometryFrame !== undefined) win.cancelAnimationFrame(geometryFrame);
-      stopMotion();
-      root.removeAttribute('data-rail-pill');
-      root.style.removeProperty(laneProperty);
-      delete root.dataset.rail;
+      observeTheme.disconnect();
+      setOpen(false);
       hideTip();
       open.remove();
       tip.remove();

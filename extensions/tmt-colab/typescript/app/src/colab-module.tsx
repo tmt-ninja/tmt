@@ -176,9 +176,6 @@ export async function mount(slot: ShellSlot): Promise<ShellMounted | (() => void
     get bar() {
       return latest.bar;
     },
-    get tools() {
-      return latest.tools;
-    },
     get basePath() {
       return latest.basePath;
     },

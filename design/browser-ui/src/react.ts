@@ -6,7 +6,6 @@ export {
   BrowserTopBar,
   HostedShell,
   useShellBar,
-  useShellTools,
   useTopBarReady,
 } from './browser-shell.js';
 export type { BrowserShellProps, BrowserTopBarProps, HostedShellProps } from './browser-shell.js';

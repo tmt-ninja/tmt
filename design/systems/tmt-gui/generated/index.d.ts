@@ -569,6 +569,7 @@ export interface DialogDrawerPanelProps {
 /** <tmt-ui-shell>: props from its schema, slots as nodes. */
 export interface ShellProps {
   items?: string;
+  open?: boolean;
   children?: ReactNode;
 }
 

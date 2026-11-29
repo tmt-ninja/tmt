@@ -148,21 +148,12 @@ for (const width of [1440, 390])
         window: false,
         horizontal: false,
         nested: ['home tmt-ui-page'],
-        fixed:
-          width < 480
-            ? // The phone's menu button sits in the shared bar now, not fixed on its own.
-              [
-                'tmt-ui-shell-bar',
-                'tmt-page-list-controls page-list-controls',
-                'tmt-data-table-head',
-              ]
-            : [
-                'tmt-ui-rail',
-                'tmt-ui-shell-brand',
-                'tmt-ui-shell-bar',
-                'tmt-page-list-controls page-list-controls',
-                'tmt-data-table-head',
-              ],
+        // The pill sits in the shared bar at every width, and the closed menu draws nothing (#7026).
+        fixed: [
+          'tmt-ui-shell-bar',
+          'tmt-page-list-controls page-list-controls',
+          'tmt-data-table-head',
+        ],
       });
     });
   }

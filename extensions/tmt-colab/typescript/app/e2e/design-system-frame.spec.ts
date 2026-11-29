@@ -636,8 +636,29 @@ test('Browser shell tag mounts its real rail in a stage', async ({ page }) => {
     <tmt-ui-ds-scope width="1000px"><tmt-ui-shell items="Colab,Design">Shell content</tmt-ui-shell></tmt-ui-ds-scope>`,
   );
   const scope = frame.locator('[data-tmt-ds-scope]');
-  await expect(scope.getByRole('link', { name: 'Colab' })).toBeVisible();
   await expect(scope.getByText('Shell content')).toBeVisible();
+  // The stage's pill opens its own menu (#7026).
+  await scope.locator('.tmt-ui-shell-open').click();
+  await expect(scope.getByRole('link', { name: 'Colab' })).toBeVisible();
+});
+
+test('Browser shell tag with open draws its menu with search, theme and pairing', async ({
+  page,
+}) => {
+  const frame = await mount(
+    page,
+    `<meta name="tmt-ds" content="${pin}">
+    <tmt-ui-ds-scope width="1000px"><tmt-ui-shell items="Colab,Design" open>Shell content</tmt-ui-shell></tmt-ui-ds-scope>`,
+  );
+  const scope = frame.locator('[data-tmt-ds-scope]');
+  // `open` shows the pill's menu as the page draws it (#7026), with the product's common controls.
+  await expect(scope.locator('.tmt-ui-shell-open')).toHaveAttribute('aria-expanded', 'true');
+  const menu = scope.locator('nav.tmt-ui-rail');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Search TMT', exact: true })).toBeVisible();
+  await expect(menu.getByRole('link', { name: 'Design' })).toBeVisible();
+  await expect(menu.getByRole('group', { name: 'Theme', exact: true })).toBeVisible();
+  await expect(menu.locator('.tmt-ui-rail-pairing')).toHaveText('Not paired');
 });
 
 test('older block tags render real parts and preserve authored text', async ({ page }) => {

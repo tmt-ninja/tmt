@@ -13,7 +13,7 @@ test('harness: pairing targets its form when shell controls precede it', async (
     await startDoor(world);
     const browser = await pairBrowser(world, 'pair-submit');
     await expect(
-      browser.page.getByRole('button', { name: 'Open navigation', includeHidden: true }),
+      browser.page.getByRole('button', { name: /^tmt · /, includeHidden: true }),
     ).toHaveCount(1);
     expect(pairedMachines(world).map((machine) => machine.name)).toContain(browser.name);
   });

@@ -12,7 +12,6 @@ import {
   type ShellMenu,
   type ShellMenuGeometry,
   type ShellModule,
-  type ShellTools,
   type ShellCommonControls,
   type ShellTopBar,
 } from './shell.js';
@@ -34,8 +33,6 @@ export interface ShellSlot {
   readonly main: HTMLElement;
   /** The header slot (`.tmt-ui-shell-bar`); the module renders its one header here. */
   readonly bar: HTMLElement;
-  /** The bar's right-hand cluster: a module with a search or a status chip renders it here. */
-  readonly tools: ShellTools;
   /** The route's path prefix, such as `/colab/`; `/` for Home. */
   readonly basePath: string;
   /** The composed shell this page read, if any (display data only). */
@@ -430,7 +427,6 @@ export function startShellHost(
   const slot = (route: ShellRoute, mine: number): ShellSlot => ({
     main,
     bar,
-    tools: controls.tools,
     topBarReady: () => !disposed && current?.generation === mine && controls.topBarReady(),
     setTopBar: () => {
       if (current?.generation !== mine)
@@ -489,9 +485,9 @@ export function startShellHost(
       // A module that fails to release has nothing more the host can do for it.
     }
   };
-  /** The header and tool nodes a kept module drew, held aside while it is suspended. They hold
-   * no frames; its main area, which may, never moves. */
-  const areas = () => [bar, controls.tools.search, controls.tools.chip];
+  /** The header nodes a kept module drew, held aside while it is suspended. They hold no frames;
+   * its main area, which may, never moves. */
+  const areas = () => [bar];
   /** Make `next` the shown main area, with the loading mark right after it (shell.css reads it). */
   function showMain(next: HTMLElement) {
     main = next;
@@ -573,7 +569,6 @@ export function startShellHost(
       title: document.title,
       timer: window.setTimeout(() => drop(route.id), KEPT_FOR),
     });
-    for (const place of areas().slice(1)) place.replaceChildren();
     while (kept.size > KEPT) drop(kept.keys().next().value!);
   }
   /** Put a suspended module back; false when it could not be resumed (it is then released). */
@@ -616,7 +611,6 @@ export function startShellHost(
       return true;
     } catch {
       current = undefined;
-      for (const place of areas().slice(1)) place.replaceChildren();
       release(held.mounted);
       // A fresh main for the visit that now mounts the module again.
       const fresh = main.cloneNode(false) as HTMLElement;

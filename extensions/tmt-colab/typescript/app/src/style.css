@@ -482,7 +482,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .structured-page-stage [data-block-id] {
   scroll-margin-top: calc(var(--page-bar-size) + 24px);
 }
-/* HTML owns the full frame width: the outline overlays the gutter or the page, never a grid column. */
+/* HTML owns the full frame width: the outline is the compact menu over the page or the strip at its
+   right edge, never a grid column. */
 .html-outline {
   /* The shared button hover resolves this alias against the overlay, not the app root. */
   --c-accent: var(--tmt-ui-color-link);
@@ -3001,12 +3002,12 @@ p.question-history,
   ) {
     --colab-outline-width: 34px;
   }
-  .tmt-ui-shell[data-rail='collapsed']:has(.structured-layout > .page-outline[data-strip]) {
+  /* Beside the strip the track starts where it did beside the old wide-screen pill (an 80px lane),
+     so the column stays put as the navigation moves into the bar (#7026); the column's own work
+     (#6993) owns that start. */
+  .tmt-ui-shell:has(.structured-layout > .page-outline[data-strip]) {
     --colab-outline-strip-width: 40px;
-    --colab-pill-lane: calc(var(--tmt-ui-rail-pill-width) + 32px);
-    --colab-track-start: calc(
-      var(--colab-pill-lane) + var(--colab-outline-gap) - var(--tmt-ui-rail-target, 0px)
-    );
+    --colab-track-start: calc(80px + var(--colab-outline-gap));
     --colab-track-end: calc(
       var(--colab-layout-end) + var(--colab-outline-strip-width) + var(--colab-outline-gap)
     );
@@ -3057,15 +3058,11 @@ p.question-history,
     block-size: auto;
   }
 }
-
-/* The shared shell moves the destination layout. Interpolating the outline tracks while
-   swapping their order can momentarily give the block column the outline's narrow track. */
-.tmt-ui-shell[data-rail-motion] .structured-layout,
-.tmt-ui-shell[data-rail-motion] .workspace:has(.structured-layout) > .page-mobile-title {
-  transition: none;
-}
 .html-outline:has(> .page-outline[data-strip]) {
   inset: 0 var(--colab-lane) 0 auto;
+  /* The strip starts under the bar, so it never needs the compact menu's place over the title band;
+     at the page's level the dock's actions stay above its lower bars (#7026). */
+  z-index: 2;
   width: 40px;
 }
 .html-outline .page-outline[data-strip] {

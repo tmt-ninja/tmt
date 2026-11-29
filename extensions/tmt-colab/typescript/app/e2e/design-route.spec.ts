@@ -72,8 +72,9 @@ async function pickSystem(page: Page, name: string) {
   await page.getByRole('menuitemradio', { name, exact: true }).click();
 }
 async function chromePaint(page: Page) {
+  // The bar's pill is the shell's own control there (#7026).
   return page
-    .locator('.tmt-ui-topbar-common button')
+    .locator('.tmt-ui-shell-open:visible')
     .first()
     .evaluate((element) => {
       const style = getComputedStyle(element);
@@ -87,11 +88,14 @@ async function chromePaint(page: Page) {
           'padding',
           'borderRadius',
           'height',
-          'width',
-        ].map((key) => [
-          key,
-          style.getPropertyValue(key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)),
-        ]),
+          // Not its width: the pill names the route's module, Design here and Colab there. Its
+          // left edge holds instead.
+        ]
+          .map((key) => [
+            key,
+            style.getPropertyValue(key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)),
+          ])
+          .concat([['left', String(element.getBoundingClientRect().left)]]),
       );
     });
 }

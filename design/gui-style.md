@@ -134,14 +134,15 @@ title.
 
 ### Shell
 
-The one TMT web UI frame (#3937): one header row, then a global rail, an optional
-module menu and the host's content. Every Colab and Remote page except the refusal
-page renders in it.
+The one TMT web UI frame (#3937, #7026): one header row led by the `tmt · <module>` pill, then the
+host's content. The pill opens the menu (the rail below) over the page. Every Colab and Remote
+page except the refusal page renders in it.
 
 The [shared top-bar contract](browser-ui/README.md#shared-top-bar) owns title slots,
-Search, common controls and responsive header ordering. Root bindings remain host-owned.
+the menu's Search, the theme and pairing lines, and responsive header ordering. Root bindings
+remain host-owned.
 
-- **Rail:** one fixed list, identical on every page: Home,
+- **Rail:** the menu's one fixed list, identical on every page: Home,
   Colab, Design, Remote, Digest, any other module Remote's
   [composed shell](../contracts/remote-channel-v1.md#module-descriptions-and-composed-shell)
   describes (in its order), and TMT settings at the bottom. A module the composed shell does not describe keeps its place, dimmed in
@@ -158,22 +159,25 @@ Search, common controls and responsive header ordering. Root bindings remain hos
   hairline. Rows truncate to one line with full labels on hover. Host-owned commands and
   the native/React model are defined in the [shared rail contract](browser-ui/README.md#shared-rail).
   Home sums needs-you counts only when every module reports one.
-- **Wide rail:** expanded, the 232 px rail shows the selected module and its nested pages.
-  Collapsed, the shared rail presents its module icons in the left gutter and reserves an 80 px
-  lane where the gutter is too small. Below the wide breakpoint the top bar opens the drawer.
-  See the [shell rules](browser-ui/README.md#shared-rail) for motion and placement.
+- **Menu (#7026):** the bar's pill (the mark, `tmt · <module>`, a chevron, and a dot in the
+  working tone while this browser is paired) opens the whole menu over a page that never moves:
+  its head (mark, wordmark, close), Search, the rail with the current module's pages nested, then
+  the foot: TMT settings, Light / Auto / Dark and the pairing line. From 901 px it floats 288 px
+  wide at the top left under a light scrim; through 900 px it fills the window within an 8 px
+  inset and the pill shows the module alone. Nothing is drawn beside the page at rest. See the
+  [shell rules](browser-ui/README.md#shared-rail).
 - **Module menu:** the active module's host-supplied child list nests under its module
-  row on desktop and inside the phone drawer. The same tree and styles serve both.
+  row. The same tree and styles serve every width.
 - **Header:** one continuous sticky row. Route-owned titles and actions use the
   [shared top-bar slots](browser-ui/README.md#shared-top-bar); there is no separate
-  module-title band. The rail owns the brand. Legacy host bars remain host-owned
+  module-title band. The pill and the menu's head own the brand. Legacy host bars remain host-owned
   until their separate adoption.
 - **Bar cluster:** the shell owns the right end of the bar. A module fills the **search**
   slot (Colab: Search pages, an icon with a quiet `⌘K` key hint that a touch screen and a
   bar under 640 px do not draw; ⌘K opens it from anywhere in the module) and the **chip**
   slot (Colab, until its mount adopts the shared top bar: the Remote presence chip, `Remote · N`,
   not drawn under 640 px, where its count is in the page More menu). Colab's own shell fills
-  neither slot: the shared top bar's Search, Theme and Remote link replace them. Search comes first. An empty slot takes no room, and the
+  neither slot: the menu's Search, theme and pairing line replace them. Search comes first. An empty slot takes no room, and the
   header leaves the room the shell measures for the cluster. The four-state connection chip
   of the [Remote switcher](#remote-switcher) is a design target and not shipped; the bar has
   no avatar slot until who the avatar is has been decided.
@@ -181,8 +185,7 @@ Search, common controls and responsive header ordering. Root bindings remain hos
   each module keeps its own layout. Shell page styles stay scoped to their own
   pages (Remote: `.tmt-page`), since every module shares the one document. While a
   route loads, its place shows the busy mark.
-- **Phone (≤ 900 px):** the rail becomes a top-left menu button that opens it as a
-  drawer with the same nested module menu.
+- **Phone (≤ 900 px):** the same pill opens the same menu, filling the window.
 - Primitive: `mountShell` in `design/browser-ui/src/shell.ts` (static hosts) and
   `BrowserShell` (React). Basis: own.
 
