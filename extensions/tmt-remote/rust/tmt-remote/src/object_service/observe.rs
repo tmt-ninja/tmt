@@ -65,6 +65,11 @@ pub(super) fn serve(
     let input = match &request.call {
         Call::Status(input) => AdmitInput::Status(input.clone()),
         Call::Read(input) => AdmitInput::Read(input.clone()),
+        Call::MintRead(input)
+            if matches!(request.origin, tmt_extension_objects::Origin::Mounted(_)) =>
+        {
+            AdmitInput::MintRead(input.clone())
+        }
         _ => return fail(ErrorCode::Invalid),
     };
     if let Err(code) = fence(hub, request, context, &io) {
@@ -122,6 +127,14 @@ pub(super) fn serve(
     }
     if let Err(code) = fence(hub, request, context, &io) {
         return fail(code);
+    }
+    if let Success::MintedRead { id, proof: header } = success {
+        let ObservationProof::Payload(_, receipt) = proof else {
+            return fail(ErrorCode::Unavailable);
+        };
+        if !hub.http_reads.insert(hub, context, id, header, receipt) {
+            return fail(ErrorCode::Unavailable);
+        }
     }
     reply(Outcome::Success(success))
 }
@@ -215,6 +228,33 @@ fn observe(
                 }
             }?;
             Ok((success, disclosure, proof))
+        }
+        Call::MintRead(input) => {
+            let key = BlobKey {
+                namespace: NamespaceId(*input.namespace.as_bytes()),
+                object: OpaqueKey(*input.opaque_key.as_bytes()),
+            };
+            let receipt = hub.backend.stat(key, io).map_err(backend_error)?;
+            if receipt.key != key
+                || receipt.payload_sha256 != *input.payload_sha256.as_bytes()
+                || receipt.payload_bytes != input.payload_bytes
+            {
+                return Err(ErrorCode::Denied);
+            }
+            let uuid = || {
+                crate::store::uuid_v4()
+                    .ok()
+                    .and_then(|id| tmt_extension_objects::Uuid4::parse(&id).ok())
+                    .ok_or(ErrorCode::Unavailable)
+            };
+            Ok((
+                Success::MintedRead {
+                    id: uuid()?,
+                    proof: uuid()?,
+                },
+                Disclosure::MintedRead,
+                ObservationProof::Payload(key, receipt),
+            ))
         }
         Call::Read(input) => {
             if input.count == 0

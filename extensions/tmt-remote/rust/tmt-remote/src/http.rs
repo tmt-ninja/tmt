@@ -248,6 +248,7 @@ pub fn head(status: u16, headers: &[(String, String)], length: Option<usize>) ->
         }
     }
     match length {
+        Some(_) if status == 304 => text.push_str("connection: close\r\n\r\n"),
         Some(length) => text.push_str(&format!(
             "content-length: {length}\r\nconnection: close\r\n\r\n"
         )),
@@ -260,21 +261,107 @@ fn response(socket: &mut TcpStream, reply: &Reply) -> std::io::Result<()> {
     let status = reply.status;
     let body = reply.body.as_slice();
     let bytes = head(status, &reply.headers, Some(body.len()));
-    for mut bytes in [bytes.as_bytes(), body] {
-        while !bytes.is_empty() {
-            let remaining = deadline
-                .checked_duration_since(Instant::now())
-                .filter(|d| !d.is_zero())
-                .ok_or(std::io::ErrorKind::TimedOut)?;
-            socket.set_write_timeout(Some(remaining))?;
-            match socket.write(bytes) {
-                Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
-                Ok(n) => bytes = &bytes[n..],
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e),
-            }
+    write_response_bytes(socket, bytes.as_bytes(), deadline, || true)?;
+    write_response_bytes(socket, body, deadline, || true)?;
+    finish_response(socket, deadline)
+}
+
+/// The same bounded partial-write loop serves complete replies and authorized object streams.
+/// The stream's live fence is checked immediately before each write attempt.
+fn write_response_bytes(
+    socket: &mut TcpStream,
+    mut bytes: &[u8],
+    deadline: Instant,
+    current: impl Fn() -> bool,
+) -> std::io::Result<()> {
+    while !bytes.is_empty() {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|duration| !duration.is_zero())
+            .ok_or(std::io::ErrorKind::TimedOut)?;
+        socket.set_write_timeout(Some(remaining))?;
+        if !current() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        match socket.write(bytes) {
+            Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+            Ok(n) => bytes = &bytes[n..],
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
         }
     }
+    Ok(())
+}
+
+/// A single byte range, inclusive on the wire and represented as offset and length here.
+/// Callers check the live permit before interpreting either conditional request header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ByteRange {
+    pub offset: u64,
+    pub len: u64,
+}
+
+pub(crate) fn byte_range(value: &str, total: u64) -> Option<ByteRange> {
+    let (first, last) = value.strip_prefix("bytes=")?.split_once('-')?;
+    let decimal = |value: &str| {
+        (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| value.parse::<u64>().ok())
+            .flatten()
+    };
+    if total == 0 {
+        return None;
+    }
+    if first.is_empty() {
+        let len = decimal(last)?.min(total);
+        return (len > 0).then(|| ByteRange {
+            offset: total - len,
+            len,
+        });
+    }
+    let offset = decimal(first)?;
+    let end = if last.is_empty() {
+        total - 1
+    } else {
+        decimal(last)?.min(total - 1)
+    };
+    (offset <= end).then(|| ByteRange {
+        offset,
+        len: end - offset + 1,
+    })
+}
+
+/// Respond directly without buffering a full encrypted object in a door worker.
+/// The object owner supplies the bounded exact-offset reader and the live delivery fence.
+pub(crate) fn stream_response(
+    socket: &mut TcpStream,
+    status: u16,
+    headers: &[(String, String)],
+    range: ByteRange,
+    deadline: Instant,
+    current: impl Fn() -> bool,
+    mut read_at: impl FnMut(u64, &mut [u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let len = usize::try_from(range.len).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+    let head = head(status, headers, Some(len));
+    write_response_bytes(socket, head.as_bytes(), deadline, &current)?;
+    let mut buffer = [0u8; 32 * 1024];
+    let mut offset = range.offset;
+    let mut remaining = len;
+    while remaining != 0 {
+        let count = remaining.min(buffer.len());
+        if !current() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        let bytes = &mut buffer[..count];
+        read_at(offset, bytes)?;
+        write_response_bytes(socket, bytes, deadline, &current)?;
+        offset += count as u64;
+        remaining -= count;
+    }
+    finish_response(socket, deadline)
+}
+
+fn finish_response(socket: &mut TcpStream, deadline: Instant) -> std::io::Result<()> {
     socket.shutdown(Shutdown::Write)?;
     // FIN lets the peer finish reading the response before closing its write half.
     // Wait for that EOF: immediately readable bytes alone omit input in flight,

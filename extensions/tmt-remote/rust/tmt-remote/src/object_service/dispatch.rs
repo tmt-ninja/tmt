@@ -69,6 +69,7 @@ pub(super) struct Launch<'a> {
     #[cfg(test)]
     pub(super) first_request: Option<Duration>,
     pub(super) origins: &'a Origins,
+    pub(super) http_reads: super::HttpReads,
     pub(super) extension: &'a str,
     pub(super) tunnels: usize,
     /// The owner sessions mounted tunnels were admitted under.
@@ -119,10 +120,11 @@ struct Work {
     received: Instant,
 }
 pub(super) struct Hub {
-    generation: Uuid4,
-    extension: String,
-    origins: Origins,
-    sessions: Arc<dyn Sessions>,
+    pub(super) generation: Uuid4,
+    pub(super) extension: String,
+    pub(super) origins: Origins,
+    pub(super) sessions: Arc<dyn Sessions>,
+    pub(super) http_reads: super::HttpReads,
     /// Origin-state notices for the announcer, the only sender of them.
     events: Arc<Events>,
     source: ConfigSource,
@@ -193,6 +195,7 @@ impl Running {
             #[cfg(test)]
             first_request,
             origins,
+            http_reads,
             extension,
             tunnels,
             sessions,
@@ -215,6 +218,7 @@ impl Running {
             generation: bus.generation(),
             extension: extension.to_owned(),
             origins: origins.clone(),
+            http_reads,
             sessions,
             events: Arc::new(Events::new(notice_limit(tunnels))),
             source,
@@ -411,7 +415,9 @@ fn serve(hub: &Hub, bus: &Bus, next: Work) -> Result<(), ChannelEnd> {
         hook(Pause::BeforeRequest, deadline);
     }
     match &request.call {
-        Call::Status(_) | Call::Read(_) => super::observe::serve(hub, bus, &request, deadline),
+        Call::Status(_) | Call::Read(_) | Call::MintRead(_) => {
+            super::observe::serve(hub, bus, &request, deadline)
+        }
         Call::Begin(_) | Call::Part(_) | Call::Commit(_) | Call::Discard(_) => {
             super::upload::serve(hub, bus, &request, deadline)
         }
@@ -681,6 +687,7 @@ fn transfer_of(call: &Call) -> Option<Uuid4> {
         Call::Status(input) => Some(input.transfer_id),
         Call::Config(_)
         | Call::Read(_)
+        | Call::MintRead(_)
         | Call::RemoveNamespace(_)
         | Call::Usage(_)
         | Call::Remove(_)

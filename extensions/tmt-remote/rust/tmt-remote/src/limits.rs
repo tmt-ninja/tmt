@@ -151,6 +151,12 @@ pub const MANAGEMENT_INPUT_BYTES: usize = 1024;
 // bounds, not deployed settings; an object adapter enforces them through `Quotas`.
 /// Canonical raw part size; every part but the last is exactly this long.
 pub const OBJECT_CHUNK_BYTES: u32 = 32 * 1024;
+/// Maximum age and installation footprint of short local encrypted fetch permits.
+pub const OBJECT_FETCH_TTL: Duration = Duration::from_secs(30);
+pub const OBJECT_FETCH_PERMITS: usize = 512;
+/// A stream can emit at most one window before rechecking the extension's current fence.
+pub const OBJECT_FETCH_WINDOW_BYTES: u64 = 256 * 1024;
+
 /// Largest serialized opaque payload one object may hold.
 pub const OBJECT_PAYLOAD_BYTES: u64 = 12 * 1024 * 1024;
 /// Largest service-generated immutable policy binding.

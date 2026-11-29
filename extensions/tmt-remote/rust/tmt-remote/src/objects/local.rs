@@ -251,6 +251,17 @@ impl LocalObjectReader {
     ) -> BackendResult<ReadPart> {
         self.handle().read(key, offset, count, io)
     }
+    /// Open a committed create-only file through the ledger and no-follow tree.
+    /// The file handle pins this original; live permit and namespace fences remain with the caller.
+    pub(crate) fn open_committed(
+        &self,
+        expected: &Receipt,
+        io: &IoBudget<'_>,
+    ) -> BackendResult<File> {
+        self.inner
+            .open_committed(self.extension.as_str(), expected, io)
+    }
+
     pub(crate) fn list(
         &self,
         namespace: NamespaceId,
@@ -947,6 +958,46 @@ impl Inner {
             .ok_or(BackendError::Missing)?;
         io.check()?;
         Ok(receipt(&row))
+    }
+
+    fn open_committed(
+        &self,
+        extension: &str,
+        expected: &Receipt,
+        io: &IoBudget<'_>,
+    ) -> BackendResult<File> {
+        io.check()?;
+        let key = &expected.key;
+        let _hold = self.flight.hold(extension, &key.namespace, None, io)?;
+        let row = self
+            .ledger
+            .blob(extension, key, io)?
+            .ok_or(BackendError::Missing)?;
+        if receipt(&row) != *expected {
+            return Err(BackendError::Conflict);
+        }
+        let tree = self
+            .tree(extension, false)?
+            .ok_or(BackendError::Unavailable)?;
+        let directory = tree
+            .namespace(&key.namespace, false)?
+            .ok_or(BackendError::Unavailable)?;
+        let file = directory
+            .open_file(&hex(&key.object.0), if row.staged { 2 } else { 1 })
+            .map_err(fs)?
+            .ok_or(BackendError::Unavailable)?;
+        if tree::len(&file).map_err(fs)? != expected.payload_bytes {
+            return Err(BackendError::Unavailable);
+        }
+        let current = self
+            .ledger
+            .blob(extension, key, io)?
+            .ok_or(BackendError::Missing)?;
+        if receipt(&current) != *expected {
+            return Err(BackendError::Conflict);
+        }
+        io.check()?;
+        Ok(file)
     }
 
     fn read(

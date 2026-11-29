@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tmt_extension_objects::{
-    Budget, Budgets, Bus, Caps, Fault, Offer, Uuid4, negotiate, negotiate_sync,
+    Budget, Budgets, Bus, Caps, Fault, Offer, Uuid4, negotiate, negotiate_http, negotiate_sync,
 };
 
 mod activation;
@@ -36,6 +36,8 @@ pub use readiness::ObjectReadiness;
 
 mod config;
 mod dispatch;
+mod http_reads;
+pub(crate) use http_reads::HttpReads;
 mod namespace;
 mod observe;
 mod original;
@@ -165,6 +167,7 @@ struct State {
 pub struct ObjectService<'s> {
     recovery: Mutex<std::sync::Weak<Reactivation>>,
     storage: LocalFs<'s>,
+    http_reads: HttpReads,
     bounds: ServiceBounds,
     /// Outstanding entries shared by every bus of the installation.
     budget: Budget,
@@ -234,6 +237,7 @@ impl<'s> ObjectService<'s> {
         Ok(Some(Self {
             recovery: Mutex::new(std::sync::Weak::new()),
             storage,
+            http_reads: HttpReads::default(),
             bounds,
             budget: Budget::new(bounds.installation.requests, bounds.installation.callbacks),
             origins,
@@ -247,6 +251,11 @@ impl<'s> ObjectService<'s> {
             #[cfg(test)]
             first_request: Mutex::new(None),
         }))
+    }
+
+    /// Share the lease-bound read permits with the mounted door.
+    pub fn configure_mounts(&self, mounts: Mounts) -> Mounts {
+        mounts.with_http_reads(self.http_reads.clone())
     }
 
     /// The backend of one declared extension.
@@ -422,6 +431,8 @@ impl<'s> ObjectService<'s> {
                     Err(Fault::UnsupportedSync)
                 }
             })
+        } else if name == "colab" {
+            negotiate_http(setup, connect)
         } else {
             negotiate(setup, connect)
         }
@@ -467,6 +478,7 @@ impl<'s> ObjectService<'s> {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
             origins: &self.origins,
+            http_reads: self.http_reads.clone(),
             extension: name,
             tunnels,
             sessions: mounts.sessions(),

@@ -690,6 +690,9 @@ fn foreground_with_native(
         if let Some(reactivation) = &reactivation {
             mounts = mounts.with_activation(reactivation.clone());
         }
+        if let Some(objects) = &objects {
+            mounts = objects.configure_mounts(mounts);
+        }
         let site = Arc::new(
             Site::new(
                 routes,
