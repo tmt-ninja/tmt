@@ -2,10 +2,11 @@
 use super::digest::{checklist_row, claim_at_stop, policy, request, start};
 use super::support::{Fixture, service};
 use crate::digest::{
-    claim_for_prompt, confirm_prompt_handoff, prompt_handoff, wake_checklist, wake_line,
+    PromptBudget, claim_for_prompt, confirm_prompt_handoff, prompt_handoff, wake_checklist,
+    wake_line,
 };
 /// Claude Code's bound; the bound is the driver's, and these tests only need one.
-const PROMPT_DIGEST_CHARS: usize = 9_000;
+const PROMPT_DIGEST_CHARS: PromptBudget = PromptBudget::Chars(9_000);
 
 use tmt_core::request::digest::{DeliveryPolicy, DigestCarry, DigestChecklist, DigestState};
 
@@ -128,7 +129,7 @@ fn a_wake_line_hands_its_checklist_to_its_own_recipient_once() {
         text.contains("req-first") && text.contains("req-second"),
         "{text}"
     );
-    assert!(text.chars().count() <= PROMPT_DIGEST_CHARS);
+    assert!(text.chars().count() <= 9_000);
 
     assert!(confirm_prompt_handoff(&mut f.storage, &handed).unwrap());
     assert_eq!(checklist_row(&f, &batch.id), ("delivered".into(), true));
@@ -198,7 +199,7 @@ fn a_wake_line_claim_fits_the_prompt_hook_bound() {
     .unwrap()
     .expect("the bounded claim is handed over");
     assert!(
-        text.chars().count() <= PROMPT_DIGEST_CHARS,
+        text.chars().count() <= 9_000,
         "{} chars",
         text.chars().count()
     );
@@ -214,10 +215,10 @@ fn a_prompt_hook_hands_over_only_what_its_provider_keeps_whole() {
     let bound = |name: &str| {
         registry
             .lifecycle(&tmt_core::binding::session::HarnessId::new(name).unwrap())
-            .and_then(|driver| driver.prompt_digest_chars())
+            .and_then(|driver| driver.prompt_budget())
     };
-    assert_eq!(bound("claude"), Some(9_000));
-    assert_eq!(bound("codex"), Some(4_000));
+    assert_eq!(bound("claude"), Some(PromptBudget::Chars(9_000)));
+    assert_eq!(bound("codex"), Some(PromptBudget::Tokens(2_000)));
 
     let (mut f, target, _, sender) = due();
     for n in 0..2 {
@@ -225,11 +226,61 @@ fn a_prompt_hook_hands_over_only_what_its_provider_keeps_whole() {
     }
     let (batch, line) = type_wake_line(&mut f, &target);
     assert!(
-        prompt_handoff(&mut f.storage, &target, &line, 4_000)
+        prompt_handoff(&mut f.storage, &target, &line, PromptBudget::Chars(4_000))
             .unwrap()
             .is_none()
     );
     assert_eq!(checklist_row(&f, &batch.id), ("delivered".into(), false));
     assert!(claim_at_stop(&mut f, &target).is_some(), "offered again");
+    f.storage.close().unwrap();
+}
+
+/// Codex limits tokens, not characters: a CJK-heavy checklist that fits Claude's character
+/// bound is claimed for Codex only up to the conservative token estimate (#6985).
+#[test]
+fn a_cjk_checklist_fits_the_codex_token_estimate() {
+    use crate::digest::PromptBudget;
+    let codex = PromptBudget::Tokens(2_000);
+    // Each CJK character counts as a token; ASCII as one per three characters.
+    assert_eq!(codex.measure("審查合併"), 4);
+    assert_eq!(codex.measure("abcdefg"), 3);
+    assert_eq!(codex.measure("審查 ok"), 3);
+
+    let (mut f, target, _, sender) = due();
+    for n in 0..3 {
+        let mut prepared = request(&target, Some(&sender), &format!("req-cjk-{n}"));
+        prepared.message = "請審查這個變更並回報結果。".repeat(60); // 780 CJK characters
+        prepared.expires_at_ms = crate::request_runtime::wall_time_ms() + 3_600_000;
+        service(&mut f)
+            .prepare_delivery(
+                prepared,
+                format!("attempt-cjk-{n}"),
+                7,
+                DeliveryPolicy::default(),
+                None,
+            )
+            .unwrap();
+    }
+    service(&mut f).make_digest_due(&target).unwrap();
+    let (batch, _) = claim_for_prompt(&mut f.storage, &target, codex)
+        .unwrap()
+        .expect("one CJK item fits");
+    let (_, claimed) = service(&mut f)
+        .digest_checklist_items(&target, Some(&batch.id), 0, 128)
+        .unwrap();
+    let text = crate::digest::text(&mut f.storage, &batch).unwrap();
+    // Three such items stay under 4,000 characters, so a character bound would have taken
+    // all three; the token estimate stops before 2,000 would be passed.
+    assert!(
+        text.chars().count() * 3 / 2 < 4_000,
+        "{} chars",
+        text.chars().count()
+    );
+    assert!(
+        codex.measure(&text) <= 2_000,
+        "{} tokens",
+        codex.measure(&text)
+    );
+    assert_eq!(claimed, 2, "{} of 3 items", claimed);
     f.storage.close().unwrap();
 }

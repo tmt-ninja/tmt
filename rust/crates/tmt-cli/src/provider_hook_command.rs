@@ -2619,7 +2619,7 @@ fn observe_bound_main_event_with(
     // A typed wake line names this seat's own idle checklist: its prompt hook hands the
     // whole checklist over with that prompt, so the provider shows it as hook context
     // rather than a paste (#6985).
-    let bound = lifecycle.prompt_digest_chars();
+    let bound = lifecycle.prompt_budget();
     let handoff = payload
         .zip(bound)
         .and_then(|(bytes, bound)| Some((lifecycle.decode_prompt_text(bytes)?, bound)))

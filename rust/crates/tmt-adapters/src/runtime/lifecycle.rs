@@ -300,10 +300,10 @@ pub trait RuntimeLifecycle {
         None
     }
 
-    /// How many characters of checklist this provider's prompt hook hands the model whole with
-    /// that prompt, if it does: an idle wake then types one line and the hook hands the
-    /// checklist over (#6985). `None` keeps the paste.
-    fn prompt_digest_chars(&self) -> Option<usize> {
+    /// How much checklist this provider's prompt hook hands the model whole with that prompt,
+    /// if it does: an idle wake then types one line and the hook hands the checklist over
+    /// (#6985). `None` keeps the paste.
+    fn prompt_budget(&self) -> Option<crate::digest::PromptBudget> {
         None
     }
 

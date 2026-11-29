@@ -1184,10 +1184,12 @@ An idle opportunity never offers them again and nothing is typed twice.
 A recipient whose driver hands a checklist over through its prompt hook (Claude Code and Codex)
 and whose binding has no enrolled channel is woken at a verified idle opportunity by one typed
 _wake line_ instead of the checklist: `▚ TMT Digest · <n> item(s) waiting · <checklist id>` (#6985).
-The idle claim behind it is bounded by what that provider's hook keeps whole, in characters:
-9,000 for Claude Code (which keeps `additionalContext` whole to 10,000 characters, read from
-Claude Code 2.1.332) and 4,000 for Codex (under its default `additionalContextLimit` of 2,500
-tokens). The wake line settles the claim `delivered` and never confirms it. When the provider
+The idle claim behind it is bounded by what that provider's hook keeps whole, in that
+provider's unit: 9,000 characters for Claude Code (which keeps `additionalContext` whole to
+10,000 characters, read from Claude Code 2.1.332), and 2,000 estimated tokens for Codex (under
+its default `additionalContextLimit` of 2,500 tokens). The estimate is conservative: each
+non-ASCII character counts as one token and ASCII as one per three characters, so CJK text
+cannot pass the limit. The wake line settles the claim `delivered` and never confirms it. When the provider
 submits the line as a prompt, its `UserPromptSubmit` hook hands the whole checklist over as
 context and confirms it, only if the line names that same recipient's own idle checklist,
 delivered, unconfirmed and still holding its items; a typed copy in another seat, a repeat or a

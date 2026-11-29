@@ -504,8 +504,53 @@ fn fitting(
     Ok(through)
 }
 
-/// Room a prompt hook keeps beside a handed-over checklist for its other context.
-const PROMPT_CONTEXT_MARGIN: usize = 800;
+/// What a provider's prompt hook hands the model whole, in the unit that provider limits
+/// (#6985).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptBudget {
+    /// Unicode scalar values.
+    Chars(usize),
+    /// A conservative token estimate: each non-ASCII character is one token and ASCII is one
+    /// token per three characters, rounded up, so CJK text and IDs never run past the limit.
+    Tokens(usize),
+}
+
+impl PromptBudget {
+    pub fn measure(self, text: &str) -> usize {
+        match self {
+            Self::Chars(_) => chars(text),
+            Self::Tokens(_) => estimated_tokens(text),
+        }
+    }
+
+    pub fn limit(self) -> usize {
+        match self {
+            Self::Chars(limit) | Self::Tokens(limit) => limit,
+        }
+    }
+
+    /// Room kept beside a handed-over checklist for the hook's other context.
+    fn margin(self) -> usize {
+        match self {
+            Self::Chars(_) => 800,
+            Self::Tokens(_) => 200,
+        }
+    }
+
+    fn measure_fn(self) -> fn(&str) -> usize {
+        match self {
+            Self::Chars(_) => chars,
+            Self::Tokens(_) => estimated_tokens,
+        }
+    }
+}
+
+fn estimated_tokens(text: &str) -> usize {
+    let ascii = text.bytes().filter(u8::is_ascii).count();
+    let other = text.chars().filter(|c| !c.is_ascii()).count();
+    other + ascii.div_ceil(3)
+}
+
 const WAKE_PREFIX: &str = "▚ TMT Digest · ";
 
 fn chars(text: &str) -> usize {
@@ -537,7 +582,7 @@ pub fn prompt_handoff(
     storage: &mut Storage,
     identity: &str,
     prompt: &str,
-    bound: usize,
+    budget: PromptBudget,
 ) -> Result<Option<(DigestChecklist, String)>, RequestError<StorageError>> {
     let Some(id) = wake_checklist(prompt) else {
         return Ok(None);
@@ -546,13 +591,14 @@ pub fn prompt_handoff(
         return Ok(None);
     };
     let text = text(storage, &batch)?;
-    Ok((chars(&text) <= bound).then_some((batch, text)))
+    Ok((budget.measure(&text) <= budget.limit()).then_some((batch, text)))
 }
 
 /// The prompt hook's context with a handed-over checklist first. The hook's other context
 /// follows only while the whole stays within what the provider keeps whole (#6985).
-pub fn prompt_context(checklist: &str, rest: &str, bound: usize) -> String {
-    if rest.is_empty() || chars(checklist) + 2 + chars(rest) > bound + PROMPT_CONTEXT_MARGIN {
+pub fn prompt_context(checklist: &str, rest: &str, budget: PromptBudget) -> String {
+    let total = budget.measure(checklist) + budget.measure("\n\n") + budget.measure(rest);
+    if rest.is_empty() || total > budget.limit() + budget.margin() {
         checklist.to_owned()
     } else {
         format!("{checklist}\n\n{rest}")
@@ -633,10 +679,18 @@ fn claim_summary(
 pub(crate) fn claim_for_prompt(
     storage: &mut Storage,
     identity: &str,
-    bound: usize,
+    budget: PromptBudget,
 ) -> Result<Option<(DigestChecklist, String)>, RequestError<StorageError>> {
     let opportunity = DigestOpportunity::Idle;
-    let Some(through) = fitting(storage, identity, opportunity, false, bound, chars)? else {
+    let Some(through) = fitting(
+        storage,
+        identity,
+        opportunity,
+        false,
+        budget.limit(),
+        budget.measure_fn(),
+    )?
+    else {
         return Ok(None);
     };
     let Some(batch) = RequestService::new(&mut *storage, wall_time_ms).claim_digest_checklist(
@@ -661,17 +715,17 @@ pub(crate) fn claim_for_prompt(
 }
 
 /// How much checklist this seat's remembered provider hands over through its prompt hook.
-fn prompt_digest_chars(
+fn prompt_budget(
     storage: &mut Storage,
     identity: &str,
-) -> Result<Option<usize>, StorageError> {
+) -> Result<Option<PromptBudget>, StorageError> {
     let preferences = storage.with_binding_transaction(|r| r.session_preferences(identity))?;
     let registry = RuntimeRegistry::first_party();
     Ok(preferences
         .remembered
         .as_ref()
         .and_then(|remembered| registry.lifecycle(&remembered.harness))
-        .and_then(|driver| driver.prompt_digest_chars()))
+        .and_then(|driver| driver.prompt_budget()))
 }
 
 fn claim_full(
@@ -855,7 +909,7 @@ pub fn flush(
     // A provider whose prompt hook hands the checklist over is woken by one typed line (#6985).
     // A channel carries the text itself, so only a plain paste is shortened to the line.
     let prompt_wake = match may_claim_summary && readiness == Readiness::Idle {
-        true => prompt_digest_chars(storage, identity)?,
+        true => prompt_budget(storage, identity)?,
         false => None,
     };
     let prompt_wake = match prompt_wake {
