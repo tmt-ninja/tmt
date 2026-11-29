@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -519,6 +520,60 @@ func TestReadRuntimeDisplayReturnsOnlyRecordedTypedEvidence(t *testing.T) {
 	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=100 WHERE id=?", bindingOwnerID)
 	if got := read(bindingOwnerID); got != nil {
 		t.Fatalf("retired session still projected: %+v", got)
+	}
+}
+
+func TestRuntimeDisplayAttachesOnlyTheExactSampledAccount(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	seedResumeFixture(t, store)
+	const counts = `"inputTokens":3,"outputTokens":2,"cachedInputTokens":1,"epoch":"a0be3c52-44c8-44e5-922b-44a0201a9715","sequence":1,"observedAtMs":6000,"complete":true,"gap":false`
+	const window = `[{"windowMinutes":10080,"usedPercent":40,"resetsAtMs":9000000}]`
+	remembered := fmt.Sprintf(`{"consumption":{"value":{%s,"rateLimits":{"provider":"claude","observedAtMs":5500,"windows":%s}},"family":{"input":1,"output":1,"cached":0}}}`, counts, window)
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state_version=4,driver_state=? WHERE identity_id=?",
+		remembered, bindingOwnerID)
+	editResumeFixture(t, store, "INSERT INTO consumption_sources(identity_id,binding_id,driver,session) VALUES(?,?,'claude',?)",
+		bindingOwnerID, binding.ID, savedResumeSession)
+	for _, test := range []struct {
+		name, driver, session, provider string
+		at                              uint64
+		wantAccount                     bool
+	}{
+		{"no sample", "", "", "", 0, false},
+		{"matches", "claude", savedResumeSession, "claude", 5500, true},
+		{"other driver", "codex", savedResumeSession, "claude", 5500, false},
+		{"other session", "claude", "earlier-session", "claude", 5500, false},
+		{"other provider", "claude", savedResumeSession, "codex", 5500, false},
+		{"older limits", "claude", savedResumeSession, "claude", 5499, false},
+		{"newer limits", "claude", savedResumeSession, "claude", 5501, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.at != 0 {
+				sample := fmt.Sprintf(`{"driver":%q,"session":%q,"consumption":{%s,"rateLimits":{"provider":%q,"observedAtMs":%d,"windows":%s,"account":{"key":"0123456789ab","label":"claude-work"}}}}`,
+					test.driver, test.session, strings.Replace(counts, `"inputTokens":3`, `"inputTokens":9`, 1), test.provider, test.at, window)
+				editResumeFixture(t, store, "UPDATE consumption_sources SET latest=? WHERE identity_id=?", sample, bindingOwnerID)
+			}
+			before := roomFixtureCursor(t, store)
+			var display *core.RuntimeDisplay
+			err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				display, err = tx.Bindings().ReadRuntimeDisplay(bindingOwnerID)
+				return err
+			})
+			if err != nil || display == nil || display.Consumption == nil || display.Consumption.RateLimits == nil {
+				t.Fatalf("display: %+v %v", display, err)
+			}
+			counters := display.Consumption
+			var want *core.UsageRateAccount
+			if test.wantAccount {
+				want = &core.UsageRateAccount{Key: "0123456789ab", Label: "claude-work"}
+			}
+			if counters.InputTokens != 3 || counters.RateLimits.ObservedAtMs != 5500 ||
+				!reflect.DeepEqual(counters.RateLimits.Account, want) || roomFixtureCursor(t, store) != before {
+				t.Fatalf("reading replaced or changed the store: %+v, limits %+v", counters, counters.RateLimits)
+			}
+		})
 	}
 }
 

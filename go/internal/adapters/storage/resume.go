@@ -66,6 +66,11 @@ func (r bindingRows) ReadRuntimeDisplay(id core.IdentityID) (*core.RuntimeDispla
 		result.ObservedModel = state.observed
 	}
 	result.Usage, result.Consumption = state.usage, state.reading
+	if reading := result.Consumption; reading != nil && reading.RateLimits != nil {
+		if err := r.attachSampledRateAccount(id, result.Driver, result.Session, reading.RateLimits); err != nil {
+			return nil, err
+		}
+	}
 	if activity := state.activity; activity != nil {
 		result.Activity = &core.RuntimeActivity{
 			Session: activity.Session, Runtime: core.ProcessIncarnation{PID: activity.PID, StartIdentity: activity.Start},
@@ -74,6 +79,33 @@ func (r bindingRows) ReadRuntimeDisplay(id core.IdentityID) (*core.RuntimeDispla
 		}
 	}
 	return &result, nil
+}
+
+// The newest sample may name the account for this exact observation. Its
+// counters and other limits never replace the remembered reading.
+func (r bindingRows) attachSampledRateAccount(id core.IdentityID, driver core.DriverName, session string, limits *core.UsageRateLimits) error {
+	var raw []byte
+	err := r.one("SELECT latest FROM consumption_sources WHERE identity_id=?", id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil || raw == nil {
+		return err
+	}
+	var latest core.ConsumptionLatest
+	if err := decodeUsageJSON(raw, &latest); err != nil {
+		return err
+	}
+	sampled := latest.Consumption.RateLimits
+	if sampled != nil && sampled.Account != nil &&
+		latest.Driver == driver && latest.Session == session &&
+		sampled.Provider == limits.Provider && sampled.ObservedAtMs == limits.ObservedAtMs {
+		if !validUsageLimits(sampled) {
+			return errUsageEvidence
+		}
+		limits.Account = sampled.Account
+	}
+	return nil
 }
 
 func (r bindingRows) readResumePreferences(identity core.Identity) (*core.ResumeSnapshot, error) {

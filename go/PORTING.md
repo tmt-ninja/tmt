@@ -123,6 +123,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     and activity evidence. The native `runtime.rs` remembered-state projections
     map to `TestReadRuntimeDisplayReturnsOnlyRecordedTypedEvidence`. Liveness
     matching stays with the CLI.
+  - Native `runtime.rs::consumption_document` and
+    `the_sampled_account_is_read_back_for_its_own_session_and_gaining_it_keeps_history_continuous`
+    map the account projection to `TestRuntimeDisplayAttachesOnlyTheExactSampledAccount`.
+    The account joins only on the sampled driver, session, provider and
+    limit observation time inside the display read snapshot.
 - [ ] GO1-15: Resume move, new and driver switching.
   - Go `TestForgetResumeLaunchAndSessionKeepIndependentEvidence` maps the
     durable forget and forget-again assertions in
