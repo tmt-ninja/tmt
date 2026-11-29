@@ -816,7 +816,7 @@ describe('native Digest held delivery and checklist seam', () => {
       const text = (await claim(sender)).text as string;
       // A body shown whole names no result command, and the paste's header already marks
       // every item as data (#6985).
-      expect(text).toContain('▚ ✓ Worker · Please review\nreply from Worker:\n');
+      expect(text).toContain(`▚ ✓ Worker · Please review · ${requestId}\nreply from Worker:\n`);
       expect(text).not.toContain(`tmt result ${requestId}`);
       for (const line of body.split('\n')) expect(text).toContain(`│ ${line.trimEnd()}`);
       expect(text).not.toContain('truncated');

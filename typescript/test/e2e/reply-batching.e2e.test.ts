@@ -274,7 +274,7 @@ describe('reply notice batching and real key debounce', { concurrent: false }, (
         );
         for (const [index, item] of requests.entries()) {
           const name = ['receiver', 'second', 'third'][index];
-          const line = `  ✓ ${name.padEnd(8)}  batch question`;
+          const line = `  ✓ ${name.padEnd(8)}  batch question  ${item.id}`;
           await fixture.waitForEvent(
             (event) => event.event === 'input' && event.pid === pane.pid && event.line === line
           );
@@ -399,7 +399,7 @@ describe('reply notice batching and real key debounce', { concurrent: false }, (
               (event) =>
                 event.event === 'input' &&
                 event.pid === pane.pid &&
-                event.line === `▚ ✓ receiver · batch question`
+                event.line === `▚ ✓ receiver · batch question · ${item.id}`
             );
           }
           expect(batches(fixture)).toEqual([]);
@@ -513,7 +513,7 @@ describe('reply notice batching and real key debounce', { concurrent: false }, (
               (event) =>
                 event.event === 'input' &&
                 event.pid === pane.pid &&
-                event.line === `  ✓ receiver  batch question`
+                event.line === `  ✓ receiver  batch question  ${item.id}`
             );
           await gone(fixture, first.worker_pid);
         } finally {

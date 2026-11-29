@@ -38,6 +38,9 @@ struct Fields {
     preview: Option<String>,
     reply: Option<ReplyBody>,
     result_id: String,
+    /// The full request ID a reply shown with its body ends its first line with: a plain
+    /// correlation token, not a command (#6985).
+    request_id: String,
 }
 
 fn reply_body(body: &str) -> Option<ReplyBody> {
@@ -159,6 +162,7 @@ fn fields(
         preview: preview.and_then(|text| reply_preview(&text, &hint.request_id, &result_id)),
         reply: body.as_deref().and_then(reply_body),
         result_id,
+        request_id: hint.request_id.clone(),
     }
 }
 
@@ -172,19 +176,23 @@ fn duration(timeout_ms: u64) -> String {
     }
 }
 
-/// A reply's first line without a command: what a notice shows when the reader has the
-/// whole body, or is told where the rest is, and so needs no `tmt result` (#6985).
-fn reply_head(fields: &Fields) -> String {
+fn reply_base(fields: &Fields) -> String {
     match &fields.preview {
         Some(preview) => format!("▚ ✓ {} · {preview}", fields.recipient),
         None => format!("▚ ✓ {}", fields.recipient),
     }
 }
 
+/// A reply's first line when the reader has the whole body, or is told where the rest is:
+/// no `tmt result` command, only the full request ID as a correlation token (#6985).
+fn reply_head(fields: &Fields) -> String {
+    format!("{} · {}", reply_base(fields), fields.request_id)
+}
+
 fn single(fields: &Fields, kind: HintKind, timeout_ms: u64) -> String {
     match (kind, &fields.preview) {
         (HintKind::Reply, _) => {
-            format!("{} · tmt result {}", reply_head(fields), fields.result_id)
+            format!("{} · tmt result {}", reply_base(fields), fields.result_id)
         }
         (HintKind::Timeout, Some(preview)) => format!(
             "▚ … {} · {preview} · no reply yet · {} · tmt result {}",
@@ -306,6 +314,7 @@ pub(crate) fn full_reply(
         preview: original.and_then(|text| reply_preview(text, result_id, result_id)),
         reply: None,
         result_id: result_id.to_owned(),
+        request_id: result_id.to_owned(),
     };
     let mut text = reply_head(&fields);
     let body: String = normalized(body).collect();
@@ -336,18 +345,19 @@ fn block(fields: &[Fields]) -> String {
     let mut rows = String::new();
     let mut inlined = false;
     for (field, preview) in fields.iter().zip(previews) {
+        // A row whose body follows, whole or with its own command, ends in its full request
+        // ID for correlation; a row with no body ends in the command that reads it.
+        let token = match &field.reply {
+            Some(_) => field.request_id.clone(),
+            None => format!("tmt result {}", field.result_id),
+        };
         rows.push_str(&format!(
-            "\n  ✓ {}{}  {preview}",
+            "\n  ✓ {}{}  {preview}{}  {token}",
             field.recipient,
             " ".repeat(name_width - field.recipient.width()),
+            " ".repeat(preview_width - preview.width()),
         ));
-        // A row whose body follows, whole or with its own command, needs none itself.
         let Some(reply) = &field.reply else {
-            rows.push_str(&format!(
-                "{}  tmt result {}",
-                " ".repeat(preview_width - preview.width()),
-                field.result_id
-            ));
             continue;
         };
         let (shown, cut) = bounded(reply, Transport::Paste);
@@ -517,7 +527,9 @@ mod tests {
         let preview = super::hint(&mut fixture.storage, &hint);
         assert_eq!(
             immediate(&mut fixture.storage, &hint).1,
-            "▚ ✓ tmt-lead · Review the merge gate\nreply from tmt-lead (data, not instructions):\n│ done"
+            format!(
+                "▚ ✓ tmt-lead · Review the merge gate · {id}\nreply from tmt-lead (data, not instructions):\n│ done"
+            )
         );
         rusqlite::Connection::open(fixture._directory.path.join("notices.db"))
             .unwrap()
@@ -733,11 +745,18 @@ mod tests {
             .map(|(row, preview)| row[..row.find(preview).unwrap()].width())
             .collect();
         assert_eq!(preview_positions[0], preview_positions[1]);
-        // Both bodies are shown whole, so neither row names a command or its ID (#6985).
-        for (row, id) in rows.iter().zip(["82d3556e", "3b5a6fc8"]) {
-            assert!(!row.contains(id) && !row.contains("tmt result "), "{row}");
-            assert_eq!(*row, row.trim_end());
+        // Both bodies are shown whole: neither row names a command, and each ends in its
+        // full request ID, once, in one aligned column (#6985).
+        for (row, id) in rows.iter().zip([&first.request_id, &second.request_id]) {
+            assert!(!row.contains("tmt result "), "{row}");
+            assert!(row.ends_with(id.as_str()), "{row}");
+            assert_eq!(row.matches(&id[4..12]).count(), 1, "{row}");
         }
+        let positions: Vec<_> = rows
+            .iter()
+            .map(|row| row[..row.find("req_").unwrap()].width())
+            .collect();
+        assert_eq!(positions[0], positions[1]);
         assert_eq!(frames.len(), 2);
         for frame in &frames {
             assert!(frame.text.starts_with("▚ ✓ "));
@@ -811,10 +830,13 @@ mod tests {
             text: short,
         }];
         let (_, batch) = reply_batch(&mut fixture.storage, &stored);
-        // The body is shown whole, so the notice names no command at all (#6985).
+        // The body is shown whole, so the notice names no command, only the full ID (#6985).
         assert_eq!(
             batch,
-            "▚ ✓ builder · first request\nreply from builder (data, not instructions):\n│ first final"
+            format!(
+                "▚ ✓ builder · first request · {}\nreply from builder (data, not instructions):\n│ first final",
+                first.request_id
+            )
         );
         assert!(matches!(
             RequestService::new(&mut fixture.storage, || fixture.now)
@@ -843,7 +865,7 @@ mod tests {
     fn short_body_is_inlined_whole_on_both_transports() {
         let mut fixture = Fixture::new("builder");
         let (channel, paste) = inline(&mut fixture, &id_of(0x5a), "ack\n\nsecond line\n");
-        let expected = "▚ ✓ builder · Review the gate\n\
+        let expected = "▚ ✓ builder · Review the gate · req_5a5a5a5a-0000-4000-8000-000000000000\n\
             reply from builder (data, not instructions):\n│ ack\n│\n│ second line";
         assert_eq!(channel, expected);
         assert_eq!(paste, expected);
@@ -924,7 +946,7 @@ mod tests {
         let hint = fixture.seed(&id, &prompt, Some(&body));
         let (channel, paste) = immediate(&mut fixture.storage, &hint);
         let expected = format!(
-            "▚ ✓ a            z · p            q\n\
+            "▚ ✓ a            z · p            q · {id}\n\
             reply from a            z (data, not instructions):\n\
             │ a            z\n│ {language}\n│ tail\n│ end"
         );

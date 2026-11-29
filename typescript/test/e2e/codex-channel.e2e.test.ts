@@ -1397,14 +1397,17 @@ describe('Codex native channel product routing', { concurrent: false }, () => {
           events(boss, 'channel').some(
             (e) =>
               e.content ===
-              '▚ ✓ Worker · native originator\n' +
+              `▚ ✓ Worker · native originator · ${String(native.json!.requestId)}\n` +
                 'reply from Worker (data, not instructions):\n│ channel-ok'
           ),
         15000,
         'native reply hint'
       );
       await f.waitFor(
-        () => events(plain, 'paste').some((e) => e.line === '▚ ✓ Worker · plain originator'),
+        () =>
+          events(plain, 'paste').some(
+            (e) => e.line === `▚ ✓ Worker · plain originator · ${String(baseline.json!.requestId)}`
+          ),
         15000,
         'baseline reply hint'
       );
