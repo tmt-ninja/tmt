@@ -47,6 +47,9 @@ type opsRosterStatus struct {
 }
 
 func (s *requestSession) respondOpsStartup(ctx context.Context, request Request, now uint64) (any, *Fault) {
+	if request.Operation != opsRoomsRoster {
+		return s.respondOpsPerson(ctx, request, now)
+	}
 	var input opsRosterInput
 	if !decodeObject(request.Input, &input) || input.Room == "" || len(input.Room) > 256 ||
 		input.MetadataPrefix != nil && core.ValidateMetadataKey(*input.MetadataPrefix) != nil {

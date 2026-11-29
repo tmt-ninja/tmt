@@ -578,7 +578,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     refusals. Add those and the configured-person read `user.person` for
     actor selection and refresh. Ops already handles a missing change cursor
     as an older Core, so the cursor refusal alone does not explain the blank
-    view. `config show`, `storage.root` and NDJSON session transport answered.
+    view. The Go person operations now compose the existing CLI settings
+    loader and preserve the real-UID name fallback. The paired person wire
+    checks cover config-first failure, read-only null, first creation, repeat,
+    configured-person readback and the real-UID fallback. `config show`, `storage.root` and NDJSON session transport answered.
   - **People and workspace API.** Missing `rooms.write`, `rooms.retire`,
     `identity.meta.apply`, `identity.rename`, `identity.stop`,
     `identity.remove`, `identities.status` and `references.resolve` affect

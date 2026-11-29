@@ -47,6 +47,7 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 	server := api.Server{
 		Root: root, ExecuteJob: app.jobAPIExecution(root),
 		CaptureWorkspace: app.workspaceCapture(root),
+		ResolveUserName:  configuredUserNameResolver(root),
 	}
 	if app.stdin == nil {
 		fmt.Fprintln(stderr, "error: api requires stdin")

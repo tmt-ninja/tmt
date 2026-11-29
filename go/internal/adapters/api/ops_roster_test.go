@@ -18,7 +18,7 @@ func TestOpsRosterRejectsInvalidInputBeforeOpeningStorage(t *testing.T) {
 		`{"room":"Design","metadataPrefix":"invalid key"}`, `{"room":"Design","other":true}`} {
 		root := filepath.Join(t.TempDir(), "absent")
 		s := requestSession{root: home.Root{Dir: root}}
-		_, fault := s.respondOpsStartup(t.Context(), Request{Input: jsontext.Value(input)}, 100)
+		_, fault := s.respondOpsStartup(t.Context(), Request{Operation: opsRoomsRoster, Input: jsontext.Value(input)}, 100)
 		if fault == nil || fault.Code != "API_INPUT_INVALID" || s.store != nil {
 			t.Fatalf("%s: %v, open=%v", input, fault, s.store != nil)
 		}

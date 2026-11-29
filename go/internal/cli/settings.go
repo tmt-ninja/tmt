@@ -176,6 +176,16 @@ func loadSettings(root home.Root) (resolvedConfig, error) {
 	return values, err
 }
 
+func configuredUserNameResolver(root home.Root) func() (string, error) {
+	return func() (string, error) {
+		values, err := loadSettings(root)
+		if err != nil {
+			return "", err
+		}
+		return values["user.name"].value.(string), nil
+	}
+}
+
 func loadNotificationSettings(root home.Root) (window, quiet uint64, err error) {
 	files, err := config.Resolve(root, root.Dir)
 	if err != nil {
