@@ -913,11 +913,17 @@ The response `sandbox allow-scripts` MUST also make a directly opened renderer
 opaque; it MUST NOT depend only on the embedding iframe attribute. A missing
 renderer makes the app inventory incomplete, following the default/explicit
 startup behavior above. Renderer bytes remain build-owned, not author content.
-App/static responses retain `Cache-Control: no-store`, `Referrer-Policy:
-no-referrer` and `X-Content-Type-Options: nosniff`. The one exception is a runtime chunk, whose name
-carries its content hash: it is served with `Cache-Control: public, max-age=31536000, immutable`. The
-shells that name the chunks, and the unhashed theme, stay `no-store`. Non-app responses retain the
-existing restrictive placeholder/API policy.
+App/static responses retain `Referrer-Policy: no-referrer` and
+`X-Content-Type-Options: nosniff`. A public runtime chunk whose name carries its
+content hash is served with `Cache-Control: public, max-age=31536000, immutable`.
+On the native owner mount, Colab computes SHA-256 from the admitted asset names and
+bytes. The owner app entry references that asset directory by digest, and the fixed
+module entry redirects to it. Relative module and worker imports inherit the same
+directory. Only JavaScript in that exact directory receives
+`Cache-Control: private, max-age=31536000, immutable`; another digest cannot resolve
+to this build's bytes. The entry HTML, module redirect, unversioned app assets,
+unhashed theme and non-app responses retain `Cache-Control: no-store`. Hosted
+packaging keeps its separate cache policy.
 
 ### Mounted read-only reader sessions (#1310)
 

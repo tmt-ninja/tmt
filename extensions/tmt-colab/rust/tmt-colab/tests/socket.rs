@@ -454,6 +454,55 @@ fn runtime_chunks_are_immutable_and_the_shells_stay_uncached() {
     }
 }
 
+#[test]
+fn owner_script_cache_keys_change_when_a_release_replaces_same_named_bytes() {
+    let mount = "tmt-mount: /r/abcdefghijklmnop/x/colab/\r\n";
+    let admitted = format!("{}\r\n{mount}", owner(DEVICE));
+    let open_release = |module: &[u8]| {
+        Running::start_with_app(Tunnels::PRODUCT, Some(fixture_app_with_module(module)))
+    };
+    let check_release = |server: &Running, expected: &str| {
+        let request = |path: &str| server.request(&Running::get(path, &admitted));
+        let alias = request("/assets/colab-module.js");
+        assert!(alias.starts_with("HTTP/1.1 307"), "{alias}");
+        assert!(alias.contains("Cache-Control: no-store\r\n"), "{alias}");
+        let location = alias
+            .lines()
+            .find_map(|line| line.strip_prefix("Location: ./"))
+            .expect("relative redirect under /assets/");
+        let path = format!("/assets/{location}");
+        let module = request(&path);
+        assert!(module.starts_with("HTTP/1.1 200"), "{module}");
+        assert!(module.contains("Cache-Control: private, max-age=31536000, immutable\r\n"));
+        assert!(module.ends_with(expected), "{module}");
+        let version_root = path.strip_suffix("colab-module.js").unwrap();
+        let index = request("/");
+        assert!(index.contains("Cache-Control: no-store\r\n"), "{index}");
+        assert!(
+            index.contains(&format!("src=\".{version_root}app.js\"")),
+            "{index}"
+        );
+        let dependency = request(&format!("{version_root}app.js"));
+        assert!(dependency.contains("Cache-Control: private, max-age=31536000, immutable\r\n"));
+        let style = request(&format!("{version_root}app.css"));
+        assert!(style.contains("Cache-Control: no-store\r\n"), "{style}");
+        let legacy = request("/assets/app.js");
+        assert!(legacy.contains("Cache-Control: no-store\r\n"), "{legacy}");
+        let reader = server.request(&Running::get(&path, mount));
+        assert!(reader.starts_with("HTTP/1.1 403"), "{reader}");
+        assert!(reader.contains("Cache-Control: no-store\r\n"), "{reader}");
+        path
+    };
+    let first = open_release(b"export const release = 1;");
+    let first_path = check_release(&first, "export const release = 1;");
+    let second = open_release(b"export const release = 2;");
+    let second_path = check_release(&second, "export const release = 2;");
+    assert_ne!(first_path, second_path);
+    let stale = second.request(&Running::get(&first_path, &admitted));
+    assert!(stale.starts_with("HTTP/1.1 404"), "{stale}");
+    assert!(stale.contains("Cache-Control: no-store\r\n"), "{stale}");
+}
+
 const RUNTIME_BASE: &str = "/assets/colab-runtime-base-0123456789abcdef.js";
 
 /// The smallest valid app inventory; public-entry proofs need no SPA build.
@@ -531,6 +580,14 @@ const APP_FIXTURE: [(&str, &str, &[u8]); 14] = [
 ];
 
 fn fixture_app() -> tmt_colab::assets::App {
+    load_fixture_app(None)
+}
+
+fn fixture_app_with_module(bytes: &[u8]) -> tmt_colab::assets::App {
+    load_fixture_app(Some(bytes))
+}
+
+fn load_fixture_app(module: Option<&[u8]>) -> tmt_colab::assets::App {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let directory = PathBuf::from(format!(
@@ -541,6 +598,9 @@ fn fixture_app() -> tmt_colab::assets::App {
     fs::create_dir_all(directory.join("assets")).unwrap();
     for (name, _, bytes) in APP_FIXTURE {
         fs::write(directory.join(name), bytes).unwrap();
+    }
+    if let Some(module) = module {
+        fs::write(directory.join("assets/colab-module.js"), module).unwrap();
     }
     let app = tmt_colab::assets::App::load(&directory).unwrap();
     fs::remove_dir_all(&directory).unwrap();
@@ -2715,14 +2775,32 @@ fn owner_static_assets_have_exact_bytes_types_and_no_filesystem_path_resolution(
         let head = std::str::from_utf8(&reply[..end]).unwrap();
         assert!(head.starts_with("HTTP/1.1 200"));
         assert!(head.contains(&format!("Content-Type: {content_type}\r\n")));
-        assert!(head.contains(&format!("Content-Length: {}\r\n", bytes.len())));
+        assert!(head.contains(&format!("Content-Length: {}\r\n", reply.len() - end)));
         let policy = if name == "renderer.html" {
             RENDERER_POLICY
         } else {
             POLICY
         };
         assert!(head.contains(&format!("Content-Security-Policy: {policy}\r\n")));
-        assert_eq!(&reply[end..], bytes);
+        if name == "index.html" {
+            let html = std::str::from_utf8(&reply[end..]).unwrap();
+            let version = html
+                .split_once("./assets/")
+                .unwrap()
+                .1
+                .split_once('/')
+                .unwrap()
+                .0;
+            assert_eq!(version.len(), 64);
+            assert!(version.bytes().all(|byte| byte.is_ascii_hexdigit()));
+            assert_eq!(
+                html.replace(&format!("./assets/{version}/"), "./assets/")
+                    .as_bytes(),
+                bytes,
+            );
+        } else {
+            assert_eq!(&reply[end..], bytes);
+        }
         if tmt_colab::assets::anonymous_file(&path).is_some() {
             // The reader entry and its files are public static bytes.
             let public = server.request(&Running::get(&path, ""));
