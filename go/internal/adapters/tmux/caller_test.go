@@ -4,7 +4,6 @@ package tmux
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -60,7 +59,9 @@ func TestPrivateCallerDiscoveryUsesExactPaneWithoutMarkers(t *testing.T) {
 func TestCallerDiscoveryUsesOnlySelectedDefaultAndOneInventory(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("TMUX_TMPDIR", base)
-	socket := filepath.Join(base, "tmux-"+strconv.Itoa(os.Getuid()), "default")
+	t.Setenv("TMUX", "/tmp/unusable,10,0")
+	t.Setenv("TMUX_PANE", "%99")
+	socket := filepath.Join(base, "named-private.sock")
 	wireRow := func(pane, pid string) string {
 		return strings.Join([]string{socket, "42", "1700000000", pane, pid, "0", "", ""}, "\t") + "\n"
 	}
@@ -71,14 +72,19 @@ func TestCallerDiscoveryUsesOnlySelectedDefaultAndOneInventory(t *testing.T) {
 		{"linked duplicate", "", wireRow("%1", "61") + wireRow("%1", "61"), true},
 		{"ambiguous", "", wireRow("%1", "61") + wireRow("%2", "62"), false},
 		{"pane only filters", "%2", wireRow("%1", "61") + wireRow("%2", "62"), true},
+		{"mixed servers", "%2", wireRow("%1", "61") + strings.Replace(wireRow("%2", "62"), socket, "/other/socket", 1), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls []string
 			client := Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 				if spec.Path == "/fixture/tmux" {
-					calls = append(calls, spec.Args[3])
-					if !slices.Equal(spec.Args[:4], []string{"-u", "-S", socket, "list-panes"}) {
-						t.Fatalf("tmux selected a different socket: %v", spec.Args)
+					calls = append(calls, "list-panes")
+					if !slices.Equal(spec.Args, []string{"-u", "list-panes", "-a", "-F", callerFormat}) ||
+						!slices.Contains(spec.Env, "TMUX_TMPDIR="+base) ||
+						slices.ContainsFunc(spec.Env, func(entry string) bool {
+							return strings.HasPrefix(entry, "TMUX=") || strings.HasPrefix(entry, "TMUX_PANE=")
+						}) {
+						t.Fatalf("default inventory carried unexpected arguments or environment: %v", spec.Args)
 					}
 					return ports.Bounded{Stdout: []byte(tc.rows)}, nil
 				}

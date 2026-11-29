@@ -24,6 +24,24 @@ func (c Client) run(ctx context.Context, socket string, limit int, input []byte,
 	if !validSocket(socket) {
 		return "", errors.New("tmux socket must be an explicit absolute path")
 	}
+	return c.runCommand(ctx, limit, input, []string{"-u", "-S", socket}, args)
+}
+
+// runPaneRead allows tmux to select its default server only for the two
+// read-only pane queries. Callers anchor subsequent operations to its reply.
+func (c Client) runPaneRead(ctx context.Context, socket string, limit int, args ...string) (string, error) {
+	if socket != "" {
+		return c.run(ctx, socket, limit, nil, args...)
+	}
+	inventory := len(args) == 4 && args[0] == "list-panes" && args[1] == "-a" && args[2] == "-F"
+	display := len(args) == 5 && args[0] == "display-message" && args[1] == "-p" && args[2] == "-t"
+	if !inventory && !display {
+		return "", errors.New("tmux default selection is restricted to pane reads")
+	}
+	return c.runCommand(ctx, limit, nil, []string{"-u"}, args)
+}
+
+func (c Client) runCommand(ctx context.Context, limit int, input []byte, prefix, args []string) (string, error) {
 	if c.Process == nil || !filepath.IsAbs(c.Path) {
 		return "", errors.New("tmux client requires a process runner and an absolute executable path")
 	}
@@ -37,7 +55,7 @@ func (c Client) run(ctx context.Context, socket string, limit int, input []byte,
 		}
 	}
 	result, err := c.Process.Run(ctx, ports.ProcessSpec{
-		Path: c.Path, Args: append([]string{"-u", "-S", socket}, args...), Env: env,
+		Path: c.Path, Args: append(prefix, args...), Env: env,
 		Stdin: input, Timeout: operationTimeout, MaxOut: limit,
 	})
 	if err != nil {

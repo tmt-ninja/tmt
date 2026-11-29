@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,5 +44,46 @@ func TestResolvePaneRefusesUnusableEvidence(t *testing.T) {
 		if got, err := c.ResolvePane(t.Context(), socket, "%1"); !errors.Is(err, ErrPaneNotFound) || got != (ports.PaneRef{}) {
 			t.Errorf("ResolvePane with %q = %+v, %v", output, got, err)
 		}
+	}
+}
+
+func TestResolvePaneReturnsObservedSocketFromDefaultRead(t *testing.T) {
+	const socket = "/fixture/private.sock"
+	t.Setenv("TMUX_TMPDIR", "/fixture")
+	t.Setenv("TMUX", "/other/socket,10,0")
+	t.Setenv("TMUX_PANE", "%99")
+	calls := 0
+	client := Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		calls++
+		if !slices.Equal(spec.Args, []string{"-u", "display-message", "-p", "-t", "%12", fields("socket_path", "pane_id")}) ||
+			spec.MaxOut != 1024 || !slices.Contains(spec.Env, "TMUX_TMPDIR=/fixture") ||
+			slices.ContainsFunc(spec.Env, func(entry string) bool {
+				return strings.HasPrefix(entry, "TMUX=") || strings.HasPrefix(entry, "TMUX_PANE=")
+			}) {
+			t.Fatalf("default lookup arguments = %v", spec.Args)
+		}
+		return ports.Bounded{Stdout: []byte(socket + "\t%12\n")}, nil
+	})}
+	want := ports.PaneRef{Server: socket, PaneID: "%12"}
+	if got, err := client.ResolvePane(t.Context(), "", "%12"); err != nil || got != want || calls != 1 {
+		t.Fatalf("default lookup = %+v, %v; calls = %d", got, err, calls)
+	}
+}
+
+func TestPaneReadsNeverRetryAnExplicitSocketOnDefault(t *testing.T) {
+	const socket = "/fixture/specified.sock"
+	calls := 0
+	client := Client{Path: "/fixture/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		calls++
+		if !slices.Equal(spec.Args[:3], []string{"-u", "-S", socket}) {
+			t.Fatalf("explicit lookup arguments = %v", spec.Args)
+		}
+		return ports.Bounded{ExitCode: 1}, nil
+	})}
+	if _, err := client.ResolvePane(t.Context(), socket, "%12"); err == nil || calls != 1 {
+		t.Fatalf("explicit pane lookup error = %v; calls = %d", err, calls)
+	}
+	if _, err := client.DiscoverCaller(t.Context(), socket, 42, "%12", 0); err == nil || calls != 2 {
+		t.Fatalf("explicit caller lookup error = %v; calls = %d", err, calls)
 	}
 }

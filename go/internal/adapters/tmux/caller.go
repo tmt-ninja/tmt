@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,19 +53,11 @@ func (c Client) DiscoverCaller(ctx context.Context, socket string, serverPID uin
 		if err != nil {
 			return PaneSnapshot{}, err
 		}
-		defaultSocket := socket == ""
-		if defaultSocket {
-			base := os.Getenv("TMUX_TMPDIR")
-			if base == "" {
-				base = "/tmp"
-			}
-			socket = filepath.Join(base, "tmux-"+strconv.Itoa(os.Getuid()), "default")
-		}
-		text, err := c.run(ctx, socket, 64*1024, nil, "list-panes", "-a", "-F", callerFormat)
+		text, err := c.runPaneRead(ctx, socket, 64*1024, "list-panes", "-a", "-F", callerFormat)
 		if err != nil {
 			return PaneSnapshot{}, err
 		}
-		selected, err = selectCallerPane(text, socket, serverPID, paneID, ancestry, defaultSocket)
+		selected, err = selectCallerPane(text, socket, serverPID, paneID, ancestry)
 		if err != nil {
 			return PaneSnapshot{}, err
 		}
@@ -90,15 +80,21 @@ func (c Client) DiscoverCaller(ctx context.Context, socket string, serverPID uin
 	}, nil
 }
 
-func selectCallerPane(text, socket string, serverPID uint64, paneID string, ancestry []int, useDefault bool) (callerPane, error) {
+func selectCallerPane(text, socket string, serverPID uint64, paneID string, ancestry []int) (callerPane, error) {
 	rows := make(map[string]callerPane)
-	var selected callerPane
+	var selected, server callerPane
 	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
 		if line == "" {
 			continue
 		}
 		row, ok := parseCallerPane(line)
 		if !ok {
+			return callerPane{}, errCaller
+		}
+		if server.socket == "" {
+			server = row
+		}
+		if row.socket != server.socket || row.serverPID != server.serverPID || row.serverStart != server.serverStart {
 			return callerPane{}, errCaller
 		}
 		if previous, duplicate := rows[row.pane]; duplicate {
@@ -109,7 +105,7 @@ func selectCallerPane(text, socket string, serverPID uint64, paneID string, ance
 		}
 		rows[row.pane] = row
 		if row.dead || !slices.Contains(ancestry, int(row.panePID)) || paneID != "" && row.pane != paneID ||
-			serverPID != 0 && row.serverPID != serverPID || !callerSocketMatches(socket, row.socket, useDefault) {
+			serverPID != 0 && row.serverPID != serverPID || socket != "" && row.socket != socket {
 			continue
 		}
 		if selected.pane != "" {
@@ -138,18 +134,4 @@ func parseCallerPane(line string) (callerPane, bool) {
 	}
 	return callerPane{socket: values[0], serverPID: serverPID, serverStart: values[2], pane: values[3],
 		panePID: panePID, dead: values[5] == "1", serverID: values[6], marker: values[7]}, true
-}
-
-func callerSocketMatches(expected, actual string, useDefault bool) bool {
-	if expected == actual {
-		return true
-	}
-	if !useDefault {
-		return false
-	}
-	// macOS can report /private/tmp for the default socket reached via
-	// /tmp. Resolve only aliases of the selected default.
-	a, errA := filepath.EvalSymlinks(expected)
-	b, errB := filepath.EvalSymlinks(actual)
-	return errA == nil && errB == nil && a == b
 }
