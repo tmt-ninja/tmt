@@ -82,10 +82,28 @@ func TestIdentityAndNotesUseTheSavedUUID(t *testing.T) {
 	defer db.Close()
 	const session = "12345678-1234-4234-8234-123456789abc"
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO identity_session_preferences
-		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
-		VALUES(?,'claude','claude','default',?)`, id, session); err != nil {
+		(identity_id,preferred_harness) VALUES(?,'gemini')`, id); err != nil {
 		t.Fatal(err)
 	}
+	expectSupport := func(want string) {
+		t.Helper()
+		list := run(0, "ls")["identities"].([]any)
+		if n := len(list); n != 1 || list[0].(map[string]any)["driverSupport"] != want {
+			t.Fatalf("driverSupport = %v, want %q", list, want)
+		}
+		named := run(0, "ls", "Auditor")
+		_, top := named["driverSupport"]
+		_, nested := named["identity"].(map[string]any)["driverSupport"]
+		if top || nested {
+			t.Fatalf("named ls included collection support: %v", named)
+		}
+	}
+	expectSupport("basic")
+	if _, err := db.ExecContext(t.Context(), `UPDATE identity_session_preferences SET
+		remembered_harness='claude',runtime_mode='default',provider_session_id=? WHERE identity_id=?`, session, id); err != nil {
+		t.Fatal(err)
+	}
+	expectSupport("full")
 	wantResume := map[string]any{
 		"driver": "claude", "mode": "default", "session": session, "model": nil, "staleAtMs": nil,
 	}

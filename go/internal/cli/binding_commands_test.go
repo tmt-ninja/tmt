@@ -530,6 +530,99 @@ func TestBindingLearningShowsOnlyAdmittedStopDiagnostics(t *testing.T) {
 	}
 }
 
+func TestListingDriverSupportUsesRememberedThenPreferredThenExactActiveExecutable(t *testing.T) {
+	for _, tc := range []struct {
+		remembered, preferred string
+		presence, command     string
+		want                  string
+	}{
+		{remembered: "claude", preferred: "gemini", want: "full"},
+		{preferred: "codex", presence: "offline", want: "full"},
+		{preferred: "gemini", presence: "offline", want: "basic"},
+		{preferred: "unregistered", presence: "active", command: "gemini"},
+		{remembered: "unregistered", preferred: "codex", presence: "active", command: "gemini"},
+		{presence: "active", command: "gemini", want: "basic"},
+		{presence: "active", command: "pi", want: "full"},
+		{presence: "active", command: "agy", want: "full"},
+		{presence: "active", command: "opencode", want: "basic"},
+		{presence: "active", command: "claude", want: "full"},
+		{presence: "active", command: "/opt/bin/muse", want: "basic"},
+		{presence: "active", command: "cursor-agent", want: "basic"},
+		{presence: "active", command: "pi-calc"},
+		{presence: "active", command: "/opt/bin/muse/"},
+		{presence: "active", command: "node"},
+		{presence: "active", command: "zsh"},
+		{presence: "active", command: "2.1.283"},
+		{presence: "offline", command: "gemini"},
+		{presence: "unknown", command: "gemini"},
+	} {
+		var remembered *core.RuntimeDisplay
+		if tc.remembered != "" {
+			remembered = &core.RuntimeDisplay{Driver: core.DriverName(tc.remembered)}
+		}
+		var preferred *core.DriverName
+		if tc.preferred != "" {
+			preferred = new(core.DriverName(tc.preferred))
+		}
+		row := bindingPresence{presence: tc.presence, pane: &bindingPaneDocument{Command: tc.command}}
+		if got := listingDriverSupport(row, remembered, preferred); got != tc.want {
+			t.Errorf("support for %+v = %q", tc, got)
+		}
+	}
+}
+
+func TestListingDriverSupportJSONAndBasicNote(t *testing.T) {
+	const now uint64 = 100
+	makeRow := func(name, command, support string) bindingPresence {
+		row := bindingPresence{
+			identity: &core.Identity{Name: core.Name(name), Lifetime: core.LifetimeSaved},
+			presence: "offline", driverSupport: support,
+		}
+		if command != "" {
+			row.presence, row.pane = "active", &bindingPaneDocument{Command: command}
+		}
+		return row
+	}
+	rows := []bindingPresence{
+		makeRow("basic-agent", "gemini", "basic"),
+		makeRow("full-agent", "claude", "full"),
+		makeRow("shell-agent", "sh", "basic"),
+		makeRow("stale-agent", "gemini", "basic"),
+		makeRow("offline-agent", "", "basic"),
+		makeRow("unknown-agent", "node", ""),
+	}
+	rows[3].resume = &bindingResumeDocument{StaleAtMs: new(now)}
+	report := bindingListReport{rows: rows}
+	var out bytes.Buffer
+	if err := report.Human(&out); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasSuffix(line, "basic") != strings.Contains(line, "basic-agent") {
+			t.Fatalf("basic note displaced another row action: %q", &out)
+		}
+	}
+	for _, want := range []string{"basic-agent", "shell", "stale", "offline: offline-agent"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in %q", want, &out)
+		}
+	}
+	encoded, err := json.Marshal(report.JSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct{ Identities []map[string]any }
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	for index, row := range rows {
+		actual, present := decoded.Identities[index]["driverSupport"]
+		if present != (row.driverSupport != "") || present && actual != row.driverSupport {
+			t.Fatalf("driverSupport row %d: %v", index, decoded.Identities[index])
+		}
+	}
+}
+
 func listingTimestamp(observed *uint64, expected uint64) bool {
 	if expected == 0 {
 		return observed == nil

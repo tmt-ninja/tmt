@@ -106,7 +106,7 @@ func projectBindingLearning(observation *core.SessionLearningDisplay, identity c
 		doc.NextStep = fmt.Sprintf("Exit the agent in its pane, then run: %s resume -- %s", flavor.Binary, identity.ID)
 	default:
 		doc.NextStep = "Exit the agent in its pane, then start it again with " + flavor.Binary + " run in that pane."
-		if driver.HasNativeResumeRuntime() || driver == core.DriverGemini || driver == "opencode" || driver == "muse" || driver == "cursor-agent" {
+		if nativeDriverSupport(driver) != "" {
 			action := fmt.Sprintf("Exit the agent in its pane, then run: %s run -- %s %s", flavor.Binary, core.CommandWord(string(identity.Name)), driver)
 			if len(action) <= 256 {
 				doc.NextStep = action
@@ -150,6 +150,7 @@ type bindingPresence struct {
 	session       bindingSessionDocument
 	resume        *bindingResumeDocument
 	runningDriver *core.DriverName
+	driverSupport string
 }
 
 func (b bindingCLI) presence(ctx context.Context, entry bindingEntry) bindingPresence {
@@ -300,6 +301,34 @@ func projectBindingRuntime(row bindingPresence, display *core.RuntimeDisplay, st
 	return row
 }
 
+// Match the native built-in descriptors. Stored harnesses are validated
+// lowercase tokens; foreground commands must match a full basename.
+func listingDriverSupport(row bindingPresence, remembered *core.RuntimeDisplay, preferred *core.DriverName) string {
+	var driver core.DriverName
+	switch {
+	case remembered != nil:
+		driver = remembered.Driver
+	case preferred != nil:
+		driver = *preferred
+	case row.presence == "active" && row.pane != nil:
+		command := row.pane.Command
+		driver = core.DriverName(command[strings.LastIndexByte(command, '/')+1:])
+	}
+	return nativeDriverSupport(driver)
+}
+
+func nativeDriverSupport(driver core.DriverName) string {
+	if driver.HasNativeResumeRuntime() {
+		return "full"
+	}
+	switch driver {
+	case core.DriverGemini, "opencode", "muse", "cursor-agent":
+		return "basic"
+	default:
+		return ""
+	}
+}
+
 type bindingListDocument struct {
 	identityDocument
 	Presence      string                   `json:"presence"`
@@ -314,12 +343,13 @@ type bindingListDocument struct {
 	Driver        *string                  `json:"driver"`
 	Resume        *bindingResumeDocument   `json:"resume,omitempty"`
 	RunningDriver *core.DriverName         `json:"runningDriver,omitempty"`
+	DriverSupport string                   `json:"driverSupport,omitempty"`
 }
 
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
-		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver,
+		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
 	}
 	if p.pane != nil {
 		row.Pane, row.Command, row.Target, row.CWD, row.Location = &p.pane.ID, p.pane.Command, p.pane.Target, p.pane.CWD, p.pane.Location
@@ -536,7 +566,7 @@ func (b bindingCLI) list(ctx context.Context, inv invocation) output.Report {
 	if err != nil {
 		return bindingRejected(err)
 	}
-	rows, err := b.listRows(ctx, inv, room, entries)
+	rows, err := b.listRows(ctx, inv, room, entries, true)
 	if err != nil {
 		return bindingRejected(err)
 	}
@@ -575,11 +605,12 @@ func (b bindingCLI) readListEntries(ctx context.Context, inv invocation) (room *
 
 type listedBinding struct {
 	reconciledBinding
-	display  *core.RuntimeDisplay
-	learning *core.SessionLearningDisplay
+	display   *core.RuntimeDisplay
+	learning  *core.SessionLearningDisplay
+	preferred *core.DriverName
 }
 
-func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.MeetingRoom, entries []bindingEntry) ([]bindingPresence, error) {
+func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.MeetingRoom, entries []bindingEntry, withSupport bool) ([]bindingPresence, error) {
 	var observations map[core.ServerEvidence]core.EndpointProbe
 	panes := make(map[core.ServerEvidence]map[string]ports.PaneEvidence)
 	if b.host != nil {
@@ -627,6 +658,12 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 					return bindingFailure("IDENTITY_ERROR", "Could not read session learning diagnostics.", 1)
 				}
 			}
+			if withSupport && display == nil {
+				listed.preferred, err = tx.Bindings().ReadPreferredDriver(row.entry.identity.ID)
+				if err != nil {
+					return rememberedDisplayFailure()
+				}
+			}
 			visible = append(visible, listed)
 		}
 		return nil
@@ -646,6 +683,9 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		row.session.Learning = projectBindingLearning(entry.learning, *row.identity, entry.display)
 		if row.session.Learning != nil && row.session.Learning.unbound {
 			row.session.Unbound = true
+		}
+		if withSupport {
+			row.driverSupport = listingDriverSupport(row, entry.display, entry.preferred)
 		}
 		rows = append(rows, row)
 	}
@@ -783,6 +823,8 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 		table.AddAction(clistyle.MarkResumable.Symbol()+" "+flavor.Binary+" resume "+word, cells...)
 	case mark == clistyle.MarkIdle:
 		table.AddAction("shell", cells...)
+	case mark == clistyle.MarkRunning && p.driverSupport == "basic":
+		table.AddNote("basic", cells...)
 	default:
 		table.AddRow(cells...)
 	}
@@ -809,7 +851,7 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 	if entry.identity == nil {
 		return identityMissing(target)
 	}
-	rows, err := b.listRows(ctx, invocation{}, nil, []bindingEntry{entry})
+	rows, err := b.listRows(ctx, invocation{}, nil, []bindingEntry{entry}, false)
 	if err != nil {
 		return bindingRejected(err)
 	}
