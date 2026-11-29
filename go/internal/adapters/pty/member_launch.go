@@ -30,6 +30,10 @@ type MemberLaunchResult struct {
 // started supervisor's socket. Retain the spawned supervisor until this call
 // returns. An error leaves startup unconfirmed.
 func AwaitMemberLaunch(ctx context.Context, root home.Root, id string, supervisorPID uint64) (MemberLaunchResult, error) {
+	return awaitMemberLaunch(ctx, root, id, supervisorPID, false)
+}
+
+func awaitMemberLaunch(ctx context.Context, root home.Root, id string, supervisorPID uint64, closeExited bool) (MemberLaunchResult, error) {
 	path := filepath.Join(root.Dir, "pty", id+".sock")
 	if !filepath.IsAbs(root.Dir) || !validMember(id) || len(path) > 100 || supervisorPID == 0 || supervisorPID > (1<<31)-1 {
 		return MemberLaunchResult{}, ErrTerminalUnverified
@@ -53,6 +57,14 @@ func AwaitMemberLaunch(ctx context.Context, root home.Root, id string, superviso
 		result, err = client.awaitLaunch()
 		return err
 	})
+	if err == nil && closeExited && result.Exited != nil {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalBudget)
+		defer cancel()
+		_ = client.withDeadline(closeCtx, func() error {
+			_, err := client.control(ptyprotocol.Control{Tag: ptyprotocol.ControlClose})
+			return err
+		})
+	}
 	return result, err
 }
 

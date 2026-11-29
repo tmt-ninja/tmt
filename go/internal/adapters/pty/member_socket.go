@@ -34,19 +34,7 @@ func openMemberSocket(root home.Root, id string) (_ *memberSocket, err error) {
 	if !filepath.IsAbs(root.Dir) || !validMember(id) || len(path) > 100 {
 		return nil, os.ErrInvalid
 	}
-	base, err := os.OpenRoot(root.Dir)
-	if err != nil {
-		return nil, err
-	}
-	defer base.Close()
-	if err := base.Mkdir("pty", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return nil, err
-	}
-	info, err := base.Lstat("pty")
-	if err != nil || !privateMemberEntry(info, os.ModeDir) {
-		return nil, errors.Join(ErrTerminalUnverified, err)
-	}
-	dir, err := base.OpenRoot("pty")
+	dir, err := openMemberDirectory(root)
 	if err != nil {
 		return nil, err
 	}
@@ -56,10 +44,6 @@ func openMemberSocket(root home.Root, id string) (_ *memberSocket, err error) {
 			err = errors.Join(err, member.close())
 		}
 	}()
-	current, err := dir.Lstat(".")
-	if err != nil || !os.SameFile(info, current) {
-		return nil, errors.Join(ErrTerminalUnverified, err)
-	}
 	handle, err := dir.Open(".")
 	if err != nil {
 		return nil, err
@@ -80,7 +64,7 @@ func openMemberSocket(root home.Root, id string) (_ *memberSocket, err error) {
 	if !locked {
 		return nil, ErrMemberOccupied
 	}
-	current, err = dir.Lstat(member.lockName)
+	current, err := dir.Lstat(member.lockName)
 	if err != nil || !os.SameFile(lock, current) {
 		return nil, errors.Join(ErrTerminalUnverified, err)
 	}
@@ -113,6 +97,31 @@ func openMemberSocket(root home.Root, id string) (_ *memberSocket, err error) {
 		return nil, err
 	}
 	return member, nil
+}
+
+func openMemberDirectory(root home.Root) (*os.Root, error) {
+	base, err := os.OpenRoot(root.Dir)
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	if err := base.Mkdir("pty", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	info, err := base.Lstat("pty")
+	if err != nil || !privateMemberEntry(info, os.ModeDir) {
+		return nil, errors.Join(ErrTerminalUnverified, err)
+	}
+	dir, err := base.OpenRoot("pty")
+	if err != nil {
+		return nil, err
+	}
+	current, err := dir.Lstat(".")
+	if err != nil || !os.SameFile(info, current) {
+		dir.Close()
+		return nil, errors.Join(ErrTerminalUnverified, err)
+	}
+	return dir, nil
 }
 
 func privateMemberEntry(info fs.FileInfo, kind fs.FileMode) bool {
