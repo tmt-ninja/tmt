@@ -110,7 +110,9 @@ func acquireSnapshot(store *os.File, socket, filename string) (Document, error) 
 	if err != nil {
 		return Document{}, err
 	}
-	if snapshot.Server.Socket != socket {
+	// Recorded-store discovery starts with an unknown socket; the caller
+	// must verify the decoded socket against the selected directory key.
+	if socket != "" && snapshot.Server.Socket != socket {
 		return Document{}, errSnapshot
 	}
 	return Document{Snapshot: snapshot, Bytes: bytes, Digest: digestHex(bytes)}, nil

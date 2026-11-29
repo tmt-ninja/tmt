@@ -133,6 +133,29 @@ func TestWorkspaceCodecRoundTripsMainRustPublication(t *testing.T) {
 		rust.Snapshot.Panes[0].Identity.Name != "CodecWorker" {
 		t.Fatalf("native publication lacks captured binding: %+v", rust.Snapshot)
 	}
+
+	// Run the Go publisher on the same legacy baseline and observed topology
+	// as native. The committed index and legacy projection must match bytes.
+	publicationRoot := home.Root{Dir: filepath.Join(world, "go-publication")}
+	publicationDir := filepath.Join(publicationRoot.Dir, "workspace", socketKey)
+	if err := os.MkdirAll(publicationDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(publicationDir, "latest.json"), old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if published, err := workspace.PublishRecorded(publicationRoot, rust.Snapshot); !published || err != nil {
+		t.Fatalf("Go publication: %t, %v", published, err)
+	}
+	for _, file := range []string{"latest.json", "generations.json", "auto-" + rust.Digest + ".json"} {
+		want, err := os.ReadFile(filepath.Join(rustStore, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(filepath.Join(publicationDir, file)); err != nil || !bytes.Equal(want, got) {
+			t.Fatalf("publication %s differs: %v\nRust: %s\nGo: %s", file, err, want, got)
+		}
+	}
 	encoded, err := workspace.EncodeSnapshot(rust.Snapshot)
 	if err != nil {
 		t.Fatal(err)

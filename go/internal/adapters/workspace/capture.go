@@ -1,0 +1,174 @@
+package workspace
+
+import (
+	"context"
+	json "encoding/json/v2"
+	"errors"
+	"io"
+	"io/fs"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+)
+
+// CaptureBudget is shared by the native-compatible bounded host observations.
+const CaptureBudget = 200 * time.Millisecond
+const capturePeriodMs = 30_000
+const captureRecordLimit = 64
+const captureAttemptFile = "capture-attempt.json"
+
+var ErrCaptureServerNotCurrent = errors.New("Recorded workspace server is not current.")
+var errCaptureAttempt = errors.New("Malformed workspace capture coordination.")
+
+type CaptureReport struct {
+	Attempted int            `json:"attempted"`
+	Published int            `json:"published"`
+	Skipped   int            `json:"skipped"`
+	Reasons   map[string]int `json:"reasons,omitempty"`
+}
+
+// CaptureSocket takes one read-only topology observation from the given
+// recorded incarnation. It verifies the recorded process before host IO.
+type CaptureSocket func(context.Context, SnapshotServer) (Snapshot, error)
+
+// CaptureRecorded scans only already recorded socket stores. One common
+// deadline and a per-incarnation coalescing stamp bound repeated attempts.
+func CaptureRecorded(ctx context.Context, root home.Root, nowMs uint64, capture CaptureSocket) (CaptureReport, error) {
+	var report CaptureReport
+	ctx, cancel := context.WithTimeout(ctx, CaptureBudget)
+	defer cancel()
+
+	directory, err := openWorkspaceDirectory(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return report, nil
+	}
+	if err != nil {
+		return report, err
+	}
+	defer directory.Close()
+	entries, err := directory.ReadDir(captureRecordLimit)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return report, err
+	}
+	for _, entry := range entries {
+		key := entry.Name()
+		if !validGenerationID("g:" + key) {
+			continue
+		}
+		if ctx.Err() != nil {
+			report.count("deadline", false)
+			continue
+		}
+		attempted, reason := captureRecordedStore(ctx, root, key, nowMs, capture)
+		report.count(reason, attempted)
+	}
+	return report, nil
+}
+
+func (r *CaptureReport) count(reason string, attempted bool) {
+	if attempted {
+		r.Attempted++
+	} else {
+		r.Skipped++
+	}
+	if reason == "" {
+		r.Published++
+		return
+	}
+	if r.Reasons == nil {
+		r.Reasons = make(map[string]int)
+	}
+	r.Reasons[reason]++
+}
+
+func captureRecordedStore(ctx context.Context, root home.Root, key string, nowMs uint64, capture CaptureSocket) (bool, string) {
+	store, err := openPublicationKey(root, key)
+	if errors.Is(err, ErrSnapshotBusy) {
+		return false, "busy"
+	}
+	if err != nil {
+		return false, "refused"
+	}
+	defer store.close()
+	previous, catalogue, err := store.previous("")
+	if err != nil || previous == nil {
+		return false, "refused"
+	}
+	server := previous.Snapshot.Server
+	if digestHex([]byte(server.Socket)) != key {
+		return false, "refused"
+	}
+	if ctx.Err() != nil {
+		return false, "deadline"
+	}
+	admitted, err := store.admitCapture(server.Process, nowMs)
+	if err != nil {
+		return false, "refused"
+	}
+	if !admitted {
+		return false, "not_due"
+	}
+	snapshot, err := capture(ctx, server)
+	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+		return true, "deadline"
+	}
+	if errors.Is(err, ErrCaptureServerNotCurrent) {
+		return true, "server_not_current"
+	}
+	if err != nil {
+		return true, "failed"
+	}
+	if !sameSnapshotServer(server, snapshot.Server) {
+		return true, "server_changed"
+	}
+	published, err := store.commitCapture(snapshot, previous, catalogue)
+	if err != nil {
+		return true, "failed"
+	}
+	if !published {
+		return true, "unchanged"
+	}
+	return true, ""
+}
+
+func sameSnapshotServer(a, b SnapshotServer) bool {
+	if a.Socket != b.Socket || a.Process != b.Process {
+		return false
+	}
+	if a.ID == nil || b.ID == nil {
+		return a.ID == b.ID
+	}
+	return *a.ID == *b.ID
+}
+
+type captureAttempt struct {
+	Version     uint8   `json:"version"`
+	PID         uint64  `json:"pid"`
+	Start       string  `json:"start"`
+	AttemptedMs *uint64 `json:"attemptedAtMs"`
+}
+
+func (s *publicationStore) admitCapture(process core.ProcessIncarnation, nowMs uint64) (bool, error) {
+	data, err := readBoundedWorkspaceFile(s.directory, captureAttemptFile, 2048, errCaptureAttempt)
+	if err == nil {
+		var previous captureAttempt
+		if json.Unmarshal(data, &previous, json.RejectUnknownMembers(true)) != nil ||
+			previous.Version != 1 || previous.AttemptedMs == nil || !core.ValidJSSafeInteger(*previous.AttemptedMs) ||
+			!validSnapshotProcess(core.ProcessIncarnation{PID: previous.PID, StartIdentity: previous.Start}) {
+			return false, errCaptureAttempt
+		}
+		if previous.PID == process.PID && previous.Start == process.StartIdentity &&
+			nowMs >= *previous.AttemptedMs && nowMs-*previous.AttemptedMs < capturePeriodMs {
+			return false, nil
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	attempt := captureAttempt{Version: 1, PID: process.PID, Start: process.StartIdentity, AttemptedMs: &nowMs}
+	data, err = json.Marshal(attempt)
+	if err != nil {
+		return false, err
+	}
+	return true, s.publishFile(captureAttemptFile, data, publishEphemeral)
+}

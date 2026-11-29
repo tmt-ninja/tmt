@@ -1,0 +1,112 @@
+package workspace
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+func TestWorkspaceCaptureRecordedCoalescesFailuresAndFencesPublishedServer(t *testing.T) {
+	root, socket, store := namedFixture(t)
+	before := snapshotFixture(t, socket, 1, 1)
+	latest := filepath.Join(store, "latest.json")
+	if err := os.WriteFile(latest, before, 0600); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := DecodeSnapshot(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	capture := func(ctx context.Context, server SnapshotServer) (Snapshot, error) {
+		if _, bounded := ctx.Deadline(); !bounded || !sameSnapshotServer(server, previous.Server) {
+			t.Fatalf("uncorrelated capture: %+v, deadline %t", server, bounded)
+		}
+		count++
+		switch count {
+		case 1:
+			return Snapshot{}, ErrCaptureServerNotCurrent
+		case 2:
+			moved := previous
+			moved.Server.Process.PID++
+			return moved, nil
+		case 3:
+			return previous, nil
+		default:
+			changed := previous
+			changed.CapturedAtMs = 11
+			changed.Windows = append([]SnapshotWindow(nil), previous.Windows...)
+			changed.Windows[0].Name = "new topology"
+			return changed, nil
+		}
+	}
+	for _, step := range []struct {
+		now  uint64
+		want CaptureReport
+	}{
+		{100, CaptureReport{Attempted: 1, Reasons: map[string]int{"server_not_current": 1}}},
+		{101, CaptureReport{Skipped: 1, Reasons: map[string]int{"not_due": 1}}},
+		{30_100, CaptureReport{Attempted: 1, Reasons: map[string]int{"server_changed": 1}}},
+		{1, CaptureReport{Attempted: 1, Reasons: map[string]int{"unchanged": 1}}},
+		{30_001, CaptureReport{Attempted: 1, Published: 1}},
+	} {
+		got, err := CaptureRecorded(t.Context(), root, step.now, capture)
+		if err != nil || !reflect.DeepEqual(got, step.want) {
+			t.Fatalf("time %d: capture report = %+v, %v; want %+v", step.now, got, err, step.want)
+		}
+		if step.want.Published == 0 {
+			if data, err := os.ReadFile(latest); err != nil || !bytes.Equal(data, before) {
+				t.Fatalf("time %d: refused capture changed previous bytes: %v", step.now, err)
+			}
+		}
+	}
+}
+
+func TestWorkspaceCaptureRecordedRefusesLockAndMalformedStamp(t *testing.T) {
+	root, socket, store := namedFixture(t)
+	result, err := CaptureRecorded(t.Context(), home.Root{Dir: filepath.Join(root.Dir, "absent")}, 0, nil)
+	if err != nil || result.Reasons != nil || result.Attempted != 0 || result.Published != 0 || result.Skipped != 0 {
+		t.Fatalf("absent recorded tree = %+v, %v", result, err)
+	}
+	if err := os.WriteFile(filepath.Join(store, "latest.json"), snapshotFixture(t, socket, 1, 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := openSocketStore(root, socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	lock, err := sys.OpenEntryNoFollow(dir, "publication.lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := sys.TryLockExclusive(lock); err != nil || !ok {
+		lock.Close()
+		t.Fatalf("private lock: %t, %v", ok, err)
+	}
+	got, err := CaptureRecorded(t.Context(), root, 0, nil)
+	if closeErr := lock.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err != nil || got.Reasons["busy"] != 1 || got.Skipped != 1 || got.Attempted != 0 {
+		t.Fatalf("lock refusal = %+v, %v", got, err)
+	}
+	stamp := filepath.Join(store, captureAttemptFile)
+	malformed := []byte(`{"version":1,"pid":10,"start":"native-start"}`)
+	if err := os.WriteFile(stamp, malformed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = CaptureRecorded(t.Context(), root, 0, nil)
+	if err != nil || got.Reasons["refused"] != 1 || got.Skipped != 1 || got.Attempted != 0 {
+		t.Fatalf("malformed stamp = %+v, %v", got, err)
+	}
+	if read, err := os.ReadFile(stamp); err != nil || !bytes.Equal(read, malformed) {
+		t.Fatalf("malformed stamp replaced: %v", err)
+	}
+}

@@ -126,7 +126,7 @@ func (app application) runWorkspacePreview(ctx context.Context, root home.Root, 
 		return workspaceSnapshotFailure(err, "WORKSPACE_PLAN_UNAVAILABLE", name == nil)
 	}
 
-	hostCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	hostCtx, cancel := context.WithTimeout(ctx, workspace.CaptureBudget)
 	defer cancel()
 	var ids []core.IdentityID
 	for _, pane := range document.Snapshot.Panes {

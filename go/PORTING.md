@@ -693,6 +693,13 @@ both runtimes after receiving sync was added.
   and `cap_and_nonblocking_lock_serialize_competing_saves_without_partial_files`.
   The main-Rust fixture compares save and rm JSON and verifies that removal
   preserves the latest bytes and the neighboring named snapshot.
+  The tmux generation writer seals bytes before the index, preserves the pinned
+  baseline across repeated shrink, and updates and prunes only after the commit.
+  `TestWorkspacePublicationPreservesProtectedGenerationAcrossRepeatedShrink`
+  maps to native `repeated_shrink_cannot_age_out_the_protected_baseline`.
+  The private main-Rust fixture compares committed index and generation bytes.
+  Recorded capture admission matches native coalescing, contention and report
+  reasons; production topology acquisition and API composition remain open.
 - [ ] Port Go guide reference topics in native order. Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.

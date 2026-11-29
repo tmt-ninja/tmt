@@ -24,11 +24,11 @@ var errCatalogue = errors.New("Malformed or unsupported workspace generations.")
 var errPrivateDirectory = errors.New("Workspace directory must be private and owned.")
 
 type Generation struct {
-	ID           string
-	CapturedAtMs uint64
-	Panes        uint16
-	Agents       uint16
-	Shrink       bool
+	ID           string `json:"id"`
+	CapturedAtMs uint64 `json:"capturedAtMs"`
+	Panes        uint16 `json:"panes"`
+	Agents       uint16 `json:"agents"`
+	Shrink       bool   `json:"shrink"`
 }
 
 // Catalogue keeps durable publication order, including across wall-clock rollback.
@@ -84,6 +84,19 @@ func openSocketStore(root home.Root, socket string) (*os.File, error) {
 	if socket == "" {
 		return nil, errCatalogue
 	}
+	return openStoreKey(root, digestHex([]byte(socket)))
+}
+
+func openStoreKey(root home.Root, key string) (*os.File, error) {
+	directory, err := openWorkspaceDirectory(root)
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+	return openPrivateDirectory(directory, key)
+}
+
+func openWorkspaceDirectory(root home.Root) (*os.File, error) {
 	dataRoot, err := os.OpenRoot(root.Dir)
 	if err != nil {
 		return nil, err
@@ -94,13 +107,7 @@ func openSocketStore(root home.Root, socket string) (*os.File, error) {
 		return nil, err
 	}
 	defer base.Close()
-	directory, err := openPrivateDirectory(base, "workspace")
-	if err != nil {
-		return nil, err
-	}
-	defer directory.Close()
-
-	return openPrivateDirectory(directory, digestHex([]byte(socket)))
+	return openPrivateDirectory(base, "workspace")
 }
 
 func readCatalogue(store *os.File) (*Catalogue, error) {
@@ -115,6 +122,10 @@ func readCatalogue(store *os.File) (*Catalogue, error) {
 }
 
 func readPrivateDocument(store *os.File, name string, invalid error) ([]byte, error) {
+	return readBoundedWorkspaceFile(store, name, maxDocumentBytes, invalid)
+}
+
+func readBoundedWorkspaceFile(store *os.File, name string, limit int64, invalid error) ([]byte, error) {
 	file, err := sys.OpenEntryNoFollow(store, name, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
@@ -127,11 +138,11 @@ func readPrivateDocument(store *os.File, name string, invalid error) ([]byte, er
 	if !info.Mode().IsRegular() || !privateOwned(info) {
 		return nil, invalid
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxDocumentBytes+1))
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxDocumentBytes {
+	if int64(len(data)) > limit {
 		return nil, invalid
 	}
 	return data, nil

@@ -172,8 +172,15 @@ func snapshotList[T any](d *snapshotDecoder, value jsontext.Value, decode func(j
 func (d *snapshotDecoder) process(value jsontext.Value) core.ProcessIncarnation {
 	obj := d.object(value)
 	pid, start := d.number(obj["pid"]), d.text(obj["start"])
-	d.check(pid > 0 && len(start) <= 256 && strings.TrimSpace(start) != "" && !strings.ContainsFunc(start, unicode.IsControl))
-	return core.ProcessIncarnation{PID: pid, StartIdentity: start}
+	process := core.ProcessIncarnation{PID: pid, StartIdentity: start}
+	d.check(validSnapshotProcess(process))
+	return process
+}
+
+func validSnapshotProcess(process core.ProcessIncarnation) bool {
+	start := process.StartIdentity
+	return process.PID > 0 && core.ValidJSSafeInteger(process.PID) && len(start) <= 256 &&
+		strings.TrimSpace(start) != "" && !strings.ContainsFunc(start, unicode.IsControl)
 }
 
 func (d *snapshotDecoder) identity(value jsontext.Value) SnapshotIdentity {

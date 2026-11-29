@@ -1,0 +1,113 @@
+package workspace
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestWorkspacePublicationPreservesProtectedGenerationAcrossRepeatedShrink(t *testing.T) {
+	root, socket, store := namedFixture(t)
+	legacy := append(snapshotFixture(t, socket, 100, 4), '\n')
+	latest := filepath.Join(store, "latest.json")
+	if err := os.WriteFile(latest, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	generationFile := func(id string) string { return filepath.Join(store, "auto-"+id[2:]+".json") }
+	original := "g:" + digestHex(legacy)
+	publish := func(at, count int) Snapshot {
+		t.Helper()
+		snapshot, err := DecodeSnapshot(snapshotFixture(t, socket, at, count))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A name difference is real topology, including when wall time regresses.
+		snapshot.Windows[0].Name += string(rune('a' + at%26))
+		published, err := PublishRecorded(root, snapshot)
+		if err != nil || !published {
+			t.Fatalf("capture %d: published %t, %v", at, published, err)
+		}
+		return snapshot
+	}
+	first := publish(99, 1)
+	firstBytes, err := EncodeSnapshot(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for at := 98; at >= 90; at-- {
+		publish(at, 1)
+	}
+	catalogue, err := ReadCatalogue(root, socket)
+	if err != nil || len(catalogue.Entries) != 6 || catalogue.Protected == nil || *catalogue.Protected != original {
+		t.Fatalf("protected history = %+v, %v", catalogue, err)
+	}
+	if got := catalogue.Entries[1]; got.CapturedAtMs != 94 || !got.Shrink {
+		t.Fatalf("retained ordering = %+v", catalogue.Entries)
+	}
+	if _, err := os.Lstat(generationFile("g:" + digestHex(firstBytes))); !os.IsNotExist(err) {
+		t.Fatalf("evicted generation kept: %v", err)
+	}
+	if frozen, err := os.ReadFile(generationFile(original)); err != nil || !bytes.Equal(frozen, legacy) {
+		t.Fatalf("legacy protected bytes changed: %v", err)
+	}
+	recovered := publish(89, 4)
+	catalogue, err = ReadCatalogue(root, socket)
+	if err != nil || len(catalogue.Entries) != 5 ||
+		catalogue.Protected == nil || *catalogue.Protected != catalogue.Entries[4].ID || catalogue.Entries[4].Shrink {
+		t.Fatalf("recovered history = %+v, %v", catalogue, err)
+	}
+	recovered.CapturedAtMs--
+	if published, err := PublishRecorded(root, recovered); published || err != nil {
+		t.Fatalf("same topology churned publication: %t, %v", published, err)
+	}
+	if _, err := os.Lstat(generationFile(original)); !os.IsNotExist(err) {
+		t.Fatalf("superseded protected generation kept: %v", err)
+	}
+}
+
+func TestWorkspacePublicationRefusesCorruptProjectionAndKeepsForeignFiles(t *testing.T) {
+	root, socket, store := namedFixture(t)
+	snapshot, err := DecodeSnapshot(snapshotFixture(t, socket, 1, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if published, err := PublishRecorded(root, snapshot); !published || err != nil {
+		t.Fatalf("first capture: %t, %v", published, err)
+	}
+	indexPath, latest := filepath.Join(store, "generations.json"), filepath.Join(store, "latest.json")
+	index, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(latest, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Windows[0].Name = "new"
+	if published, err := PublishRecorded(root, snapshot); published || err == nil {
+		t.Fatalf("overwrote malformed legacy projection: %t, %v", published, err)
+	}
+	if got, err := os.ReadFile(indexPath); err != nil || !bytes.Equal(got, index) {
+		t.Fatalf("failed publication changed index: %v", err)
+	}
+	if err := os.Remove(latest); err != nil {
+		t.Fatal(err)
+	}
+	unowned := []byte("different bytes")
+	content := []byte("original bytes")
+	unownedPath := filepath.Join(store, "auto-"+digestHex(content)+".json")
+	if err := os.WriteFile(unownedPath, unowned, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if published, err := PublishRecorded(root, snapshot); !published || err != nil {
+		t.Fatalf("missing derived projection blocked commit: %t, %v", published, err)
+	}
+	if got, err := os.ReadFile(unownedPath); err != nil || !bytes.Equal(got, unowned) {
+		t.Fatalf("pruning deleted foreign file: %v", err)
+	}
+	missingRoot, missingSocket, _ := namedFixture(t)
+	snapshot.Server.Socket = missingSocket + "-absent"
+	if published, err := PublishRecorded(missingRoot, snapshot); published || !os.IsNotExist(err) {
+		t.Fatalf("recorded publication created absent socket store: %t, %v ", published, err)
+	}
+}
