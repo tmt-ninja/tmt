@@ -38,6 +38,7 @@ func TestPrivateSharedCodexHookKeepsAdmittedForeground(t *testing.T) {
 	if err := os.Mkdir(providerHome, 0700); err != nil {
 		t.Fatal(err)
 	}
+	installPrivateCodexStop(t, providerHome, launcher)
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
 	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
 		t.Fatal(err)
@@ -142,6 +143,7 @@ IFS= read -r keep
 			}
 			defer db.Close()
 			assertPrivateCodexActivity(t, ctx, store, db, admitted.IdentityID, run)
+			assertPrivateCodexDigest(t, ctx, store, db, admitted.IdentityID, run)
 		}
 	}
 	server.Run("send-keys", "-t", pane.PaneID, "C-c")

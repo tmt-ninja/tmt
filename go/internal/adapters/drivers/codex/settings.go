@@ -44,6 +44,24 @@ func currentProviderPaths() (providerPaths, error) {
 	return providerPaths{home: resolve(cwd, explicit), cwd: cwd, system: "/etc/codex"}, nil
 }
 
+// HasSetupStopObserver checks only the provider's bounded user hooks document.
+func HasSetupStopObserver() bool {
+	paths, err := currentProviderPaths()
+	if err != nil {
+		return false
+	}
+	data, err := readSettings(paths.home, "hooks.json")
+	if err != nil || data == nil {
+		return false
+	}
+	doc, err := decodeHookDocument(data)
+	if err != nil {
+		return false
+	}
+	count, err := ownedHookCount(doc, "Stop")
+	return err == nil && count == 1
+}
+
 func resolve(cwd, path string) string {
 	if filepath.IsAbs(path) {
 		return filepath.Clean(path)
@@ -289,7 +307,7 @@ func ObserverOverride(command ports.ProcessSpec, launcher string) string {
 	if home == "" || !filepath.IsAbs(cwd) {
 		return ""
 	}
-	override, _ := launchHookOverride(command.Args, launcher, providerPaths{home: home, cwd: cwd, system: "/etc/codex"}, false)
+	override, _ := launchHookOverride(command.Args, launcher, providerPaths{home: home, cwd: cwd, system: "/etc/codex"}, true)
 	return override
 }
 

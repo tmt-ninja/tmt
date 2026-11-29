@@ -115,34 +115,7 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	now := hookNowMs()
-	sender := core.IdentityID("11111111-1111-4111-8111-111111111111")
-	if err := store.Write(ctx, func(tx ports.StoreTx) error {
-		return tx.Identities().Insert(core.Identity{ID: sender, Name: "Sender", CanonicalName: "sender", Lifetime: core.LifetimeSaved}, now)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	request := core.RequestID("req_22222222-2222-4222-8222-222222222222")
-	service := storage.NewRequestService(store, wallClock{})
-	_, err = service.Enqueue(ctx, core.PrepareRequest{
-		RequestID: request, AttemptID: "33333333-3333-4333-8333-333333333333", Kind: core.RequestKindRequest,
-		Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender},
-		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &worker}, Recipient: &worker,
-		Message: "Private pending Digest item", ExpiresAtMs: now + 60000, RetentionDays: 1, Wait: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := db.ExecContext(ctx, "INSERT INTO request_delivery_policies(request_id,urgent,kind,automatic,mode) VALUES (?,0,'review',1,'request')", request); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, "INSERT INTO focus_items(identity_id,request_id,kind,source,created_at_ms,context_tokens_at_arrival,context_observed_at_ms,phase_at_arrival) VALUES (?,?,'review','incoming',?,0,?,'working')", worker, request, now, now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.WritePolicy(ctx, core.DigestPolicyWrite{IdentityID: worker, OwnerID: sender, SetterID: sender, UntilMs: now + 60000, NowMs: now}); err != nil {
-		t.Fatal(err)
-	}
+	seedPrivateDigestItem(t, ctx, store, db, worker)
 
 	raw := readStage("digest")
 	var output struct{ Decision, Reason string }
@@ -177,5 +150,38 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 		})
 		return ended, err
 	})
+
+}
+
+func seedPrivateDigestItem(t *testing.T, ctx context.Context, store *storage.Storage, db *sql.DB, worker core.IdentityID) {
+	t.Helper()
+	now := hookNowMs()
+	sender := core.IdentityID("11111111-1111-4111-8111-111111111111")
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(core.Identity{ID: sender, Name: "Sender", CanonicalName: "sender", Lifetime: core.LifetimeSaved}, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request := core.RequestID("req_22222222-2222-4222-8222-222222222222")
+	service := storage.NewRequestService(store, wallClock{})
+	_, err := service.Enqueue(ctx, core.PrepareRequest{
+		RequestID: request, AttemptID: "33333333-3333-4333-8333-333333333333", Kind: core.RequestKindRequest,
+		Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender},
+		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &worker}, Recipient: &worker,
+		Message: "Private pending Digest item", ExpiresAtMs: now + 60000, RetentionDays: 1, Wait: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.ExecContext(ctx, "INSERT INTO request_delivery_policies(request_id,urgent,kind,automatic,mode) VALUES (?,0,'review',1,'request')", request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO focus_items(identity_id,request_id,kind,source,created_at_ms,context_tokens_at_arrival,context_observed_at_ms,phase_at_arrival) VALUES (?,?,'review','incoming',?,0,?,'working')", worker, request, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.WritePolicy(ctx, core.DigestPolicyWrite{IdentityID: worker, OwnerID: sender, SetterID: sender, UntilMs: now + 60000, NowMs: now}); err != nil {
+		t.Fatal(err)
+	}
 
 }

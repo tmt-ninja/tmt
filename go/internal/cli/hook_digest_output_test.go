@@ -46,7 +46,7 @@ func TestClaudeDigestOnlyCompletePublicationIsDelivered(t *testing.T) {
 				store.policy.ActiveChecklist = &batch
 			}
 			writes := 0
-			err := publishClaudeDigest(t.Context(), store, digest.ClaimedChecklist{Batch: batch, Text: "digest"},
+			err := publishStopDigest(t.Context(), store, digest.ClaimedChecklist{Batch: batch, Text: "digest"},
 				func(context.Context) bool { return tc.proof },
 				func(_ context.Context, payload []byte) (int, error) {
 					writes++

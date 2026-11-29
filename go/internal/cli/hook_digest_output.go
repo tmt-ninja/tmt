@@ -9,9 +9,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-// publishClaudeDigest spends the sealed checklist's one permission to write
-// provider output. A partial write settles uncertain and never publishes again.
-func publishClaudeDigest(ctx context.Context, store ports.DigestStore, claim digest.ClaimedChecklist,
+// publishStopDigest spends the sealed checklist's one permission to write
+// the shared Stop block payload. A partial write settles uncertain.
+func publishStopDigest(ctx context.Context, store ports.DigestStore, claim digest.ClaimedChecklist,
 	recheck func(context.Context) bool, write func(context.Context, []byte) (int, error), now func() uint64,
 ) error {
 	batch := claim.Batch
@@ -33,7 +33,7 @@ func publishClaudeDigest(ctx context.Context, store ports.DigestStore, claim dig
 		return err
 	}
 	if len(policies) != 1 || policies[0].IdentityID != batch.IdentityID ||
-		!sameClaudeDigestClaim(policies[0].ActiveChecklist, batch) {
+		!sameStopDigestClaim(policies[0].ActiveChecklist, batch) {
 		return nil
 	}
 	outcome := core.DigestStateDefinitelyUnsent
@@ -49,7 +49,7 @@ func publishClaudeDigest(ctx context.Context, store ports.DigestStore, claim dig
 	return settle(outcome)
 }
 
-func sameClaudeDigestClaim(current *core.DigestChecklist, batch core.DigestChecklist) bool {
+func sameStopDigestClaim(current *core.DigestChecklist, batch core.DigestChecklist) bool {
 	return current != nil && current.IdentityID == batch.IdentityID && current.ID == batch.ID &&
 		current.AttemptToken == batch.AttemptToken && current.State == core.DigestStateClaimed
 }

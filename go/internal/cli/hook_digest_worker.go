@@ -18,10 +18,12 @@ const hookDigestHandoffLimit = claude.StopDigestLimit*6 + 4096
 // hookDigestHandoff is private output from a worker. It cannot be published
 // until the supervisor independently proves the launch and the active attempt.
 type hookDigestHandoff struct {
-	Launch       core.HookCaptureLaunch  `json:"launch"`
-	ChecklistID  core.DigestChecklistID  `json:"checklist_id"`
-	AttemptToken core.DigestAttemptToken `json:"attempt_token"`
-	Digest       string                  `json:"digest"`
+	Launch       core.HookCaptureLaunch   `json:"launch"`
+	ChecklistID  core.DigestChecklistID   `json:"checklist_id"`
+	AttemptToken core.DigestAttemptToken  `json:"attempt_token"`
+	Digest       string                   `json:"digest"`
+	Runtime      *core.ProcessIncarnation `json:"runtime,omitempty"`
+	Session      string                   `json:"session,omitempty"`
 }
 
 func validDigestHookLaunch(launch core.HookCaptureLaunch) bool {
@@ -35,7 +37,7 @@ func (h hookDigestHandoff) valid(launch *core.HookCaptureLaunch) bool {
 		len(h.Digest) > 0 && len(h.Digest) <= claude.StopDigestLimit
 }
 
-func runClaudeDigestWorker(ctx context.Context, runner ports.Process, executable string,
+func runProviderDigestWorker(ctx context.Context, runner ports.Process, executable, provider string,
 	env []string, payload []byte, launch *core.HookCaptureLaunch,
 ) (*hookDigestHandoff, error) {
 	deadline, ok := ctx.Deadline()
@@ -47,7 +49,7 @@ func runClaudeDigestWorker(ctx context.Context, runner ports.Process, executable
 	if remaining <= 0 || ctx.Err() != nil {
 		return nil, context.DeadlineExceeded
 	}
-	args := []string{"__digest-hook", "claude", "--worker", "--work-budget-ms", strconv.FormatInt(remaining, 10)}
+	args := []string{"__digest-hook", provider, "--worker", "--work-budget-ms", strconv.FormatInt(remaining, 10)}
 	if launch == nil {
 		args = append(args, "--discover-launch")
 	} else {

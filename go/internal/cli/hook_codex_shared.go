@@ -5,7 +5,6 @@ import (
 	"os"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -13,7 +12,7 @@ import (
 )
 
 func (app application) withSharedCodexHook(ctx context.Context, root home.Root, scope channel.CodexHookScope,
-	session string, wait bool, apply func(ports.Store, codexHookEvidence) error,
+	session string, wait bool, runner ports.Process, apply func(ports.Store, codexHookEvidence) error,
 ) error {
 	lease, err := channel.FindCodexHookLease(ctx, root, scope, session, wait)
 	if err != nil || lease == nil || app.caller.probe == nil {
@@ -45,7 +44,7 @@ func (app application) withSharedCodexHook(ctx context.Context, root home.Root, 
 	if err != nil {
 		return err
 	}
-	observer := runtime.Observer{Process: process.Runner{}}
+	observer := runtime.Observer{Process: runner}
 	proved, err := lease.Prove(ctx, *identity, *binding, probe, observer, os.Getpid())
 	if err != nil || !proved {
 		return err

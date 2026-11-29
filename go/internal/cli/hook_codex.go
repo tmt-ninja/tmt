@@ -110,7 +110,7 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	if !accepted {
 		return hookReport{}
 	}
-	err = app.withCodexHookEvidence(ctx, root, launch, event, func(store ports.Store, evidence codexHookEvidence) error {
+	err = app.withCodexHookEvidence(ctx, root, launch, event, process.Runner{}, func(store ports.Store, evidence codexHookEvidence) error {
 		if evidence.mode == core.ResumeRuntimeShared &&
 			(event.Transition == codex.HookForked ||
 				evidence.expected.Session.RuntimeState != "running" && event.Transition != codex.HookEnded) {
@@ -125,10 +125,10 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 }
 
 func (app application) withCodexHookEvidence(ctx context.Context, root home.Root, launch *hookCoordinates,
-	event codex.LifecycleHook, apply func(ports.Store, codexHookEvidence) error,
+	event codex.LifecycleHook, runner ports.Process, apply func(ports.Store, codexHookEvidence) error,
 ) error {
 	if scope, present := channel.ReadCodexHookScope(app.caller.lookup); present {
-		return app.withSharedCodexHook(ctx, root, scope, event.Session, event.Transition != codex.HookEnded, apply)
+		return app.withSharedCodexHook(ctx, root, scope, event.Session, event.Transition != codex.HookEnded, runner, apply)
 	}
 	claim, probe, failure := app.caller.observe(ctx)
 	if failure != nil {
@@ -142,7 +142,7 @@ func (app application) withCodexHookEvidence(ctx context.Context, root home.Root
 		return err
 	}
 	defer closeStore()
-	observer := runtime.Observer{Process: process.Runner{}}
+	observer := runtime.Observer{Process: runner}
 	evidence, err := prepareCodexHook(ctx, store, launch, claim, probe, observer, os.Getpid(), event)
 	if err != nil || evidence == nil {
 		return err

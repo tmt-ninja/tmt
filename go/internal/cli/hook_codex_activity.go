@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -13,7 +14,10 @@ import (
 func (app application) runCodexActivity(ctx context.Context, root home.Root, launch *hookCoordinates,
 	event codex.ActivityHook, activityOnly bool,
 ) output.Report {
-	err := app.withCodexHookEvidence(ctx, root, launch, codex.LifecycleHook{Session: event.Session},
+	if activityOnly && event.Kind != codex.HookTurnStarted && codex.HasSetupStopObserver() {
+		return hookReport{}
+	}
+	err := app.withCodexHookEvidence(ctx, root, launch, codex.LifecycleHook{Session: event.Session}, process.Runner{},
 		func(store ports.Store, evidence codexHookEvidence) error {
 			return commitCodexActivity(ctx, store, evidence, event, activityOnly)
 		})
@@ -27,10 +31,7 @@ func (app application) runCodexActivity(ctx context.Context, root home.Root, lau
 func commitCodexActivity(ctx context.Context, store ports.Store, evidence codexHookEvidence,
 	event codex.ActivityHook, activityOnly bool,
 ) error {
-	session := evidence.expected.Session
-	if session.RuntimeState != "running" || session.ProviderSessionID == nil ||
-		*session.ProviderSessionID != event.Session || session.Runtime == nil || *session.Runtime != evidence.main ||
-		session.LaunchOwner == nil || *session.LaunchOwner != evidence.owner {
+	if !exactCodexActivitySession(evidence, event.Session) {
 		return nil
 	}
 	if event.Kind == codex.HookTurnStarted {
@@ -66,4 +67,11 @@ func commitCodexActivity(ctx context.Context, store ports.Store, evidence codexH
 	}
 	_, err = capture.CommitCapture(ctx, *prepared)
 	return err
+}
+
+func exactCodexActivitySession(evidence codexHookEvidence, sessionID string) bool {
+	session := evidence.expected.Session
+	return session.RuntimeState == "running" && session.PlainProgram == nil && session.ProviderSessionID != nil &&
+		*session.ProviderSessionID == sessionID && session.Runtime != nil && *session.Runtime == evidence.main &&
+		session.LaunchOwner != nil && *session.LaunchOwner == evidence.owner
 }

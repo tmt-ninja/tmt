@@ -3,11 +3,14 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +43,7 @@ func TestPrivateEmbeddedCodexSessionEndThenResume(t *testing.T) {
 	if err := os.Mkdir(providerHome, 0700); err != nil {
 		t.Fatal(err)
 	}
+	installPrivateCodexStop(t, providerHome, launcher)
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
 	host, err := newTmuxClient()
 	if err != nil {
@@ -147,11 +151,13 @@ IFS= read -r keep
 		t.Fatal(err)
 	}
 	defer db.Close()
-	assertPrivateCodexActivity(t, ctx, store, db, binding.IdentityID, func(stage string) string {
+	run := func(stage string) string {
 		server.Run("send-keys", "-t", pane.PaneID, "-l", stage)
 		server.Run("send-keys", "-t", pane.PaneID, "Enter")
 		return readStage(stage)
-	})
+	}
+	assertPrivateCodexActivity(t, ctx, store, db, binding.IdentityID, run)
+	assertPrivateCodexDigest(t, ctx, store, db, binding.IdentityID, run)
 	server.Run("send-keys", "-t", pane.PaneID, "-l", "quit")
 	server.Run("send-keys", "-t", pane.PaneID, "Enter")
 	if status := readStage("run-exit"); status != "0\n" {
@@ -217,4 +223,59 @@ func assertPrivateCodexActivity(t *testing.T, ctx context.Context, store ports.S
 			}
 		}
 	}
+}
+
+func assertPrivateCodexDigest(t *testing.T, ctx context.Context, store *storage.Storage, db *sql.DB, worker core.IdentityID,
+	run func(string) string,
+) {
+	t.Helper()
+	if output := run("digest-prompt"); output != "" {
+		t.Fatalf("Codex prompt output = %q", output)
+	}
+	seedPrivateDigestItem(t, ctx, store, db, worker)
+	raw := run("digest-offer")
+	var output struct{ Decision, Reason string }
+	if err := json.Unmarshal([]byte(raw), &output); err != nil || output.Decision != "block" ||
+		!strings.Contains(output.Reason, "Private pending Digest item") {
+		t.Fatalf("Codex Digest output = %q, %v", raw, err)
+	}
+	var checklistID, state string
+	var confirmed *uint64
+	if err := db.QueryRowContext(ctx, "SELECT id,state,confirmed_at_ms FROM focus_checklists WHERE identity_id=?", worker).Scan(&checklistID, &state, &confirmed); err != nil || state != "delivered" || confirmed != nil {
+		t.Fatalf("Codex settlement = %q, confirmed = %v, %v", state, confirmed, err)
+	}
+	if output := run("digest-ignored"); output != "" {
+		t.Fatalf("Codex continuation offered recursive Digest: %q", output)
+	}
+	if output := run("confirm-digest"); output != "" {
+		t.Fatalf("Codex continuation Stop output = %q", output)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT confirmed_at_ms FROM focus_checklists WHERE identity_id=? AND id=?", worker, checklistID).Scan(&confirmed); err != nil || confirmed == nil {
+		t.Fatalf("Codex continuation did not confirm the exact checklist: %v, %v", confirmed, err)
+	}
+	var before, after, checklists int
+	err := db.QueryRowContext(ctx, "SELECT COALESCE(SUM(text='before Codex digest'),0), COALESCE(SUM(text='after Codex digest'),0), (SELECT COUNT(*) FROM focus_checklists WHERE identity_id=?1) FROM recent_responses WHERE identity_id=?1", worker).Scan(&before, &after, &checklists)
+	if err != nil || before != 1 || after != 1 || checklists != 1 {
+		t.Fatalf("Codex responses before=%d after=%d checklists=%d err=%v", before, after, checklists, err)
+	}
+}
+
+func installPrivateCodexStop(t *testing.T, providerHome, launcher string) {
+	t.Helper()
+	fakeSettings, err := json.Marshal(map[string]any{"hooks": map[string]any{"Stop": []any{map[string]any{"hooks": []any{
+		map[string]any{"type": "command", "command": "'" + strings.ReplaceAll(launcher, "'", "'\\''") + "' __hook codex", "timeout": 3},
+	}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(providerHome, "hooks.json")
+	if err := os.WriteFile(path, fakeSettings, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, fakeSettings) {
+			t.Errorf("installed Codex settings changed: %v", err)
+		}
+	})
 }

@@ -39,7 +39,7 @@ func (app application) openDigestStore(ctx context.Context, root home.Root) (hoo
 // runDigestHook is the hidden provider callback. Only a supervised worker
 // reads and claims the checklist. Only its parent can publish to the provider.
 func (app application) runDigestHook(ctx context.Context, root home.Root, inv invocation, stdout io.Writer) int {
-	if len(inv.operands) != 1 || inv.operands[0] != "claude" || app.stdin == nil {
+	if len(inv.operands) != 1 || (inv.operands[0] != "claude" && inv.operands[0] != "codex") || app.stdin == nil {
 		return 0
 	}
 	out, ok := stdout.(*os.File)
@@ -58,6 +58,9 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	if err != nil || ctx.Err() != nil {
 		return 0
 	}
+	if inv.operands[0] == "codex" {
+		return app.runCodexDigest(ctx, root, out, body, launch, inv.has("worker"))
+	}
 	stop, ok := claude.DecodeStop(body)
 	if !ok || !stop.CanOfferDigest {
 		return 0
@@ -73,7 +76,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 		return 0
 	}
 	env := invoke.OverlayEnv(os.Environ(), []string{home.EnvHome + "=" + root.Dir})
-	handoff, err := runClaudeDigestWorker(ctx, process.Runner{}, executable, env, body, launch)
+	handoff, err := runProviderDigestWorker(ctx, process.Runner{}, executable, "claude", env, body, launch)
 	if err != nil || handoff == nil {
 		return 0
 	}
@@ -93,7 +96,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 		_, main, err := app.proveClaudeStop(ctx, store, stop, &handoff.Launch, process.Runner{})
 		return err == nil && main.PID != 0
 	}
-	_ = publishClaudeDigest(ctx, store, claim, recheck, write, hookNowMs)
+	_ = publishStopDigest(ctx, store, claim, recheck, write, hookNowMs)
 	return 0
 }
 

@@ -53,7 +53,7 @@ func runCodexHookFixture(dir, executable string) error {
 			return fmt.Errorf("unknown fake Codex callback stage %q", stage)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		command := exec.CommandContext(ctx, executable, "__hook", "codex")
+		command := exec.CommandContext(ctx, executable, fakeCodexHookArgs(stage)...)
 		command.Stdin = strings.NewReader(payload)
 		output, err := command.CombinedOutput()
 		cancel()
@@ -94,7 +94,7 @@ func checkFakeObserverRegistration(args []string, executable string) error {
 		for _, event := range []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "Stop", "Interrupt"} {
 			command := want
 			if event == "Stop" {
-				command += " --activity-only"
+				command = strings.TrimSuffix(want, " __hook codex") + " __digest-hook codex --discover-launch"
 			}
 			group := settings.Hooks[event]
 			if len(group) != 1 || len(group[0].Hooks) != 1 ||
@@ -124,7 +124,7 @@ func runSharedHookFixture(dir, executable string) {
 		"restart": `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + threadID + `"}`,
 	}
 	for _, stage := range []string{"clear", "turn-start", "stale-stop", "turn-stop", "continue-stop", "next-turn",
-		"subagent-interrupt", "main-interrupt", "fork", "end", "restart"} {
+		"subagent-interrupt", "main-interrupt", "digest-prompt", "digest-offer", "digest-ignored", "confirm-digest", "fork", "end", "restart"} {
 		if _, err := waitFile(filepath.Join(dir, "shared-hook-"+stage)); err != nil {
 			return
 		}
@@ -133,7 +133,7 @@ func runSharedHookFixture(dir, executable string) {
 			payload = codexActivityFixturePayload(stage, threadID)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		command := exec.CommandContext(ctx, executable, "__hook", "codex")
+		command := exec.CommandContext(ctx, executable, fakeCodexHookArgs(stage)...)
 		command.Stdin = strings.NewReader(payload)
 		output, err := command.CombinedOutput()
 		cancel()
@@ -158,6 +158,12 @@ func codexActivityFixturePayload(stage, session string) string {
 		return `{"hook_event_name":"Stop","session_id":"` + session + `","turn_id":"turn-one","stop_hook_active":false,"last_assistant_message":"exact private Codex final"}`
 	case "continue-stop":
 		return `{"hook_event_name":"Stop","session_id":"` + session + `","turn_id":"turn-one","stop_hook_active":true,"last_assistant_message":"continued private Codex final"}`
+	case "digest-prompt":
+		return `{"hook_event_name":"UserPromptSubmit","session_id":"` + session + `","turn_id":"digest-turn"}`
+	case "digest-offer":
+		return `{"hook_event_name":"Stop","session_id":"` + session + `","turn_id":"digest-turn","stop_hook_active":false,"last_assistant_message":"before Codex digest"}`
+	case "digest-ignored", "confirm-digest":
+		return `{"hook_event_name":"Stop","session_id":"` + session + `","turn_id":"digest-turn","stop_hook_active":true,"last_assistant_message":"after Codex digest"}`
 	case "next-turn":
 		return `{"hook_event_name":"UserPromptSubmit","session_id":"` + session + `","turn_id":"turn-two"}`
 	case "subagent-interrupt":
@@ -167,4 +173,11 @@ func codexActivityFixturePayload(stage, session string) string {
 	default:
 		return ""
 	}
+}
+
+func fakeCodexHookArgs(stage string) []string {
+	if stage == "digest-offer" || stage == "digest-ignored" {
+		return []string{"__digest-hook", "codex", "--discover-launch"}
+	}
+	return []string{"__hook", "codex"}
 }

@@ -51,12 +51,12 @@ func TestClaudeDigestWorkerUsesReservedBudgetAndExactScope(t *testing.T) {
 		data, err := json.Marshal(result)
 		return ports.Bounded{Stdout: data}, err
 	})
-	got, err := runClaudeDigestWorker(ctx, run, "/private/tmt", nil, []byte(input), &launch)
+	got, err := runProviderDigestWorker(ctx, run, "/private/tmt", "claude", nil, []byte(input), &launch)
 	if err != nil || got == nil || *got != result {
 		t.Fatalf("handoff = %+v, %v", got, err)
 	}
 	result.Launch.OwnerPID++
-	got, err = runClaudeDigestWorker(ctx, run, "/private/tmt", nil, []byte(input), &launch)
+	got, err = runProviderDigestWorker(ctx, run, "/private/tmt", "claude", nil, []byte(input), &launch)
 	if err == nil || got != nil {
 		t.Fatalf("mismatched handoff = %+v, %v", got, err)
 	}
@@ -69,7 +69,7 @@ func TestClaudeDigestWorkerDoesNotRunAfterReserve(t *testing.T) {
 		t.Fatal("worker started without a publication reserve")
 		return ports.Bounded{}, nil
 	})
-	if got, err := runClaudeDigestWorker(ctx, run, "/private/tmt", nil, nil, nil); got != nil || !errors.Is(err, context.DeadlineExceeded) {
+	if got, err := runProviderDigestWorker(ctx, run, "/private/tmt", "claude", nil, nil, nil); got != nil || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expired handoff = %+v, %v", got, err)
 	}
 }
