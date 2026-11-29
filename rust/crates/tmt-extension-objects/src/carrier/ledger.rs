@@ -328,6 +328,7 @@ impl Ledger {
                     Call::Status(input) => Some(input.transfer_id),
                     Call::Config(_)
                     | Call::Read(_)
+                    | Call::MintRead(_)
                     | Call::RemoveNamespace(_)
                     | Call::Usage(_)
                     | Call::Remove(_)
@@ -430,6 +431,7 @@ fn admitted_transfer(input: &AdmitInput) -> Option<Uuid4> {
         AdmitInput::Status(value) => Some(value.transfer_id),
         AdmitInput::Config(_)
         | AdmitInput::Read(_)
+        | AdmitInput::MintRead(_)
         | AdmitInput::RemoveNamespace(_)
         | AdmitInput::Usage(_)
         | AdmitInput::Remove(_)

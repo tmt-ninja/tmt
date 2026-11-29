@@ -2312,6 +2312,42 @@ paths that are no read (the generic 404) and the bounds. The Remote tests run ev
 door's reader, check that no listed path is a read, and compare the reason set and the bounds with
 the code.
 
+### Local HTTP object reads (#6970)
+
+A Local mounted extension may negotiate object-carrier version 5 for ciphertext GETs. It has the
+version-2 object methods and adds `objects.mint-read`; it does not carry native provider sync
+or version-4 management methods. A complete, generation-correlated `unsupported-version`
+refusal permits a fresh ordinary local negotiation within the original setup deadline. An I/O
+or malformed negotiation failure is unavailable, not legacy capability absence. Native
+activation continues to offer 4 then 3. Frame and chunk bounds are unchanged.
+
+`objects.mint-read` is observational, mounted-origin-only and uses the same exact immutable
+object identity as reads. Input is `{object:{namespace,opaqueKey,policyInput,payloadSha256,payloadBytes}}`.
+Acquire and Disclose carry the same input, and Disclose announces `{class:"minted-read"}`.
+A successful result is `{result:"minted-read",id,proof}` with independently generated UUIDv4
+values. Neither is persisted and neither grants a different origin access. The authority owner
+binds the minted handle to the admitted reference, verified revision, epoch and live principal.
+The Remote lease pins the committed object receipt to the handle and limits its lifetime to
+at most 30 seconds. Failure uses the ordinary observational result codes.
+
+The browser uses a same-origin GET under the exact mounted extension's `objects/read/<id>`
+route and sends `tmt-object-proof: <proof>`. Remote validates the two-part handle, expiry,
+established origin/generation and session binding, and confirms the extension's current
+reference fence before any metadata or bytes. The private extension check consumes the
+handle and proof from Remote and never forwards them back to the browser. During a response,
+Remote checks the current origin before each bounded write and refreshes the extension fence
+before disclosing another bounded window of bytes. Authority loss, unavailable checks, or an
+expired handle stops delivery. A new GET, resumed range or conditional request requires the
+same checks. No HTTP response supplies a naked path, object storage identifier, policy or key.
+
+The response provides `application/octet-stream`, a strong quoted ciphertext digest ETag
+and single-range support. A valid satisfiable range gets 206; an invalid, multiple or
+unsatisfiable range gets 416. An exact matching If-None-Match can receive 304; a nonmatching
+If-Range uses a full response. Conditions are applied only after authorization. The object
+bytes are immutable; cache policy is private and revalidates. No credential or capability
+appears in references, logs, telemetry or referrers. These capabilities publish no data-plane
+authority for hosted storage.
+
 ### Object channel frames
 
 **Status:** Remote ships the wire schema, Unix carrier, callback executor and lease-bound backend below.

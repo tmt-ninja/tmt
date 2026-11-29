@@ -339,6 +339,7 @@ pub struct Mounts {
     connections: Mutex<MountConnections>,
     /// Receives the origins of upgrades to object-declared extensions, when there is one.
     origins: Option<Arc<dyn OriginSink>>,
+    http_reads: Option<crate::object_service::HttpReads>,
     activation: Option<Arc<dyn ActivationSink>>,
     #[cfg(test)]
     before_slot_drop: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -382,6 +383,7 @@ impl Mounts {
             active: extensions.iter().map(|_| Arc::default()).collect(),
             connections: Mutex::default(),
             origins: None,
+            http_reads: None,
             activation: None,
             #[cfg(test)]
             before_slot_drop: None,
@@ -401,6 +403,10 @@ impl Mounts {
         self.reads = Some(reads);
         self
     }
+    pub(crate) fn with_http_reads(mut self, reads: crate::object_service::HttpReads) -> Self {
+        self.http_reads = Some(reads);
+        self
+    }
     pub fn with_activation(mut self, activation: Arc<dyn ActivationSink>) -> Self {
         self.activation = Some(activation);
         self
@@ -409,6 +415,9 @@ impl Mounts {
     /// The same fence refuses requests and tunnel handoffs after shutdown.
     pub fn shutdown(&self) {
         self.shell.shutdown();
+        if let Some(reads) = &self.http_reads {
+            reads.clear();
+        }
         if let Some(activation) = &self.activation {
             activation.close();
         }
@@ -643,6 +652,27 @@ impl Mounts {
             mount: self.mount(extension),
         })
     }
+    /// Internal bridge on the same checked extension socket. This path is
+    /// reserved at the browser edge and carries no browser-forwarded headers.
+    pub(crate) fn confirm_object_read(
+        &self,
+        extension: &str,
+        id: &str,
+        proof: &str,
+        deadline: Instant,
+    ) -> bool {
+        (|| -> io::Result<bool> {
+            let mut endpoint = self.open_object_channel(extension, deadline)?;
+            let request = format!(
+                "GET /.tmt/objects/confirm/{id}/{proof} HTTP/1.1\r\nHost: {}\r\ntmt-mount: {}\r\nConnection: close\r\n\r\n",
+                endpoint.host, endpoint.mount,
+            );
+            send(&mut endpoint.stream, request.as_bytes(), deadline)?;
+            let reply = read_head(&mut endpoint.stream, deadline)?;
+            Ok(reply.status == 204 && reply.rest.is_empty())
+        })().unwrap_or(false)
+    }
+
     pub fn admit(&self, head: &Head<'_>) -> Result<usize, Reply> {
         if self.is_shell(head.path) {
             if head.method != "GET" || head.upgrade || head.content_length.is_some_and(|n| n != 0) {
@@ -668,6 +698,19 @@ impl Mounts {
         let Some((_, extension, rest)) = self.extension(head.path) else {
             return Err(Reply::empty(404));
         };
+        if rest.starts_with("/objects/read/") && self.http_reads.is_some() {
+            if extension.objects != ObjectDeclaration::Local
+                || head.method != "GET"
+                || head.upgrade
+                || head.content_length.is_some_and(|length| length != 0)
+            {
+                return Err(Reply::empty(404));
+            }
+            if head.origin.is_some_and(|origin| origin != self.origin) {
+                return Err(Reply::empty(403));
+            }
+            return Ok(0);
+        }
         if reserved(rest) {
             return Err(Reply::empty(404));
         }
@@ -691,6 +734,15 @@ impl Mounts {
             return Some(self.read_reply(&request, target));
         }
         let (index, extension, rest) = self.extension(&request.path)?;
+        if let Some(id) = rest.strip_prefix("/objects/read/") {
+            if header(&request.headers, "sec-fetch-site") == Some("cross-site") {
+                return Some(Reply::empty(403));
+            }
+            return self.http_reads.as_ref().map_or_else(
+                || Some(Reply::empty(404)),
+                |reads| reads.serve(self, extension.name, id, &request, client),
+            );
+        }
         if reserved(rest) {
             return Some(Reply::empty(404));
         }

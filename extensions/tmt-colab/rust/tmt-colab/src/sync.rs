@@ -3088,6 +3088,13 @@ impl<S: Read + Write, A: Admission> Connection<S, A> {
     pub fn poll(&mut self) -> Progress {
         self.poll_at(Instant::now())
     }
+    pub(crate) fn object_reply_ready(&self) -> Option<&std::os::unix::net::UnixStream> {
+        self.objects
+            .as_ref()
+            .ok()
+            .map(|objects| objects.reply_ready())
+    }
+
     /// A partially written frame needs writable readiness, as well as inbound readiness.
     pub(crate) fn pending_write(&self) -> bool {
         self.blocked_since.is_some()

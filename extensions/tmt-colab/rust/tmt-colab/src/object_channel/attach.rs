@@ -197,6 +197,7 @@ impl Transport for UploadChannel<'_> {
             }
             // Removal, listing and capacity accounting use the separate namespace owner.
             Call::Read(_)
+            | Call::MintRead(_)
             | Call::Config(_)
             | Call::RemoveNamespace(_)
             | Call::Usage(_)

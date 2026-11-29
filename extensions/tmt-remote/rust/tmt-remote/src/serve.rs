@@ -512,7 +512,7 @@ fn foreground_with_native(
             },
         );
         let objects = match objects {
-            Ok(objects) => objects,
+            Ok(objects) => objects.map(|service| service.with_http_read_offer("colab")),
             Err(error) => {
                 object_warning(&format!("Object storage unavailable: {}", error.code));
                 None
@@ -689,6 +689,9 @@ fn foreground_with_native(
         .with_reads(tmt_remote::reads::Reads::new(executable, Arc::clone(stop)));
         if let Some(reactivation) = &reactivation {
             mounts = mounts.with_activation(reactivation.clone());
+        }
+        if let Some(objects) = &objects {
+            mounts = objects.configure_mounts(mounts);
         }
         let site = Arc::new(
             Site::new(

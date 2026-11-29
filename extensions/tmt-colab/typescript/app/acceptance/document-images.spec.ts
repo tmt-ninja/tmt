@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -72,6 +73,140 @@ test('document image references disclose verified page files to paired and reade
     ).toBeVisible();
     await expect(reader.page.locator('iframe')).toHaveCount(0);
     await expect(reader.page.locator('img[src^="data:"]')).toHaveCount(0);
+  });
+});
+
+test('mounted block images use exact private ciphertext GETs and close with reader authority', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'object-http-owner');
+    const colab = (args: string[], input?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
+    const created = colab([
+      'page',
+      'create',
+      '--title',
+      'Private object HTTP',
+      '--structured',
+      '--no-open',
+    ]);
+    const image = path.join(world.root, 'private-object.png');
+    fs.writeFileSync(image, PNG);
+    const id = colab(['attachment', 'attach', created.pageId, image]).attachment.attachmentId;
+    colab(
+      ['block', 'batch', created.pageId, '--file', '-'],
+      JSON.stringify([
+        {
+          op: 'insert',
+          id: crypto.randomUUID(),
+          type: 'image',
+          props: { images: [{ src: `colab-attachment:${id}`, alt: 'Exact original' }] },
+        },
+      ]),
+    );
+
+    const observe = (context: typeof owner.context) =>
+      context.waitForEvent('request', {
+        predicate: (request) => request.url().includes('/objects/read/'),
+      });
+    const ownerGet = observe(owner.context);
+    const page = await openPage(door, owner, created);
+    const request = await ownerGet;
+    const response = (await request.response())!;
+    expect(response.status()).toBe(200);
+    const bytes = await response.body();
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    const etag = `"${digest}"`;
+    expect(response.headers()['etag']).toBe(etag);
+    expect(response.headers()['cache-control']).toBe('private, no-cache');
+    expect(bytes.equals(PNG)).toBe(false);
+    const tile = page.getByRole('img', { name: 'Exact original' });
+    await expect(tile).toHaveAttribute('src', /^blob:/);
+    await expect.poll(() => tile.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+
+    const url = request.url();
+    const proof = (await request.headerValue('tmt-object-proof'))!;
+    expect(proof).toMatch(/^[0-9a-f-]{36}$/);
+    const headers = { 'tmt-object-proof': proof };
+    expect((await page.request.get(url, { headers: { Range: 'bytes=0-7' } })).status()).toBe(404);
+    expect((await page.request.get(url, { headers: { 'If-None-Match': etag } })).status()).toBe(
+      404,
+    );
+    const partial = await page.request.get(url, {
+      headers: { ...headers, Range: 'bytes=0-7', 'If-Range': etag },
+    });
+    expect(partial.status()).toBe(206);
+    expect(partial.headers()['content-range']).toBe(`bytes 0-7/${bytes.length}`);
+    expect(await partial.body()).toEqual(bytes.subarray(0, 8));
+    expect(
+      (await page.request.get(url, { headers: { ...headers, Range: 'bytes=0-7,9-10' } })).status(),
+    ).toBe(416);
+    expect(
+      (await page.request.get(url, { headers: { ...headers, 'If-None-Match': etag } })).status(),
+    ).toBe(304);
+    const changedValidator = await page.request.get(url, {
+      headers: { ...headers, Range: 'bytes=0-7', 'If-Range': '"another-generation"' },
+    });
+    expect(changedValidator.status()).toBe(200);
+    expect(await changedValidator.body()).toEqual(bytes);
+
+    expect(
+      (
+        await page.request.get(url, { headers: { ...headers, Origin: 'https://wrong.invalid' } })
+      ).status(),
+    ).toBe(403);
+    const forgedHost = new URL(url);
+    expect(
+      (
+        await page.request.get(url, { headers: { ...headers, Host: `[::1]:${forgedHost.port}` } })
+      ).status(),
+    ).toBe(400);
+
+    const otherGet = observe(owner.context);
+    const otherTab = await openPage(door, owner, created);
+    const otherRequest = await otherGet;
+    const otherProof = (await otherRequest.headerValue('tmt-object-proof'))!;
+    expect(otherProof).not.toBe(proof);
+    expect((await otherRequest.response())!.status()).toBe(200);
+    expect(
+      (await otherTab.request.get(url, { headers: { 'tmt-object-proof': otherProof } })).status(),
+    ).toBe(404);
+    expect((await page.request.get(url, { headers })).status()).toBe(200);
+    const readerSource = createPage(world, 'Private HTTP reader', '<h1>Private HTTP reader</h1>');
+    const readerAttachment = colab(['attachment', 'attach', readerSource.pageId, image]).attachment
+      .attachmentId;
+    colab(
+      patchArgs(world, readerSource.pageId, ['--file', '-']),
+      `<h1>Private HTTP reader</h1><img id="reader-original" src="colab-attachment:${readerAttachment}" alt="Reader original">`,
+    );
+    colab(['share', 'mode', readerSource.pageId, 'link', '--yes']);
+    const link = colab(['share', 'link', 'add', readerSource.pageId, '--yes']);
+    // The opaque reader frame still uses its existing trusted-parent data URL bridge.
+    let readerGet: ReturnType<typeof observe> | undefined;
+    const reader = await openReaderLink(
+      world,
+      door,
+      link.readerPath,
+      'object-http-reader',
+      (page) => {
+        readerGet = observe(page.context());
+      },
+    );
+    const readerTile = reader.page.frameLocator('iframe').locator('#reader-original');
+    await expect(readerTile).toHaveAttribute('src', /^data:image\/png;base64,/);
+    const readerRequest = await readerGet!;
+    const readerHeaders = {
+      'tmt-object-proof': (await readerRequest.headerValue('tmt-object-proof'))!,
+    };
+    expect((await readerRequest.response())!.status()).toBe(200);
+    colab(['share', 'link', 'reset', readerSource.pageId, link.linkId, '--yes']);
+    await expect(
+      reader.page.getByRole('heading', { name: 'Access ended', level: 2 }),
+    ).toBeVisible();
+    expect(
+      (await reader.page.request.get(readerRequest.url(), { headers: readerHeaders })).status(),
+    ).toBe(404);
+    await expect(readerTile).toHaveCount(0);
   });
 });
 

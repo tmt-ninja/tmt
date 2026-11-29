@@ -378,6 +378,12 @@ impl Peer {
                     .find_map(|line| line.strip_prefix("tmt-object-generation: "))
                     .unwrap()
                     .to_owned();
+                // This fixture models an older peer. Only an explicit,
+                // generation-bound refusal permits the legacy retry.
+                if head.contains("tmt-object-channel: 5\r\n") {
+                    write!(stream, "HTTP/1.1 426 Upgrade Required\r\ntmt-object-channel-error: unsupported-version\r\ntmt-object-generation: {generation}\r\nContent-Length: 0\r\n\r\n").unwrap();
+                    continue;
+                }
                 let v3 = head.contains("tmt-object-channel: 4\r\n");
                 let version = if v3 {
                     "tmt-object-channel: 4\r\n"

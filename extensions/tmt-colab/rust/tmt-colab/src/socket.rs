@@ -499,6 +499,23 @@ fn serve(
         );
         return;
     }
+    if let Some(pair) = request.path.strip_prefix("/.tmt/objects/confirm/") {
+        let valid = request.method == "GET"
+            && !request.upgrade
+            && request.body.is_empty()
+            && request.owner.is_none()
+            && crate::short_links::mounted_root(request.mount.as_deref()).is_some()
+            && pair
+                .split_once('/')
+                .is_some_and(|(id, proof)| objects.confirm_http_read(id, proof));
+        let _ = response_as(
+            &mut socket,
+            if valid { 204 } else { 404 },
+            b"",
+            "application/json",
+        );
+        return;
+    }
     if request.path == DESCRIBE {
         let result = (|| {
             if request.method != "GET"
@@ -2066,6 +2083,7 @@ fn drive(
         connection.report_commit_positions();
     }
     connection.attach_objects(objects);
+    let mut watch_reply_ready = true;
     loop {
         if received.lock().map_or(true, |last| last.elapsed() >= idle) {
             break;
@@ -2074,22 +2092,50 @@ fn drive(
             Progress::Closed => break,
             Progress::Advanced => continue,
             Progress::Pending => {
-                // Bounded timer turns also service cross-worker delivery and
-                // acquisition/write deadlines when no input arrives.
-                let mut events = [PollFd::new(
-                    readiness.as_fd(),
-                    sync_interest(connection.pending_write()),
-                )];
-                if let Err(e) = poll(&mut events, 20u16)
-                    && e != nix::errno::Errno::EINTR
-                {
-                    break;
+                let reply_ready = connection
+                    .object_reply_ready()
+                    .filter(|_| watch_reply_ready);
+                match wait_for_sync(&readiness, connection.pending_write(), reply_ready) {
+                    Ok(watch) => watch_reply_ready = watch,
+                    Err(nix::errno::Errno::EINTR) => {}
+                    Err(_) => break,
                 }
             }
         }
     }
     let _ = readiness.shutdown(std::net::Shutdown::Both);
 }
+/// A wake schedules another ordinary poll turn. Only that turn can admit and publish a reply.
+fn wait_for_sync(
+    socket: &UnixStream,
+    pending_write: bool,
+    reply_ready: Option<&UnixStream>,
+) -> nix::Result<bool> {
+    let socket = PollFd::new(socket.as_fd(), sync_interest(pending_write));
+    let Some(mut wake) = reply_ready else {
+        // The timer also services ordinary fanout and acquisition/write deadlines.
+        poll(&mut [socket], 20u16)?;
+        return Ok(false);
+    };
+    let mut events = [socket, PollFd::new(wake.as_fd(), PollFlags::POLLIN)];
+    poll(&mut events, 20u16)?;
+    let flags = events[1].revents().unwrap_or_else(PollFlags::empty);
+    if flags.contains(PollFlags::POLLIN) {
+        let mut bytes = [0; 64];
+        loop {
+            match wake.read(&mut bytes) {
+                Ok(0) => return Ok(false),
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => return Ok(false),
+            }
+        }
+    }
+    // A terminated worker must not leave a permanently readable hangup in the poll set.
+    Ok(!flags.intersects(PollFlags::POLLHUP | PollFlags::POLLERR | PollFlags::POLLNVAL))
+}
+
 fn sync_interest(pending_write: bool) -> PollFlags {
     let mut flags = PollFlags::POLLIN;
     if pending_write {

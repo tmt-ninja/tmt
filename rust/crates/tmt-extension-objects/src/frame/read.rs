@@ -96,6 +96,7 @@ fn method(value: &Value) -> Result<Method, ErrorClass> {
         "objects.commit" => Method::Commit,
         "objects.status" => Method::Status,
         "objects.read" => Method::Read,
+        "objects.mint-read" => Method::MintRead,
         "objects.discard" => Method::Discard,
         "objects.remove-namespace" => Method::RemoveNamespace,
         "objects.usage" => Method::Usage,
@@ -123,6 +124,7 @@ fn call(method: Method, input: &Value) -> Result<Call, ErrorClass> {
         Method::Discard => Call::Discard(transfer(&mut object)?),
         Method::Status => Call::Status(status_input(&mut object)?),
         Method::Read => Call::Read(read_input(&mut object)?),
+        Method::MintRead => Call::MintRead(retained(object.take("object")?)?),
     };
     object.finish()?;
     Ok(call)
@@ -273,6 +275,10 @@ fn success(value: &Value) -> Result<Success, ErrorClass> {
             payload_bytes: number(object.take("payloadBytes")?)?,
         },
         "state" => Success::State(state(object.take("state")?)?),
+        "minted-read" => Success::MintedRead {
+            id: uuid(object.take("id")?)?,
+            proof: uuid(object.take("proof")?)?,
+        },
         "read" => Success::Read {
             offset: number(object.take("offset")?)?,
             total_bytes: number(object.take("totalBytes")?)?,
@@ -411,6 +417,7 @@ fn admit_input(method: Method, value: &Value) -> Result<AdmitInput, ErrorClass> 
         Method::Begin => AdmitInput::Begin(begin_input(&mut object)?),
         Method::Status => AdmitInput::Status(status_input(&mut object)?),
         Method::Read => AdmitInput::Read(read_input(&mut object)?),
+        Method::MintRead => AdmitInput::MintRead(retained(object.take("object")?)?),
         Method::Part => AdmitInput::Part(PartAdmit {
             transfer_id: uuid(object.take("transferId")?)?,
             index: index(object.take("index")?)?,
@@ -474,6 +481,7 @@ fn disclosure(value: &Value) -> Result<Disclosure, ErrorClass> {
         "listed" => Disclosure::Listed {
             count: index(object.take("count")?)?,
         },
+        "minted-read" => Disclosure::MintedRead,
         "bytes" => Disclosure::Bytes {
             offset: number(object.take("offset")?)?,
             length: index(object.take("length")?)?,

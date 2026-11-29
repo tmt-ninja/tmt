@@ -63,6 +63,7 @@ pub enum AdmitInput {
     Commit(TransferAdmit),
     Status(StatusInput),
     Read(ReadInput),
+    MintRead(Retained),
     Discard(TransferAdmit),
     RemoveNamespace(NamespaceInput),
     Usage(UsageScope),
@@ -78,6 +79,7 @@ impl AdmitInput {
             Self::Commit(_) => Method::Commit,
             Self::Status(_) => Method::Status,
             Self::Read(_) => Method::Read,
+            Self::MintRead(_) => Method::MintRead,
             Self::Discard(_) => Method::Discard,
             Self::RemoveNamespace(_) => Method::RemoveNamespace,
             Self::Usage(_) => Method::Usage,
@@ -141,6 +143,7 @@ pub enum Disclosure {
     Terminal {
         state: State,
     },
+    MintedRead,
     Bytes {
         offset: u64,
         /// At most 32,768; zero for an empty read.
@@ -164,6 +167,7 @@ impl Disclosure {
             Self::Receipt { .. } => Answer::Committed,
             Self::Terminal { state } => Answer::State(*state),
             Self::Bytes { .. } => Answer::Read,
+            Self::MintedRead => Answer::MintedRead,
         }
     }
     fn check(&self, method: Method) -> Result<(), ErrorClass> {
@@ -187,7 +191,9 @@ impl Disclosure {
             }
             Self::Usage(usage) => require(usage.charged_bytes <= MAX_SAFE_INTEGER),
             Self::Listed { count } => require(count <= LIST_ENTRIES),
-            Self::Removed | Self::Config { .. } | Self::Terminal { .. } => Ok(()),
+            Self::Removed | Self::Config { .. } | Self::Terminal { .. } | Self::MintedRead => {
+                Ok(())
+            }
         }
     }
 }
@@ -213,6 +219,7 @@ impl AdmitInput {
         match self {
             Self::Begin(input) => input.check(),
             Self::Read(input) => input.check(),
+            Self::MintRead(input) => input.check(),
             Self::Part(input) => {
                 input.retained.check()?;
                 require((1..=CHUNK_BYTES as u32).contains(&input.length))
@@ -225,7 +232,7 @@ impl AdmitInput {
     }
 }
 impl Retained {
-    fn check(&self) -> Result<(), ErrorClass> {
+    pub(super) fn check(&self) -> Result<(), ErrorClass> {
         require(self.payload_bytes <= PAYLOAD_BYTES)
     }
 }
