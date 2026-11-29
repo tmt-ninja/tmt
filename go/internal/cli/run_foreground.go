@@ -202,14 +202,14 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		return publish(stdout, stderr, admissionFailure, false)
 	}
 	if admitted != nil && child.ProcessState != nil {
-		if err := finishLaunchState(ctx, root, store, launchStoreClosed, *admitted, child.Process.Pid, observer.Observe); err != nil {
+		if err := finishLaunchState(ctx, root, store, launchStoreClosed, *admitted, intent.Driver, child.Process.Pid, observer.Observe); err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
 	}
 	return process.ForegroundExit(waited)
 }
 
-func finishLaunchState(ctx context.Context, root home.Root, store ports.Store, closed bool, binding core.Binding, launchedPID int,
+func finishLaunchState(ctx context.Context, root home.Root, store ports.Store, closed bool, binding core.Binding, driver core.DriverName, launchedPID int,
 	observe func(context.Context, int) (runtime.Observation, error),
 ) error {
 	if closed {
@@ -219,20 +219,20 @@ func finishLaunchState(ctx context.Context, root home.Root, store ports.Store, c
 		if err != nil {
 			return err
 		}
-		err = settleReapedForeground(finish, opened, binding, launchedPID, observe)
+		err = settleReapedForeground(finish, opened, binding, driver, launchedPID, observe)
 		return errors.Join(err, opened.Close())
 	}
-	return settleReapedForeground(ctx, store, binding, launchedPID, observe)
+	return settleReapedForeground(ctx, store, binding, driver, launchedPID, observe)
 }
 
-func settleReapedForeground(ctx context.Context, store ports.Store, binding core.Binding, launchedPID int,
+func settleReapedForeground(ctx context.Context, store ports.Store, binding core.Binding, driver core.DriverName, launchedPID int,
 	observe func(context.Context, int) (runtime.Observation, error),
 ) error {
 	recorded := binding.Session.Runtime
 	if recorded != nil && !reapedForegroundGone(ctx, *recorded, launchedPID, observe) {
 		return nil
 	}
-	return settleForeground(ctx, store, binding)
+	return settleForeground(ctx, store, binding, driver)
 }
 
 // Wait proves only the process we started exited. A distinct provider needs
@@ -253,7 +253,7 @@ func reapedForegroundGone(ctx context.Context, recorded core.ProcessIncarnation,
 	return err == nil && proof.Err() == nil && state.Match(expected) == runtime.Gone
 }
 
-func settleForeground(ctx context.Context, store ports.Store, binding core.Binding) error {
+func settleForeground(ctx context.Context, store ports.Store, binding core.Binding, driver core.DriverName) error {
 	session := binding.Session
 	if session.LaunchOwner == nil || session.Runtime == nil {
 		return errors.New("admitted foreground lacks recorded incarnations")
@@ -263,19 +263,31 @@ func settleForeground(ctx context.Context, store ports.Store, binding core.Bindi
 	return store.Write(finish, func(tx ports.StoreTx) error {
 		repo := tx.Bindings()
 		expected := binding
-		if session.ProviderSessionID == nil && session.PlainProgram == nil {
+		codexLifecycle := driver == core.DriverCodex
+		if session.PlainProgram == nil && (codexLifecycle || session.ProviderSessionID == nil) {
 			current, err := repo.FindByIdentity(binding.IdentityID)
 			if err != nil {
 				return err
 			}
-			// Accept exactly the enrichment from late provider admission.
-			if current != nil && current.Session.ProviderSessionID != nil && current.Session.LastTransition != nil &&
-				(*current.Session.LastTransition == "started" || *current.Session.LastTransition == "resumed") {
-				enriched := binding
-				enriched.Session.ProviderSessionID = current.Session.ProviderSessionID
-				enriched.Session.LastTransition = current.Session.LastTransition
-				if reflect.DeepEqual(enriched, *current) {
-					expected = enriched
+			if current != nil && current.Session.ProviderSessionID != nil && current.Session.LastTransition != nil {
+				observed := current.Session
+				transition := *observed.LastTransition
+				started := transition == "started" || transition == "resumed"
+				// SessionEnd leaves the exact provider process attached until Wait reaps it.
+				codexEnded := codexLifecycle && observed.RuntimeState == "unknown" && transition == "ended"
+				if started && observed.RuntimeState == "running" || codexEnded {
+					enriched := binding
+					enriched.Session.ProviderSessionID = observed.ProviderSessionID
+					enriched.Session.LastTransition = observed.LastTransition
+					if codexLifecycle {
+						enriched.Session.RuntimeState = observed.RuntimeState
+						if observed.StartRefusal == nil {
+							enriched.Session.StartRefusal = nil
+						}
+					}
+					if reflect.DeepEqual(enriched, *current) {
+						expected = enriched
+					}
 				}
 			}
 		}

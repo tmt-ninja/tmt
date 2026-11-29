@@ -124,7 +124,7 @@ func TestForegroundExitRefreshesOnlyExactLateAdmission(t *testing.T) {
 			current.Session.ProviderSessionID, current.Session.LastTransition = &session, &transition
 			test.change(&current)
 			store := &foregroundEndFixture{current: current}
-			if err := settleForeground(t.Context(), store, original); err != nil {
+			if err := settleForeground(t.Context(), store, original, core.DriverClaude); err != nil {
 				t.Fatal(err)
 			}
 			expected := original
@@ -181,7 +181,7 @@ func TestReapedLauncherSettlesOnlyAGoneForeground(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			if err := settleReapedForeground(ctx, store, binding, launcherPID, observe); err != nil {
+			if err := settleReapedForeground(ctx, store, binding, core.DriverCodex, launcherPID, observe); err != nil {
 				t.Fatal(err)
 			}
 			wantCalls := 1
@@ -193,6 +193,64 @@ func TestReapedLauncherSettlesOnlyAGoneForeground(t *testing.T) {
 			}
 			if tc.wantEnd && (len(store.ends) != 1 || store.ends[0].Runtime != recorded) {
 				t.Fatalf("settlement lost recorded runtime: %+v", store.ends)
+			}
+		})
+	}
+}
+
+func TestReapedCodexSettlesExactLifecycleChanges(t *testing.T) {
+	const launcherPID = 421
+	owner := core.ProcessIncarnation{PID: 420, StartIdentity: "owner"}
+	child := core.ProcessIncarnation{PID: launcherPID, StartIdentity: "child"}
+	previous, next := "previous-session", "new-session"
+	resumed, ended := "resumed", "ended"
+	refusal := "earlier-start-refusal"
+	original := core.Binding{
+		ID: "binding", IdentityID: "member", PaneID: "%1", PanePID: 419,
+		Server: core.ServerEvidence{Host: "tmux", ID: "server", Socket: "socket"},
+		Session: core.BindingSessionState{
+			RuntimeState: "running", LaunchOwner: &owner, Runtime: &child, ProviderSessionID: &previous,
+			StartRefusal: &refusal,
+		},
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*core.Binding)
+		match  bool
+	}{
+		{"session changed", func(b *core.Binding) { b.Session.StartRefusal = nil }, true},
+		{"provider ended", func(b *core.Binding) {
+			b.Session.RuntimeState, b.Session.LastTransition = "unknown", &ended
+		}, true},
+		{"new refusal", func(b *core.Binding) {
+			message := "new-refusal"
+			b.Session.StartRefusal = &message
+		}, false},
+		{"unverified unknown", func(b *core.Binding) { b.Session.RuntimeState = "unknown" }, false},
+		{"new runtime", func(b *core.Binding) {
+			b.Session.Runtime = &core.ProcessIncarnation{PID: launcherPID, StartIdentity: "replacement"}
+		}, false},
+		{"new owner", func(b *core.Binding) {
+			b.Session.LaunchOwner = &core.ProcessIncarnation{PID: owner.PID, StartIdentity: "replacement"}
+		}, false},
+		{"new socket", func(b *core.Binding) { b.Server.Socket = "replacement" }, false},
+		{"new binding", func(b *core.Binding) { b.ID = "replacement" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := original
+			current.Session.ProviderSessionID, current.Session.LastTransition = &next, &resumed
+			tc.change(&current)
+			store := &foregroundEndFixture{current: current}
+			if err := settleReapedForeground(t.Context(), store, original, core.DriverCodex, launcherPID, nil); err != nil {
+				t.Fatal(err)
+			}
+			expected := original
+			if tc.match {
+				expected = current
+			}
+			if len(store.ends) != 1 || !reflect.DeepEqual(store.ends[0].Expected, expected) ||
+				store.ends[0].Owner != owner || store.ends[0].Runtime != child {
+				t.Fatalf("settlement = %+v, want exact owner and reaped child on %+v", store.ends, expected)
 			}
 		})
 	}

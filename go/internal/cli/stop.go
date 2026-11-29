@@ -110,7 +110,7 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 		return bindingFailure("PROCESS_ERROR", "Could not observe the recorded agent.", 1)
 	}
 	if visible.Match(expected) == runtime.Gone {
-		if err := settleForeground(ctx, app.store, *binding); err != nil {
+		if err := settleForeground(ctx, app.store, *binding, ""); err != nil {
 			return bindingFailure("IDENTITY_ERROR", "Could not mark the recorded agent ended.", 1)
 		}
 		stopped.Outcome = "already_ended"
@@ -167,7 +167,7 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 	if err := pending.Wait(ctx); err != nil {
 		return stopTransportFailure(err)
 	}
-	if err := settleForeground(ctx, app.store, *binding); err != nil {
+	if err := settleForeground(ctx, app.store, *binding, ""); err != nil {
 		return bindingFailure("IDENTITY_ERROR", "Could not mark the recorded agent ended; it may have already stopped.", 1)
 	}
 	stopped.Outcome = "already_ended"

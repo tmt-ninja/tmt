@@ -164,9 +164,14 @@ func TestProviderHookIsHiddenAndDispatchesSilently(t *testing.T) {
 	if _, failure := parse([]string{"help", "__hook"}); failure == nil || failure.Code != "USAGE_ERROR" {
 		t.Fatalf("hidden hook help = %+v", failure)
 	}
-	var stdout, stderr bytes.Buffer
-	if status := Main([]string{"__hook", "claude"}, &stdout, &stderr); status != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
-		t.Fatalf("hook exit = %d, stdout = %q, stderr = %q", status, &stdout, &stderr)
+	if _, failure := parse([]string{"__hook", "gemini"}); failure == nil || failure.Code != "USAGE_ERROR" {
+		t.Fatalf("unsupported hook provider = %+v", failure)
+	}
+	for _, provider := range []string{"claude", "codex"} {
+		var stdout, stderr bytes.Buffer
+		if status := Main([]string{"__hook", provider}, &stdout, &stderr); status != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
+			t.Fatalf("%s hook exit = %d, stdout = %q, stderr = %q", provider, status, &stdout, &stderr)
+		}
 	}
 }
 
