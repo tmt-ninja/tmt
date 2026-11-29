@@ -802,7 +802,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 
 - [ ] GO2-21: Native Pi `__hook` lifecycle, activity and capture.
-  Handoff: independent lifecycle and exact replacement are wired. Next verify managed principal ancestry and startup-input scope over GO1-46; prompt capture, final capture, provider context and resume model projection remain separate.
+  Handoff: independent lifecycle, exact replacement, UI activity and before-agent prompt admission are wired. Next verify managed principal ancestry and startup-input scope over GO1-46; final capture, provider context and resume model projection remain separate.
   `drivers/pi.rs::hooks_decode_lifecycle_and_activity_and_transcript_usage`
   maps to `TestPiHookLifecycleAndActivity` and the existing usage tests.
   `prompt_text_and_settled_final_text_respect_bounds_abort_and_tool_turns`
@@ -829,6 +829,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   end and standalone model selection. `TestPiUIActivityKeepsMainPromptAndCaptureSeparate`
   maps native prompt and settled-event routing so the UI events never supply
   a turn ID or write prompt/final capture.
+  Independent `before_agent_start` reuses the frozen binding and exact
+  running Pi proof for `ObservePiPrompt`. The paired native and nativecompat
+  fake Pi fixture drove the original callback through a private tmux pane
+  and compared Working state, batch replacement and keep ownership after
+  absent, empty, ordinary and keep-prefixed prompts. Invalid configuration
+  leaves the turn unkept, and a stale session leaves the same rows intact.
+  This maps native `provider_hook_command.rs::commit_observation_on_storage`
+  and `drivers/pi.rs::decode_prompt_text`; GO1-48 lists the durable row pins.
 
 - [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go.
   Handoff: startup, references, pane screen and saved-command wire parity are shared. Continue with conversation, usage/tools, and people/workspace in order. Re-run the paired private board after each group.
