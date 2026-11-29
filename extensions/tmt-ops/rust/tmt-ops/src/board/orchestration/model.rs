@@ -51,6 +51,17 @@ pub(in crate::board) struct Field<T> {
     pub value: T,
     pub source: Source,
 }
+impl Field<Option<u32>> {
+    fn read_limit(v: &Value) -> Option<Self> {
+        Some(Self {
+            value: match v.get("value")? {
+                Value::Null => None,
+                n => Some(u32::try_from(n.as_u64()?).ok()?),
+            },
+            source: Source::read(&v["source"])?,
+        })
+    }
+}
 #[derive(Clone, Debug)]
 pub(in crate::board) enum Receiving {
     Direct,
@@ -178,7 +189,6 @@ impl Member {
                 source: Source::read(source)?,
             })
         };
-        let (limit, limit_source) = field("talkLimit")?;
         let receiving = &e["receiving"];
         receiving.get("value")?;
         Some(Self {
@@ -197,13 +207,7 @@ impl Member {
                 },
                 sending: text("sending")?,
                 routine: text("routine")?,
-                talk_limit: Field {
-                    value: match limit {
-                        Value::Null => None,
-                        n => Some(u32::try_from(n.as_u64()?).ok()?),
-                    },
-                    source: Source::read(limit_source)?,
-                },
+                talk_limit: Field::read_limit(&e["talkLimit"])?,
             },
             active_plans: strings(&v["activePlans"])?,
             next_change_at_ms: match &v["nextChangeAtMs"] {
@@ -415,6 +419,7 @@ pub(in crate::board) struct TalkPair {
     pub names: (String, String),
     pub count: u64,
     pub limit: Option<u64>,
+    limits: [Option<Field<Option<u32>>>; 2],
     pub held: bool,
     pub held_count: u64,
     pub last_at_ms: Option<u64>,
@@ -440,6 +445,7 @@ impl TalkPair {
                 Value::Null => None,
                 n => Some(n.as_u64()?),
             },
+            limits: [first, second].map(|member| Field::read_limit(&member["talkLimit"])),
             held: match v["state"].as_str()? {
                 "held" => true,
                 "open" => false,
@@ -448,6 +454,16 @@ impl TalkPair {
             held_count: v["heldCount"].as_u64()?,
             last_at_ms: v["lastAtMs"].as_u64(),
             window_start_ms: v["windowStartMs"].as_u64(),
+        })
+    }
+
+    /// Use the source of the reported pair limit. Core prefers the recipient on a tie.
+    pub(super) fn limit_source(&self, recipient: &str) -> Option<&Source> {
+        let limit = self.limit?;
+        let index = usize::from(self.ids.1 == recipient);
+        [index, 1 - index].into_iter().find_map(|index| {
+            let field = self.limits[index].as_ref()?;
+            (field.value.map(u64::from) == Some(limit)).then_some(&field.source)
         })
     }
 }

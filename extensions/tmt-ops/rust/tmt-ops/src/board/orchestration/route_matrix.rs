@@ -483,6 +483,9 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
             let label = (column + 1).to_string();
             let picked = focused && c == column;
             let header = |frame: &mut Frame, rect: Rect, value: &str, role| {
+                // The last cell is an unpainted gutter. Center before taking it out so
+                // the header still uses the same anchor as the route glyph.
+                let centered = fit(value, usize::from(stride), Align::Center);
                 let content = usize::from(stride - 1);
                 strip::paint_left(
                     frame.buffer_mut(),
@@ -491,7 +494,7 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
                         ..rect
                     },
                     Line::styled(
-                        fit(value, content, Align::Center),
+                        fit(centered.trim_end(), content, Align::Left),
                         look.selected(picked, look.role(role)),
                     ),
                 );
@@ -712,7 +715,19 @@ fn detail(
             let held = pair.is_some_and(|pair| pair.held)
                 || route.is_some_and(|route| route.verdict == Verdict::NeedsPerson);
             let allowed = if held {
-                "Send ◆ held · needs a person".into()
+                let verdict_source = route.and_then(|route| match &route.source {
+                    RouteSource::Policy(source) if route.verdict == Verdict::NeedsPerson => {
+                        Some(source)
+                    }
+                    _ => None,
+                });
+                let source = verdict_source
+                    .or_else(|| pair.and_then(|pair| pair.limit_source(&to.identity_id)))
+                    .map_or_else(
+                        || "—".into(),
+                        |source| snapshot.document.source_label(source),
+                    );
+                format!("Send ◆ held · needs a person ← {source}")
             } else {
                 allowed
             };
@@ -947,6 +962,38 @@ mod tests {
     }
 
     #[test]
+    fn route_header_glyphs_align_with_data_cells() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        for width in [240, 100] {
+            let app = super::super::tests::captures::route_case(
+                "activity-matrix-held",
+                crate::look::Look::default(),
+                width,
+            );
+            let mut terminal = Terminal::new(TestBackend::new(width, 36)).unwrap();
+            terminal
+                .draw(|frame| crate::board::view::render(frame, &app))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let hits = app.orchestration.hits.borrow();
+            let mut columns = 0;
+            for (rect, control) in hits.iter() {
+                let Control::MatrixCell(_, column, Some(Header::Recipient)) = *control else {
+                    continue;
+                };
+                columns += 1;
+                let glyph_x = rect.x + 2;
+                let last_digit = ((column + 1) % 10).to_string();
+                assert_eq!(buffer[(glyph_x, rect.y)].symbol(), last_digit);
+                assert_ne!(buffer[(glyph_x, rect.y + 1)].symbol(), " ");
+                assert_ne!(buffer[(glyph_x, rect.y + 2)].symbol(), " ");
+            }
+            assert!(columns > 1, "{width}: no matrix columns were checked");
+        }
+    }
+
+    #[test]
     fn traffic_uses_the_same_total_for_both_directions_of_a_held_pair() {
         let app = super::super::tests::captures::route_case(
             "activity-matrix-held",
@@ -959,6 +1006,10 @@ mod tests {
             assert_eq!(
                 tile(snapshot, sender, recipient, false, true, true).0,
                 "◆20"
+            );
+            assert_eq!(
+                detail(snapshot, sender, recipient, false, true, None)[0],
+                "Send ◆ held · needs a person ← Base"
             );
         }
     }
