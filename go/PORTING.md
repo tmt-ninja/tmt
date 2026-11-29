@@ -998,7 +998,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     writer as `x ack`. It settles items in input order and reports revision
     conflicts from the writer snapshot. The unchanged native answers-and-ack
     case and `TestOpsRequestAckSettlesMixedBatchInOrder` pin the results.
-    Next port `requests.sendNow` and `responses.timeline`.
+    `requests.sendNow` invokes the same CLI release, claim, guarded delivery
+    and settlement pipeline with an exact request UUID. Run
+    `go/internal/adapters/api/testdata/native_send_now_wire.py` against the
+    main-derived Rust and nativecompat Go binaries for exact faults, a single
+    private paste and replay. The Pi receipt window is tracked in CLI-02.
+    Next port `responses.timeline`.
     `notes.read` uses the exact active identity lookup and native saved-ID,
     no-follow and 1 MiB rules. Native `notes/tests.rs` read, identity and path
     assertions map to `TestOpsNotesReadRequiresSavedIdentityAndNeverInitializes`

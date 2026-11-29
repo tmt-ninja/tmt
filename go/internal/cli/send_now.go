@@ -10,12 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -28,7 +30,27 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 	if failure != nil {
 		return failure
 	}
-	release, err := app.requests.ReleaseSendNow(ctx, core.RequestRef(selector), me.ID)
+	return app.sendNowAs(ctx, root, me.ID, core.RequestRef(selector), delay)
+}
+
+func (app application) apiSendNow(root home.Root) api.SendNowExecution {
+	return func(ctx context.Context, store *storage.Storage, caller core.IdentityID, id core.RequestID, delay time.Duration) (api.SendNowResponse, error) {
+		invocation := app
+		invocation.store = store
+		invocation.requests = storage.NewRequestService(store, wallClock{})
+		switch report := invocation.sendNowAs(ctx, root, caller, core.RequestRef(id), delay).(type) {
+		case sendNowReport:
+			return api.SendNowResponse(report), nil
+		case *output.Failure:
+			return api.SendNowResponse{}, &core.RequestFailure{Code: report.Code, Message: report.Message}
+		default:
+			return api.SendNowResponse{}, errors.New("unexpected send-now report")
+		}
+	}
+}
+
+func (app application) sendNowAs(ctx context.Context, root home.Root, caller core.IdentityID, ref core.RequestRef, delay time.Duration) (report output.Report) {
+	release, err := app.requests.ReleaseSendNow(ctx, ref, caller)
 	if err != nil {
 		return sendNowFailure(err)
 	}
@@ -144,12 +166,15 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 	if !handled {
 		switch binding.Server.Host {
 		case "tmux":
-			driver, failure := app.liveDriver(sendCtx, *recipient, *binding, pane)
+			submit, failure := app.liveSubmitPlan(sendCtx, *recipient, *binding, pane, frame, false)
 			if failure != nil {
 				return sendNowUntyped(id, failure.Code)
 			}
+			if app.live.deliver == nil {
+				return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
+			}
 			delivered, err = app.live.deliver(sendCtx, root, target,
-				ports.DeliveryInput{Text: frame, BeforeSubmit: delay, Submit: driver.SubmitPlan(frame)})
+				ports.DeliveryInput{Text: frame, BeforeSubmit: delay, Submit: submit})
 		case "pty":
 			delivered, err = pty.DeliverMember(sendCtx, root, *recipient, *binding, delivery.PaneInputText(frame), delay)
 		default:
@@ -350,11 +375,7 @@ func (app application) sendNowRecipient(ctx context.Context, id core.IdentityID)
 	return identity, binding, err
 }
 
-type sendNowReport struct {
-	Status    string         `json:"status"`
-	RequestID core.RequestID `json:"requestId"`
-	State     string         `json:"state"`
-}
+type sendNowReport api.SendNowResponse
 
 func (r sendNowReport) JSON() any                  { return r }
 func (r sendNowReport) HumanStream() output.Stream { return output.Stdout }
