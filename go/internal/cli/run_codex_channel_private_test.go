@@ -34,7 +34,12 @@ func TestFreshCodexOptInGetsOneDurableChannelReply(t *testing.T) {
 	defer cancel()
 	executable, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
 	buildPrivateFixture(t, ctx, executable, "../../cmd/tmt-go")
-	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	implementation := filepath.Join(bin, "codex-channel-fixture")
+	buildPrivateFixture(t, ctx, implementation, "../../test/fixtures/fakeprovider")
+	wrapper := "#!/bin/sh\nexec " + core.CommandWord(implementation) + " \"$@\"\n"
+	if err := os.WriteFile(fake, []byte(wrapper), 0700); err != nil {
+		t.Fatal(err)
+	}
 
 	t.Setenv("HOME", caseHome)
 	t.Setenv("SHELL", "/bin/sh")

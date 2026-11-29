@@ -56,6 +56,13 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			return client.Capture(ctx, pane, opt)
 		},
 		codexSend: func(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) channel.SendResult {
+			enrolled, err := channel.CodexEnrolled(root, target.Binding.ID)
+			if err != nil {
+				return channel.SendResult{Outcome: channel.SendDenied, Fault: channel.ChannelInvalidRecord}
+			}
+			if !enrolled {
+				return channel.SendResult{Outcome: channel.SendUnsupported}
+			}
 			client, err := acquire()
 			if err != nil {
 				return channel.SendResult{Outcome: channel.SendDenied, Fault: channel.ChannelUnverifiable}
@@ -79,21 +86,32 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 	}
 }
 
-// deliverLiveInput makes at most one channel attempt for an already claimed
-// request. Only unsupported can reach the independent channel evidence gate.
+// tryCodexChannel uses only fresh endpoint and enrollment evidence for a
+// claimed request. Unsupported lets the caller check readiness for guarded paste.
+func (host liveTalkHost) tryCodexChannel(ctx context.Context, root home.Root, target delivery.PasteTarget,
+	text string,
+) (outcome ports.DeliveryOutcome, handled bool, err error) {
+	if target.Binding == nil || host.codexSend == nil {
+		return ports.DeliveryNotStarted, false, nil
+	}
+	switch host.codexSend(ctx, root, target, text).Outcome {
+	case channel.SendQueued:
+		return ports.DeliveryDelivered, true, nil
+	case channel.SendUnsupported:
+		return ports.DeliveryNotStarted, false, nil
+	case channel.SendUncertain, channel.SendUnacknowledged:
+		return ports.DeliveryUncertain, true, nil
+	default:
+		return ports.DeliveryNotStarted, true, errCodexChannelDelivery
+	}
+}
+
 func (host liveTalkHost) deliverLiveInput(ctx context.Context, root home.Root, target delivery.PasteTarget,
 	input ports.DeliveryInput, driver ports.Driver,
 ) (ports.DeliveryOutcome, error) {
-	if driver != nil && driver.Name() == "codex" && target.Binding != nil &&
-		target.Binding.Session.ProviderSessionID != nil && host.codexSend != nil {
-		switch host.codexSend(ctx, root, target, input.Text).Outcome {
-		case channel.SendQueued:
-			return ports.DeliveryDelivered, nil
-		case channel.SendUnsupported:
-		case channel.SendUncertain, channel.SendUnacknowledged:
-			return ports.DeliveryUncertain, nil
-		default:
-			return ports.DeliveryNotStarted, errCodexChannelDelivery
+	if driver != nil && driver.Name() == "codex" {
+		if outcome, handled, err := host.tryCodexChannel(ctx, root, target, input.Text); handled {
+			return outcome, err
 		}
 	}
 	return host.deliver(ctx, root, target, input)
@@ -192,7 +210,6 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 	if failure := talkObserverState(ctx, plan, report, deadline); failure != nil {
 		return failure
 	}
-	var driver ports.Driver
 	if target.Binding != nil {
 		var current *core.Binding
 		err = app.store.Read(ctx, func(tx ports.StoreTx) error {
@@ -203,27 +220,34 @@ func (app application) deliverTalk(ctx context.Context, plan talkPlan, target de
 		if err != nil || !reflect.DeepEqual(current, target.Binding) {
 			return report.observerFailure("DELIVERY_PREPARATION_FAILED", "The recipient's binding changed before delivery. No message was delivered live.", 1)
 		}
-		var failure *output.Failure
-		driver, failure = app.liveDriver(ctx, target.Identity, *target.Binding, target.Pane)
-		if failure != nil {
-			return report.observerFailure(failure.Code, failure.Message, failure.Status)
-		}
-	}
-	if app.live.deliver == nil {
-		return report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
 	}
 	if failure := talkObserverState(ctx, plan, report, deadline); failure != nil {
 		return failure
 	}
 
 	frame := output.RequestFrame(plan.message, sender, string(prepared.RequestID), string(prepared.Receipt), nil)
-	input := ports.DeliveryInput{Text: frame, BeforeSubmit: plan.pasteDelay}
-	if driver != nil {
-		input.Submit = driver.SubmitPlan(frame)
-	}
-	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second+plan.pasteDelay)
-	delivered, err := app.live.deliverLiveInput(sendCtx, plan.root, target, input, driver)
+	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	delivered, handled, err := app.live.tryCodexChannel(sendCtx, plan.root, target, frame)
 	stop()
+	if !handled {
+		input := ports.DeliveryInput{Text: frame, BeforeSubmit: plan.pasteDelay}
+		if target.Binding != nil {
+			driver, failure := app.liveDriver(ctx, target.Identity, *target.Binding, target.Pane)
+			if failure != nil {
+				return report.observerFailure(failure.Code, failure.Message, failure.Status)
+			}
+			input.Submit = driver.SubmitPlan(frame)
+		}
+		if app.live.deliver == nil {
+			return report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
+		}
+		if failure := talkObserverState(ctx, plan, report, deadline); failure != nil {
+			return failure
+		}
+		sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second+plan.pasteDelay)
+		delivered, err = app.live.deliver(sendCtx, plan.root, target, input)
+		stop()
+	}
 	if delivered == ports.DeliveryDelivered && err != nil {
 		delivered = ports.DeliveryUncertain
 	}

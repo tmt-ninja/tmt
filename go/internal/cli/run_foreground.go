@@ -104,6 +104,18 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		return publish(stdout, stderr, failure, false)
 	}
 	processSpawned = true
+	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
+	defer cancel()
+	// Native preserves the owned child on the non-npm channel path even
+	// when exec changes its executable name. Sample before Wait can reap it.
+	directChannel := lease != nil && npmLauncher == nil && inspectionErr == nil
+	var owned runtime.Observation
+	if directChannel {
+		owned, _ = observer.ObserveOwnedChild(startup, child.Process)
+		if owned.Incarnation.Valid() && owned.Incarnation.PID == child.Process.Pid {
+			foreground = core.ProcessIncarnation{PID: uint64(owned.Incarnation.PID), StartIdentity: owned.Incarnation.Start}
+		}
+	}
 	exited := make(chan error, 1)
 	go func() { exited <- child.Wait() }()
 	if lease != nil {
@@ -112,10 +124,8 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 				reapedForegroundGone(ctx, foreground, child.Process.Pid, observer.Observe)
 		}()
 	}
-	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
 	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
-	defer cancel()
 	var admitted *core.Binding
 	var admissionFailure *output.Failure
 	// An invalid npm shim still runs, without any path to direct admission.
@@ -125,7 +135,15 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 			return process.ForegroundExit(err)
 		default:
 		}
-		main := app.observeForeground(startup, observer, entry, pane, child.Process.Pid, intent, npmLauncher)
+		var main core.ProcessIncarnation
+		if directChannel {
+			if owned.State != runtime.Alive || foreground.PID == 0 {
+				break
+			}
+			main = foreground
+		} else {
+			main = app.observeForeground(startup, observer, entry, pane, child.Process.Pid, intent, npmLauncher)
+		}
 		if main.PID != 0 {
 			select {
 			case err := <-exited:

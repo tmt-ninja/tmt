@@ -186,6 +186,7 @@ jobs:
                   ("test/native/digest-delivery.test.ts", "advertises only digest operations and rejects the retired feature names without creating state"),
               ],
               "e2e": [
+                  ("test/e2e/codex-channel.e2e.test.ts", "explicit opt-in enrolls on a qualified build and cleans the owned endpoint on Ctrl-C"),
                   ("test/e2e/notes-path.e2e.test.ts", "uses the verified saved identity implicitly and remains available explicitly offline"),
                   ("test/e2e/cli-errors.e2e.test.ts", "preserves missing target and binding conflict exits without extra output"),
                   ("test/e2e/marked-binding.e2e.test.ts", "fails clearly for no mark, invalid names, and inaccessible selected servers without fallback"),

@@ -132,7 +132,7 @@ IFS= read -r ignored`, "fixture", binary, fake, exitFile, secondExit},
 	var refusal struct {
 		Error struct{ Code string }
 	}
-	if err := json.Unmarshal(refused, &refusal); err != nil || refusal.Error.Code != "DELIVERY_PREPARATION_FAILED" {
+	if err := json.Unmarshal(refused, &refusal); err != nil || refusal.Error.Code != "DELIVERY_CHANNEL_UNAVAILABLE" {
 		t.Fatalf("fenced talk output = %q, error = %v", refused, err)
 	}
 	observed, err := host.Capture(ctx, pane, ports.CaptureOpts{})
