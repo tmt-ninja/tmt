@@ -1,4 +1,4 @@
-//! Counts and their known/unknown presentation, shared by the checklist, rows and the header.
+//! Counts and their known/unknown presentation, shared by the checklist and rows.
 
 pub(in crate::board) use crate::checklist::Counts;
 
@@ -18,7 +18,8 @@ pub(in crate::board) enum Summary {
     Unavailable(String),
 }
 
-/// One cached projection of the admitted summaries, published with their change.
+#[cfg(test)]
+/// A test projection of all admitted summaries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::board) struct Total {
     pub todo: usize,
@@ -27,12 +28,8 @@ pub(in crate::board) struct Total {
     unavailable: usize,
 }
 
+#[cfg(test)]
 impl Total {
-    pub fn incomplete(mut self) -> Self {
-        self.pending = self.pending.saturating_add(1);
-        self
-    }
-
     pub(super) fn observe(&mut self, summary: Option<&Summary>) {
         match summary {
             Some(Summary::Counts(counts)) => {

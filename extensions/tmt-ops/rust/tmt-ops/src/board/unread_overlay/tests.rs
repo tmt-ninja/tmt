@@ -739,11 +739,7 @@ fn every_painted_unread_count_opens_the_overlay_for_what_it_counts() {
         let of = |wanted: &dyn Fn(&Option<OpsTarget>) -> bool| {
             hits.iter().filter(|(_, target)| wanted(target)).count()
         };
-        assert_eq!(
-            of(&|target| target.is_none()),
-            1,
-            "the header strip: {hits:?}"
-        );
+        assert_eq!(of(&|target| target.is_none()), 0, "global header: {hits:?}");
         assert!(
             of(&|target| matches!(target, Some(OpsTarget::Squad(_)))) >= 1,
             "{hits:?}"
@@ -1923,7 +1919,7 @@ fn pointer(app: &mut App, column: u16, row: u16) {
 }
 
 #[test]
-fn the_top_bar_and_row_unread_counts_highlight_only_under_the_pointer() {
+fn row_unread_highlights_under_the_pointer_and_the_top_bar_has_no_unread_hit() {
     crate::status::with_now_ms(10_000_000, || {
         let mut app = app_with_two_members();
         install(
@@ -1965,25 +1961,19 @@ fn the_top_bar_and_row_unread_counts_highlight_only_under_the_pointer() {
             .iter()
             .map(|hit| (hit.area, hit.target.clone()))
             .collect();
-        let top = hits.iter().find(|(_, target)| target.is_none()).unwrap().0;
+        assert!(hits.iter().all(|(area, _)| area.y > 0));
         let row = hits
             .iter()
             .find(|(_, target)| matches!(target, Some(OpsTarget::Member { .. })))
             .unwrap()
             .0;
         let at_rest = buffer(&app, 51);
-        for area in [top, row] {
+        {
+            let area = row;
             pointer(&mut app, area.x, area.y);
             let painted = buffer(&app, 51);
             for x in area.left()..area.right() {
                 assert_eq!(painted[(x, area.y)].bg, hot.bg.unwrap(), "{area:?}");
-            }
-            for other in [top, row].into_iter().filter(|other| *other != area) {
-                assert_eq!(
-                    painted[(other.x, other.y)],
-                    at_rest[(other.x, other.y)],
-                    "only the count under the pointer: {area:?}"
-                );
             }
             if area.x > 0 {
                 assert_eq!(
@@ -1996,8 +1986,8 @@ fn the_top_bar_and_row_unread_counts_highlight_only_under_the_pointer() {
         pointer(&mut app, 0, 50);
         let left = buffer(&app, 51);
         assert_eq!(
-            left[(top.x, top.y)],
-            at_rest[(top.x, top.y)],
+            left[(row.x, row.y)],
+            at_rest[(row.x, row.y)],
             "moving off clears it"
         );
         // A press still opens the scope's overlay, and an open overlay turns the hover off.
@@ -2012,7 +2002,7 @@ fn the_top_bar_and_row_unread_counts_highlight_only_under_the_pointer() {
             std::time::Instant::now(),
         );
         assert!(app.unread_overlay.is_some());
-        pointer(&mut app, top.x, top.y);
+        pointer(&mut app, row.x, row.y);
         assert_eq!(app.unread_hover.get(), None, "no hover under a modal");
     });
 }

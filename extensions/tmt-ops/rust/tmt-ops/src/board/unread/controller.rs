@@ -134,6 +134,7 @@ impl App {
         }
         count
     }
+    #[cfg(test)]
     pub(in crate::board) fn unread_global(&self) -> Count {
         if self.unread_page().is_none()
             && !self
