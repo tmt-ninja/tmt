@@ -272,6 +272,13 @@ func projectFinal(r records, attempt core.RequestAttempt, mode string, now uint6
 	return final, nil
 }
 
+func readRetainedFinalBody(r records, id core.RequestID, final *core.XFinal) error {
+	if final.Status != core.FinalRetained {
+		return nil
+	}
+	return r.one("SELECT r.body"+exactResponse, id).Scan(&final.Response)
+}
+
 func (s *RequestService) ShowX(ctx context.Context, identity core.IdentityID, direction core.XDirection, id core.RequestID) (core.XDetail, error) {
 	scope, ok := xScope(direction)
 	if !ok || identity == "" || id == "" {
@@ -298,11 +305,8 @@ func (s *RequestService) ShowX(ctx context.Context, identity core.IdentityID, di
 			Scan(&detail.Prompt, &detail.PromptExpiresAtMs); err != nil {
 			return err
 		}
-		if item.Final.Status == core.FinalRetained {
-			if err := r.one("SELECT r.body"+exactResponse, id).
-				Scan(&detail.Exchange.Final.Response); err != nil {
-				return err
-			}
+		if err := readRetainedFinalBody(r, id, &detail.Exchange.Final); err != nil {
+			return err
 		}
 		if direction == core.XIncoming && item.Final.Status != core.FinalNotRequired && item.Final.Status != core.FinalWithdrawn {
 			receipt := core.EncodeReceipt(id, attempt.AttemptID, attempt.Route)

@@ -284,25 +284,29 @@ func orchJobRuns(delivery *deliveryProjector, id string) ([]core.OrchJobRun, err
 }
 
 func orchJobRequest(delivery *deliveryProjector, id core.RequestID) (*core.OrchJobRequest, error) {
-	r, now := delivery.r, delivery.now
-	attempt, err := r.Requests().FindByID(id)
+	attempt, err := delivery.r.Requests().FindByID(id)
 	if err != nil || attempt == nil {
 		return nil, err
 	}
+	return projectRequestHistorySummary(delivery, *attempt)
+}
+
+func projectRequestHistorySummary(delivery *deliveryProjector, attempt core.RequestAttempt) (*core.OrchJobRequest, error) {
+	r, now, id := delivery.r, delivery.now, attempt.RequestID
 	policy, err := deliveryPolicy(r, id)
 	if err != nil {
 		return nil, err
 	}
-	final, err := projectFinal(r, *attempt, policy.mode, now)
+	final, err := projectFinal(r, attempt, policy.mode, now)
 	if err != nil {
 		return nil, err
 	}
-	view, err := delivery.project(*attempt)
+	view, err := delivery.project(attempt)
 	if err != nil {
 		return nil, err
 	}
 	request := &core.OrchJobRequest{
-		Attempt: *attempt, Final: final, DeliveryView: view, RoomID: attempt.RoomID,
+		Attempt: attempt, Final: final, DeliveryView: view, RoomID: attempt.RoomID,
 		Urgent: policy.urgent, DigestKind: policy.kind, Mode: policy.mode,
 	}
 	err = r.one(`SELECT a.thread_root_request_id,

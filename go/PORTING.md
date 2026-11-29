@@ -706,6 +706,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pins active and retired records, a missing UUID reused as a name, and the
   unchanged cursor after the read.
 
+- [x] GO2-20 request history detail storage. `ports.RequestHistoryReader` reuses
+  the job request summary and ShowX response join within one deferred snapshot.
+  Native `request_detail`, `history_preview_is_bounded_unicode_while_detail_preserves_exact_text`,
+  `history_distinguishes_no_reply_missing_final_expired_prompt_and_unknown_pane_read_state`,
+  and `PassthroughCapture::state_at` map to `TestRequestHistoryDetail*`.
+  Build `testdata/native_request_history_peer.rs` against main's Rust libraries
+  and pass an absolute database path in an empty private directory for native
+  prompt, final, metadata and pending-window cases. Native detail performs
+  housekeeping before projecting; Go computes expiry without mutating storage.
+  Physical housekeeping is tracked separately in GO1-05.
 - [x] GO2-20 recent response storage. `ports.RecentResponseReader` maps native
   `storage/responses.rs::recent_responses` and
   `contracts/recent-responses-v1.json` to

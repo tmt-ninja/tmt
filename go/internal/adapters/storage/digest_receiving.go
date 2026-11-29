@@ -92,10 +92,15 @@ type digestCalendar struct {
 	loadErr    error
 }
 
+const digestCalendarSelection = "SELECT (SELECT time_zone FROM orchestration_settings WHERE id=1)"
+
 func (s *Storage) loadDigestCalendar(ctx context.Context) (digestCalendar, error) {
+	return readDigestCalendar(s.db.QueryRowContext(ctx, digestCalendarSelection))
+}
+
+func readDigestCalendar(row scanner) (digestCalendar, error) {
 	var cal digestCalendar
-	if err := s.db.QueryRowContext(ctx, "SELECT (SELECT time_zone FROM orchestration_settings WHERE id=1)").
-		Scan(&cal.configured); err != nil {
+	if err := row.Scan(&cal.configured); err != nil {
 		return cal, err
 	}
 	// Zone discovery and loading happen before the caller's writer. Only a
