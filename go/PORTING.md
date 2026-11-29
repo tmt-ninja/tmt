@@ -961,6 +961,10 @@ both runtimes after receiving sync was added.
   with bounded fake-only queries. Herdr back-key install maps native
   `herdr_install_command::run` and `setup::herdr_keys::publish`, including
   no-consent rendering, private candidate validation, a byte CAS, and the
-  original dotfiles symlink and permissions. Pi publication is gated on the
-  native-compatible Go Pi lifecycle callback. Installer refuses a target that resolves to a file.
+  original dotfiles symlink and permissions. Pi publication maps
+  `drivers::pi::user_extension` and `setup::provider_mod`, with the exact
+  marker and rendered bytes checked against main Rust after normalizing the
+  launcher path. Explicit Pi installation and extension requests refuse
+  before any writes until the Go Pi lifecycle callback is verified.
+  Installer refuses a target that resolves to a file.
   Its experiment scope is the Go executable and Go home.

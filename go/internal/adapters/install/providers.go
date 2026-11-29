@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
@@ -71,12 +70,7 @@ func providerGuidanceTargets(userHome, cwd string, getenv func(string) string) (
 	if configured := getenv("ANTIGRAVITY_APP_DATA_DIR"); configured != "" {
 		agyConfigs = append(agyConfigs, absoluteFrom(cwd, configured))
 	}
-	pi := providerHome("PI_CODING_AGENT_DIR", ".pi/agent")
-	if value := getenv("PI_CODING_AGENT_DIR"); value == "~" {
-		pi = userHome
-	} else if relative, ok := strings.CutPrefix(value, "~/"); ok {
-		pi = filepath.Join(userHome, relative)
-	}
+	pi := piAgentDirectory(userHome, cwd, getenv("PI_CODING_AGENT_DIR"))
 	xdg := providerHome("XDG_CONFIG_HOME", ".config")
 	openCode := filepath.Join(xdg, "opencode")
 	if configured := getenv("OPENCODE_CONFIG_DIR"); configured != "" {

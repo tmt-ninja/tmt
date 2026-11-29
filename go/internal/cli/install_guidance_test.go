@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -578,5 +580,211 @@ func TestInstallClaudePickerHintUsesOnlyBoundedLocalList(t *testing.T) {
 				t.Fatalf("native pickerHint = %q, want %q", got, scenario.hint)
 			}
 		})
+	}
+}
+
+func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
+	type fixture struct {
+		world, entry string
+		env          map[string]string
+	}
+	prepare := func(t *testing.T) fixture {
+		t.Helper()
+		world := t.TempDir()
+		env := installProviderFixture(t, world)
+		fake := "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 95\nprintf '%s\\n' \"$TMT_FIXTURE_PI_VERSION\"\n"
+		if err := os.WriteFile(filepath.Join(env["PATH"], "pi"), []byte(fake), 0700); err != nil {
+			t.Fatal(err)
+		}
+		return fixture{world, filepath.Join(env["PI_CODING_AGENT_DIR"], "extensions", "tmt", "index.js"), env}
+	}
+	goFixture := prepare(t)
+	for key, value := range goFixture.env {
+		t.Setenv(key, value)
+	}
+	t.Setenv(flavor.EnvHome, filepath.Join(goFixture.world, "go-state"))
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	nativeFixture := prepare(t)
+
+	run := func(t *testing.T, f fixture, executable, version string, wantStatus int, flags ...string) []byte {
+		t.Helper()
+		args := append([]string{"install", "pi", "--json"}, flags...)
+		if executable == "" {
+			t.Setenv("TMT_FIXTURE_PI_VERSION", version)
+			prepared, err := install.PreparePiExtension(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			inv, failure := parse(args)
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			var diagnostics bytes.Buffer
+			report, err := prepared.Apply(func(path string) (string, error) {
+				return (application{}).consentPiInstall(inv, &diagnostics, path)
+			})
+			var outputFailure *output.Failure
+			if errors.As(err, &outputFailure) && outputFailure.Status == wantStatus {
+				body, marshalErr := json.Marshal(map[string]any{"error": map[string]string{"code": outputFailure.Code}})
+				if marshalErr != nil {
+					t.Fatal(marshalErr)
+				}
+				return body
+			}
+			if err != nil || wantStatus != 0 || diagnostics.Len() != 0 {
+				t.Fatalf("Go Pi publication %v: %v, %s", args, err, diagnostics.Bytes())
+			}
+			body, err := json.Marshal((guidanceInstallReport{PiExtension: &report}).JSON())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return body
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, executable, args...)
+		cmd.Dir = f.world
+		cmd.Env = append(tmuxtest.GuardEnv(), "TMT_FIXTURE_PI_VERSION="+version)
+		for key, value := range f.env {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+		body, err := cmd.Output()
+		if err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != wantStatus {
+				t.Fatalf("native %v: %v %s", args, err, body)
+			}
+		} else if wantStatus != 0 {
+			t.Fatalf("native %v exited zero: %s", args, body)
+		}
+		return body
+	}
+	readInstalled := func(t *testing.T, entry string, ready bool) string {
+		t.Helper()
+		body, err := os.ReadFile(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		marker, err := os.ReadFile(filepath.Join(filepath.Dir(entry), ".tmt-managed.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash := sha256.New()
+		fmt.Fprintf(hash, "index.js\x00%d\x00", len(body))
+		hash.Write(body)
+		if want := fmt.Sprintf(`{"owner":"tmt","digest":"%x"}`, hash.Sum(nil)); string(marker) != want {
+			t.Fatalf("marker = %q, want %s", marker, want)
+		}
+		lines := strings.Split(string(body), "\n")
+		foundLauncher := false
+		for i, line := range lines {
+			if strings.HasPrefix(line, "const HOOK_BIN = ") {
+				var launcher string
+				if err := json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(line, "const HOOK_BIN = "), ";")), &launcher); err != nil || !filepath.IsAbs(launcher) {
+					t.Fatalf("invalid rendered launcher %q (%v)", line, err)
+				}
+				foundLauncher = true
+				lines[i] = "const HOOK_BIN = <launcher>;"
+			}
+		}
+		if !foundLauncher || !bytes.Contains(body, []byte(fmt.Sprintf("const STARTUP_READY = %t;", ready))) {
+			t.Fatalf("wrong Pi extension startup evidence for %s", entry)
+		}
+		return strings.Join(lines, "\n")
+	}
+	fixtures := []struct {
+		setup fixture
+		exe   string
+	}{{goFixture, ""}}
+	if native != "" {
+		fixtures = append(fixtures, struct {
+			setup fixture
+			exe   string
+		}{nativeFixture, native})
+	}
+	var expected string
+	for _, implementation := range fixtures {
+		f, executable := implementation.setup, implementation.exe
+		decode := func(body []byte, status string) {
+			t.Helper()
+			var report struct {
+				PiExtension *install.PiExtensionReport
+				Error       *struct{ Code string }
+			}
+			if err := json.Unmarshal(body, &report); err != nil {
+				t.Fatalf("Pi report = %s (%v)", body, err)
+			}
+			switch status {
+			case "skipped":
+				if report.PiExtension != nil || report.Error != nil {
+					t.Fatalf("skip report = %s", body)
+				}
+			case "refused":
+				if report.Error == nil || report.Error.Code != "PI_EXTENSION_CONSENT_REQUIRED" {
+					t.Fatalf("refusal report = %s", body)
+				}
+			default:
+				if report.PiExtension == nil || report.PiExtension.Status != status || report.PiExtension.Path != f.entry {
+					t.Fatalf("Pi report = %s, want %s %s", body, status, f.entry)
+				}
+			}
+		}
+		decode(run(t, f, executable, "1.5.2", 0, "--yes"), "skipped")
+		decode(run(t, f, executable, "1.5.2", 1, "--extension"), "refused")
+		if _, err := os.Lstat(filepath.Dir(f.entry)); !os.IsNotExist(err) {
+			t.Fatalf("without consent created Pi extension directory: %v", err)
+		}
+
+		if err := os.MkdirAll(filepath.Dir(f.entry), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f.entry, []byte("foreign"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		decode(run(t, f, executable, "1.5.2", 0, "--extension", "--yes"), "blocked")
+		if prior, err := os.ReadFile(f.entry); err != nil || string(prior) != "foreign" {
+			t.Fatalf("foreign file = %q (%v)", prior, err)
+		}
+		if err := os.RemoveAll(filepath.Dir(f.entry)); err != nil {
+			t.Fatal(err)
+		}
+		decode(run(t, f, executable, "1.5.2", 0, "--extension", "--yes"), "installed")
+		decode(run(t, f, executable, "1.5.2", 0), "current")
+		body := readInstalled(t, f.entry, true)
+		if expected == "" {
+			expected = body
+		} else if body != expected {
+			t.Fatal("Go and main Rust published different Pi extension template bytes")
+		}
+		decode(run(t, f, executable, "1.5.2-pre.1", 0), "refreshed")
+		readInstalled(t, f.entry, false)
+	}
+}
+
+func TestInstallPiTargetRefusesBeforeAnyWritesWithoutCallback(t *testing.T) {
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	root := filepath.Join(world, "go-state")
+	t.Setenv(flavor.EnvHome, root)
+	for _, args := range [][]string{
+		{"install", "pi", "--json"},
+		{"install", "pi", "--extension", "--yes", "--json"},
+		{"install", "all", "--extension", "--yes", "--json"},
+		{"install", "--extension", "--yes", "--json"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if status := systemApplication().run(t.Context(), args, &stdout, &stderr); status != 2 ||
+			!strings.Contains(stdout.String(), "PI_EXTENSION_CALLBACK_UNAVAILABLE") ||
+			!strings.Contains(stdout.String(), "__hook pi") || stderr.Len() != 0 {
+			t.Fatalf("blocked Pi install %v: %d %s %s", args, status, &stdout, &stderr)
+		}
+	}
+	for _, path := range []string{root, env["PI_CODING_AGENT_DIR"], env["CLAUDE_CONFIG_DIR"], filepath.Join(env["HOME"], ".agents")} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("blocked install touched %s: %v", path, err)
+		}
 	}
 }

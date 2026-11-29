@@ -2,8 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
@@ -25,13 +29,23 @@ func init() {
 		optionSpec{name: "extension", help: "Install or refresh the Pi user extension after consent"})
 }
 
-type guidanceInstallReport struct{ install.GuidanceReport }
+// Enable this only with the native-compatible Pi hook and its private end-to-end proof.
+const piInstallCallbacksReady = false
 
-func (r guidanceInstallReport) JSON() any                  { return r.GuidanceReport }
+type guidanceInstallReport struct {
+	install.GuidanceReport
+	PiExtension *install.PiExtensionReport `json:"piExtension,omitempty"`
+}
+
+func (r guidanceInstallReport) JSON() any {
+	if r.PiExtension != nil && r.PiExtension.Status == "skipped" {
+		r.PiExtension = nil
+	}
+	return r
+}
 func (r guidanceInstallReport) HumanStream() output.Stream { return output.Stdout }
 func (r guidanceInstallReport) ExitStatus() int            { return 0 }
 func (r guidanceInstallReport) Human(w io.Writer) error {
-	pi := false
 	for _, item := range r.Installed {
 		status := "Current"
 		if item.Changed {
@@ -41,7 +55,6 @@ func (r guidanceInstallReport) Human(w io.Writer) error {
 		if agent == "" {
 			agent = "shared"
 		}
-		pi = pi || agent == "pi"
 		if _, err := fmt.Fprintf(w, "%s %s skill '%s' at %s\n", status, agent, item.Skill, item.Target); err != nil {
 			return err
 		}
@@ -65,11 +78,35 @@ func (r guidanceInstallReport) Human(w io.Writer) error {
 			return err
 		}
 	}
-	if pi {
-		return clistyle.WriteHint(w, outputTerminal(w),
-			"to install the Pi extension non-interactively, run "+flavor.Binary+" install pi --extension --yes")
+	if r.PiExtension == nil {
+		return nil
 	}
-	return nil
+	return writePiInstallReport(w, *r.PiExtension)
+}
+
+func writePiInstallReport(w io.Writer, report install.PiExtensionReport) error {
+	terminal := outputTerminal(w)
+	switch report.Status {
+	case "installed", "refreshed":
+		verb := "Installed"
+		if report.Status == "refreshed" {
+			verb = "Refreshed"
+		}
+		if err := clistyle.WriteSuccess(w, terminal, verb+" Pi extension at "+report.Path); err != nil {
+			return err
+		}
+	case "current":
+		if _, err := fmt.Fprintln(w, "Pi extension is current at "+report.Path); err != nil {
+			return err
+		}
+	case "blocked":
+		return clistyle.WriteWarning(w, terminal, "Skipped Pi extension at "+filepath.Dir(report.Path)+": foreign directory left untouched", "")
+	case "skipped":
+		return clistyle.WriteHint(w, terminal, "to install the Pi extension non-interactively, run "+flavor.Binary+" install pi --extension --yes")
+	default:
+		return nil
+	}
+	return clistyle.WriteHint(w, terminal, "upgrading Pi takes effect after the next "+flavor.Binary+" upgrade or "+flavor.Binary+" install pi")
 }
 
 func (app application) runInstallGuidance(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
@@ -95,16 +132,63 @@ func (app application) runInstallGuidance(ctx context.Context, root home.Root, i
 		}
 		report, err = install.InstallGuidance(root, directory)
 	} else {
-		if inv.has("extension") {
-			if provider != "" && provider != "all" && provider != "pi" {
-				return bindingFailure("INVALID_ARGUMENT", "Only Pi supports installing a user extension.", 2)
-			}
-			return bindingFailure("NOT_PORTED", "Installing the Pi user extension is not yet available.", 2)
+		if inv.has("extension") && provider != "" && provider != "all" && provider != "pi" {
+			return bindingFailure("INVALID_ARGUMENT", "Only Pi supports installing a user extension.", 2)
+		}
+		if !piInstallCallbacksReady && (provider == "pi" || inv.has("extension")) {
+			return bindingFailure("PI_EXTENSION_CALLBACK_UNAVAILABLE",
+				"The Pi extension requires the Go __hook pi callback, which is not available yet.", 2)
 		}
 		report, err = install.InstallProviderGuidance(ctx, root, provider, inv.has("force"))
 	}
 	if err != nil {
 		return bindingFailure("ERROR", err.Error(), 1)
 	}
-	return guidanceInstallReport{report}
+	result := guidanceInstallReport{GuidanceReport: report}
+	if piInstallCallbacksReady && !explicit && slices.ContainsFunc(report.Installed, func(item install.GuidePublication) bool {
+		return item.Agent == "pi"
+	}) {
+		pi, err := install.PreparePiExtension(ctx)
+		if err != nil {
+			return bindingFailure("ERROR", err.Error(), 1)
+		}
+		extension, err := pi.Apply(func(path string) (string, error) {
+			return app.consentPiInstall(inv, stderr, path)
+		})
+		var failure *output.Failure
+		if errors.As(err, &failure) {
+			return failure
+		}
+		if err != nil {
+			return bindingFailure("ERROR", err.Error(), 1)
+		}
+		result.PiExtension = &extension
+	}
+	return result
+}
+
+func (app application) consentPiInstall(inv invocation, stderr io.Writer, path string) (string, error) {
+	explicit := inv.has("extension")
+	yes := inv.has("yes")
+	diagnostics, _ := stderr.(*os.File)
+	interactive := clistyle.DetectInteraction(inv.json, app.stdin, nil, diagnostics).Prompt() == clistyle.Interactive
+	switch {
+	case !explicit && (yes || !interactive):
+		return "skipped", nil
+	case explicit && yes:
+		return "accepted", nil
+	case !interactive:
+		return "", bindingFailure("PI_EXTENSION_CONSENT_REQUIRED",
+			"Installing the Pi extension needs explicit --extension --yes in non-interactive mode.", 1)
+	}
+	question := "Pi extension preview:\n  path: " + path +
+		"\n  scope: lifecycle hooks and /tmt, /tmt-inbox commands for plain pi\nInstall the TMT Pi extension"
+	accepted, err := askOrchWriteConsent(app.stdin, stderr, question, "Pi extension was not installed.")
+	if err != nil {
+		return "", err
+	}
+	if accepted {
+		return "accepted", nil
+	}
+	return "declined", nil
 }
