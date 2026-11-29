@@ -237,6 +237,20 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     enrollment and the existing enrolled resume refusal
     remains in force.
 
+- [x] GO1-35: Fence and apply Jobs definition changes and squad cron numbers.
+  - Native `storage/orchestration/jobs/tests.rs` exact text and non-reused
+    number assertions and `orchestration/write/tests/jobs.rs` pause, no-op,
+    revision and held-slot conflicts map to
+    `TestJobWriteFencesExactDefinitionGlobalRevisionAndHeldSlot`.
+  - Native `squad_jobs_preserve_imported_numbers_pause_and_atomic_counter_fences`
+    and `owner_retirement_or_failed_configuration_commit_leaves_no_job`
+    map to `TestSquadJobWriteFencesLegacyCounterAndRollsBack` and
+    `TestJobWriteRefusesRetiredOwnerAndRollsBackConfigurationFailure`.
+    `TestJobWriteRejectsInvalidSelectorsBeforeOpeningWriter` pins the
+    mutually exclusive selectors and requires an existing fence for removal.
+- [ ] GO1-36: Port immutable Job import, including exact acceptance and replay.
+- [ ] GO1-37: Port Job run admission and canonical dispatch and slot settlement.
+
 ## go-2 (sys, process, tmux, host, drivers, channel)
 
 - [x] GO2-01: Native selected-process start reads on Darwin and Linux before the bounded ps fallback. Rust `process/process_info.rs::stopped_and_exited_owned_children_keep_batch_parity` → `TestNativeProcessStartsForLiveStoppedAndGone` and `TestNativeStartTokenMatchesTheBoundedPSFallback`; Linux stat parsing → `TestNativeLinuxStatKeepsTheStartFieldAfterComplexCommand`. Under concurrent test suites, repeated batched ps reads exhausted the swap budget, including the fresh post-swap check. Native reads preserve the persisted token and remove those subprocesses. Each focus ancestry proof also checks both required links from one snapshot (`TestProcessTreeProvesBothSegmentsFromOneSnapshot`), with fresh rechecks and deadlines intact.

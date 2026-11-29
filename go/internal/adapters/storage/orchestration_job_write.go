@@ -1,0 +1,316 @@
+package storage
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/jobcalendar"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+var _ ports.OrchJobWriter = (*Storage)(nil)
+
+func (s *Storage) ReadJobWriteFence(ctx context.Context, q core.OrchJobWriteQuery) (core.OrchJobWriteFence, error) {
+	if !validJobWriteQuery(q) {
+		return core.OrchJobWriteFence{}, invalidJobWrite()
+	}
+	var fence core.OrchJobWriteFence
+	err := s.transact(ctx, true, func(r records) error {
+		var err error
+		fence, err = observeJobWrite(r, q)
+		return err
+	})
+	if err != nil {
+		return core.OrchJobWriteFence{}, err
+	}
+	return fence, nil
+}
+
+func observeJobWrite(r records, q core.OrchJobWriteQuery) (core.OrchJobWriteFence, error) {
+	fence := core.OrchJobWriteFence{Query: q}
+	if err := r.one("SELECT COALESCE((SELECT revision FROM orchestration_settings WHERE id=1),0)").Scan(&fence.Revision); err != nil {
+		return fence, err
+	}
+	if !core.ValidJSSafeInteger(fence.Revision) {
+		return fence, errInvalidOrchRow
+	}
+	if q.JobID != nil {
+		var err error
+		fence.Job, fence.FullMessage, err = readJobWriteEvidence(r, *q.JobID)
+		return fence, err
+	}
+	if q.SquadRoomID != nil {
+		var last uint64
+		if err := r.one("SELECT COALESCE((SELECT last_id FROM orchestration_job_legacy_counters WHERE room_id=?),0)",
+			*q.SquadRoomID).Scan(&last); err != nil {
+			return fence, err
+		}
+		if last >= core.MaxJSSafeInteger {
+			return fence, jobWriteLimit()
+		}
+		fence.ProposedLegacy = &core.OrchJobLegacy{RoomID: string(*q.SquadRoomID), CronID: last + 1}
+	}
+	return fence, nil
+}
+
+func readJobWriteEvidence(r records, id string) (*core.OrchJob, *string, error) {
+	jobs, err := orchJobs(r, core.OrchJobQuery{JobID: &id, Limit: 1})
+	if err != nil || len(jobs) == 0 {
+		return nil, nil, err
+	}
+	job := &jobs[0]
+	var message string
+	if err := r.one("SELECT message FROM orchestration_jobs WHERE id=? AND removed=0", id).Scan(&message); err != nil {
+		return nil, nil, err
+	}
+	definition := jobWriteDefinition(job, message)
+	if !validJobWriteDefinition(definition) ||
+		job.Legacy != nil && (job.RoomID == nil || job.Legacy.RoomID != *job.RoomID) ||
+		job.Pending != nil && (job.Pending.Revision != job.Revision || !jobWriteTime(job.Pending.SlotMs)) {
+		return nil, nil, errInvalidOrchRow
+	}
+	return job, &message, nil
+}
+
+func (s *Storage) ApplyJobWrite(ctx context.Context, input core.OrchJobWrite) (core.OrchJobWriteResult, error) {
+	expected, definition := input.Expected, input.Definition
+	q := expected.Query
+	if err := validateJobWrite(input); err != nil {
+		return core.OrchJobWriteResult{}, err
+	}
+	var encode string
+	if definition != nil {
+		if !validJobWriteDefinition(*definition) {
+			return core.OrchJobWriteResult{}, invalidJobWrite()
+		}
+		var err error
+		encode, err = encodeJobWriteSchedule(definition.Schedule)
+		if err != nil {
+			return core.OrchJobWriteResult{}, err
+		}
+	}
+	var id string
+	if q.JobID == nil {
+		var err error
+		id, err = newStorageUUID()
+		if err != nil {
+			return core.OrchJobWriteResult{}, err
+		}
+	} else {
+		id = *q.JobID
+	}
+
+	var result core.OrchJobWriteResult
+	err := s.transact(ctx, false, func(r records) error {
+		current, err := observeJobWrite(r, q)
+		if err != nil {
+			return err
+		}
+		if current.Revision != expected.Revision || !sameJobWriteEvidence(current.Job, expected.Job) ||
+			!equalOptionalText(current.FullMessage, expected.FullMessage) || !reflect.DeepEqual(current.ProposedLegacy, expected.ProposedLegacy) {
+			return jobWriteConflict()
+		}
+		result, err = storeJobWrite(r, current, definition, id, encode)
+		return err
+	})
+	if err != nil {
+		return core.OrchJobWriteResult{}, err
+	}
+	return result, nil
+}
+
+func validateJobWrite(input core.OrchJobWrite) error {
+	expected, definition := input.Expected, input.Definition
+	q := expected.Query
+	if !validJobWriteQuery(q) || !core.ValidJSSafeInteger(expected.Revision) {
+		return invalidJobWrite()
+	}
+	if q.JobID == nil {
+		if definition == nil || expected.Job != nil || expected.FullMessage != nil {
+			return invalidJobWrite()
+		}
+		if q.SquadRoomID != nil && (definition.RoomID == nil || *definition.RoomID != *q.SquadRoomID) {
+			return invalidJobWrite()
+		}
+		return nil
+	}
+	job := expected.Job
+	if job == nil {
+		if definition == nil || expected.FullMessage != nil {
+			return invalidJobWrite()
+		}
+		return requestFailure("ORCH_JOB_NOT_FOUND", "Job was not found.", 3)
+	}
+	if job.ID != *q.JobID || !safeTime(job.Revision) || job.Revision >= core.MaxJSSafeInteger || expected.FullMessage == nil {
+		return invalidJobWrite()
+	}
+	if definition != nil && job.Legacy != nil && (definition.RoomID == nil || string(*definition.RoomID) != job.Legacy.RoomID) {
+		return invalidJobWrite()
+	}
+	return nil
+}
+
+func storeJobWrite(r records, current core.OrchJobWriteFence, definition *core.OrchJobDefinition, id, schedule string) (core.OrchJobWriteResult, error) {
+	result := core.OrchJobWriteResult{Revision: current.Revision, Job: current.Job}
+	if current.Job != nil && definition != nil && reflect.DeepEqual(jobWriteDefinition(current.Job, *current.FullMessage), *definition) {
+		return result, nil
+	}
+	if current.Revision == core.MaxJSSafeInteger {
+		return result, jobWriteLimit()
+	}
+	if definition == nil {
+		changed, err := affectedOne(r.exec(`UPDATE orchestration_jobs SET removed=1,revision=revision+1,pending_revision=NULL,pending_ms=NULL
+			WHERE id=? AND revision=? AND removed=0`, id, current.Job.Revision))
+		if err != nil {
+			return result, err
+		}
+		if !changed {
+			return result, jobWriteConflict()
+		}
+	} else {
+		if err := putJobDefinition(r, current, *definition, id, schedule); err != nil {
+			return result, err
+		}
+	}
+	if _, err := r.exec(`INSERT INTO orchestration_settings(id,revision,time_zone) VALUES(1,1,NULL)
+		ON CONFLICT(id) DO UPDATE SET revision=revision+1`); err != nil {
+		return result, err
+	}
+	result.Revision++
+	result.Changed = true
+	var err error
+	result.Job, _, err = readJobWriteEvidence(r, id)
+	return result, err
+}
+
+func putJobDefinition(r records, current core.OrchJobWriteFence, d core.OrchJobDefinition, id, schedule string) error {
+	if d.OwnerID != nil {
+		var active bool
+		if err := r.one("SELECT EXISTS(SELECT 1 FROM identities WHERE id=? AND retired_at_ms IS NULL)", *d.OwnerID).Scan(&active); err != nil {
+			return err
+		}
+		if !active {
+			return requestFailure("ORCH_JOB_NO_OWNER", "Job has no current owner.", 1)
+		}
+	}
+	var pauseBy *string
+	var pauseAt *int64
+	if d.Pause != nil {
+		pauseBy, pauseAt = &d.Pause.By, &d.Pause.AtMs
+	}
+	if current.Job != nil {
+		changed, err := affectedOne(r.exec(`UPDATE orchestration_jobs SET revision=revision+1,owner_id=?2,room_id=?3,title=?4,message=?5,
+			schedule=?6,pause_by=?7,pause_ms=?8,pending_revision=NULL,pending_ms=NULL WHERE id=?1 AND revision=?9 AND removed=0`,
+			id, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt, current.Job.Revision))
+		if err != nil {
+			return err
+		}
+		if !changed {
+			return jobWriteConflict()
+		}
+		return nil
+	}
+	if _, err := r.exec(`INSERT INTO orchestration_jobs(id,revision,owner_id,room_id,title,message,schedule,pause_by,pause_ms)
+		VALUES (?,1,?,?,?,?,?,?,?)`, id, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt); err != nil {
+		return err
+	}
+	legacy := current.ProposedLegacy
+	if legacy == nil {
+		return nil
+	}
+	if _, err := r.exec(`INSERT INTO orchestration_job_legacy_counters(room_id,last_id) VALUES(?,?)
+		ON CONFLICT(room_id) DO UPDATE SET last_id=excluded.last_id`, legacy.RoomID, legacy.CronID); err != nil {
+		return err
+	}
+	_, err := r.exec("INSERT INTO orchestration_job_legacy(room_id,cron_id,job_id) VALUES(?,?,?)", legacy.RoomID, legacy.CronID, id)
+	return err
+}
+
+func jobWriteDefinition(job *core.OrchJob, message string) core.OrchJobDefinition {
+	return core.OrchJobDefinition{OwnerID: job.OwnerID, RoomID: (*core.RoomID)(job.RoomID), Title: job.Title,
+		Message: message, Schedule: job.Schedule, Pause: job.Pause}
+}
+
+func sameJobWriteEvidence(a, b *core.OrchJob) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.ID == b.ID && a.Number == b.Number && a.Revision == b.Revision &&
+		reflect.DeepEqual(jobWriteDefinition(a, ""), jobWriteDefinition(b, "")) &&
+		reflect.DeepEqual(a.Pending, b.Pending) && reflect.DeepEqual(a.Legacy, b.Legacy)
+}
+
+func validJobWriteQuery(q core.OrchJobWriteQuery) bool {
+	return (q.JobID == nil || q.SquadRoomID == nil) && validJobWriteID(q.JobID) && validJobWriteID(q.SquadRoomID)
+}
+
+func validJobWriteID[T ~string](id *T) bool {
+	return id == nil || core.ValidUUID(string(*id)) && string(*id) != "00000000-0000-0000-0000-000000000000"
+}
+
+func validJobWriteDefinition(d core.OrchJobDefinition) bool {
+	return validJobWriteID(d.OwnerID) && validJobWriteID(d.RoomID) && (d.OwnerID != nil || d.Pause != nil) &&
+		core.ValidExchangeText(d.Message) && strings.TrimSpace(d.Message) != "" &&
+		(d.Title == nil || validJobLabel(*d.Title, 200) && strings.TrimSpace(*d.Title) != "") &&
+		(d.Pause == nil || validJobLabel(d.Pause.By, 128) && jobWriteTime(d.Pause.AtMs)) &&
+		len(d.Schedule.Zone) <= 128 && validOrchJobSchedule(d.Schedule)
+}
+
+func validJobLabel(value string, limit int) bool {
+	return value != "" && len(value) <= limit && utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
+}
+
+func jobWriteTime(ms int64) bool { return ms >= -core.MaxJSSafeInteger && ms <= core.MaxJSSafeInteger }
+
+func encodeJobWriteSchedule(schedule core.OrchJobSchedule) (string, error) {
+	doc := map[string]any{"kind": string(schedule.Kind), "zone": schedule.Zone}
+	switch schedule.Kind {
+	case core.OrchJobEvery:
+		doc["seconds"], doc["anchorMs"] = schedule.Seconds, schedule.AnchorMs
+		if schedule.From != nil {
+			doc["from"] = *schedule.From
+		} else {
+			doc["from"] = nil
+		}
+	case core.OrchJobAt:
+		doc["at"] = schedule.At
+		if schedule.On != nil {
+			doc["on"] = *schedule.On
+		} else {
+			doc["on"] = nil
+		}
+	case core.OrchJobCron:
+		doc["expression"] = schedule.Expression
+	}
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return "", invalidJobWrite()
+	}
+	if len(encoded) > 4096 {
+		return "", jobWriteLimit()
+	}
+	if _, err := jobcalendar.FromDocument(doc); err != nil {
+		return "", invalidJobWrite()
+	}
+	return string(encoded), nil
+}
+
+func invalidJobWrite() *core.RequestFailure {
+	return requestFailure("ORCH_INPUT_INVALID", "Invalid job input, calendar or page selection.", 1)
+}
+
+func jobWriteConflict() *core.RequestFailure {
+	return requestFailure("ORCH_CONFLICT", "Job or policy changed. Preview again before saving.", 5)
+}
+
+func jobWriteLimit() *core.RequestFailure {
+	return requestFailure("ORCH_LIMIT", "Job operation exceeds its bounded expansion.", 1)
+}
+
+// NOT PORTED (#6938, GO1-36): Job import and its complete receipt fence.
+// NOT PORTED (#6938, GO1-37): Job run admission and canonical dispatch.

@@ -15,3 +15,8 @@ type OrchReader interface {
 	SchemaVersion(context.Context) (uint64, error)
 	WakeAdmissionMs(context.Context) (uint64, error)
 }
+
+type OrchJobWriter interface {
+	ReadJobWriteFence(context.Context, core.OrchJobWriteQuery) (core.OrchJobWriteFence, error)
+	ApplyJobWrite(context.Context, core.OrchJobWrite) (core.OrchJobWriteResult, error)
+}

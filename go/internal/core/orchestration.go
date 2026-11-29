@@ -40,6 +40,40 @@ type OrchJobReadPage struct {
 	FullMessage *string
 }
 
+type OrchJobWriteQuery struct {
+	JobID       *string
+	SquadRoomID *RoomID
+}
+
+type OrchJobWriteFence struct {
+	Query          OrchJobWriteQuery
+	Revision       uint64
+	Job            *OrchJob
+	FullMessage    *string
+	ProposedLegacy *OrchJobLegacy
+}
+
+type OrchJobWrite struct {
+	Expected OrchJobWriteFence
+	// A nil Definition removes the job and requires a fenced existing UUID.
+	Definition *OrchJobDefinition
+}
+
+type OrchJobDefinition struct {
+	OwnerID  *IdentityID
+	RoomID   *RoomID
+	Title    *string
+	Message  string
+	Schedule OrchJobSchedule
+	Pause    *OrchJobPause
+}
+
+type OrchJobWriteResult struct {
+	Revision uint64
+	Job      *OrchJob
+	Changed  bool
+}
+
 type OrchJob struct {
 	ID             string
 	Number         uint64
