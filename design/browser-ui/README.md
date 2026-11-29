@@ -1013,6 +1013,13 @@ the root graph (`./react`) and reuses its parts rather than copying markup: `Bro
   toolbar's Custom, Light, Dark and Viewer segments in the page's language. A stage with no minimum hugs a phone sheet too (the sheet drops its
   60% bound there); with a minimum it is a device, and its sheet keeps the 60% bound.
   `QuestionBlock` is presentational; Colab pages use `tmt-question` for persistent answers.
+  `ImageBlock`'s viewer (#6969) fills the window (or its mockup stage) less the layer gutter and
+  opens with the image fitted, never enlarged past its own pixels. Its buttons, `+` and `-`,
+  Ctrl+wheel and a trackpad or touch pinch zoom about the pointer; its 1:1 button, `1` or a
+  double-click show the image's own pixels, and `0` or a second double-click fit it again. An
+  image larger than the canvas pans by drag (mouse, pen or one finger), wheel or two-finger
+  scroll and the arrow keys, and never past its edges. At fit, the arrows and a sideways swipe
+  change image and a downward swipe closes it, as Escape does.
 
 The tmt GUI system ports them as `tmt-ui-block-document`, `tmt-ui-block`, `tmt-ui-block-menu`,
 `tmt-ui-heading-block`, `tmt-ui-text-block`, `tmt-ui-list-item`, `tmt-ui-todo`,
