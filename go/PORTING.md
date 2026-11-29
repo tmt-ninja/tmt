@@ -115,19 +115,24 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     checks those invariants for a sessionless admitted launch, plus the
     persisted lease, preference and saved-session fences. Same-process
     clear and session switching remain open.
-- [ ] GO1-14: Exact resume for Claude and Codex, including the read-only preset projection.
+- [x] GO1-14: Exact resume for Claude and Codex, including the read-only preset projection.
+  - `TestResumeFenceSurvivesActivationAndAdmissionRequiresIt` and
+    `TestResumeUsesExactSnapshotThroughPrivateBinding` cover the storage and
+    CLI fences for the selected remembered session. The exact foreground and
+    saved preset paths are exercised in `TestResumeForegroundUsesSavedCodexSession`.
   - CLI-10 storage projects typed recorded session, model, usage, consumption
     and activity evidence. The native `runtime.rs` remembered-state projections
     map to `TestReadRuntimeDisplayReturnsOnlyRecordedTypedEvidence`. Liveness
     matching stays with the CLI.
-- [ ] GO1-15: Resume forget, move, new, retry, driver switching and stale/pending settlement.
+- [ ] GO1-15: Resume move, new, retry, driver switching and stale/pending settlement.
   - Go `TestForgetResumeLaunchAndSessionKeepIndependentEvidence` maps the
     durable forget and forget-again assertions in
     `run-harness.e2e.test.ts::resumes only the exact remembered session, never starts fresh and marks only trustworthy failures stale`.
     It maps the current-driver preset clear from
     `runtime/launch_preset.rs::retained_presets_match_only_their_driver_and_clear_without_reappearing`
     and the session-preserving clear from the TypeScript recorded-wrapper fixture.
-    CLI command coverage remains open.
+    CLI coverage is in `TestResumeNamedPresetAndForgetWithoutAHost` and
+    `TestResumeForgetStorageDenialLeavesDatabaseBytes`.
 - [ ] GO1-16: Match native Gemini resume refusal and unregistered-session cleanup.
   - Native `drivers/gemini.rs` registers no runtime.
     `runtime/session_presence/tests.rs::first_party_drivers_look_only_in_their_own_private_tree`
@@ -135,11 +140,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestVerifyResumeRefusesSavedEvidenceBeforeMutation` covers the
     `RESUME_UNSUPPORTED` branch in `run_command/resume.rs`.
     Unregistered-session cleanup and CLI parity remain open.
-- [ ] GO1-17: Resume with saved wrapper, model, effort and channel settings.
+- [ ] GO1-17: Resume with saved channel settings.
   - Go `TestResumePresetProjectionAndFence` maps the exact-session preset
     selection in native `runtime/launch_preset.rs` and the associated model
-    refresh in `resume_command.rs` `--show`. Wrapper replay and channel
-    support remain open.
+    refresh in `resume_command.rs` `--show`.
+  - Saved wrapper, model and effort replay are covered by
+    `TestResumePreparationReplaysSavedSettingsWithoutChangingParent` and
+    `TestResumeForegroundUsesSavedCodexSession`, including the native managed
+    Codex argument order.
   - Go `TestResumeStateModelReadsNativeVersions` maps the launch-model
     and unreadable-document assertions in `runtime/driver_state.rs`.
 - [x] GO1-18: Exact send-now release, guarded claim and settlement.
