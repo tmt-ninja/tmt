@@ -26,7 +26,8 @@ seed; never create or disclose them to bypass pairing.
 1. **Give each ticket a heading and checklist.** Use a level 2 heading for each ticket.
    Put its real `todo` blocks below it, before the next ticket heading. Use level 3 for a
    subsection. Colab counts checked and unchecked to-dos in that section and shows its progress
-   in the Outline. Keep completed to-dos checked so their progress still counts.
+   in the Outline. Keep completed to-dos checked while the ticket is active. On a lean tracker,
+   delete the entire ticket section once the ticket is fully done.
 2. **Group related blocks in a region.** Use a `card` block with `variant: "section"` for a
    visual group. Set its children's `parent` to the region's ID. Keep the ticket heading at page level.
 3. **Ask with a question block.** Put it beside the material it concerns. Say what the answer will
