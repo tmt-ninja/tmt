@@ -1,0 +1,397 @@
+package release
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const nativePointerLimit = 16 << 10
+const nativeRecordLimit = 256 << 10
+const nativeManifestLimit = 4 << 20
+const nativeArchiveLimit = 64 << 20
+const nativeSafeInteger = 9_007_199_254_740_991
+const nativeRecordName = "tmt-release-record.json"
+const nativeManifestName = "dist-manifest.json"
+const previousNativeRepository = "pj-tmt/tmt"
+
+var nativeTargets = [...]string{
+	"aarch64-apple-darwin", "aarch64-unknown-linux-musl",
+	"x86_64-apple-darwin", "x86_64-unknown-linux-musl",
+}
+
+type NativeChannel string
+
+const (
+	NativeStable NativeChannel = "stable"
+	NativeAlpha  NativeChannel = "alpha"
+)
+
+func (c NativeChannel) valid() bool { return c == NativeStable || c == NativeAlpha }
+
+type nativeVersion struct {
+	components [3]uint64
+	alpha      *uint64
+}
+
+var errNativePointerMissing = errors.New("native release channel pointer not found")
+
+var invalidNativeVersion = errors.New("Release index requires a canonical stable or alpha version.")
+
+func parseNativeVersion(value string) (nativeVersion, error) {
+	stable, pre, hasPre := strings.Cut(value, "-")
+	parts := strings.Split(stable, ".")
+	var version nativeVersion
+	if len(parts) != len(version.components) {
+		return version, invalidNativeVersion
+	}
+	for i, part := range parts {
+		n, ok := nativeVersionNumber(part)
+		if !ok {
+			return version, invalidNativeVersion
+		}
+		version.components[i] = n
+	}
+	if hasPre {
+		part, ok := strings.CutPrefix(pre, "alpha.")
+		n, valid := nativeVersionNumber(part)
+		if !ok || !valid {
+			return version, invalidNativeVersion
+		}
+		version.alpha = &n
+	}
+	return version, nil
+}
+
+func nativeVersionNumber(part string) (uint64, bool) {
+	n, err := strconv.ParseUint(part, 10, 64)
+	return n, err == nil && n <= nativeSafeInteger && strconv.FormatUint(n, 10) == part
+}
+
+func (v nativeVersion) channel() NativeChannel {
+	if v.alpha == nil {
+		return NativeStable
+	}
+	return NativeAlpha
+}
+
+type nativeAsset struct {
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Size   int    `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+type nativeIdentity struct {
+	SchemaVersion uint64 `json:"schemaVersion"`
+	Product       string `json:"product"`
+	Tag           string `json:"tag"`
+	Version       string `json:"version"`
+}
+
+type nativePointer struct {
+	nativeIdentity
+	Channel NativeChannel `json:"channel"`
+	Record  nativeAsset   `json:"record"`
+}
+
+type nativeRecord struct {
+	nativeIdentity
+	ReleaseID uint64                 `json:"releaseId"`
+	SourceSHA string                 `json:"sourceSha"`
+	Manifest  nativeAsset            `json:"manifest"`
+	Archives  map[string]nativeAsset `json:"archives"`
+}
+
+// NativeUpgradeMetadata is the authenticated preview. Its private archive
+// descriptor pins the bytes shown for later acquisition and verification.
+type NativeUpgradeMetadata struct {
+	Channel      NativeChannel
+	Version      string
+	ArchiveName  string
+	ArchiveBytes uint64
+	Fingerprint  string
+	archive      nativeAsset
+}
+
+type nativeReleaseGet func(ctx context.Context, url, accept string, limit int) ([]byte, error)
+
+type NativeSource struct {
+	get nativeReleaseGet
+}
+
+func NewNativeSource() *NativeSource {
+	return &NativeSource{get: nativeHTTPSGet(newNativeHTTPSClient())}
+}
+
+func nativeIndexURL(repo, path string) string {
+	return "https://raw.githubusercontent.com/" + repo + "/release-index/" + path
+}
+
+func nativeReleaseURL(repo, path string) string {
+	return "https://github.com/" + repo + "/releases/download/" + path
+}
+
+func nativeOfficialURL(claimed string, url func(string) string) (string, bool) {
+	official := url(repository)
+	return official, claimed == official || claimed == url(previousNativeRepository)
+}
+
+func (identity nativeIdentity) validate(channel NativeChannel) error {
+	if identity.SchemaVersion != 1 {
+		return errors.New("Unsupported release-index schema; rerun install.sh")
+	}
+	if identity.Version == "" {
+		return errors.New("Release index version missing.")
+	}
+	version, err := parseNativeVersion(identity.Version)
+	if err != nil {
+		return err
+	}
+	if identity.Product != "cli" || version.channel() != channel || identity.Tag != "v"+identity.Version {
+		return errors.New("Release index product, channel or tag/version mismatch.")
+	}
+	return nil
+}
+
+func lowerHex(value string, length int) bool {
+	return len(value) == length && !strings.ContainsFunc(value, func(r rune) bool {
+		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f')
+	})
+}
+
+func (asset nativeAsset) admit(name string, url func(string) string, max int) (nativeAsset, error) {
+	if asset.Size <= 0 || asset.Size > max {
+		return nativeAsset{}, errors.New("Release index asset size outside bounds.")
+	}
+	if !lowerHex(asset.SHA256, 64) {
+		return nativeAsset{}, errors.New("Release index requires SHA-256.")
+	}
+	official, ok := nativeOfficialURL(asset.URL, url)
+	if !ok {
+		return nativeAsset{}, errors.New("Release index asset URL mismatch.")
+	}
+	asset.Name, asset.URL = name, official
+	return asset, nil
+}
+
+func (s *NativeSource) fetchAsset(ctx context.Context, asset nativeAsset) ([]byte, error) {
+	raw, err := s.get(ctx, asset.URL, "application/octet-stream", asset.Size)
+	if err != nil {
+		host := "github.com"
+		if strings.HasPrefix(asset.URL, nativeIndexURL(repository, "")) {
+			host = "raw.githubusercontent.com"
+		}
+		return nil, fmt.Errorf("Could not download release bytes from %s: %w", host, err)
+	}
+	if len(raw) != asset.Size || fmt.Sprintf("%x", sha256.Sum256(raw)) != asset.SHA256 {
+		return nil, errors.New("Downloaded bytes do not match the release index size and SHA-256.")
+	}
+	return raw, nil
+}
+
+func (s *NativeSource) record(ctx context.Context, channel NativeChannel, exact string) (nativeRecord, error) {
+	if !channel.valid() {
+		return nativeRecord{}, errors.New("Published release channel required.")
+	}
+	if exact != "" {
+		if _, err := parseNativeVersion(exact); err != nil {
+			return nativeRecord{}, err
+		}
+		tag := "v" + exact
+		record, err := s.get(ctx, nativeReleaseURL(repository, tag+"/"+nativeRecordName), "application/json", nativeRecordLimit)
+		if errors.Is(err, errNativeReleaseNotFound) {
+			return nativeRecord{}, fmt.Errorf("%s cannot be installed directly. Omit --to to get the latest release. Nothing was changed.", tag)
+		}
+		if err != nil {
+			return nativeRecord{}, fmt.Errorf("Could not read %s on github.com: %w. Nothing was changed.", tag, err)
+		}
+		return parseNativeRecord(record, channel, exact)
+	}
+	record, err := s.latestRecord(ctx, channel)
+	if errors.Is(err, errNativePointerMissing) {
+		return nativeRecord{}, fmt.Errorf("No published cli release in the %s channel yet. Nothing was changed.", channel)
+	}
+	if err != nil {
+		return nativeRecord{}, fmt.Errorf("Could not check for cli updates on raw.githubusercontent.com: %w. Nothing was changed.", err)
+	}
+	return record, nil
+}
+
+func (s *NativeSource) latestRecord(ctx context.Context, channel NativeChannel) (nativeRecord, error) {
+	raw, err := s.get(ctx, nativeIndexURL(repository, "channels/cli/"+string(channel)+".json"), "application/json", nativePointerLimit)
+	if errors.Is(err, errNativeReleaseNotFound) {
+		return nativeRecord{}, errNativePointerMissing
+	}
+	if err != nil {
+		return nativeRecord{}, err
+	}
+	var pointer nativePointer
+	if len(raw) > nativePointerLimit || jsonv2.Unmarshal(raw, &pointer) != nil {
+		return nativeRecord{}, errors.New("Invalid release index JSON.")
+	}
+	if err := pointer.validate(channel); err != nil {
+		return nativeRecord{}, err
+	}
+	if pointer.Channel != channel {
+		return nativeRecord{}, errors.New("Release index channel mismatch.")
+	}
+	if pointer.Record.URL == "" {
+		return nativeRecord{}, errors.New("Release index record URL missing.")
+	}
+	url := func(repo string) string { return nativeReleaseURL(repo, pointer.Tag+"/"+nativeRecordName) }
+	if _, ok := nativeOfficialURL(pointer.Record.URL, url); !ok {
+		url = func(repo string) string { return nativeIndexURL(repo, "records/"+pointer.Tag+".json") }
+		if _, ok := nativeOfficialURL(pointer.Record.URL, url); !ok {
+			return nativeRecord{}, errors.New("Release index record URL mismatch.")
+		}
+	}
+	asset, err := pointer.Record.admit(nativeRecordName, url, nativeRecordLimit)
+	if err != nil {
+		return nativeRecord{}, err
+	}
+	record, err := s.fetchAsset(ctx, asset)
+	if err != nil {
+		return nativeRecord{}, err
+	}
+	return parseNativeRecord(record, channel, pointer.Version)
+}
+
+func parseNativeRecord(body []byte, channel NativeChannel, exact string) (nativeRecord, error) {
+	var record nativeRecord
+	if len(body) > nativeRecordLimit || jsonv2.Unmarshal(body, &record) != nil {
+		return record, errors.New("Invalid release index JSON.")
+	}
+	if err := record.validate(channel); err != nil {
+		return record, err
+	}
+	if exact != "" && exact != record.Version {
+		return record, errors.New("Release index record version mismatch.")
+	}
+	if record.ReleaseID == 0 || record.ReleaseID > nativeSafeInteger {
+		return record, errors.New("Invalid release index release ID.")
+	}
+	if !lowerHex(record.SourceSHA, 40) {
+		return record, errors.New("Invalid release index source SHA.")
+	}
+	admit := func(asset nativeAsset, name string, limit int) (nativeAsset, error) {
+		if asset.Name != name {
+			return nativeAsset{}, errors.New("Release index asset name mismatch.")
+		}
+		return asset.admit(name, func(repo string) string {
+			return nativeReleaseURL(repo, record.Tag+"/"+name)
+		}, limit)
+	}
+	var err error
+	record.Manifest, err = admit(record.Manifest, nativeManifestName, nativeManifestLimit)
+	if err != nil {
+		return record, err
+	}
+	if len(record.Archives) != len(nativeTargets) {
+		return record, errors.New("Release index requires four native targets.")
+	}
+	for _, target := range nativeTargets {
+		asset, ok := record.Archives[target]
+		if !ok {
+			return record, errors.New("Release index requires four native targets.")
+		}
+		asset, err = admit(asset, "tmt-cli-"+target+".tar.gz", nativeArchiveLimit)
+		if err != nil {
+			return record, err
+		}
+		record.Archives[target] = asset
+	}
+	return record, nil
+}
+
+func (s *NativeSource) Metadata(ctx context.Context, channel NativeChannel, exact, target string) (NativeUpgradeMetadata, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	record, err := s.record(ctx, channel, exact)
+	if err != nil {
+		return NativeUpgradeMetadata{}, err
+	}
+	archive, ok := record.Archives[target]
+	if !ok {
+		return NativeUpgradeMetadata{}, errors.New("Unsupported release-index target.")
+	}
+	body, err := s.fetchAsset(ctx, record.Manifest)
+	if err != nil {
+		return NativeUpgradeMetadata{}, err
+	}
+	if err := checkNativeManifest(body, target, record.Version, archive); err != nil {
+		return NativeUpgradeMetadata{}, err
+	}
+	fingerprint, err := json.Marshal([]any{record.ReleaseID, record.Manifest.SHA256, archive.SHA256})
+	if err != nil {
+		return NativeUpgradeMetadata{}, err
+	}
+	return NativeUpgradeMetadata{
+		Channel: channel, Version: record.Version, ArchiveName: archive.Name, ArchiveBytes: uint64(archive.Size),
+		Fingerprint: fmt.Sprintf("%x", sha256.Sum256(fingerprint)), archive: archive,
+	}, nil
+}
+
+func checkNativeManifest(body []byte, target, version string, archive nativeAsset) error {
+	var manifest struct {
+		Artifacts map[string]struct {
+			Kind          string            `json:"kind"`
+			Name          string            `json:"name"`
+			TargetTriples []string          `json:"target_triples"`
+			Checksums     map[string]string `json:"checksums"`
+		} `json:"artifacts"`
+		Releases []struct {
+			AppName    string   `json:"app_name"`
+			AppVersion string   `json:"app_version"`
+			Artifacts  []string `json:"artifacts"`
+		} `json:"releases"`
+	}
+	if len(body) > nativeManifestLimit || json.Unmarshal(body, &manifest) != nil {
+		return errors.New("Invalid native manifest JSON.")
+	}
+	if manifest.Releases == nil || manifest.Artifacts == nil {
+		return errors.New("Native manifest releases or artifacts are missing.")
+	}
+	match := ""
+	for name, item := range manifest.Artifacts {
+		if item.Kind != "executable-zip" || !slices.Equal(item.TargetTriples, []string{target}) {
+			continue
+		}
+		for _, item := range manifest.Releases {
+			if item.AppName == "tmt-cli" && slices.Contains(item.Artifacts, name) {
+				if match != "" && match != name {
+					return errors.New("Native manifest must select exactly one target archive.")
+				}
+				match = name
+				break
+			}
+		}
+	}
+	if match == "" {
+		return errors.New("Native manifest must select exactly one target archive.")
+	}
+	entry := manifest.Artifacts[match]
+	if match != archive.Name || entry.Name != match || entry.Checksums["sha256"] != archive.SHA256 {
+		return errors.New("Release index and cargo-dist manifest disagree.")
+	}
+	matches := 0
+	for _, item := range manifest.Releases {
+		if slices.Contains(item.Artifacts, match) {
+			matches++
+			if item.AppName != "tmt-cli" || item.AppVersion != version {
+				return errors.New("Release index and cargo-dist manifest disagree.")
+			}
+		}
+	}
+	if matches != 1 {
+		return errors.New("Native archive must belong to exactly one TMT release.")
+	}
+	return nil
+}

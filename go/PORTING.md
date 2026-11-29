@@ -1023,7 +1023,12 @@ both runtimes after receiving sync was added.
 - [ ] Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.
-- [ ] Install and upgrade parity and consented Go uninstall. Explicit
+- [ ] Native production upgrade and consented Go uninstall. Release preview maps
+  `native_install::release::{discover_latest,upgrade_metadata}` with bounded
+  HTTPS, official URL migration, record, manifest and archive digest bindings.
+  Loopback-only fixtures check exact/latest selection and tamper boundaries.
+  Download/progress, version/pin state, flavor admission and activation follow.
+  Explicit
   `install --dir` publishes the bundled guidance leaves and native
   `skill-installations.json` intent under a shared lock. Its private
   oracle maps to native `custom_install_uses_exact_target_and_does_not_invent_provider`
