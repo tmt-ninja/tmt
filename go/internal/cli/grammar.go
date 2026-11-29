@@ -152,6 +152,11 @@ var grammar = commandSpec{
 	children: []commandSpec{
 		{name: "help", summary: "Show help for a command", trailing: true, humanOnly: true, operands: []operandSpec{optional("command-path")}},
 		{name: "extension", summary: "Manage consented extension integrations", children: []commandSpec{
+			{name: "hooks", summary: "Manage lifecycle hooks for trusted extensions", children: []commandSpec{
+				{name: "enable", summary: "Trust tmt-<name> on PATH to receive lifecycle observations", operands: []operandSpec{required("name")}},
+				{name: "disable", summary: "Stop delivering hooks to an extension", operands: []operandSpec{required("name")}},
+				{name: "ls", aliases: []string{"list"}, summary: "List extensions with enabled hooks"},
+			}},
 			{name: "ls", aliases: []string{"list"}, summary: "List official extensions, versions and PATH shadowing", options: []string{"prefix", "check"}},
 		}},
 		{name: "driver", summary: "Manage consented drivers", children: []commandSpec{

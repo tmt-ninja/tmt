@@ -169,6 +169,9 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "room":
 		return publish(stdout, stderr, app.runRoom(ctx, root, invocation), invocation.json)
 	case "extension":
+		if len(invocation.path) > 1 && invocation.path[1] == "hooks" {
+			return publish(stdout, stderr, runExtensionHooks(ctx, root, invocation), invocation.json)
+		}
 		if len(invocation.path) == 2 && invocation.path[1] == "ls" {
 			return publish(stdout, stderr, listExtensions(invocation, os.Getenv("PATH")), invocation.json)
 		}
