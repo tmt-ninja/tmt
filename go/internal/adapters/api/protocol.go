@@ -203,6 +203,12 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		} else {
 			value = map[string]string{"dataRoot": s.root.Dir}
 		}
+	case opsRoomsRoster:
+		result, fault := s.respondOpsStartup(ctx, request, now)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case dispatchShow:
 		id, ok := decodeDispatchShow(request.Input)
 		if !ok {
@@ -398,7 +404,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, orchestrationRead, orchestrationWrite, orchestrationJobRun}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 

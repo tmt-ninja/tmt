@@ -558,7 +558,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - **Startup and refresh.** `rooms.roster` is the first scoped-launch blocker.
     `extensions/tmt-ops/rust/tmt-ops/src/squad.rs::resolve_launch` sends the
     exact room and `metadataPrefix`. The same request returns the room and
-    worker on Rust and `API_INPUT_INVALID` on Go. A diagnostic relay of the
+    worker on Rust and `API_INPUT_INVALID` on the comparison build. The
+    Go endpoint now uses one existing read snapshot with exact UUID/name
+    selection, ordered effective members, literal metadata prefix and status.
+    The native one-read and selection assertions from
+    `storage/room_roster/tests.rs` map to
+    `TestOpsRosterProjectsEffectiveMembersAndLiteralPrefix`.
+    `TestOpsRosterRejectsInvalidInputBeforeOpeningStorage` pins the
+    `api.rs` roster decoder. Five private main/nativecompat wire cases matched
+    exit status and JSON after normalizing fixture UUIDs. A diagnostic relay of the
     unscoped Go run also observed `user.identity` and `changes.cursor`
     refusals. Add those and the configured-person read `user.person` for
     actor selection and refresh. Ops already handles a missing change cursor

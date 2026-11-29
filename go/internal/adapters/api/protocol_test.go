@@ -81,7 +81,7 @@ func TestServerDiscoveryAndVersionFaultCreateNoState(t *testing.T) {
 		Operations []string
 		Limits     struct{ InputBytes, OutputBytes int }
 	}
-	if err := json.Unmarshal([]byte(lines[1]), &caps); err != nil || strings.Join(caps.Operations, ",") != strings.Join(append(append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", "dispatch.show", "orchestration.read", "orchestration.write", "orchestration.job.run"}, digestOperations...), usageOperations...), ",") ||
+	if err := json.Unmarshal([]byte(lines[1]), &caps); err != nil || strings.Join(caps.Operations, ",") != strings.Join(append(append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", "dispatch.show", "orchestration.read", "orchestration.write", "orchestration.job.run", opsRoomsRoster}, digestOperations...), usageOperations...), ",") ||
 		caps.Limits.InputBytes != 6_299_648 || caps.Limits.OutputBytes != 12_648_448 {
 		t.Fatalf("capabilities = %s, %v", lines[1], err)
 	}
