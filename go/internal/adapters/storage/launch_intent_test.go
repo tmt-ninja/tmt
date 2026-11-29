@@ -455,3 +455,131 @@ func TestFreshClaudeChannelChoicePreservesVerifiedStartup(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordLaunchedExitPreservesFreshDriverWithoutLearningSession(t *testing.T) {
+	parallelStorageFixture(t)
+	// Native BindingSessionState::record_launched_exit and the initial
+	// successful fast exit in run-harness.e2e.test.ts. The next direct
+	// preference UPDATE requires the selected-driver row to exist.
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		t.Run(string(driver), func(t *testing.T) {
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			plain, enrolled := false, true
+			intent := ports.LaunchIntent{Expected: binding, Driver: driver, CreatedAtMs: 2500, ExpiresAtMs: 3000,
+				Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "fast-exit-owner"}}
+			attempt := ports.LaunchAdmission{Intent: intent,
+				Runtime:      core.ProcessIncarnation{PID: 602, StartIdentity: "fast-exit-child"},
+				ObservedAtMs: 2700, Channel: &plain, AlreadyExited: true}
+			observe := func(repo ports.BindingRepo, expected core.Binding) (bool, error) {
+				if driver == core.DriverClaude {
+					return repo.ObserveLaunchActivity(ports.LaunchActivityObservation{Expected: expected,
+						Owner: intent.Owner, Runtime: attempt.Runtime, ProviderSession: savedResumeSession,
+						Transition: core.LaunchTransitionStarted, InitialIdle: true, ObservedAtMs: 2600})
+				}
+				return repo.ObserveCodexHook(ports.CodexHookObservation{Expected: expected,
+					Owner: intent.Owner, Runtime: attempt.Runtime, Session: savedResumeSession,
+					Mode: core.ResumeRuntimeEmbedded, Kind: core.CodexHookStarted, ObservedAtMs: 2600})
+			}
+			refuse := func(tx ports.StoreTx, invalid ports.LaunchAdmission) error {
+				t.Helper()
+				r := tx.(records)
+				var before, after int64
+				if err := r.one("SELECT total_changes()").Scan(&before); err != nil {
+					return err
+				}
+				got, err := tx.Bindings().AdmitLaunch(invalid)
+				if err != nil || got != nil {
+					t.Fatalf("refused exited launch = %+v, %v", got, err)
+				}
+				if err := r.one("SELECT total_changes()").Scan(&after); err != nil {
+					return err
+				}
+				if before != after {
+					t.Fatalf("refused exit changed rows: %d -> %d", before, after)
+				}
+				return nil
+			}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				repo := tx.Bindings()
+				ok, err := repo.CreateLaunchIntent(intent)
+				requireBindingChange(t, ok, err, true)
+				ok, err = observe(repo, binding)
+				requireBindingChange(t, ok, err, true)
+				for _, modify := range []func(*ports.LaunchAdmission){
+					func(a *ports.LaunchAdmission) { a.LeaseSession = savedResumeSession },
+					func(a *ports.LaunchAdmission) { a.Intent.Resume = &core.ResumeExpectation{} },
+					func(a *ports.LaunchAdmission) { a.Channel = &enrolled },
+					func(a *ports.LaunchAdmission) { a.Channel = nil },
+					func(a *ports.LaunchAdmission) { a.Intent.Owner.StartIdentity = "replaced-owner" },
+					func(a *ports.LaunchAdmission) { a.Intent.Expected.PanePID++ },
+					func(a *ports.LaunchAdmission) { a.Runtime.StartIdentity = "recycled-child" },
+					func(a *ports.LaunchAdmission) { a.ObservedAtMs = intent.ExpiresAtMs },
+				} {
+					invalid := attempt
+					modify(&invalid)
+					if err := refuse(tx, invalid); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel)
+				VALUES(?,'codex',1)`, bindingOwnerID)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error { return refuse(tx, attempt) })
+			editResumeFixture(t, store, "DELETE FROM identity_session_preferences WHERE identity_id=?", bindingOwnerID)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				repo := tx.Bindings()
+				got, err := repo.AdmitLaunch(attempt)
+				if err != nil || got == nil || got.Session.RuntimeState != "ended" ||
+					got.Session.LastTransition == nil || *got.Session.LastTransition != "ended" ||
+					got.Session.Runtime == nil || *got.Session.Runtime != attempt.Runtime ||
+					got.Session.LaunchOwner == nil || *got.Session.LaunchOwner != intent.Owner ||
+					got.Session.ProviderSessionID != nil {
+					t.Fatalf("recorded fresh exit = %+v, %v", got, err)
+				}
+				launch, err := repo.(bindingRows).findLaunchIntent(intent)
+				if err != nil || launch == nil || launch.status != "settled" || launch.session != nil {
+					t.Fatalf("exited launch observation = %+v, %v", launch, err)
+				}
+				ok, err := observe(repo, *got)
+				requireBindingChange(t, ok, err, false)
+				replay := attempt
+				replay.Intent.Expected = *got
+				return refuse(tx, replay)
+			})
+			snapshot := resumeFixtureSnapshot(t, store, bindingOwnerID)
+			var savedChannel bool
+			err := store.db.QueryRowContext(t.Context(), "SELECT channel FROM identity_session_preferences WHERE identity_id=?", bindingOwnerID).
+				Scan(&savedChannel)
+			if err != nil || savedChannel || snapshot.Selected != nil ||
+				snapshot.PreferredDriver == nil || *snapshot.PreferredDriver != driver {
+				t.Fatalf("exited launch preferences = %+v, channel %t, %v", snapshot, savedChannel, err)
+			}
+		})
+	}
+}
+
+func TestRecordLaunchedExitWithNoStartupCreatesPreferenceRow(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	intent := ports.LaunchIntent{Expected: binding, Driver: core.DriverClaude, CreatedAtMs: 2500, ExpiresAtMs: 3000,
+		Owner: core.ProcessIncarnation{PID: 601, StartIdentity: "owner"}}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		repo := tx.Bindings()
+		ok, err := repo.CreateLaunchIntent(intent)
+		requireBindingChange(t, ok, err, true)
+		got, err := repo.AdmitLaunch(ports.LaunchAdmission{Intent: intent, AlreadyExited: true, Channel: new(false),
+			Runtime: core.ProcessIncarnation{PID: 602, StartIdentity: "child"}, ObservedAtMs: 2600})
+		if err != nil || got == nil || got.Session.RuntimeState != "ended" || got.Session.ProviderSessionID != nil {
+			t.Fatalf("unconfirmed fresh exit = %+v, %v", got, err)
+		}
+		return nil
+	})
+	res, err := store.db.ExecContext(t.Context(), `UPDATE identity_session_preferences
+		SET remembered_harness='claude',runtime_mode='default',provider_session_id=?
+		WHERE identity_id=? AND preferred_harness='claude' AND channel=0`, savedResumeSession, bindingOwnerID)
+	updated, err := affectedOne(res, err)
+	requireBindingChange(t, updated, err, true)
+}

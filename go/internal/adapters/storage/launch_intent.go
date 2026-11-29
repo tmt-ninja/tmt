@@ -142,10 +142,20 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		}
 		session = &admission.LeaseSession
 	}
-	if stored.status == "pending" {
-		if !matchesPendingLaunch(*stored, runtime) {
+	if stored.status == "pending" && !matchesPendingLaunch(*stored, runtime) {
+		return nil, nil
+	}
+	status := "admitted"
+	var step, reason *string
+	if admission.AlreadyExited {
+		// Native record_launched_exit retains the exact incarnation, without
+		// learning a staged session or admitting it for live delivery.
+		if stored.observedAt != nil && *stored.observedAt > now {
 			return nil, nil
 		}
+		transition, runtimeState, session = launchTransitionEnded, "ended", nil
+		status, step, reason = "settled", new("storage"), new("launch_ended")
+	} else if stored.status == "pending" {
 		if intent.Resume != nil && *stored.session != intent.Resume.ProviderSession {
 			return nil, resumeDrift()
 		}
@@ -159,15 +169,18 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	}
 	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state = ?, last_transition = ?,
 		runtime_pid = ?, runtime_start_identity = ?, observed_provider_session_id = ?,
-		launch_owner_pid = ?, launch_owner_start_identity = ?, runtime_start_refusal = NULL, plain_program = NULL
+		launch_owner_pid = ?, launch_owner_start_identity = ?,
+		runtime_start_refusal = CASE WHEN ? THEN runtime_start_refusal END, plain_program = NULL
 		WHERE id = ? AND identity_id = ?`, runtimeState, transition, runtime.PID, runtime.StartIdentity, session,
-		intent.Owner.PID, intent.Owner.StartIdentity, binding.ID, binding.IdentityID))
+		intent.Owner.PID, intent.Owner.StartIdentity, admission.AlreadyExited, binding.ID, binding.IdentityID))
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "binding changed during launch admission")
 	}
-	if _, err := r.exec("UPDATE capture_batches SET closed_ms = MAX(created_ms, ?1) WHERE binding_id = ?2 AND closed_ms IS NULL",
-		now, binding.ID); err != nil {
-		return nil, err
+	if !admission.AlreadyExited {
+		if _, err := r.exec("UPDATE capture_batches SET closed_ms = MAX(created_ms, ?1) WHERE binding_id = ?2 AND closed_ms IS NULL",
+			now, binding.ID); err != nil {
+			return nil, err
+		}
 	}
 	nextDigest := digest
 	if admission.Channel != nil {
@@ -178,19 +191,19 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	}
 	// Learning changed these preferences under the original fence. Preserve
 	// the successor fence for subsequent exact Codex lifecycle observations.
-	if stored.status == "pending" && intent.Driver == core.DriverCodex {
+	if !admission.AlreadyExited && stored.status == "pending" && intent.Driver == core.DriverCodex {
 		nextDigest, err = launchPreferencesFingerprint(r.records, binding.ID)
 		if err != nil {
 			return nil, err
 		}
 	}
-	changed, err = affectedOne(r.exec(`UPDATE launch_observations SET status = 'admitted',
+	changed, err = affectedOne(r.exec(`UPDATE launch_observations SET status = ?7,
 		provider_pid = NULL, provider_start = NULL, provider_session = NULL, provider_transition = NULL,
 		runtime_mode = NULL, observed_at_ms = NULL, driver_state = NULL, driver_state_version = NULL,
-		step = NULL, reason = NULL, detail = NULL, preferences_fingerprint = ?6
+		step = ?8, reason = ?9, detail = NULL, preferences_fingerprint = ?6
 		WHERE binding_id = ?1 AND owner_pid = ?2 AND owner_start = ?3
 		  AND status = ?4 AND preferences_fingerprint = ?5`, binding.ID, intent.Owner.PID, intent.Owner.StartIdentity,
-		stored.status, digest, nextDigest))
+		stored.status, digest, nextDigest, status, step, reason))
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "launch intent changed during runtime admission")
 	}
@@ -199,6 +212,11 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 
 func validLaunchChannel(admission ports.LaunchAdmission) bool {
 	lease := admission.LeaseSession
+	if admission.AlreadyExited {
+		driver := admission.Intent.Driver
+		return admission.Intent.Resume == nil && lease == "" && admission.Channel != nil && !*admission.Channel &&
+			(driver == core.DriverClaude || driver == core.DriverCodex)
+	}
 	if resume := admission.Intent.Resume; resume != nil && resume.PendingAtMs != nil && resume.Channel != nil {
 		// Flagless resume may use a proved lease without changing the saved choice.
 		if admission.Channel != nil || *resume.Channel != (lease != "") ||

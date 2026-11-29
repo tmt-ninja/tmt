@@ -138,6 +138,9 @@ type LaunchAdmission struct {
 	// Channel changes the selected preference when present. Nil preserves it.
 	// Fresh Claude true requires verified foreground enrollment rather than a lease session.
 	Channel *bool
+	// AlreadyExited is a fresh plain direct child proved before Wait and then reaped.
+	// It records Ended without learning a provider session or publishing delivery readiness.
+	AlreadyExited bool
 }
 
 // LaunchEnd carries verified exit evidence for one admitted foreground

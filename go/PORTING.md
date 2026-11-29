@@ -384,6 +384,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   preferred driver. Advance the owned preferences fence and clear the old
   driver's channel metadata together with preferred-driver reselection.
 
+- [ ] GO1-41: Compose fresh already-exited admission in the CLI.
+  `TestRecordLaunchedExitPreservesFreshDriverWithoutLearningSession` maps
+  native `record_launched_exit` and no-write refusals.
+  `TestRecordLaunchedExitWithNoStartupCreatesPreferenceRow` maps the first
+  preference seed in the unchanged `run-harness.e2e.test.ts` resume case.
+  Keep that full case out of the manifest until both binaries pass.
+
 ## go-2 (sys, process, tmux, host, drivers, channel)
 
 - [x] GO2-17: Fixed Darwin `TestStdioReadinessAndTransferPreserveFlags` failing when the zero-timeout `poll(2)` returned `EINTR`. The fixture now honors the existing low-level retry contract and never waits for data on the empty-pipe check. Production framed stdio, response input, channel reads and handoff already retry against their original deadlines, matching native `framed_stdio.rs::wait` and `response_input.rs`.
