@@ -118,7 +118,17 @@ fn a_row_shows_left_the_worst_projection_and_the_reset() {
     // 1.0 pt/h over the last 3 h empties it first, at Su 04:40; it resets Su 18:40.
     assert_eq!(
         row_of(&rows, "Claude"),
-        ["Claude", "26%", "✗", "runs", "out", "Su", "04:40"]
+        [
+            "Claude",
+            "▰▰▰▱▱▱▱▱▱▱",
+            "26%",
+            "✗",
+            "out",
+            "Su",
+            "04:40",
+            "14h",
+            "early"
+        ]
     );
     assert!(
         !rows.iter().any(|row| row.contains("NEED")),
@@ -129,7 +139,12 @@ fn a_row_shows_left_the_worst_projection_and_the_reset() {
         .enumerate()
         .find(|(_, row)| row.contains("Allowance Claude"))
         .unwrap();
-    let x = row.find("26%").unwrap();
+    let x = row
+        .chars()
+        .collect::<Vec<_>>()
+        .windows(3)
+        .position(|cells| cells == ['2', '6', '%'])
+        .unwrap();
     assert!(
         frame[(x as u16, y as u16)]
             .modifier
@@ -162,9 +177,9 @@ fn only_a_window_that_runs_out_takes_the_attention_colour() {
     view.home.as_mut().unwrap().workspace.squad_looks.clear();
     let buffer = buffer(&mut app, 240, 40);
     let rows = rows(&buffer);
-    let waiting = app
+    let blocked = app
         .look()
-        .role(tmt_cli_style::Role::Waiting)
+        .role(tmt_cli_style::Role::Blocked)
         .fg
         .expect("the pinned colour assertion needs an attention foreground");
     let coloured = |source: &str| {
@@ -174,19 +189,23 @@ fn only_a_window_that_runs_out_takes_the_attention_colour() {
             .unwrap();
         {
             let row = &rows[y];
-            let start = row.find(source).unwrap() as u16;
-            let end = row[usize::from(start)..]
-                .find("  resets")
-                .map_or(buffer.area.width, |end| start + end as u16);
+            let start = row[..row.find(source).unwrap()].chars().count() as u16;
+            let end = row[row.find(source).unwrap()..].find("  resets").map_or(
+                buffer.area.width,
+                |end| {
+                    let provider = row.find(source).unwrap();
+                    start + row[provider..provider + end].chars().count() as u16
+                },
+            );
             start..end
         }
         .map(|x| &buffer[(x, y as u16)])
-        .filter(|cell| cell.fg == waiting && cell.symbol() != " ")
+        .filter(|cell| cell.fg == blocked && cell.symbol() != " ")
         .map(|cell| cell.symbol())
         .collect::<String>()
     };
-    assert_eq!(coloured("Claude"), "✗runsoutSu04:40", "{rows:?}");
-    assert_eq!(row_of(&rows, "Openai")[2..5], ["lasts", "past", "reset"]);
+    assert_eq!(coloured("Claude"), "▰▰▰✗outSu04:40·14hearly", "{rows:?}");
+    assert_eq!(row_of(&rows, "Openai")[3..6], ["lasts", "past", "reset"]);
     assert_eq!(coloured("Openai"), "", "{rows:?}");
 }
 
@@ -210,7 +229,7 @@ fn a_stale_reading_is_not_quoted_and_an_unsampled_provider_has_no_row() {
     );
     assert_eq!(
         row_of(&rows, "Openai"),
-        ["Openai", "55%", "—", "resets", "We", "06:40"]
+        ["Openai", "▰▰▰▰▰▰▱▱▱▱", "55%", "—", "resets", "We", "06:40"]
     );
     assert!(
         rows.iter().any(|row| row.contains("Allowance Claude")),
@@ -256,7 +275,7 @@ fn an_ascii_terminal_gets_an_ascii_marker_and_rule() {
     let rows = rows(&buffer(&mut app, 240, 40));
     assert_eq!(
         row_of(&rows, "Claude")[2..7],
-        ["x", "runs", "out", "Su", "04:40"]
+        ["26%", "x", "out", "Su", "04:40"]
     );
 }
 
@@ -283,7 +302,7 @@ fn a_narrow_frame_keeps_allowance_to_one_line_under_the_window_totals() {
             .position(|row| row.starts_with("Allowance "))
             .unwrap();
         if width < 120 {
-            assert!(rows[at - 1].starts_with("TOK "));
+            assert!(rows[..at].iter().any(|row| row.contains("TOK saved")));
         } else {
             assert!(rows.iter().any(|row| row.contains("≈ $ saved")));
         }
@@ -318,11 +337,21 @@ fn claude_row(app: &mut App) -> Vec<String> {
 
 /// The claude row above (20 % left, 40 h to the reset, 0.5 points an hour on every sampled line,
 /// so each empties it at Su 18:40) when the worst projection runs out at `at`.
-fn row_running_out(at: &str) -> Vec<String> {
+fn row_running_out(at: &str, before_reset: &str) -> Vec<String> {
     let (day, time) = at.split_once(' ').unwrap();
-    ["Claude", "20%", "✗", "runs", "out", day, time]
-        .map(str::to_owned)
-        .to_vec()
+    [
+        "Claude",
+        "▰▰▱▱▱▱▱▱▱▱",
+        "20%",
+        "✗",
+        "out",
+        day,
+        time,
+        before_reset,
+        "early",
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 #[test]
@@ -333,7 +362,7 @@ fn the_tokens_line_projects_the_last_three_hours_at_the_cost_of_the_last_day() {
     let mut cells = [1_000u64; 24];
     cells[21..].copy_from_slice(&[1_000, 2_000, 3_000]);
     let mut app = claude_with_tokens(cells, [true; 24], 0);
-    assert_eq!(claude_row(&mut app), row_running_out("Su 01:10"));
+    assert_eq!(claude_row(&mut app), row_running_out("Su 01:10", "17h"));
 }
 
 #[test]
@@ -346,7 +375,7 @@ fn the_tokens_line_is_unknown_without_a_usable_report_or_complete_cells() {
         10 * 60_000,
         Rates::measured(Some(0.5), Some(0.5), Some(0.5), Some(0.5)),
     )]);
-    assert_eq!(claude_row(&mut app), row_running_out("Su 18:40"));
+    assert_eq!(claude_row(&mut app), row_running_out("Su 18:40", "0m"));
     let mut incomplete = [true; 24];
     incomplete[5] = false;
     for (label, complete, ends_ago) in [
@@ -354,7 +383,11 @@ fn the_tokens_line_is_unknown_without_a_usable_report_or_complete_cells() {
         ("a stale series", [true; 24], 3 * HOUR),
     ] {
         let mut app = claude_with_tokens([1_000; 24], complete, ends_ago);
-        assert_eq!(claude_row(&mut app), row_running_out("Su 18:40"), "{label}");
+        assert_eq!(
+            claude_row(&mut app),
+            row_running_out("Su 18:40", "0m"),
+            "{label}"
+        );
     }
 }
 

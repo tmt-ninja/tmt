@@ -374,8 +374,6 @@ fn painted_panes_drag_without_row_effects_and_keyboard_uses_the_same_geometry() 
     for (tab, width, id) in [
         (OpsTab::Agents, 160, Id::AgentsColumns),
         (OpsTab::Agents, 100, Id::AgentsRows),
-        (OpsTab::Activity, 160, Id::DigestColumns),
-        (OpsTab::Activity, 100, Id::DigestRows),
     ] {
         let mut app = app(tab);
         paint(&mut app, width, 51);
@@ -821,8 +819,6 @@ fn every_visible_boundary_uses_real_painted_hits_and_restores_its_default() {
     for (tab, width, id) in [
         (OpsTab::Agents, 160, Id::AgentsColumns),
         (OpsTab::Agents, 100, Id::AgentsRows),
-        (OpsTab::Activity, 160, Id::DigestColumns),
-        (OpsTab::Activity, 100, Id::DigestRows),
         (OpsTab::Agents, 148, Id::AgentsUsage),
     ] {
         let mut app = populated_app(tab, crate::look::Look::default());

@@ -506,7 +506,7 @@ fn resize_reader_agents_and_custom_binding_remove_old_chart_authority() {
             .unwrap()
             .workspace
             .keys
-            .get_mut(&crate::config::OpsKeyScope::Member)
+            .get_mut(&crate::config::OpsKeyScope::Orchestration)
             .unwrap()
             .insert(
                 "u".into(),
@@ -588,6 +588,7 @@ fn chart_shortcuts_do_not_escape_search_composers_or_modal_input() {
             })
             .unwrap();
         app.select(member);
+        app.orchestration.section = crate::board::orchestration::Section::Usage;
         press(&mut app, KeyCode::Enter);
         assert!(app.input.is_some());
         press(&mut app, KeyCode::Char('u'));
@@ -700,23 +701,21 @@ fn overview_panels_preserve_the_wide_reader_and_explicit_talk_placement() {
 }
 
 #[test]
-fn shortest_digest_body_keeps_its_last_member_row_instead_of_a_chart_summary() {
+fn compact_activity_reserves_room_for_usage_without_old_chart_authority() {
     crate::status::with_now_ms(fixtures::NOW, || {
         let mut app = board();
         fixtures::populate(&mut app);
         app.shell.tab = OpsTab::Activity;
-        // The workspace has no boundary band, so the shortest frame is one row lower.
+        app.orchestration.section = crate::board::orchestration::Section::Usage;
         let shortest = text(&paint(&mut app, 60, 7));
         assert!(!app.usage_chart.borrow().visible);
-        assert!(shortest.contains("Range") && shortest.contains("TOK "));
+        assert!(shortest.contains("Range") && shortest.contains("TOK"));
         assert!(
-            !shortest.contains("used TOK"),
+            !shortest.contains("TOK used"),
             "no unreadable bars in the compact band"
         );
         assert!(!app.hits.borrow().iter().any(|hit| hit.row().is_some()));
-        // The reserved band takes two more rows than the old summary; the first
-        // admitted member row still wins over an optional chart at the new minimum.
-        paint(&mut app, 60, 9);
+        paint(&mut app, 60, 24);
         assert!(!app.usage_chart.borrow().visible);
         assert!(app.hits.borrow().iter().any(|hit| hit.row().is_some()));
     });

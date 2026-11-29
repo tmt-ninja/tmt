@@ -811,10 +811,10 @@ fn returning_to_agents_keeps_uuid_and_link_while_only_observed_questions_are_dis
             .collect::<Vec<_>>()
             .join("\n");
         if tab == OpsTab::Activity {
-            assert!(text.contains("Exchanges"), "{text}");
+            assert!(text.contains("Route matrix"), "{text}");
             assert!(
                 !text.contains("worker line 089"),
-                "Digest shows status details"
+                "Activity shows rules without admitting Talk output"
             );
         } else if tab == OpsTab::Agents {
             assert!(
@@ -1483,7 +1483,7 @@ fn ten_long_pane_outputs_share_scroll_follow_and_leave_real_exchange_reachable()
 }
 
 #[test]
-fn digest_details_do_not_admit_recent_output_even_with_the_shared_scroll_pane() {
+fn activity_does_not_admit_recent_talk_output() {
     let mut app = workspace_fixture();
     workspace(&mut app, 160, 36);
     let key = app
@@ -1507,10 +1507,9 @@ fn digest_details_do_not_admit_recent_output_even_with_the_shared_scroll_pane() 
     assert!(draw(&app, 160, 36).contains("Agents-only pane capture"));
     app.shell.tab = crate::board::shell::OpsTab::Activity;
     workspace(&mut app, 160, 36);
-    assert!(
-        app.scrolls.visible(Pane::Replies),
-        "Digest Details is genuinely painted"
-    );
+    let activity = draw(&app, 160, 36);
+    assert!(activity.contains("Route matrix"));
+    assert!(!activity.contains("Agents-only pane capture"));
     assert!(
         app.pane_output_read().is_none(),
         "Details is not a conversation read owner"

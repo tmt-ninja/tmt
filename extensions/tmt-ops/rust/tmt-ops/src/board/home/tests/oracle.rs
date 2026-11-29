@@ -1598,7 +1598,7 @@ fn activity_matrix_frames(styles: &mut Styles) -> Vec<Value> {
     frames
 }
 
-/// Keep real route-matrix frames available until Activity has its approved matrix placement.
+/// The original route-matrix scene keys now exercise the live Activity matrix.
 #[inline(never)]
 fn retained_matrix_frames(styles: &mut Styles) -> Vec<Value> {
     use crate::board::orchestration;
@@ -1612,28 +1612,9 @@ fn retained_matrix_frames(styles: &mut Styles) -> Vec<Value> {
             for width in [160, 100, 80, 60] {
                 for height in [36, 8] {
                     let mut app = orchestration::tests::captures::case(scene, look);
-                    app.orchestration.plans = false;
-                    let mut captured = capture_rendered_frame(
-                        &app,
-                        scene,
-                        look_name,
-                        width,
-                        height,
-                        styles,
-                        |frame| {
-                            crate::board::view::render(frame, &app);
-                            let area = frame.area();
-                            let matrix = ratatui::layout::Rect::new(
-                                area.x,
-                                area.y + 2,
-                                area.width,
-                                area.height.saturating_sub(3),
-                            );
-                            let blank = ratatui::buffer::Buffer::empty(matrix);
-                            frame.buffer_mut().merge(&blank);
-                            orchestration::surface::render(frame, &app, matrix);
-                        },
-                    );
+                    app.orchestration.section = orchestration::Section::Talks;
+                    app.orchestration.matrix.expanded = true;
+                    let mut captured = capture_frame(&app, scene, look_name, width, height, styles);
                     captured["activityHits"] =
                         json!(format!("{:?}", app.orchestration.hits.borrow()));
                     frames.push(captured);

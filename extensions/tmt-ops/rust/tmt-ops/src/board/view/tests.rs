@@ -969,7 +969,7 @@ fn startup_spinner_is_delayed_and_animated_without_squad_switch_state() {
     );
     let screen = draw(&app, 80, 8);
     let tab_y = usize::from(app.tab_hits.borrow()[0].y);
-    assert!(screen[tab_y].contains("1  Agents") && screen[tab_y].contains("2  Digest"));
+    assert!(screen[tab_y].contains("1  Agents") && screen[tab_y].contains("2  Activity"));
     assert!(screen.iter().any(|line| line.contains("Opening")));
     let settled = workspace_board();
     assert!(!settled.loading());
@@ -1347,18 +1347,12 @@ fn supplied_digest_zero_held_and_mode_changes_replace_old_labels_and_keep_the_ch
                             "trailing labels never partially clip: {context}"
                         );
                     } else {
-                        assert_eq!(screen.contains("3 held"), held, "{context}");
-                    }
-                    // Complete trailing labels may be omitted at compact widths.
-                    if width == 160 && tab != crate::board::shell::OpsTab::Agents {
-                        assert_eq!(screen.contains("Latest in 4:58"), held, "{context}");
-                    }
-                    if tab == OpsTab::Activity {
-                        assert!(screen.contains(text), "{context}");
-                        assert!(
-                            app.chip_hits.borrow().is_empty(),
-                            "display-only mode: {context}"
-                        );
+                        // Activity uses the typed Digest observation for held counts and
+                        // mode provenance. Labels alone cannot create Activity controls.
+                        assert!(!screen.contains("3 held"), "{context}");
+                        assert!(!screen.contains("Latest in 4:58"), "{context}");
+                        assert!(!screen.contains(&format!("{text} ▾")), "{context}");
+                        assert!(app.chip_hits.borrow().is_empty(), "{context}");
                         continue;
                     }
                     for old in ["Auto ▾", "Every 5m ▾", "Off ▾"] {
@@ -1446,7 +1440,12 @@ fn applied_search_and_footer_notices_fit_whole_effective_hints() {
                 "{tab:?}/{width}: {footer}"
             );
             assert!(
-                footer.contains("? help") && footer.contains("q quit"),
+                footer.contains("? help")
+                    && footer.contains(if tab == OpsTab::Activity {
+                        "w why"
+                    } else {
+                        "q quit"
+                    }),
                 "{tab:?}/{width}: {footer}"
             );
             assert!(

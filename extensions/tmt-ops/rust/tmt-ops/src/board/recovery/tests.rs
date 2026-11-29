@@ -1058,11 +1058,13 @@ fn app_snapshot_action_is_available_on_every_tab_without_replacing_its_owner() {
     for tab in [OpsTab::Agents, OpsTab::Activity] {
         let mut app = crate::board::app::workspace::tests::board();
         app.shell.tab = tab;
-        assert!(
-            app.bindings()
-                .values()
-                .any(|a| a.verb == Verb::Ui(OpsUiAction::WorkspaceSnapshots))
-        );
+        let expected = if tab == OpsTab::Activity {
+            app.orchestration.section = crate::board::orchestration::Section::Chart;
+            OpsUiAction::Why
+        } else {
+            OpsUiAction::WorkspaceSnapshots
+        };
+        assert_eq!(app.bindings()["w"].verb, Verb::Ui(expected));
         let Effect::Recovery(read) = app.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE))
         else {
             panic!("{tab:?}: global snapshots key must emit the existing read job");

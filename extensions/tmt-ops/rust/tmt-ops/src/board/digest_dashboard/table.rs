@@ -99,8 +99,7 @@ pub(super) fn narrow_hint(width: u16, unit: SavingsUnit, room: usize) -> Option<
 /// The width the table's tracks fit in this frame; `None` while the list is not painted.
 #[cfg(test)]
 pub(super) fn painted_width(app: &App) -> Option<u16> {
-    app.digest_placement(app.conversation.borrow().area)
-        .list
+    crate::board::activity_tab::usage_area(app, app.conversation.borrow().area)
         .map(super::render::content_area)
         .filter(|inside| !inside.is_empty())
         .map(|inside| inside.width)

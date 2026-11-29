@@ -1,6 +1,4 @@
 use crate::labels::Supplied;
-#[cfg(test)]
-use crate::labels::digest::SettingSource;
 use tmt_cli_style::mark::Mark;
 
 pub(in crate::board) fn held_text(
@@ -75,107 +73,6 @@ pub(super) fn tick_notice(supplied: &Supplied) -> Option<String> {
     }
 }
 
-/// Supplier labels own wording and actions; truncation never invents a status.
-#[cfg(test)]
-pub(in crate::board) fn labels(
-    supplied: &Supplied,
-    id: &str,
-) -> Vec<(String, tmt_cli_style::Role, bool)> {
-    supplied
-        .of(id)
-        .filter(|(source, _)| *source == "digest")
-        .map(|(_, label)| {
-            let mut text = crate::board::notes::sanitize(&label.text);
-            if label.action.is_some() {
-                text.push_str(" ▾");
-            }
-            (text, label.role, label.action.is_some())
-        })
-        .collect()
-}
-
-/// A member's delivery as the supplier holds it now: mode and who set it, held messages and the
-/// supplier's own clocks. `name` turns an identity into its roster name.
-#[cfg(test)]
-pub(in crate::board) fn delivery(
-    supplied: &Supplied,
-    id: &str,
-    now_ms: u64,
-    zone: &jiff::tz::TimeZone,
-    name: impl Fn(&str) -> String,
-) -> Vec<String> {
-    let mut fields = Vec::new();
-    let Some((status, stale)) = supplied.digest() else {
-        // Labels have independent admission and may still carry a valid chooser
-        // when the typed statistics document is unavailable.
-        fields.extend(labels(supplied, id).into_iter().map(|(text, _, _)| text));
-        fields.push("Settings and statistics unavailable".into());
-        return fields;
-    };
-    let Some(member) = status.members.get(id) else {
-        fields.push("Member not reported by Digest".into());
-        return fields;
-    };
-    let choice = if labels(supplied, id).iter().any(|(_, _, choice)| *choice) {
-        " ▾"
-    } else {
-        ""
-    };
-    let mode = match member.mode {
-        crate::labels::digest::Mode::Auto => format!("Auto{choice} · when idle"),
-        crate::labels::digest::Mode::Off => format!("Off{choice}"),
-        crate::labels::digest::Mode::Interval => format!(
-            "Every {}{choice}",
-            member
-                .interval_ms
-                .map_or("unavailable".into(), human_duration)
-        ),
-    };
-    fields.push(format!(
-        "Digest: {mode} ({})",
-        match member.setting_source {
-            SettingSource::Default => "default",
-            SettingSource::Member => "override",
-        }
-    ));
-    if let Some(by) = &member.set_by_identity_id {
-        fields.push(format!(
-            "Set by {} · {}",
-            name(by),
-            observation_time(member.set_at_ms, now_ms, zone)
-        ));
-    }
-    if stale {
-        fields.push("Stale observation · retained values; refresh before acting".into());
-    }
-    fields.push(format!(
-        "Held: {}",
-        member
-            .held_count
-            .map_or("unavailable".into(), |n| crate::source::tokens(u128::from(
-                n
-            )))
-    ));
-    if member.mode == crate::labels::digest::Mode::Interval {
-        fields.push(format!(
-            "Next send in: {}",
-            member
-                .time_to_send_ms
-                .map_or("unavailable".into(), human_duration)
-        ));
-    }
-    fields.push(format!(
-        "Status observed: {}",
-        observation_time(Some(status.observed_at_ms), now_ms, zone)
-    ));
-    fields.push(format!(
-        "Stats observed: {}",
-        observation_time(member.stats_observed_at_ms, now_ms, zone)
-    ));
-    fields
-}
-
-/// The source windows and quote basis behind a member's estimate; its amounts stay in Impact.
 pub(in crate::board) fn evidence(member: &crate::labels::digest::Member) -> Vec<String> {
     let mut fields = Vec::new();
     if let Some(savings) = &member.savings {

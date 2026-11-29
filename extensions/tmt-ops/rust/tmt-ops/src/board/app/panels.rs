@@ -47,27 +47,6 @@ impl App {
                 .shown(crate::config::DigestPanel::Chart),
         }
     }
-    pub(in crate::board) fn digest_placement(
-        &self,
-        area: ratatui::layout::Rect,
-    ) -> crate::board::conversation::layout::Placement {
-        use crate::board::conversation::layout::{self, Placement};
-        let policy = self.digest_panels();
-        let placement = if !policy.shown(crate::config::DigestPanel::List) {
-            Placement {
-                list: None,
-                conversation: Some(area),
-            }
-        } else {
-            layout::digest(area, self.focused() == crate::config::Pane::Replies)
-        };
-        self.pane_resize.panes(
-            placement,
-            crate::action::ResizeBoundary::DigestColumns,
-            crate::action::ResizeBoundary::DigestRows,
-            94,
-        )
-    }
     pub(in crate::board) fn overview_usage_band(
         &self,
         area: ratatui::layout::Rect,

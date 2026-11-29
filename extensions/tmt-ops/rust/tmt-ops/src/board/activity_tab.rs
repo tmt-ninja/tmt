@@ -60,6 +60,11 @@ fn columns(area: Rect, focus: orchestration::Section) -> Columns {
     Columns { usage, rules, feed }
 }
 
+pub(super) fn usage_area(app: &App, body: Rect) -> Option<Rect> {
+    let usage = columns(body, app.orchestration.focus()).usage;
+    (!app.orchestration.matrix.expanded && !usage.is_empty()).then_some(usage)
+}
+
 pub(super) fn render(frame: &mut Frame, app: &App, area: Rect) {
     if app.orchestration.matrix.expanded {
         app.orchestration.invalidate();

@@ -113,7 +113,6 @@ pub fn apply(core: &Core, set: Set) -> Result<String, String> {
 }
 
 /// One unsent edit, frozen to the row whose access the lane checked.
-type ModeOffer = (String, String, Option<(u64, u64)>);
 
 fn choice_entries(granted: &Granted) -> (Vec<MenuEntry>, usize) {
     let choose = &granted.ask.choose;
@@ -148,65 +147,6 @@ fn choice_entries(granted: &Granted) -> (Vec<MenuEntry>, usize) {
         choice: Choice::DigestCustom(Box::new(granted.clone())),
     });
     (entries, selected)
-}
-
-#[derive(Clone)]
-pub(in crate::board) struct Inline {
-    pub target: OpsTarget,
-    pub granted: Option<Granted>,
-    pub field: usize,
-    pub mode: usize,
-    pub caps: Option<(u64, u64)>,
-    pub visible: std::cell::Cell<bool>,
-}
-impl Inline {
-    #[cfg(test)]
-    pub fn lines(&self) -> Vec<String> {
-        if self.granted.is_none() {
-            return vec!["Checking Digest access… · Esc cancel".into()];
-        }
-        let modes = ["Auto", "Interval", "Off", "Use default"];
-        let mode = modes
-            .iter()
-            .enumerate()
-            .map(|(i, label)| {
-                if i == self.mode {
-                    format!("[{label}]")
-                } else {
-                    label.to_string()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        let mut lines = vec![format!(
-            "{} mode {mode}",
-            if self.field == 0 { "▸" } else { " " }
-        )];
-        if self.mode == 0
-            && let Some((wait, count)) = self.caps
-        {
-            let hold = format!(
-                "max hold {} ▾",
-                super::digest_dashboard::model::human_duration(wait)
-            );
-            let messages = format!("max messages {count} ▾");
-            lines.push(format!(
-                "{} {} · {}",
-                if self.field > 0 { "▸" } else { " " },
-                if self.field == 1 {
-                    format!("[{hold}]")
-                } else {
-                    hold
-                },
-                if self.field == 2 {
-                    format!("[{messages}]")
-                } else {
-                    messages
-                }
-            ));
-        }
-        lines
-    }
 }
 
 impl App {
@@ -277,16 +217,6 @@ impl App {
         if self.modal_open() || self.input.is_some() {
             return;
         }
-        if self.shell.tab == super::shell::OpsTab::Activity {
-            if let Some(inline) = self
-                .digest_inline
-                .as_mut()
-                .filter(|inline| Some(&inline.target) == self.workspace.selected.as_ref())
-            {
-                inline.granted = Some(granted);
-            }
-            return;
-        }
         let (entries, selected) = choice_entries(&granted);
         let title = format!("{} digest", granted.ask.member);
         self.menu = Some(Menu {
@@ -335,147 +265,6 @@ impl App {
 mod tests;
 
 impl App {
-    pub(super) fn digest_inline_key(
-        &mut self,
-        key: ratatui::crossterm::event::KeyEvent,
-    ) -> Option<Effect> {
-        use ratatui::crossterm::event::KeyCode;
-        if self.shell.tab != super::shell::OpsTab::Activity {
-            return None;
-        }
-        let inline = self.digest_inline.as_mut()?;
-        if Some(&inline.target) != self.workspace.selected.as_ref() {
-            self.digest_inline = None;
-            return Some(Effect::None);
-        }
-        if key.code == KeyCode::Esc {
-            self.digest_inline = None;
-            return Some(Effect::None);
-        }
-        if inline.granted.is_none() {
-            return Some(Effect::None);
-        }
-        match key.code {
-            KeyCode::Up => inline.field = inline.field.saturating_sub(1),
-            KeyCode::Down => {
-                inline.field =
-                    (inline.field + 1).min(if inline.mode == 0 && inline.caps.is_some() {
-                        2
-                    } else {
-                        0
-                    })
-            }
-            KeyCode::Left if inline.field == 0 => inline.mode = inline.mode.saturating_sub(1),
-            KeyCode::Right if inline.field == 0 => inline.mode = (inline.mode + 1).min(3),
-            KeyCode::Enter => {
-                if !inline.visible.get() {
-                    return Some(Effect::None);
-                }
-                let inline = inline.clone();
-                let granted = inline.granted.as_ref().unwrap();
-                let set = |value: &str, shown: &str, caps: Option<(u64, u64)>| {
-                    let mut set = granted.set(value, shown)?;
-                    if let Some((wait, count)) = caps {
-                        if set.argv.first().is_none_or(|command| command != "digest") {
-                            return None;
-                        }
-                        set.argv.extend([
-                            "--max-wait".into(),
-                            format!("{wait}ms"),
-                            "--max-count".into(),
-                            count.to_string(),
-                        ]);
-                    }
-                    Some(set)
-                };
-                if inline.field == 0 && inline.mode != 1 {
-                    let (value, shown) = match inline.mode {
-                        0 => ("auto", "Auto"),
-                        2 => ("off", "Off"),
-                        _ => ("default", "Use default"),
-                    };
-                    let caps = if inline.mode == 0 { inline.caps } else { None };
-                    self.digest_inline = None;
-                    return Some(
-                        set(value, shown, caps)
-                            .map_or(Effect::None, |set| Effect::Act(Request::Digest(set))),
-                    );
-                }
-                if inline.field == 0 {
-                    let (entries, selected) = choice_entries(granted);
-                    self.menu = Some(Menu {
-                        link: None,
-                        prefill: String::new(),
-                        title: "Interval".into(),
-                        entries,
-                        selected,
-                        anchor: None,
-                        surface: Default::default(),
-                    });
-                    if let Some(inline) = &self.digest_inline {
-                        inline.visible.set(false);
-                    }
-                    return Some(Effect::None);
-                }
-                let offers: Vec<ModeOffer> = if let Some((wait, count)) = inline.caps {
-                    if inline.field == 1 {
-                        [
-                            30_000, 60_000, 120_000, 300_000, 600_000, 1_800_000, 3_600_000,
-                        ]
-                        .into_iter()
-                        .map(|n| {
-                            (
-                                "auto".into(),
-                                format!("Max hold {}s", n / 1000),
-                                Some((n, count)),
-                            )
-                        })
-                        .collect()
-                    } else {
-                        [1, 5, 10, 20, 50, 100]
-                            .into_iter()
-                            .map(|n| ("auto".into(), format!("Max messages {n}"), Some((wait, n))))
-                            .collect()
-                    }
-                } else {
-                    Vec::new()
-                };
-                let entries = offers
-                    .into_iter()
-                    .filter_map(|(value, shown, caps)| {
-                        Some(MenuEntry {
-                            chip: None,
-                            separator: false,
-                            key: String::new(),
-                            label: shown.clone(),
-                            choice: Choice::Digest(set(&value, &shown, caps)?),
-                        })
-                    })
-                    .collect();
-                self.menu = Some(Menu {
-                    link: None,
-                    prefill: String::new(),
-                    title: if inline.field == 0 {
-                        "Interval"
-                    } else if inline.field == 1 {
-                        "Max hold"
-                    } else {
-                        "Max messages"
-                    }
-                    .into(),
-                    entries,
-                    selected: 0,
-                    anchor: None,
-                    surface: Default::default(),
-                });
-            }
-            _ => {}
-        }
-        if let Some(inline) = &self.digest_inline {
-            inline.visible.set(false);
-        }
-        Some(Effect::None)
-    }
     pub(in crate::board) fn digest_bars_menu(&mut self) -> Effect {
         let count = if self.digest_window() == crate::config::DigestWindow::Day {
             24

@@ -4,16 +4,6 @@ use crate::board::workspace::{
     OpsMember, OpsObservation, OpsTarget, observe::OpsWorkspaceSnapshot,
 };
 
-/// A member's Delivery lines with identities standing for their names.
-fn details(
-    supplied: &crate::labels::Supplied,
-    id: &str,
-    now_ms: u64,
-    zone: &jiff::tz::TimeZone,
-) -> Vec<String> {
-    model::delivery(supplied, id, now_ms, zone, str::to_owned)
-}
-
 fn supplied(held: serde_json::Value, stale: bool) -> crate::labels::Supplied {
     crate::labels::Supplied::from_document(
         "digest",
@@ -39,10 +29,13 @@ fn null_stats_keep_the_inherited_idle_setting_without_a_zero_count() {
     let supplied = supplied(serde_json::Value::Null, false);
     assert!(model::held_text(&supplied, None).contains("unavailable"));
     assert!(!model::held_text(&supplied, None).contains("0"));
-    let details = details(&supplied, MEMBER, 121_000, &jiff::tz::TimeZone::UTC);
-    assert_eq!(details[0], "Digest: Auto ▾ · when idle (default)");
-    assert!(!details.iter().any(|s| s.starts_with("Setting:")));
-    assert!(!details.iter().any(|s| s.starts_with("Next send")));
+    let member = &supplied.digest().unwrap().0.members[MEMBER];
+    assert_eq!(member.mode, crate::labels::digest::Mode::Auto);
+    assert_eq!(
+        member.setting_source,
+        crate::labels::digest::SettingSource::Default
+    );
+    assert!(member.next_send_at_ms.is_none());
 }
 
 #[test]
@@ -51,26 +44,13 @@ fn known_zero_and_retained_stale_statistics_stay_distinct() {
     assert!(model::held_text(&zero, None).contains("0"));
     let stale = supplied(serde_json::json!(3), true);
     assert!(model::held_text(&stale, None).contains("3 · stale observation"));
-    assert!(
-        details(&stale, MEMBER, 121_000, &jiff::tz::TimeZone::UTC)
-            .iter()
-            .any(|s| s.contains("Stale observation"))
-    );
+    assert!(stale.digest().unwrap().1);
 }
 
 #[test]
 fn unavailable_statistics_never_become_zero() {
     assert_eq!(model::held_text(&Default::default(), None), "unavailable");
-    assert!(
-        details(
-            &Default::default(),
-            "missing",
-            121_000,
-            &jiff::tz::TimeZone::UTC
-        )
-        .iter()
-        .any(|line| line.contains("unavailable"))
-    );
+    assert!(crate::labels::Supplied::default().digest().is_none());
 }
 
 #[test]
@@ -288,10 +268,9 @@ fn an_explicit_digest_member_selection_uses_the_supplied_picker() {
     assert_eq!(app.shell.tab, crate::board::shell::OpsTab::Activity);
     assert_eq!(app.workspace.selected, selected);
     assert_eq!(app.workspace_rows().len(), 2);
-    let shown = paint(&mut app, 160, 36);
-    assert!(shown.contains("Digest"));
-    assert!(shown.contains("Auto · inherited from workspace"));
-    match app.perform(&crate::action::Action::parse("digest").unwrap()) {
+    app.orchestration.section = crate::board::orchestration::Section::Usage;
+    assert!(paint(&mut app, 160, 36).contains("Agents by TOK"));
+    match press(&mut app, 'o') {
         Effect::Act(Request::DigestOpen(ask)) => {
             assert_eq!(ask.squad, "product");
             assert_eq!(ask.member, "worker");
@@ -718,13 +697,10 @@ fn scoped_digest_summary_follows_its_rows_and_saved_hiding_stays_outside_digest(
             );
             assert!(text.contains("1d ▾"), "{text}");
             assert!(
-                text.contains("TOK "),
+                text.contains("TOK"),
                 "TOK follows the Digest window: {text}"
             );
-            assert!(
-                text.contains(if width == 60 { "Scope 1 ×" } else { "Scope: " }),
-                "{text}"
-            );
+            assert!(text.contains("Scope: "), "{text}");
             captures.push(serde_json::json!({"width":width,"height":height,"base":format!("{base:?}"),"depth":format!("{depth:?}"),"tab":"Digest","mode":"scoped","lines":lines,
                 "cells":buffer.content.iter().map(|cell|serde_json::json!({"symbol":cell.symbol(),"fg":format!("{:?}",cell.fg),"bg":format!("{:?}",cell.bg),"modifier":format!("{:?}",cell.modifier)})).collect::<Vec<_>>() }));
         }
@@ -793,7 +769,7 @@ fn switched_board(enabled: bool, text: &str) -> crate::board::app::App {
 #[test]
 fn the_digest_tab_shows_the_supplier_switch_but_all_is_read_only() {
     use crate::board::app::Effect;
-    for (enabled, text) in [(true, "Digest: on (auto)"), (false, "Digest: off")] {
+    for (enabled, text) in [(true, "Digest ● on"), (false, "Digest ○ off")] {
         let mut app = switched_board(enabled, text);
         press(&mut app, '2');
         let shown = paint(&mut app, 160, 36);
@@ -1014,10 +990,6 @@ fn details_carry_the_price_table_and_the_quote_behind_each_figure() {
     press(&mut app, '2');
     assert_eq!(app.workspace.selected, Some(OpsTarget::DigestAll));
     select_worker(&mut app);
-    assert!(
-        super::details::panel_text(&app, 121_000, app.selected_row())
-            .contains(&"── Saved · 1d | 18% of input ──".into())
-    );
     app.choose(crate::board::app::Choice::DigestBasis);
     let shown = paint(&mut app, 200, 60);
     for expected in [
@@ -1261,12 +1233,6 @@ fn window_choice_is_view_state_and_never_relabels_old_evidence() {
     select_worker(&mut app);
     let shown = paint(&mut app, 160, 60);
     assert!(
-        super::details::panel_text(&app, 121_000, app.selected_row())
-            .iter()
-            .any(|line| line == "saved trend —"),
-        "{shown}"
-    );
-    assert!(
         !shown.contains("saved 18.2k"),
         "old-window estimate cannot become a new-window value"
     );
@@ -1471,19 +1437,25 @@ fn observation_times_use_shared_relative_age_and_the_supplied_local_zone() {
     let status_clock = "11:40";
     let stats_clock = "11:39";
     let read = |document: &serde_json::Value, now| {
-        details(
-            &crate::labels::Supplied::from_document("digest", document, false),
-            MEMBER,
-            now,
-            &zone,
-        )
+        let supplied = crate::labels::Supplied::from_document("digest", document, false);
+        let status = supplied.digest().map(|(status, _)| status);
+        let observed = status.map(|status| status.observed_at_ms);
+        let statistics = status
+            .and_then(|status| status.members.get(MEMBER))
+            .and_then(|member| member.stats_observed_at_ms);
+        [observed, statistics].map(|at| model::observation_time(at, now, &zone))
     };
     let fields = read(&document, now);
-    assert!(fields.contains(&format!("Status observed: 2m ago ({status_clock})")));
-    assert!(fields.contains(&format!("Stats observed: 3m ago ({stats_clock})")));
-    assert!(
-        read(&document, now + 60_000)
-            .contains(&format!("Status observed: 3m ago ({status_clock})"))
+    assert_eq!(
+        fields,
+        [
+            format!("2m ago ({status_clock})"),
+            format!("3m ago ({stats_clock})")
+        ]
+    );
+    assert_eq!(
+        read(&document, now + 60_000)[0],
+        format!("3m ago ({status_clock})")
     );
     for missing in [
         serde_json::Value::Null,
@@ -1492,10 +1464,10 @@ fn observation_times_use_shared_relative_age_and_the_supplied_local_zone() {
         serde_json::json!(9_007_199_254_740_991u64),
     ] {
         document["members"][0]["statsObservedAtMs"] = missing;
-        assert!(read(&document, now).contains(&"Stats observed: unknown".into()));
+        assert_eq!(read(&document, now)[1], "unknown");
     }
     document["observedAtMs"] = serde_json::json!(0);
-    assert!(read(&document, now).contains(&"Status observed: unknown".into()));
+    assert_eq!(read(&document, now)[0], "unknown");
 }
 
 pub(in crate::board) mod allowance;
@@ -1684,7 +1656,7 @@ fn the_stopped_tick_notice_is_the_only_waiting_part_of_the_summary_and_outlives_
         row("! No tick for 10 min").fg,
         waiting.fg.unwrap_or_default()
     );
-    assert_eq!(row("Digest: on (auto)").fg, plain.fg.unwrap_or_default());
+    assert_eq!(row("Digest ● on").fg, plain.fg.unwrap_or_default());
     assert_ne!(waiting.fg, plain.fg);
     // A narrow strip drops the trailing savings caption before the stopped tick.
     let narrow = {
@@ -1739,35 +1711,14 @@ fn the_summary_keeps_its_tok_chart_totals_and_allowance_at_each_width() {
 }
 
 #[test]
-fn digest_redesign_selected_agent_has_one_panel_with_models_and_timers() {
+fn activity_basis_remains_reachable_on_a_short_native_board() {
     let _no_commands = crate::runner::forbid_commands();
     let mut app = valued_board();
     press(&mut app, '2');
-    select_worker(&mut app);
-    let shown = paint(&mut app, 160, 50);
-    assert!(
-        shown.contains("Models"),
-        "selected agent model totals belong in the one panel"
-    );
-    assert!(
-        shown.contains("Timers"),
-        "selected agent timers belong in the same panel"
-    );
-    assert!(!shown.contains("▸ Impact") && !shown.contains("▸ Evidence"));
-}
-
-#[test]
-fn digest_redesign_basis_remains_reachable_on_a_short_native_board() {
-    let _no_commands = crate::runner::forbid_commands();
-    let mut app = valued_board();
-    press(&mut app, '2');
+    app.orchestration.section = crate::board::orchestration::Section::Usage;
     paint(&mut app, 160, 24);
-    assert!(
-        app.workspace_strip_hits
-            .borrow()
-            .iter()
-            .any(|(_, choice)| *choice == crate::board::app::Choice::DigestBasis)
-    );
+    assert_eq!(press(&mut app, ']'), crate::board::app::Effect::None);
+    assert!(app.estimate_basis.is_some());
 }
 
 #[test]
@@ -1789,7 +1740,7 @@ fn an_authored_u_binding_wins_on_the_digest_tab() {
         .unwrap()
         .workspace
         .keys
-        .get_mut(&OpsKeyScope::Member)
+        .get_mut(&OpsKeyScope::Orchestration)
         .unwrap()
         .insert("u".into(), Action::parse("copy {name}").unwrap());
     assert_eq!(app.workspace_bindings()["u"].verb, Verb::Copy);

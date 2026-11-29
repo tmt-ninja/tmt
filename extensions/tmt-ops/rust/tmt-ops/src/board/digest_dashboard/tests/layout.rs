@@ -110,6 +110,7 @@ fn key(app: &mut App, code: KeyCode) -> Effect {
 fn table_has_read_only_all_and_stable_ranked_uuids_and_real_member_enters_agents_talk() {
     let _no_commands = crate::runner::forbid_commands();
     let mut app = fixture();
+    app.orchestration.section = crate::board::orchestration::Section::Usage;
     let rows = app.workspace_rows();
     assert_eq!(rows[0].target, OpsTarget::DigestAll);
     assert!(
@@ -251,21 +252,10 @@ fn another_window_never_relabels_supplier_savings_and_absent_digest_keeps_core_e
     app.labels = Default::default();
     let shown = paint(&mut app, 160, 40);
     assert!(shown.contains("28.7k"), "{shown}");
-    assert!(
-        super::super::details::panel_text(&app, 121_000, app.selected_row())
-            .join(" ")
-            .contains("tmt extension install digest")
-    );
-    assert!(shown.contains("from\\to"));
+    assert!(shown.contains("Agents by TOK"));
     app.digest_window = crate::config::DigestWindow::Week;
     let shown = paint(&mut app, 160, 40);
     assert!(shown.contains("7d ▾"), "{shown}");
-    assert!(
-        super::super::details::panel_text(&app, 121_000, app.selected_row())
-            .iter()
-            .any(|line| line == "saved trend —"),
-        "{shown}"
-    );
 }
 
 #[test]

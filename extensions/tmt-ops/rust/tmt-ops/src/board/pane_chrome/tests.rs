@@ -6,8 +6,8 @@ use tmt_cli_style::Depth;
 mod routing;
 
 #[test]
-fn digest_panes_share_focus_chrome_without_stacked_rules_or_a_false_back_hint() {
-    use crate::board::{app::Effect, shell::OpsTab};
+fn activity_sections_stay_bounded_without_stacked_rules_or_a_false_back_hint() {
+    use crate::board::{app::Effect, orchestration::Section, shell::OpsTab};
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     for depth in [Depth::TrueColor, Depth::None] {
@@ -24,44 +24,27 @@ fn digest_panes_share_focus_chrome_without_stacked_rules_or_a_false_back_hint() 
                     })
                     .unwrap();
                 let buffer = terminal.backend().buffer();
-                let lines: Vec<_> = (0..height)
-                    .map(|y| {
-                        (0..width)
-                            .map(|x| buffer[(x, y)].symbol())
-                            .collect::<String>()
-                    })
+                let lines: Vec<String> = buffer
+                    .content
+                    .chunks(usize::from(width))
+                    .map(|cells| cells.iter().map(|cell| cell.symbol()).collect())
                     .collect();
                 assert_eq!(crate::test_support::stacked_rules(&lines), None);
-                if let Some(y) = lines.iter().position(|line| line.contains("· Exchanges")) {
-                    assert!(lines[y + 1].contains("from"), "{:?}", lines[y + 1]);
-                }
-                let focused: Vec<_> = lines
-                    .into_iter()
-                    // Title rows only: the Details tab chips mark their shown tab with `▸` too.
-                    .filter(|line| line.contains("▸━"))
-                    .collect();
-                assert_eq!(focused.len(), 1, "{focused:?}");
-                focused.into_iter().next().unwrap()
+                assert!(!lines.last().unwrap().contains("Esc back"));
+                assert!(lines.iter().any(|line| line.contains("Agents by TOK")));
+                assert!(lines.iter().any(|line| line.contains("Route matrix")));
             };
-            let title = draw(&mut app);
-            assert!(title.contains("▸━ Agents by TOK"), "{title}");
-            assert!(!title.contains("Esc back"));
+            draw(&mut app);
             let selected = app.workspace.selected.clone();
+            assert_eq!(app.orchestration.focus(), Section::Routes);
             assert_eq!(
                 app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
                 Effect::None
             );
-            assert_eq!(app.focused_pane(), Some(Pane::Replies));
-            let title = draw(&mut app);
-            assert!(title.contains("· 1d"), "{title}");
-            assert_eq!(
-                app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
-                Effect::None
-            );
-            assert_eq!(app.focused_pane(), Some(Pane::Rows));
+            assert_eq!(app.orchestration.focus(), Section::Effective);
+            draw(&mut app);
             assert_eq!(app.shell.tab, OpsTab::Activity);
             assert_eq!(app.workspace.selected, selected);
-            assert!(draw(&mut app).contains("▸━ Agents by TOK"));
         }
     }
 }

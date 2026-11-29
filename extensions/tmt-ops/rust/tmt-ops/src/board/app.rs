@@ -930,7 +930,6 @@ pub struct App {
     pub(in crate::board) digest_window: crate::config::DigestWindow,
     pub(in crate::board) digest_cost: bool,
     pub(in crate::board) digest_each: usize,
-    pub(in crate::board) digest_inline: Option<super::digest::Inline>,
     /// The Details tab shown on the Digest tab.
     pub(super) estimate_basis: Option<RefCell<super::digest_dashboard::EstimateBasis>>,
     pub(in crate::board) digest_allowance: super::digest_dashboard::AllowanceScroll,
@@ -2492,7 +2491,13 @@ impl App {
     ) -> Option<super::conversation::layout::Placement> {
         use super::conversation::layout::{self, Preference};
         let snapshot = self.workspace_snapshot()?;
-        let mut placement = if self.shell.tab == super::shell::OpsTab::Agents {
+        if self.shell.tab == super::shell::OpsTab::Activity {
+            return Some(layout::Placement {
+                list: super::activity_tab::usage_area(self, area),
+                conversation: None,
+            });
+        }
+        let placement = {
             // The Usage band is the top of the tab, as on Overview; the columns sit below it.
             let usage = self.overview_usage_band(area);
             let below = ratatui::layout::Rect::new(
@@ -2529,19 +2534,14 @@ impl App {
                 };
             }
             placement
-        } else {
-            self.digest_placement(area)
         };
         use crate::action::ResizeBoundary as Boundary;
-        if self.shell.tab == super::shell::OpsTab::Agents {
-            placement = self.pane_resize.panes(
-                placement,
-                Boundary::AgentsColumns,
-                Boundary::AgentsRows,
-                self.agents_list_min_columns(),
-            );
-        }
-        Some(placement)
+        Some(self.pane_resize.panes(
+            placement,
+            Boundary::AgentsColumns,
+            Boundary::AgentsRows,
+            self.agents_list_min_columns(),
+        ))
     }
 
     pub fn focused_pane(&self) -> Option<Pane> {
@@ -3565,10 +3565,7 @@ impl App {
             Choice::Action(action) => self.perform(&action),
             Choice::Cron(request) => Effect::Act(Request::Cron(request)),
             Choice::Dismiss => Effect::None,
-            Choice::Digest(set) => {
-                self.digest_inline = None;
-                Effect::Act(Request::Digest(set))
-            }
+            Choice::Digest(set) => Effect::Act(Request::Digest(set)),
             Choice::DigestBarsMenu => self.digest_bars_menu(),
             Choice::DigestBars(each) => {
                 self.digest_each = each;
@@ -4602,13 +4599,6 @@ impl App {
                 return self.standalone.stop();
             }
             return Effect::Quit;
-        }
-        if self.menu.is_none()
-            && !self.modal_open()
-            && self.input.is_none()
-            && let Some(effect) = self.digest_inline_key(key)
-        {
-            return effect;
         }
         if let Some(effect) = self.standalone_moving_key(key) {
             return effect;
