@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -68,6 +69,20 @@ func observeOpsCommandDirectory(ctx context.Context, deadline time.Time, root ho
 		return *state.Cwd, state.Program.StartIdentity, nil
 	default:
 		return "", "", nil
+	}
+}
+
+func observeSkillsDirectory(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) string {
+	deadline := time.Now().Add(time.Second)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	switch binding.Server.Host {
+	case "tmux", "pty":
+		cwd, _, _ := observeOpsCommandDirectory(ctx, deadline, root, identity, binding)
+		return cwd
+	default:
+		cwd, _, _ := host.ObserveExternalCommandDirectory(ctx, root, process.Runner{}, identity, binding)
+		return cwd
 	}
 }
 

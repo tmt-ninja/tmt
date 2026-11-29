@@ -56,17 +56,10 @@ func Install(root home.Root) (string, error) {
 	}
 	defer store.Close()
 
-	digest := sha256.New()
-	var content [len(names)][]byte
-	for i, name := range names {
-		content[i], err = ReadGuide(name)
-		if err != nil {
-			return "", err
-		}
-		digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(content[i]))))
-		digest.Write(content[i])
+	generation, content, err := bundledGeneration()
+	if err != nil {
+		return "", err
 	}
-	generation := fmt.Sprintf("%x", digest.Sum(nil))
 	path := filepath.Join(root.Dir, assets, generation)
 	if _, err := store.Lstat(generation); err == nil {
 		if err := verify(store, generation, content); err != nil {
@@ -98,6 +91,21 @@ func Install(root home.Root) (string, error) {
 		}
 	}
 	return path, nil
+}
+
+func bundledGeneration() (string, [len(names)][]byte, error) {
+	digest := sha256.New()
+	var content [len(names)][]byte
+	for i, name := range names {
+		guide, err := ReadGuide(name)
+		if err != nil {
+			return "", content, err
+		}
+		content[i] = guide
+		digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(content[i]))))
+		digest.Write(content[i])
+	}
+	return fmt.Sprintf("%x", digest.Sum(nil)), content, nil
 }
 
 func verify(store *os.Root, generation string, content [len(names)][]byte) error {

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -103,6 +104,29 @@ func sameResumeDriverSelection(expected, current core.ResumeSnapshot, sameDriver
 		}
 	}
 	return reflect.DeepEqual(old, next)
+}
+
+// ReadSkillTarget takes one snapshot and reads only the remembered harness,
+// without decoding unrelated provider state.
+func (s *Storage) ReadSkillTarget(ctx context.Context, id core.IdentityID) (
+	identity *core.Identity, binding *core.Binding, driver *core.DriverName, err error,
+) {
+	err = s.transact(ctx, true, func(r records) error {
+		identity, err = r.Identities().FindByID(id)
+		if err != nil || identity == nil {
+			return err
+		}
+		binding, err = r.Bindings().FindByIdentity(id)
+		if err != nil {
+			return err
+		}
+		driver, err = readRememberedDriver(r, id)
+		if err == nil && driver != nil && !validResumeToken(string(*driver)) {
+			driver = nil
+		}
+		return err
+	})
+	return identity, binding, driver, err
 }
 
 func (r bindingRows) ReadPreferredDriver(id core.IdentityID) (*core.DriverName, error) {

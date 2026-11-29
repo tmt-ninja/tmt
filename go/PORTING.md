@@ -1082,15 +1082,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     invalid input. The fixture uses fake homes and asserts no storage writes.
     `TestLaunchModelsUsesOnlyListedSlugsInCacheOrder` pins native cache
     order, visibility, deduplication and malformed fallback.
-    `skills.list` remains open. Native `api/agent_skills.rs` reads the
-    exact member and remembered driver, then uses cwd from a freshly
-    verified binding to select project roots. Start with the existing
-    `ReadRuntimeDisplay` snapshot and scoped host proof. Coordinate the
-    publication-source reader with the installer owner, then port native
-    `runtime/skills.rs` stamp and bounded walk. An unknown or unsupported
-    driver uses only TMT-published sources, and a matching `ifStamp`
-    skips reading skill files. Pair those cases and a verified
-    project-root case using private fake provider homes.
+    `skills.list` uses the active identity, exact binding and remembered
+    harness from one snapshot, then reuses scoped tmux, PTY and external
+    pane proofs for project directories. The native `runtime/skills.rs`
+    stat recipe returns unchanged without reading any skill front matter.
+    Unknown and unsupported drivers see only TMT's published sources.
+    Run `go/internal/adapters/api/testdata/native_skills_inventory_wire.py`
+    with the main-derived Rust and nativecompat Go binaries. It compares
+    exact stamps and ordered roots, owner fallback, no-follow behavior,
+    strict input and the live and changed-marker states on a private socket.
     Coordinate `skills.install` and `skills.remove` with the installer
     owner for consent, receipts and publication.
   - **Terminal and command API.** `pane.screen` now reads the exact verified

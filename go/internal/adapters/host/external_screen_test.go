@@ -50,7 +50,7 @@ func TestExternalPaneScreenUsesExactSnapshotAndNoHistory(t *testing.T) {
 				t.Fatalf("screen snapshot = %s, %v", spec.Stdin, err)
 			}
 			return fixtureHostAnswer(t, driverprotocol.SnapshotResponse{Panes: []driverprotocol.Pane{{
-				ID: binding.PaneID, PanePID: binding.PanePID, Marker: ownMarker,
+				ID: binding.PaneID, PanePID: binding.PanePID, Marker: ownMarker, Cwd: new("/fixture/project"),
 			}}}), nil
 		case "capture":
 			var req driverprotocol.Request[driverprotocol.CaptureRequest]
@@ -68,9 +68,19 @@ func TestExternalPaneScreenUsesExactSnapshotAndNoHistory(t *testing.T) {
 	if err != nil || evidence != core.BindingActive || text != "visible\n" || !slices.Equal(calls, []string{"snapshot", "capture"}) {
 		t.Fatalf("screen = %v, %q, %v; calls %v", evidence, text, err, calls)
 	}
+	calls = nil
+	cwd, inception, err := ObserveExternalCommandDirectory(t.Context(), root, runner, identity, binding)
+	if err != nil || cwd != "/fixture/project" || inception != start || !slices.Equal(calls, []string{"snapshot"}) {
+		t.Fatalf("exact external cwd = %q, %q, %v; calls %v", cwd, inception, err, calls)
+	}
 	calls, ownMarker = nil, nil
 	evidence, text, err = ExternalPaneScreen(t.Context(), root, runner, identity, binding)
 	if err != nil || evidence != core.BindingMarkerMismatch || text != "" || !slices.Equal(calls, []string{"snapshot"}) {
 		t.Fatalf("marker mismatch = %v, %q, %v; calls %v", evidence, text, err, calls)
 	}
+	cwd, inception, err = ObserveExternalCommandDirectory(t.Context(), root, runner, identity, binding)
+	if err != nil || cwd != "" || inception != "" {
+		t.Fatalf("mismatched external cwd = %q, %q, %v", cwd, inception, err)
+	}
+
 }

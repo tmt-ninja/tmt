@@ -233,6 +233,33 @@ func (d *externalDriver) callerFocusServer(ctx context.Context, expected core.Se
 }
 
 func (d *externalDriver) observePanes(ctx context.Context, server core.ServerEvidence, panes []string) (core.EndpointProbe, error) {
+	return d.observePanesWithDirectory(ctx, server, panes, nil)
+}
+
+// ObserveExternalCommandDirectory uses the same scoped snapshot as external
+// delivery and returns the directory from the exact row that proved binding.
+func ObserveExternalCommandDirectory(ctx context.Context, root home.Root, runner ports.Process,
+	identity core.Identity, binding core.Binding,
+) (cwd, start string, err error) {
+	if !validFocusServer(binding.Server) {
+		return "", "", nil
+	}
+	driver, _, err := externalDriverFor(ctx, root, runner, binding.Server.Host)
+	if err != nil || driver == nil || !driver.supports(driverprotocol.OpSnapshot) || !driver.grammar.IsPaneID(binding.PaneID) {
+		return "", "", err
+	}
+	probe, err := driver.observePanesWithDirectory(ctx, binding.Server, []string{binding.PaneID}, &cwd)
+	if err != nil {
+		return "", "", err
+	}
+	state, pane := core.EvaluateBinding(identity, &binding, probe)
+	if state != core.BindingActive || pane == nil || pane.Incarnation == nil {
+		return "", "", nil
+	}
+	return cwd, *pane.Incarnation, nil
+}
+
+func (d *externalDriver) observePanesWithDirectory(ctx context.Context, server core.ServerEvidence, panes []string, cwd *string) (core.EndpointProbe, error) {
 	// Native external/session.rs::observe uses a scoped snapshot and local
 	// process starts. The driver's own server tokens are not evidence.
 	result := core.EndpointProbe{Server: server}
@@ -261,6 +288,9 @@ func (d *externalDriver) observePanes(ctx context.Context, server core.ServerEvi
 		delete(starts, int(pane.PanePID))
 		if !start.Valid() {
 			continue
+		}
+		if cwd != nil && len(panes) == 1 && pane.ID == panes[0] && pane.Cwd != nil {
+			*cwd = *pane.Cwd
 		}
 		result.Panes = append(result.Panes, core.PaneObservation{
 			ID: pane.ID, PID: pane.PanePID, Incarnation: &start.Start, Marker: externalMarker(pane.Marker),

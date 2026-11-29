@@ -48,7 +48,7 @@ func (s *Storage) ReadRecentResponses(ctx context.Context, q core.RecentResponse
 			q.IdentityID, q.NowMs).Scan(&page.DroppedThroughMs); err != nil {
 			return err
 		}
-		page.RememberedDriver, err = readRecentRememberedDriver(r, q.IdentityID)
+		page.RememberedDriver, err = readRememberedDriver(r, q.IdentityID)
 		return err
 	})
 	if err != nil {
@@ -63,7 +63,7 @@ const recentResponseColumns = `r.sequence,r.text,r.ended_ms,r.provider,r.truncat
 			 WHERE p.answer_response=r.sequence ORDER BY p.delivered_at_ms,p.request_id LIMIT 1),
 			(SELECT e.batch_id FROM capture_entries e WHERE e.kind='final' AND e.response_sequence=r.sequence)`
 
-func readRecentRememberedDriver(r records, id core.IdentityID) (*core.DriverName, error) {
+func readRememberedDriver(r records, id core.IdentityID) (*core.DriverName, error) {
 	var driver *core.DriverName
 	err := r.one("SELECT remembered_harness FROM identity_session_preferences WHERE identity_id=?", id).Scan(&driver)
 	if isNoRows(err) {

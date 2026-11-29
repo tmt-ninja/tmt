@@ -105,7 +105,7 @@ func (s *Storage) ReadResponseTimeline(ctx context.Context, q ResponseTimelineQu
 			q.IdentityID, cutoff).Scan(&page.OlderDropped); err != nil {
 			return err
 		}
-		page.RememberedDriver, err = readRecentRememberedDriver(r, q.IdentityID)
+		page.RememberedDriver, err = readRememberedDriver(r, q.IdentityID)
 		return err
 	})
 	return page, err
