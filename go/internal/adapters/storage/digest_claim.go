@@ -48,6 +48,17 @@ func (s *Storage) Claim(ctx context.Context, q core.DigestClaim) (*core.DigestCh
 			claim, err = claimDigestSummary(r, identity, q, cal)
 			return err
 		}
+		// A verified Stop with a fitted full prefix tries the incoming
+		// summary first. Both elections use the same writer and claim ID.
+		if active == nil && q.Launch != nil && q.Opportunity == core.DigestOpportunityTurnBoundary &&
+			q.Kind == core.DigestProjectionFull && q.ThroughLimit != nil && *q.ThroughLimit > 0 {
+			summary := q
+			summary.Kind = core.DigestProjectionIncomingSummary
+			claim, err = claimDigestSummary(r, identity, summary, cal)
+			if err != nil || claim != nil {
+				return err
+			}
+		}
 		if active != nil {
 			stale, err := digestStale(r, q.IdentityID, q.NowMs)
 			if err != nil || stale == nil {

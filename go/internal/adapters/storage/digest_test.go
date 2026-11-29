@@ -436,3 +436,102 @@ func TestDigestLaunchRechecksAndReapsStrandedTurn(t *testing.T) {
 		t.Fatalf("atomic handoff confirmation: %d %v", confirmation, err)
 	}
 }
+
+func TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull(t *testing.T) {
+	parallelStorageFixture(t)
+	// Native storage/digest_hook.rs::claim_digest_for_launch attempts the
+	// incoming summary and falls through to the fitted full prefix.
+	for _, tc := range []struct {
+		name        string
+		clock       uint64
+		changed     bool
+		withoutStop bool
+		unfitted    bool
+		want        core.DigestProjection
+	}{
+		{name: "summary before fitted full", want: core.DigestProjectionIncomingSummary},
+		{name: "wake clock blocks summary", clock: 13000, want: core.DigestProjectionFull},
+		{name: "changed launch", changed: true},
+		{name: "ordinary claim", withoutStop: true, want: core.DigestProjectionFull},
+		{name: "no fitted prefix", unfitted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := bindingFixture(t)
+			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			notice, _ := seedDigestRequest(t, store, 1, false)
+			seedDigestRequest(t, store, 2, true)
+			editResumeFixture(t, store, "UPDATE focus_items SET kind='result',source='result' WHERE request_id=?", notice)
+			editResumeFixture(t, store, `UPDATE bindings SET runtime_state='running',last_transition='started',
+				runtime_pid=601,runtime_start_identity='runtime',launch_owner_pid=600,launch_owner_start_identity='owner',
+				observed_provider_session_id='session' WHERE id=?`, binding.ID)
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+				(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+				VALUES (?,'claude','claude','default','session')`, bindingOwnerID)
+			editResumeFixture(t, store, "INSERT INTO orchestration_pending_wakes(identity_id,released_classes,released_at_ms) VALUES (?,3,11000)", bindingOwnerID)
+			if tc.clock != 0 {
+				editResumeFixture(t, store, "INSERT INTO orchestration_wake_clock(id,next_admission_ms) VALUES(1,?)", tc.clock)
+			}
+			if _, err := store.SyncReceiving(ctx, core.DigestReceivingWrite{
+				Enabled: true, Default: core.OrchReceiving{Mode: core.OrchReceivingAuto},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			running := resumeFixtureSnapshot(t, store, bindingOwnerID).PriorBinding
+			fence := core.DigestLaunchFence{Expected: *running, Driver: core.DriverClaude, ProviderSession: "session"}
+			var through uint64
+			if err := store.db.QueryRowContext(ctx, "SELECT sequence FROM focus_items WHERE request_id=?", notice).Scan(&through); err != nil {
+				t.Fatal(err)
+			}
+			q := core.DigestClaim{IdentityID: bindingOwnerID, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
+				Opportunity: core.DigestOpportunityTurnBoundary, Kind: core.DigestProjectionFull, NowMs: 12000,
+				Launch: &fence, ThroughLimit: &through}
+			if tc.changed {
+				editResumeFixture(t, store, "UPDATE identity_session_preferences SET provider_session_id='new-session' WHERE identity_id=?", bindingOwnerID)
+			}
+			if tc.withoutStop {
+				q.Launch = nil
+			}
+			if tc.unfitted {
+				q.ThroughLimit = new(uint64(0))
+			}
+			got, err := store.Claim(ctx, q)
+			if tc.changed {
+				requireRequestFailure(t, err, "DIGEST_ATTEMPT_MISMATCH", 5)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if got != nil {
+					t.Fatalf("ineligible Stop claim = %+v", got)
+				}
+			} else if got == nil || got.ID != q.ChecklistID || got.AttemptToken != q.AttemptToken ||
+				got.CreatedAtMs != q.NowMs || got.Projection != tc.want {
+				t.Fatalf("Stop claim = %+v, want %s", got, tc.want)
+			}
+			wantClock := tc.clock
+			if tc.want == core.DigestProjectionIncomingSummary {
+				if got.ThroughSequence <= through || got.Summary == nil ||
+					got.Summary.IncomingCount != 1 || got.Summary.UrgentCount != 1 {
+					t.Fatalf("fitted full limit truncated summary members: %+v", got)
+				}
+				wantClock = q.NowMs + core.OrchWakeSpacingMs
+			}
+			if tc.want == core.DigestProjectionFull && (got.ThroughSequence != through || got.Summary != nil) {
+				t.Fatalf("full fallback changed the fitted prefix: %+v", got)
+			}
+			if clock, err := store.WakeAdmissionMs(ctx); err != nil || clock != wantClock {
+				t.Fatalf("wake admission clock = %d, %v, want %d", clock, err, wantClock)
+			}
+			var claimed bool
+			if err := store.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM focus_checklists)").Scan(&claimed); err != nil || claimed != (tc.want != "") {
+				t.Fatalf("durable claim = %t, %v", claimed, err)
+			}
+			if got != nil {
+				if replayed, err := store.Claim(ctx, q); err != nil || replayed != nil {
+					t.Fatalf("claim replay granted transport: %+v, %v", replayed, err)
+				}
+			}
+		})
+	}
+}

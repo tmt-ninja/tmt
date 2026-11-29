@@ -183,6 +183,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [x] GO1-18: Exact send-now release, guarded claim and settlement.
 - [ ] GO1-19: Reply and timeout notice production.
 - [x] GO1-20: Selected Digest checklist snapshot and summary-only counts after settlement.
+  - `TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull` maps
+    `storage/digest_hook.rs::claim_digest_for_launch` for the GO2-18
+    storage election. Verified fitted Stop claims try the incoming summary
+    before the full prefix in one writer.
 - [x] GO1-21: Observe future schema versions through an existing API session.
 - [x] GO1-22: Decode authoritative Digest idle activity for Agy and Pi.
   - Native `digest.rs::idle_entry` reads the first-party driver's persisted
