@@ -57,7 +57,7 @@ func TestFakeProviderSubmitsCorrelatedReply(t *testing.T) {
 		Command: ports.ProcessSpec{
 			Path: "/bin/sh",
 			Args: []string{"-c", `/bin/stty -echo && exec "$1"`, "fixture", fake},
-			Env:  []string{flavor.EnvHome + "=" + root, "TMT_EXECUTABLE=" + cli, "TMT_FAKE_REPLY_LOG=" + log},
+			Env:  append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root, "TMT_EXECUTABLE="+cli, "TMT_FAKE_REPLY_LOG="+log),
 		},
 	})
 	if err != nil {

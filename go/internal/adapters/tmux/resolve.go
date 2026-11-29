@@ -3,11 +3,13 @@ package tmux
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -32,6 +34,11 @@ func (c Client) ResolvePane(ctx context.Context, socket, target string) (ports.P
 	row, ok := decodeRow(strings.TrimSuffix(output, "\n"), 2)
 	if !ok || !validSocket(row[0]) || !utf8.ValidString(row[0]) || socket != "" && row[0] != socket || !validPane(row[1]) || (validPane(target) && target != row[1]) {
 		return ports.PaneRef{}, ErrPaneNotFound
+	}
+	if socket == "" {
+		if err := invoke.CheckTmuxTestObservedSocket(row[0], os.Environ()); err != nil {
+			return ports.PaneRef{}, err
+		}
 	}
 	return ports.PaneRef{Server: row[0], PaneID: row[1]}, nil
 }

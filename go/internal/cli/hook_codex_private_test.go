@@ -24,10 +24,6 @@ func TestPrivateEmbeddedCodexSessionEndThenResume(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	server := tmuxtest.Start(t)
-	tmuxNamespace, err := tmuxtest.Namespace()
-	if err != nil {
-		t.Fatal(err)
-	}
 	world, bin := t.TempDir(), t.TempDir()
 	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
@@ -57,8 +53,8 @@ PATH="$1"; export PATH
 printf '%s\n' "$?" > "$4/run-exit"
 IFS= read -r keep
 `, "fixture", bin, launcher, fake, world},
-			Env: []string{flavor.EnvHome + "=" + root.Dir, "HOME=" + world,
-				"TMUX_TMPDIR=" + tmuxNamespace, "CODEX_HOME=" + providerHome, "TMT_GO_CODEX_HOOK_FIXTURE=" + world}}})
+			Env: append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "HOME="+world,
+				"CODEX_HOME="+providerHome, "TMT_GO_CODEX_HOOK_FIXTURE="+world)}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestHelpMatchesNative(t *testing.T) {
@@ -52,16 +54,15 @@ func helpOutput(t *testing.T, world, binary, columns string, args []string) []by
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = world
-	cmd.Env = []string{
+	cmd.Env = append(tmuxtest.GuardEnv(),
 		"PATH=/usr/bin:/bin",
-		"HOME=" + world,
-		"TMT_HOME=" + filepath.Join(world, "native"),
-		"TMT_GO_HOME=" + filepath.Join(world, "go"),
-		"XDG_CONFIG_HOME=" + filepath.Join(world, ".config"),
-		"TMUX_TMPDIR=" + world,
+		"HOME="+world,
+		"TMT_HOME="+filepath.Join(world, "native"),
+		"TMT_GO_HOME="+filepath.Join(world, "go"),
+		"XDG_CONFIG_HOME="+filepath.Join(world, ".config"),
 		"NO_COLOR=1",
-		"COLUMNS=" + columns,
-	}
+		"COLUMNS="+columns,
+	)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

@@ -81,6 +81,10 @@ func (w focusWorld) attach(session string) string {
 	before := w.views()
 	args := []string{w.tmux, "-S", w.server.Socket, "attach-session", "-t", "=" + session + ":"}
 	ctx, cancel := context.WithCancel(w.t.Context())
+	envForClient := append(tmuxtest.Env(), "TERM=xterm-256color")
+	if err := tmuxtest.CheckCommand(args[1:], envForClient); err != nil {
+		w.t.Fatal(err)
+	}
 	var cmd *exec.Cmd
 	if runtime.GOOS == "darwin" {
 		cmd = exec.CommandContext(ctx, w.script, append([]string{"-q", "/dev/null"}, args...)...)
@@ -90,7 +94,7 @@ func (w focusWorld) attach(session string) string {
 		}
 		cmd = exec.CommandContext(ctx, w.script, "-q", "-c", strings.Join(args, " "), "/dev/null")
 	}
-	cmd.Env = append(tmuxtest.Env(), "TERM=xterm-256color")
+	cmd.Env = envForClient
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	in, err := cmd.StdinPipe()
 	if err != nil {

@@ -127,7 +127,7 @@ done
 "$1" resume -- "$2" 2>"$4"
 printf '%s\n' "$?" > "$3"
 IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnostics, fakeBin, world},
-			Env: []string{"HOME=" + world, home.EnvHome + "=" + root.Dir, "PATH=" + fakeBin + ":/usr/bin:/bin"}}})
+			Env: append(tmuxtest.GuardEnv(), "HOME="+world, home.EnvHome+"="+root.Dir, "PATH="+fakeBin+":/usr/bin:/bin")}})
 	if err != nil {
 		t.Fatal(err)
 	}

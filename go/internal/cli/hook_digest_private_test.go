@@ -49,7 +49,7 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "claude-stop", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `/bin/stty -echo && "$1" run --save Worker "$2"; IFS= read -r keep`, "fixture", launcher, fake},
-			Env: []string{flavor.EnvHome + "=" + root.Dir, "PATH=" + os.Getenv("PATH"), "CLAUDE_CONFIG_DIR=" + config, "TMT_FAKE_CLAUDE=" + bin}}})
+			Env: append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "PATH="+os.Getenv("PATH"), "CLAUDE_CONFIG_DIR="+config, "TMT_FAKE_CLAUDE="+bin)}})
 	if err != nil {
 		t.Fatal(err)
 	}

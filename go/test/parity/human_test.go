@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestHumanOutputMatchesNative(t *testing.T) {
@@ -146,15 +147,14 @@ func humanOutput(t *testing.T, world, binary, dataHome string, status int, diagn
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = world
-	cmd.Env = []string{
+	cmd.Env = append(tmuxtest.GuardEnv(),
 		"PATH=/usr/bin:/bin",
-		"HOME=" + world,
+		"HOME="+world,
 		dataHome,
-		"XDG_CONFIG_HOME=" + filepath.Join(world, ".config"),
-		"TMUX_TMPDIR=" + world,
+		"XDG_CONFIG_HOME="+filepath.Join(world, ".config"),
 		"NO_COLOR=1",
 		"COLUMNS=80",
-	}
+	)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.Output()

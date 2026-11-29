@@ -12,19 +12,16 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 // hostTmpDir is TMUX_TMPDIR as the test process started, read at package
 // initialization (before any TestMain moves the default namespace), so the
 // host-default assertion keeps naming the real host socket.
 var hostTmpDir = os.Getenv("TMUX_TMPDIR")
-
-var privateNamespace = sync.OnceValues(func() (string, error) {
-	return os.MkdirTemp("", "tmt-go-tmux-namespace-")
-})
 
 // Server is one private tmux server.
 type Server struct {
@@ -66,14 +63,24 @@ func Start(t *testing.T) *Server {
 		t.Fatalf("refusing host default socket %s", s.Socket)
 	}
 	s.Run("-f", "/dev/null", "new-session", "-d", "-s", "t", "-x", "120", "-y", "40")
-	t.Cleanup(func() { _, _ = s.cmd("kill-server").CombinedOutput() })
+	t.Cleanup(func() {
+		cmd, err := s.cmd("kill-server")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = cmd.CombinedOutput()
+	})
 	return s
 }
 
 // Namespace is the empty private TMUX_TMPDIR shared by this test process. A
 // TestMain may export it so in-process code sees the same default namespace
 // as the children started with Env.
-func Namespace() (string, error) { return privateNamespace() }
+func Namespace() (string, error) {
+	guard, err := privateGuard()
+	return guard.root, err
+}
 
 // Env is the environment for any child that must reach this server only.
 //
@@ -81,14 +88,10 @@ func Namespace() (string, error) { return privateNamespace() }
 // so a child that reads tmux's default socket (caller discovery without a
 // selector, as native does) finds no server rather than the host's.
 func Env() []string {
-	namespace, err := privateNamespace()
-	if err != nil {
-		panic("tmuxtest: private tmux namespace: " + err.Error())
-	}
-	env := []string{"TMUX_TMPDIR=" + namespace}
+	env := GuardEnv()
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=") ||
-			strings.HasPrefix(kv, "TMUX_TMPDIR=") {
+			strings.HasPrefix(kv, "TMUX_TMPDIR=") || strings.HasPrefix(kv, invoke.TmuxGuardEnv+"=") {
 			continue
 		}
 		env = append(env, kv)
@@ -96,18 +99,27 @@ func Env() []string {
 	return env
 }
 
-func (s *Server) cmd(args ...string) *exec.Cmd {
+func (s *Server) cmd(args ...string) (*exec.Cmd, error) {
+	args = append([]string{"-S", s.Socket}, args...)
+	env := Env()
+	if err := CheckCommand(args, env); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	s.t.Cleanup(cancel)
-	c := exec.CommandContext(ctx, "tmux", append([]string{"-S", s.Socket}, args...)...)
-	c.Env = Env()
-	return c
+	c := exec.CommandContext(ctx, "tmux", args...)
+	c.Env = env
+	return c, nil
 }
 
 // Run runs one tmux command on this server and fails the test on error.
 func (s *Server) Run(args ...string) string {
 	s.t.Helper()
-	out, err := s.cmd(args...).CombinedOutput()
+	cmd, err := s.cmd(args...)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		s.t.Fatalf("tmux %v: %v: %s", args, err, out)
 	}

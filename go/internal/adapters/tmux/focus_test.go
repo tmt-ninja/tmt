@@ -59,6 +59,10 @@ func TestPrivateFocusAndSwapExactInvokingClient(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Second)
 	defer cancel()
 	clientArgs := []string{tmuxPath, "-u", "-S", server.Socket, "attach-session", "-t", "=t:"}
+	envForClient := append(tmuxtest.Env(), "TERM=xterm-256color")
+	if err := tmuxtest.CheckCommand(clientArgs[1:], envForClient); err != nil {
+		t.Fatal(err)
+	}
 	var client *exec.Cmd
 	if goruntime.GOOS == "darwin" {
 		client = exec.CommandContext(ctx, script, append([]string{"-q", "/dev/null"}, clientArgs...)...)
@@ -68,7 +72,7 @@ func TestPrivateFocusAndSwapExactInvokingClient(t *testing.T) {
 		}
 		client = exec.CommandContext(ctx, script, "-q", "-c", strings.Join(clientArgs, " "), "/dev/null")
 	}
-	client.Env = append(tmuxtest.Env(), "TERM=xterm-256color")
+	client.Env = envForClient
 	input, err := client.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

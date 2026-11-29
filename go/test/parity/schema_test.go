@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 // EnvNative names an explicit native tmt executable. The parity tests never
@@ -41,13 +42,12 @@ func runNative(t *testing.T, native, nativeHome string, args ...string) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, native, args...)
 	cmd.Dir = world
-	cmd.Env = []string{
+	cmd.Env = append(tmuxtest.GuardEnv(),
 		"PATH=/usr/bin:/bin",
-		"HOME=" + world,
-		"TMT_HOME=" + nativeHome,
-		"XDG_CONFIG_HOME=" + filepath.Join(world, ".config"),
-		"TMUX_TMPDIR=" + world,
-	}
+		"HOME="+world,
+		"TMT_HOME="+nativeHome,
+		"XDG_CONFIG_HOME="+filepath.Join(world, ".config"),
+	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("native %v: %v\n%s", args, err, out)
 	}

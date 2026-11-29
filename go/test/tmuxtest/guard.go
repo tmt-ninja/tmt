@@ -1,0 +1,93 @@
+package tmuxtest
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+)
+
+type guardNamespace struct {
+	root, marker string
+	owned        bool
+}
+
+var privateGuard = sync.OnceValues(func() (guardNamespace, error) {
+	if marker := os.Getenv(invoke.TmuxGuardEnv); marker != "" {
+		if !filepath.IsAbs(marker) {
+			return guardNamespace{}, errors.New("tmux test guard marker must be absolute")
+		}
+		return guardNamespace{root: filepath.Dir(marker), marker: marker}, nil
+	}
+	root, err := os.MkdirTemp("", "tmt-go-tmux-namespace-")
+	if err != nil {
+		return guardNamespace{}, err
+	}
+	marker := filepath.Join(root, "host-refusals")
+	dirs := []string{filepath.Dir(HostDefaultSocket()), "/tmp/tmux-" + strconv.Itoa(os.Getuid())}
+	if socket, _, _ := strings.Cut(os.Getenv("TMUX"), ","); filepath.IsAbs(socket) {
+		dirs = append(dirs, filepath.Dir(socket))
+	}
+	if err := invoke.InitTmuxGuard(marker, dirs); err != nil {
+		_ = os.RemoveAll(root)
+		return guardNamespace{}, err
+	}
+	return guardNamespace{root: root, marker: marker, owned: true}, nil
+})
+
+// GuardEnv returns the two fields to include in a child environment built
+// from scratch. It leaves the real tmux executable and PATH alone.
+func GuardEnv() []string {
+	guard, err := privateGuard()
+	if err != nil {
+		panic("tmuxtest: private tmux guard: " + err.Error())
+	}
+	return []string{"TMUX_TMPDIR=" + guard.root, invoke.TmuxGuardEnv + "=" + guard.marker}
+}
+
+// BeginGuard arms the test process and returns a final check and cleanup.
+// A re-executed test process shares its parent's marker and never removes it.
+func BeginGuard() (func() error, error) {
+	guard, err := privateGuard()
+	if err != nil {
+		return nil, err
+	}
+	if err := errors.Join(os.Setenv("TMUX_TMPDIR", guard.root), os.Setenv(invoke.TmuxGuardEnv, guard.marker)); err != nil {
+		return nil, err
+	}
+	return func() error {
+		err := invoke.CheckTmuxGuardMarker(guard.marker)
+		if guard.owned {
+			err = errors.Join(err, os.RemoveAll(guard.root))
+		}
+		return err
+	}, nil
+}
+
+// RunGuarded is the TestMain entry for packages without other suite cleanup.
+func RunGuarded(m *testing.M) int {
+	finish, err := BeginGuard()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	status := m.Run()
+	if err := finish(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return status
+}
+
+// CheckCommand covers the Go harness's raw tmux launches outside the adapter:
+// Server.cmd (start, fixture calls, cleanup) and the native client started
+// through script(1) by internal/adapters/tmux/focus_test.go and
+// internal/cli/focus_test.go. Use GuardEnv for an env built from scratch.
+// The native TypeScript harness has its own private tmux wrapper.
+func CheckCommand(args, env []string) error { return invoke.CheckTmuxTestSocket(args, env) }

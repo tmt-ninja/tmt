@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -63,6 +65,11 @@ func (c Client) DiscoverCaller(ctx context.Context, socket string, serverPID uin
 		}
 	}
 
+	if socket == "" {
+		if err := invoke.CheckTmuxTestObservedSocket(selected.socket, os.Environ()); err != nil {
+			return PaneSnapshot{}, err
+		}
+	}
 	starts, err := observer.ObserveStarts(ctx, []int{int(selected.serverPID), int(selected.panePID)})
 	if err != nil {
 		return PaneSnapshot{}, err

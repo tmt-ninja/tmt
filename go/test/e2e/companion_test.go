@@ -15,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 // Set TMT_GO_E2E_RUST_DIGEST to an absolute path to a built Rust tmt-digest.
@@ -52,17 +53,14 @@ func TestRustDigestCompanionIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tmuxNamespace := t.TempDir()
 	call := func(args ...string) []byte {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, binary, args...)
 		cmd.Dir = work
-		cmd.Env = []string{
-			"HOME=" + userHome, "PATH=" + bin, home.EnvHome + "=" + goHome,
-			"TMT_EXECUTABLE=" + filepath.Join(native, "forbidden-native-tmt"),
-			// An empty private namespace: tmux's default socket is never the host's.
-			"TMUX_TMPDIR=" + tmuxNamespace,
-		}
+		cmd.Env = append(tmuxtest.GuardEnv(),
+			"HOME="+userHome, "PATH="+bin, home.EnvHome+"="+goHome,
+			"TMT_EXECUTABLE="+filepath.Join(native, "forbidden-native-tmt"),
+		)
 		if !flavor.NativeCompatible {
 			cmd.Env = append(cmd.Env, "TMT_HOME="+native)
 		}

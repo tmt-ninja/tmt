@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -54,8 +55,12 @@ func (c Client) runCommand(ctx context.Context, limit int, input []byte, prefix,
 			env = append(env, entry)
 		}
 	}
+	command := append(prefix, args...)
+	if err := invoke.CheckTmuxTestSocket(command, env); err != nil {
+		return "", err
+	}
 	result, err := c.Process.Run(ctx, ports.ProcessSpec{
-		Path: c.Path, Args: append(prefix, args...), Env: env,
+		Path: c.Path, Args: command, Env: env,
 		Stdin: input, Timeout: operationTimeout, MaxOut: limit,
 	})
 	if err != nil {
