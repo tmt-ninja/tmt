@@ -199,6 +199,9 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 	if fault != nil {
 		return encodeFault(fault)
 	}
+	if request.Operation == opsDriverModels && !emptyObject(request.Input) {
+		return encodeFault(invalid())
+	}
 	var keep opsKeepCommand
 	var keepOK bool
 	if request.Operation == opsTerminalCommandKeep {
@@ -232,6 +235,12 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		}
 	case opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalCommandTarget, opsTerminalSavedList, opsTerminalSavedGet:
 		result, fault := s.respondOpsStartup(ctx, request, now)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
+	case opsDriverModels:
+		result, fault := respondOpsDriverModels()
 		if fault != nil {
 			return encodeFault(fault)
 		}
@@ -481,7 +490,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsRequestsShow, opsKeptList, opsKeptShow, opsKeptRemove}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsRequestsShow, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 

@@ -1011,8 +1011,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     on a captured response, a terminal pin and another owner's request.
     Fourteen paired cases pin the ordered excerpt/cursor, request precedence,
     exact-owner admission, foreign no-write refusal and last-pin cleanup.
-    The pre-integration draft remains at `52c8172167` on
-    `origin/go-2/kept-replies-draft` for reference.
+    The verified implementation landed at `5c883445c5`; the temporary
+    backup branch was deleted after delivery.
     The private `forms.list` request returned an empty collection on
     Rust and `API_INPUT_INVALID` on Go. Next agree the stored-form
     read and sent-once writer with storage. Map `api/forms.rs` list over
@@ -1025,12 +1025,19 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     do not yet cover the composed native dispatch modes, keep gate or
     per-recipient wake. Reuse the atomically stored operation receipt
     before any wake and compare exact originator and audience behavior.
-  - **Usage and tool inventory.** Handoff: comparison fixtures identify the first missing reads; port consumption changes/limits, then inventory and mutations with the existing usage and installation owners. Missing `consumption.changes`,
-    `consumption.limits`, `drivers.models` and `skills.list` affect live
-    meters, account limits, model choice and installed skills. The private
-    `consumption.limits` and `drivers.models` requests succeeded on Rust
-    and refused on Go. `skills.install` and `skills.remove` are also missing
-    for the Ops playbook companion.
+  - **Usage and tool inventory.** Handoff: `drivers.models` is implemented.
+    Coordinate remaining consumption changes/limits and skill inventory and
+    mutations with the usage and installation owners.
+    The model list maps native `api/drivers.rs`, `api.rs` empty-input
+    admission and `drivers/codex/models.rs`. Run
+    `go/internal/adapters/api/testdata/native_driver_models_wire.py` with the
+    main-derived Rust and nativecompat Go binaries to compare the four
+    driver records, ordered Codex cache choices and bounded fallback, plus
+    invalid input. The fixture uses fake homes and asserts no storage writes.
+    `TestLaunchModelsUsesOnlyListedSlugsInCacheOrder` pins native cache
+    order, visibility, deduplication and malformed fallback.
+    Remaining Ops playbook operations include `skills.list`,
+    `skills.install` and `skills.remove`.
   - **Terminal and command API.** `pane.screen` now reads the exact verified
     live pane. Native `api/pane.rs` resource, UTF-8 cap and absent-binding
     assertions map to `TestOpsPaneScreenMatchesContract` and

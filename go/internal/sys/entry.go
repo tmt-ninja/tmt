@@ -34,6 +34,18 @@ func OpenEntryNoFollow(dir *os.File, name string, flags int, perm os.FileMode) (
 	return os.NewFile(uintptr(fd), name), nil
 }
 
+// PhysicalWorkingDirectory returns the kernel's current directory without
+// consulting the shell's PWD alias.
+func PhysicalWorkingDirectory() (string, error) {
+	return unix.Getwd()
+}
+
+// OpenReadOnlyNoFollow opens a path without following its final component or
+// blocking on a substituted FIFO. Parent directories are resolved normally.
+func OpenReadOnlyNoFollow(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+}
+
 // SocketConnectionRefused distinguishes an explicit Unix connection refusal
 // from errors that grant no evidence about the listener.
 func SocketConnectionRefused(err error) bool {
