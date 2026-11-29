@@ -17,10 +17,7 @@ func TestHelpMatchesNative(t *testing.T) {
 	native := nativeExecutable(t)
 	world := t.TempDir()
 	goBinary := filepath.Join(world, "tmt-go")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", goBinary, "../../cmd/tmt-go")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build tmt-go: %v\n%s", err, out)
-	}
+	buildGoBinary(t, goBinary)
 
 	for _, columns := range []string{"80", "120"} {
 		t.Run(columns, func(t *testing.T) {

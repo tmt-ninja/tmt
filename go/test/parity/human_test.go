@@ -22,10 +22,7 @@ func TestHumanOutputMatchesNative(t *testing.T) {
 	native := nativeExecutable(t)
 	world := t.TempDir()
 	goBinary := filepath.Join(world, "tmt-go")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", goBinary, "../../cmd/tmt-go")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build tmt-go: %v\n%s", err, out)
-	}
+	buildGoBinary(t, goBinary)
 	run := func(t *testing.T, status int, diagnostic bool, args ...string) {
 		t.Helper()
 		want := humanOutput(t, world, native, "TMT_HOME="+filepath.Join(world, "native"), status, diagnostic, args)
