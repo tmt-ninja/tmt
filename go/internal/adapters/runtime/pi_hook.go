@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 // ProvePiHook observes the callback's exact, independent Pi ancestor in its
@@ -54,6 +55,30 @@ func (o Observer) ProvePiHook(ctx context.Context, identity core.Identity, bindi
 		return Incarnation{}, err
 	}
 	return last.Incarnation, nil
+}
+
+// ObservePiIncumbent classifies only the runtime from the same binding
+// snapshot used to prove the candidate, as in PiObservation::propose.
+func (o Observer) ObservePiIncumbent(ctx context.Context, previous core.ProcessIncarnation) ports.PiIncumbentEvidence {
+	if previous.PID == 0 || previous.PID > math.MaxInt32 {
+		return ports.PiIncumbentUnproved
+	}
+	expected := Incarnation{PID: int(previous.PID), Start: previous.StartIdentity}
+	if !expected.Valid() {
+		return ports.PiIncumbentUnproved
+	}
+	observation, err := o.Observe(ctx, expected.PID)
+	if err != nil {
+		return ports.PiIncumbentUnproved
+	}
+	switch observation.Match(expected) {
+	case Gone:
+		return ports.PiIncumbentGone
+	case Alive:
+		return ports.PiIncumbentAlive
+	default:
+		return ports.PiIncumbentUnproved
+	}
 }
 
 func piHookPID(rows map[int]processRow, caller, pane int) int {

@@ -103,3 +103,35 @@ func TestPiHookRequiresExactBindingAndNamedLiveAncestor(t *testing.T) {
 		})
 	}
 }
+
+func TestObservePiIncumbentRequiresExactLiveness(t *testing.T) {
+	const stamp = "Sun Nov 29 10:30:00 2026"
+	previous := core.ProcessIncarnation{PID: 22, StartIdentity: "ps-v1:" + stamp}
+	for _, test := range []struct {
+		name string
+		ps   ports.Bounded
+		want ports.PiIncumbentEvidence
+	}{
+		{"exact alive", ports.Bounded{Stdout: []byte(stamp + " S")}, ports.PiIncumbentAlive},
+		{"PID reused", ports.Bounded{Stdout: []byte("Sun Nov 29 10:31:00 2026 S")}, ports.PiIncumbentGone},
+		{"zombie gone", ports.Bounded{Stdout: []byte(stamp + " Z")}, ports.PiIncumbentGone},
+		{"suspended unproved", ports.Bounded{Stdout: []byte(stamp + " T")}, ports.PiIncumbentUnproved},
+		{"truncated unproved", ports.Bounded{Stdout: []byte(stamp + " S"), Truncated: true}, ports.PiIncumbentUnproved},
+		{"invalid output unproved", ports.Bounded{Stdout: []byte("partial observation")}, ports.PiIncumbentUnproved},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			observer := Observer{Process: ancestryRunner(func(spec ports.ProcessSpec) ports.Bounded {
+				if spec.Args[0] != "-p" || spec.Args[1] != "22" {
+					t.Fatalf("sampled different process: %v", spec.Args)
+				}
+				return test.ps
+			})}
+			if got := observer.ObservePiIncumbent(t.Context(), previous); got != test.want {
+				t.Fatalf("incumbent evidence = %q, want %q", got, test.want)
+			}
+		})
+	}
+	if got := (Observer{}).ObservePiIncumbent(t.Context(), previous); got != ports.PiIncumbentUnproved {
+		t.Fatalf("failed lookup supplied evidence: %q", got)
+	}
+}

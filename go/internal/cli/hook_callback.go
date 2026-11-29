@@ -63,12 +63,15 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 		return hookReport{}
 	}
 	provider := inv.operands[0]
-	if provider != "claude" && provider != "codex" {
+	if provider != "claude" && provider != "codex" && provider != "pi" {
 		return hookReport{}
 	}
 	raw, _ := app.caller.lookup(hookLaunchEnv)
 	launch, ok := decodeHookCoordinates(raw)
 	if raw != "" && !ok {
+		if provider == "pi" {
+			return piHookReport{unavailable: true}
+		}
 		return hookReport{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, hookBudget)
@@ -77,10 +80,16 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 	const limit = 64 * 1024
 	body, err := process.ReadInputStdinFor(app.stdin, limit, time.Until(deadline))
 	if err != nil || ctx.Err() != nil {
+		if provider == "pi" {
+			return piHookReport{unavailable: true}
+		}
 		if provider == "codex" {
 			return codexHookReport{}
 		}
 		return hookReport{}
+	}
+	if provider == "pi" {
+		return app.runPiLifecycle(ctx, root, body, raw != "")
 	}
 	if provider == "codex" {
 		var scope *hookCoordinates

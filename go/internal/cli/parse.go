@@ -387,7 +387,7 @@ func validateOperands(parsed invocation) string {
 		_, failure := optionalDecimal(parsed, "work-budget-ms", 0, 2000)
 		return failure
 	case "__hook":
-		if parsed.operands[0] != "claude" && parsed.operands[0] != "codex" {
+		if parsed.operands[0] != "claude" && parsed.operands[0] != "codex" && parsed.operands[0] != "pi" {
 			return fmt.Sprintf("Invalid value '%s' for '<provider>'.", parsed.operands[0])
 		}
 	case "talk":
