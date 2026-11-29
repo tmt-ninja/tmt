@@ -67,6 +67,7 @@ impl Job {
         !matches!(
             self,
             Self::Recovery(_)
+                | Self::Act(Request::KeptShow { .. })
                 | Self::TokenWindow(_)
                 | Self::ViewState(_)
                 | Self::LocalUnread(_)

@@ -281,6 +281,7 @@ impl<'a> History<'a> {
         self.previous_checklist = checklist;
         match event {
             LegacyEntry::Input(send) => {
+                let start = paint.lines.len();
                 paint.header(
                     exchange_view::Sender::You(&context.reader),
                     &context.name,
@@ -297,6 +298,7 @@ impl<'a> History<'a> {
                     false,
                     note_source::Source::request(&context.reader, &send.request, send.at_ms),
                 );
+                paint.original(&send.request, start);
                 if send.truncated {
                     paint.caption("◌ input truncated · source not fully retained");
                 }
@@ -407,6 +409,7 @@ impl<'a> History<'a> {
                 anchor,
                 index,
             } => {
+                let start = paint.lines.len();
                 paint.pane_start.get_or_insert(paint.lines.len());
                 paint.header(
                     exchange_view::Sender::Agent(&context.name),
@@ -441,6 +444,9 @@ impl<'a> History<'a> {
                     legacy: None,
                 });
                 paint.truncated(item.truncated);
+                if let Some(id) = &item.response_id {
+                    paint.original(id, start);
+                }
             }
             LegacyEntry::Checklist(activity, index) => {
                 for line in markdown::wrap_styled(

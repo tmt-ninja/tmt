@@ -157,13 +157,22 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect, surface
                 .unwrap_or_default(),
         )]);
     }
+    let highlight = session.kept_highlight(app);
     let (offset, shown) = app.scrolls.show_exchange(
         frame,
         body,
         &mapped.lines,
         look,
         earlier_key,
-        |index, line| session.feedback_line(mapped.sources[index], line, crate::status::now_ms()),
+        |index, line| {
+            session.kept_line(
+                mapped.sources[index],
+                line,
+                highlight.as_ref(),
+                body.width,
+                look,
+            )
+        },
     );
     if surface.interactive {
         super::super::member_links::paint_hits(

@@ -45,6 +45,7 @@ struct Paint<'a> {
     inputs: Vec<String>,
     /// Ids of the committed entries painted, whatever their kind.
     entries: Vec<String>,
+    originals: std::collections::HashMap<String, Range<usize>>,
     feedback: Vec<(Range<usize>, u64)>,
     pane_start: Option<usize>,
     next_mention: usize,
@@ -70,6 +71,7 @@ impl<'a> Paint<'a> {
             bodies: Vec::new(),
             inputs: Vec::new(),
             entries: Vec::new(),
+            originals: Default::default(),
             feedback: Vec::new(),
             pane_start: None,
             next_mention: 0,
@@ -279,6 +281,11 @@ impl<'a> Paint<'a> {
             self.caption("◌ answer truncated · full text in the agent's pane");
         }
     }
+    fn original(&mut self, key: &str, start: usize) {
+        self.originals
+            .entry(key.to_owned())
+            .or_insert(start..self.lines.len());
+    }
     fn finish(self) -> transcript::RenderedTranscript {
         let count = self.lines.len();
         transcript::RenderedTranscript {
@@ -294,6 +301,7 @@ impl<'a> Paint<'a> {
             timeline_spans: self.bodies,
             timeline_inputs: self.inputs,
             timeline_entries: self.entries,
+            originals: self.originals,
             feedback: self.feedback,
             copy: self.copy,
             note_sources: self.notes,
@@ -522,6 +530,7 @@ impl Session {
                             previous.identity.is_some()
                                 && previous.identity == input.sender.identity
                         });
+                        let mut start = paint.lines.len();
                         if !same_sender {
                             let who = if own {
                                 exchange_view::Sender::You(&sender)
@@ -554,6 +563,7 @@ impl Session {
                                 })
                             {
                                 paint.separate();
+                                start = paint.lines.len();
                             }
                             previous_body = Some(&body.text);
                             paint.body(
@@ -569,6 +579,7 @@ impl Session {
                             if body.truncated {
                                 paint.caption("◌ input truncated · source not fully retained");
                             }
+                            paint.original(&input.request, start);
                         } else {
                             paint.caption("○ input text unavailable");
                         }
@@ -664,6 +675,7 @@ impl Session {
                         ),
                         _ => unreachable!(),
                     };
+                    let start = paint.lines.len();
                     paint.header(
                         exchange_view::Sender::Agent(&context.name),
                         &context.reader,
@@ -711,6 +723,9 @@ impl Session {
                             legacy: None,
                         });
                         paint.truncated(truncated);
+                        if let model::Kind::Final { response_id, .. } = &entry.kind {
+                            paint.original(response_id, start);
+                        }
                     } else {
                         paint.caption("○ reply text unavailable");
                     }

@@ -208,6 +208,7 @@ struct Rendered {
     /// Ids of the committed timeline entries painted, whatever their kind. Inputs keep both
     /// lists: a legacy local send is an input body with a request but no entry.
     timeline_entries: Vec<String>,
+    originals: std::collections::HashMap<String, std::ops::Range<usize>>,
     feedback: Vec<(std::ops::Range<usize>, u64)>,
     /// What each displayed line was written as, for copying a selection as source.
     copy: copy::Map,
@@ -250,6 +251,7 @@ struct Session {
     pane_output: super::recent_responses::Observation,
     pane_output_fresh: bool,
     older_demand: bool,
+    kept_anchor: Option<(String, u64)>,
     pane_rebuild: bool,
     pane_failure: Option<AnswerFailure>,
     transcript_context: transcript::Context,
@@ -288,6 +290,7 @@ impl Default for Session {
             pane_output: Default::default(),
             pane_output_fresh: false,
             older_demand: false,
+            kept_anchor: None,
             pane_rebuild: false,
             pane_failure: None,
             transcript_context: Default::default(),
@@ -305,12 +308,52 @@ impl Default for Session {
 }
 
 impl Session {
+    fn kept_highlight(&self, app: &App) -> Option<std::ops::Range<usize>> {
+        let (key, until_ms) = self.kept_anchor.as_ref()?;
+        let range = self.rendered.as_ref()?.originals.get(key)?;
+        app.scrolls.align_top(Pane::Replies, range.start);
+        let now = crate::status::now_ms();
+        if now >= *until_ms {
+            return None;
+        }
+        super::view::ClockSurface::admit_delay_gate(app, *until_ms);
+        Some(range.clone())
+    }
+
+    fn kept_line<'a>(
+        &self,
+        index: usize,
+        line: &Line<'a>,
+        highlight: Option<&std::ops::Range<usize>>,
+        width: u16,
+        look: Look,
+    ) -> Line<'a> {
+        let mut line = self.feedback_line(index, line, crate::status::now_ms());
+        if highlight.is_some_and(|range| range.contains(&index)) {
+            use ratatui::style::{Modifier, Style};
+
+            let style = look.role(Role::Selection).bg.map_or_else(
+                || Style::new().add_modifier(Modifier::REVERSED),
+                |background| Style::new().bg(background),
+            );
+            let padding = usize::from(width).saturating_sub(line.width());
+            if padding > 0 {
+                line.spans.push(Span::raw(" ".repeat(padding)));
+            }
+            for span in &mut line.spans {
+                span.style = span.style.patch(style);
+            }
+        }
+        line
+    }
+
     /// Every follow change goes through here, so Jump to latest's count (#5920) starts from
     /// what was painted when the reader last left the bottom, and is dropped on return.
     pub(in crate::board) fn set_follow(&mut self, follow: bool) {
         self.follow = follow;
         if follow {
             self.seen = None;
+            self.kept_anchor = None;
         } else if self.seen.is_none() {
             self.seen = self
                 .rendered
@@ -526,6 +569,7 @@ impl Session {
                 timeline_spans: transcript.timeline_spans,
                 timeline_inputs: transcript.timeline_inputs,
                 timeline_entries: transcript.timeline_entries,
+                originals: transcript.originals,
                 feedback: transcript.feedback,
                 copy: transcript.copy,
                 note_sources: transcript.note_sources,
@@ -546,6 +590,82 @@ fn same_source(old: &Reply, new: &Reply) -> bool {
 }
 
 impl App {
+    pub(super) fn advance_kept_jump(&mut self) -> Option<super::app::Effect> {
+        use super::app::{Effect, Request};
+        use super::recent_responses::Observation;
+        const MAX_OLDER_PAGES: u8 = 8;
+        const HIGHLIGHT_MS: u64 = 1_500;
+        let pane_output_enabled = self.pane_output_enabled();
+        let pending = self.kept_replies.jump.as_mut()?;
+        let mut state = self.conversation.borrow_mut();
+        let identity = state.active.clone()?;
+        if identity != pending.identity || identity.1 != pending.item.member_id || state.screen_mode
+        {
+            self.kept_replies.jump = None;
+            return None;
+        }
+        let session = state.sessions.get_mut(&identity)?;
+        if session.stale {
+            return None;
+        }
+        let prefix = match pending.item.source {
+            super::kept_replies::Source::Request | super::kept_replies::Source::Passthrough => {
+                "req_"
+            }
+            super::kept_replies::Source::Terminal => "rsp_",
+        };
+        if pending.item.key.starts_with(prefix)
+            && session
+                .rendered
+                .as_ref()
+                .is_some_and(|rendered| rendered.originals.contains_key(&pending.item.key))
+        {
+            session.kept_anchor = Some((
+                pending.item.key.clone(),
+                crate::status::now_ms().saturating_add(HIGHLIGHT_MS),
+            ));
+            session.set_follow(false);
+            self.kept_replies.jump = None;
+            self.kept_replies.collapsed = true;
+            self.kept_replies.expanded_key = None;
+            self.kept_replies.reader = None;
+            self.kept_replies.unfocus();
+            self.kept_replies.invalidate_hits();
+            return Some(Effect::None);
+        }
+        let can_read =
+            pane_output_enabled && super::recent_responses::canonical_identity(&identity.1);
+        if session.older_demand || (!session.pane_output_fresh && can_read) {
+            return None;
+        }
+        if can_read
+            && session.pane_failure.is_none()
+            && let Observation::Observed(page) = &session.pane_output
+            && let Some(cursor) = page.cursor()
+            && pending.cursor.as_ref() != Some(&cursor)
+            && pending.pages < MAX_OLDER_PAGES
+        {
+            pending.cursor = Some(cursor);
+            pending.pages += 1;
+            session.older_demand = true;
+            return None;
+        }
+        drop(state);
+        let pending = self.kept_replies.jump.take().unwrap();
+        let member_id = pending.item.member_id;
+        let key = pending.item.key;
+        self.kept_replies.selected_key = Some(key.clone());
+        self.set_notice(
+            Some("Original message not found in loaded history. Showing kept reply.".into()),
+            false,
+        );
+        if self.kept_replies.expanded_key.as_deref() == Some(key.as_str()) {
+            Some(Effect::None)
+        } else {
+            Some(Effect::Act(Request::KeptShow { member_id, key }))
+        }
+    }
+
     pub(super) fn conversation_reply(&self) -> Option<Reply> {
         if !self.scrolls.visible(Pane::Replies) {
             return None;
@@ -602,6 +722,7 @@ impl App {
         if matches!(step, Step::Lines(0) | Step::Pages(0)) {
             return;
         }
+        session.kept_anchor = None;
         let forward = matches!(step, Step::Lines(lines) | Step::Pages(lines) if lines > 0);
         let upward = matches!(step, Step::Top)
             || matches!(step, Step::Lines(lines) | Step::Pages(lines) if lines < 0);
@@ -694,6 +815,32 @@ pub(super) fn render_retained(
     );
 }
 
+fn paint_kept_rule(frame: &mut Frame, area: Rect, title: &str, note: &str, look: Look) {
+    use ratatui::style::Modifier;
+
+    let title_width = title.width();
+    let width = usize::from(area.width);
+    let mut spans = vec![Span::styled(
+        title,
+        look.role(Role::Waiting).add_modifier(Modifier::BOLD),
+    )];
+    if title_width + note.width() + 4 <= width {
+        let fill = width - title_width - note.width() - 2;
+        spans.push(Span::styled(
+            format!(" {} ", "─".repeat(fill)),
+            look.role(Role::Dim),
+        ));
+        spans.push(Span::styled(note, look.role(Role::Muted)));
+    } else if title_width + 2 <= width {
+        let fill = width - title_width - 1;
+        spans.push(Span::styled(
+            format!(" {}", "─".repeat(fill)),
+            look.role(Role::Dim),
+        ));
+    }
+    strip::paint_left(frame.buffer_mut(), area, Line::from(spans));
+}
+
 pub(in crate::board) fn paint_kept_replies(
     frame: &mut Frame,
     app: &App,
@@ -709,6 +856,19 @@ pub(in crate::board) fn paint_kept_replies(
         || body.height <= 4
     {
         return body;
+    }
+    if app.kept_replies.collapsed {
+        let area = Rect { height: 1, ..body };
+        let title = format!("▸ Kept replies · {}", app.kept_replies.items.len());
+        paint_kept_rule(frame, area, &title, "⏎ show", look);
+        if interactive {
+            app.kept_replies.collapsed_hit.set(Some(area));
+        }
+        return Rect {
+            y: body.y + 1,
+            height: body.height - 1,
+            ..body
+        };
     }
     let max_kept = body.height.saturating_sub(3);
     let visible_items = app
@@ -761,40 +921,18 @@ pub(in crate::board) fn paint_kept_replies(
         return body;
     }
     let rule_area = Rect::new(kept_area.x, kept_area.y, kept_area.width, 1);
-    let expanded_selected = app
-        .kept_replies
-        .selected_key
-        .as_deref()
-        .is_some_and(|key| app.kept_replies.expanded_key.as_deref() == Some(key));
     let note = if !app.kept_replies.focused {
         "↑ select"
     } else if app.kept_replies.unpin_focused {
         "⏎ unpin · ← back"
-    } else if expanded_selected {
-        "⏎ collapse · → unpin"
+    } else if app.kept_replies.expanded_key.is_some()
+        && app.kept_replies.expanded_key == app.kept_replies.selected_key
+    {
+        "⏎ jump · Space collapse · → unpin"
     } else {
-        "⏎ expand · → unpin"
+        "⏎ jump · Space expand · → unpin"
     };
-    let title = "⚑ Kept replies";
-    let mut rule_spans = vec![Span::styled(
-        title,
-        look.role(Role::Waiting).add_modifier(Modifier::BOLD),
-    )];
-    if title.width() + note.width() + 4 <= usize::from(rule_area.width) {
-        let fill = usize::from(rule_area.width) - title.width() - note.width() - 2;
-        rule_spans.push(Span::styled(
-            format!(" {} ", "─".repeat(fill)),
-            look.role(Role::Dim),
-        ));
-        rule_spans.push(Span::styled(note, look.role(Role::Muted)));
-    } else if title.width() + 2 <= usize::from(rule_area.width) {
-        let fill = usize::from(rule_area.width) - title.width() - 1;
-        rule_spans.push(Span::styled(
-            format!(" {}", "─".repeat(fill)),
-            look.role(Role::Dim),
-        ));
-    }
-    strip::paint_left(frame.buffer_mut(), rule_area, Line::from(rule_spans));
+    paint_kept_rule(frame, rule_area, "⚑ Kept replies", note, look);
 
     let mut y = kept_area.y + 1;
     let mut painted_lines = Vec::new();
@@ -807,13 +945,7 @@ pub(in crate::board) fn paint_kept_replies(
             .as_deref()
             .is_some_and(|key| key == item.key);
         let expanded = app.kept_replies.expanded_key.as_deref() == Some(item.key.as_str());
-        let marker = if expanded {
-            "▾ "
-        } else if selected {
-            "▸ "
-        } else {
-            "  "
-        };
+        let marker = if expanded { "▾ " } else { "▸ " };
         let age = crate::requests::age(now, item.at_ms);
         let unpin_label = " ⚑ unpin ";
         let show_unpin = usize::from(row_rect.width) >= unpin_label.width() + 12;
@@ -871,6 +1003,10 @@ pub(in crate::board) fn paint_kept_replies(
                 .borrow_mut()
                 .push(super::kept_replies::RowHit {
                     area: row_rect.intersection(kept_area),
+                    toggle: Rect {
+                        width: row_rect.width.min(2),
+                        ..row_rect
+                    },
                     unpin: unpin_rect.map(|rect| rect.intersection(kept_area)),
                     member_id: member_id.to_owned(),
                     key: item.key.clone(),
@@ -1451,13 +1587,22 @@ fn render_target(
                 .unwrap_or_default(),
         )]);
     }
+    let highlight = session.kept_highlight(app);
     let (offset, shown) = app.scrolls.show_with(
         frame,
         Pane::Replies,
         body,
         &mapped.lines,
         look,
-        |index, line| session.feedback_line(mapped.sources[index], line, crate::status::now_ms()),
+        |index, line| {
+            session.kept_line(
+                mapped.sources[index],
+                line,
+                highlight.as_ref(),
+                body.width,
+                look,
+            )
+        },
     );
     if interactive {
         super::member_links::paint_hits(
