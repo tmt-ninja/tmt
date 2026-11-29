@@ -1,0 +1,353 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+var _ ports.RuntimeUsageStore = (*Storage)(nil)
+
+func (s *Storage) ReadRuntimeUsageTarget(ctx context.Context, id core.IdentityID) (*core.RuntimeUsageTarget, error) {
+	var target *core.RuntimeUsageTarget
+	err := s.transact(ctx, true, func(r records) error {
+		var err error
+		target, err = readRuntimeUsageTarget(r, id)
+		return err
+	})
+	return target, err
+}
+
+func readRuntimeUsageTarget(r records, id core.IdentityID) (*core.RuntimeUsageTarget, error) {
+	repo := bindingRows{r}
+	binding, err := repo.FindByIdentity(id)
+	if err != nil || binding == nil {
+		return nil, err
+	}
+	run := binding.Session
+	if run.RuntimeState != "running" || run.Runtime == nil || run.LaunchOwner == nil || run.ProviderSessionID == nil || run.PlainProgram != nil {
+		return nil, nil
+	}
+	preferences, err := repo.readResumeSelection(core.Identity{ID: id})
+	if err != nil {
+		return nil, err
+	}
+	session := preferences.Selected
+	if session == nil || session.ProviderSession != *run.ProviderSessionID || !session.Driver.HasNativeResumeRuntime() {
+		return nil, nil
+	}
+	target := &core.RuntimeUsageTarget{Binding: *binding, Driver: session.Driver, Mode: session.Mode, Session: session.ProviderSession, State: session.State}
+	err = r.one(`SELECT locator FROM consumption_sources WHERE identity_id=? AND binding_id=? AND driver=? AND session=?`,
+		id, binding.ID, target.Driver, target.Session).Scan(&target.Locator)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	target.Fence, err = launchPreferencesFingerprint(r, binding.ID)
+	return target, err
+}
+
+func (s *Storage) CommitRuntimeUsage(ctx context.Context, o core.RuntimeUsageObservation) (bool, error) {
+	var committed bool
+	err := s.transact(ctx, false, func(r records) error {
+		expected := o.Expected
+		current, err := readRuntimeUsageTarget(r, expected.Binding.IdentityID)
+		if err != nil || current == nil || !matchBinding(&current.Binding, &expected.Binding, false) ||
+			current.Fence != expected.Fence || current.Driver != expected.Driver ||
+			current.Mode != expected.Mode || current.Session != expected.Session ||
+			!reflect.DeepEqual(current.State, expected.State) {
+			return err
+		}
+		if !safeTime(o.ObservedAtMs) || o.Locator != nil && (len(*o.Locator) == 0 || len(*o.Locator) > 4096 || !utf8.ValidString(*o.Locator)) {
+			return errUsageEvidence
+		}
+		var latest *core.ConsumptionLatest
+		if o.Reading != nil {
+			latest = &core.ConsumptionLatest{Driver: current.Driver, Session: current.Session, Consumption: *o.Reading}
+			if !validConsumptionReading(latest) {
+				return errUsageEvidence
+			}
+		}
+		id := current.Binding.IdentityID
+		if state := o.NextState; state != nil {
+			if state.Version == 0 || len(state.JSON) == 0 || len(state.JSON) > 4096 || !utf8.ValidString(state.JSON) ||
+				strings.ContainsFunc(state.JSON, unicode.IsControl) {
+				return errUsageEvidence
+			}
+			if _, err := r.exec("UPDATE identity_session_preferences SET driver_state=?, driver_state_version=? WHERE identity_id=?",
+				state.JSON, state.Version, id); err != nil {
+				return err
+			}
+		}
+		if _, err := r.exec(`INSERT INTO consumption_sources(identity_id,binding_id,driver,session,locator) VALUES(?,?,?,?,?)
+			ON CONFLICT(identity_id) DO UPDATE SET binding_id=excluded.binding_id,driver=excluded.driver,session=excluded.session,
+			locator=CASE WHEN consumption_sources.binding_id=excluded.binding_id AND consumption_sources.driver=excluded.driver
+				AND consumption_sources.session=excluded.session THEN COALESCE(excluded.locator, consumption_sources.locator)
+				ELSE excluded.locator END`, id, current.Binding.ID, current.Driver, current.Session, o.Locator); err != nil {
+			return err
+		}
+		if err := recordUsageSample(r, id, latest, o.ObservedAtMs); err != nil {
+			return err
+		}
+		committed = true
+		return ctx.Err()
+	})
+	return committed && err == nil, err
+}
+
+func recordUsageSample(r records, id core.IdentityID, next *core.ConsumptionLatest, now uint64) error {
+	var oldAt *uint64
+	var raw []byte
+	if err := r.one("SELECT sampled_at_ms,latest FROM consumption_sources WHERE identity_id=?", id).Scan(&oldAt, &raw); err != nil {
+		return err
+	}
+	if oldAt != nil && (!safeTime(*oldAt) || *oldAt > now) {
+		return errUsageEvidence
+	}
+	var previous *core.ConsumptionLatest
+	if raw != nil {
+		var old core.ConsumptionLatest
+		if err := decodeUsageJSON(raw, &old); err != nil || !validConsumptionReading(&old) {
+			return errUsageEvidence
+		}
+		previous = &old
+	}
+	delta := usageSampleDelta(previous, next)
+	snapshot, err := encodeUsageValue(next)
+	if err != nil {
+		return err
+	}
+	fine, err := readUsageWriteBucket(r, id, now, false)
+	if err != nil {
+		return err
+	}
+	fine.snapshot, fine.sampled = snapshot, &now
+	fine.absorbUsageSample(previous, next, delta)
+	if err := writeUsageBucket(r, id, fine, false); err != nil {
+		return err
+	}
+	rollup, err := readUsageWriteBucket(r, id, now, true)
+	if err != nil {
+		return err
+	}
+	if err := rollup.updateUsageRollup(next, delta, now); err != nil {
+		return err
+	}
+	rollup.absorbUsageSample(previous, next, delta)
+	if err := writeUsageBucket(r, id, rollup, true); err != nil {
+		return err
+	}
+	if delta != nil && previous.Consumption.Complete && next.Consumption.Complete && oldAt != nil &&
+		(now-*oldAt <= 2*usageFineWidth || *oldAt/usageRollupWidth == now/usageRollupWidth) {
+		if err := coverUsageSampleInterval(r, id, *oldAt, now); err != nil {
+			return err
+		}
+	}
+	// NOT PORTED (GO1-05): Native prune deletes expired fine and rollup rows.
+	_, err = r.exec("UPDATE consumption_sources SET sampled_at_ms=?,latest=? WHERE identity_id=?", now, nullableUsageJSON(snapshot), id)
+	return err
+}
+
+func encodeUsageValue[T any](value *T) ([]byte, error) {
+	if value == nil {
+		return nil, nil
+	}
+	return json.Marshal(value, json.WithMarshalers(usageMarshalers))
+}
+
+// Native rate-window percentages are serialized as f64, including integral
+// readings. Keep their spelling in the stored JSON shared with Rust.
+var usageMarshalers = json.MarshalFunc(func(value float64) ([]byte, error) {
+	if value != 0 && value < 0.00001 {
+		number := strconv.FormatFloat(value, 'e', -1, 64)
+		return []byte(strings.Replace(number, "e-0", "e-", 1)), nil
+	}
+	number := strconv.FormatFloat(value, 'f', -1, 64)
+	if !strings.Contains(number, ".") {
+		number += ".0"
+	}
+	return []byte(number), nil
+})
+
+func nullableUsageJSON(raw []byte) *string {
+	if raw == nil {
+		return nil
+	}
+	return new(string(raw))
+}
+
+type usageIncrement struct {
+	core.UsageTokens
+	usageDetails
+}
+
+func usageSampleDelta(previous, next *core.ConsumptionLatest) *usageIncrement {
+	if previous == nil || next == nil || previous.Driver != next.Driver || previous.Session != next.Session {
+		return nil
+	}
+	old, seen := previous.Consumption, next.Consumption
+	if old.Epoch != seen.Epoch || seen.Gap || seen.Sequence < old.Sequence ||
+		seen.ObservedAtMs < old.ObservedAtMs || seen.InputTokens < old.InputTokens ||
+		seen.OutputTokens < old.OutputTokens || seen.CachedInputTokens < old.CachedInputTokens ||
+		seen.Sequence == old.Sequence && !sameSampleEvidence(old, seen) {
+		return nil
+	}
+	delta := &usageIncrement{UsageTokens: core.UsageTokens{
+		InputTokens: seen.InputTokens - old.InputTokens, OutputTokens: seen.OutputTokens - old.OutputTokens,
+		CachedInputTokens: seen.CachedInputTokens - old.CachedInputTokens,
+	}}
+	if !validUsageTokens(delta.UsageTokens) {
+		return nil
+	}
+	if old.CacheWriteTokens != nil && seen.CacheWriteTokens != nil && *seen.CacheWriteTokens >= *old.CacheWriteTokens {
+		count := *seen.CacheWriteTokens - *old.CacheWriteTokens
+		if count <= delta.InputTokens {
+			delta.CacheWriteTokens = &count
+		}
+	}
+	if seen.Sequence != old.Sequence && validUsageModels(seen.DeltaByModel, delta.UsageTokens) {
+		delta.ByModel = slices.Clone(seen.DeltaByModel)
+	}
+	if delta.InputTokens != 0 || delta.OutputTokens != 0 {
+		delta.ByDriver = []core.UsageDriver{{Driver: next.Driver, UsageTokens: delta.UsageTokens}}
+	}
+	return delta
+}
+
+func sameSampleEvidence(old, next core.ConsumptionReading) bool {
+	// Native treats account labeling as presentation evidence. Adding or
+	// removing the label cannot turn a duplicate counter into a gap.
+	if old.RateLimits != nil && next.RateLimits != nil {
+		oldLimits, nextLimits := *old.RateLimits, *next.RateLimits
+		oldLimits.Account, nextLimits.Account = nil, nil
+		old.RateLimits, next.RateLimits = &oldLimits, &nextLimits
+	}
+	return reflect.DeepEqual(old, next)
+}
+
+func readUsageWriteBucket(r records, id core.IdentityID, now uint64, rollup bool) (storedUsageBucket, error) {
+	width := uint64(usageFineWidth)
+	if rollup {
+		width = usageRollupWidth
+	}
+	from := now / width * width
+	rows, err := readUsageBuckets(r, id, from, from+width, rollup)
+	if err != nil {
+		return storedUsageBucket{}, err
+	}
+	if len(rows) == 0 {
+		return storedUsageBucket{ConsumptionBucket: core.ConsumptionBucket{FromMs: from, Complete: true}}, nil
+	}
+	return rows[0], nil
+}
+
+func (b *storedUsageBucket) absorbUsageSample(previous, next *core.ConsumptionLatest, delta *usageIncrement) {
+	b.Complete = b.Complete && next != nil && next.Consumption.Complete
+	b.Gap = b.Gap || delta == nil
+	b.Discontinuous = b.Discontinuous || previous != nil && next != nil &&
+		(previous.Driver != next.Driver || previous.Session != next.Session || previous.Consumption.Epoch != next.Consumption.Epoch)
+	if delta == nil {
+		return
+	}
+	if b.InputTokens == 0 && b.OutputTokens == 0 {
+		b.CacheWriteTokens = delta.CacheWriteTokens
+		b.ByModel, b.ByDriver = slices.Clone(delta.ByModel), slices.Clone(delta.ByDriver)
+	} else if delta.InputTokens != 0 || delta.OutputTokens != 0 {
+		b.CacheWriteTokens = mergeCacheWrite(b.CacheWriteTokens, delta.CacheWriteTokens)
+		b.ByModel = mergeUsageModels(b.ByModel, delta.ByModel)
+		b.ByDriver = mergeUsageDrivers(b.ByDriver, delta.ByDriver)
+	}
+	b.UsageTokens = addUsageTokens(b.UsageTokens, delta.UsageTokens)
+}
+
+func (b *storedUsageBucket) updateUsageRollup(next *core.ConsumptionLatest, delta *usageIncrement, now uint64) error {
+	var limits *core.UsageRateLimits
+	var credits *core.UsageCredits
+	if next != nil {
+		b.sampled = &now
+		limits, credits = next.Consumption.RateLimits, next.Consumption.Credits
+		if delta != nil && (delta.InputTokens != 0 || delta.OutputTokens != 0) && next.Consumption.ServiceTier != nil {
+			b.ServiceTier = next.Consumption.ServiceTier
+		}
+	}
+	var err error
+	b.snapshot, err = newestUsageEvidence(b.snapshot, limits, b.FromMs, func(value *core.UsageRateLimits) uint64 { return value.ObservedAtMs }, validUsageLimits)
+	if err != nil {
+		return err
+	}
+	b.credits, err = newestUsageEvidence(b.credits, credits, b.FromMs, func(value *core.UsageCredits) uint64 { return value.ObservedAtMs }, validUsageCredits)
+	return err
+}
+
+func newestUsageEvidence[T any](raw []byte, next *T, from uint64, observed func(*T) uint64, valid func(*T) bool) ([]byte, error) {
+	var held *T
+	if raw != nil {
+		held = new(T)
+		if err := decodeUsageJSON(raw, held); err != nil || !valid(held) {
+			return nil, errUsageEvidence
+		}
+	}
+	if next != nil && observed(next) >= from && (held == nil || observed(next) >= observed(held)) {
+		held = next
+	}
+	return encodeUsageValue(held)
+}
+
+func coverUsageSampleInterval(r records, id core.IdentityID, from, through uint64) error {
+	for cursor := from; cursor < through; {
+		end := min((cursor/usageFineWidth+1)*usageFineWidth, through)
+		for _, rollup := range []bool{false, true} {
+			bucket, err := readUsageWriteBucket(r, id, cursor, rollup)
+			if err != nil {
+				return err
+			}
+			bucket.CoveredMs += end - cursor
+			if err := writeUsageBucket(r, id, bucket, rollup); err != nil {
+				return err
+			}
+		}
+		cursor = end
+	}
+	return nil
+}
+
+func writeUsageBucket(r records, id core.IdentityID, bucket storedUsageBucket, rollup bool) error {
+	table, snapshot, width := "consumption_buckets", "latest", uint64(usageFineWidth)
+	var columns, marks, accountUpdates string
+	if rollup {
+		table, snapshot, width = "consumption_tier5m", "limits", usageRollupWidth
+		columns, marks = ",credits,service_tier", ",?,?"
+		accountUpdates = ",credits=excluded.credits,service_tier=excluded.service_tier"
+	}
+	if !validUsageTokens(bucket.UsageTokens) || bucket.CoveredMs > width ||
+		!validCacheWrite(bucket.CacheWriteTokens, bucket.InputTokens) ||
+		!validUsageModels(bucket.ByModel, bucket.UsageTokens) || !validUsageDrivers(bucket.ByDriver, bucket.UsageTokens) {
+		return errUsageEvidence
+	}
+	details, err := json.Marshal(usageDetails{CacheWriteTokens: bucket.CacheWriteTokens, ByModel: bucket.ByModel, ByDriver: bucket.ByDriver})
+	if err != nil {
+		return err
+	}
+	args := []any{id, bucket.FromMs, bucket.InputTokens, bucket.OutputTokens, bucket.CachedInputTokens, bucket.CoveredMs,
+		bucket.Complete, bucket.Gap, bucket.Discontinuous, bucket.sampled, nullableUsageJSON(bucket.snapshot), string(details)}
+	if rollup {
+		args = append(args, nullableUsageJSON(bucket.credits), bucket.ServiceTier)
+	}
+	_, err = r.exec(fmt.Sprintf(`INSERT INTO %s(identity_id,from_ms,input_tokens,output_tokens,cached_input_tokens,
+		covered_ms,complete,gap,discontinuous,sampled_at_ms,%s,details%s) VALUES(?,?,?,?,?,?,?,?,?,?,?,?%s)
+		ON CONFLICT(identity_id,from_ms) DO UPDATE SET input_tokens=excluded.input_tokens,
+		output_tokens=excluded.output_tokens,cached_input_tokens=excluded.cached_input_tokens,covered_ms=excluded.covered_ms,
+		complete=excluded.complete,gap=excluded.gap,discontinuous=excluded.discontinuous,sampled_at_ms=excluded.sampled_at_ms,
+		%s=excluded.%s,details=excluded.details%s`, table, snapshot, columns, marks, snapshot, snapshot, accountUpdates), args...)
+	return err
+}

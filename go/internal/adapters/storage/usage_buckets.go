@@ -15,9 +15,9 @@ type storedUsageBucket struct {
 }
 
 type usageDetails struct {
-	CacheWriteTokens *uint64            `json:"cacheWriteTokens"`
-	ByModel          []core.UsageModel  `json:"byModel"`
-	ByDriver         []core.UsageDriver `json:"byDriver"`
+	CacheWriteTokens *uint64            `json:"cacheWriteTokens,omitempty"`
+	ByModel          []core.UsageModel  `json:"byModel,omitempty"`
+	ByDriver         []core.UsageDriver `json:"byDriver,omitempty"`
 }
 
 func readUsageBuckets(r records, id core.IdentityID, from, through uint64, rollup bool) ([]storedUsageBucket, error) {

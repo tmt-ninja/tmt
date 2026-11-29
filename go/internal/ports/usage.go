@@ -12,3 +12,10 @@ type UsageStore interface {
 	RetiredWithRollup(context.Context, core.RetiredRollupQuery) (core.RetiredRollupPage, error)
 	WakeTurns(context.Context, core.WakeTurnQuery) (core.WakeTurnPage, error)
 }
+
+// RuntimeUsageStore fences provider collection without holding a transaction
+// during source or host reads.
+type RuntimeUsageStore interface {
+	ReadRuntimeUsageTarget(context.Context, core.IdentityID) (*core.RuntimeUsageTarget, error)
+	CommitRuntimeUsage(context.Context, core.RuntimeUsageObservation) (bool, error)
+}

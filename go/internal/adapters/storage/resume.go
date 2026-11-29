@@ -191,6 +191,15 @@ func (r bindingRows) attachSampledRateAccount(id core.IdentityID, driver core.Dr
 }
 
 func (r bindingRows) readResumePreferences(identity core.Identity) (*core.ResumeSnapshot, error) {
+	snapshot, err := r.readResumeSelection(identity)
+	if err != nil {
+		return nil, err
+	}
+	snapshot.Fence, err = r.resumeFence(snapshot)
+	return snapshot, err
+}
+
+func (r bindingRows) readResumeSelection(identity core.Identity) (*core.ResumeSnapshot, error) {
 	snapshot := &core.ResumeSnapshot{Identity: identity}
 	row := r.one(`SELECT preferred_harness, remembered_harness, runtime_mode, provider_session_id,
 		channel, driver_state_version, driver_state, stale_at_ms, resume_pending_at_ms
@@ -198,9 +207,7 @@ func (r bindingRows) readResumePreferences(identity core.Identity) (*core.Resume
 	if err := scanResumeSelection(snapshot, row); err != nil {
 		return nil, err
 	}
-	var err error
-	snapshot.Fence, err = r.resumeFence(snapshot)
-	return snapshot, err
+	return snapshot, nil
 }
 
 // Project SessionPreferences::launched without writing preferences. Channel

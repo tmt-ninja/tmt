@@ -70,6 +70,19 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     full-set walk also matches `TestInspectFootprintReadsAllNativeColabBackups`
     with more entries than the notes inspection budget.
 - [ ] GO1-11: Reply callbacks, provider capture and flow accounting.
+  - `ports.RuntimeUsageStore` reads the exact admitted runtime and commits a
+    normalized sample with its state, source, fine buckets and five-minute
+    rollup atomically. Native `storage/consumption_history.rs::record_sample`
+    and `commit_runtime_observation` map to
+    `TestRuntimeUsageSamplesMatchNativeBucketBytes` and
+    `TestRuntimeUsageRejectsDriftAndRollsBackAllSampleRows`. A private root
+    populated by the main-derived Rust library supplies the exact row bytes.
+    The sequence pins repeat, no-counter gap, coverage and epoch change.
+  - Provider usage collection and its consent checks remain open in the adapter.
+  - Provider transcript family collection and atomic family rows remain open.
+  - Prompt and final capture integration stays separate from the sample writer.
+  - `HookCaptureFollowUp` usage completion stays separate from the sample writer.
+  - Physical pruning of fine and rollup history stays under GO1-05.
   - Native `storage/capture_batches/tests.rs::rejected_turn_ends_distinguish_missing_starts_from_duplicates_interrupts_and_clock_rollback`
     and the continuation assertions in `binding/session/activity.rs` map to
     `TestPrepareHookCaptureFencesExactLaunchAndCommitsFinal` for duplicate,

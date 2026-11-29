@@ -32,6 +32,28 @@ const (
 	ConsumptionNotSampled ConsumptionCause = "not_sampled"
 )
 
+// RuntimeUsageTarget is stored evidence for one admitted sampler. Callers
+// verify the live endpoint and processes before collecting a reading.
+type RuntimeUsageTarget struct {
+	Binding Binding
+	Driver  DriverName
+	Mode    ResumeRuntimeMode
+	Session string
+	State   *ResumeDriverState
+	Locator *string
+	Fence   string
+}
+
+// RuntimeUsageObservation is an admitted sample. A nil Reading records a
+// sampled no-counter gap. A nil NextState preserves the remembered state.
+type RuntimeUsageObservation struct {
+	Expected     RuntimeUsageTarget
+	NextState    *ResumeDriverState
+	Reading      *ConsumptionReading
+	Locator      *string
+	ObservedAtMs uint64
+}
+
 type ConsumptionLatest struct {
 	Driver      DriverName         `json:"driver"`
 	Session     string             `json:"session"`
@@ -42,7 +64,7 @@ type ConsumptionReading struct {
 	UsageTokens
 	CacheWriteTokens *uint64          `json:"cacheWriteTokens,omitempty"`
 	ModelID          *string          `json:"modelId,omitempty"`
-	DeltaByModel     []UsageModel     `json:"deltaByModel,omitempty"`
+	DeltaByModel     []UsageModel     `json:"deltaByModel,omitzero"`
 	RateLimits       *UsageRateLimits `json:"rateLimits,omitempty"`
 	Credits          *UsageCredits    `json:"credits,omitempty"`
 	ServiceTier      *string          `json:"serviceTier,omitempty"`
