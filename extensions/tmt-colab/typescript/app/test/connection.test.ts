@@ -4,6 +4,7 @@ import { binary, concat, digest, encodeBinary, text } from '@tmt/colab-client';
 import type { TitleReadBudget } from '../src/transport.js';
 import type { Admission } from '../src/admission.js';
 import { Connection } from '../src/connection.js';
+import { recoveryDiagnostics } from '../src/recovery-diagnostics.js';
 import type { OwnState } from '../src/fold-protocol.js';
 import { SAVE_SOURCE_BYTES, SaveNotApplied, SaveTooLarge } from '../src/save.js';
 
@@ -144,7 +145,7 @@ it('opens only the work-bundle gate for a proven owner-only baseline', async () 
   connection.close();
   expect(connection.ownerOnlyWorkBundle).toBe(false);
 });
-async function open(rejectChain = false, budget?: TitleReadBudget) {
+async function open(rejectChain = false, budget?: TitleReadBudget, diagnostics = false) {
   calls.length = 0;
   projection.own = undefined;
   vi.stubGlobal('WebSocket', Socket);
@@ -175,6 +176,7 @@ async function open(rejectChain = false, budget?: TitleReadBudget) {
     undefined,
     false,
     budget,
+    diagnostics,
   );
   expect(Socket.current.url).toBe(admission.registration.syncUrl);
   Socket.current.receive({ ...scope, type: 'catchup', streams: [], more: false });
@@ -182,6 +184,34 @@ async function open(rejectChain = false, budget?: TitleReadBudget) {
   calls.length = 0;
   return { connection, socket: Socket.current, publish, failed };
 }
+it('records one client drop when the socket closes without a code', async () => {
+  const drop = vi.spyOn(recoveryDiagnostics, 'drop');
+  vi.stubGlobal('navigator', { onLine: false });
+  try {
+    const { connection } = await open(false, undefined, true);
+    connection.closeForRecovery('resync');
+    connection.closeForRecovery('resync');
+    expect(drop).toHaveBeenCalledExactlyOnceWith('client', 'offline');
+    expect(drop.mock.results[0]!.value.code).toBeUndefined();
+  } finally {
+    drop.mockRestore();
+  }
+});
+
+it('adds the observed numeric code to the same socket drop', async () => {
+  const drop = vi.spyOn(recoveryDiagnostics, 'drop');
+  vi.stubGlobal('navigator', { onLine: true });
+  try {
+    const { connection, socket } = await open(false, undefined, true);
+    socket.dispatchEvent(Object.assign(new Event('close'), { code: 1012 }));
+    connection.close(new Error('Sync disconnected'));
+    expect(drop).toHaveBeenCalledExactlyOnceWith('unknown', 'close-event');
+    expect(drop.mock.results[0]!.value.code).toBe(1012);
+  } finally {
+    drop.mockRestore();
+  }
+});
+
 function broadcast(chains = true) {
   return {
     ...scope,

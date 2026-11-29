@@ -214,6 +214,8 @@ Behavior: [channel contract](contracts/remote-channel-v1.md) and
 - **Extensions.** Only Remote's public CLI, browser SDK and `tmt-extension-objects`; no
   private Remote state.
 - **Colab.** Owner-installed at `/r/<prefix>/x/colab/`; see [Colab](#colab-extension).
+  Its tab reports bounded, redacted recovery observations to the local door.
+  Only the owner control socket exports the [diagnostic windows](contracts/remote-channel-v1.md#local-connection-diagnostics).
 - **State leaf.** `rust/crates/tmt-extension-state` is a library leaf consumed by Remote,
   Colab, Ops, adapters' config/hook consent and Digest history. It has no TMT or crypto
   dependency; Core and Colab's model cannot consume it.

@@ -2091,6 +2091,32 @@ the same static shell/pair bootstrap as Colab; content remains behind the existi
 mounted owner context and Colab admission. Cookie scope, pairing, session framing,
 forwarded-header filtering and CSP are unchanged.
 
+### Local connection diagnostics
+
+The running door keeps the last 50 Colab tunnel observations in memory. An established
+upgrade reports elapsed admission and upgrade times. A close reports the observed transport
+outcome, the first observed Close frame's side and numeric code when present, and ages of
+observed extension Ping and browser Pong frames. The observer never affects forwarding and
+never retains close reason text, application payloads, URLs, identifiers or credentials.
+
+The trusted Colab tab keeps up to 50 recent fixed-category drop and recovery observations.
+A dropped connection records one event. A local recovery close records the client side
+and its known category, including offline; a socket event alone leaves the initiating side
+unknown. The numeric code is present only when a CloseEvent supplied it. The door's
+Close-frame observation remains the source for which endpoint sent a frame first.
+Once a recovered view has had a chance to paint, the tab schedules one best-effort report
+in a later task. It reports the current window through a bounded JSON POST to `/r/<prefix>/x/-/diagnostics`
+on its own loopback origin. The door requires the exact Origin and a current owner-device
+session, accepts at most 8 KiB and 50 typed events, and replaces the previous tab report on
+success (204 with no body). Reporting does not extend the session’s idle lifetime. There is no
+HTTP read route, background cloud transfer or
+persistence. Unobserved causes stay unknown.
+
+`tmt remote diagnostics --since 30m --json` reads both windows through the owner-only control
+socket, with `{"op":"diagnostics","sinceMs":1800000}`. It returns `door` and `tab` arrays and
+the requested `sinceMs`, with only observations in that interval. The positive window is
+bounded to 24 hours. The export neither starts serve nor opens storage.
+
 ### Module descriptions and composed shell
 
 `-` is reserved and can never be an extension or mount name. The door handles

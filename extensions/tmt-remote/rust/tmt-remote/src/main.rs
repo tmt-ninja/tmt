@@ -92,6 +92,16 @@ const STATUS: CommandSpec = CommandSpec {
 Stopped status reports only the remembered port, which is not a live address.
 --machine adds the running owner's machine UUID. --machine and --objects each require --json. --budget shows the dated Firestore free-plan limits, not the project's real usage. --machine, --objects, --layers and --budget cannot be combined; an older running door may not support these optional projections.",
 };
+const DIAGNOSTICS: CommandSpec = CommandSpec {
+    name: "diagnostics",
+    summary: "Export recent local connection diagnostics",
+    examples: &[Example {
+        command: "tmt remote diagnostics --since 30m --json",
+        note: "Copy the door and last reported tab events from the past 30 minutes",
+    }],
+    outputs: OutputModes::HumanAndJson,
+    details: "Reads bounded diagnostic rings from the running local door. --since takes a positive number of seconds, minutes or hours up to 24h. Observations contain only event categories, close codes and timings.",
+};
 const PAIR: CommandSpec = CommandSpec {
     name: "pair",
     summary: "Authorize one device on the running remote",
@@ -204,6 +214,15 @@ fn grammar() -> Command {
         .subcommand(tmt_cli_style::command(&CommandSpec { name: "add", summary: "Remember a remote on this machine", examples: &[Example { command: "tmt remote add team '<remote-link>' --json", note: "Remember the remote as team" }], outputs: OutputModes::HumanAndJson, details: "Save the remote's public connection details under a name you choose. This does not sign in, grant page access or change the project." }).arg(Arg::new("name").required(true)).arg(Arg::new("url").required(true)))
         .subcommand(tmt_cli_style::command(&CommandSpec { name: "rm", summary: "Remove only a remote reference", examples: &[Example { command: "tmt remote rm test --json", note: "Keep deploy history and cloud resources" }], outputs: OutputModes::HumanAndJson, details: "Removing the default leaves it pointing to a removed remote until you change default-remote." }).arg(Arg::new("name").required(true)))
         .subcommand(tmt_cli_style::command(&LINK).arg(Arg::new("project").long("project").help("Project deployed from this machine")))
+        .subcommand(
+            tmt_cli_style::command(&DIAGNOSTICS).arg(
+                Arg::new("since")
+                    .long("since")
+                    .default_value("30m")
+                    .value_parser(diagnostics_window)
+                    .help("Time window, for example 30m"),
+            ),
+        )
         .subcommand(tmt_cli_style::command(&STOP))
         .subcommand(tmt_cli_style::command(&RESTART).arg(Arg::new("no-open").long("no-open").action(ArgAction::SetTrue).help("Keep browser opening suppressed")))
         .subcommand(
@@ -367,6 +386,18 @@ fn run(matches: &clap::ArgMatches) -> Result<(), RemoteError> {
             policy,
             expires,
         );
+    }
+    if name == "diagnostics" {
+        let since_ms = *arguments.get_one::<u64>("since").expect("default window");
+        let report = control::diagnostics(&discovery_root()?.join("remote"), since_ms)?;
+        let json_output = arguments.get_flag("json");
+        let mut output = tmt_cli_style::stream::stdout(json_output);
+        if json_output {
+            writeln!(output, "{report}")?;
+        } else {
+            writeln!(output, "{report:#}")?;
+        }
+        return Ok(());
     }
     if name == "status" {
         return status(
@@ -665,6 +696,22 @@ fn confirm_terminal(
             && tmt_remote::deploy_cli::confirmation_answer(&bytes[..count]));
     }
 }
+fn diagnostics_window(value: &str) -> Result<u64, &'static str> {
+    const ERROR: &str = "use a positive duration in s, m or h, up to 24h";
+    let (amount, factor) = value
+        .strip_suffix('s')
+        .map(|n| (n, 1_000))
+        .or_else(|| value.strip_suffix('m').map(|n| (n, 60_000)))
+        .or_else(|| value.strip_suffix('h').map(|n| (n, 3_600_000)))
+        .ok_or(ERROR)?;
+    amount
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(factor))
+        .filter(|ms| (1..=tmt_remote::diagnostics::MAX_WINDOW_MS).contains(ms))
+        .ok_or(ERROR)
+}
+
 fn discovery_root() -> Result<std::path::PathBuf, RemoteError> {
     CoreClient::discover()?
         .storage_root(&AtomicBool::new(false))

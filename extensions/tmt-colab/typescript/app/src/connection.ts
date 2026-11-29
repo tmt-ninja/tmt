@@ -26,6 +26,7 @@ import type { AdmittedUpdate, JsonValue, OwnRecord, Projection } from './fold-pr
 import type { PageView } from './transport.js';
 import { Frames } from './frames.js';
 import { SYNC_DISCONNECTED } from './connection-state.js';
+import { recoveryDiagnostics, type ClientDrop } from './recovery-diagnostics.js';
 import { hex } from './export.js';
 import {
   JoinedEnvelope,
@@ -177,6 +178,8 @@ export class Connection {
   #complete = false;
   #projection: PageView = { source: '', title: '' };
   #stopped = false;
+  #drop: ReturnType<typeof recoveryDiagnostics.drop> | undefined;
+  #intentionalClose = false;
   #ownPublications = new Set<{
     records: readonly OwnRecord[];
     resolve(): void;
@@ -222,6 +225,7 @@ export class Connection {
     /** Only the paired page owner enables archive-capable read catch-up. */
     reading = false,
     readonly readBudget?: TitleReadBudget,
+    readonly diagnostics = false,
   ) {
     this.attachmentObjects = new AttachmentObjectChannel(
       (request, deadline, progress) => this.objectRequest(request, deadline, progress),
@@ -287,7 +291,29 @@ export class Connection {
         )
         .finally(() => this.#queued--);
     };
-    socket.onerror = socket.onclose = () => this.close(new Error(SYNC_DISCONNECTED));
+    if (diagnostics) {
+      socket.addEventListener(
+        'close',
+        (event) => {
+          if (this.#intentionalClose) return;
+          const drop = (this.#drop ??=
+            globalThis.navigator?.onLine === false
+              ? recoveryDiagnostics.drop('client', 'offline')
+              : recoveryDiagnostics.drop('unknown', 'close-event'));
+          if (event.code >= 1000 && event.code < 5000) drop.code = event.code;
+        },
+        { once: true },
+      );
+    }
+    socket.onerror = () => {
+      if (diagnostics)
+        this.#drop ??=
+          globalThis.navigator?.onLine === false
+            ? recoveryDiagnostics.drop('client', 'offline')
+            : recoveryDiagnostics.drop('unknown', 'socket-error');
+      this.close(new Error(SYNC_DISCONNECTED));
+    };
+    socket.onclose = () => this.close(new Error(SYNC_DISCONNECTED));
   }
   get active() {
     return !this.#stopped;
@@ -931,8 +957,24 @@ export class Connection {
     this.close();
     await Promise.all([this.#tasks, closed]);
   }
-  close(error = new Error('Page closed')) {
+  closeForRecovery(category: ClientDrop, error?: Error) {
+    if (!this.#stopped) this.#recordClientDrop(category);
+    this.close(error);
+  }
+
+  #recordClientDrop(category: ClientDrop) {
+    if (this.diagnostics)
+      this.#drop ??= recoveryDiagnostics.drop(
+        'client',
+        globalThis.navigator?.onLine === false ? 'offline' : category,
+      );
+  }
+
+  close(error?: Error) {
     if (this.#stopped) return;
+    if (error) this.#recordClientDrop('connection-failure');
+    this.#intentionalClose = error === undefined && !this.#drop;
+    error ??= new Error('Page closed');
     this.#stopped = true;
     this.#objectFetch.abort();
     this.#frames.close();

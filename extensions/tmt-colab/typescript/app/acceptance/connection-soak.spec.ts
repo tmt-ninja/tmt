@@ -268,6 +268,15 @@ for (const beyondGrace of [false, true]) {
       });
       await readSendReceive(s, 'online positive control');
       expect(s.openedSockets()).toBeGreaterThan(0);
+      if (!beyondGrace) {
+        // This transport-side close reports a real numeric CloseEvent to the page.
+        const previous = s.openedSockets();
+        const closing = [...routes];
+        routes.clear();
+        await Promise.all(closing.map(({ page }) => page.close({ code: 1012 })));
+        await expect.poll(() => s.openedSockets()).toBeGreaterThan(previous);
+        await readSendReceive(s, 'server close');
+      }
       offline = true;
       await s.browser.context.setOffline(true);
       // As in page-save's lost-reply case, default close (1000) is transient, not an ended frame.
@@ -284,6 +293,42 @@ for (const beyondGrace of [false, true]) {
       await s.browser.context.setOffline(false);
       await readSendReceive(s, beyondGrace ? 'expired detached session' : 'offline recovery');
       expect(s.openedSockets()).toBeGreaterThan(1);
+      if (!beyondGrace) {
+        const diagnosticUrl = new URL('x/-/diagnostics', `${s.door.address}/`);
+        const noCookie = await fetch(diagnosticUrl, {
+          method: 'POST',
+          headers: { origin: diagnosticUrl.origin, 'content-type': 'application/json' },
+          body: '[]',
+        });
+        expect(noCookie.status).toBe(404);
+        const wrongOrigin = await s.browser.context.request.post(diagnosticUrl.href, {
+          headers: { origin: 'http://unrelated.invalid' },
+          data: [],
+        });
+        expect(wrongOrigin.status()).toBe(403);
+        const diagnostics = () =>
+          JSON.parse(
+            run(world, world.binaries.remote, ['diagnostics', '--since', '30m', '--json']),
+          );
+        await expect.poll(diagnostics, { timeout: 15_000 }).toMatchObject({
+          sinceMs: 1_800_000,
+          door: expect.arrayContaining([
+            expect.objectContaining({ event: 'closed', reason: expect.any(String) }),
+            expect.objectContaining({
+              event: 'opened',
+              authMs: expect.any(Number),
+              upgradeMs: expect.any(Number),
+            }),
+          ]),
+          tab: expect.arrayContaining([
+            expect.objectContaining({ event: 'drop', category: 'close-event', code: 1012 }),
+            expect.objectContaining({ event: 'drop', side: 'client', category: 'offline' }),
+            ...['reconnect', 'auth', 'sync', 'first-paint', 'attachments-ready'].map((phase) =>
+              expect.objectContaining({ event: 'phase', phase, elapsedMs: expect.any(Number) }),
+            ),
+          ]),
+        });
+      }
     });
   });
 }
