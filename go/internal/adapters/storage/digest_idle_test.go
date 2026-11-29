@@ -88,3 +88,52 @@ func TestDigestIdleBindingRequiresExactIdleAndNoOpenContinuation(t *testing.T) {
 		t.Fatalf("exact launch end did not confirm continuation: %v, %v", confirmed, err)
 	}
 }
+
+func TestDigestIdleBindingReadsNativeAgyAndPiActivity(t *testing.T) {
+	for _, driver := range []core.DriverName{"agy", "pi"} {
+		t.Run(string(driver), func(t *testing.T) {
+			parallelStorageFixture(t)
+			store := bindingFixture(t)
+			seedAdvisoryWakeActivity(t, store, "idle")
+			ctx := t.Context()
+			editResumeFixture(t, store, `UPDATE identity_session_preferences SET preferred_harness=?1,
+				remembered_harness=?1,driver_state=json_set(driver_state,'$.activity.turn',NULL) WHERE identity_id=?2`, driver, bindingOwnerID)
+			idle := func() *core.DigestLaunchFence {
+				t.Helper()
+				fence, err := store.DigestIdleBinding(ctx, bindingOwnerID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return fence
+			}
+			before := roomFixtureCursor(t, store)
+			if fence := idle(); fence == nil || fence.Driver != driver || fence.ProviderSession != "captured-session" ||
+				fence.Expected.Session.Runtime == nil || fence.Expected.Session.Runtime.PID != 120 ||
+				roomFixtureCursor(t, store) != before {
+				t.Fatalf("exact %s idle fence = %+v", driver, fence)
+			}
+			editResumeFixture(t, store, "UPDATE bindings SET observed_provider_session_id='another-session' WHERE identity_id=?", bindingOwnerID)
+			if fence := idle(); fence != nil {
+				t.Fatalf("different provider session inherited idle: %+v", fence)
+			}
+			editResumeFixture(t, store, "UPDATE bindings SET observed_provider_session_id='captured-session',runtime_start_identity='reused-pid' WHERE identity_id=?", bindingOwnerID)
+			if fence := idle(); fence != nil {
+				t.Fatalf("same PID with different start inherited idle: %+v", fence)
+			}
+			editResumeFixture(t, store, "UPDATE bindings SET runtime_start_identity='runtime-start' WHERE identity_id=?", bindingOwnerID)
+			editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state_version=4 WHERE identity_id=?", bindingOwnerID)
+			if fence := idle(); fence != nil {
+				t.Fatalf("version-four state missing required counters inherited idle: %+v", fence)
+			}
+			editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state_version=7 WHERE identity_id=?", bindingOwnerID)
+			if fence := idle(); fence != nil {
+				t.Fatalf("unreadable future version inherited idle: %+v", fence)
+			}
+			editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state_version=3,
+				driver_state=json_set(driver_state,'$.activity.state','working') WHERE identity_id=?`, bindingOwnerID)
+			if fence := idle(); fence != nil {
+				t.Fatalf("working activity was admitted as idle: %+v", fence)
+			}
+		})
+	}
+}

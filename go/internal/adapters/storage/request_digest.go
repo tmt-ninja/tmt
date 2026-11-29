@@ -135,6 +135,11 @@ func digestRecipientEvidence(r records, id core.IdentityID) (digestRecipient, er
 	if err != nil {
 		return recipient, err
 	}
+	if raw != nil && recipient.driver != nil && (*recipient.driver == "agy" || *recipient.driver == "pi") {
+		if recipient.stateVersion == nil || readDriverState(&core.ResumeDriverState{Version: *recipient.stateVersion, JSON: string(raw)}) == nil {
+			return recipient, nil
+		}
+	}
 	if raw != nil && json.Unmarshal(raw, &recipient.state) != nil {
 		recipient.state = digestRecipientState{}
 	}

@@ -131,7 +131,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [ ] GO1-19: Reply and timeout notice production.
 - [x] GO1-20: Selected Digest checklist snapshot and summary-only counts after settlement.
 - [x] GO1-21: Observe future schema versions through an existing API session.
-- [ ] GO1-22: Decode authoritative Digest idle activity for Agy and Pi.
+- [x] GO1-22: Decode authoritative Digest idle activity for Agy and Pi.
+  - Native `digest.rs::idle_entry` reads the first-party driver's persisted
+    activity matched to the exact provider session and process incarnation.
+    Native `drivers/agy.rs` and `drivers/pi.rs` both use the shared
+    `runtime/driver_state.rs::state_activity` decoder.
+    `TestDigestIdleBindingReadsNativeAgyAndPiActivity` pins exact idle, session
+    drift, process reuse, invalid or future state and Working activity.
 - [x] GO1-23: Preserve the retained thread-root frame when a request is sent now.
   - Native `storage/room/tests.rs::a_roster_post_reaches_only_the_addressed_members`
     maps to Go `TestSendNowProjectsExactRetainedThreadRoot` for the stored root

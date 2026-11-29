@@ -45,9 +45,16 @@ func (s *Storage) DigestIdleBinding(ctx context.Context, id core.IdentityID) (*c
 }
 
 func (d digestRecipient) supportsDigestIdle() bool {
-	// NOT PORTED (#6938, GO1-22): Agy and Pi use driver-owned activity decoding.
-	return d.driver != nil && (*d.driver == core.DriverClaude || *d.driver == core.DriverCodex) &&
-		d.stateVersion != nil && *d.stateVersion >= 3 && *d.stateVersion <= 6
+	if d.driver == nil || d.stateVersion == nil || *d.stateVersion < 3 || *d.stateVersion > 6 {
+		return false
+	}
+	// These native lifecycle drivers share the persisted activity document.
+	switch *d.driver {
+	case core.DriverClaude, core.DriverCodex, "agy", "pi":
+		return true
+	default:
+		return false
+	}
 }
 
 func endDigestContinuation(r records, id core.IdentityID, nowMs uint64) error {
