@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -75,13 +76,17 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 	}
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	runner := process.Runner{}
-	var driver ports.Driver
 	switch binding.Server.Host {
 	case "tmux":
-		var failure *output.Failure
-		driver, failure = app.liveDriver(ctx, *recipient, *binding, pane)
-		if failure != nil {
-			return sendNowUntyped(id, failure.Code)
+		if app.caller.probe == nil {
+			return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
+		}
+		probe, err := app.caller.probe(ctx, pane)
+		if state, _ := core.EvaluateBinding(*recipient, binding, probe); err != nil || state != core.BindingActive {
+			return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
+		}
+		if binding.Session.PlainProgram != nil {
+			return sendNowUntyped(id, "RECIPIENT_NOT_AGENT")
 		}
 	case "pty":
 		if code := sendNowMemberRefusal(ctx, root, *recipient, *binding); code != "" {
@@ -134,17 +139,22 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 
 	sendCtx, cancel := context.WithTimeout(ctx, 8*time.Second+delay)
 	defer cancel()
-	var delivered ports.DeliveryOutcome
-	switch binding.Server.Host {
-	case "tmux":
-		delivered, err = app.live.deliverLiveInput(sendCtx, root,
-			delivery.PasteTarget{Pane: pane, Binding: binding, Identity: *recipient},
-			ports.DeliveryInput{Text: frame, BeforeSubmit: delay, Submit: driver.SubmitPlan(frame)}, driver,
-		)
-	case "pty":
-		delivered, err = pty.DeliverMember(sendCtx, root, *recipient, *binding, delivery.PaneInputText(frame), delay)
-	default:
-		delivered, err = sendNowExternalInput(sendCtx, root, runner, *recipient, *binding, delivery.PaneInputText(frame), delay)
+	target := delivery.PasteTarget{Pane: pane, Binding: binding, Identity: *recipient}
+	delivered, handled, err := app.sendNowChannel(sendCtx, root, runner, target, frame)
+	if !handled {
+		switch binding.Server.Host {
+		case "tmux":
+			driver, failure := app.liveDriver(sendCtx, *recipient, *binding, pane)
+			if failure != nil {
+				return sendNowUntyped(id, failure.Code)
+			}
+			delivered, err = app.live.deliver(sendCtx, root, target,
+				ports.DeliveryInput{Text: frame, BeforeSubmit: delay, Submit: driver.SubmitPlan(frame)})
+		case "pty":
+			delivered, err = pty.DeliverMember(sendCtx, root, *recipient, *binding, delivery.PaneInputText(frame), delay)
+		default:
+			delivered, err = sendNowExternalInput(sendCtx, root, runner, *recipient, *binding, delivery.PaneInputText(frame), delay)
+		}
 	}
 	switch {
 	case delivered == ports.DeliveryDelivered && err == nil:
@@ -154,14 +164,78 @@ func (app application) sendNow(ctx context.Context, root home.Root, selected ide
 		if errors.Is(err, host.ErrExternalAwaitingApproval) {
 			return sendNowUntyped(id, "DELIVERY_AWAITING_APPROVAL")
 		}
-		if errors.Is(err, delivery.ErrChannelEvidence) || errors.Is(err, errCodexChannelDelivery) {
-			// NOT PORTED (CLI-02): Wake delivery through the remaining provider channels.
+		if errors.Is(err, delivery.ErrChannelEvidence) {
 			return sendNowUntyped(id, "DELIVERY_CHANNEL_UNAVAILABLE")
 		}
 		return sendNowUntyped(id, "SEND_NOW_UNREACHABLE")
 	default:
 		outcome = core.WakeUncertain
 		return sendNowUntyped(id, "DELIVERY_UNCERTAIN")
+	}
+}
+
+func (app application) sendNowChannel(ctx context.Context, root home.Root, runner ports.Process,
+	target delivery.PasteTarget, text string,
+) (ports.DeliveryOutcome, bool, error) {
+	binding := target.Binding
+	enrollments, err := channel.InspectEnrollments(ctx, runner, root, string(binding.ID))
+	if err != nil || len(enrollments) > 1 {
+		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
+	}
+	if len(enrollments) == 0 {
+		return ports.DeliveryNotStarted, false, nil
+	}
+	provider := enrollments[0].Driver
+	if binding.Server.Host == "tmux" {
+		return app.live.sendNowTmuxChannel(ctx, root, target, provider, text)
+	}
+	if binding.Server.Host == "pty" {
+		// NOT PORTED (CLI-02): Match the exact authenticated member observation for the selected channel.
+		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
+	}
+	probe := sendNowExternalProbe(ctx, root, runner, *binding)
+	switch provider {
+	case "claude":
+		result := channel.SendClaude(ctx, runner, channel.ClaudeDelivery{
+			Root: root, Identity: target.Identity, Binding: *binding, Probe: probe, Content: text,
+		})
+		return sendNowChannelOutcome(result.Outcome)
+	case "codex":
+		result := channel.SendCodex(ctx, runner, channel.CodexDelivery{
+			Root: root, Identity: target.Identity, Binding: *binding, Probe: probe, Content: text, Build: Version,
+		})
+		return sendNowChannelOutcome(result.Outcome)
+	default:
+		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
+	}
+}
+
+func (host liveTalkHost) sendNowTmuxChannel(ctx context.Context, root home.Root, target delivery.PasteTarget,
+	provider, text string,
+) (ports.DeliveryOutcome, bool, error) {
+	var send func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	switch provider {
+	case "claude":
+		send = host.claudeSend
+	case "codex":
+		send = host.codexSend
+	}
+	if send == nil {
+		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
+	}
+	return sendNowChannelOutcome(send(ctx, root, target, text).Outcome)
+}
+
+func sendNowChannelOutcome(outcome channel.SendOutcome) (ports.DeliveryOutcome, bool, error) {
+	switch outcome {
+	case channel.SendQueued:
+		return ports.DeliveryDelivered, true, nil
+	case channel.SendUnsupported:
+		return ports.DeliveryNotStarted, false, nil
+	case channel.SendUnacknowledged, channel.SendUncertain:
+		return ports.DeliveryUncertain, true, nil
+	default:
+		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
 	}
 }
 

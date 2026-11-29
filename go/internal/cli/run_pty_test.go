@@ -262,7 +262,7 @@ func readPrivatePTYEntry(t *testing.T, ctx context.Context, store ports.Store) b
 func verifyKeptPTYRelaunch(t *testing.T, ctx context.Context, root home.Root, store *storage.Storage, supervisor *exec.Cmd, old bindingEntry) bindingEntry {
 	t.Helper()
 	const message = "finish original foreground"
-	service, prepared := seedPrivatePTYRequest(t, ctx, store, old.identity.ID, message)
+	service, prepared := seedPrivateTerminalRequest(t, ctx, store, old.identity.ID, message)
 	frame := output.RequestFrame(message, "Sender", string(prepared.RequestID), string(prepared.Receipt), nil)
 	// The fake replies and exits only after reading a blank line beyond the
 	// frame footer. The fixture's trailing newline leaves that last blank line
@@ -295,7 +295,7 @@ func verifyKeptPTYRelaunch(t *testing.T, ctx context.Context, root home.Root, st
 	return fresh
 }
 
-func seedPrivatePTYRequest(t *testing.T, ctx context.Context, store *storage.Storage,
+func seedPrivateTerminalRequest(t *testing.T, ctx context.Context, store *storage.Storage,
 	recipient core.IdentityID, message string,
 ) (*storage.RequestService, core.PreparedRequest) {
 	t.Helper()
@@ -325,7 +325,7 @@ func verifyPTYSendNow(t *testing.T, ctx context.Context, store *storage.Storage,
 ) {
 	t.Helper()
 	const message = "private built-in wake!"
-	_, prepared := seedPrivatePTYRequest(t, ctx, store, identity.ID, message)
+	_, prepared := seedPrivateTerminalRequest(t, ctx, store, identity.ID, message)
 	request := prepared.RequestID
 	send := func() sendNowReport {
 		t.Helper()

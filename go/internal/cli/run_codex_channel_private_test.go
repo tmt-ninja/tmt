@@ -22,6 +22,12 @@ import (
 )
 
 func TestFreshCodexOptInGetsOneDurableChannelReply(t *testing.T) {
+	t.Run("talk", func(t *testing.T) { verifyPrivateCodexChannelReply(t, false) })
+	t.Run("send-now", func(t *testing.T) { verifyPrivateCodexChannelReply(t, true) })
+}
+
+func verifyPrivateCodexChannelReply(t *testing.T, sendNow bool) {
+	t.Helper()
 	world := t.TempDir()
 	bin := filepath.Join(world, "bin")
 	caseHome := filepath.Join(world, "home")
@@ -145,9 +151,32 @@ IFS= read -r keep
 		RequestID string
 		Response  string
 	}
-	got := command("talk", "Worker", "private café", "--urgent", "--timeout", "10s", "--json")
-	if err := json.Unmarshal(got, &response); err != nil || response.RequestID == "" || response.Response != "ack: private café" {
-		t.Fatalf("talk %q: %v", got, err)
+	message := "private café"
+	if sendNow {
+		message = "private café!"
+		service, prepared := seedPrivateTerminalRequest(t, ctx, store, seen.IdentityID, message)
+		got := command("send-now", string(prepared.RequestID), "--identity", "Sender", "--json")
+		var report sendNowReport
+		if err := json.Unmarshal(got, &report); err != nil ||
+			report != (sendNowReport{Status: "sent", RequestID: prepared.RequestID, State: "delivered"}) {
+			t.Fatalf("send-now %q: %v", got, err)
+		}
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			result, err := service.Result(ctx, prepared.RequestID)
+			if err != nil || result.Final == nil {
+				return false, err
+			}
+			response.RequestID, response.Response = string(prepared.RequestID), result.Final.Body
+			return true, nil
+		})
+		if response.Response != "ack: "+message {
+			t.Fatalf("send-now reply = %q", response.Response)
+		}
+	} else {
+		got := command("talk", "Worker", message, "--urgent", "--timeout", "10s", "--json")
+		if err := json.Unmarshal(got, &response); err != nil || response.RequestID == "" || response.Response != "ack: "+message {
+			t.Fatalf("talk %q: %v", got, err)
+		}
 	}
 	var retained struct{ RequestID, Response string }
 	if err := json.Unmarshal(command("result", response.RequestID, "--json"), &retained); err != nil ||
@@ -155,7 +184,7 @@ IFS= read -r keep
 		t.Fatalf("response was not retained: %v", err)
 	}
 	frame, err := os.ReadFile(filepath.Join(world, "queued"))
-	if err != nil || !strings.HasPrefix(string(frame), "private café\n\n") ||
+	if err != nil || !strings.HasPrefix(string(frame), message+"\n\n") ||
 		strings.Count(string(frame), flavor.Binary+" reply "+response.RequestID+" --receipt ") != 1 {
 		t.Fatalf("fake queue did not retain the one correlated request: %v", err)
 	}

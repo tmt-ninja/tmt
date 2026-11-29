@@ -120,17 +120,6 @@ func (host liveTalkHost) tryCodexChannel(ctx context.Context, root home.Root, ta
 	}
 }
 
-func (host liveTalkHost) deliverLiveInput(ctx context.Context, root home.Root, target delivery.PasteTarget,
-	input ports.DeliveryInput, driver ports.Driver,
-) (ports.DeliveryOutcome, error) {
-	if driver != nil && driver.Name() == "codex" {
-		if outcome, handled, err := host.tryCodexChannel(ctx, root, target, input.Text); handled {
-			return outcome, err
-		}
-	}
-	return host.deliver(ctx, root, target, input)
-}
-
 func (app application) liveDriver(ctx context.Context, recipient core.Identity, binding core.Binding, pane ports.PaneRef) (ports.Driver, *output.Failure) {
 	return app.liveDriverForInput(ctx, recipient, binding, pane, false)
 }
