@@ -109,7 +109,7 @@ export function MockupBlock({
   const [availableWidth, setAvailableWidth] = useState(() => boundedWidth(width));
   useEffect(() => setStageWidth(boundedWidth(width)), [width]);
   useEffect(() => setAppearance(theme), [theme]);
-  const viewport = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const min = Number.isFinite(height) ? Math.max(0, Math.min(2000, height)) : 0;
   const [stageHeight, setStageHeight] = useState(min);
@@ -123,7 +123,7 @@ export function MockupBlock({
     return () => observer.disconnect();
   }, [min, stageWidth, unavailable]);
   useLayoutEffect(() => {
-    const node = viewport.current;
+    const node = host.current;
     if (!node) return;
     const update = () => setAvailableWidth(node.clientWidth);
     update();
@@ -142,7 +142,7 @@ export function MockupBlock({
   return (
     <div className="tmt-block-mockup-host">
       <UiTheme>
-        <section className="tmt-block-mockup" aria-label={`${system} mockup`}>
+        <section ref={host} className="tmt-block-mockup" aria-label={`${system} mockup`}>
           {collapsed && (
             <div className="tmt-block-mockup-bar">
               <button
@@ -292,8 +292,10 @@ export function MockupBlock({
           ) : (
             <div
               className="tmt-block-mockup-viewport"
-              ref={viewport}
-              style={{ height: stageHeight * scale }}
+              style={{
+                width: fillPreview ? stageWidth * scale : undefined,
+                height: stageHeight * scale,
+              }}
             >
               <DsScope
                 className="tmt-block-mockup-stage"
@@ -308,6 +310,7 @@ export function MockupBlock({
                   ref={content}
                   data-theme={appearance === 'viewer' ? undefined : appearance}
                   data-hug={min ? undefined : ''}
+                  style={{ minBlockSize: fillPreview ? min : undefined }}
                 >
                   {children}
                 </div>

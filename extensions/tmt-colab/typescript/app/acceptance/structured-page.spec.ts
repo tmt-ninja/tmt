@@ -393,7 +393,13 @@ for (const media of ['image', 'mockup'] as const) {
           images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'Phone crop' }],
         };
       } else {
-        props = { markup: '<p>Phone mockup</p>', preset: '390' };
+        props = {
+          markup:
+            '<style>body{margin:0;background:#eef0ed;color:#253429;font:16px system-ui}main{padding:24px}article{background:white;border-radius:12px;padding:16px;margin-top:12px}</style>' +
+            '<main><h2>Phone mockup</h2><article>Review release notes</article><article>Publish the checklist</article></main>',
+          preset: '390',
+          height: 390,
+        };
       }
       cli(['block', 'insert', created.pageId, '--type', media, '--props', JSON.stringify(props)]);
       await page.goto(new URL(created.path, door.origin).href);
@@ -410,9 +416,28 @@ for (const media of ['image', 'mockup'] as const) {
         await expect(image).toHaveCSS('width', '390px');
         await expect(image).toHaveCSS('height', '160px');
       } else {
-        const frame = stage.locator('.tmt-block-mockup-viewport iframe');
+        const viewport = stage.locator('.tmt-block-mockup-viewport');
+        const mockupStage = viewport.locator('.tmt-block-mockup-stage');
+        const frame = viewport.locator('iframe');
         await expect(frame.contentFrame().getByText('Phone mockup')).toBeVisible();
-        await expect.poll(async () => (await frame.boundingBox())!.width).toBe(390);
+        await expect(viewport.locator('.tmt-block-mockup-frame')).not.toHaveAttribute('aria-busy');
+        await expect
+          .poll(async () => {
+            const [rendered, box, clipped] = await Promise.all([
+              frame.boundingBox(),
+              mockupStage.boundingBox(),
+              viewport.boundingBox(),
+            ]);
+            return {
+              width: rendered?.width,
+              height: rendered?.height,
+              sameBox: JSON.stringify(rendered) === JSON.stringify(box),
+              noGutter: JSON.stringify(clipped) === JSON.stringify(box),
+            };
+          })
+          .toEqual({ width: 390, height: 390, sameBox: true, noGutter: true });
+        const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
+        expect((await frame.boundingBox())!.x).toBe(title.x);
         await stage.getByRole('button', { name: 'Open at full size', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
         await expect(dialog).toBeVisible();

@@ -778,6 +778,12 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   border: 0;
   background: #fff;
 }
+/* The authored floor belongs to the mounted preview's stage. The frame can still grow as its
+   content measures taller, so a taller stage never feeds back into the frame's minimum. */
+.tmt-block-mockup-frame[data-inline-preview],
+.tmt-block-mockup-frame[data-inline-preview] iframe {
+  min-block-size: inherit;
+}
 /* The cards drawn over a page (#4081): a wrapper that only scopes the page's painted scheme to them,
    not to the review and reading bands, which sit on the app's paper. */
 .page-cards {
