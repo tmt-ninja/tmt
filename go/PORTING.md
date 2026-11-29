@@ -665,6 +665,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     decode and refusal cases match. `TestTerminalStateAndResumeUseExactPrivateMember`
     pins the real paused-to-running transition, no effect on a wrong binding,
     repeatability and retained exit status on a private PTY.
+    The kept portion of `terminal.relaunch` now verifies the exact member
+    and uses capabilities, one relaunch control and the admission wait on
+    the same connection. `TestRelaunchTerminalRequiresExactKeptMemberAndKeepsKnownExit`
+    and `TestRelaunchTerminalWaitsForSuccessorBinding` map the native
+    `host/pty.rs::relaunch` refusal, shell start, launcher exit and committed
+    successor branches. Public registration and offline relaunch remain
+    gated on the workspace folder lookup and CLI-25/47 with
+    `__pty-serve` and `resume --host pty [--new] -- UUID`.
     Missing `terminal.open`, `terminal.list`, `terminal.close`,
     `terminal.relaunch`, `terminal.run`, `terminal.saved.list`,
     `terminal.saved.get`, `terminal.saved.move`, `terminal.saved.remove`,
