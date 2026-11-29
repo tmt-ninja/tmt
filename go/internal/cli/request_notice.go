@@ -96,7 +96,7 @@ func (app application) notifyClaimedHint(ctx context.Context, root home.Root, hi
 	}
 	var person bool
 	if hint.Kind == core.HintReply {
-		person, err = app.noticeFromPerson(work, hint.RecipientID)
+		person, err = app.identityIsPerson(work, hint.RecipientID)
 		if err != nil {
 			return settleNoticeHint(work, notices, *hint, core.WakeUnavailable)
 		}
@@ -152,7 +152,7 @@ func settleNoticeHint(ctx context.Context, notices ports.RequestNoticeService, h
 	return string(state)
 }
 
-func (app application) noticeFromPerson(ctx context.Context, id *core.IdentityID) (bool, error) {
+func (app application) identityIsPerson(ctx context.Context, id *core.IdentityID) (bool, error) {
 	if id == nil {
 		return false, nil
 	}
@@ -227,7 +227,7 @@ func (app application) pasteNotice(ctx context.Context, root home.Root, target d
 	if !app.noticeTargetMatches(ctx, target) {
 		return core.WakeUnavailable
 	}
-	submit, failure := app.liveSubmitPlan(ctx, target.Identity, *target.Binding, target.Pane, text)
+	submit, failure := app.liveSubmitPlan(ctx, target.Identity, *target.Binding, target.Pane, text, false)
 	if failure != nil {
 		return core.WakeUnavailable
 	}

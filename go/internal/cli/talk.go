@@ -23,26 +23,27 @@ import (
 )
 
 type talkPlan struct {
-	root       home.Root
-	target     string
-	message    string
-	room       *string
-	sender     *string
-	detach     bool
-	delay      time.Duration
-	timeout    time.Duration
-	poll       time.Duration
-	pasteDelay time.Duration
-	retention  uint64
-	digestKind core.DigestKind
-	urgent     bool
+	root        home.Root
+	target      string
+	message     string
+	room        *string
+	sender      *string
+	detach      bool
+	passthrough bool
+	delay       time.Duration
+	timeout     time.Duration
+	poll        time.Duration
+	pasteDelay  time.Duration
+	retention   uint64
+	digestKind  core.DigestKind
+	urgent      bool
 }
 
 func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 	plan := talkPlan{
 		root:   root,
 		target: inv.operands[0], message: inv.operands[1], detach: inv.has("detach"), urgent: inv.has("urgent"),
-		digestKind: core.DigestKind(inv.options["kind"]),
+		digestKind: core.DigestKind(inv.options["kind"]), passthrough: inv.has("passthrough"),
 	}
 	if sender, present := inv.options["identity"]; present {
 		plan.sender = &sender
@@ -50,11 +51,9 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 	if room, present := inv.options["room"]; present {
 		plan.room = &room
 	}
-	for _, option := range []string{"remote", "passthrough"} {
-		if inv.has(option) {
-			// NOT PORTED (CLI-15, CLI-17, CLI-18): Remote name pinning and delivery, and passthrough.
-			return plan, &output.Failure{Code: "NOT_PORTED", Message: fmt.Sprintf("Talk option '--%s' is not yet ported.", option), Status: 2}
-		}
+	if inv.has("remote") {
+		// NOT PORTED (CLI-15, CLI-18): Remote name pinning and delivery.
+		return plan, &output.Failure{Code: "NOT_PORTED", Message: "Talk option '--remote' is not yet ported.", Status: 2}
 	}
 
 	if inv.has("timeout") {
@@ -136,6 +135,7 @@ type talkReport struct {
 	Status              string                 `json:"status"`
 	RequestID           core.RequestID         `json:"requestId"`
 	Target              string                 `json:"target"`
+	Mode                string                 `json:"mode,omitempty"`
 	Identity            *output.TargetIdentity `json:"identity"`
 	Pane                string                 `json:"pane,omitempty"`
 	RecipientIdentityID core.IdentityID        `json:"recipientIdentityId,omitempty"`
@@ -175,6 +175,8 @@ func (r talkReport) Human(w io.Writer) error {
 	switch {
 	case r.Pane != "" && r.Response != nil:
 		message = fmt.Sprintf("Completed request %s for %s (%s)", r.RequestID, target, r.Pane)
+	case r.Mode == "passthrough":
+		message = fmt.Sprintf("Typed %s into %s's pane as written", r.RequestID, target)
 	case r.Pane != "":
 		message = fmt.Sprintf("Sent request %s to %s (%s)", r.RequestID, target, r.Pane)
 	case r.Response != nil:
@@ -290,7 +292,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 
 	var pane directTalkPane
 	if directPane {
-		pane, failure = app.resolveDirectTalkPane(ctx, plan.target, room == nil)
+		pane, failure = app.resolveDirectTalkPane(ctx, plan.target, room == nil && !plan.passthrough)
 		if failure != nil {
 			return failure
 		}
@@ -327,6 +329,9 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		DeliveryPolicy: &core.RequestDeliveryPolicy{
 			Urgent: plan.urgent, Kind: kind, Automatic: true, Mode: core.RequestDeliveryRequest,
 		},
+	}
+	if plan.passthrough {
+		return app.talkPassthrough(ctx, plan, recipient, binding, pane, req)
 	}
 	if recipient == nil {
 		endpoint := core.RequestEndpoint{Server: pane.snapshot.Server, PaneID: pane.snapshot.Pane.PaneID, PanePID: pane.snapshot.Process.PID}

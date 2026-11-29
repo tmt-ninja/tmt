@@ -196,7 +196,7 @@ func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 func TestLiveInputDoesNotDowngradeAnUnverifiedManagedRuntime(t *testing.T) {
 	app := application{}
 	binding := core.Binding{Session: core.BindingSessionState{RuntimeState: "unknown"}}
-	if keys, failure := app.liveSubmitPlan(t.Context(), core.Identity{}, binding, ports.PaneRef{}, "body"); keys != nil || failure != nil {
+	if keys, failure := app.liveSubmitPlan(t.Context(), core.Identity{}, binding, ports.PaneRef{}, "body", false); keys != nil || failure != nil {
 		t.Fatalf("unobserved native host input = %+v, %v", keys, failure)
 	}
 	for _, session := range []core.BindingSessionState{
@@ -206,7 +206,7 @@ func TestLiveInputDoesNotDowngradeAnUnverifiedManagedRuntime(t *testing.T) {
 		{RuntimeState: "ended"},
 	} {
 		binding.Session = session
-		if _, failure := app.liveSubmitPlan(t.Context(), core.Identity{}, binding, ports.PaneRef{}, "body"); failure == nil {
+		if _, failure := app.liveSubmitPlan(t.Context(), core.Identity{}, binding, ports.PaneRef{}, "body", false); failure == nil {
 			t.Fatalf("unverified managed target granted host input: %+v", session)
 		}
 	}

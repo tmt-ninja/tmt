@@ -132,6 +132,10 @@ func (host liveTalkHost) deliverLiveInput(ctx context.Context, root home.Root, t
 }
 
 func (app application) liveDriver(ctx context.Context, recipient core.Identity, binding core.Binding, pane ports.PaneRef) (ports.Driver, *output.Failure) {
+	return app.liveDriverForInput(ctx, recipient, binding, pane, false)
+}
+
+func (app application) liveDriverForInput(ctx context.Context, recipient core.Identity, binding core.Binding, pane ports.PaneRef, passthrough bool) (ports.Driver, *output.Failure) {
 	unready := &output.Failure{
 		Code: "DELIVERY_PREPARATION_FAILED", Message: "Recipient readiness could not be verified; the request was not delivered live.", Status: 1,
 	}
@@ -157,10 +161,11 @@ func (app application) liveDriver(ctx context.Context, recipient core.Identity, 
 	if err != nil || screen.Pane != pane {
 		return nil, unready
 	}
-	switch driver.Classify(screen) {
-	case ports.DriverIdle:
+	stateAfterCapture := driver.Classify(screen)
+	switch {
+	case stateAfterCapture == ports.DriverIdle || passthrough && stateAfterCapture == ports.DriverBusy:
 		return driver, nil
-	case ports.DriverPrompt:
+	case stateAfterCapture == ports.DriverPrompt:
 		return nil, &output.Failure{Code: "DELIVERY_AWAITING_APPROVAL", Message: "The recipient is waiting on an approval prompt. No message was delivered live.", Status: 1}
 	default:
 		return nil, unready
@@ -169,12 +174,12 @@ func (app application) liveDriver(ctx context.Context, recipient core.Identity, 
 
 // A named pane without any managed runtime evidence uses native host input.
 // GuardedPaste still re-proves its binding and excludes channel enrollment.
-func (app application) liveSubmitPlan(ctx context.Context, recipient core.Identity, binding core.Binding, pane ports.PaneRef, text string) ([]ports.KeyStep, *output.Failure) {
+func (app application) liveSubmitPlan(ctx context.Context, recipient core.Identity, binding core.Binding, pane ports.PaneRef, text string, passthrough bool) ([]ports.KeyStep, *output.Failure) {
 	session := binding.Session
 	if session.RuntimeState == "unknown" && session.Runtime == nil && session.LaunchOwner == nil && session.PlainProgram == nil {
 		return nil, nil
 	}
-	driver, failure := app.liveDriver(ctx, recipient, binding, pane)
+	driver, failure := app.liveDriverForInput(ctx, recipient, binding, pane, passthrough)
 	if failure != nil {
 		return nil, failure
 	}
@@ -285,7 +290,13 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 		return failure
 	}
 	query := core.ReleasedWakeQuery{RequestID: prepared.RequestID, RecipientID: target.Identity.ID}
-	claim, err := app.requests.ClaimReleasedWake(ctx, query)
+	var claim core.ReleasedWakeClaim
+	var err error
+	if plan.passthrough {
+		claim, err = app.requests.(ports.PassthroughWaker).ClaimPassthroughWake(ctx, query.RequestID, query.RecipientID)
+	} else {
+		claim, err = app.requests.ClaimReleasedWake(ctx, query)
+	}
 	if err != nil {
 		return talkFailure(err)
 	}
@@ -343,7 +354,10 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 	if failure := talkObserverState(ctx, plan, *report, deadline); failure != nil {
 		return ports.DeliveryNotStarted, failure
 	}
-	frame := output.RequestFrame(payload.Message, sender, string(prepared.RequestID), string(prepared.Receipt), nil)
+	frame := payload.Message
+	if !plan.passthrough {
+		frame = output.RequestFrame(payload.Message, sender, string(prepared.RequestID), string(prepared.Receipt), nil)
+	}
 	return app.sendTalkFrame(ctx, plan, target, report, frame, deadline)
 }
 
@@ -372,7 +386,7 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if !handled {
 		input := ports.DeliveryInput{Text: frame, BeforeSubmit: plan.pasteDelay}
 		if target.Binding != nil {
-			submit, failure := app.liveSubmitPlan(ctx, target.Identity, *target.Binding, target.Pane, frame)
+			submit, failure := app.liveSubmitPlan(ctx, target.Identity, *target.Binding, target.Pane, frame, plan.passthrough)
 			if failure != nil {
 				return ports.DeliveryNotStarted, report.observerFailure(failure.Code, failure.Message, failure.Status)
 			}
@@ -418,7 +432,7 @@ func (app application) afterTalkInput(ctx context.Context, plan talkPlan, prepar
 		return failure
 	}
 	report.Status = "sent"
-	if plan.detach {
+	if plan.detach || plan.passthrough {
 		return report
 	}
 	return app.observeTalk(ctx, plan, prepared, report, deadline)
