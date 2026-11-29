@@ -1,0 +1,87 @@
+package codex
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestCodexLifecycleHookDecodesNativeTransitions(t *testing.T) {
+	for _, test := range []struct {
+		source string
+		want   HookTransition
+	}{
+		{"startup", HookStarted}, {"resume", HookResumed}, {"clear", HookCleared}, {"compact", HookCompacted},
+		{"fork", HookForked}, {"future-source", ""}, {"Fork", ""}, {"", ""},
+	} {
+		input := fmt.Appendf(nil, `{"hook_event_name":"SessionStart","source":%q,"session_id":"0199a213-81c0-7800-8aa1-bbab2a035a54","model":"gpt-5.4"}`, test.source)
+		got, ok := DecodeLifecycleHook(input)
+		if ok != (test.want != "") || ok && (got.Transition != test.want ||
+			got.Session != "0199a213-81c0-7800-8aa1-bbab2a035a54" || got.Model == nil || *got.Model != "gpt-5.4") {
+			t.Errorf("source %q: %+v, %t", test.source, got, ok)
+		}
+	}
+	ended, ok := DecodeLifecycleHook([]byte(`{"hook_event_name":"SessionEnd","session_id":"opaque session","reason":"other"}`))
+	if !ok || ended.Transition != HookEnded || ended.Session != "opaque session" {
+		t.Fatalf("SessionEnd = %+v, %t", ended, ok)
+	}
+	for _, input := range []string{
+		`{"hook_event_name":"SessionStart","session_id":"session"}`,
+		`{"hook_event_name":"SessionEnd","session_id":" "}`,
+		`{"hook_event_name":"SessionEnd","session_id":"s\n"}`,
+		`{"hook_event_name":"SessionEnd","session_id":"s","model":123}`,
+		`{"hook_event_name":"UserPromptSubmit","session_id":"s"}`,
+		strings.Repeat(" ", hookInputLimit+1),
+	} {
+		if _, ok := DecodeLifecycleHook([]byte(input)); ok {
+			t.Error("accepted an invalid lifecycle payload")
+		}
+	}
+}
+
+func TestCodexActivityHookRequiresTurnCorrelation(t *testing.T) {
+	for _, test := range []struct {
+		event, extra string
+		want         HookActivity
+		model        string
+	}{
+		{"UserPromptSubmit", `,"turn_id":"turn","model":"gpt-5.4"`, HookTurnStarted, "gpt-5.4"},
+		{"UserPromptSubmit", `,"turn_id":"turn","model":"gpt-5.4","agent_type":null`, HookTurnStarted, ""},
+		{"Stop", `,"turn_id":"turn","model":42`, HookTurnEnded, ""},
+		{"Stop", `,"turn_id":"turn","stop_hook_active":true`, HookContinuationEnded, ""},
+		{"Stop", `,"turn_id":"turn","stop_hook_active":null`, 0, ""},
+		{"Stop", "", 0, ""},
+		{"Interrupt", `,"turn_id":"turn","model":"--option"`, HookTurnEnded, ""},
+		{"Interrupt", `,"turn_id":"turn","agent_id":null`, 0, ""},
+		{"Interrupt", `,"turn_id":"turn","agent_type":"reviewer"`, 0, ""},
+		{"Interrupt", "", 0, ""},
+		{"SubagentStop", `,"turn_id":"turn"`, 0, ""},
+		{"Notification", `,"turn_id":"turn","notification_type":"permission_prompt"`, 0, ""},
+	} {
+		input := fmt.Appendf(nil, `{"hook_event_name":%q,"session_id":"opaque"%s}`, test.event, test.extra)
+		got, ok := DecodeActivityHook(input)
+		if ok != (test.want != 0) || ok && (got.Kind != test.want || got.Turn != "turn" || got.Session != "opaque" || got.Model != test.model) {
+			t.Errorf("%s%s: %+v, %t", test.event, test.extra, got, ok)
+		}
+	}
+}
+
+func TestCodexDigestHookAcceptsOnlyUncontinuedStopWithTurn(t *testing.T) {
+	for _, test := range []struct {
+		event, fields string
+		want          string
+	}{
+		{"Stop", `,"stop_hook_active":false,"turn_id":"turn"`, "opaque"},
+		{"Stop", `,"stop_hook_active":true,"turn_id":"turn"`, ""},
+		{"Stop", `,"turn_id":"turn"`, ""},
+		{"Stop", `,"stop_hook_active":false`, ""},
+		{"Stop", `,"stop_hook_active":false,"turn_id":""`, ""},
+		{"Interrupt", `,"stop_hook_active":false,"turn_id":"turn"`, ""},
+		{"SubagentStop", `,"stop_hook_active":false,"turn_id":"turn"`, ""},
+	} {
+		input := fmt.Appendf(nil, `{"hook_event_name":%q,"session_id":"opaque"%s}`, test.event, test.fields)
+		if got := DigestHookSession(input); got != test.want {
+			t.Errorf("%s%s: session=%q, want %q", test.event, test.fields, got, test.want)
+		}
+	}
+}
