@@ -196,3 +196,89 @@ for (const width of [1440, 390])
             });
           }
         });
+
+for (const [width, theme, painted] of [
+  [1440, 'light', 'dark'],
+  [1440, 'dark', 'light'],
+  [1512, 'light', 'dark'],
+  [1512, 'dark', 'light'],
+  [390, 'light', 'dark'],
+] as const) {
+  test(`HTML outline follows a ${painted} page in the ${theme} app at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
+    await page.goto('/');
+    await page.mouse.move(width / 2, 450);
+    await run(page, 'mount', { layout: 'column' });
+    const paper = pages[painted].backdrop;
+    const ink = rgb(tokens.browser.color.text[painted]);
+    await run(
+      page,
+      'authored',
+      `<style>body { background: ${paper}; color: ${ink}; }</style>
+       <h2>Overview</h2><p style="min-height:240px">Review the release checklist.</p>
+       <h2>Decisions</h2><p style="min-height:240px">Pick the launch layout.</p>
+       <h2>Next steps</h2><p style="min-height:240px">Publish the release notes.</p>`,
+    );
+
+    const frame = page.frameLocator('#ask-page-fixture iframe');
+    await expect(frame.locator('body')).toHaveCSS('background-color', rgb(paper));
+    const outline = page.locator('.html-outline .page-outline');
+    const sheet = rgb(tokens.browser.surface.sheet[painted]);
+    const rule = rgb(tokens.browser.surface.rule[painted]);
+    const shell = page.locator('#ask-page-fixture .tmt-ui-shell');
+    await expect(shell).toHaveCSS('background-color', rgb(tokens.browser.surface.paper[theme]));
+
+    const capture = async (state: string) => {
+      const dir = process.env.COLAB_CONTRAST_CAPTURE_DIR;
+      if (!dir) return;
+      mkdirSync(dir, { recursive: true });
+      await page.screenshot({
+        path: `${dir}/outline-${theme}-app-${painted}-page-${width}-${state}.png`,
+      });
+    };
+    if (width === 390) {
+      const row = outline.locator('.page-outline-toggle');
+      await expect(row).toBeVisible();
+      await capture('row');
+      await expect(outline).toHaveCSS('background-color', sheet);
+      await expect(outline).toHaveCSS('border-top-color', rule);
+      await expect(row).toHaveCSS('color', ink);
+    } else if (width === 1440) {
+      // The collapsed rail reserves 80 px, so the HTML gutter here only fits a compact toggle.
+      const toggle = outline.locator('.page-outline-toggle');
+      const panel = outline.locator('.page-outline-list');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await capture('compact');
+      await toggle.click();
+      await expect(panel.getByRole('button', { name: 'Decisions', exact: true })).toBeVisible();
+      await capture('panel');
+      await expect(toggle).toHaveCSS('background-color', sheet);
+      await expect(toggle).toHaveCSS('color', ink);
+      await expect(panel).toHaveCSS('background-color', sheet);
+      await expect(panel).toHaveCSS('border-top-color', rgb(tokens.browser.color.edge[painted]));
+    } else {
+      const strip = outline.locator('.page-outline-strip');
+      const panel = outline.locator('.page-outline-float');
+      await expect(strip).toHaveAttribute('aria-expanded', 'false');
+      await expect(strip.locator('.page-outline-bar')).toHaveCount(3);
+      await capture('strip');
+      const restingSurface = await strip.evaluate((node) => getComputedStyle(node).backgroundColor);
+      await strip.hover();
+      await expect(panel.getByRole('button', { name: 'Decisions', exact: true })).toBeVisible();
+      await capture('panel');
+      expect(restingSurface).toBe(sheet);
+      await expect(strip).toHaveCSS('background-color', rgb(tokens.browser.surface.hover[painted]));
+      await expect(strip.locator('.page-outline-bar').first()).toHaveCSS(
+        'background-color',
+        rgb(tokens.browser.color.secondary[painted]),
+      );
+      await expect(panel).toHaveCSS('background-color', sheet);
+      await expect(panel).toHaveCSS('border-top-color', rule);
+      await expect(panel.locator('.page-outline-float-title')).toHaveCSS('color', ink);
+    }
+  });
+}

@@ -4132,6 +4132,7 @@ function OpenPage({
             <div
               ref={htmlOutline}
               className="html-outline"
+              data-theme={pageScheme}
               data-compact={(!htmlGutter && !(railCollapsed && htmlStripGutter)) || undefined}
             >
               <PageOutline

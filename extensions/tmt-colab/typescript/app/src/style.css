@@ -484,6 +484,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 }
 /* HTML owns the full frame width: the outline overlays the gutter or the page, never a grid column. */
 .html-outline {
+  /* The shared button hover resolves this alias against the overlay, not the app root. */
+  --c-accent: var(--tmt-ui-color-link);
   position: absolute;
   inset: 0 auto 0 0;
   z-index: 2;
@@ -789,11 +791,11 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .page-cards {
   display: contents;
 }
-/* Native controls in those cards are drawn for the same scheme as their sheet. */
-.page-cards[data-theme='light'] {
+/* Native controls on HTML page overlays follow the scheme of their sheet. */
+:is(.page-cards, .html-outline)[data-theme='light'] {
   color-scheme: light;
 }
-.page-cards[data-theme='dark'] {
+:is(.page-cards, .html-outline)[data-theme='dark'] {
   color-scheme: dark;
 }
 /* The pending page (#3976): the header holds, one spinner sits centred in the area a loaded page gets.
@@ -3070,4 +3072,11 @@ p.question-history,
   max-width: none;
   padding-inline: 0;
   background: none;
+}
+.html-outline .page-outline-strip {
+  background: var(--tmt-ui-surface-sheet);
+}
+/* Plain headings still need a visible tick on the page-themed sheet. */
+.html-outline .page-outline-bar[data-plain] {
+  background: var(--tmt-ui-color-secondary);
 }
