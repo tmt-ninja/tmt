@@ -16,6 +16,13 @@ type ExchangeFlowReader interface {
 	ReadExchangeFlow(context.Context, uint64) (core.ExchangeFlowReport, error)
 }
 
+// AdvisoryWaker owns a one-shot inbox wake without satisfying attention.
+type AdvisoryWaker interface {
+	ClaimAdvisoryWake(context.Context, core.RequestID, core.IdentityID) (core.AdvisoryWakeClaim, error)
+	AdvisoryWakeEligible(context.Context, core.AdvisoryWakeProof) (bool, error)
+	SettleAdvisoryWake(context.Context, core.AdvisoryWakeProof, core.WakeState) error
+}
+
 // RequestService is the durable request boundary for CLI. Each mutation owns
 // its transaction; host delivery and observer waits happen between calls.
 type RequestService interface {

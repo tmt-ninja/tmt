@@ -286,7 +286,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestScheduledJobRunRequiresNativeSlotAndActiveRoomMember`.
     Room and Jobs share one canonical receipt writer. Advisory wake and the
     consumer lifecycle are tracked with GO1-38 and go-4.
-- [ ] GO1-38: Port advisory wake claim, exact live recheck and settlement.
+- [x] GO1-38: Port advisory wake claim, exact live recheck and settlement.
+  - Native `requests/service_tests/enqueue.rs::advisory_wake_does_not_consume_queued_request_attention`
+    and `capture_batches.rs::delivered` map to
+    `TestAdvisoryWakeLeavesAttemptUnreadAndUsesNativeWorkingCapture`.
+    Read-only eligibility and typed stale generations leave the cursor intact.
+  - Native request `service/wake.rs` claim, recheck and finality map to
+    `TestAdvisoryWakeRefusesReplayAfterUnknownAndSkipsPassthrough` and
+    `TestAdvisoryWakeRechecksHeldAndChangedRoom`. Advisory preserves attempt
+    state and never creates a passthrough capture or acknowledges attention.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 

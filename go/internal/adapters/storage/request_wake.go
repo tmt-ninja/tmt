@@ -112,14 +112,10 @@ func claimReleasedWake(r records, q core.ReleasedWakeQuery, cal digestCalendar, 
 	if err != nil || claim.DigestUntilMs != nil {
 		return claim, err
 	}
-	ok, err := affectedOne(r.exec(`UPDATE request_attempts SET receipt_deadline_ms=?2,
-		wake_state=CASE WHEN ?2 IS NULL THEN 'claimed' ELSE 'uncertain' END
-		WHERE request_id=?1 AND status='queued' AND route_kind='inbox' AND request_kind='request'
-		  AND recipient_identity_id=?3 AND wake_state='not_attempted'`, q.RequestID, q.ReceiptDeadlineMs, q.RecipientID))
-	if err != nil || !ok {
-		return claim, requiredMutation(ok, err, "wake changed during claim")
+	if err := claimWakeState(r, q.RequestID, q.RecipientID, q.ReceiptDeadlineMs); err != nil {
+		return claim, err
 	}
-	eligible, err := activeWakeRecipient(r, q)
+	eligible, err := activeWakeRecipient(r, q.RequestID, q.RecipientID)
 	if err != nil {
 		return claim, err
 	}
@@ -132,6 +128,17 @@ func claimReleasedWake(r records, q core.ReleasedWakeQuery, cal digestCalendar, 
 	}
 	claim.State, claim.Claimed = core.WakeClaimed, true
 	return claim, nil
+}
+
+func claimWakeState(r records, request core.RequestID, recipient core.IdentityID, deadline *uint64) error {
+	ok, err := affectedOne(r.exec(`UPDATE request_attempts SET receipt_deadline_ms=?2,
+		wake_state=CASE WHEN ?2 IS NULL THEN 'claimed' ELSE 'uncertain' END
+		WHERE request_id=?1 AND status='queued' AND route_kind='inbox' AND request_kind='request'
+		  AND recipient_identity_id=?3 AND wake_state='not_attempted'`, request, deadline, recipient))
+	if err != nil || !ok {
+		return requiredMutation(ok, err, "wake changed during claim")
+	}
+	return nil
 }
 
 func holdReleasedWake(r records, a core.RequestAttempt, p storedPolicy, cal digestCalendar, now uint64) (*uint64, error) {
@@ -164,7 +171,7 @@ func holdReleasedWake(r records, a core.RequestAttempt, p storedPolicy, cal dige
 	return &hold.until, recordIncomingDigestHold(r, input, *hold, now)
 }
 
-func activeWakeRecipient(r records, q core.ReleasedWakeQuery) (bool, error) {
+func activeWakeRecipient(r records, request core.RequestID, recipient core.IdentityID) (bool, error) {
 	var eligible bool
 	err := r.one(`SELECT EXISTS(
 		SELECT 1 FROM request_attempts a JOIN identities i ON i.id=a.recipient_identity_id
@@ -172,7 +179,7 @@ func activeWakeRecipient(r records, q core.ReleasedWakeQuery) (bool, error) {
 		AND (a.room_id IS NULL OR EXISTS(SELECT 1 FROM office_meeting_members m
 			JOIN office_meeting_rooms z ON z.room_id=m.room_id
 			WHERE z.room_id=a.room_id AND z.retired=0 AND m.identity_id=i.id)))`,
-		q.RequestID, q.RecipientID).Scan(&eligible)
+		request, recipient).Scan(&eligible)
 	return eligible, err
 }
 
@@ -223,7 +230,7 @@ func readClaimedWakePayload(r records, q core.ReleasedWakeQuery, now uint64) (*c
 	if wake.observed(now) != core.WakeClaimed {
 		return nil, nil
 	}
-	eligible, err := activeWakeRecipient(r, q)
+	eligible, err := activeWakeRecipient(r, q.RequestID, q.RecipientID)
 	if err != nil || !eligible {
 		return nil, err
 	}
@@ -296,35 +303,10 @@ func (s *RequestService) SettleReleasedWake(ctx context.Context, in core.Release
 }
 
 func settleReleasedWakeRows(r records, q core.ReleasedWakeQuery, outcome core.WakeState, now uint64) error {
-	wake, err := readRequestWake(r, q.RequestID)
-	if err != nil {
+	if err := settleWakeState(r, q.RequestID, q.RecipientID, q.ReceiptDeadlineMs, outcome, now); err != nil {
 		return err
 	}
-	if !wake.ownsDeadline(q.ReceiptDeadlineMs) || outcome != core.WakeUncertain && wake.observed(now) != core.WakeClaimed {
-		return requestState()
-	}
-	ok, err := affectedOne(r.exec(`UPDATE request_attempts SET wake_state=?,receipt_deadline_ms=NULL
-		WHERE request_id=? AND recipient_identity_id=? AND route_kind='inbox'`, outcome, q.RequestID, q.RecipientID))
-	if err != nil || !ok {
-		return requiredMutation(ok, err, "wake changed during settlement")
-	}
-	if outcome == core.WakeUnavailable {
-		_, err := r.exec(`DELETE FROM capture_entries WHERE request_id=? AND kind='input'
-			AND source='incoming' AND checklist_id IS NULL AND delivery='pending'`, q.RequestID)
-		return err
-	}
-	attempt, err := (requestRows{r}).FindByID(q.RequestID)
-	if err != nil {
-		return err
-	}
-	if attempt == nil {
-		return requestState()
-	}
-	captureState := "delivered"
-	if outcome == core.WakeUncertain {
-		captureState = "uncertain"
-	}
-	if err := recordWakeCapture(r, *attempt, captureState, now); err != nil || outcome != core.WakeSent {
+	if err := settleWakeCapture(r, q.RequestID, outcome, now); err != nil || outcome != core.WakeSent {
 		return err
 	}
 	attention, err := getAttention(r, incomingAttention, q.RecipientID, q.RequestID, now)
@@ -335,6 +317,42 @@ func settleReleasedWakeRows(r records, q core.ReleasedWakeQuery, outcome core.Wa
 		WHERE request_id=? AND recipient_identity_id=? AND recipient_attention_revision=?`,
 		attention.revision, q.RequestID, q.RecipientID, attention.revision)
 	return err
+}
+
+func settleWakeState(r records, request core.RequestID, recipient core.IdentityID, deadline *uint64, outcome core.WakeState, now uint64) error {
+	wake, err := readRequestWake(r, request)
+	if err != nil {
+		return err
+	}
+	if !wake.ownsDeadline(deadline) || outcome != core.WakeUncertain && wake.observed(now) != core.WakeClaimed {
+		return requestState()
+	}
+	ok, err := affectedOne(r.exec(`UPDATE request_attempts SET wake_state=?,receipt_deadline_ms=NULL
+		WHERE request_id=? AND recipient_identity_id=? AND route_kind='inbox'`, outcome, request, recipient))
+	if err != nil || !ok {
+		return requiredMutation(ok, err, "wake changed during settlement")
+	}
+	return nil
+}
+
+func settleWakeCapture(r records, request core.RequestID, outcome core.WakeState, now uint64) error {
+	if outcome == core.WakeUnavailable {
+		_, err := r.exec(`DELETE FROM capture_entries WHERE request_id=? AND kind='input'
+			AND source='incoming' AND checklist_id IS NULL AND delivery='pending'`, request)
+		return err
+	}
+	attempt, err := (requestRows{r}).FindByID(request)
+	if err != nil {
+		return err
+	}
+	if attempt == nil {
+		return requestState()
+	}
+	captureState := "delivered"
+	if outcome == core.WakeUncertain {
+		captureState = "uncertain"
+	}
+	return recordWakeCapture(r, *attempt, captureState, now)
 }
 
 func recordWakeCapture(r records, attempt core.RequestAttempt, delivery string, now uint64) error {

@@ -31,6 +31,17 @@ func (s WakeState) IsSettlement() bool {
 // WakeClaimGeneration is issued by the service that owns the committed claim.
 type WakeClaimGeneration [16]byte
 
+type AdvisoryWakeClaim struct {
+	State WakeState
+	Proof *AdvisoryWakeProof
+}
+
+type AdvisoryWakeProof struct {
+	RequestID   RequestID
+	RecipientID IdentityID
+	Generation  WakeClaimGeneration
+}
+
 type SendNowRelease struct {
 	RequestID   RequestID
 	RecipientID IdentityID

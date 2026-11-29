@@ -17,8 +17,9 @@ type RequestService struct {
 	store *Storage
 	clock ports.Clock
 
-	wakeLock sync.Mutex
-	wakes    map[core.WakeClaimGeneration]core.ReleasedWakeQuery
+	wakeLock      sync.Mutex
+	wakes         map[core.WakeClaimGeneration]core.ReleasedWakeQuery
+	advisoryWakes map[core.WakeClaimGeneration]core.AdvisoryWakeProof
 }
 
 func NewRequestService(store *Storage, clock ports.Clock) *RequestService {
