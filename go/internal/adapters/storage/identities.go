@@ -1,9 +1,11 @@
 package storage
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 type identityRows struct{ records }
@@ -89,6 +91,26 @@ func (r identityRows) Promote(id core.IdentityID, nowMs uint64) error {
 		return fmt.Errorf("identity %q is not an active temporary identity", id)
 	}
 	return err
+}
+
+var ErrIdentityNameTaken = errors.New("identity name is already active")
+
+// RenameIdentity checks the active name owner in the same transaction as the
+// compare-and-swap. Both public entry points use this writer.
+func RenameIdentity(repo ports.IdentityRepo, current core.Identity, next core.ValidatedName, nowMs uint64) (*core.Identity, error) {
+	if current.Name == next.DisplayName() {
+		return &current, nil
+	}
+	if current.CanonicalName != next.CanonicalName() {
+		owner, err := repo.FindByCanonicalName(next.CanonicalName())
+		if err != nil {
+			return nil, err
+		}
+		if owner != nil {
+			return nil, ErrIdentityNameTaken
+		}
+	}
+	return repo.Rename(current, next, nowMs)
 }
 
 func (r identityRows) Rename(expected core.Identity, next core.ValidatedName, nowMs uint64) (*core.Identity, error) {

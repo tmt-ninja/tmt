@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
@@ -24,7 +25,7 @@ func TestIdentityMetadataGrammarKeepsAllFilters(t *testing.T) {
 }
 
 func TestDecodeMetadataInputRetainsExactExpectationsAndRejectsAmbiguity(t *testing.T) {
-	changes, err := decodeMetadataInput([]byte(`[
+	changes, err := api.DecodeIdentityMetadataChanges([]byte(`[
 		{"key":"literal","expect":{"value":"absent"},"then":{"set":"remove"}},
 		{"key":"guard","expect":"a\u006ey","then":"remove"},
 		{"key":"new","expect":"absent","then":{"set":"café"}}
@@ -42,7 +43,7 @@ func TestDecodeMetadataInputRetainsExactExpectationsAndRejectsAmbiguity(t *testi
 		`[{"key":"a","expect":"any","then":{"set":null}}]`,
 		`[{"key":"a","expect":"absent","then":"remove"},{"key":"a","expect":"any","then":"remove"}]`,
 	} {
-		if _, err := decodeMetadataInput([]byte(body)); err == nil {
+		if _, err := api.DecodeIdentityMetadataChanges([]byte(body)); err == nil {
 			t.Errorf("accepted %s", body)
 		}
 	}

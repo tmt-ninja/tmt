@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -31,7 +32,7 @@ func metadataFailure(err error) *output.Failure {
 		message = "An identity may have at most 64 metadata entries."
 	case errors.Is(err, core.ErrMetadataChanges):
 		message = "Metadata apply requires 1-64 changes with distinct keys."
-	case errors.Is(err, errMetadataInput), errors.Is(err, errMetadataInputTooLarge):
+	case errors.Is(err, api.ErrIdentityMetadataInput), errors.Is(err, api.ErrIdentityMetadataInputTooLarge):
 		message = err.Error()
 	default:
 		var failure *output.Failure
@@ -75,11 +76,11 @@ func (app application) runMetadata(ctx context.Context, root home.Root, inv invo
 	var changes []core.MetadataChange
 	switch report.action {
 	case "apply":
-		data, err := process.ReadInputStdin(app.stdin, metadataApplyInputLimit)
+		data, err := process.ReadInputStdin(app.stdin, api.IdentityMetadataInputLimit)
 		if err != nil {
 			return bindingFailure("IDENTITY_METADATA_INVALID", "Expected bounded JSON changes on non-terminal stdin, closed within five seconds.", 1)
 		}
-		changes, err = decodeMetadataInput(data)
+		changes, err = api.DecodeIdentityMetadataChanges(data)
 		if err != nil {
 			return metadataFailure(err)
 		}

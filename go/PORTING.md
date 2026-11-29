@@ -977,8 +977,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     stale, missing and replay responses and verify unchanged change cursors.
     The unchanged native room API case in the parity manifest checks the
     shared CLI read and rejection of an unattributed write.
-    Next: `identity.meta.apply`, `identity.rename`, `identity.stop`,
-    `identity.remove` and `identities.status` for identity management.
+    `identity.meta.apply` shares the bounded CLI decoder and metadata
+    transaction. A conflict returns exit 5 with the current values of
+    all mismatched keys. `identity.rename` shares the CLI name-owner check
+    and writer, with UUID and expected-name selection in one transaction.
+    The unchanged rename, metadata and ordered-session cases in the
+    parity manifest pin the API outcomes and unchanged state on refusal.
+    Next: `identities.status`, guarded `identity.stop` and
+    `identity.remove`.
     The `identityHooks.register`, `identityHooks.pending`,
     `identityHooks.attempt` and `identityHooks.ack` retirement lifecycle
     operations are missing for the Ops cron companion.

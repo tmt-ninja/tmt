@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -473,14 +474,10 @@ func bindingNameTaken(name core.Name) *output.Failure {
 }
 
 func renameBindingIdentity(tx ports.StoreTx, current core.Identity, name core.ValidatedName, now uint64) (*core.Identity, error) {
-	owner, err := tx.Identities().FindByCanonicalName(name.CanonicalName())
-	if err != nil {
-		return nil, err
-	}
-	if owner != nil && owner.ID != current.ID {
+	renamed, err := storage.RenameIdentity(tx.Identities(), current, name, now)
+	if errors.Is(err, storage.ErrIdentityNameTaken) {
 		return nil, bindingNameTaken(name.DisplayName())
 	}
-	renamed, err := tx.Identities().Rename(current, name, now)
 	if err == nil && renamed == nil {
 		return nil, bindingUnverified()
 	}

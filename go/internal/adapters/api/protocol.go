@@ -33,9 +33,10 @@ var supported = versionRange{ProtocolVersion, ProtocolVersion}
 
 // Fault is the public error resource for an admitted API request.
 type Fault struct {
-	Code      string        `json:"code"`
-	Message   string        `json:"message"`
-	Supported *versionRange `json:"supported,omitempty"`
+	Code      string             `json:"code"`
+	Message   string             `json:"message"`
+	Supported *versionRange      `json:"supported,omitempty"`
+	Current   map[string]*string `json:"current,omitempty"`
 }
 
 func (f *Fault) Error() string { return f.Message }
@@ -228,6 +229,16 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 
 	var value any
 	switch request.Operation {
+	case opsIdentityMetadataApply, opsIdentityRename:
+		var fault *Fault
+		if request.Operation == opsIdentityRename {
+			value, fault = s.respondIdentityRename(ctx, request.Input, now)
+		} else {
+			value, fault = s.respondIdentityMetadataApply(ctx, request.Input)
+		}
+		if fault != nil {
+			return encodeFault(fault)
+		}
 	case opsRoomsWrite, opsRoomsRetire:
 		respond := s.respondOpsRoomWrite
 		if request.Operation == opsRoomsRetire {
@@ -578,11 +589,15 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 	body, err := json.Marshal(struct {
 		Error *Fault `json:"error"`
 	}{fault})
-	return SessionResponse{Body: body, Status: 1}, err
+	status := 1
+	if fault.Code == "METADATA_CONFLICT" {
+		status = 5
+	}
+	return SessionResponse{Body: body, Status: status}, err
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsRoomsWrite, opsRoomsRetire, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsRoomsWrite, opsRoomsRetire, opsIdentityMetadataApply, opsIdentityRename, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 
