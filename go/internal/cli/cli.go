@@ -133,6 +133,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
 		return publish(stdout, stderr, failure, invocation.json)
 	}
+	ctx, flushHooks := extensionHookInvocation(ctx, root, invocation.path[0])
+	defer flushHooks()
 	switch invocation.path[0] {
 	case "install":
 		return publish(stdout, stderr, app.runInstallGuidance(ctx, root, invocation, stderr), invocation.json)

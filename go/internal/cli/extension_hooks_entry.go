@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 type hookConsentRow struct {
@@ -112,4 +113,14 @@ func extensionHooksFailure(err error) output.Report {
 		return bindingFailure(fault.Code, fault.Message, 1)
 	}
 	return bindingFailure("EXTENSION_HOOKS_UNAVAILABLE", err.Error(), 1)
+}
+
+// extensionHookInvocation mirrors native main::run: command output is
+// presented before the committed observations are delivered.
+func extensionHookInvocation(ctx context.Context, root home.Root, command string) (context.Context, func()) {
+	if strings.HasPrefix(command, "__") {
+		return ports.WithLifecycleCapture(ctx, nil), func() {}
+	}
+	collector := exthooks.NewCollector(root, process.Runner{})
+	return collector.Context(ctx), func() { collector.Flush(context.WithoutCancel(ctx)) }
 }

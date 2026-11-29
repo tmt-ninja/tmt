@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
@@ -115,6 +116,12 @@ type requestSession struct {
 	captureWorkspace workspace.CaptureSocket
 	resolveUserName  func() (string, error)
 	commandRun       opsCommandSession
+	lifecycle        *exthooks.Collector
+}
+
+func (s Server) newRequestSession() requestSession {
+	return requestSession{root: s.Root, executeJob: s.ExecuteJob, captureWorkspace: s.CaptureWorkspace,
+		resolveUserName: s.ResolveUserName, lifecycle: exthooks.NewCollector(s.Root, process.Runner{})}
 }
 
 func (s *requestSession) close() error {
@@ -142,6 +149,7 @@ func operationFault(err error) *Fault {
 // ServeOnce reads one JSON document through EOF and writes one response.
 func (s Server) ServeOnce(input *os.File, output io.Writer) (int, error) {
 	body, err := process.ReadInputStdin(input, InputLimit)
+	session := s.newRequestSession()
 	var result SessionResponse
 	if err != nil || len(body) > InputLimit {
 		code := "API_INPUT_INVALID"
@@ -152,7 +160,6 @@ func (s Server) ServeOnce(input *os.File, output io.Writer) (int, error) {
 			Code: code, Message: "Expected one bounded JSON request on non-terminal stdin, closed within five seconds.",
 		})
 	} else {
-		session := requestSession{root: s.Root, executeJob: s.ExecuteJob, captureWorkspace: s.CaptureWorkspace, resolveUserName: s.ResolveUserName}
 		result, err = session.respond(body)
 		if closeErr := session.close(); closeErr != nil && err == nil && result.Status == 0 {
 			result, err = encodeFault(unavailable())
@@ -169,14 +176,18 @@ func (s Server) ServeOnce(input *os.File, output io.Writer) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	session.lifecycle.Flush(context.Background())
 	return result.Status, nil
 }
 
 // ServeSession serves consecutive requests on the same redirected descriptors.
 func (s Server) ServeSession(input, output *os.File) (int, error) {
-	session := requestSession{root: s.Root, executeJob: s.ExecuteJob, captureWorkspace: s.CaptureWorkspace, resolveUserName: s.ResolveUserName}
+	session := s.newRequestSession()
 	session.commandRun = opsCommandSession{input: input, output: output}
-	status, err := ServeSession(input, output, session.respond, nil)
+	// Native api_command::serve_session delivers only after publishing a frame.
+	status, err := ServeSession(input, output, session.respond, func() {
+		session.lifecycle.Flush(context.Background())
+	})
 	if closeErr := session.close(); closeErr != nil {
 		return 1, errors.Join(err, closeErr)
 	}
@@ -198,6 +209,9 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		keepTag = keep.ReplyTag
 	}
 	ctx := context.Background()
+	if s.lifecycle != nil {
+		ctx = s.lifecycle.Context(ctx)
+	}
 	now := uint64(time.Now().UnixMilli())
 	if fault := s.checkSchema(ctx); fault != nil {
 		response, err := encodeFault(fault)
