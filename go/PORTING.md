@@ -855,7 +855,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     exit status and JSON after normalizing fixture UUIDs. Go composes the CLI
     settings loader for `user.identity` and `user.person`. Paired wire checks
     cover config-first failure, read-only null, first creation, repeat,
-    configured-person readback and the real-UID fallback. `changes.cursor`
+    configured-person readback and the real-UID fallback. The read-only
+    `ReadConfiguredPerson` lookup is shared with Pi prompt attribution.
+    `changes.cursor`
     reads usage first, then the general change cursor, on the same SQLite
     connection. `TestOpsChangeCursorExposesBothCountersWithoutWriting` and
     `TestOpsChangeCursorRejectsInvalidInputBeforeStorage` map the native

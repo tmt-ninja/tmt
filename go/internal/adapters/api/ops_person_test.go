@@ -29,7 +29,7 @@ func TestOpsPersonReadDoesNotCreateAndIdentityMarksOnlyAbsent(t *testing.T) {
 	if fault != nil {
 		t.Fatal(fault)
 	}
-	if person, fault := readOpsConfiguredPerson(t.Context(), s.store, wanted); fault != nil || person != nil {
+	if person, fault := ReadConfiguredPerson(t.Context(), s.store, string(wanted.DisplayName())); fault != nil || person != nil {
 		t.Fatalf("unconfigured person: %+v, %v", person, fault)
 	}
 	fresh, fault := resolveOpsUser(t.Context(), s.store, wanted, 100)
@@ -41,7 +41,7 @@ func TestOpsPersonReadDoesNotCreateAndIdentityMarksOnlyAbsent(t *testing.T) {
 	if fault != nil || again.Created || again.ID != fresh.ID {
 		t.Fatalf("reused identity: %+v, %v", again, fault)
 	}
-	if person, fault := readOpsConfiguredPerson(t.Context(), s.store, wanted); fault != nil || person == nil || *person != fresh.opsPersonDocument {
+	if person, fault := ReadConfiguredPerson(t.Context(), s.store, string(wanted.DisplayName())); fault != nil || person == nil || person.ID != fresh.ID || person.Name != fresh.Name {
 		t.Fatalf("configured person: %+v, %v", person, fault)
 	}
 	falseMarker := "false"
@@ -54,7 +54,7 @@ func TestOpsPersonReadDoesNotCreateAndIdentityMarksOnlyAbsent(t *testing.T) {
 	if again, fault := resolveOpsUser(t.Context(), s.store, wanted, 102); fault != nil || again.ID != fresh.ID || again.Created {
 		t.Fatalf("explicit marker retains identity: %+v, %v", again, fault)
 	}
-	if person, fault := readOpsConfiguredPerson(t.Context(), s.store, wanted); fault != nil || person != nil {
+	if person, fault := ReadConfiguredPerson(t.Context(), s.store, string(wanted.DisplayName())); fault != nil || person != nil {
 		t.Fatalf("explicit false is preserved: %+v, %v", person, fault)
 	}
 }
@@ -103,7 +103,7 @@ func TestOpsUserDoesNotTakeAnAgentName(t *testing.T) {
 	if fault != nil || !first.Created || first.ID == owner || first.Name != "ben-user" || first.RenamedFrom != "ben" {
 		t.Fatalf("agent name must be preserved: %+v, %v", first, fault)
 	}
-	if result, fault := readOpsConfiguredPerson(t.Context(), s.store, wanted); fault != nil || result == nil || result.ID != first.ID {
+	if result, fault := ReadConfiguredPerson(t.Context(), s.store, string(wanted.DisplayName())); fault != nil || result == nil || result.ID != first.ID {
 		t.Fatalf("read configured suffix: %+v, %v", result, fault)
 	}
 }

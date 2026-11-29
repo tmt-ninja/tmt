@@ -61,12 +61,22 @@ func opsPersonBesideAgent(name core.ValidatedName) (core.ValidatedName, error) {
 	return core.ValidateName(string(base[:min(len(base), core.NameLimit-len(suffix))]) + suffix)
 }
 
-func readOpsConfiguredPerson(ctx context.Context, store ports.Store, wanted core.ValidatedName) (*opsPersonDocument, *Fault) {
+// ReadConfiguredPerson finds the existing marked person without creating an
+// identity or changing metadata. An invalid or unavailable name selects nobody.
+func ReadConfiguredPerson(ctx context.Context, store ports.Store, setting string) (*core.Identity, error) {
+	login := ""
+	if setting == "" {
+		login = opsLoginName()
+	}
+	wanted, fault := opsWantedPerson(setting, login)
+	if fault != nil {
+		return nil, nil
+	}
 	beside, err := opsPersonBesideAgent(wanted)
 	if err != nil {
-		return nil, unavailable()
+		return nil, err
 	}
-	var result *opsPersonDocument
+	var result *core.Identity
 	err = store.Read(ctx, func(tx ports.StoreTx) error {
 		identities := tx.Identities()
 		for _, name := range []core.ValidatedName{wanted, beside} {
@@ -82,16 +92,13 @@ func readOpsConfiguredPerson(ctx context.Context, store ports.Store, wanted core
 				return err
 			}
 			if metadata["user"] == "true" {
-				result = &opsPersonDocument{ID: identity.ID, Name: identity.Name}
+				result = identity
 				break
 			}
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, unavailable()
-	}
-	return result, nil
+	return result, err
 }
 
 func resolveOpsUser(ctx context.Context, store ports.Store, wanted core.ValidatedName, now uint64) (opsUserDocument, *Fault) {
@@ -181,23 +188,24 @@ func (s *requestSession) respondOpsPerson(ctx context.Context, request Request, 
 	if fault := s.open(ctx); fault != nil {
 		return nil, fault
 	}
-	login := ""
-	if setting == "" {
-		login = opsLoginName()
-	}
-	wanted, fault := opsWantedPerson(setting, login)
 	if request.Operation == opsUserIdentity {
+		login := ""
+		if setting == "" {
+			login = opsLoginName()
+		}
+		wanted, fault := opsWantedPerson(setting, login)
 		if fault != nil {
 			return nil, fault
 		}
 		return resolveOpsUser(ctx, s.store, wanted, now)
 	}
+	identity, err := ReadConfiguredPerson(ctx, s.store, setting)
+	if err != nil {
+		return nil, unavailable()
+	}
 	var person *opsPersonDocument
-	if fault == nil {
-		person, fault = readOpsConfiguredPerson(ctx, s.store, wanted)
-		if fault != nil {
-			return nil, fault
-		}
+	if identity != nil {
+		person = &opsPersonDocument{ID: identity.ID, Name: identity.Name}
 	}
 	return map[string]*opsPersonDocument{"person": person}, nil
 }
