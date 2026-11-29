@@ -337,6 +337,46 @@ it('uses only explicit HTTP capability absence to select authenticated legacy ra
         headers: { 'tmt-object-proof': proof },
       }),
     );
+    const later = attachment.attachmentSelector({
+      ...reference,
+      contentRevision: `v1:${'9'.repeat(64)}`,
+    });
+    let emit: Parameters<AttachmentObjectCall>[2];
+    let complete: (() => void) | undefined;
+    const batch = vi.fn<AttachmentObjectCall>((request, _deadline, progress) => {
+      expect(request).toEqual({ method: 'httpreadbatch', selectors: [reference, later] });
+      emit = progress;
+      return new Promise((resolve) => {
+        complete = () => resolve(objectOutcome({ ok: { result: 'mint-end' } }, 'httpreadbatch'));
+      });
+    });
+    const prepared = new AttachmentObjectChannel(batch, { mount, signal, batchMint: () => true });
+    prepared.prepareMints([reference, later, reference], performance.now() + 5_000);
+    const first = open(prepared.read(reference, descriptor));
+    emit?.(0, objectOutcome({ ok: { result: 'minted-read', id, proof } }, 'httpread'));
+    expect(await first).toEqual(raw);
+    const second = open(prepared.read(later, descriptor));
+    emit?.(1, { error: { code: 'denied' } });
+    complete?.();
+    await expect(second).rejects.toThrow('denied');
+    expect(batch).toHaveBeenCalledTimes(1);
+
+    const legacyBatch = vi.fn<AttachmentObjectCall>(async (request) =>
+      request.method === 'httpreadbatch'
+        ? { ok: { result: 'http-unavailable' } }
+        : { ok: { result: 'read', offset: 0, totalBytes: raw.length, bytes: encodeBinary(raw) } },
+    );
+    const fallback = new AttachmentObjectChannel(legacyBatch, {
+      mount,
+      signal,
+      batchMint: () => true,
+    });
+    fallback.prepareMints([reference], performance.now() + 5_000);
+    expect(await open(fallback.read(reference, descriptor))).toEqual(raw);
+    expect(legacyBatch.mock.calls.map(([request]) => request.method)).toEqual([
+      'httpreadbatch',
+      'read',
+    ]);
   } finally {
     vi.unstubAllGlobals();
   }

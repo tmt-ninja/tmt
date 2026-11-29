@@ -283,6 +283,7 @@ pub const WORK_TODO_TEXT: usize = 256;
 
 /// Maximum outstanding Local HTTP read proofs retained by the Colab serve.
 pub const OBJECT_HTTP_PERMITS: usize = 512;
+pub const OBJECT_HTTP_MINT_BATCH: usize = 16;
 
 #[cfg(test)]
 mod tests {

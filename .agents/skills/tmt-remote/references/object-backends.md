@@ -29,6 +29,9 @@ nothing for an all-Disabled declaration list), keeps at most one active bus and 
 eight buses in all. Explicit activation, startup recovery and Local channel-loss events use
 one setup worker; none replays object operations. The local HTTP capability offer and its
 explicit-absence fallback are in the [carrier contract](../../../../contracts/remote-channel-v1.md#local-http-object-reads-6970).
+A full 12 MiB HTTP object needs 48 extension confirmations: one before metadata
+and 47 more at the 256 KiB response-window boundaries. Remote also checks its own
+standing before each bounded write.
 The ordinary carrier offers version 2 and permits one version-1 fallback only before a complete
 reply head, within the same setup budget; no downgrade is cached. Link/Bus support gates the new management methods. Version-1 links use the
 [contract's provenance-free restart/upgrade hint](../../../../contracts/remote-channel-v1.md#object-channel-frames),

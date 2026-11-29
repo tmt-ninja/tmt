@@ -210,6 +210,73 @@ test('mounted block images use exact private ciphertext GETs and close with read
   });
 });
 
+test('visible block images share a negotiated mint with one ciphertext GET each', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'object-batch-owner');
+    const colab = (args: string[], input?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
+    const created = colab([
+      'page',
+      'create',
+      '--title',
+      'Private batch',
+      '--structured',
+      '--no-open',
+    ]);
+    const file = path.join(world.root, 'batch.png');
+    fs.writeFileSync(file, PNG);
+    const ids = Array.from(
+      { length: 2 },
+      () => colab(['attachment', 'attach', created.pageId, file]).attachment.attachmentId,
+    );
+    colab(
+      ['block', 'batch', created.pageId, '--file', '-'],
+      JSON.stringify([
+        {
+          op: 'insert',
+          id: crypto.randomUUID(),
+          type: 'image',
+          props: {
+            images: ids.map((id, index) => ({
+              src: `colab-attachment:${id}`,
+              alt: `Batch image ${index + 1}`,
+            })),
+          },
+        },
+      ]),
+    );
+    const minted: string[][] = [];
+    const requests: string[] = [];
+    owner.context.on('page', (page) =>
+      page.on('websocket', (socket) => {
+        socket.on('framesent', ({ payload }) => {
+          if (typeof payload !== 'string' || !payload.includes('"httpreadbatch"')) return;
+          const request = JSON.parse(payload).request;
+          minted.push(
+            request.selectors.map((selector: { attachmentId: string }) => selector.attachmentId),
+          );
+        });
+      }),
+    );
+    owner.context.on('request', (request) => {
+      if (request.url().includes('/objects/read/')) requests.push(request.url());
+    });
+    const page = await openPage(door, owner, created);
+    for (let index = 1; index <= ids.length; index++) {
+      const image = page.getByRole('img', { name: `Batch image ${index}` });
+      await expect(image).toHaveAttribute('src', /^blob:/);
+      await expect
+        .poll(() => image.evaluate((tile: HTMLImageElement) => tile.naturalWidth))
+        .toBe(1);
+    }
+    expect(minted).toHaveLength(1);
+    expect(new Set(minted[0])).toEqual(new Set(ids));
+    expect(new Set(requests).size).toBe(2);
+    expect(requests).toHaveLength(2);
+  });
+});
+
 test('page images keep their attachment references after a key change and the second Save', async () => {
   test.setTimeout(180_000);
   await withWorld(async (world) => {

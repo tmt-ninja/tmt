@@ -433,6 +433,62 @@ pub fn capture_session(
         Some(owner.clone()),
     )
 }
+/// Admit document selectors from one verified current revision. Older-epoch objects
+/// still use their own capture and the ordinary creation-proof path.
+pub(crate) fn capture_session_documents<'a>(
+    store: &'a Store,
+    key: &'a Keyring,
+    owner: &'a SessionReadOwner,
+    selectors: &'a [AttachmentSelector],
+    decoder: &'a mut Decoder,
+    deadline: Instant,
+) -> Result<impl Iterator<Item = Result<AdmittedAttachmentRead>> + 'a> {
+    let page = &owner.scope.page;
+    if owner.scope.space != key.space_id {
+        return Err(page::Fault::Denied.into());
+    }
+    remaining(deadline)?;
+    let current = Snapshot::capture_read(store, key, page, None)?;
+    let current_revision = revision(key, page, &current)?;
+    owner.admit_epoch(current.epoch)?;
+    let view = current.materialize_until(key, page, decoder, deadline)?;
+    Ok(selectors.iter().map(move |selector| {
+        if !matches!(selector, AttachmentSelector::DocumentCurrent { .. }) {
+            return Err(page::Fault::Invalid.into());
+        }
+        selector.validate()?;
+        remaining(deadline)?;
+        let descriptor = descriptor_in(
+            &view,
+            selector,
+            &current_revision,
+            &key.space_id,
+            page,
+            current.epoch,
+        )?
+        .ok_or(page::Fault::Missing)?;
+        let asset_epoch = values::decimal(&descriptor.epoch, false)?;
+        if asset_epoch != current.epoch {
+            return capture_session(store, key, owner, selector, decoder, deadline);
+        }
+        owner.admit_epoch(asset_epoch)?;
+        creation_proof(&view, &descriptor)?;
+        let creator_key = current.asset_author(key, &descriptor)?;
+        let admitted = AdmittedAttachmentRead {
+            descriptor,
+            asset_epoch,
+            cuts: current.cuts.clone(),
+            secret: current.secret,
+            base: current_revision.clone(),
+            by_message: false,
+            creator_key,
+            deadline,
+            session: Some(owner.clone()),
+        };
+        admitted.recheck(store, key)?;
+        Ok(admitted)
+    }))
+}
 fn capture_read(
     store: &Store,
     key: &Keyring,
