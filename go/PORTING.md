@@ -932,5 +932,9 @@ both runtimes after receiving sync was added.
   The Claude `commands/team.md` keep-or-recoverable-backup flow matches
   native `install_with_publisher` and `files::backup` in private fixture homes.
   Claude picker hint matches `drivers::claude::picker::missing_hint_after_install`
-  with bounded fake-only queries. Pi extension and Herdr remain open. Installer refuses a target that resolves to a file.
+  with bounded fake-only queries. Herdr back-key install maps native
+  `herdr_install_command::run` and `setup::herdr_keys::publish`, including
+  no-consent rendering, private candidate validation, a byte CAS, and the
+  original dotfiles symlink and permissions. Pi publication is gated on the
+  native-compatible Go Pi lifecycle callback. Installer refuses a target that resolves to a file.
   Its experiment scope is the Go executable and Go home.

@@ -72,14 +72,20 @@ func (r guidanceInstallReport) Human(w io.Writer) error {
 	return nil
 }
 
-func runInstallGuidance(ctx context.Context, root home.Root, inv invocation) output.Report {
+func (app application) runInstallGuidance(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
 	directory, explicit := inv.options["dir"]
-	if explicit && inv.has("extension") {
-		return bindingFailure("INVALID_ARGUMENT", "The --extension option cannot be combined with --dir.", 2)
-	}
 	provider := ""
 	if len(inv.operands) != 0 {
 		provider = strings.ToLower(inv.operands[0])
+	}
+	if provider == "herdr" {
+		if explicit || inv.has("force") || inv.has("extension") {
+			return bindingFailure("INVALID_ARGUMENT", "The Herdr back key takes only --yes.", 2)
+		}
+		return app.runHerdrKeysInstall(ctx, inv, stderr)
+	}
+	if explicit && inv.has("extension") {
+		return bindingFailure("INVALID_ARGUMENT", "The --extension option cannot be combined with --dir.", 2)
 	}
 	var report install.GuidanceReport
 	var err error
@@ -89,9 +95,6 @@ func runInstallGuidance(ctx context.Context, root home.Root, inv invocation) out
 		}
 		report, err = install.InstallGuidance(root, directory)
 	} else {
-		if provider == "herdr" {
-			return bindingFailure("NOT_PORTED", "Installing the Herdr back key is not yet available.", 2)
-		}
 		if inv.has("extension") {
 			if provider != "" && provider != "all" && provider != "pi" {
 				return bindingFailure("INVALID_ARGUMENT", "Only Pi supports installing a user extension.", 2)
