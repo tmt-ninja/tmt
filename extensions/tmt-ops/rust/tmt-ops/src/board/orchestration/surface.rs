@@ -401,13 +401,14 @@ pub(in crate::board) fn paint_activity(frame: &mut Frame, app: &App, rules: Rect
         }
     }
     let at = snapshot.document.at_ms;
-    let plans = usize::from(rules.height.saturating_sub(1)).min(
-        if rules.width >= 52 && rules.height >= 13 {
-            usize::from(rules.height - 8)
-        } else {
-            usize::from(rules.height / 2).max(1)
-        },
-    );
+    // The inspector gets its full six settings plus next-change row when focused.
+    let plans = usize::from(if state.focus() == Section::Effective {
+        rules.height.saturating_sub(8)
+    } else if rules.width >= 52 && rules.height >= 13 {
+        rules.height - 8
+    } else {
+        rules.height / 2
+    });
     let mut plan_lines = Vec::new();
     for (index, plan) in snapshot.plans_in_priority_order() {
         let active = snapshot.document.timeline.iter().any(|slot| {

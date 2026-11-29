@@ -36,15 +36,26 @@ fn columns(area: Rect, focus: orchestration::Section) -> Columns {
     if area.width >= 120 {
         let (usage, rest) = split(area, area.width / 2);
         let rules_height = match focus {
-            orchestration::Section::Routes => rest.height * 2 / 3,
+            orchestration::Section::Routes | orchestration::Section::Effective => {
+                rest.height * 2 / 3
+            }
             _ => rest.height / 2,
         };
         let (rules, feed) = rows(rest, rules_height);
         return Columns { usage, rules, feed };
     }
-    let first = area.height / 3;
-    let (usage, rest) = rows(area, first);
-    let (rules, feed) = rows(rest, rest.height / 2);
+    let (usage_height, rules_height) = match focus {
+        orchestration::Section::Usage => (area.height / 2, area.height / 4),
+        orchestration::Section::Routes | orchestration::Section::Effective => {
+            (area.height / 4, area.height / 2)
+        }
+        orchestration::Section::Talks | orchestration::Section::Jobs => {
+            (area.height / 4, area.height / 4)
+        }
+        orchestration::Section::Chart => (area.height / 3, area.height / 3),
+    };
+    let (usage, rest) = rows(area, usage_height);
+    let (rules, feed) = rows(rest, rules_height);
     Columns { usage, rules, feed }
 }
 

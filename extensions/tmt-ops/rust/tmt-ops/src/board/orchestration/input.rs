@@ -279,6 +279,11 @@ impl App {
                         super::why::Why::new(who.identity_id.clone(), who.name.clone(), None, None)
                     }
                 };
+                let why = if state.focus() == super::Section::Talks {
+                    why.for_pair()
+                } else {
+                    why
+                };
                 let effect = super::why::read(&why, None);
                 state.why = Some(std::cell::RefCell::new(why));
                 self.invalidate_frame_geometry();
@@ -726,6 +731,7 @@ impl App {
                         .filter(|job| job.job_id == job_id)
                         .map_or_else(|| "Scheduled job".into(), |job| job.name().to_string());
                     if self.shell.tab == OpsTab::Activity
+                        && self.orchestration.focus() == super::Section::Jobs
                         && self.orchestration.job.as_ref() == Some(&job_id)
                     {
                         self.orchestration.job_text = Some(

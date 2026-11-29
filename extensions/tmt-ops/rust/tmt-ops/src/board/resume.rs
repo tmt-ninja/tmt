@@ -372,6 +372,16 @@ mod tests {
     }
 
     #[test]
+    fn retired_saved_destinations_fall_back_to_agents() {
+        use super::super::shell::OpsTab;
+        for tab in ["work", "digest", "orchestration"] {
+            assert_eq!(shell_from(&json!(tab)), Some(OpsTab::Agents), "{tab}");
+        }
+        assert_eq!(shell_from(&json!("activity")), Some(OpsTab::Activity));
+        assert_eq!(shell_from(&json!("unknown")), None);
+    }
+
+    #[test]
     fn an_old_foreign_or_unreadable_snapshot_means_a_normal_start_and_is_removed() {
         let root = scratch("rejected");
         let write = |document: Value| {
