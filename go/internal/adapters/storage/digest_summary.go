@@ -96,7 +96,7 @@ func claimDigestSummary(r records, identity *core.Identity, q core.DigestClaim, 
 		return nil, err
 	}
 
-	admit, ok := core.CheckedDeadline(q.NowMs, 1000)
+	admit, ok := core.CheckedDeadline(q.NowMs, core.OrchWakeSpacingMs)
 	if !ok {
 		return nil, digestFailure("REQUEST_REVISION_EXHAUSTED", 5)
 	}

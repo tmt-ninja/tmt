@@ -25,3 +25,7 @@ type OrchJobImporter interface {
 	ReadJobImportReceipt(context.Context, string) (*core.OrchJobImportReceipt, error)
 	ImportJobs(context.Context, core.OrchJobImport) (core.OrchJobImportReceipt, error)
 }
+
+type OrchJobRunner interface {
+	RunJob(context.Context, core.OrchJobRunInput) (core.OrchJobRunResult, error)
+}

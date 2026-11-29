@@ -339,5 +339,3 @@ func jobWriteConflict() *core.RequestFailure {
 func jobWriteLimit() *core.RequestFailure {
 	return requestFailure("ORCH_LIMIT", "Job operation exceeds its bounded expansion.", 1)
 }
-
-// NOT PORTED (#6938, GO1-37): Job run admission and canonical dispatch.

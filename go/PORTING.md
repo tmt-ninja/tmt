@@ -276,7 +276,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     map to `TestJobImportRollsBackReceiptFailureAndRefusesMalformedDefinition`
     for storage rollback and typed candidate preflight. Exact source-byte
     digest validation and adoption consent are handled by the caller.
-- [ ] GO1-37: Port Job run admission and canonical dispatch and slot settlement.
+- [x] GO1-37: Port Job run admission and canonical dispatch and slot settlement.
+  - Native `orchestration/jobs.rs::imported_slot_keeps_the_shipped_operation_uuid`
+    maps to `TestImportedJobSlotKeepsNativeOperationUUID`.
+  - Native `storage/orchestration/jobs/tests.rs` manual pause, same-slot replay,
+    exact scheduling and rollback assertions map to
+    `TestManualJobRunRecoversReceiptAndNeverWakesOnReplay`,
+    `TestScheduledJobRunHoldsWaitsAndRollsBackCanonicalAcceptance`, and
+    `TestScheduledJobRunRequiresNativeSlotAndActiveRoomMember`.
+    Room and Jobs share one canonical receipt writer. Advisory wake and the
+    consumer lifecycle are tracked with GO1-38 and go-4.
+- [ ] GO1-38: Port advisory wake claim, exact live recheck and settlement.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 

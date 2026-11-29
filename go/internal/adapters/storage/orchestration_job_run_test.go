@@ -1,0 +1,201 @@
+package storage
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+)
+
+const manualJobOperation core.DispatchOperationID = "1396a8df-480c-43c2-b5bf-97b3076c565b"
+
+func jobRunFixture(t *testing.T, store *Storage, d core.OrchJobDefinition) *core.OrchJob {
+	t.Helper()
+	return applyJobWriteFixture(t, store, readJobWriteFixture(t, store, core.OrchJobWriteQuery{}), &d).Job
+}
+
+func TestManualJobRunRecoversReceiptAndNeverWakesOnReplay(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	d := jobDefinitionFixture("Exact \x00雪\r\n")
+	d.Pause = &core.OrchJobPause{By: "person", AtMs: 1000}
+	job := jobRunFixture(t, store, d)
+	otherJob := jobRunFixture(t, store, jobDefinitionFixture("Different job"))
+	editResumeFixture(t, store, "UPDATE orchestration_jobs SET pending_revision=revision,pending_ms=60000 WHERE id=?", job.ID)
+	editResumeFixture(t, store, "UPDATE orchestration_settings SET time_zone='UTC' WHERE id=1")
+
+	sender := bindingOtherID
+	input := core.OrchJobRunInput{JobID: job.ID, Revision: job.Revision, SlotMs: 60000,
+		Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender}, RetentionDays: 1}
+	service := NewRequestService(store, &requestClock{ms: 60000})
+	paused, err := service.RunJob(ctx, input)
+	if err != nil || paused.Outcome != core.OrchJobRunPaused || paused.Acceptance != nil {
+		t.Fatalf("scheduled paused job = %+v, %v", paused, err)
+	}
+	assertDispatchRows(t, store, 0, 0)
+
+	operation := manualJobOperation
+	input.ManualOperationID = &operation
+	result, err := service.RunJob(ctx, input)
+	got := result.Acceptance
+	if err != nil || result.Outcome != core.OrchJobRunAccepted || got == nil || !got.Created || got.Wake == nil ||
+		got.Wake.Message != d.Message || got.Wake.SenderName != "Bob" || got.Receipt.OperationID != operation ||
+		got.RunID != 1 || len(got.Receipt.Items) != 1 || got.Receipt.Items[0].RecipientID != bindingOwnerID {
+		t.Fatalf("manual run = %+v acceptance=%+v, %v", result, got, err)
+	}
+	assertDispatchRows(t, store, 1, 1)
+	var origin string
+	if err := store.db.QueryRowContext(ctx, "SELECT origin FROM request_attempts WHERE request_id=?", got.Receipt.Items[0].RequestID).
+		Scan(&origin); err != nil || origin != string(core.RequestOriginAutomation) {
+		t.Fatalf("job origin = %q, %v", origin, err)
+	}
+	id := job.ID
+	fence := readJobWriteFixture(t, store, core.OrchJobWriteQuery{JobID: &id})
+	if fence.Job.Pause == nil || fence.Job.Pending == nil || fence.Job.Pending.SlotMs != 60000 {
+		t.Fatalf("manual run consumed the pause or pending slot: %+v", fence.Job)
+	}
+	before := roomFixtureCursor(t, store)
+	replay, err := NewRequestService(store, dispatchReplayClock{}).RunJob(ctx, input)
+	if err != nil || replay.Outcome != core.OrchJobRunAccepted || replay.Acceptance == nil || replay.Acceptance.Created ||
+		replay.Acceptance.Wake != nil || replay.Acceptance.RunID != got.RunID || !reflect.DeepEqual(replay.Acceptance.Receipt, got.Receipt) ||
+		roomFixtureCursor(t, store) != before {
+		t.Fatalf("replayed job = %+v acceptance=%+v, %v", replay, replay.Acceptance, err)
+	}
+
+	conflict := input
+	conflict.JobID = otherJob.ID
+	_, err = service.RunJob(ctx, conflict)
+	requireRequestFailure(t, err, "ORCH_CONFLICT", 5)
+	conflict = input
+	conflict.Originator = core.Originator{Kind: core.OriginatorUnknown}
+	_, err = service.RunJob(ctx, conflict)
+	requireRequestFailure(t, err, "DISPATCH_IDEMPOTENCY_CONFLICT", 1)
+	if roomFixtureCursor(t, store) != before {
+		t.Fatal("conflicting job or sender changed the cursor")
+	}
+
+	// Replacing the real definition makes the current revision differ from the
+	// accepted manual operation even with a valid request for that new revision.
+	d.Message = "Changed"
+	replaced := applyJobWriteFixture(t, store, fence, &d)
+	conflict = input
+	conflict.Revision = replaced.Job.Revision
+	before = roomFixtureCursor(t, store)
+	_, err = service.RunJob(ctx, conflict)
+	requireRequestFailure(t, err, "ORCH_CONFLICT", 5)
+	if roomFixtureCursor(t, store) != before {
+		t.Fatal("conflicting accepted revision changed the cursor")
+	}
+	assertDispatchRows(t, store, 1, 1)
+}
+
+func TestScheduledJobRunHoldsWaitsAndRollsBackCanonicalAcceptance(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	d := jobDefinitionFixture("Automatic job")
+	d.Schedule.Seconds = 1
+	job := jobRunFixture(t, store, d)
+	editResumeFixture(t, store, "UPDATE orchestration_settings SET time_zone='UTC' WHERE id=1")
+	editResumeFixture(t, store, "INSERT INTO orchestration_focus(identity_id,revision,start_ms,end_ms) VALUES(?,1,11000,20000)", bindingOwnerID)
+	clock := &requestClock{ms: 12000}
+	service := NewRequestService(store, clock)
+	input := core.OrchJobRunInput{JobID: job.ID, Revision: job.Revision, SlotMs: 12000,
+		Originator: core.Originator{Kind: core.OriginatorUnknown}, RetentionDays: 1}
+	held, err := service.RunJob(ctx, input)
+	if err != nil || held.Outcome != core.OrchJobRunHeld || held.SlotMs == nil || *held.SlotMs != 12000 || held.JournalID == nil {
+		t.Fatalf("first held slot = %+v, %v", held, err)
+	}
+	assertDispatchRows(t, store, 0, 0)
+	clock.ms, input.SlotMs = 13000, 13000
+	held, err = service.RunJob(ctx, input)
+	if err != nil || held.Outcome != core.OrchJobRunHeld || held.SlotMs == nil || *held.SlotMs != 12000 || held.JournalID != nil {
+		t.Fatalf("held slot did not coalesce: %+v, %v", held, err)
+	}
+	assertDispatchRows(t, store, 0, 0)
+	editResumeFixture(t, store, "UPDATE orchestration_focus SET end_ms=13000 WHERE identity_id=?", bindingOwnerID)
+	editResumeFixture(t, store, "INSERT INTO orchestration_wake_clock(id,next_admission_ms,scan_after_identity_id) VALUES(1,15000,?)", bindingOtherID)
+	clock.ms, input.SlotMs = 14000, 14000
+	before := roomFixtureCursor(t, store)
+	waiting, err := service.RunJob(ctx, input)
+	if err != nil || waiting.Outcome != core.OrchJobRunWaiting || waiting.NextAdmissionAtMs == nil || *waiting.NextAdmissionAtMs != 15000 ||
+		waiting.Acceptance != nil || roomFixtureCursor(t, store) != before {
+		t.Fatalf("waiting job changed release state: %+v, %v", waiting, err)
+	}
+	assertDispatchRows(t, store, 0, 0)
+
+	clock.ms, input.SlotMs = 15000, 15000
+	editResumeFixture(t, store, `CREATE TRIGGER reject_job_run BEFORE INSERT ON orchestration_job_runs
+		BEGIN SELECT RAISE(ABORT,'fixture run write failure'); END`)
+	if _, err := service.RunJob(ctx, input); err == nil {
+		t.Fatal("injected run failure allowed acceptance")
+	}
+	assertDispatchRows(t, store, 0, 0)
+	fence := readJobWriteFixture(t, store, core.OrchJobWriteQuery{JobID: &job.ID})
+	next, err := store.WakeAdmissionMs(ctx)
+	if err != nil || next != 15000 || fence.Job.Pending == nil || fence.Job.Pending.SlotMs != 12000 || roomFixtureCursor(t, store) != before {
+		t.Fatalf("failed run consumed wake spacing, pending slot or cursor: %d %+v, %v", next, fence.Job, err)
+	}
+	editResumeFixture(t, store, "DROP TRIGGER reject_job_run")
+	result, err := service.RunJob(ctx, input)
+	if err != nil || result.Outcome != core.OrchJobRunAccepted || result.Acceptance == nil || !result.Acceptance.Created ||
+		result.Acceptance.Wake == nil || result.Acceptance.Receipt.OperationID != core.OrchJobOperationID(*job, 12000) {
+		t.Fatalf("scheduled catch-up = %+v acceptance=%+v, %v", result, result.Acceptance, err)
+	}
+	var actual, observed int64
+	var scanAfter string
+	err = store.db.QueryRowContext(ctx, `SELECT slot_ms,observed_slot_ms,(SELECT scan_after_identity_id FROM orchestration_wake_clock)
+		FROM orchestration_job_runs WHERE id=?`, result.Acceptance.RunID).Scan(&actual, &observed, &scanAfter)
+	if err != nil || actual != 12000 || observed != 15000 || scanAfter != string(bindingOtherID) {
+		t.Fatalf("run slots = %d, %d, cursor %q, %v", actual, observed, scanAfter, err)
+	}
+	next, err = store.WakeAdmissionMs(ctx)
+	if err != nil || next != 16000 || readJobWriteFixture(t, store, core.OrchJobWriteQuery{JobID: &job.ID}).Job.Pending != nil {
+		t.Fatalf("accepted slot failed to consume pending and spacing = %d, %v", next, err)
+	}
+	replay, err := NewRequestService(store, dispatchReplayClock{}).RunJob(ctx, input)
+	if err != nil || replay.Acceptance == nil || replay.Acceptance.Created || replay.Acceptance.Wake != nil ||
+		!reflect.DeepEqual(replay.Acceptance.Receipt, result.Acceptance.Receipt) {
+		t.Fatalf("observed catch-up retry = %+v, %v", replay, err)
+	}
+	assertDispatchRows(t, store, 1, 1)
+}
+
+func TestScheduledJobRunRequiresNativeSlotAndActiveRoomMember(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	room := putRoomFixture(t, store, testRoomID, core.RoomWrite{Name: "Job room", MemberIDs: []core.IdentityID{bindingOtherID}})
+	d := jobDefinitionFixture("Run only for a room member")
+	d.RoomID = &room.ID
+	job := jobRunFixture(t, store, d)
+	editResumeFixture(t, store, "UPDATE orchestration_settings SET time_zone='UTC' WHERE id=1")
+	service := NewRequestService(store, &requestClock{ms: 420000})
+	input := core.OrchJobRunInput{JobID: job.ID, Revision: job.Revision, Originator: core.Originator{Kind: core.OriginatorUnknown},
+		RetentionDays: 1}
+	before := roomFixtureCursor(t, store)
+	for _, slot := range []int64{120000, 419999, 420001} {
+		input.SlotMs = slot
+		_, err := service.RunJob(ctx, input)
+		requireRequestFailure(t, err, "ORCH_INPUT_INVALID", 1)
+	}
+	input.SlotMs = 420000
+	_, err := service.RunJob(ctx, input)
+	requireRequestFailure(t, err, "ORCH_JOB_NO_OWNER", 1)
+	if roomFixtureCursor(t, store) != before {
+		t.Fatal("invalid slot or inactive owner wrote request state")
+	}
+	assertDispatchRows(t, store, 0, 0)
+	putRoomFixture(t, store, testRoomID, core.RoomWrite{Name: room.Name, ExpectedRevision: room.Revision,
+		MemberIDs: []core.IdentityID{bindingOwnerID, bindingOtherID}})
+	result, err := service.RunJob(ctx, input)
+	if err != nil || result.Acceptance == nil || !result.Acceptance.Created {
+		t.Fatalf("eligible Room job = %+v, %v", result, err)
+	}
+	var gotRoom core.RoomID
+	if err := store.db.QueryRowContext(ctx, "SELECT room_id FROM request_attempts WHERE request_id=?",
+		result.Acceptance.Receipt.Items[0].RequestID).Scan(&gotRoom); err != nil || gotRoom != room.ID {
+		t.Fatalf("queued request room = %q, %v", gotRoom, err)
+	}
+}
