@@ -55,7 +55,7 @@ PATH="$1"; export PATH
 [ "$(command -v codex)" = "$3" ] || exit 91
 /bin/stty -echo || exit
 "$2" run --save Worker "$3"
-printf '%s\n' "$?" > "$4/run-exit"
+printf '%s\n' "$?" > "$4/run-exit.tmp" && /bin/mv "$4/run-exit.tmp" "$4/run-exit" || exit
 IFS= read -r keep
 `, "fixture", bin, launcher, fake, world},
 			Env: append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "HOME="+world,
