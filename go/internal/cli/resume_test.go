@@ -119,6 +119,21 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 	change(`INSERT INTO identity_session_preferences
 		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
 		VALUES(?,'codex','codex','shared',?,1)`, id, session)
+	codexHome := filepath.Join(world, "codex-home")
+	t.Setenv("CODEX_HOME", codexHome)
+	sessions := filepath.Join(codexHome, "sessions", "2026", "01", "02")
+	if err := os.MkdirAll(sessions, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, diagnostic := run(1, "resume", "Worker"); !strings.Contains(diagnostic, "remembered codex session is gone or expired") || len(launches) != 0 {
+		t.Fatalf("missing direct session reached binding or lost its reason: %q", diagnostic)
+	}
+	if got := server.Run("show-options", "-sqv", tmux.ServerIDOption); got != "" {
+		t.Fatalf("presence refusal initialized the private server: %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(sessions, "rollout-fixture-"+session+".jsonl"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -592,5 +607,58 @@ func TestResumeReconcileMissesAndKeepsCommittedPurge(t *testing.T) {
 				t.Fatalf("refused resume initialized the private server: %q", got)
 			}
 		})
+	}
+}
+
+func TestResumePresenceOnlyRefusesDirectMissingOrUnreadableSessions(t *testing.T) {
+	root := t.TempDir()
+	projects := filepath.Join(root, "projects", "private-project")
+	if err := os.MkdirAll(projects, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
+	snapshot := core.ResumeSnapshot{
+		Identity: core.Identity{Name: "Resume Worker"},
+		Selected: &core.ResumeSession{Driver: core.DriverClaude, ProviderSession: session},
+	}
+	lookup := func(key string) (string, bool) {
+		return root, key == "CLAUDE_CONFIG_DIR"
+	}
+	check := func(retry bool, reason string) {
+		t.Helper()
+		failure := resumeSessionPresenceFailure(t.Context(), &snapshot, retry, lookup)
+		if reason == "" {
+			if failure != nil {
+				t.Fatalf("unexpected presence refusal: %+v", failure)
+			}
+			return
+		}
+		if failure == nil || failure.Code != "RESUME_UNAVAILABLE" || failure.Reason != reason || failure.Status != 1 ||
+			!strings.Contains(failure.Message, "Start fresh from its notes: "+flavor.Binary+" resume --new -- 'Resume Worker'") {
+			t.Fatalf("presence refusal = %+v, want %s", failure, reason)
+		}
+	}
+	check(false, "session_missing")
+	check(true, "")
+
+	snapshot.ReplayPreset = &core.ResumeLaunchPreset{Executable: "/fixture/launch-wrapper"}
+	check(false, "")
+	snapshot.ReplayPreset.Executable = "/fixture/claude"
+	check(false, "session_missing")
+	transcript := filepath.Join(projects, session+".jsonl")
+	if err := os.Symlink(filepath.Join(projects, "absent"), transcript); err != nil {
+		t.Fatal(err)
+	}
+	check(false, "session_unreadable")
+	check(true, "")
+	if err := os.Remove(transcript); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(transcript, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(false, "")
+	if failure := resumeSessionPresenceFailure(t.Context(), &snapshot, false, nil); failure != nil {
+		t.Fatalf("unknown evidence blocked resume: %+v", failure)
 	}
 }

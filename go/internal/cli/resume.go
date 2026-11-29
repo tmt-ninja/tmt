@@ -119,6 +119,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if failure != nil {
 		return fail(failure)
 	}
+	if failure := resumeSessionPresenceFailure(ctx, snapshot, inv.has("retry"), app.caller.lookup); failure != nil {
+		return fail(failure)
+	}
 	selected, failure := resolveResumePlan(root, snapshot, inv.has("retry"))
 	if failure != nil {
 		return fail(failure)
@@ -489,7 +492,34 @@ func preflightResume(ctx context.Context, observe func(context.Context, int) (ru
 	return bindingFailure("RUNTIME_CONFLICT", message, 5)
 }
 
-// NOT PORTED (CLI-01): Provider session presence.
+func resumeSessionPresenceFailure(ctx context.Context, snapshot *core.ResumeSnapshot, retry bool,
+	lookup func(string) (string, bool),
+) *output.Failure {
+	session := snapshot.Selected
+	if retry || session == nil {
+		return nil
+	}
+	if preset := snapshot.ReplayPreset; preset != nil && filepath.Base(preset.Executable) != string(session.Driver) {
+		// A wrapper can keep its transcript outside the provider's usual tree.
+		return nil
+	}
+	name, driver := snapshot.Identity.Name, session.Driver
+	var message, reason string
+	switch runtime.ProbeSessionPresence(ctx, driver, session.ProviderSession, lookup) {
+	case runtime.SessionMissing:
+		reason = "session_missing"
+		message = fmt.Sprintf("%s's remembered %s session is gone or expired: %s no longer keeps its transcript. If it still exists elsewhere, try it once more with: %s resume --retry %s.", name, driver, driver, flavor.Binary, name)
+	case runtime.SessionUnreadable:
+		reason = "session_unreadable"
+		message = fmt.Sprintf("%s's remembered %s session cannot be read: TMT may not open its transcript file. Check the file's owner and permissions, then try it once more with: %s resume --retry %s.", name, driver, flavor.Binary, name)
+	default:
+		return nil
+	}
+	failure := bindingFailure("RESUME_UNAVAILABLE", message+" Start fresh from its notes: "+flavor.Binary+" resume --new -- "+core.CommandWord(string(name)), 1)
+	failure.Reason = reason
+	return failure
+}
+
 func prepareExactResume(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan) (runPlan, *output.Failure) {
 	session := snapshot.Selected
 	if session == nil {

@@ -944,9 +944,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 ## go-3 (cli, output)
 
-- [ ] `CLI-01` Complete resume with direct provider session presence checks, Gemini, retry, move, fresh start and driver switching. Saved presets with an exec-in-place launcher replay the pinned command and settings. Generic wrapper descendants receive no runtime admission.
+- [ ] `CLI-01` Complete resume with the remaining drivers, move, fresh start in tmux, and driver switching. Direct provider presence refuses only proved missing or unreadable transcripts before binding and respects retry and wrapper bypass. Saved presets with an exec-in-place launcher replay the pinned command and settings. Generic wrapper descendants receive no runtime admission.
   - Fresh plain Claude and Codex retain the selected driver even when their exact owned child is reaped before live admission. `TestFreshExitPassesOnlyTheReapedDirectIncarnation` pins the CLI fence. The unchanged `run-harness.e2e.test.ts` exact remembered-session and trustworthy stale-mark scenario passed on main Rust and nativecompat Go.
-  Handoff. Exact tmux and built-in resume are wired. Start with go-2’s bounded session-presence probe, then wire fresh, move and driver selection against the existing snapshots. Gemini admission still needs its own proof.
+  Handoff. Exact resume and bounded direct presence are wired. `TestResumePresenceOnlyRefusesDirectMissingOrUnreadableSessions` and the private stored-selector fixture pin retry, wrapper bypass and refusal before binding. Next wire tmux fresh, move and driver selection against the existing snapshots.
 - [ ] `CLI-02` Extend send-now to verified provider-channel delivery and built-in and external hosts.
   Handoff. Tmux claimed wakes and settlement are wired. Add adapter-backed provider channels, PTY, and external delivery while preserving the no-replay outcome. Exact transport seams are available.
 - [ ] `CLI-03` Focus built-in and external hosts. Go tmux focus is covered by the focus parser cases from Rust parser/tests/identity.rs and the private Go equivalents of typescript/test/e2e/focus.e2e.test.ts: cross-session focus and back, unique/ambiguous key jobs, four-direction swap and already-beside, zoom and absent/stale/foreign refusals.
@@ -982,7 +982,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. The local UUID and name pin is wired. Apply the same pin to Remote dispatch after CLI-15 exists.
 - [ ] `CLI-19` Complete unchanged notification and batch parity. CLI uses the exact detached worker, fixed window and real typing observation, the worker-owned frame and joined paste admissions, and the final Digest diversion. Native `delivery/notices.rs::full_reply`, short/hostile/limited bodies, Unicode alignment and joined budget map to `TestReplyNoticeFullDigestBytes`, `TestReplyNoticeQuotesExactDisplayLines`, `TestReplyNoticeTransportBounds`, `TestReplyNoticeBatchAlignsUnicodeColumns` and `TestReplyNoticeBatchKeepsLaterRowsAfterBodyBudget`. Native `host/driver.rs::send` unmanaged input and recorded-runtime refusal map to `TestLiveInputDoesNotDowngradeAnUnverifiedManagedRuntime`. Named Talk keeps the original queued attempt and acknowledges its retained incoming revision through the exact wake generation. Direct pane attempts keep their original path. `TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal` pins the claim, final read and settlement order. The final Digest, denial, uncertainty, and unsupported-channel fallback match `TestNoticeFinalDigestFoldAndChannelOutcomes`. Unchanged detached callback and offline observer crash recovery cases passed on main-native Rust and nativecompat Go. All seven unchanged batching cases passed on main-native Rust and nativecompat Go, covering coalescing, person bypass, zero-window sends, no uncertain replay, binding replacement, serialized typing deferral and quiet-window reset on actual terminal input. Native log-name bounds map to `TestOnlyGeneratedNoticeLogNamesQualifyForPruning`. The unchanged offline timeout case passes caller context and observer cleanup, then differs from native on the retained wake/reply state after binding (session-routing.e2e.test.ts).
   Native #7001 receipt-based `reply --quiet` uses the quiet final writer. `TestQuietReplySelectsQuietFinalWriter` pins exact input and the acknowledgement without a notice; the private dual-runtime replay check preserves the first final and its quiet marker in both replay orders.
-  Handoff. Immediate notices, batching and quiet final replies are wired. Compare the retained wake and reply rows in the unchanged offline timeout case. Preserve the worker’s exact claims.
+  Handoff. Immediate notices, batching and quiet finals are wired. Reproduce the unchanged offline-timeout case at `session-routing.e2e.test.ts:566`. It expects `wake_state=unavailable` and `reply_state=not_attempted` after context and listening pass. Capture the two actual columns before changing settlement.
 - [ ] `CLI-20` Deliver the retained Digest checklist from ordinary idle `check`.
   Handoff. Capture-only check is read-only and ordinary check captures. Compose the native idle gate and retained Digest delivery using the approved notice ports.
 - [x] `CLI-21` Read and rebucket content-free exchange flow. Rust `parser/tests/messaging.rs::exchange_flow_has_a_bounded_window_and_no_identity_selector` → `TestExchangeFlowNativeDurationAndSelectorRules`. Native `exchange_flow_command.rs` JSON name exclusion and UTC human totals → `TestExchangeFlowJSONDoesNotReadCallerOrIdentityNames` and `TestExchangeFlowHumanUsesCurrentNamesAndUTCBucketTotals`. Main Rust and nativecompat Go were cross-checked on independent snapshots of one offline exchange for matching human bytes and JSON rows.
@@ -993,7 +993,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Exact Codex reaping accepts session changes from the admitted lifecycle writer, including Unknown/Ended, under the original owner and runtime fence. `TestReapedCodexSettlesExactLifecycleChanges` pins the refresh and refuses a superseding binding or incarnation.
   Handoff. Fresh Claude and Codex enrollment plus remembered Codex choice are wired. Port explicit resume overrides and Claude remembered choice using lead-approved enrollment fences.
 - [ ] `CLI-24` Channel inspect and recover support exact binding IDs, named identities, and tmux and built-in pane targets. `TestChannelExactAbsentSelectorsDoNotCreateState` and `TestChannelInspectAndRecoverExactAbandonedGeneration` pin absent output, read-only inspection, generation refusal, exact removal, and repeat recovery.
-  Handoff. Eleven private channel reports match Rust. The unchanged Claude named-recovery E2E stops before inspection because Plain runtime admission fails at line 2599 on Go. Fix that readiness path and exercise external targets after CLI-04.
+  Handoff. Eleven private channel reports match Rust. The unchanged Claude acceptance is tracked in CLI-53. Exercise external targets after CLI-04.
 - [ ] `CLI-25` Explicit built-in PTY launches compose confirmed member readiness
   and exact saved-session or fresh re-entry. Native `run_command/pty.rs` argv,
   known startup exits, and committed readiness map to
@@ -1001,7 +1001,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestPTYStartReportsReentryFailureAndClosesPrivateSocket`, and
   `TestPTYServeReentryConfirmsCommittedRuntime`. Approved external hosts and
   built-in provider callback context remain open.
-  Handoff. Fresh and saved built-in re-entry shipped. Kept relaunch exposes a nil marker and currently refuses the old live supervisor. Use the exact transitional evidence proposed in req_ef2714f6-6a54-4dfd-bd9b-4b4defe106b6 after approval. External launch and provider callbacks remain open.
+  Handoff. Fresh and saved built-in re-entry shipped. Kept relaunch exposes a nil marker and currently refuses the old live supervisor. Go-2 owns the approved transitional evidence port of native `host/pty.rs::snapshot_from` (req_ef2714f6-6a54-4dfd-bd9b-4b4defe106b6). Use it for the exact CLI rebind. External launch and provider callbacks remain open.
 - [x] Shared retained thread previews in live request frames. The output fixture ports `request_frame.rs::the_thread_line_is_one_display_normalized_bounded_line` and verifies the frame preserves the exact child bytes after the one-line prefix.
 - [ ] `CLI-26` Support bare provider launches, automatic names and remembered or configured launch selection.
   Handoff. Explicit managed command launch is wired. Port native bare driver, auto-name and remembered/configured command selection before binding.
@@ -1062,6 +1062,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. The launch CLI has the native known-exit behavior. Ops relaunch and workspace revival need separate exact marker and binding verification before reporting success.
 
 
+
+- [ ] `CLI-53` Match Claude replacement admission in the unchanged
+  `claude-channel.e2e.test.ts` case “a launch that never published its foreground
+  is unknown and blocks only its own pane, at both paste sites, until its named
+  recovery is run.” At line 2599, native admits the fresh plain Claude
+  replacement and reaches inspection and exact recovery. Go starts Plain but
+  never admits its runtime, so the case stops at readiness.
+  Handoff. Go-2 owns the Claude admission diagnosis. Start at Plain readiness in line 2599, rerun the unchanged case on both runtimes, then add it to the manifest once both pass.
 
 ### Native test mappings from merged main
 
