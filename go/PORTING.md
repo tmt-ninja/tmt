@@ -1020,6 +1020,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     private roots, and pins request precedence, 160-character excerpts,
     time/key cursor, cross-owner refusal and deletion only after the last
     pin. It passed on native; paired Go verification waits for the port.
+    Storage implements `ports.KeptReplyStore` on canonical pinned rows.
+    `TestKeptReplyPagePreservesNativeSourcePrecedenceAndCursor` maps
+    native `storage/requests/kept.rs::PROJECTION` and `list_kept_replies`.
+    `TestRemoveKeptReplyIsOwnerScopedAndRetainsOtherPins` maps
+    `remove_kept_reply` and checks rollback on failed capture cleanup.
     The private `forms.list` request returned an empty collection on
     Rust and `API_INPUT_INVALID` on Go. Next agree the stored-form
     read and sent-once writer with storage. Map `api/forms.rs` list over

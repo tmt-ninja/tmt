@@ -6,6 +6,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
+const capturePinned = `(recent_responses.kept_owner_identity_id IS NOT NULL OR EXISTS (
+		SELECT 1 FROM request_attempts a WHERE a.kept_capture_sequence=recent_responses.sequence
+		AND a.keep_reply=1 AND a.keep_removed=0))`
+
 func pruneHookResponses(r records, id core.IdentityID, now uint64) error {
 	var cutoff uint64
 	err := r.one(`SELECT COALESCE((SELECT sequence FROM recent_responses WHERE identity_id=? AND ordinary_dropped=0
@@ -14,14 +18,11 @@ func pruneHookResponses(r records, id core.IdentityID, now uint64) error {
 		return err
 	}
 	const doomed = "identity_id=?1 AND ordinary_dropped=0 AND (expires_ms<=?2 OR sequence<=?3)"
-	const pinned = `(recent_responses.kept_owner_identity_id IS NOT NULL OR EXISTS (
-		SELECT 1 FROM request_attempts a WHERE a.kept_capture_sequence=recent_responses.sequence
-		AND a.keep_reply=1 AND a.keep_removed=0))`
 	ops := []string{
 		"INSERT INTO recent_response_floor(identity_id,dropped_through_ms) SELECT identity_id,MAX(ended_ms) FROM recent_responses WHERE " + doomed +
 			" GROUP BY identity_id ON CONFLICT(identity_id) DO UPDATE SET dropped_through_ms=MAX(dropped_through_ms,excluded.dropped_through_ms)",
-		"UPDATE recent_responses SET ordinary_dropped=1 WHERE " + doomed + " AND " + pinned,
-		"DELETE FROM recent_responses WHERE ((ordinary_dropped=1 AND identity_id=?1) OR (" + doomed + ")) AND NOT " + pinned,
+		"UPDATE recent_responses SET ordinary_dropped=1 WHERE " + doomed + " AND " + capturePinned,
+		"DELETE FROM recent_responses WHERE ((ordinary_dropped=1 AND identity_id=?1) OR (" + doomed + ")) AND NOT " + capturePinned,
 	}
 	for _, op := range ops {
 		if _, err := r.exec(op, id, now, cutoff); err != nil {
