@@ -849,11 +849,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   escape cases. Tmux uses the conversion internally. CLI-02 can
   apply the helper for PTY and external pane transports.
 
-- [ ] #7001 Digest follow-up. Handoff: schema 101, held-wake reader and cron sender projection are shared. Apply the approved API flush preflight before readiness, then coordinate native shared checklist closing guidance and short queued wakes with their owners.
+- [ ] #7001 Digest follow-up. Handoff: schema 101, held-wake reader and cron sender projection are shared. Go-4 approved the API flush change in req_6acaef9e: retain public due/pending and nothing_due, then check held count and DigestHeldWakes before prepareIdle or prepareLive and return not_idle when refused. Quiet-only due work must neither probe nor deliver; preserve the cursor and later turn claim. Shared checklist closing guidance and short queued wakes still need owner coordination.
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 
 - [ ] GO2-21: Native Pi `__hook` lifecycle, activity and capture.
-  Handoff: independent lifecycle, exact replacement, UI activity and before-agent prompt admission are wired. Managed tmux callbacks now check the exact principal launcher ancestry, binding and scope before storage, including StartupInput. The native private bridge adapter is ready. Next go-3 composes it into CLI launch preparation and direct foreground admission; built-in PTY callbacks, provider context and resume model projection remain separate.
+  Handoff: independent lifecycle, exact replacement, UI activity and before-agent prompt admission are wired. Managed tmux callbacks now check the exact principal launcher ancestry, binding and scope before storage, including StartupInput. The exact proof e1e94d74af and bridge 09eab8f267 are shared. The CLI draft and coordinator patch are in origin/go-3/managed-pi-wip (79012be0c1, e828161139, 84b822b879); next rebase and verify direct foreground admission over both shared adapter commits; built-in PTY callbacks, provider context and resume model projection remain separate.
   `drivers/pi.rs::hooks_decode_lifecycle_and_activity_and_transcript_usage`
   maps to `TestPiHookLifecycleAndActivity` and the existing usage tests.
   `prompt_text_and_settled_final_text_respect_bounds_abort_and_tool_turns`
@@ -1003,7 +1003,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     rows and change cursor around the API reads.
     Kept replies handoff: lead approved the typed `ListKeptReplies`,
     `ReadKeptReply` and `RemoveKeptReply` port for go-1 after trial
-    storage. Decode `keptReplies.list/show/remove` in
+    storage and lifecycle capture. The wire draft and fixture are backed
+    up at `52c8172167` on `origin/go-2/kept-replies-draft`. Rebase the
+    draft onto the landed port, then coordinate the three registry cases
+    and capability fixtures. Decode `keptReplies.list/show/remove` in
     `api/requests.rs::decode_kept` order, then load settings and use
     `ReadConfiguredPerson` as the sole owner for all three operations.
     List defaults to 32, caps at 64, and returns an empty array plus a
@@ -1011,13 +1014,19 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `rsp_<sequence>` key and `KEPT_REPLY_NOT_FOUND` on an owner-scoped
     miss. The native private fixture seeds a pinned request and captured
     final on a shared response plus a terminal pin and another owner's
-    request. Pin request precedence, 160-character excerpts, tie-ordered
-    cursor, cross-owner refusal, and deletion only after the last pin.
+    request. Run `go/internal/adapters/api/testdata/native_kept_reply_wire.py`
+    on that branch with the main-derived Rust and nativecompat Go binaries
+    as arguments. The fixture seeds native SQLite, clones it into two
+    private roots, and pins request precedence, 160-character excerpts,
+    time/key cursor, cross-owner refusal and deletion only after the last
+    pin. It passed on native; paired Go verification waits for the port.
     The private `forms.list` request returned an empty collection on
-    Rust and `API_INPUT_INVALID` on Go. Next map `api/forms.rs` over
-    the exact stored form and live binding. For answer, mark sent before
-    the first planned key, then verify the same provider closed the
-    form. Preserve safe refusal and never replay an unconfirmed send.
+    Rust and `API_INPUT_INVALID` on Go. Next agree the stored-form
+    read and sent-once writer with storage. Map `api/forms.rs` list over
+    the exact binding and `ReadRuntimeDisplay` waiting period. For answer,
+    verify the current endpoint and provider key plan before the sent-once
+    write and first key. Verify closure from the provider and preserve
+    native refusal and no-replay behavior.
     `dispatch.create` needs the native input and policy over the
     existing dispatch writer. The narrower direct MCP and room paths
     do not yet cover the composed native dispatch modes, keep gate or
