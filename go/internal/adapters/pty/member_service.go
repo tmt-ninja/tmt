@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os/exec"
 	"sync"
 	"time"
 
@@ -40,6 +41,11 @@ type memberProgress struct {
 	bytes  int
 }
 
+type memberInput struct {
+	child *exec.Cmd
+	data  []byte
+}
+
 type memberRequest struct {
 	client  *memberClient
 	message ptyprotocol.ClientMessage
@@ -55,6 +61,7 @@ type memberService struct {
 	launcherListening bool
 	launchReady       bool
 	closing           bool
+	startOutput       func()
 }
 
 func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err error) {
@@ -66,27 +73,56 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 	acceptErr := make(chan error, 1)
 	output := make(chan ptyprotocol.ServerMessage)
 	outputErr := make(chan error, 1)
-	input := make(chan []byte)
+	input := make(chan memberInput)
 	var workers sync.WaitGroup
 	workers.Go(func() {
 		m.acceptClients(ctx, &workers, joined, left, requests, progress, acceptErr)
 	})
-	workers.Go(func() {
-		outputErr <- m.streamOutput(ctx, func(frame ptyprotocol.ServerMessage) error {
-			frame.Data = bytes.Clone(frame.Data)
+	startOutput := func() {
+		workers.Go(func() {
+			var exit ptyprotocol.ServerMessage
+			err := m.streamOutput(ctx, func(frame ptyprotocol.ServerMessage) error {
+				if frame.Tag == ptyprotocol.ServerExited {
+					exit = frame
+					return nil
+				}
+				frame.Data = bytes.Clone(frame.Data)
+				select {
+				case output <- frame:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+			if err != nil {
+				select {
+				case outputErr <- err:
+				case <-ctx.Done():
+				}
+				return
+			}
+			// The old reader and deadline wake have finished before the actor
+			// can observe the exit and admit another child on this master.
 			select {
-			case output <- frame:
-				return nil
+			case output <- exit:
 			case <-ctx.Done():
-				return ctx.Err()
 			}
 		})
-	})
+	}
+	startOutput()
 	workers.Go(func() {
 		for {
 			select {
-			case data := <-input:
-				_, _ = m.master.Write(data)
+			case input := <-input:
+				m.inputMu.Lock()
+				if input.child == m.child {
+					select {
+					case <-m.exited:
+					default:
+						_, _ = m.master.Write(input.data)
+					}
+				}
+				m.inputMu.Unlock()
 			case <-ctx.Done():
 				return
 			}
@@ -101,11 +137,12 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 	}()
 
 	service := memberService{
-		member:  m,
-		state:   memberState{panePID: uint32(m.child.Process.Pid)},
-		size:    size,
-		screen:  vt100.New(size.Rows, size.Cols),
-		clients: make(map[*memberClient]struct{}, memberClientLimit),
+		member:      m,
+		state:       memberState{panePID: uint32(m.child.Process.Pid)},
+		size:        size,
+		screen:      vt100.New(size.Rows, size.Cols),
+		clients:     make(map[*memberClient]struct{}, memberClientLimit),
+		startOutput: startOutput,
 	}
 	var pending []byte
 	closedTerminal := make(chan error, 1)
@@ -120,7 +157,7 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 		if flushDeadline != nil && service.state.ended != nil && service.drained() {
 			return nil
 		}
-		var flush chan []byte
+		var flush chan memberInput
 		if len(pending) > 0 {
 			flush = input
 		}
@@ -158,7 +195,7 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 				service.screen.Feed(frame.Data)
 			}
 			if frame.Tag == ptyprotocol.ServerExited {
-				service.state.ended = &frame.Exit
+				service.ended(frame.Exit)
 				for client := range service.clients {
 					client.waitLauncher, client.waitLaunch = false, false
 				}
@@ -188,7 +225,7 @@ func (m *memberProcess) serve(ctx context.Context, size ptyprotocol.Size) (err e
 				pending = nil
 				workers.Go(func() { closedTerminal <- m.closeTerminal() })
 			}
-		case flush <- pending:
+		case flush <- memberInput{child: m.child, data: pending}:
 			pending = nil
 		}
 	}

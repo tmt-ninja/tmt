@@ -6,6 +6,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const setPTYSettingsRequest = unix.TIOCSETA
+
 func openPTYSlave(master int) (int, string, error) {
 	if err := unix.IoctlSetInt(master, unix.TIOCPTYGRANT, 0); err != nil {
 		return -1, "", err

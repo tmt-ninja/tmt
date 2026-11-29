@@ -14,7 +14,9 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 	}
 	switch request.Tag {
 	case ptyprotocol.ControlCapabilities:
-		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyCapabilities, CapClose: true}
+		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyCapabilities, CapClose: true, CapRelaunch: true}
+	case ptyprotocol.ControlRelaunch:
+		return s.relaunch(request.RelaunchKind, request.Program)
 	case ptyprotocol.ControlClose:
 		s.closing = true
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyApplied, Applied: true}
