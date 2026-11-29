@@ -20,7 +20,6 @@ pub(in crate::board) enum Control {
     MatrixCell(usize, usize, Option<super::route_matrix::Header>),
     MatrixExpand,
     MatrixScope,
-    MatrixRecent,
     MatrixEdit,
     /// Allow the selected blocked route once.
     Allow,
@@ -238,9 +237,6 @@ impl App {
             }
             Control::MatrixExpand => return self.matrix_expand(),
             Control::MatrixScope => return self.matrix_scopes(),
-            Control::MatrixRecent => {
-                return self.say("Recent messages between this pair are unavailable.");
-            }
             Control::MatrixEdit => return self.matrix_edit(),
             Control::Allow if self.orchestration.focus() == super::Section::Talks => {
                 return self.matrix_allow();
@@ -273,7 +269,6 @@ impl App {
             Control::MatrixCell(..)
             | Control::MatrixExpand
             | Control::MatrixScope
-            | Control::MatrixRecent
             | Control::MatrixEdit
             | Control::Allow
             | Control::Focus(_)

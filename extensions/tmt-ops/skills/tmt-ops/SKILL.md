@@ -1175,8 +1175,7 @@ opens **Why** for the selected member or pair.
 In the route matrix, arrows select a route or header, `s` switches squad or
 Leads, and `x` expands or closes the matrix. Below 100 columns, ←→ switches
 sender. Tab switches Rules and Traffic. Limits count both directions together
-from Core's window start. A directional count is unavailable when Core only
-provides the total. `a` previews a temporary allowance for a restricted
+from Core's window start. Traffic shows that same total in each direction. `a` previews a temporary allowance for a restricted
 direction and `r` previews releasing a held pair. Enter edits the deciding plan
 when it has one. When routes are unavailable, `r` retries the read.
 

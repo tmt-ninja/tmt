@@ -167,36 +167,35 @@ fn tile(
     let pair = live
         .then(|| snapshot.sending.pair(&from.identity_id, &to.identity_id))
         .flatten();
+    if traffic {
+        let count = if let Some(pair) = pair {
+            pair.count.to_string()
+        } else if live && snapshot.sending.talks.is_some() && !snapshot.sending.talks_truncated {
+            "0".into()
+        } else {
+            "—".into()
+        };
+        if pair.is_some_and(|p| p.held) {
+            return (format!("◆{count}"), Role::Waiting);
+        }
+        let near_limit =
+            pair.is_some_and(|p| p.limit.is_some_and(|n| p.count >= n.saturating_sub(2)));
+        return (
+            count,
+            if near_limit {
+                Role::Waiting
+            } else {
+                Role::Text
+            },
+        );
+    }
     if pair.is_some_and(|pair| pair.held)
         || route.is_some_and(|r| r.verdict == Verdict::NeedsPerson)
     {
-        let label = if traffic {
-            pair.map_or_else(|| "◆".into(), |pair| format!("◆{}", pair.held_count))
-        } else {
-            "◆".into()
-        };
-        return (label, Role::Waiting);
+        return ("◆".into(), Role::Waiting);
     }
-    if route.is_some_and(|r| r.verdict == Verdict::Blocked) && !traffic {
+    if route.is_some_and(|r| r.verdict == Verdict::Blocked) {
         return ("✕".into(), Role::Blocked);
-    }
-    if traffic {
-        // A complete current read proves zero when the pair is absent. A nonzero aggregate
-        // cannot be assigned to either direction.
-        let zero = live
-            && snapshot.sending.talks.is_some()
-            && !snapshot.sending.talks_truncated
-            && pair.is_none_or(|p| p.count == 0);
-        let near_limit =
-            pair.is_some_and(|p| p.limit.is_some_and(|n| p.count >= n.saturating_sub(2)));
-        return if zero && route.is_some_and(|r| r.verdict == Verdict::Blocked) {
-            ("✕".into(), Role::Blocked)
-        } else {
-            (
-                (if zero { "0" } else { "—" }).into(),
-                if near_limit { Role::Waiting } else { Role::Dim },
-            )
-        };
     }
     match route {
         Some(route) if matches!(route.source, RouteSource::Grant { .. }) => {
@@ -353,6 +352,10 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect, narrow: 
         top += 1;
     }
     let matrix = &state.matrix;
+    if matrix.traffic {
+        single(frame, top, "兩個方向合計".into(), Role::Muted);
+        top += 1;
+    }
     let r = members
         .iter()
         .position(|m| m.identity_id == from.identity_id)
@@ -685,7 +688,7 @@ fn detail(
                         && !snapshot.sending.talks_truncated
                         && from.identity_id != to.identity_id
                     {
-                        "This hour · Total 0 / — · →0 ←0".into()
+                        "This hour · Total 0 / —".into()
                     } else {
                         "This hour · Total —".into()
                     }
@@ -694,11 +697,6 @@ fn detail(
                     let limit = pair
                         .limit
                         .map_or_else(|| "unlimited".into(), |n| n.to_string());
-                    let split = if pair.count == 0 {
-                        "→0 ←0"
-                    } else {
-                        "→— ←—"
-                    };
                     let window = pair
                         .window_start_ms
                         .map_or_else(String::new, |ms| format!(" · since {}", snapshot.clock(ms)));
@@ -707,10 +705,7 @@ fn detail(
                     } else {
                         String::new()
                     };
-                    format!(
-                        "This hour · Total {} / {limit} · {split}{window}{held}",
-                        pair.count
-                    )
+                    format!("This hour · Total {} / {limit}{window}{held}", pair.count)
                 },
             );
             let grant = route.and_then(|route| match &route.source {
@@ -727,6 +722,163 @@ fn detail(
                 traffic,
                 format!("Next change {}", next(change)),
             ]
+        }
+    }
+}
+
+/// Route impact annotated from the exact Core preview held by the confirm dialog.
+pub(in crate::board) struct Preview<'a> {
+    members: Vec<&'a Member>,
+    sending: std::collections::BTreeMap<&'a str, String>,
+    receiving: std::collections::BTreeMap<&'a str, String>,
+}
+
+impl<'a> Preview<'a> {
+    pub(in crate::board) fn new(app: &'a App, document: &'a serde_json::Value) -> Option<Self> {
+        if app.shell.tab != super::super::shell::OpsTab::Activity
+            || !matches!(
+                document["mutation"]["kind"].as_str(),
+                Some("plan.add" | "plan.set" | "plan.rm")
+            )
+        {
+            return None;
+        }
+        let snapshot = app.orchestration.snapshot()?;
+        let value = |phase: &str, id: &str, field: &str| {
+            document[phase]["members"]
+                .as_array()?
+                .iter()
+                .find(|entry| entry["identityId"].as_str() == Some(id))?["effective"][field]
+                .get("value")
+        };
+        let mut sending = std::collections::BTreeMap::new();
+        let mut receiving = std::collections::BTreeMap::new();
+        let members = members(app, snapshot);
+        for entry in document["changes"].as_array()? {
+            let Some(id) = entry["identityId"]
+                .as_str()
+                .filter(|id| members.iter().any(|member| member.identity_id == *id))
+            else {
+                continue;
+            };
+            for (field, changes) in [("sending", &mut sending), ("receiving", &mut receiving)] {
+                if !entry["fields"]
+                    .as_array()
+                    .is_some_and(|fields| fields.iter().any(|v| v.as_str() == Some(field)))
+                {
+                    continue;
+                }
+                if let Some((before, after)) =
+                    value("before", id, field).zip(value("after", id, field))
+                {
+                    let before = super::model::field_value(field, before);
+                    let after = super::model::field_value(field, after);
+                    if before != after && before != "?" && after != "?" {
+                        changes.insert(id, format!("{before} → {after}"));
+                    }
+                }
+            }
+        }
+        (!sending.is_empty() || !receiving.is_empty()).then_some(Self {
+            members,
+            sending,
+            receiving,
+        })
+    }
+
+    pub(in crate::board) fn height(&self) -> usize {
+        3 + 2 * self.members.len().min(4)
+    }
+
+    pub(in crate::board) fn paint(&self, frame: &mut Frame, app: &App, area: Rect) {
+        let look = app.look();
+        let gutter = area.width.min(25);
+        let stride = 24;
+        let columns = usize::from(area.width.saturating_sub(gutter) / stride);
+        let mut senders = self.members.clone();
+        let mut recipients = self.members.clone();
+        senders.sort_by_key(|member| !self.sending.contains_key(member.identity_id.as_str()));
+        recipients.sort_by_key(|member| !self.receiving.contains_key(member.identity_id.as_str()));
+        let style = |changed| look.role(if changed { Role::Review } else { Role::Muted });
+        let paint = |frame: &mut Frame, rect: Rect, value: &str, changed| {
+            strip::paint_left(
+                frame.buffer_mut(),
+                rect,
+                Line::styled(
+                    grid::fit(
+                        &crate::board::notes::sanitize(value),
+                        usize::from(rect.width),
+                        Align::Left,
+                        Truncate::End,
+                    ),
+                    style(changed),
+                ),
+            );
+        };
+        let x = |i| area.x + gutter + (i as u16) * stride;
+        let header = |i, y| Rect::new(x(i), area.y + y, stride, 1);
+        paint(
+            frame,
+            row(area, 0),
+            "Preview · changed headers and affected routes",
+            false,
+        );
+        paint(
+            frame,
+            Rect {
+                width: gutter,
+                ..row(area, 1)
+            },
+            "Sending ↓ / Receiving →",
+            false,
+        );
+        for (i, to) in recipients.iter().take(columns).enumerate() {
+            let change = self.receiving.get(to.identity_id.as_str());
+            paint(frame, header(i, 1), &to.name, change.is_some());
+            if let Some(change) = change {
+                paint(frame, header(i, 2), change, true);
+            }
+        }
+        for (r, from) in senders.iter().take(4).enumerate() {
+            let y = 3 + 2 * r as u16;
+            let change = self.sending.get(from.identity_id.as_str());
+            let left = |index| Rect {
+                width: gutter,
+                ..row(area, index)
+            };
+            paint(frame, left(y), &from.name, change.is_some());
+            if let Some(change) = change {
+                paint(frame, left(y + 1), change, true);
+            }
+            for (i, to) in recipients.iter().take(columns).enumerate() {
+                let same = from.identity_id == to.identity_id;
+                let touched = !same
+                    && (change.is_some() || self.receiving.contains_key(to.identity_id.as_str()));
+                let mark = if touched { "[ ]" } else { "·" };
+                paint(frame, header(i, y), mark, touched);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn traffic_uses_the_same_total_for_both_directions_of_a_held_pair() {
+        let app = super::super::tests::captures::route_case(
+            "activity-matrix-held",
+            crate::look::Look::default(),
+            160,
+        );
+        let snapshot = app.orchestration.snapshot().unwrap();
+        let (from, to) = selected(&app).unwrap();
+        for (sender, recipient) in [(from, to), (to, from)] {
+            assert_eq!(
+                tile(snapshot, sender, recipient, false, true, true).0,
+                "◆20"
+            );
         }
     }
 }
@@ -754,7 +906,6 @@ impl App {
         }
         let control = match key.code {
             KeyCode::Char('s') => Control::MatrixScope,
-            KeyCode::Char('v') => Control::MatrixRecent,
             KeyCode::Esc if self.orchestration.matrix.expanded => Control::MatrixExpand,
             KeyCode::Esc => Control::SelectSection(Section::Routes),
             _ => return None,

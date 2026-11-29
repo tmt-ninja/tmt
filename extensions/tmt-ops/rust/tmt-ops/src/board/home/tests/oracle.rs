@@ -1549,7 +1549,12 @@ fn activity_frames(styles: &mut Styles) -> Vec<Value> {
                         &["TOK saved", "≈ $", "lasts past reset", "out ", "TOK used"]
                     }
                     "activity-why-resolved" => &["Why ·", "Quiet hours"],
-                    "activity-plan-preview" => &["Affects 2 agents", "batch 30m → batch 5m"],
+                    "activity-plan-preview" => &[
+                        "Affects 2 agents",
+                        "batch 30m → batch 5m",
+                        "leads only → anyone",
+                        "[ ]",
+                    ],
                     _ => &[],
                 };
                 let lines = captured["lines"].as_array().unwrap();

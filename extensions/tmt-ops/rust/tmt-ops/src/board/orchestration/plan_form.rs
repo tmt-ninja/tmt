@@ -501,21 +501,32 @@ pub(in crate::board) fn preview_case(look: crate::look::Look) -> App {
         .take(2)
         .map(|member| member.identity_id.clone())
         .collect();
-    let effective = |interval| {
+    let effective = |interval, sending| {
         ids.iter()
-            .map(|id| {
-                json!({"identityId":id,
-        "effective":{"receiving":{"value":{"mode":"batch","intervalMs":interval}}}})
+            .enumerate()
+            .map(|(index, id)| {
+                json!({"identityId":id, "effective":{
+                    "receiving":{"value":{"mode":"batch","intervalMs":interval}},
+                    "sending":{"value": if index == 0 { sending } else { "anyone" }},
+                }})
             })
             .collect::<Vec<_>>()
     };
     let changes = ids
         .iter()
-        .map(|id| json!({"identityId":id,"fields":["receiving"]}))
+        .enumerate()
+        .map(|(index, id)| {
+            let fields = if index == 0 {
+                vec!["receiving", "sending"]
+            } else {
+                vec!["receiving"]
+            };
+            json!({"identityId":id,"fields":fields})
+        })
         .collect::<Vec<_>>();
     let preview = json!({"mutation":mutation, "configurationRevision":9, "previewAtMs":1000,
-        "previewDigest":"fixture-plan", "before":{"members":effective(1_800_000)},
-        "after":{"members":effective(300_000)}, "changes":changes});
+        "previewDigest":"fixture-plan", "before":{"members":effective(1_800_000, "leads")},
+        "after":{"members":effective(300_000, "anyone")}, "changes":changes});
     app.finished_orchestration(super::write::Completed {
         task,
         result: Ok(preview),
