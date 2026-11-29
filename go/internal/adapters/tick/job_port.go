@@ -28,17 +28,14 @@ type ScheduledJobs struct {
 	Env           []string
 }
 
-// RunScheduledJobs scans one observation interval within the admitted minute.
-// The caller retains the same Window and Lease across passes until that minute ends.
-func (w *Window) RunScheduledJobs(ctx context.Context, jobs ScheduledJobs, now uint64, boundary time.Time, boundaryMs uint64) (JobPassReport, error) {
-	return w.runJobs(now, clockJobPort{ScheduledJobs: jobs, ctx: ctx, boundary: boundary, boundaryMs: boundaryMs})
+func (w *Window) runScheduledJobs(ctx context.Context, jobs ScheduledJobs, now uint64, within func() bool) (JobPassReport, error) {
+	return w.runJobs(now, clockJobPort{ScheduledJobs: jobs, ctx: ctx, withinWindow: within})
 }
 
 type clockJobPort struct {
 	ScheduledJobs
-	ctx        context.Context
-	boundary   time.Time
-	boundaryMs uint64
+	ctx          context.Context
+	withinWindow func() bool
 }
 
 var _ jobPassPort = clockJobPort{}
@@ -58,8 +55,7 @@ func (p clockJobPort) current() error {
 }
 
 func (p clockJobPort) ready() bool {
-	now := time.Now()
-	return p.ctx.Err() == nil && now.Before(p.boundary) && now.UnixMilli() < int64(p.boundaryMs)
+	return p.ctx.Err() == nil && p.withinWindow()
 }
 
 func (p clockJobPort) page(after, now uint64) ([]tickJob, *uint64, error) {

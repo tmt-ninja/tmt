@@ -94,6 +94,9 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		if len(invocation.path) == 2 && invocation.path[1] == "status" {
 			return runTickStatus(root, invocation, stdout, stderr)
 		}
+		if len(invocation.path) == 1 || invocation.path[1] == "run" {
+			return runTick(ctx, root, invocation, stdout, stderr)
+		}
 	case "orch":
 		if orchJobSendCommand(invocation) {
 			return app.runOrchJobSend(ctx, root, invocation, stdout, stderr)

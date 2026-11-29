@@ -53,11 +53,10 @@ func TestClockJobPortAdmitsExactSlotAndFencesSchema(t *testing.T) {
 	process := &clockJobProcess{output: ports.Bounded{Stdout: []byte(
 		`{"schemaVersion":1,"jobId":"` + id + `","outcome":"accepted","created":false}`,
 	)}}
-	boundary := now.Add(time.Minute)
 	port := clockJobPort{
 		ScheduledJobs: ScheduledJobs{Storage: store, Lease: lease, SchemaVersion: store.schema, Runner: process,
 			Executable: "/fixture/tmt", Env: []string{"TEST_FIXTURE=1"}},
-		ctx: t.Context(), boundary: boundary, boundaryMs: uint64(boundary.UnixMilli()),
+		ctx: t.Context(), withinWindow: func() bool { return true },
 	}
 	result, err := port.run(core.OrchJob{ID: id, Revision: 7}, -5)
 	if err != nil || result.Created == nil || *result.Created || len(process.calls) != 1 {
@@ -82,7 +81,7 @@ func TestClockJobPortAdmitsExactSlotAndFencesSchema(t *testing.T) {
 		Policy: core.OrchPolicySnapshot{TimeZone: &zone, Identities: map[core.IdentityID]core.Name{owner: "Owner"}},
 	}
 	window := tickScheduleWindow(t, 100_000, true)
-	report, err := window.RunScheduledJobs(t.Context(), port.ScheduledJobs, 115_000, boundary, uint64(boundary.UnixMilli()))
+	report, err := window.runScheduledJobs(t.Context(), port.ScheduledJobs, 115_000, func() bool { return true })
 	if err != nil || !report.Complete || report.Recovered != 1 || report.Accepted != 0 || len(process.calls) != 2 ||
 		store.query != (core.OrchJobQuery{Limit: 128, NowMs: 115_000}) {
 		t.Fatalf("scheduled scan %+v, calls %d, query %+v, error %v", report, len(process.calls), store.query, err)

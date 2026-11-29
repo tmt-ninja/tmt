@@ -38,6 +38,17 @@ type jobFailure struct {
 	Code        string                   `json:"code"`
 }
 
+func (r *JobPassReport) merge(part JobPassReport) {
+	r.Accepted += part.Accepted
+	r.Recovered += part.Recovered
+	r.Held += part.Held
+	r.Waiting += part.Waiting
+	r.Complete = r.Complete && part.Complete
+	retained := min(len(part.Failures), 32-len(r.Failures))
+	r.Failures = append(r.Failures, part.Failures[:retained]...)
+	r.OmittedFailures += part.OmittedFailures + uint64(len(part.Failures)-retained)
+}
+
 func (w *Window) runJobs(now uint64, port jobPassPort) (JobPassReport, error) {
 	after, err := w.Observe(now)
 	report := JobPassReport{Complete: true, Failures: []jobFailure{}}

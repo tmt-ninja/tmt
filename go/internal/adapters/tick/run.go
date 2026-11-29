@@ -1,0 +1,103 @@
+package tick
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+type RunOptions struct {
+	Executable       string
+	Build            string
+	Foreground       bool
+	WorkspaceCapture bool
+}
+
+var errClockStorage = errors.New("Clock storage is unavailable.")
+
+// Run owns one clock lifetime. Component children finish before storage and
+// the clock lease are closed. Only the foreground caller supplies cancellation.
+func Run(ctx context.Context, root home.Root, options RunOptions, emit func(MinuteReport) error) (bool, error) {
+	return runClock(ctx, root, options, systemClock{start: time.Now()}, process.Runner{},
+		func(err error) bool { return errors.Is(err, process.ErrChildCleanupUnconfirmed) }, emit)
+}
+
+func runClock(ctx context.Context, root home.Root, options RunOptions, clock clockTime, runner ports.Process,
+	cleanupUnconfirmed func(error) bool, emit func(MinuteReport) error) (complete bool, err error) {
+	if !filepath.IsAbs(options.Executable) {
+		return false, ErrInvalid
+	}
+	mode := "once"
+	if options.Foreground {
+		mode = "run"
+	}
+	var pane *string
+	if value := os.Getenv("TMUX_PANE"); value != "" {
+		pane = &value
+	}
+	lease, err := Acquire(root, mode, options.Build, pane, clock.now().wallMs)
+	if err != nil {
+		return false, err
+	}
+	defer func() { err = errors.Join(err, lease.Close()) }()
+
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		return false, errors.Join(errClockStorage, err)
+	}
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			err = errors.Join(err, errClockStorage, closeErr)
+		}
+	}()
+	digest, err := extcmd.Resolve("digest", os.Getenv("PATH"))
+	if err != nil {
+		return false, err
+	}
+	env := home.CompanionEnv(os.Environ(), root)
+	jobs := ScheduledJobs{
+		Storage: store, Lease: lease, SchemaVersion: uint64(storage.SchemaVersion),
+		Executable: options.Executable, Env: env,
+	}
+	work := clockWork{
+		time: clock, lease: lease, leaseToken: lease.holder.Token, executable: options.Executable,
+		env: env, runner: runner, digestInstalled: digest != "", workspaceCapture: options.WorkspaceCapture,
+		cleanupUnconfirmed: cleanupUnconfirmed,
+		jobPass: func(ctx context.Context, window *Window, runner ports.Process, now uint64, within func() bool) (JobPassReport, error) {
+			bound := jobs
+			bound.Runner = runner
+			return window.runScheduledJobs(ctx, bound, now, within)
+		},
+	}
+	return work.run(ctx, options.Foreground, emit)
+}
+
+// Failure maps the clock's stable native errors for its CLI entry points.
+func Failure(err error) (code, message string, status int) {
+	var busy *BusyError
+	switch {
+	case errors.Is(err, errClockChildCleanup):
+		return "TICK_COMPONENT_UNCONFIRMED", errClockChildCleanup.Error(), 1
+	case errors.As(err, &busy):
+		return "TICK_CLOCK_RUNNING", busy.Error(), 5
+	case errors.Is(err, ErrLeaseLost):
+		return "TICK_LEASE_LOST", ErrLeaseLost.Error(), 5
+	case errors.Is(err, errSchemaChanged):
+		return "TICK_SCHEMA_CHANGED", errSchemaChanged.Error(), 5
+	case errors.Is(err, ErrInvalid):
+		return "TICK_INPUT_INVALID", ErrInvalid.Error(), 1
+	case errors.Is(err, errClockStorage):
+		return "TICK_STORAGE_UNAVAILABLE", errClockStorage.Error(), 1
+	default:
+		return "TICK_IO", fmt.Sprintf("Tick I/O failed: %v", err), 1
+	}
+}

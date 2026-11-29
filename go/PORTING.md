@@ -543,12 +543,21 @@ both runtimes after receiving sync was added.
   `rust/crates/tmt-adapters/src/tick/schedule/tests.rs`: subminute and finite
   windows, five-minute gap cap, uncertainty suppression, held-slot spacing,
   accepted versus recovered counts, and shared minute admission. The clock
-  owns the lease and schema fences before each page and child call. Port the
-  finite and foreground lifecycle, Digest and capture composition, and consented
-  timer commands over the clock lease and minute window.
+  owns the lease and schema fences before each page and child call. The finite
+  and foreground CLI share that lease, heartbeat and minute gate. Clock tests
+  inject time to check rollback, joined child lifetimes, and no new child
+  after unconfirmed cleanup. The read-only lease and durable slot assertions in
+  `rust/crates/tmt-cli/tests/orchestration/tick.rs` map to
+  `TestTickStatusReadsClockWithoutOpeningCoreDatabase`,
+  `TestTickCompetingClockLeavesHolderAndCoreDatabaseUntouched` and
+  `TestClockAdmitsScheduledSlotAndReleasesOnCancellation`. Digest uses the
+  scoped companion invocation.
+  Workspace capture stays `not_started` until the binary advertises
+  `workspace.capture`. The consented timer commands remain open.
 - [ ] Port lifecycle-hook enable, disable and delivery with executable verification
   and bounded context contributions.
-- [ ] Complete scheduled job execution through the tick, talk resume and route grants.
+- [ ] Complete talk resume and route grants. Qualify scheduled execution through
+  the tick with the unchanged Ops companion scenarios.
   The manual CLI and job-run API share canonical admission and an advisory
   wake after a fresh queued acceptance. Receipt recovery never wakes again.
   Sticky pause, held-slot retention, exact automation and unchanged recipient

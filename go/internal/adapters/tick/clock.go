@@ -1,0 +1,248 @@
+package tick
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"errors"
+	"strconv"
+	"sync/atomic"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+const heartbeatInterval = 10 * time.Second
+
+type clockReading struct {
+	wallMs  uint64
+	elapsed time.Duration
+}
+
+// The elapsed clock does not follow wall-clock steps. Waiting never extends a
+// minute when the wall clock goes backward.
+type clockTime interface {
+	now() clockReading
+	wait(context.Context, time.Duration) error
+}
+
+type systemClock struct{ start time.Time }
+
+func (c systemClock) now() clockReading {
+	now := time.Now()
+	return clockReading{wallMs: uint64(now.UnixMilli()), elapsed: now.Sub(c.start)}
+}
+
+func (c systemClock) wait(ctx context.Context, until time.Duration) error {
+	timer := time.NewTimer(time.Until(c.start.Add(until)))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+type clockLease interface {
+	Renew(uint64) error
+	Verify() error
+}
+
+type clockWork struct {
+	time               clockTime
+	lease              clockLease
+	leaseToken         string
+	executable         string
+	env                []string
+	runner             ports.Process
+	digestInstalled    bool
+	workspaceCapture   bool
+	cleanupUnconfirmed func(error) bool
+	jobPass            func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error)
+}
+
+type MinuteReport struct {
+	SchemaVersion    uint8           `json:"schemaVersion"`
+	StartedAtMs      uint64          `json:"startedAtMs"`
+	EndedAtMs        uint64          `json:"endedAtMs"`
+	Jobs             JobPassReport   `json:"jobs"`
+	Digest           componentReport `json:"digest"`
+	WorkspaceCapture componentReport `json:"workspaceCapture"`
+	Complete         bool            `json:"complete"`
+	Stopped          bool            `json:"stopped"`
+}
+
+type componentReport struct {
+	State            string         `json:"state"`
+	Result           jsontext.Value `json:"result,omitzero"`
+	Code             string         `json:"code,omitzero"`
+	CleanupConfirmed *bool          `json:"cleanupConfirmed,omitzero"`
+}
+
+var errClockChildCleanup = errors.New("Clock child cleanup could not be confirmed.")
+
+func (c clockWork) run(ctx context.Context, foreground bool, emit func(MinuteReport) error) (bool, error) {
+	first := c.time.now()
+	window, err := NewWindow(first.wallMs, foreground)
+	if err != nil {
+		return false, err
+	}
+	heartbeat := first.elapsed
+	for ctx.Err() == nil {
+		start := c.time.now()
+		if start.wallMs == 0 || !core.ValidJSSafeInteger(start.wallMs) {
+			return false, ErrInvalid
+		}
+		if !window.BeginMinute(start.wallMs) {
+			if start.elapsed-heartbeat >= heartbeatInterval {
+				if err := c.lease.Renew(start.wallMs); err != nil {
+					return false, err
+				}
+				heartbeat = start.elapsed
+			}
+			if err := c.time.wait(ctx, start.elapsed+time.Second); err != nil && ctx.Err() == nil {
+				return false, err
+			}
+			continue
+		}
+		if err := c.lease.Renew(start.wallMs); err != nil {
+			return false, err
+		}
+		heartbeat = start.elapsed
+		report, err := c.minute(ctx, window, start, &heartbeat)
+		if err != nil {
+			return false, err
+		}
+		if err := emit(report); err != nil {
+			return false, err
+		}
+		if !foreground || report.Stopped {
+			return report.Complete || report.Stopped, nil
+		}
+	}
+	return true, nil
+}
+
+func (c clockWork) minute(parent context.Context, window *Window, start clockReading, heartbeat *time.Duration) (MinuteReport, error) {
+	remaining := uint64(minuteMillis) - start.wallMs%uint64(minuteMillis)
+	wallEnd := start.wallMs + remaining
+	end := start.elapsed + time.Duration(remaining)*time.Millisecond
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	within := func() bool {
+		at := c.time.now()
+		return at.elapsed < end && at.wallMs < wallEnd
+	}
+	runner := &minuteProcess{runner: c.runner, unconfirmed: c.cleanupUnconfirmed, cancel: cancel}
+	report := MinuteReport{
+		SchemaVersion: 1, StartedAtMs: start.wallMs,
+		Jobs:             JobPassReport{Complete: true, Failures: []jobFailure{}},
+		WorkspaceCapture: componentReport{State: "not_started"},
+		Digest:           componentReport{State: "not_installed"},
+	}
+	var digest <-chan componentReport
+	if c.digestInstalled {
+		report.Digest.State = "not_started"
+	}
+	if c.digestInstalled && ctx.Err() == nil && within() {
+		result := make(chan componentReport, 1)
+		digest = result
+		spec := c.componentSpec(
+			[]string{"digest", "tick", "--component-lease", c.leaseToken, "--component-until-ms", strconv.FormatUint(wallEnd, 10)},
+			nil, end-c.time.now().elapsed+15*time.Second,
+		)
+		go func() { result <- runComponent(ctx, runner, spec) }()
+	}
+	err := c.runMinuteWork(ctx, window, within, end, heartbeat, runner, &report)
+	if err != nil {
+		cancel()
+	}
+	if digest != nil {
+		report.Digest = <-digest
+	}
+	if runner.cleanupFailed.Load() {
+		return report, errClockChildCleanup
+	}
+	if err != nil {
+		return report, err
+	}
+	report.EndedAtMs = c.time.now().wallMs
+	report.Stopped = parent.Err() != nil
+	report.Complete = report.Jobs.Complete && report.Digest.State != "failed" && report.WorkspaceCapture.State != "failed"
+	return report, nil
+}
+
+func (c clockWork) runMinuteWork(ctx context.Context, window *Window, within func() bool, until time.Duration, heartbeat *time.Duration, runner *minuteProcess, report *MinuteReport) error {
+	if c.workspaceCapture && ctx.Err() == nil && within() {
+		if err := c.lease.Verify(); err != nil {
+			return err
+		}
+		report.WorkspaceCapture = runComponent(ctx, runner, c.componentSpec([]string{"api"},
+			[]byte(`{"version":1,"operation":"workspace.capture","input":{}}`), 5*time.Second))
+	}
+	for ctx.Err() == nil && within() {
+		at := c.time.now()
+		if at.elapsed-*heartbeat >= heartbeatInterval {
+			if err := c.lease.Renew(at.wallMs); err != nil {
+				return err
+			}
+			*heartbeat = at.elapsed
+		}
+		part, err := c.jobPass(ctx, window, runner, at.wallMs, within)
+		if err != nil {
+			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+				break
+			}
+			return err
+		}
+		report.Jobs.merge(part)
+		if err := c.lease.Verify(); err != nil {
+			return err
+		}
+		if err := c.time.wait(ctx, min(c.time.now().elapsed+time.Second, until)); err != nil && ctx.Err() == nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c clockWork) componentSpec(args []string, input []byte, timeout time.Duration) ports.ProcessSpec {
+	return ports.ProcessSpec{Path: c.executable, Env: c.env, Args: args, Stdin: input, Timeout: timeout, MaxOut: 1024 * 1024}
+}
+
+type minuteProcess struct {
+	runner        ports.Process
+	unconfirmed   func(error) bool
+	cancel        context.CancelFunc
+	cleanupFailed atomic.Bool
+}
+
+func (p *minuteProcess) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.Bounded{}, err
+	}
+	output, err := p.runner.Run(ctx, spec)
+	if err != nil && p.unconfirmed(err) {
+		p.cleanupFailed.Store(true)
+		p.cancel()
+		return output, errClockChildCleanup
+	}
+	return output, err
+}
+
+func runComponent(ctx context.Context, runner ports.Process, spec ports.ProcessSpec) componentReport {
+	output, err := runner.Run(ctx, spec)
+	if err != nil || output.ExitCode != 0 || output.Truncated {
+		confirmed := !errors.Is(err, errClockChildCleanup)
+		return componentReport{State: "failed", Code: "TICK_COMPONENT_UNCONFIRMED", CleanupConfirmed: &confirmed}
+	}
+	if len(output.Stdout) == 0 {
+		return componentReport{State: "completed"}
+	}
+	result := jsontext.Value(output.Stdout)
+	if !result.IsValid() {
+		return componentReport{State: "failed", Code: "TICK_PROTOCOL_INVALID"}
+	}
+	return componentReport{State: "completed", Result: result}
+}

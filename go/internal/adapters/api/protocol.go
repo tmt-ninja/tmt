@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -363,13 +364,21 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 	return SessionResponse{Body: body, Status: 1}, err
 }
 
-func capabilities() any {
+func supportedOperations() []string {
 	operations := append([]string{"capabilities", "storage.root", "tick.status", "digest.wake.step", orchestrationRead, orchestrationWrite, orchestrationJobRun}, digestOperations...)
-	operations = append(operations, usageOperations...)
+	return append(operations, usageOperations...)
+}
+
+// SupportsOperation reports whether this executable advertises an API operation.
+func SupportsOperation(name string) bool {
+	return slices.Contains(supportedOperations(), name)
+}
+
+func capabilities() any {
 	return map[string]any{
 		"version":    ProtocolVersion,
 		"supported":  supported,
-		"operations": operations,
+		"operations": supportedOperations(),
 		"limits":     map[string]int{"inputBytes": InputLimit, "outputBytes": OutputLimit},
 		"commands":   []string{"identity", "list", "x", "reply", "result"},
 		"session":    map[string]any{"framing": "ndjson", "terminalCommandOutput": false},
