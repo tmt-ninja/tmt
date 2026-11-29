@@ -1018,13 +1018,23 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     exact-owner admission, foreign no-write refusal and last-pin cleanup.
     The verified implementation landed at `5c883445c5`; the temporary
     backup branch was deleted after delivery.
-    The private `forms.list` request returned an empty collection on
-    Rust and `API_INPUT_INVALID` on Go. Next agree the stored-form
-    read and sent-once writer with storage. Map `api/forms.rs` list over
-    the exact binding and `ReadRuntimeDisplay` waiting period. For answer,
-    verify the current endpoint and provider key plan before the sent-once
-    write and first key. Verify closure from the provider and preserve
-    native refusal and no-replay behavior.
+    `forms.list` and `forms.answer` use the existing schema 091/095.
+    `TestProviderFormsOrderScopeAndMarkSentOnce` maps native
+    `storage/provider_forms.rs` bound reads, oldest-first tie ordering,
+    one-shot sent mark, and no replay. `TestOpsFormAnswersMatchNativeCheckedShape`
+    maps `api/forms.rs::answers_are_checked_into_the_shape_the_key_plans_take`.
+    `TestProviderFormsUseNativeClaudeKeyPlan` ports the captured 2.1.325
+    manual approval and question key vectors. The API reuses recorded
+    Waiting-period evidence and the freshly proved tmux pane. The sent
+    writer runs before the first key. Confirmation follows the provider's
+    Waiting-period change, without a second writer or replay.
+    Run `go/internal/adapters/api/testdata/native_forms_wire.py` with the
+    main-derived Rust, nativecompat Go and unchanged native Ops binaries.
+    The private fixture compares public form JSON and faults, exact
+    sent-before-key evidence, native confirmation and timeout, no duplicate
+    keys, and scoped/unscoped Ops board navigation and clean exit. Go
+    provider-hook form recording remains separate from these three storage
+    operations and API parity on native-recorded forms.
     `dispatch.create` needs the native input and policy over the
     existing dispatch writer. The narrower direct MCP and room paths
     do not yet cover the composed native dispatch modes, keep gate or
