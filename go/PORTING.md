@@ -790,7 +790,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   writer, prompt/turn composition and resume model projection remain pending.
 
 - [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go.
-  Handoff: startup, references, pane screen and saved-command wire parity are shared. Finish public relaunch after exact kept-launcher re-entry, then conversation, usage/tools, and people/workspace in order. Re-run the paired private board after each group.
+  Handoff: startup, references, pane screen and saved-command wire parity are shared. Continue with conversation, usage/tools, and people/workspace in order. Re-run the paired private board after each group.
   At `7cd27fdb69`, the same main-derived `tmt-ops` binary ran through public
   `tmt ops ui` dispatch against both Core binaries. Each run had a private
   HOME, TMT_HOME, XDG config/cache and exact private tmux socket. The fixture
@@ -886,17 +886,20 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     the same connection. `TestRelaunchTerminalRequiresExactKeptMemberAndKeepsKnownExit`
     and `TestRelaunchTerminalWaitsForSuccessorBinding` map the native
     `host/pty.rs::relaunch` refusal, shell start, launcher exit and committed
-    successor branches. The workspace folder lookup and CLI-25/47 re-entry
-    have landed. Relaunch handoff: public kept path and recorded-folder fallback are drafted at `origin/go-2/relaunch-draft` (d3f921e3d0); integrate exact re-entry, then rerun the paired private fake-provider lifecycle.
-    The kept resume currently fails in `bindPTY` when
-    the transitional nil marker leaves the old pane unproved. The PTY
-    adapter now follows native `host/pty.rs::snapshot_from` through
-    `MemberCallerEvidence.Relaunching`. `TestObserveMemberCallerPinsExactOwnedProcess`
-    verifies the exact launcher view, refusal of an external reader and
-    rechecks before wait and publication. Next: go-3 wires this into
-    `bindPTY` with the recorded endpoint fence before advertising the API.
+    successor branches. The public operation reuses the verified kept member
+    or starts a replacement in its recorded workspace folder after proving
+    the old endpoint lost. `MemberCallerEvidence.Relaunching` exposes the
+    transitional view only to the exact launcher. `TestObserveMemberCallerPinsExactOwnedProcess`
+    verifies that scope and rechecks before wait and publication.
+    `TestOpsTerminalRelaunchRequiresExactIdentityAndKnownKind` and
+    `TestOpsTerminalRelaunchRetainsBoundedFailureTail` map the native
+    `api/terminal.rs` assertions. Twelve paired private wire cases matched,
+    including same-supervisor kept resume, a kept login shell, replacement
+    in the recorded folder after supervisor loss, and a missing-folder
+    refusal. Every private endpoint closed. The paired scoped and unscoped
+    Ops boards rendered Agents, Digest and Orchestration and exited 0.
     Missing `terminal.open`, `terminal.list`, `terminal.close`,
-    `terminal.relaunch`, `terminal.run`, `terminal.saved.move`, `terminal.saved.remove`,
+    `terminal.run`, `terminal.saved.move`, `terminal.saved.remove`,
     `terminal.saved.openShell` and `shell.run` affect
     preview, in-board attach/relaunch, kept terminals and Talk commands.
     `terminal.saved.list/get` use the exact native metadata/output reader.
