@@ -650,7 +650,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     scratch root containing empty `gone` and `alive-ended` subdirectories,
     and the `replacement` argument.
 - [ ] GO1-48: Pi prompt, model and turn activity writes.
-  - Handoff. Storage writes exact admitted UI activity. Go-2 wires UI prompt events. Agree and port the separate before-agent prompt and capture start, including native passthrough and Digest bookkeeping.
+  - Handoff. Storage writes exact UI activity and before-agent prompt and
+    capture start. Go-2 wires the verified prompt with the read-only configured
+    person lookup for keep. Final belongs to GO1-49.
+  - Native `commit_main_event_turn_with`, `TurnBoundary::StartedWithoutPrompt`,
+    `a_turn_binds_by_prompt_text_and_its_final_answers_the_passthrough_once`,
+    `confirm_by_prompt`, and `mark_terminal` map to the
+    `TestPiPrompt*` and `TestHasKeepPromptPrefix` checks. Run the native Pi peer
+    with an empty absolute scratch root and the `prompt` argument to regenerate
+    `pi_prompt_native_rows.txt`. The batch UUID and wall time vary, and the
+    comparison pins the complete coordinates and old-close/new-open equality.
+    GO1-05 covers native capture retention.
   - Native `Activity::observe`, `driver_state::after_activity`, and the
     `observe_activity_event` waiting guard map to
     `TestPiUIActivityMatchesNativeState` and `TestPiUIActivityRefusalsAreReadOnly`.

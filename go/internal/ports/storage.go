@@ -70,6 +70,7 @@ type BindingRepo interface {
 	ReadPiHookTarget(core.EndpointKey) (*PiHookTarget, error)
 	ObservePiHook(PiHookObservation) (bool, error)
 	ObservePiActivity(PiActivityObservation) (bool, error)
+	ObservePiPrompt(PiPromptObservation) (bool, error)
 }
 
 // DigestPromptObservation is an exact prompt observed by an admitted provider hook.
@@ -166,6 +167,19 @@ type PiActivityObservation struct {
 	Kind                   PiActivityKind
 	InitialPrompt          bool
 	ObservedAtMs           uint64
+}
+
+// PiPromptObservation is the verified before-agent event. A nil Prompt starts
+// a turn and capture batch without correlating any input.
+type PiPromptObservation struct {
+	Expected               core.Binding
+	PreferencesFingerprint string
+	Owner                  *core.ProcessIncarnation
+	Runtime                core.ProcessIncarnation
+	Session, Model         string
+	ObservedAtMs           uint64
+	Prompt                 *string
+	KeepOwner              *core.IdentityID
 }
 
 type RequestRepo interface {

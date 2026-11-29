@@ -31,6 +31,10 @@ use tmt_core::binding::session::{
     },
 };
 fn main() {
+    if std::env::args().nth(2).as_deref() == Some("prompt") {
+        prompt_rows();
+        return;
+    }
     if std::env::args().nth(2).as_deref() == Some("activity") {
         activity_rows();
         return;
@@ -394,4 +398,90 @@ fn activity_rows() {
     for state in [waiting, idle, working] {
         println!("{} {}", state.version(), state.document());
     }
+}
+
+fn prompt_rows() {
+    use std::time::{Duration, Instant};
+    use tmt_adapters::{
+        runtime::driver_state::after_activity,
+        storage::{RuntimeObservation, TurnBoundary},
+    };
+    use tmt_core::binding::session::activity::{Event, EventKind};
+    let root = std::env::args().nth(1).unwrap();
+    let parent = Path::new(&root);
+    assert!(parent.is_absolute() && parent.read_dir().unwrap().next().is_none());
+    let path = parent.join("tmt.db");
+    let mut storage = Storage::open(&path).unwrap();
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(SEED).unwrap();
+    db.execute_batch(
+        "UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=120,
+         runtime_start_identity='pi-runtime',observed_provider_session_id='pi-one',
+         launch_owner_pid=42,launch_owner_start_identity='owner'",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,
+         runtime_mode,provider_session_id,channel,driver_state_version,driver_state)
+         VALUES (?1,'pi','pi','default','pi-one',0,6,?2)",
+        [ID, r#"{"model":"fixture/start","noStartupIdle":{"session":"pi-one","pid":120,"start":"pi-runtime"}}"#],
+    ).unwrap();
+    let earlier = tmt_adapters::request_runtime::wall_time_ms() - 1000;
+    db.execute(
+        "INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,
+         runtime_start,created_ms) VALUES ('old-pi-capture',?1,?2,'pi','pi-one',120,'pi-runtime',?3)",
+        rusqlite::params![ID, BINDING, i64::try_from(earlier).unwrap()],
+    ).unwrap();
+    let expected = Storage::context_by_identity(&path, ID, 12000)
+        .unwrap()
+        .unwrap();
+    let mut preferences = expected.preferences.clone();
+    let remembered = preferences.remembered.as_mut().unwrap();
+    remembered.state = after_activity(
+        remembered.state.as_ref(),
+        &remembered.provider_session,
+        &ProcessIncarnation::new(120, "pi-runtime").unwrap(),
+        &Event {
+            kind: EventKind::TurnStarted,
+            turn: None,
+        },
+        Some("fixture/model"),
+        12000,
+    );
+    assert!(
+        storage
+            .commit_runtime_observation(RuntimeObservation {
+                expected: &expected,
+                preferences: &preferences,
+                remember_source: false,
+                locator: None,
+                sampled: false,
+                consumption: None,
+                family: None,
+                response: None,
+                boundary: Some(TurnBoundary::StartedWithoutPrompt { turn: None }),
+                now_ms: 12000,
+                deadline: Instant::now() + Duration::from_secs(2),
+            })
+            .unwrap()
+    );
+    let (version, state): (u16, String) = db
+        .query_row(
+            "SELECT driver_state_version,driver_state FROM identity_session_preferences",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let batch: String = db
+        .query_row(
+            "SELECT json_array(identity_id,binding_id,driver,session_id,runtime_pid,
+            runtime_start,provider_turn,kept_owner_identity_id,
+            created_ms=(SELECT closed_ms FROM capture_batches WHERE id='old-pi-capture'))
+         FROM capture_batches WHERE closed_ms IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    println!("{version} {state}\n{batch}");
+    storage.close().unwrap();
 }
