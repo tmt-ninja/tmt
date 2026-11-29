@@ -95,6 +95,7 @@ struct Job {
 pub(crate) struct ObjectReply {
     pub scope: SyncScope,
     pub id: String,
+    pub index: Option<usize>,
     pub value: serde_json::Value,
     pub fence: Option<Arc<RequestCapture>>,
 }
@@ -154,7 +155,8 @@ impl PeerObjects {
         http_reads: super::http_reads::HttpReads,
     ) -> std::io::Result<Self> {
         let (requests, incoming) = mpsc::sync_channel::<Job>(8);
-        let (outgoing, replies) = mpsc::sync_channel(8);
+        // At most eight ordinary replies plus one complete bounded mint stream.
+        let (outgoing, replies) = mpsc::sync_channel(8 + crate::limits::OBJECT_HTTP_MINT_BATCH);
         let (reply_ready, mut notify) = UnixStream::pair()?;
         reply_ready.set_nonblocking(true)?;
         notify.set_nonblocking(true)?;
@@ -190,6 +192,30 @@ impl PeerObjects {
                     if identity.closed.load(Ordering::Acquire) {
                         break;
                     }
+                    let send_failed = std::cell::Cell::new(false);
+                    let mut send = |index, value, fence| {
+                        if identity.closed.load(Ordering::Acquire)
+                            || outgoing
+                                .try_send(ObjectReply {
+                                    scope: job.scope.clone(),
+                                    id: job.id.clone(),
+                                    index,
+                                    value,
+                                    fence,
+                                })
+                                .is_err()
+                        {
+                            send_failed.set(true);
+                            return Err(page::Fault::Unavailable.into());
+                        }
+                        // Publish before waking. A full notifier already has a wake pending.
+                        while let Err(error) = notify.write(&[1]) {
+                            if error.kind() != ErrorKind::Interrupted {
+                                break;
+                            }
+                        }
+                        Ok(())
+                    };
                     let (value, fence) = match execute(
                         &identity,
                         &mut retained,
@@ -197,6 +223,7 @@ impl PeerObjects {
                         &mut reading,
                         &http_reads,
                         &job,
+                        &mut send,
                     ) {
                         Ok(pair) => pair,
                         Err(error) => {
@@ -204,27 +231,8 @@ impl PeerObjects {
                             (serde_json::json!({"error":{"code":code}}), None)
                         }
                     };
-                    if identity.closed.load(Ordering::Acquire) {
+                    if send_failed.get() || send(None, value, fence).is_err() {
                         break;
-                    }
-                    // A full output queue closes this worker; it never blocks peer shutdown.
-                    if outgoing
-                        .try_send(ObjectReply {
-                            scope: job.scope,
-                            id: job.id,
-                            value,
-                            fence,
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                    // Publish before waking the socket. If this endpoint is full, a wake is
-                    // already pending. A retired endpoint leaves the socket's timer as fallback.
-                    while let Err(error) = notify.write(&[1]) {
-                        if error.kind() != ErrorKind::Interrupted {
-                            break;
-                        }
                     }
                 }
             })?;
@@ -282,7 +290,9 @@ impl PeerObjects {
 
     pub(crate) fn take_reply(&self) -> Option<ObjectReply> {
         let reply = self.replies.try_recv().ok()?;
-        super::locked(&self.pending).remove(&reply.id);
+        if reply.index.is_none() {
+            super::locked(&self.pending).remove(&reply.id);
+        }
         Some(reply)
     }
     pub(crate) fn close(&mut self) {
@@ -336,12 +346,17 @@ fn read_original(
     })
 }
 
+type ReplyParts = (serde_json::Value, Option<Arc<RequestCapture>>);
+type Emit<'a> = dyn FnMut(Option<usize>, serde_json::Value, Option<Arc<RequestCapture>>) -> crate::Result<()>
+    + 'a;
+
 fn mint_batch(
     peer: &Arc<PeerIdentity>,
     http_reads: &super::http_reads::HttpReads,
     job: &Job,
     selectors: &[AttachmentSelector],
-) -> crate::Result<(serde_json::Value, Option<Arc<RequestCapture>>)> {
+    emit: &mut Emit<'_>,
+) -> crate::Result<ReplyParts> {
     if !(1..=crate::limits::OBJECT_HTTP_MINT_BATCH).contains(&selectors.len()) {
         return Err(page::Fault::Invalid.into());
     }
@@ -368,7 +383,6 @@ fn mint_batch(
         &mut view.decoder,
         job.deadline,
     )?;
-    drop(view);
     let fence = |target| RequestCapture {
         peer: Arc::clone(peer),
         scope: job.scope.clone(),
@@ -379,10 +393,8 @@ fn mint_batch(
         mutation: false,
         deadline: job.deadline,
     };
-    let mut values = Vec::with_capacity(reads.len());
-    let mut successful = Vec::new();
-    for (selector, read) in selectors.iter().zip(reads) {
-        let item = (|| -> crate::Result<serde_json::Value> {
+    for (index, (selector, read)) in selectors.iter().zip(reads).enumerate() {
+        let item = (|| -> crate::Result<ReplyParts> {
             let read = Arc::new(read?);
             let original = read_original(read.descriptor(), &job.scope, selector)?;
             let capture = Arc::new(fence(CapturedTarget::Read(Arc::clone(&read))));
@@ -401,29 +413,28 @@ fn mint_batch(
             capture.current()?;
             if let Outcome::Success(tmt_extension_objects::Success::MintedRead { id, proof }) =
                 &outcome
+                && !http_reads.insert(*id, *proof, Arc::clone(&capture))
             {
-                if !http_reads.insert(*id, *proof, capture) {
-                    return Err(page::Fault::Capacity.into());
-                }
-                successful.push(read);
+                return Err(page::Fault::Capacity.into());
             }
-            project_result(ResultFrame {
+            let value = project_result(ResultFrame {
                 generation: peer.client.generation(),
                 request_id: Counter::new(1).map_err(|_| page::Fault::Invalid)?,
                 method: tmt_extension_objects::Method::MintRead,
                 transfer_id: None,
                 outcome,
-            })
+            })?;
+            Ok((value, Some(capture)))
         })();
-        values.push(item.unwrap_or_else(
-            |error| serde_json::json!({"error":{"code":error_code(error.as_ref(), &job.request)}}),
-        ));
+        let (value, fence) = item.unwrap_or_else(|error| {
+            (
+                serde_json::json!({"error":{"code":error_code(error.as_ref(), &job.request)}}),
+                None,
+            )
+        });
+        emit(Some(index), value, fence)?;
     }
-    let fence = Arc::new(fence(CapturedTarget::BatchReads(successful)));
-    Ok((
-        serde_json::json!({"ok":{"result":"minted-reads","items":values}}),
-        Some(fence),
-    ))
+    Ok((serde_json::json!({"ok":{"result":"mint-end"}}), None))
 }
 
 fn execute(
@@ -433,7 +444,8 @@ fn execute(
     reading: &mut VecDeque<ReadCapture>,
     http_reads: &super::http_reads::HttpReads,
     job: &Job,
-) -> crate::Result<(serde_json::Value, Option<Arc<RequestCapture>>)> {
+    emit: &mut Emit<'_>,
+) -> crate::Result<ReplyParts> {
     if Instant::now() >= job.deadline
         || !peer
             .client
@@ -492,7 +504,7 @@ fn execute(
         }
     }
     if let ObjectRequest::HttpReadBatch { selectors } = &job.request {
-        return mint_batch(peer, http_reads, job, selectors);
+        return mint_batch(peer, http_reads, job, selectors, emit);
     }
     let http = matches!(job.request, ObjectRequest::HttpRead { .. });
     if http && !peer.client.supports_http_read()? {

@@ -15,6 +15,7 @@ import {
   AttachmentObjectChannel,
   objectOutcome,
   type AttachmentObjectRequest,
+  type MintProgress,
   type AttachmentObjectOutcome,
 } from './attachment-channel.js';
 import { attachmentHistory, type AttachmentSnapshot } from './attachment-history.js';
@@ -160,6 +161,7 @@ export class Connection {
     string,
     {
       method: AttachmentObjectRequest['method'];
+      mint?: { size: number; next: number; progress: MintProgress };
       resolve(value: AttachmentObjectOutcome): void;
       reject(error: Error): void;
       /** Absent for a read that has no deadline of its own. */
@@ -222,7 +224,7 @@ export class Connection {
     readonly readBudget?: TitleReadBudget,
   ) {
     this.attachmentObjects = new AttachmentObjectChannel(
-      (request, deadline) => this.objectRequest(request, deadline),
+      (request, deadline, progress) => this.objectRequest(request, deadline, progress),
       {
         mount,
         signal: this.#objectFetch.signal,
@@ -333,6 +335,7 @@ export class Connection {
   private async objectRequest(
     request: AttachmentObjectRequest,
     deadline: number,
+    progress?: MintProgress,
   ): Promise<AttachmentObjectOutcome> {
     await this.ready;
     requireValue(
@@ -341,6 +344,11 @@ export class Connection {
         performance.now() < deadline &&
         this.#objectReplies.size < 8,
     );
+    const mint =
+      request.method === 'httpreadbatch' && progress
+        ? { size: request.selectors.length, next: 0, progress }
+        : undefined;
+    requireValue(request.method !== 'httpreadbatch' || mint !== undefined);
     const requestId = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       // The caller's own bound is the only deadline. A read that has none (an infinite deadline)
@@ -351,7 +359,7 @@ export class Connection {
             deadline - performance.now(),
           )
         : undefined;
-      this.#objectReplies.set(requestId, { method: request.method, resolve, reject, timer });
+      this.#objectReplies.set(requestId, { method: request.method, mint, resolve, reject, timer });
       try {
         this.send('object', { requestId, request });
       } catch (error) {
@@ -588,14 +596,28 @@ export class Connection {
       clearTimeout(pending.timer);
       pending.resolve();
     } else if (frame.type === 'object-result') {
-      exactKeys(frame, ['version', 'type', 'space', 'page', 'epoch', 'requestId', 'result']);
+      const indexed = Object.hasOwn(frame, 'index');
+      const keys = ['version', 'type', 'space', 'page', 'epoch', 'requestId', 'result'];
+      exactKeys(frame, indexed ? [...keys, 'index'] : keys);
       requireValue(typeof frame.requestId === 'string');
       const pending = this.#objectReplies.get(frame.requestId);
       requireValue(pending !== undefined);
-      const result = objectOutcome(frame.result, pending.method);
-      this.#objectReplies.delete(frame.requestId);
-      clearTimeout(pending.timer);
-      pending.resolve(result);
+      if (indexed) {
+        const mint = pending.mint;
+        requireValue(mint !== undefined && frame.index === mint.next && mint.next < mint.size);
+        const result = objectOutcome(frame.result, 'httpread');
+        requireValue('error' in result || result.ok.result === 'minted-read');
+        mint.progress(mint.next++, result);
+      } else {
+        const result = objectOutcome(frame.result, pending.method);
+        if (pending.mint && 'ok' in result) {
+          const { size, next } = pending.mint;
+          requireValue(result.ok.result === 'mint-end' ? next === size : next === 0);
+        }
+        this.#objectReplies.delete(frame.requestId);
+        clearTimeout(pending.timer);
+        pending.resolve(result);
+      }
     } else if (
       frame.type === 'saveresult' ||
       frame.type === 'workresult' ||

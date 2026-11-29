@@ -30,7 +30,7 @@ mod peer;
 pub(crate) mod rekey;
 pub(crate) mod sealed;
 pub(crate) use client::CommittedReader;
-pub(crate) use peer::{ObjectRequest, PeerObjects};
+pub(crate) use peer::{ObjectReply, ObjectRequest, PeerObjects};
 
 /// Why a connection has no peer object handle. Only an upgrade that carried no origin (Remote's
 /// object setup missed its budget) is answered `no-object-channel`: a reconnect is what fixes

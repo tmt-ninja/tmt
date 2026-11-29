@@ -94,11 +94,13 @@ A mounted block page that offers both `colab-sync-v2` and
 `colab-sync-v2-mint-batch` can prepare visible document-image reads together if the serve
 selects the latter. The sync framing and authority remain those of v2. An unselected offer
 keeps the ordinary single mint path. The `httpreadbatch` request takes 1 to 16 ordered
-document-current selectors of the same page, with one `minted-reads` result containing
-an ordered outcome per selector. Colab shares the verified current fold and independently
+document-current selectors of the same page. It issues ordered `object-result` frames
+with the same request ID and a zero-based `index`, then a terminal `mint-end` result without
+an index. The indexed result is the ordinary single-mint success or refusal. An indexed
+reply does not settle the request; the terminal reply does. Colab shares the verified current fold and independently
 checks each descriptor, creation proof, epoch and held authority. Each Remote mint still
-uses the existing v5 operation and produces its own lease, receipt and proof. Before writing
-the response, Colab rechecks the successful captures. An explicit `http-unavailable`
+uses the existing v5 operation and produces its own lease, receipt and proof. Each result
+is released as soon as its own mint completes, with its own disclosure recheck. An explicit `http-unavailable`
 means the Remote carrier has no HTTP mint capability and leaves the existing range path
 available. The browser still verifies every individual GET and discards permits and image
 bytes on scope loss.

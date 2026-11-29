@@ -258,7 +258,7 @@ export function objectOutcome(
     discard: ['state'],
     read: ['read'],
     httpread: ['minted-read', 'http-unavailable'],
-    httpreadbatch: ['minted-reads', 'http-unavailable'],
+    httpreadbatch: ['mint-end', 'http-unavailable'],
     verify: ['read'],
   };
   requireValue(allowed[method].includes(ok.result as string));
@@ -269,12 +269,7 @@ export function objectOutcome(
       generatedId(ok.id);
       generatedId(ok.proof);
       break;
-    case 'minted-reads':
-      exactKeys(ok, ['result', 'items']);
-      requireValue(Array.isArray(ok.items) && ok.items.length > 0 && ok.items.length <= MINT_BATCH);
-      return {
-        ok: { result: ok.result, items: ok.items.map((item) => objectOutcome(item, 'httpread')) },
-      };
+    case 'mint-end':
     case 'http-unavailable':
       exactKeys(ok, ['result']);
       break;
@@ -355,9 +350,11 @@ export const MINT_BATCH = 16;
 // Prepared permits are only for the initial viewport fetch pass.
 const MINT_REUSE_MS = 5_000;
 
+export type MintProgress = (index: number, item: AttachmentObjectOutcome) => void;
 export type AttachmentObjectCall = (
   request: AttachmentObjectRequest,
   deadline: number,
+  progress?: MintProgress,
 ) => Promise<AttachmentObjectOutcome>;
 /** No upload replay or replacement identity: uncertain callers ask status using
  * this same frozen original. Commit returns data only, never publishes content. */
@@ -478,21 +475,29 @@ export class AttachmentObjectChannel {
       if (waiting.size + this.#mints.size === MINT_BATCH) break;
     }
     if (!waiting.size) return;
-    const batch = this.call({ method: 'httpreadbatch', selectors: [...waiting.values()] }, deadline)
-      .then((outcome): AttachmentObjectOutcome[] | undefined => {
-        if ('error' in outcome) return [...waiting].map(() => outcome);
-        if (outcome.ok.result === 'http-unavailable') {
-          this.#legacyHttp = true;
-          return;
-        }
-        const items = outcome.ok.items;
-        requireValue(Array.isArray(items) && items.length === waiting.size);
-        return items as AttachmentObjectOutcome[];
+    const settle: ((value: AttachmentObjectOutcome | undefined) => void)[] = [];
+    for (const key of waiting.keys()) {
+      const result = new Promise<AttachmentObjectOutcome | undefined>((resolve) => {
+        settle.push(resolve);
+      });
+      this.#mints.set(key, { issued: now, result });
+    }
+    const unavailable = { error: { code: 'unavailable' } };
+    void this.call(
+      { method: 'httpreadbatch', selectors: [...waiting.values()] },
+      deadline,
+      (index, item) => settle[index](item),
+    )
+      .then((outcome) => {
+        const fallback = 'ok' in outcome && outcome.ok.result === 'http-unavailable';
+        if (fallback) this.#legacyHttp = true;
+        // An indexed result already settled its promise; only pending entries use this outcome.
+        for (const resolve of settle)
+          resolve(fallback ? undefined : 'error' in outcome ? outcome : unavailable);
       })
-      .catch(() => [...waiting].map(() => ({ error: { code: 'unavailable' } })));
-    [...waiting.keys()].forEach((key, index) => {
-      this.#mints.set(key, { issued: now, result: batch.then((items) => items?.[index]) });
-    });
+      .catch(() => {
+        for (const resolve of settle) resolve(unavailable);
+      });
   }
 
   read(
