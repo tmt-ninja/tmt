@@ -2553,6 +2553,104 @@ test('an empty table offers Add a row, which adds one and focuses its first cell
   await expect(add).toHaveCount(0);
 });
 
+async function selectQuestionInFixture(page: import('@playwright/test').Page) {
+  const host = await mountFixture(page, 'spec');
+  const beforeQuestion = host.locator('[data-block-id="n4"]');
+  await beforeQuestion.click();
+  await expect(beforeQuestion.locator('[contenteditable="true"]')).toBeFocused();
+  await page.keyboard.press('Escape');
+  // Walk from the last numbered item past the work bundle and two page views.
+  for (let step = 0; step < 4; step++) await page.keyboard.press('ArrowDown');
+  const question = host.locator('[data-block-id="7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b"]');
+  await expect(question).toHaveAttribute('data-selected', '');
+  return { host, question };
+}
+
+test('Backspace stays in an empty mockup width field (#6966)', async ({ page }) => {
+  const { host } = await selectQuestionInFixture(page);
+  await page.keyboard.press('ArrowDown');
+  const mockup = host.locator('[data-block-id="mock"]');
+  await expect(mockup).toHaveAttribute('data-selected', '');
+  await mockup.getByRole('button', { name: 'Mockup settings', exact: true }).press('Enter');
+  await mockup.getByRole('button', { name: 'Custom', exact: true }).click();
+  const width = mockup.getByRole('spinbutton', { name: 'Stage width' });
+  await width.focus();
+  // The controlled input clamps empty values on change. Put the native field into the empty
+  // state without committing a resize so this exercises key ownership.
+  await width.evaluate((field: HTMLInputElement) => {
+    field.value = '';
+  });
+  await expect(width).toHaveValue('');
+  const before = await page.evaluate(() => window.sent);
+  await page.keyboard.press('Backspace');
+  await expect(width).toBeFocused();
+  await expect(mockup).toHaveAttribute('data-selected', '');
+  expect(await page.evaluate(() => window.sent)).toEqual(before);
+});
+
+test('Backspace keeps focus in the selected question’s Other answer (#6966)', async ({ page }) => {
+  const { host, question } = await selectQuestionInFixture(page);
+  const blockIds = () =>
+    host
+      .locator('[data-block-id]')
+      .evaluateAll((blocks) => blocks.map((block) => block.getAttribute('data-block-id')));
+  const before = await blockIds();
+  const other = question.getByLabel('Other…', { exact: true });
+  await other.check();
+  const input = question.getByRole('textbox', { name: 'Other: your answer' });
+  await expect(input).toBeFocused();
+
+  await page.keyboard.press('Backspace');
+  await expect(input).toBeFocused();
+  await page.keyboard.type('ab');
+  await page.keyboard.press('Backspace');
+  await expect(input).toHaveValue('a');
+  await page.keyboard.press('Backspace');
+  await expect(input).toBeFocused({ timeout: 2000 });
+  await expect(input).toHaveValue('');
+  await page.keyboard.press('Backspace');
+  await expect(input).toBeFocused();
+  await expect(other).toBeChecked();
+  await expect(input).toHaveAccessibleDescription('Enter a response for Other.');
+  await expect(input).not.toHaveAttribute('aria-invalid');
+  await page.keyboard.press('Enter');
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await expect(input).toBeFocused();
+  await expect(question.getByRole('button', { name: 'Send' })).toBeDisabled();
+  await page.keyboard.type('a');
+  await expect(input).not.toHaveAttribute('aria-invalid');
+  await page.keyboard.press('Backspace');
+  await expect(input).not.toHaveAttribute('aria-invalid');
+  await expect(input).toBeFocused();
+  await expect(question).toHaveAttribute('data-selected', '');
+  expect(await blockIds()).toEqual(before);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+  expect(await page.evaluate(() => window.answers())).toEqual([]);
+});
+
+test('Backspace stays in an empty table column name field (#6966)', async ({ page }) => {
+  const host = await mountFixture(page, 'spec');
+  const table = host.locator('[data-block-id="table"]');
+  await table.locator('tbody td').first().click();
+  await expect(table.locator('[contenteditable="true"]')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(table).toHaveAttribute('data-selected', '');
+  await table.getByRole('button', { name: 'Column actions: 區塊' }).click();
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  const name = table.getByRole('textbox', { name: 'Column name' });
+  await expect(name).toBeFocused();
+  const before = await page.evaluate(() => window.sent);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('a');
+  await page.keyboard.press('Backspace');
+  await expect(name).toHaveValue('');
+  await page.keyboard.press('Backspace');
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue('');
+  await expect(table).toHaveAttribute('data-selected', '');
+  expect(await page.evaluate(() => window.sent)).toEqual(before);
+});
+
 for (const [width, theme] of [
   [1440, 'light'],
   [1440, 'dark'],
@@ -3108,7 +3206,7 @@ for (const width of [1440, 390])
       await expect(drawn.first()).toHaveAttribute('alt', '插入選單的草圖');
       // No alt text: the caption stands in.
       await expect(drawn.nth(1)).toHaveAttribute('alt', '手機上的把手');
-      await expect(drawn.first()).toHaveAttribute('src', /^data:image\/png;base64,/);
+      await expect(drawn.first()).toHaveAttribute('src', /^blob:/);
       // Any other source: never fetched, an honest not-found tile in the image's slot, no Retry.
       await expect(tile('外部圖片')).toHaveText('Image not shown on this page');
       await expect(tile('外部圖片').getByRole('button')).toHaveCount(0);

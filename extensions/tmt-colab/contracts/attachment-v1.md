@@ -90,7 +90,32 @@ Creation is witnessed by an immutable `own.intents` record keyed by attachment I
 
 Native `capture_root_local` admits the actual management keyring; `capture_session` additionally uses the existing owner/reader registration Session and its exact addressed historical wraps or owner-signed public keys. Reader-ticket admission takes precedence, stays read-only, and rechecks active scope, expiry and current policy. The read-purpose fold allows archive, refuses delete and keeps frozen history read-only. Decode children use their existing deadline clipped to the request's immutable absolute budget, outside owner-store/registration locks.
 
+A mounted block page that offers both `colab-sync-v2` and
+`colab-sync-v2-mint-batch` can prepare visible document-image reads together if the serve
+selects the latter. The sync framing and authority remain those of v2. An unselected offer
+keeps the ordinary single mint path. The `httpreadbatch` request takes 1 to 16 ordered
+document-current selectors of the same page. It issues ordered `object-result` frames
+with the same request ID and a zero-based `index`, then a terminal `mint-end` result without
+an index. The indexed result is the ordinary single-mint success or refusal. An indexed
+reply does not settle the request; the terminal reply does. Colab shares the verified current fold and independently
+checks each descriptor, creation proof, epoch and held authority. Each Remote mint still
+uses the existing v5 operation and produces its own lease, receipt and proof. Each result
+is released as soon as its own mint completes, with its own disclosure recheck. An explicit `http-unavailable`
+means the Remote carrier has no HTTP mint capability and leaves the existing range path
+available. The browser still verifies every individual GET and discards permits and image
+bytes on scope loss.
+
 Browser capture consumes the connection's authenticated Objects/Worker projection, using non-extractable key handles from actual addressed wraps. The connection executor freezes current cuts/projection; historical fetch pages retained ciphertext through the same sync codec under current entitlement, then folds it in a detached Worker outside that executor. Close/replacement invalidates the old capture. Both implementations join the creation proof and original creator before opening the exact committed asset, and recheck head, reference cuts, current policy and caller/key context after I/O and before disclosure. Historical browser creator-chain and envelope verification ignores the original certificate’s current expiry, matching native folds for content, comments and attachments; issuedAt, signed issuer, membership revision and every revocation cut remain checked. Fresh author admission and the actual caller’s read retain expiry checks. Missing proof/key/object is an explicit refusal, never empty success or a newer reference substitution.
+
+For a document-current image on a mounted Local page (#6970), the trusted browser may request
+an HTTP object capability using its verified attachment selector. The normal attachment read
+capture binds its exact descriptor, creation proof, page revision, epoch and caller. A known
+legacy carrier returns an explicit unsupported result; only that outcome selects the existing
+range path. The browser fetches encrypted bytes through the [Remote door](../../../contracts/remote-channel-v1.md#local-http-object-reads-6970)
+and verifies the same digest, length, author and authenticated envelope before decoding. The
+resolver still checks its live scope before publishing and revokes page-session image URLs
+on access loss and teardown. The page and the renderer never carry a fetch capability or
+receive a new origin permission.
 
 The publication base depends on the descriptor's source kind. A `document` source binds the source it was written against, so its base is the `v1:` page revision. A `message` source binds only its writer and message, so its base is the **message fence**: `v1:` plus lowercase SHA-256 over LP(`tmt-colab-attachment-fence-v1`, `1`, space, page, decimal epoch, decimal membership-head revision, 32-byte membership-head hash, author device). It covers no stream cut: a foreign content or own-namespace write while the upload runs leaves it valid, while a membership change, an epoch change or another author invalidates it. The distinct label means a page revision never satisfies a fence or the reverse. Native `message_fence` and browser `messageFence` consume [`attachment-fence-v1.json`](vectors/attachment-fence-v1.json) (stdlib oracle `attachment-fence-reference.py`); every upload admission, `verify` and publication preparation recheck the base by source kind.
 

@@ -112,6 +112,7 @@ fn method(method: Method) -> &'static str {
         Method::Commit => "objects.commit",
         Method::Status => "objects.status",
         Method::Read => "objects.read",
+        Method::MintRead => "objects.mint-read",
         Method::Discard => "objects.discard",
         Method::RemoveNamespace => "objects.remove-namespace",
         Method::Usage => "objects.usage",
@@ -142,6 +143,9 @@ fn call(call: &Call) -> String {
         }
         Call::Status(input) => status_input(&mut object, input),
         Call::Read(input) => read_input(&mut object, input),
+        Call::MintRead(input) => {
+            object.raw("object", retained(input));
+        }
     }
     object.finish()
 }
@@ -282,6 +286,12 @@ fn success(success: &Success) -> String {
             object
                 .text("result", "state")
                 .text("state", state_word(*state));
+        }
+        Success::MintedRead { id, proof } => {
+            object
+                .text("result", "minted-read")
+                .text("id", id)
+                .text("proof", proof);
         }
         Success::Read {
             offset,
@@ -440,6 +450,9 @@ fn admit_input(input: &AdmitInput) -> String {
         AdmitInput::Begin(input) => begin_input(&mut object, input),
         AdmitInput::Status(input) => status_input(&mut object, input),
         AdmitInput::Read(input) => read_input(&mut object, input),
+        AdmitInput::MintRead(input) => {
+            object.raw("object", retained(input));
+        }
         AdmitInput::Part(input) => {
             object
                 .text("transferId", input.transfer_id)
@@ -526,6 +539,9 @@ fn disclosure(disclosure: &Disclosure) -> String {
             object
                 .text("class", "terminal")
                 .text("state", state_word(state));
+        }
+        Disclosure::MintedRead => {
+            object.text("class", "minted-read");
         }
         Disclosure::Bytes { offset, length } => {
             object

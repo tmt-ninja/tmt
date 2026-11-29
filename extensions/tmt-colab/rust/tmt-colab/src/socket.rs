@@ -50,6 +50,7 @@ const CONTEXT_HEADER: &str = "tmt-device-context";
 const EVENTS: &str = "/.tmt/remote/device-events";
 const DESCRIBE: &str = "/.tmt/remote/describe";
 const PROTOCOL: &str = "colab-sync-v2";
+const MINT_BATCH_PROTOCOL: &str = "colab-sync-v2-mint-batch";
 /// The protocol a tab from before #5876 offers: it is answered once with `upgradeRequired`, which
 /// that tab already shows, and closed, so a reload picks up the current app.
 const STALE_PROTOCOL: &str = "colab-sync-v1";
@@ -499,6 +500,23 @@ fn serve(
         );
         return;
     }
+    if let Some(pair) = request.path.strip_prefix("/.tmt/objects/confirm/") {
+        let valid = request.method == "GET"
+            && !request.upgrade
+            && request.body.is_empty()
+            && request.owner.is_none()
+            && crate::short_links::mounted_root(request.mount.as_deref()).is_some()
+            && pair
+                .split_once('/')
+                .is_some_and(|(id, proof)| objects.confirm_http_read(id, proof));
+        let _ = response_as(
+            &mut socket,
+            if valid { 204 } else { 404 },
+            b"",
+            "application/json",
+        );
+        return;
+    }
     if request.path == DESCRIBE {
         let result = (|| {
             if request.method != "GET"
@@ -736,6 +754,8 @@ fn serve(
     }
     if request.path == crate::attachments::attach_ipc::STAGE_PATH
         || request.path == crate::attachments::attach_ipc::ATTACH_PATH
+        || request.path == crate::attachments::attach_ipc::PENDING_PATH
+        || request.path == crate::attachments::attach_ipc::CANCEL_PATH
     {
         // Native attach (#2291): stage a file in a slot the serve names, then seal, upload and
         // publish it as the root-local writer. Like the read route, the authority is this owned
@@ -747,14 +767,24 @@ fn serve(
             if request.method != "POST" || request.upgrade {
                 return Err(crate::page::Fault::Invalid.into());
             }
+            use crate::attachments::attach_ipc as attach;
             let slots = slots.ok_or(crate::page::Fault::Unavailable)?;
+            if request.path == attach::PENDING_PATH {
+                attach::parse_pending(&request.body)?;
+                return Ok(serde_json::to_vec(&slots.pending()?)?);
+            }
             let source = registration
                 .and_then(|service| service.lock().ok()?.save_source())
                 .ok_or(crate::page::Fault::Unavailable)?;
-            if request.path == crate::attachments::attach_ipc::STAGE_PATH {
-                attach_stage(&request, slots, objects, &source)
-            } else {
-                attach_run(&request, slots, objects, &source, sync)
+            match request.path.as_str() {
+                attach::STAGE_PATH => attach_stage(&request, slots, objects, &source),
+                attach::CANCEL_PATH => {
+                    let slot = attach::parse_cancel(&request.body)?;
+                    let deadline = request.received + limits::ATTACH_BUDGET;
+                    let result = objects.cancel_root_local(slots, &slot, &source, deadline)?;
+                    Ok(serde_json::to_vec(&result)?)
+                }
+                _ => attach_run(&request, slots, objects, &source, sync),
             }
         })();
         match result {
@@ -1536,6 +1566,7 @@ fn serve(
             PeerSetup {
                 objects: object_peer,
                 commit_position: request.protocols.iter().any(|p| p == COMMIT_POSITION),
+                mint_batch: request.protocols.iter().any(|p| p == MINT_BATCH_PROTOCOL),
             },
         );
         let _ = server.update_admission(|a| {
@@ -2025,6 +2056,7 @@ struct PeerSetup {
         std::result::Result<crate::object_channel::PeerObjects, crate::object_channel::Missing>,
     /// It offered `COMMIT_POSITION`.
     commit_position: bool,
+    mint_batch: bool,
 }
 fn drive(
     mut socket: UnixStream,
@@ -2036,12 +2068,18 @@ fn drive(
     setup: PeerSetup,
 ) {
     let PeerSetup {
-        objects,
+        mut objects,
         commit_position,
+        mint_batch,
     } = setup;
+    let protocol = if mint_batch {
+        MINT_BATCH_PROTOCOL
+    } else {
+        PROTOCOL
+    };
     let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
     let head = format!(
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: {PROTOCOL}\r\n\r\n"
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n"
     );
     if socket.set_write_timeout(Some(limits::RESPONSE)).is_err()
         || socket.write_all(head.as_bytes()).is_err()
@@ -2065,7 +2103,11 @@ fn drive(
     if commit_position {
         connection.report_commit_positions();
     }
+    if mint_batch && let Ok(objects) = &mut objects {
+        objects.negotiate_batch_mint();
+    }
     connection.attach_objects(objects);
+    let mut watch_reply_ready = true;
     loop {
         if received.lock().map_or(true, |last| last.elapsed() >= idle) {
             break;
@@ -2074,22 +2116,50 @@ fn drive(
             Progress::Closed => break,
             Progress::Advanced => continue,
             Progress::Pending => {
-                // Bounded timer turns also service cross-worker delivery and
-                // acquisition/write deadlines when no input arrives.
-                let mut events = [PollFd::new(
-                    readiness.as_fd(),
-                    sync_interest(connection.pending_write()),
-                )];
-                if let Err(e) = poll(&mut events, 20u16)
-                    && e != nix::errno::Errno::EINTR
-                {
-                    break;
+                let reply_ready = connection
+                    .object_reply_ready()
+                    .filter(|_| watch_reply_ready);
+                match wait_for_sync(&readiness, connection.pending_write(), reply_ready) {
+                    Ok(watch) => watch_reply_ready = watch,
+                    Err(nix::errno::Errno::EINTR) => {}
+                    Err(_) => break,
                 }
             }
         }
     }
     let _ = readiness.shutdown(std::net::Shutdown::Both);
 }
+/// A wake schedules another ordinary poll turn. Only that turn can admit and publish a reply.
+fn wait_for_sync(
+    socket: &UnixStream,
+    pending_write: bool,
+    reply_ready: Option<&UnixStream>,
+) -> nix::Result<bool> {
+    let socket = PollFd::new(socket.as_fd(), sync_interest(pending_write));
+    let Some(mut wake) = reply_ready else {
+        // The timer also services ordinary fanout and acquisition/write deadlines.
+        poll(&mut [socket], 20u16)?;
+        return Ok(false);
+    };
+    let mut events = [socket, PollFd::new(wake.as_fd(), PollFlags::POLLIN)];
+    poll(&mut events, 20u16)?;
+    let flags = events[1].revents().unwrap_or_else(PollFlags::empty);
+    if flags.contains(PollFlags::POLLIN) {
+        let mut bytes = [0; 64];
+        loop {
+            match wake.read(&mut bytes) {
+                Ok(0) => return Ok(false),
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => return Ok(false),
+            }
+        }
+    }
+    // A terminated worker must not leave a permanently readable hangup in the poll set.
+    Ok(!flags.intersects(PollFlags::POLLHUP | PollFlags::POLLERR | PollFlags::POLLNVAL))
+}
+
 fn sync_interest(pending_write: bool) -> PollFlags {
     let mut flags = PollFlags::POLLIN;
     if pending_write {

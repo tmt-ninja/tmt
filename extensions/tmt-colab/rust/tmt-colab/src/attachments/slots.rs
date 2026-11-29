@@ -2,8 +2,8 @@
 //! serve names with a random opaque ID and nothing else; a caller never supplies a path. It holds
 //! the plaintext copy while the file is being sealed, then only the sealed ciphertext and the
 //! frozen upload binding, which is exactly what restart recovery needs. Until the upload has a
-//! recorded transfer ID a slot is disposable; after, only an explicit resume or an aged sweep
-//! (which discards the original first) removes it. A finished attach keeps its small record for a
+//! recorded transfer ID a slot is disposable; after, resume, reconciled cancellation or an
+//! aged sweep settles it. A finished attach keeps its small record for a
 //! while, so a reply lost after success is answered again by the same slot, never by a second
 //! upload. A replacement also keeps its small old-to-new mapping until the page's references
 //! are settled; pending mappings count toward the existing slot cap.
@@ -31,6 +31,73 @@ const RECORD_BYTES: u64 = DESCRIPTOR_BYTES as u64 + 4096;
 const ID_CHARS: usize = 32;
 /// Live slots a serve keeps; a caller beyond it is refused, never queued.
 pub const MAX_SLOTS: usize = 16;
+pub const FULL_CODE: &str = "COLAB_ATTACHMENT_SLOTS_FULL";
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SlotCounts {
+    pub limit: usize,
+    pub unsealed: usize,
+    pub sealed: usize,
+    pub pending_repairs: usize,
+}
+impl SlotCounts {
+    pub fn used(&self) -> usize {
+        self.unsealed + self.sealed + self.pending_repairs
+    }
+}
+
+#[derive(Debug)]
+pub struct Full(pub SlotCounts);
+impl std::fmt::Display for Full {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let counts = self.0;
+        write!(
+            f,
+            "The attachment staging pool is full ({}/{} slots: {} unsealed, {} sealed, {} pending repairs). Run tmt colab attachment pending to find a slot to resume or cancel.",
+            counts.used(),
+            counts.limit,
+            counts.unsealed,
+            counts.sealed,
+            counts.pending_repairs
+        )
+    }
+}
+impl std::error::Error for Full {}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PendingState {
+    Unsealed,
+    Sealed,
+    PendingRepair,
+}
+impl PendingState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unsealed => "unsealed",
+            Self::Sealed => "sealed",
+            Self::PendingRepair => "pending repair",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingSlot {
+    pub slot: String,
+    pub page: String,
+    pub filename: String,
+    pub created_ms: u64,
+    pub state: PendingState,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Pending {
+    pub counts: SlotCounts,
+    pub slots: Vec<PendingSlot>,
+}
 /// A slot that never recorded a transfer is abandoned after this long.
 pub const UNSTARTED_AGE_MS: u64 = 10 * 60 * 1000;
 /// A slot with a recorded transfer outlives Remote's one-day staging expiry by this much.
@@ -74,6 +141,7 @@ pub struct Frozen {
 
 pub struct StagingSlots {
     directory: PathBuf,
+    allocation: Mutex<()>,
     /// StagingSlots an attach is running on: one at a time, in this serve.
     busy: Mutex<HashSet<String>>,
     freed: Condvar,
@@ -171,6 +239,7 @@ impl StagingSlots {
         private_directory(&directory)?;
         Ok(Self {
             directory,
+            allocation: Mutex::new(()),
             busy: Mutex::new(HashSet::new()),
             freed: Condvar::new(),
         })
@@ -184,6 +253,45 @@ impl StagingSlots {
             }
         }
         Ok(ids)
+    }
+    /// The same durable states counted during allocation, without returning paths or keys.
+    pub fn pending(&self) -> Result<Pending> {
+        let mut counts = SlotCounts {
+            limit: MAX_SLOTS,
+            unsealed: 0,
+            sealed: 0,
+            pending_repairs: 0,
+        };
+        let mut slots = Vec::new();
+        for id in self.ids()? {
+            let Ok(slot) = self.load(&id) else {
+                continue;
+            };
+            let record = slot.record;
+            let state = if record.done_ms.is_none() {
+                if record.sealed.is_some() {
+                    counts.sealed += 1;
+                    PendingState::Sealed
+                } else {
+                    counts.unsealed += 1;
+                    PendingState::Unsealed
+                }
+            } else if record.replaces.is_some() && !record.references_repaired {
+                counts.pending_repairs += 1;
+                PendingState::PendingRepair
+            } else {
+                continue;
+            };
+            slots.push(PendingSlot {
+                slot: id,
+                page: record.page,
+                filename: record.filename,
+                created_ms: record.created_ms,
+                state,
+            });
+        }
+        slots.sort_by(|a, b| (a.created_ms, &a.slot).cmp(&(b.created_ms, &b.slot)));
+        Ok(Pending { counts, slots })
     }
     /// Claim a slot only if no attach is on it.
     fn try_claim(&self, id: &str) -> Option<Claim<'_>> {
@@ -307,19 +415,11 @@ impl StagingSlots {
         replaces: Option<&str>,
         now_ms: u64,
     ) -> Result<StagingSlot> {
-        // Pending repairs retain their mapping under the same cap, even after the upload finished.
-        let active = self
-            .ids()?
-            .iter()
-            .filter(|id| {
-                self.load(id).is_ok_and(|slot| {
-                    slot.record.done_ms.is_none()
-                        || (slot.record.replaces.is_some() && !slot.record.references_repaired)
-                })
-            })
-            .count();
-        if active >= MAX_SLOTS {
-            return Err(Fault::Capacity.into());
+        // Count and create together so parallel native attaches and rekeys share one bound.
+        let _allocation = self.allocation.lock().map_err(|_| Fault::Unavailable)?;
+        let counts = self.pending()?.counts;
+        if counts.used() >= counts.limit {
+            return Err(Full(counts).into());
         }
         let mut raw = [0u8; ID_CHARS / 2];
         getrandom::fill(&mut raw)?;
@@ -532,6 +632,7 @@ mod tests {
                 .unwrap();
             StagingSlots {
                 directory,
+                allocation: Mutex::new(()),
                 busy: Mutex::new(HashSet::new()),
                 freed: Condvar::new(),
             }
@@ -748,19 +849,42 @@ mod tests {
         for _ in 0..MAX_SLOTS {
             made.push(slots.create(PAGE, "a", 10).unwrap());
         }
-        assert_eq!(
-            slots
-                .create(PAGE, "a", 10)
-                .err()
-                .unwrap()
-                .downcast_ref::<Fault>(),
-            Some(&Fault::Capacity)
-        );
+        let full = slots.create(PAGE, "a", 10).unwrap_err();
+        let counts = full.downcast_ref::<Full>().unwrap().0;
+        assert_eq!(counts.unsealed, MAX_SLOTS);
+        assert_eq!(counts, slots.pending().unwrap().counts);
         let id = made[0].id().to_owned();
         fs::write(made[0].source_path(), b"x").unwrap();
         made.remove(0).dispose().unwrap();
         assert!(!root.0.join(DIRECTORY).join(id).exists());
         slots.create(PAGE, "a", 10).unwrap();
+    }
+    #[test]
+    fn concurrent_allocations_share_the_same_cap() {
+        let root = Root::new("concurrent-cap");
+        let slots = root.slots();
+        let barrier = std::sync::Barrier::new(MAX_SLOTS * 2);
+        std::thread::scope(|scope| {
+            let barrier = &barrier;
+            let slots = &slots;
+            let workers: Vec<_> = (0..MAX_SLOTS * 2)
+                .map(|_| {
+                    scope.spawn(move || {
+                        barrier.wait();
+                        slots.create(PAGE, "a", 10)
+                    })
+                })
+                .collect();
+            let mut opened = 0;
+            for worker in workers {
+                match worker.join().unwrap() {
+                    Ok(_) => opened += 1,
+                    Err(error) => assert!(error.is::<Full>(), "{error}"),
+                }
+            }
+            assert_eq!(opened, MAX_SLOTS);
+        });
+        assert_eq!(slots.pending().unwrap().counts.unsealed, MAX_SLOTS);
     }
     #[test]
     fn a_finished_slot_keeps_only_its_answer_for_a_while_and_never_blocks_a_new_one() {
@@ -799,12 +923,10 @@ mod tests {
             ids.push(slot.id().to_owned());
         }
         assert_eq!(slots.repairs(PAGE).unwrap().len(), MAX_SLOTS);
+        let full = slots.create_replacing(PAGE, "a", "old", 3000).unwrap_err();
         assert_eq!(
-            slots
-                .create_replacing(PAGE, "a", "old", 3000)
-                .unwrap_err()
-                .downcast_ref::<Fault>(),
-            Some(&Fault::Capacity)
+            full.downcast_ref::<Full>().unwrap().0.pending_repairs,
+            MAX_SLOTS
         );
         slots.sweep(2000 + STARTED_AGE_MS).unwrap();
         assert!(ids.iter().all(|id| slots.load(id).is_ok()));

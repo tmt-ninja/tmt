@@ -307,12 +307,12 @@ test.describe('the door', () => {
   });
 
   test('pins the shell CSP: the page policy plus only what the Colab route needs', async () => {
-    // Agreed with tmt-lead and remote-lead (#3937): the pairing page's policy plus exactly
-    // img-src 'self', worker-src 'self', frame-src 'self' and object-src 'none'. Any widening fails.
+    // The shell adds same-origin images, workers and frames for the Colab module (#3937).
+    // Page-local raster blob URLs are admitted only by the trusted shells (#6970).
     const page =
       "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     const shell =
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
     for (const path of ['/', '/remote/', '/settings', '/colab/', '/colab/pages/x'])
       expect((await get(path)).headers.get('content-security-policy'), path).toBe(shell);
     // Pairing keeps its own document and the page policy, with its bootstrap's hash only.

@@ -1980,3 +1980,23 @@ fn terminal_exec_input_fixture() {
     std::fs::write(root.join("exec-ready"), b"ready").unwrap();
     std::io::copy(&mut std::io::stdin().lock(), &mut received).unwrap();
 }
+
+#[test]
+fn a_resize_that_clips_a_wide_cell_survives_a_write_over_its_remaining_half() {
+    // #6984: a wide character in the last two columns, a resize one column narrower, then a
+    // write at the column that kept its first half. vt100 0.16.2 panicked on that write.
+    let (member, gate) = Gate::member(
+        r"printf '\033[1;7H\347\225\214'; read l; printf '\033[1;7Hx\033[2;1Hfresh'; read l",
+    );
+    let mut client = member.connect();
+    client.send(&ClientMessage::Resize(size(8, 2))).unwrap();
+    gate.open();
+    collect(&mut client, says("\u{754c}"));
+    client.send(&ClientMessage::Resize(size(7, 2))).unwrap();
+    client.input(b"\r").unwrap();
+    collect(&mut client, says("fresh"));
+
+    let rebuilt = snapshot(&mut client);
+    assert_eq!(rebuilt.screen.screen().size(), (2, 7));
+    assert_eq!(rebuilt.screen.screen().contents(), "      x\nfresh");
+}

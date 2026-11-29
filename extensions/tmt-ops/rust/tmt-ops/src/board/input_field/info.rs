@@ -7,6 +7,7 @@ use tmt_cli_style::theme::screen::{self, ChipKind, ChipState};
 pub(in crate::board) struct Info<'a> {
     pub name: &'a str,
     pub focused: bool,
+    pub cut: bool,
     pub shell: bool,
     pub checklist: bool,
     pub keep_reply: bool,
@@ -101,6 +102,17 @@ impl Info<'_> {
                     String::new()
                 },
                 role,
+            ));
+        }
+        if self.cut {
+            items.push((
+                "^X".to_owned(),
+                if words {
+                    " cut".to_owned()
+                } else {
+                    String::new()
+                },
+                Role::Muted,
             ));
         }
         items.push((
@@ -225,6 +237,7 @@ mod tests {
         let focused = Info {
             name: "worker",
             focused: true,
+            cut: false,
             shell: false,
             checklist: true,
             keep_reply: false,
@@ -328,6 +341,22 @@ mod tests {
         );
         let row60 = render_row(60);
         assert!(row60.ends_with("^T  @  ^L"), "{row60:?}");
+
+        // Selection in Talk composer adds `^X cut`.
+        let with_cut = Info {
+            cut: true,
+            ..with_ctx
+        };
+        let area = Rect::new(0, 0, 100, 2);
+        let mut cut_buf = Buffer::empty(area);
+        with_cut.paint(&mut cut_buf, area, look, false);
+        let cut_row: String = cut_buf.content[100..].iter().map(|c| c.symbol()).collect();
+        assert!(
+            cut_row
+                .trim_end()
+                .ends_with("^T keep reply    ^X cut    @ mention    ^L checklist"),
+            "{cut_row:?}"
+        );
     }
 
     #[test]
@@ -336,6 +365,7 @@ mod tests {
         let mut info = Info {
             name: "worker",
             focused: true,
+            cut: false,
             shell: false,
             checklist: false,
             keep_reply: false,

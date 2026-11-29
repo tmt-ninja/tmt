@@ -15,6 +15,7 @@ import {
   AttachmentObjectChannel,
   objectOutcome,
   type AttachmentObjectRequest,
+  type MintProgress,
   type AttachmentObjectOutcome,
 } from './attachment-channel.js';
 import { attachmentHistory, type AttachmentSnapshot } from './attachment-history.js';
@@ -25,6 +26,7 @@ import type { AdmittedUpdate, JsonValue, OwnRecord, Projection } from './fold-pr
 import type { PageView } from './transport.js';
 import { Frames } from './frames.js';
 import { SYNC_DISCONNECTED } from './connection-state.js';
+import { recoveryDiagnostics, type ClientDrop } from './recovery-diagnostics.js';
 import { hex } from './export.js';
 import {
   JoinedEnvelope,
@@ -154,13 +156,13 @@ export class Connection {
   #baselineUnproven = false;
   readonly objects: Objects;
   readonly fold = new Fold();
-  readonly attachmentObjects = new AttachmentObjectChannel((request, deadline) =>
-    this.objectRequest(request, deadline),
-  );
+  #objectFetch = new AbortController();
+  readonly attachmentObjects: AttachmentObjectChannel;
   #objectReplies = new Map<
     string,
     {
       method: AttachmentObjectRequest['method'];
+      mint?: { size: number; next: number; progress: MintProgress };
       resolve(value: AttachmentObjectOutcome): void;
       reject(error: Error): void;
       /** Absent for a read that has no deadline of its own. */
@@ -176,6 +178,8 @@ export class Connection {
   #complete = false;
   #projection: PageView = { source: '', title: '' };
   #stopped = false;
+  #drop: ReturnType<typeof recoveryDiagnostics.drop> | undefined;
+  #intentionalClose = false;
   #ownPublications = new Set<{
     records: readonly OwnRecord[];
     resolve(): void;
@@ -221,7 +225,16 @@ export class Connection {
     /** Only the paired page owner enables archive-capable read catch-up. */
     reading = false,
     readonly readBudget?: TitleReadBudget,
+    readonly diagnostics = false,
   ) {
+    this.attachmentObjects = new AttachmentObjectChannel(
+      (request, deadline, progress) => this.objectRequest(request, deadline, progress),
+      {
+        mount,
+        signal: this.#objectFetch.signal,
+        batchMint: () => this.#socket.protocol === 'colab-sync-v2-mint-batch',
+      },
+    );
     this.objects = new Objects(admission);
     this.#catchup = new Catchup(admission, sharing, this.objects, admission.epoch, reading);
     this.#frames = new Frames(admission);
@@ -233,11 +246,13 @@ export class Connection {
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = (this.#socket = new WebSocket(admission.registration.syncUrl ?? url, [
       ...protocols,
+      'colab-sync-v2-mint-batch',
     ]));
     socket.binaryType = 'arraybuffer';
     socket.onopen = () => {
       try {
-        if (socket.protocol !== 'colab-sync-v2') throw new Error('Invalid sync protocol');
+        if (!['colab-sync-v2', 'colab-sync-v2-mint-batch'].includes(socket.protocol))
+          throw new Error('Invalid sync protocol');
         this.send('hello', {
           device: admission.reader?.principal ?? admission.registration.deviceId,
           membershipRevision: admission.head?.revision.toString() ?? '0',
@@ -276,7 +291,29 @@ export class Connection {
         )
         .finally(() => this.#queued--);
     };
-    socket.onerror = socket.onclose = () => this.close(new Error(SYNC_DISCONNECTED));
+    if (diagnostics) {
+      socket.addEventListener(
+        'close',
+        (event) => {
+          if (this.#intentionalClose) return;
+          const drop = (this.#drop ??=
+            globalThis.navigator?.onLine === false
+              ? recoveryDiagnostics.drop('client', 'offline')
+              : recoveryDiagnostics.drop('unknown', 'close-event'));
+          if (event.code >= 1000 && event.code < 5000) drop.code = event.code;
+        },
+        { once: true },
+      );
+    }
+    socket.onerror = () => {
+      if (diagnostics)
+        this.#drop ??=
+          globalThis.navigator?.onLine === false
+            ? recoveryDiagnostics.drop('client', 'offline')
+            : recoveryDiagnostics.drop('unknown', 'socket-error');
+      this.close(new Error(SYNC_DISCONNECTED));
+    };
+    socket.onclose = () => this.close(new Error(SYNC_DISCONNECTED));
   }
   get active() {
     return !this.#stopped;
@@ -324,6 +361,7 @@ export class Connection {
   private async objectRequest(
     request: AttachmentObjectRequest,
     deadline: number,
+    progress?: MintProgress,
   ): Promise<AttachmentObjectOutcome> {
     await this.ready;
     requireValue(
@@ -332,6 +370,11 @@ export class Connection {
         performance.now() < deadline &&
         this.#objectReplies.size < 8,
     );
+    const mint =
+      request.method === 'httpreadbatch' && progress
+        ? { size: request.selectors.length, next: 0, progress }
+        : undefined;
+    requireValue(request.method !== 'httpreadbatch' || mint !== undefined);
     const requestId = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       // The caller's own bound is the only deadline. A read that has none (an infinite deadline)
@@ -342,7 +385,7 @@ export class Connection {
             deadline - performance.now(),
           )
         : undefined;
-      this.#objectReplies.set(requestId, { method: request.method, resolve, reject, timer });
+      this.#objectReplies.set(requestId, { method: request.method, mint, resolve, reject, timer });
       try {
         this.send('object', { requestId, request });
       } catch (error) {
@@ -579,14 +622,28 @@ export class Connection {
       clearTimeout(pending.timer);
       pending.resolve();
     } else if (frame.type === 'object-result') {
-      exactKeys(frame, ['version', 'type', 'space', 'page', 'epoch', 'requestId', 'result']);
+      const indexed = Object.hasOwn(frame, 'index');
+      const keys = ['version', 'type', 'space', 'page', 'epoch', 'requestId', 'result'];
+      exactKeys(frame, indexed ? [...keys, 'index'] : keys);
       requireValue(typeof frame.requestId === 'string');
       const pending = this.#objectReplies.get(frame.requestId);
       requireValue(pending !== undefined);
-      const result = objectOutcome(frame.result, pending.method);
-      this.#objectReplies.delete(frame.requestId);
-      clearTimeout(pending.timer);
-      pending.resolve(result);
+      if (indexed) {
+        const mint = pending.mint;
+        requireValue(mint !== undefined && frame.index === mint.next && mint.next < mint.size);
+        const result = objectOutcome(frame.result, 'httpread');
+        requireValue('error' in result || result.ok.result === 'minted-read');
+        mint.progress(mint.next++, result);
+      } else {
+        const result = objectOutcome(frame.result, pending.method);
+        if (pending.mint && 'ok' in result) {
+          const { size, next } = pending.mint;
+          requireValue(result.ok.result === 'mint-end' ? next === size : next === 0);
+        }
+        this.#objectReplies.delete(frame.requestId);
+        clearTimeout(pending.timer);
+        pending.resolve(result);
+      }
     } else if (
       frame.type === 'saveresult' ||
       frame.type === 'workresult' ||
@@ -900,9 +957,26 @@ export class Connection {
     this.close();
     await Promise.all([this.#tasks, closed]);
   }
-  close(error = new Error('Page closed')) {
+  closeForRecovery(category: ClientDrop, error?: Error) {
+    if (!this.#stopped) this.#recordClientDrop(category);
+    this.close(error);
+  }
+
+  #recordClientDrop(category: ClientDrop) {
+    if (this.diagnostics)
+      this.#drop ??= recoveryDiagnostics.drop(
+        'client',
+        globalThis.navigator?.onLine === false ? 'offline' : category,
+      );
+  }
+
+  close(error?: Error) {
     if (this.#stopped) return;
+    if (error) this.#recordClientDrop('connection-failure');
+    this.#intentionalClose = error === undefined && !this.#drop;
+    error ??= new Error('Page closed');
     this.#stopped = true;
+    this.#objectFetch.abort();
     this.#frames.close();
     this.#catchup.close();
     this.fold.close();

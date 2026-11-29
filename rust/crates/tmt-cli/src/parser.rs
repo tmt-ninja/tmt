@@ -950,6 +950,7 @@ fn translate(path: &[&str], m: &ArgMatches) -> Result<Invocation, String> {
             request_id: request_id(m)?,
             receipt: required(m, "receipt"),
             input: content(m, "message", true)?,
+            quiet: flag(m, "quiet"),
         },
         ["result"] => Invocation::Result {
             request_id: request_id(m)?,

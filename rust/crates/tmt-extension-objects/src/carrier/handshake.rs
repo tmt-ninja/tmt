@@ -9,7 +9,7 @@
 //! Upgrade: tmt-object-channel-v1                    tmt-object-generation: <same>
 //! Content-Length: 0
 //! tmt-mount: <the selected mount>
-//! tmt-object-channel: <1, 2, 3 or 4>
+//! tmt-object-channel: <1, 2, 3, 4 or 5>
 //! tmt-object-generation: <lowercase UUIDv4>
 //! ```
 use super::{
@@ -145,6 +145,21 @@ pub fn negotiate(
     unreachable!("two attempts always return")
 }
 
+/// Local mounted delivery only. An explicit unsupported response permits the
+/// existing local negotiation. Any I/O or malformed response stays a failure.
+pub fn negotiate_http(
+    setup: Instant,
+    mut open: impl FnMut() -> Result<(UnixStream, Offer), Fault>,
+) -> Result<Link, Fault> {
+    let (stream, offer) = open()?;
+    match initiate_version(stream, &offer, setup, 5) {
+        Ok(link) if link.version() == 5 => Ok(link),
+        Ok(_) => Err(Fault::Handshake(Refusal::UnsupportedVersion)),
+        Err((Fault::Handshake(Refusal::UnsupportedVersion), true)) => negotiate(setup, open),
+        Err((fault, _)) => Err(fault),
+    }
+}
+
 /// Native activation only: offer the highest version, and offer version 3 once on a fresh
 /// stream only when the extension answered the typed unsupported-version refusal (an
 /// extension built before version 4). Any other fault never re-offers.
@@ -152,7 +167,7 @@ pub fn negotiate_sync(
     setup: Instant,
     mut open: impl FnMut() -> Result<(UnixStream, Offer), Fault>,
 ) -> Result<Link, Fault> {
-    for version in [VERSION_MAX, 3] {
+    for version in [4, 3] {
         if Instant::now() >= setup {
             return Err(Fault::Timeout(Stage::Head));
         }
@@ -249,7 +264,8 @@ fn initiate_version(
             "1" => 1,
             "2" => 2,
             "3" => 3,
-            "4" if version >= 4 => 4,
+            "4" if version == 4 => 4,
+            "5" if version == 5 => 5,
             _ => return Err(refused(Refusal::BadValue("tmt-object-channel"))),
         }
     } else {

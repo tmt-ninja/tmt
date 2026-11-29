@@ -79,8 +79,12 @@ import {
 } from './structured-question.js';
 import { blockAnswerChoices } from './question-form.js';
 import { ParentPageView, type ParentPageViewSource } from './parent-page-view.js';
-import { StructuredImages } from './block-images.js';
-import type { DocumentImageInput } from './document-images.js';
+import {
+  BlockImagesContext,
+  StructuredImages,
+  useBlockImageSession,
+  type BlockImageSource,
+} from './block-images.js';
 import type { Theme } from './theme.js';
 import { Button, Input } from '@tmt/browser-ui/ui';
 import { BLOCK_CELL_BYTES } from './blocks.js';
@@ -231,7 +235,7 @@ export interface StructuredPageProps {
   questionPage?: QuestionPage;
   /** The page's attachment list and authorized read, for image blocks; absent draws each image in
    * its error state. */
-  imageSource?: DocumentImageInput;
+  imageSource?: BlockImageSource;
   /** A to-do's checkbox was ticked or cleared. */
   onChecked?(id: string, checked: boolean): void;
   /** The question block whose editor is open (#6194). */
@@ -350,6 +354,7 @@ interface FocusRestore {
  * block draws as static content except the focused text block, which holds the one editor.
  */
 export function StructuredPage(props: StructuredPageProps) {
+  const blockImages = useBlockImageSession(props.imageSource);
   const root = useRef<HTMLDivElement>(null);
   const anchor = props.anchorBlock;
   const jumpedToAnchor = useRef(false);
@@ -601,7 +606,9 @@ export function StructuredPage(props: StructuredPageProps) {
             failedText={props.failedFirstText}
           />
         )}
-        <Blocks {...props} parent={PAGE_PARENT} pointer={pointer} onAction={act} />
+        <BlockImagesContext.Provider value={blockImages}>
+          <Blocks {...props} parent={PAGE_PARENT} pointer={pointer} onAction={act} />
+        </BlockImagesContext.Provider>
         {drag?.target && drag.target.parent === PAGE_PARENT && !drag.target.lineBefore && (
           <BlockDropLine />
         )}

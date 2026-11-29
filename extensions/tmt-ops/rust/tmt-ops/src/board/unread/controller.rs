@@ -134,22 +134,6 @@ impl App {
         }
         count
     }
-    pub(in crate::board) fn unread_global(&self) -> Count {
-        if self.unread_page().is_none()
-            && !self
-                .view
-                .as_ref()
-                .and_then(|view| view.me_id.as_deref())
-                .is_some_and(|actor| self.unread.local.has_marks(actor))
-        {
-            return Count::default();
-        }
-        self.workspace_snapshot()
-            .map_or_else(Count::default, |snapshot| {
-                self.unread_members(snapshot.roster.members.keys().map(String::as_str))
-            })
-    }
-
     pub(in crate::board) fn local_unread_changed(&mut self) {
         self.unread_overlay_sync();
         if let Some(overlay) = &self.unread_overlay {

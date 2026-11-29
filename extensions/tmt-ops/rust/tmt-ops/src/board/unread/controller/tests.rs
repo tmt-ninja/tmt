@@ -161,14 +161,10 @@ fn jumping_never_acknowledges_answers_even_after_success() {
 }
 
 #[test]
-fn unread_global_and_squad_counts_deduplicate_uuid_memberships_and_respect_pool_evidence() {
+fn unread_squad_counts_deduplicate_members_and_pool_counts_require_evidence() {
     let mut app = unread_app();
     let snapshot = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;
-    let mut duplicate = snapshot.roster.squads[0].clone();
-    duplicate.room_id = "44444444-4444-4444-8444-444444444444".into();
-    duplicate.members.push(MEMBER.into());
-    snapshot.roster.squads.push(duplicate);
-    assert_eq!(app.unread_global().total, 1);
+    snapshot.roster.squads[0].members.push(MEMBER.into());
     assert_eq!(app.unread_target(&OpsTarget::Squad(ROOM.into())).total, 1);
     assert_eq!(app.unread_target(&OpsTarget::Pool).total, 0);
     let snapshot = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;
@@ -203,20 +199,18 @@ fn unread_projections_require_a_nonempty_page_for_the_current_actor() {
         OpsTarget::Pool,
     ];
     app.view.as_mut().unwrap().me_id = Some("44444444-4444-4444-8444-444444444444".into());
-    assert_eq!(app.unread_global(), Count::default());
     assert!(app.unread_identities().is_empty());
     for target in &targets {
         assert_eq!(app.unread_target(target), Count::default());
     }
     app.view.as_mut().unwrap().me_id = Some(ACTOR.into());
     assert_eq!(
-        app.unread_global().total,
+        app.unread_count(MEMBER).total,
         1,
         "the held page still belongs to its actor"
     );
     app.home_leads
         .test_results(ACTOR, json!({"items": [], "nextBefore": null}));
-    assert_eq!(app.unread_global(), Count::default());
     assert!(app.unread_identities().is_empty());
     for target in &targets {
         assert_eq!(app.unread_target(target), Count::default());

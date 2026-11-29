@@ -4659,7 +4659,7 @@ fn create_supports_empty_source_and_stdin_and_refuses_invalid_input_before_state
     assert!(!message.contains("tmt remote pair printed"));
 }
 #[test]
-fn bundled_skill_batch_creates_a_structured_page_with_a_registered_question() {
+fn bundled_skill_batch_creates_a_tracker_with_todos_a_region_and_a_question() {
     let pilot = Pilot::new(None);
     let output = pilot.command().arg("skill").output().unwrap();
     assert!(output.status.success());
@@ -4673,7 +4673,7 @@ fn bundled_skill_batch_creates_a_structured_page_with_a_registered_question() {
         .0;
     let file = pilot.root.join("ops.json");
     fs::write(&file, example).unwrap();
-    let created = pilot.call(&["page", "create", "--title", "Weekly plan", "--json"]);
+    let created = pilot.call(&["page", "create", "--title", "Release board", "--json"]);
     let page = created["pageId"].as_str().unwrap();
     pilot.call(&[
         "block",
@@ -4685,15 +4685,35 @@ fn bundled_skill_batch_creates_a_structured_page_with_a_registered_question() {
     ]);
     let blocks = pilot.call(&["block", "ls", page, "--json"]);
     let rows = blocks["blocks"].as_array().unwrap();
-    assert_eq!(rows.len(), 3);
-    assert!(
-        rows.iter()
-            .any(|row| row["type"] == "question" && row["text"]["s"] == "Which option?")
-    );
     assert_eq!(
-        pilot.call(&["question", "ls", page, "--json"])["questions"][0]["title"],
-        "Which option?"
+        rows.iter()
+            .map(|row| row["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "heading",
+            "todo",
+            "todo",
+            "card",
+            "paragraph",
+            "question",
+            "heading",
+            "todo"
+        ],
     );
+    assert_eq!(rows[1]["props"]["checked"], true);
+    assert_eq!(rows[3]["props"]["variant"], "section");
+    assert_eq!(rows[4]["parent"], rows[3]["id"]);
+    assert_eq!(rows[5]["parent"], rows[3]["id"]);
+    let question_list = pilot.call(&["question", "ls", page, "--json"]);
+    let questions = question_list["questions"].as_array().unwrap();
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0]["id"], rows[5]["id"]);
+    assert_eq!(questions[0]["title"], "Which layout should ship?");
+    assert_eq!(questions[0]["state"], "open");
+    let progress = &pilot.call(&["show", page, "--json"])["page"]["sectionProgress"];
+    assert_eq!(progress["total"], 2);
+    assert_eq!(progress["inProgress"], 1);
+    assert_eq!(progress["todo"], 1);
 }
 #[test]
 fn html_creation_requires_a_reason_before_template_or_source_reads() {
@@ -13771,8 +13791,10 @@ fn capacity_recovery_accepts_one_local_edit_and_replays_its_receipt() {
         }
         let next = format!("<p>{}</p>", recovery_fixture_text(&mut random, 450_000));
         if serving {
-            // Startup can finish a pending lossless combine. Use the revision serve exposes.
+            // Startup can finish a lossless combine and write the refreshed title on a
+            // separate connection. Let that write finish before sampling the recovery fence.
             pilot.start();
+            wait_for_title_rows(&layout.directory.join("space.db"), 1);
         }
         let before = pilot.call(&["page", "read", page, "--json"]);
         let old_revision = before["revision"].as_str().unwrap();

@@ -125,3 +125,30 @@ impl Storage {
         })
     }
 }
+
+impl Storage {
+    /// The job whose run dispatched `request_id`, as `(number, title)`; `None` for a request
+    /// no job run created. It names an automation's request where no identity sent it (#6985).
+    pub(crate) fn job_for_request(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<(u64, Option<String>)>, StorageError> {
+        self.connection()?
+            .query_row(
+                "SELECT j.number, j.title FROM orchestration_job_runs r
+                 JOIN orchestration_jobs j ON j.id = r.job_id
+                 JOIN office_dispatch_operations o ON o.operation_id = r.operation_id
+                 WHERE EXISTS (
+                   SELECT 1 FROM json_each(
+                     CASE WHEN json_valid(o.receipt) THEN o.receipt ELSE '{}' END, '$.items')
+                   WHERE json_extract(value, '$.requestId') = ?1)
+                 ORDER BY r.id DESC LIMIT 1",
+                [request_id],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
+            )
+            .optional()
+            .map_err(|error| classify(error, "Read the job that dispatched a request"))?
+            .map(|(number, title)| Ok((unsigned(number)?, title)))
+            .transpose()
+    }
+}

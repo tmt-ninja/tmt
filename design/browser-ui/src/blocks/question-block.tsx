@@ -59,6 +59,7 @@ export function QuestionBlock({
   const [selected, setSelected] = useState<string[]>([]);
   const [other, setOther] = useState(false);
   const [value, setValue] = useState('');
+  const [otherAttempted, setOtherAttempted] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const card = useRef<HTMLElement>(null);
   /** Opens an answered question's form with its answer in place. */
@@ -105,13 +106,18 @@ export function QuestionBlock({
         <span>{answer}</span>
       </button>
     );
+  const otherNeedsText = other && !value.trim();
+  const otherInvalid = otherNeedsText && otherAttempted;
   const valid =
-    kind === 'short'
-      ? !!value.trim()
-      : (selected.length > 0 || other) && (!other || !!value.trim());
+    kind === 'short' ? !!value.trim() : (selected.length > 0 || other) && !otherNeedsText;
   const send = () => {
-    if (valid && !busy)
-      onSend?.({
+    if (busy || !onSend) return;
+    if (otherNeedsText) {
+      setOtherAttempted(true);
+      return;
+    }
+    if (valid)
+      onSend({
         choices: selected,
         ...(other ? { other: value.trim() } : {}),
         ...(kind === 'short' ? { text: value.trim() } : {}),
@@ -121,6 +127,7 @@ export function QuestionBlock({
     if (kind === 'single') {
       setSelected([choice]);
       setOther(false);
+      setOtherAttempted(false);
       setValue('');
     } else
       setSelected((previous) =>
@@ -136,6 +143,7 @@ export function QuestionBlock({
     if (event.key === 'Escape' && other) {
       event.preventDefault();
       setOther(false);
+      setOtherAttempted(false);
       setValue('');
       otherChoice.current?.focus();
       return;
@@ -252,7 +260,10 @@ export function QuestionBlock({
                       onChange={(event) => {
                         setOther(event.target.checked);
                         if (kind === 'single') setSelected([]);
-                        if (!event.target.checked) setValue('');
+                        if (!event.target.checked) {
+                          setOtherAttempted(false);
+                          setValue('');
+                        }
                       }}
                     />
                     <span className="tmt-ui-choice-text">Other…</span>
@@ -272,14 +283,13 @@ export function QuestionBlock({
                 ref={text}
                 aria-label={kind === 'short' ? 'Your answer' : 'Other: your answer'}
                 aria-describedby={`${id}-count`}
+                aria-invalid={otherInvalid || undefined}
+                className={otherNeedsText ? 'tmt-block-question-other-empty' : undefined}
                 placeholder="Write your answer"
                 value={value}
                 onChange={(event) => {
                   setValue(Array.from(event.target.value).slice(0, otherMax).join(''));
-                  if (kind !== 'short' && !event.target.value && value) {
-                    setOther(false);
-                    otherChoice.current?.focus();
-                  }
+                  setOtherAttempted(false);
                 }}
                 onKeyDown={(event) => {
                   // Enter sends from this one-line field; Shift+Enter is a new line, and an IME's
@@ -299,10 +309,15 @@ export function QuestionBlock({
                 }}
                 rows={1}
               />
-              <span id={`${id}-count`}>
-                {Array.from(value).length >= otherMax * 0.8
-                  ? `${Array.from(value).length} / ${otherMax}`
-                  : ''}
+              <span
+                id={`${id}-count`}
+                className={otherNeedsText ? 'tmt-block-question-other-hint' : undefined}
+              >
+                {otherNeedsText
+                  ? 'Enter a response for Other.'
+                  : Array.from(value).length >= otherMax * 0.8
+                    ? `${Array.from(value).length} / ${otherMax}`
+                    : ''}
               </span>
             </div>
           )}

@@ -153,7 +153,14 @@ for (const motion of cases) {
   test(`${motion.name} stays mounted as closed for its exit duration`, async ({ page }) => {
     await page.setViewportSize({ width: 1080, height: 620 });
     await page.goto(motion.url);
-    await expect(page.locator(motion.surface).first()).toBeVisible();
+    const surface = page.locator(motion.surface).first();
+    await expect(surface).toBeVisible();
+    if (motion.stays) {
+      // Dismissing a drawer during entry reverses its CSS transition with a shortened duration.
+      await surface.evaluate(async (element) => {
+        await Promise.all(element.getAnimations().map((animation) => animation.finished));
+      });
+    }
     const duration = await durationOf(page, motion.duration);
     expect(duration).toBe({ base: 180, fast: 120, quick: 80 }[motion.duration]);
     await dismiss(page, motion, true);

@@ -15,8 +15,10 @@ use super::{
 use crate::{
     Result,
     attachments::{
-        self, CommittedObjectVerifier, PublicationIntent, seal,
-        slots::{Aged, Frozen, StagingSlot},
+        self, CommittedObjectVerifier, PublicationIntent,
+        attach_ipc::Cancelled,
+        seal,
+        slots::{Aged, Frozen, StagingSlot, StagingSlots},
     },
     keyring::Keyring,
     limits, page,
@@ -110,6 +112,61 @@ impl ChannelOwner {
             }
         })
     }
+    pub(crate) fn cancel_root_local(
+        &self,
+        slots: &StagingSlots,
+        id: &str,
+        source: &page::save::SourceOpener,
+        deadline: Instant,
+    ) -> Result<Cancelled> {
+        let _claim = slots.claim(id, deadline)?;
+        let mut slot = match slots.load(id) {
+            Ok(slot) => slot,
+            Err(error) if is(&error, page::Fault::Missing) => return Ok(Cancelled::Absent),
+            Err(error) => return Err(error),
+        };
+        // Rekey owns these records through the reference repair, even after an upload finishes.
+        if slot.record.replaces.is_some() && !slot.record.references_repaired {
+            return Ok(Cancelled::PendingRepair);
+        }
+        if slot.record.done_ms.is_some() {
+            return Ok(Cancelled::AlreadyPublished);
+        }
+        let Some(frozen) = slot.record.sealed.clone() else {
+            slot.dispose()?;
+            return Ok(Cancelled::Cancelled);
+        };
+        match stage(
+            source,
+            &slot.record.page,
+            &frozen.descriptor,
+            None,
+            deadline,
+        )? {
+            Stage::Listed => {
+                slot.finish(now()?)?;
+                return Ok(Cancelled::AlreadyPublished);
+            }
+            Stage::Proven => {
+                // A verified proof means the bytes may be referenced. Leave them in the
+                // ordinary retention path, which checks the full reference set.
+                slot.dispose()?;
+                return Ok(Cancelled::RetainedObject);
+            }
+            Stage::Fresh | Stage::Gone => {}
+        }
+        let client = self.client().ok_or(page::Fault::Unavailable)?;
+        let upload = FrozenUpload::metadata(
+            frozen.descriptor.clone(),
+            frozen.base.clone(),
+            &frozen.transfer_id,
+        )?;
+        let channel = UploadChannel::new(&client, source, &frozen, &upload, deadline);
+        let result = cancel_upload(&channel, &upload)?;
+        slot.dispose()?;
+        Ok(result)
+    }
+
     /// Sweep the slots nobody is going to finish, discarding the original of an aged started slot
     /// before it goes. The callers wait only a few seconds, so the discards share one short budget;
     /// a slot past it goes without one.
@@ -197,6 +254,7 @@ impl Transport for UploadChannel<'_> {
             }
             // Removal, listing and capacity accounting use the separate namespace owner.
             Call::Read(_)
+            | Call::MintRead(_)
             | Call::Config(_)
             | Call::RemoveNamespace(_)
             | Call::Usage(_)
@@ -469,6 +527,23 @@ fn stage(
         Stage::Fresh
     })
 }
+/// A lost discard reply leaves the slot resumable. A later discard can confirm the terminal
+/// state; a committed original is retained and only the local slot is released.
+fn cancel_upload(transport: &dyn Transport, upload: &FrozenUpload) -> Result<Cancelled> {
+    match transport.call(upload.discard())? {
+        Outcome::Success(Success::State(State::Discarded | State::Expired))
+        | Outcome::Failure(ErrorCode::NotFound) => Ok(Cancelled::Cancelled),
+        Outcome::Failure(ErrorCode::Conflict) => match transport.call(upload.status())? {
+            Outcome::Success(Success::Committed { .. }) => Ok(Cancelled::RetainedObject),
+            Outcome::Success(Success::State(State::Discarded | State::Expired)) => {
+                Ok(Cancelled::Cancelled)
+            }
+            _ => Err(page::Fault::Unavailable.into()),
+        },
+        _ => Err(page::Fault::Unavailable.into()),
+    }
+}
+
 /// Upload the frozen original, or finish what an earlier attempt started. A doubtful answer keeps
 /// the slot: the next explicit resume asks the backend before sending anything.
 pub(super) fn upload(
@@ -781,6 +856,16 @@ pub(in crate::object_channel) mod tests {
                         received: parts.iter().map(|p| p.len() as u64).sum(),
                     }
                 }
+                Call::Discard(_) => match &*transfer {
+                    Transfer::Committed | Transfer::Gone(State::Expired) => {
+                        return Ok(Outcome::Failure(ErrorCode::Conflict));
+                    }
+                    Transfer::Unobserved => return Ok(Outcome::Failure(ErrorCode::NotFound)),
+                    _ => {
+                        *transfer = Transfer::Gone(State::Discarded);
+                        Success::State(State::Discarded)
+                    }
+                },
                 Call::Commit(_) => {
                     counts.commit += 1;
                     *transfer = Transfer::Committed;
@@ -798,6 +883,35 @@ pub(in crate::object_channel) mod tests {
             Ok(Outcome::Success(outcome))
         }
     }
+    #[test]
+    fn cancellation_retries_an_uncertain_discard_and_leaves_committed_bytes_alone() {
+        let upload = frozen(&bytes(12));
+        let backend = Backend::new(Transfer::Pending(vec![]));
+        backend.lose_reply_at(1);
+        assert!(cancel_upload(&backend, &upload).is_err());
+        assert!(matches!(
+            *backend.transfer_state(),
+            Transfer::Gone(State::Discarded)
+        ));
+        assert_eq!(
+            cancel_upload(&backend, &upload).unwrap(),
+            Cancelled::Cancelled
+        );
+
+        for state in [Transfer::Unobserved, Transfer::Gone(State::Expired)] {
+            assert_eq!(
+                cancel_upload(&Backend::new(state), &upload).unwrap(),
+                Cancelled::Cancelled
+            );
+        }
+        let committed = Backend::new(Transfer::Committed);
+        assert_eq!(
+            cancel_upload(&committed, &upload).unwrap(),
+            Cancelled::RetainedObject
+        );
+        assert!(matches!(*committed.transfer_state(), Transfer::Committed));
+    }
+
     fn code(failure: &AttachFailure) -> Option<&'static str> {
         failure
             .error

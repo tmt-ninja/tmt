@@ -35,24 +35,8 @@ fn paint_shell(buffer: &mut ratatui::buffer::Buffer, app: &App, area: Rect, now:
                 "?".into()
             }
         };
-        let todo = app.notes.total().map(|total| {
-            if snapshot.roster.complete() {
-                total
-            } else {
-                total.incomplete()
-            }
-        });
         crate::board::top_bar::Attention {
             online: number(counts.online),
-            unread: app.unread_global(),
-            todo: todo.map_or_else(
-                || "… todo".into(),
-                crate::board::conversation_checklist::Total::label,
-            ),
-            blocked: number(counts.blocked),
-            todo_positive: app.notes.total().is_some_and(|total| total.todo > 0),
-            blocked_positive: counts.blocked > 0,
-            complete,
             ascii: matches!(
                 app.cron_glyphs,
                 crate::board::overview::cron_counts::GlyphSet::Ascii
@@ -125,9 +109,6 @@ fn paint_shell(buffer: &mut ratatui::buffer::Buffer, app: &App, area: Rect, now:
         },
     );
     let controls = &controls[..painted.controls];
-    if let Some(area) = painted.unread {
-        app.push_unread_hit(area, None);
-    }
     if let Some(area) = painted.control {
         let enabled = app.workspace_strip_enabled();
         let buttons: Vec<_> = controls

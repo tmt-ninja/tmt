@@ -46,9 +46,32 @@ pub fn command() -> Command {
             note: "Write one attachment into a private output directory",
         }],
         outputs: OutputModes::HumanAndJson,
-        details: "Root-local access through the running serve; it never opens storage itself. `read` writes an attachment out; `attach` adds a file to the page.",
+        details: "Root-local access through the running serve. Read and attach files, or inspect and cancel unfinished attachment slots.",
     })
     .subcommand_required(true)
+    .subcommand(tmt_cli_style::command(&CommandSpec {
+        name: "pending",
+        summary: "List attachment staging slots and pool usage",
+        examples: &[Example {
+            command: "tmt colab attachment pending --json",
+            note: "Show the pool counts and unfinished slots",
+        }],
+        outputs: OutputModes::HumanAndJson,
+        details: "Lists slots across this data root. Resume an intended sealed upload by its page and slot, or cancel an unwanted slot.",
+    }))
+    .subcommand(
+        tmt_cli_style::command(&CommandSpec {
+            name: "cancel",
+            summary: "Cancel an unfinished attachment slot",
+            examples: &[Example {
+                command: "tmt colab attachment cancel SLOT --json",
+                note: "Release an unwanted upload slot",
+            }],
+            outputs: OutputModes::HumanAndJson,
+            details: "Use the exact ID from attachment pending. Published attachments and pending rekey repairs are preserved. An uncertain result keeps the slot for retry.",
+        })
+        .arg(Arg::new("slot").index(1).required(true).value_name("slot")),
+    )
     .subcommand(
         tmt_cli_style::command(&CommandSpec {
             name: "read",
@@ -122,6 +145,14 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
         return attach(root, args);
     }
     let layout = Layout::existing(root)?.ok_or(export::Fault::MissingState)?;
+    match name {
+        "pending" => return pending(&layout, args.get_flag("json")),
+        "cancel" => {
+            let slot = args.get_one::<String>("slot").expect("required slot");
+            return cancel(&layout, slot, args.get_flag("json"));
+        }
+        _ => {}
+    }
     let key = Keyring::read(&layout)?;
     let store = Store::read(&layout)?;
     store.require_current_schema()?;
@@ -236,6 +267,56 @@ fn reference(path: &Path) -> Result<AttachmentSelector> {
         })
         .map_err(|_| Fault::Invalid)?;
     Ok(AttachmentSelector::from_json(&raw).map_err(|_| Fault::Invalid)?)
+}
+
+fn pending(layout: &Layout, json_output: bool) -> Result<()> {
+    let pending = tmt_colab::attachments::attach_ipc::pending(layout)?;
+    let counts = pending.counts;
+    let mut output = tmt_cli_style::stream::stdout(json_output);
+    if json_output {
+        writeln!(output, "{}", serde_json::to_string(&pending)?)?;
+    } else {
+        writeln!(
+            output,
+            "Attachment staging: {}/{} slots ({} unsealed, {} sealed, {} pending repairs)",
+            counts.used(),
+            counts.limit,
+            counts.unsealed,
+            counts.sealed,
+            counts.pending_repairs,
+        )?;
+        for slot in pending.slots {
+            writeln!(
+                output,
+                "{}  {}  {}  {}",
+                slot.slot,
+                slot.page,
+                slot.state.label(),
+                slot.filename,
+            )?;
+        }
+    }
+    Ok(())
+}
+fn cancel(layout: &Layout, slot: &str, json_output: bool) -> Result<()> {
+    use tmt_colab::attachments::attach_ipc::{self, Cancelled};
+    let result = attach_ipc::cancel(layout, slot)?;
+    let mut output = tmt_cli_style::stream::stdout(json_output);
+    if json_output {
+        writeln!(output, "{}", json!({ "slot": slot, "status": result }))?;
+    } else {
+        let message = match result {
+            Cancelled::Cancelled => "Attachment slot cancelled.",
+            Cancelled::Absent => "No attachment slot remains with that ID.",
+            Cancelled::AlreadyPublished => "The slot has already published its attachment.",
+            Cancelled::PendingRepair => "The slot is reserved for rekey reference repair.",
+            Cancelled::RetainedObject => {
+                "Attachment slot cancelled. The stored object follows normal retention."
+            }
+        };
+        writeln!(output, "{message}")?;
+    }
+    Ok(())
 }
 
 /// `tmt colab attachment attach`: stage, then let the serve seal, upload and list. The slot is

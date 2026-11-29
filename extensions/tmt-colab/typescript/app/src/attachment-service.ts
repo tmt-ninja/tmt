@@ -100,6 +100,7 @@ export interface AttachmentBinding {
    * reopen changes the disclosure scope, which ends any read under way, so a read settles first
    * and takes its scope after. */
   settle?(): Promise<void>;
+  prepareDocumentReads?(descriptors: readonly attachment.AttachmentDescriptor[]): Promise<void>;
   /** The verified plaintext of one attachment of this page or of a message in it. */
   open(
     reference: AttachmentReference,
@@ -409,6 +410,23 @@ export class AttachmentService implements AttachmentBinding {
       );
     return records;
   }
+  async prepareDocumentReads(descriptors: readonly attachment.AttachmentDescriptor[]) {
+    const c = await this.#fenced();
+    if (!c.attachmentObjects.canBatchMint()) return;
+    const { revision } = await c.attachmentSnapshot();
+    const selectors = await Promise.all(
+      descriptors.map(async (d) =>
+        attachment.attachmentSelector({
+          kind: 'document-current',
+          attachmentId: d.attachmentId,
+          descriptorHash: hex(await attachment.attachmentHash(d)),
+          contentRevision: revision,
+        }),
+      ),
+    );
+    c.attachmentObjects.prepareMints(selectors, NO_DEADLINE);
+  }
+
   async open(reference: AttachmentReference, descriptor: attachment.AttachmentDescriptor) {
     const c = reference.kind === 'document' ? await this.#fenced() : await this.#channel(),
       d = attachment.attachmentDescriptor(descriptor),

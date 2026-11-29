@@ -686,6 +686,10 @@ impl App {
                 | KeyCode::Down
                 | KeyCode::Home
                 | KeyCode::End
+        ) || matches!(
+            (event.code, event.modifiers.difference(KeyModifiers::SHIFT)),
+            (KeyCode::Char('a' | 'A' | 'e' | 'E'), KeyModifiers::CONTROL)
+                | (KeyCode::Char('b' | 'B' | 'f' | 'F'), KeyModifiers::ALT)
         );
         // Resolving the recipient scans the roster, so only a key that can start
         // a selection pays for it; plain scrolling keys stay O(1) here.

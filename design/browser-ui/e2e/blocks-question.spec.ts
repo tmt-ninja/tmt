@@ -35,7 +35,7 @@ test('a choice question requires text for Other and sends the selected answer', 
   await expect(page.locator('[data-answer]')).toHaveText('{"choices":["Insert menu"]}');
 });
 
-test('multiple choice keeps other selections when Other is cleared', async ({ page }) => {
+test('multiple choice keeps selections when the Other text is cleared', async ({ page }) => {
   await page.goto('/');
   await page.evaluate(async () => {
     const fixture = '/blocks-harness.tsx';
@@ -43,14 +43,23 @@ test('multiple choice keeps other selections when Other is cleared', async ({ pa
   });
   const question = page.getByRole('group', { name: 'Which screen first?' });
   await question.getByLabel('Insert menu').check();
-  await question.getByLabel('Other…').check();
+  const other = question.getByLabel('Other…');
+  await other.check();
   const field = question.getByRole('textbox', { name: 'Other: your answer' });
-  await field.fill('Additional idea');
-  await field.fill('');
-  await expect(question.getByLabel('Other…')).not.toBeChecked();
-  await expect(question.getByLabel('Other…')).toBeFocused();
+  await page.keyboard.type('a');
+  await page.keyboard.press('Backspace');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('');
+  await expect(other).toBeChecked();
   await expect(question.getByLabel('Insert menu')).toBeChecked();
-  await question.getByRole('button', { name: 'Send' }).click();
+  const send = question.getByRole('button', { name: 'Send' });
+  await expect(send).toBeDisabled();
+  await expect(page.locator('[data-answer]')).toHaveText('');
+
+  await other.uncheck();
+  await expect(field).toHaveCount(0);
+  await expect(question.getByLabel('Insert menu')).toBeChecked();
+  await send.click();
   await expect(page.locator('[data-answer]')).toHaveText('{"choices":["Insert menu"]}');
 });
 

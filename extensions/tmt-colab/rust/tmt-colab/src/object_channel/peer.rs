@@ -11,7 +11,9 @@ use crate::{
 };
 use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
+    io::{ErrorKind, Write},
+    os::unix::net::UnixStream,
     sync::{Arc, Mutex, atomic::Ordering, mpsc},
     thread::{self, JoinHandle},
     time::Instant,
@@ -34,6 +36,12 @@ use tmt_extension_objects::{
 )]
 pub enum ObjectRequest {
     Config {},
+    HttpRead {
+        selector: AttachmentSelector,
+    },
+    HttpReadBatch {
+        selectors: Vec<AttachmentSelector>,
+    },
     History {
         history_id: String,
         epoch: String,
@@ -87,6 +95,7 @@ struct Job {
 pub(crate) struct ObjectReply {
     pub scope: SyncScope,
     pub id: String,
+    pub index: Option<usize>,
     pub value: serde_json::Value,
     pub fence: Option<Arc<RequestCapture>>,
 }
@@ -94,8 +103,10 @@ pub(crate) struct PeerObjects {
     peer: Arc<PeerIdentity>,
     requests: Option<mpsc::SyncSender<Job>>,
     pub(super) replies: mpsc::Receiver<ObjectReply>,
+    reply_ready: UnixStream,
     worker: Option<JoinHandle<()>>,
     pending: Mutex<HashSet<String>>,
+    batch_mint: bool,
 }
 /// The wire code a failed request reports. `denied` is authority that ended or never existed,
 /// `not-found` is a read or verify of a reference the page does not hold (never a transient
@@ -112,7 +123,10 @@ pub(crate) fn error_code(
         Some(page::Fault::Missing)
             if matches!(
                 request,
-                ObjectRequest::Read { .. } | ObjectRequest::Verify { .. }
+                ObjectRequest::Read { .. }
+                    | ObjectRequest::Verify { .. }
+                    | ObjectRequest::HttpRead { .. }
+                    | ObjectRequest::HttpReadBatch { .. }
             ) =>
         {
             "not-found"
@@ -131,16 +145,28 @@ pub(crate) fn error_code(
     }
 }
 impl PeerObjects {
+    #[cfg(test)]
     pub(crate) fn new(peer: Arc<PeerIdentity>) -> std::io::Result<Self> {
+        Self::with_http_reads(peer, super::http_reads::HttpReads::default())
+    }
+
+    pub(super) fn with_http_reads(
+        peer: Arc<PeerIdentity>,
+        http_reads: super::http_reads::HttpReads,
+    ) -> std::io::Result<Self> {
         let (requests, incoming) = mpsc::sync_channel::<Job>(8);
-        let (outgoing, replies) = mpsc::sync_channel(8);
+        // At most eight ordinary replies plus one complete bounded mint stream.
+        let (outgoing, replies) = mpsc::sync_channel(8 + crate::limits::OBJECT_HTTP_MINT_BATCH);
+        let (reply_ready, mut notify) = UnixStream::pair()?;
+        reply_ready.set_nonblocking(true)?;
+        notify.set_nonblocking(true)?;
         let identity = Arc::clone(&peer);
         let worker = thread::Builder::new()
             .name("colab-object-peer".into())
             .spawn(move || {
                 let mut retained = BTreeMap::new();
                 let mut history: Option<super::history::History> = None;
-                let mut reading: Option<ReadCapture> = None;
+                let mut reading = VecDeque::new();
                 loop {
                     let job = if let Some(active) = &history {
                         match incoming.recv_timeout(
@@ -166,27 +192,46 @@ impl PeerObjects {
                     if identity.closed.load(Ordering::Acquire) {
                         break;
                     }
-                    let (value, fence) =
-                        match execute(&identity, &mut retained, &mut history, &mut reading, &job) {
-                            Ok(pair) => pair,
-                            Err(error) => {
-                                let code = error_code(error.as_ref(), &job.request);
-                                (serde_json::json!({"error":{"code":code}}), None)
+                    let send_failed = std::cell::Cell::new(false);
+                    let mut send = |index, value, fence| {
+                        if identity.closed.load(Ordering::Acquire)
+                            || outgoing
+                                .try_send(ObjectReply {
+                                    scope: job.scope.clone(),
+                                    id: job.id.clone(),
+                                    index,
+                                    value,
+                                    fence,
+                                })
+                                .is_err()
+                        {
+                            send_failed.set(true);
+                            return Err(page::Fault::Unavailable.into());
+                        }
+                        // Publish before waking. A full notifier already has a wake pending.
+                        while let Err(error) = notify.write(&[1]) {
+                            if error.kind() != ErrorKind::Interrupted {
+                                break;
                             }
-                        };
-                    if identity.closed.load(Ordering::Acquire) {
-                        break;
-                    }
-                    // A full output queue closes this worker; it never blocks peer shutdown.
-                    if outgoing
-                        .try_send(ObjectReply {
-                            scope: job.scope,
-                            id: job.id,
-                            value,
-                            fence,
-                        })
-                        .is_err()
-                    {
+                        }
+                        Ok(())
+                    };
+                    let (value, fence) = match execute(
+                        &identity,
+                        &mut retained,
+                        &mut history,
+                        &mut reading,
+                        &http_reads,
+                        &job,
+                        &mut send,
+                    ) {
+                        Ok(pair) => pair,
+                        Err(error) => {
+                            let code = error_code(error.as_ref(), &job.request);
+                            (serde_json::json!({"error":{"code":code}}), None)
+                        }
+                    };
+                    if send_failed.get() || send(None, value, fence).is_err() {
                         break;
                     }
                 }
@@ -195,10 +240,16 @@ impl PeerObjects {
             peer,
             requests: Some(requests),
             replies,
+            reply_ready,
             worker: Some(worker),
             pending: Mutex::new(HashSet::new()),
+            batch_mint: false,
         })
     }
+    pub(crate) fn negotiate_batch_mint(&mut self) {
+        self.batch_mint = true;
+    }
+
     pub(crate) fn submit(
         &self,
         scope: SyncScope,
@@ -207,6 +258,9 @@ impl PeerObjects {
         deadline: Instant,
     ) -> Result<(), crate::sync::Code> {
         values::generated_id(&id)?;
+        if matches!(&request, ObjectRequest::HttpReadBatch { .. }) && !self.batch_mint {
+            return Err(crate::sync::Code::Invalid);
+        }
         let mut pending = super::locked(&self.pending);
         if pending.contains(&id) {
             return Err(crate::sync::Code::Invalid);
@@ -230,9 +284,15 @@ impl PeerObjects {
         }
         Ok(())
     }
+    pub(crate) fn reply_ready(&self) -> &UnixStream {
+        &self.reply_ready
+    }
+
     pub(crate) fn take_reply(&self) -> Option<ObjectReply> {
         let reply = self.replies.try_recv().ok()?;
-        super::locked(&self.pending).remove(&reply.id);
+        if reply.index.is_none() {
+            super::locked(&self.pending).remove(&reply.id);
+        }
         Some(reply)
     }
     pub(crate) fn close(&mut self) {
@@ -256,23 +316,136 @@ fn original(frozen: &FrozenUpload) -> BeginInput {
     input
 }
 
-/// The capture of the attachment this peer reads now. A browser reads an object in 32 KiB chunks,
-/// one request each; every chunk of the same object, in the same scope, reuses the capture the
-/// first one admitted while it still passes `recheck_until` (the session's epoch, the page
-/// revision and cuts it was taken at), instead of verifying and decoding the page again per chunk.
-/// Each chunk's request still rechecks it before and after the Remote call, as a fresh one would.
+/// A small per-peer LRU keeps the captures of concurrently read objects. Each chunk still
+/// rechecks epoch, authority, revision and cuts before and after the Remote call.
+const READ_CAPTURES: usize = 8;
 struct ReadCapture {
     scope: crate::sync::SyncScope,
     selector: AttachmentSelector,
     capture: Arc<attachments::AdmittedAttachmentRead>,
 }
+fn read_original(
+    descriptor: &Descriptor,
+    scope: &SyncScope,
+    selector: &AttachmentSelector,
+) -> crate::Result<tmt_extension_objects::Retained> {
+    Ok(tmt_extension_objects::Retained {
+        namespace: Bytes32::from_bytes(attachments::namespace(
+            &descriptor.space,
+            &descriptor.page,
+        )?),
+        opaque_key: Bytes32::from_bytes(
+            *Sha256Hex::parse(&descriptor.object_id)
+                .map_err(|_| page::Fault::Invalid)?
+                .as_bytes(),
+        ),
+        policy: super::binding::read_policy(descriptor, &scope.epoch, selector)?,
+        payload_sha256: Sha256Hex::parse(&descriptor.payload_sha256)
+            .map_err(|_| page::Fault::Invalid)?,
+        payload_bytes: values::decimal(&descriptor.payload_bytes, false)?,
+    })
+}
+
+type ReplyParts = (serde_json::Value, Option<Arc<RequestCapture>>);
+type Emit<'a> = dyn FnMut(Option<usize>, serde_json::Value, Option<Arc<RequestCapture>>) -> crate::Result<()>
+    + 'a;
+
+fn mint_batch(
+    peer: &Arc<PeerIdentity>,
+    http_reads: &super::http_reads::HttpReads,
+    job: &Job,
+    selectors: &[AttachmentSelector],
+    emit: &mut Emit<'_>,
+) -> crate::Result<ReplyParts> {
+    if !(1..=crate::limits::OBJECT_HTTP_MINT_BATCH).contains(&selectors.len()) {
+        return Err(page::Fault::Invalid.into());
+    }
+    if !peer.client.supports_http_read()? {
+        return Ok((
+            serde_json::json!({"ok":{"result":"http-unavailable"}}),
+            None,
+        ));
+    }
+    let context = peer.capture_scope(&job.scope, false)?;
+    let owner = peer
+        .admission
+        .attachment_read_owner(&peer.principal, &job.scope)?;
+    let source = peer
+        .admission
+        .save_source()
+        .ok_or(page::Fault::Unavailable)?;
+    let mut view = source()?;
+    let reads = attachments::capture_session_documents(
+        &view.store,
+        &view.keyring,
+        &owner,
+        selectors,
+        &mut view.decoder,
+        job.deadline,
+    )?;
+    let fence = |target| RequestCapture {
+        peer: Arc::clone(peer),
+        scope: job.scope.clone(),
+        context,
+        target,
+        source: source.clone(),
+        write: false,
+        mutation: false,
+        deadline: job.deadline,
+    };
+    for (index, (selector, read)) in selectors.iter().zip(reads).enumerate() {
+        let item = (|| -> crate::Result<ReplyParts> {
+            let read = Arc::new(read?);
+            let original = read_original(read.descriptor(), &job.scope, selector)?;
+            let capture = Arc::new(fence(CapturedTarget::Read(Arc::clone(&read))));
+            capture.current()?;
+            let admission = Arc::new(RequestAdmission {
+                capture: Arc::clone(&capture),
+                input: AdmitInput::MintRead(original.clone()),
+                original: None,
+            });
+            let outcome = peer.client.request(
+                peer.origin,
+                Call::MintRead(original),
+                admission,
+                job.deadline,
+            )?;
+            capture.current()?;
+            if let Outcome::Success(tmt_extension_objects::Success::MintedRead { id, proof }) =
+                &outcome
+                && !http_reads.insert(*id, *proof, Arc::clone(&capture))
+            {
+                return Err(page::Fault::Capacity.into());
+            }
+            let value = project_result(ResultFrame {
+                generation: peer.client.generation(),
+                request_id: Counter::new(1).map_err(|_| page::Fault::Invalid)?,
+                method: tmt_extension_objects::Method::MintRead,
+                transfer_id: None,
+                outcome,
+            })?;
+            Ok((value, Some(capture)))
+        })();
+        let (value, fence) = item.unwrap_or_else(|error| {
+            (
+                serde_json::json!({"error":{"code":error_code(error.as_ref(), &job.request)}}),
+                None,
+            )
+        });
+        emit(Some(index), value, fence)?;
+    }
+    Ok((serde_json::json!({"ok":{"result":"mint-end"}}), None))
+}
+
 fn execute(
     peer: &Arc<PeerIdentity>,
     retained: &mut BTreeMap<String, FrozenUpload>,
     history: &mut Option<super::history::History>,
-    reading: &mut Option<ReadCapture>,
+    reading: &mut VecDeque<ReadCapture>,
+    http_reads: &super::http_reads::HttpReads,
     job: &Job,
-) -> crate::Result<(serde_json::Value, Option<Arc<RequestCapture>>)> {
+    emit: &mut Emit<'_>,
+) -> crate::Result<ReplyParts> {
     if Instant::now() >= job.deadline
         || !peer
             .client
@@ -330,6 +503,16 @@ fn execute(
             }
         }
     }
+    if let ObjectRequest::HttpReadBatch { selectors } = &job.request {
+        return mint_batch(peer, http_reads, job, selectors, emit);
+    }
+    let http = matches!(job.request, ObjectRequest::HttpRead { .. });
+    if http && !peer.client.supports_http_read()? {
+        return Ok((
+            serde_json::json!({"ok":{"result":"http-unavailable"}}),
+            None,
+        ));
+    }
     let write = matches!(
         job.request,
         ObjectRequest::Begin { .. }
@@ -350,7 +533,8 @@ fn execute(
     let call = match &job.request {
         ObjectRequest::History { .. }
         | ObjectRequest::HistoryNext { .. }
-        | ObjectRequest::HistoryCancel { .. } => return Err(page::Fault::Invalid.into()),
+        | ObjectRequest::HistoryCancel { .. }
+        | ObjectRequest::HttpReadBatch { .. } => return Err(page::Fault::Invalid.into()),
         ObjectRequest::Config {} => {
             let policy = Policy::new(serde_json::to_vec(&serde_json::json!({"version":1,"space":job.scope.space,"page":job.scope.page,"epoch":job.scope.epoch}))?).map_err(|_| page::Fault::Capacity)?;
             Call::Config(ConfigInput {
@@ -491,23 +675,23 @@ fn execute(
                 count: *count,
             })
         }
-        ObjectRequest::Read {
-            selector,
-            offset,
-            count,
-        } => {
+        ObjectRequest::Read { selector, .. } | ObjectRequest::HttpRead { selector } => {
+            if http && !matches!(selector, AttachmentSelector::DocumentCurrent { .. }) {
+                return Err(page::Fault::Invalid.into());
+            }
+            reading.retain(|kept| kept.scope == job.scope);
             let kept = reading
-                .as_ref()
-                .filter(|kept| kept.scope == job.scope && kept.selector == *selector)
-                .map(|kept| Arc::clone(&kept.capture))
+                .iter()
+                .position(|kept| kept.selector == *selector)
+                .and_then(|index| reading.remove(index))
                 .filter(|kept| {
-                    kept.recheck_until(&view.store, &view.keyring, job.deadline)
+                    kept.capture
+                        .recheck_until(&view.store, &view.keyring, job.deadline)
                         .is_ok()
                 });
-            let capture = match kept {
-                Some(capture) => capture,
+            let kept = match kept {
+                Some(kept) => kept,
                 None => {
-                    *reading = None;
                     let owner = peer
                         .admission
                         .attachment_read_owner(&peer.principal, &job.scope)?;
@@ -519,41 +703,45 @@ fn execute(
                         &mut view.decoder,
                         job.deadline,
                     )?);
-                    *reading = Some(ReadCapture {
+                    ReadCapture {
                         scope: job.scope.clone(),
                         selector: selector.clone(),
-                        capture: Arc::clone(&capture),
-                    });
-                    capture
+                        capture,
+                    }
                 }
             };
+            let capture = Arc::clone(&kept.capture);
+            if reading.len() == READ_CAPTURES {
+                reading.pop_front();
+            }
+            reading.push_back(kept);
             let descriptor = capture.descriptor();
             let bytes = values::decimal(&descriptor.payload_bytes, false)?;
-            if !(1..=32_768).contains(count)
-                || *offset >= bytes
-                || u64::from(*count) > bytes - offset
+            let (offset, count) = match &job.request {
+                ObjectRequest::Read { offset, count, .. } => (*offset, *count),
+                _ => (0, 1),
+            };
+            if !(1..=32_768).contains(&count)
+                || offset >= bytes
+                || u64::from(count) > bytes - offset
             {
                 return Err(page::Fault::Invalid.into());
             }
-            let call = Call::Read(ReadInput {
-                namespace: Bytes32::from_bytes(attachments::namespace(
-                    &descriptor.space,
-                    &descriptor.page,
-                )?),
-                opaque_key: Bytes32::from_bytes(
-                    *Sha256Hex::parse(&descriptor.object_id)
-                        .map_err(|_| page::Fault::Invalid)?
-                        .as_bytes(),
-                ),
-                policy: super::binding::read_policy(descriptor, &job.scope.epoch, selector)?,
-                payload_sha256: Sha256Hex::parse(&descriptor.payload_sha256)
-                    .map_err(|_| page::Fault::Invalid)?,
-                payload_bytes: bytes,
-                offset: *offset,
-                count: *count,
-            });
+            let original = read_original(descriptor, &job.scope, selector)?;
             target = CapturedTarget::Read(capture);
-            call
+            if http {
+                Call::MintRead(original)
+            } else {
+                Call::Read(ReadInput {
+                    namespace: original.namespace,
+                    opaque_key: original.opaque_key,
+                    policy: original.policy,
+                    payload_sha256: original.payload_sha256,
+                    payload_bytes: original.payload_bytes,
+                    offset,
+                    count,
+                })
+            }
         }
     };
     drop(view);
@@ -564,6 +752,7 @@ fn execute(
         }
         Call::Config(input) => AdmitInput::Config(input.clone()),
         Call::Read(input) => AdmitInput::Read(input.clone()),
+        Call::MintRead(input) => AdmitInput::MintRead(input.clone()),
         Call::Begin(input) => AdmitInput::Begin(input.clone()),
         Call::Status(input) => AdmitInput::Status(input.clone()),
         Call::Part(input) => retained
@@ -642,6 +831,11 @@ fn execute(
         )
     {
         retained.remove(&id.to_string());
+    }
+    if let Outcome::Success(tmt_extension_objects::Success::MintedRead { id, proof }) = &outcome
+        && !http_reads.insert(*id, *proof, Arc::clone(&capture))
+    {
+        return Err(page::Fault::Capacity.into());
     }
     let mut projected = project_result(ResultFrame {
         generation: peer.client.generation(),

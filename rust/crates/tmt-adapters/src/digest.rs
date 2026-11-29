@@ -3,7 +3,7 @@ use crate::{
     delivery,
     host::Host,
     reply_receipt::encode_route_receipt,
-    request_frame::framed_request,
+    request_frame::{SHARED_CLOSING_GUIDANCE, framed_request, request_with_reply},
     request_runtime::wall_time_ms,
     runtime::RuntimeRegistry,
     storage::{Storage, StorageError},
@@ -17,7 +17,8 @@ use tmt_core::{
     },
     driver::{ActionResult, Driver, InterfacePresence, InterfaceStatus},
     request::{
-        RequestAttempt, RequestError, RequestPrompt, RequestRepository, RequestService, WakeState,
+        RequestAttempt, RequestError, RequestOrigin, RequestPrompt, RequestRepository,
+        RequestService, WakeState,
         digest::{
             DigestChecklist, DigestItem, DigestOpportunity, DigestProjection, DigestSource,
             DigestState,
@@ -188,6 +189,13 @@ fn sender(
         .transpose()?
         .flatten()
         .map(|identity| preview(&identity.name));
+    // A scheduled run has no sending identity: it is named by its job, never `unknown`.
+    let name = match name {
+        None if id.is_none() && attempt.origin == RequestOrigin::Automation => {
+            Some(automation_name(storage, &attempt.request_id)?)
+        }
+        name => name,
+    };
     let from_user = match id.as_deref() {
         Some(id) => RequestService::new(&mut *storage, wall_time_ms).identity_is_user(id)?,
         None => false,
@@ -196,6 +204,18 @@ fn sender(
         id,
         name,
         from_user,
+    })
+}
+
+/// `cron <title>`, `cron #<number>` for an untitled job, or `cron` once its run is gone.
+fn automation_name(
+    storage: &mut Storage,
+    request_id: &str,
+) -> Result<String, RequestError<StorageError>> {
+    Ok(match storage.job_for_request(request_id)? {
+        Some((_, Some(title))) => preview(&format!("cron {title}")),
+        Some((number, None)) => format!("cron #{number}"),
+        None => "cron".to_owned(),
     })
 }
 
@@ -208,6 +228,7 @@ fn framed_for(
     message: &str,
     sender: &str,
     request_id: &str,
+    guidance: Guidance,
 ) -> Result<String, RequestError<StorageError>> {
     let receipt = encode_route_receipt(request_id, &attempt.attempt_id, &attempt.route);
     let message = match RequestService::new(&mut *storage, clock).thread_root(attempt)? {
@@ -217,7 +238,18 @@ fn framed_for(
         ),
         None => message.to_owned(),
     };
-    Ok(framed_request(&message, sender, request_id, &receipt))
+    Ok(match guidance {
+        Guidance::Own => framed_request(&message, sender, request_id, &receipt),
+        Guidance::Shared => request_with_reply(&message, sender, request_id, &receipt),
+    })
+}
+
+/// Whether a request frame ends with its own closing guidance (a single delivery) or
+/// leaves it to the one line a Digest paste ends with.
+#[derive(Clone, Copy)]
+enum Guidance {
+    Own,
+    Shared,
 }
 
 /// A held request exactly as its live delivery reads, for a send-now that types it alone.
@@ -227,14 +259,26 @@ pub fn live_request_text(
     storage: &mut Storage,
     request_id: &str,
 ) -> Result<Option<(String, String)>, RequestError<StorageError>> {
-    live_request_text_at(storage, request_id, wall_time_ms)
+    live_request_text_at(storage, request_id, wall_time_ms, None)
 }
 
-/// `live_request_text` at `clock`'s instant.
+/// [`live_request_text`] only when the retained message is at most `max_bytes` UTF-8
+/// bytes; a longer one is `None`, so its wake keeps the inspection pointer (#6967).
+pub(crate) fn short_request_text(
+    storage: &mut Storage,
+    request_id: &str,
+    max_bytes: usize,
+) -> Result<Option<String>, RequestError<StorageError>> {
+    live_request_text_at(storage, request_id, wall_time_ms, Some(max_bytes))
+        .map(|text| text.map(|(_, text)| text))
+}
+
+/// `live_request_text` at `clock`'s instant, for a message of at most `max_bytes`.
 pub(crate) fn live_request_text_at(
     storage: &mut Storage,
     request_id: &str,
     clock: fn() -> u64,
+    max_bytes: Option<usize>,
 ) -> Result<Option<(String, String)>, RequestError<StorageError>> {
     let safe_id = request_id
         .strip_prefix("req_")
@@ -247,6 +291,9 @@ pub(crate) fn live_request_text_at(
     let RequestPrompt::Retained(prompt) = &context.prompt else {
         return Ok(None);
     };
+    if max_bytes.is_some_and(|max| prompt.message.len() > max) {
+        return Ok(None);
+    }
     let attempt = &context.attempt;
     let sender = sender(storage, DigestSource::Incoming, attempt)?;
     if !safe_id {
@@ -259,6 +306,7 @@ pub(crate) fn live_request_text_at(
         &prompt.message,
         sender.name.as_deref().unwrap_or("unknown"),
         request_id,
+        Guidance::Own,
     )
     .map(|text| Some((attempt.attempt_id.clone(), text)))
 }
@@ -269,7 +317,11 @@ pub(crate) fn live_request_text_at(
 fn item_block(
     storage: &mut Storage,
     item: &DigestItem,
-) -> Result<String, RequestError<StorageError>> {
+) -> Result<Block, RequestError<StorageError>> {
+    let plain = |text: String| Block {
+        text,
+        replyable: false,
+    };
     // IDs produced by the runtime are safe command operands. Imported
     // noncanonical records remain inspectable data, never shell text.
     let safe_id = item
@@ -286,17 +338,17 @@ fn item_block(
     let Some((context, replyable)) =
         RequestService::new(&mut *storage, wall_time_ms).digest_reply_context(&item.request_id)?
     else {
-        return Ok(unavailable(inspect));
+        return Ok(plain(unavailable(inspect)));
     };
     let attempt = &context.attempt;
     let sender = sender(storage, item.source, attempt)?;
-    let plain = sender.name.as_deref().unwrap_or("unknown");
+    let sender_name = sender.name.as_deref().unwrap_or("unknown");
     // A sender marked a person after the item was held is labelled where the reader
     // looks; the reply tag keeps the plain name a live delivery would carry.
     let name = if sender.from_user {
-        format!("{plain} (user)")
+        format!("{sender_name} (user)")
     } else {
-        plain.to_owned()
+        sender_name.to_owned()
     };
     if item.source == DigestSource::Result {
         let body = RequestService::new(&mut *storage, wall_time_ms)
@@ -307,26 +359,28 @@ fn item_block(
             _ => None,
         };
         let command = safe_id.then_some(item.request_id.as_str());
-        return Ok(match (body, command) {
+        return Ok(plain(match (body, command) {
             (Some(body), Some(id)) => delivery::full_reply(&name, original, id, &body),
             _ => unavailable(inspect),
-        });
+        }));
     }
     let RequestPrompt::Retained(prompt) = &context.prompt else {
-        return Ok(format!(
+        return Ok(plain(format!(
             "▚ {} · {name}\n{}",
             item.kind.as_str(),
             unavailable(inspect)
-        ));
+        )));
     };
-    let body = if safe_id && replyable {
+    let reply = safe_id && replyable;
+    let body = if reply {
         framed_for(
             storage,
             wall_time_ms,
             attempt,
             &prompt.message,
-            plain,
+            sender_name,
             &item.request_id,
+            Guidance::Shared,
         )?
     } else {
         // Not replyable any more: the original text stays readable with a truthful
@@ -337,7 +391,22 @@ fn item_block(
             inspect.as_deref().unwrap_or("inspect retained request")
         )
     };
-    Ok(format!("▚ {} · {name}\n{body}", item.kind.as_str()))
+    Ok(Block {
+        text: format!("▚ {} · {name}\n{body}", item.kind.as_str()),
+        replyable: reply,
+    })
+}
+
+/// One item of a paste, and whether it carries a reply command the paste's shared
+/// closing guidance speaks for.
+struct Block {
+    text: String,
+    replyable: bool,
+}
+
+/// The paste's one closing line after its last item, when any item has a reply command.
+fn shared_guidance() -> String {
+    format!("{SEPARATOR}{SHARED_CLOSING_GUIDANCE}")
 }
 
 /// The whole paste for a sealed checklist, in membership order.
@@ -361,11 +430,17 @@ pub fn text(
         MAX_ITEMS,
     )?;
     let mut text = String::from(HEADER);
+    let mut replyable = false;
     for (index, item) in items.0.iter().enumerate() {
         if index > 0 {
             text.push_str(SEPARATOR);
         }
-        text.push_str(&item_block(storage, item)?);
+        let block = item_block(storage, item)?;
+        replyable |= block.replyable;
+        text.push_str(&block.text);
+    }
+    if replyable {
+        text.push_str(&shared_guidance());
     }
     Ok(text)
 }
@@ -387,10 +462,11 @@ pub fn fitting_through(
         opportunity,
         MAX_ITEMS,
     )?;
-    let mut size = HEADER.len();
+    // The shared closing line is counted whether or not this prefix needs it.
+    let mut size = HEADER.len() + shared_guidance().len();
     let mut through = None;
     for item in &items {
-        let block = item_block(storage, item)?;
+        let block = item_block(storage, item)?.text;
         let added = block.len()
             + if through.is_some() {
                 SEPARATOR.len()
@@ -610,7 +686,9 @@ pub fn flush(
 ) -> Result<Option<DigestState>, RequestError<StorageError>> {
     let views =
         RequestService::new(&mut *storage, wall_time_ms).digest_policies(&[identity.into()])?;
-    if views[0].held_count == 0 {
+    // Quiet replies never open a delivery: they wait for a batch something else opens
+    // or for the turn boundary a provider hook claims (#6985).
+    if views[0].held_count == 0 || !storage.digest_held_wakes(identity, wall_time_ms())? {
         return Ok(None);
     }
     let can_report_idle = storage

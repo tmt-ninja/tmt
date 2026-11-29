@@ -2091,6 +2091,32 @@ the same static shell/pair bootstrap as Colab; content remains behind the existi
 mounted owner context and Colab admission. Cookie scope, pairing, session framing,
 forwarded-header filtering and CSP are unchanged.
 
+### Local connection diagnostics
+
+The running door keeps the last 50 Colab tunnel observations in memory. An established
+upgrade reports elapsed admission and upgrade times. A close reports the observed transport
+outcome, the first observed Close frame's side and numeric code when present, and ages of
+observed extension Ping and browser Pong frames. The observer never affects forwarding and
+never retains close reason text, application payloads, URLs, identifiers or credentials.
+
+The trusted Colab tab keeps up to 50 recent fixed-category drop and recovery observations.
+A dropped connection records one event. A local recovery close records the client side
+and its known category, including offline; a socket event alone leaves the initiating side
+unknown. The numeric code is present only when a CloseEvent supplied it. The door's
+Close-frame observation remains the source for which endpoint sent a frame first.
+Once a recovered view has had a chance to paint, the tab schedules one best-effort report
+in a later task. It reports the current window through a bounded JSON POST to `/r/<prefix>/x/-/diagnostics`
+on its own loopback origin. The door requires the exact Origin and a current owner-device
+session, accepts at most 8 KiB and 50 typed events, and replaces the previous tab report on
+success (204 with no body). Reporting does not extend the session’s idle lifetime. There is no
+HTTP read route, background cloud transfer or
+persistence. Unobserved causes stay unknown.
+
+`tmt remote diagnostics --since 30m --json` reads both windows through the owner-only control
+socket, with `{"op":"diagnostics","sinceMs":1800000}`. It returns `door` and `tab` arrays and
+the requested `sinceMs`, with only observations in that interval. The positive window is
+bounded to 24 hours. The export neither starts serve nor opens storage.
+
 ### Module descriptions and composed shell
 
 `-` is reserved and can never be an extension or mount name. The door handles
@@ -2311,6 +2337,43 @@ print and the exact answer, the reasons, the strings that must appear nowhere in
 paths that are no read (the generic 404) and the bounds. The Remote tests run every case through the
 door's reader, check that no listed path is a read, and compare the reason set and the bounds with
 the code.
+
+### Local HTTP object reads (#6970)
+
+A Local mounted extension may negotiate object-carrier version 5 for ciphertext GETs. It has the
+version-2 object methods and adds `objects.mint-read`; it does not carry native provider sync
+or version-4 management methods. A complete, generation-correlated `unsupported-version`
+refusal permits a fresh ordinary local negotiation within the original setup deadline. An I/O
+or malformed negotiation failure is unavailable, not legacy capability absence. Native
+activation continues to offer 4 then 3. Frame and chunk bounds are unchanged.
+
+`objects.mint-read` is observational, mounted-origin-only and uses the same exact immutable
+object identity as reads. Input is `{object:{namespace,opaqueKey,policyInput,payloadSha256,payloadBytes}}`.
+Acquire and Disclose carry the same input, and Disclose announces `{class:"minted-read"}`.
+A successful result is `{result:"minted-read",id,proof}` with independently generated UUIDv4
+values. Neither is persisted and neither grants a different origin access. The authority owner
+binds the minted handle to the admitted reference, verified revision, epoch and live principal.
+The Remote lease pins the committed object receipt to the handle and limits its lifetime to
+at most 30 seconds. Failure uses the ordinary observational result codes.
+
+The browser uses a same-origin GET under the exact mounted extension's `objects/read/<id>`
+route and sends `tmt-object-proof: <proof>`. Remote validates the two-part handle, expiry,
+established origin/generation and session binding, and confirms the extension's current
+reference fence before any metadata or bytes. The private extension check validates the
+handle and proof from Remote without forwarding them back to the browser. The same scope
+can reuse the permit until expiry while all authority fences continue to pass. During a response,
+Remote checks the current origin before each bounded write and refreshes the extension fence
+before disclosing another bounded window of bytes. Authority loss, unavailable checks, or an
+expired handle stops delivery. A new GET, resumed range or conditional request requires the
+same checks. No HTTP response supplies a naked path, object storage identifier, policy or key.
+
+The response provides `application/octet-stream`, a strong quoted ciphertext digest ETag
+and single-range support. A valid satisfiable range gets 206; an invalid, multiple or
+unsatisfiable range gets 416. An exact matching If-None-Match can receive 304; a nonmatching
+If-Range uses a full response. Conditions are applied only after authorization. The object
+bytes are immutable; cache policy is private and revalidates. No credential or capability
+appears in references, logs, telemetry or referrers. These capabilities publish no data-plane
+authority for hosted storage.
 
 ### Object channel frames
 

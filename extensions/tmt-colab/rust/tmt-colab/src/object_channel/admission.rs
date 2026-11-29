@@ -279,6 +279,7 @@ impl RootWriteAdmission {
             | AdmitInput::Discard(_) => self.input.as_ref() == Some(input),
             // Namespace and object management use their own native owner, not upload authority.
             AdmitInput::Config(_)
+            | AdmitInput::MintRead(_)
             | AdmitInput::RemoveNamespace(_)
             | AdmitInput::Usage(_)
             | AdmitInput::Remove(_)

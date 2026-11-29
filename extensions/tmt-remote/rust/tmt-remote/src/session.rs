@@ -1036,6 +1036,21 @@ impl Sessions for DoorSessions {
         self.context_for(cookie, None)
     }
     fn context_for(&self, cookie: Option<&str>, requested: Option<&str>) -> Option<Admitted> {
+        self.mounted_context(cookie, requested, true)
+    }
+
+    fn observation_context(&self, cookie: Option<&str>) -> Option<Admitted> {
+        self.mounted_context(cookie, None, false)
+    }
+}
+
+impl DoorSessions {
+    fn mounted_context(
+        &self,
+        cookie: Option<&str>,
+        requested: Option<&str>,
+        touch: bool,
+    ) -> Option<Admitted> {
         let token = cookie_token(cookie?)?;
         let hash = <[u8; 32]>::from(Sha256::digest(token));
         let (client_id, revision, state) = {
@@ -1069,7 +1084,9 @@ impl Sessions for DoorSessions {
             self.end_device(&client_id);
             return None;
         };
-        state.touch();
+        if touch {
+            state.touch();
+        }
         Some(Admitted {
             context: DeviceContext {
                 device_id: grant.client_id,

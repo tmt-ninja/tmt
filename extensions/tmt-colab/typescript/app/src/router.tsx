@@ -66,6 +66,7 @@ import {
   ChevronRight,
   CircleHelp,
   CopyPlus,
+  ListChecks,
   MessageCircle,
   MessageSquarePlus,
   MessagesSquare,
@@ -201,6 +202,7 @@ import { FilesSurface } from './files-panel.js';
 import { MetadataDialogs } from './metadata-dialogs.js';
 import { verifiedQuestionStates } from './question-registry.js';
 import { CreatorDefaultProvider, creatorTarget } from './creator-default.js';
+import type { QuickChatSend } from './annotation-input.js';
 import { CHAT_DRAFT, SavedDrafts, savedDrafts, unconfirmedDrafts } from './saved-drafts.js';
 import { PendingMessageContext, pendingMessageStore } from './draft-store.js';
 import type { ComposerRecovery } from './components/message-composer-edit.js';
@@ -240,6 +242,7 @@ function PageFloatingActions({
   unseen,
   commentsButton,
   toggleComments,
+  tidy,
   onPlacement,
   canSelect,
   selectPending,
@@ -261,6 +264,7 @@ function PageFloatingActions({
   unseen: boolean;
   commentsButton: Ref<HTMLButtonElement>;
   toggleComments(): void;
+  tidy?: { disabled: boolean; send(button: HTMLButtonElement): void };
   onPlacement(value: { right: number; bottom: number; height: number }): void;
   canSelect: boolean;
   /** The button's place while the threads are unverified: fenced, not greyed. */
@@ -498,6 +502,22 @@ function PageFloatingActions({
               if (event.isTrusted) toggleComments();
             }}
           />
+        )}
+        {!discussionOpen && tidy && (
+          <span className="page-tidy-action">
+            <BrowserIconAction
+              type="button"
+              variant="secondary"
+              tooltipPlacement={tooltipPlacement}
+              label={text.tidyChecklists}
+              tooltipLabel={`${text.tidyChecklists}\n${text.tidyChecklistsHelp}`}
+              icon={<ListChecks />}
+              disabled={tidy.disabled}
+              onActivate={(event) => {
+                if (event.isTrusted) tidy.send(event.currentTarget);
+              }}
+            />
+          </span>
         )}
       </div>
     </div>
@@ -2005,6 +2025,7 @@ function OpenPage({
     setPinRequest((previous) => ({ id: (previous?.id ?? 0) + 1, action }));
   const [view, setView] = useState<PageView>({
     discussionPending: snapshot.discussionPending,
+    attachmentsReady: snapshot.attachmentsReady,
     pageType: snapshot.pageType,
     blocks: snapshot.blocks,
     todoNumbers: snapshot.todoNumbers,
@@ -2227,6 +2248,7 @@ function OpenPage({
     sourceDraft.adoptSnapshot(snapshot);
     setView({
       discussionPending: snapshot.discussionPending,
+      attachmentsReady: snapshot.attachmentsReady,
       pageType: snapshot.pageType,
       blocks: snapshot.blocks,
       convertedAt: snapshot.convertedAt,
@@ -2279,6 +2301,11 @@ function OpenPage({
   const toggleSelectionMode = useRef<() => void>(() => {});
   const escapeAnnotation = useRef<() => void>(() => {});
   const chatBusy = useRef(false);
+  const [tidySend, setTidySend] = useState<{
+    pageId: string;
+    binding: typeof snapshot.binding;
+    request: QuickChatSend;
+  }>();
   // Chat's composer holds a send that failed before it was recorded (#5870).
   const [chatUnsent, setChatUnsent] = useState(false);
   const [chatRecovery, setChatRecovery] = useState<ComposerRecovery>();
@@ -2505,6 +2532,19 @@ function OpenPage({
     (!!snapshot.binding?.discussion || !!ensureDiscussion) &&
     state === 'ready';
   const canSelect = selectable && !discussionBlocked;
+  const tidyCreator = creatorTarget(view);
+  const tidyAvailable =
+    !discussionBlocked && !recoveryRequired && !!pageBinding?.discussion && !!pageBinding.ask;
+  const tidyRequestCurrent =
+    tidySend?.pageId === snapshot.id &&
+    tidySend.binding === pageBinding &&
+    tidySend.request.creator.agentId === tidyCreator?.agentId &&
+    tidySend.request.creator.machineId === tidyCreator?.machineId &&
+    panel === 'chat' &&
+    tidyAvailable;
+  useEffect(() => {
+    if (tidySend && !tidyRequestCurrent) setTidySend(undefined);
+  }, [tidySend, tidyRequestCurrent]);
   // Selecting is offered once the threads are verified; until then its button holds its place.
   const selectPending = selectable && discussionPending && !archived && !liveError;
   activateChat.current = () => {
@@ -2764,8 +2804,12 @@ function OpenPage({
       : undefined;
 
   const blockImageSource = useMemo(
-    () => ({ binding: imageBinding, descriptors: view.attachments ?? [] }),
-    [imageBinding, view.attachments],
+    () => ({
+      binding: imageBinding,
+      descriptors: view.attachments ?? [],
+      ready: !liveError && (view.attachmentsReady ?? !discussionPending),
+    }),
+    [discussionPending, imageBinding, liveError, view.attachments, view.attachmentsReady],
   );
   // A mockup block's markup renders in the same sandboxed frame and runtime admission as an HTML
   // page (#6005): never in the parent's DOM.
@@ -4421,6 +4465,40 @@ function OpenPage({
             if (panel !== 'comments' && target) openThread(target.ref, { revealInPage: false });
             else toggle('comments');
           }}
+          tidy={
+            view.pageType === 'blocks' && tidyCreator && !archived
+              ? {
+                  disabled: !tidyAvailable || !draftsReady || !!tidySend || chatUnsent,
+                  send(button) {
+                    if (
+                      chatBusy.current ||
+                      !tidyAvailable ||
+                      !draftsReady ||
+                      tidySend ||
+                      chatUnsent
+                    )
+                      return;
+                    if (selectionMode) setSelectionMode(false);
+                    chatOpener.current = button;
+                    const id = crypto.randomUUID();
+                    setTidySend({
+                      pageId: snapshot.id,
+                      binding: pageBinding,
+                      request: {
+                        id,
+                        body: text.tidyChecklistsPrompt,
+                        creator: tidyCreator,
+                        consumed: () =>
+                          setTidySend((current) =>
+                            current?.request.id === id ? undefined : current,
+                          ),
+                      },
+                    });
+                    openChat();
+                  },
+                }
+              : undefined
+          }
           onPlacement={updateDockPlacement}
           canSelect={canSelect}
           selectPending={selectPending}
@@ -4668,6 +4746,7 @@ function OpenPage({
               onBusy={(busy) => {
                 chatBusy.current = busy;
               }}
+              quickChatSend={tidyRequestCurrent ? tidySend.request : undefined}
               onUnsent={setChatUnsent}
               recovered={chatRecovery}
               onDraft={(edit) => keepDraft(CHAT_DRAFT, edit)}

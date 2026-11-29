@@ -104,7 +104,7 @@ fn get(h: &Harness, path: &str, headers: &str) -> Reply {
     )
 }
 /// The one TMT web app document every app route serves, and its policy.
-const SHELL_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
+const SHELL_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
 /// An app route: the door answers the shell document; the route's markup is the page asset the
 /// app adopts, so the markup checks below read that asset.
 fn app_page(h: &Harness, path: &str, page: &str) -> Reply {

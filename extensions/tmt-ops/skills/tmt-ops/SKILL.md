@@ -487,14 +487,12 @@ the boundary; there is no frame or heading rule. The Talk matrix is hidden until
 
 A submitted reply, or the captured turn of a message you typed straight to an agent, you have not seen shows `● N unread` in STATE and squad team
 strips, before working/idle/waiting state. Only the unread glyph is blue; NO_COLOR
-keeps the mark and words. The top bar shows your global unread count beside
-waiting. `N+` is a lower bound from the 50-answer page, not an all-history
+keeps the mark and words. `N+` is a lower bound from the 50-answer page, not an all-history
 count; zero observed unread never invents an unread state. Only answer body rows
 actually visible in the focused conversation are acknowledged in Core. Opening a
 conversation or jumping with `z` does not mark offscreen answers read. Open Unread with `u` or click
-`● N unread` in the top bar, an Agents row's STATE, or the member header.
-Unread shows the agent, squad or pool (everyone from the top bar or with no
-selection). The list groups answers by agent, oldest first, with read and unread
+`● N unread` in an Agents row's STATE or the member header.
+Unread shows the agent, squad or pool (everyone with no selection). The list groups answers by agent, oldest first, with read and unread
 counts. List and detail sit side by side. ↑↓ choose, → moves ↑↓ and
 PgUp/PgDn into the detail and ← back to the list. Below 100
 columns it opens with the list only; Enter opens detail and ← returns to the list. Esc

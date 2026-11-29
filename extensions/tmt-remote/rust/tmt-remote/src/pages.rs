@@ -38,7 +38,7 @@ const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'sel
 /// The page policy plus only what the Colab route needs in the same document: same-origin
 /// images (attachments), its fold worker and its renderer frame (which keeps its own sandboxed
 /// policy). It is no wider than Colab's `browser_policy::POLICY` and loads no fonts.
-pub(crate) const SHELL_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
+pub(crate) const SHELL_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
 /// The app's routes: an explicit list, never a catch-all. `/sdk`, `/x`, `/read` and `/pair`
 /// keep their own handling.
 pub(crate) fn app_route(path: &str) -> bool {

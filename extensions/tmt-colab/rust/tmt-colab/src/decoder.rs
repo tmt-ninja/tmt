@@ -731,17 +731,13 @@ impl Decoder {
                 .map_err(|_| DecodeFault::InvalidInput)?;
         }
         let expected = match structured {
-            Some(structured) => edited_structured_projection(expected_base, structured)?,
+            Some(structured) => edited_structured_projection(expected_base, structured)?.projection,
             None => edited_projection_checked(expected_base, edit, checked)?,
         };
         let wire = WireContentPreparation {
             version: 1,
-            baseline: URL_SAFE_NO_PAD.encode(batch.baseline),
-            updates: batch
-                .updates
-                .iter()
-                .map(|v| URL_SAFE_NO_PAD.encode(v))
-                .collect(),
+            baseline: EncodedBytes(batch.baseline),
+            updates: batch.updates.iter().map(|v| EncodedBytes(v)).collect(),
             expected_base,
             source: edit.source,
             publisher_agent: edit.publisher_agent,
@@ -1244,11 +1240,34 @@ impl std::io::Write for SerializedInput {
 struct EncodedBytes<'a>(&'a [u8]);
 impl Serialize for EncodedBytes<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(&base64::display::Base64Display::new(
-            self.0,
-            &URL_SAFE_NO_PAD,
-        ))
+        let length = base64::encoded_len(self.0.len(), false)
+            .and_then(|length| length.checked_add(2))
+            .ok_or_else(|| serde::ser::Error::custom("encoded decoder field length overflow"))?;
+        let mut quoted = String::with_capacity(length);
+        quoted.push('"');
+        URL_SAFE_NO_PAD.encode_string(self.0, &mut quoted);
+        quoted.push('"');
+        quoted_base64_fragment(&quoted)
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
     }
+}
+
+fn quoted_base64_fragment(quoted: &str) -> Result<&serde_json::value::RawValue, DecodeFault> {
+    let encoded = quoted
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .ok_or(DecodeFault::InvalidInput)?;
+    // Check the canonical alphabet, padding and trailing bits before raw serialization.
+    // Each full chunk ends on a base64 quartet, so scratch space stays fixed.
+    const ENCODED_CHUNK: usize = 4096;
+    let mut scratch = [0; ENCODED_CHUNK / 4 * 3];
+    for chunk in encoded.as_bytes().chunks(ENCODED_CHUNK) {
+        URL_SAFE_NO_PAD
+            .decode_slice(chunk, &mut scratch)
+            .map_err(|_| DecodeFault::InvalidInput)?;
+    }
+    serde_json::from_str(quoted).map_err(|_| DecodeFault::InvalidInput)
 }
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
@@ -1308,12 +1327,21 @@ struct WireContentPreparation<
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attachments: Option<C>,
 }
-fn edited_structured_projection(base: &Value, edit: &StructuredEdit) -> Result<Value, DecodeFault> {
+struct StructuredProjection {
+    projection: Value,
+    block_steps: Option<Vec<crate::blocks::ops::Step>>,
+}
+
+fn edited_structured_projection(
+    base: &Value,
+    edit: &StructuredEdit,
+) -> Result<StructuredProjection, DecodeFault> {
     let shell = base["meta"]["pageType"].as_str() == Some("shell");
     // An ordinary page has no `pageType`; a page of blocks also carries questions, a creator, a
     // state and work (a sub-page list and a summary), but never a template.
     let ordinary = base["meta"].get("pageType").is_none();
     let mut expected = base.clone();
+    let mut block_steps = None;
     match edit.kind {
         StructuredKind::Conversion if edit.action == "page.convert" => {
             expected = crate::conversion::project(base, &edit.body)?;
@@ -1322,9 +1350,10 @@ fn edited_structured_projection(base: &Value, edit: &StructuredEdit) -> Result<V
             expected = crate::conversion::revert(base, &edit.body)?;
         }
         StructuredKind::Blocks if base["meta"]["pageType"].as_str() == Some("blocks") => {
-            let next = crate::blocks::ops::apply(&base["blocks"], &edit.body, &edit.attribution)
-                .map_err(|_| DecodeFault::InvalidInput)?
-                .next;
+            let crate::blocks::ops::Applied { next, steps, .. } =
+                crate::blocks::ops::apply(&base["blocks"], &edit.body, &edit.attribution)
+                    .map_err(|_| DecodeFault::InvalidInput)?;
+            block_steps = Some(steps);
             // An attach or detach rides in the same publication, bound to the page's html root
             // (empty, or the frozen legacy source); the references the batch adds must resolve.
             let change = crate::blocks::attachments::change(&edit.body)
@@ -1440,7 +1469,10 @@ fn edited_structured_projection(base: &Value, edit: &StructuredEdit) -> Result<V
         }
         _ => return Err(DecodeFault::InvalidInput),
     }
-    Ok(expected)
+    Ok(StructuredProjection {
+        projection: expected,
+        block_steps,
+    })
 }
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]

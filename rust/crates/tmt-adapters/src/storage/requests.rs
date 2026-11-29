@@ -877,6 +877,28 @@ impl RequestRecords for RequestRows<'_> {
             .map_err(|error| classify(error, "Find request response"))
     }
 
+    fn mark_response_quiet(&mut self, request_id: &str) -> Result<(), Self::Error> {
+        // The final was inserted in this transaction; its foreign key refuses a marker
+        // without one.
+        self.0
+            .execute(
+                "INSERT INTO quiet_responses(request_id) VALUES (?) ON CONFLICT DO NOTHING",
+                [request_id],
+            )
+            .map(drop)
+            .map_err(|error| classify(error, "Mark a reply quiet"))
+    }
+
+    fn response_quiet(&self, request_id: &str) -> Result<bool, Self::Error> {
+        self.0
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM quiet_responses WHERE request_id = ?)",
+                [request_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| classify(error, "Read whether a reply is quiet"))
+    }
+
     fn find_attention(
         &self,
         identity_id: &str,
@@ -1778,4 +1800,23 @@ fn admitted_calendar_missing() -> StorageError {
         StorageErrorCode::Unknown,
         "Orchestration calendar was not admitted before the request transaction",
     )
+}
+
+/// Whether a held item may open an idle delivery: any item but a quiet reply. A quiet
+/// reply only joins a batch something else opens, or a turn boundary (#6985).
+pub(crate) fn digest_held_wakes(
+    db: &Connection,
+    identity: &str,
+    now: u64,
+) -> Result<bool, StorageError> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM focus_items i JOIN request_attempts a USING(request_id)
+           WHERE i.identity_id = ?1 AND i.checklist_id IS NULL
+             AND a.retention_expires_at_ms > ?2
+             AND NOT (i.source = 'result'
+               AND EXISTS(SELECT 1 FROM quiet_responses q WHERE q.request_id = i.request_id)))",
+        params![identity, checked_now(now, "Digest wake clock")?],
+        |row| row.get(0),
+    )
+    .map_err(|error| classify(error, "Read whether held Digest items wake"))
 }

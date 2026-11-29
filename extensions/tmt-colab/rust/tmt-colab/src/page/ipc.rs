@@ -112,16 +112,28 @@ struct Detail {
     message: String,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "usage")]
     usage: Option<crate::attachments::UsageDetails>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "attachmentSlots"
+    )]
+    attachment_slots: Option<crate::attachments::slots::SlotCounts>,
 }
 impl WriteError {
     pub fn usage(&self) -> Option<&crate::attachments::UsageDetails> {
         self.error.usage.as_ref()
+    }
+    pub fn attachment_slots(&self) -> Option<&crate::attachments::slots::SlotCounts> {
+        self.error.attachment_slots.as_ref()
     }
     pub fn code(&self) -> &'static str {
         self.known_code()
             .unwrap_or_else(|| Fault::Unavailable.code())
     }
     fn known_code(&self) -> Option<&'static str> {
+        if self.error.code == crate::attachments::slots::FULL_CODE {
+            return Some(crate::attachments::slots::FULL_CODE);
+        }
         [
             Fault::StaleBase,
             Fault::Invalid,
@@ -143,7 +155,7 @@ impl WriteError {
             | "COLAB_PAGE_INACTIVE"
             | "COLAB_STATE_MISSING"
             | "COLAB_SERVER_MISMATCH" => 409,
-            "COLAB_CAPACITY" => 413,
+            "COLAB_CAPACITY" | crate::attachments::slots::FULL_CODE => 413,
             "COLAB_INPUT_INVALID" => 400,
             _ => 503,
         }
@@ -151,7 +163,9 @@ impl WriteError {
     pub(crate) fn from_error(error: &(dyn std::error::Error + 'static)) -> Self {
         Self {
             error: Detail {
-                code: if error.is::<crate::attachments::CapacityRefusal>() {
+                code: if error.is::<crate::attachments::slots::Full>() {
+                    crate::attachments::slots::FULL_CODE.into()
+                } else if error.is::<crate::attachments::CapacityRefusal>() {
                     Fault::Capacity.code().into()
                 } else {
                     error
@@ -164,6 +178,9 @@ impl WriteError {
                 usage: error
                     .downcast_ref::<crate::attachments::CapacityRefusal>()
                     .map(|value| value.0.clone()),
+                attachment_slots: error
+                    .downcast_ref::<crate::attachments::slots::Full>()
+                    .map(|full| full.0),
             },
         }
     }

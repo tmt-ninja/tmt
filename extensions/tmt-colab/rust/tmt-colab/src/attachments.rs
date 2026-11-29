@@ -6,7 +6,7 @@ use crate::{
     fold::{Snapshot, View},
     keyring::Keyring,
     page,
-    store::Store,
+    store::{Store, owner::Cut},
 };
 pub mod attach_ipc;
 pub mod ipc;
@@ -318,7 +318,11 @@ impl SessionReadOwner {
 /// reused as a remote reader permit; slice 3 binds callbacks to their actual peer.
 pub struct AdmittedAttachmentRead {
     descriptor: Descriptor,
-    snapshot: Snapshot,
+    // Only the fields needed for rechecks and decryption survive admission. The peer can
+    // retain several concurrent captures without retaining copies of the page's fold input.
+    asset_epoch: u64,
+    cuts: Vec<Cut>,
+    secret: [u8; 32],
     /// What this read stays valid against (`current_base`): the whole page revision for a
     /// document attachment, which is bound to the source it was written against, and only the
     /// membership head, epoch and author for a message attachment, which nothing a foreign or
@@ -343,7 +347,7 @@ impl AdmittedAttachmentRead {
     pub fn recheck_until(&self, store: &Store, key: &Keyring, deadline: Instant) -> Result<()> {
         remaining(deadline)?;
         if let Some(session) = &self.session {
-            session.admit_epoch(self.snapshot.epoch)?;
+            session.admit_epoch(self.asset_epoch)?;
         }
         if self.descriptor.space != key.space_id {
             return Err(page::Fault::Denied.into());
@@ -358,13 +362,9 @@ impl AdmittedAttachmentRead {
             return Err(page::Fault::StaleBase.into());
         }
         if !self.by_message {
-            let original = Snapshot::capture_read(
-                store,
-                key,
-                &self.descriptor.page,
-                Some(self.snapshot.epoch),
-            )?;
-            if original.cuts != self.snapshot.cuts {
+            let original =
+                Snapshot::capture_read(store, key, &self.descriptor.page, Some(self.asset_epoch))?;
+            if original.cuts != self.cuts {
                 return Err(page::Fault::StaleBase.into());
             }
         }
@@ -388,7 +388,7 @@ impl AdmittedAttachmentRead {
         let mut plaintext = self.descriptor.open(
             &raw,
             &self.descriptor.context(),
-            &self.snapshot.secret,
+            &self.secret,
             &self.creator_key,
         )?;
         if let Err(error) = self.recheck(store, key) {
@@ -432,6 +432,62 @@ pub fn capture_session(
         deadline,
         Some(owner.clone()),
     )
+}
+/// Admit document selectors from one verified current revision. Older-epoch objects
+/// still use their own capture and the ordinary creation-proof path.
+pub(crate) fn capture_session_documents<'a>(
+    store: &'a Store,
+    key: &'a Keyring,
+    owner: &'a SessionReadOwner,
+    selectors: &'a [AttachmentSelector],
+    decoder: &'a mut Decoder,
+    deadline: Instant,
+) -> Result<impl Iterator<Item = Result<AdmittedAttachmentRead>> + 'a> {
+    let page = &owner.scope.page;
+    if owner.scope.space != key.space_id {
+        return Err(page::Fault::Denied.into());
+    }
+    remaining(deadline)?;
+    let current = Snapshot::capture_read(store, key, page, None)?;
+    let current_revision = revision(key, page, &current)?;
+    owner.admit_epoch(current.epoch)?;
+    let view = current.materialize_until(key, page, decoder, deadline)?;
+    Ok(selectors.iter().map(move |selector| {
+        if !matches!(selector, AttachmentSelector::DocumentCurrent { .. }) {
+            return Err(page::Fault::Invalid.into());
+        }
+        selector.validate()?;
+        remaining(deadline)?;
+        let descriptor = descriptor_in(
+            &view,
+            selector,
+            &current_revision,
+            &key.space_id,
+            page,
+            current.epoch,
+        )?
+        .ok_or(page::Fault::Missing)?;
+        let asset_epoch = values::decimal(&descriptor.epoch, false)?;
+        if asset_epoch != current.epoch {
+            return capture_session(store, key, owner, selector, decoder, deadline);
+        }
+        owner.admit_epoch(asset_epoch)?;
+        creation_proof(&view, &descriptor)?;
+        let creator_key = current.asset_author(key, &descriptor)?;
+        let admitted = AdmittedAttachmentRead {
+            descriptor,
+            asset_epoch,
+            cuts: current.cuts.clone(),
+            secret: current.secret,
+            base: current_revision.clone(),
+            by_message: false,
+            creator_key,
+            deadline,
+            session: Some(owner.clone()),
+        };
+        admitted.recheck(store, key)?;
+        Ok(admitted)
+    }))
 }
 fn capture_read(
     store: &Store,
@@ -489,19 +545,26 @@ fn capture_read(
     if let Some(session) = &session {
         session.admit_epoch(asset_epoch)?;
     }
-    let snapshot = Snapshot::capture_read(store, key, page, Some(asset_epoch))?;
-    let view = snapshot.materialize_until(key, page, decoder, deadline)?;
-    creation_proof(&view, &descriptor)?;
-    let creator_key = snapshot.asset_author(key, &descriptor)?;
     let by_message = matches!(selector, AttachmentSelector::Message { .. });
     let base = if by_message {
         message_base(key, &descriptor, &current)?
     } else {
         revision(key, page, &current)?
     };
+    let (mut snapshot, asset_view) = if asset_epoch == epoch {
+        (current, view)
+    } else {
+        let snapshot = Snapshot::capture_read(store, key, page, Some(asset_epoch))?;
+        let view = snapshot.materialize_until(key, page, decoder, deadline)?;
+        (snapshot, view)
+    };
+    creation_proof(&asset_view, &descriptor)?;
+    let creator_key = snapshot.asset_author(key, &descriptor)?;
     let admitted = AdmittedAttachmentRead {
         descriptor,
-        snapshot,
+        asset_epoch,
+        cuts: std::mem::take(&mut snapshot.cuts),
+        secret: std::mem::take(&mut snapshot.secret),
         base,
         by_message,
         creator_key,
@@ -834,7 +897,7 @@ pub fn prepare_publication(
 
 impl Drop for AdmittedAttachmentRead {
     fn drop(&mut self) {
-        self.snapshot.secret.fill(0);
+        self.secret.fill(0);
     }
 }
 

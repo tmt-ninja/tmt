@@ -108,12 +108,13 @@ pub(in crate::board) mod tests {
             row.starts_with(" ▚ TMT 5.0.0-alpha.378 · ops 0.1.0-alpha.4   OPS / UI"),
             "{row:?}"
         );
-        // At 80 columns the version wins over the Snapshots control; the counts stay.
+        // At 80 columns the CLI version and both controls fit beside the online count.
         let row = first_row(&app, 80);
         assert!(
             row.starts_with(" ▚ TMT 5.0.0-alpha.378   OPS / UI")
-                && !row.contains("Snapshots")
-                && row.contains("1 online"),
+                && row.contains("Snapshots")
+                && row.contains("Web")
+                && row.trim_end().ends_with("● 1 online"),
             "{row:?}"
         );
         let help = crate::board::help::model(&app).value();

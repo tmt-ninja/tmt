@@ -181,6 +181,7 @@ mod tests {
                 request_id: text("req"),
                 receipt: text("receipt"),
                 input: input(),
+                quiet: false,
             },
             Invocation::Answer {
                 identity: None,

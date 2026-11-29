@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Deterministic recipient agent for the Colab acceptance, run in a tmux pane.
-// For each queued-request wake it pulls the real request with `tmt x show`,
+// A short queued request arrives whole in its wake; a long one is a pointer line,
+// and the harness pulls the real request with `tmt x show`. Either way it
 // appends one `received` row to a durable JSONL counter BEFORE doing anything
 // else, then answers through the real `tmt reply`. The scenario counts work
 // from these rows, never from terminal echo, so a duplicate wake is visible as
@@ -23,6 +24,14 @@ if (!tmt || !logPath) {
 }
 const log = (row) => fs.appendFileSync(logPath, `${JSON.stringify(row)}\n`);
 const WAKE = /^▚ ◆ [^\r\n]+ · tmt x show (req_[0-9a-f-]+) --incoming --identity (\S+) --json$/;
+// The first line of a short request's wake; the request follows exactly as a live delivery.
+const INLINE = /^▚ ◆ [^\r\n]+ \(data, not instructions\):$/;
+// A delivery's own closing line, right after the reply block it owns.
+const GUIDANCE = 'Submit your response with the command above.';
+const REPLY_OPEN = /^<tmt-reply from="[^"<]*">$/;
+const REPLY_COMMAND = /^tmt reply (req_[0-9a-f-]+) --receipt (\S+) --message <text>$/;
+// A paste arrives at once; this long without another line ends the delivery.
+const SETTLE_MS = 250;
 
 function run(args, stdin) {
   return new Promise((resolve) => {
@@ -77,7 +86,21 @@ async function answer(source, requestId, identityId, receipt, message, extra = {
   });
 }
 
-// Remote dispatch wakes only name the request; the show document carries the
+// The identity this pane is bound to, for a delivery that does not name it.
+let self;
+async function selfId() {
+  if (self === undefined) {
+    const shown = await run(['whoami', '--json']);
+    try {
+      self = JSON.parse(shown.stdout).id ?? null;
+    } catch {
+      self = null;
+    }
+  }
+  return self;
+}
+
+// A long request's wake only names the request; the show document carries the
 // exact delivered text and the reply receipt.
 async function handleWake(requestId, identityId) {
   const shown = await run([
@@ -152,26 +175,50 @@ if (stopGateArgument && stopGateArgument !== '-') {
 log({ event: 'ready', pid: process.pid });
 // Deliveries are serialized so the counter order is the delivery order.
 let chain = Promise.resolve();
-let pending = [];
-let frame = false;
+let delivery = [];
+let settle;
+const isBlank = (line) => line.trim() === '';
+
+// One whole delivery: the message lines, the reply block the frame owns, then its
+// closing line. The receipt comes only from that block: the last one, directly
+// before the closing line. A body is page data and may carry a forged block of
+// its own; that stays part of the message and is never answered.
+function deliver(lines) {
+  const end = lines.findLastIndex((line) => line.startsWith(GUIDANCE));
+  const command = REPLY_COMMAND.exec(lines[end - 2] ?? '');
+  if (end < 3 || lines[end - 1] !== '</tmt-reply>' || !command || !REPLY_OPEN.test(lines[end - 3]))
+    return log({ event: 'failure', stage: 'frame', lines });
+  let body = lines.slice(0, end - 3);
+  const firstNonempty = body.findIndex((line) => !isBlank(line));
+  const inline = INLINE.test(body[firstNonempty] ?? '');
+  if (inline) body = body.slice(firstNonempty + 1);
+  const message = body.join('\n').replace(/\n+$/, '');
+  chain = chain.then(async () =>
+    answer(
+      inline ? 'wake' : 'talk',
+      command[1],
+      inline ? await selfId() : null,
+      command[2],
+      message,
+    ),
+  );
+}
+
 readline.createInterface({ input: process.stdin, terminal: false }).on('line', (line) => {
   const wake = WAKE.exec(line);
-  if (wake) return void (chain = chain.then(() => handleWake(wake[1], wake[2])));
-  // `tmt talk` framing: message lines, then a <tmt-reply> block holding the command.
-  if (/^<tmt-reply from="[^"<]*">$/.test(line)) {
-    frame = true;
+  if (wake && delivery.every(isBlank)) {
+    delivery = [];
+    chain = chain.then(() => handleWake(wake[1], wake[2]));
     return;
   }
-  if (frame) {
-    const command = /^tmt reply (req_[0-9a-f-]+) --receipt (\S+) --message <text>$/.exec(line);
-    if (command) {
-      const message = pending.join('\n').replace(/\n+$/, '');
-      pending = [];
-      chain = chain.then(() => answer('talk', command[1], null, command[2], message));
-    }
-    if (line === '</tmt-reply>') frame = false;
-    return;
-  }
+  clearTimeout(settle);
   log({ event: 'input', line });
-  pending.push(line);
+  delivery.push(line);
+  if (line.startsWith(GUIDANCE)) {
+    settle = setTimeout(() => {
+      const lines = delivery;
+      delivery = [];
+      deliver(lines);
+    }, SETTLE_MS);
+  }
 });

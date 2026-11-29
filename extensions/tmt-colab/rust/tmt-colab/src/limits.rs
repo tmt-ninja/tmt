@@ -281,6 +281,10 @@ pub const WORK_TODOS: usize = 64;
 /// A to-do work item's text in the owner list, in bytes; longer text is cut on a character.
 pub const WORK_TODO_TEXT: usize = 256;
 
+/// Maximum outstanding Local HTTP read proofs retained by the Colab serve.
+pub const OBJECT_HTTP_PERMITS: usize = 512;
+pub const OBJECT_HTTP_MINT_BATCH: usize = 16;
+
 #[cfg(test)]
 mod tests {
     use super::*;

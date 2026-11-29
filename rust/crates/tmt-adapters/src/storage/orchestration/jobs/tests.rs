@@ -911,3 +911,41 @@ fn scheduled_slots_require_the_calendar_and_recent_observation_or_exact_held_slo
     assert_eq!(count(&f, "request_attempts"), 2);
     assert_eq!(count(&f, "orchestration_job_runs"), 2);
 }
+
+#[test]
+fn a_scheduled_request_is_sent_by_its_job_never_by_unknown() {
+    // #6985: a job run has no sending identity; its Digest frame names the job instead.
+    let mut f = Fixture::new();
+    let mut titled = f.definition(None, "Post the hourly status");
+    titled.title = Some("Hourly status".into());
+    let titled = f.storage.create_orchestration_job(titled).unwrap();
+    let untitled = f
+        .storage
+        .create_orchestration_job(f.definition(None, "Untitled reminder"))
+        .unwrap();
+    let mut sent_by = |job: &OrchJob| {
+        let JobRunResult::Accepted { receipt, .. } = f
+            .storage
+            .run_orchestration_job(run_input(job, 10_000), 7, || NOW)
+            .unwrap()
+        else {
+            panic!("an unfocused owner accepts the run")
+        };
+        let request = &receipt.items[0].request_id;
+        let (_, text) = crate::digest::live_request_text_at(&mut f.storage, request, || NOW, None)
+            .unwrap()
+            .expect("the run's request is replyable");
+        text
+    };
+    let text = sent_by(&titled);
+    assert!(
+        text.contains("<tmt-reply from=\"cron Hourly status\">"),
+        "{text}"
+    );
+    let text = sent_by(&untitled);
+    assert!(
+        text.contains(&format!("<tmt-reply from=\"cron #{}\">", untitled.number)),
+        "{text}"
+    );
+    assert!(!text.contains("unknown"), "{text}");
+}

@@ -130,8 +130,12 @@ owns commands, limits, status and recovery behavior.
 `storage::requests` owns SQL and cleanup; `request::attention` owns attention.
 `request::delivery` derives message state and decides send-now. Talk and Digest
 use `tmt-adapters::request_frame` for each item; the Digest adapter renders the
-sealed checklist. Claims seal whole-item prefixes within 32 KiB; live paste may
-carry one oversized first item, while provider hooks leave it held.
+sealed checklist, each request with `request_with_reply` and one
+`SHARED_CLOSING_GUIDANCE` after the last item. Claims seal whole-item prefixes
+within 32 KiB, counting that line; live paste may carry one oversized first item,
+while provider hooks leave it held. A queued dispatch wake inlines a replyable
+request of at most `INLINE_REQUEST_BYTES` (2 KiB) through `digest::short_request_text`
+and keeps the `x show` pointer otherwise.
 
 - Preparation, delivery transitions, exact final submission, waiter release, attention revisions
   and retention housekeeping belong to `RequestService`. Prompt/final content, attempt metadata,
@@ -338,6 +342,11 @@ owns event cardinality, direction, window rounding, `--bucket` summing
   through `notice_context`, which never acknowledges or changes retention. `delivery::notices`
   sanitizes display fields, quotes the body as data under the channel and paste limits and
   re-derives queued legacy members from request keys.
+- A quiet final (`tmt reply --quiet`, `quiet_responses`, migration 101) is marked in the
+  accepting transaction. `request::digest::hold_originator_notice` always holds its notice, with
+  or without a Digest, so it is never dropped; `digest::flush` opens no idle delivery while only
+  quiet results are held (`storage::requests::digest_held_wakes`), and the originator's next
+  turn-boundary claim or another item's batch hands it over (#6985).
 - `request::notification::batch` owns the quiet/deadline policy; `reply_notice` composes
   enrollment evidence, enqueue, binding-fenced delivery and one-shot settlement;
   `reply_notice_command` schedules finite detached workers that claim by process-incarnation CAS

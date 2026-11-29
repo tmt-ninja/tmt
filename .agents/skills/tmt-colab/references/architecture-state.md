@@ -78,7 +78,9 @@ without replaying the read. Owner and reader hosts share that surface.
 
 Runtime `attachments.rs`/`attachments.ts` join exact authenticated references to
 positive-sequence own creation proof and recheck current authority after committed-object
-I/O. Fold has separate writable and archive-capable read capture; frozen epochs remain
+I/O. The sync peer reuses a bounded set of captures by selector and scope for alternating
+ranges, with the same per-request rechecks. Fold has separate writable and archive-capable
+read capture; frozen epochs remain
 read-only. Native Session reads use registration/readers' actual context and eligible
 addressed wraps or owner-signed public keys; browser history keys are opaque addressed-wrap
 handles. `object_channel.rs` owns the raw handshake on the existing MountSocket,

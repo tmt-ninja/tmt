@@ -27,6 +27,42 @@ const PNG = Buffer.from(
 const sha = (value: Buffer) => createHash('sha256').update(value).digest('hex');
 const notes = Buffer.from(Uint8Array.from({ length: 40 * 1024 }, (_, i) => (i * 131 + 5) & 0xff));
 
+test('finished native uploads leave room for forty attach and detach cycles', async () => {
+  test.setTimeout(120_000);
+  await withWorld(async (world) => {
+    await startDoor(world, await freePort());
+    const colab = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const { pageId } = colab([
+      'page',
+      'create',
+      '--structured',
+      '--title',
+      'Private attachment staging pool',
+      '--no-open',
+    ]);
+    const file = path.join(world.root, 'staging.png');
+    fs.writeFileSync(file, PNG);
+    for (let index = 0; index < 40; index++) {
+      const { attachment, slot } = colab(['attachment', 'attach', pageId, file]);
+      expect(attachment.plaintextBytes).toBe(PNG.length);
+      if (index === 0) {
+        expect(colab(['attachment', 'cancel', slot])).toEqual({
+          slot,
+          status: 'alreadyPublished',
+        });
+      }
+      colab(['block', 'detach', pageId, attachment.attachmentId]);
+    }
+    expect(colab(['attachment', 'pending'])).toEqual({
+      counts: { limit: 16, unsealed: 0, sealed: 0, pendingRepairs: 0 },
+      slots: [],
+    });
+    const { attachment } = colab(['attachment', 'attach', pageId, file]);
+    expect(attachment.plaintextBytes).toBe(PNG.length);
+  });
+});
+
 test('PDF and UTF-8 attachments earn byte-derived CLI extensions despite misleading labels', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());

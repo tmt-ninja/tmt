@@ -1846,7 +1846,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
     });
   });
 
-  it('publishes Checklist completion to its chip, member row and global todo count', async () => {
+  it('publishes Checklist completion to its chip and member row', async () => {
     await withE2EFixture(async (fixture) => {
       await squadWithMember(fixture);
       const shown = expectJsonResult(
@@ -1914,7 +1914,6 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       fixture.tmux(['send-keys', '-t', shell.pane, 'End']);
       await fixture.waitForCapture(
         (screen) =>
-          screen.includes('○ 1 todo') &&
           memberRow(screen)?.includes('· 1 todo') === true &&
           checklistTab(screen) === 'Checklist 1' &&
           !screen.includes('1 todo · 0 done'),
@@ -1968,7 +1967,6 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         return (
           row !== undefined &&
           !row.includes('todo') &&
-          screen.includes('○ 0 todo') &&
           checklistTab(screen) === 'Checklist' &&
           !screen.includes('0 todo · 1 done')
         );

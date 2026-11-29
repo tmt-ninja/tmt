@@ -136,11 +136,13 @@ pub(in crate::grammar) fn reply_command() -> Command {
                 [
                     "Reply with a message" => "tmt reply req_0f8e4b52-3c1d-4a6e-9b7f-2d5c8a1e6f30 --receipt v2_7OxG2uwfdAFFMd0qNWJDnA --message \"Done: tests pass\"",
                     "Reply with a file's content" => "tmt reply req_0f8e4b52-3c1d-4a6e-9b7f-2d5c8a1e6f30 --receipt v2_7OxG2uwfdAFFMd0qNWJDnA --file answer.md",
+                    "Confirm without waking the sender" => "tmt reply req_0f8e4b52-3c1d-4a6e-9b7f-2d5c8a1e6f30 --receipt v2_7OxG2uwfdAFFMd0qNWJDnA --quiet --message \"Done\"",
                 ]
             )),
             &["file", "message", "stdin"],
         )
         .arg(option("receipt").required(true))
+        .arg(clap::Arg::new("quiet").long("quiet").action(clap::ArgAction::SetTrue).help("A pure acknowledgement only: never wakes the sender, who gets it with their next batch or turn"))
         .arg(operand("request-id", true))
 }
 

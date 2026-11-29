@@ -53,7 +53,8 @@ Listen returns a trailing-edge debounced
 unread batch, with a 15-minute hard deadline and 10-second quiet default. An idle
 deadline is successful `reason:"timeout"`. Listening/showing never acknowledges,
 and recipient acknowledgment cannot consume originator response attention. Full
-request text and the correlated reply receipt appear in `x show --incoming`.
+request text and the correlated reply receipt appear in `x show --incoming`; a short
+request's wake already carries both.
 Announcements use the same inbox with `kind:"announcement"` and
 `finalStatus:"not_required"`: inspect and acknowledge them, but do not reply.
 Their detail has no reply receipt; the `tmt-inbox` skill owns this processing rule.

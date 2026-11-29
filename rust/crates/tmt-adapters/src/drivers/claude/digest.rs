@@ -164,6 +164,13 @@ pub(super) fn decode(bytes: &[u8]) -> Option<ProviderSessionId> {
     ProviderSessionId::new(&stop.session_id).ok()
 }
 
+/// Claude keeps a Stop `reason` (its `blockingError`) whole up to 50,000 characters and only
+/// then elides its middle; its 10,000-character cap applies to `additionalContext`,
+/// `systemMessage` and plain stdout, not here (read from Claude Code 2.1.332, #6985). A
+/// checklist is at most `DIGEST_BYTES` bytes, so it always reaches the model whole.
+const STOP_REASON_CHARS: usize = 50_000;
+const _: () = assert!(crate::digest::DIGEST_BYTES <= STOP_REASON_CHARS);
+
 pub(super) fn encode(digest: &str) -> Option<String> {
     (!digest.is_empty() && digest.len() <= crate::digest::DIGEST_BYTES)
         .then(|| json!({"decision":"block", "reason":digest}).to_string())

@@ -1344,6 +1344,7 @@ impl<A: Admission> Server<A> {
             id,
             blocked_since: None,
             objects: Err(crate::object_channel::Missing::Unavailable),
+            deferred_object_reply: None,
             ping_due: None,
         })
     }
@@ -2972,6 +2973,7 @@ pub struct Connection<S: Read + Write, A> {
     id: u64,
     blocked_since: Option<Instant>,
     objects: Result<crate::object_channel::PeerObjects, crate::object_channel::Missing>,
+    deferred_object_reply: Option<crate::object_channel::ObjectReply>,
     /// When the next keepalive Ping is due; armed by the first poll.
     ping_due: Option<Instant>,
 }
@@ -3088,6 +3090,13 @@ impl<S: Read + Write, A: Admission> Connection<S, A> {
     pub fn poll(&mut self) -> Progress {
         self.poll_at(Instant::now())
     }
+    pub(crate) fn object_reply_ready(&self) -> Option<&std::os::unix::net::UnixStream> {
+        self.objects
+            .as_ref()
+            .ok()
+            .map(|objects| objects.reply_ready())
+    }
+
     /// A partially written frame needs writable readiness, as well as inbound readiness.
     pub(crate) fn pending_write(&self) -> bool {
         self.blocked_since.is_some()
@@ -3224,48 +3233,56 @@ impl<S: Read + Write, A: Admission> Connection<S, A> {
             Err(_) => return self.close(Code::Invalid),
         }
         if let Ok(objects) = &self.objects {
-            while let Some(reply) = objects.take_reply() {
-                if let Ok(mut state) = self.server.0.lock() {
-                    state.recheck_at(now);
-                    if let Some(peer) = state.peers.get_mut(&self.id) {
-                        peer.object_pending = peer.object_pending.saturating_sub(1);
+            while let Some(reply) = self
+                .deferred_object_reply
+                .take()
+                .or_else(|| objects.take_reply())
+            {
+                let Ok(mut state) = self.server.0.lock() else {
+                    break;
+                };
+                state.recheck_at(now);
+                let Some(peer) = state.peers.get_mut(&self.id) else {
+                    break;
+                };
+                // The ordinary send-window cap still applies to indexed replies.
+                if peer.queue.len() + usize::from(peer.buffered_slot) >= limits::SEND_QUEUE_FRAMES {
+                    self.deferred_object_reply = Some(reply);
+                    break;
+                }
+                advanced = true;
+                if reply.index.is_none() {
+                    peer.object_pending = peer.object_pending.saturating_sub(1);
+                }
+                if peer.terminal.is_some() || peer.scope.as_ref() != Some(&reply.scope) {
+                    continue;
+                }
+                let fields = |result| {
+                    let mut fields = serde_json::json!({"requestId":reply.id,"result":result});
+                    if let Some(index) = reply.index {
+                        fields["index"] = serde_json::json!(index);
                     }
-                    if let Some(peer) = state.peers.get_mut(&self.id)
-                        && peer.terminal.is_none()
-                        && peer.scope.as_ref() == Some(&reply.scope)
-                    {
-                        // A bounded projection failure still settles the
-                        // correlation. Never silently discard a possible effect.
-                        let fallback = serde_json::json!({"requestId":reply.id,"result":{"error":{"code":if reply.fence.as_ref().is_some_and(|fence| fence.mutation) {"unknown"} else {"unavailable"}}}});
-                        let text = match wire::output(
-                            &reply.scope,
-                            "object-result",
-                            serde_json::json!({"requestId":reply.id,"result":reply.value}),
-                        )
-                        .or_else(|_| wire::output(&reply.scope, "object-result", fallback))
-                        {
-                            Ok(text) => text,
-                            Err(_) => {
-                                peer.end(Code::Capacity);
-                                continue;
-                            }
-                        };
-                        if let Some(fence) = reply.fence {
-                            if let Ok(refused) = wire::output(
-                                &reply.scope,
-                                "object-result",
-                                serde_json::json!({"requestId":reply.id,"result":{"error":{"code":if fence.mutation { "unknown" } else { "unavailable" }}}}),
-                            ) {
-                                peer.enqueue(Delivery::Object {
-                                    text,
-                                    refused,
-                                    fence,
-                                });
-                            }
-                        } else {
-                            peer.push(text);
-                        }
+                    fields
+                };
+                let failed = fields(serde_json::json!({"error":{"code":
+                    if reply.fence.as_ref().is_some_and(|fence| fence.mutation) {
+                        "unknown"
+                    } else {
+                        "unavailable"
                     }
+                }}));
+                let refused = wire::output(&reply.scope, "object-result", failed);
+                let text = wire::output(&reply.scope, "object-result", fields(reply.value));
+                match (reply.fence, text, refused) {
+                    (Some(fence), Ok(text), Ok(refused)) => {
+                        peer.enqueue(Delivery::Object {
+                            text,
+                            refused,
+                            fence,
+                        });
+                    }
+                    (None, Ok(text), _) | (_, Err(_), Ok(text)) => peer.push(text),
+                    _ => peer.end(Code::Capacity),
                 }
             }
         }

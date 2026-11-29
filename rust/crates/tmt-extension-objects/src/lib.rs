@@ -17,7 +17,7 @@ pub mod sync;
 pub use carrier::{
     Budget, Budgets, Bus, Caps, ChannelFrame, Expect, Fault, Idle, Link, Offer, Reason, Refusal,
     Role, Stage, StampedChannelFrame, StampedObjectFrame, accept, accept_head, negotiate,
-    negotiate_sync, unsupported_hint,
+    negotiate_http, negotiate_sync, unsupported_hint,
 };
 pub use codec::{decode_length, decode_length_for_version};
 pub use error::ErrorClass;

@@ -2,10 +2,7 @@
 //! block's type with its own props schema, its place in the tree, and its text. The decoder, both
 //! folds and the batch validator accept exactly this; the TypeScript fold mirrors it and runs the
 //! same `contracts/vectors/blocks-v1.json`.
-use super::{
-    pos,
-    text::{self, RichText},
-};
+use super::{pos, text};
 use crate::{
     closed::{
         Invalid, Result, canonical, id, keys, multiline, nonempty, object, plain, require, text,
@@ -442,7 +439,7 @@ fn validate_block(key: &str, block: &Value, all: &Map<String, Value>) -> Result<
         require(cells.len() <= limits::BLOCK_ROW_CELLS)?;
         for (column, cell) in cells {
             column_id(&Value::String(column.clone()))?;
-            RichText::from_value(cell, true, limits::BLOCK_CELL_BYTES)?;
+            text::validate_value(cell, true, limits::BLOCK_CELL_BYTES)?;
         }
         return Ok(());
     }
@@ -451,7 +448,7 @@ fn validate_block(key: &str, block: &Value, all: &Map<String, Value>) -> Result<
     validate_props(block_type, &block["props"])?;
     match (has_text(block_type), block.get("text")) {
         (true, Some(value)) => {
-            RichText::from_value(value, rich(block_type), limits::BLOCK_TEXT_BYTES)?;
+            text::validate_value(value, rich(block_type), limits::BLOCK_TEXT_BYTES)?;
         }
         (false, None) => {}
         _ => return Err(Invalid),

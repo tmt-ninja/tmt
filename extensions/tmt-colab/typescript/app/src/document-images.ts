@@ -11,7 +11,7 @@ const CHANGED_READS = 3;
 export const IMAGE_REFERENCE =
   /^colab-attachment:(?:[0-9a-f]{8}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 export type ImageReason = 'unavailable' | 'unsupported' | 'not-here' | 'limit';
-type ImageDisplay = { url: string } | { reason: ImageReason };
+export type ImageDisplay = { url: string } | { reason: ImageReason };
 export type DocumentImage = { reference: string } & ImageDisplay;
 export interface DocumentImageInput {
   binding?: AttachmentBinding;

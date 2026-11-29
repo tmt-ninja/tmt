@@ -512,7 +512,7 @@ fn foreground_with_native(
             },
         );
         let objects = match objects {
-            Ok(objects) => objects,
+            Ok(objects) => objects.map(|service| service.with_http_read_offer("colab")),
             Err(error) => {
                 object_warning(&format!("Object storage unavailable: {}", error.code));
                 None
@@ -655,6 +655,7 @@ fn foreground_with_native(
         let reactivation = objects
             .as_ref()
             .map(|objects| objects.reactivation(Arc::clone(stop)));
+        let diagnostics = Arc::new(tmt_remote::diagnostics::Diagnostics::default());
         let control = Control::start_with_views(
             &serving,
             Arc::clone(&pairing),
@@ -667,6 +668,7 @@ fn foreground_with_native(
             Arc::clone(stop),
             control::StatusViews {
                 objects: readiness,
+                diagnostics: Arc::clone(&diagnostics),
                 layers: firestore,
                 cloud: Some(cloud.clone()),
                 restart: Some(control::RestartView {
@@ -685,10 +687,14 @@ fn foreground_with_native(
             sessions,
             extensions,
         )
+        .with_diagnostics(diagnostics)
         .with_origins(Arc::new(origins))
         .with_reads(tmt_remote::reads::Reads::new(executable, Arc::clone(stop)));
         if let Some(reactivation) = &reactivation {
             mounts = mounts.with_activation(reactivation.clone());
+        }
+        if let Some(objects) = &objects {
+            mounts = objects.configure_mounts(mounts);
         }
         let site = Arc::new(
             Site::new(

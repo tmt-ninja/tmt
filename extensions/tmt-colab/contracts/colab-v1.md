@@ -889,8 +889,14 @@ no external font service is used. App and native guidance responses share this
 exact parent CSP, including guidance served without an app build:
 
 ```text
-default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'
+default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'
 ```
+
+The trusted parent displays validated full-size block rasters. It probes the document's image
+policy once after an authorized raster read. With blob image support it uses page-scoped object
+URLs and revokes them when the descriptor or access changes or the page closes. An older shell
+that blocks blob images uses validated data URL copies and drops them from the page cache at the
+same lifecycle boundaries.
 
 The exact owner-only `/renderer.html` route uses its own response policy instead
 of the app policy, whether served from the embedded table or `--app-dir`:
@@ -8571,7 +8577,21 @@ never re-authors silently.
 never by a new slot for the same file. One attach runs per slot at a time; a finished slot keeps its
 descriptor, with no file or ciphertext, for 10 minutes so the retry returns the same attachment.
 Slots that never recorded a transfer go after 10 minutes and started ones after 25 hours, after the
-original is discarded. At most 16 unfinished slots exist.
+original is discarded. One data root admits at most 16 unfinished slots, including finished rekey
+slots whose reference repair is still pending. A full pool refuses staging with
+`COLAB_ATTACHMENT_SLOTS_FULL` and `error.attachmentSlots` with `limit`, `unsealed`, `sealed`,
+and `pendingRepairs` counts. Page publication and object storage retain their own capacity errors.
+
+`tmt colab attachment pending [--json]` lists that pool and its slots across pages without exposing
+a path, transfer ID, or key. Each slot reports its ID, page, filename, creation time in milliseconds
+and durable state. `tmt colab attachment cancel SLOT [--json]` claims the named slot against attach
+and resume. An unsealed slot is removed. A sealed slot is released after authoritative discard,
+absence, or confirmation that its bytes are already committed and will follow ordinary retention.
+A published attachment stays listed, a reference repair stays owned by rekey, and an uncertain or
+refused backend outcome keeps the slot for retry. These are owner-only POST routes
+`/.tmt/colab/local/attachment-pending` with `{version:1}` and
+`/.tmt/colab/local/attachment-cancel` with `{version:1,slot}`. Cancel returns a status of
+`cancelled`, `absent`, `alreadyPublished`, `pendingRepair`, or `retainedObject`.
 
 Success is `{pageId,slot,attachment:{attachmentId,descriptorHash,filename,mediaType,plaintextBytes,
 reference}}`; `reference` is the exact selector `attachment read` takes. A refusal is the JSON error

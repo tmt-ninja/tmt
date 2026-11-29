@@ -348,6 +348,11 @@ Hosted owns the serialized own-record sender, never Firebase or content writes.
   `AttachmentBinding.open` read owner; `renderer.ts` fences the bounded raster copies by render,
   image request and disclosure scope. The opaque port carries display copies/placeholders, never
   keys or object authority. ReaderApp uses the same read-only binding; Firebase has no blob path.
+- `block-image-session.ts` owns a trusted block page's raster queue. The Live attachment gate
+  starts it after the first verified view. It keeps bounded full-size blob copies by attachment ID
+  and descriptor identity, and revokes them on descriptor replacement, scope loss or page teardown.
+  A one-time parent policy probe selects validated data URL copies on older Remote shells.
+  No object URL crosses the renderer port or enters page state.
 
 - The fold runs in a dedicated Worker, with bounds on state and projection; the parent checks every projection and terminates the Worker on failure or
   deadline. No key or transport capability enters it. Treat it as resource containment.

@@ -30,6 +30,7 @@ pub mod deploy_run;
 pub mod deploy_storage;
 pub mod deploy_tools;
 pub mod devices;
+pub mod diagnostics;
 pub mod error;
 pub mod firebase_auth;
 pub mod firestore_budget;

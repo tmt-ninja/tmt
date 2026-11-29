@@ -174,6 +174,10 @@ impl DeviceContext {
 pub trait Sessions: Send + Sync {
     /// `cookie` is the request's raw `Cookie` header.
     fn context(&self, cookie: Option<&str>) -> Option<Admitted>;
+    /// Authenticate a diagnostic observation without extending the session's idle lifetime.
+    fn observation_context(&self, cookie: Option<&str>) -> Option<Admitted> {
+        self.context(cookie)
+    }
     fn context_for(&self, cookie: Option<&str>, session: Option<&str>) -> Option<Admitted> {
         if session.is_some() {
             None
@@ -337,8 +341,10 @@ pub struct Mounts {
     /// Live tunnels per extension, indexed like `extensions`.
     active: Vec<Arc<AtomicUsize>>,
     connections: Mutex<MountConnections>,
+    diagnostics: Option<Arc<crate::diagnostics::Diagnostics>>,
     /// Receives the origins of upgrades to object-declared extensions, when there is one.
     origins: Option<Arc<dyn OriginSink>>,
+    http_reads: Option<crate::object_service::HttpReads>,
     activation: Option<Arc<dyn ActivationSink>>,
     #[cfg(test)]
     before_slot_drop: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -348,6 +354,10 @@ struct MountConnections {
     closed: bool,
     running: Vec<(TcpStream, JoinHandle<()>)>,
     requests: Vec<Weak<UnixStream>>,
+}
+struct TunnelOrigin {
+    ticket: Option<Arc<dyn OriginTicket>>,
+    trace: Option<crate::diagnostics::TunnelTrace>,
 }
 /// One reserved tunnel slot, released when its splice ends.
 struct TunnelSlot(Arc<AtomicUsize>);
@@ -381,7 +391,9 @@ impl Mounts {
             extensions,
             active: extensions.iter().map(|_| Arc::default()).collect(),
             connections: Mutex::default(),
+            diagnostics: None,
             origins: None,
+            http_reads: None,
             activation: None,
             #[cfg(test)]
             before_slot_drop: None,
@@ -401,6 +413,14 @@ impl Mounts {
         self.reads = Some(reads);
         self
     }
+    pub(crate) fn with_http_reads(mut self, reads: crate::object_service::HttpReads) -> Self {
+        self.http_reads = Some(reads);
+        self
+    }
+    pub fn with_diagnostics(mut self, diagnostics: Arc<crate::diagnostics::Diagnostics>) -> Self {
+        self.diagnostics = Some(diagnostics);
+        self
+    }
     pub fn with_activation(mut self, activation: Arc<dyn ActivationSink>) -> Self {
         self.activation = Some(activation);
         self
@@ -409,6 +429,9 @@ impl Mounts {
     /// The same fence refuses requests and tunnel handoffs after shutdown.
     pub fn shutdown(&self) {
         self.shell.shutdown();
+        if let Some(reads) = &self.http_reads {
+            reads.clear();
+        }
         if let Some(activation) = &self.activation {
             activation.close();
         }
@@ -465,7 +488,7 @@ impl Mounts {
         slot: TunnelSlot,
         idle: Duration,
         session: Option<SessionTransport>,
-        origin: Option<Arc<dyn OriginTicket>>,
+        origin: TunnelOrigin,
     ) -> bool {
         let Ok(mut connections) = self.connections.lock() else {
             return false;
@@ -482,7 +505,7 @@ impl Mounts {
         }
         let client = Arc::new(client);
         let extension = Arc::new(extension);
-        if let Some(origin) = &origin {
+        if let Some(origin) = &origin.ticket {
             let (client, extension) = (Arc::clone(&client), Arc::clone(&extension));
             origin.bind_transport(Box::new(move || {
                 let _ = client.shutdown(Shutdown::Both);
@@ -491,17 +514,23 @@ impl Mounts {
         }
         #[cfg(test)]
         let before_slot_drop = self.before_slot_drop.clone();
+        let diagnostics = self.diagnostics.clone();
         let spawned = thread::Builder::new()
             .name("remote-tunnel".into())
             .spawn(move || {
                 let _slot = slot;
+                if let (Some(diagnostics), Some(trace)) = (&diagnostics, &origin.trace) {
+                    diagnostics.opened(trace);
+                }
                 splice(
                     &client,
                     &extension,
                     idle,
                     session.as_ref().map(|t| t.0.as_ref()),
+                    diagnostics.as_deref(),
+                    origin.trace,
                 );
-                if let Some(origin) = origin {
+                if let Some(origin) = origin.ticket {
                     origin.close();
                 }
                 #[cfg(test)]
@@ -643,7 +672,40 @@ impl Mounts {
             mount: self.mount(extension),
         })
     }
+    /// Internal bridge on the same checked extension socket. This path is
+    /// reserved at the browser edge and carries no browser-forwarded headers.
+    pub(crate) fn confirm_object_read(
+        &self,
+        extension: &str,
+        id: &str,
+        proof: &str,
+        deadline: Instant,
+    ) -> bool {
+        (|| -> io::Result<bool> {
+            let mut endpoint = self.open_object_channel(extension, deadline)?;
+            let request = format!(
+                "GET /.tmt/objects/confirm/{id}/{proof} HTTP/1.1\r\nHost: {}\r\ntmt-mount: {}\r\nConnection: close\r\n\r\n",
+                endpoint.host, endpoint.mount,
+            );
+            send(&mut endpoint.stream, request.as_bytes(), deadline)?;
+            let reply = read_head(&mut endpoint.stream, deadline)?;
+            Ok(reply.status == 204 && reply.rest.is_empty())
+        })().unwrap_or(false)
+    }
+
+    fn diagnostics_route(&self, path: &str) -> bool {
+        path.strip_prefix(&self.base) == Some("-/diagnostics")
+    }
     pub fn admit(&self, head: &Head<'_>) -> Result<usize, Reply> {
+        if self.diagnostics_route(head.path) {
+            if self.diagnostics.is_none() || head.method != "POST" || head.upgrade {
+                return Err(Reply::empty(404));
+            }
+            if head.origin != Some(self.origin.as_str()) {
+                return Err(Reply::empty(403));
+            }
+            return Ok(crate::diagnostics::TAB_REPORT_BYTES);
+        }
         if self.is_shell(head.path) {
             if head.method != "GET" || head.upgrade || head.content_length.is_some_and(|n| n != 0) {
                 return Err(Reply::empty(404));
@@ -668,6 +730,19 @@ impl Mounts {
         let Some((_, extension, rest)) = self.extension(head.path) else {
             return Err(Reply::empty(404));
         };
+        if rest.starts_with("/objects/read/") && self.http_reads.is_some() {
+            if extension.objects != ObjectDeclaration::Local
+                || head.method != "GET"
+                || head.upgrade
+                || head.content_length.is_some_and(|length| length != 0)
+            {
+                return Err(Reply::empty(404));
+            }
+            if head.origin.is_some_and(|origin| origin != self.origin) {
+                return Err(Reply::empty(403));
+            }
+            return Ok(0);
+        }
         if reserved(rest) {
             return Err(Reply::empty(404));
         }
@@ -684,6 +759,9 @@ impl Mounts {
         Ok(extension.body_bytes)
     }
     pub fn handle(&self, request: Request, client: &mut TcpStream) -> Option<Reply> {
+        if self.diagnostics_route(&request.path) {
+            return Some(self.record_diagnostics(&request));
+        }
         if self.is_shell(&request.path) {
             return Some(self.shell_reply(&request));
         }
@@ -691,6 +769,15 @@ impl Mounts {
             return Some(self.read_reply(&request, target));
         }
         let (index, extension, rest) = self.extension(&request.path)?;
+        if let Some(id) = rest.strip_prefix("/objects/read/") {
+            if header(&request.headers, "sec-fetch-site") == Some("cross-site") {
+                return Some(Reply::empty(403));
+            }
+            return self.http_reads.as_ref().map_or_else(
+                || Some(Reply::empty(404)),
+                |reads| reads.serve(self, extension.name, id, &request, client),
+            );
+        }
         if reserved(rest) {
             return Some(Reply::empty(404));
         }
@@ -704,10 +791,15 @@ impl Mounts {
         if header(&request.headers, "sec-fetch-site") == Some("cross-site") {
             return Some(Reply::empty(403));
         }
+        let upgrade_started =
+            (websocket && self.diagnostics.is_some() && extension.name == "colab")
+                .then(Instant::now);
         let requested = request.path.split_once("?tmt-session=").map(|(_, id)| id);
         let admitted = self
             .sessions
             .context_for(request.cookie.as_deref(), requested);
+        let elapsed_ms = |at: Instant| u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let auth_ms = upgrade_started.map(elapsed_ms);
         if requested.is_some() && admitted.is_none() {
             return Some(Reply::empty(404));
         }
@@ -804,7 +896,16 @@ impl Mounts {
                     slot,
                     extension.tunnel_idle,
                     session_transport,
-                    origin.clone(),
+                    TunnelOrigin {
+                        ticket: origin.clone(),
+                        trace: auth_ms.zip(upgrade_started).map(|(auth_ms, started)| {
+                            crate::diagnostics::TunnelTrace::new(
+                                &body,
+                                auth_ms,
+                                elapsed_ms(started),
+                            )
+                        }),
+                    },
                 );
                 // Established only once the session is attached, the browser has its
                 // 101 and the tunnel runs; a close that already happened wins.
@@ -826,6 +927,29 @@ impl Mounts {
             deadline,
             false,
         )
+    }
+
+    fn record_diagnostics(&self, request: &Request) -> Reply {
+        if header(&request.headers, "sec-fetch-site") == Some("cross-site") {
+            return Reply::empty(403);
+        }
+        let Some(admitted) = self.sessions.observation_context(request.cookie.as_deref()) else {
+            return Reply::empty(404);
+        };
+        let Some(diagnostics) = &self.diagnostics else {
+            return Reply::empty(404);
+        };
+        if admitted.session.ended() {
+            return Reply::empty(404);
+        }
+        if header(&request.headers, "content-type") != Some("application/json") {
+            return Reply::empty(400);
+        }
+        Reply::empty(if diagnostics.record_tab(&request.body) {
+            204
+        } else {
+            400
+        })
     }
 
     fn is_shell(&self, path: &str) -> bool {
@@ -1290,32 +1414,38 @@ fn splice(
     extension: &UnixStream,
     idle: Duration,
     session: Option<&SessionState>,
+    diagnostics: Option<&crate::diagnostics::Diagnostics>,
+    mut trace: Option<crate::diagnostics::TunnelTrace>,
 ) {
+    use crate::diagnostics::{Peer, TunnelEnd};
     let mut client = client;
     let mut extension = extension;
     const CHUNK: usize = 16 * 1024;
-    let _ = (|| -> io::Result<()> {
+    let result = (|| -> io::Result<TunnelEnd> {
         client.set_nonblocking(true)?;
         extension.set_nonblocking(true)?;
         // Pending bytes client→extension and extension→client.
         let (mut upstream, mut downstream) = (Vec::with_capacity(CHUNK), Vec::with_capacity(CHUNK));
-        let mut closing = false;
+        let mut closing = None;
         let mut progress = Instant::now();
         let mut activity = Instant::now();
         loop {
-            if closing && upstream.is_empty() && downstream.is_empty() {
-                return Ok(());
+            if let Some(reason) = closing
+                && upstream.is_empty()
+                && downstream.is_empty()
+            {
+                return Ok(reason);
             }
             if session.is_some_and(SessionState::ended) {
-                return Ok(());
+                return Ok(TunnelEnd::SessionEnded);
             }
             if upstream.is_empty() && downstream.is_empty() && activity.elapsed() >= idle {
-                return Ok(());
+                return Ok(TunnelEnd::Idle);
             }
             if !(upstream.is_empty() && downstream.is_empty())
                 && progress.elapsed() >= limits::SPLICE_WRITE
             {
-                return Ok(());
+                return Ok(TunnelEnd::WriteTimeout);
             }
             let interest = |read: bool, write: bool| {
                 let mut flags = PollFlags::empty();
@@ -1326,11 +1456,17 @@ fn splice(
             let mut events = [
                 PollFd::new(
                     client.as_fd(),
-                    interest(!closing && upstream.is_empty(), !downstream.is_empty()),
+                    interest(
+                        closing.is_none() && upstream.is_empty(),
+                        !downstream.is_empty(),
+                    ),
                 ),
                 PollFd::new(
                     extension.as_fd(),
-                    interest(!closing && downstream.is_empty(), !upstream.is_empty()),
+                    interest(
+                        closing.is_none() && downstream.is_empty(),
+                        !upstream.is_empty(),
+                    ),
                 ),
             ];
             match poll(&mut events, 100u16) {
@@ -1343,21 +1479,31 @@ fn splice(
             let hangup = PollFlags::POLLHUP | PollFlags::POLLERR;
             if client_events.intersects(PollFlags::POLLIN | hangup)
                 && upstream.is_empty()
-                && !closing
+                && closing.is_none()
             {
-                closing |= fill(&mut client, &mut upstream, CHUNK)?;
+                if fill(&mut client, &mut upstream, CHUNK)? {
+                    closing = Some(TunnelEnd::Browser);
+                }
                 if !upstream.is_empty() {
                     activity = Instant::now();
+                    if let Some(trace) = &mut trace {
+                        trace.observe(Peer::Browser, &upstream);
+                    }
                     session.inspect(|s| s.touch());
                 }
             }
             if extension_events.intersects(PollFlags::POLLIN | hangup)
                 && downstream.is_empty()
-                && !closing
+                && closing.is_none()
             {
-                closing |= fill(&mut extension, &mut downstream, CHUNK)?;
+                if fill(&mut extension, &mut downstream, CHUNK)? {
+                    closing = Some(TunnelEnd::Extension);
+                }
                 if !downstream.is_empty() {
                     activity = Instant::now();
+                    if let Some(trace) = &mut trace {
+                        trace.observe(Peer::Extension, &downstream);
+                    }
                     session.inspect(|s| s.touch());
                 }
             }
@@ -1366,6 +1512,9 @@ fn splice(
             }
         }
     })();
+    if let (Some(diagnostics), Some(trace)) = (diagnostics, trace) {
+        diagnostics.closed(result.unwrap_or(TunnelEnd::Io), trace);
+    }
     let _ = client.shutdown(Shutdown::Both);
     let _ = extension.shutdown(Shutdown::Both);
 }
@@ -1606,10 +1755,17 @@ mod reconnect_tests {
             );
         }
         let slot = door.mounts.reserve(0).unwrap();
-        assert!(
-            door.mounts
-                .adopt(client, upstream, slot, ONE[0].tunnel_idle, None, None)
-        );
+        assert!(door.mounts.adopt(
+            client,
+            upstream,
+            slot,
+            ONE[0].tunnel_idle,
+            None,
+            TunnelOrigin {
+                ticket: None,
+                trace: None
+            },
+        ));
         door.refused(); // A still-attached tunnel consumes its one slot.
         if buffered {
             let payload = vec![b'B'; 32 * 1024];
