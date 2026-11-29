@@ -39,7 +39,7 @@ func (s *argumentScan) reject(format string, args ...any) {
 func findOption(chain []*commandSpec, name string, short rune) *optionSpec {
 	for i := range options {
 		opt := &options[i]
-		if (short != 0 && opt.short != short) || (short == 0 && opt.name != name) {
+		if (short != 0 && opt.short != short) || (short == 0 && (opt.shortOnly || opt.name != name)) {
 			continue
 		}
 		leaf := chain[len(chain)-1]

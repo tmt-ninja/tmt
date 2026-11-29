@@ -18,6 +18,7 @@ func TestGrammarRecognizesAliasesAndDataBoundaries(t *testing.T) {
 	}{
 		{args: []string{"--timeout", "30", "send", "peer", "hello", "--json"}, path: []string{"talk"}, operands: []string{"peer", "hello"}, option: "timeout", value: "30", json: true},
 		{args: []string{"this", "-s", "worker"}, path: []string{"name"}, operands: []string{"worker"}, option: "save"},
+		{args: []string{"attach", "-d", "--", "worker"}, path: []string{"attach"}, operands: []string{"worker"}, option: "detach-others"},
 		{args: []string{"x", "--identity", "worker", "list"}, path: []string{"x", "ls"}, option: "identity", value: "worker"},
 		{args: []string{"reply", "req", "--receipt", "token", "--message=--json"}, path: []string{"reply"}, operands: []string{"req"}, option: "message", value: "--json"},
 		{args: []string{"talk", "peer", "--", "--help"}, path: []string{"talk"}, operands: []string{"peer", "--help"}},
@@ -57,6 +58,7 @@ func TestGrammarRejectsInvalidOptionsBeforeExecution(t *testing.T) {
 		{args: []string{"reply", "req", "--receipt", "token", "--message=", "--stdin"}, want: []string{"exactly one"}, code: "USAGE_ERROR"},
 		{args: []string{"run", "--json", "worker"}, want: []string{"--json"}, code: "JSON_UNSUPPORTED", json: true},
 		{args: []string{"name", "--help", "--json"}, want: []string{"--json"}, code: "JSON_UNSUPPORTED", json: true},
+		{args: []string{"attach", "--detach-others", "worker"}, want: []string{"--detach-others"}, code: "USAGE_ERROR"},
 		{args: []string{"--version", "--json"}, want: []string{"--json"}, code: "JSON_UNSUPPORTED", json: true},
 	}
 	for _, tt := range tests {

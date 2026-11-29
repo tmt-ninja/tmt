@@ -241,7 +241,7 @@ func writeCompletionCandidates(w io.Writer, words []string) error {
 	}
 	if strings.HasPrefix(current, "-") {
 		for _, opt := range options {
-			if !opt.hidden && command.accepts(opt.name) && !(command.humanOnly && opt.name == "json") {
+			if !opt.hidden && !opt.shortOnly && command.accepts(opt.name) && !(command.humanOnly && opt.name == "json") {
 				candidates = append(candidates, "--"+opt.name)
 				if opt.short != 0 {
 					candidates = append(candidates, "-"+string(opt.short))

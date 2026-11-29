@@ -9,6 +9,7 @@ import (
 type optionSpec struct {
 	name, help   string
 	short        rune
+	shortOnly    bool
 	value        bool
 	defaultValue string
 	hyphen       bool
@@ -72,6 +73,7 @@ var options = []optionSpec{
 	{name: "delay", value: true, hyphen: true, help: "Pre-send delay in seconds or with ms/s/m suffix"},
 	{name: "wait", hidden: true},
 	{name: "detach", help: "Return after sending"},
+	{name: "detach-others", short: 'd', shortOnly: true},
 	{name: "timeout", value: true, hyphen: true, help: "Observer timeout in seconds or with ms/s/m suffix"},
 	{name: "lines", value: true, hyphen: true, help: "Diagnostic capture line count"},
 	{name: "no-preamble", help: "Skip the recipient preamble"},
@@ -218,6 +220,8 @@ var grammar = commandSpec{
 			options:  []string{"force", "delay", "detach", "timeout", "no-preamble", "identity", "room", "remote", "expect-name", "urgent", "passthrough", "kind"}},
 		{name: "check", visibleAlias: "read", summary: "Capture diagnostic pane output",
 			operands: []operandSpec{required("target"), optional("capture-lines")}, options: []string{"lines", "capture-only", "expect-name"}},
+		{name: "attach", summary: "Use a built-in-host member's terminal", humanOnly: true,
+			operands: []operandSpec{required("target")}, options: []string{"detach-others"}},
 		{name: "focus", summary: "Show an identity or pane in this client", operands: []operandSpec{optional("target")}, options: []string{"client", "into"}},
 		{name: "stop", summary: "Stop an agent safely, keeping its identity, binding and session",
 			operands: []operandSpec{required("name")}, options: []string{"close"}},
