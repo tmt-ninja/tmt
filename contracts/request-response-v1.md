@@ -1192,7 +1192,8 @@ non-ASCII character counts as one token and ASCII as one per three characters, s
 cannot pass the limit. The wake line settles the claim `delivered` and never confirms it. When the provider
 submits the line as a prompt, its `UserPromptSubmit` hook hands the whole checklist over as
 context and confirms it, only if the line names that same recipient's own idle checklist,
-delivered, unconfirmed and still holding its items; a typed copy in another seat, a repeat or a
+claimed or delivered (a provider may submit the line before its paste settles), unconfirmed
+and still holding its items; a typed copy in another seat, a repeat or a
 line that arrives after a turn boundary offered its items again hands nothing over. A hook that
 never runs, fails, or finds the checklist larger than its bound leaves it unconfirmed, and the
 next turn-boundary claim offers its items again as above, so nothing is lost. A channel recipient,

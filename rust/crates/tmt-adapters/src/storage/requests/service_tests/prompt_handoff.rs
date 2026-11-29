@@ -284,3 +284,38 @@ fn a_cjk_checklist_fits_the_codex_token_estimate() {
     assert_eq!(claimed, 2, "{} of 3 items", claimed);
     f.storage.close().unwrap();
 }
+
+/// A provider can submit the typed line before the paste settles: the hook still hands the
+/// still-claimed checklist over, and the later settlement keeps it confirmed (#6985).
+#[test]
+fn a_wake_line_submitted_before_its_paste_settles_is_handed_over() {
+    let (mut f, target, _, sender) = due();
+    held(&mut f, &target, &sender, "req-early", 100);
+    service(&mut f).make_digest_due(&target).unwrap();
+    let (batch, line) = claim_for_prompt(&mut f.storage, &target, PROMPT_DIGEST_CHARS)
+        .unwrap()
+        .expect("a held item fits a prompt hook");
+    assert_eq!(checklist_row(&f, &batch.id), ("claimed".into(), false));
+    let (handed, text) = prompt_handoff(&mut f.storage, &target, &line, PROMPT_DIGEST_CHARS)
+        .unwrap()
+        .expect("the claimed checklist is handed over");
+    assert!(text.contains("req-early"), "{text}");
+    assert!(confirm_prompt_handoff(&mut f.storage, &handed).unwrap());
+    assert!(
+        service(&mut f)
+            .settle_digest_handoff(
+                &target,
+                &batch.id,
+                &batch.attempt_token,
+                DigestState::Delivered,
+                DigestCarry::WakeLine,
+            )
+            .unwrap()
+    );
+    assert_eq!(checklist_row(&f, &batch.id), ("delivered".into(), true));
+    assert!(
+        claim_at_stop(&mut f, &target).is_none(),
+        "nothing offered twice"
+    );
+    f.storage.close().unwrap();
+}

@@ -1663,7 +1663,15 @@ describe('Claude channel delivery', { concurrent: false }, () => {
                 event.hookEvent === 'UserPromptSubmit' &&
                 String(event.stdout).includes('TMT Digest checklist')
             );
-            expect(hook).toBeDefined();
+            expect(
+              hook,
+              JSON.stringify(
+                named(worker, 'installed-hook').map((event) => ({
+                  hook: event.hookEvent,
+                  stdoutBytes: String(event.stdout).length,
+                }))
+              )
+            ).toBeDefined();
             input = String(JSON.parse(String(hook!.stdout)).hookSpecificOutput.additionalContext);
             expect(input.length).toBeLessThanOrEqual(10_000);
             expect(

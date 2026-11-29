@@ -603,9 +603,14 @@ pub(super) fn end_continuation(
     .map_err(|e| classify(e, "End a Stop continuation"))
 }
 
-/// Whether `id` is this identity's own idle checklist, delivered, still unconfirmed and still
-/// holding its items: the only checklist a wake line's prompt hook may hand over (#6985). Once
-/// a turn boundary offered its items again they left it, so a late line names nothing.
+/// The idle checklist a wake line's prompt hook may hand over: still claimed or delivered, so a
+/// provider that submits the typed line before the paste settles still finds it (#6985).
+const PROMPT_HANDOFF: &str = "c.identity_id=?1 AND c.projection='full' AND c.state IN ('claimed','delivered') AND c.opportunity='idle' AND c.confirmed_at_ms IS NULL";
+
+/// Whether `id` is this identity's own idle checklist, claimed or delivered, still unconfirmed
+/// and still holding its items: the only checklist a wake line's prompt hook may hand over
+/// (#6985). Once a turn boundary offered its items again they left it, so a late line names
+/// nothing.
 pub(super) fn prompt_handoff_open(
     db: &Connection,
     identity: &str,
@@ -613,7 +618,7 @@ pub(super) fn prompt_handoff_open(
 ) -> Result<bool, StorageError> {
     db.query_row(
         &format!(
-            "SELECT EXISTS(SELECT 1 FROM focus_checklists c WHERE {UNCONFIRMED} AND c.id=?2
+            "SELECT EXISTS(SELECT 1 FROM focus_checklists c WHERE {PROMPT_HANDOFF} AND c.id=?2
              AND EXISTS(SELECT 1 FROM focus_items i WHERE i.checklist_id=c.id))"
         ),
         params![identity, id],
@@ -631,7 +636,7 @@ pub(super) fn confirm_prompt_handoff(
 ) -> Result<bool, StorageError> {
     let changed = db
         .execute(
-            &format!("UPDATE focus_checklists AS c SET confirmed_at_ms=?3 WHERE {UNCONFIRMED} AND c.id=?2"),
+            &format!("UPDATE focus_checklists AS c SET confirmed_at_ms=?3 WHERE {PROMPT_HANDOFF} AND c.id=?2"),
             params![identity, id, checked_now(now, "Digest confirmation clock")?],
         )
         .map_err(|e| classify(e, "Confirm a prompt-hook checklist"))?;
