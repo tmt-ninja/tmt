@@ -1,0 +1,153 @@
+package install
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
+	prefix, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "b28484aa-b05d-45ed-a4da-915f7d943cc6"
+	namespace := filepath.Join(prefix, "lib", flavor.Binary)
+	directory := filepath.Join(namespace, "releases", id)
+	launcher := filepath.Join(prefix, "bin", flavor.Binary)
+	executable := filepath.Join(directory, flavor.Binary)
+	for _, dir := range []string{directory, filepath.Dir(launcher)} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(target, path string) {
+		t.Helper()
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(name string, body []byte, perm os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(directory, name), body, perm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(filepath.Join("..", "lib", flavor.Binary, "current", flavor.Binary), launcher)
+	pointer := filepath.Join(namespace, "current")
+	link(filepath.Join("releases", id), pointer)
+	module, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"build", "-o", executable}
+	if flavor.NativeCompatible {
+		args = append(args, "-tags", "nativecompat")
+	}
+	args = append(args, "./cmd/tmt-go")
+	result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
+		Path: filepath.Join(runtime.GOROOT(), "bin", "go"), Args: args, Dir: module,
+		Env: os.Environ(), Timeout: 50 * time.Second, MaxOut: 256 << 10,
+	})
+	if err != nil || result.ExitCode != 0 {
+		t.Fatalf("build fixture: %v status %d, %s %s", err, result.ExitCode, result.Stdout, result.Stderr)
+	}
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	pin := "1.2.3-alpha.4"
+	receipt := nativeInstallReceipt{
+		SchemaVersion: 1, ReleaseID: id, Prefix: prefix,
+		Version: pin, Channel: release.NativeAlpha, PinnedVersion: []byte(fmt.Sprintf("%q", pin)),
+		Archive: "tmt-cli-" + target + ".tar.gz", ArchiveSHA256: strings.Repeat("0", 64),
+		Target: target, FileSHA256: map[string]string{}, Source: []byte(`"local-archive"`),
+	}
+	record := func() {
+		t.Helper()
+		body, err := json.Marshal(receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if receipt.PinnedVersion == nil {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(body, &fields); err != nil {
+				t.Fatal(err)
+			}
+			delete(fields, "pinned_version")
+			body, err = json.Marshal(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(nativeReceiptName, body, 0600)
+	}
+	executableBytes, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt.FileSHA256[flavor.Binary] = fmt.Sprintf("%x", sha256.Sum256(executableBytes))
+	for _, name := range []string{"LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt"} {
+		data := []byte("fixture " + name)
+		write(name, data, 0644)
+		receipt.FileSHA256[name] = fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	record()
+	managed, err := ReadNativeInstallation(launcher)
+	if err != nil || managed.Executable() != executable || managed.Target() != target ||
+		managed.State() != (release.NativeInstalledVersion{Version: pin, Channel: release.NativeAlpha, PinnedVersion: pin}) {
+		t.Fatalf("current managed release = %+v (%v)", managed, err)
+	}
+	unmanaged := filepath.Join(prefix, flavor.Binary)
+	link(executable, unmanaged)
+	// Resolving an alias cannot supply publication authority for its own path.
+	managed, err = ReadNativeInstallation(unmanaged)
+	if err != nil || managed.Executable() != executable {
+		t.Fatalf("alias resolved outside managed release: %+v (%v)", managed, err)
+	}
+	receipt.PinnedVersion = nil
+	record()
+	if _, err := ReadNativeInstallation(executable); err == nil || !strings.Contains(err.Error(), "Invalid installed pin") {
+		t.Fatalf("missing pin admitted: %v", err)
+	}
+	receipt.PinnedVersion = []byte(fmt.Sprintf("%q", pin))
+	record()
+	if _, err := ReadNativeInstallation(os.Args[0]); !errors.Is(err, errNativeUpgradeUnmanaged) {
+		t.Fatalf("unmanaged executable error = %v", err)
+	}
+	if err := os.Remove(pointer); err != nil {
+		t.Fatal(err)
+	}
+	link("releases/6f48138e-c5a1-4235-b0e2-042a0d1ec405", pointer)
+	if _, err := ReadNativeInstallation(executable); !errors.Is(err, errNativeUpgradeInactive) {
+		t.Fatalf("inactive executable error = %v", err)
+	}
+	if err := os.Remove(pointer); err != nil {
+		t.Fatal(err)
+	}
+	link(filepath.Join("releases", id), pointer)
+	write("LICENSE", []byte("edited"), 0644)
+	if _, err := ReadNativeInstallation(executable); err == nil || !strings.Contains(err.Error(), "file has changed") {
+		t.Fatalf("changed inventory admitted: %v", err)
+	}
+	write("LICENSE", []byte("fixture LICENSE"), 0644)
+	foreign := []byte("native or foreign executable")
+	write(flavor.Binary, foreign, 0755)
+	receipt.FileSHA256[flavor.Binary] = fmt.Sprintf("%x", sha256.Sum256(foreign))
+	record()
+	if _, err := ReadNativeInstallation(executable); err == nil || !strings.Contains(err.Error(), "does not contain the TMT Go executable") {
+		t.Fatalf("foreign executable admitted despite matching receipt digest: %v", err)
+	}
+}

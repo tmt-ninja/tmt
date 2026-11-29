@@ -1076,8 +1076,14 @@ both runtimes after receiving sync was added.
   Loopback-only fixtures check exact/latest selection and tamper boundaries.
   Archive acquisition verifies the native inventory and emits #6971 download
   and verification events. The only Go-specific trust check rejects Rust and
-  wrong-target/flavor payloads before activation. Version/pin state and atomic
-  activation remain open.
+  wrong-target/flavor payloads before activation. Read-only ownership maps
+  `native_install::managed::inspect_product` and `Receipt::verify`, including
+  exact current release, verified receipt inventory and no write authority for
+  a loose executable. Stable/alpha selection mirrors `select_upgrade`,
+  `plan_numeric_version` and the lagging preview rule. Tests port the native
+  explicit intent, numeric alpha, downgrade, equal precedence and pin cases.
+  Managed activation, PR releases, JSON/interactive composition and #6971
+  rendering remain open.
   Explicit
   `install --dir` publishes the bundled guidance leaves and native
   `skill-installations.json` intent under a shared lock. Its private
