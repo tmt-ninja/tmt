@@ -181,15 +181,81 @@ func (r bindingRows) resumeFence(snapshot *core.ResumeSnapshot) (core.ResumeFenc
 }
 
 func (r bindingRows) VerifyResume(expected core.ResumeSnapshot, retry bool) error {
-	current, err := r.ReadResume(expected.Identity.ID)
+	current, err := r.readExpectedResume(expected)
 	if err != nil {
 		return err
 	}
+	return resumeRefusal(current, true, retry)
+}
+
+func (r bindingRows) readExpectedResume(expected core.ResumeSnapshot) (*core.ResumeSnapshot, error) {
+	current, err := r.ReadResume(expected.Identity.ID)
+	if err != nil {
+		return nil, err
+	}
 	if current == nil || current.Identity != expected.Identity ||
 		!matchBinding(current.PriorBinding, expected.PriorBinding, false) || current.Fence != expected.Fence {
-		return resumeDrift()
+		return nil, resumeDrift()
 	}
-	return resumeRefusal(current, true, retry)
+	return current, nil
+}
+
+func (r bindingRows) ReconcileResume(expected *core.ResumeSnapshot) (*core.ResumeSnapshot, []core.PurgedResumeSession, error) {
+	var current *core.ResumeSnapshot
+	if expected != nil {
+		var err error
+		current, err = r.readExpectedResume(*expected)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	purged, err := r.unregisteredResumeSessions()
+	if err != nil {
+		return nil, nil, err
+	}
+	var selectedChanged bool
+	for _, session := range purged {
+		if _, err := r.exec(`UPDATE identity_session_preferences
+			SET remembered_harness=NULL,runtime_mode=NULL,provider_session_id=NULL,
+				driver_state_version=NULL,driver_state=NULL,stale_at_ms=NULL,resume_pending_at_ms=NULL,channel=NULL
+			WHERE identity_id=? AND remembered_harness=?`, session.IdentityID, session.Driver); err != nil {
+			return nil, nil, err
+		}
+		if _, err := r.exec("DELETE FROM identity_resume_records WHERE identity_id=? AND harness=?",
+			session.IdentityID, session.Driver); err != nil {
+			return nil, nil, err
+		}
+		selectedChanged = selectedChanged || current != nil && current.Identity.ID == session.IdentityID
+	}
+	if selectedChanged {
+		current, err = r.ReadResume(current.Identity.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return current, purged, nil
+}
+
+func (r bindingRows) unregisteredResumeSessions() ([]core.PurgedResumeSession, error) {
+	rows, err := r.query(`SELECT p.identity_id,i.name,p.remembered_harness FROM identity_session_preferences p
+		JOIN identities i ON i.id=p.identity_id WHERE i.retired_at_ms IS NULL AND p.remembered_harness IS NOT NULL
+		UNION SELECT r.identity_id,i.name,r.harness FROM identity_resume_records r
+		JOIN identities i ON i.id=r.identity_id WHERE i.retired_at_ms IS NULL ORDER BY 1,3`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var purged []core.PurgedResumeSession
+	for rows.Next() {
+		var session core.PurgedResumeSession
+		if err := rows.Scan(&session.IdentityID, &session.Name, &session.Driver); err != nil {
+			return nil, err
+		}
+		if !session.Driver.HasNativeResumeRuntime() {
+			purged = append(purged, session)
+		}
+	}
+	return purged, rows.Err()
 }
 
 func (r bindingRows) savedResumeForForget(expected core.Identity) (*core.ResumeSnapshot, error) {

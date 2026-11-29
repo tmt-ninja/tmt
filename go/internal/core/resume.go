@@ -50,6 +50,13 @@ type ResumeSnapshot struct {
 	Fence           ResumeFence
 }
 
+// PurgedResumeSession identifies the forgotten session for one diagnostic.
+type PurgedResumeSession struct {
+	IdentityID IdentityID
+	Name       Name
+	Driver     DriverName
+}
+
 // ResumeExpectation pins the selected session after binding activation.
 type ResumeExpectation struct {
 	IdentityID      IdentityID

@@ -803,3 +803,168 @@ func TestResumeRetryWaivesOnlyCapturedStaleEvidence(t *testing.T) {
 		t.Fatalf("early confirmed retry = %+v, binding = %+v", after.Selected, after.PriorBinding)
 	}
 }
+
+func TestReconcileResumePurgesOnlyUnregisteredSessionEvidence(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	// Native storage/bindings/session.rs::sessions_of_unregistered_drivers_are_purged_with_their_state.
+	// The private native probe on 13c4056c49 also cleared Gemini and an
+	// unknown harness while preserving the preferred driver and Pi session.
+	preferences := `INSERT INTO identity_session_preferences
+		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,
+		 driver_state_version,driver_state,stale_at_ms,resume_pending_at_ms,channel)
+		VALUES(?,'claude',?,'default',?,2,?,2250,2300,1)`
+	editResumeFixture(t, store, preferences, bindingOwnerID, "gemini", savedResumeSession, `{ "state": "unknown" }`)
+	editResumeFixture(t, store, preferences, bindingOtherID, "pi", savedResumeSession, `{ "state": "kept" }`)
+	retained := `INSERT INTO identity_resume_records
+		(identity_id,harness,runtime_mode,provider_session_id,driver_state_version,driver_state,channel)
+		VALUES(?,?,'default',?,2,'{"retained":true}',0)`
+	for _, driver := range []string{"agy", "claude", "codex", "cursor", "opencode", "muse", "removed-fixture-driver"} {
+		editResumeFixture(t, store, retained, bindingOwnerID, driver, savedResumeSession)
+	}
+	editResumeFixture(t, store, retained, bindingOtherID, "retired-provider", savedResumeSession)
+	editResumeFixture(t, store, `INSERT INTO identity_metadata VALUES (?,'resume.driver.gemini','raw preset')`, bindingOwnerID)
+
+	preserved := func() [][][]any {
+		t.Helper()
+		var state [][][]any
+		err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			r := tx.(records)
+			for _, source := range []struct {
+				query string
+				key   any
+			}{
+				{"SELECT * FROM identities WHERE id<>? ORDER BY id", ""},
+				{"SELECT * FROM bindings WHERE identity_id<>? ORDER BY id", ""},
+				{"SELECT * FROM identity_metadata WHERE identity_id<>? ORDER BY identity_id,key", ""},
+				{"SELECT * FROM identity_session_preferences WHERE identity_id=? ORDER BY identity_id", bindingOtherID},
+				{"SELECT * FROM identity_resume_records WHERE identity_id<>? AND harness IN ('agy','claude','codex','pi') ORDER BY identity_id,harness", ""},
+			} {
+				rows, err := fingerprintRows(r, source.query, source.key)
+				if err != nil {
+					return err
+				}
+				state = append(state, rows)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	before := preserved()
+	expected := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	want := []core.PurgedResumeSession{
+		{IdentityID: bindingOwnerID, Name: "Alice", Driver: "cursor"},
+		{IdentityID: bindingOwnerID, Name: "Alice", Driver: core.DriverGemini},
+		{IdentityID: bindingOwnerID, Name: "Alice", Driver: "muse"},
+		{IdentityID: bindingOwnerID, Name: "Alice", Driver: "opencode"},
+		{IdentityID: bindingOwnerID, Name: "Alice", Driver: "removed-fixture-driver"},
+		{IdentityID: bindingOtherID, Name: "Bob", Driver: "retired-provider"},
+	}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		next, purged, err := tx.Bindings().ReconcileResume(expected)
+		if err != nil || !reflect.DeepEqual(purged, want) {
+			t.Fatalf("reconciled sessions = %+v, %v, want %+v", purged, err, want)
+		}
+		if next == nil || next.Identity != expected.Identity || next.Selected != nil || next.Fence == expected.Fence ||
+			!matchBinding(next.PriorBinding, &binding, false) || next.PreferredDriver == nil || *next.PreferredDriver != core.DriverClaude {
+			t.Fatalf("reconciled selection = %+v", next)
+		}
+		requireResumeFailure(t, tx.Bindings().VerifyResume(*next, false), "RESUME_UNAVAILABLE", "no_remembered_session")
+		return nil
+	})
+	if after := preserved(); !reflect.DeepEqual(after, before) {
+		t.Fatalf("unrelated stored rows changed\nbefore: %#v\nafter:  %#v", before, after)
+	}
+	if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+		r := tx.(records)
+		var clean bool
+		err := r.one(`SELECT remembered_harness IS NULL AND runtime_mode IS NULL AND provider_session_id IS NULL
+			AND driver_state_version IS NULL AND driver_state IS NULL AND stale_at_ms IS NULL
+			AND resume_pending_at_ms IS NULL AND channel IS NULL AND preferred_harness='claude'
+			FROM identity_session_preferences WHERE identity_id=?`, bindingOwnerID).Scan(&clean)
+		if err != nil || !clean {
+			t.Fatalf("remaining selected preferences: clean %t, error %v", clean, err)
+		}
+		var retainedCount int
+		err = r.one("SELECT count(*) FROM identity_resume_records").Scan(&retainedCount)
+		if err != nil || retainedCount != 3 {
+			t.Fatalf("registered retained rows: count %d, error %v", retainedCount, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		r := tx.(records)
+		var before, after int64
+		if err := r.one("SELECT total_changes()").Scan(&before); err != nil {
+			return err
+		}
+		next, purged, err := tx.Bindings().ReconcileResume(nil)
+		if err != nil || next != nil || len(purged) != 0 {
+			t.Fatalf("replayed reconciliation = %+v, %+v, %v", next, purged, err)
+		}
+		if err := r.one("SELECT total_changes()").Scan(&after); err != nil {
+			return err
+		}
+		if after != before {
+			t.Fatalf("replay changed %d rows", after-before)
+		}
+		return nil
+	})
+}
+
+func TestReconcileResumeRefusesDriftAndNeverRetargetsTextMiss(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	seedResumeFixture(t, store)
+	expected := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET remembered_harness='removed-fixture-driver'
+		WHERE identity_id=?`, bindingOwnerID)
+
+	missing := *expected
+	missing.Identity.ID = "11111111-1111-4111-8111-111111111111"
+	for _, snap := range []*core.ResumeSnapshot{expected, &missing} {
+		// Native rejects an unknown UUID before reconciliation. A drifted
+		// preflight also must leave the globally eligible rows untouched.
+		err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+			r := tx.(records)
+			var before, after int64
+			if err := r.one("SELECT total_changes()").Scan(&before); err != nil {
+				return err
+			}
+			next, purged, refused := tx.Bindings().ReconcileResume(snap)
+			if next != nil || len(purged) != 0 {
+				t.Fatalf("refused reconciliation reported effects: %+v, %+v", next, purged)
+			}
+			if err := r.one("SELECT total_changes()").Scan(&after); err != nil {
+				return err
+			}
+			if after != before {
+				t.Fatalf("refused reconciliation changed %d rows", after-before)
+			}
+			return refused
+		})
+		requireResumeFailure(t, err, "RUNTIME_CONFLICT", "resume_drift")
+		if got := resumeFixtureSnapshot(t, store, bindingOwnerID); got.Selected == nil || got.Selected.Driver != "removed-fixture-driver" {
+			t.Fatalf("refused reconciliation changed remembered session: %+v", got)
+		}
+	}
+
+	// Native run_command/run.rs::selected_identity treats an absent textual
+	// name as None and still reconciles. It does not select another member.
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		next, purged, err := tx.Bindings().ReconcileResume(nil)
+		if err != nil || next != nil || len(purged) != 1 || purged[0].IdentityID != bindingOwnerID {
+			t.Fatalf("text miss reconciliation = %+v, %+v, %v", next, purged, err)
+		}
+		return nil
+	})
+	if got := resumeFixtureSnapshot(t, store, bindingOwnerID); got.Selected != nil {
+		t.Fatalf("text miss left unregistered session: %+v", got.Selected)
+	}
+}

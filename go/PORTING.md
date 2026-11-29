@@ -152,7 +152,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     expects unknown Gemini session presence. The storage refusal in
     `TestVerifyResumeRefusesSavedEvidenceBeforeMutation` covers the
     `RESUME_UNSUPPORTED` branch in `run_command/resume.rs`.
-    Unregistered-session cleanup and CLI parity remain open.
+    `TestReconcileResumePurgesOnlyUnregisteredSessionEvidence` maps native
+    `sessions_of_unregistered_drivers_are_purged_with_their_state` and the rebuilt
+    13c4056c49 probe. `TestReconcileResumeRefusesDriftAndNeverRetargetsTextMiss`
+    pins the storage boundary for explicit name misses and stale snapshots.
+    CLI wiring and the full unchanged run-harness case remain open.
 - [ ] GO1-17: Resume with saved channel settings.
   - Go `TestResumePresetProjectionAndFence` maps the exact-session preset
     selection in native `runtime/launch_preset.rs` and the associated model
