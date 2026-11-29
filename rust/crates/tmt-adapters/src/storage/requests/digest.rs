@@ -392,8 +392,9 @@ pub(super) fn settle(
     b: &DigestChecklist,
     state: DigestState,
     now: u64,
-    message_started: bool,
+    carry: tmt_core::request::digest::DigestCarry,
 ) -> Result<(), StorageError> {
+    let message_started = carry.message_started();
     // The existing writer transaction serializes allocation with every Core change.
     // A delivered checklist waits on later evidence (#4858): `confirmed_at_ms` stays null until it
     // comes (a prompt that carries an idle paste, the end of the continuation a Stop hook started).
@@ -415,8 +416,10 @@ pub(super) fn settle(
         },
     )?;
     // An idle paste typed into a running turn reaches the model with no prompt to confirm it, so
-    // it is confirmed here and never offered again at that turn's Stop (#5869).
+    // it is confirmed here and never offered again at that turn's Stop (#5869). A wake line
+    // carries no checklist text: only its prompt hook confirms it (#6985).
     if state == DigestState::Delivered
+        && carry != tmt_core::request::digest::DigestCarry::WakeLine
         && b.projection == DigestProjection::Full
         && (message_started || super::delivery::folds_typed_text_now(db, &b.identity_id)?)
     {
@@ -437,8 +440,13 @@ pub(super) fn settle(
             .map_err(|e| classify(e,"Count successful digest delivery"))?;
     }
     if state == DigestState::Unsent {
+        // A prompt hook may already have handed this claim over and confirmed it (#6985): its
+        // items reached the model, so a failed paste afterwards never releases them. Only a
+        // hook confirms a full checklist before an unsent settlement; a summary's confirmation
+        // comes from this settlement itself.
         db.execute(
-            "UPDATE focus_items SET checklist_id=NULL WHERE checklist_id=?",
+            "UPDATE focus_items SET checklist_id=NULL WHERE checklist_id=?1 AND NOT EXISTS(
+             SELECT 1 FROM focus_checklists WHERE id=?1 AND projection='full' AND confirmed_at_ms IS NOT NULL)",
             [&b.id],
         )
         .map_err(|e| classify(e, "Release definitely-unsent digest membership"))?;
@@ -598,6 +606,49 @@ pub(super) fn end_continuation(
     )
     .map(|changed| changed as u64)
     .map_err(|e| classify(e, "End a Stop continuation"))
+}
+
+/// The idle checklist a wake line's prompt hook may hand over: still claimed or delivered, so a
+/// provider that submits the typed line before the paste settles still finds it (#6985).
+const PROMPT_HANDOFF: &str = "c.identity_id=?1 AND c.projection='full' AND c.state IN ('claimed','delivered') AND c.opportunity='idle' AND c.confirmed_at_ms IS NULL";
+
+/// Whether `id` is this identity's own idle checklist, claimed or delivered, still unconfirmed
+/// and still holding its items: the only checklist a wake line's prompt hook may hand over
+/// (#6985). Once a turn boundary offered its items again they left it, so a late line names
+/// nothing.
+pub(super) fn prompt_handoff_open(
+    db: &Connection,
+    identity: &str,
+    id: &str,
+) -> Result<bool, StorageError> {
+    db.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM focus_checklists c WHERE {PROMPT_HANDOFF} AND c.id=?2
+             AND EXISTS(SELECT 1 FROM focus_items i WHERE i.checklist_id=c.id))"
+        ),
+        params![identity, id],
+        |row| row.get(0),
+    )
+    .map_err(|e| classify(e, "Read a prompt-hook checklist"))
+}
+
+/// Confirms the checklist a prompt hook handed over; `false` when it was no longer open.
+pub(super) fn confirm_prompt_handoff(
+    db: &Connection,
+    identity: &str,
+    id: &str,
+    now: u64,
+) -> Result<bool, StorageError> {
+    let changed = db
+        .execute(
+            &format!("UPDATE focus_checklists AS c SET confirmed_at_ms=?3 WHERE {PROMPT_HANDOFF} AND c.id=?2"),
+            params![identity, id, checked_now(now, "Digest confirmation clock")?],
+        )
+        .map_err(|e| classify(e, "Confirm a prompt-hook checklist"))?;
+    if changed == 1 {
+        super::super::capture_batches::confirm_checklist_batch(db, identity, id)?;
+    }
+    Ok(changed == 1)
 }
 
 /// A prompt that names a request of an unconfirmed idle checklist confirms that checklist.

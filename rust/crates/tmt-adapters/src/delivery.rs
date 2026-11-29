@@ -1007,6 +1007,27 @@ fn pane_evidence(
 /// preference only chooses among sessions that never opted in. Evidence that is
 /// ambiguous or cannot be read is terminal, and so is a channel directory that
 /// cannot be discovered: that is unknown, not proof that nothing is enrolled.
+/// Whether `identity`'s current binding has no enrolled channel, so a Digest reaches it as a
+/// typed paste that its provider submits as a prompt. Unverifiable reads as enrolled (#6985).
+pub(crate) fn pastes_as_prompt(
+    storage: &mut Storage,
+    identity: &str,
+) -> Result<bool, StorageError> {
+    let Some(binding) = current(storage, identity)?.and_then(|entry| entry.binding) else {
+        return Ok(false);
+    };
+    let Some(directory) = crate::config::ConfigPaths::discover()
+        .ok()
+        .map(|paths| paths.channel_directory())
+    else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        RuntimeRegistry::first_party().enrolled_harness(&directory, &binding.id),
+        Ok(None)
+    ))
+}
+
 fn route_harness(
     registry: &RuntimeRegistry,
     directory: Option<&Path>,

@@ -138,20 +138,40 @@ fn a_qualified_launch_releases_input_without_overwriting_later_activity() {
         assert_eq!(flush()["state"], "delivered", "{provider}");
         let typed = fixture.requests("prompted");
         assert_eq!(typed.len(), 1);
-        let text = typed[0]["text"].as_str().unwrap();
-        assert!(text.contains("startup-brief"));
-        assert!(text.contains(held["requestId"].as_str().unwrap()));
+        let text = typed[0]["text"].as_str().unwrap().to_owned();
+        // Claude's own prompt hook hands the checklist over, so only its wake line is typed;
+        // it is submitted below as that turn's prompt (#6985).
+        if provider == "claude" {
+            assert!(
+                text.starts_with("▚ TMT Digest · 1 item waiting · "),
+                "{text}"
+            );
+            assert!(!text.contains("startup-brief"), "{text}");
+        } else {
+            assert!(text.contains("startup-brief"));
+            assert!(text.contains(held["requestId"].as_str().unwrap()));
+        }
         let idle = activity();
         startup_hook(&mut peer, start.clone());
         assert_eq!(activity(), idle, "duplicate start cannot renew readiness");
         assert_eq!(flush()["state"], "nothing_due");
         assert_eq!(fixture.requests("prompted").len(), 1);
-        let turn = if provider == "claude" {
-            serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":"11111111-1111-4111-8111-111111111111","prompt":"first input"})
+        if provider == "claude" {
+            let turn = serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":"11111111-1111-4111-8111-111111111111","prompt":text});
+            let submitted = peer.hook_command(turn, &[]);
+            assert!(submitted.2.is_empty(), "{submitted:?}");
+            let context: Value = serde_json::from_str(&submitted.1).unwrap();
+            let context = context["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap();
+            assert!(context.contains("startup-brief"), "{context}");
+            assert!(context.contains(held["requestId"].as_str().unwrap()));
         } else {
-            serde_json::json!({"event":"before_agent_start","session_id":"11111111-1111-4111-8111-111111111111"})
-        };
-        startup_hook(&mut peer, turn);
+            startup_hook(
+                &mut peer,
+                serde_json::json!({"event":"before_agent_start","session_id":"11111111-1111-4111-8111-111111111111"}),
+            );
+        }
         let working = activity();
         assert_eq!(working["state"], "working");
         startup_hook(&mut peer, start.clone());

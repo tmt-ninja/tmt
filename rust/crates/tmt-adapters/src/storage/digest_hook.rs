@@ -23,6 +23,31 @@ impl Storage {
         super::requests::digest_held_wakes(self.connection()?, identity, now)
     }
 
+    /// This identity's own idle checklist `id`, delivered and unconfirmed, for its prompt
+    /// hook to hand over; `None` for anything else (#6985).
+    pub fn digest_prompt_handoff(
+        &mut self,
+        identity: &str,
+        id: &str,
+    ) -> Result<Option<DigestChecklist>, StorageError> {
+        if !super::requests::digest_prompt_handoff_open(self.connection()?, identity, id)? {
+            return Ok(None);
+        }
+        tmt_core::request::RequestRepository::with_request_observation(self, |records| {
+            records.digest_checklist(id)
+        })
+    }
+
+    /// Confirms a checklist its prompt hook handed over; `false` once it was no longer open.
+    pub fn confirm_digest_prompt_handoff(
+        &mut self,
+        identity: &str,
+        id: &str,
+        now: u64,
+    ) -> Result<bool, StorageError> {
+        super::requests::confirm_digest_prompt_handoff(self.connection()?, identity, id, now)
+    }
+
     pub fn claim_digest_for_launch(
         &mut self,
         expected: &IdentityContextSnapshot,
