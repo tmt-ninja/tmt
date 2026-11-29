@@ -124,12 +124,15 @@ func storeFinal(r records, attempt core.RequestAttempt, body string, now uint64)
 		}
 		return core.FinalResponse{}, requestState()
 	}
+	if err := recordExchangeFlow(r, attempt.Recipient, attempt.Originator.IdentityID, flowReply, final.BodyBytes, now); err != nil {
+		return core.FinalResponse{}, err
+	}
 	if attempt.Originator.IdentityID != nil {
 		if err := raiseAttention(r, attempt.RequestID, *attempt.Originator.IdentityID, false); err != nil {
 			return core.FinalResponse{}, err
 		}
 	}
-	// NOT PORTED (#6938, GO1-11): reply callbacks, provider capture, and flow accounting.
+	// NOT PORTED (#6938, GO1-11): reply callbacks and provider capture.
 	return final, nil
 }
 
@@ -142,13 +145,13 @@ func (s *RequestService) ResultByPrefix(ctx context.Context, input string) (core
 	return s.selectResult(ctx, core.RequestID(input), true)
 }
 
-func (s *RequestService) selectResult(ctx context.Context, id core.RequestID, prefix bool) (core.RequestID, core.ResponseLookup, error) {
+func (s *RequestService) selectResult(ctx context.Context, id core.RequestID, explicit bool) (core.RequestID, core.ResponseLookup, error) {
 	if id == "" {
 		return "", core.ResponseLookup{}, requestFailure("RESPONSE_INPUT_INVALID", "Response input is invalid.", 1)
 	}
 	var result core.ResponseLookup
-	err := s.transact(ctx, true, func(r records, now uint64) error {
-		if prefix {
+	err := s.transact(ctx, !explicit, func(r records, now uint64) error {
+		if explicit {
 			selected, err := selectResultID(r, id, now)
 			if err != nil {
 				return err
@@ -157,7 +160,17 @@ func (s *RequestService) selectResult(ctx context.Context, id core.RequestID, pr
 		}
 		var err error
 		result, err = lookupResponse(r, id, now)
-		return err
+		if err != nil || !explicit || result.Status != core.ResponseAvailable {
+			return err
+		}
+		attempt, err := r.Requests().FindByID(id)
+		if err != nil {
+			return err
+		}
+		if attempt == nil {
+			return recordExchangeFlow(r, nil, nil, flowResult, 0, now)
+		}
+		return recordExchangeFlow(r, attempt.Recipient, attempt.Originator.IdentityID, flowResult, 0, now)
 	})
 	if err != nil {
 		return "", core.ResponseLookup{}, err

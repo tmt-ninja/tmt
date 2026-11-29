@@ -59,6 +59,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     uses a populated private fixture with 513 identities and 1,024 historical
     batches for comparison against native prepare and ingest. Stop composition
     and the remaining capture/accounting producers are in progress.
+  - Native `storage/requests/service_tests/flow.rs` exact UTF-8 sizes,
+    first-final cardinality, explicit retrieval, newly covered ack revisions
+    and rollback map to `TestRequestFlowCountsExactUTF8FirstReplyAndExplicitResults`,
+    `TestRequestFlowAcknowledgesOnlyNewRetainedRevisions` and
+    `TestRequestFlowFailureRollsBackPreparationAndFinal`. Flow now records
+    body-free aggregates from prepare, final, result and acknowledgement.
+    Reporting remains open with CLI-21. Physical retention stays under GO1-05.
 - [x] GO1-12: Partial usage totals for unmeasured wake turns.
   - Native `consumption_history/passthrough_tests.rs::wake_ended_boundary_fences_newer_turns_and_closes_unreadable_or_unconsented_stops_unmeasured`
     maps the older-boundary refusal and unmeasured Stop to
@@ -191,7 +198,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Native `storage/orchestration/sending.rs` dispatch admission maps to
     `TestRoomDispatchUsesNativeRouteGrantsAndTalkLimit` for allowed grants,
     route refusals, limited pairs, and their same-transaction journal evidence.
-    Native flow events remain tracked under GO1-11. Physical cleanup remains
+    Native flow reporting remains tracked under GO1-11. Physical cleanup remains
     pending under GO1-05. The unchanged native Room CLI case
     also needs the Room CLI and room-scoped X listen.
 

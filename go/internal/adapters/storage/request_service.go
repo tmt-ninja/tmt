@@ -123,6 +123,9 @@ func prepareRequestRows(r records, in core.PrepareRequest, attempt core.RequestA
 	if err := r.Requests().Insert(attempt, in.Message); err != nil {
 		return core.PreparedRequest{}, false, err
 	}
+	if err := recordExchangeFlow(r, attempt.Originator.IdentityID, attempt.Recipient, flowTalk, uint64(len(in.Message)), now); err != nil {
+		return core.PreparedRequest{}, false, err
+	}
 	if in.DeliveryPolicy != nil {
 		if err := insertRequestDeliveryPolicy(r, in.RequestID, *in.DeliveryPolicy); err != nil {
 			return core.PreparedRequest{}, false, err

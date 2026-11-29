@@ -14,16 +14,16 @@ var _ ports.RequestService = (*RequestService)(nil)
 var _ ports.IncomingXObserver = (*RequestService)(nil)
 
 type attentionScope struct {
-	owner, revision, acknowledged, counters string
+	owner, peer, revision, acknowledged, counters string
 }
 
 var outgoingAttention = attentionScope{
-	owner: "originator_identity_id", revision: "attention_revision",
+	owner: "originator_identity_id", peer: "recipient_identity_id", revision: "attention_revision",
 	acknowledged: "attention_acknowledged_revision", counters: "request_attention_identities",
 }
 
 var incomingAttention = attentionScope{
-	owner: "recipient_identity_id", revision: "recipient_attention_revision",
+	owner: "recipient_identity_id", peer: "originator_identity_id", revision: "recipient_attention_revision",
 	acknowledged: "recipient_attention_acknowledged_revision", counters: "request_recipient_attention_identities",
 }
 
@@ -46,14 +46,17 @@ type attentionKey struct {
 }
 
 func (a attentionScope) selectSQL(index string) string {
-	query := fmt.Sprintf(`SELECT a.request_id, a.%[1]s, MAX(a.%[2]s, c.acknowledged_through) >= a.%[1]s
+	return fmt.Sprintf(`SELECT a.request_id, a.%[1]s, MAX(a.%[2]s, c.acknowledged_through) >= a.%[1]s
 		FROM request_attempts a %[5]s JOIN %[3]s c ON c.identity_id = a.%[4]s
-		WHERE a.%[4]s = ?1 AND a.%[1]s > 0 AND a.retention_expires_at_ms > ?2`,
-		a.revision, a.acknowledged, a.counters, a.owner, index)
+		WHERE a.%[4]s = ?1 AND a.%[1]s > 0 AND a.retention_expires_at_ms > ?2 %[6]s`,
+		a.revision, a.acknowledged, a.counters, a.owner, index, a.eligibilitySQL())
+}
+
+func (a attentionScope) eligibilitySQL() string {
 	if a == incomingAttention {
-		query += " AND a.route_kind = 'inbox' AND a.status = 'queued'"
+		return "AND a.route_kind = 'inbox' AND a.status = 'queued'"
 	}
-	return query
+	return ""
 }
 
 func validIncomingRoom(room *core.RoomID) bool {
@@ -346,6 +349,20 @@ func (s *RequestService) AckX(ctx context.Context, identity core.IdentityID, dir
 		if count != 1 {
 			return requestState()
 		}
+		attempt, err := r.Requests().FindByID(id)
+		if err != nil {
+			return err
+		}
+		if attempt == nil {
+			return requestState()
+		}
+		other := attempt.Recipient
+		if attempt.Originator.IdentityID == nil || *attempt.Originator.IdentityID != identity {
+			other = attempt.Originator.IdentityID
+		}
+		if err := recordExchangeFlow(r, &identity, other, flowAck, 0, now); err != nil {
+			return err
+		}
 		result.Changed = true
 		return nil
 	})
@@ -361,14 +378,25 @@ func (s *RequestService) AckAllX(ctx context.Context, identity core.IdentityID, 
 		return 0, requestFailure("X_INPUT_INVALID", "Identifiers must be non-empty.", 1)
 	}
 	var through uint64
-	err := s.transact(ctx, false, func(r records, _ uint64) error {
-		query := "UPDATE " + scope.counters + " SET acknowledged_through = latest_revision WHERE identity_id = ? RETURNING latest_revision"
-		// The cursor update is a mutation, even though RETURNING reads its result.
-		err := r.one(query, identity).Scan(&through)
+	err := s.transact(ctx, false, func(r records, now uint64) error {
+		err := r.one("SELECT latest_revision FROM "+scope.counters+" WHERE identity_id=?", identity).Scan(&through)
 		if isNoRows(err) {
 			return nil
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if err := recordAckAllFlow(r, scope, identity, through, now); err != nil {
+			return err
+		}
+		changed, err := affectedOne(r.exec("UPDATE "+scope.counters+" SET acknowledged_through=? WHERE identity_id=?", through, identity))
+		if err != nil {
+			return err
+		}
+		if !changed {
+			return requestState()
+		}
+		return nil
 	})
 	return through, err
 }

@@ -62,7 +62,7 @@ func TestPrepareNilPolicyPreservesLegacyRows(t *testing.T) {
 	if !reflect.DeepEqual(got, expected) {
 		t.Fatalf("prepared result changed: %+v", got)
 	}
-	// Reconstruct the existing nil-policy transaction from its row operations.
+	// Reconstruct the nil-policy transaction and the exact native flow row.
 	if err := legacy.transact(ctx, false, func(r records) error {
 		attempt, err := prepareAttempt(in, 10000)
 		if err != nil {
@@ -74,13 +74,18 @@ func TestPrepareNilPolicyPreservesLegacyRows(t *testing.T) {
 		if err := r.Requests().Insert(attempt, in.Message); err != nil {
 			return err
 		}
+		if _, err := r.exec(`INSERT INTO exchange_flow
+			(sender_identity_id, recipient_identity_id, kind, bucket_start_ms, count, bytes)
+			VALUES (?, ?, 'talk', 0, 1, ?)`, *in.Originator.IdentityID, *in.Recipient, len(in.Message)); err != nil {
+			return err
+		}
 		return raiseAttention(r, in.RequestID, *in.Originator.IdentityID, false)
 	}); err != nil {
 		t.Fatal(err)
 	}
 
 	for _, table := range []string{"request_attempts", "request_attention_identities", "request_recipient_attention_identities",
-		"request_delivery_policies", "focus_items", "orchestration_pending_wakes", "change_cursor"} {
+		"request_delivery_policies", "focus_items", "orchestration_pending_wakes", "change_cursor", "exchange_flow"} {
 		wanted := snapshotRequestTestTable(t, legacy.db, table)
 		actual := snapshotRequestTestTable(t, modern.db, table)
 		if !reflect.DeepEqual(actual, wanted) {
