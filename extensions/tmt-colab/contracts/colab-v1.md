@@ -892,8 +892,11 @@ exact parent CSP, including guidance served without an app build:
 default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'
 ```
 
-The trusted parent uses page-scoped blob URLs for validated full-size block rasters. It revokes
-those URLs when the descriptor or access changes or the page closes.
+The trusted parent displays validated full-size block rasters. It probes the document's image
+policy once after an authorized raster read. With blob image support it uses page-scoped object
+URLs and revokes them when the descriptor or access changes or the page closes. An older shell
+that blocks blob images uses validated data URL copies and drops them from the page cache at the
+same lifecycle boundaries.
 
 The exact owner-only `/renderer.html` route uses its own response policy instead
 of the app policy, whether served from the embedded table or `--app-dir`:

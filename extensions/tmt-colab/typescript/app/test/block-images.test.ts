@@ -119,7 +119,11 @@ it('queues beyond the parallel bound and lets visible images through before dist
         reads.push({ file, finish: () => resolve(raster.slice()) }),
       ),
   );
-  const session = new BlockImageSession({ open } as unknown as AttachmentBinding, undefined);
+  const session = new BlockImageSession(
+    { open } as unknown as AttachmentBinding,
+    undefined,
+    async () => true,
+  );
   try {
     files.forEach((file, i) => session.watch(file, { priority: () => 10 - i, changed() {} }));
     for (let i = 0; i < 11; i++) {
@@ -148,7 +152,7 @@ it('retries only the transient image and revokes cached originals on access loss
     .mockRejectedValueOnce(new AttachmentReadError('changed'))
     .mockImplementation(async () => raster.slice());
   const binding = { open, scope: () => scope } as unknown as AttachmentBinding;
-  const session = new BlockImageSession(binding, scope);
+  const session = new BlockImageSession(binding, scope, async () => true);
   const changed = vi.fn();
   const watch = (value: attachment.AttachmentDescriptor) =>
     session.watch(value, { priority: () => 0, changed });
@@ -175,7 +179,7 @@ it('retries only the transient image and revokes cached originals on access loss
     expect(session.result(file)).toBeUndefined();
     session.close();
     await expect(fetch(result.url)).rejects.toThrow();
-    const replacement = new BlockImageSession(binding, scope);
+    const replacement = new BlockImageSession(binding, scope, async () => true);
     try {
       expect(replacement.result(file)).toBeUndefined();
     } finally {
@@ -184,5 +188,76 @@ it('retries only the transient image and revokes cached originals on access loss
   } finally {
     session.close();
     vi.useRealTimers();
+  }
+});
+
+it('keeps an authorized full raster in the session cache when the shell blocks blob images', async () => {
+  let bytes: Uint8Array | undefined;
+  const open = vi.fn(async () => (bytes = raster.slice()));
+  const blobImages = vi.fn(async () => {
+    expect(open).toHaveBeenCalledOnce();
+    return false;
+  });
+  let encoded: Blob | undefined;
+  const dataUrl = `data:image/png;base64,${Buffer.from(raster).toString('base64')}`;
+  vi.stubGlobal(
+    'FileReader',
+    class {
+      result = dataUrl;
+      onload?: () => void;
+      readAsDataURL(blob: Blob) {
+        encoded = blob;
+        this.onload?.();
+      }
+    },
+  );
+  let scope = 'authorized';
+  const binding = { open, scope: () => scope } as unknown as AttachmentBinding;
+  const session = new BlockImageSession(binding, scope, blobImages);
+  const file = descriptor(1);
+  try {
+    expect(blobImages).not.toHaveBeenCalled();
+    const reading = new Promise<void>((resolve) =>
+      session.watch(file, { priority: () => 0, changed: resolve }),
+    );
+    await reading;
+    expect(session.result(file)).toEqual({ url: dataUrl });
+    expect(new Uint8Array(await encoded!.arrayBuffer())).toEqual(raster);
+    expect(bytes?.every((byte) => byte === 0)).toBe(true);
+    session.sync([{ ...file }, descriptor(2)]);
+    expect(session.result(file)).toEqual({ url: dataUrl });
+    expect(open).toHaveBeenCalledOnce();
+
+    scope = 'blocked';
+    expect(session.result(file)).toBeUndefined();
+  } finally {
+    session.close();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('does not mint a raster URL if access ends while the policy probe is pending', async () => {
+  let allow!: (supported: boolean) => void;
+  const support = new Promise<boolean>((resolve) => {
+    allow = resolve;
+  });
+  const probe = vi.fn(() => support);
+  const plaintext = raster.slice();
+  const open = vi.fn(async () => plaintext);
+  const url = vi.spyOn(URL, 'createObjectURL');
+  const publish = vi.fn();
+  const session = new BlockImageSession({ open } as unknown as AttachmentBinding, undefined, probe);
+  try {
+    session.watch(descriptor(1), { priority: () => 0, changed: publish });
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce());
+    session.close();
+    allow(true);
+    await vi.waitFor(() => expect(plaintext.every((byte) => byte === 0)).toBe(true));
+    expect(url).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+    expect(session.result(descriptor(1))).toBeUndefined();
+  } finally {
+    session.close();
+    url.mockRestore();
   }
 });

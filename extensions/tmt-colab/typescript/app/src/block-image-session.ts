@@ -1,6 +1,7 @@
 import type { attachment } from '@tmt/colab-client';
 import type { AttachmentBinding } from './attachment-service.js';
 import { previewType, RASTER_TYPES } from './attachment-file.js';
+import { rasterDataUrl, supportsRasterBlob } from './attachment-raster.js';
 import { readFailure } from './attachments.js';
 import { IMAGE_BYTES, IMAGE_REFERENCES, type ImageDisplay } from './document-images.js';
 
@@ -35,6 +36,7 @@ export class BlockImageSession {
   constructor(
     private readonly binding: AttachmentBinding,
     private readonly scope: string | undefined,
+    private readonly blobImages = supportsRasterBlob,
   ) {}
 
   matches(binding: AttachmentBinding | undefined, scope: string | undefined): boolean {
@@ -61,7 +63,8 @@ export class BlockImageSession {
 
   private drop(entry: Entry): void {
     clearTimeout(entry.backoff);
-    if (entry.result && 'url' in entry.result) URL.revokeObjectURL(entry.result.url);
+    if (entry.result && 'url' in entry.result && entry.result.url.startsWith('blob:'))
+      URL.revokeObjectURL(entry.result.url);
     this.entries.delete(entry.descriptor.attachmentId);
     this.bytes -= entry.chargedBytes;
   }
@@ -157,7 +160,14 @@ export class BlockImageSession {
       if (!type) {
         entry.result = { reason: 'unsupported' };
       } else {
-        entry.result = { url: URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type })) };
+        const blobImages = await this.blobImages();
+        if (!this.current(entry)) return;
+        if (blobImages) {
+          entry.result = { url: URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type })) };
+        } else {
+          const url = await rasterDataUrl(type, bytes);
+          if (this.current(entry)) entry.result = { url };
+        }
       }
     } catch (error) {
       if (!this.current(entry)) return;

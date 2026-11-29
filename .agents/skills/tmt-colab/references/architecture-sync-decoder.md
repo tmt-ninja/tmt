@@ -351,6 +351,7 @@ Hosted owns the serialized own-record sender, never Firebase or content writes.
 - `block-image-session.ts` owns a trusted block page's raster queue. The Live attachment gate
   starts it after the first verified view. It keeps bounded full-size blob copies by attachment ID
   and descriptor identity, and revokes them on descriptor replacement, scope loss or page teardown.
+  A one-time parent policy probe selects validated data URL copies on older Remote shells.
   No object URL crosses the renderer port or enters page state.
 
 - The fold runs in a dedicated Worker, with bounds on state and projection; the parent checks every projection and terminates the Worker on failure or

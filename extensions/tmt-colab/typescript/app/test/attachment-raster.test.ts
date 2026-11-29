@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vite-plus/test';
-import { rasterDataUrl } from '../src/attachment-raster.js';
+import { rasterDataUrl, supportsRasterBlob } from '../src/attachment-raster.js';
 const PNG = Uint8Array.from(
   Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
@@ -52,3 +52,29 @@ it('makes a matching raster URL without changing the caller-owned plaintext', as
     vi.unstubAllGlobals();
   }
 });
+
+it.each([true, false])(
+  'probes once per document and revokes the probe URL (allowed=%s)',
+  async (allowed) => {
+    let url = '';
+    const decode = vi.fn(async () => {
+      expect(new Uint8Array(await (await fetch(url)).arrayBuffer())).toEqual(PNG);
+      if (!allowed) throw new Error('Blocked by image policy');
+    });
+    const parent = {
+      createElement: () => ({
+        set src(value: string) {
+          url = value;
+        },
+        decode,
+      }),
+    } as unknown as Document;
+    const support = supportsRasterBlob(parent);
+    expect(supportsRasterBlob(parent)).toBe(support);
+    expect(await support).toBe(allowed);
+    expect(await supportsRasterBlob(parent)).toBe(allowed);
+    expect(decode).toHaveBeenCalledOnce();
+    expect(url).toMatch(/^blob:/);
+    await expect(fetch(url)).rejects.toThrow();
+  },
+);
