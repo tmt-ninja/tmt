@@ -162,20 +162,26 @@ func lowercaseName(target string) string {
 }
 
 func IsPaneTarget(value string) bool {
-	return isPaneTargetText(TargetText(value))
+	return (HostTargets{}).IsPaneTarget(value)
 }
 
 // ValidateName checks a new name against the built-in target grammars and
 // applies the length limit. Existing identities may retain older names.
 func ValidateName(value string) (ValidatedName, error) {
-	return validateName(value, true)
+	return (HostTargets{}).ValidateName(value)
 }
 
 func ValidateExistingName(value string) (ValidatedName, error) {
-	return validateName(value, false)
+	return (HostTargets{}).validateName(value, false)
 }
 
-func validateName(value string, newName bool) (ValidatedName, error) {
+// ValidateName refuses new names when either their text or their lookup key
+// addresses a pane in this invocation.
+func (targets HostTargets) ValidateName(value string) (ValidatedName, error) {
+	return targets.validateName(value, true)
+}
+
+func (targets HostTargets) validateName(value string, newName bool) (ValidatedName, error) {
 	display := strings.TrimFunc(value, ecmascriptSpace)
 	if display == "" || !utf8.ValidString(display) || strings.ContainsFunc(display, func(r rune) bool {
 		return r < 0x20 || r == 0x7f
@@ -188,7 +194,7 @@ func validateName(value string, newName bool) (ValidatedName, error) {
 		return ValidatedName{}, ErrNamePaneTarget
 	}
 	if newName {
-		if isPaneTargetText(target) || IsPaneTarget(canonical) {
+		if targets.isPaneTargetText(target) || targets.IsPaneTarget(canonical) {
 			return ValidatedName{}, ErrNamePaneTarget
 		}
 		if utf8.RuneCountInString(target) > NameLimit {
@@ -198,11 +204,7 @@ func validateName(value string, newName bool) (ValidatedName, error) {
 	return ValidatedName{display: Name(display), canonical: canonical}, nil
 }
 
-// NOT PORTED (#6938, GO1-03): registered external host target grammars are out of scope for phase 1.
-func isPaneTargetText(value string) bool {
-	if isTmuxTarget(value) {
-		return true
-	}
+func isPTYPaneID(value string) bool {
 	suffix, ok := strings.CutPrefix(value, "pty_")
 	if !ok || len(suffix) == 0 || len(suffix) > 64 {
 		return false

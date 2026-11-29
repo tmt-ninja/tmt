@@ -50,17 +50,26 @@ func IsCanonicalIdentityID(value string) bool {
 // ResolveIdentity prefers an active ID over a name with the same spelling.
 // An unknown UUID may still be a name.
 func ResolveIdentity(records IdentityReader, selector string) (*Identity, error) {
+	return (HostTargets{}).ResolveIdentity(records, selector)
+}
+
+// ResolveIdentity prefers the active UUID, then uses this invocation's naming rules.
+func (targets HostTargets) ResolveIdentity(records IdentityReader, selector string) (*Identity, error) {
 	if IsCanonicalIdentityID(selector) {
 		identity, err := records.FindByID(IdentityID(selector))
 		if err != nil || identity != nil {
 			return identity, err
 		}
 	}
-	return FindIdentityByName(records, selector)
+	return targets.FindIdentityByName(records, selector)
 }
 
 func FindIdentityByName(records IdentityReader, name string) (*Identity, error) {
-	validated, refusal := ValidateName(name)
+	return (HostTargets{}).FindIdentityByName(records, name)
+}
+
+func (targets HostTargets) FindIdentityByName(records IdentityReader, name string) (*Identity, error) {
+	validated, refusal := targets.ValidateName(name)
 	if refusal == nil {
 		return records.FindByCanonicalName(validated.CanonicalName())
 	}
@@ -78,7 +87,12 @@ func FindIdentityByName(records IdentityReader, name string) (*Identity, error) 
 // AddressesPane lets an existing identity keep a name subsequently reserved
 // by a host. tmux targets have always been reserved.
 func AddressesPane(records IdentityReader, selector string) (bool, error) {
-	if !IsPaneTarget(selector) {
+	return (HostTargets{}).AddressesPane(records, selector)
+}
+
+// AddressesPane preserves existing names even after a host reserves their syntax.
+func (targets HostTargets) AddressesPane(records IdentityReader, selector string) (bool, error) {
+	if !targets.IsPaneTarget(selector) {
 		return false, nil
 	}
 	name, err := ValidateExistingName(selector)

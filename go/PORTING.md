@@ -20,6 +20,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [x] GO1-01: Match native NFKC on long combining runs and preserve literal joiners.
 - [x] GO1-02: Match native final-sigma context across unbounded case-ignorable runs. Both name-folding fixes use Rust-derived fixtures and leave stored names and keys untouched.
 - [ ] GO1-03: Registered external host target grammars.
+  - Core has an invocation-local set of already-admitted target grammars.
+    Native `tmt-core/tests/external_hosts.rs` maps to
+    `TestExternalHostTargetsPreserveOrderConflictsAndLimit` and
+    `TestExternalHostTargetsReserveOnlyNewNames` for declaration order,
+    conflicts, the 16-host cap, case-sensitive targets and legacy name precedence.
+    CLI-42 still needs to pass the verified grammar set into name and target selection.
 - [ ] GO1-04: Remote request routes and response reads.
 - [ ] GO1-05: Native Digest, flow, capture and decision retention with incremental page reclaim.
   - Native `storage/requests/service_tests/attention.rs::metadata_expiry_hides_show_and_ack_at_deadline_equality`
