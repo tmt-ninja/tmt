@@ -770,6 +770,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   locator. The finite worker composition is tracked separately in GO1-43.
 - [x] GO2-18: Native Digest Stop summary election. After a full item fits, the existing exact-launch writer tries the incoming count-only summary and then the full checklist in one transaction (`storage/digest_hook.rs::claim_digest_for_launch` → `TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull`). The fitted gate remains `TestClaimMeasuresThreadRootAndRefusesOversizeFirstItemForStop`. Private Claude, embedded Codex and shared Codex Stop tests passed on the integrated writer.
 
+- CLI-02 pane-input parity: `delivery.PaneInputText` shares native
+  `driver.rs::pane_input_text` across host callers. `TestPaneInputText`
+  maps the ASCII bang, nested bracketed-paste marker and untouched
+  escape cases. Tmux uses the conversion internally. CLI-02 can
+  apply the helper for PTY and external pane transports.
+
 - [ ] #7001 Digest follow-up. Handoff: schema 101, held-wake reader and cron sender projection are shared. Apply the approved API flush preflight before readiness, then coordinate native shared checklist closing guidance and short queued wakes with their owners.
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 

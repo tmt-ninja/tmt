@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -12,6 +13,14 @@ import (
 
 // ErrChannelEvidence identifies a channel fence refusal without requiring callers to expose record paths.
 var ErrChannelEvidence = errors.New("pane channel evidence prevents paste")
+
+var paneInput = strings.NewReplacer("\x1b[200~", "␛[200~", "\x1b[201~", "␛[201~", "!", "！")
+
+// PaneInputText makes paste delimiters visible and disables the ASCII bang
+// shortcut in pane input. Callers retain the original request text.
+func PaneInputText(text string) string {
+	return paneInput.Replace(text)
+}
 
 // PasteHost supplies the exact tmux probe and the terminal transport.
 type PasteHost interface {

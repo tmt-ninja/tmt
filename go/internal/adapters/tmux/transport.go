@@ -11,13 +11,12 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 const sendMaxBytes = 64 * 1024
-
-var paneInput = strings.NewReplacer("\x1b[200~", "␛[200~", "\x1b[201~", "␛[201~", "!", "！")
 
 // Deliver sends a bracketed paste and then the submit plan. Once paste starts,
 // every failure is uncertain, including a canceled pause before a submit key.
@@ -42,7 +41,7 @@ func (c Client) Deliver(ctx context.Context, pane ports.PaneRef, in ports.Delive
 		}
 	}
 
-	text := paneInput.Replace(in.Text)
+	text := delivery.PaneInputText(in.Text)
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
@@ -77,7 +76,7 @@ func (c Client) Deliver(ctx context.Context, pane ports.PaneRef, in ports.Delive
 		} else if step.Key != "" {
 			args = append(args, "--", step.Key)
 		} else {
-			args = append(args, "-l", "--", tmuxArg(paneInput.Replace(step.Literal)))
+			args = append(args, "-l", "--", tmuxArg(delivery.PaneInputText(step.Literal)))
 		}
 		if _, err := c.run(ctx, pane.Server, sendMaxBytes, nil, args...); err != nil {
 			return ports.DeliveryUncertain, err

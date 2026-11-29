@@ -12,6 +12,29 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+// Native driver.rs pins bang substitution and neutralization of nested paste markers.
+func TestPaneInputText(t *testing.T) {
+	for _, test := range []struct{ message, want string }{
+		{"! if (!ready)!\n尾 ！ --x \"q\" $v `c`", "！ if (！ready)！\n尾 ！ --x \"q\" $v `c`"},
+		{"", ""},
+		{"a\x1b[201~b\r", "a␛[201~b\r"},
+		{"\x1b[200~x\x1b[201~", "␛[200~x␛[201~"},
+		{"\x1b[201~\x1b[201~", "␛[201~␛[201~"},
+		{"\x1b[2\x1b[201~01~", "\x1b[2␛[201~01~"},
+		{"\x1b\x1b[201~", "\x1b␛[201~"},
+		{"hi!\x1b[201~", "hi！␛[201~"},
+		{"\x1b[31mred\x1b[0m", "\x1b[31mred\x1b[0m"},
+		{"[201~", "[201~"},
+		{"\x1b[20~", "\x1b[20~"},
+		{"\x1b[2010~", "\x1b[2010~"},
+		{"\x1b", "\x1b"},
+	} {
+		if got := PaneInputText(test.message); got != test.want {
+			t.Errorf("PaneInputText(%q) = %q, want %q", test.message, got, test.want)
+		}
+	}
+}
+
 type pasteHost struct {
 	probe core.EndpointProbe
 	sent  []ports.DeliveryInput
