@@ -645,7 +645,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `consumption.limits` and `drivers.models` requests succeeded on Rust
     and refused on Go. `skills.install` and `skills.remove` are also missing
     for the Ops playbook companion.
-  - **Terminal and command API.** Missing `pane.screen`, `terminal.stream`,
+  - **Terminal and command API.** `pane.screen` now reads the exact verified
+    live pane. Native `api/pane.rs` resource, UTF-8 cap and absent-binding
+    assertions map to `TestOpsPaneScreenMatchesContract` and
+    `TestOpsPaneScreenDistinguishesMissingIdentityAndNoPane`. Native
+    `tmux/transport.rs::screen_on` maps to
+    `TestVisibleScreenReadsAttributesWithoutHistoryAndRejectsPartial`;
+    the paired private tmux wire run matches live ANSI bytes and missing,
+    offline and changed-marker faults. Private PTY capture and scoped
+    external snapshots are pinned by
+    `TestReadMemberScreenRequiresExactPrivateBinding` and
+    `TestExternalPaneScreenUsesExactSnapshotAndNoHistory`.
+    Missing `terminal.stream`,
     `terminal.open`, `terminal.list`, `terminal.close`, `terminal.resume`,
     `terminal.relaunch`, `terminal.run`, `terminal.saved.list`,
     `terminal.saved.get`, `terminal.saved.move`, `terminal.saved.remove`,
