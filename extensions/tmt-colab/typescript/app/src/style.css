@@ -2398,6 +2398,18 @@ p.question-history,
   border-radius: var(--tmt-ui-radius-pill);
   background: transparent;
 }
+.page-tidy-action {
+  display: contents;
+}
+.page-tidy-action .tmt-ui-icon-action-tooltip-label {
+  white-space: pre-line;
+  color: var(--tmt-ui-surface-paper);
+  background: var(--tmt-ui-color-text);
+  border-color: transparent;
+}
+.page-tidy-action .tmt-ui-icon-action-tooltip-label::first-line {
+  font-weight: 600;
+}
 .dock-count {
   display: inline-flex;
   align-items: center;

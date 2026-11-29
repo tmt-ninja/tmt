@@ -13,6 +13,7 @@ import {
   freePort,
   openChat,
   openPage,
+  run,
   sendChat,
   askEntry,
 } from './harness/ask.js';
@@ -294,5 +295,105 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(
       3,
     );
+  });
+});
+
+test('one trusted Tidy checklists click sends the fixed Chat message to the page creator', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const creator = await world.startAgent('board-agent', { gated: true });
+    const other = await world.startAgent('other-agent', { gated: true });
+    const browser = await pairBrowser(world, 'checklist-editor', { talk: true });
+    const created = JSON.parse(
+      run(
+        world,
+        world.binaries.colab,
+        ['page', 'create', '--structured', '--title', 'Checklist board', '--no-open', '--json'],
+        '',
+        creator.pane,
+      ),
+    );
+    run(world, world.binaries.colab, [
+      'block',
+      'insert',
+      created.pageId,
+      '--type',
+      'heading',
+      '--props',
+      '{"level":2}',
+      '--text',
+      'Review release notes',
+      '--json',
+    ]);
+    const page = await openPage(door, browser, created);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(
+      page.locator('.structured-page-stage').getByText('Review release notes'),
+    ).toBeVisible();
+    await openChat(page);
+    const panel = page.getByTestId('chat-panel');
+    const input = panel.getByRole('combobox', { name: 'Message' });
+    const draft = 'A different unsent draft.';
+    await input.fill(draft);
+    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+
+    const tidy = page.getByRole('button', {
+      name: '整理待辦',
+      exact: true,
+    });
+    await expect(tidy).toBeVisible();
+    await expect(tidy).toBeEnabled();
+    await tidy.dispatchEvent('click');
+    await expect(panel).not.toBeVisible();
+    expect(creator.received()).toHaveLength(0);
+
+    const prompt =
+      '請照 Colab 原則整理這頁的 checklist：每個章節（標題）底下放它自己的待辦，不要散在別處；要問我的事用問答元件放在那個章節裡。保留每項待辦的文字、勾選、負責人和期限。';
+    const captureDirectory = process.env.COLAB_6996_CAPTURE_DIR;
+    await tidy.hover();
+    const help = page.locator('.page-tidy-action .tmt-ui-icon-action-tooltip-label');
+    await expect(help).toBeVisible();
+    await expect(help).toHaveText('整理待辦\n請這頁的 agent 照原則整理 checklist', {
+      useInnerText: true,
+    });
+    if (captureDirectory) {
+      fs.mkdirSync(captureDirectory, { recursive: true });
+      await page.screenshot({
+        path: path.join(captureDirectory, 'tidy-tooltip-1440.png'),
+        animations: 'disabled',
+      });
+    }
+    await tidy.click();
+    await expect(panel).toBeVisible();
+    await expect(input).toHaveText(draft);
+    await expect(panel.getByText(prompt, { exact: false })).toHaveCount(1);
+    await until(() => creator.received().length === 1, 'one checklist Chat request');
+    expect(creator.received()[0].message).toContain(prompt);
+    expect(other.received()).toHaveLength(0);
+    // The plain fixture agent has no activity telemetry. Chat labels its accepted, unreplied
+    // delivery "Delivered" and keeps it in the waiting state.
+    const waiting = panel.locator(
+      '[data-testid="ask-state"][data-state="accepted"] .ask-state[data-tone="waiting"]',
+    );
+    await expect(waiting).toContainText('Delivered');
+
+    if (captureDirectory) {
+      await page.screenshot({
+        path: path.join(captureDirectory, 'tidy-sent-1440.png'),
+        animations: 'disabled',
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(waiting).toBeVisible();
+      await page.screenshot({
+        path: path.join(captureDirectory, 'tidy-sent-390.png'),
+        animations: 'disabled',
+      });
+    }
+    await page.reload();
+    await openChat(page);
+    await expect(panel.getByText(prompt, { exact: false })).toHaveCount(1);
+    await expect(input).toHaveText(draft);
+    expect(creator.received()).toHaveLength(1);
+    expect(other.received()).toHaveLength(0);
   });
 });

@@ -410,6 +410,10 @@ export const text = {
   messageMentionRemove: (description: string) => `Remove mention: ${description}`,
   newMessages: 'New messages',
   selectionMode: 'Selection mode',
+  tidyChecklists: '整理待辦',
+  tidyChecklistsHelp: '請這頁的 agent 照原則整理 checklist',
+  tidyChecklistsPrompt:
+    '請照 Colab 原則整理這頁的 checklist：每個章節（標題）底下放它自己的待辦，不要散在別處；要問我的事用問答元件放在那個章節裡。保留每項待辦的文字、勾選、負責人和期限。',
   selecting: 'Selecting',
   selectionModeHint: 'Click an element or select text to comment · Esc or C to stop',
   annotationTitle: 'Annotate',

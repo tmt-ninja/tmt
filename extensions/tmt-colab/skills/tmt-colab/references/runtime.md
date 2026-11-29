@@ -1,9 +1,7 @@
 # Page runtime
 
-For a page that must react to the reader (filter, sort, toggle, update a table), ask for React
-instead of hand-writing DOM scripts. Colab loads React 19, htm and a curated Lucide icon set into the
-page before its own script, with no network and no build step. Tailwind needs no marker: every page
-has it ([page-style](page-style.md#tailwind-utilities), `tmt colab skill page-style`).
+Use React for interactive HTML. Colab loads React 19, htm and curated Lucide icons with no network
+or build step. For utilities, see [page style](page-style.md#tailwind-utilities).
 
 ## Ask for React
 
@@ -27,42 +25,14 @@ so components are tagged templates, and `{...}` values are escaped like React te
 <div id="app"></div>
 <script>
   const { React, createRoot, html, icons } = tmt;
-  const { useState } = React;
-  const stateClass = {
-    working: 'text-working',
-    waiting: 'text-waiting',
-    blocked: 'text-blocked',
-  };
-  const rows = [
-    { name: 'Build', state: 'working' },
-    { name: 'Review', state: 'waiting' },
-    { name: 'Deploy', state: 'blocked' },
-  ];
+  const projects = ['Build', 'Review', 'Deploy'];
   function App() {
-    const [query, setQuery] = useState('');
-    const shown = rows.filter((row) => row.name.toLowerCase().includes(query.toLowerCase()));
+    const [query, setQuery] = React.useState('');
+    const matches = projects.filter((name) => name.toLowerCase().includes(query.toLowerCase()));
     return html`
-      <section class="flex flex-col gap-4 p-4">
-        <label class="flex items-center gap-2 border border-edge bg-sheet px-2 py-1">
-          <${icons.Search} aria-label="Search" />
-          <input
-            class="grow bg-transparent text-text outline-none"
-            placeholder="Filter"
-            value=${query}
-            onInput=${(event) => setQuery(event.target.value)}
-          />
-        </label>
-        <ul class="flex flex-col gap-2">
-          ${shown.map(
-            (row) => html`
-              <li key=${row.name} class="flex items-center gap-2 border-b border-rule pb-2">
-                <span class=${stateClass[row.state]}>◆</span>
-                <span class="grow">${row.name}</span>
-                <span class="text-secondary">${row.state}</span>
-              </li>
-            `
-          )}
-        </ul>
+      <section class="flex flex-col gap-4">
+        <label><${icons.Search} /> Filter <input value=${query} onInput=${(e) => setQuery(e.target.value)} /></label>
+        <ul>${matches.map((name) => html`<li key=${name}>${name}</li>`)}</ul>
       </section>
     `;
   }
@@ -92,11 +62,8 @@ page width, margin or block gap. Do not add a header, product mark or sticky bar
 
 ## Icons
 
-`icons` holds a curated Lucide set; list it with `Object.keys(tmt.icons)` where the page runs, and use a
-member as a component: `<${icons.Check} />`. Icons are 16 px, square-capped and `currentColor` by
-default, and decorative unless you give `aria-label` or `title`. An icon that is not listed is
-`undefined`: if you need one, use a text mark (`◆ ● ✓ ✗`) instead of drawing SVG paths by hand, and ask
-for it to be added.
+List icons with `Object.keys(tmt.icons)`. Use `<${icons.Check} />`; give it an accessible name
+when it carries meaning.
 
 ## Never
 

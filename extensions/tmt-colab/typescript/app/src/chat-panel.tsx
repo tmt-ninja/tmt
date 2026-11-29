@@ -4,7 +4,7 @@ import { Fragment, useMemo, type ReactNode } from 'react';
 import { ConversationWindow } from './components/conversation-window.js';
 import { conversationRecordKey } from './conversation-record-key.js';
 import { text } from './strings.js';
-import { AnnotationInput } from './annotation-input.js';
+import { AnnotationInput, type QuickChatSend } from './annotation-input.js';
 import { AskPanel, type AskBinding, type PageAsk } from './ask-panel.js';
 import type {
   ComposerActivation,
@@ -33,6 +33,7 @@ export function ChatPanel({
   observationUnavailable,
   initialEdit,
   activation,
+  quickChatSend,
   onDraft,
   onBusy,
   onUnsent,
@@ -56,6 +57,7 @@ export function ChatPanel({
   /** A draft kept for this composer; read once when it mounts. */
   initialEdit?: ComposerEdit;
   activation?: ComposerActivation;
+  quickChatSend?: QuickChatSend;
   onDraft?(edit: ComposerEdit): void;
   onBusy?(busy: boolean): void;
   onUnsent?(unsent: boolean): void;
@@ -223,6 +225,7 @@ export function ChatPanel({
               creationRecipient={creationRecipient}
               initialEdit={initialEdit}
               activation={activation}
+              quickChatSend={quickChatSend}
               recovery={recovered}
               onDraft={(_value, edit) => onDraft?.(edit)}
               blocked={blocked || !!own?.deleted}
