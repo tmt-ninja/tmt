@@ -213,12 +213,25 @@ func TestReapedCodexSettlesExactLifecycleChanges(t *testing.T) {
 			StartRefusal: &refusal,
 		},
 	}
+	callbackTransition := func(kind core.CodexHookKind) func(*core.Binding) {
+		return func(binding *core.Binding) {
+			transition := string(kind)
+			binding.Session.LastTransition = &transition
+		}
+	}
 	for _, tc := range []struct {
 		name   string
 		change func(*core.Binding)
 		match  bool
 	}{
 		{"session changed", func(b *core.Binding) { b.Session.StartRefusal = nil }, true},
+		{"cleared", callbackTransition(core.CodexHookCleared), true},
+		{"compacted", callbackTransition(core.CodexHookCompacted), true},
+		{"forked", callbackTransition(core.CodexHookForked), true},
+		{"forked by replacement", func(b *core.Binding) {
+			callbackTransition(core.CodexHookForked)(b)
+			b.Session.Runtime = &core.ProcessIncarnation{PID: launcherPID, StartIdentity: "replacement"}
+		}, false},
 		{"provider ended", func(b *core.Binding) {
 			b.Session.RuntimeState, b.Session.LastTransition = "unknown", &ended
 		}, true},

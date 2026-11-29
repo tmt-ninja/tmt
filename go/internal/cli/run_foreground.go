@@ -272,10 +272,16 @@ func settleForeground(ctx context.Context, store ports.Store, binding core.Bindi
 			if current != nil && current.Session.ProviderSessionID != nil && current.Session.LastTransition != nil {
 				observed := current.Session
 				transition := *observed.LastTransition
-				started := transition == "started" || transition == "resumed"
+				runningTransition := transition == "started" || transition == "resumed"
+				if codexLifecycle {
+					switch core.CodexHookKind(transition) {
+					case core.CodexHookCleared, core.CodexHookCompacted, core.CodexHookForked:
+						runningTransition = true
+					}
+				}
 				// SessionEnd leaves the exact provider process attached until Wait reaps it.
 				codexEnded := codexLifecycle && observed.RuntimeState == "unknown" && transition == "ended"
-				if started && observed.RuntimeState == "running" || codexEnded {
+				if runningTransition && observed.RuntimeState == "running" || codexEnded {
 					enriched := binding
 					enriched.Session.ProviderSessionID = observed.ProviderSessionID
 					enriched.Session.LastTransition = observed.LastTransition
