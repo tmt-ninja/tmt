@@ -30,6 +30,10 @@ type Root struct {
 	Dir      string // absolute data and config directory
 	Database string // Dir/tmt-go.db
 	Config   string // Dir/config.json
+	// TrialNative selects strict trial storage on the native root: exact
+	// native schema only, no migration, online backup before the first write.
+	// Resolve sets it from flavor.Trial; tests set it on private roots.
+	TrialNative bool
 }
 
 // ErrNativeRoot reports a root that overlaps the native installation.
@@ -54,7 +58,7 @@ func Resolve(env Env, userHome string) (Root, error) {
 	if err != nil {
 		return Root{}, fmt.Errorf("resolve %s: %w", EnvHome, err)
 	}
-	root := Root{Dir: abs, Database: filepath.Join(abs, DatabaseName), Config: filepath.Join(abs, "config.json")}
+	root := Root{Dir: abs, Database: filepath.Join(abs, DatabaseName), Config: filepath.Join(abs, "config.json"), TrialNative: flavor.Trial}
 	if err := Guard(root, env, userHome); err != nil {
 		return Root{}, err
 	}
