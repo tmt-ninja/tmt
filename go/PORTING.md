@@ -980,6 +980,11 @@ both runtimes after receiving sync was added.
   ahead of newest committed captures, matching `workspace.rs::builtin_member_folder`.
   Built-in revival awaits CLI-25 and independent post-start readiness evidence.
   Tmux agent and external-command revival remain open.
+- [x] Read-only `setup --status` shares the native setup record and maps
+  `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
+  Private native fixtures pin ordering, per-launch consent, exact on/off
+  hooks, allowance state, AGY settings links, and no writes or database.
+  Provider settings mutations remain gated pending explicit approval.
 - [ ] Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.

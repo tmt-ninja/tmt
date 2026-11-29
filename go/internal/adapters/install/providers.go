@@ -12,7 +12,8 @@ import (
 
 type guidanceProvider struct {
 	guidanceTarget
-	config []string
+	config   []string
+	settings string
 }
 
 // InstallProviderGuidance uses only the built-in skill destinations. It
@@ -78,16 +79,16 @@ func providerGuidanceTargets(userHome, cwd string, getenv func(string) string) (
 	}
 	shared := filepath.Join(agents, "skills")
 	return []guidanceProvider{
-		{guidanceTarget{agent: "claude", directory: filepath.Join(claude, "skills"), legacy: []string{filepath.Join(claude, "commands", "team.md")}}, []string{claude}},
+		{guidanceTarget{agent: "claude", directory: filepath.Join(claude, "skills"), legacy: []string{filepath.Join(claude, "commands", "team.md")}}, []string{claude}, filepath.Join(claude, "settings.json")},
 		{guidanceTarget{agent: "codex", directory: shared, formerDirectories: []string{
 			filepath.Join(codexHome, "skills"), filepath.Join(codex, "skills"),
-		}}, codexConfigs},
-		{guidanceTarget{agent: "gemini", directory: shared}, []string{gemini}},
-		{guidanceTarget{agent: "agy", directory: filepath.Join(agy, "skills")}, agyConfigs},
-		{guidanceTarget{agent: "pi", directory: filepath.Join(pi, "skills")}, []string{pi}},
-		{guidanceTarget{agent: "opencode", directory: shared}, []string{openCode}},
-		{guidanceTarget{agent: "muse", directory: shared}, []string{filepath.Join(userHome, ".config", "muse")}},
-		{guidanceTarget{agent: "cursor-agent", directory: shared}, nil},
+		}}, codexConfigs, filepath.Join(codexHome, "hooks.json")},
+		{guidanceTarget{agent: "gemini", directory: shared}, []string{gemini}, ""},
+		{guidanceTarget{agent: "agy", directory: filepath.Join(agy, "skills")}, agyConfigs, filepath.Join(agy, "hooks.json")},
+		{guidanceTarget{agent: "pi", directory: filepath.Join(pi, "skills")}, []string{pi}, ""},
+		{guidanceTarget{agent: "opencode", directory: shared}, []string{openCode}, ""},
+		{guidanceTarget{agent: "muse", directory: shared}, []string{filepath.Join(userHome, ".config", "muse")}, ""},
+		{guidanceTarget{agent: "cursor-agent", directory: shared}, nil, ""},
 	}, shared
 }
 

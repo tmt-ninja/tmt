@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -109,7 +110,20 @@ func readProviderMarker(directory *os.File) (providerMarker, bool) {
 }
 
 func readProviderFile(directory *os.File, name string, limit int) []byte {
-	file, err := sys.OpenEntryNoFollow(directory, name, os.O_RDONLY, 0)
+	parts := strings.Split(name, "/")
+	for _, component := range parts[:len(parts)-1] {
+		child, err := sys.OpenEntryNoFollow(directory, component, os.O_RDONLY, 0)
+		if err != nil {
+			return nil
+		}
+		defer child.Close()
+		info, err := child.Stat()
+		if err != nil || !info.IsDir() {
+			return nil
+		}
+		directory = child
+	}
+	file, err := sys.OpenEntryNoFollow(directory, parts[len(parts)-1], os.O_RDONLY, 0)
 	if err != nil {
 		return nil
 	}
