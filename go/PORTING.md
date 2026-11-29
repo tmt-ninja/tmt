@@ -431,7 +431,12 @@ both runtimes after receiving sync was added.
   one-receipt assertion map to `storage/digest_hook.rs` in the Rust adapter.
   Receiving publication and unchanged-cursor CAS map to
   `storage/orchestration/receiving.rs`.
-  Port the finite and foreground tick, job and capture composition, and consented
+  The job scan maps the six native cases in
+  `rust/crates/tmt-adapters/src/tick/schedule/tests.rs`: subminute and finite
+  windows, five-minute gap cap, uncertainty suppression, held-slot spacing,
+  accepted versus recovered counts, and shared minute admission. The clock
+  owns the lease and schema fences before each page and child call. Port the
+  finite and foreground lifecycle, Digest and capture composition, and consented
   timer commands over the clock lease and minute window.
 - [ ] Port lifecycle-hook enable, disable and delivery with executable verification
   and bounded context contributions.

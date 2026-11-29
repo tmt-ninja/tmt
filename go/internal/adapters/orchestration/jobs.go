@@ -162,8 +162,13 @@ func parseJobCalendar(schedule jobSchedule) (*jobcalendar.Schedule, *core.Reques
 	return &parsed, nil
 }
 
-func nextJobRun(schedule jobSchedule, now uint64) (*int64, *core.RequestFailure) {
-	parsed, failure := parseJobCalendar(schedule)
+// JobCalendar interprets a stored definition using the same calendar as job previews.
+func JobCalendar(schedule core.OrchJobSchedule) (*jobcalendar.Schedule, *core.RequestFailure) {
+	return parseJobCalendar(scheduleForJob(schedule))
+}
+
+func nextJobRun(schedule core.OrchJobSchedule, now uint64) (*int64, *core.RequestFailure) {
+	parsed, failure := JobCalendar(schedule)
 	if failure != nil {
 		return nil, failure
 	}
@@ -294,7 +299,7 @@ func jobRow(policy core.OrchPolicySnapshot, job core.OrchJob, runs []core.OrchJo
 		if job.Pause != nil {
 			row.State = "paused"
 		} else {
-			next, failure := nextJobRun(row.Schedule, now)
+			next, failure := nextJobRun(job.Schedule, now)
 			if failure != nil {
 				return JobRow{}, failure
 			}

@@ -2,10 +2,7 @@ package tick
 
 import "github.com/tmt-ninja/tmt/go/internal/core"
 
-const (
-	minuteMillis      int64 = 60_000
-	observationMillis int64 = 5 * minuteMillis
-)
+const minuteMillis int64 = 60_000
 
 // Window tracks one clock lifetime's admission and slot observation. A new
 // foreground clock starts at its current time, and a finite clock scans the
@@ -14,6 +11,7 @@ type Window struct {
 	previous int64
 	minute   uint64
 	begun    bool
+	failed   map[string]struct{}
 }
 
 func NewWindow(now uint64, foreground bool) (*Window, error) {
@@ -38,6 +36,7 @@ func (w *Window) BeginMinute(now uint64) bool {
 		return false
 	}
 	w.minute, w.begun = minute, true
+	clear(w.failed)
 	return true
 }
 
@@ -48,7 +47,7 @@ func (w *Window) Observe(now uint64) (int64, error) {
 		return 0, ErrInvalid
 	}
 	through := int64(now)
-	after := min(through, max(w.previous, through-observationMillis))
+	after := min(through, max(w.previous, through-core.OrchJobObservationMs))
 	w.previous = through
 	return after, nil
 }

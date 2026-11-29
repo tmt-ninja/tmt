@@ -9,10 +9,10 @@ import (
 const jobRunInputLimit = 8192
 
 type JobRunRequest struct {
-	JobID             string
-	Revision          uint64
-	SlotMs            int64
-	ManualOperationID *core.DispatchOperationID
+	JobID             string                    `json:"jobId"`
+	Revision          uint64                    `json:"revision"`
+	SlotMs            int64                     `json:"slotMs"`
+	ManualOperationID *core.DispatchOperationID `json:"manualOperationId,omitzero"`
 }
 
 func DecodeJobRun(data jsontext.Value) (JobRunRequest, bool) {
