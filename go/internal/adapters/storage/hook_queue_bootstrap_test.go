@@ -10,6 +10,7 @@ import (
 func TestHookQueueProvisionedAndRepairedByMainStore(t *testing.T) {
 	parallelStorageFixture(t)
 	root := testRoot(t)
+	seedCurrentStorage(t, root)
 	ctx := t.Context()
 	queuePath := filepath.Join(root.Dir, hookQueueFilename)
 	for range 2 {
@@ -106,6 +107,7 @@ func TestMigration84RefusesForeignQueueBeforePublishingReceiptSchema(t *testing.
 func TestCurrentMainOpenLeavesIncompatibleQueueUntouched(t *testing.T) {
 	parallelStorageFixture(t)
 	root := testRoot(t)
+	seedCurrentStorage(t, root)
 	ctx := t.Context()
 	store, err := Open(ctx, root)
 	if err != nil {

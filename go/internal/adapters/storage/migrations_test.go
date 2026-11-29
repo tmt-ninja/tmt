@@ -36,6 +36,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	assertHookQueueReady(t, filepath.Join(root.Dir, hookQueueFilename))
 
 	for _, tc := range []struct{ query, want string }{
 		{"PRAGMA journal_mode", "wal"},
@@ -239,6 +240,11 @@ func TestIncompatibleMigrationHistoryIsRefused(t *testing.T) {
 
 func predecessor(t *testing.T, version int) *sql.Conn {
 	t.Helper()
+	if version == SchemaVersion {
+		// Validation cases that start at the current version do not need
+		// to exercise the preceding migrations again.
+		return seededCurrentMigrationConnection(t)
+	}
 	db, err := sql.Open("sqlite", "file::memory:?_txlock=immediate&_pragma=foreign_keys(ON)")
 	if err != nil {
 		t.Fatal(err)
@@ -252,6 +258,23 @@ func predecessor(t *testing.T, version int) *sql.Conn {
 	if err := migrateThrough(t.Context(), conn, version); err != nil {
 		t.Fatal(err)
 	}
+	return conn
+}
+
+func seededCurrentMigrationConnection(t *testing.T) *sql.Conn {
+	t.Helper()
+	root := testRoot(t)
+	seedCurrentStorage(t, root)
+	db, err := openSQLite(root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
 	return conn
 }
 

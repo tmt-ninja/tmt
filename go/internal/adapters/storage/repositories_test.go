@@ -22,16 +22,7 @@ func testStorage(t testing.TB) *Storage {
 
 func testStorageAt(t testing.TB, root home.Root) *Storage {
 	t.Helper()
-	image, err := migratedFixtureImage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(root.Dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(root.Database, image, 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedCurrentStorage(t, root)
 	store, err := Open(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +33,22 @@ func testStorageAt(t testing.TB, root home.Root) *Storage {
 		}
 	})
 	return store
+}
+
+// seedCurrentStorage copies only the closed main database. Tests that exercise
+// ordinary open or hook queue repair still open the main database themselves.
+func seedCurrentStorage(t testing.TB, root home.Root) {
+	t.Helper()
+	image, err := migratedFixtureImage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(root.Database, image, 0600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Repository fixtures copy a closed, empty DB. Fresh-open and migration
@@ -195,6 +202,7 @@ func TestRequestRepositoryRoundTrip(t *testing.T) {
 func TestReadSnapshotDoesNotBlockAnotherWriter(t *testing.T) {
 	ctx := t.Context()
 	root := testRoot(t)
+	seedCurrentStorage(t, root)
 	reader, err := Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)
