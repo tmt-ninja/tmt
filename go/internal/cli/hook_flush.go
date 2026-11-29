@@ -18,10 +18,7 @@ import (
 
 const hookFlusherWait = 30 * time.Second
 
-var (
-	errHookFlushUsage    = errors.New("unsupported_usage")
-	errHookFlushLearning = errors.New("unsupported_learning")
-)
+var errHookFlushUsage = errors.New("unsupported_usage")
 
 func (app application) runHookFlush(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	if len(inv.operands) != 1 || !validHookFlushLogID(inv.operands[0]) {
@@ -41,11 +38,8 @@ func (app application) runHookFlush(ctx context.Context, root home.Root, inv inv
 	err := runHookFlushDatabase(ctx, root)
 	if err != nil {
 		stage := "storage"
-		switch {
-		case errors.Is(err, errHookFlushUsage):
+		if errors.Is(err, errHookFlushUsage) {
 			stage = errHookFlushUsage.Error()
-		case errors.Is(err, errHookFlushLearning):
-			stage = errHookFlushLearning.Error()
 		}
 		fmt.Fprintf(stderr, "hook_flush=failed stage=%s\n", stage)
 		return 1
@@ -78,10 +72,14 @@ func runHookFlushDatabase(ctx context.Context, root home.Root) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
-	return flushClaimedHookQueue(ctx, queue, claim, store)
+	return flushClaimedHookQueue(ctx, queue, claim, store, func(ctx context.Context, event core.HookCaptureEvent, receipt core.HookCaptureReceipt) error {
+		return finishQueuedHookLearning(ctx, root, store, event, receipt.Outcome)
+	})
 }
 
-func flushClaimedHookQueue(ctx context.Context, queue ports.HookQueue, claim ports.HookQueueClaim, store ports.CaptureStore) error {
+func flushClaimedHookQueue(ctx context.Context, queue ports.HookQueue, claim ports.HookQueueClaim, store ports.CaptureStore,
+	followUp func(context.Context, core.HookCaptureEvent, core.HookCaptureReceipt) error,
+) error {
 	for {
 		entry, err := queue.Next(ctx)
 		if err != nil {
@@ -95,16 +93,19 @@ func flushClaimedHookQueue(ctx context.Context, queue ports.HookQueue, claim por
 			continue // A producer published before the empty handoff.
 		}
 		event := entry.Event
-		if _, err := store.CommitCapture(ctx, event); err != nil {
+		receipt, err := store.CommitCapture(ctx, event)
+		if err != nil {
 			return err
 		}
-		// A durable receipt lets native resume after the capture commit. Keep
-		// the queue row until its follow-up can be performed (GO1-43/GO1-44).
-		switch {
-		case event.FollowUp.Usage:
+		// Leave the row available to native until all of its follow-up
+		// can be performed. Queued usage adapters are tracked in GO1-43.
+		if event.FollowUp.Usage {
 			return errHookFlushUsage
-		case event.FollowUp.Learning != nil:
-			return errHookFlushLearning
+		}
+		if event.FollowUp.Learning != nil {
+			if err := followUp(ctx, event, receipt); err != nil {
+				return err
+			}
 		}
 		if err := queue.Acknowledge(ctx, event.ID); err != nil {
 			return err

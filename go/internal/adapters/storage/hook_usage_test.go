@@ -144,7 +144,7 @@ func TestHookUsageRequiresReceiptAndRefusesStaleFenceWithoutWrites(t *testing.T)
 			ctx := t.Context()
 			uncommitted := event
 			uncommitted.ID = hookID2
-			if result, err := store.ReadHookUsageTarget(ctx, uncommitted); result != nil || !errors.Is(err, errHookUsageReceipt) {
+			if result, err := store.ReadHookUsageTarget(ctx, uncommitted); result != nil || !errors.Is(err, errQueuedHookReceipt) {
 				t.Fatalf("missing receipt = %+v, %v", result, err)
 			}
 			content := event

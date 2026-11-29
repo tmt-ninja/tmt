@@ -11,7 +11,7 @@ import (
 
 var _ ports.HookUsageStore = (*Storage)(nil)
 
-var errHookUsageReceipt = errors.New("queued hook usage requires its durable capture receipt")
+var errQueuedHookReceipt = errors.New("queued hook follow-up requires its durable capture receipt")
 
 func (s *Storage) ReadHookUsageTarget(ctx context.Context, event core.HookCaptureEvent) (*core.HookUsageTarget, error) {
 	capture := event.Capture
@@ -27,7 +27,7 @@ func (s *Storage) ReadHookUsageTarget(ctx context.Context, event core.HookCaptur
 	var target *core.HookUsageTarget
 	var checked bool
 	err := s.readCaptureSnapshot(ctx, func(r records) error {
-		receipt, err := requireHookUsageReceipt(r, event.ID, capture.Identity, capture.Batch)
+		receipt, err := requireQueuedHookReceipt(r, event.ID, capture.Identity, capture.Batch)
 		if err != nil {
 			return err
 		}
@@ -50,7 +50,7 @@ func (s *Storage) ReadHookUsageTarget(ctx context.Context, event core.HookCaptur
 		return nil, err
 	}
 	if !checked {
-		return nil, errHookUsageReceipt
+		return nil, errQueuedHookReceipt
 	}
 	return target, nil
 }
@@ -72,7 +72,7 @@ func (s *Storage) CommitHookUsage(ctx context.Context, expected core.HookUsageTa
 	}
 	var committed bool
 	err := s.transact(ctx, false, func(r records) error {
-		receipt, err := requireHookUsageReceipt(r, expected.EventID, binding.IdentityID, expected.Batch)
+		receipt, err := requireQueuedHookReceipt(r, expected.EventID, binding.IdentityID, expected.Batch)
 		if err != nil {
 			return err
 		}
@@ -104,13 +104,13 @@ func (s *Storage) CommitHookUsage(ctx context.Context, expected core.HookUsageTa
 	return committed && err == nil, err
 }
 
-func requireHookUsageReceipt(r records, id core.HookEventID, identity core.IdentityID, batch *string) (*core.HookCaptureReceipt, error) {
+func requireQueuedHookReceipt(r records, id core.HookEventID, identity core.IdentityID, batch *string) (*core.HookCaptureReceipt, error) {
 	receipt, err := readHookReceipt(r, id)
 	if err != nil {
 		return nil, err
 	}
 	if receipt == nil || receipt.IdentityID == nil || *receipt.IdentityID != identity || !equalOptionalText(receipt.BatchID, batch) {
-		return nil, errHookUsageReceipt
+		return nil, errQueuedHookReceipt
 	}
 	return receipt, nil
 }

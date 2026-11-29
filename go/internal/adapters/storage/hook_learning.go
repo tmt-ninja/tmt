@@ -1,0 +1,166 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+var _ ports.HookLearningStore = (*Storage)(nil)
+
+var errHookLearningEvidence = errors.New("invalid queued hook learning evidence")
+
+func hookLearningOwner(event core.HookCaptureEvent) (*core.ProcessIncarnation, error) {
+	if event.FollowUp.Learning == nil {
+		return nil, nil
+	}
+	if event.FollowUp.Transcript != nil || (event.Capture != nil && event.Capture.Response != nil) || !event.Valid() {
+		return nil, errHookLearningEvidence
+	}
+	launch := event.FollowUp.Learning.Launch
+	return &core.ProcessIncarnation{PID: launch.OwnerPID, StartIdentity: launch.OwnerStart}, nil
+}
+
+func (s *Storage) ReadHookLearningOwner(ctx context.Context, event core.HookCaptureEvent) (*core.ProcessIncarnation, error) {
+	owner, err := hookLearningOwner(event)
+	if err != nil || owner == nil {
+		return nil, err
+	}
+	var checked bool
+	var current *core.HookCaptureReceipt
+	err = s.readCaptureSnapshot(ctx, func(r records) error {
+		checked = true
+		var err error
+		current, err = currentHookLearningReceipt(r, event)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !checked {
+		return nil, errQueuedHookReceipt
+	}
+	if current == nil {
+		return nil, nil
+	}
+	return owner, nil
+}
+
+func (s *Storage) CommitHookLearning(ctx context.Context, event core.HookCaptureEvent, provedOwner core.ProcessIncarnation) (bool, error) {
+	owner, err := hookLearningOwner(event)
+	if err != nil || owner == nil || *owner != provedOwner {
+		return false, err
+	}
+	learning := *event.FollowUp.Learning
+	var changed bool
+	err = s.transact(ctx, false, func(r records) error {
+		receipt, err := currentHookLearningReceipt(r, event)
+		if err != nil || receipt == nil {
+			return err
+		}
+		changed, err = writeHookLearning(r, learning, provedOwner, receipt.Outcome)
+		return err
+	})
+	return changed && err == nil, err
+}
+
+// Match native CaptureEvent::current_event. Diagnostic-only events use the
+// active binding and recorded batch, while capture uses the full turn fence.
+func currentHookLearningReceipt(r records, event core.HookCaptureEvent) (*core.HookCaptureReceipt, error) {
+	launch := event.FollowUp.Learning.Launch
+	var receiptBatch *string
+	if event.Capture != nil {
+		receiptBatch = event.Capture.Batch
+	}
+	receipt, err := requireQueuedHookReceipt(r, event.ID, *event.Identity(), receiptBatch)
+	if err != nil {
+		return nil, err
+	}
+	var batch *string
+	err = r.one("SELECT id FROM capture_batches WHERE identity_id=? AND closed_ms IS NULL", *event.Identity()).Scan(&batch)
+	if err != nil && !isNoRows(err) {
+		return nil, err
+	}
+	if capture := event.Capture; capture != nil {
+		current, err := currentCapture(r, capture, batch)
+		if err != nil || !current {
+			return nil, err
+		}
+	} else {
+		binding, err := r.Bindings().FindByIdentity(launch.IdentityID)
+		if err != nil || binding == nil || binding.ID != launch.BindingID ||
+			!equalOptionalText(batch, event.DiagnosticFence.Batch) {
+			return nil, err
+		}
+	}
+	return receipt, nil
+}
+
+type storedHookDiagnostic struct {
+	step, reason, detail *string
+}
+
+func writeHookLearning(r records, learning core.HookCaptureLearning, owner core.ProcessIncarnation, outcome core.HookCaptureOutcome) (bool, error) {
+	binding := learning.Launch.BindingID
+	var status string
+	var diagnostic storedHookDiagnostic
+	err := r.one(`SELECT status,step,reason,detail FROM launch_observations
+		WHERE binding_id=? AND owner_pid=? AND owner_start=? AND driver=?`, binding, owner.PID, owner.StartIdentity, learning.Provider).
+		Scan(&status, &diagnostic.step, &diagnostic.reason, &diagnostic.detail)
+	if isNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	next, apply := nextHookDiagnostic(status, diagnostic, core.ResolveHookLearningUpdate(learning, outcome))
+	if !apply {
+		return false, nil
+	}
+	return affectedOne(r.exec(`UPDATE launch_observations SET step=?1,reason=?2,detail=?3
+		WHERE binding_id=?4 AND owner_pid=?5 AND owner_start=?6 AND driver=?7
+		AND (step IS NOT ?1 OR reason IS NOT ?2 OR detail IS NOT ?3)`,
+		next.step, next.reason, next.detail, binding, owner.PID, owner.StartIdentity, learning.Provider))
+}
+
+func nextHookDiagnostic(status string, old storedHookDiagnostic, update core.HookLearningUpdate) (storedHookDiagnostic, bool) {
+	admitted := status == "admitted"
+	var detail string
+	if old.detail != nil {
+		detail = *old.detail
+	}
+	digestOwned := strings.HasPrefix(detail, "digest_stop:") || strings.HasPrefix(detail, "digest_empty:")
+	if status == "settled" || (admitted && digestOwned) {
+		return old, false
+	}
+	if update.Kind == core.HookLearningClear {
+		return storedHookDiagnostic{}, admitted && old.step != nil && detail != core.HookLearningNoAdmittedStart
+	}
+	if !admitted && old.step != nil && (update.Kind != core.HookLearningNote || old.detail != nil) {
+		return old, false
+	}
+	if old.step == nil {
+		old = storedHookDiagnostic{step: new("input"), reason: new("not_admitted")}
+	}
+	switch update.Kind {
+	case core.HookLearningStage:
+		reason := "not_admitted"
+		if admitted {
+			reason = "in_progress"
+		}
+		return storedHookDiagnostic{step: &update.Step, reason: &reason, detail: &update.Detail}, true
+	case core.HookLearningNote:
+		if admitted && update.Detail == core.HookLearningNoAdmittedStart {
+			return storedHookDiagnostic{step: new("storage"), reason: new("not_admitted"), detail: &update.Detail}, true
+		}
+		old.detail = &update.Detail
+	case core.HookLearningFail:
+		if *old.reason == "not_admitted" || *old.reason == "in_progress" {
+			old.reason = &update.Failure
+		}
+	}
+	return old, true
+}

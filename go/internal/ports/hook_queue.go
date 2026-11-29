@@ -44,3 +44,11 @@ type HookCapturePreparation struct {
 	FollowUp        core.HookCaptureFollowUp
 	ObservedAtMs    uint64
 }
+
+// HookLearningStore applies native queued observer diagnostics to an exact
+// existing launch. Its event coordinates omit final text and transcript.
+type HookLearningStore interface {
+	ReadHookLearningOwner(context.Context, core.HookCaptureEvent) (*core.ProcessIncarnation, error)
+	// The worker proves the returned exact owner live before publishing.
+	CommitHookLearning(context.Context, core.HookCaptureEvent, core.ProcessIncarnation) (bool, error)
+}

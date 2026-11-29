@@ -93,7 +93,7 @@ func TestHookFlusherResumesCommittedReceiptAndReleasesEmptyClaim(t *testing.T) {
 		t.Fatalf("claim = %t, %v", acquired, err)
 	}
 	defer claim.Close()
-	if err := flushClaimedHookQueue(ctx, queue, claim, store); err != nil {
+	if err := flushClaimedHookQueue(ctx, queue, claim, store, nil); err != nil {
 		t.Fatal(err)
 	}
 	if entry, err := queue.Next(ctx); err != nil || entry != nil {
@@ -112,21 +112,12 @@ func TestHookFlusherResumesCommittedReceiptAndReleasesEmptyClaim(t *testing.T) {
 }
 
 func TestHookFlusherLeavesUnsupportedFollowUpsQueued(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		want error
-	}{
-		{"usage", errHookFlushUsage},
-		{"learning", errHookFlushLearning},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, name := range []string{"usage", "usage_with_learning"} {
+		t.Run(name, func(t *testing.T) {
 			root, queue := hookFlushFixture(t)
 			event := hookFlushTestEvent()
-			if tc.name == "usage" {
-				event.FollowUp.Usage = true
-			} else {
-				event.Capture = nil
-				event.DiagnosticFence = &core.HookDiagnosticFence{}
+			event.FollowUp.Usage = true
+			if name == "usage_with_learning" {
 				event.FollowUp.Learning = &core.HookCaptureLearning{
 					Provider: "claude",
 					Launch: core.HookCaptureLaunch{
@@ -139,12 +130,11 @@ func TestHookFlusherLeavesUnsupportedFollowUpsQueued(t *testing.T) {
 			}
 			enqueueHookFlushTestEvent(t, queue, event)
 			for range 2 {
-				if err := runHookFlushDatabase(t.Context(), root); !errors.Is(err, tc.want) {
-					t.Fatalf("flush = %v, want %v", err, tc.want)
+				if err := runHookFlushDatabase(t.Context(), root); !errors.Is(err, errHookFlushUsage) {
+					t.Fatalf("flush = %v, want %v", err, errHookFlushUsage)
 				}
 				entry, err := queue.Next(t.Context())
-				if err != nil || entry == nil || entry.Event.ID != event.ID ||
-					entry.Event.FollowUp.Usage != event.FollowUp.Usage ||
+				if err != nil || entry == nil || entry.Event.ID != event.ID || !entry.Event.FollowUp.Usage ||
 					(entry.Event.FollowUp.Learning != nil) != (event.FollowUp.Learning != nil) {
 					t.Fatalf("unsupported row was removed or altered: %+v, %v", entry, err)
 				}
