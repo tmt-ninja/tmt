@@ -20,6 +20,7 @@ type invocation struct {
 	json     bool
 	help     bool
 	version  bool
+	flow     exchangeFlowOptions
 }
 
 type argumentScan struct {
@@ -211,6 +212,13 @@ func parse(args []string) (invocation, *output.Failure) {
 		}
 		if command.name == "focus" {
 			if problem := focusUsage(parsed, scan.focusArgs); problem != "" {
+				return fail("USAGE_ERROR", problem)
+			}
+		}
+		if slices.Equal(parsed.path, []string{"x", "flow"}) {
+			var problem string
+			parsed.flow, problem = parseExchangeFlowOptions(parsed)
+			if problem != "" {
 				return fail("USAGE_ERROR", problem)
 			}
 		}

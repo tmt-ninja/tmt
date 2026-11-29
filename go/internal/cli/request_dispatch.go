@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 type wallClock struct{}
@@ -21,6 +22,7 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 	var body string
 	var failure *output.Failure
 	command := inv.path[0]
+	flow := command == "x" && len(inv.path) == 2 && inv.path[1] == "flow"
 	var talk talkPlan
 	var sendDelay time.Duration
 	var listenStarted time.Time
@@ -49,11 +51,11 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 		sendDelay = timerSeconds(settings["pasteEnterDelayMs"].value.(float64) / 1000)
 
 	case "inbox", "answer", "x":
+		if flow {
+			break
+		}
 		if command == "x" && len(inv.path) == 2 {
 			switch inv.path[1] {
-			case "flow":
-				// NOT PORTED (CLI-21): Content-free exchange flow.
-				return &output.Failure{Code: "NOT_PORTED", Message: "Command 'x flow' is not yet ported.", Status: 2}
 			case "listen":
 				listenStarted = time.Now()
 				var stop context.CancelFunc
@@ -86,6 +88,9 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 	if app.requests == nil {
 		store, err := storage.Open(ctx, root)
 		if err != nil {
+			if flow {
+				return exchangeFlowFailure(err)
+			}
 			return requestOpenFailure(command, err)
 		}
 		app.store = store
@@ -116,6 +121,10 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 	case "result":
 		return app.result(ctx, inv.operands[0])
 	case "x":
+		if flow {
+			reader, _ := app.requests.(ports.ExchangeFlowReader)
+			return readExchangeFlow(ctx, reader, app.store, inv)
+		}
 		if !listenStarted.IsZero() {
 			return app.listenX(ctx, inv, selected, listenStarted)
 		}
