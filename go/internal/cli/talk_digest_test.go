@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
@@ -27,6 +28,41 @@ func (f heldTalkRequests) Prepare(_ context.Context, in core.PrepareRequest) (co
 
 func (f heldTalkRequests) Enqueue(_ context.Context, in core.PrepareRequest) (core.PreparedRequest, error) {
 	return f.accept(in, true)
+}
+
+func TestTalkUnknownTargetReturnsBeforeCallerDiscovery(t *testing.T) {
+	store, _, _ := requestIdentitiesFixture()
+	world := t.TempDir()
+	root := home.Root{Dir: world, Config: filepath.Join(world, "config.json")}
+	t.Chdir(world)
+	app := application{
+		store: store,
+		caller: callerSelector{
+			lookup: func(string) (string, bool) {
+				t.Fatal("unknown target consulted the caller")
+				return "", false
+			},
+			probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+				t.Fatal("unknown target probed a pane")
+				return core.EndpointProbe{}, nil
+			},
+		},
+		requests: heldTalkRequests{accept: func(core.PrepareRequest, bool) (core.PreparedRequest, error) {
+			t.Fatal("unknown target prepared an exchange")
+			return core.PreparedRequest{}, nil
+		}},
+	}
+	for _, target := range []string{"NeverCreated", "invalid\nname"} {
+		inv, invalid := parse([]string{"talk", target, "message", "--json"})
+		if invalid != nil {
+			t.Fatal(invalid)
+		}
+		report := app.runRequest(t.Context(), root, inv)
+		failure, ok := report.(*output.Failure)
+		if !ok || failure.Code != "NAME_NOT_FOUND" || failure.Status != 3 {
+			t.Fatalf("unknown target %q: %+v", target, report)
+		}
+	}
 }
 
 func TestTalkDigestHoldReturnsWithoutAWaiterOrHostIO(t *testing.T) {
@@ -126,7 +162,7 @@ func TestUnboundTalkPersistsDigestHoldAndUrgentBypass(t *testing.T) {
 		if problem != nil {
 			t.Fatal(problem)
 		}
-		plan, problem := app.prepareTalk(t.Context(), root, inv)
+		plan, problem := prepareTalk(root, inv)
 		if problem != nil {
 			t.Fatal(problem)
 		}

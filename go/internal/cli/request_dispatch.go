@@ -31,7 +31,7 @@ func (app application) runRequest(ctx context.Context, root home.Root, inv invoc
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
 		defer stop()
-		talk, failure = app.prepareTalk(ctx, root, inv)
+		talk, failure = prepareTalk(root, inv)
 		if failure != nil {
 			return failure
 		}

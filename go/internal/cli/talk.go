@@ -23,28 +23,29 @@ import (
 )
 
 type talkPlan struct {
-	root          home.Root
-	target        string
-	message       string
-	room          *string
-	originator    identitySelection
-	hasSender     bool
-	callerFailure *output.Failure
-	detach        bool
-	delay         time.Duration
-	timeout       time.Duration
-	poll          time.Duration
-	pasteDelay    time.Duration
-	retention     uint64
-	digestKind    core.DigestKind
-	urgent        bool
+	root       home.Root
+	target     string
+	message    string
+	room       *string
+	sender     *string
+	detach     bool
+	delay      time.Duration
+	timeout    time.Duration
+	poll       time.Duration
+	pasteDelay time.Duration
+	retention  uint64
+	digestKind core.DigestKind
+	urgent     bool
 }
 
-func (app application) prepareTalk(ctx context.Context, root home.Root, inv invocation) (talkPlan, *output.Failure) {
+func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 	plan := talkPlan{
 		root:   root,
 		target: inv.operands[0], message: inv.operands[1], detach: inv.has("detach"), urgent: inv.has("urgent"),
 		digestKind: core.DigestKind(inv.options["kind"]),
+	}
+	if sender, present := inv.options["identity"]; present {
+		plan.sender = &sender
 	}
 	if room, present := inv.options["room"]; present {
 		plan.room = &room
@@ -95,21 +96,7 @@ func (app application) prepareTalk(ctx context.Context, root home.Root, inv invo
 	if len(plan.message) > core.MaxExchangeTextBytes {
 		return plan, &output.Failure{Code: "REQUEST_INPUT_TOO_LARGE", Message: "Original request exceeds the UTF-8 byte limit.", Status: 1}
 	}
-	selected, failure := app.caller.selectIdentity(ctx, inv)
-	if failure == nil {
-		plan.originator, plan.hasSender = selected, true
-	} else if failure.Code != "IDENTITY_REQUIRED" {
-		// A first request to a raw pane may precede server metadata. It
-		// may deliver after target verification, with no inferred sender.
-		if failure.Code != "PANE_NOT_FOUND" || !core.IsPaneTarget(plan.target) || app.caller.lookup == nil {
-			return plan, failure
-		}
-		value, _ := app.caller.lookup("TMUX")
-		if _, _, _, ok := parseTmuxClaim(value); !ok {
-			return plan, failure
-		}
-		plan.callerFailure = failure
-	}
+
 	return plan, nil
 }
 
@@ -241,8 +228,6 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 	var binding *core.Binding
 	var directPane bool
 	var room *core.MeetingRoom
-	originator := core.Originator{Kind: core.OriginatorUnknown}
-	senderName := "unknown"
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		if plan.room != nil {
@@ -257,9 +242,6 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 			return err
 		}
 		if !directPane {
-			if plan.callerFailure != nil {
-				return plan.callerFailure
-			}
 			recipient, err = core.FindIdentityByName(records, plan.target)
 			if errors.Is(err, core.ErrNameEmptyOrControl) || errors.Is(err, core.ErrNamePaneTarget) || errors.Is(err, core.ErrNameTooLong) {
 				return nil
@@ -272,26 +254,6 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 				return err
 			}
 		}
-		if !plan.hasSender {
-			return nil
-		}
-		if plan.originator.explicit == nil {
-			sender, err := verifiedCaller(tx, plan.originator.claim, plan.originator.probe)
-			if err == nil && sender != nil {
-				originator = core.Originator{Kind: core.OriginatorVerified, IdentityID: &sender.ID}
-				senderName = sender.CanonicalName
-			}
-			return err
-		}
-		sender, err := core.ResolveIdentity(records, *plan.originator.explicit)
-		if err != nil {
-			return err
-		}
-		if sender == nil {
-			return &core.RequestFailure{Code: "NAME_NOT_FOUND", Message: fmt.Sprintf("Identity '%s' was not found.", *plan.originator.explicit), Status: 3}
-		}
-		originator = core.Originator{Kind: core.OriginatorExplicit, IdentityID: &sender.ID}
-		senderName = sender.CanonicalName
 		return nil
 	})
 	if err != nil {
@@ -301,16 +263,22 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		}
 		return talkFailure(err)
 	}
+	// A name miss ends before any caller discovery or host observation.
+	if !directPane && recipient == nil {
+		return identityMissing(plan.target)
+	}
+	originator, senderName, failure := app.talkOriginator(ctx, plan.sender, directPane)
+	if failure != nil {
+		return failure
+	}
+
 	var pane directTalkPane
 	if directPane {
-		var failure *output.Failure
 		pane, failure = app.resolveDirectTalkPane(ctx, plan.target, room == nil)
 		if failure != nil {
 			return failure
 		}
 		recipient, binding = pane.recipient, pane.binding
-	} else if recipient == nil {
-		return identityMissing(plan.target)
 	}
 
 	var roomID *core.RoomID
@@ -374,6 +342,52 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		return report
 	}
 	return app.waitForTalk(ctx, plan, prepared, report)
+}
+
+func (app application) talkOriginator(ctx context.Context, explicit *string, directPane bool) (core.Originator, string, *output.Failure) {
+	unknown := core.Originator{Kind: core.OriginatorUnknown}
+	selected := identitySelection{explicit: explicit}
+	if explicit == nil {
+		claim, probe, failure := app.caller.observe(ctx)
+		if failure != nil {
+			if failure.Code == "IDENTITY_REQUIRED" {
+				return unknown, "unknown", nil
+			}
+			// A raw pane can be verified before the tmux server has binding
+			// metadata. In that case the request has no inferred sender.
+			if directPane && failure.Code == "PANE_NOT_FOUND" && app.caller.lookup != nil {
+				value, _ := app.caller.lookup("TMUX")
+				if _, _, _, valid := parseTmuxClaim(value); valid {
+					return unknown, "unknown", nil
+				}
+			}
+			return unknown, "", failure
+		}
+		selected.claim, selected.probe = claim, probe
+	}
+
+	var sender *core.Identity
+	kind := core.OriginatorVerified
+	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		if explicit == nil {
+			sender, err = verifiedCaller(tx, selected.claim, selected.probe)
+			return err
+		}
+		kind = core.OriginatorExplicit
+		sender, err = core.ResolveIdentity(tx.Identities(), *explicit)
+		if err == nil && sender == nil {
+			return &core.RequestFailure{Code: "NAME_NOT_FOUND", Message: fmt.Sprintf("Identity '%s' was not found.", *explicit), Status: 3}
+		}
+		return err
+	})
+	if err != nil {
+		return unknown, "", talkFailure(err)
+	}
+	if sender == nil {
+		return unknown, "unknown", nil
+	}
+	return core.Originator{Kind: kind, IdentityID: &sender.ID}, sender.CanonicalName, nil
 }
 
 func (app application) waitForTalk(ctx context.Context, plan talkPlan, prepared core.PreparedRequest, report talkReport) (result output.Report) {
