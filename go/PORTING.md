@@ -522,7 +522,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pins room/member fallbacks, the terminal ID tie-break, raw output bytes,
   exact-ID misses, and unchanged cursors. `TestSavedTerminalListReturnsNativeRetentionLimit`
   maps the 64-row read in `api/shell.rs::the_saved_terminal_limit_refuses_keep_without_writing_a_row`.
-  GO2-20 owns the API composition.
+  GO2-20 owns the API composition. `SavedTerminalKeeper` adds exact
+  metadata preflight and native `keep_saved_command` replay, rerun and
+  placement behavior. `TestSavedCommandKeepAndRerunMatchNativeBytes`
+  maps the standalone and stale-rerun cases in `api/shell.rs` and compares
+  all saved columns across two private native command sessions.
+  `TestSavedCommandKeepsNativePlacementAndRefusesTheSixtyFifth` covers
+  the native 64 cap and room/member fallback. The writer preserves the
+  shell reservation on rerun.
 
 - [ ] GO1-43: Port queued hook usage follow-up from native
   `provider_hook_command::flush_capture_follow_up` before trial.

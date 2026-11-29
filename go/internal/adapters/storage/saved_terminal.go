@@ -2,12 +2,14 @@ package storage
 
 import (
 	"context"
+	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 var _ ports.SavedTerminalReader = (*Storage)(nil)
+var _ ports.SavedTerminalKeeper = (*Storage)(nil)
 
 const savedTerminalLimit = 64
 
@@ -46,6 +48,130 @@ func (s *Storage) ReadSavedTerminalOutput(ctx context.Context, id string) (*core
 		return err
 	})
 	return result, err
+}
+
+func (s *Storage) ReadSavedTerminal(ctx context.Context, id string) (*core.SavedTerminal, error) {
+	var terminal *core.SavedTerminal
+	err := s.transact(ctx, true, func(r records) error {
+		var err error
+		terminal, err = readSavedTerminal(r, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return terminal, nil
+}
+
+func readSavedTerminal(r records, id string) (*core.SavedTerminal, error) {
+	var item core.SavedTerminal
+	row := r.one(`SELECT `+savedTerminalMetadata+` FROM saved_terminals s WHERE terminal_id=?`, id)
+	return optional(&item, scanSavedTerminal(row, &item))
+}
+
+func (s *Storage) KeepSavedCommand(ctx context.Context, input core.KeepSavedCommand) (*core.SavedTerminal, error) {
+	if !core.ValidUUID(input.ID) || !core.ValidUUID(input.RunID) {
+		return nil, errors.New("invalid saved terminal or run ID")
+	}
+
+	var terminal *core.SavedTerminal
+	err := s.transact(ctx, false, func(r records) error {
+		// Native keep checks replay before the stale revision or full-store
+		// checks. The latest committed run returns the current metadata.
+		var kept bool
+		err := r.one(`SELECT EXISTS(SELECT 1 FROM saved_terminals WHERE terminal_id=? AND last_run_id=?)`,
+			input.ID, input.RunID).Scan(&kept)
+		if err != nil {
+			return err
+		}
+		if !kept {
+			if input.ExpectedRevision == nil {
+				err = insertSavedCommand(r, input)
+			} else {
+				err = rerunSavedCommand(r, input)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		terminal, err = readSavedTerminal(r, input.ID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return terminal, nil
+}
+
+func insertSavedCommand(r records, input core.KeepSavedCommand) error {
+	var count int
+	if err := r.one("SELECT count(*) FROM saved_terminals").Scan(&count); err != nil {
+		return err
+	}
+	if count >= savedTerminalLimit {
+		return &core.SavedTerminalFailure{Code: core.SavedTerminalLimit}
+	}
+	placement, err := initialSavedPlacement(r, input.Placement)
+	if err != nil {
+		return err
+	}
+	o := input.Output
+	_, err = r.exec(`INSERT INTO saved_terminals (terminal_id,last_run_id,command,cwd,started_ms,
+		ended_ms,exit_code,signal,timed_out,truncated,stdout,stderr,room_id,member_id)
+		VALUES(?,?,?,?,?,?,?,?,?,?,COALESCE(?,x''),COALESCE(?,x''),?,?)`, input.ID, input.RunID,
+		o.Command, o.Cwd, o.StartedMs, o.EndedMs, o.ExitCode, o.Signal, o.TimedOut, o.Truncated,
+		o.Stdout, o.Stderr, placement.RoomID, placement.IdentityID)
+	return err
+}
+
+func rerunSavedCommand(r records, input core.KeepSavedCommand) error {
+	terminal, err := readSavedTerminal(r, input.ID)
+	if err != nil {
+		return err
+	}
+	if terminal == nil {
+		return &core.SavedTerminalFailure{Code: core.SavedTerminalNotFound}
+	}
+	if terminal.Revision != *input.ExpectedRevision {
+		return &core.SavedTerminalFailure{Code: core.SavedTerminalRevisionConflict}
+	}
+	o := input.Output
+	_, err = r.exec(`UPDATE saved_terminals SET revision=revision+1,last_run_id=?2,started_ms=?3,
+		ended_ms=?4,exit_code=?5,signal=?6,timed_out=?7,truncated=?8,
+		stdout=COALESCE(?9,x''),stderr=COALESCE(?10,x'') WHERE terminal_id=?1`, input.ID,
+		input.RunID, o.StartedMs, o.EndedMs, o.ExitCode, o.Signal, o.TimedOut, o.Truncated, o.Stdout, o.Stderr)
+	return err
+}
+
+// Native keeps the requested parent if available, then its room if available,
+// then local. A member without a room must belong to no active room.
+func initialSavedPlacement(r records, placement core.SavedTerminalPlacement) (core.SavedTerminalPlacement, error) {
+	available, err := savedPlacementAvailable(r, placement)
+	if err != nil || available {
+		return placement, err
+	}
+	if placement.RoomID != nil && placement.IdentityID != nil {
+		room := core.SavedTerminalPlacement{RoomID: placement.RoomID}
+		available, err := savedPlacementAvailable(r, room)
+		if err != nil || available {
+			return room, err
+		}
+	}
+	return core.SavedTerminalPlacement{}, nil
+}
+
+func savedPlacementAvailable(r records, placement core.SavedTerminalPlacement) (bool, error) {
+	var available bool
+	err := r.one(`SELECT
+		(?1 IS NULL OR EXISTS (SELECT 1 FROM office_meeting_rooms WHERE room_id=?1 AND retired=0))
+		AND (?2 IS NULL OR EXISTS (SELECT 1 FROM identities WHERE id=?2 AND retired_at_ms IS NULL))
+		AND (?2 IS NULL OR CASE WHEN ?1 IS NULL THEN NOT EXISTS (
+			SELECT 1 FROM office_meeting_members m
+			JOIN office_meeting_rooms room ON room.room_id=m.room_id AND room.retired=0
+			WHERE m.identity_id=?2)
+		ELSE EXISTS (SELECT 1 FROM office_meeting_members WHERE room_id=?1 AND identity_id=?2) END)`,
+		placement.RoomID, placement.IdentityID).Scan(&available)
+	return available, err
 }
 
 func scanSavedTerminal(row scanner, item *core.SavedTerminal, output ...any) error {
