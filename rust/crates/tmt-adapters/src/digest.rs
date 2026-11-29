@@ -457,31 +457,116 @@ pub fn fitting_through(
     first_may_exceed: bool,
 ) -> Result<Option<u64>, RequestError<StorageError>> {
     let pending = RequestService::new(&mut *storage, wall_time_ms).digest_wake_pending(identity)?;
+    let through = fitting(
+        storage,
+        identity,
+        opportunity,
+        first_may_exceed,
+        DIGEST_BYTES,
+        str::len,
+    )?;
+    // Zero lets the launch-fenced owner try a count-only claim without granting
+    // a full checklist an unmeasured prefix when that summary must defer.
+    Ok(through.or_else(|| pending.then_some(0)))
+}
+
+/// The longest ordered prefix whose paste, as `measure` counts it, stays within `bound`.
+fn fitting(
+    storage: &mut Storage,
+    identity: &str,
+    opportunity: DigestOpportunity,
+    first_may_exceed: bool,
+    bound: usize,
+    measure: fn(&str) -> usize,
+) -> Result<Option<u64>, RequestError<StorageError>> {
     let items = RequestService::new(&mut *storage, wall_time_ms).digest_claimable_items(
         identity,
         opportunity,
         MAX_ITEMS,
     )?;
     // The shared closing line is counted whether or not this prefix needs it.
-    let mut size = HEADER.len() + shared_guidance().len();
+    let mut size = measure(HEADER) + measure(&shared_guidance());
     let mut through = None;
     for item in &items {
         let block = item_block(storage, item)?.text;
-        let added = block.len()
+        let added = measure(&block)
             + if through.is_some() {
-                SEPARATOR.len()
+                measure(SEPARATOR)
             } else {
                 0
             };
-        if size + added > DIGEST_BYTES && (through.is_some() || !first_may_exceed) {
+        if size + added > bound && (through.is_some() || !first_may_exceed) {
             break;
         }
         size += added;
         through = Some(item.sequence);
     }
-    // Zero lets the launch-fenced owner try a count-only claim without granting
-    // a full checklist an unmeasured prefix when that summary must defer.
-    Ok(through.or_else(|| pending.then_some(0)))
+    Ok(through)
+}
+
+/// Room a prompt hook keeps beside a handed-over checklist for its other context.
+const PROMPT_CONTEXT_MARGIN: usize = 800;
+const WAKE_PREFIX: &str = "▚ TMT Digest · ";
+
+fn chars(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// The one line typed in place of a checklist whose recipient's prompt hook hands it over
+/// (#6985). It names the checklist, so only that recipient's own hook can expand it.
+pub fn wake_line(batch: &DigestChecklist, items: usize) -> String {
+    let noun = if items == 1 { "item" } else { "items" };
+    format!("{WAKE_PREFIX}{items} {noun} waiting · {}", batch.id)
+}
+
+/// The checklist a submitted prompt names when it is exactly a [`wake_line`].
+pub fn wake_checklist(prompt: &str) -> Option<&str> {
+    let rest = prompt.trim().strip_prefix(WAKE_PREFIX)?;
+    let (count, id) = rest.split_once(" · ")?;
+    let (number, noun) = count.split_once(' ')?;
+    (number.parse::<usize>().is_ok_and(|n| n > 0)
+        && matches!(noun, "item waiting" | "items waiting")
+        && tmt_core::dispatch::canonical_id(id))
+    .then_some(id)
+}
+
+/// The checklist a prompt hook hands over for `prompt`, with its whole text: `None` unless the
+/// prompt is a wake line naming this identity's own idle checklist that is delivered and not yet
+/// confirmed. Another seat's typed copy, a repeat or a stale line names nothing (#6985).
+pub fn prompt_handoff(
+    storage: &mut Storage,
+    identity: &str,
+    prompt: &str,
+    bound: usize,
+) -> Result<Option<(DigestChecklist, String)>, RequestError<StorageError>> {
+    let Some(id) = wake_checklist(prompt) else {
+        return Ok(None);
+    };
+    let Some(batch) = storage.digest_prompt_handoff(identity, id)? else {
+        return Ok(None);
+    };
+    let text = text(storage, &batch)?;
+    Ok((chars(&text) <= bound).then_some((batch, text)))
+}
+
+/// The prompt hook's context with a handed-over checklist first. The hook's other context
+/// follows only while the whole stays within what the provider keeps whole (#6985).
+pub fn prompt_context(checklist: &str, rest: &str, bound: usize) -> String {
+    if rest.is_empty() || chars(checklist) + 2 + chars(rest) > bound + PROMPT_CONTEXT_MARGIN {
+        checklist.to_owned()
+    } else {
+        format!("{checklist}\n\n{rest}")
+    }
+}
+
+/// Confirms a checklist its prompt hook handed over, so no later boundary offers it again.
+/// Until this runs it stays unconfirmed, and the next turn-boundary claim offers its items
+/// again: a hook that never ran or never answered loses nothing (#6985).
+pub fn confirm_prompt_handoff(
+    storage: &mut Storage,
+    batch: &DigestChecklist,
+) -> Result<bool, StorageError> {
+    storage.confirm_digest_prompt_handoff(&batch.identity_id, &batch.id, wall_time_ms())
 }
 
 /// Names an empty turn boundary after [`fitting_through`] (`after_claim` false) or the
@@ -520,16 +605,73 @@ pub fn claim(
     identity: &str,
     opportunity: DigestOpportunity,
 ) -> Result<Option<(DigestChecklist, String)>, RequestError<StorageError>> {
-    if let Some(batch) = RequestService::new(&mut *storage, wall_time_ms).claim_digest_summary(
+    match claim_summary(storage, identity, opportunity)? {
+        Some(summary) => Ok(Some(summary)),
+        None => claim_full(storage, identity, opportunity),
+    }
+}
+
+fn claim_summary(
+    storage: &mut Storage,
+    identity: &str,
+    opportunity: DigestOpportunity,
+) -> Result<Option<(DigestChecklist, String)>, RequestError<StorageError>> {
+    match RequestService::new(&mut *storage, wall_time_ms).claim_digest_summary(
         identity,
         tmt_core::operation::new_operation_id(),
         tmt_core::operation::new_operation_id(),
         opportunity,
         || true,
     )? {
-        return rendered_claim(storage, batch);
+        Some(batch) => rendered_claim(storage, batch),
+        None => Ok(None),
     }
-    claim_full(storage, identity, opportunity)
+}
+
+/// An idle claim within what a prompt hook can hand over, paired with the [`wake_line`] typed
+/// in its place. `None` when not even the first item fits: that one is pasted as before.
+pub(crate) fn claim_for_prompt(
+    storage: &mut Storage,
+    identity: &str,
+    bound: usize,
+) -> Result<Option<(DigestChecklist, String)>, RequestError<StorageError>> {
+    let opportunity = DigestOpportunity::Idle;
+    let Some(through) = fitting(storage, identity, opportunity, false, bound, chars)? else {
+        return Ok(None);
+    };
+    let Some(batch) = RequestService::new(&mut *storage, wall_time_ms).claim_digest_checklist(
+        identity,
+        tmt_core::operation::new_operation_id(),
+        tmt_core::operation::new_operation_id(),
+        opportunity,
+        Some(through),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some((batch, _)) = rendered_claim(storage, batch)? else {
+        return Ok(None);
+    };
+    let items = RequestService::new(&mut *storage, wall_time_ms)
+        .digest_checklist_items(identity, Some(&batch.id), 0, MAX_ITEMS)?
+        .0
+        .len();
+    let line = wake_line(&batch, items);
+    Ok(Some((batch, line)))
+}
+
+/// How much checklist this seat's remembered provider hands over through its prompt hook.
+fn prompt_digest_chars(
+    storage: &mut Storage,
+    identity: &str,
+) -> Result<Option<usize>, StorageError> {
+    let preferences = storage.with_binding_transaction(|r| r.session_preferences(identity))?;
+    let registry = RuntimeRegistry::first_party();
+    Ok(preferences
+        .remembered
+        .as_ref()
+        .and_then(|remembered| registry.lifecycle(&remembered.harness))
+        .and_then(|driver| driver.prompt_digest_chars()))
 }
 
 fn claim_full(
@@ -710,10 +852,26 @@ pub fn flush(
     };
     let may_claim_summary = !ordinary_fallback
         && (readiness == Readiness::Idle || idle_entry(storage, identity)?.is_some());
-    let claimed = if may_claim_summary {
-        claim(storage, identity, DigestOpportunity::Idle)?
-    } else {
-        claim_full(storage, identity, DigestOpportunity::Idle)?
+    // A provider whose prompt hook hands the checklist over is woken by one typed line (#6985).
+    // A channel carries the text itself, so only a plain paste is shortened to the line.
+    let prompt_wake = match may_claim_summary && readiness == Readiness::Idle {
+        true => prompt_digest_chars(storage, identity)?,
+        false => None,
+    };
+    let prompt_wake = match prompt_wake {
+        Some(bound) if delivery::pastes_as_prompt(storage, identity)? => Some(bound),
+        _ => None,
+    };
+    let claimed = match prompt_wake {
+        Some(bound) => match claim_summary(storage, identity, DigestOpportunity::Idle)? {
+            Some(summary) => Some(summary),
+            None => match claim_for_prompt(storage, identity, bound)? {
+                Some(woken) => Some(woken),
+                None => claim_full(storage, identity, DigestOpportunity::Idle)?,
+            },
+        },
+        None if may_claim_summary => claim(storage, identity, DigestOpportunity::Idle)?,
+        None => claim_full(storage, identity, DigestOpportunity::Idle)?,
     };
     let Some((batch, text)) = claimed else {
         return Ok(None);
@@ -766,7 +924,14 @@ fn send_claim(
         &batch.id,
         &batch.attempt_token,
         state,
-        attempt.is_some_and(|a| a.message_started),
+        // Typed text that is this claim's own wake line carries no checklist (#6985).
+        if wake_checklist(text) == Some(batch.id.as_str()) {
+            tmt_core::request::digest::DigestCarry::WakeLine
+        } else {
+            tmt_core::request::digest::DigestCarry::Text {
+                message_started: attempt.is_some_and(|a| a.message_started),
+            }
+        },
     )?;
     Ok(state)
 }

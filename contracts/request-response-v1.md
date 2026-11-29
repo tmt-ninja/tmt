@@ -1179,7 +1179,24 @@ checklist, keyed by the same request ids so the receipt reply stays idempotent. 
 a first final (answered, withdrawn or expired) is not offered again, nor is a result or timeout notice
 its originator already acknowledged; an unacknowledged notice is. A
 typed checklist with no such item left is confirmed by the claim that skips it, so it is not looked at again.
-An idle opportunity never offers them again and nothing is typed twice. A checklist handed to a Stop hook starts a
+An idle opportunity never offers them again and nothing is typed twice.
+
+A recipient whose driver hands a checklist over through its prompt hook (Claude Code and Codex)
+and whose binding has no enrolled channel is woken at a verified idle opportunity by one typed
+_wake line_ instead of the checklist: `▚ TMT Digest · <n> item(s) waiting · <checklist id>` (#6985).
+The idle claim behind it is bounded by what that provider's hook keeps whole, in characters:
+9,000 for Claude Code (which keeps `additionalContext` whole to 10,000 characters, read from
+Claude Code 2.1.332) and 4,000 for Codex (under its default `additionalContextLimit` of 2,500
+tokens). The wake line settles the claim `delivered` and never confirms it. When the provider
+submits the line as a prompt, its `UserPromptSubmit` hook hands the whole checklist over as
+context and confirms it, only if the line names that same recipient's own idle checklist,
+delivered, unconfirmed and still holding its items; a typed copy in another seat, a repeat or a
+line that arrives after a turn boundary offered its items again hands nothing over. A hook that
+never runs, fails, or finds the checklist larger than its bound leaves it unconfirmed, and the
+next turn-boundary claim offers its items again as above, so nothing is lost. A channel recipient,
+a busy or capped flush (`whenBusy`) and an oversized first item keep the typed checklist.
+
+A checklist handed to a Stop hook starts a
 continuation the activity record cannot see: the provider carries on with no new prompt while its
 activity reads idle. Until that continuation's own Stop (`stop_hook_active`), a new prompt, or the end of the provider
 run it belongs to (SessionEnd, a crash, a clear, a new launch or the binding's removal), an idle

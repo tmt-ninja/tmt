@@ -2366,7 +2366,7 @@ fn an_acknowledged_result_notice_is_not_offered_again_at_the_next_stop() {
 }
 
 /// `(state, confirmed)` of the checklist `id`, read from the rows a settlement writes.
-fn checklist_row(f: &Fixture, id: &str) -> (String, bool) {
+pub(super) fn checklist_row(f: &Fixture, id: &str) -> (String, bool) {
     rusqlite::Connection::open(&f.database)
         .unwrap()
         .query_row(
@@ -2377,7 +2377,7 @@ fn checklist_row(f: &Fixture, id: &str) -> (String, bool) {
         .unwrap()
 }
 
-fn claim_at_stop(
+pub(super) fn claim_at_stop(
     f: &mut Fixture,
     target: &str,
 ) -> Option<tmt_core::request::digest::DigestChecklist> {

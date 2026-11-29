@@ -593,9 +593,9 @@ impl RequestRecords for RequestRows<'_> {
         b: &tmt_core::request::digest::DigestChecklist,
         state: tmt_core::request::digest::DigestState,
         now: u64,
-        message_started: bool,
+        carry: tmt_core::request::digest::DigestCarry,
     ) -> Result<(), Self::Error> {
-        digest::settle(self.0, b, state, now, message_started)?;
+        digest::settle(self.0, b, state, now, carry)?;
         digest_journal::settle(self.0, b, state, now)
     }
     fn digest_history(
@@ -1763,6 +1763,25 @@ pub(super) fn confirm_digest_by_prompt(
     now: u64,
 ) -> Result<u64, StorageError> {
     digest::confirm_by_prompt(db, identity, prompt, now)
+}
+
+/// Whether `id` is this identity's own open idle checklist a prompt hook may hand over (#6985).
+pub(crate) fn digest_prompt_handoff_open(
+    db: &Connection,
+    identity: &str,
+    id: &str,
+) -> Result<bool, StorageError> {
+    digest::prompt_handoff_open(db, identity, id)
+}
+
+/// Confirms a checklist a prompt hook handed over (#6985).
+pub(crate) fn confirm_digest_prompt_handoff(
+    db: &Connection,
+    identity: &str,
+    id: &str,
+    now: u64,
+) -> Result<bool, StorageError> {
+    digest::confirm_prompt_handoff(db, identity, id, now)
 }
 
 /// Whether a Stop continuation that a Digest checklist started is still running (#4858).

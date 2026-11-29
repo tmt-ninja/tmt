@@ -699,6 +699,14 @@ impl crate::runtime::lifecycle::RuntimeLifecycle for CodexLifecycle {
     fn encode_digest_turn(&self, digest: &str) -> Option<String> {
         digest::encode(digest)
     }
+    // Codex adds a `UserPromptSubmit` hook's `additionalContext` as developer context and
+    // spills it to disk past the handler's `additionalContextLimit`, 2,500 tokens by default
+    // (developers.openai.com/codex/hooks, "Large hook output"). tmt leaves that default, since
+    // the hook definition is part of its trust hash; 4,000 characters stays under it even at
+    // 1.6 characters per token for IDs and receipts (#6985).
+    fn prompt_digest_chars(&self) -> Option<usize> {
+        Some(4_000)
+    }
     fn encode_hook_notice(&self, message: &str, decision: Option<&str>) -> Option<String> {
         crate::runtime::hook_notices::system_message(message, decision)
     }

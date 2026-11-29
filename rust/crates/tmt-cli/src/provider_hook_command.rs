@@ -2616,6 +2616,30 @@ fn observe_bound_main_event_with(
     } else {
         String::new()
     };
+    // A typed wake line names this seat's own idle checklist: its prompt hook hands the
+    // whole checklist over with that prompt, so the provider shows it as hook context
+    // rather than a paste (#6985).
+    let bound = lifecycle.prompt_digest_chars();
+    let handoff = payload
+        .zip(bound)
+        .and_then(|(bytes, bound)| Some((lifecycle.decode_prompt_text(bytes)?, bound)))
+        .and_then(|(prompt, bound)| {
+            let mut storage = Storage::open(&paths.database).ok()?;
+            tmt_adapters::digest::prompt_handoff(
+                &mut storage,
+                &stored.entry.identity.id,
+                &prompt,
+                bound,
+            )
+            .ok()
+            .flatten()
+        });
+    let context = match (&handoff, bound) {
+        (Some((_, checklist)), Some(bound)) => {
+            tmt_adapters::digest::prompt_context(checklist, &context, bound)
+        }
+        _ => context,
+    };
     // A callback (render_prompt) or an earlier write (adopt_initial_session /
     // continue_awaiting_session) can change the binding or preferences; when none
     // ran, `commit_observation` still CAS-checks against `stored`.
@@ -2665,6 +2689,13 @@ fn observe_bound_main_event_with(
     } else {
         lifecycle.encode_prompt_context(&context).ok_or(())?
     };
+    // Confirmed only once its hook output exists: until then the checklist stays unconfirmed
+    // and the next turn boundary offers its items again, so a missed handoff loses nothing.
+    if let Some((batch, _)) = &handoff
+        && let Ok(mut storage) = Storage::open(&paths.database)
+    {
+        let _ = tmt_adapters::digest::confirm_prompt_handoff(&mut storage, batch);
+    }
     Ok(Observation {
         context,
         workspace: Some(binding.server.clone()),

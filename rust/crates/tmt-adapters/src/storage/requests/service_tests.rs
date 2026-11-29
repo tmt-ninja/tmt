@@ -16,6 +16,7 @@ mod lifecycle;
 mod notification;
 mod origin;
 mod passthrough;
+mod prompt_handoff;
 mod receipts;
 mod remote_route;
 mod response;

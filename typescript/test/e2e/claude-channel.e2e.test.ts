@@ -1635,19 +1635,42 @@ describe('Claude channel delivery', { concurrent: false }, () => {
             ).toEqual({ count: 2 });
             return;
           }
+          // A plain paste types one wake line; the provider submits it, and its own
+          // UserPromptSubmit hook hands the checklist over as context (#6985).
           await fixture.waitFor(
             () =>
               channel
                 ? contents(worker).some((text) => text.includes('TMT Digest checklist'))
-                : pasted(worker, requests.length),
+                : named(worker, 'wake-line-submitted').length > 0,
             5000,
             'Digest checklist consumed by the mock'
           );
-          const input = channel
-            ? contents(worker).join('\n')
-            : named(worker, 'paste')
-                .map((event) => String(event.line))
-                .join('\n');
+          let input: string;
+          if (channel) input = contents(worker).join('\n');
+          else {
+            const lines = named(worker, 'paste').map((event) => String(event.line));
+            const checklist = sql(fixture, (db) =>
+              db.prepare('SELECT id FROM focus_checklists').get()
+            ) as { id: string };
+            expect(lines).toEqual([
+              `▚ TMT Digest · ${requests.length} items waiting · ${checklist.id}`,
+            ]);
+            const hook = named(worker, 'installed-hook').find(
+              (event) =>
+                event.hookEvent === 'UserPromptSubmit' &&
+                String(event.stdout).includes('TMT Digest checklist')
+            );
+            expect(hook).toBeDefined();
+            input = String(JSON.parse(String(hook!.stdout)).hookSpecificOutput.additionalContext);
+            expect(input.length).toBeLessThanOrEqual(10_000);
+            expect(
+              sql(fixture, (db) =>
+                db
+                  .prepare('SELECT confirmed_at_ms IS NOT NULL AS confirmed FROM focus_checklists')
+                  .get()
+              )
+            ).toEqual({ confirmed: 1 });
+          }
           expect(input.match(/TMT Digest checklist/g)).toHaveLength(1);
           for (const request of requests)
             expect(input).toContain(`tmt reply ${request} --receipt `);

@@ -576,7 +576,7 @@ pub trait RequestRecords {
         checklist: &digest::DigestChecklist,
         state: digest::DigestState,
         now_ms: u64,
-        message_started: bool,
+        carry: digest::DigestCarry,
     ) -> Result<(), Self::Error>;
     fn digest_history(
         &self,

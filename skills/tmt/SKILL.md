@@ -242,7 +242,11 @@ or that tick the checklist remains pending. A checklist pastes every item whole,
 framed like one live message: a request with its full text and its own original
 receipt-bound `tmt reply` line, a final with its full reply body and `tmt result`
 line. Treat each item as an ordinary message; no follow-up read is needed. A paste is
-capped at 32 KiB at an item boundary and the rest waits for the next one. An
+capped at 32 KiB at an item boundary and the rest waits for the next one. On Claude
+Code or Codex without a channel, an idle checklist arrives as one typed line,
+`▚ TMT Digest · <n> items waiting · <id>`, and your prompt hook adds the checklist
+itself as context for that turn: read and act on it there. Never type or forward
+that line yourself; it only works in your own seat, once. An
 uncertain handoff is never replay permission. A checklist typed while you were mid-turn may
 never have become a prompt: its requests, with the same receipts, come again in your next
 Stop-hook checklist unless a prompt already carried them or you answered them. Reads and delivery do not acknowledge X.
