@@ -988,8 +988,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     state preservation. `TestRoomHistoryChangePositionCountsRetainedRows`
     pins the room cursor floor and `TestRequestAnswersMergesFinalsAndCapturedTurns`
     adds the captured-turn merge.
-    Next port the conversation view, then `requests.ack`, `requests.sendNow`
-    and `responses.timeline` with the existing storage owners.
+    The configured person's conversation uses native `conversation_sql`
+    and `conversation_counts`: one indexed seek per direction, no room rows,
+    scoped positions and keep state. Run
+    `go/internal/adapters/api/testdata/native_conversation_wire.py` with the
+    main-derived Rust and nativecompat Go binaries. It pairs active, retired
+    and missing members, keep states, positions and no-write paging on a private
+    native-created database. Next port `requests.ack`, `requests.sendNow` and
+    `responses.timeline` with the existing storage owners.
     `notes.read` uses the exact active identity lookup and native saved-ID,
     no-follow and 1 MiB rules. Native `notes/tests.rs` read, identity and path
     assertions map to `TestOpsNotesReadRequiresSavedIdentityAndNeverInitializes`

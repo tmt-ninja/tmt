@@ -8,12 +8,14 @@ import (
 )
 
 const (
-	RequestHistoryLimit    = 20
-	RequestResultsLimit    = 8
-	RequestHistoryMaxLimit = 50
-	historyPreviewScalars  = 160
-	historyPreviewBytes    = utf8.UTFMax * historyPreviewScalars
+	RequestHistoryLimit          = 20
+	RequestResultsLimit          = 8
+	RequestHistoryMaxLimit       = 50
+	RequestHistoryPreviewScalars = 160
+	historyPreviewBytes          = utf8.UTFMax * RequestHistoryPreviewScalars
 )
+
+const historyChangeCountLimit = 50
 
 type RequestHistoryBefore struct {
 	AtMs      uint64
@@ -99,6 +101,12 @@ func validRequestHistoryQuery(q RequestHistoryQuery) bool {
 		(q.Before == nil || safeTime(q.Before.AtMs) && q.Before.RequestID != "")
 }
 
+const historyPromptPrefixSQL = "CASE WHEN a.message_expires_at_ms>?5 THEN substr(CAST(a.message_text AS BLOB),1,?7) END"
+const historyReplyCountSQL = "(SELECT COUNT(*) FROM request_attempts AS reply INDEXED BY request_thread_root " +
+	"WHERE reply.thread_root_request_id=a.request_id AND reply.retention_expires_at_ms>?5)"
+const historyResponsePrefixSQL = "CASE WHEN response.response_expires_at_ms>?5 THEN substr(CAST(response.body AS BLOB),1,?7+4) END"
+const historyResponseJoinSQL = " LEFT JOIN request_responses AS response ON response.request_id=a.request_id AND (response.route_kind<>'remote' OR response.attempt_id=a.attempt_id)"
+
 type requestHistoryKey struct {
 	before        RequestHistoryBefore
 	preview       []byte
@@ -128,9 +136,9 @@ func readRequestHistoryKeys(r records, q RequestHistoryQuery, now uint64) ([]req
 		scope = "a.recipient_identity_id=?1 AND a.room_id=?2"
 	}
 	if q.OriginatorID != nil || q.RecipientID == nil {
-		response = "CASE WHEN response.response_expires_at_ms>?5 THEN substr(CAST(response.body AS BLOB),1,?7+4) END"
+		response = historyResponsePrefixSQL
 		responseBytes = "response.body_bytes"
-		join = " LEFT JOIN request_responses AS response ON response.request_id=a.request_id AND (response.route_kind<>'remote' OR response.attempt_id=a.attempt_id)"
+		join = historyResponseJoinSQL
 	}
 	before := "?3 IS NULL AND ?4 IS NULL"
 	var timestamp *uint64
@@ -140,9 +148,7 @@ func readRequestHistoryKeys(r records, q RequestHistoryQuery, now uint64) ([]req
 		timestamp, id = &q.Before.AtMs, &q.Before.RequestID
 	}
 	rows, err := r.query(`SELECT `+timeColumn+`,a.request_id,
-		CASE WHEN a.message_expires_at_ms>?5 THEN substr(CAST(a.message_text AS BLOB),1,?7) END,
-		(SELECT COUNT(*) FROM request_attempts AS reply INDEXED BY request_thread_root
-			WHERE reply.thread_root_request_id=a.request_id AND reply.retention_expires_at_ms>?5),`+response+`,`+responseBytes+`
+		`+historyPromptPrefixSQL+`,`+historyReplyCountSQL+`,`+response+`,`+responseBytes+`
 		FROM request_attempts AS a INDEXED BY `+index+join+`
 		WHERE `+scope+` AND (`+before+`) AND a.retention_expires_at_ms>?5
 		ORDER BY `+timeColumn+` DESC,a.request_id DESC LIMIT ?6`,
@@ -221,7 +227,7 @@ func requestHistoryPreview(data []byte) (string, error) {
 	}
 	count := 0
 	for end := range text {
-		if count == historyPreviewScalars {
+		if count == RequestHistoryPreviewScalars {
 			return text[:end], nil
 		}
 		count++
@@ -233,10 +239,10 @@ type RoomHistorySince struct{ Position *uint64 }
 
 type RoomHistoryChanges struct {
 	Position     uint64
-	ChangedSince *RoomHistoryChangeCount
+	ChangedSince *HistoryChangeCount
 }
 
-type RoomHistoryChangeCount struct {
+type HistoryChangeCount struct {
 	Count uint64 `json:"count"`
 	More  bool   `json:"more"`
 }
@@ -249,14 +255,13 @@ func readRoomHistoryChanges(r records, roomID core.RoomID, since *RoomHistorySin
 	if err != nil || since == nil || since.Position == nil || *since.Position < floor || *since.Position > changes.Position {
 		return changes, err
 	}
-	const cap = 50
 	var count uint64
 	err = r.one(`SELECT COUNT(*) FROM (SELECT 1 FROM room_request_changes AS c
 		JOIN request_attempts a ON a.request_id=c.request_id
 		WHERE c.room_id=? AND c.change_seq>? AND a.retention_expires_at_ms>? LIMIT ?)`,
-		roomID, *since.Position, now, cap+1).Scan(&count)
+		roomID, *since.Position, now, historyChangeCountLimit+1).Scan(&count)
 	if err == nil {
-		changes.ChangedSince = &RoomHistoryChangeCount{Count: min(count, cap), More: count > cap}
+		changes.ChangedSince = &HistoryChangeCount{Count: min(count, historyChangeCountLimit), More: count > historyChangeCountLimit}
 	}
 	return changes, err
 }

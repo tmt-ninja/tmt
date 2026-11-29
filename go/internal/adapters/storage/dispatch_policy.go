@@ -46,19 +46,24 @@ func resolveDispatchThreadRoot(r records, in dispatchIntent, now uint64) (*core.
 const keptReplyBudget = 64
 
 // The native admission budget is shared by dispatched keeps and prompt pins.
-const keptReplyCountSQL = `(
+var keptReplyCountSQL = `(
 	(SELECT COUNT(*) FROM request_attempts a
 		WHERE a.originator_identity_id=?1 AND a.keep_reply=1 AND a.keep_removed=0 AND (
 			EXISTS (SELECT 1 FROM request_responses f WHERE f.request_id=a.request_id)
 			OR EXISTS (SELECT 1 FROM recent_responses f WHERE f.sequence=a.kept_capture_sequence)
-			OR (a.withdrawn_at_ms IS NULL AND a.response_submitted_at_ms IS NULL
-				AND a.status IN ('sending','sent','queued','uncertain')
-				AND (a.expires_at_ms>?2 OR a.prepared_at_ms>?3)
-				AND NOT EXISTS (SELECT 1 FROM request_passthrough p WHERE p.request_id=a.request_id
-					AND p.state IN ('answered','no_answer')))))
+			OR (` + keptRequestPendingSQL("?2", "?3") + `)))
 	+ (SELECT COUNT(*) FROM recent_responses WHERE kept_owner_identity_id=?1)
 	+ (SELECT COUNT(*) FROM capture_batches WHERE kept_owner_identity_id=?1 AND closed_ms IS NULL)
 )`
+
+// The native kept.rs predicate is shared by admission budgets and conversation display.
+func keptRequestPendingSQL(now, floor string) string {
+	return "a.withdrawn_at_ms IS NULL AND a.response_submitted_at_ms IS NULL " +
+		"AND a.status IN ('sending','sent','queued','uncertain') " +
+		"AND (a.expires_at_ms>" + now + " OR a.prepared_at_ms>" + floor + ") " +
+		"AND NOT EXISTS (SELECT 1 FROM request_passthrough p WHERE p.request_id=a.request_id " +
+		"AND p.state IN ('answered','no_answer'))"
+}
 
 func admitDispatchKeep(r records, sender *core.IdentityID, now uint64) error {
 	if sender == nil {

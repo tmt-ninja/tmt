@@ -284,3 +284,34 @@ func TestRequestAnswersMergesFinalsAndCapturedTurns(t *testing.T) {
 	}
 	requireNoNoticeWrites(t, store, before)
 }
+
+func TestConversationHistorySeparatesMembersAndRoomRows(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, _ := seedRequestService(t)
+	viewer := core.IdentityID("11111111-1111-4111-8111-111111111111")
+	member := core.IdentityID("22222222-2222-4222-8222-222222222222")
+	editResumeFixture(t, store, `INSERT INTO identities(id,name,canonical_name,lifetime,created_at,updated_at)
+		VALUES(?, 'Viewer', 'viewer', 'saved', '1', '1'), (?, 'Member', 'member', 'saved', '1', '1')`, viewer, member)
+	query := ConversationHistoryQuery{Viewer: viewer, Member: member, Limit: 1}
+	initial, err := store.ReadConversationHistory(t.Context(), query, 10_000)
+	if err != nil || len(initial.Items) != 0 || initial.Member != "active" {
+		t.Fatalf("opening conversation = %+v, %v", initial, err)
+	}
+	for _, id := range []core.RequestID{"request", "scoped"} {
+		in := inboxRequest(id)
+		in.Originator.IdentityID, in.Route.Recipient, in.Recipient = &viewer, &member, &member
+		if _, err := service.Enqueue(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	editResumeFixture(t, store, "UPDATE request_attempts SET room_id='room' WHERE request_id='scoped'")
+	before := noticeChanges(t, store)
+	query.Since = &initial.Position
+	changed, err := store.ReadConversationHistory(t.Context(), query, 10_000)
+	if err != nil || changed.Member != "active" || len(changed.Items) != 1 ||
+		changed.Items[0].Summary.Attempt.RequestID != "request" || changed.NextBefore != nil ||
+		changed.Position.Retained != 1 || changed.ChangedSince == nil || changed.ChangedSince.Count != 1 {
+		t.Fatalf("changed conversation = %+v, %v", changed, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+}

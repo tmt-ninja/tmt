@@ -17,8 +17,9 @@ import (
 const opsRequestsList = "requests.list"
 
 type requestListInput struct {
-	query   storage.RequestHistoryQuery
-	answers bool
+	query        storage.RequestHistoryQuery
+	answers      bool
+	conversation *requestConversationInput
 }
 
 func decodeOpsRequestList(input jsontext.Value) (requestListInput, bool) {
@@ -34,7 +35,7 @@ func decodeOpsRequestList(input jsontext.Value) (requestListInput, bool) {
 		} `json:"before"`
 		Originator *core.IdentityID `json:"originatorId"`
 		View       *string          `json:"view"`
-		Member     *string          `json:"memberId"`
+		Member     *core.IdentityID `json:"memberId"`
 		Since      *string          `json:"since"`
 	}
 	var out requestListInput
@@ -57,14 +58,19 @@ func decodeOpsRequestList(input jsontext.Value) (requestListInput, bool) {
 			return requestListInput{}, false
 		}
 		q.Limit = storage.RequestResultsLimit
+	case view == "conversation" && wire.Member != nil && wire.Originator == nil && wire.Recipient == nil && wire.Room == nil:
+		if !validOpsReferenceID(string(*wire.Member)) || wire.Since != nil && !validHistoryPosition(*wire.Since) {
+			return requestListInput{}, false
+		}
+		out.conversation = &requestConversationInput{member: *wire.Member, since: wire.Since}
 	case wire.View == nil && wire.Originator == nil && (wire.Recipient != nil || wire.Room != nil):
 	default:
 		return requestListInput{}, false
 	}
-	if !out.answers && (wire.Member != nil || wire.Since != nil && (wire.Recipient != nil || wire.Room == nil)) {
+	if out.conversation == nil && !out.answers && (wire.Member != nil || wire.Since != nil && (wire.Recipient != nil || wire.Room == nil)) {
 		return requestListInput{}, false
 	}
-	if !out.answers && wire.Since != nil {
+	if out.conversation == nil && !out.answers && wire.Since != nil {
 		if !validHistoryPosition(*wire.Since) {
 			return requestListInput{}, false
 		}
@@ -109,10 +115,14 @@ func validHistoryPosition(s string) bool {
 }
 
 func roomHistoryTag(id core.RoomID) string {
+	return historyPositionTag("tmt-room-position-v1", string(id))
+}
+
+func historyPositionTag(domain, scope string) string {
 	hash := sha256.New()
-	hash.Write([]byte("tmt-room-position-v1"))
-	hash.Write(binary.BigEndian.AppendUint64(nil, uint64(len(id))))
-	hash.Write([]byte(id))
+	hash.Write([]byte(domain))
+	hash.Write(binary.BigEndian.AppendUint64(nil, uint64(len(scope))))
+	hash.Write([]byte(scope))
 	return hex.EncodeToString(hash.Sum(nil)[:6])
 }
 
@@ -133,10 +143,13 @@ func (s *requestSession) respondOpsRequestList(ctx context.Context, input jsonte
 	if !ok {
 		return nil, invalid()
 	}
+	query := in.query
+	if in.conversation != nil {
+		return s.respondOpsConversation(ctx, *in.conversation, query.Before, query.Limit, now)
+	}
 	if fault := s.open(ctx); fault != nil {
 		return nil, fault
 	}
-	query := in.query
 	if in.answers {
 		page, err := s.store.ReadRequestAnswers(ctx, *query.OriginatorID, query.Before, query.Limit, now)
 		if err != nil {
@@ -154,17 +167,7 @@ func (s *requestSession) respondOpsRequestList(ctx context.Context, input jsonte
 func requestHistoryPageDocument(query storage.RequestHistoryQuery, page storage.RequestHistoryPage) map[string]any {
 	items := make([]map[string]any, 0, len(page.Items))
 	for _, item := range page.Items {
-		document := opsRequestSummaryDocument(item.Summary, item.Passthrough)
-		document["preview"], document["replyCount"] = item.Preview, item.ReplyCount
-		if query.OriginatorID != nil || page.Room != nil {
-			document["responsePreview"], document["previewTruncated"] = nil, false
-			if item.ResponsePrefix != nil {
-				const responsePreviewScalars = 160
-				preview, truncated := output.RequestLinePreview(*item.ResponsePrefix, responsePreviewScalars)
-				document["responsePreview"], document["previewTruncated"] = preview, truncated || item.ResponsePrefixTruncated
-			}
-		}
-		items = append(items, document)
+		items = append(items, historyRowDocument(item, query.OriginatorID != nil || page.Room != nil))
 	}
 	timeField := "preparedAtMs"
 	if query.OriginatorID != nil {
@@ -181,6 +184,19 @@ func requestHistoryPageDocument(query storage.RequestHistoryQuery, page storage.
 		}
 	}
 	return doc
+}
+
+func historyRowDocument(item storage.RequestHistoryItem, includeResponsePreview bool) map[string]any {
+	document := opsRequestSummaryDocument(item.Summary, item.Passthrough)
+	document["preview"], document["replyCount"] = item.Preview, item.ReplyCount
+	if includeResponsePreview {
+		document["responsePreview"], document["previewTruncated"] = nil, false
+		if item.ResponsePrefix != nil {
+			preview, truncated := output.RequestLinePreview(*item.ResponsePrefix, storage.RequestHistoryPreviewScalars)
+			document["responsePreview"], document["previewTruncated"] = preview, truncated || item.ResponsePrefixTruncated
+		}
+	}
+	return document
 }
 
 func historyCursorDocument(cursor *storage.RequestHistoryBefore, timeField string) any {
