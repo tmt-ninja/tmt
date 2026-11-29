@@ -60,15 +60,11 @@ func readRuntimeUsageTarget(r records, id core.IdentityID) (*core.RuntimeUsageTa
 func (s *Storage) CommitRuntimeUsage(ctx context.Context, o core.RuntimeUsageObservation) (bool, error) {
 	var committed bool
 	err := s.transact(ctx, false, func(r records) error {
-		expected := o.Expected
-		current, err := readRuntimeUsageTarget(r, expected.Binding.IdentityID)
-		if err != nil || current == nil || !matchBinding(&current.Binding, &expected.Binding, false) ||
-			current.Fence != expected.Fence || current.Driver != expected.Driver ||
-			current.Mode != expected.Mode || current.Session != expected.Session ||
-			!reflect.DeepEqual(current.State, expected.State) {
+		current, err := matchRuntimeUsageTarget(r, o.Expected)
+		if err != nil || current == nil {
 			return err
 		}
-		if !safeTime(o.ObservedAtMs) || o.Locator != nil && (len(*o.Locator) == 0 || len(*o.Locator) > 4096 || !utf8.ValidString(*o.Locator)) {
+		if !safeTime(o.ObservedAtMs) || !validRuntimeUsageLocator(o.Locator) {
 			return errUsageEvidence
 		}
 		var latest *core.ConsumptionLatest
@@ -89,11 +85,7 @@ func (s *Storage) CommitRuntimeUsage(ctx context.Context, o core.RuntimeUsageObs
 				return err
 			}
 		}
-		if _, err := r.exec(`INSERT INTO consumption_sources(identity_id,binding_id,driver,session,locator) VALUES(?,?,?,?,?)
-			ON CONFLICT(identity_id) DO UPDATE SET binding_id=excluded.binding_id,driver=excluded.driver,session=excluded.session,
-			locator=CASE WHEN consumption_sources.binding_id=excluded.binding_id AND consumption_sources.driver=excluded.driver
-				AND consumption_sources.session=excluded.session THEN COALESCE(excluded.locator, consumption_sources.locator)
-				ELSE excluded.locator END`, id, current.Binding.ID, current.Driver, current.Session, o.Locator); err != nil {
+		if err := rememberRuntimeUsageSource(r, current, o.Locator); err != nil {
 			return err
 		}
 		if err := recordUsageSample(r, id, latest, o.ObservedAtMs); err != nil {
@@ -103,6 +95,50 @@ func (s *Storage) CommitRuntimeUsage(ctx context.Context, o core.RuntimeUsageObs
 		return ctx.Err()
 	})
 	return committed && err == nil, err
+}
+
+func (s *Storage) RememberRuntimeUsageSource(ctx context.Context, expected core.RuntimeUsageTarget, locator *string) (bool, error) {
+	var committed bool
+	err := s.transact(ctx, false, func(r records) error {
+		current, err := matchRuntimeUsageTarget(r, expected)
+		if err != nil || current == nil {
+			return err
+		}
+		if !validRuntimeUsageLocator(locator) {
+			return errUsageEvidence
+		}
+		if err := rememberRuntimeUsageSource(r, current, locator); err != nil {
+			return err
+		}
+		committed = true
+		return ctx.Err()
+	})
+	return committed && err == nil, err
+}
+
+func matchRuntimeUsageTarget(r records, expected core.RuntimeUsageTarget) (*core.RuntimeUsageTarget, error) {
+	current, err := readRuntimeUsageTarget(r, expected.Binding.IdentityID)
+	if err != nil || current == nil || !matchBinding(&current.Binding, &expected.Binding, false) ||
+		current.Fence != expected.Fence || current.Driver != expected.Driver ||
+		current.Mode != expected.Mode || current.Session != expected.Session ||
+		!reflect.DeepEqual(current.State, expected.State) {
+		return nil, err
+	}
+	return current, nil
+}
+
+func validRuntimeUsageLocator(locator *string) bool {
+	return locator == nil || len(*locator) > 0 && len(*locator) <= 4096 && utf8.ValidString(*locator)
+}
+
+// The native source upsert leaves the last sample intact even when coordinates change.
+func rememberRuntimeUsageSource(r records, current *core.RuntimeUsageTarget, locator *string) error {
+	_, err := r.exec(`INSERT INTO consumption_sources(identity_id,binding_id,driver,session,locator) VALUES(?,?,?,?,?)
+		ON CONFLICT(identity_id) DO UPDATE SET binding_id=excluded.binding_id,driver=excluded.driver,session=excluded.session,
+		locator=CASE WHEN consumption_sources.binding_id=excluded.binding_id AND consumption_sources.driver=excluded.driver
+			AND consumption_sources.session=excluded.session THEN COALESCE(excluded.locator, consumption_sources.locator)
+			ELSE excluded.locator END`, current.Binding.IdentityID, current.Binding.ID, current.Driver, current.Session, locator)
+	return err
 }
 
 func recordUsageSample(r records, id core.IdentityID, next *core.ConsumptionLatest, now uint64) error {

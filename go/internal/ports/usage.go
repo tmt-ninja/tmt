@@ -17,5 +17,8 @@ type UsageStore interface {
 // during source or host reads.
 type RuntimeUsageStore interface {
 	ReadRuntimeUsageTarget(context.Context, core.IdentityID) (*core.RuntimeUsageTarget, error)
+	// RememberRuntimeUsageSource records an admitted locator without sampling.
+	// A nil locator preserves a locator already stored for the same source key.
+	RememberRuntimeUsageSource(ctx context.Context, expected core.RuntimeUsageTarget, locator *string) (bool, error)
 	CommitRuntimeUsage(context.Context, core.RuntimeUsageObservation) (bool, error)
 }

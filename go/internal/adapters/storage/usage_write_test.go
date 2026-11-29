@@ -159,6 +159,95 @@ func TestRuntimeUsageRejectsDriftAndRollsBackAllSampleRows(t *testing.T) {
 	}
 }
 
+func TestRememberRuntimeUsageSourceDoesNotSample(t *testing.T) {
+	store := runtimeUsageFixture(t)
+	ctx := t.Context()
+	target := runtimeUsageTarget(t, store)
+	// The project file has not been created. Native startup admits the locator
+	// lexically and leaves all source I/O to the sampler.
+	first := "not-created/session.jsonl"
+	ok, err := store.RememberRuntimeUsageSource(ctx, target, &first)
+	if err != nil || !ok {
+		t.Fatalf("remember first source = %t, %v", ok, err)
+	}
+	target.Locator = &first
+	if got := runtimeUsageTarget(t, store); !reflect.DeepEqual(got, target) {
+		t.Fatalf("first source changed the expected target: %+v", got)
+	}
+	if got := runtimeUsageRows(t, store); got != "[]\n[]\n[[\"claude\",\"fixture-session\",\"not-created/session.jsonl\",null,null]]" {
+		t.Fatalf("remembering a locator wrote sample data: %s", got)
+	}
+
+	sample := core.RuntimeUsageObservation{Expected: target, ObservedAtMs: 6000,
+		Reading: &core.ConsumptionReading{
+			UsageTokens: core.UsageTokens{InputTokens: 10, OutputTokens: 2},
+			Epoch:       "33333333-3333-4333-8333-333333333333", Sequence: 1, ObservedAtMs: 6000, Complete: true,
+		},
+		NextState: &core.ResumeDriverState{Version: 1, JSON: `{"model":"opus"}`},
+	}
+	ok, err = store.CommitRuntimeUsage(ctx, sample)
+	if err != nil || !ok {
+		t.Fatalf("commit sample = %t, %v", ok, err)
+	}
+	target = runtimeUsageTarget(t, store)
+	second := "another-project/session.jsonl"
+	before := runtimeUsageRows(t, store)
+	ok, err = store.RememberRuntimeUsageSource(ctx, target, &second)
+	if err != nil || !ok {
+		t.Fatalf("remember replacement source = %t, %v", ok, err)
+	}
+	want := strings.Replace(before, `"not-created/session.jsonl"`, `"another-project/session.jsonl"`, 1)
+	target.Locator = &second
+	if got := runtimeUsageTarget(t, store); !reflect.DeepEqual(got, target) || runtimeUsageRows(t, store) != want {
+		t.Fatalf("replacing a locator changed sample or provider state: %+v", got)
+	}
+	ok, err = store.RememberRuntimeUsageSource(ctx, target, nil)
+	if err != nil || !ok || runtimeUsageRows(t, store) != want {
+		t.Fatalf("same-key nil failed to preserve source: %t, %v", ok, err)
+	}
+
+	editResumeFixture(t, store, "UPDATE bindings SET observed_provider_session_id='next-session' WHERE id=?", target.Binding.ID)
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET provider_session_id='next-session' WHERE identity_id=?", target.Binding.IdentityID)
+	next, err := store.ReadRuntimeUsageTarget(ctx, target.Binding.IdentityID)
+	if err != nil || next == nil || next.Session != "next-session" || next.Locator != nil {
+		t.Fatalf("next target = %+v, %v", next, err)
+	}
+	ok, err = store.RememberRuntimeUsageSource(ctx, *next, nil)
+	want = strings.Replace(want, `["claude","fixture-session","another-project/session.jsonl",`, `["claude","next-session",null,`, 1)
+	after, readErr := store.ReadRuntimeUsageTarget(ctx, target.Binding.IdentityID)
+	if err != nil || !ok || readErr != nil || !reflect.DeepEqual(after, next) || runtimeUsageRows(t, store) != want {
+		t.Fatalf("next-key nil did not replace only source coordinates: %t, %v, %+v, %v", ok, err, after, readErr)
+	}
+}
+
+func TestRememberRuntimeUsageSourceRefusesDriftWithoutWriting(t *testing.T) {
+	store := runtimeUsageFixture(t)
+	ctx := t.Context()
+	target := runtimeUsageTarget(t, store)
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state=?,driver_state_version=1 WHERE identity_id=?",
+		`{"model":"opus"}`, target.Binding.IdentityID)
+	drifted := runtimeUsageTarget(t, store)
+	drifted.Binding.PaneID = "%99"
+	rows := runtimeUsageRows(t, store)
+	var cursor uint64
+	if err := store.db.QueryRowContext(ctx, "SELECT value FROM usage_cursor WHERE id=1").Scan(&cursor); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []core.RuntimeUsageTarget{target, drifted} {
+		ok, err := store.RememberRuntimeUsageSource(ctx, expected, new("project/session.jsonl"))
+		if err != nil || ok {
+			t.Fatalf("drifted target = %t, %v", ok, err)
+		}
+	}
+	var after uint64
+	if err := store.db.QueryRowContext(ctx, "SELECT value FROM usage_cursor WHERE id=1").Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != cursor || runtimeUsageRows(t, store) != rows {
+		t.Fatal("refused locator changed source rows, sample data or usage cursor")
+	}
+}
+
 const nativeRuntimeUsageRows = `[[5000,0,0,0,4000,1,1,0,6000,"{\"driver\":\"claude\",\"session\":\"fixture-session\",\"consumption\":{\"inputTokens\":100,\"outputTokens\":50,\"cachedInputTokens\":10,\"cacheWriteTokens\":0,\"epoch\":\"33333333-3333-4333-8333-333333333333\",\"sequence\":1,\"observedAtMs\":6000,\"complete\":true,\"gap\":false}}","{}"],[10000,10,5,1,2000,0,1,0,13000,null,"{\"cacheWriteTokens\":0,\"byModel\":[{\"modelId\":\"opus\",\"inputTokens\":10,\"outputTokens\":5,\"cachedInputTokens\":1,\"cacheWriteTokens\":0}],\"byDriver\":[{\"driver\":\"claude\",\"inputTokens\":10,\"outputTokens\":5,\"cachedInputTokens\":1}]}"],[15000,0,0,0,0,1,1,0,16000,"{\"driver\":\"claude\",\"session\":\"fixture-session\",\"consumption\":{\"inputTokens\":114,\"outputTokens\":57,\"cachedInputTokens\":12,\"cacheWriteTokens\":0,\"epoch\":\"33333333-3333-4333-8333-333333333333\",\"sequence\":3,\"observedAtMs\":16000,\"complete\":true,\"gap\":false}}","{}"],[20000,0,0,0,0,1,1,1,21000,"{\"driver\":\"claude\",\"session\":\"fixture-session\",\"consumption\":{\"inputTokens\":4,\"outputTokens\":2,\"cachedInputTokens\":1,\"cacheWriteTokens\":0,\"epoch\":\"44444444-4444-4444-8444-444444444444\",\"sequence\":1,\"observedAtMs\":21000,\"complete\":true,\"gap\":false}}","{}"]]
 [[0,10,5,1,6000,0,1,1,21000,"{\"provider\":\"claude\",\"observedAtMs\":11000,\"windows\":[{\"windowMinutes\":300,\"usedPercent\":12.0,\"resetsAtMs\":360000}]}","{\"cacheWriteTokens\":0,\"byModel\":[{\"modelId\":\"opus\",\"inputTokens\":10,\"outputTokens\":5,\"cachedInputTokens\":1,\"cacheWriteTokens\":0}],\"byDriver\":[{\"driver\":\"claude\",\"inputTokens\":10,\"outputTokens\":5,\"cachedInputTokens\":1}]}","{\"observedAtMs\":11000,\"balance\":\"3.50\",\"hasCredits\":true,\"unlimited\":false}","priority"]]
 [["claude","fixture-session","project/session.jsonl",21000,"{\"driver\":\"claude\",\"session\":\"fixture-session\",\"consumption\":{\"inputTokens\":4,\"outputTokens\":2,\"cachedInputTokens\":1,\"cacheWriteTokens\":0,\"epoch\":\"44444444-4444-4444-8444-444444444444\",\"sequence\":1,\"observedAtMs\":21000,\"complete\":true,\"gap\":false}}"]]`

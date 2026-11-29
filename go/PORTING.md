@@ -78,6 +78,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestRuntimeUsageRejectsDriftAndRollsBackAllSampleRows`. A private root
     populated by the main-derived Rust library supplies the exact row bytes.
     The sequence pins repeat, no-counter gap, coverage and epoch change.
+  - For Claude startup, native `provider_hook_command.rs::commit_observation_on_storage`
+    with `remember_source` and no sample maps to
+    `TestRememberRuntimeUsageSourceDoesNotSample` and
+    `TestRememberRuntimeUsageSourceRefusesDriftWithoutWriting`. The writer
+    accepts the lexical locator with no provider file and preserves prior
+    samples and state, including across a change of source coordinates.
   - Provider usage collection and its consent checks remain open in the adapter.
   - Provider transcript family collection and atomic family rows remain open.
   - Prompt and final capture integration stays separate from the sample writer.
