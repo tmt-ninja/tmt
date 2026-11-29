@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,7 +18,7 @@ type guidanceProvider struct {
 
 // InstallProviderGuidance uses only the built-in skill destinations. It
 // captures the provider environment before publishing any of them.
-func InstallProviderGuidance(root home.Root, name string, force bool) (GuidanceReport, error) {
+func InstallProviderGuidance(ctx context.Context, root home.Root, name string, force bool) (GuidanceReport, error) {
 	userHome, err := os.UserHomeDir()
 	if err != nil {
 		return GuidanceReport{}, fmt.Errorf("Skill installation failed: %w", err)
@@ -40,7 +41,13 @@ func InstallProviderGuidance(root home.Root, name string, force bool) (GuidanceR
 		}
 		targets = append(targets, guidanceTarget{directory: shared})
 	}
-	return publishGuidance(root, targets, force)
+	report, err := publishGuidance(root, targets, force)
+	if err == nil && slices.ContainsFunc(report.Installed, func(item GuidePublication) bool {
+		return item.Agent == "claude"
+	}) {
+		report.PickerHint = claudePickerHint(ctx, cwd, findProviderCommand(cwd, path, "claude"))
+	}
+	return report, err
 }
 
 func providerGuidanceTargets(userHome, cwd string, getenv func(string) string) ([]guidanceProvider, string) {
@@ -94,10 +101,17 @@ func (p guidanceProvider) detected(cwd string, path []string) bool {
 	return slices.ContainsFunc(p.config, func(config string) bool {
 		_, err := os.Stat(config)
 		return err == nil
-	}) || slices.ContainsFunc(path, func(directory string) bool {
-		info, err := os.Stat(filepath.Join(absoluteFrom(cwd, directory), p.agent))
-		return err == nil && info.Mode().IsRegular()
-	})
+	}) || findProviderCommand(cwd, path, p.agent) != ""
+}
+
+func findProviderCommand(cwd string, path []string, name string) string {
+	for _, directory := range path {
+		candidate := filepath.Join(absoluteFrom(cwd, directory), name)
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func absoluteFrom(cwd, path string) string {

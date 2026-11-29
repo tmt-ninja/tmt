@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -59,6 +60,11 @@ func (r guidanceInstallReport) Human(w io.Writer) error {
 		"reload or restart your agent to use the current skill; existing conversations can read "+flavor.Binary+" learn --skill"); err != nil {
 		return err
 	}
+	if r.PickerHint != "" {
+		if err := clistyle.WriteHint(w, outputTerminal(w), r.PickerHint); err != nil {
+			return err
+		}
+	}
 	if pi {
 		return clistyle.WriteHint(w, outputTerminal(w),
 			"to install the Pi extension non-interactively, run "+flavor.Binary+" install pi --extension --yes")
@@ -66,7 +72,7 @@ func (r guidanceInstallReport) Human(w io.Writer) error {
 	return nil
 }
 
-func runInstallGuidance(root home.Root, inv invocation) output.Report {
+func runInstallGuidance(ctx context.Context, root home.Root, inv invocation) output.Report {
 	directory, explicit := inv.options["dir"]
 	if explicit && inv.has("extension") {
 		return bindingFailure("INVALID_ARGUMENT", "The --extension option cannot be combined with --dir.", 2)
@@ -92,7 +98,7 @@ func runInstallGuidance(root home.Root, inv invocation) output.Report {
 			}
 			return bindingFailure("NOT_PORTED", "Installing the Pi user extension is not yet available.", 2)
 		}
-		report, err = install.InstallProviderGuidance(root, provider, inv.has("force"))
+		report, err = install.InstallProviderGuidance(ctx, root, provider, inv.has("force"))
 	}
 	if err != nil {
 		return bindingFailure("ERROR", err.Error(), 1)

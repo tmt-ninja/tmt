@@ -921,5 +921,6 @@ both runtimes after receiving sync was added.
   and `prior_framed_bundles_require_the_complete_unchanged_inventory`.
   The Claude `commands/team.md` keep-or-recoverable-backup flow matches
   native `install_with_publisher` and `files::backup` in private fixture homes.
-  Claude picker diagnostics, Pi extension and Herdr remain open. Installer refuses a target that resolves to a file.
+  Claude picker hint matches `drivers::claude::picker::missing_hint_after_install`
+  with bounded fake-only queries. Pi extension and Herdr remain open. Installer refuses a target that resolves to a file.
   Its experiment scope is the Go executable and Go home.

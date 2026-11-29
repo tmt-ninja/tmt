@@ -31,8 +31,9 @@ type GuidePublication struct {
 }
 
 type GuidanceReport struct {
-	Installed []GuidePublication `json:"installed"`
-	Warnings  []string           `json:"warnings,omitempty"`
+	Installed  []GuidePublication `json:"installed"`
+	Warnings   []string           `json:"warnings,omitempty"`
+	PickerHint string             `json:"pickerHint,omitempty"`
 }
 
 type guideIntent struct {

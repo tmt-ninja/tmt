@@ -92,7 +92,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 	switch invocation.path[0] {
 	case "install":
-		return publish(stdout, stderr, runInstallGuidance(root, invocation), invocation.json)
+		return publish(stdout, stderr, runInstallGuidance(ctx, root, invocation), invocation.json)
 	case "mcp":
 		return app.runMCP(ctx, root, invocation, stdout, stderr)
 	case "workspace":

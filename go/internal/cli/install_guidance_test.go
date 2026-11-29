@@ -510,3 +510,73 @@ func TestInstallLegacyClaudeGuidanceKeepsOrBacksUpOnlyNativeTarget(t *testing.T)
 		}
 	}
 }
+
+func TestInstallClaudePickerHintUsesOnlyBoundedLocalList(t *testing.T) {
+	fake := "#!/bin/sh\n[ \"$#\" -eq 3 ] && [ \"$1\" = plugin ] && [ \"$2\" = list ] && [ \"$3\" = --json ] || exit 95\nprintf '%s\\n' \"$TMT_FIXTURE_PICKER_BODY\"\nexit \"$TMT_FIXTURE_PICKER_EXIT\"\n"
+	prepare := func(t *testing.T, world string) map[string]string {
+		t.Helper()
+		env := installProviderFixture(t, world)
+		if err := os.WriteFile(filepath.Join(env["PATH"], "claude"), []byte(fake), 0700); err != nil {
+			t.Fatal(err)
+		}
+		return env
+	}
+	hint := func(t *testing.T, body []byte) string {
+		t.Helper()
+		var report install.GuidanceReport
+		if err := json.Unmarshal(body, &report); err != nil || len(report.Installed) != 2 {
+			t.Fatalf("install report = %s (%v)", body, err)
+		}
+		return report.PickerHint
+	}
+	goWorld := t.TempDir()
+	goEnv := prepare(t, goWorld)
+	for key, value := range goEnv {
+		t.Setenv(key, value)
+	}
+	t.Setenv(flavor.EnvHome, filepath.Join(goWorld, "go-state"))
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	nativeWorld := t.TempDir()
+	nativeEnv := prepare(t, nativeWorld)
+	args := []string{"install", "claude", "--json"}
+	const missing = "Claude Code is installed without the tmt-picker plugin. Add it: claude plugin marketplace add tmt-ninja/tmt && claude plugin install tmt-picker@tmt"
+	for _, scenario := range []struct {
+		name, body, status, hint string
+	}{
+		{"empty list", "[]", "0", missing},
+		{"other plugin", `[{"id":"another@local"}]`, "0", missing},
+		{"picker installed", `[{"id":"tmt-picker@tmt"}]`, "0", ""},
+		{"unfamiliar shape", `[{"title":"not an id"}]`, "0", ""},
+		{"failed query", "[]", "1", ""},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Setenv("TMT_FIXTURE_PICKER_BODY", scenario.body)
+			t.Setenv("TMT_FIXTURE_PICKER_EXIT", scenario.status)
+			var stdout, stderr bytes.Buffer
+			if status := systemApplication().run(t.Context(), args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+				t.Fatalf("Go install claude: %d %s %s", status, &stdout, &stderr)
+			}
+			if got := hint(t, stdout.Bytes()); got != scenario.hint {
+				t.Fatalf("Go pickerHint = %q, want %q", got, scenario.hint)
+			}
+			if native == "" {
+				return
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, native, args...)
+			cmd.Dir = nativeWorld
+			cmd.Env = append(tmuxtest.GuardEnv(), "TMT_FIXTURE_PICKER_BODY="+scenario.body, "TMT_FIXTURE_PICKER_EXIT="+scenario.status)
+			for key, value := range nativeEnv {
+				cmd.Env = append(cmd.Env, key+"="+value)
+			}
+			body, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("native install claude: %v %s", err, body)
+			}
+			if got := hint(t, body); got != scenario.hint {
+				t.Fatalf("native pickerHint = %q, want %q", got, scenario.hint)
+			}
+		})
+	}
+}
