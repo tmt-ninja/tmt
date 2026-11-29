@@ -505,6 +505,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   read uses one connection and no write transaction.
   `TestReadChangeCursorsMissingDatabaseReturnsErrorWithoutCreatingIt` covers
   a missing database on a connection opened without creation.
+- GO2-20: Native `api/references.rs::resolve` finds the exact historical UUID
+  and reports retirement. `TestFindHistoricalIdentityUsesExactUUIDAndReturnsRetirement`
+  pins active and retired records, a missing UUID reused as a name, and the
+  unchanged cursor after the read.
 
 ## go-2 (sys, process, tmux, host, drivers, channel)
 

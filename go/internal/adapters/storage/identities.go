@@ -12,12 +12,30 @@ const identityColumns = "id, name, canonical_name, lifetime, created_at, updated
 
 func readIdentity(row scanner) (*core.Identity, error) {
 	var identity core.Identity
-	err := row.Scan(&identity.ID, &identity.Name, &identity.CanonicalName, &identity.Lifetime,
-		&identity.CreatedAt, &identity.UpdatedAt, &identity.AutoNamed)
+	err := row.Scan(identityFields(&identity)...)
 	if err != nil {
 		return nil, err
 	}
 	return &identity, nil
+}
+
+func identityFields(identity *core.Identity) []any {
+	return []any{&identity.ID, &identity.Name, &identity.CanonicalName, &identity.Lifetime,
+		&identity.CreatedAt, &identity.UpdatedAt, &identity.AutoNamed}
+}
+
+func (r identityRows) FindHistoricalIdentity(id core.IdentityID) (*core.Identity, bool, error) {
+	var identity core.Identity
+	var retired bool
+	err := r.one("SELECT "+identityColumns+", retired_at_ms IS NOT NULL FROM identities WHERE id = ?", id).
+		Scan(append(identityFields(&identity), &retired)...)
+	if isNoRows(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return &identity, retired, nil
 }
 
 func (r identityRows) FindByID(id core.IdentityID) (*core.Identity, error) {

@@ -2,10 +2,12 @@ package ports
 
 import "github.com/tmt-ninja/tmt/go/internal/core"
 
-// IdentityRepo reads active identities. Insert and Promote take the explicit
+// IdentityRepo reads current and historical identities. Insert and Promote take the explicit
 // write time. The timestamps on the returned Identity reflect stored values.
 type IdentityRepo interface {
 	core.IdentityReader
+	// FindHistoricalIdentity looks up the exact UUID, including retired rows.
+	FindHistoricalIdentity(id core.IdentityID) (identity *core.Identity, retired bool, err error)
 	List() ([]core.Identity, error)
 	Insert(identity core.Identity, nowMs uint64) error
 	Promote(id core.IdentityID, nowMs uint64) error

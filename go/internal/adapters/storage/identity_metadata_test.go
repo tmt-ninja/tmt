@@ -119,6 +119,53 @@ func TestMetadataApplyCapAndFailedMutationRollBack(t *testing.T) {
 	}
 }
 
+func TestFindHistoricalIdentityUsesExactUUIDAndReturnsRetirement(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	const missing core.IdentityID = "661c8f6d-7985-4bdc-a616-88d08dc82769"
+	const other core.IdentityID = "d731ebb1-b96a-4ed1-8aba-776ebb5d4963"
+	var active, historical *core.Identity
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		repo := tx.Identities()
+		var err error
+		active, err = repo.FindByID(bindingOwnerID)
+		if err != nil || active == nil {
+			t.Fatalf("active fixture = %+v, %v", active, err)
+		}
+		historical, err = repo.FindByID(bindingOtherID)
+		if err != nil || historical == nil {
+			t.Fatalf("retired fixture = %+v, %v", historical, err)
+		}
+		retired, err := repo.Retire(*historical, nil, false, 2000)
+		if err != nil || !retired {
+			t.Fatalf("retire fixture = %t, %v", retired, err)
+		}
+		return repo.Insert(core.Identity{
+			ID: other, Name: core.Name(missing), CanonicalName: string(missing), Lifetime: core.LifetimeSaved,
+		}, 2100)
+	})
+	before := roomFixtureCursor(t, store)
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		for _, tc := range []struct {
+			id      core.IdentityID
+			want    *core.Identity
+			retired bool
+		}{{bindingOwnerID, active, false}, {bindingOtherID, historical, true}, {missing, nil, false}} {
+			got, retired, err := tx.Identities().FindHistoricalIdentity(tc.id)
+			if err != nil || retired != tc.retired || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("historical identity %s = %+v, %t, %v; want %+v, %t", tc.id, got, retired, err, tc.want, tc.retired)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if after := roomFixtureCursor(t, store); after != before {
+		t.Fatalf("historical read advanced change cursor from %d to %d", before, after)
+	}
+}
+
 func TestIdentityStatusRetainsStaleEvidenceAndSeparatesRetirement(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)
