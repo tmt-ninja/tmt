@@ -22,36 +22,48 @@ const (
 )
 
 // RefreshBindingBadge shows or hides the badge only on the verified bound pane.
-func (c Client) RefreshBindingBadge(ctx context.Context, binding core.Binding, identity core.Identity, enabled bool) error {
-	return c.updateBindingBadge(ctx, binding, identity, enabled, false)
+func (c Client) RefreshBindingBadge(ctx context.Context, binding core.Binding, identity core.Identity, enabled, hint bool) (bool, error) {
+	return c.updateBindingBadge(ctx, binding, identity, badgeUpdate{enabled: enabled, hint: hint})
 }
 
 // ClearBindingBadge cleans up after an ended binding, when its marker may already
 // have been cleared. A replacement marker and user-owned border remain untouched.
 func (c Client) ClearBindingBadge(ctx context.Context, binding core.Binding, identity core.Identity) error {
-	return c.updateBindingBadge(ctx, binding, identity, false, true)
+	_, err := c.updateBindingBadge(ctx, binding, identity, badgeUpdate{ended: true})
+	return err
 }
 
-func (c Client) updateBindingBadge(ctx context.Context, binding core.Binding, identity core.Identity, enabled, ended bool) error {
+type badgeUpdate struct {
+	enabled, ended, hint bool
+}
+
+func (c Client) updateBindingBadge(ctx context.Context, binding core.Binding, identity core.Identity, update badgeUpdate) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	document, raw, err := c.bindingDocument(ctx, binding, identity)
-	if err != nil || document == nil || !ended && bindingMarker(raw) == nil {
-		return badgeCleanupError(err)
+	if err != nil || document == nil || !update.ended && bindingMarker(raw) == nil {
+		return false, badgeCleanupError(err)
 	}
 	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	condition := bindingCondition(binding, raw)
 	target := " -t " + pane.PaneID + " "
 	command := "set-option -p -u" + target + BadgeOption
-	if enabled {
+	if update.enabled {
 		label := bindingBadgeLabel(string(identity.Name), binding.Session.RuntimeState)
 		command = "set-option -p" + target + BadgeOption + " " + tmuxCommandWord([]byte(label))
 	}
 	applied, err := c.writeBadgeOptions(ctx, pane, condition, command)
 	if err != nil || !applied {
-		return badgeCleanupError(err)
+		return false, badgeCleanupError(err)
 	}
-	return badgeCleanupError(c.updateBadgeBorder(ctx, pane, condition, enabled))
+	if err := c.updateBadgeBorder(ctx, pane, condition, update.enabled); err != nil {
+		return false, badgeCleanupError(err)
+	}
+	if !update.enabled || !update.hint {
+		return false, nil
+	}
+	status, err := c.readBadgeOption(ctx, pane, "-wA", "pane-border-status")
+	return err == nil && status != nil && *status == "off", badgeCleanupError(err)
 }
 
 func badgeCleanupError(err error) error {

@@ -369,6 +369,9 @@ func TestListHerePinsCallerSessionAndServerBeforeOpeningStorage(t *testing.T) {
 	world := t.TempDir()
 	t.Setenv("HOME", world)
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	if err := os.WriteFile(root.Config, []byte(`{"ui":{"paneBadge":"off"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv(flavor.EnvHome, root.Dir)
 	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
 	peer := strings.TrimSpace(server.Run("new-session", "-d", "-s", "separate", "-P", "-F", "#{pane_id}", "cat"))

@@ -323,6 +323,9 @@ func TestWorkspaceBindingRefreshUsesExactCommittedServer(t *testing.T) {
 	otherPane := strings.TrimSpace(other.Run("display-message", "-p", "#{pane_id}"))
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "go"))
+	if err := os.WriteFile(root.Config, []byte(`{"ui":{"paneBadge":"off"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", world)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
 	t.Setenv(flavor.EnvHome, root.Dir)

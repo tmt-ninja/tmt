@@ -134,8 +134,11 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// Native run_command/run.rs refreshes the committed server before
 	// spawning the foreground. Built-in capture follows member confirmation.
 	if entry.binding.Server.Host == "tmux" {
-		if err := app.updatePaneBadge(ctx, root, &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity}); err != nil {
+		update := paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true}
+		if hint, err := app.updatePaneBadge(ctx, root, &update); err != nil {
 			_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
+		} else if hint {
+			writePaneBorderHint(stderr, entry.binding)
 		}
 		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
 	}

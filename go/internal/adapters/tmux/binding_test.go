@@ -46,8 +46,9 @@ func TestBindingBadgeRestoresOnlyItsExactPaneBorder(t *testing.T) {
 	}
 	server.Run("set-option", "-w", "-t", pane.PaneID, badgeBorder, "window theme #{pane_index}")
 	format := badgeBorderPart + "window theme #{pane_index}"
-	if err := client.RefreshBindingBadge(t.Context(), binding, identity, true); err != nil {
-		t.Fatal(err)
+	server.Run("set-option", "-w", "-t", pane.PaneID, "pane-border-status", "off")
+	if hint, err := client.RefreshBindingBadge(t.Context(), binding, identity, true, true); err != nil || !hint {
+		t.Fatalf("explicit badge with borders off: hint=%t (%v)", hint, err)
 	}
 	if badge := read("-p", BadgeOption); badge != "Named (tmt)" {
 		t.Fatalf("pane badge = %q", badge)
@@ -56,15 +57,15 @@ func TestBindingBadgeRestoresOnlyItsExactPaneBorder(t *testing.T) {
 		read("-w", badgeBorder) != "window theme #{pane_index}" {
 		t.Fatalf("pane inherited format was not composed safely: %q (owner %q)", local, read("-p", badgeBorderOwner))
 	}
-	if err := client.RefreshBindingBadge(t.Context(), binding, identity, false); err != nil {
-		t.Fatal(err)
+	if hint, err := client.RefreshBindingBadge(t.Context(), binding, identity, false, true); err != nil || hint {
+		t.Fatalf("disabled badge: hint=%t (%v)", hint, err)
 	}
 	if read("-p", BadgeOption) != "" || read("-p", badgeBorder) != "" || read("-p", badgeBorderOwner) != "" ||
 		read("-pA", badgeBorder) != "window theme #{pane_index}" {
 		t.Fatal("badge disable did not restore inheritance")
 	}
-	if err := client.RefreshBindingBadge(t.Context(), binding, identity, true); err != nil {
-		t.Fatal(err)
+	if hint, err := client.RefreshBindingBadge(t.Context(), binding, identity, true, false); err != nil || hint {
+		t.Fatalf("ordinary refresh: hint=%t (%v)", hint, err)
 	}
 	server.Run("set-option", "-p", "-t", pane.PaneID, badgeBorder, "user override")
 	if ok, err := client.ClearBinding(t.Context(), binding, identity); err != nil || !ok {
@@ -83,8 +84,9 @@ func TestBindingBadgeRestoresOnlyItsExactPaneBorder(t *testing.T) {
 	if ok, err := client.PublishBinding(t.Context(), replacement, identity); err != nil || !ok {
 		t.Fatalf("replacement published = %t (%v)", ok, err)
 	}
-	if err := client.RefreshBindingBadge(t.Context(), replacement, identity, true); err != nil {
-		t.Fatal(err)
+	server.Run("set-option", "-w", "-t", pane.PaneID, "pane-border-status", "top")
+	if hint, err := client.RefreshBindingBadge(t.Context(), replacement, identity, true, true); err != nil || hint {
+		t.Fatalf("visible pane border: hint=%t (%v)", hint, err)
 	}
 	if err := client.ClearBindingBadge(t.Context(), binding, identity); err != nil {
 		t.Fatal(err)

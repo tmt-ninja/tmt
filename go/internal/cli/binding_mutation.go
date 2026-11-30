@@ -92,7 +92,7 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 func bindingSuccess(entry bindingEntry) output.Report {
 	return bindingReport{
 		server: workspaceBindingServer(entry.binding),
-		badge:  &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity},
+		badge:  &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity, hint: true},
 		document: struct {
 			boundIdentityDocument
 			Session bindingCallerSession `json:"session"`

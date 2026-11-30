@@ -156,6 +156,7 @@ func verifyOrdinaryCheckDigest(t *testing.T, native string) {
 	received := filepath.Join(world, "received")
 	pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:",
 		"/bin/sh", "-c", `printf 'check-recipient-ready\n'; exec /bin/cat >"$1"`, "digest-fixture", received))
+	server.Run("set-option", "-w", "-t", pane, "pane-border-status", "top")
 	serverPID := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pid}"))
 	app := systemApplication()
 	app.caller.lookup = func(key string) (string, bool) {

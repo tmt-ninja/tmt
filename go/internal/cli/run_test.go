@@ -140,6 +140,7 @@ func TestFreshPlainClaudeAdmitsOwnedInterpreterChild(t *testing.T) {
 	defer cancel()
 	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
 	server := tmuxtest.Start(t)
+	server.Run("set-option", "-gw", "pane-border-status", "off")
 	owner := filepath.Join(world, "child-pid")
 	provider := filepath.Join(world, "claude")
 	body := "#!/bin/sh\nprintf '%s\n' \"$$\" > " + core.CommandWord(owner) + "\nIFS= read -r ready\n"
@@ -206,6 +207,14 @@ func TestFreshPlainClaudeAdmitsOwnedInterpreterChild(t *testing.T) {
 	})
 	if badge := readBadge(); badge != "#[push-default]#[dim]○ Worker (tmt)#[default]#[pop-default]" {
 		t.Fatalf("ended badge = %q", badge)
+	}
+	data, err := os.ReadFile(diagnostics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hint := "hint: pane borders are off; enable them with tmux -S '" + server.Socket + "' set-option -w -t " + pane + " pane-border-status top\n"
+	if strings.Count(string(data), hint) != 1 {
+		t.Fatalf("launch diagnostics = %q, want one %q", data, hint)
 	}
 }
 

@@ -26,6 +26,7 @@ import (
 func TestSendNowUncertainPasteIsNeverRepeated(t *testing.T) {
 	server := tmuxtest.Start(t)
 	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	server.Run("set-option", "-w", "-t", pane, "pane-border-status", "top")
 	pid := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pid}"))
 	world := t.TempDir()
 	t.Setenv("HOME", world)

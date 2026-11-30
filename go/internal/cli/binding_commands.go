@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -174,24 +175,31 @@ type paneBadgeUpdate struct {
 	binding  *core.Binding
 	identity core.Identity
 	ended    bool
+	hint     bool
 }
 
-func (app application) updatePaneBadge(ctx context.Context, root home.Root, update *paneBadgeUpdate) error {
+func (app application) updatePaneBadge(ctx context.Context, root home.Root, update *paneBadgeUpdate) (bool, error) {
 	if app.tmux == nil || update == nil || update.binding == nil || update.binding.Server.Host != "tmux" {
-		return nil
+		return false, nil
 	}
 	client, err := app.tmux()
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	if update.ended {
-		return client.ClearBindingBadge(ctx, *update.binding, update.identity)
+		return false, client.ClearBindingBadge(ctx, *update.binding, update.identity)
 	}
 	settings, err := loadSettings(root)
 	if err != nil {
-		return nil
+		return false, nil
 	}
-	return client.RefreshBindingBadge(ctx, *update.binding, update.identity, settings["ui.paneBadge"].value == "on")
+	return client.RefreshBindingBadge(ctx, *update.binding, update.identity, settings["ui.paneBadge"].value == "on", update.hint)
+}
+
+func writePaneBorderHint(stderr io.Writer, binding *core.Binding) {
+	socket := strings.ReplaceAll(binding.Server.Socket, "'", "'\\''")
+	_, _ = fmt.Fprintf(stderr, "hint: pane borders are off; enable them with tmux -S '%s' set-option -w -t %s pane-border-status top\n",
+		socket, binding.PaneID)
 }
 
 func workspaceBindingServer(binding *core.Binding) *core.ServerEvidence {
@@ -205,8 +213,11 @@ func workspaceBindingServer(binding *core.Binding) *core.ServerEvidence {
 // An unavailable or changed workspace never replaces the binding result.
 func (app application) presentBinding(ctx context.Context, root home.Root, stdout, stderr io.Writer, report output.Report, asJSON bool) int {
 	if result, ok := report.(interface{ paneBadge() *paneBadgeUpdate }); ok {
-		if err := app.updatePaneBadge(ctx, root, result.paneBadge()); err != nil {
+		update := result.paneBadge()
+		if hint, err := app.updatePaneBadge(ctx, root, update); err != nil {
 			report = bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+		} else if hint {
+			writePaneBorderHint(stderr, update.binding)
 		}
 	}
 	status := publish(stdout, stderr, report, asJSON)
@@ -240,7 +251,7 @@ func (app application) refreshRuntimePaneBadge(ctx context.Context, root home.Ro
 		snapshot.Binding.Server != expected.Server || snapshot.Identity.ID != expected.IdentityID {
 		return
 	}
-	_ = app.updatePaneBadge(ctx, root, &paneBadgeUpdate{binding: &snapshot.Binding, identity: snapshot.Identity})
+	_, _ = app.updatePaneBadge(ctx, root, &paneBadgeUpdate{binding: &snapshot.Binding, identity: snapshot.Identity})
 }
 
 func (app application) refreshBoundWorkspace(ctx context.Context, root home.Root, server core.ServerEvidence) {

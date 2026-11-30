@@ -64,6 +64,9 @@ func newFocusWorld(t *testing.T) focusWorld {
 	world := t.TempDir()
 	// The timed work starts with the real add, after schema preparation.
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	if err := os.WriteFile(root.Config, []byte(`{"ui":{"paneBadge":"off"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	return focusWorld{t, server, world, root.Dir, tmux, script, executable}
 }
 
