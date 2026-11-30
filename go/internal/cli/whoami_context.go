@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -27,22 +29,17 @@ type callerContextCounts struct {
 	Inspect string `json:"inspect"`
 }
 
-type callerContextContribution struct {
-	Extension string `json:"extension"`
-	Summary   string `json:"summary"`
-}
-
 type callerContextDocument struct {
-	Bound      bool                        `json:"bound"`
-	Extensions []callerContextContribution `json:"extensions"`
-	ID         core.IdentityID             `json:"id"`
-	Incoming   callerContextCounts         `json:"incoming"`
-	Lifetime   core.Lifetime               `json:"lifetime"`
-	Name       core.Name                   `json:"name"`
-	NotesPath  *string                     `json:"notesPath"`
-	Originated callerContextCounts         `json:"originated"`
-	Role       *string                     `json:"role"`
-	Truncated  bool                        `json:"truncated"`
+	Bound      bool                           `json:"bound"`
+	Extensions []exthooks.ContextContribution `json:"extensions"`
+	ID         core.IdentityID                `json:"id"`
+	Incoming   callerContextCounts            `json:"incoming"`
+	Lifetime   core.Lifetime                  `json:"lifetime"`
+	Name       core.Name                      `json:"name"`
+	NotesPath  *string                        `json:"notesPath"`
+	Originated callerContextCounts            `json:"originated"`
+	Role       *string                        `json:"role"`
+	Truncated  bool                           `json:"truncated"`
 }
 
 func (app application) whoamiContext(ctx context.Context, root home.Root, inv invocation) output.Report {
@@ -99,8 +96,7 @@ func (app application) whoamiContext(ctx context.Context, root home.Root, inv in
 		Role: snapshot.Role, Truncated: snapshot.RoleTruncated, NotesPath: callerNotesPath(root, identity),
 		Originated: callerContextWork(identity.ID, "x", snapshot.Originated),
 		Incoming:   callerContextWork(identity.ID, "inbox", snapshot.Incoming),
-		// NOT PORTED (CLI-13): Consented extension context contributions.
-		Extensions: []callerContextContribution{},
+		Extensions: exthooks.ContextContributions(ctx, root, process.Runner{}, identity.ID),
 	}
 	report, err := boundedCallerContext(document, inv.json)
 	if err != nil {
