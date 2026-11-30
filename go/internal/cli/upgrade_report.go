@@ -15,14 +15,46 @@ import (
 )
 
 type upgradeReport struct {
-	launcher      string
-	before        string
-	state         release.NativeInstalledVersion
-	changed       bool
-	skippedPinned bool
-	skillsWarning string
-	failure       *upgradeFailure
-	exitStatus    int
+	launcher           string
+	before             string
+	state              release.NativeInstalledVersion
+	changed            bool
+	skippedPinned      bool
+	skillsWarning      string
+	databaseCompaction *upgradeCompactionReport
+	failure            *upgradeFailure
+	exitStatus         int
+}
+
+type upgradeCompactionReport struct {
+	Status      string  `json:"status"`
+	Reason      *string `json:"reason,omitempty"`
+	BytesBefore *uint64 `json:"bytesBefore,omitempty"`
+	BytesAfter  *uint64 `json:"bytesAfter,omitempty"`
+}
+
+func failedUpgradeCompaction(reason string) *upgradeCompactionReport {
+	return &upgradeCompactionReport{Status: "failed", Reason: &reason}
+}
+
+func (r *upgradeCompactionReport) hint() string {
+	if r == nil {
+		return ""
+	}
+	command := flavor.Binary + " upgrade"
+	storage := flavor.Binary + " storage"
+	switch r.Status {
+	case "in-use":
+		return "The one-time " + flavor.DatabaseName +
+			" compaction did not run because another process was writing; nothing changed. Check " + storage + ", then finish it with: " + command
+	case "refused":
+		return "The one-time " + flavor.DatabaseName + " compaction did not run: " + *r.Reason +
+			"; nothing changed. Check " + storage + ", then finish it with: " + command
+	case "failed":
+		return "The one-time " + flavor.DatabaseName + " compaction did not run: " + *r.Reason +
+			". Check " + storage + ", then retry with: " + command
+	}
+	return ""
 }
 
 type upgradeFailure struct {
@@ -87,6 +119,9 @@ func (r upgradeReport) JSON() any {
 	if r.changed {
 		product["releaseUrl"] = r.releaseURL()
 	}
+	if r.databaseCompaction != nil {
+		doc["databaseCompaction"] = r.databaseCompaction
+	}
 	if r.failure != nil {
 		doc["error"] = r.failure
 	}
@@ -134,9 +169,19 @@ func (r upgradeReport) Human(w io.Writer) error {
 	if _, err := fmt.Fprintf(w, "%s %s\n", terminal.Paint(mark.Token(), mark.Symbol()), summary); err != nil {
 		return err
 	}
+	hint := r.databaseCompaction.hint()
+	if r.changed || hint != "" {
+		if _, err := fmt.Fprintln(w, terminal.Paint(clistyle.TokenTitle, "Next:")); err != nil {
+			return err
+		}
+	}
 	if r.changed {
-		_, err := fmt.Fprintf(w, "%s\n  %s\n", terminal.Paint(clistyle.TokenTitle, "Next:"),
-			terminal.Paint(clistyle.TokenDim, "What changed ("+flavor.Binary+"): "+r.releaseURL()))
+		if _, err := fmt.Fprintf(w, "  %s\n", terminal.Paint(clistyle.TokenDim, "What changed ("+flavor.Binary+"): "+r.releaseURL())); err != nil {
+			return err
+		}
+	}
+	if hint != "" {
+		_, err := fmt.Fprintf(w, "  %s\n", terminal.Paint(clistyle.TokenDim, clistyle.Escape(hint)))
 		return err
 	}
 	return nil

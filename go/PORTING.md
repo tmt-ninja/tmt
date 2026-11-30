@@ -1623,7 +1623,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   nativecompat quick-start bytes, both guide entries, topic order, all seven
   reference bodies and absent state on private roots. It maps to native
   `guidance_command.rs` and `learn_references.rs`.
-- [ ] `CLI-46` Native storage diagnostics and one-time compaction.
+- [x] `CLI-46` Native storage diagnostics and one-time compaction.
   Native-compatible `storage` matches the native read-only page report and
   pending `tmt upgrade` hint. `TestStorageCompactionReportMatchesReadOnlyNative`
   maps to `storage_command.rs` with absent, legacy, full, incremental and
@@ -1638,8 +1638,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestTrialCompactionRefusalsPreserveDatabaseAndWAL` pin busy and trial
   refusals on copies. `TestNativeCompactDatabaseUsesOnlyPrivateCopies` pairs
   the worker report against the native executable.
-  Handoff. Wire the bounded advisory compaction step after upgrade activation
-  separately. The public status command only observes footprint.
+  Upgrade invokes the exact active executable's compaction worker with the
+  native 60-second and 16 KiB bounds after a completed unpinned upgrade.
+  Unchanged and changed releases both report the advisory JSON and retry
+  guidance; pinned and failed upgrades skip the worker. A changed executable
+  under trial cannot inherit the running executable's backup authority.
+  `TestUpgradeCompactionUsesExactActivatedExecutableAndAdvisoryReport` and
+  `TestUpgradeCompactionDoesNotUseChangedExecutableUnderTrial` pin these
+  boundaries with a scripted runner. Database rename is tracked under
+  CLI-48. The public status command only observes footprint.
 - [ ] `CLI-47` The ordinary hidden `__pty-serve` member worker accepts the
   native re-entry argv and reports one owned readiness line. Extra-terminal
   ownership operands remain open. Channel, reply notice and bounded request
@@ -1883,6 +1890,11 @@ both runtimes after receiving sync was added.
   `TestWorkspaceBuiltinPublicationMatchesMainRust` observes the same private
   live Rust PTY from Go, aligns the capture time, and compares the latest bytes,
   generation, and index.
+  Tracked flake, first seen at `4d0785ca72`: `builtin_oracle_test.go:139`
+  reported `latest.json differs`. Native's latest PTY snapshot had
+  `members: []`, while the earlier preferred native generation and Go's
+  snapshot contained the saved member. Cause remains open. CI allows one
+  rerun for this signature; retain the original failure and the rerun result.
   Built-in launch and stop use the existing snapshot writer. Successful CLI
   identity removal updates the protected baseline after publishing its result.
   `TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval` maps native

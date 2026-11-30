@@ -3,19 +3,25 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 var upgradeChannelOption = optionSpec{name: "channel", value: true, help: "Select a release channel"}
@@ -75,6 +81,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		return 0
 	}
 	if next.Version != metadata.Version {
+		report.databaseCompaction = observeUpgradeCompaction(ctx, current.Executable(), current.Executable())
 		return publish(stdout, stderr, report, invocation.json)
 	}
 
@@ -110,6 +117,8 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	} else {
 		progress.close()
 	}
+	// The release block is closed before advisory work or final output.
+	report.databaseCompaction = observeUpgradeCompaction(ctx, current.Executable(), activation.ActiveExecutable)
 	return publish(stdout, stderr, report, invocation.json)
 }
 
@@ -165,4 +174,74 @@ func (app application) approveUpgrade(inv invocation, stdout, stderr io.Writer, 
 		_, err := io.WriteString(stdout, "  No components were changed.\n")
 		return false, err
 	}
+}
+
+func observeUpgradeCompaction(ctx context.Context, running, active string) *upgradeCompactionReport {
+	if ctx.Err() != nil {
+		return failedUpgradeCompaction("the new executable did not complete")
+	}
+	root, failure := adapterRoot()
+	if failure != nil {
+		return failedUpgradeCompaction(failure.Message)
+	}
+	return runUpgradeCompaction(ctx, process.Runner{}, root, running, active)
+}
+
+// The activated executable owns the worker, matching native_upgrade_command's
+// bounded advisory step. A different trial executable has no proved trial gate.
+func runUpgradeCompaction(ctx context.Context, runner ports.Process, root home.Root, running, active string) *upgradeCompactionReport {
+	if root.TrialNative && active != running {
+		return failedUpgradeCompaction("the activated executable has no verified trial backup protection")
+	}
+	out, err := runner.Run(ctx, ports.ProcessSpec{
+		Path: active, Args: []string{"__native-compact-database", "--json"},
+		Env: home.CompanionEnv(os.Environ(), root), Timeout: 60 * time.Second, MaxOut: 16 << 10,
+	})
+	if err != nil || out.Truncated || out.ExitCode != 0 && out.ExitCode != 1 {
+		return failedUpgradeCompaction("the new executable did not complete")
+	}
+	if len(out.Stderr) != 0 || !utf8.Valid(out.Stdout) || !json.Valid(out.Stdout) {
+		return failedUpgradeCompaction("the new executable returned an invalid report")
+	}
+	if out.ExitCode == 1 {
+		var failure struct {
+			Error struct{ Message *string }
+		}
+		_ = json.Unmarshal(out.Stdout, &failure)
+		if failure.Error.Message != nil {
+			return failedUpgradeCompaction(*failure.Error.Message)
+		}
+		return failedUpgradeCompaction("it failed")
+	}
+	if report := decodeUpgradeCompaction(out.Stdout); report != nil {
+		return report
+	}
+	return failedUpgradeCompaction("the new executable returned an invalid report")
+}
+
+func decodeUpgradeCompaction(data []byte) *upgradeCompactionReport {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(data, &keys) != nil {
+		return nil
+	}
+	var report upgradeCompactionReport
+	if json.Unmarshal(keys["status"], &report.Status) != nil {
+		return nil
+	}
+	switch report.Status {
+	case "absent", "current", "in-use":
+		if len(keys) == 1 {
+			return &report
+		}
+	case "compacted":
+		if len(keys) == 3 && json.Unmarshal(keys["bytesBefore"], &report.BytesBefore) == nil &&
+			json.Unmarshal(keys["bytesAfter"], &report.BytesAfter) == nil && report.BytesBefore != nil && report.BytesAfter != nil {
+			return &report
+		}
+	case "refused":
+		if len(keys) == 2 && json.Unmarshal(keys["reason"], &report.Reason) == nil && report.Reason != nil {
+			return &report
+		}
+	}
+	return nil
 }
