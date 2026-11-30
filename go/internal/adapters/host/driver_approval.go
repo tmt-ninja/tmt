@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -50,9 +52,26 @@ func (a DriverApproval) Entry() DriverInventoryEntry {
 }
 
 // InspectDriver mirrors registry::inspect and process::probe for an
-// explicit path. It inspects capabilities and runtime locations without writing the registry.
+// path or an explicit first-party name. It inspects capabilities and runtime
+// locations without writing the registry.
 func InspectDriver(ctx context.Context, root home.Root, runner ports.Process, path, userHome string, env []string) (DriverApproval, error) {
 	var approval DriverApproval
+	var expectedName, expectedDigest string
+	if path == "herdr" {
+		executable, err := os.Executable()
+		if err != nil {
+			return approval, fmt.Errorf("%w: Could not locate %s.", ErrDriverRefused, flavor.Binary)
+		}
+		companion, digest, err := install.ReadActiveNativeCompanion(executable, "tmt-driver-herdr")
+		if err != nil {
+			return approval, fmt.Errorf("%w: The herdr driver ships only with a managed native installation (%s). Approve a driver executable with: %s driver install <path>",
+				ErrDriverRefused, err, flavor.Binary)
+		}
+		if companion == "" {
+			return approval, fmt.Errorf("%w: This %s release ships no herdr driver.", ErrDriverRefused, flavor.Binary)
+		}
+		path, expectedName, expectedDigest = companion, "herdr", digest
+	}
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return approval, err
@@ -83,6 +102,9 @@ func InspectDriver(ctx context.Context, root home.Root, runner ports.Process, pa
 	digest, ok := d.executableDigest(ctx)
 	if !ok || !d.unchanged() {
 		return approval, fmt.Errorf("%w: %s changed while preparing approval.", ErrDriverUnsafe, path)
+	}
+	if expectedDigest != "" && digest != expectedDigest {
+		return approval, fmt.Errorf("%w: %s does not match its release receipt.", ErrDriverUnsafe, path)
 	}
 
 	op := driverprotocol.OpCapabilities
@@ -127,6 +149,12 @@ func InspectDriver(ctx context.Context, root home.Root, runner ports.Process, pa
 	}
 	if err != nil {
 		return DriverApproval{}, err
+	}
+	if expectedName != "" {
+		if d.record.Name != expectedName {
+			return DriverApproval{}, fmt.Errorf("%w: The shipped %s driver calls itself %s.", ErrDriverRefused, expectedName, d.record.Name)
+		}
+		d.record.Source = "firstParty"
 	}
 	d.record.Digest = digest
 	approval.record = d.record

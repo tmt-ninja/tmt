@@ -1496,10 +1496,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   paired fixture pins location refusal without a registry write, admitted
   location rows, and no provisioning of provider paths. The claim check
   shares the native executable descriptors with CLI parsing and discovery.
-  Handoff. Finish unported caller and target routing and first-party driver
-  install. Native
-  first-party upgrades can probe and adopt a changed release within the
-  recorded approval; the read-only inventory reports that drift as changed.
+  Explicit `driver install herdr` uses the active managed companion receipt
+  for the same owned probe and consent path. The private paired managed
+  fixture verifies digest refusal before exec and persisted first-party source.
+  Handoff. Finish unported caller and target routing and first-party renewal.
+  Native can probe and adopt a changed release within the recorded approval;
+  the read-only inventory reports that drift as changed.
 - [ ] `CLI-43` Compose external command dispatch, help-tail rewriting and dynamic completion.
   Handoff. Unknown-command dispatch is wired with go-4. Port native help-tail rewrite and dynamic completion using the same verified executable selection.
 - [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper

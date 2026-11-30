@@ -187,10 +187,6 @@ func driverApprovalKind(entry host.DriverInventoryEntry) string {
 func (app application) runDriverInstall(ctx context.Context, root home.Root, userHome string, inv invocation, stdout, stderr io.Writer) int {
 	fail := func(failure *output.Failure) int { return publish(stdout, stderr, failure, inv.json) }
 	path := inv.operands[0]
-	if path == "herdr" {
-		// NOT PORTED (CLI-42): Active release companion approval and renewal.
-		return fail(bindingUnavailable("first-party driver approval"))
-	}
 	approval, err := host.InspectDriver(ctx, root, process.Runner{}, path, userHome, os.Environ())
 	if err != nil {
 		return fail(driverWriteFailure(err))

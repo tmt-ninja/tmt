@@ -4,15 +4,19 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -194,6 +198,127 @@ esac
 				}
 			})
 
+		})
+	}
+}
+
+func TestShippedHerdrApprovalPinsActivePrivateReceipt(t *testing.T) {
+	launcher := filepath.Join(t.TempDir(), flavor.Binary)
+	if output, err := privateFixtureBuild(t.Context(), launcher, "../../cmd/tmt-go").CombinedOutput(); err != nil {
+		t.Fatalf("build fixture: %v %s", err, output)
+	}
+	for _, tc := range []struct{ name, executable, rootKey string }{
+		{"go", launcher, flavor.EnvHome},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
+	} {
+		if tc.executable == "" || tc.name == "native" && !flavor.NativeCompatible {
+			continue
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			prefix, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, trace := filepath.Join(prefix, "state"), filepath.Join(prefix, "probed")
+			id := "b28484aa-b05d-45ed-a4da-915f7d943cc6"
+			namespace := filepath.Join(prefix, "lib", flavor.Binary)
+			directory := filepath.Join(namespace, "releases", id)
+			bin := filepath.Join(prefix, "bin")
+			for _, path := range []string{directory, bin} {
+				if err := os.MkdirAll(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(filepath.Join("releases", id), filepath.Join(namespace, "current")); err != nil {
+				t.Fatal(err)
+			}
+			binary := filepath.Join(bin, flavor.Binary)
+			if err := os.Symlink(filepath.Join("..", "lib", flavor.Binary, "current", flavor.Binary), binary); err != nil {
+				t.Fatal(err)
+			}
+			coreBytes, err := os.ReadFile(tc.executable)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hashes := make(map[string]string)
+			for name, data := range map[string][]byte{
+				flavor.Binary: coreBytes,
+				"LICENSE":     []byte("private fixture"), "NATIVE-INSTALL.md": []byte("private fixture"),
+				"THIRD-PARTY-NOTICES.txt": []byte("private fixture"),
+				"tmt-driver-herdr": []byte(`#!/bin/sh
+[ "$TMT_DRIVER_CALL/$3" = '1/capabilities' ] || exit 91
+: > "$APPROVAL_TRACE"
+printf '%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"herdr","version":"0.1","ops":["snapshot"],"paneId":{"prefix":"herdr-"}}}'
+`),
+			} {
+				mode := os.FileMode(0600)
+				if name == flavor.Binary || name == "tmt-driver-herdr" {
+					mode = 0700
+				}
+				if err := os.WriteFile(filepath.Join(directory, name), data, mode); err != nil {
+					t.Fatal(err)
+				}
+				hashes[name] = fmt.Sprintf("%x", sha256.Sum256(data))
+			}
+			target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+			if !ok {
+				t.Fatal("unknown fixture target")
+			}
+			writeReceipt := func(companionDigest string) {
+				t.Helper()
+				hashes["tmt-driver-herdr"] = companionDigest
+				data, err := json.Marshal(map[string]any{
+					"schema_version": 1, "release_id": id, "prefix": prefix, "version": "1.2.3-alpha.4",
+					"channel": "alpha", "pinned_version": "1.2.3-alpha.4",
+					"archive": "tmt-cli-" + target + ".tar.gz", "archive_sha256": strings.Repeat("0", 64),
+					"target": target, "file_sha256": hashes, "source": "local-archive",
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(directory, "receipt.json"), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := func(args ...string) ([]byte, error) {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), binary, args...)
+				cmd.Dir = prefix
+				cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(prefix, "home"), tc.rootKey+"="+root,
+					"XDG_CONFIG_HOME="+filepath.Join(prefix, "config"), "PATH="+clitest.ToolPath, "APPROVAL_TRACE="+trace)
+				return clitest.Output(cmd)
+			}
+			correct := hashes["tmt-driver-herdr"]
+			writeReceipt(strings.Repeat("0", 64))
+			data, err := run("driver", "install", "herdr", "--yes", "--json")
+			if err == nil || !bytes.Contains(data, []byte(`"code":"DRIVER_UNSAFE"`)) {
+				t.Fatalf("receipt digest refusal: %s (%v)", data, err)
+			}
+			if _, err := os.Stat(trace); !os.IsNotExist(err) {
+				t.Fatalf("probe ran before receipt verification: %v", err)
+			}
+			writeReceipt(correct)
+			data, err = run("driver", "install", "herdr", "--json")
+			if err == nil || !bytes.Contains(data, []byte(`"code":"DRIVER_CONSENT_REQUIRED"`)) {
+				t.Fatalf("explicit approval required: %s (%v)", data, err)
+			}
+			registry := filepath.Join(root, "drivers.json")
+			if _, err := os.Stat(registry); !os.IsNotExist(err) {
+				t.Fatalf("missing consent wrote registry: %v", err)
+			}
+			data, err = run("driver", "install", "herdr", "--yes", "--json")
+			if err != nil || !bytes.Contains(data, []byte(`"name":"herdr"`)) {
+				t.Fatalf("shipped approval: %s (%v)", data, err)
+			}
+			saved, err := os.ReadFile(registry)
+			var registryDoc struct {
+				Drivers []struct{ Name, Source, Digest string }
+			}
+			if err != nil || json.Unmarshal(saved, &registryDoc) != nil || len(registryDoc.Drivers) != 1 ||
+				registryDoc.Drivers[0].Name != "herdr" || registryDoc.Drivers[0].Source != "firstParty" ||
+				registryDoc.Drivers[0].Digest != correct {
+				t.Fatalf("stored shipped approval: %s (%v)", saved, err)
+			}
 		})
 	}
 }
