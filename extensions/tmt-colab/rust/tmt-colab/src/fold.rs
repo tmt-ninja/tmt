@@ -1102,6 +1102,7 @@ impl Snapshot {
         // Validate the action before crossing the child boundary so callers retain the typed
         // input refusal, rather than an opaque decoder failure.
         let mut receipt = None;
+        let mut diagram_changes = Default::default();
         if edit.kind == StructuredKind::Blocks {
             if base.meta["pageType"] != "blocks" {
                 return Err(crate::page::Fault::Invalid.into());
@@ -1151,6 +1152,7 @@ impl Snapshot {
                     crate::attachments::creation_proof(base, descriptor)?;
                 }
             }
+            diagram_changes = crate::page::diagram_draws::changed_sources(before, &applied.next);
             let mut receipt_value = applied.receipt;
             if let Some(change) = change.as_ref().filter(|change| !change.is_empty()) {
                 receipt_value["attachments"] = serde_json::json!({
@@ -1258,6 +1260,7 @@ impl Snapshot {
             None,
         )?;
         prepared.receipt = receipt;
+        prepared.diagram_changes = diagram_changes;
         if let crate::decoder::ContentBatch::Updates(updates) = &prepared.batch {
             input.admit_deltas(
                 page,

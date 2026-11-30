@@ -1061,23 +1061,32 @@ impl Registration {
         Ok(device.device_id)
     }
 
-    pub(crate) fn record_diagram_report(
+    pub(crate) fn record_diagram_request(
         &mut self,
         context: Option<&str>,
         stop: &std::sync::atomic::AtomicBool,
         page: &crate::page::BlocksPage,
-        report: &crate::page::diagram_draws::Report,
-    ) -> std::result::Result<usize, Code> {
-        self.diagram_report_device(context)?;
+        request: &crate::page::diagram_draws::Request,
+    ) -> std::result::Result<serde_json::Value, Code> {
+        use crate::page::diagram_draws::{self, Request};
+        let device = self.diagram_report_device(context)?;
         if stop.load(std::sync::atomic::Ordering::Acquire) {
             return Err(Code::Denied);
         }
-        crate::page::diagram_draws::record(&mut self.store, &self.keyring, page, report).map_err(
-            |error| match error.downcast_ref::<crate::page::Fault>() {
-                Some(crate::page::Fault::StaleBase) => Code::Conflict,
-                _ => Code::Unavailable,
-            },
-        )
+        let result = match request {
+            Request::Draw(report) => {
+                diagram_draws::record(&mut self.store, &self.keyring, page, report)
+                    .map(|result| serde_json::json!(result))
+            }
+            Request::Claim(claim) => {
+                diagram_draws::claim(&mut self.store, &self.keyring, page, &device, claim)
+                    .map(|claimed| serde_json::json!({"claimed": claimed}))
+            }
+        };
+        result.map_err(|error| match error.downcast_ref::<crate::page::Fault>() {
+            Some(crate::page::Fault::StaleBase) => Code::Conflict,
+            _ => Code::Unavailable,
+        })
     }
 
     pub fn work_numbers(
@@ -1510,14 +1519,16 @@ impl Registration {
         chain: &[u8],
         now: u64,
         combine_until: std::time::Instant,
+        diagram_writer: Option<&crate::page::diagram_draws::WriterStamp>,
     ) -> crate::Result<crate::sync::Commit> {
-        let committed = crate::page::commit_publication(
+        let committed = crate::page::commit_publication_with_writer(
             &mut self.store,
             &self.keyring,
             job,
             packet,
             chain,
             now,
+            diagram_writer,
         )?;
         let mut combined = None;
         if committed.accepted == crate::store::Accepted::New
@@ -2255,7 +2266,7 @@ impl crate::sync::Admission for OwnerAdmission {
         self.0
             .lock()
             .map_err(|_| crate::page::Fault::Unavailable)?
-            .publish(job, packet, chain, now, combine_until)
+            .publish(job, packet, chain, now, combine_until, None)
     }
     fn save_status(
         &self,
@@ -2783,20 +2794,88 @@ mod describe_tests {
         );
         view.revision = revision;
         assert_eq!(
-            diagram_draws::record(store, key, &view, &report).unwrap(),
+            diagram_draws::record(store, key, &view, &report)
+                .unwrap()
+                .accepted,
             1
         );
         assert_eq!(
-            diagram_draws::record(store, key, &view, &report).unwrap(),
+            diagram_draws::record(store, key, &view, &report)
+                .unwrap()
+                .accepted,
             1
         );
         assert_eq!(
             diagram_draws::statuses(store, key, &view).unwrap()[block_id],
             json!({"status":"failed","reason":"Unexpected end","line":2})
         );
-        view.blocks[block_id]["text"]["s"] = json!("flowchart LR\n  A[Fixed]");
+        let writer = "10000000-0000-4000-8000-000000000003";
+        let device = "10000000-0000-4000-8000-000000000004";
+        let other_device = "10000000-0000-4000-8000-000000000005";
+        let nonce = "10000000-0000-4000-8000-000000000006";
+        assert!(
+            json!(diagram_draws::record(store, key, &view, &report).unwrap())["notices"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        store
+            .project_transaction(&key.space_id, &key.owner_public(), |tx| {
+                tx.put_diagram_writers(
+                    page_id,
+                    &view.epoch,
+                    Some(writer),
+                    &std::collections::BTreeMap::from([(block_id.to_owned(), hash.clone())]),
+                )
+            })
+            .unwrap();
+        let first = json!(diagram_draws::record(store, key, &view, &report).unwrap());
+        let replay = json!(diagram_draws::record(store, key, &view, &report).unwrap());
         assert_eq!(
-            diagram_draws::record(store, key, &view, &report).unwrap(),
+            first, replay,
+            "all duplicate reports offer the same operation until claimed"
+        );
+        assert_eq!(first["notices"].as_array().unwrap().len(), 1);
+        assert_eq!(first["notices"][0]["agent"], writer);
+        assert!(values::generated_id(first["notices"][0]["operationId"].as_str().unwrap()).is_ok());
+        let request = |agent: &str, nonce: &str| {
+            let body = serde_json::to_vec(&json!({
+                "pageId": page_id, "blockId": block_id, "sourceSha256": hash, "agent": agent, "nonce": nonce,
+            })).unwrap();
+            let diagram_draws::Request::Claim(claim) =
+                diagram_draws::Request::parse(&body).unwrap()
+            else {
+                panic!("expected claim")
+            };
+            claim
+        };
+        assert!(
+            !diagram_draws::claim(store, key, &view, device, &request(other_device, nonce))
+                .unwrap()
+        );
+        let original = request(writer, nonce);
+        assert!(diagram_draws::claim(store, key, &view, device, &original).unwrap());
+        assert!(
+            diagram_draws::claim(store, key, &view, device, &original).unwrap(),
+            "same nonce can recover its claim"
+        );
+        assert!(!diagram_draws::claim(store, key, &view, other_device, &original).unwrap());
+        assert!(
+            !diagram_draws::claim(store, key, &view, device, &request(writer, other_device))
+                .unwrap()
+        );
+        assert!(
+            json!(diagram_draws::record(store, key, &view, &report).unwrap())["notices"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        view.blocks[block_id]["text"]["s"] = json!("flowchart LR\n  A[Fixed]");
+        assert!(!diagram_draws::claim(store, key, &view, device, &original).unwrap());
+        assert_eq!(
+            diagram_draws::record(store, key, &view, &report)
+                .unwrap()
+                .accepted,
             0
         );
         assert_eq!(

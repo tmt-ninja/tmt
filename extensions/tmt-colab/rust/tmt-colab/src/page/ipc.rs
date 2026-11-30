@@ -66,7 +66,7 @@ pub fn recover_edit(
     intent: &super::compact::RecoveryIntent,
 ) -> Result<Option<super::compact::RecoveredEdit>> {
     let signature =
-        values::encode_binary(&key.sign_recovery_intent(&recovery_signature_input(intent)?)?);
+        values::encode_binary(&key.sign_local_intent(&recovery_signature_input(intent)?)?);
     let body = serde_json::to_vec(
         &serde_json::json!({"version":RECOVERY_VERSION,"intent":intent,"signature":signature}),
     )?;
@@ -230,6 +230,7 @@ pub(crate) fn local_write_body(key: &Keyring, frozen: &FrozenPublication) -> Res
         signed_job: frozen.job().clone(),
         packet: values::encode_binary(frozen.packet()),
         chain: values::encode_binary(frozen.chain()),
+        diagram_writer: frozen.diagram_writer().cloned(),
     }
     .to_json(&key.local_writer()?.1)?)
 }

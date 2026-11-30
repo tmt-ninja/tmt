@@ -342,7 +342,7 @@ impl Keyring {
         job.to_json()?;
         Ok(job)
     }
-    pub(crate) fn sign_recovery_intent(&self, input: &[u8]) -> tmt_colab_model::Result<[u8; 64]> {
+    pub(crate) fn sign_local_intent(&self, input: &[u8]) -> tmt_colab_model::Result<[u8; 64]> {
         use ed25519_dalek::Signer;
         Ok(self.local_signer()?.sign(input).to_bytes())
     }

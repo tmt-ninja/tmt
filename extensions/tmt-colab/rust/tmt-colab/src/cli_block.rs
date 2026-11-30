@@ -830,9 +830,13 @@ fn write_blocks_once(
     store.require_current_schema()?;
     let page_id = resolve_page(&store, &key, page_arg)?;
     let mut decoder = Decoder::new(std::env::current_exe()?)?;
-    let display_agent = crate::core::caller_snapshot().map(|caller| {
+    let caller = crate::core::caller_snapshot();
+    let diagram_writer = caller
+        .as_ref()
+        .and_then(|caller| caller.agent_id.as_deref());
+    let display_agent = caller.as_ref().map(|caller| {
         let mut value = json!({"name": caller.name});
-        if let Some(id) = caller.agent_id {
+        if let Some(id) = &caller.agent_id {
             value["id"] = json!(id);
         }
         value
@@ -845,8 +849,15 @@ fn write_blocks_once(
     let body = page::blocks::body(ops, attachments);
     let mut action = page::blocks::action(&body, display_agent.clone(), None);
     action.expected_revision = recovery_revision.as_deref();
-    let prepared =
-        page::prepare_blocks_publication(&store, &key, &page_id, action, &mut decoder, &now);
+    let prepared = page::prepare_blocks_publication(
+        &store,
+        &key,
+        &page_id,
+        action,
+        &mut decoder,
+        &now,
+        diagram_writer,
+    );
     let closed = store.close();
     let (prepared, receipt) = match prepared {
         Err(original)
@@ -862,6 +873,7 @@ fn write_blocks_once(
                 edit: page::compact::RecoveryEdit::Blocks {
                     ops: ops.clone(),
                     agent: display_agent,
+                    diagram_writer: diagram_writer.map(str::to_owned),
                 },
             };
             let saved = crate::recover_content_owned(

@@ -4146,6 +4146,7 @@ fn root_local_page_publish_broadcasts_each_entry_in_order_and_replays_without_fa
         signed_job: frozen.job().clone(),
         packet: values::encode_binary(frozen.packet()),
         chain: values::encode_binary(frozen.chain()),
+        diagram_writer: None,
     }
     .to_json(&author)
     .unwrap();
@@ -8583,6 +8584,7 @@ fn a_browser_new_page_copies_a_user_template_as_it_is_now() {
         signed_job: frozen.job().clone(),
         packet: values::encode_binary(frozen.packet()),
         chain: values::encode_binary(frozen.chain()),
+        diagram_writer: None,
     }
     .to_json(&author_key(&frozen))
     .unwrap();

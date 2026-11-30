@@ -1296,13 +1296,14 @@ fn publish_write_owned(
     match write_lock {
         Some(_lock) => {
             let mut store = Store::write_existing(layout)?;
-            let committed = page::commit_publication(
+            let committed = page::commit_publication_with_writer(
                 &mut store,
                 key,
                 frozen.job(),
                 frozen.packet(),
                 frozen.chain(),
                 now,
+                frozen.diagram_writer(),
             );
             if matches!(
                 frozen.job().manifest.kind,

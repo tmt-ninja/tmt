@@ -835,7 +835,14 @@ impl Server<crate::registration::OwnerAdmission> {
             .0
             .lock()
             .map_err(|_| Fault::Unavailable)?
-            .publish(job, &packet, &chain, now, combine_until)?;
+            .publish(
+                job,
+                &packet,
+                &chain,
+                now,
+                combine_until,
+                write.diagram_writer.as_ref(),
+            )?;
         if committed.accepted == Accepted::New
             && matches!(
                 committed.record.outcome,

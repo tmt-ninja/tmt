@@ -1,8 +1,90 @@
-use super::{OwnerTransaction, params};
+use super::{OptionalExtension, OwnerTransaction, params};
 use crate::{Result, page::diagram_draws::Draw};
 use std::collections::BTreeMap;
 
 impl OwnerTransaction<'_> {
+    pub(crate) fn diagram_writer(
+        &self,
+        page: &str,
+        epoch: &str,
+        block: &str,
+        digest: &str,
+    ) -> Result<Option<String>> {
+        Ok(self.tx.query_row(
+            "SELECT agent FROM diagram_writers WHERE page=? AND epoch=? AND block=? AND digest=?",
+            params![page, epoch, block, digest], |row| row.get(0),
+        ).optional()?)
+    }
+
+    pub(crate) fn diagram_notice(
+        &self,
+        page: &str,
+        block: &str,
+        digest: &str,
+    ) -> Result<Option<(String, String)>> {
+        Ok(self
+            .tx
+            .query_row(
+                "SELECT device,nonce FROM diagram_notices WHERE page=? AND block=? AND digest=?",
+                params![page, block, digest],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub(crate) fn claim_diagram_notice(
+        &mut self,
+        page: &str,
+        block: &str,
+        digest: &str,
+        device: &str,
+        nonce: &str,
+    ) -> Result<bool> {
+        if let Some(previous) = self.diagram_notice(page, block, digest)? {
+            return Ok(previous.0 == device && previous.1 == nonce);
+        }
+        // Never evict a prior claim to make room: a retained claim is the at-most-once fence.
+        let inserted = self.tx.execute(
+            "INSERT INTO diagram_notices(page,block,digest,device,nonce)
+             SELECT ?1,?2,?3,?4,?5 WHERE
+             (SELECT COUNT(*) FROM diagram_notices WHERE page=?1) < ?6",
+            params![
+                page,
+                block,
+                digest,
+                device,
+                nonce,
+                crate::limits::DIAGRAM_NOTICES_PER_PAGE
+            ],
+        )?;
+        Ok(inserted == 1)
+    }
+
+    pub(crate) fn put_diagram_writers(
+        &mut self,
+        page: &str,
+        epoch: &str,
+        agent: Option<&str>,
+        sources: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        for (block, digest) in sources {
+            if let Some(agent) = agent {
+                self.tx.execute(
+                    "INSERT INTO diagram_writers(page,block,epoch,digest,agent) VALUES(?,?,?,?,?)
+                     ON CONFLICT(page,block) DO UPDATE SET epoch=excluded.epoch,
+                     digest=excluded.digest,agent=excluded.agent",
+                    params![page, block, epoch, digest, agent],
+                )?;
+            } else {
+                self.tx.execute(
+                    "DELETE FROM diagram_writers WHERE page=? AND block=?",
+                    params![page, block],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn diagram_draws(
         &self,
         page: &str,

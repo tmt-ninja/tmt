@@ -918,6 +918,7 @@ pub struct FrozenPublication {
     packet: Vec<u8>,
     chain: Vec<u8>,
     scale: crate::edit_scale::EditScale,
+    diagram_writer: Option<diagram_draws::WriterStamp>,
 }
 impl FrozenPublication {
     /// How much of the existing source this publication replaces.
@@ -932,6 +933,9 @@ impl FrozenPublication {
     }
     pub fn chain(&self) -> &[u8] {
         &self.chain
+    }
+    pub fn diagram_writer(&self) -> Option<&diagram_draws::WriterStamp> {
+        self.diagram_writer.as_ref()
     }
 }
 /// What a caller requires of the page, or supplies, before a source replacement is prepared.
@@ -1100,7 +1104,7 @@ pub fn prepare_structured_publication(
     decoder: &mut Decoder,
     clock: &dyn Fn() -> Result<u64>,
 ) -> Result<PublicationPreparation> {
-    prepare_structured(store, key, page, action, decoder, clock).map(|(prepared, _)| prepared)
+    prepare_structured(store, key, page, action, decoder, clock, None).map(|(prepared, _)| prepared)
 }
 /// [`prepare_structured_publication`] for a block batch, with the batch's receipt.
 pub fn prepare_blocks_publication(
@@ -1110,8 +1114,10 @@ pub fn prepare_blocks_publication(
     action: StructuredAction<'_>,
     decoder: &mut Decoder,
     clock: &dyn Fn() -> Result<u64>,
+    diagram_writer: Option<&str>,
 ) -> Result<(PublicationPreparation, serde_json::Value)> {
-    let (prepared, receipt) = prepare_structured(store, key, page, action, decoder, clock)?;
+    let (prepared, receipt) =
+        prepare_structured(store, key, page, action, decoder, clock, diagram_writer)?;
     Ok((prepared, receipt.ok_or(Fault::Invalid)?))
 }
 fn prepare_structured(
@@ -1121,6 +1127,7 @@ fn prepare_structured(
     action: StructuredAction<'_>,
     decoder: &mut Decoder,
     clock: &dyn Fn() -> Result<u64>,
+    diagram_writer: Option<&str>,
 ) -> Result<(PublicationPreparation, Option<serde_json::Value>)> {
     use crate::{
         decoder::{ContentBatch, StructuredEdit},
@@ -1185,9 +1192,16 @@ fn prepare_structured(
     )?;
     let reopened_questions =
         reopened_questions(store, key, page, &s, &prepared.projection, decoder)?;
+    let diagram_writer = diagram_draws::WriterStamp::sign(
+        key,
+        frozen.job(),
+        diagram_writer,
+        prepared.diagram_changes,
+    )?;
     Ok((
         PublicationPreparation::Write(FrozenPublication {
             reopened_questions,
+            diagram_writer,
             ..frozen
         }),
         receipt,
@@ -1502,6 +1516,7 @@ fn freeze(
         packet,
         chain,
         scale: crate::edit_scale::EditScale::NONE,
+        diagram_writer: None,
     })
 }
 /// Allocate a canonical random UUID for a retained publication or discussion ID.
@@ -1633,6 +1648,18 @@ pub fn commit_publication(
     chain: &[u8],
     now: u64,
 ) -> Result<PublicationCommitted> {
+    commit_publication_with_writer(store, key, job, packet, chain, now, None)
+}
+
+pub fn commit_publication_with_writer(
+    store: &mut Store,
+    key: &Keyring,
+    job: &crate::publication::SignedJob,
+    packet: &[u8],
+    chain: &[u8],
+    now: u64,
+    diagram_writer: Option<&diagram_draws::WriterStamp>,
+) -> Result<PublicationCommitted> {
     use crate::publication::{Outcome, Position, PublicationKind, Rejection};
     let original = job.key()?;
     let evidence = job
@@ -1648,6 +1675,9 @@ pub fn commit_publication(
     let certificate = certificate::Chain::from_json(chain)?;
     let (_, signing_key, _) = key.local_writer()?;
     let entries = job.verify_packet(packet, &signing_key)?;
+    if let Some(stamp) = diagram_writer {
+        stamp.verify(job, &signing_key)?;
+    }
     store.owner_read(&key.space_id, &key.owner_public(), |tx| {
         publication_authority(tx, key, &original, &certificate, now).map(|_| ())
     })?;
@@ -1701,6 +1731,9 @@ pub fn commit_publication(
                 if result != Accepted::New {
                     return Err(crate::store::Fault::Gap.into());
                 }
+            }
+            if let Some(stamp) = diagram_writer {
+                stamp.store(tx, &original.page_id, &original.original_epoch)?;
             }
             let last = entries.last().ok_or(Fault::Invalid)?;
             Ok(Ok(Outcome::Committed {

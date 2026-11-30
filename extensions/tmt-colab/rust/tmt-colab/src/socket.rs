@@ -960,27 +960,27 @@ fn serve(
                 .lock()
                 .map_err(|_| Code::Unavailable)?
                 .diagram_report_device(request.context.as_deref())?;
-            let report = crate::page::diagram_draws::Report::parse(&request.body)
+            let report = crate::page::diagram_draws::Request::parse(&request.body)
                 .map_err(|_| Code::Invalid)?;
             let stop = sync
                 .ok_or(Code::Unavailable)?
-                .owner_page_token(&device, &report.page_id)
+                .owner_page_token(&device, report.page_id())
                 .ok_or(Code::Denied)?;
             let key =
                 crate::keyring::Keyring::read(&browser.layout).map_err(|_| Code::Unavailable)?;
             let store = Store::read(&browser.layout).map_err(|_| Code::Unavailable)?;
             let exe = std::env::current_exe().map_err(|_| Code::Unavailable)?;
             let mut decoder = crate::decoder::Decoder::new(exe).map_err(|_| Code::Unavailable)?;
-            let page = crate::page::read_blocks(&store, &key, &report.page_id, &mut decoder)
+            let page = crate::page::read_blocks(&store, &key, report.page_id(), &mut decoder)
                 .map_err(|_| Code::Conflict)?;
             store.close().map_err(|_| Code::Unavailable)?;
             service
                 .lock()
                 .map_err(|_| Code::Unavailable)?
-                .record_diagram_report(request.context.as_deref(), &stop, &page, &report)
+                .record_diagram_request(request.context.as_deref(), &stop, &page, &report)
         })();
         let (status, body) = match result {
-            Ok(accepted) => (200, serde_json::json!({ "accepted": accepted })),
+            Ok(body) => (200, body),
             Err(code) => (code.status(), serde_json::json!({ "code": code.text() })),
         };
         let _ = response_as(

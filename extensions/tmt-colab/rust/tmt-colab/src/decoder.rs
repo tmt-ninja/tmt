@@ -352,6 +352,8 @@ pub struct PreparedContent {
     /// A block batch's receipt (`ops`, `droppedHunks`), set by the parent from the same validator
     /// the child ran; `None` for every other edit.
     pub receipt: Option<Value>,
+    /// Owner-local digests of actually changed diagram sources from the parent block projection.
+    pub(crate) diagram_changes: std::collections::BTreeMap<String, String>,
 }
 #[derive(Clone, Copy)]
 enum DecodeMode {
@@ -1644,6 +1646,7 @@ fn admit_prepared_content(
         child_pid: reply.pid,
         scale: crate::edit_scale::EditScale::NONE,
         receipt: None,
+        diagram_changes: Default::default(),
     })
 }
 // A full baseline is not a 256 KiB stream update. Allow source, title and

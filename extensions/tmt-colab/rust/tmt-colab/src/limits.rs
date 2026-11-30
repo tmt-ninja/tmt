@@ -65,6 +65,8 @@ pub fn http_body_bytes(path: &str) -> usize {
         HTTP_BODY_BYTES
     }
 }
+/// Local at-most-once notification ledger. At capacity, draw status still records independently.
+pub const DIAGRAM_NOTICES_PER_PAGE: i64 = 4096;
 pub const WS_FRAME_BYTES: usize = 64 * 1024;
 pub const SEND_QUEUE_FRAMES: usize = 8;
 /// Header-declared raster pixels admitted for type detection and browser previews.

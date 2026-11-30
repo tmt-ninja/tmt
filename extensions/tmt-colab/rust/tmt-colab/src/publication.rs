@@ -494,6 +494,8 @@ pub struct LocalWrite {
     pub signed_job: SignedJob,
     pub packet: String,
     pub chain: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagram_writer: Option<crate::page::diagram_draws::WriterStamp>,
 }
 impl LocalWrite {
     fn validate(&self, author_key: &[u8]) -> Result<()> {
@@ -511,6 +513,9 @@ impl LocalWrite {
             &self.packet,
             packet_limit(self.signed_job.manifest.entries.len())?,
         )?;
+        if let Some(stamp) = &self.diagram_writer {
+            stamp.verify(&self.signed_job, author_key)?;
+        }
         self.signed_job.verify_packet(&packet, author_key)?;
         Ok(())
     }

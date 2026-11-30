@@ -86,6 +86,7 @@ pub fn prepare_open(
         action(&body, display_agent, operation_id),
         &mut source.decoder,
         clock,
+        None,
     )?;
     Ok(Edited { prepared, receipt })
 }
