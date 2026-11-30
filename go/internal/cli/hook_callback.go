@@ -128,7 +128,7 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 	if !ok || inv.has("activity-only") || !prompt && !claude.IsStartupHook(body) {
 		return hookReport{}
 	}
-	claim, probe, failure := app.caller.observe(ctx)
+	claim, probe, failure := app.caller.observeHook(ctx)
 	if failure != nil {
 		return hookReport{}
 	}

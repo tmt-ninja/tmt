@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -403,7 +405,8 @@ func TestUnboundProviderSessionStartHintMatchesNative(t *testing.T) {
 			nameOwner(t, ctx, server, options, rt.executable, filepath.Join(private, "owner-named"))
 			exports := "export " + core.CommandWord("TMT_HOOK_CALLER_DIR="+dir) + "; export " + core.CommandWord("TMT_EXECUTABLE="+rt.executable) + "; "
 			// The provider is the pane's own process, as when a user starts it by hand.
-			server.Run(append(options, "/bin/sh -c "+core.CommandWord(exports+core.CommandWord(filepath.Join(bin, provider))+"; IFS= read -r ignored"))...)
+			created := append(append([]string{}, options...), "-P", "-F", "#{pane_id}")
+			pane := strings.TrimSpace(server.Run(append(created, "/bin/sh -c "+core.CommandWord(exports+core.CommandWord(filepath.Join(bin, provider))+"; IFS= read -r ignored"))...))
 			wait := func(name string) {
 				t.Helper()
 				for {
@@ -424,6 +427,14 @@ func TestUnboundProviderSessionStartHintMatchesNative(t *testing.T) {
 			wait("event-1.done")
 			stdout, _ := os.ReadFile(filepath.Join(dir, "event-1.out"))
 			stderr, _ := os.ReadFile(filepath.Join(dir, "event-1.err"))
+			if len(stdout) == 0 {
+				// Tracked flake: probe the same pane independently, before the
+				// provider stops, so a missing hint names the evidence it lacked.
+				fields := server.Run("display-message", "-p", "-t", pane,
+					"pane=#{pane_id} pid=#{pane_pid} dead=#{pane_dead} tty=#{pane_tty} marker=#{"+tmux.AgentOption+"}")
+				tty := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_tty}"))
+				t.Logf("%s %s empty hint; independent probe: %s processes:\n%s", rt.name, provider, strings.TrimSpace(fields), paneProcesses(ctx, tty))
+			}
 			if err := os.WriteFile(filepath.Join(dir, "stop"), nil, 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -465,4 +476,15 @@ func nameOwner(t *testing.T, ctx context.Context, server *tmuxtest.Server, optio
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
+}
+
+// paneProcesses lists a private pane's processes for a failure diagnostic,
+// through the product process runner with an empty environment.
+func paneProcesses(ctx context.Context, tty string) string {
+	result, err := process.Runner{}.Run(ctx, ports.ProcessSpec{Path: "/bin/ps",
+		Args: []string{"-o", "pid,ppid,stat,args", "-t", tty}, Timeout: 5 * time.Second, MaxOut: 1 << 16})
+	if err != nil {
+		return err.Error()
+	}
+	return string(result.Stdout)
 }

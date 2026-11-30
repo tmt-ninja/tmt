@@ -152,7 +152,7 @@ func (app application) withCodexHookEvidence(ctx context.Context, root home.Root
 	if scope, present := channel.ReadCodexHookScope(app.caller.lookup); present {
 		return app.withSharedCodexHook(ctx, root, scope, event.Session, event.Transition != codex.HookEnded, drainBeforeSnapshot, runner, apply)
 	}
-	claim, probe, failure := app.caller.observe(ctx)
+	claim, probe, failure := app.caller.observeHook(ctx)
 	if failure != nil {
 		if failure.Code == "PANE_NOT_FOUND" {
 			return errCodexHookUnavailable

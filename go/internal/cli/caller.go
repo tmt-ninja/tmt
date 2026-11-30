@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -89,6 +91,45 @@ func (s callerSelector) observe(ctx context.Context) (callerClaim, core.Endpoint
 		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
 	}
 	return claim, observed, nil
+}
+
+// hookSnapshotPollStep is native provider_hook_command.rs PANE_SNAPSHOT_POLL_STEP.
+const hookSnapshotPollStep = 10 * time.Millisecond
+
+// observeHook is native observe_pane_snapshot_with for a provider callback's
+// caller: the snapshot is retried every 10 ms until the hook deadline while
+// the pane is missing from it or tmux exits non-zero (native
+// retryable_snapshot_error); every other failure ends at once.
+func (s callerSelector) observeHook(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure) {
+	if s.lookup == nil || s.probe == nil {
+		return callerClaim{}, core.EndpointProbe{}, identityRequired()
+	}
+	claim, failure := resolveCallerClaim(ctx, s.lookup, s.discover)
+	if failure != nil {
+		return callerClaim{}, core.EndpointProbe{}, failure
+	}
+	for {
+		observed, err := s.probe(ctx, claim.pane)
+		if err == nil && observed.Server.ID != "" && observed.Server.StartTime != "" && claim.matchesProbe(observed) {
+			return claim, observed, nil
+		}
+		missing := err == nil && !slices.ContainsFunc(observed.Panes, func(pane core.PaneObservation) bool {
+			return pane.ID == claim.pane.PaneID
+		})
+		deadline, bounded := ctx.Deadline()
+		if !missing && !tmux.IsCommandExit(err) || !bounded {
+			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+		}
+		select {
+		case <-ctx.Done():
+			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+		case <-time.After(min(remaining, hookSnapshotPollStep)):
+		}
+	}
 }
 
 func resolveCallerClaim(ctx context.Context, lookup func(string) (string, bool), discover callerDiscovery) (callerClaim, *output.Failure) {

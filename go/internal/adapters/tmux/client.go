@@ -31,6 +31,13 @@ func (e *commandExit) Error() string {
 	return fmt.Sprintf("tmux %s exited with status %d: %s", e.op, e.status, e.diagnostic)
 }
 
+// IsCommandExit reports a tmux command that ran and exited non-zero, native
+// TmuxFailure::Command, which a provider callback's caller snapshot retries.
+func IsCommandExit(err error) bool {
+	var exit *commandExit
+	return errors.As(err, &exit)
+}
+
 func (c Client) run(ctx context.Context, socket string, limit int, input []byte, args ...string) (string, error) {
 	if !validSocket(socket) {
 		return "", errors.New("tmux socket must be an explicit absolute path")

@@ -60,7 +60,7 @@ func (app application) observePiCaller(ctx context.Context, root home.Root) (cal
 	id, _ := app.caller.lookup("TMT_PTY_PANE")
 	socket, _ := app.caller.lookup("TMT_PTY_SOCKET")
 	if id == "" && socket == "" {
-		return app.caller.observe(ctx)
+		return app.caller.observeHook(ctx)
 	}
 	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())
 	if err != nil || member == nil || member.Marker == nil || member.Relaunching ||

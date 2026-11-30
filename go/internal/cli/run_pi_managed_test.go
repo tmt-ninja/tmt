@@ -311,8 +311,12 @@ func startIndependentPi(t *testing.T, ctx context.Context, world, label, executa
 			var files []string
 			for _, entry := range entries {
 				files = append(files, entry.Name())
+				if strings.HasSuffix(entry.Name(), ".done") {
+					data, _ := os.ReadFile(filepath.Join(fixture, entry.Name()))
+					t.Logf("%s %s: %q", label, entry.Name(), data)
+				}
 			}
-			t.Logf("%s pane:\n%s\ndiagnostics:\n%s\nfixture: %v", label, server.Run("capture-pane", "-p", "-t", pane), output, files)
+			t.Logf("%s pane:\n%s\ndiagnostics:\n%s\nfixture: %v", label, strings.TrimSpace(server.Run("capture-pane", "-p", "-t", pane)), output, files)
 		}
 	})
 	pi.wait("ready")

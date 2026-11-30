@@ -143,7 +143,7 @@ func (app application) unboundStartContext(ctx context.Context, root home.Root, 
 	if info, err := os.Lstat(root.Database); err != nil || !info.Mode().IsRegular() {
 		return ""
 	}
-	claim, probe, failure := app.caller.observe(ctx)
+	claim, probe, failure := app.caller.observeHook(ctx)
 	if failure != nil || len(probe.Panes) != 1 || probe.Panes[0].ID != claim.pane.PaneID || probe.Panes[0].Marker != nil {
 		return ""
 	}

@@ -927,6 +927,26 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     without the branch; `TestUnboundSessionStartMatchesNative` (same
     recorded server, no provider process) prints no hint on both and fails
     when the provider check is skipped.
+  - Hook caller snapshot: `callerSelector.observeHook` is native
+    `observe_pane_snapshot_with` (10 ms step until the hook deadline,
+    retrying only a missing pane or a tmux non-zero exit,
+    `tmux.IsCommandExit`), used by the Claude, Codex, Pi and unbound
+    callbacks; `TestHookCallerSnapshotRetriesLikeNative` pins success after
+    missing snapshots, the deadline end and an immediate non-retryable end.
+    Tracked flake: `TestUnboundProviderSessionStartHintMatchesNative` once
+    printed `lifecycle context unavailable` for Go Codex in go-1's rebased
+    full gate (12-01). Hypothesis: a transient caller probe failure under
+    load, which Go did not retry before `observeHook`. It recurred once for
+    Go Claude (empty stdout) in go-2's 12-01 gate after `observeHook`, so the
+    snapshot retry is not the whole cause; on an empty hint the test now logs
+    an independent probe of the same pane (tmux pane fields and processes).
+    Rule: rerun once; a second failure is a real defect.
+    Tracked flake: `TestManagedPiReplacedByIndependentPiMatchesNative`
+    (GO1-47) once saw native refuse the independent replacement (binding
+    still ended with the managed session) during go-2's 12-01 race gate under
+    full-suite load; Go admitted it. Rerun 8/8 pass under race. Failures now
+    log every fake Pi hook output (`*.done`) so the next red names native's
+    refusal. Same one-rerun rule.
   - Handed to CLI-29: Agy has no Go `__hook` entry; native first rebinds a
     saved identity that remembers the started session (`bind_remembered`
     via `context_by_remembered_session`) before the hint, which Go does not
