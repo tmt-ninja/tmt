@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
@@ -22,6 +23,7 @@ type upgradeReport struct {
 	changed            bool
 	skippedPinned      bool
 	skills             *upgradeSkillsReport
+	integrations       *install.IntegrationRefreshReport
 	databaseRename     *upgradeRenameReport
 	databaseCompaction *upgradeCompactionReport
 	failure            *upgradeFailure
@@ -132,6 +134,10 @@ func (r upgradeReport) JSON() any {
 		"integrations": nil, "integrationRefreshWarning": nil,
 		"pathWarning": r.pathWarning(), "products": []any{product},
 	}
+	if r.integrations != nil {
+		doc["integrations"] = r.integrations.Integrations
+		doc["integrationRefreshWarning"] = r.integrations.Error
+	}
 	if r.launcher != "" {
 		var pin *string
 		if r.state.PinnedVersion != "" {
@@ -194,11 +200,17 @@ func (r upgradeReport) Human(w io.Writer) error {
 			return err
 		}
 	}
+	if err := writeUpgradeIntegrations(w, terminal, r.integrations); err != nil {
+		return err
+	}
 	if _, err := fmt.Fprintf(w, "%s %s\n", terminal.Paint(mark.Token(), mark.Symbol()), summary); err != nil {
 		return err
 	}
-	hints := []string{r.databaseRename.hint(), r.databaseCompaction.hint()}
-	if r.changed || hints[0] != "" || hints[1] != "" {
+	hints := []string{r.databaseRename.hint()}
+	hints = append(hints, upgradeIntegrationHints(r.integrations)...)
+	hints = append(hints, r.databaseCompaction.hint())
+	hints = slices.DeleteFunc(hints, func(hint string) bool { return hint == "" })
+	if r.changed || len(hints) != 0 {
 		if _, err := fmt.Fprintln(w, terminal.Paint(clistyle.TokenTitle, "Next:")); err != nil {
 			return err
 		}
@@ -209,10 +221,8 @@ func (r upgradeReport) Human(w io.Writer) error {
 		}
 	}
 	for _, hint := range hints {
-		if hint != "" {
-			if _, err := fmt.Fprintf(w, "  %s\n", terminal.Paint(clistyle.TokenDim, clistyle.Escape(hint))); err != nil {
-				return err
-			}
+		if _, err := fmt.Fprintf(w, "  %s\n", terminal.Paint(clistyle.TokenDim, clistyle.Escape(hint))); err != nil {
+			return err
 		}
 	}
 	return nil

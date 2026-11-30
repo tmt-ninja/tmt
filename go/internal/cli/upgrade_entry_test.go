@@ -214,7 +214,7 @@ func TestUpgradeCompactionRunsGuardedWorkerOnPrivateDatabase(t *testing.T) {
 	}
 }
 
-func TestUpgradeRunsRenameBeforeCompactionAndKeepsAdvisoryRefusal(t *testing.T) {
+func TestUpgradeRunsRenameCompactionAndIntegrationsInOrder(t *testing.T) {
 	if !flavor.NativeCompatible || flavor.Trial {
 		t.Skip("replacement flavor only")
 	}
@@ -223,26 +223,28 @@ func TestUpgradeRunsRenameBeforeCompactionAndKeepsAdvisoryRefusal(t *testing.T) 
 	calls := 0
 	worker := upgradeCompactionWorker(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 		calls++
-		if spec.Path != active || spec.Timeout != 60*time.Second || spec.MaxOut != 16<<10 ||
-			!slices.Contains(spec.Env, "TMT_HOME="+root.Dir) || len(spec.Args) != 2 || spec.Args[1] != "--json" {
-			t.Fatalf("database worker spec = %+v", spec)
+		if spec.Path != active || !slices.Contains(spec.Env, "TMT_HOME="+root.Dir) || len(spec.Args) != 2 || spec.Args[1] != "--json" {
+			t.Fatalf("post-upgrade worker spec = %+v", spec)
 		}
 		switch {
-		case calls == 1 && spec.Args[0] == "__native-rename-database":
+		case calls == 1 && spec.Args[0] == "__native-rename-database" && spec.Timeout == 60*time.Second && spec.MaxOut == 16<<10:
 			return ports.Bounded{Stdout: []byte(`{"status":"refused","reason":"two databases"}`)}, nil
-		case calls == 2 && spec.Args[0] == "__native-compact-database":
+		case calls == 2 && spec.Args[0] == "__native-compact-database" && spec.Timeout == 60*time.Second && spec.MaxOut == 16<<10:
 			return ports.Bounded{Stdout: []byte(`{"status":"current"}`)}, nil
+		case calls == 3 && spec.Args[0] == "__native-refresh-integrations" && spec.Timeout == 30*time.Second && spec.MaxOut == 4<<20:
+			return ports.Bounded{Stdout: []byte(`{"integrations":[],"error":null}`)}, nil
 		default:
-			t.Fatalf("unexpected database invocation %d: %q", calls, spec.Args)
+			t.Fatalf("unexpected post-upgrade invocation %d: %q", calls, spec.Args)
 			return ports.Bounded{}, nil
 		}
 	})
 	report := upgradeReport{}
-	report.observeDatabaseWorkers(t.Context(), worker, root, "running", active)
+	report.observePostUpgradeWorkers(t.Context(), worker, root, "running", active)
 	doc := report.JSON().(map[string]any)
 	rename := report.databaseRename
-	if calls != 2 || rename == nil || rename.Status != "refused" || rename.Reason == nil || *rename.Reason != "two databases" ||
-		report.databaseCompaction.Status != "current" || doc["databaseRename"] != rename || report.ExitStatus() != 0 {
+	if calls != 3 || rename == nil || rename.Status != "refused" || rename.Reason == nil || *rename.Reason != "two databases" ||
+		report.databaseCompaction.Status != "current" || doc["databaseRename"] != rename ||
+		report.integrations == nil || report.integrations.Integrations == nil || report.ExitStatus() != 0 {
 		t.Fatalf("upgrade report = %+v, %v", report, doc)
 	}
 }

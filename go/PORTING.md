@@ -1738,8 +1738,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   The private managed activation fixture pins a superseded executable refusal,
   legacy usage, repeat refresh, missing settings and allowance removal, with
   a paired Rust report under nativecompat.
-  Handoff. Wire the bounded upgrade integration advisory. Legacy-prefix
-  and PR handoffs, Pi and Herdr refresh
+  Upgrade calls the active worker once after database advisories, with
+  native's 30-second and 4 MiB limits. It admits only the complete typed
+  report and keeps unconfirmed or invalid replies advisory without replay.
+  `TestUpgradeRunsRenameCompactionAndIntegrationsInOrder` and
+  `TestUpgradeIntegrationsValidatesTheBoundedWorker` pin ordering, exact
+  shape, bounds and reporting. Trial upgrade refuses before these workers.
+  Direct refresh entry in a trial build still requires the active managed
+  release and the same exact recorded consent.
+  Handoff. Legacy-prefix and PR handoffs, Pi and Herdr refresh
   follow-ups and former-skill retirement remain. Review legacy name and global
   root resolution with the home owner before adding ordinary-open fallback.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.

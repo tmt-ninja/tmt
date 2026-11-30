@@ -141,8 +141,8 @@ func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, progress *up
 	} else {
 		progress.close()
 	}
-	// Close progress before the advisory database phases.
-	r.observeDatabase(ctx, running, active)
+	// Close progress before the advisory workers.
+	r.observePostUpgrade(ctx, running, active)
 }
 
 func upgradeIntent(inv invocation) (release.NativeChannel, string, bool, *output.Failure) {
@@ -199,23 +199,29 @@ func (app application) approveUpgrade(inv invocation, stdout, stderr io.Writer, 
 	}
 }
 
-func (r *upgradeReport) observeDatabase(ctx context.Context, running, active string) {
+func (r *upgradeReport) observePostUpgrade(ctx context.Context, running, active string) {
 	root, failure := adapterRoot()
 	if failure != nil {
 		if flavor.NativeCompatible {
 			r.databaseRename = failedUpgradeRename(failure.Message)
 		}
 		r.databaseCompaction = failedUpgradeCompaction(failure.Message)
+		report := install.IntegrationRefreshUnavailable(failure.Message)
+		r.integrations = &report
 		return
 	}
-	r.observeDatabaseWorkers(ctx, process.Runner{}, root, running, active)
+	r.observePostUpgradeWorkers(ctx, process.Runner{}, root, running, active)
 }
 
-func (r *upgradeReport) observeDatabaseWorkers(ctx context.Context, runner ports.Process, root home.Root, running, active string) {
+func (r *upgradeReport) observePostUpgradeWorkers(ctx context.Context, runner ports.Process, root home.Root, running, active string) {
 	if flavor.NativeCompatible {
 		r.databaseRename = runUpgradeRename(ctx, runner, root, active)
 	}
 	r.databaseCompaction = runUpgradeCompaction(ctx, runner, root, running, active)
+	if ctx.Err() == nil {
+		report := runUpgradeIntegrations(ctx, runner, root, active)
+		r.integrations = &report
+	}
 }
 
 func runUpgradeRename(ctx context.Context, runner ports.Process, root home.Root, active string) *upgradeRenameReport {
