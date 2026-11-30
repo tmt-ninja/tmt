@@ -24,6 +24,7 @@ var errCodexChannelDelivery = errors.New("Codex message channel refused delivery
 type liveTalkHost struct {
 	driver     func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
 	capture    func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
+	checkPaste func(context.Context, home.Root, delivery.PasteTarget) error
 	deliver    func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
 	codexSend  func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
 	claudeSend func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
@@ -88,6 +89,14 @@ func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 			return channel.SendClaude(ctx, client.Process, channel.ClaudeDelivery{
 				Root: root, Identity: target.Identity, Binding: *target.Binding, Probe: probe, Content: text,
 			})
+		},
+		checkPaste: func(ctx context.Context, root home.Root, target delivery.PasteTarget) error {
+			client, err := acquire()
+			if err != nil {
+				return err
+			}
+			_, err = delivery.CheckPasteTarget(ctx, client, client.Process, root, target)
+			return err
 		},
 		deliver: func(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {
 			client, err := acquire()
@@ -386,6 +395,16 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 		if target.Binding != nil {
 			submit, failure := app.liveSubmitPlan(ctx, target.Identity, *target.Binding, target.Pane, frame, plan.passthrough)
 			if failure != nil {
+				// Native reports the pane's enrollment refusal ahead of any
+				// fallback readiness refusal. No input authority is granted here.
+				if app.live.checkPaste != nil {
+					check, stop := context.WithTimeout(ctx, 3*time.Second)
+					err := app.live.checkPaste(check, plan.root, target)
+					stop()
+					if blocked := talkPasteRefusal(report, err); blocked != nil {
+						return ports.DeliveryNotStarted, blocked
+					}
+				}
 				return ports.DeliveryNotStarted, report.observerFailure(failure.Code, failure.Message, failure.Status)
 			}
 			input.Submit = submit
@@ -406,6 +425,9 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if delivered != ports.DeliveryNotStarted {
 		return delivered, nil
 	}
+	if blocked := talkPasteRefusal(report, err); blocked != nil {
+		return delivered, blocked
+	}
 	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
 	if errors.Is(err, errCodexChannelDelivery) {
 		failure = report.observerFailure("DELIVERY_CHANNEL_UNAVAILABLE", "The recipient's message channel is unavailable. No message was delivered live.", 1)
@@ -416,6 +438,22 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	}
 	failure.Request.DeliveryState = "not_delivered"
 	return delivered, failure
+}
+
+// Native talk_command.rs::nothing_pasted preserves the pane record's
+// recovery instruction at both baseline paste sites.
+func talkPasteRefusal(report *talkReport, err error) *output.Failure {
+	if !errors.Is(err, delivery.ErrChannelEvidence) {
+		return nil
+	}
+	message := "Nothing was sent and nothing was pasted."
+	var evidence *channel.EvidenceError
+	if errors.As(err, &evidence) {
+		message = evidence.Error() + " " + message
+	}
+	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", message, 1)
+	failure.Request.DeliveryState = "not_delivered"
+	return failure
 }
 
 func (app application) afterTalkInput(ctx context.Context, plan talkPlan, prepared core.PreparedRequest, report talkReport,

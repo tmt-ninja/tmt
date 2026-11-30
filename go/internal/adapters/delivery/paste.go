@@ -48,34 +48,7 @@ type PasteTarget struct {
 func GuardedPaste(ctx context.Context, host PasteHost, runner ports.Process, root home.Root,
 	target PasteTarget, input ports.DeliveryInput,
 ) (ports.DeliveryOutcome, []string, error) {
-	probe, err := host.ProbeBinding(ctx, target.Pane)
-	if err != nil {
-		return ports.DeliveryNotStarted, nil, err
-	}
-	if probe.State != core.EndpointProbeLive || probe.Server.Socket != target.Pane.Server ||
-		len(probe.Panes) != 1 || probe.Panes[0].ID != target.Pane.PaneID ||
-		probe.Panes[0].PID == 0 || probe.Panes[0].Incarnation == nil {
-		return ports.DeliveryNotStarted, nil, errors.New("could not verify the exact pane before paste")
-	}
-	pane := probe.Panes[0]
-	if expected := target.Unbound; expected != nil && (target.Binding != nil || probe.Server != expected.Server ||
-		pane.PID != expected.Process.PID || *pane.Incarnation != expected.Process.StartIdentity || pane.Marker != nil) {
-		return ports.DeliveryNotStarted, nil, errors.New("unbound pane changed before paste")
-	}
-	var bindingID core.BindingID
-	if target.Binding != nil {
-		state, _ := core.EvaluateBinding(target.Identity, target.Binding, probe)
-		if state != core.BindingActive || target.Binding.PaneIncarnation == nil {
-			return ports.DeliveryNotStarted, nil, errors.New("binding changed before paste")
-		}
-		bindingID = target.Binding.ID
-	} else if pane.Marker != nil {
-		// Direct paste must not bypass a newly attached binding's channel.
-		return ports.DeliveryNotStarted, nil, errors.New("the pane has a binding and must use bound delivery")
-	}
-	skipped, err := CheckChannelEvidence(ctx, runner, root, channel.PaneAddress{
-		Server: probe.Server, PaneID: pane.ID, PanePID: pane.PID,
-	}, bindingID)
+	skipped, err := CheckPasteTarget(ctx, host, runner, root, target)
 	if err != nil {
 		return ports.DeliveryNotStarted, skipped, err
 	}
@@ -86,13 +59,49 @@ func GuardedPaste(ctx context.Context, host PasteHost, runner ports.Process, roo
 	return outcome, skipped, err
 }
 
+// CheckPasteTarget verifies the exact attachment and its current pane channel
+// evidence without submitting input.
+func CheckPasteTarget(ctx context.Context, host PasteHost, runner ports.Process, root home.Root, target PasteTarget) ([]string, error) {
+	probe, err := host.ProbeBinding(ctx, target.Pane)
+	if err != nil {
+		return nil, err
+	}
+	if probe.State != core.EndpointProbeLive || probe.Server.Socket != target.Pane.Server ||
+		len(probe.Panes) != 1 || probe.Panes[0].ID != target.Pane.PaneID ||
+		probe.Panes[0].PID == 0 || probe.Panes[0].Incarnation == nil {
+		return nil, errors.New("could not verify the exact pane before paste")
+	}
+	pane := probe.Panes[0]
+	if expected := target.Unbound; expected != nil && (target.Binding != nil || probe.Server != expected.Server ||
+		pane.PID != expected.Process.PID || *pane.Incarnation != expected.Process.StartIdentity || pane.Marker != nil) {
+		return nil, errors.New("unbound pane changed before paste")
+	}
+	var bindingID core.BindingID
+	if target.Binding != nil {
+		state, _ := core.EvaluateBinding(target.Identity, target.Binding, probe)
+		if state != core.BindingActive || target.Binding.PaneIncarnation == nil {
+			return nil, errors.New("binding changed before paste")
+		}
+		bindingID = target.Binding.ID
+	} else if pane.Marker != nil {
+		// Direct paste must not bypass a newly attached binding's channel.
+		return nil, errors.New("the pane has a binding and must use bound delivery")
+	}
+	return CheckChannelEvidence(ctx, runner, root, channel.PaneAddress{
+		Server: probe.Server, PaneID: pane.ID, PanePID: pane.PID,
+	}, bindingID)
+}
+
 // CheckChannelEvidence is the shared final fence before a terminal prompt
 // or raw input. The address comes from the current exact endpoint proof.
 func CheckChannelEvidence(ctx context.Context, runner ports.Process, root home.Root, address channel.PaneAddress,
 	bindingID core.BindingID,
 ) ([]string, error) {
 	evidence, err := channel.CheckPaneEvidence(ctx, runner, root, address, bindingID)
-	if err != nil || evidence.Enrolled {
+	if err != nil {
+		return evidence.Skipped, errors.Join(ErrChannelEvidence, err)
+	}
+	if evidence.Enrolled {
 		return evidence.Skipped, ErrChannelEvidence
 	}
 	return evidence.Skipped, nil

@@ -1472,15 +1472,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `runtime/lifecycle.rs::observe_foreground` and keeps the exact owned child
   across exec, with the existing pane and binding fences. The private
   `TestFreshPlainClaudeAdmitsOwnedInterpreterChild` pins its runtime PID.
-  **Handoff:** Native passes this case with a short private TMPDIR on macOS.
-  Go now passes Plain and Bystander readiness, then fails at line 2612: named
-  delivery refuses but omits the exact recovery command. Compare native
-  `talk_command.rs::nothing_pasted` and `delivery::pane_channel_evidence` with
-  Go `sendTalkFrame`, which checks readiness before the final paste fence, and
-  `delivery.CheckChannelEvidence`, which flattens the typed failure. Preserve
-  the old enrollment's exact record/generation at both paste sites. Then
-  verify unrelated-pane paste and named recovery in the unchanged case
-  before adding the manifest tuple.
+  The two paste sites now preserve the typed pane enrollment refusal and
+  its exact record/generation recovery command, per native
+  `talk_command.rs::nothing_pasted`. `TestTalkPreservesBothPaneRecoveryRefusals`
+  pins the named readiness refusal and direct final fence.
+  **Handoff:** Native passes the unchanged case with a short private TMPDIR
+  on macOS. Go now passes both exact recovery refusals and zero-paste checks
+  through line 2625, then fails unrelated Bystander paste at line 2628 with
+  `DELIVERY_PREPARATION_FAILED`. Compare Go `liveSubmitPlan`'s process-name
+  requirement with native `host/driver.rs::send` and the managed runtime
+  proof. Keep channel and approval fences, then verify unrelated-pane
+  delivery and named recovery before adding the manifest tuple.
 
 ### Native test mappings from merged main
 

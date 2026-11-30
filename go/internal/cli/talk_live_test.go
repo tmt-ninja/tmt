@@ -243,3 +243,37 @@ func TestLiveInputDoesNotDowngradeAnUnverifiedManagedRuntime(t *testing.T) {
 		}
 	}
 }
+
+// Native nothing_pasted reports the exact recovery at both paste sites.
+func TestTalkPreservesBothPaneRecoveryRefusals(t *testing.T) {
+	const recovery = "tmt channel recover --binding test-binding --generation test-generation"
+	fenced := errors.Join(delivery.ErrChannelEvidence, &channel.EvidenceError{
+		Fault: channel.ChannelUnverifiable, Path: "/fixture/enrollment.json",
+		Detail: "Launch ended before recording its foreground in pane %1. Run " + recovery + ".",
+	})
+	for _, named := range []bool{true, false} {
+		var checks, finalFences int
+		app := application{live: liveTalkHost{
+			checkPaste: func(context.Context, home.Root, delivery.PasteTarget) error {
+				checks++
+				return fenced
+			},
+			deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+				finalFences++
+				return ports.DeliveryNotStarted, fenced
+			},
+		}}
+		target := delivery.PasteTarget{Pane: ports.PaneRef{PaneID: "%1"}}
+		if named {
+			target.Binding = &core.Binding{Session: core.BindingSessionState{RuntimeState: "running"}}
+		}
+		deadline := time.Now().Add(time.Second)
+		report := talkReport{RequestID: "req_test", Target: "Worker", Pane: "%1"}
+		outcome, failure := app.sendTalkFrame(t.Context(), talkPlan{}, target, &report, "fixture", deadline)
+		if outcome != ports.DeliveryNotStarted || failure == nil || failure.Code != "DELIVERY_PREPARATION_FAILED" ||
+			!strings.Contains(failure.Message, recovery) || !strings.Contains(failure.Message, "nothing was pasted") ||
+			failure.Request.DeliveryState != "not_delivered" || checks+finalFences != 1 || (checks == 1) != named {
+			t.Fatalf("named=%v: outcome=%v failure=%+v checks=%d final=%d", named, outcome, failure, checks, finalFences)
+		}
+	}
+}
