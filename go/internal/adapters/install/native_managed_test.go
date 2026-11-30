@@ -187,6 +187,11 @@ func runNativeManagedFixture(t *testing.T, executable string, args ...string) po
 
 func invokeNativeManagedFixture(t *testing.T, executable, data string, args ...string) ports.Bounded {
 	t.Helper()
+	return invokeNativeManagedFixtureInput(t, executable, data, nil, args...)
+}
+
+func invokeNativeManagedFixtureInput(t *testing.T, executable, data string, input []byte, args ...string) ports.Bounded {
+	t.Helper()
 	scratch := t.TempDir()
 	if data == "" {
 		data = filepath.Join(scratch, flavor.Binary)
@@ -203,7 +208,7 @@ func invokeNativeManagedFixture(t *testing.T, executable, data string, args ...s
 		"HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1",
 	}
 	result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-		Path: executable, Args: args, Dir: scratch, Env: env, Timeout: 8 * time.Second, MaxOut: 16 << 10,
+		Path: executable, Args: args, Dir: scratch, Env: env, Stdin: input, Timeout: 8 * time.Second, MaxOut: 16 << 10,
 	})
 	if err != nil || result.Truncated {
 		t.Fatalf("Go fixture %v: status %d, %s %s (%v)", args, result.ExitCode, result.Stdout, result.Stderr, err)

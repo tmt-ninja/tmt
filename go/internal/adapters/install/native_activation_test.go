@@ -135,6 +135,11 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 		Channel: next.Channel, Version: newer, ArchiveName: archive,
 		ArchiveSHA256: strings.Repeat("b", 64), ManifestSHA256: strings.Repeat("c", 64), ReleaseID: 63, Target: target,
 	}
+	var transfer nativeHandoffRequest
+	if flavor.NativeCompatible {
+		transfer = stageNativeHandoffFixture(t, prefix, id, evidence, candidate)
+		evidence.ArchiveSHA256, evidence.ManifestSHA256 = transfer.ArchiveSHA256, transfer.ManifestSHA256
+	}
 	selection, err := release.SelectNativeUpgrade(current.State(), "", "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -203,6 +208,10 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 	}
 	if _, err := activateNativeRelease(t.Context(), current, selection, evidence, candidate, nil); err == nil {
 		t.Fatal("superseded release could activate again")
+	}
+	if flavor.NativeCompatible {
+		proveNativeHandoffChild(t, newExecutable, native, selected, transfer)
+		probe(newer)
 	}
 	proveNativeUninstall(t, prefix, launcher, namespace, newExecutable, native, nativeBytes)
 }

@@ -1707,11 +1707,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   evidence. `TestNativeArchiveAdmitsOnlyTheMatchingGoFlavor` verifies both
   acquisition paths and refuses changed bytes, release drift and a linked
   manifest on private fixtures.
-  The protocol 3 adapter decodes strict bounded input, verifies the requested
-  current receipt, and reuses the release publisher and pin policy.
-  Handoff. Add the versioned CLI handler, probe and a private end-to-end
-  activation check. Legacy-prefix and PR handoffs remain. Pi and Herdr refresh follow-ups,
-  former-skill retirement and integration refresh remain. Review legacy name
+  The nativecompat protocol 3 child advertises that capability only. It uses
+  a five-second, 16 KiB input bound, verifies the requested current receipt,
+  and reuses the release publisher and pin policy. The private managed
+  activation fixture compares the Go and Rust probes, refuses stale receipts,
+  publishes a pin change and observes an exact replay.
+  Handoff. Wire upgrade's staged parent to the capability probe and one
+  bounded child call. Legacy-prefix and PR handoffs remain. Pi and Herdr
+  refresh follow-ups, former-skill retirement and integration refresh remain. Review legacy name
   and global root resolution with the home owner before adding ordinary-open
   fallback.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.

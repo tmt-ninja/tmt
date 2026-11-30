@@ -299,6 +299,8 @@ func validateCommand(command *commandSpec, parsed invocation) string {
 
 func commandConstraints(parsed invocation) (required []string, conflicts, requires [][2]string) {
 	switch strings.Join(parsed.path, " ") {
+	case "__native-install":
+		required = []string{"handoff-version"}
 	case "ls":
 		conflicts = [][2]string{{"saved", "temp"}, {"detected", "room"}, {"detected", "here"}}
 		requires = [][2]string{{"host", "detected"}, {"socket", "detected"}}
