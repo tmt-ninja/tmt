@@ -76,7 +76,13 @@ func nativeArchiveFixture(t *testing.T, binary []byte, extra string) (NativeUpgr
 		assets = append(assets, map[string]string{"path": path})
 	}
 	manifest, err := json.Marshal(map[string]any{
-		"artifacts": map[string]any{name: map[string]any{"assets": assets}},
+		"artifacts": map[string]any{name: map[string]any{
+			"assets": assets, "name": name, "kind": "executable-zip", "target_triples": []string{target},
+			"checksums": map[string]string{"sha256": asset.SHA256},
+		}},
+		"releases": []map[string]any{{
+			"app_name": "tmt-cli", "app_version": "1.2.3-alpha.4", "artifacts": []string{name},
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -185,5 +191,47 @@ func TestNativeArchiveAdmitsOnlyTheMatchingGoFlavor(t *testing.T) {
 			!reflect.DeepEqual(phases, []string{"selected", "downloaded", "verifying", "verified"}) {
 			t.Fatalf("matching archive = %d (%v), progress %v bytes %d", len(result.Executable()), err, phases, bytesReceived)
 		}
+		proveNativeTransfer(t, result, metadata.manifest, body)
 	}
+}
+
+func proveNativeTransfer(t *testing.T, expected NativeCandidate, manifest, archive []byte) {
+	t.Helper()
+	evidence, files := expected.VerifiedPayload()
+	dir := t.TempDir()
+	archivePath := filepath.Join(dir, evidence.ArchiveName)
+	manifestPath := filepath.Join(dir, "dist-manifest.json")
+	for path, body := range map[string][]byte{archivePath: archive, manifestPath: manifest} {
+		if err := os.WriteFile(path, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	candidate, err := VerifyNativeTransfer(archivePath, manifestPath, evidence)
+	gotEvidence, gotFiles := candidate.VerifiedPayload()
+	if err != nil || gotEvidence != evidence || !reflect.DeepEqual(gotFiles, files) {
+		t.Fatalf("local transfer = %+v, %v", gotEvidence, err)
+	}
+
+	refuse := func(manifestPath string, transfer NativeReleaseEvidence, message string) {
+		t.Helper()
+		got, err := VerifyNativeTransfer(archivePath, manifestPath, transfer)
+		if err == nil || message != "" && !strings.Contains(err.Error(), message) || len(got.Executable()) != 0 {
+			t.Fatalf("transfer refusal = %v, want %q with no payload", err, message)
+		}
+	}
+	changed := evidence
+	changed.Version = "1.2.3-alpha.5"
+	refuse(manifestPath, changed, "manifest disagree")
+	changed = evidence
+	changed.ManifestSHA256 = strings.Repeat("0", 64)
+	refuse(manifestPath, changed, "manifest checksum mismatch")
+	linked := filepath.Join(dir, "linked-manifest.json")
+	if err := os.Symlink(manifestPath, linked); err != nil {
+		t.Fatal(err)
+	}
+	refuse(linked, evidence, "")
+	if err := os.WriteFile(archivePath, bytes.Repeat([]byte("changed"), 12), 0600); err != nil {
+		t.Fatal(err)
+	}
+	refuse(manifestPath, evidence, "release mismatch")
 }

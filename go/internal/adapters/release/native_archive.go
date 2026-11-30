@@ -5,10 +5,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"debug/buildinfo"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -16,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const nativeExpandedLimit = 128 << 20
@@ -108,6 +112,82 @@ func (s *NativeSource) Acquire(ctx context.Context, metadata NativeUpgradeMetada
 	}
 	observe(NativeProgress{Kind: "downloaded"})
 	observe(NativeProgress{Kind: "verifying"})
+	candidate, err := verifyNativePayload(metadata, body)
+	if err != nil {
+		return NativeCandidate{}, err
+	}
+	observe(NativeProgress{Kind: "verified"})
+	return candidate, nil
+}
+
+// VerifyNativeTransfer revalidates staged local release bytes before an
+// installer can take the publication lock. It never runs the archive or
+// treats the filesystem paths as release provenance.
+func VerifyNativeTransfer(archivePath, manifestPath string, evidence NativeReleaseEvidence) (NativeCandidate, error) {
+	if !filepath.IsAbs(archivePath) || !filepath.IsAbs(manifestPath) {
+		return NativeCandidate{}, errors.New("Installer handoff paths must be absolute.")
+	}
+	target, ok := NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok || target != evidence.Target {
+		return NativeCandidate{}, errors.New("Installer handoff target mismatch.")
+	}
+	version, err := parseNativeVersion(evidence.Version)
+	if err != nil || version.channel() != evidence.Channel || evidence.ReleaseID == 0 ||
+		!lowerHex(evidence.ArchiveSHA256, 64) || !lowerHex(evidence.ManifestSHA256, 64) ||
+		evidence.ArchiveName != filepath.Base(archivePath) || evidence.ArchiveName != "tmt-cli-"+target+".tar.gz" {
+		return NativeCandidate{}, errors.New("Installer handoff release mismatch.")
+	}
+
+	manifest, err := readNativeTransferFile(manifestPath, nativeManifestLimit)
+	if err != nil {
+		return NativeCandidate{}, err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(manifest)) != evidence.ManifestSHA256 {
+		return NativeCandidate{}, errors.New("Installer handoff manifest checksum mismatch.")
+	}
+	archive := nativeAsset{Name: evidence.ArchiveName, SHA256: evidence.ArchiveSHA256}
+	if err := checkNativeManifest(manifest, target, evidence.Version, archive); err != nil {
+		return NativeCandidate{}, err
+	}
+	body, err := readNativeTransferFile(archivePath, nativeArchiveLimit)
+	if err != nil {
+		return NativeCandidate{}, err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(body)) != archive.SHA256 {
+		return NativeCandidate{}, errors.New("Installer handoff release mismatch.")
+	}
+	archive.Size = len(body)
+	return verifyNativePayload(NativeUpgradeMetadata{
+		Channel: evidence.Channel, Version: evidence.Version, ArchiveName: archive.Name, ArchiveBytes: uint64(archive.Size),
+		archive: archive, manifest: manifest, target: target, releaseID: evidence.ReleaseID,
+		manifestSHA: evidence.ManifestSHA256, version: evidence.Version,
+	}, body)
+}
+
+func readNativeTransferFile(path string, limit int64) ([]byte, error) {
+	file, err := sys.OpenReadOnlyNoFollow(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, errors.New("Installer handoff requires a bounded regular file.")
+	}
+	body, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return nil, errors.New("Installer handoff exceeds its bound.")
+	}
+	return body, nil
+}
+
+func verifyNativePayload(metadata NativeUpgradeMetadata, body []byte) (NativeCandidate, error) {
 	files, err := decodeNativeCLIArchive(metadata, body)
 	if err != nil {
 		return NativeCandidate{}, err
@@ -115,7 +195,6 @@ func (s *NativeSource) Acquire(ctx context.Context, metadata NativeUpgradeMetada
 	if err := CheckNativeGoExecutable(bytes.NewReader(files["tmt"])); err != nil {
 		return NativeCandidate{}, err
 	}
-	observe(NativeProgress{Kind: "verified"})
 	return NativeCandidate{metadata: metadata, files: files}, nil
 }
 

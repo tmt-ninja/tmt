@@ -1701,8 +1701,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestGuidanceRefreshWorkerMatchesNativeOnPrivateHomes` compares empty,
   changed and repeated reports with Rust. The private activation and safety
   tests pin the lock, stale executable refusal and untouched conflicting paths.
-  Handoff. Pi and Herdr refresh follow-ups, former-skill retirement during
-  refresh, offline install and integration refresh remain. Review legacy name
+  Staged offline archive verification reuses the download path's inventory,
+  target and build-flavor checks. The verifier additionally checks bounded
+  no-follow manifest and archive files against the transferred release
+  evidence. `TestNativeArchiveAdmitsOnlyTheMatchingGoFlavor` verifies both
+  acquisition paths and refuses changed bytes, release drift and a linked
+  manifest on private fixtures.
+  Handoff. Add the versioned local install handler and exact current-receipt
+  fence before advertising installer handoff. Pi and Herdr refresh follow-ups,
+  former-skill retirement and integration refresh remain. Review legacy name
   and global root resolution with the home owner before adding ordinary-open
   fallback.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.
