@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -37,10 +38,11 @@ func Main(args []string, stdout, stderr io.Writer) int {
 func systemApplication() application {
 	client := sync.OnceValues(newTmuxClient)
 	app := application{
-		stdin:  os.Stdin,
-		caller: systemCaller(client),
-		tmux:   client,
-		live:   systemLiveTalkHost(client),
+		stdin:        os.Stdin,
+		caller:       systemCaller(client),
+		tmux:         client,
+		live:         systemLiveTalkHost(client),
+		timerManager: runTimerManager,
 	}
 	app.launch = app.launchForeground
 	return app
@@ -56,6 +58,7 @@ type application struct {
 	launch                foregroundLaunch
 	requestDiagnostics    io.Writer
 	hookFlusherExecutable string
+	timerManager          tick.TimerManager
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -154,6 +157,9 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			return publish(stdout, stderr, report, invocation.json)
 		}
 	case "tick":
+		if len(invocation.path) >= 2 && invocation.path[1] == "timer" {
+			return app.runTickTimer(ctx, root, userHome, invocation, stdout, stderr)
+		}
 		if len(invocation.path) == 2 && invocation.path[1] == "status" {
 			return runTickStatus(root, invocation, stdout, stderr)
 		}

@@ -2,11 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
@@ -67,5 +69,31 @@ func TestTickCompetingClockLeavesHolderAndCoreDatabaseUntouched(t *testing.T) {
 	}
 	if _, err := os.Stat(root.Database); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("competing clock opened Core storage: %v", err)
+	}
+}
+
+func TestTickTimerCLIPreviewAndExplicitConsentAreReadOnly(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "absent")
+	t.Setenv(flavor.EnvHome, root)
+	app := systemApplication()
+	app.timerManager = func(context.Context, string, []string) error {
+		t.Fatal("preview or unapproved install called a manager")
+		return nil
+	}
+	for _, sample := range []struct {
+		action string
+		status int
+		key    string
+	}{
+		{"preview", 0, `"action":"timer.preview"`}, {"install", 1, `"code":"TICK_TIMER_CONSENT_REQUIRED"`},
+	} {
+		var stdout, stderr bytes.Buffer
+		status := app.run(t.Context(), []string{"tick", "timer", sample.action, "--json"}, &stdout, &stderr)
+		if status != sample.status || !strings.Contains(stdout.String(), sample.key) {
+			t.Fatalf("timer %s: exit %d out %s err %s", sample.action, status, stdout.Bytes(), stderr.Bytes())
+		}
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("timer preview or consent refusal provisioned storage: %v", err)
 	}
 }

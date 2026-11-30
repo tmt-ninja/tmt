@@ -293,3 +293,28 @@ func nativeInstallDigest(value string) bool {
 func nativeManagedLinkTarget() string {
 	return filepath.Join("..", "lib", flavor.Binary, "current", flavor.Binary)
 }
+
+// TimerExecutable verifies an executable when its release ancestry claims the
+// managed namespace. Unmanaged binaries stay usable without installing one.
+func TimerExecutable(executable string) (string, error) {
+	prefix := executable
+	for range 5 {
+		parent := filepath.Dir(prefix)
+		if parent == prefix {
+			return executable, nil
+		}
+		prefix = parent
+	}
+	_, err := os.Stat(filepath.Join(prefix, "lib", flavor.Binary))
+	if errors.Is(err, os.ErrNotExist) {
+		return executable, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	active, err := ReadNativeInstallation(executable)
+	if err != nil {
+		return "", err
+	}
+	return active.Executable(), nil
+}

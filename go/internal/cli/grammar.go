@@ -280,6 +280,7 @@ func init() {
 	grammar.children = append(grammar.children, commandSpec{name: "upgrade", visibleAlias: "update"})
 	registerPublicHelpTopics(&grammar)
 	registerOrchGrammar()
+	registerTickTimerGrammar()
 	registerWorkspaceGrammar()
 	for _, name := range []string{
 		"team", "__allowance",

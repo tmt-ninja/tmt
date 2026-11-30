@@ -1548,8 +1548,13 @@ both runtimes after receiving sync was added.
   `TestClockAdmitsScheduledSlotAndReleasesOnCancellation`. Digest uses the
   scoped companion invocation.
   Workspace capture stays `not_started` until the binary advertises
-  `workspace.capture`. The consented timer commands remain open.
-  **Handoff — tick timers:** Finite and foreground runs share the lease in `adapters/tick/clock.go`. Next port native timer preview, installation, and removal. Blocker: timer ownership and consent parity are open.
+  `workspace.capture`.
+- [x] Port the native finite user timer preview, status, install and remove.
+  `TestTickTimerPreviewMatchesNative` compares generated manifests and units
+  against the guarded native preview. Private managers pin the exact launchd
+  and systemd call order, consent refusal, no-follow ownership, lock contention,
+  and preservation after manager failure or an edit during stop.
+  The isolated Go flavor sets `TMT_GO_HOME` in generated units.
 - [ ] Port lifecycle-hook enable, disable and delivery with executable verification
   and bounded context contributions.
   - Go storage mirrors native `extension_hooks.rs::CAPTURE_SQL`
