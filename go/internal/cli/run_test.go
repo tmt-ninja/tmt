@@ -370,3 +370,30 @@ func TestPrepareExplicitPiPreservesNativeLaunchOrder(t *testing.T) {
 		t.Fatalf("private Pi plan = %+v", plan)
 	}
 }
+
+func TestWorkspaceRefreshFollowsNativeCommandEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		want    bool
+	}{
+		{"read Worker", true},
+		{"focus --client", false},
+		{"identity create Worker", true},
+		{"identity status clear", true},
+		{"identity status show", false},
+		{"identity meta get role", false},
+		{"identity mv Worker Reviewer", false},
+		{"room broadcast Review hello", true},
+		{"room list", false},
+		{"role clear", true},
+		{"preamble show", false},
+		{"x ackall", true},
+		{"x flow", false},
+		{"send-now req_55363867-4d46-4bc0-86e6-ac2f95373e76", false},
+	} {
+		inv, failure := parse(strings.Fields(tc.command))
+		if failure != nil || workspaceRefreshEligible(inv) != tc.want {
+			t.Errorf("%s: got path %v and failure %v, want refresh=%v", tc.command, inv.path, failure, tc.want)
+		}
+	}
+}

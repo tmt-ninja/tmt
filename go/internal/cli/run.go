@@ -203,7 +203,13 @@ func (app application) finishObservedRun(ctx context.Context, root home.Root, tm
 			_ = warn(stderr, closeWarning)
 		}
 	}
-	if !tmuxCaller || app.caller.lookup == nil || app.tmux == nil {
+	if tmuxCaller {
+		app.captureCallerWorkspace(ctx, root, nil)
+	}
+}
+
+func (app application) captureCallerWorkspace(ctx context.Context, root home.Root, commandAt *uint64) {
+	if app.caller.lookup == nil || app.tmux == nil {
 		return
 	}
 	raw, _ := app.caller.lookup("TMUX")
@@ -212,7 +218,14 @@ func (app application) finishObservedRun(ctx context.Context, root home.Root, tm
 	if !ok {
 		return
 	}
-	if client, err := app.tmux(); err == nil {
-		_, _ = workspace.CaptureTmuxCallerEvent(context.WithoutCancel(ctx), root, claim.pane.Server, claim.pane.PaneID, os.Getpid(), client)
+	client, err := app.tmux()
+	if err != nil {
+		return
 	}
+	ctx = context.WithoutCancel(ctx)
+	if commandAt == nil {
+		_, _ = workspace.CaptureTmuxCallerEvent(ctx, root, claim.pane.Server, claim.pane.PaneID, os.Getpid(), client)
+		return
+	}
+	_, _ = workspace.RefreshTmuxCaller(ctx, root, claim.pane.Server, claim.pane.PaneID, os.Getpid(), *commandAt, client)
 }

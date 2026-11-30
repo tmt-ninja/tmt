@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
@@ -141,6 +142,15 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
 		return publish(stdout, stderr, failure, invocation.json)
 	}
+	if workspaceRefreshEligible(invocation) {
+		defer func() {
+			if buffered, ok := stdout.(interface{ Flush() error }); ok && buffered.Flush() != nil {
+				return
+			}
+			now := uint64(time.Now().UnixMilli())
+			app.captureCallerWorkspace(ctx, root, &now)
+		}()
+	}
 	ctx, flushHooks := extensionHookInvocation(ctx, root, invocation.path[0])
 	defer flushHooks()
 	switch invocation.path[0] {
@@ -267,4 +277,46 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		Code: "NOT_PORTED", Message: fmt.Sprintf("Command '%s' is not yet ported.", strings.Join(invocation.path, " ")), Status: 2,
 	}
 	return publish(stdout, stderr, failure, invocation.json)
+}
+
+// workspaceRefreshEligible mirrors native workspace_command.rs. Pure reads
+// and commands with their own workspace events avoid the interval path.
+func workspaceRefreshEligible(inv invocation) bool {
+	switch inv.path[0] {
+	case "talk", "reply", "answer", "check", "stop":
+		return true
+	case "focus":
+		return !inv.has("client")
+	}
+	if len(inv.path) < 2 {
+		return false
+	}
+	switch inv.path[0] {
+	case "identity":
+		if inv.path[1] == "create" {
+			return true
+		}
+		if len(inv.path) != 3 {
+			return false
+		}
+		switch inv.path[1] {
+		case "meta":
+			return inv.path[2] == "apply" || inv.path[2] == "set" || inv.path[2] == "rm"
+		case "status":
+			return inv.path[2] == "set" || inv.path[2] == "rm"
+		}
+	case "room":
+		switch inv.path[1] {
+		case "create", "rm", "join", "leave", "send", "broadcast":
+			return true
+		}
+	case "role", "preamble":
+		return inv.path[1] == "set" || inv.path[1] == "rm"
+	case "x":
+		switch inv.path[1] {
+		case "ack", "ackall", "withdraw":
+			return true
+		}
+	}
+	return false
 }

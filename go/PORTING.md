@@ -1682,10 +1682,15 @@ both runtimes after receiving sync was added.
   `TestWorkspacePostRunUsesCallerAncestry` checks on native and Go that the
   same child status survives with or without ancestry, and only the verified
   caller publishes the topology changed during the foreground run.
+  The dispatch allowlist in `workspace_command.rs` selects ordinary command
+  refresh after output. It uses the same tmux caller ancestry proof and the
+  global interval, tested under the publication lock. Interval zero is event
+  only, equality and clock rollback skip, and an absent snapshot is due.
+  `TestWorkspaceRefreshFollowsNativeCommandEligibility` and
+  `TestWorkspaceCommandRefreshUsesStrictNativeInterval` pin those boundaries.
   **Handoff — automatic capture:** Bound-server CLI and foreground refresh,
-  tmux post-run caller capture, built-in launch/stop and retirement, and
-  explicit-socket capture work. Caller-scoped command refresh
-  (`workspace_command.rs`) and external foreground proof remain open.
+  tmux post-run and command capture, built-in launch/stop and retirement, and
+  explicit-socket capture work. External foreground proof remains open.
   Explicit-socket `workspace save`
   copies the exact latest bytes into a private immutable name. `workspace rm`
   removes only the validated named snapshot for that socket. Their unit tests

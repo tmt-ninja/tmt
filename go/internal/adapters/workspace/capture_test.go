@@ -110,3 +110,60 @@ func TestWorkspaceCaptureRecordedRefusesLockAndMalformedStamp(t *testing.T) {
 		t.Fatalf("malformed stamp replaced: %v", err)
 	}
 }
+
+func TestWorkspaceCommandRefreshUsesStrictNativeInterval(t *testing.T) {
+	root, candidate, _ := namedFixture(t)
+	root.Config = filepath.Join(root.Dir, "config.json")
+	snapshot, err := DecodeSnapshot(snapshotFixture(t, candidate, 60_011, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, config string
+		now          uint64
+		previous     bool
+		due          bool
+	}{
+		{"first", "{}", 1, false, true},
+		{"before", "{}", 60_009, true, false},
+		{"equal", "{}", 60_010, true, false},
+		{"due", "{}", 60_011, true, true},
+		{"rollback", "{}", 9, true, false},
+		{"event only", "{\"workspace\":{\"snapshotIntervalMs\":0}}", 60_011, false, false},
+		{"disabled", "{\"workspace\":{\"snapshotEnabled\":false}}", 60_011, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(root.Config, []byte(tc.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// Use an independent store for each interval decision.
+			socket := candidate + "-" + tc.name
+			key := digestHex([]byte(socket))
+			if err := ensureWorkspaceStore(root, key); err != nil {
+				t.Fatal(err)
+			}
+			latest := filepath.Join(root.Dir, "workspace", key, "latest.json")
+			prior := snapshotFixture(t, socket, 10, 1)
+			if tc.previous {
+				if err := os.WriteFile(latest, prior, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			seen := false
+			published, err := captureTmuxEvent(t.Context(), root, socket, &tc.now, func(context.Context) (Snapshot, error) {
+				seen = true
+				next := snapshot
+				next.Server.Socket = socket
+				return next, nil
+			})
+			if err != nil || seen != tc.due || published != tc.due {
+				t.Fatalf("refresh: observed=%v published=%v err=%v, due=%v", seen, published, err, tc.due)
+			}
+			if !tc.due && tc.previous {
+				if got, err := os.ReadFile(latest); err != nil || !bytes.Equal(got, prior) {
+					t.Fatalf("skipped refresh changed snapshot: %v", err)
+				}
+			}
+		})
+	}
+}

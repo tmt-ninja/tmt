@@ -45,7 +45,7 @@ func CaptureTmuxEvent(ctx context.Context, root home.Root, server core.ServerEvi
 		!filepath.IsAbs(server.Socket) || strings.ContainsRune(server.Socket, 0) {
 		return false, ErrCaptureServerNotCurrent
 	}
-	return captureTmuxEvent(ctx, root, server.Socket, func(ctx context.Context) (Snapshot, error) {
+	return captureTmuxEvent(ctx, root, server.Socket, nil, func(ctx context.Context) (Snapshot, error) {
 		expected := SnapshotServer{Socket: server.Socket, ID: &server.ID, Process: core.ProcessIncarnation{PID: server.PID}}
 		return observeSnapshot(ctx, root, expected, &server, client)
 	})
@@ -54,10 +54,19 @@ func CaptureTmuxEvent(ctx context.Context, root home.Root, server core.ServerEvi
 // CaptureTmuxCallerEvent admits the caller only through ancestry in the
 // captured topology, as native tmux workspace_capture does.
 func CaptureTmuxCallerEvent(ctx context.Context, root home.Root, socket, pane string, pid int, client tmux.Client) (bool, error) {
+	return captureTmuxCaller(ctx, root, socket, pane, pid, nil, client)
+}
+
+// RefreshTmuxCaller captures only after the native global refresh interval.
+func RefreshTmuxCaller(ctx context.Context, root home.Root, socket, pane string, pid int, nowMs uint64, client tmux.Client) (bool, error) {
+	return captureTmuxCaller(ctx, root, socket, pane, pid, &nowMs, client)
+}
+
+func captureTmuxCaller(ctx context.Context, root home.Root, socket, pane string, pid int, commandAt *uint64, client tmux.Client) (bool, error) {
 	if !filepath.IsAbs(socket) || strings.ContainsRune(socket, 0) || pane == "" || pid <= 0 {
 		return false, ErrCaptureServerNotCurrent
 	}
-	return captureTmuxEvent(ctx, root, socket, func(ctx context.Context) (Snapshot, error) {
+	return captureTmuxEvent(ctx, root, socket, commandAt, func(ctx context.Context) (Snapshot, error) {
 		topology, err := client.WorkspaceTopology(ctx, socket)
 		if err != nil {
 			return Snapshot{}, err
@@ -66,11 +75,11 @@ func CaptureTmuxCallerEvent(ctx context.Context, root home.Root, socket, pane st
 	})
 }
 
-func captureTmuxEvent(ctx context.Context, root home.Root, socket string, observe func(context.Context) (Snapshot, error)) (bool, error) {
+func captureTmuxEvent(ctx context.Context, root home.Root, socket string, commandAt *uint64, observe func(context.Context) (Snapshot, error)) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, CaptureBudget)
 	defer cancel()
-	enabled, err := config.WorkspaceCaptureEnabled(root)
-	if err != nil || !enabled {
+	enabled, intervalMs, err := config.WorkspaceCapturePolicy(root)
+	if err != nil || !enabled || commandAt != nil && intervalMs == 0 {
 		return false, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -91,6 +100,14 @@ func captureTmuxEvent(ctx context.Context, root home.Root, socket string, observ
 	previous, catalogue, err := store.previous(socket)
 	if err != nil {
 		return false, err
+	}
+	// Native command_refresh_due uses a strict interval and refuses clock
+	// rollback. A command without a previous snapshot is immediately due.
+	if commandAt != nil && previous != nil {
+		last := previous.Snapshot.CapturedAtMs
+		if *commandAt < last || *commandAt-last <= intervalMs {
+			return false, nil
+		}
 	}
 	snapshot, err := observe(ctx)
 	if err != nil {
