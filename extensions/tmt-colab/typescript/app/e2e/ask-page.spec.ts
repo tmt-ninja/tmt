@@ -799,23 +799,22 @@ for (const gesture of ['drag', 'completed selection C'] as const)
 
 // A page with no heading draws no outline but keeps the strip's lane (#6951), so its centred column
 // stays put too.
-for (const [width, theme, collapsed, headings] of [
-  [1280, 'light', false, true],
-  [1440, 'light', false, true],
-  [1440, 'light', true, true],
-  [1280, 'light', true, false],
-  [1440, 'dark', false, true],
-  [390, 'light', false, true],
-  [390, 'dark', false, true],
-  [2200, 'light', false, true],
+// A wide screen's side menu is always the collapsed rail (#6997).
+for (const [width, theme, headings] of [
+  [1280, 'light', true],
+  [1440, 'light', true],
+  [1280, 'light', false],
+  [1440, 'dark', true],
+  [390, 'light', true],
+  [390, 'dark', true],
+  [2200, 'light', true],
 ] as const)
-  test(`an open Discussion leaves the low block comment reachable at ${width} ${theme}${collapsed ? ' with the side menu collapsed' : ''}${headings ? '' : ' and no heading'}`, async ({
+  test(`an open Discussion leaves the low block comment reachable at ${width} ${theme}${headings ? '' : ' and no heading'}`, async ({
     page,
   }) => {
+    const collapsed = width > 900;
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
-    if (collapsed)
-      await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
     await page.goto('/');
     if (collapsed) await page.mouse.move(width / 2, 450);
     await run(page, 'mount', {
@@ -831,7 +830,7 @@ for (const [width, theme, collapsed, headings] of [
     await expect(first).toBeVisible();
     const strip = page.locator('.page-outline[data-strip] .page-outline-strip');
     if (collapsed) {
-      await expect(page.locator('.tmt-ui-shell')).toHaveAttribute('data-rail', 'collapsed');
+      await expect(page.locator('.tmt-ui-shell')).not.toHaveAttribute('data-nav-open');
       await expect(strip).toHaveCount(headings ? 1 : 0);
     }
     const before = (await stage.boundingBox())!;
@@ -894,7 +893,9 @@ for (const [width, theme, collapsed, headings] of [
     await expect(discussion.getByText('Comment on paragraph 1.', { exact: true })).toBeVisible();
   });
 
-for (const width of [1440, 390])
+// The column outline with its toggle lives below the wide breakpoint: from 901px the always-collapsed
+// side menu (#6997) turns it into the strip.
+for (const width of [900, 390])
   test(`structured page outline navigates headings and remembers collapse at ${width}`, async ({
     page,
   }) => {
@@ -904,10 +905,10 @@ for (const width of [1440, 390])
     const outline = page.getByRole('navigation', { name: 'Page outline' });
     await expect(outline).toBeVisible();
     const toggle = outline.locator('.page-outline-toggle');
-    if (width === 1440) {
+    if (width === 900) {
       await page.setViewportSize({ width: 390, height: 900 });
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.setViewportSize({ width: 900, height: 900 });
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       const stage = page.locator('.structured-page-stage');
       const expanded = (await stage.boundingBox())!;
@@ -1013,7 +1014,7 @@ for (const width of [1440, 390])
     await expect(
       page.getByRole('navigation', { name: 'Page outline' }).locator('.page-outline-toggle'),
     ).toHaveAttribute('aria-expanded', 'false');
-    if (width === 1440) {
+    if (width === 900) {
       // A list longer than the window scrolls inside the outline, which ends at the window's
       // bottom edge, and fades out while more of it is below.
       await run(page, 'mount', { structuredOutline: true, outlineSections: 30 });
@@ -1032,22 +1033,15 @@ for (const width of [1440, 390])
 
 // A page of blocks keeps its outline's place (#6951): one heading shows the outline, and a page with
 // no heading keeps the place empty, so the block column and the title start where they do on a page
-// of three sections, with the side menu expanded (the outline open or closed, as the reader left it)
-// or collapsed to the strip's lane.
-for (const [rail, outline] of [
-  ['expanded', 'open'],
-  ['expanded', 'closed'],
-  ['collapsed', 'open'],
-] as const)
-  test(`a page of blocks keeps its column with one heading or none, menu ${rail}, outline ${outline}`, async ({
+// of three sections, in the strip's lane of the always-collapsed side menu (#6997), whether the
+// reader left the outline open or closed.
+for (const outline of ['open', 'closed'] as const)
+  test(`a page of blocks keeps its column with one heading or none, outline ${outline}`, async ({
     page,
   }) => {
     await page.addInitScript(
-      ([rail, outline]) => {
-        if (rail === 'collapsed') localStorage.setItem('tmt-shell-rail', 'collapsed');
-        localStorage.setItem('tmt:colab:outline', outline);
-      },
-      [rail, outline] as const,
+      (outline) => localStorage.setItem('tmt:colab:outline', outline),
+      outline,
     );
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const place = async (width: number, outlineSections: number, headingless = false) => {
@@ -1059,10 +1053,10 @@ for (const [rail, outline] of [
       await expect(stage.getByText('Overview section.', { exact: false }).first()).toBeVisible();
       const nav = page.getByRole('navigation', { name: 'Page outline' });
       await expect(nav).toHaveCount(headingless ? 0 : 1);
-      // The outline's control: the strip with the menu collapsed, else the toggle, open or closed.
+      // The outline's control: the strip beside the collapsed side menu.
       if (!headingless)
         await expect(nav.locator('.page-outline-strip, .page-outline-toggle')).toBeVisible();
-      await expect(page.locator('.tmt-ui-shell')).toHaveAttribute('data-rail', rail);
+      await expect(page.locator('.tmt-ui-shell')).not.toHaveAttribute('data-nav-open');
       const box = (await stage.boundingBox())!;
       const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
       return { stage: [box.x, box.width], title: title.x };
@@ -1076,7 +1070,6 @@ for (const [rail, outline] of [
 
 for (const width of [1440, 1280])
   test(`a long page title wraps before the outline strip at ${width}`, async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/');
     await page.mouse.move(width / 2, 450);
@@ -1099,7 +1092,7 @@ for (const width of [1440, 1280])
     expect((await strip.boundingBox())!.x - (box.x + box.width)).toBeGreaterThanOrEqual(80);
   });
 
-for (const width of [390, 1440])
+for (const width of [390, 900])
   test(`outline keeps the tapped heading after scrollend until the page moves at ${width}`, async ({
     page,
   }) => {
@@ -1336,7 +1329,6 @@ for (const width of [1440, 390])
   test(`with the side menu collapsed the outline uses progress bars on desktop at ${width}`, async ({
     page,
   }) => {
-    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/');
     // A new page's pointer starts wherever the platform puts it; at the left edge (Linux) it floats
@@ -1347,7 +1339,6 @@ for (const width of [1440, 390])
     await expect(outline).toBeVisible();
     const strip = outline.getByRole('button', { name: 'Outline, 1/3 done', exact: true });
     if (width === 390) {
-      await expect(page.locator('.tmt-ui-shell')).toHaveAttribute('data-rail', 'expanded');
       await expect(strip).toHaveCount(0);
       const phoneBar = outline.locator('.page-outline-toggle');
       await expect(phoneBar).toBeVisible();
@@ -1365,13 +1356,12 @@ for (const width of [1440, 390])
       await expect(phoneBar.locator('.page-outline-count .tmt-ui-progress-bar')).toHaveCount(1);
       return;
     }
-    await expect(page.locator('.tmt-ui-shell')).toHaveAttribute('data-rail', 'collapsed');
+    // The bar leads with the pill, then the way back; nothing is drawn beside the page (#7026).
+    await expect(page.locator('.tmt-ui-shell')).not.toHaveAttribute('data-nav-open');
     await expect(page.locator('.tmt-ui-topbar').getByRole('link', { name: 'Work' })).toBeVisible();
-    const pill = page.locator('.tmt-ui-shell[data-rail-pill] > .tmt-ui-rail');
-    await expect(pill.getByRole('button', { name: 'Expand side menu', exact: true })).toBeVisible();
     await expect(
-      page.locator('.tmt-ui-topbar').getByRole('button', { name: 'Expand side menu', exact: true }),
-    ).toBeHidden();
+      page.locator('.tmt-ui-topbar').getByRole('button', { name: /^tmt · / }),
+    ).toBeVisible();
     await expect(strip).toHaveAttribute('aria-expanded', 'false');
     // Overview has three of four complete, Details is complete, and Decisions waits for a person:
     // each bar fills to its share under the page's done sections, and the waiting one keeps its real
@@ -1563,13 +1553,12 @@ test('a collapsed HTML page uses the outline strip when the right gutter fits', 
   page,
 }) => {
   await page.addInitScript(() => {
-    localStorage.setItem('tmt-shell-rail', 'collapsed');
     window.addEventListener('error', (event) => {
       if (event.message.startsWith('ResizeObserver loop'))
         document.documentElement.dataset.fixtureResizeObserverLoop = event.message;
     });
   });
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1360, height: 900 });
   await page.goto('/');
   // As above: the pointer over the page, never resting on the rail's edge zone.
   await page.mouse.move(720, 450);
@@ -1580,14 +1569,15 @@ test('a collapsed HTML page uses the outline strip when the right gutter fits', 
   const first = page
     .frameLocator('#ask-page-fixture iframe')
     .getByRole('heading', { name: 'First', exact: true });
-  // At 1440px the shell lane leaves less than 40px beside the intact HTML reading column.
+  // At 1360px less than 40px is left beside the intact HTML reading column (its 1280px and the
+  // 28px marker lane); the menu floats and reserves nothing (#7026).
   await expect(outline.locator('.page-outline-toggle')).toBeVisible();
   await expect(outline.locator('.page-outline-toggle')).toHaveAttribute('aria-expanded', 'false');
   await expect(outline).not.toHaveAttribute('data-strip');
   await expect.poll(async () => (await first.boundingBox())?.width).toBe(1280);
 
-  // With enough natural gutter for the pill, the HTML frame can use the right-side strip.
-  await page.setViewportSize({ width: 1520, height: 900 });
+  // From 1388px the gutter fits the strip, so the HTML frame uses the right-side strip at 1440.
+  await page.setViewportSize({ width: 1440, height: 900 });
   await expect(outline).toHaveAttribute('data-strip', '');
   const strip = outline.getByRole('button', { name: 'Outline', exact: true });
   await expect(strip).toBeVisible();
@@ -1607,7 +1597,9 @@ test('a collapsed HTML page uses the outline strip when the right gutter fits', 
   await expect(page.locator('html')).not.toHaveAttribute('data-fixture-resize-observer-loop');
 });
 
-test('HTML outline uses a wide column gutter and keeps full pages at their original frame width', async ({
+// The always-collapsed side menu (#6997) gives a wide column page the strip, whose gutter 1434 checks;
+// the outline column with its gutter now lives only on embedded pages.
+test('HTML outline uses the strip beside a column page and takes no width from a full page', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 2200, height: 900 });
@@ -1618,21 +1610,16 @@ test('HTML outline uses a wide column gutter and keeps full pages at their origi
   const frame = page.locator('#ask-page-fixture iframe');
   const outline = page.getByRole('navigation', { name: 'Page outline' });
   await expect(outline).toBeVisible();
-  await expect(outline.locator('.page-outline-toggle')).toHaveAttribute('aria-expanded', 'true');
-  const heading = page
-    .frameLocator('#ask-page-fixture iframe')
-    .getByRole('heading', { name: 'First', exact: true });
-  await expect
-    .poll(
-      async () =>
-        (await heading.boundingBox())!.x -
-        ((await outline.boundingBox())!.x + (await outline.boundingBox())!.width),
-    )
-    .toBeGreaterThanOrEqual(40);
-  const width = (await frame.boundingBox())!.width;
+  await expect(outline).toHaveAttribute('data-strip', '');
+  await expect(outline.locator('.page-outline-toggle')).toHaveCount(0);
+  // A full page has no gutter: the outline is its toggle, closed, and takes no width, so the frame
+  // fills the main area, which is the whole window: the menu floats and reserves nothing (#7026).
   await run(page, 'setLayout', { layout: 'full' });
+  await expect(outline).not.toHaveAttribute('data-strip');
   await expect(outline.locator('.page-outline-toggle')).toHaveAttribute('aria-expanded', 'false');
-  expect((await frame.boundingBox())!.width).toBe(width);
+  const main = page.locator('.tmt-ui-shell-main');
+  await expect.poll(async () => (await frame.boundingBox())!.width).toBe(2200);
+  expect((await main.boundingBox())!.width).toBe(2200);
 });
 
 test('a structured block opens the normal annotation and sends its quoted comment', async ({

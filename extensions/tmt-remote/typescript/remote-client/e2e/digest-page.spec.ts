@@ -324,16 +324,17 @@ for (const [name, size] of [
   ['1440', { width: 1440, height: 900 }],
   ['390', { width: 390, height: 844 }],
 ] as const) {
-  test(`in the app shell at ${name}px the page has the rail, the header and the shell's width`, async ({
+  test(`in the app shell at ${name}px the page has the pill, the header and the shell's width`, async ({
     page,
   }, testInfo) => {
     const errors = await openShell(page, size);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Digest');
     await expect(page.locator('.root-title-row')).toHaveCount(0);
     await expect(page).toHaveTitle('Digest · TMT');
-    // The rail is a drawer on a phone; it is part of the page from tablet width up.
-    if (name === '1440')
-      await expect(page.getByRole('navigation', { name: 'TMT', exact: true })).toBeVisible();
+    // At every width the bar's pill names Digest and opens the floating menu, which takes no part
+    // of the page while closed (#7026).
+    await expect(page.getByRole('button', { name: 'tmt · Digest', exact: true })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'TMT', exact: true })).toBeHidden();
     const width = await page.locator('#digest-sections').evaluate((node) => node.clientWidth);
     if (name === '1440') {
       expect(width).toBeGreaterThan(1000);

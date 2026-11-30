@@ -10,10 +10,19 @@ const observe = (page: Page, value: string) =>
     window.dispatchEvent(new CustomEvent('topbar-fixture-status', { detail }));
   }, value);
 
+const pill = (page: Page) => page.getByRole('button', { name: /^tmt · / });
+const menu = (page: Page) => page.locator('nav.tmt-ui-rail');
+const openMenu = async (page: Page) => {
+  if ((await pill(page).getAttribute('aria-expanded')) !== 'true') await pill(page).click();
+  await expect(menu(page)).toBeVisible();
+};
+
+// The bar keeps the route's own controls; Search, the theme and Remote's status live in the menu
+// the pill opens (#7026).
 for (const renderer of ['react', 'native', 'hosted'])
   for (const width of [1440, 390])
     for (const theme of ['light', 'dark'] as const)
-      test(`${renderer} common top bar ${width} ${theme}: order, modal and search focus`, async ({
+      test(`${renderer} common top bar ${width} ${theme}: order, the menu's foot and search focus`, async ({
         page,
       }) => {
         await page.setViewportSize({ width, height: 992 });
@@ -22,72 +31,63 @@ for (const renderer of ['react', 'native', 'hosted'])
         const bar = page.locator('.tmt-ui-topbar');
         await expect(bar).toHaveCount(1);
         await expect(bar).toHaveCSS('height', width === 390 ? '56px' : '62px');
-        const themeControl = bar.getByRole('button', { name: /^Theme:/ });
-        const remote = bar.getByRole('button', { name: 'Remote: 6 live sessions', exact: true });
+        const opener = pill(page);
         const action = bar.getByRole('button', { name: 'Module action', exact: true });
         const status = bar.getByText('Live', { exact: true });
-        const boxes = await Promise.all(
-          [status, themeControl, remote, action].map((item) => item.boundingBox()),
-        );
+        await expect(opener).toHaveAccessibleName('tmt · Home');
+        const boxes = await Promise.all([opener, status, action].map((item) => item.boundingBox()));
         for (let i = 1; i < boxes.length; i++)
           expect(boxes[i]!.x).toBeGreaterThanOrEqual(boxes[i - 1]!.x + boxes[i - 1]!.width);
-        await expect(remote.locator('.tmt-ui-count')).toHaveText('6');
-        await remote.click();
-        const remoteDialog = page.getByRole('dialog', { name: 'Remote', exact: true });
-        await expect(remoteDialog).toBeVisible();
-        await expect(remoteDialog).toContainText('Remote: 6 live sessions');
-        await remoteDialog.dispatchEvent('keydown', { key: 'Escape' });
-        await expect(remoteDialog).toBeVisible();
-        await expect(remoteDialog.getByRole('link', { name: 'Remote settings' })).toHaveAttribute(
-          'href',
-          '/settings',
-        );
-        await page.keyboard.press('Escape');
-        await expect(remoteDialog).toBeHidden();
-        await expect(remote).toBeFocused();
+        for (const name of [/^Search/, /^Theme/, /^Remote/])
+          await expect(bar.getByRole('button', { name })).toHaveCount(0);
+        // The foot: TMT settings, the theme and this browser's pairing with Remote's live sessions.
+        await openMenu(page);
+        const pairing = menu(page).locator('.tmt-ui-rail-pairing');
+        await expect(pairing).toHaveText('Paired · 6 live sessions');
+        await expect(pairing).toHaveAttribute('href', '/settings');
         await observe(page, 'zero');
-        const zero = bar.getByRole('button', { name: 'Remote: no live sessions', exact: true });
-        await expect(zero).toBeFocused();
-        await expect(zero.locator('.tmt-ui-count')).toBeHidden();
+        await expect(pairing).toHaveText('Paired');
+        // Unconfirmed, only the owner's answer says paired; the hosted fixture has none.
         await observe(page, 'unknown');
-        const unknown = bar.getByRole('button', {
-          name: 'Remote: session count unconfirmed',
+        await expect(pairing).toHaveText(renderer === 'hosted' ? 'Not paired' : 'Paired');
+        // Hidden with the menu once search opens; it still mirrors the dialog's state.
+        const search = menu(page).getByRole('button', {
+          name: 'Search TMT',
           exact: true,
+          includeHidden: true,
         });
-        await expect(unknown).toBeFocused();
-        await expect(unknown.locator('.tmt-ui-count')).toBeHidden();
-        await unknown.click();
-        await expect(remoteDialog).toContainText('session count unconfirmed');
-        await remoteDialog.getByRole('button', { name: 'Close' }).click();
-        const search =
-          width === 390
-            ? bar.getByRole('button', { name: 'Search TMT', exact: true })
-            : page
-                .locator('nav.tmt-ui-rail')
-                .getByRole('button', { name: 'Search TMT', exact: true });
         await expect(search).toHaveAttribute('aria-haspopup', 'dialog');
         await search.click();
         const dialog = page.getByRole('dialog', { name: 'Search TMT', exact: true });
         await expect(dialog).toBeVisible();
-        // The root reports its dialog's state; both Search buttons mirror it (#5253).
-        const searchButtons = page.getByRole('button', { name: 'Search TMT', exact: true });
-        for (const button of await searchButtons.all())
-          await expect(button).toHaveAttribute('aria-expanded', 'true');
+        // The root reports its dialog's state, and the field mirrors it (#5253). The menu closes as
+        // the dialog takes focus, so focus comes back to the pill.
+        await expect(search).toHaveAttribute('aria-expanded', 'true');
         await expect(
           dialog.getByRole('button', { name: 'Colab pages', exact: true }),
         ).toBeVisible();
         await page.keyboard.press('Escape');
-        await expect(search).toBeFocused();
+        await expect(opener).toBeFocused();
+        await expect(opener).toHaveAttribute('aria-expanded', 'false');
         await expect(search).toHaveAttribute('aria-expanded', 'false');
         await page.keyboard.press(await shortcut(page));
-        await expect(search).toHaveAttribute('aria-expanded', 'true');
+        await expect(dialog).toBeVisible();
         await dialog.getByLabel('Search', { exact: true }).fill('digest');
         await expect(dialog.getByRole('button', { name: 'Digest', exact: true })).toBeVisible();
         await page.keyboard.press('Escape');
-        await expect(search).toBeFocused();
-        await expect(search).toHaveAttribute('aria-expanded', 'false');
+        await expect(opener).toBeFocused();
+        // The closed bar's focus stops are the pill and the route's own action, in that order: the
+        // menu's controls are hidden with it, and the bar holds no Search, Theme or Remote (#7026).
+        const stops = await bar.evaluate((node) =>
+          Array.from(
+            node.querySelectorAll<HTMLElement>(':is(button, a[href], input, select, textarea)'),
+          )
+            .filter((element) => element.getBoundingClientRect().width > 0)
+            .map((element) => element.getAttribute('aria-label') ?? element.textContent?.trim()),
+        );
+        expect(stops).toEqual(['tmt · Home', 'Module action']);
         const frames = await focusFrames(page, '.tmt-ui-topbar');
-        expect(frames.checked).toBeGreaterThan(2);
+        expect(frames.checked).toBe(2);
         expect(frames.clipped).toEqual([]);
         expect(frames.doubled).toEqual([]);
         expect(await textAtSurfaceEdge(page, '.tmt-ui-topbar')).toEqual([]);
@@ -95,34 +95,45 @@ for (const renderer of ['react', 'native', 'hosted'])
       });
 
 for (const renderer of ['react', 'native', 'hosted']) {
-  test(`${renderer}: theme uses the existing preference and System follows the device`, async ({
+  test(`${renderer}: the menu's theme uses the existing preference and Auto follows the device`, async ({
     page,
   }) => {
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
     await page.goto(`/?frame=topbar&renderer=${renderer}&theme=light`);
-    const menu = page.getByRole('menu', { name: /^Theme:/ });
-    await page.getByRole('button', { name: /^Theme:/ }).click();
-    await menu.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
+    await openMenu(page);
+    const themes = menu(page).getByRole('group', { name: 'Theme', exact: true });
+    const choice = (name: string) => themes.getByRole('button', { name, exact: true });
+    await expect(choice('Light')).toHaveAttribute('aria-pressed', 'true');
+    await choice('Dark').click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     expect(await page.evaluate(() => localStorage.getItem('tmt-ui-theme'))).toBe('dark');
-    await page.getByRole('button', { name: 'Theme: dark', exact: true }).click();
-    await expect(menu.getByRole('menuitemradio', { name: 'Dark', exact: true })).toHaveAttribute(
-      'aria-checked',
-      'true',
-    );
-    await menu.getByRole('menuitemradio', { name: 'System', exact: true }).click();
+    await expect(choice('Dark')).toHaveAttribute('aria-pressed', 'true');
+    await expect(choice('Light')).toHaveAttribute('aria-pressed', 'false');
+    await choice('Auto').click();
     await expect(page.locator('html')).not.toHaveAttribute('data-theme');
     expect(await page.evaluate(() => localStorage.getItem('tmt-ui-theme'))).toBe(null);
-    await expect(page.getByRole('button', { name: 'Theme: system', exact: true })).toBeFocused();
+    await expect(choice('Auto')).toHaveAttribute('aria-pressed', 'true');
+    // Choosing keeps the menu open.
+    await expect(menu(page)).toBeVisible();
   });
 
-  test(`${renderer}: closed root releases common listeners and active menu`, async ({ page }) => {
+  test(`${renderer}: closed root releases common listeners and the open menu`, async ({ page }) => {
+    const errors: Error[] = [];
+    page.on('pageerror', (error) => errors.push(error));
     await page.goto(`/?frame=topbar&renderer=${renderer}`);
-    await page.getByRole('button', { name: /^Theme:/ }).click();
-    await expect(page.getByRole('menu', { name: /^Theme:/ })).toBeVisible();
+    await openMenu(page);
+    await expect(page.locator('.tmt-ui-shell')).toHaveAttribute('data-nav-open', '');
     await page.evaluate(() => window.dispatchEvent(new Event('topbar-fixture-hide')));
     await expect(page.locator('.tmt-ui-topbar')).toHaveCount(0);
-    await expect(page.locator('.tmt-ui-menu-surface[open]')).toHaveCount(0);
+    // The open menu goes with its root: no element keeps the open state, and no menu, scrim or
+    // pill tip is left behind.
+    await expect(page.locator('[data-nav-open]')).toHaveCount(0);
+    await expect(page.locator('nav.tmt-ui-rail')).toHaveCount(0);
+    await expect(page.locator('.tmt-ui-shell, .tmt-ui-rail-tip')).toHaveCount(0);
+    // Its document listeners are gone too: Escape and a press reach nothing that throws.
+    await page.keyboard.press('Escape');
+    await page.mouse.click(5, 5);
+    expect(errors).toEqual([]);
     await page.keyboard.press(await shortcut(page));
     await expect(page.getByRole('dialog', { name: 'Search TMT', exact: true })).toBeHidden();
     await expect(page.getByTestId('search-requests')).toHaveText('0');
@@ -140,21 +151,14 @@ test('blocked storage preserves the current choice; untrusted Search opens nothi
     }),
   );
   await page.goto('/?frame=topbar&renderer=native');
-  const search = page.getByRole('button', { name: 'Search TMT', exact: true });
+  await openMenu(page);
+  const search = menu(page).getByRole('button', { name: 'Search TMT', exact: true });
   await search.evaluate((node) => (node as HTMLButtonElement).click());
   await expect(page.getByTestId('search-requests')).toHaveText('0');
-  await page.getByRole('button', { name: /^Theme:/ }).click();
-  await page.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
+  const dark = menu(page).getByRole('button', { name: 'Dark', exact: true });
+  await dark.click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.getByRole('button', { name: 'Theme: dark', exact: true })).toBeVisible();
-  // Without storage the side menu starts expanded and still collapses for this page (#6833).
-  const shell = page.locator('.tmt-ui-shell[data-rail]');
-  await expect(shell).toHaveAttribute('data-rail', 'expanded');
-  await page
-    .locator('nav.tmt-ui-rail')
-    .getByRole('button', { name: 'Collapse side menu', exact: true })
-    .click();
-  await expect(shell).toHaveAttribute('data-rail', 'collapsed');
+  await expect(dark).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('host route transition releases the old module action and installs one common bar', async ({
@@ -163,7 +167,7 @@ test('host route transition releases the old module action and installs one comm
   await page.goto('/?frame=topbar&renderer=hosted');
   await page.getByRole('button', { name: 'Module action', exact: true }).click();
   await expect(page.getByTestId('module-actions')).toHaveText('1');
-  await page.getByRole('button', { name: 'Search TMT', exact: true }).click();
+  await page.keyboard.press(await shortcut(page));
   await page
     .getByRole('dialog', { name: 'Search TMT', exact: true })
     .getByRole('button', { name: 'Digest', exact: true })
@@ -173,9 +177,9 @@ test('host route transition releases the old module action and installs one comm
   await expect(page.getByRole('button', { name: 'Module action', exact: true })).toHaveCount(1);
   await page.getByRole('button', { name: 'Module action', exact: true }).click();
   await expect(page.getByTestId('module-actions')).toHaveText('2');
-  await expect(
-    page.getByRole('button', { name: 'Remote: 6 live sessions', exact: true }),
-  ).toHaveCount(1);
+  await expect(pill(page)).toHaveCount(1);
+  await openMenu(page);
+  await expect(menu(page).locator('.tmt-ui-rail-pairing')).toHaveText('Paired · 6 live sessions');
 });
 
 test('a route load settling after root disposal cannot install a header or Search listener', async ({
@@ -196,30 +200,25 @@ test('a route load settling after root disposal cannot install a header or Searc
   await expect(page.locator('.tmt-ui-topbar')).toHaveCount(0);
 });
 
-test('global search lives above Home and remains beside navigation on phones', async ({ page }) => {
+test('the menu searches above Home, and the pill leads the bar on phones', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?frame=topbar&renderer=native');
-  const rail = page.locator('nav.tmt-ui-rail');
-  const search = rail.getByRole('button', { name: 'Search TMT', exact: true });
-  const home = rail.locator('a[data-id="home"]');
-  await expect(search).toBeVisible();
+  await openMenu(page);
+  const search = menu(page).getByRole('button', { name: 'Search TMT', exact: true });
+  const home = menu(page).locator('a[data-id="home"]');
   const [searchBox, homeBox] = await Promise.all([search.boundingBox(), home.boundingBox()]);
   expect(searchBox!.y + searchBox!.height).toBeLessThan(homeBox!.y);
-  await search.click();
-  await expect(page.getByRole('dialog', { name: 'Search TMT', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(search).toBeFocused();
   await page.setViewportSize({ width: 390, height: 900 });
   const bar = page.locator('.tmt-ui-topbar');
-  const navigation = bar.getByRole('button', { name: 'Open navigation', exact: true });
-  const mobileSearch = bar.getByRole('button', { name: 'Search TMT', exact: true });
-  await expect(mobileSearch).toBeVisible();
-  const [navBox, mobileBox] = await Promise.all([
-    navigation.boundingBox(),
-    mobileSearch.boundingBox(),
-  ]);
-  expect(mobileBox!.x).toBeGreaterThanOrEqual(navBox!.x + navBox!.width);
-  expect(mobileBox!.x - navBox!.x - navBox!.width).toBeLessThanOrEqual(16);
+  const opener = pill(page);
+  // The pill names the module alone; `tmt · ` stays in its name.
+  await expect(opener).toHaveAccessibleName('tmt · Home');
+  await expect(opener.locator('.tmt-ui-shell-open-word')).toHaveCSS('position', 'absolute');
+  const [barBox, pillBox] = await Promise.all([bar.boundingBox(), opener.boundingBox()]);
+  const inset = await bar.evaluate((node) => parseFloat(getComputedStyle(node).paddingLeft));
+  expect(pillBox!.x - barBox!.x).toBe(inset);
+  await expect(bar.getByRole('button', { name: 'Search TMT' })).toHaveCount(0);
 });
 
 const railShortcut = (page: Page) =>
@@ -227,103 +226,76 @@ const railShortcut = (page: Page) =>
     .evaluate(() => /Mac|iPhone|iPad|iPod/.test(navigator.platform))
     .then((command) => (command ? 'Meta+Backslash' : 'Control+Backslash'));
 
-// A full-width route reserves the pill lane and keeps the collapsed choice on reload.
+// The pill opens the whole menu over a page that never moves (#7026): nothing is drawn beside the
+// page at rest, so the page takes the shell's whole width at every size.
 for (const renderer of ['react', 'native', 'hosted'])
-  test(`${renderer}: the side menu reserves a pill lane and is remembered`, async ({ page }) => {
+  test(`${renderer}: the pill floats the whole menu over a page that never moves`, async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    // A choice an earlier build stored is ignored.
+    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'expanded'));
     await page.goto(`/?frame=topbar&renderer=${renderer}`);
-    const shell = page.locator('.tmt-ui-shell[data-rail]');
-    const rail = page.locator('nav.tmt-ui-rail');
-    const bar = page.locator('.tmt-ui-topbar');
-    const collapse = rail.getByRole('button', { name: 'Collapse side menu', exact: true });
-    const expand = rail.getByRole('button', { name: 'Expand side menu', exact: true });
-    const opener = bar.getByRole('button', { name: 'Expand side menu', exact: true });
+    const shell = page.locator('.tmt-ui-shell');
+    const rail = menu(page);
     const main = shell.locator('.tmt-ui-shell-main');
-    const fullWidth = await shell.evaluate((node) => node.getBoundingClientRect().width);
-    const goTo = bar.getByRole('button', { name: 'Go to', exact: true });
-    await expect(collapse).toBeVisible();
-    await expect(expand).toBeHidden();
-    await expect(goTo).toBeHidden();
-    await expect(collapse).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+Backslash$/);
-    const railPlaces = await rail
-      .locator('a.tmt-ui-rail-item .tmt-ui-rail-label')
-      .allTextContents();
-    expect(railPlaces).toContain('TMT settings');
-    await collapse.click();
-    await expect(shell).toHaveAttribute('data-rail', 'collapsed');
-    await expect(shell).toHaveAttribute('data-rail-pill', '');
-    await expect(rail).toBeVisible();
-    await expect(expand).toBeFocused();
-    await expect(opener).toBeHidden();
-    expect((await main.boundingBox())!.width).toBe(fullWidth - 80);
-    expect(await page.evaluate(() => localStorage.getItem('tmt-shell-rail'))).toBe('collapsed');
-    // The bar keeps the shell's whole width, and Go to leads the common controls.
-    const shellBox = (await shell.boundingBox())!;
-    expect((await bar.boundingBox())!.x).toBe(shellBox.x);
-    const [expandBox, goToBox, themeBox] = await Promise.all([
-      expand.boundingBox(),
-      goTo.boundingBox(),
-      bar.getByRole('button', { name: /^Theme:/ }).boundingBox(),
-    ]);
-    expect(expandBox!.x + expandBox!.width + 16).toBeLessThanOrEqual((await main.boundingBox())!.x);
-    expect(goToBox!.x + goToBox!.width).toBeLessThanOrEqual(themeBox!.x);
-    await goTo.click();
-    const places = page.getByRole('menu', { name: 'Go to' }).getByRole('menuitem');
-    // Every place the rail lists, in its order (a host's rail may add one, as Design does).
-    await expect(places).toHaveText(railPlaces);
-    await page.keyboard.press('Escape');
-    await expect(goTo).toBeFocused();
-
-    // A reload draws it collapsed from the first frame: the rail never paints expanded.
-    await page.addInitScript(() => {
-      const widths: number[] = [];
-      (window as unknown as { railWidths: number[] }).railWidths = widths;
-      const frame = () => {
-        const node = document.querySelector('nav.tmt-ui-rail');
-        if (node) widths.push(node.getBoundingClientRect().width);
-        if (widths.length < 30) requestAnimationFrame(frame);
-      };
-      requestAnimationFrame(frame);
-    });
-    await page.reload();
-    await expect(shell).toHaveAttribute('data-rail', 'collapsed');
-    await expect
-      .poll(() => page.evaluate(() => (window as unknown as { railWidths: number[] }).railWidths))
-      .toHaveLength(30);
+    const opener = pill(page);
+    await expect(rail).toBeHidden();
+    await expect(opener).toHaveAttribute('aria-expanded', 'false');
+    await expect(opener).toHaveAttribute('aria-controls', (await rail.getAttribute('id'))!);
+    await expect(opener).toHaveAttribute('aria-description', 'Paired');
+    await expect(opener.locator('.tmt-ui-shell-open-dot')).toBeVisible();
+    const fullWidth = (await shell.boundingBox())!.width;
+    expect((await main.boundingBox())!.width).toBe(fullWidth);
+    const before = await main.boundingBox();
+    await opener.click();
+    await expect(shell).toHaveAttribute('data-nav-open', '');
+    await expect(opener).toHaveAttribute('aria-expanded', 'true');
+    await expect(rail).toHaveCSS('position', 'fixed');
+    const floated = (await rail.boundingBox())!;
+    expect(floated.x).toBe(12);
+    expect(floated.y).toBe(8);
+    expect(floated.width).toBe(288);
+    expect(floated.y + floated.height).toBe(900 - 12);
+    // A light scrim dims the page behind it; the page does not move.
     expect(
-      new Set(
-        await page.evaluate(() => (window as unknown as { railWidths: number[] }).railWidths),
-      ),
-    ).toEqual(new Set([48]));
-
-    // Cmd/Ctrl+\ expands it with focus on «, and collapses it again; Alt or Shift does nothing.
-    const keys = await railShortcut(page);
-    await page.keyboard.press(keys);
-    await expect(shell).toHaveAttribute('data-rail', 'expanded');
-    await expect(collapse).toBeFocused();
-    expect(await page.evaluate(() => localStorage.getItem('tmt-shell-rail'))).toBe(null);
-    await page.keyboard.press(keys.replace('+', '+Alt+'));
-    await page.keyboard.press(keys.replace('+', '+Shift+'));
-    await expect(shell).toHaveAttribute('data-rail', 'expanded');
-    await page.keyboard.press(keys);
-    await expect(shell).toHaveAttribute('data-rail', 'collapsed');
-    await expand.click();
-    await expect(shell).toHaveAttribute('data-rail', 'expanded');
-    await expect(collapse).toBeFocused();
-    await expect(rail).toHaveCSS('position', 'sticky');
+      await shell.evaluate((node) => getComputedStyle(node, '::before').backgroundColor),
+    ).not.toBe('rgba(0, 0, 0, 0)');
+    expect(await main.boundingBox()).toEqual(before);
+    await expect(
+      rail.locator('.tmt-ui-rail-label').filter({ hasText: 'TMT settings' }),
+    ).toBeVisible();
+    expect(await rail.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+    // A press beside it closes it.
+    await page.mouse.click(floated.x + floated.width + 200, 450);
+    await expect(shell).not.toHaveAttribute('data-nav-open');
+    await expect(rail).toBeHidden();
+    expect(await main.boundingBox()).toEqual(before);
+    // From the keyboard, focus shows on the current place; Escape returns it to the pill.
+    await opener.press('Enter');
+    await expect(rail.locator(':focus-visible')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(shell).not.toHaveAttribute('data-nav-open');
+    await expect(opener).toBeFocused();
+    // The head's close button closes it too and returns focus to the pill.
+    await opener.click();
+    await rail.getByRole('button', { name: 'Close menu', exact: true }).click();
+    await expect(rail).toBeHidden();
+    await expect(opener).toBeFocused();
+    // Cmd/Ctrl+Backslash changes nothing, and nothing is stored.
+    await page.keyboard.press(await railShortcut(page));
+    await expect(rail).toBeHidden();
+    expect(await page.evaluate(() => localStorage.getItem('tmt-shell-rail'))).toBe('expanded');
   });
 
-test('the rail moves with a stable content width and leaves its pill in a wide gutter', async ({
+test('the page keeps the whole width beside a centred column and on a narrower window', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?frame=topbar&renderer=native');
-  const shell = page.locator('.tmt-ui-shell[data-rail]');
-  const bar = page.locator('.tmt-ui-topbar');
-  const rail = shell.locator('nav.tmt-ui-rail');
+  const shell = page.locator('.tmt-ui-shell');
   const main = shell.locator('.tmt-ui-shell-main');
-  const column = main.locator('[data-shell-content-column]');
   await main.evaluate((main) => {
     const column = document.createElement('div');
     column.setAttribute('data-shell-content-column', '');
@@ -331,198 +303,38 @@ test('the rail moves with a stable content width and leaves its pill in a wide g
     column.textContent = 'This line is the route content.';
     main.append(column);
   });
-  const expand = rail.getByRole('button', { name: 'Expand side menu', exact: true });
-  const fallback = bar.getByRole('button', { name: 'Expand side menu', exact: true });
-  const targets = await rail
-    .locator('a.tmt-ui-rail-item')
-    .evaluateAll((links) => links.map((link) => link.getAttribute('href')));
   const measure = () =>
     main.evaluate((node) => {
       const { left, width } = node.getBoundingClientRect();
       const rootLeft = node.closest('.tmt-ui-shell')!.getBoundingClientRect().left;
       return { left: left - rootLeft, width };
     });
-  const animate = async (activate: () => Promise<void>, destination: number) => {
-    const before = await measure();
-    await shell.evaluate((node) => {
-      const pause = (event: Event) => {
-        if (
-          event.target !== node ||
-          (event as TransitionEvent).propertyName !== '--tmt-ui-rail-progress'
-        )
-          return;
-        const motion = node
-          .getAnimations()
-          .find(
-            (animation) =>
-              (animation as CSSTransition).transitionProperty === '--tmt-ui-rail-progress',
-          );
-        if (!motion) return;
-        motion.pause();
-        motion.currentTime = 90;
-        node.removeEventListener('transitionrun', pause);
-      };
-      node.addEventListener('transitionrun', pause);
-    });
-    await activate();
-    await expect
-      .poll(async () => {
-        const { left } = await measure();
-        return left > 0 && left < 232;
-      })
-      .toBe(true);
-    const middle = await measure();
-    expect(middle.width).toBe(before.width + before.left - destination);
-    await shell.evaluate((node) =>
-      node
-        .getAnimations()
-        .find(
-          (animation) =>
-            (animation as CSSTransition).transitionProperty === '--tmt-ui-rail-progress',
-        )!
-        .finish(),
-    );
-    await expect.poll(async () => (await measure()).left).toBe(destination);
-    expect((await measure()).width).toBe(middle.width);
-  };
-
-  const collapse = rail.getByRole('button', { name: 'Collapse side menu', exact: true });
-  await animate(() => collapse.press('Enter'), 0);
-  await expect(shell).toHaveAttribute('data-rail-pill', '');
-  await expect(expand).toBeFocused();
-  await expect(fallback).toBeHidden();
-  expect(
-    await rail
-      .locator('a.tmt-ui-rail-item')
-      .evaluateAll((links) => links.map((link) => link.getAttribute('href'))),
-  ).toEqual(targets);
-  const [pill, content, header] = await Promise.all([
-    rail.boundingBox(),
-    column.boundingBox(),
-    bar.boundingBox(),
-  ]);
-  expect(pill!.x).toBeGreaterThanOrEqual(16);
-  expect(pill!.x + pill!.width + 16).toBeLessThanOrEqual(content!.x);
-  expect(pill!.y).toBeGreaterThanOrEqual(header!.y + header!.height);
-  expect(pill!.y + pill!.height / 2).toBeCloseTo((900 + header!.height) / 2, 0);
-  const search = rail.getByRole('button', { name: 'Search TMT' });
-  await search.hover();
-  await expect(page.getByRole('tooltip').filter({ hasText: /^Search$/ })).toBeVisible();
-  await animate(() => expand.press('Enter'), 232);
-
-  const expanded = await measure();
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await collapse.press('Enter');
-  await expect(shell).toHaveAttribute('data-rail-pill', '');
-  expect(await measure()).toEqual({ left: 0, width: expanded.left + expanded.width });
-  expect(await shell.evaluate((node) => node.getAnimations().length)).toBe(0);
-  await page.setViewportSize({ width: 1000, height: 900 });
-  await expect(expand).toBeFocused();
-  await expect(fallback).toBeHidden();
-  const compactWidth = (await shell.boundingBox())!.width;
-  await expect.poll(measure).toEqual({ left: 80, width: compactWidth - 80 });
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await animate(() => expand.press('Enter'), 232);
-  await animate(() => collapse.press('Enter'), 80);
-  await page.setViewportSize({ width: 900, height: 900 });
-  await expect(bar.getByRole('button', { name: 'Open navigation', exact: true })).toBeVisible();
-  await expect(rail).toBeHidden();
+  for (const width of [1440, 1000, 900]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(measure).toEqual({ left: 0, width: (await shell.boundingBox())!.width });
+  }
 });
 
-test('a phone keeps its drawer whatever the side menu remembers; another tab follows', async ({
-  page,
-  context,
-}) => {
+test('a phone opens the same menu over the whole window', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
   await page.goto('/?frame=topbar&renderer=native');
-  const shell = page.locator('.tmt-ui-shell[data-rail]');
-  const bar = page.locator('.tmt-ui-topbar');
-  await expect(shell).toHaveAttribute('data-rail', 'expanded');
-  await expect(bar.getByRole('button', { name: 'Go to', exact: true })).toBeHidden();
-  await page.keyboard.press(await railShortcut(page));
-  await expect(shell).toHaveAttribute('data-rail', 'expanded');
-  const navigation = bar.getByRole('button', { name: 'Open navigation', exact: true });
-  await navigation.click();
-  await expect(page.locator('nav.tmt-ui-rail')).toBeVisible();
-  await expect(navigation).toHaveAttribute('aria-expanded', 'true');
+  const shell = page.locator('.tmt-ui-shell');
+  const opener = pill(page);
+  await opener.click();
+  const rail = menu(page);
+  await expect(rail).toBeVisible();
+  await expect(opener).toHaveAttribute('aria-expanded', 'true');
+  expect(await rail.boundingBox()).toEqual({ x: 8, y: 8, width: 390 - 16, height: 844 - 16 });
+  await expect(rail.getByRole('group', { name: 'Theme', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(navigation).toBeFocused();
-  // Wide again, the remembered choice applies at once.
+  await expect(opener).toBeFocused();
+  await expect(shell).not.toHaveAttribute('data-nav-open');
+  // Wide again, the same pill opens the floating menu.
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(shell).toHaveAttribute('data-rail', 'collapsed');
-  await expect(
-    shell.locator('nav').getByRole('button', { name: 'Expand side menu', exact: true }),
-  ).toBeVisible();
-  // Another tab of the same origin expands it; this one follows.
-  const other = await context.newPage();
-  await other.setViewportSize({ width: 1440, height: 900 });
-  await other.goto('/?frame=topbar&renderer=native');
-  await other
-    .locator('nav.tmt-ui-rail')
-    .getByRole('button', { name: 'Expand side menu', exact: true })
-    .click();
-  await expect(shell).toHaveAttribute('data-rail', 'expanded');
-  await other.close();
+  await opener.click();
+  expect((await rail.boundingBox())!.width).toBe(288);
 });
-
-// #6833: collapsed, Go to also carries the current module's own menu, from the view the rail draws:
-// the rows in the rail's order under its headings, links that select as the rail's do, and the
-// group commands.
-for (const renderer of ['react', 'native'])
-  test(`${renderer}: a collapsed side menu's Go to carries the module's own rows`, async ({
-    page,
-  }) => {
-    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`/?frame=rail&renderer=${renderer}`);
-    await page.mouse.move(720, 450);
-    const rail = page.locator('nav.tmt-ui-rail');
-    const goTo = page.locator('.tmt-ui-topbar').getByRole('button', { name: 'Go to', exact: true });
-    const menu = page.getByRole('menu', { name: 'Go to' });
-    const status = page.locator('[data-host-status]');
-    await expect(page.locator('.tmt-ui-shell[data-rail]')).toHaveAttribute(
-      'data-rail',
-      'collapsed',
-    );
-    const places = await rail.locator('a.tmt-ui-rail-item .tmt-ui-rail-label').allTextContents();
-    await expect(rail.locator('.tmt-ui-rail-sub .tmt-ui-module-menu-label')).toHaveText([
-      'All pages',
-      'Release planning and coordination',
-      'Empty project',
-      'Colab settings',
-    ]);
-    await goTo.click();
-    await expect(menu.getByRole('menuitem')).toHaveText([
-      ...places,
-      'All pages',
-      'Release planning and coordination',
-      'Empty project',
-      'Manage projects',
-      'New project',
-      'Colab settings',
-    ]);
-    await expect(menu.locator('.tmt-ui-menu-heading')).toHaveText([
-      'Colab sample pages',
-      'Projects',
-    ]);
-    const choose = async (name: string) => {
-      if (!(await menu.isVisible())) await goTo.click();
-      await menu.getByRole('menuitem', { name, exact: true }).click();
-      await expect(menu).toBeHidden();
-    };
-    await choose('Empty project');
-    await expect(rail.locator('[aria-current="page"]')).toHaveAttribute('data-id', 'empty');
-    await choose('Colab settings');
-    await expect(rail.locator('[aria-current="page"]')).toHaveAttribute(
-      'data-id',
-      'colab-settings',
-    );
-    await choose('Manage projects');
-    await expect(status).toHaveAttribute('data-command-calls', '1');
-    await choose('New project');
-    await expect(status).toHaveAttribute('data-add-calls', '1');
-  });
 
 for (const renderer of ['react', 'native', 'hosted'])
   test(`${renderer}: route title belongs to the top bar left group`, async ({ page }) => {
@@ -608,16 +420,9 @@ for (const renderer of ['react', 'native', 'hosted'])
               }
             }
           }
-          if (width <= 900) {
-            const navigation = left.getByRole('button', { name: 'Open navigation', exact: true });
-            const search = left.getByRole('button', { name: 'Search TMT', exact: true });
-            const [navBox, searchBox] = await Promise.all([
-              navigation.boundingBox(),
-              search.boundingBox(),
-            ]);
-            expect(searchBox!.x).toBeGreaterThanOrEqual(navBox!.x + navBox!.width);
-            expect(headingBox!.x).toBeGreaterThanOrEqual(searchBox!.x + searchBox!.width);
-          }
+          // The pill leads the left group, then the heading (#7026).
+          const navBox = (await left.getByRole('button', { name: /^tmt · / }).boundingBox())!;
+          expect(headingBox!.x).toBeGreaterThanOrEqual(navBox.x + navBox.width);
           await bar.screenshot({
             path: info.outputPath(`title-${identity}-${renderer}-${width}-${theme}.png`),
           });

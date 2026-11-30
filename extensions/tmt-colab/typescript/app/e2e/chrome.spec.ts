@@ -455,11 +455,9 @@ for (const width of [1440, 390, 320])
         'aria-label',
         'Colab · local · Studio Mac · Release notes',
       );
-      // In the shell the TMT mark leads the row (a phone's menu button stands in for it), and a
-      // narrow phone gives the whole row to the page title.
-      await expect(
-        page.locator(width > 900 ? '.tmt-ui-shell-brand .tmt-brand-mark' : '.tmt-ui-shell-open'),
-      ).toBeVisible();
+      // In the shell the pill and its TMT mark lead the row at every width (#7026), and a narrow
+      // phone gives the rest of the row to the page title.
+      await expect(page.locator('.tmt-ui-shell-open .tmt-brand-mark')).toBeVisible();
       await expect(header.locator('.tmt-ui-brand, .tmt-ui-wordmark')).toHaveCount(0);
       await expect(header.locator('.colab-remote-attribution, .colab-remote-label')).toHaveCount(0);
       const heading = page

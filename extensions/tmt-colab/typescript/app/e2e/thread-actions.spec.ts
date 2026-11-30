@@ -280,15 +280,15 @@ for (const width of [1440, 390])
       await page.keyboard.press('Escape');
       await expect(more).toHaveAttribute('aria-expanded', 'false');
       await expect(more).toBeFocused();
-      // Theme is the shared bar's menu.
-      const themeMenu = page
-        .locator('.tmt-ui-topbar-common')
-        .getByRole('button', { name: /^Theme:/ });
-      await themeMenu.press('Enter');
-      const themeOption = page.getByRole('menuitemradio', {
-        name: theme === 'dark' ? 'Light' : 'Dark',
-        exact: true,
-      });
+      // Theme is the pill's menu foot (#7026): the pill opens it from the keyboard.
+      await page
+        .getByRole('button', { name: /^tmt · / })
+        .locator('visible=true')
+        .first()
+        .press('Enter');
+      const themeOption = page
+        .getByRole('group', { name: 'Theme', exact: true })
+        .getByRole('button', { name: theme === 'dark' ? 'Light' : 'Dark', exact: true });
       await themeOption.focus();
       await capture('focus-theme');
       await themeOption.press('Enter');
@@ -296,6 +296,7 @@ for (const width of [1440, 390])
         'data-theme',
         theme === 'dark' ? 'light' : 'dark',
       );
-      await expect(themeMenu).toBeFocused();
+      await expect(themeOption).toHaveAttribute('aria-pressed', 'true');
+      await expect(themeOption).toBeFocused();
     });
   }

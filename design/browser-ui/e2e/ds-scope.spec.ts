@@ -251,23 +251,24 @@ test('a scoped native scrim dismisses without making the host inert', async ({ p
   await expect(page.getByRole('button', { name: 'Outside 1' })).toBeVisible();
 });
 
-test('the scoped shell keeps its theme and Remote dialog local', async ({ page }) => {
+test('the scoped shell keeps its menu and theme local', async ({ page }) => {
   await page.goto(fixture);
   const shell = page.locator('[data-tmt-ds-scope]').nth(2);
-  await shell.getByRole('button', { name: /^Theme:/ }).click();
-  await shell.getByRole('menuitemradio', { name: 'Dark' }).click();
+  await shell.locator('.tmt-ui-shell-open').click();
+  const menu = shell.locator('nav.tmt-ui-rail');
+  await expect(menu).toBeVisible();
+  // The stage contains the floating menu.
+  const [stage, floated] = await Promise.all([shell.boundingBox(), menu.boundingBox()]);
+  expect(floated!.x).toBeGreaterThanOrEqual(stage!.x);
+  expect(floated!.y + floated!.height).toBeLessThanOrEqual(stage!.y + stage!.height);
+  await menu.getByRole('button', { name: 'Dark', exact: true }).click();
   await expect(shell).toHaveAttribute('data-theme', 'dark');
   await expect(page.locator('html')).not.toHaveAttribute('data-theme', 'dark');
   expect(await page.evaluate(() => localStorage.getItem('tmt-ui-theme'))).toBeNull();
-  await shell.getByRole('button', { name: 'Remote: 6 live sessions' }).click();
-  const dialog = shell.getByRole('dialog', { name: 'Remote' });
-  await expect(dialog).toBeVisible();
-  expect(await dialog.evaluate((node) => node.matches(':modal'))).toBe(false);
+  // The menu answers only to its own scope: a press or focus outside the stage leaves it open.
   await page.getByRole('button', { name: 'Outside 0' }).click();
   await expect(page.getByRole('button', { name: 'Outside 1' })).toBeVisible();
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close' }).click();
-  await expect(dialog).toBeHidden();
+  await expect(menu).toBeVisible();
 });
 
 test('a separate React root adopts a portal added after it mounts', async ({ page }) => {
@@ -283,10 +284,14 @@ test('a separate React root adopts a portal added after it mounts', async ({ pag
 
 test('the unscoped shell keeps the browser top layer', async ({ page }) => {
   await page.goto('/?frame=topbar&renderer=native');
-  await page.getByRole('button', { name: 'Remote: 6 live sessions' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Remote', exact: true });
-  await expect(dialog).toBeVisible();
-  expect(await dialog.evaluate((node) => node.matches(':modal'))).toBe(true);
+  await page.locator('.tmt-ui-shell-open').click();
+  const item = page.locator('nav.tmt-ui-rail [data-id]').first();
+  await expect(item).toBeVisible();
+  await item.evaluate((node) => node.setAttribute('data-note', 'Unavailable here'));
+  await item.hover();
+  const tooltip = page.locator('.tmt-ui-rail-tip');
+  await expect(tooltip).toHaveText('Unavailable here');
+  expect(await tooltip.evaluate((node) => node.matches(':popover-open'))).toBe(true);
 });
 
 test('the scoped rail tooltip belongs to its scope portal', async ({ page }) => {
@@ -295,6 +300,7 @@ test('the scoped rail tooltip belongs to its scope portal', async ({ page }) => 
   await shell.evaluate((node) => {
     (node as HTMLElement).style.width = '1000px';
   });
+  await shell.locator('.tmt-ui-shell-open').click();
   const item = shell.locator('.tmt-ui-rail [data-id]').first();
   await expect(item).toBeVisible();
   await item.evaluate((node) => node.setAttribute('data-note', 'Unavailable in this scope'));
@@ -310,20 +316,19 @@ test('a React shell waits for its scope portal before mounting the top bar', asy
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(fixture);
   const shell = page.locator('[data-tmt-ds-scope]').nth(3);
-  await shell.getByRole('button', { name: 'Remote: 6 live sessions' }).click();
-  const dialog = shell.getByRole('dialog', { name: 'Remote', exact: true });
-  await expect(dialog).toBeVisible();
-  expect(await dialog.evaluate((node) => node.matches(':modal'))).toBe(false);
+  // The adopted bar leads with the pill, which opens the menu inside the scope.
+  await shell.locator('.tmt-ui-topbar .tmt-ui-shell-open').click();
+  await expect(shell.locator('nav.tmt-ui-rail')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
-test('unmounting a scoped shell releases its Remote dialog and modal state', async ({ page }) => {
+test('unmounting a scoped shell releases its open menu and modal state', async ({ page }) => {
   await page.goto(fixture);
   const scope = page.locator('[data-tmt-ds-scope]').nth(2);
-  await scope.getByRole('button', { name: 'Remote: 6 live sessions' }).click();
-  await expect(scope.getByRole('dialog', { name: 'Remote' })).toBeVisible();
+  await scope.locator('.tmt-ui-shell-open').click();
+  await expect(scope.locator('nav.tmt-ui-rail')).toBeVisible();
   await page.getByRole('button', { name: 'Unmount native shell' }).click();
-  await expect(scope.getByRole('dialog', { name: 'Remote' })).toHaveCount(0);
+  await expect(scope.locator('nav.tmt-ui-rail')).toHaveCount(0);
   expect(
     await scope.evaluate((node) => ({
       overflow: (node as HTMLElement).style.overflow,

@@ -198,8 +198,10 @@ for (const width of [1440, 390])
         });
 
 for (const [width, theme, painted] of [
+  [1360, 'light', 'dark'],
+  [1360, 'dark', 'light'],
+  // From 1388 px the strip fits beside the reading column, so 1440 uses it (#7026).
   [1440, 'light', 'dark'],
-  [1440, 'dark', 'light'],
   [1512, 'light', 'dark'],
   [1512, 'dark', 'light'],
   [390, 'light', 'dark'],
@@ -209,7 +211,6 @@ for (const [width, theme, painted] of [
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
     await page.goto('/');
     await page.mouse.move(width / 2, 450);
     await run(page, 'mount', { layout: 'column' });
@@ -247,8 +248,9 @@ for (const [width, theme, painted] of [
       await expect(outline).toHaveCSS('background-color', sheet);
       await expect(outline).toHaveCSS('border-top-color', rule);
       await expect(row).toHaveCSS('color', ink);
-    } else if (width === 1440) {
-      // The collapsed rail reserves 80 px, so the HTML gutter here only fits a compact toggle.
+    } else if (width === 1360) {
+      // Under 1388 px the gutter beside the intact reading column cannot hold the 40 px strip, so
+      // the outline is the compact toggle (#7026: the menu floats and reserves nothing).
       const toggle = outline.locator('.page-outline-toggle');
       const panel = outline.locator('.page-outline-list');
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');

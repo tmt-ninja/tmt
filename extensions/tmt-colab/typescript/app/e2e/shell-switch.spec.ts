@@ -29,9 +29,9 @@ for (const width of [1440, 390])
     await page.setViewportSize({ width, height: 992 });
     const app = await mount(page);
     const rail = app.locator('nav.tmt-ui-rail');
-    const open = app.getByRole('button', { name: 'Open navigation', exact: true });
+    const open = app.getByRole('button', { name: /^tmt · / });
     const go = async (name: RegExp) => {
-      if (width === 390) await open.click();
+      if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click();
       await rail.getByRole('link', { name }).first().click();
     };
     await expect(app.getByRole('region', { name: 'Reference defaults' })).toBeVisible();

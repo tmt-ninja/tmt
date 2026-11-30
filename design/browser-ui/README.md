@@ -17,7 +17,7 @@ There is no root entry. `@tmt/browser-ui/static.css` exports checked
 [Shell](../gui-style.md#shell) model (`shellRail`, `describedMenu`, `shellCount`), its reader
 `loadShellAnswer` and the framework-free `mountShell` renderer, with Lucide icon data
 (`src/shell-icons.ts`, ISC, `src/LICENSE.lucide`); `@tmt/browser-ui/chart` exports the framework-free chart painters and their pure models ([Charts](../gui-style.md#charts)), including opt-in monotone areas and the six-colour `tmt-ui-chart-seats` palette; `@tmt/browser-ui/react`
-exports `BrandMark`, `BrandLockup`, `BrowserShell` (with `useShellBar`, the header slot, and `useShellTools`, the bar's search and chip slots), `BrowserHeader` (`inShell` draws no brand and keeps the product in its accessible name; `titleVisible={false}` draws no heading, for a page whose hero is its heading, and keeps `<product> · <title>` as the landmark's name), `BrowserNotice`, `BrowserField`, `BrowserAction`, `BrowserIconAction`,
+exports `BrandMark`, `BrandLockup`, `BrowserShell` (with `useShellBar`, the header slot; search and pairing live in the pill's menu), `BrowserHeader` (`inShell` draws no brand and keeps the product in its accessible name; `titleVisible={false}` draws no heading, for a page whose hero is its heading, and keeps `<product> · <title>` as the landmark's name), `BrowserNotice`, `BrowserField`, `BrowserAction`, `BrowserIconAction`,
 `BrowserToggle`, `BrowserCheckbox`, `BrowserList`, `BrowserListRow`, `BrowserCommand`, `BrowserDrawer`, `BrowserDialog`, `BrowserPanel`, `BrowserMenu`, `BrowserTabs`, `BrowserNotifications`, `BrowserChips`, `BrowserChip` and their prop types. The static entry also exports `BrowserTab` and `BrowserTabSelectReason` types. The optional peers are React 19.2.8 and
 lucide-react 1.52.0. React components use built-in icons for controls such as Drawer
 and Notifications dismissal; IconAction also accepts a caller-supplied icon.
@@ -152,15 +152,17 @@ Thin notice/action borders use the accepted 1px browser metric; field/header
 borders remain 1px. This supersedes earlier shadow and opacity proposals only.
 Input autocomplete remains a host-owned listbox. No native select or new font loading enters this leaf.
 
-The wide shell remembers whether the rail is expanded. The full rail is 232px wide and owns
-one scroll column. Its brand stays sticky, and Settings follows navigation in normal flow.
-On wide app shells the collapsed rail reuses the same controls as an icon pill below the sticky
-bar. The host marks its leading content edge with `data-shell-content-column`; the value
-`padded` uses the marked element's inner edge. If the natural gutter cannot fit the pill and
-16px on each side, the shell reserves an 80px lane. Centered columns keep their width when they
-fit in the remaining main area. Below the wide breakpoint the top bar opens the drawer.
-Toggling the rail shifts the content with the shared motion token and respects reduced motion.
-The phone menu and drawer keep their own behavior and scroll owner.
+The bar's first item is the pill (`.tmt-ui-shell-open`, named by its text `tmt · <module>`, with
+`aria-expanded`, `aria-controls` and a working-tone dot plus `aria-description` "Paired" while the
+view's `rail.paired` is true) at every width (#7026). It opens the menu (`nav.tmt-ui-rail`,
+`data-nav-open` on the shell) over a page that never moves: from 901px a 288px float at the top
+left under a light scrim, through 900px the window less an 8px inset. Nothing is drawn beside the
+page at rest and nothing stores a menu state. The menu owns one scroll column: its head (mark,
+wordmark, Close menu) stays sticky, then Search, the rail, and the foot (TMT settings, the
+Light / Auto / Dark group and the pairing line, which links to Remote and adds Remote's live
+sessions once the root installs its controls). Opening focuses the current row; Escape, a pick, a
+press outside and focus moving on to a control outside close it, and focus returns to the pill.
+A host header without the shared bar leaves the pill its measured `--tmt-ui-shell-open-width`.
 The shell and heading metrics follow the concept website: 232px rail, 45px module
 rows, 33px sub-items and a 45px brand mark. Body and display text use
 `Inter, -apple-system, system-ui, "Segoe UI", sans-serif`, without bundled fonts or
@@ -186,7 +188,7 @@ input, and the dialog keeps dismissal and focus inside its shared UI layer.
 same `ShellMenu` model. Exactly one deepest current row is selected: a soft accent fill,
 rounded corners and no edge line. Its current module ancestor has bold text and an accent
 icon without a fill. Child rows, labelled group headings and group rows share a 36px
-indent. The phone drawer shows this same tree, without a separate module tab strip.
+indent. Every width shows this same tree, without a separate module tab strip.
 Rows truncate to one line and retain their full labels on hover.
 An update with the same rows keeps them and patches only the selection, counts and labels; only a
 change of rows or controls rebuilds the rail (`e2e/rail-update.spec.ts`). A row's tip follows
@@ -381,10 +383,9 @@ and `./react` entries. The root installs `ShellControls.setCommonControls({ open
 `ShellHost` delegates that setter, and `BrowserShell` accepts `commonControls`. These bindings
 belong to the root, never a route module. A route calls `ShellSlot.setTopBar()` and receives
 `readonly title`, `readonly status` and `readonly actions` elements; React's
-`BrowserTopBar({ title, status, actions })` portals into those slots. The status precedes the common controls; page actions follow them at the far right.
-Global Search is the first sidebar item, above Home and a divider; at the 900px shell breakpoint
-an icon beside the navigation button opens the same search. The left group is navigation,
-phone Search, then the route-owned title. The route supplies its one page `h1` here, without
+`BrowserTopBar({ title, status, actions })` portals into those slots. The status precedes the page actions at the far right.
+Global Search is the menu's field, above Home (#7026); the dialog it opens returns focus to the
+pill. The left group is the pill, then the route-owned title. The route supplies its one page `h1` here, without
 a duplicated large content title. Ancestor segments and their `/` separators use
 `tmt-ui-topbar-title-prefix` (regular weight and secondary colour); the final segment uses
 `tmt-ui-topbar-title-current` and retains the heading’s semibold weight. Optional
@@ -401,12 +402,12 @@ in the content sub-header; the trailing action slot is for the page menu.
 shortcut admits a trusted, fresh Command/Ctrl+K outside an editor; untrusted, composing,
 repeated or modified requests do nothing. The root supplies search providers and owns their data.
 
-The right group is Theme, Remote, then page actions. Remote is `{ kind: 'confirmed', liveSessions,
-href }` or `{ kind: 'unconfirmed', href }`. It counts live sessions, never devices or pages;
-positive counts draw a badge, while zero and unconfirmed remain distinct. The button opens a modal
-with the admitted status and settings link. The root owns acquisition and freshness, and invalid
-counts are rejected before replacing the projection. Theme uses the browser preference and the
-System/Light/Dark menu; System follows the device and blocked storage still applies the choice.
+The right group is the status, then page actions; the theme and Remote's status are in the menu's
+foot (#7026). Remote is `{ kind: 'confirmed', liveSessions, href }` or `{ kind: 'unconfirmed',
+href }`. It counts live sessions, never devices or pages; the pairing line adds a positive count
+and links to `href`. The root owns acquisition and freshness, and invalid counts are rejected
+before replacing the projection. The Light / Auto / Dark group uses the browser preference; Auto
+follows the device and blocked storage still applies the choice.
 
 The root must install common bindings before adopting the new bar. `ShellControls.topBarReady()`
 reads whether common controls are installed and the shell is live. `ShellSlot.topBarReady()`

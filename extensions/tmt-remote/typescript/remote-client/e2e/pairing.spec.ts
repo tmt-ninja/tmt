@@ -279,6 +279,12 @@ async function captureState(
 
 /** The same nested module tree is visible in the wide rail or open phone drawer. */
 const modulePages = (page: Page) => page.locator('.tmt-ui-rail-sub:visible');
+/** Opens the pill's menu, where the module's pages are (#7026); a pick closes it again. */
+async function openModuleMenu(page: Page) {
+  const pill = page.getByRole('button', { name: /^tmt · / });
+  if ((await pill.getAttribute('aria-expanded')) !== 'true') await pill.click();
+  await expect(modulePages(page)).toBeVisible();
+}
 
 const BINARY =
   process.env.TMT_REMOTE_BINARY ??
@@ -1726,8 +1732,21 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
                 .fontSize,
               opacity: style.opacity,
               overflow: document.documentElement.scrollWidth > innerWidth,
-              // Playwright restores the input caret with an empty style attribute.
-              inline: document.querySelectorAll('[style]:not([style=""]), style').length,
+              // Playwright restores the input caret with an empty style attribute. The one inline
+              // style expected is a shell without the shared bar (the pairing views): its root
+              // carries the pill's measured width, so the page's own header leaves the pill room
+              // (#7026). Nothing else is inline.
+              inline: Array.from(
+                document.querySelectorAll('[style]:not([style=""]), style'),
+              ).filter(
+                (node) =>
+                  !(
+                    node.matches('.tmt-ui-shell:not([data-topbar])') &&
+                    /^--tmt-ui-shell-open-width: \d+(?:\.\d+)?px;$/.test(
+                      node.getAttribute('style')!.trim(),
+                    )
+                  ),
+              ).length,
               inlineScripts: Array.from(
                 document.querySelectorAll('script:not([src])'),
                 (script) => script.textContent,
@@ -1760,13 +1779,10 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
             await expectStateColor(page, colorScheme, state === 'error' ? 'blocked' : 'waiting');
           // The shared bar keeps its geometry and owns the route heading on the left.
           const header = look.header;
-          // The brand heads the rail now, so the shell's header runs from the rail's edge.
-          const beside =
-            width <= 900 || state === 'error'
-              ? 0
-              : (await page.locator('nav.tmt-ui-rail').boundingBox())!.width;
+          // The closed menu floats and reserves nothing (#7026): the bar spans the window.
+          await expect(page.locator('nav.tmt-ui-rail')).toBeHidden();
           expect(header).toMatchObject({
-            width: state === 'error' ? width : Math.round(width - beside),
+            width,
             height: parseFloat(headerTokens[width < 480 ? 'compact-height' : 'height']!),
             top: 0,
             position: state === 'error' ? 'fixed' : 'static',
@@ -4370,8 +4386,7 @@ for (const [width, theme] of [
         });
       }
       await page.mouse.move(1000, 600);
-      if (width <= 900)
-        await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+      await page.getByRole('button', { name: /^tmt · / }).click();
       await modulePages(page).hover();
       const foreign = page.locator('[data-remote="foreign"] [data-action="open"]');
       await expect(foreign).toHaveAttribute('aria-disabled', 'true');
@@ -4379,7 +4394,7 @@ for (const [width, theme] of [
         'title',
         'A request is in progress. Wait for its outcome.',
       );
-      if (width <= 900) await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
       await name.focus();
       await expect(name).toBeFocused();
       await name.fill('Unsent next draft');
@@ -4394,8 +4409,7 @@ for (const [width, theme] of [
     await expect(slot).toHaveAttribute('data-state', 'unknown');
     await expect(name).toBeFocused();
     await expect(name).toHaveValue('Unsent next draft');
-    if (width <= 900)
-      await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await page.getByRole('button', { name: /^tmt · / }).click();
     await modulePages(page).hover();
     const foreign = page.locator('[data-remote="foreign"] [data-action="open"]');
     await expect(foreign).toHaveAttribute('aria-disabled', 'true');
@@ -5501,6 +5515,7 @@ test('landing registry keeps two origins independent and confirms public-only ha
       await expect(page.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
       await expect(page.getByText('Nothing new to add.', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await openModuleMenu(page);
       await modulePages(page)
         .getByRole('link', { name: 'My Remotes · 2 total', exact: true })
         .click();
@@ -5671,6 +5686,7 @@ test('My Remotes is the one list and keeps settings drafts across origin switche
       includeHidden: true,
     });
     await expect(currentItem).toHaveAttribute('aria-current', 'page');
+    await openModuleMenu(page);
     await expect(menu.locator('a', { hasText: /^Open desk/ })).toHaveCount(0);
     await menu.getByRole('link', { name: 'My Remotes · 2 total', exact: true }).click();
     await expect(foreignItem).toBeVisible();
@@ -5702,6 +5718,7 @@ test('My Remotes is the one list and keeps settings drafts across origin switche
     execFileSync(BINARY, ['members', 'designate', currentClient, '--json'], { env });
     // Designation is an external owner action; observe its current permission before editing.
     await page.reload();
+    await openModuleMenu(page);
     await menu.getByRole('link', { name: 'My Remotes · 2 total', exact: true }).click();
     await expect(page.locator('#access')).toHaveText('Current browser access confirmed.');
     await expect(page.locator('#remotes')).toBeVisible();
@@ -5709,9 +5726,11 @@ test('My Remotes is the one list and keeps settings drafts across origin switche
     await expect(page.locator('[data-remote="studio"] [data-role]')).toHaveText('Admin');
     await expect(page.locator('[data-remote="desk"] [data-role]')).toHaveText('Role unknown');
     await expect(page.locator('[data-remote="studio"] .tmt-ui-list-state')).toHaveText('Connected');
+    await openModuleMenu(page);
     await expect(
       menu.getByRole('link', { name: 'My Remotes · 2 total', exact: true }),
     ).toHaveAttribute('aria-current', 'page');
+    await page.keyboard.press('Escape');
     await switchShot(
       'settings-remotes',
       'Same B1 registry controller reused in settings; no browser default or signed projection.',
@@ -5722,9 +5741,9 @@ test('My Remotes is the one list and keeps settings drafts across origin switche
     await expect(page).toHaveURL(`${origin}/remote/my-devices`);
     const ownName = page.getByRole('textbox', { name: /^Device name for Registry A$/ });
     await ownName.fill('Unsent Remote name');
-    // The settings route opened in the same document, so the pointer is still on the menu; leave
-    // it, as a person does to type the name, then come back.
-    await page.mouse.move(1000, 600);
+    // The Remote menu refreshes the registry when the pointer reaches it (remote-menu.ts): open
+    // it from the pill, as a person does after typing the name, and point at it.
+    await openModuleMenu(page);
     await menu.hover();
     await expect(foreignItem).toHaveAttribute('aria-disabled', 'true');
     await expect(foreignItem).toHaveAttribute(
@@ -5741,7 +5760,7 @@ test('My Remotes is the one list and keeps settings drafts across origin switche
     ).toBe(false);
     await expect(page).toHaveURL(`${origin}/remote/my-devices`);
     await ownName.fill('Registry A');
-    await page.mouse.move(1000, 600);
+    await openModuleMenu(page);
     await menu.hover();
     await expect(foreignItem).toHaveAttribute('aria-disabled', 'false');
     await menu.getByRole('link', { name: 'My Remotes · 2 total', exact: true }).click();
@@ -5758,6 +5777,7 @@ test('My Remotes is the one list and keeps settings drafts across origin switche
       'aria-current',
       'page',
     );
+    await openModuleMenu(page);
     await menu.getByRole('link', { name: 'My Remotes · 2 total', exact: true }).click();
     await page.getByRole('link', { name: 'Open studio', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
@@ -5780,6 +5800,7 @@ test('My Remotes is the one list and keeps settings drafts across origin switche
     // Not paired is the Status view's word: open it again.
     await page.goto(`${origin}/remote/`);
     await expect(page.locator('#state-label')).toHaveText('Not paired');
+    await openModuleMenu(page);
     await expect(menu.getByRole('button', { name: 'Pair again', exact: true })).toBeVisible();
     await menu.getByRole('button', { name: 'Pair again', exact: true }).click();
     await expect(page.locator('#copy-guide-pair')).toBeFocused();
@@ -5842,16 +5863,18 @@ test('a restored browser document reloads its disposed root without enrolling', 
   });
   await page.goto(`${origin}/remote/`);
   await expect(page.locator('#state-label')).toHaveText('Not paired');
-  await expect(page.getByRole('button', { name: 'Search TMT', exact: true })).toBeVisible();
+  // The menu's Search field (#7026) is drawn while the root's controls are installed.
+  const field = page.getByRole('button', { name: 'Search TMT', exact: true, includeHidden: true });
+  await expect(field).toHaveCount(1);
   // Playwright disables BFCache by default; drive its document lifecycle events explicitly.
   await page.evaluate(() =>
     window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })),
   );
-  await expect(page.getByRole('button', { name: 'Search TMT', exact: true })).toHaveCount(0);
+  await expect(field).toHaveCount(0);
   await page.evaluate(() =>
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })),
   );
-  await expect(page.getByRole('button', { name: 'Search TMT', exact: true })).toBeVisible();
+  await expect(field).toHaveCount(1);
   await expect(page.locator('#state-label')).toHaveText('Not paired');
   expect(pairingPosts).toEqual([]);
   await page.close();
@@ -5963,6 +5986,7 @@ test('the root prefetches one confined search entry and owns one shortcut across
     });
   });
   await page.goto(`${origin}/remote/`);
+  await page.getByRole('button', { name: /^tmt · / }).click();
   await expect(page.getByRole('button', { name: 'Search TMT', exact: true })).toBeVisible();
   await expect(page.locator('#state-label')).toHaveText('Not paired');
   expect(imports).toBe(0);
@@ -6007,8 +6031,10 @@ test('the root prefetches one confined search entry and owns one shortcut across
     undefined,
     captures,
   );
-  const search = page.getByRole('button', { name: 'Search TMT', exact: true });
-  await search.focus();
+  // The menu's Search field (#7026); the dialog returns focus to the pill that opens the menu.
+  const search = page.getByRole('button', { name: 'Search TMT', exact: true, includeHidden: true });
+  const pill = page.getByRole('button', { name: /^tmt · / });
+  await pill.focus();
   const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k';
   await page.keyboard.press(shortcut);
   const dialog = page.getByRole('dialog', { name: 'Root search fixture' });
@@ -6031,8 +6057,9 @@ test('the root prefetches one confined search entry and owns one shortcut across
   await page.keyboard.press(shortcut);
   expect((await proof()).opens).toBe(1);
   await page.keyboard.press('Escape');
-  await expect(search).toBeFocused();
+  await expect(pill).toBeFocused();
   await expect(search).toHaveAttribute('aria-expanded', 'false');
+  await pill.click();
   await search.click();
   await expect(search).toHaveAttribute('aria-expanded', 'true');
   expect((await proof()).opens).toBe(2);
@@ -6043,7 +6070,8 @@ test('the root prefetches one confined search entry and owns one shortcut across
   // read of the shell replaces them (#5954).
   expect((await proof()).closes).toBe(0);
   expect(imports).toBe(1);
-  await page.getByRole('button', { name: 'Search TMT', exact: true }).click();
+  await pill.click();
+  await search.click();
   expect(await proof()).toEqual({ mounts: 1, opens: 3, closes: 0 });
   await page.keyboard.press('Escape');
   await page.mouse.move(500, 500);
@@ -6078,19 +6106,18 @@ test('Home and TMT settings render in the shell and fit both sizes and themes', 
   try {
     await page.goto(`${origin}/`);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Home');
-    const rail = page.getByRole('navigation', { name: 'TMT', exact: true });
-    await expect(rail.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
-    await expect(rail.getByRole('link', { name: 'Remote', exact: true })).toHaveAttribute(
-      'href',
-      `${origin}/remote/`,
-    );
-    await expect(rail.getByRole('link', { name: 'TMT settings', exact: true })).toHaveAttribute(
-      'href',
-      `${origin}/settings/`,
-    );
+    // The closed menu keeps its rows in the tree; the pill opens it to press one (#7026).
+    const rail = page.locator('nav.tmt-ui-rail');
+    const openMenu = () => page.getByRole('button', { name: /^tmt · / }).click();
+    await expect(
+      rail.getByRole('link', { name: 'Home', exact: true, includeHidden: true }),
+    ).toHaveAttribute('aria-current', 'page');
+    await expect(
+      rail.getByRole('link', { name: 'Remote', exact: true, includeHidden: true }),
+    ).toHaveAttribute('href', `${origin}/remote/`);
+    await expect(
+      rail.getByRole('link', { name: 'TMT settings', exact: true, includeHidden: true }),
+    ).toHaveAttribute('href', `${origin}/settings/`);
     await expect(page.getByRole('heading', { name: '◆ Needs you' })).toBeVisible();
     await expect(page.locator('#home-needs-note')).not.toHaveText('Checking…');
     await expect(page.locator('#home-recent-block')).toBeHidden();
@@ -6102,12 +6129,16 @@ test('Home and TMT settings render in the shell and fit both sizes and themes', 
       [1440, 390],
       ['light', 'dark'],
     );
-    await rail.getByRole('link', { name: 'TMT settings', exact: true }).click();
+    await openMenu();
+    await rail
+      .getByRole('link', { name: 'TMT settings', exact: true, includeHidden: true })
+      .click();
     // The settings page is sectioned: the module menu lists the sections and the title names
     // the current one.
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('TMT settings / General');
     await expect(page.locator('.root-title-row')).toHaveCount(0);
     await expect(page).toHaveTitle('TMT settings · TMT');
+    await openMenu();
     const sections = modulePages(page);
     await expect(sections).toHaveAttribute('aria-label', 'TMT settings');
     for (const label of ['General', 'Identities', 'Modules', 'Drivers & hooks'])
@@ -6116,14 +6147,16 @@ test('Home and TMT settings render in the shell and fit both sizes and themes', 
       'aria-current',
       'page',
     );
-    await expect(rail.getByRole('link', { name: 'TMT settings', exact: true })).toHaveAttribute(
-      'data-module-current',
-      '',
-    );
-    await expect(rail.getByRole('link', { name: 'TMT settings', exact: true })).not.toHaveAttribute(
-      'aria-current',
-    );
+    await expect(
+      rail.getByRole('link', { name: 'TMT settings', exact: true, includeHidden: true }),
+    ).toHaveAttribute('data-module-current', '');
+    await expect(
+      rail.getByRole('link', { name: 'TMT settings', exact: true, includeHidden: true }),
+    ).not.toHaveAttribute('aria-current');
     await expect(rail.locator('[aria-current="page"]')).toHaveCount(1);
+    // The page takes presses again once the menu closes.
+    await page.keyboard.press('Escape');
+    await expect(rail).toBeHidden();
     await captureState(
       page,
       'tmt-settings-shell',
@@ -6156,7 +6189,8 @@ test('Home and TMT settings render in the shell and fit both sizes and themes', 
         .filter((path) => path.startsWith('/r/'))
         .every((path) => path.endsWith('/x/-/shell')),
     ).toBe(true);
-    await rail.getByRole('link', { name: 'Home', exact: true }).click();
+    await openMenu();
+    await rail.getByRole('link', { name: 'Home', exact: true, includeHidden: true }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Home');
   } finally {
     await page.close();
@@ -6184,14 +6218,14 @@ test('an unpaired Digest says what it waits for and shows no invented numbers', 
   const page = await browser.newPage();
   try {
     await page.goto(`${origin}/digest/`);
-    const rail = page.getByRole('navigation', { name: 'TMT', exact: true });
+    // The closed menu keeps its rows in the tree (#7026).
+    const rail = page.locator('nav.tmt-ui-rail');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Digest');
     await expect(page.locator('.root-title-row')).toHaveCount(0);
     await expect(page).toHaveTitle('Digest · TMT');
-    await expect(rail.getByRole('link', { name: 'Digest', exact: true })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
+    await expect(
+      rail.getByRole('link', { name: 'Digest', exact: true, includeHidden: true }),
+    ).toHaveAttribute('aria-current', 'page');
     // Digest reads the owner's usage (x/-/digest, x/-/limits), which needs an owner session: this
     // browser is not paired, so the page says so and shows no numbers.
     const usage = page.locator('#usage-note');

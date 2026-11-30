@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { pageAction } from '../test/page-actions.js';
 import { rgb, tokens } from './tokens.js';
 import { expectAnswered, openAnsweredQuestion } from './question-line.js';
+import { chooseTheme } from '../test/shell-menu.js';
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -543,8 +544,7 @@ for (const width of [1440, 390])
       }) => {
         await page.setViewportSize({ width, height: 900 });
         const card = await mount(page, { other: true, darkPage });
-        if (theme === 'dark')
-          await (await pageAction(page.locator('#ask-page-fixture'), 'Theme: Dark')).click();
+        if (theme === 'dark') await chooseTheme(page.locator('#ask-page-fixture'), 'Dark');
         const frame = page.frameLocator('#ask-page-fixture iframe');
         await expect(frame.locator('html')).toHaveAttribute('data-theme', theme);
         // The cards take the scheme the page paints, whatever the app theme (#4081).

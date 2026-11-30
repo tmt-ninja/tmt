@@ -361,8 +361,16 @@ async function openApp(path: string, prepare?: (page: Page) => Promise<void>) {
   return { page, requests, url: (request: Request) => new URL(request.url()) };
 }
 
-/** The same nested module tree is visible in the wide rail or open phone drawer. */
+/** The same nested module tree is visible in the open phone drawer or the menu a wide screen
+ * floats from the pill's head (#6997). */
 const modulePages = (page: Page) => page.locator('.tmt-ui-rail-sub:visible');
+/** Opens that menu; a pick or a press outside closes it again. */
+async function openModulePages(page: Page): Promise<void> {
+  // The bar's `tmt · <module>` pill opens the menu at every width (#7026).
+  const open = page.getByRole('button', { name: /^tmt · / });
+  if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click();
+  await expect(open).toHaveAttribute('aria-expanded', 'true');
+}
 
 /** Requests that are not the document or the door's own static SDK files. */
 const beyondAssets = (requests: Request[]) =>
@@ -519,63 +527,118 @@ test.describe('the app in a browser', () => {
         // The route's own markup is in place and no first read is still painting.
         await expect(page.locator('.tmt-ui-shell-main > :not([hidden])').first()).toBeVisible();
         await expect(page.locator('.tmt-page-loading')).toHaveCount(0);
-        await page.locator('body').focus();
+        // Two laps (#7026): the closed shell exposes the pill first and then only the route's own
+        // controls; the menu the pill opens from the keyboard (its focus starts inside, and it closes
+        // when focus leaves) exposes Search, the modules, TMT settings, the theme and pairing.
         const seen = new Set<string>();
-        let first = '';
-        for (let step = 0; step < 60; step++) {
-          await page.keyboard.press('Tab');
-          const focus = await page.evaluate(() => {
-            const element = document.activeElement as HTMLElement | null;
-            if (!element || element === document.body) return undefined;
-            const style = getComputedStyle(element);
-            const width = Number.parseFloat(style.outlineWidth);
-            const outline = style.outlineStyle !== 'none' && width > 0;
-            const wrong: string[] = [];
-            if (style.outlineStyle === 'auto') wrong.push('a browser default ring');
-            const primary = element.matches(
-              '.tmt-ui-action[data-variant="primary"], [data-slot="button"][data-variant="default"]',
-            );
-            const offset = Number.parseFloat(style.outlineOffset);
-            if (primary) {
-              if (style.outlineStyle !== 'solid' || width !== 2 || offset !== 2)
-                wrong.push('expected a solid 2px primary outline with 2px separation');
-              const box = element.getBoundingClientRect();
-              const outer = width + offset;
-              for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-                const { overflowX, overflowY } = getComputedStyle(parent);
-                const bounds = parent.getBoundingClientRect();
-                if (
-                  (['hidden', 'clip', 'auto', 'scroll'].includes(overflowX) &&
-                    (box.left - outer < bounds.left || box.right + outer > bounds.right)) ||
-                  (['hidden', 'clip', 'auto', 'scroll'].includes(overflowY) &&
-                    (box.top - outer < bounds.top || box.bottom + outer > bounds.bottom))
-                ) {
-                  wrong.push('the primary outline is clipped');
-                  break;
+        const reached: { menu: boolean; name: string; key: string; pill: boolean }[][] = [[], []];
+        const inMenu = () =>
+          page.evaluate(() => !!document.activeElement?.closest('nav.tmt-ui-rail'));
+        const lap = async (menu: boolean) => {
+          let first = '';
+          for (let step = 0; step < 60; step++) {
+            if (step || !menu) await page.keyboard.press('Tab');
+            if (menu && !(await inMenu())) break;
+            const focus = await page.evaluate(() => {
+              const element = document.activeElement as HTMLElement | null;
+              if (!element || element === document.body) return undefined;
+              const style = getComputedStyle(element);
+              const width = Number.parseFloat(style.outlineWidth);
+              const outline = style.outlineStyle !== 'none' && width > 0;
+              const wrong: string[] = [];
+              if (style.outlineStyle === 'auto') wrong.push('a browser default ring');
+              const primary = element.matches(
+                '.tmt-ui-action[data-variant="primary"], [data-slot="button"][data-variant="default"]',
+              );
+              const offset = Number.parseFloat(style.outlineOffset);
+              if (primary) {
+                if (style.outlineStyle !== 'solid' || width !== 2 || offset !== 2)
+                  wrong.push('expected a solid 2px primary outline with 2px separation');
+                const box = element.getBoundingClientRect();
+                const outer = width + offset;
+                for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+                  const { overflowX, overflowY } = getComputedStyle(parent);
+                  const bounds = parent.getBoundingClientRect();
+                  if (
+                    (['hidden', 'clip', 'auto', 'scroll'].includes(overflowX) &&
+                      (box.left - outer < bounds.left || box.right + outer > bounds.right)) ||
+                    (['hidden', 'clip', 'auto', 'scroll'].includes(overflowY) &&
+                      (box.top - outer < bounds.top || box.bottom + outer > bounds.bottom))
+                  ) {
+                    wrong.push('the primary outline is clipped');
+                    break;
+                  }
                 }
+              } else if (outline && offset > -width) {
+                wrong.push(`an outline outside its border (offset ${style.outlineOffset})`);
               }
-            } else if (outline && offset > -width) {
-              wrong.push(`an outline outside its border (offset ${style.outlineOffset})`);
-            }
-            if (
-              style.boxShadow !== 'none' &&
-              style.boxShadow.split(/,(?![^(]*\))/).some((shadow) => !/inset/.test(shadow))
-            )
-              wrong.push('an outer glow');
-            const name =
-              element.getAttribute('aria-label') ?? element.textContent?.trim().slice(0, 24) ?? '';
-            const key = `${element.tagName.toLowerCase()}.${element.className} ${name}`;
-            return { key, wrong };
-          });
-          if (!focus) continue;
-          // One lap: stop when focus comes back to the first control.
-          if (focus.key === first) break;
-          first ||= focus.key;
-          if (seen.has(focus.key)) continue;
-          seen.add(focus.key);
-          if (focus.wrong.length)
-            problems.push(`${scheme} ${path} ${focus.key}: ${focus.wrong.join(', ')}`);
-        }
+              if (
+                style.boxShadow !== 'none' &&
+                style.boxShadow.split(/,(?![^(]*\))/).some((shadow) => !/inset/.test(shadow))
+              )
+                wrong.push('an outer glow');
+              const name =
+                element.getAttribute('aria-label') ??
+                element.textContent?.trim().slice(0, 24) ??
+                '';
+              const key = `${element.tagName.toLowerCase()}.${element.className} ${name}`;
+              return {
+                key,
+                wrong,
+                name,
+                menu: !!element.closest('nav.tmt-ui-rail'),
+                pill: element.classList.contains('tmt-ui-shell-open'),
+              };
+            });
+            if (!focus) continue;
+            // One lap: stop when focus comes back to the first control.
+            if (focus.key === first) break;
+            first ||= focus.key;
+            reached[menu ? 1 : 0]!.push(focus);
+            if (seen.has(focus.key)) continue;
+            seen.add(focus.key);
+            if (focus.wrong.length)
+              problems.push(`${scheme} ${path} ${focus.key}: ${focus.wrong.join(', ')}`);
+          }
+        };
+        await page.locator('body').focus();
+        await lap(false);
+        const [closed] = reached;
+        expect(closed![0]?.pill, `${scheme} ${path}: the pill leads`).toBe(true);
+        expect(closed!.filter((item) => item.pill).length, `${scheme} ${path}: one pill`).toBe(1);
+        expect(
+          closed!.filter((item) => item.menu).map((item) => item.key),
+          `${scheme} ${path}: a closed menu exposes nothing`,
+        ).toEqual([]);
+        await page.getByRole('button', { name: /^tmt · / }).focus();
+        await page.keyboard.press('Enter');
+        await expect(page.locator('nav.tmt-ui-rail')).toBeVisible();
+        // The keyboard opens it on the current row; the lap starts from its first control.
+        await page.evaluate(() =>
+          document
+            .querySelector('nav.tmt-ui-rail')!
+            .querySelector<HTMLElement>('a[href], button:not([disabled])')!
+            .focus(),
+        );
+        await lap(true);
+        const names = reached[1]!.map((item) => item.name);
+        for (const expected of [
+          /^Search TMT$/,
+          /^Home/,
+          /^Colab/,
+          /^Design/,
+          /^Remote/,
+          /^Digest/,
+          /^TMT settings/,
+          /^Light$/,
+          /^Auto$/,
+          /^Dark$/,
+          /^(Paired|Not paired)/,
+        ])
+          expect(
+            names.some((name) => expected.test(name)),
+            `${scheme} ${path}: the menu reaches ${expected}`,
+          ).toBe(true);
         expect(seen.size, `${scheme} ${path} reached focusables`).toBeGreaterThan(3);
       }
     }
@@ -649,8 +712,10 @@ test.describe('the app in a browser', () => {
 
   async function selectView(page: Page, view: (typeof REMOTE_VIEWS)[number]): Promise<void> {
     const menu = modulePages(page);
-    if (view.id === 'remotes') await menu.locator('a[data-id="remotes"]').click();
-    else {
+    if (view.id === 'remotes') {
+      await openModulePages(page);
+      await menu.locator('a[data-id="remotes"]').click();
+    } else {
       if (new URL(page.url()).pathname === '/remote/')
         await page.locator('#remote-list [data-this-machine="true"] [data-action="open"]').click();
       await page.locator(`#remote-tab-${view.id}`).click();
@@ -766,6 +831,8 @@ test.describe('the app in a browser', () => {
 
   test('the Remote rail never retains invitation query or fragment', async () => {
     const { page } = await openApp('/remote/join?token=private-query#private-fragment');
+    // The closed menu holds the rail's links: the pill opens it first (#7026).
+    await openModulePages(page);
     await page.locator('nav.tmt-ui-rail a[data-id="digest"]').click();
     await expect(page.locator('.tmt-ui-shell-main')).toHaveAttribute('data-route', 'digest');
     const remote = page.locator('nav.tmt-ui-rail a[data-id="remote"]');
@@ -773,6 +840,7 @@ test.describe('the app in a browser', () => {
     expect(href.pathname).toBe('/remote/join');
     expect(href.search).toBe('');
     expect(href.hash).toBe('');
+    await openModulePages(page);
     await remote.click();
     expect(new URL(page.url()).pathname).toBe('/remote/join');
     expect(new URL(page.url()).search).toBe('');
@@ -782,15 +850,19 @@ test.describe('the app in a browser', () => {
 
   test('the rail returns to the last Remote location and My Remotes remains explicit', async () => {
     const { page } = await openApp('/remote/settings');
+    await openModulePages(page);
     await page.locator('nav.tmt-ui-rail a[data-id="digest"]').click();
     await expect(page.locator('.tmt-ui-shell-main')).toHaveAttribute('data-route', 'digest');
+    await openModulePages(page);
     await page.locator('nav.tmt-ui-rail a[data-id="remote"]').click();
     await expectView(
       page,
       REMOTE_VIEWS.find((view) => view.id === 'settings')!,
     );
+    await openModulePages(page);
     await modulePages(page).locator('a[data-id="remotes"]').click();
     await expectView(page, REMOTE_VIEWS[0]!);
+    await openModulePages(page);
     // The menu has no Remotes heading; This machine's group keeps its own.
     await expect(modulePages(page).locator('.tmt-ui-rail-sub-group')).not.toContainText([
       'Remotes',
@@ -806,6 +878,7 @@ test.describe('the app in a browser', () => {
     await expect(sheet).toHaveCount(1);
     // Its rules apply before the markup shows: the page's choice control keeps its arrow room.
     await expect(page.locator('.tmt-ui-shell-main')).toHaveAttribute('data-route', 'remote');
+    await openModulePages(page);
     await page.locator('nav.tmt-ui-rail a[data-id="digest"]').click();
     await expect(page.locator('.tmt-ui-shell-main')).toHaveAttribute('data-route', 'digest');
     await expect(sheet).toHaveCount(0);
@@ -841,6 +914,7 @@ test.describe('the app in a browser', () => {
     expect(first.filter((item) => item.current).map((item) => item.id)).toEqual(['home']);
     // Follow the rail through every route this app serves itself, then walk back.
     for (const id of ['remote', 'digest', 'settings', 'home']) {
+      await openModulePages(page);
       await page.locator(`nav.tmt-ui-rail a[data-id="${id}"]`).click();
       const route = id === 'settings' ? 'settings' : id;
       await expect(page.locator('.tmt-ui-shell-main')).toHaveAttribute('data-route', route);
@@ -860,7 +934,7 @@ test.describe('the app in a browser', () => {
     await page.close();
   });
 
-  test('keeps the full rail and selected sub-page despite an old preference, with the phone drawer unchanged', async () => {
+  test('keeps the menu and selected sub-page despite an old preference, wide and on a phone', async () => {
     const { page } = await openApp('/digest', async (page) => {
       await page.addInitScript(() => localStorage.setItem('tmt.shell.rail', 'collapsed'));
     });
@@ -868,35 +942,42 @@ test.describe('the app in a browser', () => {
     const rail = page.locator('nav.tmt-ui-rail');
     const brand = rail.locator('> .tmt-ui-shell-brand');
     const header = page.getByRole('heading', { level: 1 });
-    // The brand stays in the rail; the single route heading is in the top bar's left group.
+    const open = page.getByRole('button', { name: /^tmt · / });
+    // The brand sits in the bar's pill and the menu's head; the single route heading follows the
+    // pill in the top bar's left group (#7026).
     await expect(page.locator('.root-title-row')).toHaveCount(0);
-    await expect(brand).toContainText('tmt');
     await expect(header).toHaveText('Digest');
-    const [railBox, brandBox, headerBox] = await Promise.all(
-      [rail, brand, header].map(async (node) => (await node.boundingBox())!),
+    await expect(open).toHaveAccessibleName('tmt · Digest');
+    await expect(rail).toBeHidden();
+    const pillBox = (await open.boundingBox())!;
+    const headerBox = (await header.boundingBox())!;
+    expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(headerBox.x);
+    await openModulePages(page);
+    await expect(brand).toContainText('tmt');
+    const [railBox, brandBox] = await Promise.all(
+      [rail, brand].map(async (node) => (await node.boundingBox())!),
     );
     expect(Math.round(brandBox!.x)).toBeGreaterThanOrEqual(Math.round(railBox!.x));
     expect(Math.round(brandBox!.y + brandBox!.height)).toBeLessThanOrEqual(
       Math.round(railBox!.y + railBox!.height),
     );
-    expect(Math.round(headerBox!.x)).toBeGreaterThanOrEqual(
-      Math.round(railBox!.x + railBox!.width),
-    );
     await expect(header).toHaveCSS('font-size', '16px');
-    // The route heading includes its module prefix without repeating the rail brand.
+    // The route heading includes its module prefix without repeating the menu's brand.
     await expect(header.locator('.tmt-ui-wordmark, .tmt-ui-brand')).toHaveCount(0);
     await expect(header).toHaveText('Digest');
     await expect(page.locator('.tmt-ui-module-menu-title')).toHaveCount(0);
-    await expect(rail).toHaveCSS('width', '232px');
+    await expect(rail).toHaveCSS('width', '288px');
     await expect(page.getByRole('button', { name: /sidebar/i })).toHaveCount(0);
     await expect(rail.locator('.tmt-ui-rail-sub [aria-current="page"]')).toHaveCount(0);
     const home = rail.locator('a[data-id="home"]');
     const settings = rail.getByRole('link', { name: 'TMT settings', exact: true });
     const settingsBox = (await settings.boundingBox())!;
     expect(settingsBox.y).toBeGreaterThan((await home.boundingBox())!.y);
-    expect(railBox!.y + railBox!.height - settingsBox.y - settingsBox.height).toBeLessThan(24);
-    await expect(rail.locator('.tmt-ui-rail-bottom')).toHaveCSS('border-top-style', 'solid');
-    await expect(rail.locator('.tmt-ui-rail-bottom')).toHaveCSS('position', 'static');
+    // The foot (TMT settings, the theme and pairing) sits at the menu's bottom.
+    const foot = rail.locator('.tmt-ui-rail-foot');
+    const footBox = (await foot.boundingBox())!;
+    expect(railBox!.y + railBox!.height - footBox.y - footBox.height).toBeLessThan(24);
+    await expect(foot).toHaveCSS('border-top-style', 'solid');
     expect(
       await rail.evaluate((node) =>
         [node, ...node.querySelectorAll('*')]
@@ -905,14 +986,13 @@ test.describe('the app in a browser', () => {
       ),
     ).toEqual(['tmt-ui-rail']);
     await expect(brand).toHaveCSS('position', 'sticky');
-    await expect(brand.locator('.tmt-ui-shell-brand-text')).toBeVisible();
     await expect(home.locator('.tmt-ui-rail-label')).toBeVisible();
     // Normal labelled entries have no tooltip; unavailable reasons keep their existing owner.
     await home.hover();
     await expect(page.locator('.tmt-ui-rail-tip')).toBeHidden();
+    await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 390, height: 900 });
     await expect(rail).toBeHidden();
-    const open = page.getByRole('button', { name: 'Open navigation', exact: true });
     await open.click();
     await expect(rail).toBeVisible();
     await page.keyboard.press('Escape');
@@ -1214,14 +1294,13 @@ test.describe('the Digest route on the owner reads', () => {
     const { page } = await openApp('/digest', async (page) => {
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
       await stub(page);
     });
     try {
-      const shell = page.locator('.tmt-ui-shell[data-rail]');
+      const shell = page.locator('.tmt-ui-shell');
       const main = shell.locator('.tmt-ui-shell-main');
-      await expect(shell).toHaveAttribute('data-rail-pill', '');
-      await expect.poll(async () => (await main.boundingBox())?.x).toBe(80);
+      // The menu floats, so the page starts at the window's edge (#7026).
+      await expect.poll(async () => (await main.boundingBox())?.x).toBe(0);
       const messages = page.locator('#digest-exchange-scroll');
       const ranking = page.locator('#digest-ranking-rows table');
       const chart = page
@@ -1360,14 +1439,13 @@ test.describe('the Digest route on the owner reads', () => {
     });
 });
 
-test('Remote, Digest and TMT settings leave the pill clear when navigating collapsed', async () => {
+test('Remote, Digest and TMT settings take the whole width beside the closed menu', async () => {
   const { page } = await openApp('/remote/', async (page) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.addInitScript(() => localStorage.setItem('tmt-shell-rail', 'collapsed'));
   });
   try {
-    const shell = page.locator('.tmt-ui-shell[data-rail]');
+    const shell = page.locator('.tmt-ui-shell');
     const rail = shell.locator('nav.tmt-ui-rail');
     const main = shell.locator('.tmt-ui-shell-main');
     for (const [route, marker] of [
@@ -1383,10 +1461,9 @@ test('Remote, Digest and TMT settings leave the pill clear when navigating colla
         window.dispatchEvent(new HashChangeEvent('hashchange'));
       }, route);
       await expect(main.locator(`${marker}[data-shell-content-column]:visible`)).toHaveCount(1);
-      await expect(shell).toHaveAttribute('data-rail-pill', '');
-      await expect(rail.getByRole('button', { name: 'Expand side menu' })).toBeVisible();
-      await expect(shell.locator('.tmt-ui-shell-open')).toBeHidden();
-      await expect.poll(async () => (await main.boundingBox())?.x).toBe(80);
+      await expect(rail).toBeHidden();
+      await expect(shell.getByRole('button', { name: /^tmt · / })).toBeVisible();
+      await expect.poll(async () => (await main.boundingBox())?.x).toBe(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
     }
   } finally {
@@ -1443,14 +1520,13 @@ test.describe('Settings General website presentation', () => {
               fullPage: true,
             });
           }
-          if (width === 390)
-            await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+          await openModulePages(page);
           const menu = modulePages(page);
           await expect(menu.getByRole('link', { name: 'General', exact: true })).toHaveAttribute(
             'aria-current',
             'page',
           );
-          if (width === 390) await page.keyboard.press('Escape');
+          await page.keyboard.press('Escape');
           const tabs = general.getByRole('tablist', { name: 'Theme' });
           await tabs.getByRole('tab', { name: 'Dark', exact: true }).click();
           await expect(tabs.getByRole('tab', { name: 'Dark', exact: true })).toHaveAttribute(
@@ -1479,8 +1555,7 @@ test.describe('Settings General website presentation', () => {
             page.getByRole('heading', { name: 'TMT settings / Modules', exact: true }),
           ).toBeVisible();
           await expect(general).not.toContainText('Make TMT feel like yours.');
-          if (width === 390)
-            await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+          await openModulePages(page);
           await menu.getByRole('link', { name: 'Drivers & hooks', exact: true }).click();
           await expect(general).toHaveClass(/tmt-ui-page/);
           await expect(
@@ -1491,8 +1566,7 @@ test.describe('Settings General website presentation', () => {
             }),
           ).toBeVisible();
           await expect(general.getByRole('button', { name: 'Copy tmt driver ls' })).toBeVisible();
-          if (width === 390)
-            await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+          await openModulePages(page);
           await menu.getByRole('link', { name: 'General', exact: true }).click();
           await expect(
             general.getByRole('heading', { name: 'Appearance', exact: true }),
@@ -1559,12 +1633,11 @@ test.describe('Settings Identities website presentation', () => {
           const grid = await main.locator('.tmt-settings-grid').boundingBox();
           const foot = await main.locator('.tmt-settings-foot').boundingBox();
           expect(foot!.width).toBeCloseTo(grid!.width, 0);
-          if (width === 390)
-            await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+          await openModulePages(page);
           await expect(
             modulePages(page).getByRole('link', { name: 'Identities', exact: true }),
           ).toHaveAttribute('aria-current', 'page');
-          if (width === 390) await page.keyboard.press('Escape');
+          await page.keyboard.press('Escape');
           if (process.env.TMT_IDENTITIES_CAPTURE_DIR) {
             await page.evaluate(() => document.fonts.ready);
             await page.screenshot({

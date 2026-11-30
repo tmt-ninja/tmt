@@ -1,5 +1,6 @@
 import { homeList } from '../test/home-list.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
+import { openShellMenu } from '../test/shell-menu.js';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -478,19 +479,22 @@ test('sidebar shortcuts reorder and delete survive a real served-page reload', a
     await expect(
       page.getByText('This preview uses local sample pages.', { exact: false }),
     ).toHaveCount(0);
-    const rail = page.locator('.tmt-ui-rail-sub:visible');
+    // Colab's own pages sit in the menu the pill opens (#7026); its rows read while it is closed.
+    const rail = page.locator('nav.tmt-ui-rail .tmt-ui-rail-sub');
     for (const name of ['First shortcut', 'Second shortcut']) {
       await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
       const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
       await save.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
       await save.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(save).not.toBeVisible();
+      await openShellMenu(page);
       await rail.getByRole('link', { name: /^All pages(?: · .+)?$/ }).click();
     }
     const labels = rail.locator('a[data-id^="shortcut:"] .tmt-ui-module-menu-label');
     await expect(labels).toHaveText(['First shortcut', 'Second shortcut']);
     // Rail rows are navigation only; the shared Manage list owns moves and deletes.
     const manage = async () => {
+      await openShellMenu(page);
       await rail.getByRole('button', { name: 'Manage', exact: true }).click();
       return page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
     };

@@ -1,4 +1,5 @@
 import { pageAction } from '../test/page-actions.js';
+import { chooseTheme } from '../test/shell-menu.js';
 import { createHash } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
@@ -311,7 +312,7 @@ test('a public short URL opens the native owner page with mounted assets', async
               (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
           )) !== theme
         )
-          await (await pageAction(page, `Theme: ${theme === 'dark' ? 'Dark' : 'Light'}`)).click();
+          await chooseTheme(page, theme === 'dark' ? 'Dark' : 'Light');
         await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
         for (const width of [1440, 390]) {
           await page.setViewportSize({ width, height: 900 });

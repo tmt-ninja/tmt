@@ -251,11 +251,12 @@ test('a phone shell preview uses its own width and opens its drawer locally', as
     .locator('.gallery-pair')
     .filter({ has: page.getByRole('heading', { name: 'Phone (390 px, ≤900 px layout)' }) });
   const stage = pair.locator('[data-preview-frame]').first();
-  const opener = stage.getByRole('button', { name: 'Open navigation' });
+  const opener = stage.locator('.tmt-ui-shell-open');
   await expect(opener).toBeVisible();
+  // The stage's bar is the shared top bar (#7026), at its phone height.
   expect(
     await stage
-      .locator('.tmt-ui-header')
+      .locator('.tmt-ui-topbar')
       .first()
       .evaluate((node) => getComputedStyle(node).height),
   ).toBe('56px');
@@ -276,14 +277,11 @@ test('the phone drawer preview opens its own drawer and no other', async ({ page
   }
   const drawer = page
     .locator('.gallery-pair')
-    .filter({ has: page.getByRole('heading', { name: 'Phone navigation drawer' }) });
-  const openers = page.getByRole('button', { name: 'Open navigation' });
-  await expect(drawer.getByRole('button', { name: 'Open navigation' })).toHaveCount(2);
+    .filter({ has: page.getByRole('heading', { name: 'Phone menu, open' }) });
+  const openers = page.locator('.tmt-ui-shell-open');
+  await expect(drawer.locator('.tmt-ui-shell-open')).toHaveCount(2);
   for (const stage of await drawer.locator('[data-preview-frame]').all()) {
-    await expect(stage.getByRole('button', { name: 'Open navigation' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
+    await expect(stage.locator('.tmt-ui-shell-open')).toHaveAttribute('aria-expanded', 'true');
     await expect(stage.getByRole('navigation', { name: 'TMT' })).toBeVisible();
   }
   // Every other phone scene keeps its drawer shut.
@@ -294,17 +292,18 @@ test('a wide shell preview stays wide inside a phone viewport', async ({ page })
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto(`${docs}/ds/gui/browser/shell`);
   const pair = page.locator('.gallery-pair').filter({
-    has: page.getByRole('heading', { name: 'BrowserShell · rail expanded with module menu' }),
+    has: page.getByRole('heading', { name: 'BrowserShell · the pill and the bar' }),
   });
   const stage = pair.locator('[data-preview-frame]').first();
-  await expect(stage.getByRole('navigation', { name: 'TMT' })).toBeVisible();
+  // The wide stage's pill names `tmt · <module>`; the menu stays closed until it is opened.
+  await expect(stage.locator('.tmt-ui-shell-open-word')).toHaveCSS('position', 'static');
+  await expect(stage.getByRole('navigation', { name: 'TMT' })).toBeHidden();
   expect(
     await stage
-      .locator('.tmt-ui-header')
+      .locator('.tmt-ui-topbar')
       .first()
       .evaluate((node) => getComputedStyle(node).height),
   ).toBe('62px');
-  await expect(stage.locator('.tmt-ui-shell-open')).toBeHidden();
 });
 
 for (const [width, theme] of [

@@ -3776,6 +3776,1340 @@ function createIcon(name, doc = document) {
 	return svg;
 }
 //#endregion
+//#region ../../../../design/browser-ui/src/topbar.ts
+/** Internal renderer shared by native and React shells. */
+function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemote, beforeSearch) {
+	const document = root.ownerDocument;
+	const view = document.defaultView;
+	let options;
+	let disposed = false;
+	let active;
+	const validate = (next) => {
+		const remote = next.remote;
+		if (remote.kind === "confirmed" && (!Number.isSafeInteger(remote.liveSessions) || remote.liveSessions < 0)) throw new Error("Remote live-session count must be a non-negative integer");
+	};
+	const clear = () => {
+		active?.dispose();
+		active = void 0;
+	};
+	const shortcutKeys = () => /Mac|iPhone|iPad|iPod/.test(view.navigator.platform);
+	let openFromRail = (opener) => {
+		if (!options) return;
+		beforeSearch?.();
+		options.openSearch(opener);
+	};
+	const sidebarSearch = railSearch && document.createElement("button");
+	if (railSearch && sidebarSearch) {
+		const command = shortcutKeys();
+		sidebarSearch.type = "button";
+		sidebarSearch.className = "tmt-ui-rail-search";
+		sidebarSearch.setAttribute("aria-label", "Search TMT");
+		sidebarSearch.setAttribute("aria-haspopup", "dialog");
+		sidebarSearch.setAttribute("aria-keyshortcuts", command ? "Meta+K" : "Control+K");
+		const sidebarLabel = document.createElement("span");
+		sidebarLabel.className = "tmt-ui-rail-label";
+		sidebarLabel.textContent = "Search pages and commands";
+		const sidebarHint = document.createElement("kbd");
+		sidebarHint.textContent = command ? "⌘K" : "Ctrl K";
+		sidebarSearch.append(createIcon("search", document), sidebarLabel, sidebarHint);
+		sidebarSearch.onclick = (event) => {
+			if (event.isTrusted) openFromRail(navigation);
+		};
+	}
+	function mount() {
+		const header = document.createElement("header");
+		header.className = "tmt-ui-topbar";
+		header.setAttribute("aria-label", "TMT");
+		const left = document.createElement("div");
+		left.className = "tmt-ui-topbar-navigation";
+		const title = document.createElement("div");
+		title.className = "tmt-ui-topbar-title";
+		left.append(navigation, title);
+		const right = document.createElement("div");
+		right.className = "tmt-ui-topbar-controls";
+		const statusSlot = document.createElement("div");
+		statusSlot.className = "tmt-ui-topbar-status";
+		const actions = document.createElement("div");
+		actions.className = "tmt-ui-topbar-actions";
+		right.append(statusSlot, actions);
+		header.append(left, right);
+		const scope = layerHost?.root;
+		let searchRound = 0;
+		const searchExpanded = (open) => {
+			if (!sidebarSearch) return;
+			if (open === void 0) sidebarSearch.removeAttribute("aria-expanded");
+			else sidebarSearch.setAttribute("aria-expanded", String(open));
+		};
+		const openSearch = () => {
+			beforeSearch?.();
+			const closed = options.openSearch(navigation);
+			if (!closed) return;
+			const round = ++searchRound;
+			searchExpanded(true);
+			const settle = () => {
+				if (round === searchRound) searchExpanded(false);
+			};
+			closed.then(settle, settle);
+		};
+		const openFromRoot = openFromRail;
+		openFromRail = openSearch;
+		const shortcut = (event) => {
+			const command = shortcutKeys();
+			if (!event.isTrusted || scope && (!(event.target instanceof Node) || !scope.contains(event.target)) || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.key.toLowerCase() !== "k" || event.altKey || event.shiftKey || (command ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
+			if (event.composedPath().some((node) => node instanceof view.HTMLElement && (node.isContentEditable || node.closest("input,textarea,select,[role=\"textbox\"],[role=\"combobox\"]")))) return;
+			event.preventDefault();
+			openSearch();
+		};
+		document.addEventListener("keydown", shortcut);
+		root.dataset.topbar = "";
+		bar.replaceChildren(header);
+		return {
+			slot: {
+				title,
+				actions,
+				status: statusSlot
+			},
+			dispose() {
+				searchRound += 1;
+				searchExpanded(void 0);
+				document.removeEventListener("keydown", shortcut);
+				openFromRail = openFromRoot;
+				root.prepend(navigation);
+				delete root.dataset.topbar;
+				header.remove();
+			}
+		};
+	}
+	return {
+		setCommonControls(next) {
+			if (disposed) return;
+			if (next) validate(next);
+			options = next;
+			if (!next) clear();
+			onRemote?.(next?.remote);
+			if (!next) railSearch?.replaceChildren();
+			else if (sidebarSearch && sidebarSearch.parentNode !== railSearch) railSearch.replaceChildren(sidebarSearch);
+		},
+		topBarReady: () => !disposed && options !== void 0,
+		setTopBar() {
+			if (disposed) throw new Error("The shell has been disposed");
+			if (!options) throw new Error("The root must install common controls before adopting the top bar");
+			active ??= mount();
+			return active.slot;
+		},
+		clear,
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			clear();
+			options = void 0;
+			railSearch?.replaceChildren();
+		}
+	};
+}
+//#endregion
+//#region ../../../../design/browser-ui/src/theme.ts
+/**
+* The per-browser colour theme (#3937). The tokens answer to `data-theme` on the root: `light` and
+* `dark` pin a theme, and no attribute follows the device (`prefers-color-scheme`). The choice is
+* stored in this browser only; storage that is blocked or full never breaks the page, which then
+* follows the device.
+*/
+var THEMES = [
+	"system",
+	"light",
+	"dark"
+];
+var themeStorageKey = "tmt-ui-theme";
+function browserStore() {
+	try {
+		return globalThis.localStorage;
+	} catch {
+		return;
+	}
+}
+/** The stored choice; `system` when none is stored, storage is blocked or the value is unknown. */
+function storedTheme(store = browserStore()) {
+	try {
+		const value = store?.getItem(themeStorageKey);
+		return THEMES.find((theme) => theme === value) ?? "system";
+	} catch {
+		return "system";
+	}
+}
+/** Set the root's theme for a choice: `system` leaves the tokens to the device. */
+function applyTheme(choice, root = document.documentElement) {
+	if (choice === "system") root.removeAttribute("data-theme");
+	else root.setAttribute("data-theme", choice);
+}
+/** Apply the stored choice; call once when the app starts, before the first paint of a page. */
+function applyStoredTheme(root, store) {
+	applyTheme(storedTheme(store), root);
+}
+/** Store a choice for this browser and apply it now. `system` clears the stored choice. */
+function setStoredTheme(choice, root, store = browserStore()) {
+	try {
+		if (choice === "system") store?.removeItem(themeStorageKey);
+		else store?.setItem(themeStorageKey, choice);
+	} catch {}
+	applyTheme(choice, root);
+}
+//#endregion
+//#region ../../../../design/browser-ui/src/shell.ts
+/**
+* The page that replaces Remote's Home (#6474): the one module that claims it, when its claim is
+* a URL under that module's own mount. No claim, an invalid one or two claims keep Remote's Home.
+*/
+function claimedHome(answer) {
+	const claims = (answer?.modules ?? []).filter((module) => module.homePage !== void 0);
+	const module = claims.length === 1 ? claims[0] : void 0;
+	if (!module) return void 0;
+	const home = module.homePage;
+	const mount = module.rail.path.replace(/\/?$/, "/");
+	return !module.module && typeof home === "string" && home.startsWith(mount) && !/[?#]/.test(home) && !home.slice(mount.length).split("/").includes("..") ? home : void 0;
+}
+/** Bounded count values, omitting zero and unknown. The renderer draws attention as a dot
+* before the plain total and retains its count in the accessible description. */
+function entryCounts(item) {
+	return [...item.total && item.total > 0 ? [shellCount(item.total, "plain")] : [], ...item.count && item.count.text !== "0" ? [item.count] : []];
+}
+/** Count text is bounded at `99+`; the renderer uses attention as a dot and spoken count. */
+function shellCount(value, kind = "needs-you") {
+	return {
+		text: countText(value),
+		needsYou: kind === "needs-you"
+	};
+}
+/** The answer this browser read last, shared by every page so each paints the same rail first. */
+var ANSWER_KEY = "tmt-shell-answer-v1";
+function rememberedShellAnswer() {
+	try {
+		const stored = JSON.parse(sessionStorage.getItem(ANSWER_KEY) ?? "null");
+		return stored?.version === 1 && Array.isArray(stored.modules) ? stored : void 0;
+	} catch {
+		return;
+	}
+}
+/** The door's mount of one module: `/r/<prefix>/x/<module>/`, the prefix being the machine's 16
+* lowercase base32 letters. The one definition of that shape for every product. */
+/** A module mount, `/r/<prefix>/x/<module>/`, at the start of a path. */
+var MODULE_MOUNT = /^(\/r\/[a-z2-7]{16})\/x\/([a-z0-9][a-z0-9-]{0,31})\//;
+/** The module a mount path names, or undefined when `pathname` is not exactly a module mount. */
+function moduleMount(pathname) {
+	const mount = MODULE_MOUNT.exec(pathname);
+	return mount?.[0] === pathname ? mount[2] : void 0;
+}
+/** The module whose mount `pathname` lies under, and the rest of the path below that mount. */
+function underModuleMount(pathname) {
+	const mount = MODULE_MOUNT.exec(pathname);
+	return mount ? {
+		module: mount[2],
+		rest: pathname.slice(mount[0].length)
+	} : void 0;
+}
+/**
+* Where this page reads the composed shell: the `/r/<prefix>` mount it sits under, else the door's
+* answer for its path (`POST /sdk/mount`). Undefined when neither answers.
+*/
+async function shellAddress() {
+	const mounted = MODULE_MOUNT.exec(location.pathname);
+	if (mounted) return `${location.origin}${mounted[1]}`;
+	try {
+		const response = await fetch("/sdk/mount", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ path: location.pathname })
+		});
+		if (response.status !== 200) return void 0;
+		const { address } = await response.json();
+		return typeof address === "string" ? address : void 0;
+	} catch {
+		return;
+	}
+}
+/** Fetch the owner's composed shell once per page; any failure leaves the remembered answer. */
+async function loadShellAnswer(address) {
+	try {
+		const response = await fetch(`${address}/x/-/shell`, {
+			credentials: "same-origin",
+			cache: "no-store"
+		});
+		if (!response.ok) return void 0;
+		const answer = await response.json();
+		if (answer?.version !== 1 || !Array.isArray(answer.modules)) return void 0;
+		try {
+			sessionStorage.setItem(ANSWER_KEY, JSON.stringify(answer));
+		} catch {}
+		return answer;
+	} catch {
+		return;
+	}
+}
+/**
+* The one rail (spec c5ccd17a): the same items in the same order on every page, whatever module
+* hosts it. A module the composed answer does not describe stays, dimmed, with the reason.
+*/
+var RAIL = [
+	{
+		id: "colab",
+		label: "Colab",
+		icon: "file-text",
+		path: "/colab/"
+	},
+	{
+		id: "design",
+		label: "Design",
+		icon: "palette",
+		path: "/colab/design/"
+	},
+	{
+		id: "remote",
+		label: "Remote",
+		icon: "monitor-smartphone",
+		path: "/remote/"
+	},
+	{
+		id: "digest",
+		label: "Digest",
+		icon: "chart-column",
+		path: "/digest/"
+	}
+];
+/**
+* A described module's key (#5819): the extension for its primary, `<extension>:<module>` for an
+* extra, so an extra sits beside its primary. Rail item ids use the same key, except Colab's
+* Design extra, which is the fixed `design` item.
+*/
+var shellModuleKey = (module) => module.module ? `${module.extension}:${module.module}` : module.extension;
+/** Served by the TMT host itself, so always reachable from the rail. */
+var HOST_SERVED = /* @__PURE__ */ new Set(["remote", "digest"]);
+/**
+* Home, the fixed modules (Colab, Design, Remote, Digest), any other described module in Remote's
+* order, then TMT settings at the bottom. Colab is available
+* when the answer describes it or it hosts the page; without an answer (not paired) it is dimmed.
+* The current item is the host's module, else the longest matching path.
+*/
+function shellRail(answer, place, host) {
+	const active = host?.extension;
+	const keyOf = shellModuleKey;
+	const owner = (id) => id === "design" ? "colab" : id.split(":")[0];
+	const described = new Map((answer?.modules ?? []).map((module) => [keyOf(module), module]));
+	const primaries = (answer?.modules ?? []).filter((module) => !module.module);
+	const hosted = (id) => host?.extension === id;
+	const path = place.href.slice(place.origin.length);
+	const settings = path === "/settings" || path.startsWith("/settings/");
+	const unavailable = answer ? "Not installed on this machine" : "Pair this browser with Remote to open it";
+	const modules = [...RAIL.map((fixed) => {
+		if (fixed.id === "design") {
+			const module = described.get("colab:design");
+			return {
+				id: fixed.id,
+				label: module?.rail.label ?? fixed.label,
+				icon: module ? moduleIcon(module.rail.icon) : fixed.icon,
+				href: module?.rail.path ?? `${place.origin}${fixed.path}`,
+				needsYou: void 0,
+				available: described.has("colab") || hosted("colab")
+			};
+		}
+		const module = described.get(fixed.id);
+		return {
+			id: fixed.id,
+			label: module?.rail.label ?? fixed.label,
+			icon: module ? moduleIcon(module.rail.icon) : fixed.icon,
+			href: module?.rail.path ?? (hosted(fixed.id) ? host.rail.path : `${place.origin}${fixed.path}`),
+			needsYou: module?.needsYou,
+			available: Boolean(module) || hosted(fixed.id) || HOST_SERVED.has(fixed.id)
+		};
+	}), ...[...described.values(), ...host && !described.has(keyOf(host)) ? [host] : []].filter((module) => module.module ? keyOf(module) !== "colab:design" : !RAIL.some((fixed) => fixed.id === module.extension)).sort((a, b) => a.rail.order - b.rail.order).map((module) => ({
+		id: keyOf(module),
+		label: module.rail.label,
+		icon: moduleIcon(module.rail.icon),
+		href: module.rail.path,
+		needsYou: module.module ? void 0 : module.needsYou,
+		available: true
+	}))];
+	const longest = modules.filter((module) => module.available && place.href.startsWith(module.href)).sort((a, b) => b.href.length - a.href.length)[0]?.id;
+	const matched = longest && owner(longest) === active ? longest : active ?? longest;
+	const counts = primaries.map((module) => module.needsYou);
+	const total = answer && counts.every((count) => count !== void 0) ? counts.reduce((sum, count) => sum + count, 0) : void 0;
+	const home = claimedHome(answer);
+	const atHome = home !== void 0 && place.href.split(/[?#]/)[0] === home;
+	return {
+		main: [{
+			id: "home",
+			label: "Home",
+			icon: "house",
+			href: home ?? `${place.origin}/`,
+			count: total ? shellCount(total) : void 0,
+			current: path === "/" && !active || atHome
+		}, ...modules.map((module) => ({
+			id: module.id,
+			label: module.label,
+			icon: module.icon,
+			href: module.href,
+			count: module.needsYou ? shellCount(module.needsYou) : void 0,
+			current: !settings && !atHome && module.id === matched,
+			...module.available ? {} : {
+				disabled: true,
+				note: unavailable
+			}
+		}))],
+		bottom: [{
+			id: "settings",
+			label: "TMT settings",
+			icon: "settings",
+			href: `${place.origin}/settings/`,
+			current: settings
+		}],
+		paired: answer !== void 0
+	};
+}
+var SVG$1 = "http://www.w3.org/2000/svg";
+function icon(document, name) {
+	const svg = document.createElementNS(SVG$1, "svg");
+	svg.setAttribute("class", "tmt-ui-shell-icon");
+	svg.setAttribute("viewBox", "0 0 24 24");
+	svg.setAttribute("aria-hidden", "true");
+	for (const [tag, attributes] of shellIconNodes[name]) {
+		const node = document.createElementNS(SVG$1, tag);
+		for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+		svg.append(node);
+	}
+	return svg;
+}
+function count$1(document, text) {
+	const badge = document.createElement("span");
+	badge.className = "tmt-ui-shell-count";
+	badge.textContent = text;
+	badge.setAttribute("aria-hidden", "true");
+	return badge;
+}
+function attention(document) {
+	const dot = document.createElement("span");
+	dot.className = "tmt-ui-attention-dot";
+	dot.setAttribute("aria-hidden", "true");
+	return dot;
+}
+/**
+* The one selected row a menu shows: the first current entry, where a current child selects
+* itself while its parent is expanded and selects its parent while collapsed.
+*/
+function visibleCurrent(menu) {
+	if (!menu) return void 0;
+	for (const item of [...menu.groups.flatMap((group) => group.items), ...menu.settings ? [menu.settings] : []]) {
+		const child = item.children?.find((entry) => entry.current);
+		if (child) return item.expanded ? child : item;
+		if (item.current) return item;
+	}
+}
+var branchIds = 0;
+var menuIds = 0;
+/** The menu's theme choices, in the order the control shows them. */
+var THEME_CHOICES = [
+	{
+		key: "light",
+		label: "Light"
+	},
+	{
+		key: "system",
+		label: "Auto"
+	},
+	{
+		key: "dark",
+		label: "Dark"
+	}
+];
+/**
+* Render the navigation into `root`, the `.tmt-ui-shell` element that holds `.tmt-ui-shell-content`
+* with the host's `.tmt-ui-shell-bar` (its one header) and `.tmt-ui-shell-main` (#7026). The bar
+* starts with the `tmt · <module>` pill; it opens the whole menu (search, Home, the modules with the
+* current one's pages nested under it, then TMT settings, the theme and this browser's pairing)
+* over the page, which never moves. A phone's menu fills the window. `select` may take over a plain
+* click on an item (an SPA route or Colab's search); it returns true when it handled the click.
+*/
+function mountShell(root, view, select, layerHost) {
+	const document = root.ownerDocument;
+	root.classList.add("tmt-ui-shell");
+	let latest = view;
+	const open = document.createElement("button");
+	open.type = "button";
+	open.className = "tmt-ui-shell-open";
+	open.setAttribute("aria-expanded", "false");
+	const openMark = document.createElement("span");
+	openMark.className = "tmt-ui-shell-open-mark";
+	openMark.setAttribute("aria-hidden", "true");
+	openMark.innerHTML = brandMarkSvg({ size: 24 });
+	const openWord = document.createElement("span");
+	openWord.className = "tmt-ui-shell-open-word";
+	openWord.textContent = "tmt · ";
+	const openModule = document.createElement("span");
+	openModule.className = "tmt-ui-shell-open-module";
+	const openDot = document.createElement("span");
+	openDot.className = "tmt-ui-shell-open-dot";
+	open.append(openMark, openWord, openModule, icon(document, "chevron-down"), openDot);
+	const brand = document.createElement("div");
+	brand.className = "tmt-ui-shell-brand";
+	brand.innerHTML = brandMarkSvg({ size: 28 });
+	const word = document.createElement("span");
+	word.className = "tmt-ui-shell-brand-word";
+	word.textContent = "tmt";
+	const shut = document.createElement("button");
+	shut.type = "button";
+	shut.className = "tmt-ui-shell-close";
+	shut.setAttribute("aria-label", "Close menu");
+	shut.title = "Close menu";
+	shut.append(icon(document, "panel-left-close"));
+	brand.append(word, shut);
+	const rail = document.createElement("nav");
+	rail.className = "tmt-ui-rail";
+	rail.id = `tmt-ui-shell-menu-${++menuIds}`;
+	rail.setAttribute("aria-label", "TMT");
+	open.setAttribute("aria-controls", rail.id);
+	const syncRailScroll = () => rail.toggleAttribute("data-scrolled", rail.scrollTop > 0);
+	rail.addEventListener("scroll", syncRailScroll, { passive: true });
+	const menu = document.createElement("nav");
+	menu.className = "tmt-ui-module-menu";
+	root.prepend(open, rail);
+	const bar = root.querySelector(":scope > .tmt-ui-shell-content > .tmt-ui-shell-bar");
+	const railSearch = document.createElement("div");
+	railSearch.className = "tmt-ui-rail-search-section";
+	const foot = document.createElement("div");
+	foot.className = "tmt-ui-rail-foot";
+	const scope = layerHost?.root;
+	const themeRoot = scope ?? document.documentElement;
+	const themes = document.createElement("div");
+	themes.className = "tmt-ui-rail-theme";
+	themes.setAttribute("role", "group");
+	themes.setAttribute("aria-label", "Theme");
+	const choice = () => {
+		const explicit = themeRoot.getAttribute("data-theme");
+		return explicit === "light" || explicit === "dark" ? explicit : "system";
+	};
+	const themeButtons = THEME_CHOICES.map(({ key, label }) => {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.dataset.choice = key;
+		button.textContent = label;
+		button.onclick = () => {
+			if (scope) applyTheme(key, scope);
+			else setStoredTheme(key, document.documentElement);
+			syncTheme();
+		};
+		return button;
+	});
+	const syncTheme = () => {
+		const current = choice();
+		for (const button of themeButtons) button.setAttribute("aria-pressed", String(button.dataset.choice === current));
+	};
+	themes.append(...themeButtons);
+	syncTheme();
+	const observeTheme = new MutationObserver(syncTheme);
+	observeTheme.observe(themeRoot, {
+		attributes: true,
+		attributeFilter: ["data-theme"]
+	});
+	const pairing = document.createElement("a");
+	pairing.className = "tmt-ui-rail-pairing";
+	const pairingDot = document.createElement("span");
+	pairingDot.className = "tmt-ui-rail-pairing-dot";
+	pairingDot.setAttribute("aria-hidden", "true");
+	const pairingText = document.createElement("span");
+	pairing.append(pairingDot, pairingText);
+	let remote;
+	const remoteHref = () => remote?.href ?? latest.rail.main.find((item) => item.id === "remote")?.href ?? "/remote/";
+	const syncPairing = () => {
+		const paired = latest.rail.paired === true || remote?.kind === "confirmed";
+		pairing.toggleAttribute("data-paired", paired);
+		pairing.href = remoteHref();
+		const live = remote?.kind === "confirmed" ? remote.liveSessions : 0;
+		pairingText.textContent = `${paired ? "Paired" : "Not paired"}${live ? ` · ${live} live ${live === 1 ? "session" : "sessions"}` : ""}`;
+		openDot.hidden = !paired;
+		open.setAttribute("aria-description", paired ? "Paired" : "Not paired");
+	};
+	pairing.onclick = (event) => {
+		if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		setOpen(false);
+		if (select?.("remote", pairing.getAttribute("href"))) event.preventDefault();
+	};
+	const topBar = createShellTopBar(root, bar, open, railSearch, layerHost, (status) => {
+		remote = status;
+		syncPairing();
+	}, () => setOpen(false));
+	bar.after(menu);
+	const reserve = () => {
+		const width = !root.hasAttribute("data-topbar") && bar.querySelector(".tmt-ui-header") ? open.offsetWidth : 0;
+		if (width > 0) root.style.setProperty("--tmt-ui-shell-open-width", `${width}px`);
+		else root.style.removeProperty("--tmt-ui-shell-open-width");
+	};
+	const watchOpen = typeof ResizeObserver === "function" ? new ResizeObserver(reserve) : void 0;
+	watchOpen?.observe(open);
+	const watchBar = new MutationObserver(reserve);
+	watchBar.observe(bar, { childList: true });
+	watchBar.observe(root, {
+		attributes: true,
+		attributeFilter: ["data-topbar"]
+	});
+	reserve();
+	const isOpen = () => root.hasAttribute("data-nav-open");
+	function setOpen(shown) {
+		if (shown === isOpen()) return;
+		root.toggleAttribute("data-nav-open", shown);
+		open.setAttribute("aria-expanded", String(shown));
+		if (!shown) hideTip();
+	}
+	const show = (shown, keyboard) => {
+		const returnFocus = !shown && rail.contains(document.activeElement);
+		setOpen(shown);
+		if (shown) (rail.querySelector("[aria-current=\"page\"]") ?? rail.querySelector("a[href]"))?.focus({ focusVisible: keyboard });
+		else if (returnFocus || keyboard) open.focus({ focusVisible: keyboard });
+	};
+	open.onclick = (event) => show(!isOpen(), event.detail === 0);
+	shut.onclick = (event) => show(false, event.detail === 0);
+	rail.addEventListener("focusout", (event) => {
+		const next = event.relatedTarget;
+		if (!isOpen() || !next || rail.contains(next) || open.contains(next)) return;
+		if (layerHost && !layerHost.root.contains(next)) return;
+		setOpen(false);
+	});
+	const tip = document.createElement("div");
+	tip.className = "tmt-ui-rail-tip";
+	tip.setAttribute("role", "tooltip");
+	tip.popover = "manual";
+	(layerHost?.portal ?? root).append(tip);
+	let release = () => {};
+	let tipAnchor;
+	let pressed;
+	const hideTip = () => {
+		release();
+		tipAnchor = void 0;
+		if (tip.matches(":popover-open")) tip.hidePopover();
+		if (tip.hasAttribute("data-tmt-ds-open")) {
+			tip.hidden = true;
+			tip.removeAttribute("data-tmt-ds-open");
+		}
+	};
+	const showTip = (anchor) => {
+		const text = anchor.dataset.note;
+		if (!text) return hideTip();
+		release();
+		const scope = layerHost?.root;
+		release = claimIconActionTooltip(scope ?? document, hideTip);
+		tipAnchor = anchor;
+		tip.textContent = text;
+		if (scope) {
+			tip.removeAttribute("popover");
+			tip.hidden = false;
+			tip.setAttribute("data-tmt-ds-open", "");
+		} else {
+			if (!tip.hasAttribute("popover")) {
+				tip.hidden = false;
+				tip.popover = "manual";
+			}
+			if (!tip.matches(":popover-open")) tip.showPopover();
+		}
+		const box = anchor.getBoundingClientRect();
+		const bounds = scope?.getBoundingClientRect();
+		const origin = scope ? tip.offsetParent?.getBoundingClientRect() ?? bounds : void 0;
+		const left = bounds ? Math.max(bounds.left, Math.min(box.right, bounds.right - tip.offsetWidth)) : box.right;
+		const top = bounds ? Math.max(bounds.top, Math.min(box.top + (box.height - tip.offsetHeight) / 2, bounds.bottom - tip.offsetHeight)) : box.top + (box.height - tip.offsetHeight) / 2;
+		tip.style.left = `${left - (origin?.left ?? 0)}px`;
+		tip.style.top = `${top - (origin?.top ?? 0)}px`;
+	};
+	const noted = (target) => target instanceof Element ? target.closest("[data-note], .tmt-ui-rail-item, .tmt-ui-rail-search") : null;
+	rail.addEventListener("pointerover", (event) => {
+		const anchor = noted(event.target);
+		if (anchor && anchor !== tipAnchor && anchor !== pressed) showTip(anchor);
+	});
+	rail.addEventListener("pointerout", (event) => {
+		const from = noted(event.target);
+		if (from && from === noted(event.relatedTarget)) return;
+		if (from === pressed) pressed = void 0;
+		if (from && from === tipAnchor) hideTip();
+	});
+	rail.addEventListener("pointerdown", (event) => {
+		pressed = noted(event.target) ?? void 0;
+		hideTip();
+	});
+	rail.addEventListener("focusin", (event) => {
+		const anchor = noted(event.target);
+		if (anchor && anchor === event.target && anchor.matches(":focus-visible")) showTip(anchor);
+	});
+	rail.addEventListener("focusout", (event) => {
+		if (noted(event.target) === tipAnchor) hideTip();
+	});
+	const tipFor = (anchor, text) => {
+		anchor.dataset.note = text;
+	};
+	const close = (event) => {
+		if (layerHost && (!(event.target instanceof Node) || !layerHost.root.contains(event.target))) return;
+		if (event.key !== "Escape" || !isOpen()) return;
+		const inside = rail.contains(document.activeElement) || document.activeElement === open;
+		setOpen(false);
+		if (inside) open.focus();
+	};
+	document.addEventListener("keydown", close);
+	const outside = (event) => {
+		const target = event.target;
+		if (layerHost && !layerHost.root.contains(target)) return;
+		if (rail.contains(target) || open.contains(target)) return;
+		setOpen(false);
+	};
+	document.addEventListener("pointerdown", outside);
+	const link = (className, item, selected) => {
+		const anchor = document.createElement("a");
+		anchor.className = className;
+		anchor.href = item.href;
+		anchor.dataset.id = item.id;
+		if (selected) anchor.setAttribute("aria-current", "page");
+		if ("disabled" in item && item.disabled) anchor.setAttribute("aria-disabled", "true");
+		anchor.onclick = (event) => {
+			if (anchor.getAttribute("aria-disabled") === "true") return event.preventDefault();
+			if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+			setOpen(false);
+			if (select?.(anchor.dataset.id, anchor.getAttribute("href"))) event.preventDefault();
+		};
+		return anchor;
+	};
+	const menuEntry = (className, item, selected, fallbackIcon) => {
+		const anchor = link(className, item, item === selected);
+		if (item.note) anchor.title = item.note;
+		const label = document.createElement("span");
+		label.className = "tmt-ui-module-menu-label";
+		label.textContent = item.label;
+		if (!item.note) label.title = item.label;
+		const mark = item.icon ?? fallbackIcon;
+		if (item.leading) {
+			const slot = document.createElement("span");
+			slot.className = "tmt-ui-shell-icon";
+			slot.style.display = "inline-grid";
+			slot.style.placeItems = "center";
+			slot.setAttribute("aria-hidden", "true");
+			slot.append(item.leading.node.cloneNode(true));
+			anchor.append(slot);
+		} else if (mark) anchor.append(icon(document, mark));
+		anchor.append(label);
+		if (item.emphasis === "unread") {
+			anchor.dataset.emphasis = "unread";
+			const spoken = document.createElement("span");
+			spoken.className = "tmt-ui-visually-hidden";
+			spoken.textContent = " unread";
+			anchor.append(spoken);
+		}
+		const badges = item.badges?.slice(0, 2).map((badge) => Array.from(badge).slice(0, 24).join("")) ?? [];
+		const shown = badges.length ? [] : entryCounts(item);
+		const total = shown.find((value) => !value.needsYou);
+		const waiting = shown.find((value) => value.needsYou);
+		if (badges.length || shown.length || item.actions?.length) {
+			const counts = document.createElement("span");
+			counts.className = "tmt-ui-shell-counts";
+			for (const badge of badges) counts.append(count$1(document, badge));
+			if (waiting) counts.append(attention(document));
+			if (total) counts.append(count$1(document, total.text));
+			anchor.append(counts);
+		}
+		if (item.leading || badges.length || shown.length) {
+			const summary = badges.length ? badges.join(", ") : [total && `${item.total ?? total.text} total`, waiting && `${waiting.text} need you`].filter(Boolean).join(", ");
+			const details = [
+				item.leading?.label,
+				summary,
+				item.note
+			].filter(Boolean).join(" · ");
+			anchor.setAttribute("aria-label", `${item.label}${item.emphasis === "unread" ? " unread" : ""} · ${details}`);
+			anchor.title = details;
+			tipFor(anchor, `${item.label} · ${anchor.title}`);
+		}
+		return anchor;
+	};
+	const command = (className, action, activate, mark) => {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = className;
+		button.title = action.disabledReason ?? action.label;
+		button.disabled = action.disabledReason !== void 0;
+		if (mark) {
+			button.setAttribute("aria-label", action.label);
+			button.append(icon(document, mark));
+			tipFor(button, action.label);
+		} else button.textContent = action.label;
+		const turn = keyTurn("task");
+		const recordKey = (event) => {
+			if (event.key === "Enter" && event.type === "keydown" || event.key === " " && event.type === "keyup") turn.record(event);
+		};
+		button.addEventListener("keydown", recordKey);
+		button.addEventListener("keyup", recordKey);
+		button.onclick = (event) => {
+			const admitted = turn.admit(event);
+			if (event.defaultPrevented || !admitted || button.disabled) return;
+			setOpen(false);
+			activate();
+		};
+		return button;
+	};
+	const announcement = document.createElement("div");
+	announcement.className = "tmt-ui-visually-hidden";
+	announcement.setAttribute("role", "status");
+	announcement.setAttribute("aria-live", "polite");
+	announcement.setAttribute("aria-atomic", "true");
+	let menuInteractions = [];
+	const interactions = (current) => {
+		const controls = createShellMenuInteractions(current, (name) => icon(document, name), (action) => {
+			setOpen(false);
+			action.onActivate();
+		}, (message) => {
+			announcement.textContent = message;
+		});
+		menuInteractions.push(controls);
+		return controls;
+	};
+	const disclose = (row, anchor, item, index, selected) => {
+		const live = () => latest.menu?.groups[index]?.items.find((entry) => entry.id === item.id);
+		const expanded = item.expanded === true;
+		row.classList.add("tmt-ui-rail-menu-row");
+		row.dataset.menuItem = item.id;
+		row.dataset.disclosure = expanded ? "open" : "closed";
+		anchor.dataset.railPart = "link";
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = "tmt-ui-rail-group-action tmt-ui-rail-disclosure";
+		button.dataset.railPart = "disclosure";
+		button.setAttribute("aria-expanded", String(expanded));
+		button.setAttribute("aria-label", `${expanded ? "Hide" : "Show"} ${item.label}`);
+		button.append(icon(document, "chevron-right"));
+		button.onclick = () => live()?.toggle?.();
+		row.append(button);
+		if (!expanded) return;
+		const children = document.createElement("ul");
+		children.className = "tmt-ui-rail-sub-children";
+		children.id = `tmt-ui-rail-children-${++branchIds}`;
+		children.setAttribute("aria-label", item.label);
+		button.setAttribute("aria-controls", children.id);
+		for (const child of item.children) {
+			const childRow = document.createElement("li");
+			const link = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", child, selected);
+			childRow.classList.add("tmt-ui-rail-menu-row");
+			childRow.dataset.menuItem = child.id;
+			childRow.dataset.menuGroup = String(index);
+			link.dataset.railPart = "link";
+			childRow.append(link);
+			if (child.actions?.length) interactions(() => {
+				const branch = live()?.children;
+				return branch ? { items: [...branch] } : void 0;
+			}).decorate(childRow, link, child);
+			children.append(childRow);
+		}
+		row.append(children);
+	};
+	const walk = (list) => list.addEventListener("keydown", (event) => {
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		const row = event.target.closest("li");
+		const link = row?.querySelector(":scope > a");
+		if (!row || !link) return;
+		const disclosure = row.querySelector(":scope > .tmt-ui-rail-disclosure");
+		const open = disclosure?.getAttribute("aria-expanded") === "true";
+		const branch = row.parentElement?.classList.contains("tmt-ui-rail-sub-children") ? row.parentElement.parentElement?.querySelector(":scope > a") : void 0;
+		let next;
+		if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+			const links = [...list.querySelectorAll("a.tmt-ui-rail-sub-item")];
+			next = links[links.indexOf(link) + (event.key === "ArrowUp" ? -1 : 1)];
+			event.preventDefault();
+		} else if (event.key === "ArrowRight" && disclosure) {
+			event.preventDefault();
+			if (open) next = row.querySelector(":scope > ul a");
+			else disclosure.click();
+		} else if (event.key === "ArrowLeft" && (open || branch)) {
+			event.preventDefault();
+			if (open) disclosure.click();
+			else next = branch;
+		}
+		next?.focus();
+	});
+	const nested = (menuView, selected) => {
+		if (menuView.placeholder) return blankMenu(menuView.placeholder);
+		const list = document.createElement("ul");
+		list.className = "tmt-ui-rail-sub";
+		list.setAttribute("aria-label", menuView.title);
+		walk(list);
+		menuView.groups.forEach((group, index) => {
+			const controls = group.reorder || group.items.some((item) => item.actions?.length) ? interactions(() => latest.menu?.groups[index]) : void 0;
+			let entries = list;
+			if (group.label || group.action) {
+				const section = document.createElement("li");
+				const heading = document.createElement("div");
+				heading.className = "tmt-ui-rail-sub-group";
+				const label = document.createElement("span");
+				label.textContent = group.label ?? "";
+				label.title = group.label ?? "";
+				heading.append(label);
+				if (group.action) heading.append(command(`tmt-ui-rail-group-action${group.action.icon ? "" : " tmt-ui-rail-group-text-action"}`, group.action, () => latest.menu?.groups[index]?.action?.onActivate(), group.action.icon));
+				entries = document.createElement("ul");
+				entries.className = "tmt-ui-rail-sub-items";
+				if (group.label) entries.setAttribute("aria-label", group.label);
+				section.append(heading, entries);
+				list.append(section);
+			}
+			if (group.alert) {
+				const row = document.createElement("li");
+				row.className = "tmt-ui-rail-alert";
+				row.setAttribute("role", "alert");
+				const message = document.createElement("span");
+				message.textContent = group.alert.message;
+				row.append(message, command("tmt-ui-rail-group-action", group.alert.retry, () => latest.menu?.groups[index]?.alert?.retry.onActivate()));
+				entries.append(row);
+			}
+			for (const item of group.items) {
+				const row = document.createElement("li");
+				const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", item, selected, group.fallbackIcon);
+				row.dataset.menuGroup = String(index);
+				row.append(anchor);
+				if (item.actions?.length || group.reorder) controls?.decorate(row, anchor, item);
+				if (item.children?.length) disclose(row, anchor, item, index, selected);
+				entries.append(row);
+			}
+			if (group.add) {
+				const row = document.createElement("li");
+				const add = command("tmt-ui-rail-sub-item tmt-ui-rail-add", group.add, () => latest.menu?.groups[index]?.add?.onActivate());
+				add.prepend(icon(document, "plus"));
+				row.append(add);
+				entries.append(row);
+			}
+		});
+		if (menuView.settings) {
+			const row = document.createElement("li");
+			row.className = "tmt-ui-rail-settings";
+			const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", menuView.settings, selected);
+			row.dataset.menuGroup = "settings";
+			row.append(anchor);
+			if (menuView.settings.actions?.length) interactions(() => latest.menu?.settings ? { items: [latest.menu.settings] } : void 0).decorate(row, anchor, menuView.settings);
+			list.append(row);
+		}
+		return list;
+	};
+	const railList = (items, current, selected, extra, pages) => {
+		const list = document.createElement("ul");
+		list.className = extra ? `tmt-ui-rail-items ${extra}` : "tmt-ui-rail-items";
+		for (const item of items) {
+			const anchor = link("tmt-ui-rail-item", item, item === current && !selected);
+			if (item === current) anchor.dataset.moduleCurrent = "";
+			const badge = item.count?.needsYou && item.count.text !== "0" ? item.count : void 0;
+			if (badge) anchor.setAttribute("aria-label", `${item.label}, ${badge.text}${badge.text === "1" ? " needs you" : " need you"}`);
+			anchor.title = item.note ?? item.label;
+			if (item.note && !badge) tipFor(anchor, `${item.label}: ${item.note}`);
+			const label = document.createElement("span");
+			label.className = "tmt-ui-rail-label";
+			label.textContent = item.label;
+			anchor.append(icon(document, item.icon), label);
+			if (badge) {
+				anchor.append(attention(document));
+				tipFor(anchor, `${item.label}, ${badge.text} need you${item.note ? `: ${item.note}` : ""}`);
+			}
+			const row = document.createElement("li");
+			row.append(anchor);
+			if (item === current && pages && item.id !== "home") row.append(nested(pages, selected));
+			list.append(row);
+		}
+		return list;
+	};
+	let shown = "";
+	const render = (next) => {
+		latest = next;
+		const here = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
+		openModule.textContent = here?.label ?? "Home";
+		syncPairing();
+		const key = JSON.stringify([next, next.menu?.groups.map((group) => Boolean(group.reorder))], (_key, value) => value instanceof Element ? value.outerHTML : value instanceof Node ? value.textContent : value);
+		if (key === shown) return;
+		shown = key;
+		const focused = rail.contains(document.activeElement) ? document.activeElement : void 0;
+		const owner = focused?.closest("[data-menu-item]");
+		const focus = owner ? {
+			id: owner.dataset.menuItem,
+			group: owner.dataset.menuGroup,
+			part: focused?.dataset.railPart
+		} : void 0;
+		const previous = menuInteractions;
+		menuInteractions = [];
+		const current = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
+		const selected = current ? visibleCurrent(next.menu) : void 0;
+		const lists = [railList(next.rail.main, current, selected, void 0, next.menu), railList(next.rail.bottom, current, selected, "tmt-ui-rail-bottom", next.menu)];
+		const live = [...rail.querySelectorAll(":scope > ul.tmt-ui-rail-items, :scope > * > ul.tmt-ui-rail-items")];
+		const pairs = lists.flatMap((list, index) => {
+			const shown = live[index];
+			return shown ? [[shown, list]] : [];
+		});
+		if (live.length === lists.length && pairs.length === lists.length && pairs.every(([shown, list]) => sameShape(shown, list))) {
+			for (const [shown, list] of pairs) patchShape(shown, list);
+			for (const controls of menuInteractions) controls.dispose();
+			menuInteractions = previous;
+			root.dataset.menu = next.menu ? "shown" : "none";
+			if (tipAnchor?.isConnected) showTip(tipAnchor);
+			return;
+		}
+		for (const controls of previous) controls.dispose();
+		hideTip();
+		const railTop = rail.scrollTop;
+		foot.replaceChildren(lists[1], themes, pairing);
+		rail.replaceChildren(brand, railSearch, lists[0], foot);
+		rail.scrollTop = railTop;
+		syncRailScroll();
+		root.dataset.menu = next.menu ? "shown" : "none";
+		menu.replaceChildren();
+		if (next.menu?.groups.some((group) => group.reorder)) {
+			if (!announcement.isConnected) root.append(announcement);
+		} else announcement.remove();
+		if (focus) {
+			const restored = [...rail.querySelectorAll("[data-rail-part]")].find((element) => {
+				const row = element.closest("[data-menu-item]");
+				return row !== null && row.dataset.menuItem === focus.id && row.dataset.menuGroup === focus.group && element.dataset.railPart === focus.part;
+			});
+			if (restored && restored.getClientRects().length) {
+				restored.focus({ preventScroll: true });
+				restored.scrollIntoView({ block: "nearest" });
+			}
+		}
+	};
+	render(view);
+	/** The menu list measured last: an update that keeps it drew the same rows. */
+	let measured;
+	return {
+		setCommonControls: topBar.setCommonControls,
+		topBarReady: topBar.topBarReady,
+		setTopBar: topBar.setTopBar,
+		clearTopBar: topBar.clear,
+		update: render,
+		menuGeometry() {
+			const list = rail.querySelector("ul.tmt-ui-rail-sub:not([data-placeholder])");
+			if (!list?.getClientRects().length || list === measured) return void 0;
+			measured = list;
+			return geometryOf(list);
+		},
+		dispose() {
+			for (const controls of menuInteractions) controls.dispose();
+			menuInteractions = [];
+			announcement.remove();
+			topBar.dispose();
+			watchOpen?.disconnect();
+			watchBar.disconnect();
+			root.style.removeProperty("--tmt-ui-shell-open-width");
+			document.removeEventListener("keydown", close);
+			document.removeEventListener("pointerdown", outside);
+			observeTheme.disconnect();
+			setOpen(false);
+			hideTip();
+			open.remove();
+			tip.remove();
+			rail.removeEventListener("scroll", syncRailScroll);
+			rail.remove();
+			menu.remove();
+		}
+	};
+}
+var units = (pixels) => Math.round(pixels * 64);
+var tall = (element) => units(element.getBoundingClientRect().height);
+/** The drawn menu `list` as `blankMenu` draws it back: its sections, each row's own height (above
+* any children) and depth, and the settings row. Heading-less groups draw their rows straight into
+* the list, so a run of them is one group here; it draws the same. */
+function geometryOf(list) {
+	const rows = (items) => [...items].flatMap((row) => {
+		const children = row.querySelector(":scope > .tmt-ui-rail-sub-children");
+		if (!children) return [{
+			height: tall(row),
+			depth: 0
+		}];
+		return [{
+			height: units(children.getBoundingClientRect().top - parseFloat(getComputedStyle(children).marginTop) - row.getBoundingClientRect().top),
+			depth: 0
+		}, ...[...children.children].map((child) => ({
+			height: tall(child),
+			depth: 1
+		}))];
+	});
+	const groups = [];
+	let settings = null;
+	let loose;
+	for (const item of list.children) {
+		const heading = item.querySelector(":scope > .tmt-ui-rail-sub-group");
+		const entries = item.querySelector(":scope > .tmt-ui-rail-sub-items");
+		if (item.classList.contains("tmt-ui-rail-settings")) settings = tall(item);
+		else if (heading && entries) {
+			loose = void 0;
+			groups.push({
+				head: tall(heading),
+				rows: rows(entries.children)
+			});
+		} else {
+			if (!loose) groups.push(loose = {
+				head: null,
+				rows: []
+			});
+			loose.rows.push(...rows([item]));
+		}
+	}
+	return {
+		groups,
+		settings
+	};
+}
+/** A block exactly `height` layout units tall, padding and border included. */
+function sized(tag, height, className) {
+	const block = document.createElement(tag);
+	if (className) block.className = className;
+	block.style.boxSizing = "border-box";
+	block.style.minHeight = "0";
+	block.style.height = `${height / 64}px`;
+	return block;
+}
+/** Blank, inert rows of exactly `geometry`, in the real tree's lists so its gaps are the same. */
+function blankMenu(geometry) {
+	const list = document.createElement("ul");
+	list.className = "tmt-ui-rail-sub";
+	list.dataset.placeholder = "";
+	list.setAttribute("aria-hidden", "true");
+	list.inert = true;
+	for (const group of geometry.groups) {
+		let entries = list;
+		if (group.head !== null) {
+			const section = document.createElement("li");
+			entries = document.createElement("ul");
+			entries.className = "tmt-ui-rail-sub-items";
+			section.append(sized("div", group.head, "tmt-ui-rail-sub-group"), entries);
+			list.append(section);
+		}
+		const branches = [];
+		for (const { height, depth } of group.rows) if (depth === 1 && branches.length) branches.at(-1).children.push(height);
+		else branches.push({
+			height,
+			children: []
+		});
+		for (const { height, children } of branches) {
+			if (!children.length) {
+				entries.append(sized("li", height));
+				continue;
+			}
+			const row = document.createElement("li");
+			const nested = document.createElement("ul");
+			nested.className = "tmt-ui-rail-sub-children";
+			nested.append(...children.map((child) => sized("li", child)));
+			row.append(sized("div", height), nested);
+			entries.append(row);
+		}
+	}
+	if (geometry.settings !== null) list.append(sized("li", geometry.settings, "tmt-ui-rail-settings"));
+	return list;
+}
+/** What an update may change on a kept rail node; anything else is a different rail. */
+var PATCHED = /* @__PURE__ */ new Set([
+	"aria-current",
+	"aria-label",
+	"aria-disabled",
+	"data-module-current",
+	"data-note",
+	"data-emphasis",
+	"href",
+	"title"
+]);
+/** Build-local names: a kept node keeps its own, which its partner already points at. */
+var LOCAL = /* @__PURE__ */ new Set(["id", "aria-controls"]);
+var ownAttributes = (element) => element.getAttributeNames().filter((name) => !PATCHED.has(name) && !LOCAL.has(name)).map((name) => `${name}=${element.getAttribute(name)}`).join("\n");
+/** Whether `next` has the live node's elements, in order, with the same fixed attributes. */
+function sameShape(live, next) {
+	if (live.nodeType !== next.nodeType || live.childNodes.length !== next.childNodes.length) return false;
+	if (live instanceof Element && next instanceof Element) {
+		if (live.localName !== next.localName || ownAttributes(live) !== ownAttributes(next)) return false;
+	}
+	return [...live.childNodes].every((child, index) => sameShape(child, next.childNodes[index]));
+}
+/** Brings a same-shape live node to `next`: its changeable attributes and its text. */
+function patchShape(live, next) {
+	if (live instanceof Element && next instanceof Element) for (const name of PATCHED) {
+		const value = next.getAttribute(name);
+		if (value === null) live.removeAttribute(name);
+		else if (live.getAttribute(name) !== value) live.setAttribute(name, value);
+	}
+	else if (live.nodeValue !== next.nodeValue) live.nodeValue = next.nodeValue;
+	live.childNodes.forEach((child, index) => patchShape(child, next.childNodes[index]));
+}
+//#endregion
+//#region src/remote-shell.ts
+/** Remote's routes inside the one TMT web app (design/browser-ui `shell-host.ts`). */
+/** Routes supply plain title segments; the shared leaf owns layout and phone truncation. */
+function setRouteTitle(slot, title, ancestors = [], documentTitle = title, chips = []) {
+	if (!slot.topBarReady()) return;
+	slot.setTitle(documentTitle);
+	const target = slot.setTopBar().title;
+	const label = [...ancestors, title].join(" / ");
+	if (target.querySelector("h1")?.getAttribute("aria-label") === label && (target.querySelector(".tmt-ui-topbar-title-chips")?.textContent ?? "") === chips.join("")) return;
+	if (target.querySelector("h1")?.getAttribute("aria-label") !== label) {
+		const heading = document.createElement("h1");
+		heading.setAttribute("aria-label", label);
+		heading.tabIndex = -1;
+		if (ancestors.length) {
+			const prefix = document.createElement("span");
+			prefix.className = "tmt-ui-topbar-title-prefix";
+			prefix.textContent = `${ancestors.join(" / ")} / `;
+			heading.append(prefix);
+		}
+		const current = document.createElement("span");
+		current.className = "tmt-ui-topbar-title-current";
+		current.textContent = title;
+		heading.append(current);
+		target.replaceChildren(heading);
+	}
+	const group = document.createElement("span");
+	group.className = "tmt-ui-topbar-title-chips";
+	for (const text of chips) {
+		const chip = document.createElement("span");
+		chip.className = "tmt-ui-chip";
+		const label = document.createElement("span");
+		label.className = "tmt-ui-chip-label";
+		label.textContent = text;
+		chip.append(label);
+		group.append(chip);
+	}
+	target.querySelector(".tmt-ui-topbar-title-chips")?.remove();
+	if (chips.length) target.append(group);
+}
+var current;
+/** The mounted route's part of the one shell, or undefined outside the app (unit tests). */
+function remoteShell() {
+	return current;
+}
+/** Give Remote's page code the mounted route's slot and lifetime; `undefined` when it unmounts. */
+function hostRemote(slot, signal, observedSession, holdNavigation, connection) {
+	current = slot && signal && {
+		setMenu: (menu, select) => slot.setMenu(menu, select),
+		navigate: (href, options) => slot.navigate(href, options),
+		setTitle: (title, ancestors, documentTitle, chips) => setRouteTitle(slot, title, ancestors, documentTitle, chips),
+		describe: (address) => slot.describe(address),
+		described: (listener) => slot.described(listener),
+		observedSession: (session) => {
+			if (!signal.aborted) observedSession?.(session);
+		},
+		session: connection ? () => connection.get(signal) : void 0,
+		forgetSession: connection ? (session) => connection.forget(session) : void 0,
+		holdNavigation: (reason) => {
+			if (!signal.aborted) holdNavigation?.(reason);
+		},
+		signal
+	};
+}
+/** A shared list row (`tmt-ui-list*`): mark, linked title, then its detail as metadata. */
+function row$1(href, mark, title, detail) {
+	const item = document.createElement("li");
+	item.className = "tmt-ui-list-row";
+	item.dataset.leading = "";
+	const sign = document.createElement("div");
+	sign.className = "tmt-ui-list-leading";
+	sign.setAttribute("aria-hidden", "true");
+	sign.textContent = mark;
+	if (mark === "◆") sign.dataset.tone = "waiting";
+	const name = document.createElement("div");
+	name.className = "tmt-ui-list-title";
+	const link = document.createElement("a");
+	link.href = href;
+	link.textContent = title;
+	name.append(link);
+	const meta = document.createElement("div");
+	meta.className = "tmt-ui-list-meta";
+	const more = document.createElement("div");
+	more.className = "tmt-ui-list-updated";
+	more.textContent = detail;
+	meta.append(more);
+	item.append(sign, name, meta);
+	return item;
+}
+/** One Needs-you row per module with a count and a waiting pairing offer; no per-item list until
+* modules publish items. Recent pages are the modules' described home cards. `open` turns a
+* module's described path into where this app opens it. */
+function homePage(shell, open) {
+	const needs = document.getElementById("home-needs");
+	const note = document.getElementById("home-needs-note");
+	const recent = document.getElementById("home-recent");
+	const recentBlock = document.getElementById("home-recent-block");
+	if (!needs || !note || !recent || !recentBlock) return;
+	const offer = fetch("/sdk/pair-offer", { cache: "no-store" }).then((response) => response.status === 200).catch(() => false);
+	shell.described(async (answer) => {
+		const claimed = claimedHome(answer);
+		if (claimed) return shell.navigate(open(claimed), { replace: true });
+		const rows = [];
+		for (const module of answer?.modules ?? []) if (module.needsYou) rows.push(row$1(open(module.rail.path), "◆", `${module.needsYou} in ${module.rail.label}`, "Needs you"));
+		if (await offer) rows.push(row$1(new URL("/remote/pair", location.href).href, "◆", "A device is waiting to pair", "Remote · confirm the four words in the terminal"));
+		needs.replaceChildren(...rows);
+		if (answer) note.textContent = rows.length ? "" : "Nothing needs you.";
+		else {
+			const pair = Object.assign(document.createElement("a"), {
+				href: "/remote/",
+				textContent: "Pair this browser"
+			});
+			note.replaceChildren(pair, " in Remote to see what needs you.");
+		}
+		note.hidden = !note.textContent;
+		const cards = (answer?.modules ?? []).flatMap((module) => (module.home ?? []).map((card) => row$1(open(card.path), "▤", card.title, module.rail.label)));
+		recent.replaceChildren(...cards);
+		recentBlock.hidden = cards.length === 0;
+	});
+}
+//#endregion
+//#region src/remote-menu.ts
+function remoteMenu(actions, shell = remoteShell()) {
+	if (!shell) return () => {};
+	const href = (view) => new URL(remotePath(view), location.href).href;
+	let projection;
+	function paint() {
+		const view = projection?.current.connection;
+		const showing = remoteItem(location.pathname)?.id;
+		const item = (id) => {
+			return {
+				id,
+				label: REMOTE_ITEMS.find((candidate) => candidate.id === id).label,
+				href: href(id),
+				current: showing === id
+			};
+		};
+		const recovery = view?.action;
+		shell.setMenu({
+			title: "Remote",
+			groups: [{ items: [{
+				...item("remotes"),
+				current: [
+					"remotes",
+					"create",
+					"join"
+				].includes(showing ?? ""),
+				total: projection?.rows.length
+			}] }, {
+				label: "This machine",
+				items: [item("members"), item("my-devices")],
+				action: recovery ? {
+					icon: "link",
+					label: recovery,
+					onActivate: () => actions.recover(recovery)
+				} : void 0
+			}],
+			settings: {
+				...item("settings"),
+				label: "Remote settings",
+				current: showing === "settings" || showing === "service"
+			}
+		});
+	}
+	paint();
+	window.addEventListener("popstate", paint, { signal: shell.signal });
+	const refresh = () => {
+		paint();
+		actions.refresh();
+	};
+	const entered = (event) => {
+		const menu = event.target?.closest?.(".tmt-ui-module-menu, .tmt-ui-rail-sub");
+		if (menu && !menu.contains(event.relatedTarget)) refresh();
+	};
+	document.addEventListener("pointerover", entered, { signal: shell.signal });
+	document.addEventListener("focusin", entered, { signal: shell.signal });
+	return (next) => {
+		projection = next;
+		if (next.current.connection.word === "connected" && next.address) shell.describe(next.address);
+		paint();
+	};
+}
+//#endregion
 //#region ../../../../design/browser-ui/src/overlay.ts
 /** Modified, repeated and composing keys cannot dismiss an actionable layer. */
 function admitsOverlayEscape(event) {
@@ -4373,1833 +5707,6 @@ function mountBrowserMenu(container, initial) {
 			root.remove();
 			rows.clear();
 		}
-	};
-}
-//#endregion
-//#region ../../../../design/browser-ui/src/theme.ts
-/**
-* The per-browser colour theme (#3937). The tokens answer to `data-theme` on the root: `light` and
-* `dark` pin a theme, and no attribute follows the device (`prefers-color-scheme`). The choice is
-* stored in this browser only; storage that is blocked or full never breaks the page, which then
-* follows the device.
-*/
-var THEMES = [
-	"system",
-	"light",
-	"dark"
-];
-var themeStorageKey = "tmt-ui-theme";
-function browserStore() {
-	try {
-		return globalThis.localStorage;
-	} catch {
-		return;
-	}
-}
-/** The stored choice; `system` when none is stored, storage is blocked or the value is unknown. */
-function storedTheme(store = browserStore()) {
-	try {
-		const value = store?.getItem(themeStorageKey);
-		return THEMES.find((theme) => theme === value) ?? "system";
-	} catch {
-		return "system";
-	}
-}
-/** Set the root's theme for a choice: `system` leaves the tokens to the device. */
-function applyTheme(choice, root = document.documentElement) {
-	if (choice === "system") root.removeAttribute("data-theme");
-	else root.setAttribute("data-theme", choice);
-}
-/** Apply the stored choice; call once when the app starts, before the first paint of a page. */
-function applyStoredTheme(root, store) {
-	applyTheme(storedTheme(store), root);
-}
-/** Store a choice for this browser and apply it now. `system` clears the stored choice. */
-function setStoredTheme(choice, root, store = browserStore()) {
-	try {
-		if (choice === "system") store?.removeItem(themeStorageKey);
-		else store?.setItem(themeStorageKey, choice);
-	} catch {}
-	applyTheme(choice, root);
-}
-//#endregion
-//#region ../../../../design/browser-ui/src/scoped-modal.ts
-var states = /* @__PURE__ */ new WeakMap();
-function apply(scope, state) {
-	for (const [node, inert] of state.originalInert) if (inert === null) node.removeAttribute("inert");
-	else node.setAttribute("inert", inert);
-	state.originalInert.clear();
-	const dialog = state.stack.at(-1);
-	if (!dialog) return;
-	for (let child = dialog; child && child !== scope;) {
-		const parent = child.parentElement;
-		if (!parent) break;
-		for (const sibling of parent.children) {
-			if (sibling === child) continue;
-			if (sibling === child.previousElementSibling && (sibling.matches("[data-tmt-ds-scrim]") || sibling.querySelector("[data-tmt-ds-scrim]"))) continue;
-			if (!state.originalInert.has(sibling)) state.originalInert.set(sibling, sibling.getAttribute("inert"));
-			sibling.setAttribute("inert", "");
-		}
-		child = parent;
-	}
-}
-/** The returned cleanup restores the prior state and can safely be called more than once. */
-function enterScopedModal(scope, dialog) {
-	if (!scope.contains(dialog)) throw new Error("Scoped modal must belong to its scope");
-	let state = states.get(scope);
-	if (!state) {
-		state = {
-			stack: [],
-			originalInert: /* @__PURE__ */ new Map(),
-			overflow: scope.style.getPropertyValue("overflow"),
-			overflowPriority: scope.style.getPropertyPriority("overflow")
-		};
-		states.set(scope, state);
-		scope.style.setProperty("overflow", "hidden");
-	}
-	const owner = state;
-	owner.stack.push(dialog);
-	apply(scope, owner);
-	let active = true;
-	return () => {
-		if (!active) return;
-		active = false;
-		const index = owner.stack.lastIndexOf(dialog);
-		if (index >= 0) owner.stack.splice(index, 1);
-		apply(scope, owner);
-		if (!owner.stack.length) {
-			if (owner.overflow) scope.style.setProperty("overflow", owner.overflow, owner.overflowPriority);
-			else scope.style.removeProperty("overflow");
-			states.delete(scope);
-		}
-	};
-}
-/** Keep Tab inside the active modal only while keyboard focus is already in its scope. */
-function trapScopedTab(event, dialog) {
-	if (event.key !== "Tab" || event.defaultPrevented) return;
-	const scope = dialog.closest("[data-tmt-ds-scope]");
-	if (scope && states.get(scope)?.stack.at(-1) !== dialog) return;
-	const nodes = [...dialog.querySelectorAll("a[href], button, input, select, textarea, [tabindex]:not([tabindex=\"-1\"])")].filter((node) => node.tabIndex >= 0 && !node.matches(":disabled") && !node.closest("[inert]") && node.getClientRects().length > 0 && node.ownerDocument.defaultView?.getComputedStyle(node).visibility !== "hidden");
-	if (!nodes.length) {
-		event.preventDefault();
-		dialog.focus();
-		return;
-	}
-	const active = dialog.ownerDocument.activeElement;
-	const first = nodes[0];
-	const last = nodes[nodes.length - 1];
-	const index = nodes.findIndex((node) => node === active);
-	if (event.shiftKey && index <= 0) {
-		event.preventDefault();
-		last.focus();
-	} else if (!event.shiftKey && (index < 0 || index === nodes.length - 1)) {
-		event.preventDefault();
-		first.focus();
-	}
-}
-//#endregion
-//#region ../../../../design/browser-ui/src/topbar.ts
-/** Internal renderer shared by native and React shells. */
-function createShellTopBar(root, bar, navigation, railSearch, layerHost, goTo) {
-	const document = root.ownerDocument;
-	const view = document.defaultView;
-	let options;
-	let disposed = false;
-	let active;
-	const validate = (next) => {
-		const remote = next.remote;
-		if (remote.kind === "confirmed" && (!Number.isSafeInteger(remote.liveSessions) || remote.liveSessions < 0)) throw new Error("Remote live-session count must be a non-negative integer");
-	};
-	const clear = () => {
-		active?.dispose();
-		active = void 0;
-	};
-	const shortcutKeys = () => /Mac|iPhone|iPad|iPod/.test(view.navigator.platform);
-	let openFromRail = (opener) => void options?.openSearch(opener);
-	const sidebarSearch = railSearch && document.createElement("button");
-	if (railSearch && sidebarSearch) {
-		const command = shortcutKeys();
-		sidebarSearch.type = "button";
-		sidebarSearch.className = "tmt-ui-rail-search";
-		sidebarSearch.setAttribute("aria-label", "Search TMT");
-		sidebarSearch.setAttribute("aria-haspopup", "dialog");
-		sidebarSearch.setAttribute("aria-keyshortcuts", command ? "Meta+K" : "Control+K");
-		const sidebarLabel = document.createElement("span");
-		sidebarLabel.className = "tmt-ui-rail-label";
-		sidebarLabel.textContent = "Search";
-		const sidebarHint = document.createElement("kbd");
-		sidebarHint.textContent = command ? "⌘K" : "Ctrl K";
-		sidebarSearch.append(createIcon("search", document), sidebarLabel, sidebarHint);
-		sidebarSearch.onclick = (event) => {
-			if (event.isTrusted) openFromRail(sidebarSearch);
-		};
-	}
-	function mount() {
-		const header = document.createElement("header");
-		header.className = "tmt-ui-topbar";
-		header.setAttribute("aria-label", "TMT");
-		const left = document.createElement("div");
-		left.className = "tmt-ui-topbar-navigation";
-		left.append(navigation);
-		const title = document.createElement("div");
-		title.className = "tmt-ui-topbar-title";
-		const right = document.createElement("div");
-		right.className = "tmt-ui-topbar-controls";
-		const statusSlot = document.createElement("div");
-		statusSlot.className = "tmt-ui-topbar-status";
-		const actions = document.createElement("div");
-		actions.className = "tmt-ui-topbar-actions";
-		const common = document.createElement("div");
-		common.className = "tmt-ui-topbar-common";
-		common.setAttribute("role", "group");
-		common.setAttribute("aria-label", "TMT controls");
-		const theme = document.createElement("span");
-		const search = document.createElement("button");
-		search.type = "button";
-		search.className = `${browserUiClasses.action} ${browserUiClasses.iconActionControl} tmt-ui-topbar-search`;
-		search.dataset.variant = "text";
-		search.setAttribute("aria-label", "Search TMT");
-		search.setAttribute("aria-haspopup", "dialog");
-		const command = shortcutKeys();
-		search.setAttribute("aria-keyshortcuts", command ? "Meta+K" : "Control+K");
-		const searchMark = document.createElement("span");
-		searchMark.className = browserUiClasses.iconActionIcon;
-		searchMark.setAttribute("aria-hidden", "true");
-		const hint = document.createElement("kbd");
-		hint.textContent = command ? "⌘K" : "Ctrl K";
-		searchMark.append(createIcon("search", document), hint);
-		search.append(searchMark);
-		const remote = document.createElement("button");
-		remote.type = "button";
-		remote.setAttribute("aria-haspopup", "dialog");
-		remote.className = `${browserUiClasses.action} ${browserUiClasses.iconActionControl} tmt-ui-topbar-remote`;
-		remote.dataset.variant = "text";
-		const remoteMark = document.createElement("span");
-		remoteMark.className = browserUiClasses.iconActionIcon;
-		remoteMark.setAttribute("aria-hidden", "true");
-		remoteMark.append(createIcon("monitor-smartphone", document));
-		const badge = document.createElement("span");
-		badge.className = browserUiClasses.count;
-		badge.setAttribute("aria-hidden", "true");
-		remote.append(remoteMark, badge);
-		const help = (control, label) => {
-			const wrapper = document.createElement("span");
-			wrapper.className = browserUiClasses.iconAction;
-			const tooltip = document.createElement("span");
-			tooltip.className = browserUiClasses.iconActionTooltip;
-			tooltip.setAttribute("popover", "manual");
-			tooltip.setAttribute("aria-hidden", "true");
-			const text = document.createElement("span");
-			text.className = browserUiClasses.iconActionTooltipLabel;
-			text.textContent = label;
-			tooltip.append(text);
-			wrapper.append(control, tooltip);
-			return {
-				wrapper,
-				text,
-				binding: bindIconActionTooltip(wrapper, control, tooltip)
-			};
-		};
-		const searchHelp = help(search, "Search TMT");
-		const remoteHelp = help(remote, "Remote: session count unconfirmed");
-		left.append(searchHelp.wrapper, title);
-		common.append(...goTo ? [goTo] : [], theme, remoteHelp.wrapper);
-		right.append(statusSlot, common, actions);
-		header.append(left, right);
-		const scope = layerHost?.root;
-		const themeRoot = scope ?? document.documentElement;
-		const choice = () => {
-			const explicit = themeRoot.getAttribute("data-theme");
-			return explicit === "light" || explicit === "dark" ? explicit : "system";
-		};
-		const themeOptions = () => ({
-			label: `Theme: ${choice()}`,
-			icon: createIcon("sun", document),
-			items: THEMES.map((key) => ({
-				key,
-				label: key === "system" ? "System" : key === "light" ? "Light" : "Dark",
-				checked: choice() === key
-			})),
-			onSelect: (key) => scope ? applyTheme(key, scope) : setStoredTheme(key, document.documentElement)
-		});
-		const themeMenu = mountBrowserMenu(theme, themeOptions());
-		const observeTheme = new MutationObserver(() => themeMenu.update(themeOptions()));
-		observeTheme.observe(themeRoot, {
-			attributes: true,
-			attributeFilter: ["data-theme"]
-		});
-		const dialog = document.createElement("dialog");
-		dialog.className = browserUiClasses.dialog;
-		dialog.setAttribute("aria-label", "Remote");
-		const dialogHeader = document.createElement("header");
-		dialogHeader.className = browserUiClasses.dialogHeader;
-		const heading = document.createElement("h2");
-		heading.textContent = "Remote";
-		dialogHeader.append(heading);
-		const body = document.createElement("div");
-		body.className = browserUiClasses.dialogBody;
-		const connection = document.createElement("p");
-		const settings = document.createElement("a");
-		settings.textContent = "Remote settings";
-		body.append(connection, settings);
-		const footer = document.createElement("footer");
-		footer.className = browserUiClasses.dialogActions;
-		const close = document.createElement("button");
-		close.type = "button";
-		close.className = browserUiClasses.action;
-		close.dataset.variant = "secondary";
-		close.textContent = "Close";
-		footer.append(close);
-		dialog.append(dialogHeader, body, footer);
-		let origin = null;
-		let releaseScope;
-		let scrim;
-		const dismiss = () => {
-			if (!dialog.open) return;
-			dialog.close();
-			releaseScope?.();
-			releaseScope = void 0;
-			scrim?.remove();
-			scrim = void 0;
-			dialog.remove();
-			restoreOverlayFocus(origin, () => remote);
-		};
-		remote.onclick = (event) => {
-			if (!event.isTrusted || dialog.open) return;
-			themeMenu.close();
-			remoteHelp.binding.dismiss();
-			origin = document.activeElement;
-			if (scope) {
-				scrim = document.createElement("div");
-				scrim.className = "tmt-ui-scope-scrim";
-				scrim.setAttribute("data-tmt-ds-scrim", "");
-				scrim.addEventListener("click", (event) => {
-					if (event.isTrusted) dismiss();
-				});
-				layerHost.portal.append(scrim, dialog);
-				releaseScope = enterScopedModal(scope, dialog);
-				try {
-					dialog.show();
-				} catch (error) {
-					releaseScope();
-					releaseScope = void 0;
-					scrim.remove();
-					scrim = void 0;
-					dialog.remove();
-					throw error;
-				}
-			} else {
-				header.append(dialog);
-				dialog.showModal();
-			}
-			close.focus();
-		};
-		close.onclick = (event) => {
-			if (event.isTrusted) dismiss();
-		};
-		dialog.oncancel = (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			if (event.isTrusted) dismiss();
-		};
-		dialog.onkeydown = (event) => {
-			if (scope) trapScopedTab(event, dialog);
-			if (event.key !== "Escape" || event.defaultPrevented) return;
-			event.preventDefault();
-			event.stopPropagation();
-			if (admitsOverlayEscape(event)) dismiss();
-		};
-		dialog.onpointerdown = (event) => {
-			if (event.target === dialog && outsideOverlay(dialog, event.clientX, event.clientY)) event.preventDefault();
-		};
-		dialog.onclick = (event) => {
-			if (event.target !== dialog || !outsideOverlay(dialog, event.clientX, event.clientY)) return;
-			event.preventDefault();
-			event.stopPropagation();
-			if (event.isTrusted) dismiss();
-		};
-		let searchRound = 0;
-		const searchExpanded = (open) => {
-			for (const button of sidebarSearch ? [search, sidebarSearch] : [search]) if (open === void 0) button.removeAttribute("aria-expanded");
-			else button.setAttribute("aria-expanded", String(open));
-		};
-		const openSearch = (opener) => {
-			themeMenu.close();
-			searchHelp.binding.dismiss();
-			const closed = options.openSearch(opener);
-			if (!closed) return;
-			const round = ++searchRound;
-			searchExpanded(true);
-			const settle = () => {
-				if (round === searchRound) searchExpanded(false);
-			};
-			closed.then(settle, settle);
-		};
-		search.onclick = (event) => {
-			if (event.isTrusted) openSearch(search);
-		};
-		const openFromRoot = openFromRail;
-		openFromRail = openSearch;
-		const shortcut = (event) => {
-			if (!event.isTrusted || scope && (!(event.target instanceof Node) || !scope.contains(event.target)) || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.key.toLowerCase() !== "k" || event.altKey || event.shiftKey || (command ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
-			if (event.composedPath().some((node) => node instanceof view.HTMLElement && (node.isContentEditable || node.closest("input,textarea,select,[role=\"textbox\"],[role=\"combobox\"]")))) return;
-			event.preventDefault();
-			openSearch(view.matchMedia("(max-width: 900px)").matches || !sidebarSearch ? search : sidebarSearch);
-		};
-		document.addEventListener("keydown", shortcut);
-		root.dataset.topbar = "";
-		bar.replaceChildren(header);
-		const update = () => {
-			const status = options.remote;
-			const label = status.kind === "unconfirmed" ? "Remote: session count unconfirmed" : status.liveSessions === 0 ? "Remote: no live sessions" : `Remote: ${status.liveSessions} live ${status.liveSessions === 1 ? "session" : "sessions"}`;
-			settings.href = status.href;
-			if (settings.pathname === "/remote" || settings.pathname === "/remote/") settings.pathname = "/remote/settings";
-			connection.textContent = label;
-			remote.setAttribute("aria-label", label);
-			remoteHelp.text.textContent = label;
-			badge.hidden = status.kind !== "confirmed" || status.liveSessions === 0;
-			badge.textContent = status.kind === "confirmed" ? countText(status.liveSessions) : "";
-		};
-		update();
-		return {
-			slot: {
-				title,
-				actions,
-				status: statusSlot
-			},
-			update,
-			dispose() {
-				searchRound += 1;
-				searchExpanded(void 0);
-				document.removeEventListener("keydown", shortcut);
-				observeTheme.disconnect();
-				themeMenu.dispose();
-				searchHelp.binding.dispose();
-				remoteHelp.binding.dispose();
-				if (dialog.open) dialog.close();
-				releaseScope?.();
-				releaseScope = void 0;
-				scrim?.remove();
-				scrim = void 0;
-				dialog.remove();
-				openFromRail = openFromRoot;
-				root.prepend(navigation);
-				delete root.dataset.topbar;
-				header.remove();
-			}
-		};
-	}
-	return {
-		setCommonControls(next) {
-			if (disposed) return;
-			if (next) validate(next);
-			options = next;
-			if (!next) clear();
-			else active?.update();
-			if (!next) railSearch?.replaceChildren();
-			else if (sidebarSearch && sidebarSearch.parentNode !== railSearch) railSearch.replaceChildren(sidebarSearch);
-		},
-		topBarReady: () => !disposed && options !== void 0,
-		setTopBar() {
-			if (disposed) throw new Error("The shell has been disposed");
-			if (!options) throw new Error("The root must install common controls before adopting the top bar");
-			active ??= mount();
-			return active.slot;
-		},
-		clear,
-		dispose() {
-			if (disposed) return;
-			disposed = true;
-			clear();
-			options = void 0;
-			railSearch?.replaceChildren();
-		}
-	};
-}
-//#endregion
-//#region ../../../../design/browser-ui/src/rail-state.ts
-/**
-* Whether the wide screen's side menu (the shell's rail) is collapsed (#6833): one value per
-* device and origin, the shell's to apply and any host's to read, so a page's outline can follow
-* it. A browser without storage keeps the menu expanded and remembers nothing.
-*/
-var railStorageKey = "tmt-shell-rail";
-var listeners = /* @__PURE__ */ new Set();
-var collapsed = read();
-function read() {
-	try {
-		return globalThis.localStorage?.getItem(railStorageKey) === "collapsed";
-	} catch {
-		return false;
-	}
-}
-function railCollapsed() {
-	return collapsed;
-}
-/** Collapses or expands the side menu everywhere in this page, and remembers it. */
-function setRailCollapsed(next) {
-	if (next === collapsed) return;
-	collapsed = next;
-	try {
-		if (next) localStorage.setItem(railStorageKey, "collapsed");
-		else localStorage.removeItem(railStorageKey);
-	} catch {}
-	for (const listener of listeners) listener();
-}
-function subscribeRail(listener) {
-	listeners.add(listener);
-	return () => listeners.delete(listener);
-}
-globalThis.addEventListener?.("storage", (event) => {
-	if (event.key !== "tmt-shell-rail" && event.key !== null) return;
-	const next = read();
-	if (next === collapsed) return;
-	collapsed = next;
-	for (const listener of listeners) listener();
-});
-//#endregion
-//#region ../../../../design/browser-ui/src/shell.ts
-/**
-* The page that replaces Remote's Home (#6474): the one module that claims it, when its claim is
-* a URL under that module's own mount. No claim, an invalid one or two claims keep Remote's Home.
-*/
-function claimedHome(answer) {
-	const claims = (answer?.modules ?? []).filter((module) => module.homePage !== void 0);
-	const module = claims.length === 1 ? claims[0] : void 0;
-	if (!module) return void 0;
-	const home = module.homePage;
-	const mount = module.rail.path.replace(/\/?$/, "/");
-	return !module.module && typeof home === "string" && home.startsWith(mount) && !/[?#]/.test(home) && !home.slice(mount.length).split("/").includes("..") ? home : void 0;
-}
-/** Bounded count values, omitting zero and unknown. The renderer draws attention as a dot
-* before the plain total and retains its count in the accessible description. */
-function entryCounts(item) {
-	return [...item.total && item.total > 0 ? [shellCount(item.total, "plain")] : [], ...item.count && item.count.text !== "0" ? [item.count] : []];
-}
-/** Count text is bounded at `99+`; the renderer uses attention as a dot and spoken count. */
-function shellCount(value, kind = "needs-you") {
-	return {
-		text: countText(value),
-		needsYou: kind === "needs-you"
-	};
-}
-/** The answer this browser read last, shared by every page so each paints the same rail first. */
-var ANSWER_KEY = "tmt-shell-answer-v1";
-function rememberedShellAnswer() {
-	try {
-		const stored = JSON.parse(sessionStorage.getItem(ANSWER_KEY) ?? "null");
-		return stored?.version === 1 && Array.isArray(stored.modules) ? stored : void 0;
-	} catch {
-		return;
-	}
-}
-/** The door's mount of one module: `/r/<prefix>/x/<module>/`, the prefix being the machine's 16
-* lowercase base32 letters. The one definition of that shape for every product. */
-/** A module mount, `/r/<prefix>/x/<module>/`, at the start of a path. */
-var MODULE_MOUNT = /^(\/r\/[a-z2-7]{16})\/x\/([a-z0-9][a-z0-9-]{0,31})\//;
-/** The module a mount path names, or undefined when `pathname` is not exactly a module mount. */
-function moduleMount(pathname) {
-	const mount = MODULE_MOUNT.exec(pathname);
-	return mount?.[0] === pathname ? mount[2] : void 0;
-}
-/** The module whose mount `pathname` lies under, and the rest of the path below that mount. */
-function underModuleMount(pathname) {
-	const mount = MODULE_MOUNT.exec(pathname);
-	return mount ? {
-		module: mount[2],
-		rest: pathname.slice(mount[0].length)
-	} : void 0;
-}
-/**
-* Where this page reads the composed shell: the `/r/<prefix>` mount it sits under, else the door's
-* answer for its path (`POST /sdk/mount`). Undefined when neither answers.
-*/
-async function shellAddress() {
-	const mounted = MODULE_MOUNT.exec(location.pathname);
-	if (mounted) return `${location.origin}${mounted[1]}`;
-	try {
-		const response = await fetch("/sdk/mount", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ path: location.pathname })
-		});
-		if (response.status !== 200) return void 0;
-		const { address } = await response.json();
-		return typeof address === "string" ? address : void 0;
-	} catch {
-		return;
-	}
-}
-/** Fetch the owner's composed shell once per page; any failure leaves the remembered answer. */
-async function loadShellAnswer(address) {
-	try {
-		const response = await fetch(`${address}/x/-/shell`, {
-			credentials: "same-origin",
-			cache: "no-store"
-		});
-		if (!response.ok) return void 0;
-		const answer = await response.json();
-		if (answer?.version !== 1 || !Array.isArray(answer.modules)) return void 0;
-		try {
-			sessionStorage.setItem(ANSWER_KEY, JSON.stringify(answer));
-		} catch {}
-		return answer;
-	} catch {
-		return;
-	}
-}
-/**
-* The one rail (spec c5ccd17a): the same items in the same order on every page, whatever module
-* hosts it. A module the composed answer does not describe stays, dimmed, with the reason.
-*/
-var RAIL = [
-	{
-		id: "colab",
-		label: "Colab",
-		icon: "file-text",
-		path: "/colab/"
-	},
-	{
-		id: "design",
-		label: "Design",
-		icon: "palette",
-		path: "/colab/design/"
-	},
-	{
-		id: "remote",
-		label: "Remote",
-		icon: "monitor-smartphone",
-		path: "/remote/"
-	},
-	{
-		id: "digest",
-		label: "Digest",
-		icon: "chart-column",
-		path: "/digest/"
-	}
-];
-/**
-* A described module's key (#5819): the extension for its primary, `<extension>:<module>` for an
-* extra, so an extra sits beside its primary. Rail item ids use the same key, except Colab's
-* Design extra, which is the fixed `design` item.
-*/
-var shellModuleKey = (module) => module.module ? `${module.extension}:${module.module}` : module.extension;
-/** Served by the TMT host itself, so always reachable from the rail. */
-var HOST_SERVED = /* @__PURE__ */ new Set(["remote", "digest"]);
-/**
-* Home, the fixed modules (Colab, Design, Remote, Digest), any other described module in Remote's
-* order, then TMT settings at the bottom. Colab is available
-* when the answer describes it or it hosts the page; without an answer (not paired) it is dimmed.
-* The current item is the host's module, else the longest matching path.
-*/
-function shellRail(answer, place, host) {
-	const active = host?.extension;
-	const keyOf = shellModuleKey;
-	const owner = (id) => id === "design" ? "colab" : id.split(":")[0];
-	const described = new Map((answer?.modules ?? []).map((module) => [keyOf(module), module]));
-	const primaries = (answer?.modules ?? []).filter((module) => !module.module);
-	const hosted = (id) => host?.extension === id;
-	const path = place.href.slice(place.origin.length);
-	const settings = path === "/settings" || path.startsWith("/settings/");
-	const unavailable = answer ? "Not installed on this machine" : "Pair this browser with Remote to open it";
-	const modules = [...RAIL.map((fixed) => {
-		if (fixed.id === "design") {
-			const module = described.get("colab:design");
-			return {
-				id: fixed.id,
-				label: module?.rail.label ?? fixed.label,
-				icon: module ? moduleIcon(module.rail.icon) : fixed.icon,
-				href: module?.rail.path ?? `${place.origin}${fixed.path}`,
-				needsYou: void 0,
-				available: described.has("colab") || hosted("colab")
-			};
-		}
-		const module = described.get(fixed.id);
-		return {
-			id: fixed.id,
-			label: module?.rail.label ?? fixed.label,
-			icon: module ? moduleIcon(module.rail.icon) : fixed.icon,
-			href: module?.rail.path ?? (hosted(fixed.id) ? host.rail.path : `${place.origin}${fixed.path}`),
-			needsYou: module?.needsYou,
-			available: Boolean(module) || hosted(fixed.id) || HOST_SERVED.has(fixed.id)
-		};
-	}), ...[...described.values(), ...host && !described.has(keyOf(host)) ? [host] : []].filter((module) => module.module ? keyOf(module) !== "colab:design" : !RAIL.some((fixed) => fixed.id === module.extension)).sort((a, b) => a.rail.order - b.rail.order).map((module) => ({
-		id: keyOf(module),
-		label: module.rail.label,
-		icon: moduleIcon(module.rail.icon),
-		href: module.rail.path,
-		needsYou: module.module ? void 0 : module.needsYou,
-		available: true
-	}))];
-	const longest = modules.filter((module) => module.available && place.href.startsWith(module.href)).sort((a, b) => b.href.length - a.href.length)[0]?.id;
-	const matched = longest && owner(longest) === active ? longest : active ?? longest;
-	const counts = primaries.map((module) => module.needsYou);
-	const total = answer && counts.every((count) => count !== void 0) ? counts.reduce((sum, count) => sum + count, 0) : void 0;
-	const home = claimedHome(answer);
-	const atHome = home !== void 0 && place.href.split(/[?#]/)[0] === home;
-	return {
-		main: [{
-			id: "home",
-			label: "Home",
-			icon: "house",
-			href: home ?? `${place.origin}/`,
-			count: total ? shellCount(total) : void 0,
-			current: path === "/" && !active || atHome
-		}, ...modules.map((module) => ({
-			id: module.id,
-			label: module.label,
-			icon: module.icon,
-			href: module.href,
-			count: module.needsYou ? shellCount(module.needsYou) : void 0,
-			current: !settings && !atHome && module.id === matched,
-			...module.available ? {} : {
-				disabled: true,
-				note: unavailable
-			}
-		}))],
-		bottom: [{
-			id: "settings",
-			label: "TMT settings",
-			icon: "settings",
-			href: `${place.origin}/settings/`,
-			current: settings
-		}]
-	};
-}
-var SVG$1 = "http://www.w3.org/2000/svg";
-function icon(document, name) {
-	const svg = document.createElementNS(SVG$1, "svg");
-	svg.setAttribute("class", "tmt-ui-shell-icon");
-	svg.setAttribute("viewBox", "0 0 24 24");
-	svg.setAttribute("aria-hidden", "true");
-	for (const [tag, attributes] of shellIconNodes[name]) {
-		const node = document.createElementNS(SVG$1, tag);
-		for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
-		svg.append(node);
-	}
-	return svg;
-}
-function count$1(document, text) {
-	const badge = document.createElement("span");
-	badge.className = "tmt-ui-shell-count";
-	badge.textContent = text;
-	badge.setAttribute("aria-hidden", "true");
-	return badge;
-}
-function attention(document) {
-	const dot = document.createElement("span");
-	dot.className = "tmt-ui-attention-dot";
-	dot.setAttribute("aria-hidden", "true");
-	return dot;
-}
-/**
-* The one selected row a menu shows: the first current entry, where a current child selects
-* itself while its parent is expanded and selects its parent while collapsed.
-*/
-function visibleCurrent(menu) {
-	if (!menu) return void 0;
-	for (const item of [...menu.groups.flatMap((group) => group.items), ...menu.settings ? [menu.settings] : []]) {
-		const child = item.children?.find((entry) => entry.current);
-		if (child) return item.expanded ? child : item;
-		if (item.current) return item;
-	}
-}
-var branchIds = 0;
-/**
-* Render the rail and module menu into `root`, the `.tmt-ui-shell` element that holds
-* `.tmt-ui-shell-content` with the host's `.tmt-ui-shell-bar` (its one header) and
-* `.tmt-ui-shell-main`. On wide screens the TMT mark and the bar form one header row
-* (TMT, then the host's `<module> / <page>`), over the rail, the module menu column and the main
-* area; phones show the same nested tree inside the navigation drawer. `select` may take over a plain click
-* on an item (an SPA route or Colab's search); it returns true when it handled the click.
-*/
-function mountShell(root, view, select, layerHost) {
-	const document = root.ownerDocument;
-	root.classList.add("tmt-ui-shell");
-	const open = document.createElement("button");
-	open.type = "button";
-	open.className = "tmt-ui-shell-open";
-	open.setAttribute("aria-label", "Open navigation");
-	open.setAttribute("aria-expanded", "false");
-	open.append(icon(document, "menu"));
-	const brand = document.createElement("div");
-	brand.className = "tmt-ui-shell-brand";
-	brand.innerHTML = brandMarkSvg({ size: 32 });
-	const text = document.createElement("span");
-	text.className = "tmt-ui-shell-brand-text";
-	const word = document.createElement("span");
-	word.className = "tmt-ui-shell-brand-word";
-	word.textContent = "tmt";
-	const sub = document.createElement("span");
-	sub.className = "tmt-ui-shell-brand-sub";
-	sub.textContent = "terminal team";
-	text.append(word, sub);
-	const apple = /Mac|iPhone|iPad|iPod/.test(document.defaultView.navigator.platform);
-	const keys = apple ? "Meta+Backslash" : "Control+Backslash";
-	const collapse = document.createElement("button");
-	collapse.type = "button";
-	collapse.className = "tmt-ui-rail-collapse";
-	collapse.setAttribute("aria-keyshortcuts", keys);
-	brand.append(text, collapse);
-	const rail = document.createElement("nav");
-	rail.className = "tmt-ui-rail";
-	rail.setAttribute("aria-label", "TMT");
-	const syncRailScroll = () => rail.toggleAttribute("data-scrolled", rail.scrollTop > 0);
-	rail.addEventListener("scroll", syncRailScroll, { passive: true });
-	const menu = document.createElement("nav");
-	menu.className = "tmt-ui-module-menu";
-	root.prepend(open, rail);
-	const bar = root.querySelector(":scope > .tmt-ui-shell-content > .tmt-ui-shell-bar");
-	const shellContent = bar.parentElement;
-	const railSearch = document.createElement("div");
-	railSearch.className = "tmt-ui-rail-search-section";
-	const goTo = document.createElement("span");
-	goTo.className = "tmt-ui-shell-goto";
-	const topBar = createShellTopBar(root, bar, open, railSearch, layerHost, goTo);
-	bar.after(menu);
-	const slotOf = (parent, name) => {
-		const existing = parent.querySelector(`:scope > .tmt-ui-shell-tools-${name}`);
-		if (existing) return existing;
-		const created = document.createElement("div");
-		created.className = `tmt-ui-shell-tools-${name}`;
-		parent.append(created);
-		return created;
-	};
-	const drawn = root.querySelector(":scope > .tmt-ui-shell-content > .tmt-ui-shell-tools");
-	const toolsRoot = drawn ?? document.createElement("div");
-	if (!drawn) {
-		toolsRoot.className = "tmt-ui-shell-tools";
-		bar.after(toolsRoot);
-	}
-	const tools = {
-		search: slotOf(toolsRoot, "search"),
-		chip: slotOf(toolsRoot, "chip")
-	};
-	const reserve = () => {
-		const width = toolsRoot.offsetWidth;
-		if (width > 0) root.style.setProperty("--tmt-ui-shell-tools-width", `${width}px`);
-		else root.style.removeProperty("--tmt-ui-shell-tools-width");
-	};
-	const watchTools = typeof ResizeObserver === "function" ? new ResizeObserver(reserve) : void 0;
-	watchTools?.observe(toolsRoot);
-	reserve();
-	let localCollapsed = false;
-	const local = /* @__PURE__ */ new Set();
-	const rail$ = layerHost ? {
-		get: () => localCollapsed,
-		set: (next) => {
-			localCollapsed = next;
-			for (const listener of local) listener();
-		},
-		subscribe: (listener) => (local.add(listener), () => local.delete(listener))
-	} : {
-		get: railCollapsed,
-		set: setRailCollapsed,
-		subscribe: subscribeRail
-	};
-	const win = document.defaultView;
-	const wide = win.matchMedia("(min-width: 901px)");
-	const icons = {
-		menu: icon(document, "menu"),
-		expand: icon(document, "panel-left-open"),
-		pin: icon(document, "panel-left-open"),
-		collapse: icon(document, "panel-left-close")
-	};
-	const hint = (label) => `${label} (${apple ? "⌘\\" : "Ctrl+\\"})`;
-	const syncOpen = () => {
-		const expand = wide.matches && rail$.get();
-		open.setAttribute("aria-label", expand ? "Expand side menu" : "Open navigation");
-		const collapseLabel = expand ? "Expand side menu" : "Collapse side menu";
-		collapse.setAttribute("aria-label", collapseLabel);
-		collapse.title = hint(collapseLabel);
-		collapse.replaceChildren(expand ? icons.pin : icons.collapse);
-		if (expand) {
-			open.setAttribute("aria-keyshortcuts", keys);
-			open.title = hint("Expand side menu");
-			open.setAttribute("aria-expanded", "false");
-		} else {
-			open.removeAttribute("aria-keyshortcuts");
-			open.removeAttribute("title");
-			open.setAttribute("aria-expanded", String(root.dataset.drawer === "open"));
-		}
-		open.replaceChildren(expand ? icons.expand : icons.menu);
-	};
-	const setDrawer = (shown) => {
-		root.dataset.drawer = shown ? "open" : "closed";
-		open.setAttribute("aria-expanded", String(shown && !(wide.matches && rail$.get())));
-	};
-	const away = (event) => {
-		if (event.pointerType === "touch" || rail.contains(document.activeElement)) return;
-		if (event.clientX > rail.getBoundingClientRect().right) setPeek(false);
-	};
-	const setPeek = (shown) => {
-		if (shown === "railPeek" in root.dataset) return;
-		if (shown) root.dataset.railPeek = "";
-		else delete root.dataset.railPeek;
-		if (shown) document.addEventListener("pointermove", away);
-		else document.removeEventListener("pointermove", away);
-	};
-	const wideRail = () => wide.matches && rail$.get();
-	const pillWidth = () => Number.parseFloat(win.getComputedStyle(root).getPropertyValue("--tmt-ui-rail-pill-width"));
-	const pill = () => root.hasAttribute("data-rail-pill");
-	const activeToggle = () => wide.matches && (!wideRail() || pill()) ? collapse : open;
-	const laneProperty = "--tmt-ui-rail-lane";
-	let main = null;
-	let column = null;
-	const syncPill = () => {
-		const focused = document.activeElement;
-		const wasPill = pill();
-		const width = pillWidth();
-		const show = wideRail() && Number.isFinite(width);
-		root.toggleAttribute("data-rail-pill", show);
-		const currentLane = root.style.getPropertyValue(laneProperty);
-		if (show) {
-			let gutter = 0;
-			if (main && column?.getClientRects().length) {
-				const targetProperty = "--tmt-ui-rail-target";
-				if (currentLane) main.style.setProperty(targetProperty, "0px");
-				gutter = column.getBoundingClientRect().left - main.getBoundingClientRect().left;
-				if (column.dataset.shellContentColumn === "padded") gutter += Number.parseFloat(win.getComputedStyle(column).paddingLeft);
-				if (currentLane) main.style.removeProperty(targetProperty);
-			}
-			const need = width + 32;
-			const nextLane = gutter < need ? `${need}px` : "";
-			if (nextLane !== currentLane) {
-				if (nextLane) root.style.setProperty(laneProperty, nextLane);
-				else root.style.removeProperty(laneProperty);
-			}
-		} else if (currentLane && !root.hasAttribute("data-rail-from-pill")) root.style.removeProperty(laneProperty);
-		if (show !== wasPill && (focused === open || rail.contains(focused))) activeToggle().focus({ preventScroll: true });
-	};
-	let geometryFrame;
-	const geometry = new ResizeObserver(() => {
-		geometryFrame ??= win.requestAnimationFrame(() => {
-			geometryFrame = void 0;
-			syncPill();
-		});
-	});
-	geometry.observe(root);
-	const findColumn = () => {
-		const shown = shellContent.querySelector(":scope > .tmt-ui-shell-main");
-		const routeChanged = main !== shown;
-		if (routeChanged) {
-			if (main) geometry.unobserve(main);
-			main = shown;
-			if (main) geometry.observe(main);
-		}
-		const next = [...main?.querySelectorAll("[data-shell-content-column]") ?? []].find((element) => element.getClientRects().length > 0) ?? null;
-		if (!routeChanged && column === next) return;
-		if (column) geometry.unobserve(column);
-		column = next;
-		if (column) geometry.observe(column);
-		syncPill();
-	};
-	const content = new MutationObserver(findColumn);
-	content.observe(shellContent, {
-		childList: true,
-		subtree: true,
-		attributeFilter: ["data-shell-content-column", "hidden"]
-	});
-	findColumn();
-	const applyRail = () => {
-		root.dataset.rail = wideRail() ? "collapsed" : "expanded";
-		if (!wideRail()) setPeek(false);
-		syncOpen();
-		syncPill();
-	};
-	const stopRail = rail$.subscribe(applyRail);
-	const stopMotion = () => {
-		root.removeAttribute("data-rail-motion");
-		root.removeAttribute("data-rail-from-pill");
-		root.style.removeProperty("--tmt-ui-rail-pill-height");
-		if (!wideRail()) root.style.removeProperty(laneProperty);
-	};
-	const onWidth = () => {
-		stopMotion();
-		applyRail();
-	};
-	const completeMotion = (event) => {
-		if (event.target === root && event.propertyName === "--tmt-ui-rail-progress") stopMotion();
-	};
-	root.addEventListener("transitionend", completeMotion);
-	wide.addEventListener("change", onWidth);
-	const animate = win.matchMedia("(prefers-reduced-motion: no-preference)");
-	const toggleRail = (next, keyboard) => {
-		const hadFocus = rail.contains(document.activeElement) || open === document.activeElement;
-		const measurePill = () => {
-			root.style.removeProperty("--tmt-ui-rail-pill-height");
-			root.style.setProperty("--tmt-ui-rail-pill-height", `${rail.offsetHeight}px`);
-		};
-		const moving = animate.matches && Number.isFinite(pillWidth());
-		root.toggleAttribute("data-rail-motion", moving);
-		const fromPill = moving && !next && pill();
-		if (fromPill) measurePill();
-		root.toggleAttribute("data-rail-from-pill", fromPill);
-		rail$.set(next);
-		if (moving && pill()) measurePill();
-		if (!hadFocus && !keyboard) return;
-		activeToggle().focus({ focusVisible: keyboard });
-	};
-	collapse.onclick = (event) => toggleRail(!rail$.get(), event.detail === 0);
-	const shortcut = (event) => {
-		if (event.code !== "Backslash" || event.altKey || event.shiftKey || !(apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) || !wide.matches || event.defaultPrevented) return;
-		if (layerHost && (!(event.target instanceof Node) || !layerHost.root.contains(event.target))) return;
-		event.preventDefault();
-		toggleRail(!rail$.get(), true);
-	};
-	document.addEventListener("keydown", shortcut);
-	const edge = document.createElement("div");
-	edge.className = "tmt-ui-rail-edge";
-	edge.setAttribute("aria-hidden", "true");
-	edge.addEventListener("pointerenter", (event) => {
-		if (event.pointerType !== "touch" && wideRail() && !Number.isFinite(pillWidth())) setPeek(true);
-	});
-	rail.addEventListener("focusout", (event) => {
-		if ("railPeek" in root.dataset && !rail.contains(event.relatedTarget)) setPeek(false);
-	});
-	const tip = document.createElement("div");
-	tip.className = "tmt-ui-rail-tip";
-	tip.setAttribute("role", "tooltip");
-	tip.popover = "manual";
-	(layerHost?.portal ?? root).append(tip);
-	let release = () => {};
-	let tipAnchor;
-	let pressed;
-	const hideTip = () => {
-		release();
-		tipAnchor = void 0;
-		if (tip.matches(":popover-open")) tip.hidePopover();
-		if (tip.hasAttribute("data-tmt-ds-open")) {
-			tip.hidden = true;
-			tip.removeAttribute("data-tmt-ds-open");
-		}
-	};
-	const showTip = (anchor) => {
-		const text = anchor.dataset.note ?? (pill() ? anchor.querySelector(".tmt-ui-rail-label")?.textContent : void 0);
-		if (!text || root.dataset.drawer === "open") return hideTip();
-		release();
-		const scope = layerHost?.root;
-		release = claimIconActionTooltip(scope ?? document, hideTip);
-		tipAnchor = anchor;
-		tip.textContent = text;
-		if (scope) {
-			tip.removeAttribute("popover");
-			tip.hidden = false;
-			tip.setAttribute("data-tmt-ds-open", "");
-		} else {
-			if (!tip.hasAttribute("popover")) {
-				tip.hidden = false;
-				tip.popover = "manual";
-			}
-			if (!tip.matches(":popover-open")) tip.showPopover();
-		}
-		const box = anchor.getBoundingClientRect();
-		const bounds = scope?.getBoundingClientRect();
-		const origin = scope ? tip.offsetParent?.getBoundingClientRect() ?? bounds : void 0;
-		const left = bounds ? Math.max(bounds.left, Math.min(box.right, bounds.right - tip.offsetWidth)) : box.right;
-		const top = bounds ? Math.max(bounds.top, Math.min(box.top + (box.height - tip.offsetHeight) / 2, bounds.bottom - tip.offsetHeight)) : box.top + (box.height - tip.offsetHeight) / 2;
-		tip.style.left = `${left - (origin?.left ?? 0)}px`;
-		tip.style.top = `${top - (origin?.top ?? 0)}px`;
-	};
-	const noted = (target) => target instanceof Element ? target.closest("[data-note], .tmt-ui-rail-item, .tmt-ui-rail-search") : null;
-	rail.addEventListener("pointerover", (event) => {
-		const anchor = noted(event.target);
-		if (anchor && anchor !== tipAnchor && anchor !== pressed) showTip(anchor);
-	});
-	rail.addEventListener("pointerout", (event) => {
-		const from = noted(event.target);
-		if (from && from === noted(event.relatedTarget)) return;
-		if (from === pressed) pressed = void 0;
-		if (from && from === tipAnchor) hideTip();
-	});
-	rail.addEventListener("pointerdown", (event) => {
-		pressed = noted(event.target) ?? void 0;
-		hideTip();
-	});
-	rail.addEventListener("focusin", (event) => {
-		const anchor = noted(event.target);
-		if (anchor && anchor === event.target && anchor.matches(":focus-visible")) showTip(anchor);
-	});
-	rail.addEventListener("focusout", (event) => {
-		if (noted(event.target) === tipAnchor) hideTip();
-	});
-	const tipFor = (anchor, text) => {
-		anchor.dataset.note = text;
-	};
-	open.onclick = (event) => {
-		if (wide.matches && rail$.get()) return toggleRail(false, event.detail === 0);
-		const shown = root.dataset.drawer !== "open";
-		setDrawer(shown);
-		if (shown) (rail.querySelector("[aria-current=\"page\"]") ?? rail.querySelector("a[href]"))?.focus({ focusVisible: event.detail === 0 });
-	};
-	const close = (event) => {
-		if (layerHost && (!(event.target instanceof Node) || !layerHost.root.contains(event.target))) return;
-		if (event.key === "Escape" && root.dataset.drawer === "open") {
-			setDrawer(false);
-			open.focus();
-		}
-		if (event.key === "Escape" && "railPeek" in root.dataset) {
-			const inside = rail.contains(document.activeElement);
-			setPeek(false);
-			if (inside) open.focus();
-		}
-	};
-	document.addEventListener("keydown", close);
-	const outside = (event) => {
-		const target = event.target;
-		if (layerHost && !layerHost.root.contains(target)) return;
-		if (root.dataset.drawer === "open" && !rail.contains(target) && !open.contains(target)) setDrawer(false);
-	};
-	document.addEventListener("pointerdown", outside);
-	const link = (className, item, selected) => {
-		const anchor = document.createElement("a");
-		anchor.className = className;
-		anchor.href = item.href;
-		anchor.dataset.id = item.id;
-		if (selected) anchor.setAttribute("aria-current", "page");
-		if ("disabled" in item && item.disabled) anchor.setAttribute("aria-disabled", "true");
-		anchor.onclick = (event) => {
-			if (anchor.getAttribute("aria-disabled") === "true") return event.preventDefault();
-			if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-			setDrawer(false);
-			setPeek(false);
-			if (select?.(anchor.dataset.id, anchor.getAttribute("href"))) event.preventDefault();
-		};
-		return anchor;
-	};
-	const menuEntry = (className, item, selected, fallbackIcon) => {
-		const anchor = link(className, item, item === selected);
-		if (item.note) anchor.title = item.note;
-		const label = document.createElement("span");
-		label.className = "tmt-ui-module-menu-label";
-		label.textContent = item.label;
-		if (!item.note) label.title = item.label;
-		const mark = item.icon ?? fallbackIcon;
-		if (item.leading) {
-			const slot = document.createElement("span");
-			slot.className = "tmt-ui-shell-icon";
-			slot.style.display = "inline-grid";
-			slot.style.placeItems = "center";
-			slot.setAttribute("aria-hidden", "true");
-			slot.append(item.leading.node.cloneNode(true));
-			anchor.append(slot);
-		} else if (mark) anchor.append(icon(document, mark));
-		anchor.append(label);
-		if (item.emphasis === "unread") {
-			anchor.dataset.emphasis = "unread";
-			const spoken = document.createElement("span");
-			spoken.className = "tmt-ui-visually-hidden";
-			spoken.textContent = " unread";
-			anchor.append(spoken);
-		}
-		const badges = item.badges?.slice(0, 2).map((badge) => Array.from(badge).slice(0, 24).join("")) ?? [];
-		const shown = badges.length ? [] : entryCounts(item);
-		const total = shown.find((value) => !value.needsYou);
-		const waiting = shown.find((value) => value.needsYou);
-		if (badges.length || shown.length || item.actions?.length) {
-			const counts = document.createElement("span");
-			counts.className = "tmt-ui-shell-counts";
-			for (const badge of badges) counts.append(count$1(document, badge));
-			if (waiting) counts.append(attention(document));
-			if (total) counts.append(count$1(document, total.text));
-			anchor.append(counts);
-		}
-		if (item.leading || badges.length || shown.length) {
-			const summary = badges.length ? badges.join(", ") : [total && `${item.total ?? total.text} total`, waiting && `${waiting.text} need you`].filter(Boolean).join(", ");
-			const details = [
-				item.leading?.label,
-				summary,
-				item.note
-			].filter(Boolean).join(" · ");
-			anchor.setAttribute("aria-label", `${item.label}${item.emphasis === "unread" ? " unread" : ""} · ${details}`);
-			anchor.title = details;
-			tipFor(anchor, `${item.label} · ${anchor.title}`);
-		}
-		return anchor;
-	};
-	const command = (className, action, activate, mark) => {
-		const button = document.createElement("button");
-		button.type = "button";
-		button.className = className;
-		button.title = action.disabledReason ?? action.label;
-		button.disabled = action.disabledReason !== void 0;
-		if (mark) {
-			button.setAttribute("aria-label", action.label);
-			button.append(icon(document, mark));
-			tipFor(button, action.label);
-		} else button.textContent = action.label;
-		const turn = keyTurn("task");
-		const recordKey = (event) => {
-			if (event.key === "Enter" && event.type === "keydown" || event.key === " " && event.type === "keyup") turn.record(event);
-		};
-		button.addEventListener("keydown", recordKey);
-		button.addEventListener("keyup", recordKey);
-		button.onclick = (event) => {
-			const admitted = turn.admit(event);
-			if (event.defaultPrevented || !admitted || button.disabled) return;
-			setDrawer(false);
-			activate();
-		};
-		return button;
-	};
-	const announcement = document.createElement("div");
-	announcement.className = "tmt-ui-visually-hidden";
-	announcement.setAttribute("role", "status");
-	announcement.setAttribute("aria-live", "polite");
-	announcement.setAttribute("aria-atomic", "true");
-	let menuInteractions = [];
-	const interactions = (current) => {
-		const controls = createShellMenuInteractions(current, (name) => icon(document, name), (action) => {
-			setDrawer(false);
-			action.onActivate();
-		}, (message) => {
-			announcement.textContent = message;
-		});
-		menuInteractions.push(controls);
-		return controls;
-	};
-	const disclose = (row, anchor, item, index, selected) => {
-		const live = () => latest.menu?.groups[index]?.items.find((entry) => entry.id === item.id);
-		const expanded = item.expanded === true;
-		row.classList.add("tmt-ui-rail-menu-row");
-		row.dataset.menuItem = item.id;
-		row.dataset.disclosure = expanded ? "open" : "closed";
-		anchor.dataset.railPart = "link";
-		const button = document.createElement("button");
-		button.type = "button";
-		button.className = "tmt-ui-rail-group-action tmt-ui-rail-disclosure";
-		button.dataset.railPart = "disclosure";
-		button.setAttribute("aria-expanded", String(expanded));
-		button.setAttribute("aria-label", `${expanded ? "Hide" : "Show"} ${item.label}`);
-		button.append(icon(document, "chevron-right"));
-		button.onclick = () => live()?.toggle?.();
-		row.append(button);
-		if (!expanded) return;
-		const children = document.createElement("ul");
-		children.className = "tmt-ui-rail-sub-children";
-		children.id = `tmt-ui-rail-children-${++branchIds}`;
-		children.setAttribute("aria-label", item.label);
-		button.setAttribute("aria-controls", children.id);
-		for (const child of item.children) {
-			const childRow = document.createElement("li");
-			const link = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", child, selected);
-			childRow.classList.add("tmt-ui-rail-menu-row");
-			childRow.dataset.menuItem = child.id;
-			childRow.dataset.menuGroup = String(index);
-			link.dataset.railPart = "link";
-			childRow.append(link);
-			if (child.actions?.length) interactions(() => {
-				const branch = live()?.children;
-				return branch ? { items: [...branch] } : void 0;
-			}).decorate(childRow, link, child);
-			children.append(childRow);
-		}
-		row.append(children);
-	};
-	const walk = (list) => list.addEventListener("keydown", (event) => {
-		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-		const row = event.target.closest("li");
-		const link = row?.querySelector(":scope > a");
-		if (!row || !link) return;
-		const disclosure = row.querySelector(":scope > .tmt-ui-rail-disclosure");
-		const open = disclosure?.getAttribute("aria-expanded") === "true";
-		const branch = row.parentElement?.classList.contains("tmt-ui-rail-sub-children") ? row.parentElement.parentElement?.querySelector(":scope > a") : void 0;
-		let next;
-		if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-			const links = [...list.querySelectorAll("a.tmt-ui-rail-sub-item")];
-			next = links[links.indexOf(link) + (event.key === "ArrowUp" ? -1 : 1)];
-			event.preventDefault();
-		} else if (event.key === "ArrowRight" && disclosure) {
-			event.preventDefault();
-			if (open) next = row.querySelector(":scope > ul a");
-			else disclosure.click();
-		} else if (event.key === "ArrowLeft" && (open || branch)) {
-			event.preventDefault();
-			if (open) disclosure.click();
-			else next = branch;
-		}
-		next?.focus();
-	});
-	const nested = (menuView, selected) => {
-		if (menuView.placeholder) return blankMenu(menuView.placeholder);
-		const list = document.createElement("ul");
-		list.className = "tmt-ui-rail-sub";
-		list.setAttribute("aria-label", menuView.title);
-		walk(list);
-		menuView.groups.forEach((group, index) => {
-			const controls = group.reorder || group.items.some((item) => item.actions?.length) ? interactions(() => latest.menu?.groups[index]) : void 0;
-			let entries = list;
-			if (group.label || group.action) {
-				const section = document.createElement("li");
-				const heading = document.createElement("div");
-				heading.className = "tmt-ui-rail-sub-group";
-				const label = document.createElement("span");
-				label.textContent = group.label ?? "";
-				label.title = group.label ?? "";
-				heading.append(label);
-				if (group.action) heading.append(command(`tmt-ui-rail-group-action${group.action.icon ? "" : " tmt-ui-rail-group-text-action"}`, group.action, () => latest.menu?.groups[index]?.action?.onActivate(), group.action.icon));
-				entries = document.createElement("ul");
-				entries.className = "tmt-ui-rail-sub-items";
-				if (group.label) entries.setAttribute("aria-label", group.label);
-				section.append(heading, entries);
-				list.append(section);
-			}
-			if (group.alert) {
-				const row = document.createElement("li");
-				row.className = "tmt-ui-rail-alert";
-				row.setAttribute("role", "alert");
-				const message = document.createElement("span");
-				message.textContent = group.alert.message;
-				row.append(message, command("tmt-ui-rail-group-action", group.alert.retry, () => latest.menu?.groups[index]?.alert?.retry.onActivate()));
-				entries.append(row);
-			}
-			for (const item of group.items) {
-				const row = document.createElement("li");
-				const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", item, selected, group.fallbackIcon);
-				row.dataset.menuGroup = String(index);
-				row.append(anchor);
-				if (item.actions?.length || group.reorder) controls?.decorate(row, anchor, item);
-				if (item.children?.length) disclose(row, anchor, item, index, selected);
-				entries.append(row);
-			}
-			if (group.add) {
-				const row = document.createElement("li");
-				const add = command("tmt-ui-rail-sub-item tmt-ui-rail-add", group.add, () => latest.menu?.groups[index]?.add?.onActivate());
-				add.prepend(icon(document, "plus"));
-				row.append(add);
-				entries.append(row);
-			}
-		});
-		if (menuView.settings) {
-			const row = document.createElement("li");
-			row.className = "tmt-ui-rail-settings";
-			const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", menuView.settings, selected);
-			row.dataset.menuGroup = "settings";
-			row.append(anchor);
-			if (menuView.settings.actions?.length) interactions(() => latest.menu?.settings ? { items: [latest.menu.settings] } : void 0).decorate(row, anchor, menuView.settings);
-			list.append(row);
-		}
-		return list;
-	};
-	const railList = (items, current, selected, extra, pages) => {
-		const list = document.createElement("ul");
-		list.className = extra ? `tmt-ui-rail-items ${extra}` : "tmt-ui-rail-items";
-		for (const item of items) {
-			const anchor = link("tmt-ui-rail-item", item, item === current && !selected);
-			if (item === current) anchor.dataset.moduleCurrent = "";
-			const badge = item.count?.needsYou && item.count.text !== "0" ? item.count : void 0;
-			if (badge) anchor.setAttribute("aria-label", `${item.label}, ${badge.text}${badge.text === "1" ? " needs you" : " need you"}`);
-			anchor.title = item.note ?? item.label;
-			if (item.note && !badge) tipFor(anchor, `${item.label}: ${item.note}`);
-			const label = document.createElement("span");
-			label.className = "tmt-ui-rail-label";
-			label.textContent = item.label;
-			anchor.append(icon(document, item.icon), label);
-			if (badge) {
-				anchor.append(attention(document));
-				tipFor(anchor, `${item.label}, ${badge.text} need you${item.note ? `: ${item.note}` : ""}`);
-			}
-			const row = document.createElement("li");
-			row.append(anchor);
-			if (item === current && pages && item.id !== "home") row.append(nested(pages, selected));
-			list.append(row);
-		}
-		return list;
-	};
-	let shown = "";
-	let latest = view;
-	const render = (next) => {
-		latest = next;
-		const key = JSON.stringify([next, next.menu?.groups.map((group) => Boolean(group.reorder))], (_key, value) => value instanceof Element ? value.outerHTML : value instanceof Node ? value.textContent : value);
-		if (key === shown) return;
-		shown = key;
-		const focused = rail.contains(document.activeElement) ? document.activeElement : void 0;
-		const owner = focused?.closest("[data-menu-item]");
-		const focus = owner ? {
-			id: owner.dataset.menuItem,
-			group: owner.dataset.menuGroup,
-			part: focused?.dataset.railPart
-		} : void 0;
-		const previous = menuInteractions;
-		menuInteractions = [];
-		const current = [...next.rail.main, ...next.rail.bottom].find((item) => item.current);
-		const selected = current ? visibleCurrent(next.menu) : void 0;
-		const lists = [railList(next.rail.main, current, selected, void 0, next.menu), railList(next.rail.bottom, current, selected, "tmt-ui-rail-bottom", next.menu)];
-		const live = [...rail.children].slice(2);
-		const pairs = lists.flatMap((list, index) => {
-			const shown = live[index];
-			return shown ? [[shown, list]] : [];
-		});
-		if (live.length === lists.length && pairs.length === lists.length && pairs.every(([shown, list]) => sameShape(shown, list))) {
-			for (const [shown, list] of pairs) patchShape(shown, list);
-			for (const controls of menuInteractions) controls.dispose();
-			menuInteractions = previous;
-			root.dataset.menu = next.menu ? "shown" : "none";
-			if (tipAnchor?.isConnected) showTip(tipAnchor);
-			return;
-		}
-		for (const controls of previous) controls.dispose();
-		hideTip();
-		const railTop = rail.scrollTop;
-		rail.replaceChildren(brand, railSearch, ...lists);
-		rail.scrollTop = railTop;
-		syncRailScroll();
-		root.dataset.menu = next.menu ? "shown" : "none";
-		menu.replaceChildren();
-		if (next.menu?.groups.some((group) => group.reorder)) {
-			if (!announcement.isConnected) root.append(announcement);
-		} else announcement.remove();
-		if (focus) {
-			const restored = [...rail.querySelectorAll("[data-rail-part]")].find((element) => {
-				const row = element.closest("[data-menu-item]");
-				return row !== null && row.dataset.menuItem === focus.id && row.dataset.menuGroup === focus.group && element.dataset.railPart === focus.part;
-			});
-			if (restored && restored.getClientRects().length) {
-				restored.focus({ preventScroll: true });
-				restored.scrollIntoView({ block: "nearest" });
-			}
-		}
-	};
-	setDrawer(false);
-	root.prepend(edge);
-	applyRail();
-	let goToEntries = /* @__PURE__ */ new Map();
-	const goToOptions = (next) => {
-		const entries = /* @__PURE__ */ new Map();
-		const items = [];
-		const glyph = (name) => {
-			if (name) return icon(document, name);
-			const blank = icon(document, "list");
-			blank.replaceChildren();
-			return blank;
-		};
-		for (const place of [...next.rail.main, ...next.rail.bottom]) {
-			entries.set(`place:${place.id}`, { link: place });
-			items.push({
-				key: `place:${place.id}`,
-				label: place.label,
-				leadingIcon: icon(document, place.icon),
-				...place.disabled ? {
-					disabled: true,
-					disabledReason: place.note
-				} : {}
-			});
-		}
-		const menu = next.menu?.placeholder ? void 0 : next.menu;
-		menu?.groups.forEach((group, index) => {
-			let lead = group.label ?? (index === 0 ? menu.title : void 0) ? { heading: group.label ?? menu.title } : { separated: true };
-			const push = (key, entry, item) => {
-				entries.set(key, entry);
-				items.push({
-					key,
-					...item,
-					...lead
-				});
-				lead = {};
-			};
-			for (const item of group.items) push(`menu:${index}:${item.id}`, { link: item }, {
-				label: item.label,
-				leadingIcon: glyph(item.icon ?? group.fallbackIcon),
-				...item.disabled ? {
-					disabled: true,
-					disabledReason: item.note
-				} : {}
-			});
-			for (const [kind, action] of [["action", group.action], ["add", group.add]]) if (action) push(`${kind}:${index}`, { action }, {
-				label: action.label,
-				leadingIcon: glyph(kind === "add" ? "plus" : group.action?.icon),
-				...action.disabledReason ? {
-					disabled: true,
-					disabledReason: action.disabledReason
-				} : {}
-			});
-		});
-		if (menu?.settings) {
-			entries.set("settings", { link: menu.settings });
-			items.push({
-				key: "settings",
-				label: menu.settings.label,
-				leadingIcon: glyph(menu.settings.icon),
-				separated: true
-			});
-		}
-		goToEntries = entries;
-		return {
-			label: "Go to",
-			icon: icon(document, "layout-grid"),
-			items,
-			onSelect: (key) => {
-				const entry = goToEntries.get(key);
-				if (!entry) return;
-				if ("action" in entry) {
-					if (!entry.action.disabledReason) entry.action.onActivate();
-					return;
-				}
-				if (entry.link.disabled) return;
-				if (!select?.(entry.link.id, entry.link.href)) win.location.assign(entry.link.href);
-			}
-		};
-	};
-	const goToMenu = mountBrowserMenu(goTo, goToOptions(view));
-	const draw = (next) => {
-		render(next);
-		goToMenu.update(goToOptions(next));
-	};
-	draw(view);
-	/** The menu list measured last: an update that keeps it drew the same rows. */
-	let measured;
-	return {
-		tools,
-		setCommonControls: topBar.setCommonControls,
-		topBarReady: topBar.topBarReady,
-		setTopBar: topBar.setTopBar,
-		clearTopBar: topBar.clear,
-		update: draw,
-		menuGeometry() {
-			const list = rail.querySelector("ul.tmt-ui-rail-sub:not([data-placeholder])");
-			if (!list?.getClientRects().length || list === measured) return void 0;
-			measured = list;
-			return geometryOf(list);
-		},
-		dispose() {
-			for (const controls of menuInteractions) controls.dispose();
-			menuInteractions = [];
-			announcement.remove();
-			topBar.dispose();
-			watchTools?.disconnect();
-			root.style.removeProperty("--tmt-ui-shell-tools-width");
-			if (!drawn) toolsRoot.remove();
-			document.removeEventListener("keydown", close);
-			document.removeEventListener("keydown", shortcut);
-			document.removeEventListener("pointerdown", outside);
-			root.removeEventListener("transitionend", completeMotion);
-			wide.removeEventListener("change", onWidth);
-			stopRail();
-			goToMenu.dispose();
-			goTo.remove();
-			setPeek(false);
-			edge.remove();
-			content.disconnect();
-			geometry.disconnect();
-			if (geometryFrame !== void 0) win.cancelAnimationFrame(geometryFrame);
-			stopMotion();
-			root.removeAttribute("data-rail-pill");
-			root.style.removeProperty(laneProperty);
-			delete root.dataset.rail;
-			hideTip();
-			open.remove();
-			tip.remove();
-			rail.removeEventListener("scroll", syncRailScroll);
-			rail.remove();
-			menu.remove();
-		}
-	};
-}
-var units = (pixels) => Math.round(pixels * 64);
-var tall = (element) => units(element.getBoundingClientRect().height);
-/** The drawn menu `list` as `blankMenu` draws it back: its sections, each row's own height (above
-* any children) and depth, and the settings row. Heading-less groups draw their rows straight into
-* the list, so a run of them is one group here; it draws the same. */
-function geometryOf(list) {
-	const rows = (items) => [...items].flatMap((row) => {
-		const children = row.querySelector(":scope > .tmt-ui-rail-sub-children");
-		if (!children) return [{
-			height: tall(row),
-			depth: 0
-		}];
-		return [{
-			height: units(children.getBoundingClientRect().top - parseFloat(getComputedStyle(children).marginTop) - row.getBoundingClientRect().top),
-			depth: 0
-		}, ...[...children.children].map((child) => ({
-			height: tall(child),
-			depth: 1
-		}))];
-	});
-	const groups = [];
-	let settings = null;
-	let loose;
-	for (const item of list.children) {
-		const heading = item.querySelector(":scope > .tmt-ui-rail-sub-group");
-		const entries = item.querySelector(":scope > .tmt-ui-rail-sub-items");
-		if (item.classList.contains("tmt-ui-rail-settings")) settings = tall(item);
-		else if (heading && entries) {
-			loose = void 0;
-			groups.push({
-				head: tall(heading),
-				rows: rows(entries.children)
-			});
-		} else {
-			if (!loose) groups.push(loose = {
-				head: null,
-				rows: []
-			});
-			loose.rows.push(...rows([item]));
-		}
-	}
-	return {
-		groups,
-		settings
-	};
-}
-/** A block exactly `height` layout units tall, padding and border included. */
-function sized(tag, height, className) {
-	const block = document.createElement(tag);
-	if (className) block.className = className;
-	block.style.boxSizing = "border-box";
-	block.style.minHeight = "0";
-	block.style.height = `${height / 64}px`;
-	return block;
-}
-/** Blank, inert rows of exactly `geometry`, in the real tree's lists so its gaps are the same. */
-function blankMenu(geometry) {
-	const list = document.createElement("ul");
-	list.className = "tmt-ui-rail-sub";
-	list.dataset.placeholder = "";
-	list.setAttribute("aria-hidden", "true");
-	list.inert = true;
-	for (const group of geometry.groups) {
-		let entries = list;
-		if (group.head !== null) {
-			const section = document.createElement("li");
-			entries = document.createElement("ul");
-			entries.className = "tmt-ui-rail-sub-items";
-			section.append(sized("div", group.head, "tmt-ui-rail-sub-group"), entries);
-			list.append(section);
-		}
-		const branches = [];
-		for (const { height, depth } of group.rows) if (depth === 1 && branches.length) branches.at(-1).children.push(height);
-		else branches.push({
-			height,
-			children: []
-		});
-		for (const { height, children } of branches) {
-			if (!children.length) {
-				entries.append(sized("li", height));
-				continue;
-			}
-			const row = document.createElement("li");
-			const nested = document.createElement("ul");
-			nested.className = "tmt-ui-rail-sub-children";
-			nested.append(...children.map((child) => sized("li", child)));
-			row.append(sized("div", height), nested);
-			entries.append(row);
-		}
-	}
-	if (geometry.settings !== null) list.append(sized("li", geometry.settings, "tmt-ui-rail-settings"));
-	return list;
-}
-/** What an update may change on a kept rail node; anything else is a different rail. */
-var PATCHED = /* @__PURE__ */ new Set([
-	"aria-current",
-	"aria-label",
-	"aria-disabled",
-	"data-module-current",
-	"data-note",
-	"data-emphasis",
-	"href",
-	"title"
-]);
-/** Build-local names: a kept node keeps its own, which its partner already points at. */
-var LOCAL = /* @__PURE__ */ new Set(["id", "aria-controls"]);
-var ownAttributes = (element) => element.getAttributeNames().filter((name) => !PATCHED.has(name) && !LOCAL.has(name)).map((name) => `${name}=${element.getAttribute(name)}`).join("\n");
-/** Whether `next` has the live node's elements, in order, with the same fixed attributes. */
-function sameShape(live, next) {
-	if (live.nodeType !== next.nodeType || live.childNodes.length !== next.childNodes.length) return false;
-	if (live instanceof Element && next instanceof Element) {
-		if (live.localName !== next.localName || ownAttributes(live) !== ownAttributes(next)) return false;
-	}
-	return [...live.childNodes].every((child, index) => sameShape(child, next.childNodes[index]));
-}
-/** Brings a same-shape live node to `next`: its changeable attributes and its text. */
-function patchShape(live, next) {
-	if (live instanceof Element && next instanceof Element) for (const name of PATCHED) {
-		const value = next.getAttribute(name);
-		if (value === null) live.removeAttribute(name);
-		else if (live.getAttribute(name) !== value) live.setAttribute(name, value);
-	}
-	else if (live.nodeValue !== next.nodeValue) live.nodeValue = next.nodeValue;
-	live.childNodes.forEach((child, index) => patchShape(child, next.childNodes[index]));
-}
-//#endregion
-//#region src/remote-shell.ts
-/** Remote's routes inside the one TMT web app (design/browser-ui `shell-host.ts`). */
-/** Routes supply plain title segments; the shared leaf owns layout and phone truncation. */
-function setRouteTitle(slot, title, ancestors = [], documentTitle = title, chips = []) {
-	if (!slot.topBarReady()) return;
-	slot.setTitle(documentTitle);
-	const target = slot.setTopBar().title;
-	const label = [...ancestors, title].join(" / ");
-	if (target.querySelector("h1")?.getAttribute("aria-label") === label && (target.querySelector(".tmt-ui-topbar-title-chips")?.textContent ?? "") === chips.join("")) return;
-	if (target.querySelector("h1")?.getAttribute("aria-label") !== label) {
-		const heading = document.createElement("h1");
-		heading.setAttribute("aria-label", label);
-		heading.tabIndex = -1;
-		if (ancestors.length) {
-			const prefix = document.createElement("span");
-			prefix.className = "tmt-ui-topbar-title-prefix";
-			prefix.textContent = `${ancestors.join(" / ")} / `;
-			heading.append(prefix);
-		}
-		const current = document.createElement("span");
-		current.className = "tmt-ui-topbar-title-current";
-		current.textContent = title;
-		heading.append(current);
-		target.replaceChildren(heading);
-	}
-	const group = document.createElement("span");
-	group.className = "tmt-ui-topbar-title-chips";
-	for (const text of chips) {
-		const chip = document.createElement("span");
-		chip.className = "tmt-ui-chip";
-		const label = document.createElement("span");
-		label.className = "tmt-ui-chip-label";
-		label.textContent = text;
-		chip.append(label);
-		group.append(chip);
-	}
-	target.querySelector(".tmt-ui-topbar-title-chips")?.remove();
-	if (chips.length) target.append(group);
-}
-var current;
-/** The mounted route's part of the one shell, or undefined outside the app (unit tests). */
-function remoteShell() {
-	return current;
-}
-/** Give Remote's page code the mounted route's slot and lifetime; `undefined` when it unmounts. */
-function hostRemote(slot, signal, observedSession, holdNavigation, connection) {
-	current = slot && signal && {
-		setMenu: (menu, select) => slot.setMenu(menu, select),
-		navigate: (href, options) => slot.navigate(href, options),
-		setTitle: (title, ancestors, documentTitle, chips) => setRouteTitle(slot, title, ancestors, documentTitle, chips),
-		describe: (address) => slot.describe(address),
-		described: (listener) => slot.described(listener),
-		observedSession: (session) => {
-			if (!signal.aborted) observedSession?.(session);
-		},
-		session: connection ? () => connection.get(signal) : void 0,
-		forgetSession: connection ? (session) => connection.forget(session) : void 0,
-		holdNavigation: (reason) => {
-			if (!signal.aborted) holdNavigation?.(reason);
-		},
-		signal
-	};
-}
-/** A shared list row (`tmt-ui-list*`): mark, linked title, then its detail as metadata. */
-function row$1(href, mark, title, detail) {
-	const item = document.createElement("li");
-	item.className = "tmt-ui-list-row";
-	item.dataset.leading = "";
-	const sign = document.createElement("div");
-	sign.className = "tmt-ui-list-leading";
-	sign.setAttribute("aria-hidden", "true");
-	sign.textContent = mark;
-	if (mark === "◆") sign.dataset.tone = "waiting";
-	const name = document.createElement("div");
-	name.className = "tmt-ui-list-title";
-	const link = document.createElement("a");
-	link.href = href;
-	link.textContent = title;
-	name.append(link);
-	const meta = document.createElement("div");
-	meta.className = "tmt-ui-list-meta";
-	const more = document.createElement("div");
-	more.className = "tmt-ui-list-updated";
-	more.textContent = detail;
-	meta.append(more);
-	item.append(sign, name, meta);
-	return item;
-}
-/** One Needs-you row per module with a count and a waiting pairing offer; no per-item list until
-* modules publish items. Recent pages are the modules' described home cards. `open` turns a
-* module's described path into where this app opens it. */
-function homePage(shell, open) {
-	const needs = document.getElementById("home-needs");
-	const note = document.getElementById("home-needs-note");
-	const recent = document.getElementById("home-recent");
-	const recentBlock = document.getElementById("home-recent-block");
-	if (!needs || !note || !recent || !recentBlock) return;
-	const offer = fetch("/sdk/pair-offer", { cache: "no-store" }).then((response) => response.status === 200).catch(() => false);
-	shell.described(async (answer) => {
-		const claimed = claimedHome(answer);
-		if (claimed) return shell.navigate(open(claimed), { replace: true });
-		const rows = [];
-		for (const module of answer?.modules ?? []) if (module.needsYou) rows.push(row$1(open(module.rail.path), "◆", `${module.needsYou} in ${module.rail.label}`, "Needs you"));
-		if (await offer) rows.push(row$1(new URL("/remote/pair", location.href).href, "◆", "A device is waiting to pair", "Remote · confirm the four words in the terminal"));
-		needs.replaceChildren(...rows);
-		if (answer) note.textContent = rows.length ? "" : "Nothing needs you.";
-		else {
-			const pair = Object.assign(document.createElement("a"), {
-				href: "/remote/",
-				textContent: "Pair this browser"
-			});
-			note.replaceChildren(pair, " in Remote to see what needs you.");
-		}
-		note.hidden = !note.textContent;
-		const cards = (answer?.modules ?? []).flatMap((module) => (module.home ?? []).map((card) => row$1(open(card.path), "▤", card.title, module.rail.label)));
-		recent.replaceChildren(...cards);
-		recentBlock.hidden = cards.length === 0;
-	});
-}
-//#endregion
-//#region src/remote-menu.ts
-function remoteMenu(actions, shell = remoteShell()) {
-	if (!shell) return () => {};
-	const href = (view) => new URL(remotePath(view), location.href).href;
-	let projection;
-	function paint() {
-		const view = projection?.current.connection;
-		const showing = remoteItem(location.pathname)?.id;
-		const item = (id) => {
-			return {
-				id,
-				label: REMOTE_ITEMS.find((candidate) => candidate.id === id).label,
-				href: href(id),
-				current: showing === id
-			};
-		};
-		const recovery = view?.action;
-		shell.setMenu({
-			title: "Remote",
-			groups: [{ items: [{
-				...item("remotes"),
-				current: [
-					"remotes",
-					"create",
-					"join"
-				].includes(showing ?? ""),
-				total: projection?.rows.length
-			}] }, {
-				label: "This machine",
-				items: [item("members"), item("my-devices")],
-				action: recovery ? {
-					icon: "link",
-					label: recovery,
-					onActivate: () => actions.recover(recovery)
-				} : void 0
-			}],
-			settings: {
-				...item("settings"),
-				label: "Remote settings",
-				current: showing === "settings" || showing === "service"
-			}
-		});
-	}
-	paint();
-	window.addEventListener("popstate", paint, { signal: shell.signal });
-	const refresh = () => {
-		paint();
-		actions.refresh();
-	};
-	const entered = (event) => {
-		const menu = event.target?.closest?.(".tmt-ui-module-menu, .tmt-ui-rail-sub");
-		if (menu && !menu.contains(event.relatedTarget)) refresh();
-	};
-	document.addEventListener("pointerover", entered, { signal: shell.signal });
-	document.addEventListener("focusin", entered, { signal: shell.signal });
-	return (next) => {
-		projection = next;
-		if (next.current.connection.word === "connected" && next.address) shell.describe(next.address);
-		paint();
 	};
 }
 //#endregion
@@ -7300,7 +6807,6 @@ function startShellHost(root, routes, options = {}) {
 	const slot = (route, mine) => ({
 		main,
 		bar,
-		tools: controls.tools,
 		topBarReady: () => !disposed && current?.generation === mine && controls.topBarReady(),
 		setTopBar: () => {
 			if (current?.generation !== mine) return {
@@ -7346,13 +6852,9 @@ function startShellHost(root, routes, options = {}) {
 			mounted?.release();
 		} catch {}
 	};
-	/** The header and tool nodes a kept module drew, held aside while it is suspended. They hold
-	* no frames; its main area, which may, never moves. */
-	const areas = () => [
-		bar,
-		controls.tools.search,
-		controls.tools.chip
-	];
+	/** The header nodes a kept module drew, held aside while it is suspended. They hold no frames;
+	* its main area, which may, never moves. */
+	const areas = () => [bar];
 	/** Make `next` the shown main area, with the loading mark right after it (shell.css reads it). */
 	function showMain(next) {
 		main = next;
@@ -7420,7 +6922,6 @@ function startShellHost(root, routes, options = {}) {
 			title: document.title,
 			timer: window.setTimeout(() => drop(route.id), KEPT_FOR)
 		});
-		for (const place of areas().slice(1)) place.replaceChildren();
 		while (kept.size > 2) drop(kept.keys().next().value);
 	}
 	/** Put a suspended module back; false when it could not be resumed (it is then released). */
@@ -7454,7 +6955,6 @@ function startShellHost(root, routes, options = {}) {
 			return true;
 		} catch {
 			current = void 0;
-			for (const place of areas().slice(1)) place.replaceChildren();
 			release(held.mounted);
 			const fresh = main.cloneNode(false);
 			main.after(fresh);

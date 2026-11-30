@@ -4,10 +4,9 @@ import { chatAction, commentsAction, pageAction } from '../test/page-actions.js'
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { tokens, headerHeight } from './tokens.js';
+import { headerHeight } from './tokens.js';
 
 /** The rail is the only column left of the page on a wide screen. */
-const railWidth = Number.parseFloat(tokens.browser.metric['rail-width']!);
 
 function source(long: boolean) {
   return `<!doctype html><style>
@@ -44,9 +43,9 @@ for (const width of [1440, 390])
       await expect(page.getByText('Page content', { exact: true })).toHaveCount(0);
       await expect(page.locator('.canvas')).toHaveCSS('border-top-width', '0px');
       await expect(page.locator('.canvas')).toHaveCSS('box-shadow', 'none');
-      // Inside the TMT web shell the page fills the main column beside the rail (the module's pages
-      // nest in it)
-      // and starts under the bar, plus the module menu's tab row on a phone and the page's status band.
+      // Inside the TMT web shell the page fills the whole main column (the menu floats over it,
+      // #7026) and starts under the bar, plus the module menu's tab row on a phone and the page's
+      // status band.
       const rect = await frame.boundingBox();
       const column = (await page.locator('.tmt-ui-shell-main').boundingBox())!;
       const lead = await page.evaluate(() =>
@@ -58,7 +57,7 @@ for (const width of [1440, 390])
       );
       expect(lead).toBe(0);
       expect(rect?.x).toBe(column.x);
-      expect(rect?.x).toBe(width < 480 ? 0 : railWidth);
+      expect(rect?.x).toBe(0);
       expect(rect?.width).toBe(column.width);
       expect(rect?.width).toBe(
         (await page.evaluate(() => document.documentElement.clientWidth)) - column.x,
@@ -90,11 +89,9 @@ for (const width of [1440, 390])
       await expect(heading).toBeVisible();
       if (width < 480)
         await expect(phoneTitle.getByRole('heading', { name: 'Release notes' })).toBeVisible();
-      // The shell's rail carries the TMT mark; the bar keeps none (a phone's menu button opens the rail).
+      // The pill carries the TMT mark at every width; the bar keeps no other (#7026).
       await expect(bar.locator('.tmt-ui-mark')).toBeHidden();
-      if (width >= 480)
-        await expect(page.locator('.tmt-ui-shell-brand .tmt-brand-mark')).toBeVisible();
-      else await expect(page.locator('.tmt-ui-shell-open:visible')).toBeVisible();
+      await expect(page.locator('.tmt-ui-shell-open:visible')).toBeVisible();
       // The bar draws no brand (the rail names the module); its title slot holds the page's one
       // heading and no title row repeats it.
       await expect(bar.locator('.tmt-ui-wordmark, .tmt-ui-brand')).toHaveCount(0);
@@ -272,25 +269,26 @@ for (const width of [1440, 390])
     await expect(page.locator('.tmt-ui-icon-action-tooltip:popover-open')).toHaveCount(0);
     const frame = page.locator('#ask-page-fixture iframe');
     const render = await frame.getAttribute('data-render-id');
-    // Theme is the shared bar's menu; the page's More keeps no copy of it.
-    const theme = page.locator('.tmt-ui-topbar-common').getByRole('button', { name: /^Theme:/ });
-    await theme.click();
-    await page.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
+    // Theme is the shell menu's (#7026); the page's More keeps no copy of it.
+    const pill = page.locator('.tmt-ui-shell-open:visible');
+    await pill.click();
+    const themes = page.locator('nav.tmt-ui-rail:visible').getByRole('group', { name: 'Theme' });
+    await themes.getByRole('button', { name: 'Dark', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await theme.click();
-    await page.getByRole('menuitemradio', { name: 'System', exact: true }).click();
+    await themes.getByRole('button', { name: 'Auto', exact: true }).click();
     await expect(page.locator('html')).not.toHaveAttribute('data-theme');
+    await page.keyboard.press('Escape');
     await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
     await page.emulateMedia({ colorScheme: 'dark' });
     await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
     await expect(frame).toHaveAttribute('data-render-id', render!);
-    await theme.click();
-    await expect(page.getByRole('menuitemradio', { name: 'System', exact: true })).toHaveAttribute(
-      'aria-checked',
+    await pill.click();
+    await expect(themes.getByRole('button', { name: 'Auto', exact: true })).toHaveAttribute(
+      'aria-pressed',
       'true',
     );
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(page.locator('nav.tmt-ui-rail:visible')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
 
@@ -511,13 +509,9 @@ test('one-row fitting retains full labels, stable content and compact action aut
     await page.setViewportSize({ width, height: 900 });
     // The bar names no author (#6611).
     await expect(header.locator('.tmt-ui-caption')).toHaveCount(0);
-    // The shell carries the mark at every width (the rail, or the phone's menu button), not the bar.
+    // The pill carries the mark at every width (#7026); the bar keeps no other.
     await expect(bar.locator('.tmt-ui-mark')).toBeHidden();
-    await expect(
-      page.locator(
-        width > 900 ? '.tmt-ui-shell-brand .tmt-brand-mark:visible' : '.tmt-ui-shell-open:visible',
-      ),
-    ).toBeVisible();
+    await expect(page.locator('.tmt-ui-shell-open:visible')).toBeVisible();
     await expect(header.locator('.colab-topbar-identity')).toHaveAttribute(
       'aria-label',
       new RegExp('Colab.*A very long release title'),

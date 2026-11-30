@@ -6,6 +6,9 @@
   "props": {
     "items": {
       "type": "string"
+    },
+    "open": {
+      "type": "boolean"
     }
   },
   "slots": [
@@ -28,6 +31,14 @@
     {
       "title": "Modules",
       "markup": "<tmt-ui-shell items=\"Home,Colab,Design,Remote\">Your workspace</tmt-ui-shell>",
+      "widths": [
+        1440,
+        390
+      ]
+    },
+    {
+      "title": "Menu open",
+      "markup": "<tmt-ui-shell items=\"Home,Colab,Design,Remote\" open>Your workspace</tmt-ui-shell>",
       "widths": [
         1440,
         390
