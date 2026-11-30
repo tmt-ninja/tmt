@@ -366,7 +366,7 @@ for (const width of [1440, 390])
     );
     await expect(tree.locator('.design-page-tree-tag')).toHaveCount(0);
     // The docs nav's type (docs.css .docs-nav): 14 px headings and links, quiet links, a bold
-    // selected link on the selection surface.
+    // selected link on the ink surface.
     const type = await tree.evaluate((nav) => {
       const style = (element: Element) => getComputedStyle(element);
       const root = style(document.documentElement);
@@ -393,10 +393,10 @@ for (const width of [1440, 390])
         expected: {
           size: root.getPropertyValue('--tmt-ui-ref-size-3').trim(),
           secondary: paint('var(--tmt-ui-color-secondary)'),
-          text: paint('var(--tmt-ui-color-text)'),
-          selection: (() => {
+          onAccent: paint('var(--tmt-ui-color-on-accent)'),
+          ink: (() => {
             probe.style.color = '';
-            probe.style.backgroundColor = 'var(--tmt-ui-surface-selection)';
+            probe.style.backgroundColor = 'var(--tmt-ui-color-accent-fill)';
             return style(probe).backgroundColor;
           })(),
         },
@@ -404,10 +404,10 @@ for (const width of [1440, 390])
       probe.remove();
       return read;
     });
-    const { size, secondary, text, selection } = type.expected;
+    const { size, secondary, onAccent, ink } = type.expected;
     expect(type.heading).toEqual([size, '600']);
     expect(type.link).toEqual([size, '400', secondary]);
-    expect(type.current).toEqual(['Button', '600', text, selection]);
+    expect(type.current).toEqual(['Button', '600', onAccent, ink]);
     // The title's gap below the bar above it: 5100's .docs-main top padding (32 px; 24 px at 760 px
     // and under), measured from the Pages bar on a phone.
     if (width === 390) await toggle.click();

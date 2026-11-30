@@ -3,6 +3,7 @@
   overflow: visible;
 }
 .design-workspace {
+  --colab-design-gutter: var(--tmt-ui-ref-space-5);
   height: calc(100dvh - var(--design-header-height, var(--tmt-ui-header-height)));
   overflow: auto;
   min-width: 0;
@@ -73,10 +74,39 @@
   font-size: var(--tmt-ui-type-caption-size);
   color: var(--tmt-ui-color-secondary);
 }
-.design-page-tree a[aria-current] {
-  background: var(--tmt-ui-surface-selection);
-  color: var(--tmt-ui-color-text);
+.design-workspace :is(.design-page-tree, .docs-nav) a[aria-current='page'] {
+  background: var(--tmt-ui-color-accent-fill);
+  color: var(--tmt-ui-color-on-accent);
   font-weight: 600;
+}
+.design-workspace :is(.design-page-tree, .docs-nav) a[aria-current='page']:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-on-accent);
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
+}
+.design-page-tree a[aria-current='page'] .design-page-tree-tag {
+  color: inherit;
+}
+
+/* Hosted docs keep their navigation and routes, with the same insets and cards as Design. */
+.design-workspace .tmt-design-docs[data-chrome='hosted'] .docs-main {
+  padding-inline: var(--colab-design-gutter);
+}
+.design-workspace .tmt-design-docs[data-chrome='hosted'] .docs-article {
+  max-inline-size: 960px;
+}
+.design-workspace .tmt-design-docs[data-chrome='hosted'] .docs-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+.design-workspace .tmt-design-docs[data-chrome='hosted'] :is(.docs-card, .docs-canvas) {
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+}
+.design-workspace .tmt-design-docs[data-chrome='hosted'] .docs-card:is(:hover, :focus-visible) {
+  background: var(--tmt-ui-surface-hover);
+}
+.design-workspace .tmt-design-docs[data-chrome='hosted'] .docs-segment {
+  min-inline-size: 0;
+  overflow-x: auto;
 }
 .design-page {
   min-width: 0;
@@ -184,6 +214,9 @@
   min-width: 0;
 }
 @media (max-width: 760px) {
+  .design-workspace {
+    --colab-design-gutter: var(--tmt-ui-ref-space-4);
+  }
   .design-user-system > .shell-embedded > .page {
     padding-top: calc(var(--tmt-ui-ref-space-5) - var(--tmt-ui-ref-space-2));
   }
