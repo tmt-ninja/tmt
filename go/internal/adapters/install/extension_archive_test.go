@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -169,13 +170,14 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 			// Native gets its own prefix. Only its CLI publishes a valid fixture.
 			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
 				prefix := filepath.Join(world, "native-prefix")
-				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+				nativeInstall := ports.ProcessSpec{
 					Path: native, Dir: world, Timeout: 8 * time.Second, MaxOut: 32 << 10,
 					Args: []string{"extension", "install", product, "--channel", "alpha", "--archive", archive,
 						"--manifest", manifest, "--prefix", prefix, "--yes", "--json"},
 					Env: []string{"HOME=" + filepath.Join(world, "home"), "TMT_HOME=" + filepath.Join(world, "core"),
 						"TMT_GO_HOME=" + filepath.Join(world, "go"), "TMUX_TMPDIR=" + filepath.Join(world, "tmux")},
-				})
+				}
+				result, err := clitest.RunSpec(t.Context(), nativeInstall)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -221,6 +223,9 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 							t.Fatalf("native could not inspect Go installation: %s %s (%v)", listing.Stdout, listing.Stderr, err)
 						}
 					}
+					t.Run("native same-release replay", func(t *testing.T) {
+						checkNativeLocalExtensionReplay(t, nativeInstall, prefix, binary, archive, manifest)
+					})
 				} else {
 					if result.ExitCode != 1 || !bytes.Contains(result.Stdout, []byte(tc.detail)) {
 						t.Fatalf("native exit %d, want %q: %s %s", result.ExitCode, tc.detail, result.Stdout, result.Stderr)
@@ -352,4 +357,157 @@ func checkFreshExtensionRefusals(t *testing.T, world, product, binary, archive, 
 	if got, err := os.ReadDir(releases); err != nil || len(got) != 0 {
 		t.Fatalf("contended installation staged a release: %v (%v)", got, err)
 	}
+}
+
+func checkNativeLocalExtensionReplay(t *testing.T, spec ports.ProcessSpec, prefix, binary, archive, manifest string) {
+	t.Helper()
+	command := filepath.Join(prefix, "bin", binary)
+	receipt := filepath.Join(prefix, "lib", binary, "current", nativeReceiptName)
+	body, err := os.ReadFile(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(body, &fields); err != nil {
+		t.Fatal(err)
+	}
+	// A valid installed pin and publisher receipt must survive a local retry.
+	fields["pinned_version"] = fields["version"]
+	fields["source"] = map[string]any{"kind": "github-release", "repository": "tmt-ninja/tmt",
+		"release_id": 17, "manifest_sha256": strings.Repeat("0", 64)}
+	body, err = json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(receipt, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotExtensionPrefix(t, prefix)
+	run := func(spec ports.ProcessSpec) ports.Bounded {
+		t.Helper()
+		got, err := clitest.RunSpec(t.Context(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// With no explicit channel, the current receipt selects it.
+	spec.Args = slices.Delete(slices.Clone(spec.Args), 3, 5)
+	replay := run(spec)
+	var result struct {
+		Changed *bool
+		Version string
+	}
+	if replay.ExitCode != 0 || json.Unmarshal(replay.Stdout, &result) != nil || result.Changed == nil ||
+		*result.Changed || result.Version != fields["version"] {
+		t.Fatalf("native replay = %d %s %s", replay.ExitCode, replay.Stdout, replay.Stderr)
+	}
+	if after := snapshotExtensionPrefix(t, prefix); !reflect.DeepEqual(after, before) {
+		t.Fatal("native replay changed a prefix entry")
+	}
+
+	// Another empty gzip member changes archive integrity without changing the
+	// extracted file bytes or the manifest's target and version.
+	alternate := t.TempDir()
+	compressed, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := bytes.NewBuffer(compressed)
+	if err := gzip.NewWriter(other).Close(); err != nil {
+		t.Fatal(err)
+	}
+	archiveName := filepath.Base(archive)
+	newArchive, newManifest := filepath.Join(alternate, archiveName), filepath.Join(alternate, filepath.Base(manifest))
+	data, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Artifacts map[string]map[string]json.RawMessage `json:"artifacts"`
+		Releases  json.RawMessage                       `json:"releases"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		t.Fatal(err)
+	}
+	digests, err := json.Marshal(map[string]string{"sha256": fmt.Sprintf("%x", sha256.Sum256(other.Bytes()))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire.Artifacts[archiveName]["checksums"] = digests
+	data, err = json.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string][]byte{newArchive: other.Bytes(), newManifest: data} {
+		if err := os.WriteFile(path, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changed := spec
+	changed.Args = slices.Clone(spec.Args)
+	for i, arg := range changed.Args {
+		switch arg {
+		case archive:
+			changed.Args[i] = newArchive
+		case manifest:
+			changed.Args[i] = newManifest
+		}
+	}
+	refused := run(changed)
+	if refused.ExitCode != 1 || !bytes.Contains(refused.Stdout, []byte("Installed target or equal-version artifact integrity does not match.")) {
+		t.Fatalf("changed archive = %d %s %s", refused.ExitCode, refused.Stdout, refused.Stderr)
+	}
+	if after := snapshotExtensionPrefix(t, prefix); !reflect.DeepEqual(after, before) {
+		t.Fatal("native integrity refusal changed a prefix entry")
+	}
+
+	held := filepath.Join(spec.Dir, "held-command")
+	if err := os.Rename(command, held); err != nil {
+		t.Fatal(err)
+	}
+	before = snapshotExtensionPrefix(t, prefix)
+	missing := run(spec)
+	if missing.ExitCode != 1 || !bytes.Contains(missing.Stdout, []byte("EXTENSION_INSTALLATION_INVALID")) ||
+		!bytes.Contains(missing.Stdout, []byte("has an activation but no command link")) {
+		t.Fatalf("missing command = %d %s %s", missing.ExitCode, missing.Stdout, missing.Stderr)
+	}
+	if after := snapshotExtensionPrefix(t, prefix); !reflect.DeepEqual(after, before) {
+		t.Fatal("native partial-slot refusal changed a prefix entry")
+	}
+}
+
+type extensionPrefixEntry struct {
+	mode     fs.FileMode
+	content  string
+	modified time.Time
+}
+
+func snapshotExtensionPrefix(t *testing.T, prefix string) map[string]extensionPrefixEntry {
+	t.Helper()
+	result := make(map[string]extensionPrefixEntry)
+	err := filepath.WalkDir(prefix, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		snapshot := extensionPrefixEntry{mode: info.Mode(), modified: info.ModTime()}
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			snapshot.content, err = os.Readlink(path)
+		case info.Mode().IsRegular():
+			var body []byte
+			body, err = os.ReadFile(path)
+			snapshot.content = string(body)
+		}
+		result[path] = snapshot
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
 }

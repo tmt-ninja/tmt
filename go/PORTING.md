@@ -1821,8 +1821,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   cross-inspects Go and native receipts and compares normalized receipt fields.
   `TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition` covers the
   CLI entry and consent ordering. `TestNativeStageFencesReplacedPointerAndRetainsActivatedRelease`
-  pins exact pre-activation cleanup and post-activation retention. Replacement,
-  repair, network installation, upgrade, removal and global skills remain open.
+  pins exact pre-activation cleanup and post-activation retention.
+  Next is same-release local replay. The native-only replay case in the paired
+  archive fixture maps `native_install.rs::plan_numeric_version` and the
+  unchanged branch of `native_install/mod.rs::activate_with_local_schema`.
+  Exact replay inherits the installed channel and reports `changed=false`
+  with the prefix, pin and provenance intact. An archive checksum change and
+  an absent command beside a retained activation each refuse without changes.
+  Replacement, repair, network installation, upgrade, removal and global
+  skills remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`
