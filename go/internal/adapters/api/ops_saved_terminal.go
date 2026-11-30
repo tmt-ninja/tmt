@@ -4,7 +4,11 @@ package api
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"errors"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
@@ -12,6 +16,7 @@ import (
 const (
 	opsTerminalSavedList = "terminal.saved.list"
 	opsTerminalSavedGet  = "terminal.saved.get"
+	opsTerminalSavedMove = "terminal.saved.move"
 )
 
 type opsSavedTerminalDocument struct {
@@ -83,6 +88,65 @@ func (s *requestSession) respondOpsSavedTerminals(ctx context.Context, request R
 		Stdout string `json:"stdout"`
 		Stderr string `json:"stderr"`
 	}{projectOpsSavedTerminal(output.SavedTerminal), invoke.LossyUTF8(string(output.Stdout)), invoke.LossyUTF8(string(output.Stderr))}, nil
+}
+
+func (s *requestSession) respondOpsSavedMove(ctx context.Context, request Request) (any, *Fault) {
+	var input struct {
+		TerminalID string         `json:"terminalId"`
+		Expected   uint64         `json:"expectedRevision"`
+		Placement  jsontext.Value `json:"placement"`
+	}
+	if !decodeObject(request.Input, &input) || !validOpsReferenceID(input.TerminalID) ||
+		input.Expected == 0 || input.Expected > core.MaxJSSafeInteger {
+		return nil, invalid()
+	}
+	placement, ok := decodeOpsSavedPlacement(input.Placement)
+	if !ok {
+		return nil, invalid()
+	}
+	if fault := s.open(ctx); fault != nil {
+		return nil, fault
+	}
+	row, err := s.store.MoveSavedTerminal(ctx, input.TerminalID, input.Expected, placement)
+	if errors.Is(err, storage.ErrSavedTerminalParentUnavailable) {
+		return nil, &Fault{Code: "TERMINAL_SAVED_PARENT_UNAVAILABLE", Message: "That display parent is no longer available."}
+	}
+	if err != nil {
+		return nil, opsSavedCommandFault(err)
+	}
+	return projectOpsSavedTerminal(*row), nil
+}
+
+func decodeOpsSavedPlacement(raw jsontext.Value) (core.SavedTerminalPlacement, bool) {
+	var tag struct {
+		Kind string `json:"kind"`
+	}
+	if raw.Kind() != '{' || json.Unmarshal(raw, &tag) != nil {
+		return core.SavedTerminalPlacement{}, false
+	}
+	switch tag.Kind {
+	case "local":
+		// Native's tagged unit variant ignores additional placement fields.
+		return core.SavedTerminalPlacement{}, true
+	case "room":
+		var input struct {
+			Kind string      `json:"kind"`
+			Room core.RoomID `json:"roomId"`
+		}
+		ok := decodeObject(raw, &input) && validOpsReferenceID(string(input.Room))
+		return core.SavedTerminalPlacement{RoomID: &input.Room}, ok
+	case "member":
+		var input struct {
+			Kind     string          `json:"kind"`
+			Identity core.IdentityID `json:"identityId"`
+			Room     *core.RoomID    `json:"roomId"`
+		}
+		ok := decodeObject(raw, &input) && validOpsReferenceID(string(input.Identity)) &&
+			(input.Room == nil || validOpsReferenceID(string(*input.Room)))
+		return core.SavedTerminalPlacement{IdentityID: &input.Identity, RoomID: input.Room}, ok
+	default:
+		return core.SavedTerminalPlacement{}, false
+	}
 }
 
 func opsSavedTerminalMissing() *Fault {

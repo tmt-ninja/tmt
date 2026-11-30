@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -117,5 +118,49 @@ func TestSavedTerminalListReturnsNativeRetentionLimit(t *testing.T) {
 	list, err := store.ListSavedTerminals(ctx)
 	if err != nil || len(list) != 64 || list[0].EndedMs != 64 || list[63].EndedMs != 1 {
 		t.Fatalf("64-row metadata list length = %d, %v", len(list), err)
+	}
+}
+
+// Native move_saved_terminal updates only raw placement and revision.
+func TestMoveSavedTerminalPreservesOutputAndNoOpRevision(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store := testStorage(t)
+	const id, run = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	room := core.RoomID("33333333-3333-4333-8333-333333333333")
+	stdout, stderr := []byte{0xff, 0}, []byte{0x80, '\n'}
+	_, err := store.db.ExecContext(ctx, `INSERT INTO office_meeting_rooms (room_id,name,revision) VALUES (?,'Room',1)`, room)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.KeepSavedCommand(ctx, core.KeepSavedCommand{
+		ID: id, RunID: run, Output: core.SavedTerminalOutput{
+			SavedTerminal: core.SavedTerminal{Command: "fixture", Cwd: "/fixture", StartedMs: 1, EndedMs: 2, ExitCode: new(int32(0))},
+			Stdout:        stdout, Stderr: stderr,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, _, err := store.ReadChangeCursors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	placement := core.SavedTerminalPlacement{RoomID: &room}
+	for _, expected := range []uint64{1, 2} {
+		moved, err := store.MoveSavedTerminal(ctx, id, expected, placement)
+		if err != nil || moved == nil || moved.Revision != 2 || moved.RoomID == nil || *moved.RoomID != room {
+			t.Fatalf("move at revision %d = %+v, %v", expected, moved, err)
+		}
+	}
+	if _, err := store.MoveSavedTerminal(ctx, id, 2, core.SavedTerminalPlacement{RoomID: new(core.RoomID("55555555-5555-4555-8555-555555555555"))}); !errors.Is(err, ErrSavedTerminalParentUnavailable) {
+		t.Fatalf("unavailable placement: %v", err)
+	}
+	after, _, err := store.ReadChangeCursors(ctx)
+	if err != nil || after != before+1 {
+		t.Fatalf("change cursor: %d to %d, %v", before, after, err)
+	}
+	output, err := store.ReadSavedTerminalOutput(ctx, id)
+	if err != nil || output == nil || !bytes.Equal(output.Stdout, stdout) || !bytes.Equal(output.Stderr, stderr) {
+		t.Fatalf("retained output = %+v, %v", output, err)
 	}
 }

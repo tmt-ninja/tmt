@@ -103,6 +103,51 @@ func (s *Storage) KeepSavedCommand(ctx context.Context, input core.KeepSavedComm
 	return terminal, nil
 }
 
+// ErrSavedTerminalParentUnavailable covers a missing or inactive display parent.
+var ErrSavedTerminalParentUnavailable = errors.New("saved terminal display parent is unavailable")
+
+// MoveSavedTerminal checks the exact revision and changes only the placement.
+func (s *Storage) MoveSavedTerminal(ctx context.Context, id string, expected uint64, placement core.SavedTerminalPlacement) (*core.SavedTerminal, error) {
+	var terminal *core.SavedTerminal
+	err := s.transact(ctx, false, func(r records) error {
+		if _, err := requireSavedTerminalRevision(r, id, expected); err != nil {
+			return err
+		}
+		available, err := savedPlacementAvailable(r, placement)
+		if err != nil {
+			return err
+		}
+		if !available {
+			return ErrSavedTerminalParentUnavailable
+		}
+		_, err = r.exec(`UPDATE saved_terminals SET revision=revision+1, room_id=?2, member_id=?3
+			WHERE terminal_id=?1 AND (room_id IS NOT ?2 OR member_id IS NOT ?3)`, id, placement.RoomID, placement.IdentityID)
+		if err != nil {
+			return err
+		}
+		terminal, err = readSavedTerminal(r, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return terminal, nil
+}
+
+func requireSavedTerminalRevision(r records, id string, expected uint64) (*core.SavedTerminal, error) {
+	terminal, err := readSavedTerminal(r, id)
+	if err != nil {
+		return nil, err
+	}
+	if terminal == nil {
+		return nil, &core.SavedTerminalFailure{Code: core.SavedTerminalNotFound}
+	}
+	if terminal.Revision != expected {
+		return nil, &core.SavedTerminalFailure{Code: core.SavedTerminalRevisionConflict}
+	}
+	return terminal, nil
+}
+
 func insertSavedCommand(r records, input core.KeepSavedCommand) error {
 	var count int
 	if err := r.one("SELECT count(*) FROM saved_terminals").Scan(&count); err != nil {
@@ -125,15 +170,9 @@ func insertSavedCommand(r records, input core.KeepSavedCommand) error {
 }
 
 func rerunSavedCommand(r records, input core.KeepSavedCommand) error {
-	terminal, err := readSavedTerminal(r, input.ID)
+	_, err := requireSavedTerminalRevision(r, input.ID, *input.ExpectedRevision)
 	if err != nil {
 		return err
-	}
-	if terminal == nil {
-		return &core.SavedTerminalFailure{Code: core.SavedTerminalNotFound}
-	}
-	if terminal.Revision != *input.ExpectedRevision {
-		return &core.SavedTerminalFailure{Code: core.SavedTerminalRevisionConflict}
 	}
 	o := input.Output
 	_, err = r.exec(`UPDATE saved_terminals SET revision=revision+1,last_run_id=?2,started_ms=?3,

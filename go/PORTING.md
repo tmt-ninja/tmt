@@ -1188,7 +1188,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     in the recorded folder after supervisor loss, and a missing-folder
     refusal. Every private endpoint closed. The paired scoped and unscoped
     Ops boards rendered Agents, Digest and Orchestration and exited 0.
-    Missing `terminal.saved.move`, `terminal.saved.remove`,
+    Missing `terminal.saved.remove`,
     `terminal.saved.openShell` and `shell.run` affect
     preview, in-board attach/relaunch, kept terminals and Talk commands.
     Hidden `__pty-serve --terminal-owner` serves a private auxiliary
@@ -1233,6 +1233,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     binaries read the same native-written private database and return
     matching empty, ordered, exact-output and refusal responses, including
     malformed UTF-8. Reads leave the change cursor fixed.
+    `terminal.saved.move` shares native's exact revision and available-parent
+    checks in one immediate write. An unchanged raw placement retains its
+    revision and change cursor. `TestMoveSavedTerminalPreservesOutputAndNoOpRevision`
+    covers that boundary. From `go/` run
+    `python3 internal/adapters/api/testdata/native_saved_terminal_wire.py "$NATIVE_TMT" "$GO_TMT"`
+    for paired placement, typed refusals, raw rows and cursor parity.
     `terminal.command.target` joins the exact scoped host cwd to binding
     marker and current pane incarnation. It does not truncate the cwd for
     display. Native `api/shell.rs::member_target` and directory refusal map
