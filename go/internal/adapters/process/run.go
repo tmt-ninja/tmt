@@ -32,6 +32,15 @@ func SupervisedProbes() (Runner, error) {
 	return Runner{underSupervisor: true}, nil
 }
 
+// AbortSupervisedWorker stops only the group rooted at the current worker.
+// The live leader pins the group ID, and an inherited group is refused.
+func AbortSupervisedWorker() error {
+	if !sys.OwnsProcessGroup() {
+		return errors.New("probe worker does not own its process group")
+	}
+	return sys.KillChildGroup(os.Getpid())
+}
+
 var _ ports.Process = Runner{}
 
 // ForegroundExit converts a completed foreground wait to the shell's exit

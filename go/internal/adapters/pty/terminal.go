@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -41,11 +42,11 @@ func OpenTerminal(ctx context.Context, root home.Root, identity core.Identity, b
 }
 
 func openTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, runningOnly bool) (*TerminalConnection, error) {
-	client, _, err := openTerminalState(ctx, root, identity, binding, runningOnly)
+	client, _, err := openTerminalState(ctx, root, identity, binding, runningOnly, process.Runner{})
 	return client, err
 }
 
-func openTerminalState(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, runningOnly bool) (*TerminalConnection, TerminalState, error) {
+func openTerminalState(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, runningOnly bool, runner ports.Process) (*TerminalConnection, TerminalState, error) {
 	var state TerminalState
 	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
 	defer cancel()
@@ -82,7 +83,7 @@ func openTerminalState(ctx context.Context, root home.Root, identity core.Identi
 		if runningOnly && (answer.Ended != nil || answer.Shell) {
 			return ErrTerminalUnverified
 		}
-		probe, err := verifyTerminal(ctx, identity, binding, answer)
+		probe, err := verifyTerminal(ctx, identity, binding, answer, runner)
 		if err != nil {
 			return err
 		}
@@ -169,7 +170,7 @@ func privateTerminalPath(path string, kind os.FileMode) bool {
 	return err == nil && privateMemberEntry(info, kind)
 }
 
-func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Binding, state ptyprotocol.ControlReply) (core.EndpointProbe, error) {
+func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Binding, state ptyprotocol.ControlReply, runner ports.Process) (core.EndpointProbe, error) {
 	if state.Tag != ptyprotocol.ReplyState || state.Marker == nil || state.Relaunching ||
 		uint64(state.SupervisorPID) != binding.Server.PID || uint64(state.PanePID) != binding.PanePID {
 		return core.EndpointProbe{}, ErrTerminalUnverified
@@ -180,7 +181,7 @@ func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Bi
 	}
 	pids := []int{int(state.SupervisorPID)}
 	running := state.Ended == nil && !state.Shell
-	observer := runtime.Observer{Process: process.Runner{}}
+	observer := runtime.Observer{Process: runner}
 	if running {
 		ok, err := observer.IsProcessParent(ctx, int(state.PanePID), int(state.SupervisorPID))
 		if err != nil || !ok || binding.PaneIncarnation == nil {

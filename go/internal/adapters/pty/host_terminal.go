@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
 
@@ -23,7 +25,13 @@ type TerminalState struct {
 
 // ReadTerminalState verifies the exact member without attaching.
 func ReadTerminalState(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (TerminalState, error) {
-	member, state, err := openTerminalState(ctx, root, identity, binding, false)
+	return ReadTerminalStateWithRunner(ctx, root, identity, binding, process.Runner{})
+}
+
+// ReadTerminalStateWithRunner uses the same verified member path while keeping
+// process observations inside the caller's supervised worker group.
+func ReadTerminalStateWithRunner(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, runner ports.Process) (TerminalState, error) {
+	member, state, err := openTerminalState(ctx, root, identity, binding, false, runner)
 	if err != nil {
 		return TerminalState{}, err
 	}
@@ -70,7 +78,7 @@ func ResumeTerminal(ctx context.Context, root home.Root, identity core.Identity,
 func CloseVerifiedMember(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) error {
 	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
 	defer cancel()
-	member, state, err := openTerminalState(ctx, root, identity, binding, false)
+	member, state, err := openTerminalState(ctx, root, identity, binding, false, process.Runner{})
 	if err != nil {
 		return err
 	}

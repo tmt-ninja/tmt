@@ -117,7 +117,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     full-set walk also matches `TestInspectFootprintReadsAllNativeColabBackups`
     with more entries than the notes inspection budget.
 - [ ] GO1-11: Reply callbacks, provider capture and flow accounting.
-  - Handoff. Sample storage, queued usage and flow accounting are in. Wire consented live sampling and launch-source handoff, then agree the transcript-family writer. Physical pruning stays blocked under GO1-05.
+  - Handoff. Sample storage, queued usage, flow accounting and the bounded live worker are in. Wire foreground cadence and launch-source handoff, then agree the transcript-family writer. Physical pruning stays blocked under GO1-05.
   - `ports.RuntimeUsageStore` reads the exact admitted runtime and commits a
     normalized sample with its state, source, fine buckets and five-minute
     rollup atomically. Native `storage/consumption_history.rs::record_sample`
@@ -132,7 +132,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestRememberRuntimeUsageSourceRefusesDriftWithoutWriting`. The writer
     accepts the lexical locator with no provider file and preserves prior
     samples and state, including across a change of source coordinates.
-  - All four bounded provider collectors are available. Live sampling remains unwired.
+  - All four bounded provider collectors are available to the hidden live worker. Native `consumption_sample_command.rs::sample` maps to strict 4 KiB input, the 1.8 s worker budget, exact binding and owner selection, verified endpoint and runtime proof, collection with storage closed and a fenced commit. `TestUsageSampleWorkerAdmitsExactPrivateCodexSource` compares native and Go on a fake Codex source and private tmux, including malformed input, missing consent, stale owner, and retained counters without transcript text. Foreground cadence and family collection remain open.
   - Provider transcript family collection and atomic family rows remain open.
   - Prompt and final capture integration stays separate from the sample writer.
   - Queued `HookCaptureFollowUp` usage is covered by GO1-43.

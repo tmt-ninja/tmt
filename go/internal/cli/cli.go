@@ -124,6 +124,10 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return app.runUpgrade(ctx, invocation, stdout, stderr)
 	}
 
+	if invocation.path[0] == "__consumption-sample" {
+		return app.runUsageSample(ctx, stdout)
+	}
+
 	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		failure := &output.Failure{Code: "HOME_UNKNOWN", Message: err.Error(), Status: 1}
