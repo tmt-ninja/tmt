@@ -3330,6 +3330,14 @@ case), since `excludes` makes Mermaid walk every task day by day. A node's `:::c
 kind but sequence. A left-out line stays as a blank one, and a Gantt chart gets `todayMarker off` after
 its last line, so Mermaid's line numbers are the source's and a drawing never depends on today. A
 sequence's `rect` and `box` keep their grouping in the design system's sheet, whatever colour they name.
+Native `block insert` and `block batch` pre-check each diagram insert against the browser's
+source admission. A refusal reports `COLAB_INPUT_INVALID` with a `findings` array, one finding per
+refused insert, with its one-based `operation` and diagram `line`, optional block `id`,
+reason `code`, `message`, and optional `limit` (null if absent). The entire batch is refused
+before writing. `page check` reports the same reason codes for exported diagram figures in HTML.
+These findings mean “Not drawable by Colab”; actual Mermaid syntax is checked only when a browser
+draws the source. Existing content and live browser drafts remain editable.
+
 The design system draws every diagram alike. Anything else shows why, or Mermaid's line and message,
 above the numbered source, and is never a blank. The browser draws a diagram with Mermaid 11.17.2,
 loaded as one lazy chunk with all five kinds only when a page shows a diagram, in strict mode with SVG
