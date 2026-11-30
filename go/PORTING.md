@@ -61,7 +61,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   local recipient and receipt absent. Remote request and final writes and
   forwarding remain open.
   - Handoff. Retained reads are complete. Agree the exact Remote enqueue, final acceptance and forwarding contract before implementing the writer.
-- [ ] GO1-05: Native Digest, flow, capture and decision retention with incremental page reclaim.
+- [x] GO1-05: Native Digest, flow, capture and decision retention with incremental page reclaim.
   - Native `request/service.rs::cleanup_records` and `storage/requests.rs::delete_retained`
     map to the existing request writer: flow buckets expire at 30 days plus
     one bucket, and only settled Digest checklists without members expire at
@@ -83,18 +83,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     boundary, foreign rows, reply order and rollback. The decision writer
     prunes at most 500 by expiry and ID before inserting, covered by
     `TestOrchJournalAppendPrunesOneNativeBatchAtomically`.
-  - Handoff. Ben approved physical retention and reclaim on Nov 30, 2026
-    (lead relay about 21:2x JST). Port admitted outgoing X housekeeping.
-    Use only private guarded fixtures.
-  - Native `storage/requests/service_tests/attention.rs::metadata_expiry_hides_show_and_ack_at_deadline_equality`
-    and `final_state_distinguishes_expired_body_from_unavailable_body_at_retention_boundary`
-    map their list/show and expired-final assertions to
-    `TestExchangeReadHidesExpiredContentAndMetadataWithoutCleanup` in both
-    directions. The Go test checks prompt,
-    final and metadata deadlines separately and verifies the read leaves the
-    stored bodies and cursor intact. The unchanged
-    `exchange.test.ts::rejects an unverified implicit caller before request housekeeping`
-    also requires a physical scrub on admitted outgoing X and remains pending.
+  - Ben approved physical retention and reclaim on Nov 30, 2026 (lead relay
+    about 21:2x JST). All verification uses private guarded fixtures.
+    Admitted X list, show and acknowledgments run native request housekeeping
+    within their writer. `TestExchangeHousekeepingRequiresAdmittedIdentity`
+    matches the `exchange.test.ts` calibration on native and Go, including
+    the implicit caller refusal and a missing show rolling back the scrub.
+    Incoming list polling and request history stay observational.
+    `TestExchangeReadHidesExpiredContentAndMetadataWithoutCleanup` pins those
+    read-only prompt, final and metadata deadlines and unchanged stored bytes.
 - [x] GO1-06: Atomic SQLite symlink refusal for the hook queue.
   - A named clone of the pinned Unix VFS refuses symlinks reported during
     full-path resolution and delegates the atomic leaf open and WAL locking.
@@ -140,7 +137,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     full-set walk also matches `TestInspectFootprintReadsAllNativeColabBackups`
     with more entries than the notes inspection budget.
 - [ ] GO1-11: Reply callbacks, provider capture and flow accounting.
-  - Handoff. Sample storage, queued usage, flow accounting and the bounded live worker are in. Wire foreground cadence and launch-source handoff, then agree the transcript-family writer. Physical pruning is tracked under GO1-05.
+  - Handoff. Sample storage, queued usage, flow accounting and the bounded live worker are in. Wire foreground cadence and launch-source handoff, then agree the transcript-family writer. Fine and rollup usage pruning remains open.
   - `ports.RuntimeUsageStore` reads the exact admitted runtime and commits a
     normalized sample with its state, source, fine buckets and five-minute
     rollup atomically. Native `storage/consumption_history.rs::record_sample`
@@ -159,7 +156,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Provider transcript family collection and atomic family rows remain open.
   - Prompt and final capture integration stays separate from the sample writer.
   - Queued `HookCaptureFollowUp` usage is covered by GO1-43.
-  - Physical pruning of fine and rollup history stays under GO1-05.
+  - Physical pruning of fine and rollup history remains a usage-writer follow-up.
   - Native `storage/capture_batches/tests.rs::rejected_turn_ends_distinguish_missing_starts_from_duplicates_interrupts_and_clock_rollback`
     and the continuation assertions in `binding/session/activity.rs` map to
     `TestPrepareHookCaptureFencesExactLaunchAndCommitsFinal` for duplicate,
@@ -176,7 +173,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestRequestFlowAcknowledgesOnlyNewRetainedRevisions` and
     `TestRequestFlowFailureRollsBackPreparationAndFinal`. Flow now records
     body-free aggregates from prepare, final, result and acknowledgement.
-    Physical retention stays under GO1-05.
+    GO1-05 covers physical flow retention.
   - Native `request/flow.rs` rebucketing and stored order plus
     `exchange_flow_keeps_recorded_uuids_unknown_participants_and_an_observation_cursor`
     map to `TestRebucketExchangeFlowUsesNativeAnchorsAndOrder`,
@@ -193,7 +190,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     result through the committed Stop capture.
   - Native `consumption_history/wake_turns.rs` cache-write subtraction tests
     map to `TestWakeModelsSubtractNativeOptionalCacheWriteEvidence`. Wake
-    retention remains tracked in GO1-05 and usage sampling in GO1-11.
+    retention remains tracked with usage sampling in GO1-11.
 - [x] GO1-13: End Digest continuations on verified prompt, binding detach or run replacement.
   - Native `storage/consumption_history/passthrough_tests.rs::a_stop_blocked_continuation_stays_open_until_its_own_stop_or_a_prompt`
     maps to Go `TestCurrentCaptureAdvancesOnlyMatchingTurnActivity`: blocked Stop
@@ -436,8 +433,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Native `storage/orchestration/sending.rs` dispatch admission maps to
     `TestRoomDispatchUsesNativeRouteGrantsAndTalkLimit` for allowed grants,
     route refusals, limited pairs, and their same-transaction journal evidence.
-    Native flow reporting remains tracked under GO1-11. Physical cleanup remains
-    pending under GO1-05. The unchanged native Room CLI case
+    Native flow reporting is tracked under GO1-11 and physical flow cleanup under GO1-05. The unchanged native Room CLI case
     also needs the Room CLI and room-scoped X listen.
 
 - [x] GO1-30: Keep fresh-open migrations convergent under contention.
@@ -1558,7 +1554,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [ ] `CLI-45` Match native `learn` quick start, guide bytes and reference topics once go-4 lands the assets.
   Handoff. Embedded guide bytes are synced. Compare native quick-start selection and emitted references with the installed inventory before closing.
 - [ ] `CLI-46` Complete `storage` with native maintenance guidance after retained-cleanup approval.
-  Handoff. Read-only footprint is wired. Native maintenance output depends on approved retained cleanup and must preserve explicit recovery consent.
+  Handoff. Read-only footprint is wired. Match the native page report and explicit compaction command with recovery consent.
 - [ ] `CLI-47` The ordinary hidden `__pty-serve` member worker accepts the
   native re-entry argv and reports one owned readiness line. Extra-terminal
   ownership operands remain open. Channel, reply notice and bounded request

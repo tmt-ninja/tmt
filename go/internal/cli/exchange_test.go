@@ -3,7 +3,10 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"maps"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,7 +16,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 type exchangeReaderFake struct {
@@ -94,6 +99,111 @@ func TestExchangeListAndShowProtectContentBoundaries(t *testing.T) {
 	if status := app.run(t.Context(), []string{"x", "show", id, "--identity", "worker", "--incoming"}, &stdout, &stderr); status != 0 ||
 		!strings.HasSuffix(stdout.String(), "hint: "+flavor.Binary+" reply "+id+" --receipt "+string(receipt)+" --message <text>\n") || stderr.Len() != 0 {
 		t.Fatalf("human reply command: exit %d, stdout %q, stderr %q", status, &stdout, &stderr)
+	}
+}
+
+type exchangeFixtureClock int64
+
+func (c exchangeFixtureClock) NowMs() int64 { return int64(c) }
+
+// Matches exchange.test.ts's native housekeeping tripwire, on a private
+// migrated root with no verified caller. Query the old window to distinguish
+// an expired projection from physical removal.
+func TestExchangeHousekeepingRequiresAdmittedIdentity(t *testing.T) {
+	check := func(t *testing.T, native string) {
+		world := t.TempDir()
+		env := installProviderFixture(t, world)
+		state := env["TMT_HOME"]
+		if !flavor.NativeCompatible {
+			state = filepath.Join(world, "go-state")
+			env[flavor.EnvHome] = state
+		}
+		for key, value := range env {
+			t.Setenv(key, value)
+		}
+		t.Setenv("TMUX", "")
+		t.Setenv("TMUX_PANE", "")
+		root := storagetest.Seed(t, state)
+		store, err := storage.Open(t.Context(), root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+
+		_, originator, recipient := requestIdentitiesFixture()
+		old := time.Now().Add(-48 * time.Hour).UnixMilli()
+		if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+			if err := tx.Identities().Insert(*originator, uint64(old)); err != nil {
+				return err
+			}
+			return tx.Identities().Insert(*recipient, uint64(old))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		const requestID core.RequestID = "unread-expired-prompt"
+		const body = "private expired prompt"
+		writer := storage.NewRequestService(store, exchangeFixtureClock(old))
+		_, err = writer.Enqueue(t.Context(), core.PrepareRequest{
+			RequestID: requestID, AttemptID: "a_unread_expired_prompt", Kind: core.RequestKindRequest,
+			Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &originator.ID},
+			Recipient: &recipient.ID, Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient.ID},
+			Message: body, ExpiresAtMs: uint64(old + 5000), RetentionDays: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		storedPrompt := func(want bool) {
+			t.Helper()
+			item, err := store.ReadRequestHistoryDetail(t.Context(), requestID, uint64(old))
+			if err != nil || item == nil || (item.Prompt.Message != nil) != want || want && *item.Prompt.Message != body {
+				t.Fatalf("historical prompt present = %v, detail = %+v, error = %v", want, item, err)
+			}
+		}
+		call := func(want int, errorCode string, args ...string) {
+			t.Helper()
+			args = append(args, "--json")
+			var stdout, stderr bytes.Buffer
+			status := 0
+			if native == "" {
+				status = systemApplication().run(t.Context(), args, &stdout, &stderr)
+			} else {
+				ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, native, args...)
+				cmd.Dir = world
+				cmd.Env = tmuxtest.GuardEnv()
+				for key, value := range env {
+					cmd.Env = append(cmd.Env, key+"="+value)
+				}
+				cmd.Stderr = &stderr
+				body, err := clitest.Output(cmd)
+				if err != nil {
+					var exit *exec.ExitError
+					if !errors.As(err, &exit) {
+						t.Fatal(err)
+					}
+					status = exit.ExitCode()
+				}
+				stdout.Write(body)
+			}
+			if status != want || stderr.Len() != 0 || errorCode != "" && !strings.Contains(stdout.String(), `"code":"`+errorCode+`"`) {
+				t.Fatalf("x %v = %d %q %q, want %d %q", args, status, &stdout, &stderr, want, errorCode)
+			}
+		}
+
+		storedPrompt(true)
+		call(1, "IDENTITY_REQUIRED", "x")
+		call(1, "IDENTITY_REQUIRED", "x", "show", string(requestID))
+		call(1, "IDENTITY_REQUIRED", "x", "ackall")
+		storedPrompt(true)
+		call(3, "X_NOT_FOUND", "x", "show", "missing", "--identity", string(originator.Name))
+		storedPrompt(true)
+		call(0, "", "x", "--identity", string(originator.Name))
+		storedPrompt(false)
+	}
+	t.Run("Go", func(t *testing.T) { check(t, "") })
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		t.Run("native", func(t *testing.T) { check(t, native) })
 	}
 }
 

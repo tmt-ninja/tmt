@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"strconv"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -10,6 +11,26 @@ const (
 	cleanupBatchSize = 100
 	reclaimPageLimit = 64
 )
+
+// Native request/service.rs::read runs housekeeping in the same writer as
+// admitted attention operations. Incoming polling uses observation instead.
+func (s *RequestService) transactAttention(ctx context.Context, observe bool, fn func(records, uint64) error) error {
+	if observe {
+		return s.transact(ctx, true, fn)
+	}
+	var retainedAt uint64
+	err := s.transact(ctx, false, func(r records, now uint64) error {
+		if err := pruneRequests(r, now); err != nil {
+			return err
+		}
+		retainedAt = now
+		return fn(r, now)
+	})
+	if err == nil {
+		_ = s.store.pruneHookReceipts(ctx, retainedAt)
+	}
+	return err
+}
 
 // Read paths interpret deadlines in their snapshot. Bounded physical cleanup
 // runs when a request writer is already held, so a result read stays deferred.

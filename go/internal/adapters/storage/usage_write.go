@@ -203,7 +203,7 @@ func recordUsageSample(r records, id core.IdentityID, next *core.ConsumptionLate
 			return err
 		}
 	}
-	// NOT PORTED (GO1-05): Native prune deletes expired fine and rollup rows.
+	// NOT PORTED (GO1-11): Native prune deletes expired fine and rollup rows.
 	_, err = r.exec("UPDATE consumption_sources SET sampled_at_ms=?,latest=? WHERE identity_id=?", now, nullableUsageJSON(snapshot), id)
 	return err
 }

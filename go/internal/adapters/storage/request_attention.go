@@ -80,7 +80,7 @@ func (s *RequestService) ListX(ctx context.Context, q core.XQuery) (core.XPage, 
 		return core.XPage{}, err
 	}
 	page := core.XPage{Items: []core.XItem{}}
-	err = s.transact(ctx, true, func(r records, now uint64) error {
+	err = s.transactAttention(ctx, q.Direction == core.XIncoming, func(r records, now uint64) error {
 		delivery := deliveryProjector{r: r, now: now, calendar: calendar}
 		keys, err := listAttention(r, scope, q, limit+1, now, false, false)
 		if err != nil {
@@ -289,7 +289,7 @@ func (s *RequestService) ShowX(ctx context.Context, identity core.IdentityID, di
 		return core.XDetail{}, err
 	}
 	var detail core.XDetail
-	err = s.transact(ctx, true, func(r records, now uint64) error {
+	err = s.transactAttention(ctx, false, func(r records, now uint64) error {
 		key, err := getAttention(r, scope, identity, id, now)
 		if err != nil {
 			return err
@@ -329,7 +329,7 @@ func (s *RequestService) AckX(ctx context.Context, identity core.IdentityID, dir
 		return core.AckResult{}, requestFailure("X_INPUT_INVALID", "Revision must be a positive safe integer.", 1)
 	}
 	result := core.AckResult{RequestID: id, Revision: revision}
-	err := s.transact(ctx, false, func(r records, now uint64) error {
+	err := s.transactAttention(ctx, false, func(r records, now uint64) error {
 		key, err := getAttention(r, scope, identity, id, now)
 		if err != nil {
 			return err
@@ -384,7 +384,7 @@ func (s *RequestService) AckAllX(ctx context.Context, identity core.IdentityID, 
 		return 0, requestFailure("X_INPUT_INVALID", "Identifiers must be non-empty.", 1)
 	}
 	var through uint64
-	err := s.transact(ctx, false, func(r records, now uint64) error {
+	err := s.transactAttention(ctx, false, func(r records, now uint64) error {
 		err := r.one("SELECT latest_revision FROM "+scope.counters+" WHERE identity_id=?", identity).Scan(&through)
 		if isNoRows(err) {
 			return nil

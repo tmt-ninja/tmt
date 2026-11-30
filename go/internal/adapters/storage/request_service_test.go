@@ -506,47 +506,42 @@ func TestExchangeReadHidesExpiredContentAndMetadataWithoutCleanup(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	for _, query := range []core.XQuery{
-		{Identity: "sender", Direction: core.XOutgoing},
-		{Identity: "receiver", Direction: core.XIncoming},
-	} {
-		clock.ms = promptExpiry - 1
-		detail, err := service.ShowX(ctx, query.Identity, query.Direction, in.RequestID)
-		if err != nil || detail.Prompt == nil || *detail.Prompt != in.Message || detail.Exchange.Final.Response == nil ||
-			*detail.Exchange.Final.Response != body {
-			t.Fatalf("retained detail before expiry (%v): %+v, %v", query.Direction, detail, err)
-		}
-		clock.ms = promptExpiry
-		detail, err = service.ShowX(ctx, query.Identity, query.Direction, in.RequestID)
-		if err != nil || detail.Prompt != nil || detail.PromptExpiresAtMs == nil || *detail.PromptExpiresAtMs != promptExpiry ||
-			detail.Exchange.Final.Status != core.FinalRetained {
-			t.Fatalf("detail at prompt expiry (%v): %+v, %v", query.Direction, detail, err)
-		}
-		clock.ms = finalExpiry
-		detail, err = service.ShowX(ctx, query.Identity, query.Direction, in.RequestID)
-		if err != nil || detail.Exchange.Final.Status != core.FinalExpired || detail.Exchange.Final.Response != nil ||
-			detail.Exchange.Final.ExpiresAtMs == nil || *detail.Exchange.Final.ExpiresAtMs != finalExpiry {
-			t.Fatalf("detail at final expiry (%v): %+v, %v", query.Direction, detail, err)
-		}
-
-		clock.ms = retentionExpiry - 1
-		page, err := service.ListX(ctx, query)
-		if err != nil || len(page.Items) != 1 || page.Items[0].RequestID != in.RequestID ||
-			page.Items[0].Final.Status != core.FinalExpired {
-			t.Fatalf("retained metadata before expiry (%v): %+v, %v", query.Direction, page, err)
-		}
-		clock.ms = retentionExpiry
-		page, err = service.ListX(ctx, query)
-		if err != nil || len(page.Items) != 0 || page.NextAfter != nil {
-			t.Fatalf("list at metadata expiry (%v): %+v, %v", query.Direction, page, err)
-		}
-		_, err = service.ShowX(ctx, query.Identity, query.Direction, in.RequestID)
-		requireRequestFailure(t, err, "X_NOT_FOUND", 3)
+	query := core.XQuery{Identity: "receiver", Direction: core.XIncoming}
+	detail, err := store.ReadRequestHistoryDetail(ctx, in.RequestID, promptExpiry-1)
+	if err != nil || detail == nil || detail.Prompt.Message == nil || *detail.Prompt.Message != in.Message ||
+		detail.Final.Response == nil || *detail.Final.Response != body {
+		t.Fatalf("retained detail before expiry: %+v, %v", detail, err)
 	}
+	detail, err = store.ReadRequestHistoryDetail(ctx, in.RequestID, promptExpiry)
+	if err != nil || detail == nil || detail.Prompt.Status != core.RequestHistoryPromptExpired ||
+		detail.Prompt.Message != nil || detail.Prompt.ExpiresAtMs == nil || *detail.Prompt.ExpiresAtMs != promptExpiry ||
+		detail.Final.Status != core.FinalRetained {
+		t.Fatalf("detail at prompt expiry: %+v, %v", detail, err)
+	}
+	detail, err = store.ReadRequestHistoryDetail(ctx, in.RequestID, finalExpiry)
+	if err != nil || detail == nil || detail.Final.Status != core.FinalExpired || detail.Final.Response != nil ||
+		detail.Final.ExpiresAtMs == nil || *detail.Final.ExpiresAtMs != finalExpiry {
+		t.Fatalf("detail at final expiry: %+v, %v", detail, err)
+	}
+	clock.ms = retentionExpiry - 1
+	page, err := service.ListX(ctx, query)
+	if err != nil || len(page.Items) != 1 || page.Items[0].RequestID != in.RequestID ||
+		page.Items[0].Final.Status != core.FinalExpired {
+		t.Fatalf("retained incoming metadata before expiry: %+v, %v", page, err)
+	}
+	clock.ms = retentionExpiry
+	page, err = service.ListX(ctx, query)
+	if err != nil || len(page.Items) != 0 || page.NextAfter != nil {
+		t.Fatalf("incoming list at metadata expiry: %+v, %v", page, err)
+	}
+	if detail, err := store.ReadRequestHistoryDetail(ctx, in.RequestID, retentionExpiry); err != nil || detail != nil {
+		t.Fatalf("request history at metadata expiry: %+v, %v", detail, err)
+	}
+
 	// Verify the incoming response is visible before checking its expiry.
 	responseQuery := core.XQuery{Identity: "sender", Direction: core.XIncoming}
 	clock.ms = retentionExpiry - 1
-	page, err := service.ListX(ctx, responseQuery)
+	page, err = service.ListX(ctx, responseQuery)
 	if err != nil || len(page.Items) != 1 || page.Items[0].Kind != core.XResponse {
 		t.Fatalf("response attention before metadata expiry: %+v, %v", page, err)
 	}
