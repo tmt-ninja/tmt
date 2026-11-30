@@ -33,11 +33,12 @@ var supported = versionRange{ProtocolVersion, ProtocolVersion}
 
 // Fault is the public error resource for an admitted API request.
 type Fault struct {
-	Code      string             `json:"code"`
-	Message   string             `json:"message"`
-	Supported *versionRange      `json:"supported,omitempty"`
-	Current   map[string]*string `json:"current,omitempty"`
-	Signalled *bool              `json:"signalled,omitempty"`
+	Code       string             `json:"code"`
+	Message    string             `json:"message"`
+	Supported  *versionRange      `json:"supported,omitempty"`
+	Current    map[string]*string `json:"current,omitempty"`
+	Signalled  *bool              `json:"signalled,omitempty"`
+	TerminalID string             `json:"terminalId,omitempty"`
 }
 
 func (f *Fault) Error() string { return f.Message }
@@ -325,6 +326,12 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		value = result
 	case opsDriverModels:
 		result, fault := respondOpsDriverModels()
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
+	case opsTerminalOpen, opsTerminalList:
+		result, fault := s.respondOpsAuxiliary(ctx, request)
 		if fault != nil {
 			return encodeFault(fault)
 		}
@@ -618,7 +625,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsRoomsWrite, opsRoomsRetire, opsIdentityMetadataApply, opsIdentityRename, opsIdentitiesStatus, opsIdentityStop, opsIdentityRemove, opsIdentityHooksRegister, opsIdentityHooksPending, opsIdentityHooksAttempt, opsIdentityHooksAck, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsRoomsWrite, opsRoomsRetire, opsIdentityMetadataApply, opsIdentityRename, opsIdentitiesStatus, opsIdentityStop, opsIdentityRemove, opsIdentityHooksRegister, opsIdentityHooksPending, opsIdentityHooksAttempt, opsIdentityHooksAck, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalOpen, opsTerminalList, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 

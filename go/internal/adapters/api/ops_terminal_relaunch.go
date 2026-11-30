@@ -145,14 +145,25 @@ func opsRelaunchProgram(id core.IdentityID, kind ptyprotocol.RelaunchKind) ([]st
 		}
 		return []string{shell, "-l"}, nil
 	}
-	executable, err := os.Executable()
-	if err != nil || !utf8.ValidString(executable) {
+	executable, err := opsTerminalExecutable()
+	if err != nil {
 		return nil, &Fault{Code: "TERMINAL_RELAUNCH_FAILED", Message: "Nothing was started: the Core executable could not be located."}
+	}
+	return append([]string{executable}, pty.RelaunchArguments(id, kind == ptyprotocol.RelaunchNew)...), nil
+}
+
+func opsTerminalExecutable() (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if !utf8.ValidString(executable) {
+		return "", os.ErrInvalid
 	}
 	if managed, err := install.ReadNativeInstallation(executable); err == nil {
 		executable = managed.Launcher()
 	}
-	return append([]string{executable}, pty.RelaunchArguments(id, kind == ptyprotocol.RelaunchNew)...), nil
+	return executable, nil
 }
 
 func opsRelaunchUnsupported() *Fault {

@@ -1184,7 +1184,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     in the recorded folder after supervisor loss, and a missing-folder
     refusal. Every private endpoint closed. The paired scoped and unscoped
     Ops boards rendered Agents, Digest and Orchestration and exited 0.
-    Missing `terminal.open`, `terminal.list`, `terminal.close`,
+    Missing `terminal.close`,
     `terminal.run`, `terminal.saved.move`, `terminal.saved.remove`,
     `terminal.saved.openShell` and `shell.run` affect
     preview, in-board attach/relaunch, kept terminals and Talk commands.
@@ -1200,9 +1200,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     with the main-derived native executable and a nativecompat Go build.
     The fixture checks the hidden launch, isolated shell environment, launch
     cwd, exact wire replies, command delivery and confirmed socket cleanup.
-    Next, port `pty/terminal.rs::ask`, then public open/list/close/run and
-    owner-scoped stop and remove cleanup. The standalone saved shell remains
-    part of `terminal.saved.openShell`.
+    `terminal.open` and both forms of `terminal.list` reuse the private
+    socket and native per-member open lock. Single-member calls require
+    fresh binding evidence. Batch reads filter stored bindings in one
+    snapshot and query all auxiliary supervisors under one 500 ms deadline.
+    `TestListAuxiliarySharesOneDeadlineAcrossUnresponsiveSockets`
+    pins the shared scan deadline. From `go/`, rerun
+    `python3 internal/adapters/api/testdata/native_terminal_auxiliary_wire.py "$NATIVE_TMT" "$GO_TMT"`.
+    On one private tmux member, it compares launch cwd, unknown and unbound
+    identities, the ID in unconfirmed open, the cap under concurrent native
+    and Go opens, exact single and batched list bytes and socket cleanup.
+    Next are public close/run and the owner-scoped stop and remove cleanup.
+    The standalone saved shell remains part of `terminal.saved.openShell`.
     `terminal.saved.list/get` use the exact native metadata/output reader.
     Native `api/shell.rs::decode_saved` and `output_document` map to
     `TestOpsSavedTerminalReadsRequireExactInputAndReturnEmptyOrMissing`

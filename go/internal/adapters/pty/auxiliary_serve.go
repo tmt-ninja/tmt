@@ -40,11 +40,15 @@ func IsAuxiliaryID(id string) bool {
 	})
 }
 
+func validAuxiliaryOwner(owner AuxiliaryOwner) bool {
+	return core.ValidUUID(string(owner.Identity)) && owner.Identity != "00000000-0000-0000-0000-000000000000" &&
+		owner.Member.Valid()
+}
+
 // ServeAuxiliary runs a shell in the member's launch directory. It owns only
 // its own PTY child, and closes the endpoint when that child or its owner exits.
 func ServeAuxiliary(ctx context.Context, root home.Root, id string, size ptyprotocol.Size, spec ports.ProcessSpec, owner AuxiliaryOwner, ready func(uint32) error) error {
-	if !IsAuxiliaryID(id) || !core.IsCanonicalIdentityID(string(owner.Identity)) ||
-		!owner.Member.Valid() || !filepath.IsAbs(spec.Dir) {
+	if !IsAuxiliaryID(id) || !validAuxiliaryOwner(owner) || !filepath.IsAbs(spec.Dir) {
 		return os.ErrInvalid
 	}
 	terminal := auxiliaryTerminal{owner: owner,
