@@ -24,7 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tmt_cli_style::{Role, grid::Align, value::relative_time};
-use tmt_tui::components::{outline::Outline, strip};
+use tmt_tui::components::{Outline, strip};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Operation {
@@ -41,7 +41,7 @@ pub(crate) struct Want {
     pub operation: Operation,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Item {
     request: String,
     at: u64,
@@ -49,21 +49,21 @@ struct Item {
     preview: String,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Page {
     items: Vec<Item>,
     more: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Receiving {
     mode: String,
     source: String,
     next_change: Option<u64>,
 }
 
-#[derive(Debug)]
-pub(in crate::board) struct Done {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Done {
     want: Want,
     page: Result<Page, String>,
     receiving: Option<Receiving>,
@@ -324,7 +324,10 @@ pub(in crate::board) fn paint_cell(
             .bg(cell.bg)
             .add_modifier(cell.modifier & Modifier::REVERSED)
     };
-    let clock = if app.cron_glyphs == super::super::overview::cron_counts::GlyphSet::Ascii {
+    let clock = if matches!(
+        app.cron_glyphs,
+        super::super::overview::cron_counts::GlyphSet::Ascii
+    ) {
         "@"
     } else {
         "◷"

@@ -245,7 +245,7 @@ impl AgentsLayout {
                         } else {
                             field.minimum()
                         },
-                        field.caption(Default::default()),
+                        field.caption(),
                         field.gap(),
                     )
                 })
@@ -872,32 +872,31 @@ mod tests {
 
     #[test]
     fn live_activity_tracks_drop_optional_columns_in_spec_order() {
-        use crate::board::overview::cron_counts::GlyphSet;
         let mut layout = AgentsLayout::default();
         for (width, expected) in [
             (
-                88,
+                90,
                 vec![
                     "SQUAD / AGENT",
                     "STATE",
+                    "HELD",
                     "HOST",
                     "ACTIVITY 1h",
                     "TOK 1h",
-                    "◷",
                 ],
             ),
             (
-                67,
-                vec!["SQUAD / AGENT", "STATE", "ACTIVITY 1h", "TOK 1h", "◷"],
+                69,
+                vec!["SQUAD / AGENT", "STATE", "HELD", "ACTIVITY 1h", "TOK 1h"],
             ),
-            (66, vec!["SQUAD / AGENT", "STATE", "TOK 1h", "◷"]),
-            (46, vec!["SQUAD / AGENT", "STATE", "TOK 1h", "◷"]),
+            (68, vec!["SQUAD / AGENT", "STATE", "HELD", "TOK 1h"]),
+            (48, vec!["SQUAD / AGENT", "STATE", "HELD", "TOK 1h"]),
         ] {
             let slots = layout.slots(Rect::new(0, 0, width, 1));
             assert_eq!(
                 slots
                     .iter()
-                    .map(|(field, _)| field.caption(GlyphSet::Unicode))
+                    .map(|(field, _)| field.caption())
                     .collect::<Vec<_>>(),
                 expected,
                 "width {width}"
@@ -1210,7 +1209,7 @@ mod live_width_review {
             (70, 27, 15),
             (75, 29, 18),
             (78, 30, 20),
-            (100, 32, 20),
+            (100, 31, 20),
         ] {
             let slots = layout.slots(Rect::new(0, 0, width, 1));
             let get = |field| slots.iter().find(|(f, _)| *f == field).unwrap().1;
