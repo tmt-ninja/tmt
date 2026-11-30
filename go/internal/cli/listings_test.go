@@ -89,6 +89,23 @@ func TestListingsReadOnlyAndKeepPATHSeparateFromApproval(t *testing.T) {
 	}
 }
 
+func TestDriverRemoveDispatchesInBothFlavors(t *testing.T) {
+	world := t.TempDir()
+	root := filepath.Join(world, "state")
+	t.Setenv("HOME", world)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	t.Setenv(flavor.EnvHome, root)
+	var stdout, stderr bytes.Buffer
+	status := (application{}).run(t.Context(), []string{"driver", "rm", "missing", "--json"}, &stdout, &stderr)
+	if status != 1 || stderr.Len() != 0 ||
+		stdout.String() != `{"error":{"code":"DRIVER_NOT_FOUND","message":"No host driver named missing is approved."}}`+"\n" {
+		t.Fatalf("missing driver exit %d: %s, %s", status, &stdout, &stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "drivers.json")); !os.IsNotExist(err) {
+		t.Fatalf("missing removal created a registry: %v", err)
+	}
+}
+
 func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	if native == "" || !flavor.NativeCompatible {
