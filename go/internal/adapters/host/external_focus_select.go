@@ -42,29 +42,32 @@ func (s ExternalFocusSelection) TmuxOwnsCaller(shell core.ProcessIncarnation) bo
 func SelectExternalFocus(ctx context.Context, root home.Root, runner ports.Process, processID int,
 	lookup func(string) (string, bool), tmuxDistance *int,
 ) (ExternalFocusSelection, error) {
+	return ReadExternalApprovals(root).SelectFocus(ctx, runner, processID, lookup, tmuxDistance)
+}
+
+func (a ExternalApprovals) SelectFocus(ctx context.Context, runner ports.Process, processID int,
+	lookup func(string) (string, bool), tmuxDistance *int,
+) (ExternalFocusSelection, error) {
 	var selected ExternalFocusSelection
 	if lookup == nil {
 		return selected, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, externalFocusSelectionBudget)
 	defer cancel()
-	records, err := readDriverRegistry(root)
-	if err != nil {
-		return selected, nil
-	}
 	nonempty := func(key string) (string, bool) {
 		value, ok := lookup(key)
 		return value, ok && value != ""
 	}
 	var grammars []*hostgrammar.HostGrammar
 	var candidates []string
-	seen := make(map[string]bool, len(records))
-	for _, record := range records {
+	seen := make(map[string]bool, len(a.records))
+	for _, approval := range a.records {
+		record := approval.record
 		if seen[record.Name] || ctx.Err() != nil {
 			continue
 		}
 		seen[record.Name] = true
-		driver, _, err := externalDriverFor(ctx, root, runner, record.Name)
+		driver, _, err := a.driverFor(ctx, runner, record.Name)
 		if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 			return selected, err
 		}
@@ -110,7 +113,7 @@ func SelectExternalFocus(ctx context.Context, root home.Root, runner ports.Proce
 		if ctx.Err() != nil {
 			return selected, nil
 		}
-		caller, err := ObserveExternalFocusCaller(ctx, root, runner, core.ServerEvidence{Host: name}, processID, nonempty)
+		caller, err := a.ObserveFocusCaller(ctx, runner, core.ServerEvidence{Host: name}, processID, nonempty)
 		if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 			return selected, err
 		}

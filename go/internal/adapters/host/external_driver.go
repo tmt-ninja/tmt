@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -129,37 +130,63 @@ type externalDriver struct {
 	env     []string
 }
 
+// ExternalApprovals is one read-only snapshot of the registry for a host operation.
+type ExternalApprovals struct {
+	root       home.Root
+	records    []externalApproval
+	unreadable bool
+}
+
+type externalApproval struct {
+	record driverRecord
+	caps   driverprotocol.Capabilities
+	reason string
+}
+
+func ReadExternalApprovals(root home.Root) ExternalApprovals {
+	records, err := readDriverRegistry(root)
+	if err != nil {
+		return ExternalApprovals{root: root, unreadable: true}
+	}
+	approvals := ExternalApprovals{root: root}
+	for _, record := range records {
+		var caps driverprotocol.Capabilities
+		if json.Unmarshal(record.Capabilities, &caps) != nil || caps.Kind != "host" {
+			continue
+		}
+		approvals.records = append(approvals.records, externalApproval{record, caps, firstPartyApprovalGap(record)})
+	}
+	return approvals
+}
+
 // externalDriverFor admits exactly the recorded executable. It never probes
 // capabilities or runs a candidate found on PATH.
 func externalDriverFor(ctx context.Context, root home.Root, runner ports.Process, name string) (*externalDriver, string, error) {
+	return ReadExternalApprovals(root).driverFor(ctx, runner, name)
+}
+
+func (a ExternalApprovals) driverFor(ctx context.Context, runner ports.Process, name string) (*externalDriver, string, error) {
 	if _, marked := os.LookupEnv(driverprotocol.CallEnv); marked {
 		return nil, "", ErrDriverCallRefused
 	}
-	records, err := readDriverRegistry(root)
-	if err != nil {
+	if a.unreadable {
 		return nil, "driver_registry_unreadable", nil
 	}
-	for _, record := range records {
+	for _, approval := range a.records {
+		record := approval.record
 		if record.Name != name {
 			continue
 		}
-		var kind struct{ Kind string }
-		if json.Unmarshal(record.Capabilities, &kind) != nil || kind.Kind == "runtime" {
-			continue
+		if approval.reason != "" {
+			return nil, approval.reason, nil
 		}
-		// NOT PORTED (CLI-04 managed companion admission): read the active
-		// release receipt before accepting a first-party record.
-		if record.Source == "firstParty" {
-			return nil, "driver_not_shipped", nil
-		}
-		driver := &externalDriver{record: record, runner: runner,
-			env: invoke.OverlayEnv(home.CompanionEnv(os.Environ(), root), []string{driverprotocol.CallEnv + "=1"})}
+		driver := &externalDriver{record: record, caps: approval.caps, runner: runner,
+			env: invoke.OverlayEnv(home.CompanionEnv(os.Environ(), a.root), []string{driverprotocol.CallEnv + "=1"})}
 		if runner == nil || record.Protocol != driverprotocol.Protocol ||
-			json.Unmarshal(record.Capabilities, &driver.caps) != nil ||
-			driver.caps.Name != name || driver.caps.Kind != "host" ||
-			!slices.Contains(driver.caps.Protocols, driverprotocol.Protocol) {
+			driver.caps.Name != name || !slices.Contains(driver.caps.Protocols, driverprotocol.Protocol) {
 			return nil, "", ErrDriverUnavailable
 		}
+		var err error
 		driver.grammar, err = driverprotocol.GrammarFromCapabilities(&driver.caps)
 		if err != nil || !driver.unchanged() || !driver.verifyDigest(ctx) {
 			return nil, "", ErrDriverUnavailable
@@ -167,6 +194,29 @@ func externalDriverFor(ctx context.Context, root home.Root, runner ports.Process
 		return driver, "", nil
 	}
 	return nil, "driver_not_approved", nil
+}
+
+func firstPartyApprovalGap(record driverRecord) string {
+	if record.Source != "firstParty" {
+		return ""
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return "driver_not_shipped"
+	}
+	return companionApprovalGap(executable, record)
+}
+
+func companionApprovalGap(executable string, record driverRecord) string {
+	path, digest, err := install.ReadActiveNativeCompanion(executable, "tmt-driver-"+record.Name)
+	switch {
+	case err != nil || path == "":
+		return "driver_not_shipped"
+	case path != record.Path || digest != record.Digest:
+		return "driver_approval_outdated"
+	default:
+		return ""
+	}
 }
 
 func (d *externalDriver) supports(op driverprotocol.Op) bool {

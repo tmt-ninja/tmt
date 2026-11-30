@@ -54,6 +54,12 @@ type ExternalFocus struct {
 func ObserveExternalFocusCaller(ctx context.Context, root home.Root, runner ports.Process,
 	server core.ServerEvidence, processID int, lookup func(string) (string, bool),
 ) (*ExternalFocusCaller, error) {
+	return ReadExternalApprovals(root).ObserveFocusCaller(ctx, runner, server, processID, lookup)
+}
+
+func (a ExternalApprovals) ObserveFocusCaller(ctx context.Context, runner ports.Process,
+	server core.ServerEvidence, processID int, lookup func(string) (string, bool),
+) (*ExternalFocusCaller, error) {
 	if !hostgrammar.ValidName(server.Host) || processID <= 0 || lookup == nil ||
 		server.Socket != "" && !filepath.IsAbs(server.Socket) ||
 		server.ID != "" && !core.ValidUUID(server.ID) ||
@@ -62,7 +68,7 @@ func ObserveExternalFocusCaller(ctx context.Context, root home.Root, runner port
 	}
 	ctx, cancel := context.WithTimeout(ctx, externalFocusBudget)
 	defer cancel()
-	driver, _, err := externalDriverFor(ctx, root, runner, server.Host)
+	driver, _, err := a.driverFor(ctx, runner, server.Host)
 	if err != nil {
 		return nil, focusCallerError(err)
 	}

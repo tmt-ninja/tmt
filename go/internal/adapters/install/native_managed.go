@@ -69,6 +69,28 @@ func (i NativeInstallation) Executable() string { return i.executable }
 // ReadNativeInstallation is read-only and authorizes only the active Go
 // executable of the selected flavor in a managed native release layout.
 func ReadNativeInstallation(path string) (NativeInstallation, error) {
+	return readNativeInstallation(path, false)
+}
+
+// ReadActiveNativeCompanion mirrors native_install::active_companion. Only the
+// current receipt is read here. The host adapter verifies the approved bytes
+// and file incarnation before running the companion.
+func ReadActiveNativeCompanion(path, name string) (companionPath, digest string, err error) {
+	if name != "tmt-driver-herdr" {
+		return "", "", nil
+	}
+	installation, err := readNativeInstallation(path, true)
+	if err != nil {
+		return "", "", err
+	}
+	digest = installation.receipt.FileSHA256[name]
+	if digest == "" {
+		return "", "", nil
+	}
+	return filepath.Join(filepath.Dir(installation.executable), name), digest, nil
+}
+
+func readNativeInstallation(path string, receiptOnly bool) (NativeInstallation, error) {
 	executable, err := filepath.EvalSymlinks(path)
 	if err != nil || !filepath.IsAbs(executable) || filepath.Base(executable) != flavor.Binary {
 		return NativeInstallation{}, errNativeUpgradeUnmanaged
@@ -79,18 +101,32 @@ func ReadNativeInstallation(path string) (NativeInstallation, error) {
 	root := filepath.Dir(releases)
 	lib := filepath.Dir(root)
 	prefix := filepath.Dir(lib)
+	namespace := filepath.Base(root)
+	former := receiptOnly && flavor.NativeCompatible && namespace == "tmux-team"
 	if !core.ValidUUID(id) || filepath.Base(releases) != "releases" ||
-		filepath.Base(root) != flavor.Binary || filepath.Base(lib) != "lib" || prefix == lib {
+		(namespace != flavor.Binary && !former) || filepath.Base(lib) != "lib" || prefix == lib {
 		return NativeInstallation{}, errNativeUpgradeUnmanaged
 	}
 	current, err := os.Readlink(filepath.Join(root, "current"))
 	if err != nil || current != filepath.Join("releases", id) {
 		return NativeInstallation{}, errNativeUpgradeInactive
 	}
-	if err := checkNativeLauncher(prefix); err != nil {
+	if receiptOnly {
+		for _, path := range []string{prefix, lib, filepath.Join(prefix, "bin"), root, releases} {
+			info, err := os.Lstat(path)
+			if err != nil || !info.IsDir() {
+				return NativeInstallation{}, errNativeUpgradeUnmanaged
+			}
+		}
+		if former {
+			if _, err := os.Lstat(filepath.Join(lib, flavor.Binary, "current")); !errors.Is(err, fs.ErrNotExist) {
+				return NativeInstallation{}, errNativeUpgradeInactive
+			}
+		}
+	} else if err := checkNativeLauncher(prefix); err != nil {
 		return NativeInstallation{}, err
 	}
-	directory, err := os.Open(releaseDir)
+	directory, err := sys.OpenReadOnlyNoFollow(releaseDir)
 	if err != nil {
 		return NativeInstallation{}, err
 	}
@@ -104,7 +140,12 @@ func ReadNativeInstallation(path string) (NativeInstallation, error) {
 		return NativeInstallation{}, err
 	}
 	installation := NativeInstallation{executable: executable, root: root, releaseID: id, receipt: read, state: state}
-	if err := verifyNativeInstallInventory(directory, read); err != nil {
+	if receiptOnly {
+		_, err = nativeInstallFiles(read)
+	} else {
+		err = verifyNativeInstallInventory(directory, read)
+	}
+	if err != nil {
 		return NativeInstallation{}, err
 	}
 	return installation, nil
@@ -165,18 +206,26 @@ func readNativeInstallReceipt(directory *os.File, prefix, id string) (nativeInst
 	return receipt, nil
 }
 
-func verifyNativeInstallInventory(directory *os.File, receipt nativeInstallReceipt) error {
+func nativeInstallFiles(receipt nativeInstallReceipt) ([]string, error) {
 	expected := []string{"LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt", flavor.Binary}
 	if _, hasCompanion := receipt.FileSHA256["tmt-driver-herdr"]; hasCompanion {
 		expected = append(expected, "tmt-driver-herdr")
 	}
 	if len(receipt.FileSHA256) != len(expected) {
-		return errors.New("Unexpected installed file digest inventory.")
+		return nil, errors.New("Unexpected installed file digest inventory.")
 	}
 	for _, name := range expected {
 		if !nativeInstallDigest(receipt.FileSHA256[name]) {
-			return errors.New("Invalid installed file digest.")
+			return nil, errors.New("Invalid installed file digest.")
 		}
+	}
+	return expected, nil
+}
+
+func verifyNativeInstallInventory(directory *os.File, receipt nativeInstallReceipt) error {
+	expected, err := nativeInstallFiles(receipt)
+	if err != nil {
+		return err
 	}
 	expected = append(expected, nativeReceiptName)
 	found, err := directory.Readdirnames(len(expected) + 1)

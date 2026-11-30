@@ -46,17 +46,69 @@ type ExternalPane struct {
 	Reason        string
 }
 
+// DiscoveryRefusal names a source that an implicit scan cannot observe.
+type DiscoveryRefusal struct {
+	Host   string
+	Status string
+	Reason string
+}
+
+// DiscoveryCallerRefusals uses the declared locators only. An approval gap
+// can name a host but can never authorize calling its driver.
+func (a ExternalApprovals) DiscoveryCallerRefusals(lookup func(string) (string, bool), namedTmux bool) (refused []DiscoveryRefusal, besideTmux *DiscoveryRefusal) {
+	if a.unreadable {
+		return []DiscoveryRefusal{{"tmux", "unknown", "driver_registry_unreadable"}}, nil
+	}
+	if lookup == nil {
+		return nil, nil
+	}
+	var hosts []string
+	var gap *DiscoveryRefusal
+	for _, approval := range a.records {
+		grammar, err := driverprotocol.GrammarFromCapabilities(&approval.caps)
+		if err != nil || !slices.ContainsFunc(grammar.CallerEnv(), func(key string) bool {
+			value, set := lookup(key)
+			return set && value != ""
+		}) {
+			continue
+		}
+		hosts = append(hosts, approval.record.Name)
+		if approval.reason != "" {
+			gap = &DiscoveryRefusal{approval.record.Name, "unsupported", approval.reason}
+		}
+	}
+	slices.Sort(hosts)
+	hosts = slices.Compact(hosts)
+	if len(hosts) > 1 {
+		for _, host := range hosts {
+			refused = append(refused, DiscoveryRefusal{host, "unknown", "ambiguous_caller_host"})
+		}
+		return refused, nil
+	}
+	if gap != nil {
+		if namedTmux {
+			return nil, gap
+		}
+		return []DiscoveryRefusal{*gap}, nil
+	}
+	return nil, nil
+}
+
 // DiscoverExternal uses only admitted read-only driver ops, then observes the
 // real processes itself. The caller supplies the selected socket or lets the
 // driver select its default. This scan never registers a server identifier.
 func DiscoverExternal(ctx context.Context, root home.Root, runner ports.Process, name, socket, pane string) (ExternalDiscovery, error) {
+	return ReadExternalApprovals(root).Discover(ctx, runner, name, socket, pane)
+}
+
+func (a ExternalApprovals) Discover(ctx context.Context, runner ports.Process, name, socket, pane string) (ExternalDiscovery, error) {
 	result := ExternalDiscovery{Host: name, Socket: socket, Candidates: []ExternalPane{}}
 	if !hostgrammar.ValidName(name) || socket != "" && !filepath.IsAbs(socket) {
 		return result, errors.New("invalid external host selector")
 	}
 	ctx, cancel := context.WithTimeout(ctx, externalDiscoveryBudget)
 	defer cancel()
-	driver, reason, err := externalDriverFor(ctx, root, runner, name)
+	driver, reason, err := a.driverFor(ctx, runner, name)
 	if err != nil {
 		return result, err
 	}

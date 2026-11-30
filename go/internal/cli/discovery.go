@@ -92,10 +92,31 @@ func (app application) runDiscover(ctx context.Context, root home.Root, inv invo
 	explicit := inv.options["socket"]
 	hostName := inv.options["host"]
 	selectedSocket := explicit
+	report := discoveryReport{Version: 1, ObservedAtMs: observedAt, Candidates: []discoveryRow{}}
+	var approvals host.ExternalApprovals
+	if hostName != "tmux" && (hostName != "" || explicit == "") {
+		approvals = host.ReadExternalApprovals(root)
+	}
+	var besideTmux *host.DiscoveryRefusal
 	if hostName == "" {
 		hostName = "tmux"
 		if explicit == "" {
-			selection, failure := app.externalFocusSelection(ctx, root)
+			lookup := app.caller.lookup
+			var tmuxEnv, pane string
+			if lookup != nil {
+				tmuxEnv, _ = lookup("TMUX")
+				pane, _ = lookup("TMUX_PANE")
+			}
+			refused, beside := approvals.DiscoveryCallerRefusals(lookup, tmuxEnv != "" || pane != "")
+			if len(refused) != 0 {
+				for _, source := range refused {
+					report.Sources = append(report.Sources, discoveryRefusalSource(source))
+					report.Truncated = report.Truncated || source.Status == "unknown"
+				}
+				return report
+			}
+			besideTmux = beside
+			selection, failure := app.selectExternalFocus(ctx, approvals)
 			if failure != nil {
 				return failure
 			}
@@ -104,12 +125,13 @@ func (app application) runDiscover(ctx context.Context, root home.Root, inv invo
 			}
 		}
 	}
-	report := discoveryReport{Version: 1, ObservedAtMs: observedAt,
-		Sources:    []discoverySource{{Host: hostName, Socket: discoveryOptional(explicit), Status: "unknown"}},
-		Candidates: []discoveryRow{}}
+	report.Sources = []discoverySource{{Host: hostName, Socket: discoveryOptional(explicit), Status: "unknown"}}
+	if besideTmux != nil {
+		report.Sources = append(report.Sources, discoveryRefusalSource(*besideTmux))
+	}
 	source := &report.Sources[0]
 	if hostName != "tmux" {
-		return app.discoverExternal(ctx, root, report, selectedSocket)
+		return app.discoverExternal(ctx, root, report, selectedSocket, approvals)
 	}
 	b := newBindingCLI(nil, app.caller.lookup)
 	discoverer, ok := b.host.(markedHost)
@@ -157,7 +179,11 @@ func (app application) runDiscover(ctx context.Context, root home.Root, inv invo
 	return finishDiscovery(report, candidates, page, readErr, observation.Truncated || ctx.Err() != nil)
 }
 
-func (app application) discoverExternal(ctx context.Context, root home.Root, report discoveryReport, socket string) output.Report {
+func discoveryRefusalSource(source host.DiscoveryRefusal) discoverySource {
+	return discoverySource{Host: source.Host, Status: source.Status, Reason: &source.Reason}
+}
+
+func (app application) discoverExternal(ctx context.Context, root home.Root, report discoveryReport, socket string, approvals host.ExternalApprovals) output.Report {
 	source := &report.Sources[0]
 	if !hostgrammar.ValidName(source.Host) {
 		source.Status, source.Reason = "unsupported", discoveryOptional("driver_not_approved")
@@ -166,7 +192,7 @@ func (app application) discoverExternal(ctx context.Context, root home.Root, rep
 	runner := process.Runner{}
 	if socket == "" && app.caller.lookup != nil {
 		callerCtx, cancel := context.WithTimeout(ctx, time.Second)
-		caller, err := host.ObserveExternalFocusCaller(callerCtx, root, runner, core.ServerEvidence{Host: source.Host}, os.Getpid(),
+		caller, err := approvals.ObserveFocusCaller(callerCtx, runner, core.ServerEvidence{Host: source.Host}, os.Getpid(),
 			func(key string) (string, bool) {
 				value, ok := app.caller.lookup(key)
 				return value, ok && value != ""
@@ -179,7 +205,7 @@ func (app application) discoverExternal(ctx context.Context, root home.Root, rep
 			socket = caller.Server.Socket
 		}
 	}
-	observation, err := host.DiscoverExternal(ctx, root, runner, source.Host, socket, "")
+	observation, err := approvals.Discover(ctx, runner, source.Host, socket, "")
 	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
 		return bindingFailure("CLEANUP_ERROR", err.Error(), 1)
 	}

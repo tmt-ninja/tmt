@@ -217,3 +217,33 @@ func fixtureHostAnswer(t *testing.T, answer any) ports.Bounded {
 	}
 	return ports.Bounded{Stdout: data}
 }
+
+func TestDiscoveryReportsApprovalGapBesideTmuxWithoutRunningDriver(t *testing.T) {
+	root, record := fixtureDriverApproval(t)
+	record.Source = "firstParty"
+	writeFixtureApproval(t, root, record)
+	lookup := func(key string) (string, bool) { return "caller", key == "FIXTURE_PANE" }
+	approvals := ReadExternalApprovals(root)
+	// The operation selected these approvals once. A later update cannot give
+	// this scan permission to execute the driver.
+	record.Source = "path"
+	writeFixtureApproval(t, root, record)
+
+	refused, beside := approvals.DiscoveryCallerRefusals(lookup, true)
+	want := DiscoveryRefusal{Host: "fixture", Status: "unsupported", Reason: "driver_not_shipped"}
+	if len(refused) != 0 || beside == nil || *beside != want {
+		t.Fatalf("nested caller = %+v, %+v", refused, beside)
+	}
+	refused, beside = approvals.DiscoveryCallerRefusals(lookup, false)
+	if !slices.Equal(refused, []DiscoveryRefusal{want}) || beside != nil {
+		t.Fatalf("external-only caller = %+v, %+v", refused, beside)
+	}
+	runner := externalRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		t.Fatalf("gap executed %s", spec.Path)
+		return ports.Bounded{}, nil
+	})
+	result, err := approvals.Discover(t.Context(), runner, "fixture", discoverySocket, "")
+	if err != nil || result.Source != "unsupported" || result.Reason != want.Reason || result.Socket != discoverySocket {
+		t.Fatalf("explicit caller = %+v, %v", result, err)
+	}
+}

@@ -18,10 +18,14 @@ import (
 )
 
 func (app application) externalFocusSelection(ctx context.Context, root home.Root) (host.ExternalFocusSelection, *output.Failure) {
+	return app.selectExternalFocus(ctx, host.ReadExternalApprovals(root))
+}
+
+func (app application) selectExternalFocus(ctx context.Context, approvals host.ExternalApprovals) (host.ExternalFocusSelection, *output.Failure) {
 	lookup := app.caller.lookup
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	selection, err := host.SelectExternalFocus(ctx, root, process.Runner{}, os.Getpid(), lookup, nil)
+	selection, err := approvals.SelectFocus(ctx, process.Runner{}, os.Getpid(), lookup, nil)
 	if err != nil {
 		return selection, externalFocusFailure(err)
 	}
