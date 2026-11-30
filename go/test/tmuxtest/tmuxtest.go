@@ -87,16 +87,58 @@ func Namespace() (string, error) {
 // TMUX_TMPDIR is replaced with one empty private directory per test process,
 // so a child that reads tmux's default socket (caller discovery without a
 // selector, as native does) finds no server rather than the host's.
+//
+// A private server's panes inherit this environment, so it also drops the
+// agent seat's own identity and provider variables (TMT_*, CLAUDE*, CODEX_*,
+// PI_*, provider API keys) while they still hold the value this test process
+// inherited from the host. A value a test set itself (a private TMT_HOME, a
+// fake CODEX_HOME, an explicit empty value) is kept. A pane must never see
+// the seat's launch observation or claim its PID.
 func Env() []string {
 	env := GuardEnv()
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=") ||
-			strings.HasPrefix(kv, "TMUX_TMPDIR=") || strings.HasPrefix(kv, invoke.TmuxGuardEnv+"=") {
+			strings.HasPrefix(kv, "TMUX_TMPDIR=") || strings.HasPrefix(kv, invoke.TmuxGuardEnv+"=") ||
+			inheritedSeatVariable(kv) {
 			continue
 		}
 		env = append(env, kv)
 	}
 	return env
+}
+
+// keptTMTVariables are the TMT_ test controls a private server's children
+// still need; every other TMT_ variable belongs to the host agent seat.
+var keptTMTVariables = map[string]bool{"TMT_GO_PARITY_NATIVE": true}
+
+// hostSeat holds the seat variables exactly as the host handed them to this
+// test process, captured before any test can change them.
+var hostSeat = func() map[string]string {
+	seat := map[string]string{}
+	for _, kv := range os.Environ() {
+		if name, value, _ := strings.Cut(kv, "="); seatVariable(name) {
+			seat[name] = value
+		}
+	}
+	return seat
+}()
+
+func inheritedSeatVariable(kv string) bool {
+	name, value, _ := strings.Cut(kv, "=")
+	inherited, ok := hostSeat[name]
+	return ok && inherited == value
+}
+
+func seatVariable(name string) bool {
+	if strings.HasPrefix(name, "TMT_") {
+		return !keptTMTVariables[name]
+	}
+	for _, prefix := range []string{"CLAUDE", "CODEX_", "PI_", "ANTHROPIC_", "OPENAI_", "GEMINI_"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) cmd(args ...string) (*exec.Cmd, error) {
