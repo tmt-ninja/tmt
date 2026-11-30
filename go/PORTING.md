@@ -693,8 +693,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   separate serde_json extern. Run the peer against a new absolute database
   path in an empty private directory and compare stdout with
   `internal/adapters/storage/testdata/pi_hook_native_rows.jsonl`.
-- [ ] GO1-46: Managed Pi provisional startup and managed launch readiness.
-  - Handoff. Storage admits fresh plain Pi and stages exact startup evidence. Wire go-2’s managed ancestry and version proof into go-3’s launch composer. Initial Idle requires verified launch input and decoded startup readiness.
+- [x] GO1-46: Managed Pi provisional startup and managed launch readiness.
+  - Storage admits fresh plain Pi and stages exact startup evidence; the managed ancestry and version proof feed the launch composer (`fa3daaa9c1`, `e1e94d74af`). Initial Idle requires verified launch input and decoded startup readiness. Native `run_command/admission.rs::admit_foreground` and `session_learning.rs` on an explicit tmux launch map to the paired `TestManagedPiLaunchReadinessMatchesNative` (Go and native each refuse a forged launcher, learn the exact late startup, report `idle` only without an initial prompt, and end on exit; it fails when the launch's startup input is not forwarded). `TestManagedPiLaunchUsesPrivateBridgeAndNativeStartupEvidence`, `TestManagedPiVersionGatesNativeReadinessFloor` and `TestPrepareExplicitPiPreservesNativeLaunchOrder` pin the composer. Fresh local pass on both flavors, 2026-11-30.
   - Native `session_learning.rs::Learning::{defer,ended}` and
     `run_command/admission.rs::admit_foreground` map to
     `TestManagedPiPendingReplayEndAndConflictMatchNativeRows`,
