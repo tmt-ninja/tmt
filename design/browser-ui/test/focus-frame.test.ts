@@ -1,5 +1,6 @@
 import { expect, it } from 'vite-plus/test';
 import { readFileSync, readdirSync } from 'node:fs';
+import { buttonVariants } from '../src/ui/button.js';
 
 /**
  * One focus frame (#3998): a control with its own border shows focus by recolouring that border
@@ -88,15 +89,32 @@ it('gives each React control one focus frame: its border ring, or one inset outl
   const directory = new URL('../src/ui/', import.meta.url);
   for (const name of readdirSync(directory).filter((file) => file.endsWith('.tsx'))) {
     const source = readFileSync(new URL(name, directory), 'utf8');
-    if (name === 'button.tsx') {
-      const primary = source.match(/['"]tmt:bg-primary [^'"]+['"]/)?.[0];
-      expect(primary).toContain('focus-visible:outline-2');
-      expect(primary).toContain('focus-visible:outline-offset-2');
-      expect(primary).not.toContain('focus-visible:border-ring');
-      continue;
-    }
+    if (name === 'button.tsx') continue; // The variant contract is checked below.
     const outline = /focus-visible:outline-solid/.test(source);
     expect(outline && /focus-visible:border-ring/.test(source), name).toBe(false);
     if (outline) expect(source, name).toMatch(/focus-visible:-outline-offset-/);
+  }
+});
+
+it('gives the primary button its outline and every other variant its focus border', () => {
+  const primary = buttonVariants({ variant: 'default' }).split(/\s+/);
+  expect(primary.filter((token) => token.startsWith('tmt:focus-visible:border-'))).toEqual([]);
+  expect(primary).toEqual(
+    expect.arrayContaining([
+      'tmt:focus-visible:outline-solid',
+      'tmt:focus-visible:outline-2',
+      'tmt:focus-visible:outline-offset-2',
+      'tmt:focus-visible:outline-ring',
+    ]),
+  );
+  for (const variant of ['outline', 'secondary', 'ghost', 'link', 'destructive'] as const) {
+    const focus = buttonVariants({ variant })
+      .split(/\s+/)
+      .filter((token) => token.startsWith('tmt:focus-visible:'));
+    const ring = variant === 'destructive' ? 'destructive-ring' : 'ring';
+    expect(focus.sort(), variant).toEqual([
+      `tmt:focus-visible:border-${ring}`,
+      'tmt:focus-visible:outline-none',
+    ]);
   }
 });

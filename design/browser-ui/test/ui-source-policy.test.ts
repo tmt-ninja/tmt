@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { expect, it } from 'vite-plus/test';
 import { assertUiUtilities, uiCandidates } from '../scripts/ui-source-policy.mjs';
 
@@ -85,4 +86,27 @@ it('retains quotes inside stock attribute variants without truncating the utilit
     'className={`tmt:p-${size}`}',
   ])
     expect(() => uiCandidates(source)).toThrow('complete literal');
+});
+
+it('keeps retired radius custom properties out of authored browser sources', () => {
+  const result = spawnSync(
+    'git',
+    [
+      'grep',
+      '-nI',
+      '-E',
+      '--',
+      '--tmt-(ui|foundation)-(radius(-[sl])?|ref-radius)([^a-zA-Z0-9_-]|$)',
+      '*.css',
+      '*.ts',
+      '*.tsx',
+      '*.mjs',
+      ':!**/generated/**',
+      ':!**/test/**',
+    ],
+    { cwd: new URL('../../../', import.meta.url), encoding: 'utf8' },
+  );
+  expect(result.error).toBeUndefined();
+  // git grep exits 1 when no tracked source contains the retired names.
+  expect(result.status, result.stdout || result.stderr).toBe(1);
 });

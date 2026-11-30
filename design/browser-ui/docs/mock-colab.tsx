@@ -231,7 +231,7 @@ export function ColabMock({ path }: { path: string }) {
   // The mock carries the radius roles locally so the switch never changes the host shell.
   const scope = {
     display: 'contents',
-    '--tmt-ui-ref-radius': `${radius.radius}px`,
+    '--tmt-ui-ref-radius-card': `${radius.radius}px`,
     '--tmt-ui-ref-radius-step': `${radius.step}px`,
     '--tmt-ui-radius-field': `${radius.radius}px`,
     '--tmt-ui-radius-card': `${radius.radius}px`,
