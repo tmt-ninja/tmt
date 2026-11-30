@@ -51,9 +51,11 @@ func systemApplication() application {
 }
 
 type application struct {
-	stdin                 *os.File
-	requests              ports.RequestService
-	store                 ports.Store
+	stdin    *os.File
+	requests ports.RequestService
+	store    ports.Store
+	// hookStarted replaces the process start for a provider callback's budget in tests.
+	hookStarted           time.Time
 	caller                callerSelector
 	live                  liveTalkHost
 	tmux                  func() (tmux.Client, error)

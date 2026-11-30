@@ -176,6 +176,10 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 		}
 		stop.Final = nil
 	}
+	// Native commit_observation refuses inside the commit reserve.
+	if !hookCommitAllowed(ctx) {
+		return
+	}
 	_, _ = app.recordClaudeStop(ctx, root, store, capture, stop, main)
 }
 

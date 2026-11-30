@@ -1,0 +1,181 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+// Native provider_hook_command.rs::execute: BUDGET (2000 ms, or the Codex
+// channel's 1500 ms work duration) from process start, less the 200 ms
+// parent reserve (line 84).
+func TestHookWorkDeadlineMatchesNative(t *testing.T) {
+	started := time.Unix(1_800_000_000, 0)
+	if got := hookWorkDeadline(started, false).Sub(started); got != 1800*time.Millisecond {
+		t.Fatalf("work budget = %v", got)
+	}
+	if got := hookWorkDeadline(started, true).Sub(started); got != 1300*time.Millisecond {
+		t.Fatalf("Codex channel work budget = %v", got)
+	}
+	env := map[string]string{codexChannelBindingEnv: "binding"}
+	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
+	if codexChannelHook(lookup) {
+		t.Fatal("a partial channel locator selected the channel budget")
+	}
+	env[codexChannelGenerationEnv] = ""
+	if !codexChannelHook(lookup) {
+		t.Fatal("a present channel locator kept the default budget")
+	}
+}
+
+// Native commit_observation (line 2964) refuses when now + 100 ms reaches the
+// deadline; the render reserve is 200 ms (lines 1943, 2613).
+func TestHookCommitReserveMatchesNative(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	for _, tc := range []struct {
+		left time.Duration
+		open bool
+	}{{time.Second, true}, {101 * time.Millisecond, true}, {100 * time.Millisecond, false}, {50 * time.Millisecond, false}, {-time.Millisecond, false}} {
+		ctx, cancel := context.WithDeadline(context.Background(), now.Add(tc.left))
+		if got := commitWindowOpen(ctx, now); got != tc.open {
+			t.Fatalf("%v left: commit open = %v", tc.left, got)
+		}
+		cancel()
+	}
+	if commitWindowOpen(context.Background(), now) {
+		t.Fatal("an unbounded context opened the callback commit window")
+	}
+	deadline := time.Now().Add(time.Hour)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	render, stop := renderContext(ctx)
+	defer stop()
+	if got, _ := render.Deadline(); !got.Equal(deadline.Add(-200 * time.Millisecond)) {
+		t.Fatalf("render deadline = %v", got)
+	}
+
+	writes := 0
+	store := countingStore{writes: &writes}
+	short, cancelShort := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancelShort()
+	short, state := withHookBudget(short)
+	if err := hookCommit(short, store, func(ports.StoreTx) error { return nil }); !errors.Is(err, errHookCommitBudget) || writes != 0 || !state.refused {
+		t.Fatalf("commit inside the reserve = %v after %d writes, refused %v", err, writes, state.refused)
+	}
+	if err := hookCommit(ctx, store, func(ports.StoreTx) error { return nil }); err != nil || writes != 1 {
+		t.Fatalf("commit with budget = %v after %d writes", err, writes)
+	}
+	if err := hookCommit(context.Background(), store, func(ports.StoreTx) error { return nil }); err != nil || writes != 2 {
+		t.Fatalf("commit outside a callback budget = %v after %d writes", err, writes)
+	}
+}
+
+type countingStore struct {
+	ports.Store
+	writes *int
+}
+
+func (s countingStore) Write(context.Context, func(ports.StoreTx) error) error {
+	*s.writes++
+	return nil
+}
+
+// A callback whose process start is already past the work deadline produces
+// native's failure output: the empty hook output ("{}" for Pi), the
+// budget-spent line under TMT_HOOK_DEBUG=1 and the lifecycle error line. The
+// input read fails first, as native read_stdin_bounded does, so even a turn
+// end is not yet known and reports the error line.
+func TestHookBudgetSpentOutputMatchesNative(t *testing.T) {
+	const errorLine = ": lifecycle context unavailable; continuing without context.\n"
+	const spentLine = ": hook budget spent.\n"
+	for _, tc := range []struct {
+		name, provider, body string
+		debug                bool
+		stdout, stderr       string
+	}{
+		{"pi start", "pi", `{"event":"session_start","session_id":"s","reason":"startup"}`, false, "{}", flavor.Binary + errorLine},
+		{"pi debug", "pi", `{"event":"session_start","session_id":"s","reason":"startup"}`, true, "{}", flavor.Binary + spentLine + flavor.Binary + errorLine},
+		{"pi turn end unread", "pi", `{"event":"agent_settled","session_id":"s"}`, false, "{}", flavor.Binary + errorLine},
+		{"claude start", "claude", `{"hook_event_name":"SessionStart","source":"startup","session_id":"s"}`, false, "", flavor.Binary + errorLine},
+
+		{"codex debug", "codex", `{"hook_event_name":"SessionStart","source":"startup","session_id":"s"}`, true, "", flavor.Binary + spentLine + flavor.Binary + errorLine},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			if _, err := writer.WriteString(tc.body); err != nil || writer.Close() != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{}
+			if tc.debug {
+				env["TMT_HOOK_DEBUG"] = "1"
+			}
+			app := application{stdin: reader, hookStarted: time.Now().Add(-3 * time.Second), caller: callerSelector{
+				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
+				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+					t.Fatal("a spent callback probed a host")
+					return core.EndpointProbe{}, nil
+				},
+			}}
+			report := app.runHook(t.Context(), home.Root{}, invocation{operands: []string{tc.provider}})
+			var stdout, stderr bytes.Buffer
+			status := output.Publish(&stdout, &stderr, report, false)
+			if diagnostic, ok := report.(interface{ HumanDiagnostic(io.Writer) error }); ok {
+				_ = diagnostic.HumanDiagnostic(&stderr)
+			}
+			if status != 0 || stdout.String() != tc.stdout || stderr.String() != tc.stderr {
+				t.Fatalf("status %d stdout %q stderr %q", status, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
+// Native write_unavailable_context_error stays silent for a decoded turn end
+// (Claude Stop, Codex Stop or Interrupt, Pi agent_settled) once the budget is
+// spent after the input was read; the empty hook output is still written.
+func TestHookBudgetSpentTurnEndIsSilentLikeNative(t *testing.T) {
+	env := map[string]string{"TMT_HOOK_DEBUG": "1"}
+	app := application{caller: callerSelector{lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok }}}
+	for _, tc := range []struct{ provider, body, stdout string }{
+		{"claude", `{"hook_event_name":"Stop","session_id":"s"}`, ""},
+		{"codex", `{"hook_event_name":"Stop","session_id":"s","turn_id":"t"}`, ""},
+		{"codex", `{"hook_event_name":"Interrupt","session_id":"s"}`, ""},
+		{"pi", `{"event":"agent_settled","session_id":"s"}`, "{}"},
+	} {
+		report := app.hookFailed(tc.provider, []byte(tc.body), true)
+		var stdout, stderr bytes.Buffer
+		status := output.Publish(&stdout, &stderr, report, false)
+		_ = report.(interface{ HumanDiagnostic(io.Writer) error }).HumanDiagnostic(&stderr)
+		if status != 0 || stdout.String() != tc.stdout || stderr.Len() != 0 {
+			t.Fatalf("%s %s: stdout %q stderr %q", tc.provider, tc.body, stdout.String(), stderr.String())
+		}
+	}
+}
+
+// A commit refused inside the reserve fails like native's Err with
+// Reason::WorkerError: the error line, but no budget-spent line, because the
+// work deadline itself has not passed.
+func TestHookCommitRefusalIsNotBudgetSpentLikeNative(t *testing.T) {
+	env := map[string]string{"TMT_HOOK_DEBUG": "1"}
+	app := application{caller: callerSelector{lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok }}}
+	report := app.hookFailed("pi", []byte(`{"event":"session_start","session_id":"s","reason":"startup"}`), false)
+	var stdout, stderr bytes.Buffer
+	_ = output.Publish(&stdout, &stderr, report, false)
+	_ = report.(interface{ HumanDiagnostic(io.Writer) error }).HumanDiagnostic(&stderr)
+	if stdout.String() != "{}" || stderr.String() != flavor.Binary+": lifecycle context unavailable; continuing without context.\n" {
+		t.Fatalf("stdout %q stderr %q", stdout.String(), stderr.String())
+	}
+}

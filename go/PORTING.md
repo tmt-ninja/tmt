@@ -946,7 +946,24 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     still ended with the managed session) during go-2's 12-01 race gate under
     full-suite load; Go admitted it. Rerun 8/8 pass under race. Failures now
     log every fake Pi hook output (`*.done`) so the next red names native's
-    refusal. Same one-rerun rule.
+    refusal. Same one-rerun rule. Cause: Go lacked native's callback budget
+    margins, now ported in `hook_budget.go`: the work deadline is
+    `provider_hook_command.rs::execute` BUDGET (2000 ms, or the Codex channel's
+    `MAXIMUM_HOOK_WORK_DURATION` 1500 ms) from process start less the 200 ms
+    parent reserve (line 84); a lifecycle commit is refused when less than
+    100 ms remain (`commit_observation`, line 2964); context rendering gets the
+    work deadline less 200 ms (1943, 2613); a result after the work deadline
+    is discarded for native's failure output (empty hook output, `{}` for Pi,
+    the lifecycle error line unless a decoded turn ended, and `hook budget
+    spent.` first under `TMT_HOOK_DEBUG=1` only when the deadline passed).
+    `TestHookWorkDeadlineMatchesNative`, `TestHookCommitReserveMatchesNative`,
+    `TestHookBudgetSpentOutputMatchesNative`,
+    `TestHookBudgetSpentTurnEndIsSilentLikeNative` and
+    `TestHookCommitRefusalIsNotBudgetSpentLikeNative` use fixed clocks. Native
+    accepts no budget override for the provider-facing callback (only its
+    internal worker's), so there is no paired forced refusal; unit tests only.
+    Native runs the work in a supervised worker subprocess; Go keeps it in
+    process with the same deadlines.
   - Handed to CLI-29: Agy has no Go `__hook` entry; native first rebinds a
     saved identity that remembers the started session (`bind_remembered`
     via `context_by_remembered_session`) before the hint, which Go does not

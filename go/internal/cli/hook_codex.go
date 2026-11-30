@@ -209,7 +209,7 @@ func commitCodexHook(ctx context.Context, store ports.Store, event codex.Lifecyc
 		model = *event.Model
 	}
 	var committed bool
-	err := store.Write(ctx, func(tx ports.StoreTx) error {
+	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
 		committed, err = tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{
 			Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,

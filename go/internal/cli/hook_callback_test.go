@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -68,7 +69,7 @@ func TestSubagentStopDoesNotProbeHostOrOpenStorage(t *testing.T) {
 			t.Fatal("Stop hook probed a host")
 			return core.EndpointProbe{}, nil
 		},
-	}, store: refusingHookStore{t: t}}
+	}, store: refusingHookStore{t: t}, hookStarted: time.Now()}
 	report := app.runHook(t.Context(), home.Root{}, invocation{operands: []string{"claude"}})
 	var output bytes.Buffer
 	if err := report.Human(&output); err != nil || report.ExitStatus() != 0 || output.Len() != 0 {

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -181,6 +182,7 @@ func TestProviderHookIsHiddenAndDispatchesSilently(t *testing.T) {
 		defer stdin.Close()
 		app := systemApplication()
 		app.stdin = stdin
+		app.hookStarted = time.Now() // the callback budget counts from this callback, not the test binary
 		var stdout, stderr bytes.Buffer
 		status := app.run(t.Context(), []string{"__hook", fixture.provider}, &stdout, &stderr)
 		if status != 0 || stdout.Len() != 0 || stderr.String() != fixture.diagnostic {

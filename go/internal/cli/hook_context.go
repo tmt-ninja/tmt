@@ -115,7 +115,9 @@ func hookStartContext(ctx context.Context, root home.Root, binding core.Binding,
 	if !ok {
 		return "", false
 	}
-	text, err := verifiedContextText(ctx, root, *before, compacted)
+	render, cancel := renderContext(ctx)
+	text, err := verifiedContextText(render, root, *before, compacted)
+	cancel()
 	if err != nil || ctx.Err() != nil {
 		return "", false
 	}

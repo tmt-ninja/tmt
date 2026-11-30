@@ -81,12 +81,32 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 		}
 		return hookReport{}
 	}
-	ctx, cancel := context.WithTimeout(ctx, hookBudget)
+	started := app.hookStarted
+	if started.IsZero() {
+		started = processStarted
+	}
+	deadline := hookWorkDeadline(started, provider == "codex" && codexChannelHook(app.caller.lookup))
+	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	deadline, _ := ctx.Deadline()
+	ctx, budget := withHookBudget(ctx)
 	const limit = 64 * 1024
 	body, err := process.ReadInputStdinFor(app.stdin, limit, time.Until(deadline))
-	if err != nil || ctx.Err() != nil {
+	if ctx.Err() != nil {
+		return app.hookFailed(provider, nil, true)
+	}
+	report := app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
+	// Native kills its worker at the work deadline (Reason::BudgetTimeout); a
+	// result that arrives later is discarded for the provider's failure output.
+	if spent := !time.Now().Before(deadline); spent || budget.refused {
+		return app.hookFailed(provider, body, spent)
+	}
+	return report
+}
+
+func (app application) dispatchHook(ctx context.Context, root home.Root, inv invocation, provider string, body []byte,
+	err error, launch hookCoordinates, ok bool,
+) output.Report {
+	if err != nil {
 		if provider == "pi" {
 			return piHookReport{unavailable: true}
 		}
@@ -148,6 +168,9 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 		return hookReport{}
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
+	if !hookCommitAllowed(ctx) {
+		return hookReport{}
+	}
 	if prompt {
 		_, _ = claude.AdmitDigestPrompt(ctx, body, capture, observer, store)
 	} else if committed, err := claude.AdmitStartup(ctx, body, capture, observer, store); err == nil && committed {

@@ -132,7 +132,7 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 		if event.Kind == pi.HookBeforeAgent {
 			return "", observePiPrompt(ctx, root, store, *target, owner, candidate, event)
 		}
-		return "", store.Write(ctx, func(tx ports.StoreTx) error {
+		return "", hookCommit(ctx, store, func(tx ports.StoreTx) error {
 			_, err := tx.Bindings().ObservePiActivity(ports.PiActivityObservation{
 				Expected: binding, PreferencesFingerprint: target.PreferencesFingerprint, Owner: owner, Runtime: candidate,
 				Session: event.Session, Model: event.Model, Kind: activity, InitialPrompt: event.InitialPrompt,
@@ -167,7 +167,7 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 		}
 	}
 	var committed bool
-	err = store.Write(ctx, func(tx ports.StoreTx) error {
+	err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
 		committed, err = tx.Bindings().ObservePiHook(ports.PiHookObservation{
 			Expected: binding, PreferencesFingerprint: target.PreferencesFingerprint,
@@ -209,6 +209,10 @@ func (app application) capturePiSettled(ctx context.Context, root home.Root, sto
 	prepared, err := capture.PrepareHookCapture(ctx, input)
 	if err != nil || prepared == nil {
 		return err
+	}
+	// The settled turn's commit is guarded like native commit_observation.
+	if !hookCommitAllowed(ctx) {
+		return errHookCommitBudget
 	}
 	_, err = app.publishPreparedProviderCapture(ctx, root, capture, *prepared)
 	return err
@@ -261,7 +265,7 @@ func observePiPrompt(ctx context.Context, root home.Root, store ports.Store, tar
 			}
 		}
 	}
-	return store.Write(ctx, func(tx ports.StoreTx) error {
+	return hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		_, err := tx.Bindings().ObservePiPrompt(observation)
 		return err
 	})
