@@ -144,11 +144,18 @@ func (o Observer) queryPS(ctx context.Context, limit int, args ...string) (ports
 	if o.Process == nil {
 		return ports.Bounded{}, errors.New("process observer requires a process runner")
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
+	// Native process/ps.rs query_ps runs within the caller's deadline (a
+	// provider callback's work deadline) with no shorter cap; an unbounded
+	// caller keeps the one-second bound.
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Second)
+		defer cancel()
+	}
+	deadline, _ := ctx.Deadline()
 	spec := ports.ProcessSpec{
 		Path: "/bin/ps", Args: args,
-		Env: []string{"LC_ALL=C", "TZ=UTC"}, Timeout: time.Second, MaxOut: limit,
+		Env: []string{"LC_ALL=C", "TZ=UTC"}, Timeout: max(time.Until(deadline), time.Millisecond), MaxOut: limit,
 	}
 	got, err := o.Process.Run(ctx, spec)
 	if errors.Is(err, os.ErrNotExist) && ctx.Err() == nil {

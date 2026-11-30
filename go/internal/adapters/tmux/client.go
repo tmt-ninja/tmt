@@ -31,11 +31,22 @@ func (e *commandExit) Error() string {
 	return fmt.Sprintf("tmux %s exited with status %d: %s", e.op, e.status, e.diagnostic)
 }
 
-// IsCommandExit reports a tmux command that ran and exited non-zero, native
-// TmuxFailure::Command, which a provider callback's caller snapshot retries.
-func IsCommandExit(err error) bool {
+// commandFailure is a tmux command that did not complete: native
+// tmux/mod.rs run maps every runner failure (a spent deadline, a spawn or
+// wait error, output over its bound) to TmuxError::command.
+type commandFailure struct{ err error }
+
+func (e *commandFailure) Error() string { return e.err.Error() }
+func (e *commandFailure) Unwrap() error { return e.err }
+
+// IsCommandFailure reports native TmuxFailure::Command, which a provider
+// callback's caller snapshot retries (host.rs retryable_snapshot_error): the
+// tmux command failed to run or complete, or exited non-zero. A refused
+// selection or an invalid request is not a command failure.
+func IsCommandFailure(err error) bool {
 	var exit *commandExit
-	return errors.As(err, &exit)
+	var failure *commandFailure
+	return errors.As(err, &exit) || errors.As(err, &failure)
 }
 
 func (c Client) run(ctx context.Context, socket string, limit int, input []byte, args ...string) (string, error) {
@@ -66,7 +77,7 @@ func (c Client) runCommand(ctx context.Context, limit int, input []byte, prefix,
 		return "", errors.New("tmux client requires a process runner and an absolute executable path")
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", &commandFailure{err}
 	}
 	var env []string
 	for _, entry := range os.Environ() {
@@ -83,10 +94,10 @@ func (c Client) runCommand(ctx context.Context, limit int, input []byte, prefix,
 		Stdin: input, Timeout: operationTimeout, MaxOut: limit,
 	})
 	if err != nil {
-		return "", fmt.Errorf("tmux %s: %w", args[0], err)
+		return "", &commandFailure{fmt.Errorf("tmux %s: %w", args[0], err)}
 	}
 	if result.Truncated {
-		return "", fmt.Errorf("tmux %s exceeded its output limit", args[0])
+		return "", &commandFailure{fmt.Errorf("tmux %s exceeded its output limit", args[0])}
 	}
 	if result.ExitCode != 0 {
 		return "", &commandExit{op: args[0], diagnostic: strings.TrimSpace(string(result.Stderr)), status: result.ExitCode}

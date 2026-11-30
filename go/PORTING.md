@@ -986,7 +986,36 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     probes the pane whenever the hint is missing, so the next red shows a
     spent budget or a failed probe. If the budget, check native under the same
     load; if both fail, give the test a load-independent setup, never a looser
-    assertion. Earlier record: `TestUnboundProviderSessionStartHintMatchesNative` once
+    assertion. Findings and fixes (go-2, 12-01): unloaded callbacks take
+    60-85 ms (Go) and 73-231 ms (native), so the 1.8 s budget has ~20x
+    headroom; the reds fit a caller probe failing under load instead. Fixed
+    to native: (1) `tmux.IsCommandFailure` is native `TmuxFailure::Command`
+    (tmux/mod.rs run: any runner failure, including a spent per-command
+    deadline, and a non-zero exit), so a tmux command timing out under load
+    is retried until the hook deadline instead of failing at once; (2)
+    `runtime` `queryPS` runs within the caller's deadline like native
+    process/ps.rs `query_ps` (the 1 s bound now applies only to an unbounded
+    caller); (3) an unscoped starting callback whose claimed pane cannot be
+    proved prints native's failure output for every provider
+    (provider_hook_command.rs Err), while one with no pane to observe stays
+    silent (Caller::Unobserved), pinned by
+    `TestUnboundCallerFailureOutputMatchesNative`; (4) Pi reuses its caller
+    observation for the unbound check, one resolution as native. The fake
+    caller records each callback's wall time. Root cause (12-01, found with a
+    temporary branch trace, since removed): the test published `event-1`
+    with a direct write, and the fake caller, polling for the name, could
+    read it empty or partial under load, so the callback got no start event
+    (Go Claude: "not an unscoped start" in 9.8 ms). Every runtime would miss
+    it. Fixed in the fixture: `publishFixtureFile` writes a temporary file
+    and renames it, here and in the independent Pi pair's `send` (likely
+    also the GO1-48 native error line). Resolved; reopen only on a new red.
+    Sweep of the other fixtures: polled content is already published
+    atomically (fakehookcaller and fakepi outputs, Codex hook outputs, the
+    channel queue); two direct writes stay on purpose: fakeprovider
+    `shared-hook-error` (failure-only, read only for its message, so a
+    partial read can truncate a message but never flip a result) and fakepi's
+    session `.jsonl` (the provider's own incremental file, which tmt must
+    read as a real Pi writes it). Earlier record: `TestUnboundProviderSessionStartHintMatchesNative` once
     printed `lifecycle context unavailable` for Go Codex in go-1's rebased
     full gate (12-01). Hypothesis: a transient caller probe failure under
     load, which Go did not retry before `observeHook`. It recurred once for

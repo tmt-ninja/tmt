@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -60,6 +62,21 @@ func TestHookCallerSnapshotRetriesLikeNative(t *testing.T) {
 			t.Fatalf("observeHook = %v after %d probes in %v", failure, *calls, time.Since(started))
 		}
 	})
+	t.Run("tmux command failures are retried", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), hookBudget)
+		defer cancel()
+		// A tmux command that times out under load is native TmuxFailure::Command.
+		failing := tmux.Client{Path: "/bin/false", Process: timeoutRunner{}}
+		s, calls := selector(func(call int, pane ports.PaneRef) (core.EndpointProbe, error) {
+			if call <= 2 {
+				return failing.ProbeBinding(ctx, ports.PaneRef{Server: filepath.Join(t.TempDir(), "s"), PaneID: pane.PaneID})
+			}
+			return live(pane), nil
+		})
+		if _, _, failure := s.observeHook(ctx); failure != nil || *calls != 3 {
+			t.Fatalf("observeHook = %v after %d probes", failure, *calls)
+		}
+	})
 	t.Run("other failures end at once", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), hookBudget)
 		defer cancel()
@@ -70,4 +87,10 @@ func TestHookCallerSnapshotRetriesLikeNative(t *testing.T) {
 			t.Fatalf("observeHook = %v after %d probes", failure, *calls)
 		}
 	})
+}
+
+type timeoutRunner struct{}
+
+func (timeoutRunner) Run(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+	return ports.Bounded{}, context.DeadlineExceeded
 }

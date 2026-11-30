@@ -98,35 +98,43 @@ const hookSnapshotPollStep = 10 * time.Millisecond
 
 // observeHook is native observe_pane_snapshot_with for a provider callback's
 // caller: the snapshot is retried every 10 ms until the hook deadline while
-// the pane is missing from it or tmux exits non-zero (native
+// the pane is missing from it or the tmux command fails (native
 // retryable_snapshot_error); every other failure ends at once.
 func (s callerSelector) observeHook(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure) {
+	claim, probe, failure, _ := s.observeHookCaller(ctx)
+	return claim, probe, failure
+}
+
+// observeHookCaller is observeHook that also reports whether a caller pane was
+// claimed: native observed_hook_pane gives Caller::Unobserved for a callback
+// with no pane to observe, and a failure once a claimed pane cannot be proved.
+func (s callerSelector) observeHookCaller(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
 	if s.lookup == nil || s.probe == nil {
-		return callerClaim{}, core.EndpointProbe{}, identityRequired()
+		return callerClaim{}, core.EndpointProbe{}, identityRequired(), false
 	}
 	claim, failure := resolveCallerClaim(ctx, s.lookup, s.discover)
 	if failure != nil {
-		return callerClaim{}, core.EndpointProbe{}, failure
+		return callerClaim{}, core.EndpointProbe{}, failure, false
 	}
 	for {
 		observed, err := s.probe(ctx, claim.pane)
 		if err == nil && observed.Server.ID != "" && observed.Server.StartTime != "" && claim.matchesProbe(observed) {
-			return claim, observed, nil
+			return claim, observed, nil, true
 		}
 		missing := err == nil && !slices.ContainsFunc(observed.Panes, func(pane core.PaneObservation) bool {
 			return pane.ID == claim.pane.PaneID
 		})
 		deadline, bounded := ctx.Deadline()
-		if !missing && !tmux.IsCommandExit(err) || !bounded {
-			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+		if !missing && !tmux.IsCommandFailure(err) || !bounded {
+			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true
 		}
 		select {
 		case <-ctx.Done():
-			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+			return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true
 		case <-time.After(min(remaining, hookSnapshotPollStep)):
 		}
 	}

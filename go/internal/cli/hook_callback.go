@@ -145,7 +145,11 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 	}
 	prompt := claude.PromptSession(body) != ""
 	if !ok && !inv.has("activity-only") && claude.IsStartupHook(body) {
-		return hookReport{context: app.unboundStartContext(ctx, root, "claude")}
+		context, failed := app.unboundStartContext(ctx, root, "claude", nil)
+		if failed {
+			return app.hookFailed("claude", body, false)
+		}
+		return hookReport{context: context}
 	}
 	if !ok || inv.has("activity-only") || !prompt && !claude.IsStartupHook(body) {
 		return hookReport{}

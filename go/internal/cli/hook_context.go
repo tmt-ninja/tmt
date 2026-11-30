@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 // hookContextLimit is native runtime/hook_protocol.rs CONTEXT_LIMIT.
@@ -140,31 +141,61 @@ func unboundHookContext() string {
 // binding for it. Only the fixed naming hint is printed, never identity data.
 // Native first rebinds a saved identity that remembers this exact session
 // (bind_remembered); Go has not ported that rebind (GO2-22).
-func (app application) unboundStartContext(ctx context.Context, root home.Root, provider string) string {
+//
+// The second result is native's Err: once a caller pane is claimed, a failed
+// probe, process proof or storage read, or a marked pane with no binding
+// (Unbound{marked: true}), fails the callback for every provider. A callback
+// with no pane to observe, or no store, is Caller::Unobserved and silent.
+// observed, when set, is the callback's own earlier caller observation, so
+// the pane is resolved once (native resolves its caller once per callback).
+func (app application) unboundStartContext(ctx context.Context, root home.Root, provider string, observed *hookCallerObservation) (string, bool) {
 	// Without storage there is no binding evidence; observe nothing more.
 	if info, err := os.Lstat(root.Database); err != nil || !info.Mode().IsRegular() {
-		return ""
+		return "", false
 	}
-	claim, probe, failure := app.caller.observeHook(ctx)
-	if failure != nil || len(probe.Panes) != 1 || probe.Panes[0].ID != claim.pane.PaneID || probe.Panes[0].Marker != nil {
-		return ""
+	var current hookCallerObservation
+	if observed != nil {
+		current = *observed
+	} else {
+		var failure *output.Failure
+		var claimed bool
+		current.claim, current.probe, failure, claimed = app.caller.observeHookCaller(ctx)
+		if failure != nil {
+			return "", claimed
+		}
+	}
+	claim, probe := current.claim, current.probe
+	if len(probe.Panes) != 1 || probe.Panes[0].ID != claim.pane.PaneID {
+		return "", true
 	}
 	main, err := runtime.Observer{Process: process.Runner{}}.MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), provider)
 	if err != nil || !main.Valid() {
-		return ""
+		return "", true
 	}
 	// Native Claude host evidence: a present CLAUDE_PID must name that process.
 	if provider == "claude" {
 		if value, ok := app.caller.lookup("CLAUDE_PID"); ok {
 			if pid, err := strconv.ParseUint(value, 10, 32); err != nil || pid == 0 || int(pid) != main.PID {
-				return ""
+				return "", true
 			}
 		}
 	}
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	snapshot, err := storage.ReadCallerContext(ctx, root, key, uint64(wallClock{}.NowMs()))
-	if err != nil || snapshot != nil {
-		return ""
+	switch {
+	case err != nil:
+		return "", true
+	case snapshot != nil:
+		// A stored binding is Caller::Bound; that unscoped branch is not ported (CLI-29).
+		return "", false
+	case probe.Panes[0].Marker != nil:
+		return "", true
 	}
-	return unboundHookContext()
+	return unboundHookContext(), false
+}
+
+// hookCallerObservation is one callback's caller claim and pane probe.
+type hookCallerObservation struct {
+	claim callerClaim
+	probe core.EndpointProbe
 }

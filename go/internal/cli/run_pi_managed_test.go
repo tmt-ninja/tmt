@@ -369,9 +369,7 @@ func (p *independentPi) send(payload string) string {
 	p.t.Helper()
 	p.sent++
 	name := fmt.Sprintf("event-%d", p.sent)
-	if err := os.WriteFile(p.path(name), []byte(payload), 0600); err != nil {
-		p.t.Fatal(err)
-	}
+	publishFixtureFile(p.t, p.path(name), []byte(payload))
 	p.wait(name + ".done")
 	out, err := os.ReadFile(p.path(name + ".done"))
 	if err != nil {
@@ -676,4 +674,18 @@ func piSnapshotDSN(root home.Root) string {
 	dsn := url.URL{Scheme: "file", Path: root.Database,
 		RawQuery: url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(5000)"}}.Encode()}
 	return dsn.String()
+}
+
+// publishFixtureFile makes a whole file appear at once. A fixture polls for
+// the name and reads it immediately, so a direct write could hand it an empty
+// or partial payload under load (the unbound-hint reds of 12-01).
+func publishFixtureFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	temporary := path + ".tmp"
+	if err := os.WriteFile(temporary, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(temporary, path); err != nil {
+		t.Fatal(err)
+	}
 }

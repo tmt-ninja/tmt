@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -177,5 +178,65 @@ func TestHookCommitRefusalIsNotBudgetSpentLikeNative(t *testing.T) {
 	_ = report.(interface{ HumanDiagnostic(io.Writer) error }).HumanDiagnostic(&stderr)
 	if stdout.String() != "{}" || stderr.String() != flavor.Binary+": lifecycle context unavailable; continuing without context.\n" {
 		t.Fatalf("stdout %q stderr %q", stdout.String(), stderr.String())
+	}
+}
+
+// Native provider_hook_command.rs caller resolution for an unscoped starting
+// callback: once a caller pane is claimed, a failed probe is Err and prints
+// the provider's failure output ("{}" for Pi, then the lifecycle error line);
+// a callback with no pane to observe is Caller::Unobserved and silent.
+func TestUnboundCallerFailureOutputMatchesNative(t *testing.T) {
+	const errorLine = ": lifecycle context unavailable; continuing without context.\n"
+	payloads := map[string]string{
+		"claude": `{"hook_event_name":"SessionStart","source":"startup","session_id":"22222222-2222-4222-8222-222222222222"}`,
+		"codex":  `{"hook_event_name":"SessionStart","source":"startup","session_id":"22222222-2222-4222-8222-222222222222"}`,
+		"pi":     `{"event":"session_start","session_id":"22222222-2222-4222-8222-222222222222","reason":"startup"}`,
+	}
+	dir := t.TempDir()
+	root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
+	if err := os.WriteFile(root.Database, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, provider string
+		inTmux         bool
+		stdout, stderr string
+	}{
+		{"claude probe failure", "claude", true, "", flavor.Binary + errorLine},
+		{"codex probe failure", "codex", true, "", flavor.Binary + errorLine},
+		{"pi probe failure", "pi", true, "{}", flavor.Binary + errorLine},
+		{"claude unobserved", "claude", false, "", ""},
+		{"codex unobserved", "codex", false, "", ""},
+		{"pi unobserved", "pi", false, "{}", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			if _, err := writer.WriteString(payloads[tc.provider]); err != nil || writer.Close() != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{}
+			if tc.inTmux {
+				env["TMUX"], env["TMUX_PANE"] = "/tmp/private-test,42,0", "%9"
+			}
+			app := application{stdin: reader, hookStarted: time.Now(), caller: callerSelector{
+				lookup: func(key string) (string, bool) { value, ok := env[key]; return value, ok },
+				probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) {
+					return core.EndpointProbe{}, errors.New("tmux refused the selection")
+				},
+			}}
+			report := app.runHook(t.Context(), root, invocation{operands: []string{tc.provider}})
+			var stdout, stderr bytes.Buffer
+			status := output.Publish(&stdout, &stderr, report, false)
+			if diagnostic, ok := report.(interface{ HumanDiagnostic(io.Writer) error }); ok {
+				_ = diagnostic.HumanDiagnostic(&stderr)
+			}
+			if status != 0 || stdout.String() != tc.stdout || stderr.String() != tc.stderr {
+				t.Fatalf("status %d stdout %q stderr %q", status, stdout.String(), stderr.String())
+			}
+		})
 	}
 }

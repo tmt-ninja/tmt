@@ -72,8 +72,13 @@ func run() error {
 		var stdout, stderr bytes.Buffer
 		cmd := exec.CommandContext(ctx, launcher, "__hook", provider)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.Env = bytes.NewReader(payload), &stdout, &stderr, env
+		started := time.Now()
 		if err := cmd.Run(); err != nil {
 			fmt.Fprintf(&stderr, "\nexit: %v", err)
+		}
+		// The callback's wall time, so a test can tell a spent budget.
+		if err := publish(dir, name+".elapsed", []byte(time.Since(started).String())); err != nil {
+			return err
 		}
 		if err := publish(dir, name+".out", stdout.Bytes()); err != nil {
 			return err

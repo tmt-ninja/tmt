@@ -423,12 +423,12 @@ func TestUnboundProviderSessionStartHintMatchesNative(t *testing.T) {
 				}
 			}
 			wait("ready")
-			if err := os.WriteFile(filepath.Join(dir, "event-1"), []byte(payload), 0600); err != nil {
-				t.Fatal(err)
-			}
+			publishFixtureFile(t, filepath.Join(dir, "event-1"), []byte(payload))
 			wait("event-1.done")
 			stdout, _ := os.ReadFile(filepath.Join(dir, "event-1.out"))
 			stderr, _ := os.ReadFile(filepath.Join(dir, "event-1.err"))
+			elapsed, _ := os.ReadFile(filepath.Join(dir, "event-1.elapsed"))
+			t.Logf("%s %s callback took %s", rt.name, provider, elapsed)
 			if !strings.Contains(string(stdout), "this pane has no identity") {
 				// Tracked flake: probe the same pane independently, before the
 				// provider stops, so a missing hint names the evidence it lacked.
