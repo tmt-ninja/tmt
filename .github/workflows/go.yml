@@ -63,6 +63,22 @@ jobs:
           start=$(date +%s)
           env -u TMUX -u TMUX_PANE go test -count=1 -timeout 8m ./...
           echo "${{ matrix.os }} test: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
+      - name: fish completion
+        # CLI-43: fish has no local runner; check syntax and one runtime
+        # completion of the nativecompat script in a private home.
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y fish >/dev/null
+          w=$(mktemp -d)
+          go build -tags nativecompat -o "$w/bin/tmt" ./cmd/tmt-go
+          export HOME="$w/home" XDG_CONFIG_HOME="$w/home/.config" TMT_HOME="$w/root" TMT_GO_HOME="$w/goroot" PATH="$w/bin:$PATH"
+          mkdir -p "$HOME"
+          env -u TMUX -u TMUX_PANE tmt __completion-script fish > "$w/tmt.fish"
+          fish -n "$w/tmt.fish"
+          out=$(env -u TMUX -u TMUX_PANE fish --no-config -c "source $w/tmt.fish; complete -C 'tmt lea'")
+          printf '%s\n' "$out"
+          printf '%s\n' "$out" | grep -q '^learn' || { echo "fish did not complete learn"; exit 1; }
+          test ! -e "$TMT_HOME" && test ! -e "$TMT_GO_HOME"
 
   race:
     if: github.event_name == 'workflow_dispatch'
