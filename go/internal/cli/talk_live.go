@@ -329,7 +329,13 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 	}
 	query := core.ReleasedWakeQuery{RequestID: prepared.RequestID, RecipientID: target.Identity.ID}
 	if !plan.passthrough {
-		if window := piReceiptWindow(ctx, plan.root, target.Binding); window != nil {
+		// Native talk_command.rs reads the recipient's current binding again
+		// (delivery.rs receipt_window), not the binding it resolved earlier.
+		_, current, err := app.sendNowRecipient(ctx, target.Identity.ID)
+		if err != nil {
+			return talkFailure(err)
+		}
+		if window := piReceiptWindow(ctx, plan.root, current); window != nil {
 			query.ReceiptDeadlineMs = window
 			plan.piRequest = &channel.PiRequest{Attempt: string(prepared.AttemptID), Urgent: plan.urgent, DeadlineMs: window}
 		}

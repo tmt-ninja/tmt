@@ -42,7 +42,8 @@ func TestOfflineTalkSettlesItsClaimWithoutReadingForTransport(t *testing.T) {
 	prepared := core.PreparedRequest{RequestID: "fixture-request"}
 	proof := core.ReleasedWakeProof{RequestID: prepared.RequestID, RecipientID: recipient, Generation: core.WakeClaimGeneration{1}}
 	var settled bool
-	app := application{requests: liveRequestFake{
+	store, _, _ := requestIdentitiesFixture()
+	app := application{store: store, requests: liveRequestFake{
 		claim: func(got core.ReleasedWakeQuery) (core.ReleasedWakeClaim, error) {
 			if want := (core.ReleasedWakeQuery{RequestID: proof.RequestID, RecipientID: recipient}); got != want {
 				t.Fatalf("offline wake claim = %+v, want %+v", got, want)
