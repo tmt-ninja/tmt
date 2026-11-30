@@ -331,7 +331,7 @@ pub const HOTKEYS_INVOKE: &CommandSpec = spec!(
     "invoke",
     "Run a configured Ops key from its host pane",
     [
-        "Use the configured return key" => "tmt ops hotkeys invoke back",
+        "Use the configured return key" => "tmt ops hotkeys invoke return",
     ]
 );
 

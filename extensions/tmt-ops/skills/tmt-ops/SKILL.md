@@ -1802,7 +1802,8 @@ are direct. `z` stays in `[bind.<host>]`.
 The menu checks tmux's prefix and direct-key tables and reads Herdr's
 configuration. If a user binding takes a chord, choose another one. Ops
 generates its own tmux file and displays the instructions for loading it or
-for adding the Herdr configuration block.
+for adding the Herdr configuration block. The Herdr binding runs the configured
+return action from a temporary command pane, which closes after the action.
 
 ```sh
 tmt ops hotkeys install --print   # see the generated bindings and source line

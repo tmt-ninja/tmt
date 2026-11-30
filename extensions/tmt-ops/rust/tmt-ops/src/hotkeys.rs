@@ -83,6 +83,7 @@ pub(crate) fn bindings(keys: &DriverKeys, launcher: &Path) -> Result<String, Squ
     let tmt = quoted(launcher)?;
     let mut output = format!("{GENERATED}\n# launcher {tmt}\n");
     for (slot, binding) in keys.entries() {
+        let command = invocation_slot(slot);
         let table = if binding.prefix { "" } else { "-T root " };
         let action = match binding.action {
             KeyAction::Popup => {
@@ -94,7 +95,9 @@ pub(crate) fn bindings(keys: &DriverKeys, launcher: &Path) -> Result<String, Squ
                 format!("run-shell \"TMUX_PANE=#{{pane_id}} {tmt} ops squad jump --lead\"")
             }
             KeyAction::GoToBoard | KeyAction::Command(_) => {
-                format!("run-shell -b \"TMUX_PANE=#{{pane_id}} {tmt} ops hotkeys invoke {slot}\"")
+                format!(
+                    "run-shell -b \"TMUX_PANE=#{{pane_id}} {tmt} ops hotkeys invoke {command}\""
+                )
             }
         };
         output.push_str(&format!(
@@ -623,6 +626,10 @@ pub fn report(core: &Core, config: &Config) -> Result<Value, SquadError> {
     }))
 }
 
+fn invocation_slot(slot: &str) -> &str {
+    if slot == "back" { "return" } else { slot }
+}
+
 pub(crate) fn invoke(core: &Core, config: &Config, slot: &str) -> Result<Value, SquadError> {
     let driver = KeyDriver::current();
     if driver == KeyDriver::Hosted {
@@ -634,7 +641,7 @@ pub(crate) fn invoke(core: &Core, config: &Config, slot: &str) -> Result<Value, 
     let keys = config.driver_keys(driver)?;
     let action = keys
         .entries()
-        .find(|(name, _)| *name == slot)
+        .find(|(name, _)| invocation_slot(name) == slot)
         .map(|(_, binding)| &binding.action)
         .ok_or_else(|| failed("SQUAD_ACTION_REFUSED", "This Ops key is disabled."))?;
     match action {
@@ -831,9 +838,25 @@ pub(crate) fn save_key(core: &Core, save: &SaveKey) -> Result<Option<String>, Sq
             if previous.as_deref() != Some(plan.bindings.as_bytes()) {
                 publish(&plan.squad_file, previous.as_deref(), &plan.bindings)?;
             }
+            let target = if std::env::var_os("HOME")
+                .is_some_and(|home| PathBuf::from(home).join(".tmux.conf") == plan.target)
+            {
+                "~/.tmux.conf".into()
+            } else {
+                quoted(&plan.target)?
+            };
+            let check = plan.keys.back.as_ref().map_or_else(
+                || "tmux list-keys".into(),
+                |key| {
+                    format!(
+                        "tmux list-keys -T {} {}",
+                        if key.prefix { "prefix" } else { "root" },
+                        key.key
+                    )
+                },
+            );
             Some(format!(
-                "Add this line to {} if it is missing:\n{}\nTo use the key now, run: tmt ops hotkeys install --yes\nUse r to check the keys again here.",
-                plan.target.display(),
+                "Add this line to {target} if it is missing:\n{}\nReload: tmux source-file {target}\nCheck: {check}",
                 plan.line,
             ))
         }
@@ -844,9 +867,13 @@ pub(crate) fn save_key(core: &Core, save: &SaveKey) -> Result<Option<String>, Sq
             let mut block = String::from("# BEGIN tmt ops herdr keys\n");
             for (slot, binding) in keys.entries() {
                 let chord = herdr_chord(binding);
-                let command = toml_edit::Value::from(format!("{tmt} ops hotkeys invoke {slot}"));
+                let slot = invocation_slot(slot);
+                // A temporary Herdr command pane gives Core verifiable shell
+                // ancestry. Keep its shell alive until Ops has focused.
+                let command =
+                    toml_edit::Value::from(format!("{tmt} ops hotkeys invoke {slot}; exit $?"));
                 block.push_str(&format!(
-                    "[[keys.command]]\nkey = \"{chord}\"\ntype = \"shell\"\ncommand = {command}\n"
+                    "[[keys.command]]\nkey = \"{chord}\"\ntype = \"pane\"\ncommand = {command}\n"
                 ));
             }
             block.push_str("# END tmt ops herdr keys");

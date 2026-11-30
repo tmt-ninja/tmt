@@ -122,6 +122,17 @@ impl Host {
         }
     }
 
+    /// A Herdr command pane has its own verified shell. Herdr separately
+    /// reports which pane was selected when the user pressed the key.
+    fn key_origin(&self) -> Option<Value> {
+        if !matches!(self, Self::Herdr { .. }) {
+            return None;
+        }
+        let source = std::env::var("HERDR_ACTIVE_PANE_ID").ok()?;
+        let pane = herdr_pane(&source)?;
+        (pane["pane_id"].as_str()? == source).then_some(pane)
+    }
+
     fn live(&self, board: &BoardPane) -> bool {
         if board.pid <= 1 || board.pane.is_empty() {
             return false;
@@ -305,8 +316,24 @@ pub(crate) fn swap_herdr(core: &Core, target: &str, direction: &str) -> Result<b
     Ok(true)
 }
 
-fn caller_rooms(core: &Core) -> Vec<String> {
-    let Some(caller) = crate::me::caller(core).ok().flatten() else {
+fn caller_rooms(core: &Core, host: &Host) -> Vec<String> {
+    let identity = if let Some(origin) = host.key_origin() {
+        origin["terminal_id"].as_str().and_then(|pane| {
+            let listed = core.json(&["ls"]).ok()?;
+            let mut matches = listed["identities"]
+                .as_array()?
+                .iter()
+                .filter(|member| member["pane"] == pane && member["presence"] == "active");
+            let identity = matches.next()?["id"].as_str()?.to_owned();
+            matches.next().is_none().then_some(identity)
+        })
+    } else {
+        crate::me::caller(core)
+            .ok()
+            .flatten()
+            .map(|caller| caller.me.id)
+    };
+    let Some(identity) = identity else {
         return Vec::new();
     };
     crate::squad::Squad::list(core)
@@ -316,7 +343,7 @@ fn caller_rooms(core: &Core) -> Vec<String> {
             let members = squad.roster(core).ok()?;
             members
                 .iter()
-                .any(|member| member.id == caller.me.id)
+                .any(|member| member.id == identity)
                 .then_some(squad.room_id)
         })
         .collect()
@@ -340,7 +367,7 @@ pub(super) fn go(core: &Core) -> Result<Value, SquadError> {
         )
     })?;
     let server = host.server();
-    let rooms = caller_rooms(core);
+    let rooms = caller_rooms(core, &host);
     let mut candidates = cache::directory("board-panes")
         .and_then(|directory| fs::read_dir(directory).ok())
         .into_iter()
@@ -419,7 +446,9 @@ fn open(core: &Core, host: &Host, popup: bool) -> Result<Value, SquadError> {
         }
         Host::Herdr { .. } => {
             let pane = host
-                .invoking_pane()
+                .key_origin()
+                .and_then(|origin| origin["pane_id"].as_str().map(str::to_owned))
+                .or_else(|| host.invoking_pane())
                 .ok_or_else(|| failed("SQUAD_ACTION_REFUSED", "No Herdr pane is available."))?;
             let pane = herdr_pane(&pane).ok_or_else(|| {
                 failed(

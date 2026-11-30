@@ -3230,7 +3230,7 @@ sort = ["-name"]
         `bind-key -N "tmt ops popup" S display-popup -E -w 90% -h 85% "exec '${launcher}' ops ui --popup"`
       );
       expect(printed.body.bindings).toContain(
-        `bind-key -N "tmt ops back" G run-shell -b "TMUX_PANE=#{pane_id} '${launcher}' ops hotkeys invoke back"`
+        `bind-key -N "tmt ops back" G run-shell -b "TMUX_PANE=#{pane_id} '${launcher}' ops hotkeys invoke return"`
       );
       expect(printed.body.skipped).toEqual([]);
       expect(printed.body.bindings).not.toContain(sandbox.cli.executable);
@@ -5424,15 +5424,15 @@ describe('Ops return keys in private hosts', () => {
         tmux(['select-window', '-t', worker]);
         const install = await ops(sandbox, ['hotkeys', 'install', '--yes', '--config', conf]);
         expect(install.body.installed).toBe(true);
-        expect(tmux(['list-keys', '-T', 'prefix', 'G'])).toContain('ops hotkeys invoke back');
-        const result = await ops(sandbox, ['hotkeys', 'invoke', 'back']);
+        expect(tmux(['list-keys', '-T', 'prefix', 'G'])).toContain('ops hotkeys invoke return');
+        const result = await ops(sandbox, ['hotkeys', 'invoke', 'return']);
         expect(result.body).toMatchObject({ hotkeyAction: 'go-to-board', pane: board });
         expect(tmux(['list-clients', '-F', '#{pane_id}'])).toBe(board);
         writeFileSync(config, readOpsConfig(config).replace('back = "G"', 'back = "F12"'));
         tmux(['bind-key', '-T', 'prefix', 'F11', 'last-window']);
         const updated = await ops(sandbox, ['hotkeys', 'install', '--yes', '--config', conf]);
         expect(updated.status, updated.stderr).toBe(0);
-        expect(tmux(['list-keys', '-T', 'prefix', 'F12'])).toContain('ops hotkeys invoke back');
+        expect(tmux(['list-keys', '-T', 'prefix', 'F12'])).toContain('ops hotkeys invoke return');
         expect(scratch.run(['list-keys', '-T', 'prefix', 'G']).status).not.toBe(0);
         expect(tmux(['list-keys', '-T', 'prefix', 'F11'])).toContain('last-window');
         expect(readFileSync(conf, 'utf8')).toBe(userConfig);
@@ -5449,10 +5449,10 @@ describe('Ops return keys in private hosts', () => {
   }, 60_000);
 
   it.skipIf(!process.env.TMT_TEST_HERDR)(
-    'uses the Herdr return command and opens a zoomed split after the board closes',
+    'uses Herdr’s prefix+G on a live board and opens a zoomed split when none is open',
     async () => {
       await withSandbox(async (sandbox) => {
-        installSquad(sandbox);
+        const bin = installSquad(sandbox);
         const directory = mkdtempSync(path.join(path.dirname(sandbox.root), 'ops-hdr-'));
         const socket = path.join(directory, 's.sock');
         assertPrivateSocket(socket, directory, {
@@ -5461,7 +5461,22 @@ describe('Ops return keys in private hosts', () => {
         });
         expect(socket).not.toBe(process.env.HERDR_SOCKET_PATH);
         const config = path.join(directory, 'herdr.toml');
-        const userConfig = '[update]\nversion_check = false\nmanifest_check = false\n';
+        const bindingLog = path.join(sandbox.root, 'herdr-key.log');
+        const invocation = `PATH=${quote(bin)}:$PATH ${quote(sandbox.cli.executable)} ops hotkeys invoke return --json >>${quote(bindingLog)} 2>&1; exit $?`;
+        const userConfig = `onboarding = false
+[terminal]
+shell_mode = "non_login"
+[update]
+version_check = false
+manifest_check = false
+
+# BEGIN tmt ops herdr keys
+[[keys.command]]
+key = "prefix+G"
+type = "pane"
+command = ${JSON.stringify(invocation)}
+# END tmt ops herdr keys
+`;
         writeFileSync(config, userConfig);
         const executable = process.env.TMT_TEST_HERDR!;
         for (const key of ['TMUX', 'TMUX_PANE', 'TMT_HOME', 'HERDR_ENV', 'HERDR_PANE_ID']) {
@@ -5484,6 +5499,9 @@ describe('Ops return keys in private hosts', () => {
           return JSON.parse(result.stdout).result;
         };
         const server = spawn(executable, ['server'], { env, stdio: 'ignore' });
+        const scratch = startPrivateTmux(sandbox, 'herdr-client', undefined, {
+          setupComplete: false,
+        });
         try {
           await vi.waitFor(() =>
             expect(run('status', 'server').stdout).toContain('status: running')
@@ -5540,34 +5558,103 @@ describe('Ops return keys in private hosts', () => {
                 { cause: error }
               );
             });
-          const caller = reply('workspace', 'create', '--label', 'caller', '--focus').root_pane;
-          const returned = await fromPane(
-            caller.pane_id,
-            'return.json',
-            `${opsCommand} hotkeys invoke back`
-          );
-          expect(returned).toMatchObject({
-            hotkeyAction: 'go-to-board',
-            pane: board.terminal_id,
-          });
-          expect(reply('pane', 'current').pane.terminal_id).toBe(board.terminal_id);
-          expect(run('pane', 'close', board.pane_id).status).toBe(0);
+          const other = reply('workspace', 'create', '--label', 'other board', '--focus').root_pane;
           expect(
-            await fromPane(caller.pane_id, 'fallback.json', `${opsCommand} hotkeys invoke back`)
-          ).toMatchObject({
-            hotkeyAction: 'popup',
+            run('pane', 'run', other.pane_id, `${opsCommand} ui 2>>${quote(boardError)}`).status
+          ).toBe(0);
+          await vi.waitFor(
+            () =>
+              expect(entries(sandbox)).toEqual(
+                expect.arrayContaining([
+                  expect.objectContaining({ pane: other.terminal_id, room: null }),
+                ])
+              ),
+            { timeout: 10_000 }
+          );
+          const caller = reply('workspace', 'create', '--label', 'caller', '--focus').root_pane;
+          expect(await fromPane(caller.pane_id, 'bind.json', `${core} name runner`)).toMatchObject({
+            name: 'runner',
+            pane: caller.terminal_id,
           });
+          expect((await squad(sandbox, ['add', 'runner'])).status).toBe(0);
+          const client = scratch.tmux([
+            'new-session',
+            '-d',
+            '-x',
+            '115',
+            '-y',
+            '36',
+            '-P',
+            '-F',
+            '#{pane_id}',
+            `exec env -u TMUX -u TMUX_PANE TERM=xterm-256color ${quote(executable)}`,
+          ]);
+          const screen = () => scratch.tmux(['capture-pane', '-p', '-t', client]);
+          const press = (...keys: string[]) => scratch.tmux(['send-keys', '-t', client, ...keys]);
+          await vi.waitFor(() => expect(screen()).toContain('caller'), { timeout: 10_000 });
+          const focusCaller = async (record: string) => {
+            expect(
+              await fromPane(caller.pane_id, record, `${core} focus ${quote(caller.terminal_id)}`)
+            ).toMatchObject({ focused: { pane: caller.terminal_id } });
+            await vi.waitFor(() =>
+              expect(reply('pane', 'current').pane.terminal_id).toBe(caller.terminal_id)
+            );
+          };
+          await focusCaller('first-caller-focus.json');
+          const members = await fromPane(caller.pane_id, 'listed.json', `${core} ls`);
+          expect(
+            members.identities.find((member: { name: string }) => member.name === 'runner')
+          ).toMatchObject({
+            presence: 'active',
+            pane: caller.terminal_id,
+          });
+          const pressReturn = async (expected: Record<string, unknown>) => {
+            writeFileSync(bindingLog, '');
+            press('C-b', 'G');
+            await vi.waitFor(
+              () => expect(JSON.parse(readOpsConfig(bindingLog))).toMatchObject(expected),
+              {
+                timeout: 10_000,
+              }
+            );
+          };
+          await pressReturn({ hotkeyAction: 'go-to-board', pane: board.terminal_id });
+          await vi.waitFor(() => {
+            expect(reply('pane', 'current').pane.terminal_id).toBe(board.terminal_id);
+            const panes = reply('pane', 'list').panes.map(
+              (pane: { terminal_id: string }) => pane.terminal_id
+            );
+            expect(panes.sort()).toEqual(
+              [board.terminal_id, caller.terminal_id, other.terminal_id].sort()
+            );
+          });
+          expect(run('pane', 'close', board.pane_id).status).toBe(0);
+          expect(run('pane', 'close', other.pane_id).status).toBe(0);
+          await focusCaller('fallback-caller-focus.json');
+          await pressReturn({ hotkeyAction: 'popup' });
           await vi.waitFor(
             () => {
               const fresh = entries(sandbox).find((entry) => entry.pane !== board.terminal_id);
               expect(fresh).toBeDefined();
-              expect(reply('pane', 'current').pane.terminal_id).toBe(fresh?.pane);
+              const current = reply('pane', 'current').pane;
+              expect(current.terminal_id).toBe(fresh?.pane);
+              const panes = reply('pane', 'list').panes.map(
+                (pane: { terminal_id: string }) => pane.terminal_id
+              );
+              expect(panes.sort()).toEqual([caller.terminal_id, current.terminal_id].sort());
+              const { snapshot } = reply('api', 'snapshot');
+              expect(snapshot.layouts).toEqual(
+                expect.arrayContaining([
+                  expect.objectContaining({ focused_pane_id: current.pane_id, zoomed: true }),
+                ])
+              );
             },
             { timeout: 10_000 }
           );
           expect(readFileSync(config, 'utf8')).toBe(userConfig);
         } finally {
           run('server', 'stop');
+          scratch.stop();
           await vi.waitFor(() => expect(server.exitCode).not.toBeNull(), { timeout: 10_000 });
           expect(existsSync(socket)).toBe(false);
           rmSync(directory, { recursive: true });

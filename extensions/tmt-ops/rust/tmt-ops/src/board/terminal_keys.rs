@@ -277,24 +277,6 @@ impl Form {
     pub(super) fn paint(&self, frame: &mut Frame, app: &App, body: Rect) -> Rect {
         let dialog = self.dialog();
         let fields = self.fields();
-        let demand = if self.page == Page::Instructions {
-            20
-        } else {
-            fields.len() as u16 + 8
-        };
-        let areas = dialog.areas(body, [72, demand], false);
-        let look = app.look();
-        let mut hits = dialog.paint(
-            areas,
-            &self.state,
-            frame.buffer_mut(),
-            DialogLook {
-                theme: &look.theme,
-                depth: look.depth,
-                active: true,
-                hovered: None,
-            },
-        );
         let intro = match (self.page, self.driver) {
             (Page::Instructions, _) => self.instructions.as_str(),
             (Page::Jump, _) => "What should z do on an agent?",
@@ -306,42 +288,6 @@ impl Form {
             }
             (Page::Return, _) => "Clear the key to stop using it.",
         };
-        let width = usize::from(hits.content.width);
-        let focused = match self.state.focus {
-            Focus::Field(index) => Some(index),
-            _ => None,
-        };
-        let reserved = focused.map_or(0, |_| 1);
-        let mut y = hits.content.y;
-        let intro = super::notes::wrap(intro, width.max(1));
-        let visible = usize::from(hits.content.height).saturating_sub(reserved);
-        let top = self
-            .instructions_top
-            .min(intro.len().saturating_sub(visible));
-        for line in intro.into_iter().skip(top).take(visible) {
-            strip::paint_left(
-                frame.buffer_mut(),
-                Rect::new(hits.content.x, y, hits.content.width, 1),
-                Line::styled(line, look.role(Role::Muted)),
-            );
-            y += 1;
-        }
-        let room = usize::from(hits.content.bottom().saturating_sub(y));
-        let first = focused.unwrap_or(0).saturating_sub(room.saturating_sub(1));
-        hits.fields.resize(fields.len(), Rect::default());
-        for (index, (_, text)) in fields.iter().enumerate().skip(first).take(room) {
-            let rect = Rect::new(hits.content.x, y, hits.content.width, 1);
-            strip::paint_left(
-                frame.buffer_mut(),
-                rect,
-                Line::styled(
-                    super::view::fit(text, width),
-                    look.selected(focused == Some(index), look.role(Role::Text)),
-                ),
-            );
-            hits.fields[index] = rect;
-            y += 1;
-        }
         let tail = if self.return_picker() {
             match self.driver {
                 KeyDriver::Tmux => {
@@ -392,18 +338,69 @@ impl Form {
         } else {
             None
         };
-        if let Some(tail) = tail {
-            for line in super::notes::wrap(&tail, width.max(1))
-                .into_iter()
-                .take(usize::from(hits.content.bottom().saturating_sub(y)))
-            {
-                strip::paint_left(
-                    frame.buffer_mut(),
-                    Rect::new(hits.content.x, y, hits.content.width, 1),
-                    Line::styled(line, look.role(Role::Muted)),
-                );
-                y += 1;
-            }
+        let width = usize::from(dialog.areas(body, [72, 4], false).content.width).max(1);
+        let intro = super::notes::wrap(intro, width);
+        let tail = tail.map_or_else(Vec::new, |text| super::notes::wrap(&text, width));
+        // The shared modal reserves two borders, the footer and its position row.
+        let demand = u16::try_from(intro.len() + fields.len() + tail.len() + 4).unwrap_or(u16::MAX);
+        let areas = dialog.areas(body, [72, demand], false);
+        let look = app.look();
+        let mut hits = dialog.paint(
+            areas,
+            &self.state,
+            frame.buffer_mut(),
+            DialogLook {
+                theme: &look.theme,
+                depth: look.depth,
+                active: true,
+                hovered: None,
+            },
+        );
+        let width = usize::from(hits.content.width);
+        let focused = match self.state.focus {
+            Focus::Field(index) => Some(index),
+            _ => None,
+        };
+        let reserved = focused.map_or(0, |_| 1);
+        let mut y = hits.content.y;
+        let visible = usize::from(hits.content.height).saturating_sub(reserved);
+        let top = self
+            .instructions_top
+            .min(intro.len().saturating_sub(visible));
+        for line in intro.into_iter().skip(top).take(visible) {
+            strip::paint_left(
+                frame.buffer_mut(),
+                Rect::new(hits.content.x, y, hits.content.width, 1),
+                Line::styled(line, look.role(Role::Muted)),
+            );
+            y += 1;
+        }
+        let room = usize::from(hits.content.bottom().saturating_sub(y));
+        let first = focused.unwrap_or(0).saturating_sub(room.saturating_sub(1));
+        hits.fields.resize(fields.len(), Rect::default());
+        for (index, (_, text)) in fields.iter().enumerate().skip(first).take(room) {
+            let rect = Rect::new(hits.content.x, y, hits.content.width, 1);
+            strip::paint_left(
+                frame.buffer_mut(),
+                rect,
+                Line::styled(
+                    super::view::fit(text, width),
+                    look.selected(focused == Some(index), look.role(Role::Text)),
+                ),
+            );
+            hits.fields[index] = rect;
+            y += 1;
+        }
+        for line in tail
+            .into_iter()
+            .take(usize::from(hits.content.bottom().saturating_sub(y)))
+        {
+            strip::paint_left(
+                frame.buffer_mut(),
+                Rect::new(hits.content.x, y, hits.content.width, 1),
+                Line::styled(line, look.role(Role::Muted)),
+            );
+            y += 1;
         }
         let outer = hits.outer;
         self.hits.replace(hits);
@@ -767,9 +764,9 @@ pub(in crate::board) mod tests {
                 form.page = Page::Instructions;
                 form.state.focus = Focus::Buttons(0);
                 form.instructions = if driver == KeyDriver::Herdr {
-                    "Add the block to Herdr’s configuration.\n[[keys.command]]\nkey = \"prefix+G\"\ntype = \"shell\"\ncommand = \"tmt ops hotkeys invoke back\"\nRun herdr config check, then reload Herdr.".into()
+                    "Add the block to Herdr’s configuration.\n[[keys.command]]\nkey = \"prefix+G\"\ntype = \"pane\"\ncommand = \"tmt ops hotkeys invoke return; exit $?\"\nRun herdr config check, then reload Herdr.".into()
                 } else {
-                    "Add to ~/.tmux.conf if missing:\nsource-file -q ~/.config/tmt/ops.tmux.conf\nTo use the key now, run: tmt ops hotkeys install --yes\nUse r to check the keys again here.".into()
+                    "Add this line to ~/.tmux.conf if it is missing:\nsource-file -q ~/.config/tmt/ops.tmux.conf\nReload: tmux source-file ~/.tmux.conf\nCheck: tmux list-keys -T prefix G".into()
                 };
             }
         } else if scene.ends_with("-edit") {
@@ -809,6 +806,34 @@ pub(in crate::board) mod tests {
             &mut build(),
             super::super::app::Overlay::TerminalKeys,
         );
+    }
+
+    #[test]
+    fn tmux_finish_fits_the_instructions_and_c_copies_the_complete_text() {
+        let mut app = capture_case("tmux-setup-copy", App::new(None).look(), 100, 36);
+        let instructions = app.terminal_keys.as_ref().unwrap().instructions.clone();
+        let mut terminal = Terminal::new(TestBackend::new(100, 36)).unwrap();
+        terminal
+            .draw(|frame| {
+                app.terminal_keys
+                    .as_ref()
+                    .unwrap()
+                    .paint(frame, &app, frame.area());
+            })
+            .unwrap();
+        let hits = app.terminal_keys.as_ref().unwrap().hits.borrow();
+        assert_eq!(
+            usize::from(hits.content.height),
+            instructions.lines().count()
+        );
+        drop(hits);
+        assert!(matches!(
+            app.terminal_keys_event(&Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE))),
+            Effect::Act(super::super::app::Request::Copy { text, .. })
+                if text == instructions
+                    && text.contains("tmux source-file ~/.tmux.conf")
+                    && text.ends_with("tmux list-keys -T prefix G")
+        ));
     }
 
     #[test]

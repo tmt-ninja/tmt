@@ -281,7 +281,7 @@ fn grammar() -> Command {
                 .subcommand(
                     build(specs::HOTKEYS_INVOKE).arg(
                         Arg::new("slot").required(true)
-                            .value_parser(["back", "popup", "pane", "lead"])
+                            .value_parser(["return", "popup", "pane", "lead"])
                             .help("The named key in the current driver's settings"),
                     ),
                 ),

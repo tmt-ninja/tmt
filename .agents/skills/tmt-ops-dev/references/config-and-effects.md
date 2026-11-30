@@ -427,8 +427,10 @@ scoped override semantics; CLI configuration remains available for explicit edit
   reports it as `skipped`, while a chosen key that collides refuses the install. The board
   offers Terminal keys setup on a driver without settings. The board save
   writes key preferences in `ops.toml` and generates `ops.tmux.conf` for tmux.
-  Herdr setup shows the configuration block for the user to apply. The
-  driver tables own the public chord and action settings documented in the
+  Herdr setup shows the configuration block for the user to apply. Its
+  key command runs inside a temporary Herdr pane so Core can verify the
+  caller shell. Herdr names the originally selected pane separately so Ops
+  can prefer its squad or open the fallback split beside it. The driver tables own the public chord and action settings documented in the
   embedded Ops skill. The disposable board pane index stores the server,
   pane, process, room, and last-use time. Go to Ops validates the live pane
   before focus. A tmux popup closes after a successful jump.
