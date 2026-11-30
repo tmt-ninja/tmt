@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"maps"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 type exchangeReaderFake struct {
@@ -101,6 +104,58 @@ func TestExchangePromptDistinguishesExpiredFromUnavailable(t *testing.T) {
 	}
 	if got := exchangePromptJSON(core.XDetail{}); got.Status != "unavailable" || got.ExpiresAtMs != nil {
 		t.Fatalf("unavailable prompt = %+v", got)
+	}
+}
+
+// Native exchange_command/listen.rs uses find_identity_by_id for both participants.
+func TestListenNamesExactRetiredParticipant(t *testing.T) {
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	_, me, sender := requestIdentitiesFixture()
+	replacement := *sender
+	replacement.ID = "33333333-0000-4000-8000-000000000000"
+	replacement.Lifetime = core.LifetimeSaved
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		repo := tx.Identities()
+		for _, identity := range []*core.Identity{me, sender} {
+			if err := repo.Insert(*identity, 1); err != nil {
+				return err
+			}
+		}
+		stored, err := repo.FindByID(sender.ID)
+		if err != nil || stored == nil {
+			t.Fatalf("sender fixture: %+v, %v", stored, err)
+		}
+		retired, err := repo.Retire(*stored, nil, false, 2)
+		if err != nil || !retired {
+			t.Fatalf("retire sender: %t, %v", retired, err)
+		}
+		return repo.Insert(replacement, 3)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	missing := core.IdentityID("44444444-0000-4000-8000-000000000000")
+	app := application{store: store, requests: exchangeReaderFake{list: func(core.XQuery) (core.XPage, error) {
+		return core.XPage{Items: []core.XItem{
+			{RequestID: "req_retired", Sender: &sender.ID, Recipient: &me.ID},
+			{RequestID: "req_missing", Sender: &missing, Recipient: &me.ID},
+		}}, nil
+	}}}
+	report, ok := app.listenXPage(t.Context(), me, core.XQuery{Identity: me.ID, Direction: core.XIncoming}).(listenReport)
+	if !ok || len(report.Items) != 2 {
+		t.Fatalf("listen report = %+v", report)
+	}
+	if got, want := report.Items[0].Sender, (listenParty{sender.ID, sender.Name, sender.CanonicalName, sender.Lifetime}); got == nil || *got != want {
+		t.Fatalf("retired sender = %+v, want %+v", got, want)
+	}
+	if got := report.Items[1].Sender; got == nil || *got != (listenParty{IdentityID: missing}) {
+		t.Fatalf("missing sender = %+v, want UUID only", got)
 	}
 }
 

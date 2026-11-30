@@ -120,7 +120,7 @@ func (app application) listenXPage(ctx context.Context, identity *core.Identity,
 					if _, alreadyRead := identities[*id]; alreadyRead {
 						continue
 					}
-					found, err := tx.Identities().FindByID(*id)
+					found, _, err := tx.Identities().FindHistoricalIdentity(*id)
 					if err != nil {
 						return err
 					}
@@ -167,7 +167,6 @@ func listenParticipant(id *core.IdentityID, identities map[core.IdentityID]*core
 	if identity := identities[*id]; identity != nil {
 		return &listenParty{identity.ID, identity.Name, identity.CanonicalName, identity.Lifetime}
 	}
-	// NOT PORTED (CLI-22): Historical names of retired participants.
 	return &listenParty{IdentityID: *id}
 }
 
