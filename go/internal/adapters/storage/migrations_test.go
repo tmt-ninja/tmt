@@ -323,3 +323,99 @@ func execMigrationTest(t *testing.T, conn *sql.Conn, statement string, args ...a
 		t.Fatal(err)
 	}
 }
+
+// Maps native application_schema_observation_does_not_create_or_guess_missing_history.
+func TestReadApplicationSchemaDoesNotProvisionOrGuess(t *testing.T) {
+	root := testRoot(t)
+	if version, err := ReadApplicationSchema(t.Context(), root); version != 0 || !errors.Is(err, errUnknownApplicationSchema) {
+		t.Fatalf("missing database schema = %d, %v", version, err)
+	}
+	if _, err := os.Lstat(root.Dir); !os.IsNotExist(err) {
+		t.Fatalf("schema observation provisioned the home: %v", err)
+	}
+	if err := os.Mkdir(root.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openSQLite(root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), "PRAGMA user_version=99; CREATE TABLE sentinel(value); INSERT INTO sentinel VALUES ('retained')"); err != nil {
+		t.Fatal(err)
+	}
+	if version, err := ReadApplicationSchema(t.Context(), root); version != 0 || err == nil {
+		t.Fatalf("unrecorded user_version became schema = %d, %v", version, err)
+	}
+	var value string
+	if err := db.QueryRowContext(t.Context(), "SELECT value FROM sentinel").Scan(&value); err != nil || value != "retained" {
+		t.Fatalf("schema observation changed sentinel: %q, %v", value, err)
+	}
+	var migrations int
+	if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM sqlite_schema WHERE name='_migrations'").Scan(&migrations); err != nil || migrations != 0 {
+		t.Fatalf("schema observation created migration history: %d, %v", migrations, err)
+	}
+}
+
+// Maps native WAL/future lineage and malformed-history observations.
+func TestReadApplicationSchemaObservesFutureWALWithoutMigration(t *testing.T) {
+	root := testRoot(t)
+	seedCurrentStorage(t, root)
+	read := func(on home.Root, want uint32) {
+		t.Helper()
+		if got, err := ReadApplicationSchema(t.Context(), on); got != want || err != nil {
+			t.Fatalf("application schema = %d, %v (want %d)", got, err, want)
+		}
+	}
+	read(root, uint32(SchemaVersion))
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if _, err := os.Lstat(root.Database + suffix); !os.IsNotExist(err) {
+			t.Fatalf("schema observation created a sidecar %s: %v", suffix, err)
+		}
+	}
+	db, err := openSQLite(root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	execMigrationTest(t, conn, "PRAGMA wal_autocheckpoint=0; PRAGMA user_version=1")
+	future := uint32(SchemaVersion + 1)
+	execMigrationTest(t, conn, "INSERT INTO _migrations VALUES (?, 'future', 'now')", future)
+	disk, err := os.ReadFile(root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wal, err := os.ReadFile(root.Database + "-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(root, future)
+	assertFootprintFile(t, root.Database, disk)
+	assertFootprintFile(t, root.Database+"-wal", wal)
+
+	unindexed := testRoot(t)
+	writeFootprintFixture(t, unindexed.Dir, filepath.Base(unindexed.Database), string(disk))
+	writeFootprintFixture(t, unindexed.Dir, filepath.Base(unindexed.Database)+"-wal", string(wal))
+	read(unindexed, future)
+	assertFootprintFile(t, unindexed.Database, disk)
+	assertFootprintFile(t, unindexed.Database+"-wal", wal)
+	if _, err := os.Lstat(unindexed.Database + "-shm"); !os.IsNotExist(err) {
+		t.Fatalf("schema observation created SHM: %v", err)
+	}
+
+	execMigrationTest(t, conn, "DELETE FROM _migrations WHERE version=?", future)
+	execMigrationTest(t, conn, "INSERT INTO _migrations VALUES (?, 'gap', 'now')", future+1)
+	if got, err := ReadApplicationSchema(t.Context(), root); got != 0 || !errors.Is(err, errUnknownApplicationSchema) {
+		t.Fatalf("gapped history = %d, %v", got, err)
+	}
+	execMigrationTest(t, conn, "DELETE FROM _migrations WHERE version=?", future+1)
+	execMigrationTest(t, conn, "UPDATE _migrations SET name='unverified' WHERE version=1")
+	if got, err := ReadApplicationSchema(t.Context(), root); got != 0 || err == nil || !strings.Contains(err.Error(), "has changed") {
+		t.Fatalf("renamed migration = %d, %v", got, err)
+	}
+}

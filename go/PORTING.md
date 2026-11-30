@@ -1833,8 +1833,20 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   first 4 MiB of each installed-hook provider settings file for the literal
   former path. Missing settings are skipped and linked settings fail closed.
   Private snapshots pin the size boundary, provider scope and unchanged files.
-  Handoff. Former prefix retirement, legacy protocol 1/2 and PR handoffs,
-  Pi and Herdr refresh
+  Former prefix retirement is pending Ben authorization (recursive former-prefix removal).
+  Native `native_install/mod.rs:464–474` attempts it only after a later
+  successful changed current-layout activation. The scoped plan keeps the
+  verified current lock and then reacquires the former lock, verifies the
+  exact real former directory beside current, checks installation-owned
+  entries, and rechecks references immediately before removal. A late
+  blocker, inconclusive audit or lock/identity drift preserves the former
+  layout. Errors are advisory. Trial refuses, and fixtures must use private
+  prefixes and fake settings. The read-only audit remains available.
+  The PR handoff's local-schema observer maps `Storage::application_schema`.
+  It uses the existing non-provisioning snapshot with a 100 ms busy timeout,
+  checks the recorded table and known migration names, and can observe a
+  contiguous future schema without admitting it for runtime use.
+  Handoff. Legacy protocol 1/2 and PR handoffs, Pi and Herdr refresh
   follow-ups and former-skill retirement remain. Review legacy name and global
   root resolution with the home owner before adding ordinary-open fallback.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.

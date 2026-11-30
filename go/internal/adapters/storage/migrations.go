@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 const migrationWriterSlice = 100 * time.Millisecond
@@ -250,12 +253,74 @@ func validateHistory(ctx context.Context, tx *sql.Tx) (int, error) {
 		if version > SchemaVersion {
 			return 0, fmt.Errorf("database schema version %d is newer than supported version %d", version, SchemaVersion)
 		}
-		if expected := migrationNames[count]; name != expected {
-			return 0, fmt.Errorf("migration %d has changed from %q to %q", version, name, expected)
+		if err := validateMigrationName(version, name); err != nil {
+			return 0, err
 		}
 		count++
 	}
 	return count, rows.Err()
+}
+
+func validateMigrationName(version int, name string) error {
+	if expected := migrationNames[version-1]; name != expected {
+		return fmt.Errorf("migration %d has changed from %q to %q", version, name, expected)
+	}
+	return nil
+}
+
+var errUnknownApplicationSchema = errors.New("application schema history is missing or incomplete")
+
+// ReadApplicationSchema observes the migration lineage in an existing database
+// without provisioning or migrating it. Future schema versions are evidence
+// for installer admission, never an authorization to open them for runtime use.
+func ReadApplicationSchema(ctx context.Context, root home.Root) (uint32, error) {
+	var version uint32
+	err := withReadOnlyDatabase(ctx, root, "application schema", 100, func(r records) error {
+		var err error
+		version, err = observedApplicationSchema(ctx, r.tx)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	if version == 0 {
+		return 0, errUnknownApplicationSchema
+	}
+	return version, nil
+}
+
+func observedApplicationSchema(ctx context.Context, tx *sql.Tx) (uint32, error) {
+	if err := validateHistoryTable(ctx, tx); err != nil {
+		return 0, err
+	}
+	var count int64
+	var minimum, maximum sql.NullInt64
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*), MIN(version), MAX(version) FROM _migrations").
+		Scan(&count, &minimum, &maximum); err != nil {
+		return 0, err
+	}
+	if !minimum.Valid || minimum.Int64 != 1 || !maximum.Valid || maximum.Int64 > math.MaxUint32 || count != maximum.Int64 {
+		return 0, errUnknownApplicationSchema
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT version, name FROM _migrations WHERE version <= ? ORDER BY version", SchemaVersion)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var version int
+		var name string
+		if err := rows.Scan(&version, &name); err != nil {
+			return 0, err
+		}
+		if err := validateMigrationName(version, name); err != nil {
+			return 0, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	return uint32(maximum.Int64), nil
 }
 
 func setForeignKeys(ctx context.Context, conn *sql.Conn, enable bool) error {
