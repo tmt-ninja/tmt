@@ -11,6 +11,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -408,6 +411,9 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target delivery.PasteTarget,
 	report *talkReport, frame string, deadline time.Time,
 ) (ports.DeliveryOutcome, *output.Failure) {
+	if target.Binding != nil && target.Binding.Server.Host != "tmux" {
+		return app.sendHostTalkFrame(ctx, plan, target, report, frame, deadline)
+	}
 	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	delivered, handled, err := app.live.tryCodexChannel(sendCtx, plan.root, target, frame)
 	var claudeFault channel.SendFault
@@ -522,4 +528,76 @@ func claudeTalkFault(fault channel.SendFault) (code, message string) {
 	default:
 		return "DELIVERY_PREPARATION_FAILED", "The recipient's message channel refused delivery. Nothing was sent and nothing was pasted."
 	}
+}
+
+// sendHostTalkFrame is native delivery.rs send_messages for a binding on the
+// built-in terminal or an external host: the same channel, member and
+// terminal paths send-now uses, with talk's refusals.
+func (app application) sendHostTalkFrame(ctx context.Context, plan talkPlan, target delivery.PasteTarget,
+	report *talkReport, frame string, deadline time.Time,
+) (ports.DeliveryOutcome, *output.Failure) {
+	if failure := talkObserverState(ctx, plan, *report, deadline); failure != nil {
+		return ports.DeliveryNotStarted, failure
+	}
+	runner := process.Runner{}
+	binding := *target.Binding
+	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second+plan.pasteDelay)
+	defer stop()
+	if binding.Server.Host == "pty" {
+		if code := sendNowMemberRefusal(sendCtx, plan.root, target.Identity, binding); code != "" {
+			return ports.DeliveryNotStarted, hostTalkRefusal(report, target.Identity, binding, code)
+		}
+	}
+	delivered, handled, err := app.sendNowChannel(sendCtx, plan.root, runner, target, frame)
+	if !handled {
+		text := delivery.PaneInputText(frame)
+		if binding.Server.Host == "pty" {
+			delivered, err = pty.DeliverMember(sendCtx, plan.root, target.Identity, binding, text, plan.pasteDelay)
+		} else {
+			delivered, err = sendNowExternalInput(sendCtx, plan.root, runner, target.Identity, binding, text, plan.pasteDelay)
+		}
+	}
+	if delivered == ports.DeliveryDelivered && err != nil {
+		delivered = ports.DeliveryUncertain
+	}
+	if delivered != ports.DeliveryNotStarted {
+		return delivered, nil
+	}
+	if errors.Is(err, host.ErrExternalAwaitingApproval) {
+		return delivered, hostTalkRefusal(report, target.Identity, binding, "DELIVERY_AWAITING_APPROVAL")
+	}
+	if blocked := talkPasteRefusal(report, err); blocked != nil {
+		return delivered, blocked
+	}
+	return delivered, hostTalkRefusal(report, target.Identity, binding, "SEND_NOW_UNREACHABLE")
+}
+
+// hostTalkRefusal carries native talk_command.rs wording for a request that
+// stays queued because nothing reached the member.
+func hostTalkRefusal(report *talkReport, identity core.Identity, binding core.Binding, code string) *output.Failure {
+	name := string(identity.Name)
+	var failure *output.Failure
+	retry := "Retry after it continues; the request stays queued. "
+	switch code {
+	case "MEMBER_PAUSED":
+		failure = report.observerFailure(code, name+" is paused (stopped with Ctrl-Z); nothing was sent. Continue it with terminal.resume or from its terminal.", 1)
+	case "MEMBER_ENDED":
+		failure = report.observerFailure(code, name+"'s agent has ended; nothing was sent. Start it again with terminal.relaunch or from the board.", 1)
+		retry = "Retry after it runs again; the request stays queued. "
+	case "DELIVERY_AWAITING_APPROVAL":
+		failure = report.observerFailure(code, name+" is waiting on its user; nothing was sent.", 1)
+	case "RECIPIENT_NOT_AGENT":
+		program := ""
+		if binding.Session.PlainProgram != nil {
+			program = *binding.Session.PlainProgram
+		}
+		failure = report.observerFailure(code, name+" is running a plain program ("+program+"), not an AI agent; a message pasted there would run as a command. Nothing was sent.", 1)
+		retry = "Nothing was pasted; the request stays queued until an AI agent binds there. "
+	default:
+		failure = report.observerFailure("DELIVERY_PREPARATION_FAILED", "Recipient readiness could not be verified; the request was not delivered live and stays queued.", 1)
+		failure.Request.DeliveryState = "not_delivered"
+		return failure
+	}
+	failure.Suggestion = retry + failure.Suggestion
+	return failure
 }

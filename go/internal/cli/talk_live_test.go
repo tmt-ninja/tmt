@@ -265,7 +265,7 @@ func TestTalkPreservesBothPaneRecoveryRefusals(t *testing.T) {
 		}}
 		target := delivery.PasteTarget{Pane: ports.PaneRef{PaneID: "%1"}}
 		if named {
-			target.Binding = &core.Binding{Session: core.BindingSessionState{RuntimeState: "running"}}
+			target.Binding = &core.Binding{Server: core.ServerEvidence{Host: "tmux"}, Session: core.BindingSessionState{RuntimeState: "running"}}
 		}
 		deadline := time.Now().Add(time.Second)
 		report := talkReport{RequestID: "req_test", Target: "Worker", Pane: "%1"}

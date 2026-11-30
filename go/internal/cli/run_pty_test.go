@@ -124,7 +124,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "channel-drift", "focus", "pi"} {
+	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "talk", "channel-drift", "focus", "pi"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -264,6 +264,9 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	_ = connection.Close()
 	if launch == "send-now" {
 		verifyPTYSendNow(t, ctx, store, cmd, bin, root, *entry.identity, *entry.binding)
+	}
+	if launch == "talk" {
+		verifyPTYTalk(t, ctx, store, cmd, bin, root, *entry.identity, *entry.binding)
 	}
 	if launch == "channel-drift" {
 		verifyPTYChannelRefresh(t, ctx, root, world, store, *entry.identity, *entry.binding)
@@ -568,6 +571,53 @@ func verifyPTYSendNow(t *testing.T, ctx context.Context, store *storage.Storage,
 	if report := send(); report != (sendNowReport{Status: "already", RequestID: request, State: "delivered"}) {
 		t.Fatalf("repeated send-now = %+v", report)
 	}
+}
+
+// CLI-14: talk to a member on the built-in terminal routes through the
+// binding's host (native delivery.rs send_messages with Host::for_server),
+// keeps the durable receipt, and preserves the request bytes on screen.
+func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, supervisor *exec.Cmd, bin string,
+	root home.Root, identity core.Identity, binding core.Binding,
+) {
+	t.Helper()
+	sender := core.IdentityID("60000000-0000-4000-8000-000000000011")
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(core.Identity{ID: sender, Name: "Sender", CanonicalName: "sender", Lifetime: core.LifetimeSaved}, hookNowMs())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := storage.NewRequestService(store, wallClock{})
+	check := func(executable, message string) {
+		t.Helper()
+		talk := exec.CommandContext(ctx, executable, "talk", "Member", message+"!", "--detach", "--identity", "Sender", "--json")
+		talk.Dir, talk.Env = supervisor.Dir, supervisor.Env
+		got, err := clitest.CombinedOutput(talk)
+		var report map[string]any
+		if decode := json.Unmarshal(got, &report); err != nil || decode != nil {
+			t.Fatalf("%s talk = %q, %v (decode %v)", executable, got, err, decode)
+		}
+		id, _ := report["requestId"].(string)
+		if report["status"] != "sent" || report["pane"] != binding.PaneID || !strings.HasPrefix(id, "req_") {
+			t.Fatalf("%s talk report %v", executable, report)
+		}
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			evidence, screen, err := pty.ReadMemberScreen(ctx, root, identity, binding)
+			return evidence == core.BindingActive && strings.Contains(screen, message+"！") &&
+				strings.Contains(screen, id), err
+		})
+		var attempt *core.RequestAttempt
+		if err := store.Read(ctx, func(tx ports.StoreTx) error {
+			attempt, err = tx.Requests().FindByID(core.RequestID(id))
+			return err
+		}); err != nil || attempt == nil || attempt.Route.Kind != core.RequestRouteInbox || attempt.Status != core.AttemptQueued ||
+			*attempt.Recipient != identity.ID || attempt.Originator.IdentityID == nil || *attempt.Originator.IdentityID != sender {
+			t.Fatalf("%s retained attempt %+v: %v", executable, attempt, err)
+		}
+		if result, err := service.Result(ctx, core.RequestID(id)); err != nil || result.Final != nil {
+			t.Fatalf("%s unanswered result %+v: %v", executable, result, err)
+		}
+	}
+	check(bin, "private built-in talk")
 }
 
 type privateWakeReadHook struct {
