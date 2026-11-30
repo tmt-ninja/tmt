@@ -365,6 +365,13 @@ func verifyNativeInstallPayload(directory *os.File, receipt nativeInstallReceipt
 	return nil
 }
 
+var (
+	errNativeFileMode      = errors.New("Installed release file metadata has changed.")
+	errNativeFileLimit     = errors.New("Installed release file metadata has changed.")
+	errNativeFileDigest    = errors.New("Installed release file has changed; refusing replacement.")
+	errNativeFileReadLimit = errors.New("Installed release file has changed; refusing replacement.")
+)
+
 func verifyNativeFileDigest(directory *os.File, name, expected string, limit int64, executable, checkGoBinary bool) error {
 	file, err := sys.OpenEntryNoFollow(directory, name, os.O_RDONLY, 0)
 	if err != nil {
@@ -377,16 +384,22 @@ func verifyNativeFileDigest(directory *os.File, name, expected string, limit int
 	}
 	mode := info.Mode()
 	if !mode.IsRegular() || mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 ||
-		(executable && mode.Perm()&0111 == 0) || info.Size() > limit {
-		return errors.New("Installed release file metadata has changed.")
+		(executable && mode.Perm()&0111 == 0) {
+		return errNativeFileMode
+	}
+	if info.Size() > limit {
+		return errNativeFileLimit
 	}
 	digest := sha256.New()
 	count, err := io.Copy(digest, io.LimitReader(file, limit+1))
 	if err != nil {
 		return err
 	}
-	if count > limit || hex.EncodeToString(digest.Sum(nil)) != expected {
-		return errors.New("Installed release file has changed; refusing replacement.")
+	if count > limit {
+		return errNativeFileReadLimit
+	}
+	if hex.EncodeToString(digest.Sum(nil)) != expected {
+		return errNativeFileDigest
 	}
 	if checkGoBinary {
 		return release.CheckNativeGoExecutable(file)

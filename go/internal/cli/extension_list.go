@@ -152,6 +152,15 @@ func listExtensions(inv invocation, searchPath string) output.Report {
 			invocation := []string{flavor.Binary, "extension", "install", product.name, "--yes", "--prefix", prefix}
 			row.Hint = "move or remove " + install.ExtensionCommandWord(path) + ", then install the managed one with: " + extensionCommand(invocation)
 			row.notes = append(row.notes, row.Hint)
+		case "repairRequired":
+			row.Path = path
+			repair := []string{flavor.Binary, "extension", "install", product.name, "--repair", "--yes", "--prefix", installation.Repair.Prefix}
+			if installation.Repair.RequiresArchive {
+				repair = append(repair, "--archive", "<original-archive>", "--manifest", "<matching-manifest>")
+			}
+			row.Hint = "repair this release with: " + extensionCommand(repair)
+			row.notes = append(row.notes, row.Hint)
+			recovery = append(recovery, extensionAction{"repair-" + product.name, "repair", repair, "Repair this release"})
 		case "invalid":
 			row.Path = path
 			row.Hint = "remove its commands with: " + extensionCommand(removal) + ", then reinstall it"

@@ -24,6 +24,19 @@ const extensionReceiptLimit = 64*1024 + 2*256*(256+64+len("              {\n    
 	16*64*(len("skills")+1+64+1+512+64+16)
 const hostedReceiptEntries = 2048
 const hostedReceiptPathLimit = 1024 + len("dist-hosted")
+const extensionRepairEntryLimit = 4096
+
+var errExtensionInventoryChanged = errors.New("Installed release inventory has changed.")
+var errExtensionFileMode = errors.New("Installed release file type or permissions have changed.")
+var errExtensionRequirementChanged = errors.New("Installed CLI requirement does not match its declaration.")
+
+type extensionReceiptDamage struct {
+	detail          string
+	requiresArchive bool
+	repairPrefix    string
+}
+
+func (d *extensionReceiptDamage) Error() string { return d.detail }
 
 type installedExtensionReceipt struct {
 	versionText string
@@ -40,6 +53,12 @@ type ExtensionInstallation struct {
 	Status, Detail           string
 	CLI                      *ExtensionCLICompatibility
 	Uses                     []ExtensionUseStatus
+	Repair                   *ExtensionRepair
+}
+
+type ExtensionRepair struct {
+	Prefix          string
+	RequiresArchive bool
 }
 
 type ExtensionCLICompatibility struct {
@@ -71,6 +90,11 @@ func ReadExtensionInstallation(prefix, product, running string) ExtensionInstall
 	}
 	receipt, err := inspectExtensionReceipt(prefix, product)
 	if err != nil {
+		var damage *extensionReceiptDamage
+		if errors.As(err, &damage) && damage.repairPrefix != "" {
+			return ExtensionInstallation{Status: "repairRequired", Detail: damage.detail,
+				Repair: &ExtensionRepair{Prefix: damage.repairPrefix, RequiresArchive: damage.requiresArchive}}
+		}
 		return ExtensionInstallation{Status: "invalid", Detail: err.Error()}
 	}
 	result := ExtensionInstallation{Version: &receipt.versionText, Channel: &receipt.channel, Pinned: receipt.pinned}
@@ -109,8 +133,11 @@ func inspectExtensionReceipt(prefix, product string) (installedExtensionReceipt,
 	}
 	pointer, err := os.Readlink(filepath.Join(root, "current"))
 	id, valid := strings.CutPrefix(pointer, "releases/")
-	if err != nil || !valid || !core.ValidUUID(id) {
+	if err != nil {
 		return result, errExtensionReceipt
+	}
+	if !valid || !core.ValidUUID(id) {
+		return result, errors.New("Native current pointer is not an owned release.")
 	}
 	releases, err := sys.OpenReadOnlyNoFollow(filepath.Join(root, "releases"))
 	if err != nil {
@@ -123,14 +150,24 @@ func inspectExtensionReceipt(prefix, product string) (installedExtensionReceipt,
 	}
 	defer active.Close()
 	if info, err := active.Stat(); err != nil || !info.IsDir() {
-		return result, errExtensionReceipt
+		return result, errors.New("Native current release is not a real directory.")
 	}
 	result, err = readExtensionReceipt(active, canonical, id, product, binary)
+	link, linkErr := os.Readlink(filepath.Join(prefix, "bin", binary))
+	ownedLink := linkErr == nil && link == filepath.Join("..", "lib", binary, "current", binary)
 	if err != nil {
-		return installedExtensionReceipt{}, errExtensionReceipt
+		var damage *extensionReceiptDamage
+		if errors.As(err, &damage) {
+			if ownedLink && extensionRepairLayoutSafe(canonical, binary, id) {
+				damage.repairPrefix = canonical
+			}
+			return installedExtensionReceipt{}, damage
+		}
+		// A failure within an active receipt is damage, not product absence
+		// for the extension-use API that also consumes this verifier.
+		return installedExtensionReceipt{}, errors.New(err.Error())
 	}
-	link, err := os.Readlink(filepath.Join(prefix, "bin", binary))
-	if !errors.Is(err, fs.ErrNotExist) && (err != nil || link != filepath.Join("..", "lib", binary, "current", binary)) {
+	if !ownedLink && !errors.Is(linkErr, fs.ErrNotExist) {
 		return installedExtensionReceipt{}, errExtensionReceipt
 	}
 	return result, nil
@@ -177,7 +214,7 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 		return result, err
 	}
 	if err := verifyExtensionInventory(active, "", tree, receipt.FileSHA256, binary); err != nil {
-		return result, err
+		return result, extensionDamage(err, receipt.Source)
 	}
 	var declaration extensionDeclaration
 	if expected, present := receipt.FileSHA256[extensionUsesFile]; present {
@@ -192,7 +229,7 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 		}
 	}
 	if declaration.RequiresCLI != required {
-		return result, errExtensionReceipt
+		return result, extensionDamage(errExtensionRequirementChanged, receipt.Source)
 	}
 	return installedExtensionReceipt{versionText: receipt.Version, channel: channel, pinned: pinned, version: version, declaration: declaration}, nil
 }
@@ -287,12 +324,15 @@ func validHostedReceiptPath(path string) bool {
 func verifyExtensionInventory(directory *os.File, relative string, tree map[string]map[string]bool, hashes map[string]string, binary string) error {
 	expected := tree[relative]
 	found, err := directory.Readdirnames(len(expected) + 1)
-	if err != nil && !errors.Is(err, io.EOF) || len(found) != len(expected) {
-		return errExtensionReceipt
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if len(found) != len(expected) {
+		return errExtensionInventoryChanged
 	}
 	for _, name := range found {
 		if !expected[name] {
-			return errExtensionReceipt
+			return errExtensionInventoryChanged
 		}
 		if relative == "" && name == nativeReceiptName {
 			continue
@@ -309,6 +349,12 @@ func verifyExtensionInventory(directory *os.File, relative string, tree map[stri
 			limit = 1 << 20
 		}
 		if err := verifyNativeFileDigest(directory, name, hashes[path], limit, path == binary, false); err != nil {
+			if errors.Is(err, errNativeFileMode) {
+				if relative == "" {
+					return errExtensionFileMode
+				}
+				return errExtensionInventoryChanged
+			}
 			return err
 		}
 	}
@@ -322,4 +368,74 @@ func verifyExtensionDirectory(parent *os.File, name, path string, tree map[strin
 	}
 	defer directory.Close()
 	return verifyExtensionInventory(directory, path, tree, hashes, binary)
+}
+
+func extensionDamage(err error, source jsontext.Value) error {
+	if err != errExtensionInventoryChanged && err != errExtensionFileMode &&
+		err != errNativeFileDigest && err != errExtensionRequirementChanged && !errors.Is(err, fs.ErrNotExist) {
+		// A read failure, including a bound refusal, gives no repair authority.
+		return err
+	}
+	var provenance string
+	_ = json.Unmarshal(source, &provenance)
+	return &extensionReceiptDamage{detail: err.Error(), requiresArchive: provenance == "local-archive"}
+}
+
+// extensionRepairLayoutSafe maps native repair.rs::safe_layout. It checks
+// only metadata and caps enumeration of the retained release at 4,096 entries.
+func extensionRepairLayoutSafe(prefix, binary, id string) bool {
+	namespace := filepath.Join(prefix, "lib", binary)
+	release := filepath.Join(namespace, "releases", id)
+	for _, path := range []string{prefix, filepath.Join(prefix, "lib"), filepath.Join(prefix, "bin"), namespace,
+		filepath.Join(namespace, "releases"), release, filepath.Join(release, nativeReceiptName)} {
+		info, err := os.Lstat(path)
+		if err != nil || !extensionRepairEntrySafe(info, true) {
+			return false
+		}
+	}
+	root, err := os.OpenRoot(release)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	pending := []string{"."}
+	remaining := extensionRepairEntryLimit
+	for len(pending) > 0 {
+		path := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		directory, err := root.Open(path)
+		if err != nil {
+			return false
+		}
+		for {
+			names, err := directory.Readdirnames(min(64, remaining+1))
+			if err != nil && !errors.Is(err, io.EOF) || len(names) > remaining {
+				_ = directory.Close()
+				return false
+			}
+			remaining -= len(names)
+			for _, name := range names {
+				entry := filepath.Join(path, name)
+				info, err := root.Lstat(entry)
+				if err != nil || !extensionRepairEntrySafe(info, false) {
+					_ = directory.Close()
+					return false
+				}
+				if info.IsDir() {
+					pending = append(pending, entry)
+				}
+			}
+			if errors.Is(err, io.EOF) {
+				break
+			}
+		}
+		_ = directory.Close()
+	}
+	return true
+}
+
+func extensionRepairEntrySafe(info os.FileInfo, control bool) bool {
+	mode := info.Mode()
+	return (mode.IsDir() || mode.IsRegular()) && sys.FileOwnedByEffectiveUser(info) &&
+		mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == 0 && (!control || mode.Perm()&0022 == 0)
 }

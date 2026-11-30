@@ -525,7 +525,12 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 		!bytes.Contains(goHuman, []byte("Board needs the Digest extension")) {
 		t.Fatalf("missing human receipt detail: %s", goHuman)
 	}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+	compareNative := func(goJSON, goHuman []byte) {
+		t.Helper()
+		native := os.Getenv("TMT_GO_PARITY_NATIVE")
+		if !flavor.NativeCompatible || native == "" {
+			return
+		}
 		env := append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+coreRoot, "TMT_GO_HOME="+coreRoot,
 			"XDG_CONFIG_HOME="+filepath.Join(world, "xdg"), "CLAUDE_CONFIG_DIR="+claudeHome, "PATH="+search)
 		runNative := func(args []string) []byte {
@@ -549,6 +554,29 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 			t.Fatalf("Go listing:\n%s\nnative listing:\n%s", goHuman, wantHuman)
 		}
 	}
+	compareNative(goJSON, goHuman)
+	executable := filepath.Join(opsRelease, "tmt-ops")
+	damaged := append(bytes.Clone(script), []byte("# changed private fixture\n")...)
+	write(executable, damaged, 0700)
+	damagedJSON := runGo(append(slices.Clone(args), "--json"))
+	if err := json.Unmarshal(damagedJSON, &report); err != nil || report.Extensions[0].Status != "repairRequired" ||
+		report.Extensions[0].Installed || !strings.Contains(report.Extensions[0].Hint, "<original-archive>") {
+		t.Fatalf("owned damaged release did not receive archive repair guidance: %s", damagedJSON)
+	}
+	compareNative(damagedJSON, runGo(args))
+	if err := os.Chmod(opsRelease, 0770); err != nil {
+		t.Fatal(err)
+	}
+	unsafeJSON := runGo(append(slices.Clone(args), "--json"))
+	if err := json.Unmarshal(unsafeJSON, &report); err != nil || report.Extensions[0].Installed ||
+		report.Extensions[0].Status != "invalid" || strings.Contains(report.Extensions[0].Hint, "--repair") {
+		t.Fatalf("unsafe release received repair guidance: %s", unsafeJSON)
+	}
+	compareNative(unsafeJSON, runGo(args))
+	if got, err := os.ReadFile(executable); err != nil || !bytes.Equal(got, damaged) {
+		t.Fatal("extension listing changed the damaged executable")
+	}
+	write(executable, script, 0700)
 	write(filepath.Join(foreign, "claude"), script, 0700)
 	if err := json.Unmarshal(runGo(append(slices.Clone(args), "--json")), &report); err != nil ||
 		!slices.ContainsFunc(report.Guidance.Actions, func(action extensionAction) bool {

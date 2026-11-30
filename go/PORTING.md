@@ -1764,10 +1764,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   map to `TestExtensionListingUsesPrivatePrefixReceipts`. Paired Go and Rust
   output covers a verified pinned release, partial removal, unmanaged and
   missing commands, declared uses, guidance, and canonical PATH shadowing.
-  The fixture pins unchanged receipt bytes, no command execution and no
-  Core provisioning. Handoff. Port the damage-specific `RepairRequired`
-  eligibility and precise diagnostics, then `--check` with a private
-  fixture publisher and no network fetch in tests.
+  Native `repair.rs::required` and `safe_layout` also map to the same
+  fixture. A verified local receipt and safe owned tree yield archive and
+  manifest repair guidance on payload damage. Unsafe control permissions
+  yield invalid status. The fixture pins unchanged receipt and payload
+  bytes, no command execution and no Core provisioning. Handoff. Port
+  `--check` with a private fixture publisher and no network fetch in
+  tests. Detailed malformed-receipt diagnostics remain a parity follow-up.
 - [ ] `CLI-41` Compose consented `extension install`, `upgrade`, `rm` and hook management.
   Handoff. Extension inventory and command execution are wired. Port consented install, refresh, removal and hooks through the owned extension adapter.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
