@@ -53,5 +53,5 @@ func (app application) withSharedCodexHook(ctx context.Context, root home.Root, 
 		return err
 	}
 	return apply(store, codexHookEvidence{expected: *binding, owner: *binding.Session.LaunchOwner,
-		main: *binding.Session.Runtime, observedAt: hookNowMs(), mode: core.ResumeRuntimeShared})
+		main: *binding.Session.Runtime, observedAt: hookNowMs(), mode: core.ResumeRuntimeShared, probe: probe})
 }

@@ -111,6 +111,11 @@ IFS= read -r keep
 		}
 		return false, err
 	})
+	initial, err := readBinding()
+	if err != nil || initial == nil {
+		t.Fatalf("binding = %+v, %v", initial, err)
+	}
+	worker := initial.IdentityID
 	const first = "60000000-0000-4000-8000-000000000001"
 	const second = "60000000-0000-4000-8000-000000000002"
 	const unavailable = flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
@@ -138,8 +143,13 @@ IFS= read -r keep
 		}
 		server.Run("send-keys", "-t", pane.PaneID, "-l", tc.stage)
 		server.Run("send-keys", "-t", pane.PaneID, "Enter")
-		if output := readStage(tc.stage); output != tc.diagnostic {
-			t.Fatalf("%s output = %q", tc.stage, output)
+		want := tc.diagnostic
+		if want == "" && tc.state == "running" {
+			// A committed start prints native SessionStart context (GO2-22).
+			want = wantWorkerStartContext(t, worker, tc.transition == "compacted")
+		}
+		if output := readStage(tc.stage); output != want {
+			t.Fatalf("%s output = %q, want %q", tc.stage, output, want)
 		}
 		if badge := strings.TrimSuffix(server.Run("show-options", "-p", "-qv", "-t", pane.PaneID, tmux.BadgeOption), "\n"); badge != wantBadge {
 			t.Fatalf("%s badge = %q, want %q", tc.stage, badge, wantBadge)

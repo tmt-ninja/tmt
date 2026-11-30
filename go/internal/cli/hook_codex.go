@@ -46,6 +46,7 @@ type codexHookEvidence struct {
 	main       core.ProcessIncarnation
 	observedAt uint64
 	mode       core.ResumeRuntimeMode
+	probe      core.EndpointProbe
 }
 
 type embeddedCodexHookProof interface {
@@ -81,7 +82,7 @@ func prepareCodexHook(ctx context.Context, store ports.Store, launch *hookCoordi
 		return nil, err
 	}
 	return &codexHookEvidence{expected: capture.Binding, owner: capture.Owner, main: incarnation,
-		observedAt: capture.ObservedAtMs, mode: core.ResumeRuntimeEmbedded}, nil
+		observedAt: capture.ObservedAtMs, mode: core.ResumeRuntimeEmbedded, probe: capture.Probe}, nil
 }
 
 func refusesCodexThreadTransition(session core.BindingSessionState, event codex.LifecycleHook) bool {
@@ -111,6 +112,7 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 		return hookReport{}
 	}
 	var refresh *core.Binding
+	var probe core.EndpointProbe
 	err = app.withCodexHookEvidence(ctx, root, launch, event, true, process.Runner{}, func(store ports.Store, evidence codexHookEvidence) error {
 		if evidence.mode == core.ResumeRuntimeShared &&
 			(event.Transition == codex.HookForked ||
@@ -119,17 +121,26 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 		}
 		committed, err := commitCodexHook(ctx, store, event, evidence)
 		if err == nil && committed {
-			refresh = &evidence.expected
+			refresh, probe = &evidence.expected, evidence.probe
 		}
 		return err
 	})
 	if err != nil {
 		return codexHookReport{}
 	}
-	if refresh != nil {
-		app.refreshHookPaneBadge(ctx, root, *refresh)
+	if refresh == nil {
+		return hookReport{}
 	}
-	return hookReport{}
+	var report hookReport
+	available := true
+	if event.Transition != codex.HookEnded {
+		report.context, available = hookStartContext(ctx, root, *refresh, event.Session, probe, event.Transition == codex.HookCompacted)
+	}
+	app.refreshHookPaneBadge(ctx, root, *refresh)
+	if !available {
+		return codexHookReport{}
+	}
+	return report
 }
 
 func (app application) withCodexHookEvidence(ctx context.Context, root home.Root, launch *hookCoordinates,

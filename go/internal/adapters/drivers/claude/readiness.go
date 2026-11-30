@@ -91,6 +91,11 @@ func IsStartupHook(input []byte) bool {
 	return decodeStartup(input).session != ""
 }
 
+// StartupSession is the provider session an admitted SessionStart names.
+func StartupSession(input []byte) string {
+	return decodeStartup(input).session
+}
+
 func decodeStartup(input []byte) startup {
 	if len(input) > hookInputLimit || !utf8.Valid(input) {
 		return startup{}

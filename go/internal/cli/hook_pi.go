@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"time"
@@ -21,7 +22,6 @@ import (
 func (app application) runPiHook(ctx context.Context, root home.Root, body []byte, launch *hookCoordinates, activityOnly bool) output.Report {
 	event, report := decodePiHookReport(body)
 	activity := piUIActivity(event)
-	// NOT PORTED (GO2-21): Provider context output.
 	if report.unavailable || (event.Transition == "" && activity == "" && event.Kind != pi.HookBeforeAgent && event.Turn == nil) {
 		return report
 	}
@@ -42,9 +42,11 @@ func (app application) runPiHook(ctx context.Context, root home.Root, body []byt
 		app.drainProviderSnapshot(ctx, root, store)
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
-	err := app.observePiHook(ctx, root, store, observer, claim, probe, event, activity, activityOnly, os.Getpid(), launch)
-	return piHookReport{unavailable: err != nil}
+	context, err := app.observePiHook(ctx, root, store, observer, claim, probe, event, activity, activityOnly, os.Getpid(), launch)
+	return piHookReport{hookReport: hookReport{context: context}, unavailable: err != nil}
 }
+
+var errPiContextUnavailable = errors.New("pi lifecycle context unavailable")
 
 // observePiCaller authenticates the built-in endpoint and the callback's
 // ancestry before trusting its marker. A failed PTY claim grants no tmux fallback.
@@ -73,7 +75,7 @@ func (app application) observePiCaller(ctx context.Context, root home.Root) (cal
 
 func (app application) observePiHook(ctx context.Context, root home.Root, store ports.Store, observer runtime.Observer, claim callerClaim,
 	probe core.EndpointProbe, event pi.Hook, activity ports.PiActivityKind, activityOnly bool, caller int, launch *hookCoordinates,
-) error {
+) (string, error) {
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	var target *ports.PiHookTarget
 	var identity *core.Identity
@@ -96,7 +98,7 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 		return err
 	})
 	if err != nil || target == nil || identity == nil {
-		return err
+		return "", err
 	}
 	binding := target.Binding
 	var owner *core.ProcessIncarnation
@@ -105,29 +107,29 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 		proved, err = observer.ProvePiHook(ctx, *identity, binding, probe, caller)
 	} else {
 		if launch.IdentityID != binding.IdentityID || launch.BindingID != binding.ID || !validHookIncarnation(launch.Owner) {
-			return nil
+			return "", nil
 		}
 		owner = &launch.Owner
 		principal := runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}
 		proved, err = observer.ProveManagedPiHook(ctx, *identity, binding, probe, caller, principal)
 	}
 	if err != nil || !proved.Valid() {
-		return err
+		return "", err
 	}
 	candidate := core.ProcessIncarnation{PID: uint64(proved.PID), StartIdentity: proved.Start}
 	if activity != "" || event.Kind == pi.HookBeforeAgent || event.Turn != nil {
 		session := binding.Session
 		if session.RuntimeState != "running" || !samePiHookOwner(session.LaunchOwner, owner) || session.Runtime == nil || *session.Runtime != candidate ||
 			session.ProviderSessionID == nil || *session.ProviderSessionID != event.Session {
-			return nil
+			return "", nil
 		}
 		if event.Turn != nil {
-			return app.capturePiSettled(ctx, root, store, *target, owner, candidate, event, activityOnly)
+			return "", app.capturePiSettled(ctx, root, store, *target, owner, candidate, event, activityOnly)
 		}
 		if event.Kind == pi.HookBeforeAgent {
-			return observePiPrompt(ctx, root, store, *target, owner, candidate, event)
+			return "", observePiPrompt(ctx, root, store, *target, owner, candidate, event)
 		}
-		return store.Write(ctx, func(tx ports.StoreTx) error {
+		return "", store.Write(ctx, func(tx ports.StoreTx) error {
 			_, err := tx.Bindings().ObservePiActivity(ports.PiActivityObservation{
 				Expected: binding, PreferencesFingerprint: target.PreferencesFingerprint, Owner: owner, Runtime: candidate,
 				Session: event.Session, Model: event.Model, Kind: activity, InitialPrompt: event.InitialPrompt,
@@ -140,25 +142,25 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 	incumbent := ports.PiIncumbentUnproved
 	if previous := binding.Session.Runtime; previous != nil && *previous != candidate {
 		if owner != nil {
-			return nil
+			return "", nil
 		}
 		switch kind {
 		case core.PiHookStarted, core.PiHookResumed, core.PiHookForked:
 			if candidate.PID == binding.PanePID {
-				return nil
+				return "", nil
 			}
 		default:
-			return nil
+			return "", nil
 		}
 		incumbent = observer.ObservePiIncumbent(ctx, *previous)
 		if incumbent == ports.PiIncumbentUnproved {
-			return nil
+			return "", nil
 		}
 		// Native rechecks that the candidate is still the pane's movable
 		// main process after observing the incumbent.
 		fresh, err := observer.ProvePiHook(ctx, *identity, binding, probe, caller)
 		if err != nil || fresh != proved {
-			return err
+			return "", err
 		}
 	}
 	var committed bool
@@ -172,10 +174,18 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 		})
 		return err
 	})
-	if err == nil && committed {
-		app.refreshHookPaneBadge(ctx, root, binding)
+	if err != nil || !committed {
+		return "", err
 	}
-	return err
+	var context string
+	if kind != core.PiHookEnded {
+		var available bool
+		if context, available = hookStartContext(ctx, root, binding, event.Session, probe, false); !available {
+			err = errPiContextUnavailable
+		}
+	}
+	app.refreshHookPaneBadge(ctx, root, binding)
+	return context, err
 }
 
 func (app application) capturePiSettled(ctx context.Context, root home.Root, store ports.Store,
@@ -275,7 +285,11 @@ type piHookReport struct {
 	unavailable bool
 }
 
-func (piHookReport) Human(w io.Writer) error {
+// Pi's empty hook output is "{}" (native drivers/pi.rs empty_hook_output).
+func (report piHookReport) Human(w io.Writer) error {
+	if report.context != "" {
+		return report.hookReport.Human(w)
+	}
 	_, err := io.WriteString(w, "{}")
 	return err
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -266,6 +267,7 @@ type independentPi struct {
 	exe     string
 	pid     uint64
 	sent    int
+	started string // the independent startup hook output
 }
 
 // startIndependentPi runs a managed fake Pi launch to exit, then the
@@ -335,7 +337,7 @@ func startIndependentPi(t *testing.T, ctx context.Context, world, label, executa
 	if _, err := fmt.Sscan(string(pidText), &pi.pid); err != nil {
 		t.Fatal(err)
 	}
-	pi.send(fmt.Sprintf(`{"event":"session_start","session_id":%q,"reason":"startup"}`, independentPiSession))
+	pi.started = pi.send(fmt.Sprintf(`{"event":"session_start","session_id":%q,"reason":"startup"}`, independentPiSession))
 	return pi
 }
 
@@ -374,6 +376,14 @@ func (p *independentPi) send(payload string) string {
 }
 
 func (p *independentPi) stop() { p.trigger("independent-stop") }
+
+// startedContext is the startup hook output with the private, random identity
+// ID replaced, so Go and native SessionStart context compare byte for byte.
+func (p *independentPi) startedContext() string {
+	return piIdentityID.ReplaceAllString(strings.TrimSpace(p.started), "'<identity>'")
+}
+
+var piIdentityID = regexp.MustCompile(`'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'`)
 
 func (p *independentPi) session() core.BindingSessionState {
 	p.t.Helper()
@@ -431,7 +441,7 @@ func TestIndependentPiPromptAndActivityMatchNative(t *testing.T) {
 	traces := map[string][]string{}
 	for _, rt := range runtimes {
 		pi := startIndependentPi(t, ctx, world, rt.name+"-prompt", rt.executable, rt.rootKey, rt.scope, fakePi, seedConfiguredPerson)
-		trace := []string{"startup " + piPromptSnapshot(t, ctx, pi.root)}
+		trace := []string{fmt.Sprintf("startup %q %s", pi.startedContext(), piPromptSnapshot(t, ctx, pi.root))}
 		for _, event := range events {
 			out := pi.send(event)
 			trace = append(trace, fmt.Sprintf("%q %s", strings.TrimSpace(out), piPromptSnapshot(t, ctx, pi.root)))
@@ -443,6 +453,11 @@ func TestIndependentPiPromptAndActivityMatchNative(t *testing.T) {
 		for i, line := range trace {
 			t.Logf("%s[%d] %s", name, i, line)
 		}
+	}
+	// GO2-22: the independent startup prints native SessionStart identity context.
+	if !strings.Contains(traces["go"][0], "hookSpecificOutput") || !strings.Contains(traces["go"][0], "SessionStart") ||
+		!strings.Contains(traces["go"][0], "TMT identity:") {
+		t.Fatalf("Go startup printed no SessionStart context: %s", traces["go"][0])
 	}
 	want := []string{"state=waiting", "state=idle", "state=working", "kept=Ben", "batches=3"}
 	joined := strings.Join(traces["go"], "\n")
@@ -573,7 +588,7 @@ func TestIndependentPiFinalCaptureMatchesNative(t *testing.T) {
 	traces := map[string][]string{}
 	for _, rt := range runtimes {
 		pi := startIndependentPi(t, ctx, world, rt.name+"-final", rt.executable, rt.rootKey, rt.scope, fakePi, seedConfiguredPerson)
-		var trace []string
+		trace := []string{fmt.Sprintf("startup %q", pi.startedContext())}
 		for _, event := range events {
 			out := pi.send(event)
 			trace = append(trace, fmt.Sprintf("%q %s | %s", strings.TrimSpace(out), piPromptSnapshot(t, ctx, pi.root), piFinalSnapshot(t, ctx, pi.root)))

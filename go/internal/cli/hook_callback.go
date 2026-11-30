@@ -50,15 +50,22 @@ func openExistingHookStore(ctx context.Context, root home.Root) (*storage.Storag
 }
 
 // Provider callbacks have a silent success result so they never veto a turn.
-type hookReport struct{}
+// A verified starting callback carries its encoded SessionStart context.
+type hookReport struct{ context string }
 
-func (hookReport) Human(io.Writer) error      { return nil }
+func (r hookReport) Human(w io.Writer) error {
+	if r.context == "" {
+		return nil
+	}
+	_, err := io.WriteString(w, r.context)
+	return err
+}
 func (hookReport) JSON() any                  { return struct{}{} }
 func (hookReport) HumanStream() output.Stream { return output.Stdout }
 func (hookReport) ExitStatus() int            { return 0 }
 
 func (app application) runHook(ctx context.Context, root home.Root, inv invocation) output.Report {
-	// NOT PORTED (CLI-29): Provider context and remaining activity.
+	// NOT PORTED (CLI-29): Remaining activity. GO2-22 tracks the unbound hint and Agy context.
 	if len(inv.operands) != 1 || app.caller.lookup == nil || app.stdin == nil {
 		return hookReport{}
 	}
@@ -141,7 +148,12 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 	if prompt {
 		_, _ = claude.AdmitDigestPrompt(ctx, body, capture, observer, store)
 	} else if committed, err := claude.AdmitStartup(ctx, body, capture, observer, store); err == nil && committed {
+		context, available := hookStartContext(ctx, root, capture.Binding, claude.StartupSession(body), capture.Probe, false)
 		app.refreshHookPaneBadge(ctx, root, capture.Binding)
+		if !available {
+			return codexHookReport{}
+		}
+		return hookReport{context: context}
 	}
 	return hookReport{}
 }

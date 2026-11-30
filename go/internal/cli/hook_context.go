@@ -1,0 +1,124 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+)
+
+// hookContextLimit is native runtime/hook_protocol.rs CONTEXT_LIMIT.
+const hookContextLimit = 4096
+
+// notesTargetBytes is native context_command presentation NOTES_TARGET_BYTES.
+const notesTargetBytes = 8000
+
+type hookSpecificOutput struct {
+	HookEventName     string `json:"hookEventName"`
+	AdditionalContext string `json:"additionalContext"`
+}
+
+// encodeHookContext is native hook_protocol::encode_context, which Claude,
+// Codex and Pi use unchanged: SessionStart additionalContext, or nothing for
+// empty or oversized text.
+func encodeHookContext(text string) string {
+	if text == "" || len(text) > hookContextLimit {
+		return ""
+	}
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if encoder.Encode(struct {
+		HookSpecificOutput hookSpecificOutput `json:"hookSpecificOutput"`
+	}{hookSpecificOutput{HookEventName: "SessionStart", AdditionalContext: text}}) != nil {
+		return ""
+	}
+	return strings.TrimSuffix(out.String(), "\n")
+}
+
+// verifiedContextText is native context_command::render_verified: the bound
+// caller document, with the notes reminder after a compaction when enabled.
+func verifiedContextText(ctx context.Context, root home.Root, snapshot core.CallerContextSnapshot, compacted bool) (string, error) {
+	document, notesBytes := verifiedCallerContext(ctx, root, snapshot)
+	if compacted && savedNotesIdentity(snapshot.Identity) && notesReminderEnabled(root) {
+		document.CompactionReminder = compactionReminder(document, notesBytes)
+	}
+	for {
+		text := document.human()
+		if len(text) <= callerContextLimit {
+			return text, nil
+		}
+		shorter, ok := shortenCallerContext(document)
+		if !ok {
+			return "", fmt.Errorf("identity context exceeds its output bound")
+		}
+		document = shorter
+	}
+}
+
+func notesReminderEnabled(root home.Root) bool {
+	settings, err := loadSettings(root)
+	return err == nil && settings["notes.compactionReminder"].value == true
+}
+
+// compactionReminder is native presentation::add_compaction_reminder.
+func compactionReminder(document callerContextDocument, notesBytes *uint64) string {
+	var destination string
+	if document.NotesPath != nil {
+		if quoted := strings.TrimSuffix(callerContextJSON(*document.NotesPath), "\n"); len(quoted) <= callerContextLimit/4 {
+			destination = "at " + quoted
+		}
+	}
+	if destination == "" {
+		destination = flavor.Binary + " notes path --identity '" + strings.ReplaceAll(string(document.ID), "'", `'\''`) + "'"
+		destination = "using " + destination
+	}
+	var action string
+	if notesBytes != nil && *notesBytes > notesTargetBytes {
+		action = fmt.Sprintf("Notes are %d bytes (above the 8,000-byte target). First archive a copy beside notes.md, then tidy and condense it. ", *notesBytes)
+	}
+	const maintenance = "Refresh open work, decisions and rules; remove finished items and move history to issues. Keep notes near 8,000 bytes."
+	return fmt.Sprintf("Context was compacted. Re-read your notes %s. %s%s\n", destination, action, maintenance)
+}
+
+// hookStartContext is the starting branch of native
+// provider_hook_command.rs::observe_bound_lifecycle_event: after a committed
+// lifecycle observation, verify the projected binding before and after
+// rendering so a concurrent rebind never receives stale identity context.
+// It returns false when the context is unavailable.
+func hookStartContext(ctx context.Context, root home.Root, binding core.Binding, session string,
+	probe core.EndpointProbe, compacted bool,
+) (string, bool) {
+	read := func() (*core.CallerContextSnapshot, bool) {
+		snapshot, err := storage.ReadCallerContext(ctx, root, binding.EndpointKey(), uint64(wallClock{}.NowMs()))
+		if err != nil || snapshot == nil || snapshot.Binding.ID != binding.ID ||
+			snapshot.Binding.Session.ProviderSessionID == nil || *snapshot.Binding.Session.ProviderSessionID != session {
+			return nil, false
+		}
+		if state, _ := core.EvaluateBinding(snapshot.Identity, &snapshot.Binding, probe); state != core.BindingActive {
+			return nil, false
+		}
+		return snapshot, true
+	}
+	before, ok := read()
+	if !ok {
+		return "", false
+	}
+	text, err := verifiedContextText(ctx, root, *before, compacted)
+	if err != nil || ctx.Err() != nil {
+		return "", false
+	}
+	after, ok := read()
+	if !ok || after.Binding.ID != before.Binding.ID || !reflect.DeepEqual(after.Binding.Session, before.Binding.Session) {
+		return "", false
+	}
+	encoded := encodeHookContext(text)
+	return encoded, encoded != ""
+}

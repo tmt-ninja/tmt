@@ -1,0 +1,313 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// GO2-22: native hook_protocol::encode_context and
+// context_command::render_verified. A managed Claude SessionStart prints the
+// verified identity context on Go and native alike.
+func TestClaudeSessionStartContextMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "claude")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeclaude")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	outputs := map[string]string{}
+	for _, rt := range runtimes {
+		outputs[rt.name] = claudeStartupOutput(t, ctx, rt.executable, rt.rootKey, fake)
+		t.Logf("%s startup: %q", rt.name, outputs[rt.name])
+	}
+	if !strings.HasPrefix(outputs["go"], `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"TMT identity: \"Worker\" (saved)\n`) {
+		t.Fatalf("Go Claude startup context = %q", outputs["go"])
+	}
+	if native, ok := outputs["native"]; ok && native != outputs["go"] {
+		t.Fatalf("Claude startup context\nGo:     %q\nnative: %q", outputs["go"], native)
+	}
+}
+
+var contextIdentityID = regexp.MustCompile(`'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'`)
+
+// claudeStartupOutput runs one managed fake Claude launch in a private tmux
+// server and returns its SessionStart hook output with the identity ID and
+// binary name normalized.
+func claudeStartupOutput(t *testing.T, ctx context.Context, executable, rootKey, fake string) string {
+	t.Helper()
+	server := tmuxtest.Start(t)
+	world, config, fixture := t.TempDir(), t.TempDir(), t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "claude-context", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `/bin/stty -echo && "$1" run --save Worker "$2"; IFS= read -r keep`, "fixture", executable, fake},
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir,
+				flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath, "CLAUDE_CONFIG_DIR="+config,
+				"TMT_FAKE_CLAUDE="+fixture, "TMT_EXECUTABLE="+executable))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
+		}
+	})
+	wait := func(ready func() bool) {
+		t.Helper()
+		for !ready() {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("Claude context fixture: %v", ctx.Err())
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	wait(func() bool { _, err := os.Stat(filepath.Join(fixture, "ready")); return err == nil })
+	wait(func() bool { return claudeWorkerRunning(t, ctx, root) })
+	server.Run("send-keys", "-t", pane.PaneID, "-l", "startup")
+	server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	var output []byte
+	wait(func() bool {
+		output, err = os.ReadFile(filepath.Join(fixture, "startup"))
+		return err == nil
+	})
+	server.Run("send-keys", "-t", pane.PaneID, "-l", "exit")
+	server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	text := contextIdentityID.ReplaceAllString(string(output), "'<identity>'")
+	return strings.ReplaceAll(text, filepath.Base(executable)+" ", "<tmt> ")
+}
+
+// claudeWorkerRunning holds the fake's startup hook until foreground admission
+// recorded the exact runtime with no provider session yet.
+func claudeWorkerRunning(t *testing.T, ctx context.Context, root home.Root) bool {
+	t.Helper()
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var running bool
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		identity, err := tx.Identities().FindByCanonicalName("worker")
+		if err != nil || identity == nil {
+			return err
+		}
+		binding, err := tx.Bindings().FindByIdentity(identity.ID)
+		running = err == nil && binding != nil && binding.Session.RuntimeState == "running" &&
+			binding.Session.Runtime != nil && binding.Session.ProviderSessionID == nil
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return running
+}
+
+// wantWorkerStartContext spells out native's SessionStart context for a saved
+// Worker with no notes file and no pending items (presentation::render_human
+// and add_compaction_reminder), independent of the Go renderer.
+func wantWorkerStartContext(t *testing.T, id core.IdentityID, compacted bool) string {
+	t.Helper()
+	quoted := "'" + string(id) + "'"
+	text := `TMT identity: "Worker" (saved)` + "\n" +
+		"Originated X items: 0 unacknowledged; " + flavor.Binary + " x --identity " + quoted + " --json\n" +
+		"Incoming X items: 0 unacknowledged; " + flavor.Binary + " inbox --identity " + quoted + " --json\n"
+	if compacted {
+		text += "Context was compacted. Re-read your notes using " + flavor.Binary + " notes path --identity " + quoted +
+			". Refresh open work, decisions and rules; remove finished items and move history to issues. Keep notes near 8,000 bytes.\n"
+	}
+	encoded, err := json.Marshal(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":` + string(encoded) + `}}`
+}
+
+// GO2-22: an embedded managed Codex start, resume and compaction print native
+// SessionStart context, with the notes reminder after compaction.
+func TestCodexSessionStartContextMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	outputs := map[string][]string{}
+	for _, rt := range runtimes {
+		outputs[rt.name] = codexStartOutputs(t, ctx, rt.executable, rt.rootKey, bin, fake)
+		t.Logf("%s: %q", rt.name, outputs[rt.name])
+	}
+	if len(outputs["go"]) != 3 || !strings.Contains(outputs["go"][0], `"additionalContext":"TMT identity: \"Worker\" (saved)`) ||
+		!strings.Contains(outputs["go"][2], "Context was compacted. Re-read your notes using") {
+		t.Fatalf("Go Codex context = %q", outputs["go"])
+	}
+	if native, ok := outputs["native"]; ok && strings.Join(native, "\n") != strings.Join(outputs["go"], "\n") {
+		t.Fatalf("Codex context\nGo:     %q\nnative: %q", outputs["go"], native)
+	}
+}
+
+func codexStartOutputs(t *testing.T, ctx context.Context, executable, rootKey, bin, fake string) []string {
+	t.Helper()
+	server := tmuxtest.Start(t)
+	world := t.TempDir()
+	providerHome := filepath.Join(world, "codex-home")
+	if err := os.Mkdir(providerHome, 0700); err != nil {
+		t.Fatal(err)
+	}
+	installPrivateCodexStop(t, providerHome, executable)
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "codex-context", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$1"; export PATH
+/bin/stty -echo || exit
+"$2" run --save Worker "$3"
+IFS= read -r keep
+`, "fixture", bin, executable, fake},
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
+				"HOME="+world, "CODEX_HOME="+providerHome, "TMT_GO_CODEX_HOOK_FIXTURE="+world, "TMT_EXECUTABLE="+executable))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
+		}
+	})
+	read := func(stage string) string {
+		t.Helper()
+		for {
+			data, err := os.ReadFile(filepath.Join(world, stage))
+			if err == nil {
+				text := contextIdentityID.ReplaceAllString(string(data), "'<identity>'")
+				return strings.ReplaceAll(text, filepath.Base(executable)+" ", "<tmt> ")
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("Codex context fixture %s: %v", stage, ctx.Err())
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	_ = read("provider-ready")
+	var outputs []string
+	for _, stage := range []string{"start", "resume", "compact"} {
+		server.Run("send-keys", "-t", pane.PaneID, "-l", stage)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+		outputs = append(outputs, read(stage))
+	}
+	server.Run("send-keys", "-t", pane.PaneID, "-l", "quit")
+	server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	return outputs
+}
+
+// GO2-22: a starting callback from an unmarked pane with no stored binding,
+// outside any provider process, prints the same stdout as native for each
+// provider (native resolves no caller here, so no unbound hint is printed).
+// Callback stderr diagnostics are logged, not compared.
+func TestUnboundSessionStartMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	world := t.TempDir()
+	goBinary := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	const session = "22222222-2222-4222-8222-222222222222"
+	payloads := map[string]string{
+		"claude": `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + session + `"}`,
+		"codex":  `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + session + `"}`,
+		"pi":     `{"event":"session_start","session_id":"` + session + `","reason":"startup"}`,
+	}
+	results := map[string]map[string]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = map[string]string{}
+		for provider, payload := range payloads {
+			private := filepath.Join(world, rt.name+"-"+provider)
+			if err := os.Mkdir(private, 0700); err != nil {
+				t.Fatal(err)
+			}
+			root := storagetest.Seed(t, filepath.Join(private, "state"))
+			server := tmuxtest.Start(t)
+			env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
+				"XDG_CONFIG_HOME="+filepath.Join(private, "config"), rt.rootKey+"="+root.Dir, "PATH="+clitest.ToolPath)
+			out, errs, done := filepath.Join(private, "out"), filepath.Join(private, "err"), filepath.Join(private, "done")
+			script := "printf %s " + core.CommandWord(payload) + " | " + core.CommandWord(rt.executable) + " __hook " + provider +
+				" >" + core.CommandWord(out) + " 2>" + core.CommandWord(errs) + "; : >" + core.CommandWord(done) + "; IFS= read -r ignored"
+			options := append([]string{"new-window", "-d", "-t", "=t:"}, clitest.PaneEnvironment(t, env)...)
+			server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...)
+			for {
+				if _, err := os.Stat(done); err == nil {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatalf("%s %s unbound callback: %v", rt.name, provider, ctx.Err())
+				case <-time.After(25 * time.Millisecond):
+				}
+			}
+			stdout, _ := os.ReadFile(out)
+			stderr, _ := os.ReadFile(errs)
+			text := fmt.Sprintf("stdout=%q", stdout)
+			t.Logf("%s %s stderr: %q", rt.name, provider, stderr)
+			results[rt.name][provider] = strings.ReplaceAll(text, filepath.Base(rt.executable)+" name", "<tmt> name")
+			t.Logf("%s %s: %s", rt.name, provider, results[rt.name][provider])
+		}
+	}
+	for provider, want := range map[string]string{"claude": `stdout=""`, "codex": `stdout=""`, "pi": `stdout="{}"`} {
+		if got := results["go"][provider]; got != want {
+			t.Fatalf("Go unbound %s = %s, want %s", provider, got, want)
+		}
+	}
+	if native, ok := results["native"]; ok {
+		for provider := range payloads {
+			if native[provider] != results["go"][provider] {
+				t.Fatalf("%s unbound\nGo:     %s\nnative: %s", provider, results["go"][provider], native[provider])
+			}
+		}
+	}
+}

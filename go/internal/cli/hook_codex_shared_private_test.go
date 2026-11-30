@@ -125,8 +125,13 @@ IFS= read -r keep
 		{"end", "unknown", "ended", ""},
 		{"restart", "unknown", "ended", unavailable},
 	} {
-		if result := run(stage.name); result != stage.output {
-			t.Fatalf("%s output = %q", stage.name, result)
+		want := stage.output
+		if want == "" && stage.state == "running" {
+			// A committed start prints native SessionStart context (GO2-22).
+			want = wantWorkerStartContext(t, admitted.IdentityID, false)
+		}
+		if result := run(stage.name); result != want {
+			t.Fatalf("%s output = %q, want %q", stage.name, result, want)
 		}
 		observed, err := readBinding()
 		if err != nil || observed == nil || observed.ID != admitted.ID {
