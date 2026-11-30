@@ -205,8 +205,13 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			return publish(stdout, stderr, listExtensions(invocation, os.Getenv("PATH")), invocation.json)
 		}
 	case "driver":
-		if len(invocation.path) == 2 && invocation.path[1] == "ls" {
-			return publish(stdout, stderr, listDrivers(ctx, root, userHome), invocation.json)
+		if len(invocation.path) == 2 {
+			switch invocation.path[1] {
+			case "ls":
+				return publish(stdout, stderr, listDrivers(ctx, root, userHome), invocation.json)
+			case "rm":
+				return publish(stdout, stderr, removeDriver(ctx, root, invocation.operands[0]), invocation.json)
+			}
 		}
 	case "host":
 		if len(invocation.path) == 2 && invocation.path[1] == "templates" {

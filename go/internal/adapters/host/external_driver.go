@@ -5,6 +5,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -32,11 +33,12 @@ import (
 const driverRegistryLimit = 64 * 1024
 
 var (
-	ErrDriverUnavailable      = errors.New("the approved host driver is unavailable")
-	ErrDriverCallRefused      = errors.New("a host driver cannot call the Core CLI")
-	ErrDriverRegistryInvalid  = errors.New("The driver registry is not valid.")
-	ErrDriverRegistryVersion  = errors.New("The driver registry uses an unsupported version.")
-	ErrDriverRegistryTooLarge = errors.New("File exceeds the input bound.")
+	ErrDriverUnavailable         = errors.New("the approved host driver is unavailable")
+	ErrDriverCallRefused         = errors.New("a host driver cannot call the Core CLI")
+	ErrDriverRegistryInvalid     = errors.New("The driver registry is not valid.")
+	ErrDriverRegistryVersion     = errors.New("The driver registry uses an unsupported version.")
+	ErrDriverRegistryTooLarge    = errors.New("File exceeds the input bound.")
+	ErrDriverRegistryOutputBound = errors.New("The approvals exceed the registry byte limit; nothing changed.")
 )
 
 type driverRecord struct {
@@ -46,15 +48,15 @@ type driverRecord struct {
 	Fingerprint  sys.FileFingerprint `json:"fingerprint"`
 	Protocol     uint32              `json:"protocol"`
 	Capabilities json.RawMessage     `json:"capabilities"`
-	Locations    json.RawMessage     `json:"locations"`
+	Locations    json.RawMessage     `json:"locations,omitempty"`
 	ApprovedAtMs *uint64             `json:"approvedAtMs"`
-	Source       string              `json:"source"`
+	Source       string              `json:"source,omitempty"`
 }
 
 type driverRegistry struct {
 	Version  *uint8         `json:"version"`
 	Drivers  []driverRecord `json:"drivers"`
-	Declined []string       `json:"declined"`
+	Declined []string       `json:"declined,omitempty"`
 }
 
 func readDriverRegistry(root home.Root) ([]driverRecord, error) {
@@ -74,51 +76,189 @@ func readDriverRegistry(root home.Root) ([]driverRecord, error) {
 		return nil, err
 	}
 	defer handle.Close()
+	registry, err := readDriverRegistryAt(handle)
+	return registry.Drivers, err
+}
+
+func readDriverRegistryAt(handle *os.File) (driverRegistry, error) {
 	file, err := sys.OpenEntryNoFollow(handle, "drivers.json", os.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		version := uint8(1)
+		return driverRegistry{Version: &version, Drivers: []driverRecord{}}, nil
 	}
 	if err != nil {
-		return nil, err
+		return driverRegistry{}, err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return nil, err
+		return driverRegistry{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fs.ErrInvalid
+		return driverRegistry{}, fs.ErrInvalid
 	}
 	if info.Size() > driverRegistryLimit {
-		return nil, ErrDriverRegistryTooLarge
+		return driverRegistry{}, ErrDriverRegistryTooLarge
 	}
 	data, err := io.ReadAll(io.LimitReader(file, driverRegistryLimit+1))
 	if err != nil {
-		return nil, err
+		return driverRegistry{}, err
 	}
 	if len(data) > driverRegistryLimit {
-		return nil, ErrDriverRegistryTooLarge
+		return driverRegistry{}, ErrDriverRegistryTooLarge
 	}
 	if !json.Valid(data) {
-		return nil, ErrDriverRegistryInvalid
+		return driverRegistry{}, ErrDriverRegistryInvalid
 	}
 	decode := json.NewDecoder(bytes.NewReader(data))
 	decode.DisallowUnknownFields()
 	var registry driverRegistry
 	if err := decode.Decode(&registry); err != nil || registry.Drivers == nil || registry.Version == nil {
-		return nil, ErrDriverRegistryInvalid
+		return driverRegistry{}, ErrDriverRegistryInvalid
 	}
 	if *registry.Version != 1 {
-		return nil, ErrDriverRegistryVersion
+		return driverRegistry{}, ErrDriverRegistryVersion
 	}
 	for _, record := range registry.Drivers {
 		if record.ApprovedAtMs == nil || record.Name == "" || record.Protocol == 0 ||
 			len(record.Digest) != sha256.Size*2 || len(record.Capabilities) == 0 || record.Path == "" ||
 			record.Source != "" && record.Source != "path" && record.Source != "firstParty" {
-			return nil, ErrDriverRegistryInvalid
+			return driverRegistry{}, ErrDriverRegistryInvalid
 		}
 	}
-	return registry.Drivers, nil
+	return registry, nil
+}
+
+// RemoveDriverApproval withdraws the exact named approval under the same
+// lock native registry::remove uses. A missing record has no registry write.
+func RemoveDriverApproval(ctx context.Context, root home.Root, name string) (kind string, err error) {
+	if !filepath.IsAbs(root.Dir) {
+		return "", os.ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(root.Dir, 0700); err != nil {
+		return "", err
+	}
+	dir, err := os.OpenRoot(root.Dir)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	parent, err := dir.Open(".")
+	if err != nil {
+		return "", err
+	}
+	defer parent.Close()
+	lock, err := sys.OpenEntryNoFollow(parent, "drivers.lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	info, err := lock.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("Publication lock is not a regular file.")
+	}
+	locked, err := sys.TryLockExclusive(lock)
+	if err != nil {
+		return "", err
+	}
+	if !locked {
+		return "", errors.New("Cannot acquire publication lock; another installer may be running: EAGAIN: Resource temporarily unavailable")
+	}
+	registry, err := readDriverRegistryAt(parent)
+	if err != nil {
+		return "", err
+	}
+	for _, record := range registry.Drivers {
+		host, runtime, err := driverDeclaration(record)
+		if err != nil {
+			return "", err
+		}
+		if record.Name != name || kind != "" {
+			continue
+		}
+		if host != nil {
+			kind = "host"
+		} else if runtime != nil {
+			kind = "runtime"
+		}
+	}
+	if kind == "" {
+		return "", nil
+	}
+	registry.Drivers = slices.DeleteFunc(registry.Drivers, func(record driverRecord) bool {
+		return record.Name == name
+	})
+	for i := range registry.Drivers {
+		if registry.Drivers[i].Source == "path" {
+			registry.Drivers[i].Source = ""
+		}
+	}
+	if name == "herdr" && !slices.Contains(registry.Declined, name) {
+		registry.Declined = append(registry.Declined, name)
+	}
+	data, err := json.MarshalIndent(registry, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if len(data) > driverRegistryLimit {
+		return "", ErrDriverRegistryOutputBound
+	}
+	if err := publishDriverRegistry(ctx, dir, parent, data); err != nil {
+		return "", err
+	}
+	return kind, nil
+}
+
+func publishDriverRegistry(ctx context.Context, dir *os.Root, parent *os.File, data []byte) error {
+	stage := ".drivers.json." + rand.Text() + ".tmp"
+	file, err := dir.OpenFile(stage, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer dir.Remove(stage)
+	defer file.Close()
+	if _, err := file.Write(data); err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := dir.Rename(stage, "drivers.json"); err != nil {
+		return err
+	}
+	return parent.Sync()
+}
+
+func driverDeclaration(record driverRecord) (*driverprotocol.Capabilities, *driverprotocol.RuntimeCapabilities, error) {
+	var declaration struct{ Kind string }
+	if json.Unmarshal(record.Capabilities, &declaration) != nil {
+		return nil, nil, ErrDriverRegistryInvalid
+	}
+	switch declaration.Kind {
+	case "host":
+		var caps driverprotocol.Capabilities
+		if json.Unmarshal(record.Capabilities, &caps) == nil {
+			return &caps, nil, nil
+		}
+	case "runtime":
+		var caps driverprotocol.RuntimeCapabilities
+		if json.Unmarshal(record.Capabilities, &caps) == nil {
+			return nil, &caps, nil
+		}
+	}
+	return nil, nil, ErrDriverRegistryInvalid
 }
 
 // DriverInventoryEntry describes a recorded approval and the current trust of
@@ -151,22 +291,9 @@ func ReadDriverInventory(ctx context.Context, root home.Root) ([]DriverInventory
 			Name: record.Name, Path: record.Path, Digest: record.Digest, Protocol: record.Protocol,
 			ApprovedAtMs: *record.ApprovedAtMs, FirstParty: record.Source == "firstParty", Locations: record.Locations,
 		}
-		var declaration struct{ Kind string }
-		if json.Unmarshal(record.Capabilities, &declaration) != nil {
-			return nil, ErrDriverRegistryInvalid
-		}
-		switch declaration.Kind {
-		case "host":
-			entry.Host = new(driverprotocol.Capabilities)
-			err = json.Unmarshal(record.Capabilities, entry.Host)
-		case "runtime":
-			entry.Runtime = new(driverprotocol.RuntimeCapabilities)
-			err = json.Unmarshal(record.Capabilities, entry.Runtime)
-		default:
-			return nil, ErrDriverRegistryInvalid
-		}
+		entry.Host, entry.Runtime, err = driverDeclaration(record)
 		if err != nil {
-			return nil, ErrDriverRegistryInvalid
+			return nil, err
 		}
 		entry.State, entry.Reason = driverInventoryState(ctx, record)
 		entries = append(entries, entry)

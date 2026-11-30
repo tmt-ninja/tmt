@@ -358,4 +358,47 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 			t.Fatalf("name selection ran a driver: %v", err)
 		}
 	})
+	t.Run("approval withdrawal", func(t *testing.T) {
+		// Native remembers removal of a shipped name even for a path approval.
+		input := bytes.ReplaceAll(approved, []byte(`"inventory-ok"`), []byte(`"herdr"`))
+		for _, name := range []string{"herdr", "inventory-runtime", "Inventory-missing"} {
+			args := []string{"driver", "rm", name, "--json"}
+			status := 0
+			if name == "Inventory-missing" {
+				status = 1
+			}
+			if err := os.WriteFile(registry, input, 0600); err != nil {
+				t.Fatal(err)
+			}
+			expectedOutput := runNativeStatus(t, status, args...)
+			expected, err := os.ReadFile(registry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(registry, input, 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out, stderr bytes.Buffer
+			if actual := (application{}).run(t.Context(), args, &out, &stderr); actual != status || stderr.Len() != 0 ||
+				!bytes.Equal(out.Bytes(), expectedOutput) {
+				t.Fatalf("withdraw %q exit %d: %s, %s; native: %s", name, actual, &out, &stderr, expectedOutput)
+			}
+			actual, err := os.ReadFile(registry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status != 0 && !bytes.Equal(actual, input) {
+				t.Fatalf("missing exact approval %q rewrote the registry", name)
+			}
+			var got, want map[string]any
+			goErr := json.Unmarshal(actual, &got)
+			nativeErr := json.Unmarshal(expected, &want)
+			if goErr != nil || nativeErr != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("withdraw %q registry: Go=%s (%v), native=%s (%v)", name, actual, goErr, expected, nativeErr)
+			}
+		}
+		if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+			t.Fatalf("withdrawing approval ran a driver: %v", err)
+		}
+	})
 }

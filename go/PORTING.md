@@ -1479,8 +1479,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   admission and identity selection. Existing tmux-only pane routing stays
   scoped to tmux. The paired fixture pins refusal to rename into a current
   reserved target and an exact UUID-preserving rename from a legacy name.
-  Handoff. Finish unported caller and target routing, then consented registry
-  mutations. Native
+  `driver rm` reuses the native `drivers.lock` and publishes a private
+  atomic registry replacement. Missing names and contention write no registry
+  bytes. The paired fixture pins native host/runtime removal, shipped-name
+  decline, and no driver execution; `TestRemoveDriverApprovalUsesNativeLock`
+  pins immediate contention.
+  Handoff. Finish unported caller and target routing and consented driver
+  install. Native
   first-party upgrades can probe and adopt a changed release within the
   recorded approval; the read-only inventory reports that drift as changed.
 - [ ] `CLI-43` Compose external command dispatch, help-tail rewriting and dynamic completion.

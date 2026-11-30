@@ -116,6 +116,36 @@ func listDrivers(ctx context.Context, root home.Root, userHome string) output.Re
 	return driverListReport{entries: entries, userHome: userHome}
 }
 
+type driverRemovalReport struct {
+	name string
+	kind string
+}
+
+func (r driverRemovalReport) JSON() any                  { return map[string]string{"removed": r.name} }
+func (r driverRemovalReport) HumanStream() output.Stream { return output.Stdout }
+func (r driverRemovalReport) ExitStatus() int            { return 0 }
+func (r driverRemovalReport) Human(w io.Writer) error {
+	if r.kind == "runtime" {
+		return success(w, "Removed runtime driver "+r.name+".")
+	}
+	return success(w, "Removed host driver "+r.name+". Its bindings stay stored and read as unavailable until it is approved again.")
+}
+
+func removeDriver(ctx context.Context, root home.Root, name string) output.Report {
+	kind, err := host.RemoveDriverApproval(ctx, root, name)
+	switch {
+	case errors.Is(err, host.ErrDriverRegistryInvalid), errors.Is(err, host.ErrDriverRegistryVersion),
+		errors.Is(err, host.ErrDriverRegistryOutputBound):
+		return bindingFailure("DRIVER_REGISTRY_INVALID", err.Error(), 1)
+	case err != nil:
+		return bindingFailure("DRIVER_REGISTRY_UNAVAILABLE", "The driver registry is unavailable: "+err.Error(), 1)
+	case kind == "":
+		return bindingFailure("DRIVER_NOT_FOUND", fmt.Sprintf("No host driver named %s is approved.", name), 1)
+	default:
+		return driverRemovalReport{name: name, kind: kind}
+	}
+}
+
 type hostLaunchDocument struct {
 	Argv         []string `json:"argv"`
 	Placeholders []string `json:"placeholders"`

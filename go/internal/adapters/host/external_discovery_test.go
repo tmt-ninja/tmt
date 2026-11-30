@@ -3,6 +3,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -232,6 +233,31 @@ func TestReadDriverInventoryChecksTheApprovedExecutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertState("missing", "nothing is at the approved path")
+}
+
+func TestRemoveDriverApprovalUsesNativeLock(t *testing.T) {
+	root, record := fixtureDriverApproval(t)
+	lock, err := os.OpenFile(filepath.Join(root.Dir, "drivers.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if held, err := sys.TryLockExclusive(lock); err != nil || !held {
+		t.Fatalf("fixture could not hold native registry lock: %v", err)
+	}
+	registry := filepath.Join(root.Dir, "drivers.json")
+	before, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind, err := RemoveDriverApproval(t.Context(), root, record.Name)
+	if err == nil || kind != "" || !strings.Contains(err.Error(), "Cannot acquire publication lock") {
+		t.Fatalf("withdraw while locked: kind=%q (%v)", kind, err)
+	}
+	after, err := os.ReadFile(registry)
+	if err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("losing lock changed approval bytes: %v", err)
+	}
 }
 
 func fixtureHostAnswer(t *testing.T, answer any) ports.Bounded {
