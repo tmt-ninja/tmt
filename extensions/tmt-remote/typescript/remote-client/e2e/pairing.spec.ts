@@ -1765,7 +1765,12 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
             radius: browserTokens.metric['radius-card'],
             border: state === 'pairing' || state === 'confirmation' ? '0px' : '1px',
             bodySize: '14px',
-            headingSize: width <= 650 ? '22px' : '24px',
+            headingSize:
+              state === 'landing'
+                ? browserTokens.metric['card-title-size']
+                : width <= 650
+                  ? '22px'
+                  : '24px',
             opacity: '1',
             overflow: false,
             inline: 0,
