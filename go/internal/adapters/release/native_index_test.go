@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type nativeLoopbackTransport struct {
@@ -196,5 +197,87 @@ func TestNativeReleaseHTTPRefusesUnapprovedRedirectAndOversizedBody(t *testing.T
 		if scenario.problem == "" && (err != nil || string(body) != "123456") {
 			t.Fatalf("%s = %q (%v)", scenario.path, body, err)
 		}
+	}
+}
+
+func TestLatestExtensionVersionUsesOnlyFixtureMetadata(t *testing.T) {
+	const product = "ops"
+	const version = "1.2.3"
+	const tag = "tmt-ops-v" + version
+	pointerURL := nativeIndexURL(repository, "channels/ops/stable.json")
+	recordURL := nativeIndexURL(repository, "records/"+tag+".json")
+	identity := nativeIdentity{SchemaVersion: 1, Product: product, Tag: tag, Version: version}
+	marshal := func(value any) []byte {
+		t.Helper()
+		body, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	asset := func(name string) nativeAsset {
+		return nativeAsset{Name: name, URL: nativeReleaseURL(repository, tag+"/"+name), Size: 1, SHA256: strings.Repeat("a", 64)}
+	}
+	record := nativeRecord{
+		nativeIdentity: identity, ReleaseID: 19, SourceSHA: strings.Repeat("b", 40),
+		Manifest: asset(nativeManifestName), Archives: make(map[string]nativeAsset),
+	}
+	for _, target := range nativeTargets {
+		record.Archives[target] = asset("tmt-ops-" + target + ".tar.gz")
+	}
+	for _, state := range []string{"valid", "wrong product", "changed bytes", "wrong archive", "missing pointer"} {
+		t.Run(state, func(t *testing.T) {
+			recordBytes := marshal(record)
+			if state == "wrong archive" {
+				recordBytes = []byte(strings.Replace(string(recordBytes), "tmt-ops-aarch64-apple-darwin.tar.gz", "tmt-cli-aarch64-apple-darwin.tar.gz", 1))
+			}
+			pointer := nativePointer{nativeIdentity: identity, Channel: NativeStable,
+				Record: nativeAsset{
+					URL:  nativeIndexURL(previousNativeRepository, "records/"+tag+".json"),
+					Size: len(recordBytes), SHA256: fmt.Sprintf("%x", sha256.Sum256(recordBytes)),
+				}}
+			if state == "wrong product" {
+				pointer.Product = "remote"
+			}
+			if state == "changed bytes" {
+				recordBytes = []byte(strings.Replace(string(recordBytes), strings.Repeat("b", 40), strings.Repeat("c", 40), 1))
+			}
+			var calls []string
+			source := &NativeSource{get: func(ctx context.Context, address, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
+				calls = append(calls, address)
+				if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 10*time.Second || observe != nil {
+					t.Fatal("release observation escaped the metadata deadline or enabled downloads")
+				}
+				switch address {
+				case pointerURL:
+					if limit != nativePointerLimit || accept != "application/json" {
+						t.Fatal("incorrect pointer request")
+					}
+					if state == "missing pointer" {
+						return nil, errNativeReleaseNotFound
+					}
+					return marshal(pointer), nil
+				case recordURL:
+					if limit != len(recordBytes) || accept != "application/octet-stream" {
+						t.Fatal("record read did not use the declared bound")
+					}
+					return recordBytes, nil
+				default:
+					t.Fatalf("unexpected access to %s", address)
+					return nil, nil
+				}
+			}}
+			got, err := source.LatestExtensionVersion(t.Context(), product, NativeStable)
+			if state == "valid" && (err != nil || got != version) || state != "valid" && (err == nil || got != "") {
+				t.Fatalf("version=%q error=%v", got, err)
+			}
+			want := []string{pointerURL, recordURL}
+			if state == "wrong product" || state == "missing pointer" {
+				want = want[:1]
+			}
+			if !reflect.DeepEqual(calls, want) {
+				t.Fatalf("requests=%q, want %q", calls, want)
+			}
+		})
 	}
 }

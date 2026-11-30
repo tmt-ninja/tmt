@@ -1758,7 +1758,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. Upgrade CLI is delegated to go-4. Preserve its approved bare/value parsing separately from launch channel flags.
 - [ ] `CLI-39` Compose `uninstall` with go-4.
   Handoff. Uninstall CLI is delegated to go-4 and has scoped removal consent. Verify remaining native modes in the owner’s section.
-- [ ] `CLI-40` Official extension receipt inventory and release checking.
+- [x] `CLI-40` Official extension receipt inventory and release checking.
   Local `extension ls` and `--prefix` reuse the verified receipt reader.
   Native `extension_install_command/setup.rs::inventory` and `list_upgrade.rs::listing`
   map to `TestExtensionListingUsesPrivatePrefixReceipts`. Paired Go and Rust
@@ -1768,9 +1768,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   fixture. A verified local receipt and safe owned tree yield archive and
   manifest repair guidance on payload damage. Unsafe control permissions
   yield invalid status. The fixture pins unchanged receipt and payload
-  bytes, no command execution and no Core provisioning. Handoff. Port
-  `--check` with a private fixture publisher and no network fetch in
-  tests. Detailed malformed-receipt diagnostics remain a parity follow-up.
+  bytes, no command execution and no Core provisioning. Explicit `--check`
+  uses the shared bounded native release metadata reader. Native
+  `release.rs::discover_latest` maps to `TestLatestExtensionVersionUsesOnlyFixtureMetadata`
+  for product, tag, exact pointer/record read bounds and authentication.
+  The listing fixture tests available, current and unknown guidance, and the
+  ordinary listing does not contact the publisher. Check tests use injected
+  fixture publishers. Detailed malformed-receipt wording remains a parity
+  follow-up.
 - [ ] `CLI-41` Compose consented `extension install`, `upgrade`, `rm` and hook management.
   Handoff. Extension inventory and command execution are wired. Port consented install, refresh, removal and hooks through the owned extension adapter.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.

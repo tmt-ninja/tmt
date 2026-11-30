@@ -207,6 +207,13 @@ func parseExtensionVersion(s string) (extensionVersion, bool) {
 	return version, true
 }
 
+// ExtensionVersionNewer compares verified extension receipt and release versions.
+func ExtensionVersionNewer(latest, installed string) bool {
+	candidate, ok := parseExtensionVersion(latest)
+	current, valid := parseExtensionVersion(installed)
+	return ok && valid && candidate.compareMinimum(current) > 0
+}
+
 func validSemverIdentifiers(value string, pre bool) bool {
 	for part := range strings.SplitSeq(value, ".") {
 		if part == "" || strings.ContainsFunc(part, func(r rune) bool {

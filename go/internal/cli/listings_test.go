@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -496,10 +497,27 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 	t.Setenv(flavor.EnvHome, coreRoot)
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeHome)
 	t.Setenv("PATH", search)
+	var publisherCalls []string
+	opsLatest := version
+	publisher := func(_ context.Context, product string, channel release.NativeChannel) (string, error) {
+		publisherCalls = append(publisherCalls, product+"/"+string(channel))
+		switch product {
+		case "ops":
+			return opsLatest, nil
+		case "remote":
+			return "", errors.New("fixture publisher unavailable")
+		case "colab", "digest":
+			return "1.9.0-alpha.1", nil
+		default:
+			t.Fatalf("unexpected publisher product %q", product)
+			return "", nil
+		}
+	}
+	app := application{extensionLatest: publisher}
 	runGo := func(args []string) []byte {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		if status := (application{}).run(t.Context(), args, &out, &stderr); status != 0 || stderr.Len() != 0 {
+		if status := app.run(t.Context(), args, &out, &stderr); status != 0 || stderr.Len() != 0 {
 			t.Fatalf("Go extension ls exit %d stdout=%q stderr=%q", status, &out, &stderr)
 		}
 		return out.Bytes()
@@ -555,6 +573,37 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 		}
 	}
 	compareNative(goJSON, goHuman)
+	if len(publisherCalls) != 0 {
+		t.Fatal("ordinary listing contacted the fixture publisher")
+	}
+	t.Setenv("PATH", strings.Join([]string{bin, alias}, string(os.PathListSeparator)))
+	check := append(slices.Clone(args), "--check")
+	checked := runGo(append(slices.Clone(check), "--json"))
+	if err := json.Unmarshal(checked, &report); err != nil ||
+		!slices.Equal(publisherCalls, []string{"ops/alpha", "remote/alpha", "colab/alpha", "digest/alpha"}) {
+		t.Fatalf("checked inventory requests %q: %s (%v)", publisherCalls, checked, err)
+	}
+	var updates []string
+	for _, row := range report.Extensions {
+		updates = append(updates, row.Update)
+	}
+	if !slices.Equal(updates, []string{"current", "unknown", "available", "available"}) ||
+		!slices.ContainsFunc(report.Guidance.Actions, func(action extensionAction) bool { return action.ID == "ops-ui" }) {
+		t.Fatalf("fixture publisher updates or guidance = %s", checked)
+	}
+	checkedHuman := runGo(check)
+	for _, status := range []string{"current", "unknown", "available"} {
+		if !bytes.Contains(checkedHuman, []byte("update: "+status)) {
+			t.Fatalf("missing %s from human update column: %s", status, checkedHuman)
+		}
+	}
+	opsLatest = "1.2.3-alpha.5"
+	if err := json.Unmarshal(runGo(append(slices.Clone(check), "--json")), &report); err != nil ||
+		report.Extensions[0].Update != "available" ||
+		slices.ContainsFunc(report.Guidance.Actions, func(action extensionAction) bool { return action.ID == "ops-ui" }) {
+		t.Fatal("a newer published release did not change the installed product's update status")
+	}
+	t.Setenv("PATH", search)
 	executable := filepath.Join(opsRelease, "tmt-ops")
 	damaged := append(bytes.Clone(script), []byte("# changed private fixture\n")...)
 	write(executable, damaged, 0700)

@@ -64,6 +64,7 @@ type application struct {
 	requestDiagnostics    io.Writer
 	hookFlusherExecutable string
 	timerManager          tick.TimerManager
+	extensionLatest       extensionLatestVersion
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -252,7 +253,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			return publish(stdout, stderr, runExtensionHooks(ctx, root, invocation), invocation.json)
 		}
 		if len(invocation.path) == 2 && invocation.path[1] == "ls" {
-			return publish(stdout, stderr, listExtensions(invocation, os.Getenv("PATH")), invocation.json)
+			return publish(stdout, stderr, app.listExtensions(ctx, invocation, os.Getenv("PATH")), invocation.json)
 		}
 	case "driver":
 		if len(invocation.path) == 2 {

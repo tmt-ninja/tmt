@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -44,6 +46,8 @@ type extensionListRow struct {
 	Hint         string                             `json:"hint,omitempty"`
 	CLI          *install.ExtensionCLICompatibility `json:"cli,omitempty"`
 	Uses         []install.ExtensionUseFacts        `json:"uses,omitempty"`
+	Update       string                             `json:"update,omitempty"`
+	onPath       bool
 	notes        []string
 }
 
@@ -66,7 +70,19 @@ func (r extensionListReport) HumanStream() output.Stream { return output.Stdout 
 func (r extensionListReport) ExitStatus() int            { return 0 }
 
 func (r extensionListReport) Human(w io.Writer) error {
-	table := clistyle.NewTable(clistyle.ColumnName, clistyle.ColumnDetail)
+	columns := []clistyle.Column{clistyle.ColumnName, clistyle.ColumnDetail}
+	showUpdate := slices.ContainsFunc(r.Extensions, func(row extensionListRow) bool { return row.Update != "" })
+	if showUpdate {
+		columns = append(columns, clistyle.ColumnFixed)
+	}
+	table := clistyle.NewTable(columns...)
+	add := func(name string, detail clistyle.Cell, update string) {
+		cells := []clistyle.Cell{{Text: name}, detail}
+		if showUpdate {
+			cells = append(cells, clistyle.Cell{Text: update})
+		}
+		table.AddRow(cells...)
+	}
 	userHome, _ := invoke.UserHomeDir()
 	for _, row := range r.Extensions {
 		status := "not installed"
@@ -81,24 +97,33 @@ func (r extensionListReport) Human(w io.Writer) error {
 				status += " (pinned " + *row.Pinned + ")"
 			}
 		}
-		table.AddRow(clistyle.Cell{Text: row.Name}, clistyle.Cell{Text: status})
+		var update string
+		if row.Update != "" {
+			update = "update: " + row.Update
+		}
+		add(row.Name, clistyle.Cell{Text: status}, update)
 		for _, note := range row.notes {
-			table.AddRow(clistyle.Cell{}, clistyle.Cell{Text: note, Token: clistyle.TokenDim})
+			add("", clistyle.Cell{Text: note, Token: clistyle.TokenDim}, "")
 		}
 		for _, path := range row.ShadowedBy {
-			table.AddRow(clistyle.Cell{}, clistyle.Cell{
+			add("", clistyle.Cell{
 				Text: "shadowed on PATH by " + clistyle.HomePath(path, userHome), Token: clistyle.TokenDim,
-			})
+			}, "")
 		}
 	}
 	count := len(r.Extensions)
 	return clistyle.WriteList(w, outputTerminal(w), []clistyle.ListSection{{Title: "extensions", Count: &count, Rows: table}})
 }
 
-func listExtensions(inv invocation, searchPath string) output.Report {
+type extensionLatestVersion func(context.Context, string, release.NativeChannel) (string, error)
+
+func (app application) listExtensions(ctx context.Context, inv invocation, searchPath string) output.Report {
+	var latest extensionLatestVersion
 	if inv.has("check") {
-		// NOT PORTED (CLI-40): Official release checking.
-		return bindingUnavailable("extension ls --check")
+		latest = app.extensionLatest
+		if latest == nil {
+			latest = release.NewNativeSource().LatestExtensionVersion
+		}
 	}
 	userHome, err := invoke.UserHomeDir()
 	if err != nil && !inv.has("prefix") {
@@ -114,12 +139,7 @@ func listExtensions(inv invocation, searchPath string) output.Report {
 		prefixArg = prefix
 	}
 	report := extensionListReport{}
-	var recovery, uses, installs []extensionAction
-	if agent := install.DetectedGuidanceAgent(searchPath); agent != "" {
-		uses = append(uses, extensionAction{"run-agent", "use", []string{flavor.Binary, "run", agent}, "Start an agent with TMT"})
-	} else {
-		uses = append(uses, extensionAction{"setup", "use", []string{flavor.Binary, "setup"}, "Set up agents and optional features"})
-	}
+	var recovery []extensionAction
 	for _, product := range officialExtensions {
 		installation := install.ReadExtensionInstallation(prefix, product.name, Version)
 		command := "tmt-" + product.name
@@ -167,20 +187,86 @@ func listExtensions(inv invocation, searchPath string) output.Report {
 			row.notes = append(row.notes, row.Hint)
 			recovery = append(recovery, extensionAction{"repair-" + product.name, "repair", removal, "Remove invalid commands before reinstalling"})
 		}
+		if latest != nil {
+			channel := release.NativeAlpha
+			if row.Channel != nil {
+				channel = release.NativeChannel(*row.Channel)
+			}
+			version, err := latest(ctx, product.name, channel)
+			switch {
+			case err != nil:
+				row.Update = "unknown"
+			case row.Version == nil || install.ExtensionVersionNewer(version, *row.Version):
+				row.Update = "available"
+			default:
+				row.Update = "current"
+			}
+			if row.Installed {
+				selected, found := invoke.FindExecutable(command, searchPath)
+				row.onPath = found && canonicalExtensionPath(selected) == canonicalExtensionPath(path)
+			}
+		}
+		report.Extensions = append(report.Extensions, row)
+	}
+	report.Guidance.Actions = extensionListActions(report.Extensions, recovery, prefixArg, searchPath)
+	return report
+}
+
+func extensionListActions(rows []extensionListRow, recovery []extensionAction, prefixArg, searchPath string) []extensionAction {
+	var uses, installs []extensionAction
+	if agent := install.DetectedGuidanceAgent(searchPath); agent != "" {
+		uses = append(uses, extensionAction{"run-agent", "use", []string{flavor.Binary, "run", agent}, "Start an agent with TMT"})
+	} else {
+		uses = append(uses, extensionAction{"setup", "use", []string{flavor.Binary, "setup"}, "Set up agents and optional features"})
+	}
+
+	ready := func(row extensionListRow) bool {
+		return row.Installed && row.onPath && row.Update == "current" && row.Status == "" && len(row.ShadowedBy) == 0 &&
+			(row.CLI == nil || row.CLI.Compatible)
+	}
+	readyColab := slices.ContainsFunc(rows, func(row extensionListRow) bool { return row.Name == "colab" && ready(row) }) &&
+		slices.ContainsFunc(rows, func(row extensionListRow) bool { return row.Name == "remote" && ready(row) })
+	for i, row := range rows {
+		product := officialExtensions[i]
 		if row.Missing && len(row.ShadowedBy) == 0 {
 			args := []string{flavor.Binary, "extension", "install", product.name, "--yes"}
 			if prefixArg != "" {
 				args = append(args, "--prefix", prefixArg)
 			}
 			installs = append(installs, extensionAction{"install-" + product.name, "install", args, product.description})
+		} else if ready(row) {
+			uses = currentExtensionActions(uses, product, readyColab)
 		} else if row.Status == "" || row.Status == "unmanaged" {
 			uses = appendExtensionAction(uses, extensionAction{"upgrade", "use", []string{flavor.Binary, "upgrade"}, "Review available updates"})
 			uses = append(uses, extensionAction{"help-" + product.name, "use", []string{flavor.Binary, product.name, "--help"}, product.explore})
 		}
-		report.Extensions = append(report.Extensions, row)
 	}
-	report.Guidance.Actions = append(append(recovery, uses[:min(len(uses), 5)]...), installs...)
-	return report
+	return append(append(recovery, uses[:min(len(uses), 5)]...), installs...)
+}
+
+func currentExtensionActions(actions []extensionAction, product extensionProduct, readyColab bool) []extensionAction {
+	add := func(id string, argv []string, description string) {
+		actions = appendExtensionAction(actions, extensionAction{id, "use", append([]string{flavor.Binary}, argv...), description})
+	}
+	switch product.name {
+	case "ops":
+		add("ops-ui", []string{"ops", "ui"}, "Open the terminal workspace")
+	case "colab":
+		if !readyColab {
+			add("help-colab", []string{"colab", "--help"}, product.explore)
+		}
+	case "remote":
+		if readyColab {
+			add("colab-serve", []string{"colab", "serve"}, "Start the browser space and its Remote door")
+		} else {
+			add("remote-serve", []string{"remote", "serve"}, "Start the browser door")
+		}
+		add("remote-pair", []string{"remote", "pair"}, "After the door starts, pair your browser (user action)")
+		add("remote-deploy", []string{"remote", "deploy", "firestore", "--help"}, "Inspect cloud sharing setup and approval")
+	default:
+		add("help-"+product.name, []string{product.name, "--help"}, product.explore)
+	}
+	return actions
 }
 
 func appendExtensionAction(actions []extensionAction, next extensionAction) []extensionAction {

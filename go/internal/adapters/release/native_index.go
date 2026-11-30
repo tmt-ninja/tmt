@@ -149,7 +149,7 @@ func nativeOfficialURL(claimed string, url func(string) string) (string, bool) {
 	return official, claimed == official || claimed == url(previousNativeRepository)
 }
 
-func (identity nativeIdentity) validate(channel NativeChannel) error {
+func (identity nativeIdentity) validate(product string, channel NativeChannel) error {
 	if identity.SchemaVersion != 1 {
 		return errors.New("Unsupported release-index schema; rerun install.sh")
 	}
@@ -160,7 +160,7 @@ func (identity nativeIdentity) validate(channel NativeChannel) error {
 	if err != nil {
 		return err
 	}
-	if identity.Product != "cli" || version.channel() != channel || identity.Tag != "v"+identity.Version {
+	if identity.Product != product || version.channel() != channel || identity.Tag != nativeProductTag(product, identity.Version) {
 		return errors.New("Release index product, channel or tag/version mismatch.")
 	}
 	return nil
@@ -218,9 +218,9 @@ func (s *NativeSource) record(ctx context.Context, channel NativeChannel, exact 
 		if err != nil {
 			return nativeRecord{}, fmt.Errorf("Could not read %s on github.com: %w. Nothing was changed.", tag, err)
 		}
-		return parseNativeRecord(record, channel, exact)
+		return parseNativeRecord(record, "cli", channel, exact)
 	}
-	record, err := s.latestRecord(ctx, channel)
+	record, err := s.latestRecord(ctx, "cli", channel)
 	if errors.Is(err, errNativePointerMissing) {
 		return nativeRecord{}, fmt.Errorf("No published cli release in the %s channel yet. Nothing was changed.", channel)
 	}
@@ -230,8 +230,35 @@ func (s *NativeSource) record(ctx context.Context, channel NativeChannel, exact 
 	return record, nil
 }
 
-func (s *NativeSource) latestRecord(ctx context.Context, channel NativeChannel) (nativeRecord, error) {
-	raw, err := s.get(ctx, nativeIndexURL(repository, "channels/cli/"+string(channel)+".json"), "application/json", nativePointerLimit, nil)
+// LatestExtensionVersion follows native latest_release_version: one
+// bounded channel pointer and its authenticated record, without asset reads.
+func (s *NativeSource) LatestExtensionVersion(ctx context.Context, product string, channel NativeChannel) (string, error) {
+	switch product {
+	case "ops", "remote", "colab", "digest":
+	default:
+		return "", errors.New("Unknown official extension product.")
+	}
+	if !channel.valid() {
+		return "", errors.New("Published release channel required.")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	record, err := s.latestRecord(ctx, product, channel)
+	if err != nil {
+		return "", err
+	}
+	return record.Version, nil
+}
+
+func nativeProductTag(product, version string) string {
+	if product == "cli" {
+		return "v" + version
+	}
+	return "tmt-" + product + "-v" + version
+}
+
+func (s *NativeSource) latestRecord(ctx context.Context, product string, channel NativeChannel) (nativeRecord, error) {
+	raw, err := s.get(ctx, nativeIndexURL(repository, "channels/"+product+"/"+string(channel)+".json"), "application/json", nativePointerLimit, nil)
 	if errors.Is(err, errNativeReleaseNotFound) {
 		return nativeRecord{}, errNativePointerMissing
 	}
@@ -242,7 +269,7 @@ func (s *NativeSource) latestRecord(ctx context.Context, channel NativeChannel) 
 	if len(raw) > nativePointerLimit || jsonv2.Unmarshal(raw, &pointer) != nil {
 		return nativeRecord{}, errors.New("Invalid release index JSON.")
 	}
-	if err := pointer.validate(channel); err != nil {
+	if err := pointer.validate(product, channel); err != nil {
 		return nativeRecord{}, err
 	}
 	if pointer.Channel != channel {
@@ -266,15 +293,15 @@ func (s *NativeSource) latestRecord(ctx context.Context, channel NativeChannel) 
 	if err != nil {
 		return nativeRecord{}, err
 	}
-	return parseNativeRecord(record, channel, pointer.Version)
+	return parseNativeRecord(record, product, channel, pointer.Version)
 }
 
-func parseNativeRecord(body []byte, channel NativeChannel, exact string) (nativeRecord, error) {
+func parseNativeRecord(body []byte, product string, channel NativeChannel, exact string) (nativeRecord, error) {
 	var record nativeRecord
 	if len(body) > nativeRecordLimit || jsonv2.Unmarshal(body, &record) != nil {
 		return record, errors.New("Invalid release index JSON.")
 	}
-	if err := record.validate(channel); err != nil {
+	if err := record.validate(product, channel); err != nil {
 		return record, err
 	}
 	if exact != "" && exact != record.Version {
@@ -307,7 +334,7 @@ func parseNativeRecord(body []byte, channel NativeChannel, exact string) (native
 		if !ok {
 			return record, errors.New("Release index requires four native targets.")
 		}
-		asset, err = admit(asset, "tmt-cli-"+target+".tar.gz", nativeArchiveLimit)
+		asset, err = admit(asset, "tmt-"+product+"-"+target+".tar.gz", nativeArchiveLimit)
 		if err != nil {
 			return record, err
 		}
