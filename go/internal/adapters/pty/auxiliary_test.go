@@ -77,9 +77,11 @@ func TestCloseOwnedAuxiliariesReportsStalledPeersInOrder(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 1200*time.Millisecond)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
 	left := CloseOwnedAuxiliaries(ctx, root, owner)
-	if !slices.Equal(left, want) || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		t.Fatalf("stalled sockets: %v, deadline: %v", left, ctx.Err())
+	// Socket I/O may reach the absolute deadline before the context's timer callback runs.
+	if !slices.Equal(left, want) || time.Now().Before(deadline) {
+		t.Fatalf("stalled sockets: %v, time past deadline: %s", left, time.Since(deadline))
 	}
 	for range want {
 		if err := <-results; err != nil {
