@@ -266,3 +266,31 @@ test('a Design frame at 390 resolves the compact tokens as the docs do', async (
   expect(docs.padding).toBe('18px');
   expect(drawn).toEqual(docs);
 });
+
+test('the built-in Chat Design page draws its styled composer in the page frame', async ({
+  page,
+}) => {
+  expect(paths).toContain('components/chat');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.addStyleTag({ content: '#design-scene iframe{display:block;width:100%;border:0}' });
+  const docs = await reference(page, 'components/chat');
+  await design(page, 'components/chat', docs.width);
+
+  const frame = page.frameLocator('#design-scene iframe');
+  const conversation = frame.getByRole('region', { name: 'Chat example' }).first();
+  const own = conversation.locator('.tmt-chat-bubble[data-side="own"]');
+  await expect(own).toHaveCSS('user-select', 'text');
+  expect(
+    await own.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.color !== style.backgroundColor;
+    }),
+  ).toBe(true);
+  const editor = conversation.getByRole('textbox', { name: 'Message' });
+  await editor.fill('Confirm the outline');
+  await conversation.getByRole('button', { name: 'Send message' }).click();
+  await expect(conversation.getByText('Confirm the outline', { exact: true })).toHaveCount(1);
+  await expect(conversation.getByRole('button', { name: 'Send message' })).toBeDisabled();
+});

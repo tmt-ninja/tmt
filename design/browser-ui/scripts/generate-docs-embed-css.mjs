@@ -16,6 +16,7 @@ const sources = [
   '../gallery/gallery.css',
   '../src/data-table/page-list.css',
   '../src/blocks/blocks.css',
+  '../src/chat/chat.css',
   '../docs/docs.css',
   '../docs/mock-colab.css',
   '../docs/mock-reader.css',

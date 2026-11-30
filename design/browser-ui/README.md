@@ -300,6 +300,19 @@ and tone, for example a blog-only accent set on the shared tokens.
 
 ## Controlled input contracts
 
+### Chat
+
+Import `BrowserChatBubble`, `BrowserChatTyping`, and `BrowserChatComposer` from
+`@tmt/browser-ui/chat`. Bubbles accept message children and an optional references slot
+for host-owned block links. Optional status and action slots sit below the message.
+Agent bubbles show a name and time. The typing indicator
+announces its status politely and suppresses dot animation when reduced motion is requested.
+
+The composer takes a recipient hint, editor, optional attachments and tools, and a
+labeled Send action. It shares one focus frame with RichInput. The host owns the draft,
+attachments, keyboard submission, recipients, transport, and panel visibility. The
+Design tab includes live conversation, typing, and filled-composer examples.
+
 ### Compact page-list controls
 
 `presentation="compact"` is an opt-in on flat `BrowserTabs`, `BrowserAction`, and textual

@@ -306,3 +306,90 @@ test('a wide shell preview stays wide inside a phone viewport', async ({ page })
   ).toBe('62px');
   await expect(stage.locator('.tmt-ui-shell-open')).toBeHidden();
 });
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [1440, 'dark'],
+  [390, 'light'],
+  [390, 'dark'],
+] as const) {
+  test(`Chat examples preserve content, contrast and sending at ${width} in ${theme}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
+    await page.goto(`${docs}/ds/gui/components/chat`);
+
+    const examples = page.getByRole('region', { name: 'Chat example' });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(examples).toHaveCount(3);
+    const conversation = examples.first();
+    const own = conversation.locator('.tmt-chat-bubble[data-side="own"]');
+    const agent = conversation.locator('.tmt-chat-bubble[data-side="agent"]');
+    await expect(agent.locator('time')).toHaveAttribute('datetime', '15:30');
+    const [ownBox, agentBox] = await Promise.all([own.boundingBox(), agent.boundingBox()]);
+    expect(ownBox!.x).toBeGreaterThan(agentBox!.x);
+    const link = own.getByRole('link', { name: 'outline markers' });
+    await page.keyboard.press('Tab');
+    await link.focus();
+    expect(
+      await link.evaluate((element) => {
+        const style = getComputedStyle(element);
+        const bubble = getComputedStyle(element.closest('.tmt-chat-bubble')!);
+        return (
+          style.color === bubble.color &&
+          style.color !== bubble.backgroundColor &&
+          style.outlineStyle === 'solid' &&
+          style.outlineColor === style.color &&
+          style.textDecorationLine.includes('underline')
+        );
+      }),
+    ).toBe(true);
+    await expect(own).toHaveCSS('user-select', 'text');
+    expect(
+      await link.evaluate(
+        (element) => document.getElementById(element.getAttribute('href')!.slice(1))?.textContent,
+      ),
+    ).toContain('Updated the outline');
+
+    const status = examples.nth(1).getByRole('status');
+    await expect(status).toHaveAttribute('aria-live', 'polite');
+    await expect(status).toContainText('Received. Updating the mockup.');
+    const dots = status.locator('[aria-hidden="true"] > span');
+    await expect(dots).toHaveCount(3);
+    await expect(dots.first()).toHaveCSS('animation-name', 'none');
+    const filled = examples.last();
+    await expect(filled.getByRole('button', { name: 'Remove outline.png' })).toBeVisible();
+
+    const filledBubble = filled.locator('.tmt-chat-bubble[data-side="agent"]');
+    await expect(filledBubble.locator('pre')).toBeVisible();
+    expect(await filledBubble.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(
+      true,
+    );
+
+    if (process.env.BROWSER_UI_CHAT_CAPTURE_DIR) {
+      await page.screenshot({
+        path: `${process.env.BROWSER_UI_CHAT_CAPTURE_DIR}/chat-${width}-${theme}.png`,
+        fullPage: true,
+      });
+    }
+
+    const send = conversation.getByRole('button', { name: 'Send message' });
+    await expect(send).toBeDisabled();
+    const editor = conversation.getByRole('textbox', { name: 'Message' });
+    const longUrl = `https://example.com/${'outline-marker'.repeat(35)}`;
+    await editor.fill(longUrl);
+    await expect(send).toBeEnabled();
+    await editor.press('Enter');
+    const sent = conversation.getByText(longUrl, { exact: true });
+    await expect(sent).toHaveCount(1);
+    expect(
+      await sent.evaluate((element) => {
+        const bubble = element.closest('.tmt-chat-bubble')!;
+        return bubble.scrollWidth <= bubble.clientWidth + 1;
+      }),
+    ).toBe(true);
+    await expect(send).toBeDisabled();
+  });
+}
