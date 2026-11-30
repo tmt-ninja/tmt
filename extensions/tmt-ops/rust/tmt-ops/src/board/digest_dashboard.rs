@@ -12,10 +12,7 @@ pub(in crate::board) use render::open_basis;
 mod table;
 
 /// The Activity bands of `area`: the summary with its chart, the budgets, and the body below.
-pub(super) fn activity_bands(
-    app: &App,
-    area: ratatui::layout::Rect,
-) -> [ratatui::layout::Rect; 3] {
+pub(super) fn activity_bands(app: &App, area: ratatui::layout::Rect) -> [ratatui::layout::Rect; 3] {
     use ratatui::layout::Rect;
     let band_height = summary::height(app, area.width, area.height);
     let rest = area.height - band_height;
