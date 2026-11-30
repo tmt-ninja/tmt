@@ -1230,6 +1230,9 @@ impl Snapshot {
             StructuredKind::Title => {
                 crate::page_state::validate_title(&edit.action, &edit.body).map(drop)
             }
+            StructuredKind::Icon => {
+                crate::page_state::validate_icon(&edit.action, &edit.body).map(drop)
+            }
             StructuredKind::WorkFields if !shell && edit.action == "page.set" => {
                 crate::page_state::validate_work_edit(&edit.body)
             }
@@ -1320,6 +1323,7 @@ impl Snapshot {
             baseline = values::binary(&body.update, crate::decoder::BASELINE_UPDATE_BYTES)?;
             let view = BaselineInput {
                 page_state: None,
+                icon: None,
                 work_fields: None,
                 converted_at: None,
                 legacy_layout: None,

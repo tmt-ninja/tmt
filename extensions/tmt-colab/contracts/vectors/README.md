@@ -263,3 +263,8 @@ is the oracle.
 (`projects::valid`) and the browser (`projectNameError`) each read it, so the two cannot drift: the
 grammar is Unicode `White_Space` (not JavaScript `\s`, which also takes U+FEFF) and Unicode
 control characters. Edit the cases by hand and run both tests.
+
+`page-icon-v1.json` holds the page icon grammar (#6997, colab-v1 "Page icon"): one emoji of at
+most 32 UTF-8 bytes, with VS16, skin tones, ZWJ sequences, flag pairs, keycaps and subdivision
+flags, and the near misses each side must refuse. The serve's decoder (`page_state::valid_icon`)
+and the browser's fold (`validPageIcon`) each read it. Edit the cases by hand and run both tests.

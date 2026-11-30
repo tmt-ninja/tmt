@@ -1,6 +1,7 @@
 import { openPrStatus } from './open-pr-status.js';
 import { WorkRow as WorkRowPart, WorkDoneCellContent } from '@tmt/browser-ui/work-display';
 import '@tmt/browser-ui/work.css';
+import './page-list.css';
 import './work-home.css';
 import { BrowserAvatar } from '@tmt/browser-ui/react';
 import { WorkOrderView } from './work-order-view.js';
@@ -264,6 +265,11 @@ function WorkRow({
             params={{ pageId: item.pageId }}
             {...(item.blockId ? { search: { anchor: item.blockId } } : {})}
           >
+            {item.icon && (
+              <span className="page-list-icon" aria-hidden="true">
+                {item.icon}
+              </span>
+            )}
             {item.title}
           </Link>
           {pageRow && item.number && (

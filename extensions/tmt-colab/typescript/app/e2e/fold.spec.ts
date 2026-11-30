@@ -555,7 +555,7 @@ test('checkpoint steps retain pending dependencies until the final bounded tail 
   expect(source).toBe(v.sourceAfterTail);
 });
 
-test('real Worker preserves attributed registry metadata through source edits and rejects claimed answered state', async ({
+test('real Worker preserves attributed registry metadata and the page icon through source edits and rejects claimed answered state', async ({
   page,
 }) => {
   const corpus = JSON.parse(
@@ -582,11 +582,13 @@ test('real Worker preserves attributed registry metadata through source edits an
       try {
         const before = await fold.run({
           type: 'apply',
-          updates: [metadataUpdate({ creator, questions })],
+          // The page's icon (#6997) is admitted, carried into an edit and kept by it.
+          updates: [metadataUpdate({ creator, questions, icon: '🧭' })],
         });
         const edit = await fold.prepareContent('<p>Changed source</p>', {
           source: before.source,
           title: before.title,
+          icon: before.icon,
           own: before.own,
           creator: before.creator,
           questions: before.questions,
@@ -616,6 +618,8 @@ test('real Worker preserves attributed registry metadata through source edits an
           invalid.close();
         }
         return {
+          icon: after.icon,
+          prepared: edit.projection.icon,
           creator: after.creator,
           questions: after.questions,
           source: after.source,
@@ -627,7 +631,14 @@ test('real Worker preserves attributed registry metadata through source edits an
     },
     { creator, questions },
   );
-  expect(result).toEqual({ creator, questions, source: '<p>Changed source</p>', rejected: true });
+  expect(result).toEqual({
+    icon: '🧭',
+    prepared: '🧭',
+    creator,
+    questions,
+    source: '<p>Changed source</p>',
+    rejected: true,
+  });
 });
 
 test('real Worker prepares edit locks without committing and admits increasing revisions and refuses stale replacement or removal', async ({

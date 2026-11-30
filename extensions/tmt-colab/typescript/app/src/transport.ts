@@ -82,6 +82,8 @@ export interface PageSnapshot extends PageSummary {
   readonly owner?: Projection['owner'];
   readonly priority?: Projection['priority'];
   readonly next?: Projection['next'];
+  /** The page's icon (`meta.icon`, #6997). */
+  readonly icon?: Projection['icon'];
   readonly blocked?: Projection['blocked'];
   /** The page's chosen layout (`meta.layout`); absent is `freeform`. */
   readonly layout?: Projection['layout'];
@@ -178,8 +180,8 @@ export interface PageBinding {
   /** Freeze the verified revision when opening an editor, never silently retarget a stale choice. */
   metadataRevision?(
     shown: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
-      Partial<Pick<PageView, 'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title'>>,
-    scope?: 'page-state' | 'conversion' | 'title',
+      Partial<Pick<PageView, 'source' | 'pageType' | 'blocks' | 'convertedAt' | 'title' | 'icon'>>,
+    scope?: 'page-state' | 'conversion' | 'title' | 'icon',
   ): Promise<string>;
   metadata?(
     action: MetadataAction,

@@ -16,6 +16,8 @@ export interface WorkItem {
   pageTitle?: string;
   number?: string;
   title: string;
+  /** The page's icon (#6997), on a page row. */
+  icon?: string;
   status: ListStatus;
   high: boolean;
   /** The next step, or the blocked reason for a blocked item. */
@@ -126,6 +128,7 @@ export function workItems(
         pageId: page.id,
         ...(page.workNumber ? { number: page.workNumber } : {}),
         title: page.title,
+        ...(summary.icon ? { icon: summary.icon } : {}),
         status,
         high: fields?.priority === 'high',
         ...(status === 'blocked' && fields?.blocked

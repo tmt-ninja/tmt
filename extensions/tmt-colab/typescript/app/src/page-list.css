@@ -751,3 +751,19 @@
 :is(.page-list-filter-menu, .page-list-sort) .tmt-ui-menu-trigger > .tmt-ui-icon {
   display: none;
 }
+
+/* A page's icon (#6997) before its title in the page list and on Work home. */
+.page-list-icon {
+  display: inline-block;
+  margin-inline-end: 6px;
+  font-size: 15px;
+  line-height: 1;
+}
+/* Its to-dos (#6997): one continuous bar and the count. */
+.page-list-todos {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-end: var(--tmt-ui-space-s);
+  font-variant-numeric: tabular-nums;
+}

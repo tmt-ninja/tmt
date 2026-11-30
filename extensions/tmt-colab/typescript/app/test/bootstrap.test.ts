@@ -386,6 +386,18 @@ it('accepts a summary with or without a creator and leaves absent summaries abse
       summary: { comments: 3, waiting: true, needsYou: 1, author: 'Ada \u{1F680}' },
     },
     { ...metadata, pageId: id(3) },
+    // A page's icon and its to-dos (#6997).
+    {
+      ...metadata,
+      pageId: id(4),
+      summary: {
+        comments: 0,
+        waiting: false,
+        needsYou: 0,
+        icon: '\u{1F680}',
+        todoCount: { done: 2, total: 5 },
+      },
+    },
   ]);
   const { pages } = await discover(mount);
   expect(pages[0].summary).toEqual({ comments: 0, waiting: false, needsYou: 0 });
@@ -396,6 +408,7 @@ it('accepts a summary with or without a creator and leaves absent summaries abse
     author: 'Ada \u{1F680}',
   });
   expect('summary' in pages[2]).toBe(false);
+  expect(pages[3].summary).toMatchObject({ icon: '\u{1F680}', todoCount: { done: 2, total: 5 } });
 });
 it('refuses summaries outside the bounds the owner derives', async () => {
   vi.stubGlobal('navigator', {
@@ -426,6 +439,12 @@ it('refuses summaries outside the bounds the owner derives', async () => {
     { comments: 1, waiting: false, needsYou: 0, author: 'a'.repeat(AUTHOR_BYTES + 1) },
     { comments: 1, waiting: false, needsYou: 0, author: '\u{1F680}'.repeat(33) },
     { comments: 1, waiting: false, needsYou: 0, author: 'tab\there' },
+    { comments: 0, waiting: false, needsYou: 0, icon: 'a' },
+    { comments: 0, waiting: false, needsYou: 0, icon: '\u{1F680}\u{1F680}' },
+    { comments: 0, waiting: false, needsYou: 0, todoCount: { done: 3, total: 2 } },
+    { comments: 0, waiting: false, needsYou: 0, todoCount: { done: 0, total: 0 } },
+    { comments: 0, waiting: false, needsYou: 0, todoCount: { done: 1, total: 2, extra: 1 } },
+    { comments: 0, waiting: false, needsYou: 0, todoCount: { done: 0.5, total: 2 } },
   ]) {
     await response([{ ...metadata, summary }]);
     await expect(discover(mount)).rejects.toThrow();

@@ -99,6 +99,18 @@ pub fn sections(blocks: Option<&Value>, waiting: &BTreeSet<&str>) -> (Vec<Sectio
 /// An HTML page's sections (#6619): each `h2` and `h3` the outline lists, keyed `h1`, `h2`, ... by
 /// its order. Saved task checkboxes contribute to the section's to-do counts alongside its
 /// waiting questions and pull request facts.
+/// An HTML page's checked and all saved task checkboxes (#6997): the inputs its sections count,
+/// before any heading too. `None` when the source cannot be read.
+pub fn html_todo_count(source: &str) -> Option<(usize, usize)> {
+    let parts = crate::page_check::parts(source)?;
+    Some(parts.iter().fold((0, 0), |(done, total), part| match part {
+        crate::page_check::Part::TaskCheckbox { checked } => {
+            (done + usize::from(*checked), total + 1)
+        }
+        _ => (done, total),
+    }))
+}
+
 pub fn html_sections(source: &str, open: &BTreeSet<&str>) -> (Vec<Section>, bool) {
     use crate::page_check::Part;
     let Some(parts) = crate::page_check::parts(source) else {
@@ -534,6 +546,9 @@ mod tests {
                 ("h3", 1, 1, "done"),
             ]
         );
+        // The page's to-dos (#6997) are the same inputs, the one before the first heading too.
+        assert_eq!(html_todo_count(source), Some((3, 4)));
+        assert_eq!(html_todo_count("<p>[x] Sample text</p>"), Some((0, 0)));
         assert!(
             html_sections("<h2>Notes</h2><p>[x] Sample text</p>", &BTreeSet::new())
                 .0

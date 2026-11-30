@@ -305,10 +305,78 @@ a.work-row-title:hover {
   }
 }
 .page-mobile-title h1 {
-  margin: 0 0 var(--tmt-ui-space-s);
-  font-size: 1.75rem;
-  line-height: 1.3;
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.25;
   overflow-wrap: anywhere;
+}
+/* Ben's C1 (#6997): the ticket number is a chip on its own line above the title; an icon is a
+   64px tile beside both lines, its top at the chip's and its bottom at the title's first line. */
+.page-title-row {
+  display: flex;
+  gap: 16px;
+  margin-bottom: var(--tmt-ui-space-s);
+}
+.page-title-row > h1,
+.page-title-row > .page-title-edit {
+  flex: 1;
+  min-width: 0;
+}
+.page-title-row[data-icon] > h1 {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 64px;
+}
+.page-title-row[data-icon]:not([data-number]) > h1 {
+  justify-content: center;
+}
+.page-title-number {
+  display: block;
+  width: fit-content;
+  margin-bottom: 8px;
+  line-height: 0;
+}
+.page-title-row[data-icon] .page-title-number {
+  margin-bottom: 0;
+}
+.page-title-number .colab-work-number {
+  display: inline-block;
+  padding: 3px 9px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-hover);
+  color: var(--tmt-ui-color-secondary);
+  font: 600 12px / 1.2 var(--tmt-ui-font-mono);
+}
+.page-title-number button.colab-work-number:hover {
+  color: var(--tmt-ui-color-text);
+  text-decoration: none;
+}
+/* The owner's Add icon sits in the padding above the title, so it never moves the title. */
+.page-icon-slot {
+  position: absolute;
+  top: 2px;
+}
+.page-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  /* The small avatar's row, with or without the author. */
+  min-height: 24px;
+  margin: 0 0 var(--tmt-ui-space-s);
+  color: var(--tmt-ui-color-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.page-meta-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--tmt-ui-color-text);
+  font-weight: 500;
 }
 .page-history-recovery-notice {
   width: fit-content;
@@ -375,7 +443,7 @@ a.work-row-title:hover {
     max-width: 100%;
   }
   .page-mobile-title h1 {
-    margin: 0 0 var(--tmt-ui-space-s);
+    margin: 0;
     font-size: 1.375rem;
     line-height: 1.3;
     overflow-wrap: anywhere;

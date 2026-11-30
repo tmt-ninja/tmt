@@ -250,9 +250,11 @@ test('an owner can change the manual page state from More', async ({ page }) => 
 
 test('the owner renames the page in its title row, and from More (#6709)', async ({ page }) => {
   await mount(page);
-  // The title row under the bar is where the page is renamed; the bar only follows it. The status
-  // details the mount opened stay open: the first click on the title closes them, and the field
-  // keeps the focus they would return to their chip.
+  // The title row under the bar is where the page is renamed; the bar only follows it. At rest the
+  // bar's status sits beside the crumb (#6997, D3), so the details the mount opened cover the title
+  // row: Escape closes them first.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.page-status-details:visible')).toHaveCount(0);
   const bar = page.locator('.page-mobile-title:visible');
   const titleButton = bar.getByRole('button', { name: 'Release plan', exact: true });
   await expect(titleButton).toHaveText('Release plan');

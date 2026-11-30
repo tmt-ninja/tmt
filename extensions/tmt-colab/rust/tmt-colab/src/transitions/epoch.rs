@@ -39,6 +39,7 @@ impl Prepared {
         let layout = crate::decoder::layout_of_meta(&view.meta);
         let baseline_input = BaselineInput {
             page_state: view.meta.get("pageState"),
+            icon: view.meta.get("icon"),
             work_fields: crate::page_state::WORK_FIELDS
                 .iter()
                 .any(|key| view.meta.get(*key).is_some())

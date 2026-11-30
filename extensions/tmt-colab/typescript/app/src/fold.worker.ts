@@ -223,6 +223,7 @@ function project(doc: Y.Doc, complete = true) {
     [...meta.keys()].some(
       (key) =>
         key !== 'title' &&
+        key !== 'icon' &&
         key !== 'publisherAgent' &&
         key !== 'originalAuthor' &&
         key !== 'layout' &&
@@ -250,6 +251,7 @@ function project(doc: Y.Doc, complete = true) {
   const projection = {
     source: html.toString(),
     title: (meta.get('title') ?? '') as string,
+    ...(meta.has('icon') ? { icon: meta.get('icon') as string } : {}),
     ...(meta.has('originalAuthor') ? { originalAuthor: meta.get('originalAuthor') as string } : {}),
     ...(meta.has('layout') ? { layout: meta.get('layout') } : {}),
     ...(meta.has('layoutReason') ? { layoutReason: meta.get('layoutReason') } : {}),

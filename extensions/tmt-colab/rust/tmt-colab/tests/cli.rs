@@ -10245,6 +10245,8 @@ fn the_skill_and_its_editing_reference_name_only_flags_the_cli_ships() {
         "page reclaim",
         "export",
         "page create",
+        // The editing reference names the icon beside the title (#6997).
+        "page icon",
     ]
     .map(|name| (name, help(&name.split(' ').collect::<Vec<_>>())));
     let sources = [
@@ -14981,6 +14983,8 @@ fn work_snapshot_and_show_agree_on_section_progress() {
             .clone()
     };
     assert_eq!(summary(page)["sectionProgress"], expected);
+    // The page's to-dos (#6997), every one, the excluded section's too.
+    assert_eq!(summary(page)["todoCount"], json!({"done":2,"total":5}));
     let shown = show(page);
     assert_eq!(shown["page"]["sectionProgress"], expected);
     assert_eq!(shown["page"]["progress"]["total"], 0);
@@ -15764,8 +15768,30 @@ fn page_state_and_title_commands_read_filter_and_never_auto_complete() {
             refused(&["page", "title", &page, bad, "--json"]);
         }
         assert_eq!(show()["page"]["title"], "Launch plan");
+        // A page icon (#6997): one emoji the owner sets and clears, which the list's summary reads.
+        let summary = || {
+            call(&pilot, &["ls", "--json", "--work"])["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["pageId"] == page)
+                .unwrap()["summary"]
+                .clone()
+        };
+        let iconed = call(&pilot, &["page", "icon", &page, "🚀", "--json"]);
+        assert_eq!(iconed["changed"], true);
+        assert_eq!(summary()["icon"], "🚀");
+        for bad in ["a", "🚀🚀", "🚀 ", "🇹"] {
+            refused(&["page", "icon", &page, bad, "--json"]);
+        }
+        refused(&["page", "icon", &page, "--json"]);
+        assert_eq!(summary()["icon"], "🚀");
+        let cleared = call(&pilot, &["page", "icon", &page, "--clear", "--json"]);
+        assert_eq!(cleared["changed"], true);
+        assert!(summary().get("icon").is_none());
         call(&pilot, &["archive", &child, "--json"]);
         refused(&["page", "title", &child, "Later", "--json"]);
+        refused(&["page", "icon", &child, "🚀", "--json"]);
     }
 }
 

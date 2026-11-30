@@ -19,7 +19,11 @@
   --colab-header-height: calc(var(--tmt-ui-header-height) + var(--colab-update-height));
   --colab-header-icon-size: var(--tmt-ui-header-icon-size);
   --colab-header-icon-stroke: var(--tmt-ui-header-icon-stroke);
-  --page-bar-size: calc(var(--tmt-ui-header-height) + var(--colab-update-height));
+  /* A phone's second bar row (#6997): its status and labels under the title row. */
+  --colab-bar-subrow: 0px;
+  --page-bar-size: calc(
+    var(--tmt-ui-header-height) + var(--colab-update-height) + var(--colab-bar-subrow)
+  );
   --reader-bar-size: var(--tmt-ui-header-height);
   --tmt-ui-host-header-action-gap: 6px;
   --tmt-ui-host-notice-mark-size: 18px;
@@ -322,6 +326,20 @@ button.colab-work-number:focus-visible {
 .colab-topbar-identity {
   display: contents;
 }
+/* Ben's D3 (#6997): a wide bar names the page only once its own heading has scrolled under it; at
+   rest the path ends at the project. From 900px down the shell hides the path, so the bar keeps the
+   title there. */
+@media (min-width: 901px) {
+  .colab-topbar-identity[data-title-away] .tmt-ui-topbar-title-current,
+  .colab-topbar-identity[data-title-away] .colab-crumb-group > .colab-title-divider:last-child {
+    display: none;
+  }
+}
+.colab-topbar-icon {
+  margin-inline-end: 6px;
+  font-size: 15px;
+  line-height: 1;
+}
 /* A passing state in the title's place, on a phone only (#6795). Same slot, same line height: the
    bar's controls do not move when it comes or goes. */
 .colab-topbar-phone-title {
@@ -367,6 +385,26 @@ button.colab-work-number:focus-visible {
 .tmt-ui-topbar-title-prefix .colab-scope-crumb {
   color: inherit;
   font: inherit;
+}
+/* The page's project in the bar's path (#6997, Ben's D3): its mark, its initial on the project's
+   tone, then its name. */
+.colab-path-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.colab-project-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--project-ink) 16%, transparent);
+  color: var(--project-ink);
+  font: 700 10px / 1 var(--tmt-ui-font-body);
+  text-transform: uppercase;
 }
 
 .colab-work-list-scope {

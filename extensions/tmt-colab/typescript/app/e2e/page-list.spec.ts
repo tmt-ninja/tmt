@@ -405,6 +405,12 @@ test('a row shows the real creator and waiting count without a repeated comments
   await expect(
     rows(page).filter({ hasText: 'Alpha plan' }).locator('.tmt-page-list-stage[data-stage=needs]'),
   ).toHaveText('Needs you · 1');
+  // Its icon before the title, and its to-dos as one continuous bar and a count (#6997).
+  await expect(metadata('Alpha plan').locator('.page-list-icon')).toHaveText('🚀');
+  const todos = metadata('Alpha plan').locator('.page-list-todos');
+  await expect(todos).toContainText('3/5');
+  await expect(todos.getByRole('img', { name: '3 of 5 to-dos done' })).toHaveCount(1);
+  await expect(metadata('Beta review').locator('.page-list-icon, .page-list-todos')).toHaveCount(0);
   // A page the owner has not summarized yet shows what the list already knows, with no placeholder.
   const gamma = metadata('Gamma notes');
   await expect(gamma).not.toContainText('comment');
@@ -1389,10 +1395,12 @@ test('a page opened from a scoped list shows the project it came from and links 
   expect(addressProjects(page)).toBe('["design"]');
   await showAll(page);
   await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
-  // From the unscoped list, or by a copied link, no crumb: the page link stays clean.
+  // From the unscoped list, or by a copied link, the bar's path names the page's own first project
+  // (#6997, Ben's D3), and the page link stays clean.
   await scopeTo(page, 'All pages');
   await rows(page).first().getByRole('link', { name: 'Alpha plan' }).click();
-  await expect(app(page).locator('.colab-scope-crumb', { hasText: /^design$/ })).toHaveCount(0);
+  await expect(app(page).locator('.colab-scope-crumb', { hasText: /^design$/ })).toBeVisible();
+  expect(new URL(page.url()).search).toBe('');
 });
 
 test('empty spaces and filters say what is missing', async ({ page }) => {

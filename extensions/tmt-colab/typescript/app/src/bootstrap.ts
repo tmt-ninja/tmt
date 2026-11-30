@@ -1,4 +1,5 @@
 import { validTicketRepository } from './ticket-links.js';
+import { validPageIcon } from './page-icon.js';
 import { entryHash, entryMount, entryOpenTarget, publicEntry } from './entry.js';
 import {
   binary,
@@ -137,6 +138,11 @@ export interface PageActivity {
   sections?: SectionSummary[];
   /** More sections than the list carries, or none fit. */
   sectionsOmitted?: true;
+  /** The page's icon (`meta.icon`, #6997): one emoji, display only. */
+  icon?: string;
+  /** Checked and all to-dos (#6997): a page of blocks' to-do blocks, an HTML page's saved task
+   * checkboxes; omitted for a page without any. */
+  todoCount?: { done: number; total: number };
 }
 /** The states `sections.rs` gives a counted section: the page status words, then the to-do fallbacks. */
 export const SECTION_STATES = [
@@ -354,8 +360,24 @@ export function activity(value: unknown): asserts value is PageActivity {
       'todosOmitted',
       'sections',
       'sectionsOmitted',
+      'icon',
+      'todoCount',
     ].filter((key) => key in value),
   ]);
+  if ('icon' in value) requireValue(validPageIcon(value.icon));
+  if ('todoCount' in value) {
+    const count = value.todoCount;
+    requireValue(count !== null && typeof count === 'object' && !Array.isArray(count));
+    exactKeys(count, ['done', 'total']);
+    requireValue(
+      Number.isSafeInteger(count.done) &&
+        Number.isSafeInteger(count.total) &&
+        Number(count.done) >= 0 &&
+        Number(count.done) <= Number(count.total) &&
+        Number(count.total) > 0 &&
+        Number(count.total) <= 0xffffffff,
+    );
+  }
   requireValue(
     Number.isSafeInteger(value.comments) &&
       Number(value.comments) >= 0 &&
