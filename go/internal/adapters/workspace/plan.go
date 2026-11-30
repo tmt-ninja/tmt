@@ -1,11 +1,14 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"slices"
 	"strconv"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 type previewIdentity struct {
@@ -55,6 +58,25 @@ type PreviewRecord struct {
 	Channel    *bool
 }
 
+// ReadPreviewRecords reads the current identities named by the frozen document.
+func ReadPreviewRecords(ctx context.Context, root home.Root, snapshot Snapshot) ([]PreviewRecord, error) {
+	var ids []core.IdentityID
+	for _, pane := range snapshot.Panes {
+		if pane.Identity != nil {
+			ids = append(ids, core.IdentityID(pane.Identity.ID))
+		}
+	}
+	rows, err := storage.ReadWorkspacePreview(ctx, root, ids)
+	if err != nil {
+		return nil, err
+	}
+	records := make([]PreviewRecord, 0, len(rows))
+	for _, row := range rows {
+		records = append(records, PreviewRecord{Identity: row.Identity, Remembered: row.Remembered, Channel: row.Channel})
+	}
+	return records, nil
+}
+
 // BuildPreview uses current durable identity data keyed by the saved UUID.
 // Nil currentSessions means the session inventory could not be observed.
 func BuildPreview(document Document, name *string, records []PreviewRecord, currentSessions []string) (Preview, error) {
@@ -67,7 +89,6 @@ func BuildPreview(document Document, name *string, records []PreviewRecord, curr
 		Version: 1, Name: name, Digest: document.Digest, Snapshot: body,
 		Protected: document.Protected, RequiresConfirmation: document.RequiresConfirmation,
 		Sessions: make([]previewSession, 0, len(snapshot.Sessions)),
-		Panes:    make([]previewPane, 0, len(snapshot.Panes)),
 	}
 	if document.Generation != nil {
 		preview.Generation = &document.Generation.ID
@@ -83,6 +104,12 @@ func BuildPreview(document Document, name *string, records []PreviewRecord, curr
 		preview.Sessions = append(preview.Sessions, previewSession{Session: session.ID, Action: action})
 	}
 
+	preview.Panes = planPreviewPanes(snapshot, records)
+	return preview, nil
+}
+
+func planPreviewPanes(snapshot Snapshot, records []PreviewRecord) []previewPane {
+	panes := make([]previewPane, 0, len(snapshot.Panes))
 	byID := make(map[core.IdentityID]PreviewRecord, len(records))
 	for _, record := range records {
 		byID[record.Identity.ID] = record
@@ -125,7 +152,7 @@ func BuildPreview(document Document, name *string, records []PreviewRecord, curr
 		default:
 			row.Action = "resumable"
 		}
-		preview.Panes = append(preview.Panes, row)
+		panes = append(panes, row)
 	}
-	return preview, nil
+	return panes
 }

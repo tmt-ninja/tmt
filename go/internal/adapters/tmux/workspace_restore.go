@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 var ErrWorkspaceRestoreChanged = errors.New("The tmux server or restore target changed while the workspace was being restored.")
@@ -215,12 +218,16 @@ func (h *WorkspaceRestoreHost) CreateSession(ctx context.Context, name, title, c
 	return target, err
 }
 
-func (h *WorkspaceRestoreHost) CreateWindow(ctx context.Context, anchor RestoredTarget, index uint64, name, cwd string) (RestoredTarget, error) {
+func (h *WorkspaceRestoreHost) CreateWindow(ctx context.Context, anchor RestoredTarget, index uint64, name, cwd string, idle bool) (RestoredTarget, error) {
 	if index > math.MaxInt32 {
 		return RestoredTarget{}, ErrWorkspaceRestoreChanged
 	}
-	body, err := h.guarded(ctx, &anchor, []string{formatEqual("session_id", anchor.Session)}, "new-window", "-d", "-P", "-F",
-		restoreCreatedFormat, "-t", fmt.Sprintf("%s:%d", anchor.Session, index), "-n", restoreFormatLiteral(name), "-c", restoreFormatLiteral(cwd))
+	args := []string{"new-window", "-d", "-P", "-F", restoreCreatedFormat, "-t", fmt.Sprintf("%s:%d", anchor.Session, index),
+		"-n", restoreFormatLiteral(name), "-c", restoreFormatLiteral(cwd)}
+	if idle {
+		args = append(args, "/bin/sh", "-i")
+	}
+	body, err := h.guarded(ctx, &anchor, []string{formatEqual("session_id", anchor.Session)}, args...)
 	if err != nil {
 		return RestoredTarget{}, err
 	}
@@ -234,13 +241,17 @@ func (h *WorkspaceRestoreHost) CreateWindow(ctx context.Context, anchor Restored
 	return window, nil
 }
 
-func (h *WorkspaceRestoreHost) SplitWindow(ctx context.Context, anchor RestoredTarget, horizontal bool, extent uint16, cwd string) (RestoredTarget, error) {
+func (h *WorkspaceRestoreHost) SplitWindow(ctx context.Context, anchor RestoredTarget, horizontal bool, extent uint16, cwd string, idle bool) (RestoredTarget, error) {
 	axis := "-v"
 	if horizontal {
 		axis = "-h"
 	}
-	body, err := h.guarded(ctx, &anchor, nil, "split-window", "-d", "-P", "-F", restoreCreatedFormat, axis, "-l",
-		strconv.Itoa(int(extent)), "-t", anchor.Pane, "-c", restoreFormatLiteral(cwd))
+	args := []string{"split-window", "-d", "-P", "-F", restoreCreatedFormat, axis, "-l",
+		strconv.Itoa(int(extent)), "-t", anchor.Pane, "-c", restoreFormatLiteral(cwd)}
+	if idle {
+		args = append(args, "/bin/sh", "-i")
+	}
+	body, err := h.guarded(ctx, &anchor, nil, args...)
 	if err != nil {
 		return RestoredTarget{}, err
 	}
@@ -336,6 +347,34 @@ func (h *WorkspaceRestoreHost) PaneDirectory(ctx context.Context, target Restore
 		return "", ErrWorkspaceRestoreChanged
 	}
 	return row[0], nil
+}
+
+// StartRevival replaces only the exact foreground bootstrap shell owned by
+// this restore. The live server and pane coordinates are fenced in tmux.
+func (h *WorkspaceRestoreHost) StartRevival(ctx context.Context, target RestoredTarget, cwd string, argv []string) error {
+	if len(argv) < 2 || slices.ContainsFunc(argv, func(arg string) bool { return strings.ContainsRune(arg, 0) }) {
+		return ErrWorkspaceRestoreChanged
+	}
+	body, err := h.guarded(ctx, &target, nil, "display-message", "-p", "-t", target.Pane, fields("pane_tty", "default-shell"))
+	if err != nil {
+		return err
+	}
+	row, ok := decodeRow(strings.TrimSuffix(body, "\n"), 2)
+	if !ok || !filepath.IsAbs(row[1]) || strings.ContainsRune(row[1], 0) || !sys.TerminalForeground(row[0], target.process.PID) {
+		return ErrWorkspaceRestoreChanged
+	}
+	words := make([]string, 0, len(argv))
+	for _, arg := range argv {
+		words = append(words, restoreShellWord(arg))
+	}
+	command := strings.Join(words, " ") + "; exec " + restoreShellWord(row[1])
+	_, err = h.guarded(ctx, &target, []string{formatEqual("pane_start_command", "/bin/sh -i")},
+		"respawn-pane", "-k", "-t", target.Pane, "-c", restoreFormatLiteral(cwd), row[1], "-c", command)
+	return err
+}
+
+func restoreShellWord(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 type RestoreSessionEvidence struct {

@@ -58,7 +58,7 @@ func TestWorkspaceRestoreEveryWriteCarriesSameQueueServerFence(t *testing.T) {
 	if err := restore.SetBorderStatus(t.Context(), first, "off"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := restore.SplitWindow(t.Context(), first, true, 40, root); err != nil {
+	if _, err := restore.SplitWindow(t.Context(), first, true, 40, root, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := restore.MarkSession(t.Context(), first, "8/$0"); err != nil {
@@ -159,5 +159,34 @@ func TestWorkspaceRestoreRefusesAReplacementWindowAtTheSavedIndex(t *testing.T) 
 	}
 	if got := strings.TrimSpace(server.Run("display-message", "-p", "-t", target.Session+":", "#{window_id}")); got != target.Window {
 		t.Fatalf("replacement window was selected in place of exact owned %s: %s", target.Window, got)
+	}
+}
+
+func TestWorkspaceRevivalRefusesReplacedBootstrap(t *testing.T) {
+	dir := t.TempDir()
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := Client{Path: path, Process: process.Runner{}}
+	restore, err := client.BeginWorkspaceRestore(t.Context(), server.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := restore.CreateSession(t.Context(), "fence-fixture", "owned", dir, 80, 24, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Run("respawn-pane", "-k", "-t", pane.Pane, "/bin/sh", "-i")
+	replaced := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane.Pane, "#{pane_pid}"))
+	if replaced == strconv.Itoa(pane.process.PID) {
+		t.Fatal("fixture did not replace the shell")
+	}
+	if err := restore.StartRevival(t.Context(), pane, dir, []string{"/bin/echo", "never launched"}); !errors.Is(err, ErrWorkspaceRestoreChanged) {
+		t.Fatalf("replaced shell accepted: %v", err)
+	}
+	if got := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane.Pane, "#{pane_pid}")); got != replaced {
+		t.Fatalf("restore replaced an unrelated shell: %s changed to %s", replaced, got)
 	}
 }

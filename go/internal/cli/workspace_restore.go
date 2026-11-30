@@ -33,6 +33,11 @@ func (app application) prepareWorkspaceRestore(root home.Root, inv invocation, s
 	if err != nil {
 		return workspace.PreparedLayout{}, workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", selector == "")
 	}
+	if selector == "" && !inv.has("layout-only") && document.Generation != nil && document.Generation.Agents == 0 {
+		return workspace.PreparedLayout{}, bindingFailure("WORKSPACE_NO_AGENT_GENERATION",
+			"No saved workspace records any agents. Nothing was restored. To restore only the layout, pick one from "+flavor.Binary+
+				" workspace ls and run "+flavor.Binary+" workspace restore g:<generation> --layout-only.", 1)
+	}
 	prepared, err := workspace.PrepareLayout(document)
 	if err != nil {
 		return workspace.PreparedLayout{}, bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE",
@@ -47,10 +52,14 @@ func (app application) prepareWorkspaceRestore(root home.Root, inv invocation, s
 	}
 	baseline := document.Baseline
 	panes, agents := prepared.Counts()
+	var layoutFlag string
+	if inv.has("layout-only") {
+		layoutFlag = " --layout-only"
+	}
 	retry := fmt.Sprintf(
-		"Selected %s has %d panes and %d agents; protected %s has %d panes and %d agents. Nothing was restored. To choose the smaller workspace explicitly, run %s workspace restore %s --expect %s --socket '%s' --layout-only.",
+		"Selected %s has %d panes and %d agents; protected %s has %d panes and %d agents. Nothing was restored. To choose the smaller workspace explicitly, run %s workspace restore %s --expect %s --socket '%s'%s.",
 		selector, panes, agents, baseline.ID, baseline.Panes, baseline.Agents, flavor.Binary, selector, document.Digest,
-		strings.ReplaceAll(socket, "'", "'\\''"),
+		strings.ReplaceAll(socket, "'", "'\\''"), layoutFlag,
 	)
 	diagnostic, terminal := stderr.(*os.File)
 	if inv.json || app.stdin == nil || !terminal ||
@@ -157,8 +166,15 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 	if err != nil {
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
 	}
+	var executable string
+	if !inv.has("layout-only") {
+		executable, err = os.Executable()
+		if err != nil {
+			return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
+		}
+	}
 	document := prepared.Document()
-	result, err := prepared.Restore(ctx, client, root, len(inv.operands) > 0)
+	result, err := prepared.Restore(ctx, client, root, len(inv.operands) > 0, executable)
 	if err != nil {
 		failure := bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "Could not restore workspace layout: "+err.Error(), 1)
 		if path, writeErr := workspace.WriteRestoreReport(root, map[string]any{
@@ -170,7 +186,7 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 		return failure
 	}
 	report := workspaceRestoreReport{
-		Version: 1, Socket: document.Snapshot.Server.Socket, Digest: document.Digest, LayoutOnly: true,
+		Version: 1, Socket: document.Snapshot.Server.Socket, Digest: document.Digest, LayoutOnly: inv.has("layout-only"),
 		Status: "completed", LayoutRestoreResult: result,
 	}
 	if len(inv.operands) > 0 {
@@ -179,7 +195,7 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 	if document.Generation != nil {
 		report.Generation = &document.Generation.ID
 	}
-	if len(report.Failures) != 0 {
+	if result.Partial() {
 		report.Status = "partial"
 	}
 	if path, err := workspace.WriteRestoreReport(root, report); err == nil {

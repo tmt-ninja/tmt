@@ -8,19 +8,23 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 type LayoutRestoreResult struct {
-	Sessions  []RestoreSessionResult `json:"sessions"`
-	Windows   []RestoreCoordinate    `json:"windows"`
-	Panes     []RestoreCoordinate    `json:"panes"`
-	Fallbacks []RestoreFallback      `json:"fallbacks"`
-	Failures  []string               `json:"failures"`
-	Revival   []RestoreOmission      `json:"revival,omitempty"`
+	Sessions      []RestoreSessionResult `json:"sessions"`
+	Windows       []RestoreCoordinate    `json:"windows"`
+	Panes         []RestoreCoordinate    `json:"panes"`
+	Fallbacks     []RestoreFallback      `json:"fallbacks"`
+	Failures      []string               `json:"failures"`
+	Revival       []RestoreOmission      `json:"revival,omitempty"`
+	revivalFailed bool
 }
 
 type RestoreSessionResult struct {
@@ -52,13 +56,24 @@ type RestoreOmission struct {
 	Message  string  `json:"message"`
 }
 
+func (r LayoutRestoreResult) Partial() bool { return len(r.Failures) != 0 || r.revivalFailed }
+
 func (r PreparedLayout) Document() Document { return r.document }
 
-// Restore applies only the admitted layout. It recreates plain shells and
-// uses only exact, invocation-owned targets issued by the guarded tmux host.
-func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root home.Root, explicitGeneration bool) (LayoutRestoreResult, error) {
+// Restore applies the admitted layout. An explicit Core executable enables
+// revival on exact, invocation-owned targets issued by the guarded tmux host.
+func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root home.Root, explicitGeneration bool, executable string) (LayoutRestoreResult, error) {
 	snapshot := r.document.Snapshot
+	var revival []preparedRevival
+	if executable != "" {
+		records, err := ReadPreviewRecords(ctx, root, snapshot)
+		if err != nil {
+			return LayoutRestoreResult{}, err
+		}
+		revival = prepareRevival(snapshot, records, executable)
+	}
 	budget := min(20*time.Second+time.Duration(len(snapshot.Panes))*500*time.Millisecond, 2*time.Minute)
+	callerCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	host, err := client.BeginWorkspaceRestore(ctx, snapshot.Server.Socket)
@@ -89,8 +104,20 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		result: LayoutRestoreResult{Sessions: []RestoreSessionResult{}, Windows: []RestoreCoordinate{},
 			Panes: []RestoreCoordinate{}, Fallbacks: []RestoreFallback{}, Failures: []string{}},
 	}
+	if executable != "" {
+		state.idle = make(map[string]bool)
+		state.targets = make(map[string]tmux.RestoredTarget)
+		for _, row := range revival {
+			if len(row.argv) != 0 {
+				state.idle[row.Recorded] = true
+			}
+		}
+	}
 	for _, window := range r.windows {
 		state.windows[window.window.ID] = window
+		if executable != "" {
+			continue
+		}
 		for _, pane := range window.floating {
 			row := RestoreOmission{Recorded: pane.ID, Name: pane.ID, Status: "skipped", Message: "skipped (floating pane)"}
 			if pane.Identity != nil || pane.Command != nil {
@@ -121,7 +148,10 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		}
 		state.result.Sessions = append(state.result.Sessions, row)
 	}
-	if len(state.result.Failures) == 0 && explicitGeneration && r.document.Generation != nil {
+	if executable != "" {
+		state.revive(callerCtx, root, revival)
+	}
+	if !state.result.Partial() && explicitGeneration && r.document.Generation != nil {
 		var expected *string
 		if r.document.Baseline != nil {
 			expected = &r.document.Baseline.ID
@@ -138,6 +168,8 @@ type restoreApplication struct {
 	snapshot Snapshot
 	windows  map[string]restoreWindow
 	owned    map[string]tmux.RestoredTarget
+	idle     map[string]bool
+	targets  map[string]tmux.RestoredTarget
 	result   LayoutRestoreResult
 }
 
@@ -157,7 +189,7 @@ func (r *restoreApplication) applySession(ctx context.Context, plan restoreSessi
 			cwd = restoreDirectory(cwd)
 		}
 		var err error
-		anchor, err = r.host.CreateSession(ctx, plan.name, name, cwd, window.window.Width, window.window.Height, bootstrap)
+		anchor, err = r.host.CreateSession(ctx, plan.name, name, cwd, window.window.Width, window.window.Height, bootstrap || r.idle[window.panes[0].ID])
 		if anchor.Session != "" {
 			result.Native = &anchor.Session
 			if bootstrap {
@@ -210,7 +242,7 @@ func (r *restoreApplication) applySession(ctx context.Context, plan restoreSessi
 		}
 		window := r.windows[link.window]
 		cwd := r.chooseDirectory(window.panes[0])
-		target, err := r.host.CreateWindow(ctx, anchor, link.index, window.window.Name, cwd)
+		target, err := r.host.CreateWindow(ctx, anchor, link.index, window.window.Name, cwd, r.idle[window.panes[0].ID])
 		if err != nil {
 			return err
 		}
@@ -253,7 +285,7 @@ func (r *restoreApplication) applyWindow(ctx context.Context, window restoreWind
 	r.owned[windowID] = first
 	r.result.Windows = append(r.result.Windows, RestoreCoordinate{Recorded: windowID, Native: first.Window})
 	panes := map[string]tmux.RestoredTarget{window.panes[0].ID: first}
-	r.result.Panes = append(r.result.Panes, RestoreCoordinate{Recorded: window.panes[0].ID, Native: first.Pane})
+	r.rememberRebuiltPane(window.panes[0].ID, first)
 	if err := r.verifyDirectory(ctx, first, cwd); err != nil {
 		return err
 	}
@@ -276,12 +308,12 @@ func (r *restoreApplication) applyWindow(ctx context.Context, window restoreWind
 	for _, split := range window.splits {
 		id := savedPaneID(split.created)
 		cwd := r.chooseDirectory(byID[id])
-		created, err := r.host.SplitWindow(ctx, panes[savedPaneID(split.target)], split.axis == 'h', split.extent, cwd)
+		created, err := r.host.SplitWindow(ctx, panes[savedPaneID(split.target)], split.axis == 'h', split.extent, cwd, r.idle[id])
 		if err != nil {
 			return err
 		}
 		panes[id] = created
-		r.result.Panes = append(r.result.Panes, RestoreCoordinate{Recorded: id, Native: created.Pane})
+		r.rememberRebuiltPane(id, created)
 		if err := r.verifyDirectory(ctx, created, cwd); err != nil {
 			return err
 		}
@@ -303,6 +335,152 @@ func (r *restoreApplication) applyWindow(ctx context.Context, window restoreWind
 		active = first
 	}
 	return r.host.SelectPane(ctx, active, window.zoomed)
+}
+
+func (r *restoreApplication) rememberRebuiltPane(id string, target tmux.RestoredTarget) {
+	r.result.Panes = append(r.result.Panes, RestoreCoordinate{Recorded: id, Native: target.Pane})
+	if r.targets != nil {
+		r.targets[id] = target
+	}
+}
+
+type preparedRevival struct {
+	RestoreOmission
+	saved    SnapshotPane
+	argv     []string
+	floating bool
+}
+
+func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable string) []preparedRevival {
+	plans := planPreviewPanes(snapshot, records)
+	rows := make([]preparedRevival, 0, len(plans))
+	for i, plan := range plans {
+		saved := snapshot.Panes[i]
+		name := saved.ID
+		switch {
+		case saved.Identity != nil:
+			name = saved.Identity.Name
+		case saved.Command != nil:
+			name = saved.Command.Argv[1]
+		}
+		row := preparedRevival{
+			RestoreOmission: RestoreOmission{Recorded: saved.ID, Name: name, Status: "skipped", Message: "skipped (ordinary shell)"},
+			saved:           saved, floating: plan.Action == "floating",
+		}
+		switch {
+		case row.floating:
+			row.Message = "skipped (floating pane)"
+			if saved.Command != nil {
+				row.needsYou("floating pane is not restored; start it yourself")
+			} else if saved.Identity != nil {
+				row.needsYou("floating pane is not restored; tmt resume -- " + core.CommandWord(name))
+			}
+		case saved.Command == nil && plan.Identity != nil && core.NormalizeName(string(plan.Identity.Name)) != core.NormalizeName(name):
+			row.needsYou("identity name changed; resume it explicitly")
+		case plan.Action == "resumable" || plan.Action == "relaunch_command":
+			row.prepareCommand(executable)
+		case plan.Action == "identity_missing":
+			row.needsYou("original identity is missing")
+		case plan.Action == "no_remembered_session":
+			row.needsYou("no remembered conversation")
+		case plan.Action == "stale_requires_retry":
+			row.needsYou("stale conversation; tmt resume --retry -- " + core.CommandWord(name))
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func (r *preparedRevival) prepareCommand(executable string) {
+	if info, err := os.Stat(r.saved.Cwd); err != nil || !info.IsDir() {
+		command := "tmt resume -- " + core.CommandWord(r.Name)
+		if r.saved.Command != nil {
+			words := make([]string, 0, len(r.saved.Command.Argv))
+			for _, word := range r.saved.Command.Argv {
+				words = append(words, core.CommandWord(word))
+			}
+			command = "run " + strings.Join(words, " ")
+		}
+		r.needsYou("directory " + core.CommandWord(r.saved.Cwd) + " is missing; recreate it, then " + command)
+	} else if r.saved.Command != nil {
+		r.argv = append([]string{executable}, r.saved.Command.Argv[1:]...)
+		r.Status, r.Message = "relaunched", "relaunch started"
+	} else {
+		r.argv = []string{executable, "resume", "--", r.Name}
+		r.Status, r.Message = "started", "resume started"
+	}
+}
+
+func (r *preparedRevival) needsYou(reason string) {
+	r.Status, r.Message = "needs_you", "needs you ("+reason+")"
+}
+
+func (r *restoreApplication) revive(ctx context.Context, root home.Root, rows []preparedRevival) {
+	attempted := make(map[core.IdentityID]bool)
+	for _, row := range rows {
+		if !row.floating {
+			r.revivePane(ctx, root, &row, attempted)
+		}
+		r.result.Revival = append(r.result.Revival, row.RestoreOmission)
+	}
+}
+
+func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row *preparedRevival, attempted map[core.IdentityID]bool) {
+	target, mapped := r.targets[row.Recorded]
+	if mapped {
+		row.Native = &target.Pane
+	}
+	if incomplete := r.incompleteSession(row.saved.Window); incomplete != "" || !mapped {
+		row.Status, row.Message = "skipped", "skipped (existing session)"
+		if incomplete != "" {
+			row.Message = fmt.Sprintf("skipped (session %q incomplete)", incomplete)
+		}
+		return
+	}
+	if len(row.argv) == 0 {
+		return
+	}
+	if row.saved.Command == nil {
+		id := core.IdentityID(row.saved.Identity.ID)
+		if attempted[id] {
+			row.Status, row.Message = "skipped", "skipped (identity already selected)"
+			return
+		}
+		records, err := storage.ReadWorkspacePreview(ctx, root, []core.IdentityID{id})
+		if err != nil || len(records) != 1 || records[0].Identity.ID != id ||
+			records[0].Identity.CanonicalName != core.NormalizeName(row.saved.Identity.Name) {
+			row.needsYou("identity changed or could not be checked")
+			return
+		}
+		attempted[id] = true
+	}
+	launch, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	argv := append([]string{"/usr/bin/env", home.EnvHome + "=" + root.Dir}, row.argv...)
+	if err := r.host.StartRevival(launch, target, row.saved.Cwd, argv); err != nil {
+		row.needsYou("startup refused or uncertain: " + err.Error())
+		r.result.revivalFailed = true
+	}
+}
+
+func (r *restoreApplication) incompleteSession(window string) string {
+	var incomplete string
+	for i, session := range r.snapshot.Sessions {
+		for _, link := range session.Windows {
+			if link.Window != window {
+				continue
+			}
+			switch r.result.Sessions[i].Action {
+			case "created", "merged":
+				return ""
+			case "partial", "not_attempted":
+				if incomplete == "" {
+					incomplete = session.Name
+				}
+			}
+		}
+	}
+	return incomplete
 }
 
 func (r *restoreApplication) verifyDirectory(ctx context.Context, target tmux.RestoredTarget, cwd string) error {

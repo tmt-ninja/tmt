@@ -339,3 +339,103 @@ func (r *workspaceRestoreFixtureRunner) waitForFixtureCwd(ctx context.Context, s
 		}
 	}
 }
+
+// Native workspace_restore_command revives only newly rebuilt panes and
+// forwards literal extension argv and cwd through the selected executable.
+func TestWorkspaceRestoreRevivesPrivateExternalCommand(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	binary := filepath.Join(t.TempDir(), flavor.Binary)
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
+	for _, tc := range []struct{ name, executable, homeKey string }{
+		{"go", binary, flavor.EnvHome}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.executable == "" {
+				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
+			}
+			world := t.TempDir()
+			root := home.Root{Dir: filepath.Join(world, "state")}
+			t.Setenv("PATH", world+":"+clitest.ToolPath)
+			t.Setenv("SHELL", "/bin/sh")
+			server := tmuxtest.Start(t)
+			record := filepath.Join(world, "ran")
+			probe := "#!/bin/sh\nprintf '%s\n%s\n' \"$PWD\" \"$1\" >> " + core.CommandWord(record) + "\n"
+			if err := os.WriteFile(filepath.Join(world, "tmt-revivalfixture"), []byte(probe), 0700); err != nil {
+				t.Fatal(err)
+			}
+			store := filepath.Join(root.Dir, "workspace", fmt.Sprintf("%x", sha256.Sum256([]byte(server.Socket))))
+			if err := os.MkdirAll(store, 0700); err != nil {
+				t.Fatal(err)
+			}
+			const literal = "kept ' verbatim; $(never exec)"
+			body := "80x24,0,0,1"
+			var checksum uint16
+			for i := range len(body) {
+				checksum = (checksum>>1 | (checksum&1)<<15) + uint16(body[i])
+			}
+			layout := fmt.Sprintf("%04x,%s", checksum, body)
+			snapshot := workspace.Snapshot{
+				CapturedAtMs: 9, Server: workspace.SnapshotServer{Socket: server.Socket,
+					Process: core.ProcessIncarnation{PID: 10, StartIdentity: "historical-start"}},
+				Sessions: []workspace.SnapshotSession{{ID: "$1", Name: "revival-fixture",
+					Windows: []workspace.SnapshotLink{{Index: 0, Window: "@1", Active: true}}}},
+				Windows: []workspace.SnapshotWindow{{ID: "@1", Name: "saved-window", Layout: layout, VisibleLayout: layout,
+					Width: 80, Height: 24, ActivePane: "%1"}},
+				Panes: []workspace.SnapshotPane{{ID: "%1", Window: "@1", Cwd: world, Width: 80, Height: 24,
+					Command: &workspace.SnapshotCommand{Argv: []string{"tmt", "revivalfixture", literal},
+						Owner: core.ProcessIncarnation{PID: 11, StartIdentity: "historical-owner"}}}},
+			}
+			if published, err := workspace.PublishRecorded(root, snapshot); err != nil || !published {
+				t.Fatalf("publish = %v (%v)", published, err)
+			}
+			env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
+				tc.homeKey+"="+root.Dir, "PATH="+world+":"+clitest.ToolPath)
+			catalogue, err := workspace.ReadCatalogue(root, server.Socket)
+			if err != nil || len(catalogue.Entries) != 1 {
+				t.Fatalf("private catalogue = %+v (%v)", catalogue, err)
+			}
+			base := []string{"workspace", "restore", "--socket", server.Socket, "--json"}
+			implicit, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: tc.executable,
+				Args: base, Env: env, Timeout: 8 * time.Second, MaxOut: 64 << 10})
+			if err != nil || implicit.ExitCode != 1 || !bytes.Contains(implicit.Stdout, []byte("WORKSPACE_NO_AGENT_GENERATION")) {
+				t.Fatalf("implicit restore = %d %q (%v)", implicit.ExitCode, implicit.Stdout, err)
+			}
+			restore := func() workspaceRestoreReport {
+				t.Helper()
+				res, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: tc.executable,
+					Args: append(base, catalogue.Entries[0].ID), Env: env,
+					Timeout: 12 * time.Second, MaxOut: 64 << 10})
+				var report workspaceRestoreReport
+				if err != nil || res.ExitCode != 0 || json.Unmarshal(res.Stdout, &report) != nil {
+					t.Fatalf("restore exit=%d stdout=%q stderr=%q (%v)", res.ExitCode, res.Stdout, res.Stderr, err)
+				}
+				return report
+			}
+			first := restore()
+			if first.LayoutOnly || first.Status != "completed" || len(first.Revival) != 1 || first.Revival[0].Status != "relaunched" {
+				t.Fatalf("revival report = %+v", first)
+			}
+			physical, err := filepath.EvalSymlinks(world)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := physical + "\n" + literal + "\n"
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				got, err := os.ReadFile(record)
+				if os.IsNotExist(err) {
+					return false, nil
+				}
+				return string(got) == want, err
+			})
+			repeat := restore()
+			if len(repeat.Revival) != 1 || repeat.Revival[0].Status != "skipped" ||
+				repeat.Revival[0].Message != "skipped (existing session)" {
+				t.Fatalf("repeat report = %+v", repeat)
+			}
+			if data, err := os.ReadFile(record); err != nil || string(data) != want {
+				t.Fatalf("revival replay or argv drift: %q (%v)", data, err)
+			}
+		})
+	}
+}

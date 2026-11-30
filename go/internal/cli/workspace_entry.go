@@ -57,7 +57,7 @@ func (app application) workspaceCommand(ctx context.Context, root home.Root, inv
 		if builtin && !inv.has("layout-only") {
 			return app.runBuiltinWorkspaceRestore(ctx, root, inv, stderr)
 		}
-		if !builtin && inv.has("layout-only") {
+		if !builtin {
 			return app.runWorkspaceRestore(ctx, root, inv, stderr)
 		}
 	}

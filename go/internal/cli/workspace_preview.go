@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -130,21 +129,9 @@ func (app application) runWorkspacePreview(ctx context.Context, root home.Root, 
 
 	hostCtx, cancel := context.WithTimeout(ctx, workspace.CaptureBudget)
 	defer cancel()
-	var ids []core.IdentityID
-	for _, pane := range document.Snapshot.Panes {
-		if pane.Identity != nil {
-			ids = append(ids, core.IdentityID(pane.Identity.ID))
-		}
-	}
-	rows, err := storage.ReadWorkspacePreview(ctx, root, ids)
+	records, err := workspace.ReadPreviewRecords(ctx, root, document.Snapshot)
 	if err != nil {
 		return bindingFailure("WORKSPACE_PLAN_UNAVAILABLE", "Could not read the workspace plan: "+err.Error(), 1)
-	}
-	records := make([]workspace.PreviewRecord, 0, len(rows))
-	for _, row := range rows {
-		records = append(records, workspace.PreviewRecord{
-			Identity: row.Identity, Remembered: row.Remembered, Channel: row.Channel,
-		})
 	}
 	preview, err := workspace.BuildPreview(document, name, records, app.workspaceCurrentSessions(hostCtx, socket))
 	if err != nil {

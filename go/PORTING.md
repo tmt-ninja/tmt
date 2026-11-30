@@ -1738,7 +1738,20 @@ both runtimes after receiving sync was added.
   Read-only built-in relaunch CWD uses the exact member and protected baseline
   ahead of newest committed captures, matching `workspace.rs::builtin_member_folder`.
   **Built-in revival parity:** `workspace/builtin_restore.go` rechecks the exact snapshot UUID and uses shared native `pty/launch.rs::relaunch_arguments` through `StartMember`. As in native `workspace_restore_command::builtin::resume`, the CLI consumes the launcher result. Go `ConfirmMemberLaunch` verifies the exact committed binding and PTY after SQLite closes; `StartMember` receives that marker from the exact supervisor, and workspace compares the requested UUID. Ubuntu 46279146813 failed after the startup log had been removed, inside the redundant parent verification, well below the unchanged 20-second member budget. Independent storage and live-peer checks remain in the fixture. An early clean exit cannot confirm a start. `TestWorkspaceBuiltinRevivesPrivateSavedMember` runs both saved and fresh restores on main Rust and Go, checks the fake provider’s exact folder and session argv, and pins native `members_start_one_at_a_time_in_their_folders_and_a_rerun_skips_the_live_ones` repeat behavior.
-  **Handoff — tmux and external revival:** Layout-only restore works. Next port native eligibility and launch fencing for tmux agents and external commands. Blocker: verified launch and foreground evidence must precede recovery.
+  Tmux restore now prepares revival with the current UUID, canonical name,
+  and remembered state, or the retained external argv. Missing cwd, renamed
+  and stale identities, and incomplete or existing sessions stay unlaunched.
+  The ordinary resume path rechecks the saved UUID and name just before use.
+  `TestWorkspaceRevivalRequiresCurrentIdentityAndUsableDirectory` maps native
+  `workspace_restore_command.rs::prepare`. A same-queue server/pane guard
+  requires the exact foreground bootstrap before respawn, per native
+  `tmux/workspace_restore.rs::workspace_start_pane`. The private native/Go
+  external fixture pins explicit command-only selection, literal argv and cwd,
+  and a repeat with no launch. A replacement shell refuses without mutation.
+  **Handoff — tmux and external revival:** Dispatch markers, eligibility and
+  the exact-shell launch fence are wired. Next run the paired tmux saved-agent
+  restore with a real remembered-session fixture, including duplicate UUIDs
+  on linked layouts and partial-session revival.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off
