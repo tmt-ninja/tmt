@@ -211,10 +211,10 @@ impl AgentsLayout {
                 }
                 fields.retain(|f| *f != optional);
             }
-            let mut state_width = AgentsField::State.minimum().min(width.saturating_sub(8));
-            let mut name_width = AgentsField::Agent
+            let mut name_width = AgentsField::Agent.minimum().min(width);
+            let mut state_width = AgentsField::State
                 .minimum()
-                .min(width.saturating_sub(state_width + AgentsField::Held.minimum() + 2));
+                .min(width.saturating_sub(name_width + AgentsField::Held.minimum() + 2));
             let mut spare = width.saturating_sub(demand(&fields));
             // Approved Agents mock: first widen names, then state, then names again.
             const NAME_FIRST_TARGET: u16 = 21;

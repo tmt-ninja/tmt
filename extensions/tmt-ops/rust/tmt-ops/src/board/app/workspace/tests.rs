@@ -4998,7 +4998,7 @@ fn committed_search_releases_list_shortcuts_and_clear_invalidates_pointer_hits()
 fn committed_search_count_lives_in_filter_and_highlights_matching_name() {
     const NAME: &str = "worker-longer-member-name";
     const QUERY: &str = "worker-longe";
-    const VISIBLE: &str = "worker-long";
+    const VISIBLE: &str = "worker-l";
     let mut app = board();
     app.shell.tab = OpsTab::Agents;
     let workspace = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;

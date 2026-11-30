@@ -751,7 +751,7 @@ mod tests {
             assert!(!cell.modifier.contains(Modifier::BOLD));
         }
         assert_eq!(buffer[(26, 0)].fg, look.role(Role::Unread).fg.unwrap());
-        assert_eq!(buffer[(54, 0)].symbol(), "0");
+        assert!((53..58).all(|x| buffer[(x, 0)].symbol() == " "));
         assert_eq!(buffer[(0, 0)].symbol(), " ");
     }
 
