@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -56,9 +58,15 @@ func main() {
 	path := os.Getenv("RESTORE_PROOF")
 	if err := os.WriteFile(path+".tmp", []byte(strings.Join(append([]string{cwd}, os.Args[1:]...), "\n")+"\n"), 0600); err != nil { panic(err) }
 	if err := os.Rename(path+".tmp", path); err != nil { panic(err) }
+	if owner := os.Getenv("RESTORE_OWNER_PROOF"); owner != "" {
+		if err := os.WriteFile(owner+".tmp", []byte(fmt.Sprint(os.Getppid())), 0600); err != nil { panic(err) }
+		if err := os.Rename(owner+".tmp", owner); err != nil { panic(err) }
+	}
 	fmt.Println("› Ask Codex to do anything")
 	fmt.Println("← for agents · ? for shortcuts")
-	for console := bufio.NewScanner(os.Stdin); console.Scan(); {}
+	for console := bufio.NewScanner(os.Stdin); console.Scan(); {
+		if console.Text() == "__fixture_exit__" { return }
+	}
 }
 `
 	source := filepath.Join(buildDir, "fake.go")
@@ -321,6 +329,7 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, na
 	cwd := filepath.Join(world, "work")
 	bin := filepath.Join(world, "bin")
 	proof := filepath.Join(world, "argv")
+	ownerProof := filepath.Join(world, "launcher-pid")
 	codexHome := filepath.Join(world, "codex-home")
 	for _, path := range []string{cwd, bin, codexHome, filepath.Join(world, "claude-home"), filepath.Join(world, "gemini-home")} {
 		if err := os.Mkdir(path, 0700); err != nil {
@@ -341,7 +350,7 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, na
 	env := []string{"HOME=" + world, envHome + "=" + state, "PATH=" + bin + ":" + clitest.ToolPath, "SHELL=/bin/sh",
 		"XDG_CONFIG_HOME=" + filepath.Join(world, "config"), "CODEX_HOME=" + codexHome,
 		"CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-home"), "GEMINI_CLI_HOME=" + filepath.Join(world, "gemini-home"),
-		"RESTORE_PROOF=" + proof}
+		"RESTORE_PROOF=" + proof, "RESTORE_OWNER_PROOF=" + ownerProof}
 	clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), env...))
 	for _, entry := range env {
 		key, value, _ := strings.Cut(entry, "=")
@@ -419,7 +428,7 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, na
 	}
 	first := run()
 	if len(first.Windows) != 1 || len(first.Sessions) != 2 || len(first.Revival) != 2 || first.Revival[0].Status != "started" ||
-		first.Revival[1].Message != "skipped (identity already selected)" {
+		first.Revival[0].Native == nil || first.Revival[1].Message != "skipped (identity already selected)" {
 		t.Fatalf("linked or duplicate revival: %+v", first)
 	}
 	actual := strings.Split(strings.TrimSuffix(string(readBuiltinRevivalProof(t, ctx, proof)), "\n"), "\n")
@@ -441,5 +450,31 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, na
 	after, err := os.Stat(proof)
 	if err != nil || !os.SameFile(before, after) {
 		t.Fatalf("repeat changed the running foreground: %v", err)
+	}
+	// Let the fake provider return normally and prove its launcher has
+	// finished the final native/Go writes before cleaning the private root.
+	pid, err := strconv.Atoi(string(readBuiltinRevivalProof(t, ctx, ownerProof)))
+	if err != nil || pid <= 0 {
+		t.Fatalf("invalid restored launcher PID: %d (%v)", pid, err)
+	}
+	start, ok := sys.ReadProcessStarts(ctx, []int{pid})
+	if !ok || len(start) != 1 || start[0].State == 'X' {
+		t.Fatalf("cannot observe restored launcher: %+v", start)
+	}
+	pane := *first.Revival[0].Native
+	server.Run("send-keys", "-t", pane, "-l", "__fixture_exit__")
+	server.Run("send-keys", "-t", pane, "Enter")
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		current, ok := sys.ReadProcessStarts(ctx, []int{pid})
+		if ok && len(current) == 1 && (current[0].State == 'X' || current[0].Seconds != start[0].Seconds) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("restored launcher did not exit cleanly before cleanup: %v", ctx.Err())
+		case <-ticker.C:
+		}
 	}
 }

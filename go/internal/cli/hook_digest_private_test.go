@@ -49,7 +49,7 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 		t.Fatal(err)
 	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "claude-stop", Dir: world,
-		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `/bin/stty -echo && "$1" run --save Worker "$2"; IFS= read -r keep`, "fixture", launcher, fake},
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `/bin/stty -echo && "$1" run --save Worker "$2"; printf '\nfixture-launch-exit=%s\n' "$?"; IFS= read -r keep`, "fixture", launcher, fake},
 			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath, "CLAUDE_CONFIG_DIR="+config, "TMT_FAKE_CLAUDE="+bin))}})
 	if err != nil {
 		t.Fatal(err)
@@ -151,6 +151,16 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 			return err
 		})
 		return ended, err
+	})
+	// Ended is committed before the launcher closes storage and finishes its
+	// post-run workspace capture. A flusher also acknowledges before closing.
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		paneOutput := server.Run("capture-pane", "-p", "-t", pane.PaneID)
+		if !strings.Contains(paneOutput, "fixture-launch-exit=0\n") {
+			return false, nil
+		}
+		logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+		return len(logs) == 0, err
 	})
 
 }
