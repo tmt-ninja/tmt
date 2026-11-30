@@ -271,6 +271,44 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `storage/launch_observations.rs::latest`, including native tie breaks
     and suppression of older diagnostics by a newer diagnostic-free row.
 - [ ] GO1-15: Resume move, new and driver switching.
+  - Landed (go-2, 12-01): the pure handoff pieces, in `cli/switch_driver.go`
+    and `cli/notes.go`. `switchRerun`/`switchRetry`/`switchChannelRetry`/
+    `switchChannelRefusal` are native switch_driver.rs rerun, retry,
+    channel_retry and channel_refusal byte for byte, and
+    `switchStaleSuggestion` is the resume.rs:297 remedy for a stale switch
+    target; `TestSwitchRefusalsPreserveSelectedDriverOptionsLikeNative` and
+    `TestStaleSelectedDriverSuggestsRetryLikeNative` port the two native tests
+    (the "old agent was stopped" launch_failure wording waits for the launch
+    effect wiring). `initialHandoffMessage` is lifecycle initial_message
+    (Claude, Codex, Pi and Agy append `-- <text>`, other drivers refuse).
+    `handoffPrefix` is notes::handoff_prefix (16 KiB, Rust lossy UTF-8, NUL
+    replaced, truncation note, no-follow open through `api.OpenNotebook`,
+    nothing created), ported from
+    handoff_reads_only_a_bounded_regular_notebook_without_creating_state.
+  - Handoff (go-2, parked 12-01 09:00 JST), in order: (1) the open-request
+    page for the handoff context needs a new port, a proposal for the lead:
+    native `RequestService::open_requests(recipient, originator: Option,
+    limit: Option<u64>) -> OpenPage { items, more }`
+    (request/service/answers.rs:87): requests addressed to the recipient
+    that still accept a first final, oldest first, read without
+    acknowledging; limit defaults to INBOX_LIMIT, 0 or above INBOX_MAX_LIMIT
+    is invalid; it reads limit + 1 rows so `more` is exact (storage
+    requests/history.rs list_open_requests). The switch context asks for 20
+    and prints `- <request> sender=<originator identity or unknown>
+    age=<(now - prepared_at_ms)/1000>s`, then `[More open requests; inspect
+    tmt inbox.]` when more. (2) `handoffContext` (switch_driver.rs:49) on
+    top of (1) and `handoffPrefix`: the notebook falls back to `[No readable
+    identity notebook.]`, `</identity-notes>` becomes `&lt;/identity-notes&gt;`,
+    and the PRINTED_HINTS text is fixed. (3) CLI wiring of `resume --driver`
+    in the identity's own pane with its old process gone (move_session.rs
+    131-140): selection (native `launched` on a copy, storage
+    ReadResumeDriver), select_command on that record with
+    `switchStaleSuggestion`, the channel refusal for a handoff that still
+    selects a channel (run.rs:407-413), the handoff text through
+    `initialHandoffMessage`, then `ActivateResumeDriver` after the bind
+    (run.rs:589). (4) CLI-01 keeps the host effects: another pane
+    (move_binding), `--new`, and `request_handoff` (30 s handoff request to
+    the running agent).
   - Handoff. Driver selection, retry and exit fences are in. Compose tmux move, new and explicit driver launch through the exact selection and verified stop. CLI-01 owns those host effects.
   - Native `binding/session.rs::switching_drivers_retains_each_exact_session_and_its_channel`
     and `run_command/switch_driver.rs::activate` map to

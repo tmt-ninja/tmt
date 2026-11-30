@@ -67,7 +67,7 @@ func opsNotebookFault(code string) *Fault {
 }
 
 func readOpsNotebook(root string, id core.IdentityID) (string, *Fault) {
-	file, err := openOpsNotebook(root, id)
+	file, err := OpenNotebook(root, id)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", opsNotebookFault("NOTEBOOK_NOT_FOUND")
 	}
@@ -92,9 +92,10 @@ func readOpsNotebook(root string, id core.IdentityID) (string, *Fault) {
 	}
 }
 
-// Native notes::open_existing uses one no-follow open per path component,
-// starting at the selected root. No component can initialize a notebook.
-func openOpsNotebook(root string, id core.IdentityID) (*os.File, error) {
+// OpenNotebook is native notes::open_existing: one no-follow open per path
+// component, starting at the selected root, so no component can initialize a
+// notebook. The Ops notes read and the CLI's driver handoff share it.
+func OpenNotebook(root string, id core.IdentityID) (*os.File, error) {
 	root = filepath.Clean(root)
 	if !filepath.IsAbs(root) || !core.IsCanonicalIdentityID(string(id)) {
 		return nil, os.ErrInvalid
