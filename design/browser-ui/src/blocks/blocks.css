@@ -852,12 +852,15 @@ a.tmt-block-mention:focus-visible {
   min-height: 2.5em;
   max-height: 5em;
   padding: var(--tmt-ui-space-s);
-  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-edge);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-field);
   color: var(--tmt-ui-color-text);
   font: inherit;
   resize: vertical;
+}
+.tmt-block-question-input textarea:hover:where(:enabled) {
+  border-color: var(--tmt-ui-color-edge);
 }
 .tmt-block-question-input textarea:focus-visible {
   border-color: var(--tmt-ui-color-focus);

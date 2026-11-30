@@ -3765,6 +3765,46 @@ for (const how of ['drop', 'paste'] as const)
     expect(await topLevel(host)).toEqual(blocks);
   });
 
+for (const theme of ['light', 'dark'] as const)
+  test(`the question answer field uses one soft-to-strong edge in ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    await page.goto('/');
+    await page.evaluate(async () => {
+      const fixture = '/test/structured-page-browser.tsx';
+      (await import(fixture)).mount('spec', { questionKind: 'short' });
+    });
+    const answer = page.locator(`[data-block-id="${QUESTION}"]`).getByRole('textbox', {
+      name: 'Your answer',
+    });
+    await expect(answer).toBeEnabled();
+    await answer.scrollIntoViewIfNeeded();
+    const colors = await answer.evaluate((node) => {
+      const probe = document.createElement('span');
+      node.parentElement!.append(probe);
+      try {
+        return ['surface-rule', 'color-edge', 'color-focus'].map((role) => {
+          probe.style.color = `var(--tmt-ui-${role})`;
+          return getComputedStyle(probe).color;
+        });
+      } finally {
+        probe.remove();
+      }
+    });
+    const [rule, edge, focus] = colors;
+    expect(new Set(colors).size).toBe(3);
+    await page.mouse.move(0, 0);
+    await expect(answer).toHaveCSS('border-top-color', rule!);
+    await answer.hover();
+    await expect(answer).toHaveCSS('border-top-color', edge!);
+    await answer.focus();
+    await answer.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(answer).toBeFocused();
+    await expect(answer).toHaveCSS('border-top-color', focus!);
+    await expect(answer).toHaveCSS('border-top-width', '1px');
+    await expect(answer).toHaveCSS('outline-style', 'none');
+  });
+
 for (const kind of ['single', 'multiple', 'short'] as const) {
   test(`a selected ${kind} question takes an answer directly (#6749)`, async ({ page }) => {
     await page.goto('/');
