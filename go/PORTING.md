@@ -900,6 +900,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [ ] #7001 Digest follow-up. The API keeps the due/pending gate and then checks held count and `DigestHeldWakes` before readiness, matching native `digest.rs::flush`. `TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline` pins quiet-only `not_idle` for both readiness modes, unchanged cursors and pending state, and a later turn-boundary claim that includes the final. Handoff: shared checklist closing guidance and short queued wakes remain.
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 
+- [ ] GO2-22: SessionStart context output for every provider. Native
+  `provider_hook_command.rs::observe_bound_lifecycle_event` prints the
+  runtime's `encode_context` (hookSpecificOutput SessionStart
+  additionalContext for Claude, Codex and Pi via `runtime/hook_protocol.rs`,
+  Agy via `drivers/agy.rs`) of the bound caller context, and `unbound_text`
+  for an unmarked unbound caller. Go prints `{}`. Owner go-2 (12-01); pair
+  `__hook` stdout with native per provider.
 - [ ] GO2-21: Native Pi `__hook` lifecycle, activity and capture.
   Handoff: independent lifecycle, exact replacement, UI activity, before-agent prompt admission and supplied final capture are wired. Managed tmux proof e1e94d74af, private bridge 09eab8f267 and CLI direct admission fa3daaa9c1 passed paired startup and exit. Built-in PTY callbacks reuse authenticated member evidence under CLI-25. Provider context output and resume model projection remain open; legacy final fallback is tracked separately below.
   `drivers/pi.rs::hooks_decode_lifecycle_and_activity_and_transcript_usage`
