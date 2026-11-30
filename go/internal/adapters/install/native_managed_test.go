@@ -169,7 +169,7 @@ func buildNativeManagedFixture(t *testing.T, executable, version string) {
 	args = append(args, "./cmd/tmt-go")
 	result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
 		Path: filepath.Join(runtime.GOROOT(), "bin", "go"), Args: args, Dir: module,
-		Env: os.Environ(), Timeout: 50 * time.Second, MaxOut: 256 << 10,
+		Env: clitest.FixtureCompilerEnvironment(), Timeout: 50 * time.Second, MaxOut: 256 << 10,
 	})
 	if err != nil || result.ExitCode != 0 {
 		t.Fatalf("build fixture: %v status %d, %s %s", err, result.ExitCode, result.Stdout, result.Stderr)

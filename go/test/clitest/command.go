@@ -28,9 +28,13 @@ var compilerEnv = os.Environ() // Captured before TestMain replaces the runtime 
 // caches. Its callers launch the built binary with a separate guarded env.
 func FixtureBuild(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "go", append([]string{"build"}, args...)...)
-	cmd.Env = slices.Clone(compilerEnv)
+	cmd.Env = FixtureCompilerEnvironment()
 	return cmd
 }
+
+// FixtureCompilerEnvironment is the pre-guard Go toolchain environment for
+// fixture builders that need an existing bounded process runner.
+func FixtureCompilerEnvironment() []string { return slices.Clone(compilerEnv) }
 
 func accountHomeDir() string {
 	// A guarded re-exec inherits fixture HOME. Resolve the account home
