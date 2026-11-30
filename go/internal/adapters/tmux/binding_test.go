@@ -20,6 +20,81 @@ import (
 
 const testServerID = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 
+func TestBindingBadgeRestoresOnlyItsExactPaneBorder(t *testing.T) {
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := Client{Path: path, Process: process.Runner{}}
+	pane := ports.PaneRef{Server: server.Socket, PaneID: strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))}
+	if _, err := client.EnsureServerID(t.Context(), pane.Server); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := client.ProbeBinding(t.Context(), pane)
+	if err != nil || len(probe.Panes) != 1 {
+		t.Fatalf("pane probe = %+v (%v)", probe, err)
+	}
+	identity := core.Identity{ID: "member-id", Name: "Named", CanonicalName: "named"}
+	binding := core.Binding{ID: "member-binding", IdentityID: identity.ID, Server: probe.Server,
+		PaneID: pane.PaneID, PanePID: probe.Panes[0].PID, PaneIncarnation: probe.Panes[0].Incarnation}
+	if ok, err := client.PublishBinding(t.Context(), binding, identity); err != nil || !ok {
+		t.Fatalf("binding published = %t (%v)", ok, err)
+	}
+	read := func(scope, option string) string {
+		return strings.TrimSuffix(server.Run("show-options", scope, "-qv", "-t", pane.PaneID, option), "\n")
+	}
+	server.Run("set-option", "-w", "-t", pane.PaneID, badgeBorder, "window theme #{pane_index}")
+	format := badgeBorderPart + "window theme #{pane_index}"
+	if err := client.RefreshBindingBadge(t.Context(), binding, identity, true); err != nil {
+		t.Fatal(err)
+	}
+	if badge := read("-p", BadgeOption); badge != "Named (tmt)" {
+		t.Fatalf("pane badge = %q", badge)
+	}
+	if local := read("-p", badgeBorder); local != format || read("-p", badgeBorderOwner) != format ||
+		read("-w", badgeBorder) != "window theme #{pane_index}" {
+		t.Fatalf("pane inherited format was not composed safely: %q (owner %q)", local, read("-p", badgeBorderOwner))
+	}
+	if err := client.RefreshBindingBadge(t.Context(), binding, identity, false); err != nil {
+		t.Fatal(err)
+	}
+	if read("-p", BadgeOption) != "" || read("-p", badgeBorder) != "" || read("-p", badgeBorderOwner) != "" ||
+		read("-pA", badgeBorder) != "window theme #{pane_index}" {
+		t.Fatal("badge disable did not restore inheritance")
+	}
+	if err := client.RefreshBindingBadge(t.Context(), binding, identity, true); err != nil {
+		t.Fatal(err)
+	}
+	server.Run("set-option", "-p", "-t", pane.PaneID, badgeBorder, "user override")
+	if ok, err := client.ClearBinding(t.Context(), binding, identity); err != nil || !ok {
+		t.Fatalf("marker cleared = %t (%v)", ok, err)
+	}
+	if err := client.ClearBindingBadge(t.Context(), binding, identity); err != nil {
+		t.Fatal(err)
+	}
+	if badge, local := read("-p", BadgeOption), read("-p", badgeBorder); badge != "" || local != "user override" {
+		t.Fatalf("ended badge = %q, user override = %q", badge, local)
+	}
+
+	replacement := binding
+	replacement.ID = "replacement-binding"
+	replacement.Session.RuntimeState = "running"
+	if ok, err := client.PublishBinding(t.Context(), replacement, identity); err != nil || !ok {
+		t.Fatalf("replacement published = %t (%v)", ok, err)
+	}
+	if err := client.RefreshBindingBadge(t.Context(), replacement, identity, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ClearBindingBadge(t.Context(), binding, identity); err != nil {
+		t.Fatal(err)
+	}
+	want := "#[push-default]#[fg=green]●#[default]#[pop-default] Named (tmt)"
+	if badge, local := read("-p", BadgeOption), read("-p", badgeBorder); badge != want || local != "user override" {
+		t.Fatalf("replacement badge = %q, user override = %q", badge, local)
+	}
+}
+
 func TestPublishBindingKeepsNativeMetadataOnPrivateServer(t *testing.T) {
 	server := tmuxtest.Start(t)
 	path, err := exec.LookPath("tmux")

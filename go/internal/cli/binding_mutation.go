@@ -92,6 +92,7 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 func bindingSuccess(entry bindingEntry) output.Report {
 	return bindingReport{
 		server: workspaceBindingServer(entry.binding),
+		badge:  &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity},
 		document: struct {
 			boundIdentityDocument
 			Session bindingCallerSession `json:"session"`
@@ -657,15 +658,19 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string) output.
 	}
 	var pane *refresh
 	var server *core.ServerEvidence
+	var badge *paneBadgeUpdate
 	if changed && entry.binding != nil {
 		server = workspaceBindingServer(entry.binding)
 		probe := b.recordedProbe(ctx, *entry.binding)
 		if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe); state == core.BindingActive {
 			ok, _ := b.host.PublishBinding(ctx, *entry.binding, *renamed)
 			pane = &refresh{ID: entry.binding.PaneID, Updated: ok}
+			if ok {
+				badge = &paneBadgeUpdate{binding: entry.binding, identity: *renamed}
+			}
 		}
 	}
-	return bindingReport{server: server, document: struct {
+	return bindingReport{server: server, badge: badge, document: struct {
 		Renamed      bool             `json:"renamed"`
 		PreviousName core.Name        `json:"previousName"`
 		Identity     identityDocument `json:"identity"`
@@ -712,16 +717,18 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		return bindingRejected(err)
 	}
 	left := pty.CloseOwnedAuxiliaries(ctx, b.root, identity.ID)
-	return removedBindingReport{id: identity.ID, bindingReport: bindingReport{server: workspaceBindingServer(binding), document: struct {
-		Removed       bool             `json:"removed"`
-		Identity      identityDocument `json:"identity"`
-		TerminalsLeft []string         `json:"terminalsLeft,omitempty"`
-	}{true, identityJSON(&identity), left}, render: func(w io.Writer) error {
-		if err := success(w, fmt.Sprintf("Removed identity '%s'; exchanges are retained", identity.Name)); err != nil {
-			return err
-		}
-		return warnRunningTerminals(w, left)
-	}}}
+	return removedBindingReport{id: identity.ID, bindingReport: bindingReport{
+		server: workspaceBindingServer(binding), badge: &paneBadgeUpdate{binding: binding, identity: identity, ended: true},
+		document: struct {
+			Removed       bool             `json:"removed"`
+			Identity      identityDocument `json:"identity"`
+			TerminalsLeft []string         `json:"terminalsLeft,omitempty"`
+		}{true, identityJSON(&identity), left}, render: func(w io.Writer) error {
+			if err := success(w, fmt.Sprintf("Removed identity '%s'; exchanges are retained", identity.Name)); err != nil {
+				return err
+			}
+			return warnRunningTerminals(w, left)
+		}}}
 }
 
 // retireIdentity uses the same exact binding writer for CLI removal and an

@@ -22,9 +22,8 @@ func (app application) runMarked(ctx context.Context, root home.Root, inv invoca
 	if !ok {
 		return bindingUnverified()
 	}
-	socket := b.socket("")
 	value, _ := b.lookup("TMUX")
-	_, serverPID, _, valid := parseTmuxClaim(value)
+	socket, serverPID, _, valid := parseTmuxClaim(value)
 	if value != "" && !valid {
 		return bindingUnverified()
 	}

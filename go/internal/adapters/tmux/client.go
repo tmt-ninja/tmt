@@ -38,7 +38,7 @@ func (c Client) run(ctx context.Context, socket string, limit int, input []byte,
 	return c.runCommand(ctx, limit, input, []string{"-u", "-S", socket}, args)
 }
 
-// runPaneRead allows tmux to select its default server only for the two
+// runPaneRead allows tmux to select its default server only for these
 // read-only pane queries. Callers anchor subsequent operations to its reply.
 func (c Client) runPaneRead(ctx context.Context, socket string, limit int, args ...string) (string, error) {
 	if socket != "" {
@@ -46,7 +46,9 @@ func (c Client) runPaneRead(ctx context.Context, socket string, limit int, args 
 	}
 	inventory := len(args) == 4 && args[0] == "list-panes" && args[1] == "-a" && args[2] == "-F"
 	display := len(args) == 5 && args[0] == "display-message" && args[1] == "-p" && args[2] == "-t"
-	if !inventory && !display {
+	marked := len(args) == 6 && args[0] == "list-panes" && args[1] == "-a" &&
+		args[2] == "-f" && args[3] == markedPaneFilter && args[4] == "-F"
+	if !inventory && !display && !marked {
 		return "", errors.New("tmux default selection is restricted to pane reads")
 	}
 	return c.runCommand(ctx, limit, nil, []string{"-u"}, args)

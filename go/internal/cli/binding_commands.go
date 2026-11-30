@@ -154,6 +154,7 @@ func bindingUnavailable(option string) *output.Failure {
 
 type bindingReport struct {
 	server   *core.ServerEvidence
+	badge    *paneBadgeUpdate
 	document any
 	render   func(io.Writer) error
 }
@@ -167,6 +168,37 @@ func (r bindingReport) Human(w io.Writer) error {
 
 func (r bindingReport) workspaceServer() *core.ServerEvidence { return r.server }
 
+func (r bindingReport) paneBadge() *paneBadgeUpdate { return r.badge }
+
+type paneBadgeUpdate struct {
+	binding  *core.Binding
+	identity core.Identity
+	ended    bool
+}
+
+func (app application) updatePaneBadge(ctx context.Context, root home.Root, report output.Report) error {
+	result, ok := report.(interface{ paneBadge() *paneBadgeUpdate })
+	if !ok || app.tmux == nil {
+		return nil
+	}
+	update := result.paneBadge()
+	if update == nil || update.binding == nil || update.binding.Server.Host != "tmux" {
+		return nil
+	}
+	client, err := app.tmux()
+	if err != nil {
+		return nil
+	}
+	if update.ended {
+		return client.ClearBindingBadge(ctx, *update.binding, update.identity)
+	}
+	settings, err := loadSettings(root)
+	if err != nil {
+		return nil
+	}
+	return client.RefreshBindingBadge(ctx, *update.binding, update.identity, settings["ui.paneBadge"].value == "on")
+}
+
 func workspaceBindingServer(binding *core.Binding) *core.ServerEvidence {
 	if binding == nil {
 		return nil
@@ -177,6 +209,9 @@ func workspaceBindingServer(binding *core.Binding) *core.ServerEvidence {
 // Native binding_command.rs::Presentation::refresh runs only after output.
 // An unavailable or changed workspace never replaces the binding result.
 func (app application) presentBinding(ctx context.Context, root home.Root, stdout, stderr io.Writer, report output.Report, asJSON bool) int {
+	if err := app.updatePaneBadge(ctx, root, report); err != nil {
+		report = bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+	}
 	status := publish(stdout, stderr, report, asJSON)
 	if status != 0 {
 		if listed, ok := report.(bindingListReport); ok && listed.failure != nil && !asJSON {

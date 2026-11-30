@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,10 +15,12 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 const discoveryRows = 256
+const markedPaneFilter = "#{pane_marked}"
 
 var errDiscovery = errors.New("tmux discovery evidence is incomplete or ambiguous")
 
@@ -66,7 +69,7 @@ func (c Client) Discover(ctx context.Context, socket, paneID string) (DiscoveryO
 // MarkedPane freezes the explicit marked pane and does not resolve the mark
 // again during binding. An empty mark is a successful nil snapshot.
 func (c Client) MarkedPane(ctx context.Context, socket string) (*PaneSnapshot, error) {
-	observation, err := c.discover(ctx, socket, "#{pane_marked}", true)
+	observation, err := c.discover(ctx, socket, markedPaneFilter, true)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +94,14 @@ func (c Client) discover(ctx context.Context, socket, filter string, allowEmpty 
 	if filter != "" {
 		args = append(args, "-f", filter)
 	}
-	text, err := c.run(ctx, socket, evidenceMaxBytes, nil, append(args, "-F", discoveryFormat)...)
+	args = append(args, "-F", discoveryFormat)
+	var text string
+	var err error
+	if socket == "" && filter == markedPaneFilter {
+		text, err = c.runPaneRead(ctx, socket, evidenceMaxBytes, args...)
+	} else {
+		text, err = c.run(ctx, socket, evidenceMaxBytes, nil, args...)
+	}
 	if err != nil {
 		return DiscoveryObservation{}, err
 	}
@@ -105,7 +115,17 @@ func (c Client) discover(ctx context.Context, socket, filter string, allowEmpty 
 	rows := make(map[string]observedPane)
 	var server core.ServerEvidence
 	for line := range strings.SplitSeq(strings.TrimSuffix(text, "\n"), "\n") {
-		row, err := decodeDiscoveryPane(line, socket)
+		if result.Socket == "" {
+			fields, ok := decodeRow(line, 15)
+			if !ok || !validSocket(fields[0]) {
+				return DiscoveryObservation{}, errDiscovery
+			}
+			if err := invoke.CheckTmuxTestObservedSocket(fields[0], os.Environ()); err != nil {
+				return DiscoveryObservation{}, err
+			}
+			result.Socket = fields[0]
+		}
+		row, err := decodeDiscoveryPane(line, result.Socket)
 		if err != nil {
 			return DiscoveryObservation{}, err
 		}
