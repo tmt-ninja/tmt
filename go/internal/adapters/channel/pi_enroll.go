@@ -31,8 +31,18 @@ const (
 	piChannelExtensionName = "channel-v1.mjs"
 )
 
-// ErrPathTooLong means the Pi socket path for a binding would not fit.
-var ErrPathTooLong = errors.New("channel socket path is too long")
+var (
+	// ErrPathTooLong means the Pi socket path for a binding would not fit.
+	ErrPathTooLong = errors.New("channel socket path is too long")
+	// ErrUnattributed means the launch's pane cannot be identified.
+	ErrUnattributed = errors.New("channel enrollment pane is unattributed")
+)
+
+// PiVersionError is native ChannelError::ProviderVersion with the found text.
+type PiVersionError struct{ Found string }
+
+func (e *PiVersionError) Error() string { return ErrProviderVersion.Error() + ": " + e.Found }
+func (e *PiVersionError) Unwrap() error { return ErrProviderVersion }
 
 // PreflightPi is native PiChannel preflight after the caller has checked the
 // interactive launch: the socket path must fit and Pi must report exactly the
@@ -46,7 +56,7 @@ func PreflightPi(ctx context.Context, runner ports.Process, root home.Root, comm
 		return err
 	}
 	if version != piChannelVersion {
-		return fmt.Errorf("%w: %s", ErrProviderVersion, version)
+		return &PiVersionError{Found: version}
 	}
 	return nil
 }
@@ -90,7 +100,7 @@ func EnrollPi(ctx context.Context, runner ports.Process, in PiEnrollment) (*PiLe
 	}
 	paneAddress := recordedPane(in.Binding)
 	if !paneAddress.complete() {
-		return nil, fmt.Errorf("%w: the pane is unattributed", ErrEnrollment)
+		return nil, ErrUnattributed
 	}
 	record := claudeRecord{
 		Version: 1, BindingID: string(in.Binding.ID), IdentityID: string(in.Identity.ID), Generation: launchGeneration(),

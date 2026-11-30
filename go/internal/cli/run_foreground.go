@@ -78,6 +78,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	}
 	var lease *channel.CodexLaunchLease
 	var claudeLease *channel.ClaudeLease
+	var piLease *channel.PiLease
 	var foreground core.ProcessIncarnation
 	var processSpawned, processReaped, launchStoreClosed bool
 	observer := runtime.Observer{Process: runner}
@@ -119,6 +120,23 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 			}
 		}()
 		command = claudeLease.Command()
+	}
+	if plan.piChannel {
+		piLease, err = enrollPiLaunch(ctx, runner, root, entry, probe, intent, command)
+		if err != nil {
+			return publish(stdout, stderr, piChannelFailure(err), false)
+		}
+		defer func() {
+			if processSpawned && !processReaped {
+				return
+			}
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer cancel()
+			if err := piLease.Withdraw(cleanup); err != nil {
+				_ = warn(stderr, "could not clean up the Pi message channel; inspect before retrying")
+			}
+		}()
+		command = piLease.Command()
 	}
 	var npmLauncher *codex.NpmLauncher
 	var inspectionErr error
@@ -180,7 +198,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- child.Wait() }()
-	if lease != nil || claudeLease != nil {
+	if lease != nil || claudeLease != nil || piLease != nil {
 		defer func() {
 			processReaped = child.ProcessState != nil && foreground.PID != 0 &&
 				reapedForegroundGone(ctx, foreground, child.Process.Pid, observer.Observe)
@@ -245,6 +263,13 @@ observeLaunch:
 				admitCtx = ctx
 				if err := claudeLease.ForegroundStarted(ctx, main); err != nil {
 					_ = warn(stderr, "could not prove the Claude message-channel foreground; automatic delivery is not established")
+					break
+				}
+			}
+			if piLease != nil {
+				admitCtx = ctx
+				if err := piLease.ForegroundStarted(ctx, main); err != nil {
+					_ = warn(stderr, "could not prove the Pi message-channel foreground; automatic delivery is not established")
 					break
 				}
 			}

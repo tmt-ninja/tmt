@@ -33,6 +33,7 @@ type runPlan struct {
 	resume        *core.ResumeExpectation
 	codexChannel  *channel.QualifiedCodexPlan
 	claudeChannel bool
+	piChannel     bool
 	channelChoice *bool
 	channelNote   string
 	closeStore    func() error
@@ -90,9 +91,6 @@ func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *
 	}
 	if provider == "pi" {
 		plan := runPlan{binding: bindingSelection{name: name, save: inv.has("save")}, provider: provider}
-		if inv.has("channel") {
-			return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
-		}
 		args := slices.Clone(launch.Extra)
 		for _, setting := range []struct{ flag, value string }{{"--model", launch.Model}, {"--thinking", launch.Effort}} {
 			if setting.value == "" {
@@ -107,7 +105,14 @@ func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *
 		if err != nil {
 			return runPlan{}, bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the requested agent launch. No agent was launched.", 1)
 		}
-		plan.channelChoice = new(false)
+		if inv.has("channel") {
+			command, failure := preflightPiLaunch(ctx, root, plan.command)
+			if failure != nil {
+				return runPlan{}, failure
+			}
+			plan.command, plan.piChannel = command, true
+		}
+		plan.channelChoice = new(plan.piChannel)
 		return plan, nil
 	}
 	plan := runPlan{binding: bindingSelection{name: name, save: inv.has("save")}, provider: driver.Name()}
