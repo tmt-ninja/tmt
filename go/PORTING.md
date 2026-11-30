@@ -292,21 +292,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     replaced, truncation note, no-follow open through `api.OpenNotebook`,
     nothing created), ported from
     handoff_reads_only_a_bounded_regular_notebook_without_creating_state.
-  - Handoff (go-2, parked 12-01 09:00 JST), in order: (1) the open-request
-    page for the handoff context needs a new port, a proposal for the lead:
-    native `RequestService::open_requests(recipient, originator: Option,
-    limit: Option<u64>) -> OpenPage { items, more }`
-    (request/service/answers.rs:87): requests addressed to the recipient
-    that still accept a first final, oldest first, read without
-    acknowledging; limit defaults to INBOX_LIMIT, 0 or above INBOX_MAX_LIMIT
-    is invalid; it reads limit + 1 rows so `more` is exact (storage
-    requests/history.rs list_open_requests). The switch context asks for 20
-    and prints `- <request> sender=<originator identity or unknown>
-    age=<(now - prepared_at_ms)/1000>s`, then `[More open requests; inspect
-    tmt inbox.]` when more. (2) `handoffContext` (switch_driver.rs:49) on
-    top of (1) and `handoffPrefix`: the notebook falls back to `[No readable
-    identity notebook.]`, `</identity-notes>` becomes `&lt;/identity-notes&gt;`,
-    and the PRINTED_HINTS text is fixed. (3) CLI wiring of `resume --driver`
+  - `handoffContext` is native switch_driver::context
+    (`TestHandoffContextMatchesNative`): the notebook prefix, or `[No
+    readable identity notebook.]` for an unsaved identity or an unreadable
+    notebook, with `</identity-notes>` escaped, then 20 open requests' metadata
+    and the "more" line, refusing with REQUEST_STATE_ERROR when requests cannot
+    be read. Native open_requests is Go's existing `RequestService.Inbox`
+    (storage request_inbox.go: limit + 1, oldest first, `More`, never
+    acknowledging), so no new port was needed.
+  - Handoff (go-2, parked 12-01 09:00 JST), in order: (3) CLI wiring of `resume --driver`
     in the identity's own pane with its old process gone (move_session.rs
     131-140): selection (native `launched` on a copy, storage
     ReadResumeDriver), select_command on that record with
