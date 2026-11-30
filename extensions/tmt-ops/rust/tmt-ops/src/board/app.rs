@@ -3818,8 +3818,12 @@ impl App {
             KeyCode::Char('x')
                 if key.kind != ratatui::crossterm::event::KeyEventKind::Release
                     && matches!(input.compose, Compose::Talk { .. })
-                    && matches!(key.modifiers, KeyModifiers::CONTROL | KeyModifiers::SUPER) =>
+                    && matches!(
+                        key.modifiers,
+                        KeyModifiers::CONTROL | KeyModifiers::SUPER | KeyModifiers::ALT
+                    ) =>
             {
+                // tmux can deliver Super+x as Alt+x. Authored Alt bindings take precedence.
                 let selection = input.text.selection();
                 if selection.is_empty() {
                     return Effect::None;
@@ -6239,7 +6243,11 @@ pub(crate) mod tests {
 
     #[test]
     fn composer_cut_copies_the_exact_selection_and_removes_only_that_range() {
-        for cut in [KeyModifiers::CONTROL, KeyModifiers::SUPER] {
+        for cut in [
+            KeyModifiers::CONTROL,
+            KeyModifiers::SUPER,
+            KeyModifiers::ALT,
+        ] {
             let mut app = workspace_composer();
             assert_eq!(press(&mut app, KeyCode::Enter), Effect::None);
             app.paste("keep e\u{301}界");
@@ -6252,7 +6260,10 @@ pub(crate) mod tests {
             release.kind = ratatui::crossterm::event::KeyEventKind::Release;
             assert_eq!(app.key(release), Effect::None);
             assert_eq!(
-                app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT)),
+                app.key(KeyEvent::new(
+                    KeyCode::Char('x'),
+                    KeyModifiers::ALT | KeyModifiers::CONTROL,
+                )),
                 Effect::None
             );
             assert!(matches!(
@@ -6264,6 +6275,21 @@ pub(crate) mod tests {
             assert_eq!(editor.as_str(), "keep ");
             assert_eq!(editor.selection(), 5..5);
         }
+    }
+
+    #[test]
+    fn authored_alt_x_keeps_precedence_over_cut() {
+        let mut app = workspace_composer();
+        composer_bindings(&mut app, "[bind]\nalt-x = 'refresh'\n");
+        assert_eq!(press(&mut app, KeyCode::Enter), Effect::None);
+        app.paste("keep 界");
+        app.key(KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT));
+        let before = app.input.as_ref().unwrap().text.clone();
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT)),
+            Effect::Refresh
+        );
+        assert_eq!(app.input.as_ref().unwrap().text, before);
     }
 
     #[test]
