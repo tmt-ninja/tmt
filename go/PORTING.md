@@ -1484,8 +1484,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   bytes. The paired fixture pins native host/runtime removal, shipped-name
   decline, and no driver execution; `TestRemoveDriverApprovalUsesNativeLock`
   pins immediate contention.
-  Handoff. Finish unported caller and target routing and consented driver
-  install. Native
+  Fixed-path host `driver install` mirrors native `registry::inspect`,
+  `process::probe` and `registry::commit`. The capability request advertises
+  1000 ms with a 10 s approval wait and a 4 KiB output cap, inheriting cwd and
+  environment with `TMT_DRIVER_CALL=1`. Unsafe owner or modes refuse before
+  exec. Consent follows the preview, and the same locked writer rechecks
+  conflicts before publication. The two driver approval tests pin the probe
+  and locked recheck, private consent, and native reading a Go approval.
+  Handoff. Finish unported caller and target routing and runtime/first-party
+  driver install. Native
   first-party upgrades can probe and adopt a changed release within the
   recorded approval; the read-only inventory reports that drift as changed.
 - [ ] `CLI-43` Compose external command dispatch, help-tail rewriting and dynamic completion.

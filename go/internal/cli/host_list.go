@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -23,26 +26,31 @@ type driverListReport struct {
 	userHome string
 }
 
+func driverDocument(entry host.DriverInventoryEntry) map[string]any {
+	row := map[string]any{
+		"name": entry.Name, "path": entry.Path, "sha256": entry.Digest,
+		"protocol": entry.Protocol, "approvedAtMs": entry.ApprovedAtMs,
+	}
+	if caps := entry.Host; caps != nil {
+		row["version"], row["ops"] = caps.Version, caps.Ops
+		row["callerEnv"] = append([]string{}, caps.CallerEnv...)
+		if caps.Launch != nil {
+			row["launch"] = *caps.Launch
+		}
+	} else if caps := entry.Runtime; caps != nil {
+		row["version"], row["ops"], row["kind"] = caps.Version, caps.Ops, "runtime"
+		row["executables"], row["claims"] = caps.Executables, caps.Claims
+		row["env"], row["sessionEnv"] = append([]string{}, caps.Env...), caps.SessionEnv
+		row["hooks"], row["locations"] = caps.Hooks, entry.Locations
+	}
+	return row
+}
+
 func (r driverListReport) JSON() any {
 	rows := make([]map[string]any, 0, len(r.entries))
 	for _, entry := range r.entries {
-		row := map[string]any{
-			"name": entry.Name, "path": entry.Path, "sha256": entry.Digest,
-			"protocol": entry.Protocol, "approvedAtMs": entry.ApprovedAtMs,
-			"state": entry.State, "reason": entry.Reason,
-		}
-		if caps := entry.Host; caps != nil {
-			row["version"], row["ops"] = caps.Version, caps.Ops
-			row["callerEnv"] = append([]string{}, caps.CallerEnv...)
-			if caps.Launch != nil {
-				row["launch"] = *caps.Launch
-			}
-		} else if caps := entry.Runtime; caps != nil {
-			row["version"], row["ops"], row["kind"] = caps.Version, caps.Ops, "runtime"
-			row["executables"], row["claims"] = caps.Executables, caps.Claims
-			row["env"], row["sessionEnv"] = append([]string{}, caps.Env...), caps.SessionEnv
-			row["hooks"], row["locations"] = caps.Hooks, entry.Locations
-		}
+		row := driverDocument(entry)
+		row["state"], row["reason"] = entry.State, entry.Reason
 		rows = append(rows, row)
 	}
 	return map[string][]map[string]any{"drivers": rows}
@@ -133,17 +141,100 @@ func (r driverRemovalReport) Human(w io.Writer) error {
 
 func removeDriver(ctx context.Context, root home.Root, name string) output.Report {
 	kind, err := host.RemoveDriverApproval(ctx, root, name)
+	if err != nil {
+		return driverWriteFailure(err)
+	}
+	if kind == "" {
+		return bindingFailure("DRIVER_NOT_FOUND", fmt.Sprintf("No host driver named %s is approved.", name), 1)
+	}
+	return driverRemovalReport{name: name, kind: kind}
+}
+
+func driverWriteFailure(err error) *output.Failure {
 	switch {
 	case errors.Is(err, host.ErrDriverRegistryInvalid), errors.Is(err, host.ErrDriverRegistryVersion),
 		errors.Is(err, host.ErrDriverRegistryOutputBound):
 		return bindingFailure("DRIVER_REGISTRY_INVALID", err.Error(), 1)
-	case err != nil:
-		return bindingFailure("DRIVER_REGISTRY_UNAVAILABLE", "The driver registry is unavailable: "+err.Error(), 1)
-	case kind == "":
-		return bindingFailure("DRIVER_NOT_FOUND", fmt.Sprintf("No host driver named %s is approved.", name), 1)
+	case errors.Is(err, host.ErrDriverUnsafe):
+		return bindingFailure("DRIVER_UNSAFE", strings.TrimPrefix(err.Error(), host.ErrDriverUnsafe.Error()+": "), 1)
+	case errors.Is(err, host.ErrDriverRefused):
+		return bindingFailure("DRIVER_REFUSED", strings.TrimPrefix(err.Error(), host.ErrDriverRefused.Error()+": "), 1)
+	case errors.Is(err, host.ErrRuntimeDriverApproval):
+		return bindingUnavailable("runtime driver approval")
 	default:
-		return driverRemovalReport{name: name, kind: kind}
+		return bindingFailure("DRIVER_REGISTRY_UNAVAILABLE", "The driver registry is unavailable: "+err.Error(), 1)
 	}
+}
+
+type hostDriverApprovalReport struct{ entry host.DriverInventoryEntry }
+
+func (r hostDriverApprovalReport) JSON() any {
+	return map[string]any{"approved": driverDocument(r.entry)}
+}
+func (r hostDriverApprovalReport) HumanStream() output.Stream { return output.Stdout }
+func (r hostDriverApprovalReport) ExitStatus() int            { return 0 }
+func (r hostDriverApprovalReport) Human(w io.Writer) error {
+	return success(w, "Approved host driver "+r.entry.Name+". Remove it with: "+flavor.Binary+" driver rm "+r.entry.Name)
+}
+
+func (app application) runDriverInstall(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
+	fail := func(failure *output.Failure) int { return publish(stdout, stderr, failure, inv.json) }
+	path := inv.operands[0]
+	if path == "herdr" {
+		// NOT PORTED (CLI-42): Active release companion approval and renewal.
+		return fail(bindingUnavailable("first-party driver approval"))
+	}
+	approval, err := host.InspectHostDriver(ctx, root, process.Runner{}, path, os.Environ())
+	if err != nil {
+		return fail(driverWriteFailure(err))
+	}
+	entry := approval.Entry()
+	if !inv.json {
+		if err := writeHostDriverPreview(stdout, entry); err != nil {
+			return fail(bindingFailure("DRIVER_IO_ERROR", "Could not show the driver.", 1))
+		}
+	}
+	if !inv.has("yes") {
+		diagnostic, _ := stderr.(*os.File)
+		if clistyle.DetectInteraction(inv.json, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
+			return fail(bindingFailure("DRIVER_CONSENT_REQUIRED",
+				"Approving host driver "+entry.Name+" requires explicit --yes; nothing changed.", 1))
+		}
+		accepted, err := askOrchWriteConsent(app.stdin, stderr, "Approve host driver "+entry.Name,
+			"Host driver "+entry.Name+" was not approved; nothing changed.")
+		if err != nil {
+			return fail(bindingFailure("DRIVER_IO_ERROR", "Could not ask for consent.", 1))
+		}
+		if !accepted {
+			return 0
+		}
+	}
+	entry, err = host.CommitDriverApproval(ctx, root, approval)
+	if err != nil {
+		return fail(driverWriteFailure(err))
+	}
+	return publish(stdout, stderr, hostDriverApprovalReport{entry}, inv.json)
+}
+
+func writeHostDriverPreview(w io.Writer, entry host.DriverInventoryEntry) error {
+	caps := entry.Host
+	reads := "nothing"
+	if len(caps.CallerEnv) > 0 {
+		reads = strings.Join(caps.CallerEnv, ", ")
+	}
+	fields := []clistyle.DetailField{
+		{Label: "version", Value: caps.Version}, {Label: "protocol", Value: strconv.FormatUint(uint64(entry.Protocol), 10)},
+		{Label: "executable", Value: entry.Path}, {Label: "sha256", Value: entry.Digest},
+		{Label: "operations", Value: strings.Join(caps.Ops, ", ")}, {Label: "reads", Value: reads},
+	}
+	if caps.Launch != nil {
+		fields = append(fields, clistyle.DetailField{Label: "opens panes with", Value: strings.Join(*caps.Launch, " ")})
+	}
+	if err := clistyle.WriteDetail(w, outputTerminal(w), "Host driver "+entry.Name, fields); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(w, "TMT will run this program for these operations whenever it works with %s panes.\n", entry.Name)
+	return err
 }
 
 type hostLaunchDocument struct {

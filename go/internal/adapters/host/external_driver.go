@@ -131,88 +131,100 @@ func readDriverRegistryAt(handle *os.File) (driverRegistry, error) {
 
 // RemoveDriverApproval withdraws the exact named approval under the same
 // lock native registry::remove uses. A missing record has no registry write.
-func RemoveDriverApproval(ctx context.Context, root home.Root, name string) (kind string, err error) {
+func RemoveDriverApproval(ctx context.Context, root home.Root, name string) (string, error) {
+	var kind string
+	err := updateDriverRegistry(ctx, root, func(registry *driverRegistry) (bool, error) {
+		for _, record := range registry.Drivers {
+			host, runtime, err := driverDeclaration(record)
+			if err != nil {
+				return false, err
+			}
+			if record.Name != name || kind != "" {
+				continue
+			}
+			if host != nil {
+				kind = "host"
+			} else if runtime != nil {
+				kind = "runtime"
+			}
+		}
+		if kind == "" {
+			return false, nil
+		}
+		registry.Drivers = slices.DeleteFunc(registry.Drivers, func(record driverRecord) bool {
+			return record.Name == name
+		})
+		if name == "herdr" && !slices.Contains(registry.Declined, name) {
+			registry.Declined = append(registry.Declined, name)
+		}
+		return true, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return kind, nil
+}
+
+func updateDriverRegistry(ctx context.Context, root home.Root, change func(*driverRegistry) (bool, error)) error {
 	if !filepath.IsAbs(root.Dir) {
-		return "", os.ErrInvalid
+		return os.ErrInvalid
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return err
 	}
 	if err := os.MkdirAll(root.Dir, 0700); err != nil {
-		return "", err
+		return err
 	}
 	dir, err := os.OpenRoot(root.Dir)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer dir.Close()
 	parent, err := dir.Open(".")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer parent.Close()
 	lock, err := sys.OpenEntryNoFollow(parent, "drivers.lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer lock.Close()
 	info, err := lock.Stat()
 	if err != nil {
-		return "", err
+		return err
 	}
 	if !info.Mode().IsRegular() {
-		return "", errors.New("Publication lock is not a regular file.")
+		return errors.New("Publication lock is not a regular file.")
 	}
 	locked, err := sys.TryLockExclusive(lock)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if !locked {
-		return "", errors.New("Cannot acquire publication lock; another installer may be running: EAGAIN: Resource temporarily unavailable")
+		return errors.New("Cannot acquire publication lock; another installer may be running: EAGAIN: Resource temporarily unavailable")
 	}
 	registry, err := readDriverRegistryAt(parent)
 	if err != nil {
-		return "", err
+		return err
 	}
-	for _, record := range registry.Drivers {
-		host, runtime, err := driverDeclaration(record)
-		if err != nil {
-			return "", err
-		}
-		if record.Name != name || kind != "" {
-			continue
-		}
-		if host != nil {
-			kind = "host"
-		} else if runtime != nil {
-			kind = "runtime"
-		}
+	changed, err := change(&registry)
+	if err != nil || !changed {
+		return err
 	}
-	if kind == "" {
-		return "", nil
-	}
-	registry.Drivers = slices.DeleteFunc(registry.Drivers, func(record driverRecord) bool {
-		return record.Name == name
-	})
 	for i := range registry.Drivers {
 		if registry.Drivers[i].Source == "path" {
 			registry.Drivers[i].Source = ""
 		}
 	}
-	if name == "herdr" && !slices.Contains(registry.Declined, name) {
-		registry.Declined = append(registry.Declined, name)
-	}
 	data, err := json.MarshalIndent(registry, "", "  ")
 	if err != nil {
-		return "", err
+		return err
 	}
 	if len(data) > driverRegistryLimit {
-		return "", ErrDriverRegistryOutputBound
+		return ErrDriverRegistryOutputBound
 	}
-	if err := publishDriverRegistry(ctx, dir, parent, data); err != nil {
-		return "", err
-	}
-	return kind, nil
+	return publishDriverRegistry(ctx, dir, parent, data)
 }
 
 func publishDriverRegistry(ctx context.Context, dir *os.Root, parent *os.File, data []byte) error {
@@ -500,28 +512,33 @@ func (d *externalDriver) unchanged() bool {
 }
 
 func (d *externalDriver) verifyDigest(ctx context.Context) bool {
+	digest, ok := d.executableDigest(ctx)
+	return ok && digest == d.record.Digest
+}
+
+func (d *externalDriver) executableDigest(ctx context.Context) (string, bool) {
 	expected := d.record.Fingerprint
 	if expected.Size >= math.MaxInt64 || ctx.Err() != nil {
-		return false
+		return "", false
 	}
 	dir, err := os.OpenRoot(filepath.Dir(d.record.Path))
 	if err != nil {
-		return false
+		return "", false
 	}
 	defer dir.Close()
 	handle, err := dir.Open(".")
 	if err != nil {
-		return false
+		return "", false
 	}
 	defer handle.Close()
 	file, err := sys.OpenEntryNoFollow(handle, filepath.Base(d.record.Path), os.O_RDONLY, 0)
 	if err != nil {
-		return false
+		return "", false
 	}
 	defer file.Close()
 	before, err := sys.FingerprintFile(file)
 	if err != nil || before != expected {
-		return false
+		return "", false
 	}
 	hash := sha256.New()
 	data := make([]byte, 32*1024)
@@ -533,14 +550,16 @@ func (d *externalDriver) verifyDigest(ctx context.Context) bool {
 		_, _ = hash.Write(data[:n])
 		if err == io.EOF {
 			after, statErr := sys.FingerprintFile(file)
-			return statErr == nil && after == expected && count == expected.Size &&
-				hex.EncodeToString(hash.Sum(nil)) == d.record.Digest
+			if statErr == nil && after == expected && count == expected.Size {
+				return hex.EncodeToString(hash.Sum(nil)), true
+			}
+			return "", false
 		}
 		if err != nil {
 			break
 		}
 	}
-	return false
+	return "", false
 }
 
 func callExternalDriver[Request any, Answer driverprotocol.Answer[*driverprotocol.Grammar]](

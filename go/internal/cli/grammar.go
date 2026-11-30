@@ -165,6 +165,7 @@ var grammar = commandSpec{
 			{name: "ls", aliases: []string{"list"}, summary: "List official extensions, versions and PATH shadowing", options: []string{"prefix", "check"}},
 		}},
 		{name: "driver", summary: "Manage consented drivers", children: []commandSpec{
+			{name: "install", summary: "Approve a driver after showing what it declares", options: []string{"yes"}, operands: []operandSpec{required("path")}},
 			{name: "ls", aliases: []string{"list"}, summary: "List approved drivers"},
 			{name: "rm", summary: "Withdraw approval of a host driver", operands: []operandSpec{required("name")}},
 		}},
