@@ -188,16 +188,9 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 		return result, errors.New("Could not read a regular input file.")
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return result, errors.New("Could not read a regular input file.")
-	}
-	body, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	body, err := readExtensionInput(file, int64(limit))
 	if err != nil {
-		return result, errors.New("Could not read a regular input file.")
-	}
-	if len(body) > limit {
-		return result, errors.New("File exceeds the input bound.")
+		return result, err
 	}
 	receipt, err := decodeExtensionReceipt(body, prefix, id)
 	if err != nil {
@@ -373,63 +366,16 @@ func validExtensionSource(raw jsontext.Value) bool {
 }
 
 func extensionInventory(hashes map[string]jsontext.Value, product, binary string) (map[string]map[string]bool, map[string]string, error) {
-	required := []string{binary, "LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt"}
-	var skillPaths, hostedPaths []string
-	optional := 0
-	if hashes[extensionUsesFile] != nil {
-		optional = 1
+	names := make(map[string]bool, len(hashes))
+	for name := range hashes {
+		names[name] = true
 	}
-	for _, path := range slices.Sorted(maps.Keys(hashes)) {
-		switch {
-		case strings.HasPrefix(path, "skills/"):
-			skillPaths = append(skillPaths, path)
-		case product == "colab" && strings.HasPrefix(path, "dist-hosted/") && path != "dist-hosted/":
-			hostedPaths = append(hostedPaths, path)
-		}
+	paths, err := extensionInventoryPaths(names, product, binary)
+	if err != nil {
+		return nil, nil, err
 	}
-	for _, path := range hostedPaths {
-		if !validHostedReceiptPath(path) {
-			return nil, nil, errors.New("Unexpected hosted archive path.")
-		}
-		if extensionReceiptParentIsFile(hashes, path) {
-			return nil, nil, errors.New("Conflicting hosted archive paths.")
-		}
-	}
-	if len(hostedPaths) > 0 && (hashes["dist-hosted/index.html"] == nil || hashes["dist-hosted/THIRD-PARTY-NOTICES.txt"] == nil) {
-		return nil, nil, errors.New("Hosted archive entry or notices are missing.")
-	}
-	if len(hashes) != len(required)+len(skillPaths)+len(hostedPaths)+optional {
-		return nil, nil, errors.New("Unexpected installed file digest inventory.")
-	}
-	skillsByName := make(map[string][]string)
-	for _, path := range skillPaths {
-		name, file, ok := strings.Cut(strings.TrimPrefix(path, "skills/"), "/")
-		if !ok || !skills.ValidOwnedName(name) || !validOwnedFile(file) {
-			return nil, nil, errors.New("Unexpected native archive path.")
-		}
-		skillsByName[name] = append(skillsByName[name], path)
-	}
-	if len(skillsByName) > 16 {
-		return nil, nil, errors.New("A release carries too many agent skills.")
-	}
-	for _, name := range slices.Sorted(maps.Keys(skillsByName)) {
-		if len(skillsByName[name]) > 64 || hashes["skills/"+name+"/SKILL.md"] == nil {
-			return nil, nil, errors.New("Each bundled agent skill needs a SKILL.md and at most 64 files.")
-		}
-		for _, path := range skillsByName[name] {
-			if extensionReceiptParentIsFile(hashes, path) {
-				return nil, nil, errors.New("A bundled skill path is both a file and a directory.")
-			}
-		}
-	}
-
 	tree := map[string]map[string]bool{"": {nativeReceiptName: true}}
 	digests := make(map[string]string, len(hashes))
-	paths := append(required, skillPaths...)
-	paths = append(paths, hostedPaths...)
-	if optional != 0 {
-		paths = append(paths, extensionUsesFile)
-	}
 	for _, path := range paths {
 		digest := extensionReceiptText(hashes[path])
 		if !nativeInstallDigest(digest) {
@@ -451,11 +397,76 @@ func extensionInventory(hashes map[string]jsontext.Value, product, binary string
 	return tree, digests, nil
 }
 
-func extensionReceiptParentIsFile(hashes map[string]jsontext.Value, path string) bool {
+// extensionInventoryPaths validates the retained file inventory in native
+// metadata order. Both archive and receipt validation use these same paths.
+func extensionInventoryPaths(paths map[string]bool, product, binary string) ([]string, error) {
+	required := extensionRequiredFiles(binary)
+	var skillPaths, hostedPaths []string
+	optional := 0
+	if paths[extensionUsesFile] {
+		optional = 1
+	}
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		switch {
+		case strings.HasPrefix(path, "skills/"):
+			skillPaths = append(skillPaths, path)
+		case product == "colab" && strings.HasPrefix(path, "dist-hosted/") && path != "dist-hosted/":
+			hostedPaths = append(hostedPaths, path)
+		}
+	}
+	for _, path := range hostedPaths {
+		if !validHostedReceiptPath(path) {
+			return nil, errors.New("Unexpected hosted archive path.")
+		}
+		if extensionParentIsFile(paths, path) {
+			return nil, errors.New("Conflicting hosted archive paths.")
+		}
+	}
+	if len(hostedPaths) > 0 && (!paths["dist-hosted/index.html"] || !paths["dist-hosted/THIRD-PARTY-NOTICES.txt"]) {
+		return nil, errors.New("Hosted archive entry or notices are missing.")
+	}
+	if len(paths) != len(required)+len(skillPaths)+len(hostedPaths)+optional {
+		return nil, errors.New("Unexpected installed file digest inventory.")
+	}
+	skillsByName := make(map[string][]string)
+	for _, path := range skillPaths {
+		name, file, ok := strings.Cut(strings.TrimPrefix(path, "skills/"), "/")
+		if !ok || !skills.ValidOwnedName(name) || !validOwnedFile(file) {
+			return nil, errors.New("Unexpected native archive path.")
+		}
+		skillsByName[name] = append(skillsByName[name], path)
+	}
+	if len(skillsByName) > 16 {
+		return nil, errors.New("A release carries too many agent skills.")
+	}
+	for _, name := range slices.Sorted(maps.Keys(skillsByName)) {
+		if len(skillsByName[name]) > 64 || !paths["skills/"+name+"/SKILL.md"] {
+			return nil, errors.New("Each bundled agent skill needs a SKILL.md and at most 64 files.")
+		}
+		for _, path := range skillsByName[name] {
+			if extensionParentIsFile(paths, path) {
+				return nil, errors.New("A bundled skill path is both a file and a directory.")
+			}
+		}
+	}
+
+	ordered := append(required, skillPaths...)
+	ordered = append(ordered, hostedPaths...)
+	if optional != 0 {
+		ordered = append(ordered, extensionUsesFile)
+	}
+	return ordered, nil
+}
+
+func extensionRequiredFiles(binary string) []string {
+	return []string{binary, "LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt"}
+}
+
+func extensionParentIsFile(paths map[string]bool, path string) bool {
 	root := strings.IndexByte(path, '/')
 	for index := strings.LastIndexByte(path, '/'); index > root; index = strings.LastIndexByte(path, '/') {
 		path = path[:index]
-		if hashes[path] != nil {
+		if paths[path] {
 			return true
 		}
 	}

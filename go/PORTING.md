@@ -1802,7 +1802,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   no repair authority. Detailed Actions provenance validation remains part of
   the PR receipt work under CLI-48.
 - [ ] `CLI-41` Compose consented `extension install`, `upgrade`, `rm` and hook management.
-  Handoff. Extension inventory and command execution are wired. Port consented install, refresh, removal and hooks through the owned extension adapter.
+  Extension inventory, command execution and hook consent are wired. Local
+  archive validation maps native `native_install/artifact.rs::acquire_product`
+  and `decode` to `verifyLocalExtensionArchive`, sharing the bounded tar reader
+  with Core acquisition and the file inventory with extension receipts.
+  `TestLocalExtensionArchiveMatchesNativeValidation` compares admitted Colab
+  bytes and refusal diagnostics with native on a private prefix. The trial
+  refuses `extension install` (including local repair and skills arguments)
+  before acquisition with `NATIVE_INSTALL_TRIAL_REFUSED`.
+  `TestTrialUpgradePreservesEveryPrivateInstallEntry` pins the unchanged tree.
+  Next is fresh local publication after consent and review of the writer
+  scope. Replacement, repair, network installation, upgrade and removal
+  remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

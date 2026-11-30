@@ -151,6 +151,9 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 
 	if flavor.Trial {
+		if len(invocation.path) == 2 && invocation.path[0] == "extension" && invocation.path[1] == "install" {
+			return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1), invocation.json)
+		}
 		switch invocation.path[0] {
 		case "__native-refresh-integrations", "__native-refresh-skills", "__native-upgrade-extensions":
 			return publish(stdout, stderr, bindingFailure("NATIVE_UPGRADE_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1), invocation.json)

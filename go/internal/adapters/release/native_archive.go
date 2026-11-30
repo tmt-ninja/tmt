@@ -263,63 +263,83 @@ func decodeNativeCLIArchive(metadata NativeUpgradeMetadata, compressed []byte) (
 	if err != nil {
 		return nil, err
 	}
-	gzipReader, err := gzip.NewReader(bytes.NewReader(compressed))
-	if err != nil {
-		return nil, err
-	}
-	expanded, err := io.ReadAll(io.LimitReader(gzipReader, nativeExpandedLimit+1))
-	if err := errors.Join(err, gzipReader.Close()); err != nil {
-		return nil, err
-	}
-	if len(expanded) > nativeExpandedLimit {
-		return nil, errors.New("Native archive expansion exceeds its bound.")
-	}
 	root, ok := strings.CutSuffix(metadata.ArchiveName, ".tar.gz")
 	if !ok || root == "" {
 		return nil, errors.New("Invalid native archive filename.")
 	}
-	reader := tar.NewReader(bytes.NewReader(expanded))
 	files := make(map[string][]byte, len(assets))
 	sawRoot := false
+	err = WalkNativeArchive(compressed, func(header *tar.Header, reader io.Reader) error {
+		if header.Typeflag == tar.TypeDir && header.Name == root+"/" {
+			if sawRoot {
+				return errors.New("Duplicate native archive directory.")
+			}
+			if header.Mode&07000 != 0 || header.Size != 0 {
+				return errors.New("Native archive directory metadata is invalid.")
+			}
+			sawRoot = true
+			return nil
+		}
+		name, ok := strings.CutPrefix(header.Name, root+"/")
+		if !ok || !slices.Contains(assets, name) {
+			return errors.New("Unexpected native archive path.")
+		}
+		if header.Typeflag != tar.TypeReg || header.Mode&07000 != 0 || header.Size <= 0 ||
+			(name == "tmt" || name == "tmt-driver-herdr") && header.Mode&0111 == 0 {
+			return errors.New("Native archive requires nonempty regular files with safe permissions.")
+		}
+		if _, ok := files[name]; ok {
+			return errors.New("Duplicate native archive file.")
+		}
+		body, err := io.ReadAll(reader)
+		if err != nil {
+			return err
+		}
+		files[name] = body
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(files) != len(assets) {
+		return nil, errors.New("Native archive is missing required files.")
+	}
+	return files, nil
+}
+
+// WalkNativeArchive visits bounded tar entries in order. The callback owns
+// product inventory, path and permission validation. The reader is valid only
+// during that entry's visit.
+func WalkNativeArchive(compressed []byte, visit func(*tar.Header, io.Reader) error) error {
+	if len(compressed) > nativeArchiveLimit {
+		return errors.New("Native archive exceeds its bound.")
+	}
+	gzipReader, err := gzip.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		return err
+	}
+	expanded, err := io.ReadAll(io.LimitReader(gzipReader, nativeExpandedLimit+1))
+	if err := errors.Join(err, gzipReader.Close()); err != nil {
+		return err
+	}
+	if len(expanded) > nativeExpandedLimit {
+		return errors.New("Native archive expansion exceeds its bound.")
+	}
+	reader := tar.NewReader(bytes.NewReader(expanded))
 	for count := 0; ; count++ {
 		header, err := reader.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if count == nativeEntryLimit {
-			return nil, errors.New("Native archive has too many entries.")
+			return errors.New("Native archive has too many entries.")
 		}
-		if header.Typeflag == tar.TypeDir && header.Name == root+"/" {
-			if sawRoot {
-				return nil, errors.New("Duplicate native archive directory.")
-			}
-			if header.Mode&07000 != 0 || header.Size != 0 {
-				return nil, errors.New("Native archive directory metadata is invalid.")
-			}
-			sawRoot = true
-			continue
-		}
-		name, ok := strings.CutPrefix(header.Name, root+"/")
-		if !ok || !slices.Contains(assets, name) {
-			return nil, errors.New("Unexpected native archive path.")
-		}
-		if header.Typeflag != tar.TypeReg || header.Mode&07000 != 0 || header.Size <= 0 ||
-			(name == "tmt" || name == "tmt-driver-herdr") && header.Mode&0111 == 0 {
-			return nil, errors.New("Native archive requires nonempty regular files with safe permissions.")
-		}
-		if _, ok := files[name]; ok {
-			return nil, errors.New("Duplicate native archive file.")
-		}
-		files[name], err = io.ReadAll(reader)
-		if err != nil {
-			return nil, err
+		if err := visit(header, reader); err != nil {
+			return err
 		}
 	}
-	if len(files) != len(assets) {
-		return nil, errors.New("Native archive is missing required files.")
-	}
-	return files, nil
+	return nil
 }
