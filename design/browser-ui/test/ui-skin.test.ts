@@ -40,7 +40,9 @@ it('ships utilities that read only foundation roles for colour and radius', () =
     if (/color|background|border|outline|fill|stroke|shadow/.test(property!))
       expect(value, declaration).not.toMatch(literalColour);
     if (property === 'border-radius')
-      expect(value, declaration).toMatch(/^var\(--tmt-foundation-radius(?:-s|-l|-pill)?\)$/);
+      expect(value, declaration).toMatch(
+        /^var\(--tmt-foundation-radius-(?:card|field|menu|pill|badge)\)$/,
+      );
   }
   expect(utilities).not.toMatch(shadcnTheme);
 });

@@ -120,7 +120,7 @@
 /* The selected row is a tint inside a full rounded frame in the selection tone. The frame is the
    row's outline, which follows its radius, not borders on its cells. */
 .tmt-ui-table tr[data-selected] {
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   outline: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-selection-edge);
   outline-offset: calc(var(--tmt-ui-rule-width) * -1);
   background: var(--tmt-ui-surface-selection);

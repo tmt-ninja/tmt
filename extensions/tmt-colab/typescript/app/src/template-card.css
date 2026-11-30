@@ -4,8 +4,8 @@
   min-width: 0;
   overflow: hidden;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
-  background: var(--tmt-ui-surface-paper);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
 }
 .template-card .template-thumb {
   height: 92px;
@@ -49,7 +49,7 @@
 .template-thumb > span,
 .template-thumb-grid > span {
   display: block;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-rule);
 }
 .template-thumb-title {
@@ -134,7 +134,7 @@
 }
 .template-toast-message {
   padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-color-text);
   color: var(--tmt-ui-surface-paper);
   box-shadow: var(--tmt-ui-shadow-overlay);

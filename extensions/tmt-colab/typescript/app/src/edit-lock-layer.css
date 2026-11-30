@@ -11,7 +11,7 @@
   box-sizing: border-box;
   padding: 4px 9px;
   border: 1px solid var(--tmt-ui-color-edge);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-text);
   font: 500 12px/18px var(--tmt-ui-font-body);

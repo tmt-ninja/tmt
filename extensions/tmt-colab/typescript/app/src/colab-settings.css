@@ -30,7 +30,7 @@
   padding: 22px;
   background: var(--tmt-ui-surface-sheet);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .colab-settings-card-heading {
   display: flex;
@@ -55,7 +55,7 @@
   gap: 5px;
   padding: 4px 7px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   color: var(--tmt-ui-color-secondary);
   font-size: 10px;
 }
@@ -101,7 +101,7 @@
   height: 38px;
   background: var(--tmt-ui-surface-paper);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   color: var(--tmt-ui-color-accent);
 }
 .colab-settings-icon svg {
@@ -112,7 +112,7 @@
   margin: 0;
   min-width: 0;
   padding: 7px 9px;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-paper);
   font-size: 11px;
   overflow-wrap: anywhere;

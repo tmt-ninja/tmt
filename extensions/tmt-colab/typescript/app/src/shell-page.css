@@ -70,7 +70,7 @@
   margin: 0;
   padding: 18px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-paper);
   color: inherit;
   font: inherit;

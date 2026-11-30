@@ -71,7 +71,7 @@ that changes these stylesheets reports their raw sizes. Consumers embed checked 
 Cargo and installed products never run the generator. Select light/system-dark
 on the document or scope `data-theme="light"`/`data-theme="dark"` on an island.
 A dark island on a light page needs dark foregrounds as well as dark surfaces.
-Every shared component is opaque and takes the radius scale (`radius-s`, `radius`, `radius-l`, `radius-pill`); only a floating layer (dialog, drawer, menu, popover, tooltip, autocomplete list, notification) takes the one overlay shadow, and resting surfaces stay shadow-free; the product-owned annotation badge/pill exceptions are defined in [browser style](../gui-style.md#popover-composer). Semantic marks retain words.
+Every shared component is opaque and takes the radius scale (`radius-field`, `radius-card`, `radius-menu`, `radius-pill`); only a floating layer (dialog, drawer, menu, popover, tooltip, autocomplete list, notification) takes the one overlay shadow, and resting surfaces stay shadow-free; the product-owned annotation badge/pill exceptions are defined in [browser style](../gui-style.md#popover-composer). Semantic marks retain words.
 Links, essential edges, selection indicators and keyboard focus are separate.
 Action, chip/add/popup, outer toggle, command/copy and icon tooltip frames use
 `--tmt-ui-surface-rule`. Fields and select triggers, and controls drawn by their
@@ -82,12 +82,11 @@ retain their stronger roles.
 
 ### Palette and the ref tier
 
-Palette B is the default throughout the GUI. `tokens.json` holds the selected semantic colour,
+The warm surface and ink accent palette is the browser default. `tokens.json` holds the selected semantic colour,
 surface and shadow roles; `browser.ref` holds the primitive values projected as `--tmt-ui-ref-*`.
 Chart series and seat colours remain data colours. UI islands inherit semantic roles, with standalone
-theme fallbacks. The radius roles use the selected 2/4 scale; local previews can override them without
-changing the host. `radius-pill` remains for avatars, radios and status dots. The gallery's Theme B
-section (`?frame=theme-b`) shows the theme and radius choices. The TUI maintains its own palette.
+theme fallbacks. The field, card and menu radii are 10, 14 and 18 px; local previews can override them without
+changing the host. `radius-pill` remains for avatars, radios and status dots. The gallery theme section (`?frame=theme-b`) compares the theme and radius choices. The TUI maintains its own palette.
 
 Shadows form one elevation scale, `browser.shadow.elevation-0` to `elevation-3`; `overlay` is level 2.
 The `ui` set reads them as `shadow-elevation-1` (Card), `shadow-overlay` (Popover, menus, Select,

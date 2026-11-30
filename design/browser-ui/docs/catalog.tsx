@@ -199,7 +199,7 @@ const baseComponents: ComponentDoc[] = [
     ],
     dos: [
       ['do', 'Pair a state with its mark: ✕ Blocked, ◆ Waiting.'],
-      ['dont', 'Fill a badge with the accent red; red fills belong to the primary action.'],
+      ['dont', 'Fill a badge like a primary action; status marks and words carry its meaning.'],
     ],
   },
   {

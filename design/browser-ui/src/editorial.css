@@ -78,7 +78,7 @@
   /* Code wraps rather than scrolling sideways, so a phone never pans a block. */
   & code {
     padding: 0.1em 0.35em;
-    border-radius: var(--tmt-ui-radius-s);
+    border-radius: var(--tmt-ui-radius-field);
     background: var(--tmt-ui-surface-code);
     font: 0.9em var(--tmt-ui-font-mono);
     /* A wrapped run keeps its padding on every line, so no text touches the fill's edge. */
@@ -86,7 +86,7 @@
   }
   & pre {
     padding: var(--tmt-ui-space-m) var(--tmt-ui-space-l);
-    border-radius: var(--tmt-ui-radius);
+    border-radius: var(--tmt-ui-radius-card);
     background: var(--tmt-ui-surface-code);
     font: var(--tmt-ui-type-code-size) / var(--tmt-ui-type-code-line-height) var(--tmt-ui-font-mono);
     white-space: pre-wrap;

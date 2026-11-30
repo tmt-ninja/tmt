@@ -11040,7 +11040,6 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	const frame = document.createElement("div");
 	frame.id = "remote-context";
 	frame.className = `tmt-page remote-context ${browserUiClasses.tabs}`;
-	frame.dataset.variant = "flat";
 	frame.dataset.shellContentColumn = "padded";
 	const needsYou = document.createElement("p");
 	needsYou.id = "remote-needs-you";
@@ -11914,7 +11913,18 @@ function tmtSettingsPage(shell, source = settingsSource) {
 				current: item.id === section
 			})) }]
 		});
-		main.replaceChildren(...settings ? settingsSection(section, settings, links) : [pageLoading()]);
+		const sections = document.createElement("nav");
+		sections.className = "tmt-ui-tab-list tmt-settings-sections";
+		sections.setAttribute("aria-label", "TMT settings");
+		for (const item of SECTIONS) {
+			const link = document.createElement("a");
+			link.className = "tmt-ui-tab";
+			link.href = href(item.id);
+			link.textContent = item.label;
+			if (item.id === section) link.setAttribute("aria-current", "page");
+			sections.append(link);
+		}
+		main.replaceChildren(sections, ...settings ? settingsSection(section, settings, links) : [pageLoading()]);
 	};
 	window.addEventListener("hashchange", paint, { signal: shell.signal });
 	shell.described((answer) => {

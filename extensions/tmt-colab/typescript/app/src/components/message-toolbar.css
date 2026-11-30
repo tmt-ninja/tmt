@@ -21,7 +21,7 @@
   --tmt-ui-header-icon-size: 16px;
 }
 .message-toolbar-tools .tmt-ui-icon-action-control {
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   color: var(--tmt-ui-color-secondary);
 }
 /* The agent list's trigger is a pill, not the listbox's full-width block. */
@@ -81,14 +81,14 @@
 .tmt-listbox-input-list {
   padding: 4px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
   box-shadow: var(--tmt-ui-shadow-overlay);
 }
 .tmt-listbox-input-list .tmt-listbox-option {
   padding: 6px 8px;
   border: 0;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: transparent;
 }
 .tmt-listbox-input-list .tmt-listbox-option:hover,
@@ -144,5 +144,5 @@
 .tmt-listbox-input-list .tmt-listbox-option:has(.recipient-creator) {
   margin-top: 4px;
   border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: 0 0 var(--tmt-ui-radius) var(--tmt-ui-radius);
+  border-radius: 0 0 var(--tmt-ui-radius-card) var(--tmt-ui-radius-card);
 }

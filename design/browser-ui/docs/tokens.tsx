@@ -173,15 +173,15 @@ export const tokenPages: { slug: string; title: string; lead: string; render(): 
   {
     slug: 'radius',
     title: 'Radius',
-    lead: 'One knob. Controls, fields and tags take it; cards and surfaces take one step more. Try the switch in the top bar.',
+    lead: 'Fields, cards, menus, badges and pills each use their own radius.',
     render: () => (
       <ul className="docs-radii">
         {[
-          ['radius-s', 'Small controls'],
-          ['radius', 'Controls, fields, tags'],
-          ['radius-badge', 'Counts'],
-          ['radius-l', 'Cards and surfaces'],
-          ['radius-pill', 'Avatars and status dots'],
+          ['radius-field', 'Fields and controls'],
+          ['radius-card', 'Cards and surfaces'],
+          ['radius-menu', 'Menus and popovers'],
+          ['radius-badge', 'Small badges and counts'],
+          ['radius-pill', 'Pills, avatars and status dots'],
         ].map(([role, use]) => (
           <li key={role}>
             <span className="docs-radius-box" style={{ borderRadius: `var(--tmt-ui-${role})` }} />

@@ -47,8 +47,11 @@ code {
 }
 .docs-segment {
   display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--tmt-ui-surface-command);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   overflow: hidden;
 }
 .docs-segment > :is(button, a),
@@ -60,8 +63,8 @@ code {
   font: var(--tmt-ui-ref-size-2) var(--tmt-ui-font-body);
   cursor: pointer;
 }
-.docs-segment > :is(button, a) + :is(button, a) {
-  border-left: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+.docs-segment > :is(button, a) {
+  border-radius: var(--tmt-ui-radius-field);
 }
 /* The design-system switcher (#5821): one segment per system, the current one selected. */
 .docs-systems > a {
@@ -69,8 +72,8 @@ code {
   white-space: nowrap;
 }
 .docs-segment > :is(button[aria-pressed='true'], a[aria-current='page']) {
-  background: var(--tmt-ui-surface-selection);
-  color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-color-accent-fill);
+  color: var(--tmt-ui-color-on-accent);
 }
 .docs-menu-button {
   display: none;
@@ -116,7 +119,7 @@ code {
 }
 .docs-nav a {
   padding: var(--tmt-ui-ref-space-1) var(--tmt-ui-ref-space-2);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-ref-size-3);
   text-decoration: none;
@@ -180,7 +183,7 @@ code {
 }
 .docs-article :not(pre) > code {
   padding: 0.1em 0.35em;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-code);
 }
 .docs-muted {
@@ -194,7 +197,7 @@ code {
   justify-content: center;
   padding: var(--tmt-ui-ref-space-6);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-surface-sheet);
 }
 .docs-canvas-hero {
@@ -251,7 +254,7 @@ code {
   display: flex;
   flex-direction: column;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-surface-code);
 }
 .docs-snippet pre {
@@ -267,7 +270,7 @@ code {
   margin: var(--tmt-ui-ref-space-2) var(--tmt-ui-ref-space-2) 0;
   padding: 2px var(--tmt-ui-ref-space-2);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-secondary);
   font: var(--tmt-ui-ref-size-2) var(--tmt-ui-font-body);
@@ -282,7 +285,7 @@ code {
   padding: var(--tmt-ui-ref-space-4);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-top: 2px solid var(--tmt-ui-color-working);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
 }
 .docs-do[data-kind='dont'] {
   border-top-color: var(--tmt-ui-color-blocked);
@@ -329,7 +332,7 @@ code {
   gap: var(--tmt-ui-ref-space-1);
   padding: var(--tmt-ui-ref-space-4);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   text-decoration: none;
 }
 .docs-card:hover {
@@ -375,7 +378,7 @@ code {
   width: 32px;
   height: 32px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .docs-article .docs-swatch code {
   padding: 0;
@@ -448,7 +451,7 @@ code {
 .docs-command {
   width: min(100%, 420px);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   overflow: hidden;
 }
 .docs-sheet-body {
@@ -540,7 +543,7 @@ code {
   left: 0;
   width: 24px;
   height: 20px;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-color-text);
   transition-property: left;
 }

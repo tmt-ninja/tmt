@@ -323,7 +323,7 @@
   font-size: 11px;
   line-height: 16px;
   background: var(--tmt-ui-surface-field);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 
 .home .page-list-search-field.rich-input-field::before {
@@ -600,7 +600,7 @@
   min-height: var(--tmt-ui-control-size-l);
   padding-inline: var(--tmt-ui-space-xs);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
 }
 .page-list-search-box > .tmt-listbox {
@@ -661,7 +661,7 @@
   :is(.page-list-filter-menu, .page-list-sort) .tmt-ui-icon-action-control[data-variant='text'] {
     border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
     background: var(--tmt-ui-surface-sheet);
-    border-radius: var(--tmt-ui-radius);
+    border-radius: var(--tmt-ui-radius-card);
     width: var(--tmt-ui-control-size-l);
     min-height: var(--tmt-ui-control-size-l);
     padding: 0;
@@ -685,7 +685,22 @@
   height: var(--tmt-ui-control-size-l);
   min-height: var(--tmt-ui-control-size-l);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
+}
+
+:is(.page-list-filter-menu, .page-list-sort)
+  > .tmt-ui-menu
+  :is(.tmt-ui-menu-trigger, .tmt-ui-icon-action-control[data-variant='text']) {
+  background: var(--tmt-ui-surface-command);
+  border-radius: var(--tmt-ui-radius-field);
+}
+:is(.page-list-filter-menu, .page-list-sort)
+  > .tmt-ui-menu
+  :is(.tmt-ui-menu-trigger, .tmt-ui-icon-action-control[data-variant='text']):is(
+    :hover,
+    :focus-visible
+  ) {
+  border-color: var(--tmt-ui-color-edge);
 }
 
 /* The stage strip and its actions share one row; only tabs yield space on narrow screens. */
@@ -721,6 +736,15 @@
 .page-list-search-box > .tmt-rich-input {
   flex: 1;
   min-width: 0;
+  background: var(--tmt-ui-surface-command);
+  border-color: var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-field);
+}
+.page-list-search-box > .tmt-rich-input:hover {
+  border-color: var(--tmt-ui-color-edge);
+}
+.page-list-search-box > .tmt-rich-input:focus-within {
+  border-color: var(--tmt-ui-color-focus);
 }
 /* The sentinel stays measurable so the list can load its next visible rows. */
 .page-list-end {

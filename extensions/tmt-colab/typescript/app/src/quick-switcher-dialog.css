@@ -92,7 +92,7 @@
   gap: var(--tmt-ui-space-m);
   padding: var(--tmt-ui-space-l) var(--tmt-ui-space-m);
   border: 1px solid transparent;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .quick-switcher-dialog .tmt-listbox-results-list .tmt-listbox-option[data-active='true'] {
   border-color: var(--tmt-ui-color-accent);
@@ -125,7 +125,7 @@
 .quick-switcher-dialog .quick-switcher-waiting {
   flex: none;
   padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-waiting-soft);
   color: var(--tmt-ui-color-waiting);
 }
@@ -149,7 +149,7 @@
 .quick-switcher-dialog kbd {
   padding: 1px 4px;
   border: 1px solid var(--c-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   font-size: 10px;
 }
 @media (max-width: 480px) {

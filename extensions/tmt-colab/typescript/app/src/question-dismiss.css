@@ -10,7 +10,7 @@
   gap: 12px;
   max-width: calc(100vw - 32px);
   padding: 6px 12px;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   border: 1px solid var(--tmt-ui-surface-rule);
   background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-text);

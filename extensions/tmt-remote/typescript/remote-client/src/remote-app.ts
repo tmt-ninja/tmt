@@ -100,7 +100,6 @@ export async function remoteApp(
   const frame = document.createElement('div');
   frame.id = 'remote-context';
   frame.className = `tmt-page remote-context ${c.tabs}`;
-  frame.dataset.variant = 'flat';
   frame.dataset.shellContentColumn = 'padded';
   const needsYou = document.createElement('p');
   needsYou.id = 'remote-needs-you';

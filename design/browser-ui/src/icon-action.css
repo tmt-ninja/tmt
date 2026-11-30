@@ -92,7 +92,7 @@
   margin: 0;
   padding: var(--tmt-ui-toggle-gap) 0 0;
   border: 0;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-field);
   background: transparent;
   color: var(--tmt-ui-color-text);
   box-shadow: none;
@@ -124,7 +124,7 @@
   overflow-wrap: anywhere;
   padding: var(--tmt-ui-host-field-padding);
   border: var(--tmt-ui-action-border-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-sheet);
   box-shadow: none;
 }
@@ -139,7 +139,7 @@
   box-sizing: border-box;
   padding: 1px 6px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   color: var(--tmt-ui-color-secondary);
   font: 500 11px/1.4 var(--tmt-ui-font-body);
   white-space: nowrap;

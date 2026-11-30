@@ -20,7 +20,7 @@
 }
 .templates-gone {
   padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-waiting-soft);
   color: var(--tmt-ui-color-text);
 }

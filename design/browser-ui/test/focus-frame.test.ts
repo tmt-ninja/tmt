@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 /**
  * One focus frame (#3998): a control with its own border shows focus by recolouring that border
  * and draws no outline; a borderless control draws one inset outline. No focus outline ever sits
- * outside the box with a gap.
+ * outside the box with a gap except the filled primary, whose ink edge would disappear.
  */
 function rules(css: string): { selector: string; body: string }[] {
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -32,6 +32,12 @@ export function focusProblems(css: string): string[] {
   for (const { selector, body } of all) {
     if (!selector.includes(':focus-visible')) continue;
     const offset = value(body, 'outline-offset');
+    if (
+      selector === ".tmt-ui-action[data-variant='primary']:focus-visible" &&
+      offset === '2px' &&
+      value(body, 'outline') === '2px solid var(--tmt-ui-color-focus)'
+    )
+      continue;
     if (offset && !inset(offset))
       problems.push(`${selector}: outline-offset ${offset} sits outside the box`);
     const outline = value(body, 'outline');
@@ -82,6 +88,13 @@ it('gives each React control one focus frame: its border ring, or one inset outl
   const directory = new URL('../src/ui/', import.meta.url);
   for (const name of readdirSync(directory).filter((file) => file.endsWith('.tsx'))) {
     const source = readFileSync(new URL(name, directory), 'utf8');
+    if (name === 'button.tsx') {
+      const primary = source.match(/['"]tmt:bg-primary [^'"]+['"]/)?.[0];
+      expect(primary).toContain('focus-visible:outline-2');
+      expect(primary).toContain('focus-visible:outline-offset-2');
+      expect(primary).not.toContain('focus-visible:border-ring');
+      continue;
+    }
     const outline = /focus-visible:outline-solid/.test(source);
     expect(outline && /focus-visible:border-ring/.test(source), name).toBe(false);
     if (outline) expect(source, name).toMatch(/focus-visible:-outline-offset-/);

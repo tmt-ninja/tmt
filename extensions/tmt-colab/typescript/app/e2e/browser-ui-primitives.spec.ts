@@ -177,7 +177,7 @@ for (const width of [320, 390, 1440])
       );
       await expect(button).toHaveCSS('color', rgb(tokens.browser.color['on-accent'][theme]));
       await expect(button).toHaveCSS('font-size', tokens.browser.metric['command-size']);
-      await expect(button).toHaveCSS('border-radius', tokens.browser.metric.radius);
+      await expect(button).toHaveCSS('border-radius', tokens.browser.metric['radius-field']);
       await expect(button).toHaveCSS('box-shadow', 'none');
       await page.keyboard.press('Tab');
       await button.focus();
@@ -199,12 +199,12 @@ for (const width of [320, 390, 1440])
       );
       const alert = scope.getByRole('alert').filter({ hasText: 'Ready information' });
       await expect(alert).toHaveCSS('background-color', rgb(tokens.browser.surface.sheet[theme]));
-      await expect(alert).toHaveCSS('border-radius', tokens.browser.metric.radius);
+      await expect(alert).toHaveCSS('border-radius', tokens.browser.metric['radius-card']);
       const tab = page.getByRole('tab', { name: 'First', exact: true });
       await tab.focus();
       await expect(tab).toHaveCSS('border-top-color', rgb(tokens.browser.color.focus[theme]));
       await expect(tab).toHaveCSS('outline-style', 'none');
-      await expect(tab).toHaveCSS('border-radius', tokens.browser.metric.radius);
+      await expect(tab).toHaveCSS('border-radius', tokens.browser.metric['radius-field']);
       await expect(page.getByRole('tab', { name: 'Second', exact: true })).toHaveCSS(
         'background-color',
         'rgba(0, 0, 0, 0)',

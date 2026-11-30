@@ -61,7 +61,6 @@ export function ColabSettings({
         label={t.title}
         tabs={tabs}
         selected={tab}
-        variant="flush"
         onSelect={(id) => setTab(id === 'templates' ? 'templates' : 'general')}
       >
         {(current) =>

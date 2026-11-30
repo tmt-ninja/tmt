@@ -10,7 +10,8 @@ import { gzipSync } from 'node:zlib';
  * elevation scale, component motion, the text-action and accent-fill roles, the floating dock and
  * the chip height, 23,006 -> 27,134. Switching to B as the default deletes the current palette's
  * blocks and lowers this; pending GUI approval with the Linux CI measurement on its PR. */
-const approvedGzipBytes = 27_134;
+// #7026: semantic radii and ink controls, 27,134 to 27,241 gzip bytes.
+const approvedGzipBytes = 27_241;
 /** #5794: the editorial layer is its own entry, loaded only by prose surfaces, so it has its own cap.
  * #5821: prose tables scroll under the compact width, 951 -> 999 bytes. Pending GUI approval with the
  * Linux CI measurement on its PR; no headroom. */
@@ -18,7 +19,8 @@ const approvedEditorialGzipBytes = 999;
 /** Work home loads its own CSS. #6619's section state marks plus #6613's drag handle, Next line
  * and rank badge, shared with the #6624 display tags, and #6997's continuous progress bar (which
  * replaced #6619's and #6953's segments) measure at most 1,620 gzip bytes on macOS. */
-const approvedWorkGzipBytes = 1_620;
+// #7026: semantic radii, 1,620 to 1,623 gzip bytes.
+const approvedWorkGzipBytes = 1_623;
 
 const gzipped = (name: string) =>
   gzipSync(readFileSync(new URL(`../generated/${name}.css`, import.meta.url)), { level: 9 }).length;

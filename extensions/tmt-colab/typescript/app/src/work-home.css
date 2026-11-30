@@ -107,7 +107,8 @@
   gap: var(--tmt-ui-space-xs);
   padding: var(--tmt-ui-space-m);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-secondary);
   font-size: 13px;
 }
@@ -141,7 +142,7 @@
 .work-home-view {
   display: inline-flex;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
 }
 .work-home-view button {
   padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
@@ -170,7 +171,8 @@
   min-width: 0;
   padding: 20px 22px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
 }
 .work-home-card-head {
   display: flex;
@@ -196,7 +198,7 @@
 .work-home-periods button {
   padding: 4px 10px;
   border: var(--tmt-ui-rule-width) solid transparent;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: none;
   color: var(--tmt-ui-color-secondary);
   font: 12.5px var(--tmt-ui-font-body);
@@ -231,7 +233,7 @@
 .work-home-more {
   padding: 2px 6px;
   border: var(--tmt-ui-rule-width) solid transparent;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: none;
   color: var(--tmt-ui-color-secondary);
   font: 12.5px var(--tmt-ui-font-body);
@@ -299,7 +301,7 @@
   width: 14px;
   height: 14px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-secondary);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
 }
 .work-home-todo-number {
   grid-area: number;
@@ -654,7 +656,7 @@
 }
 .work-order-actions button {
   border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-paper);
   color: var(--tmt-ui-color-text);
   font: inherit;
@@ -766,7 +768,7 @@
   min-width: 9rem;
   padding: 4px;
   border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-paper);
   box-shadow: var(--tmt-ui-shadow-overlay);
 }

@@ -15,8 +15,8 @@ named below; explicitly labelled design targets remain unshipped.
 ## Principles
 
 1. **Rounded and layered.** Controls and surfaces take the radius scale of the
-   tokens: `radius-s` for chips and keycaps, `radius` for controls and rows'
-   fills, `radius-l` for cards and overlays, `radius-pill` for pills and counts.
+   tokens: `radius-badge` for tiny chips and keycaps, `radius-field` for controls,
+   `radius-card` for cards, `radius-menu` for floating surfaces, and `radius-pill` for pills.
    Surfaces are opaque charcoal (or light) steps with thin rules. Only an overlay
    (menu, dialog, drawer, tooltip) takes the one overlay shadow; cards and rows
    stay shadow-free. A filled or framed box with no radius is a leftover unless it
@@ -58,9 +58,9 @@ Tokens come in three tiers. **ref** is the primitive tier (the spec page calls i
 values such as `ink-950`, `red-500`, the `radius` knob and the `size-1`…`size-9` type steps, projected
 as `--tmt-ui-ref-*` and read only by roles. **Semantic roles** (`--tmt-ui-color-*`,
 `--tmt-ui-surface-*`, the metrics) are what components read. **Component tokens** (`--tmt-foundation-*`
-in the ui layer) alias the semantic roles. Palette B (red, black, white and grey, #5821) maps the
-semantic roles onto refs throughout the GUI. Its accent red marks only
-focus, the selected tab and the primary action, never a state: blocked is a darker red with its ✕.
+in the ui layer) alias the semantic roles. Warm neutrals distinguish the page and its raised
+surfaces. Ink marks selected tabs, primary actions and progress. Red signals errors and destructive
+actions. Filled controls show keyboard focus with a 2px outline separated by a 2px surface gap.
 
 Use the leaf's [roles and generation](browser-ui/README.md#entries-and-generation)
 and [host metric inputs](browser-ui/README.md#host-metric-inputs); those are the
@@ -339,7 +339,7 @@ reads Search TMT… until one is.
   Enter opens that result. Escape closes suggestions, then the dialog and returns
   focus. Successful navigation focuses the destination title. Editors retain
   their own shortcuts; repeated and composing keys never activate a result.
-- The content-fitting surface is opaque, thin-edged and rounded (`radius-l`), with the
+- The content-fitting surface is opaque, thin-edged and rounded (`radius-menu`), with the
   overlay shadow, using existing focus/selection/scrim tokens. It is modal at every width, with
   safe-area margins, no body scroll lock and contained result scrolling. Close
   and the input remain reachable at compact or short viewport sizes.
@@ -713,10 +713,10 @@ focus. Drop alone never uploads or sends.
 One image is a large preview in a 320 × 200 px frame showing the whole image. Two or
 more images use a two-column 4:3 grid: up to six show in full; larger groups
 show five thumbnails and a `+N` tile, where N is total minus five. The tile opens
-image six. Thumbnails take `radius-s`. A failed image says so once, inside its tile,
+image six. Thumbnails take `radius-field`. A failed image says so once, inside its tile,
 with Try again. Non-images use compact filename/type/size chips with Download.
 
-A modal viewer (`radius-l`) shows one image with Previous/Next (no wrapping), Download and
+A modal viewer (`radius-menu`) shows one image with Previous/Next (no wrapping), Download and
 Close; arrows navigate, Escape closes, and closing restores the opening tile's
 focus. Thumbnails, grids and cards share the message text's left edge without
 an extra inset, in both Chat and anchored threads. Basis: own.

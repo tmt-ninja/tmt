@@ -179,7 +179,7 @@ for (const width of [1440, 390])
       return {
         gap: style.rowGap,
         spaceS: probe('var(--tmt-ui-space-s)'),
-        radius: probe('var(--tmt-ui-radius)'),
+        radius: probe('var(--tmt-ui-radius-card)'),
       };
     });
     expect(tokens.gap).toBe(tokens.spaceS);

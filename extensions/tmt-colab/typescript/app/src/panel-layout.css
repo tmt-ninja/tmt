@@ -45,6 +45,6 @@
     left: var(--tmt-ui-space-m);
     right: var(--tmt-ui-space-m);
     width: auto;
-    border-radius: var(--tmt-ui-radius-l);
+    border-radius: var(--tmt-ui-radius-menu);
   }
 }

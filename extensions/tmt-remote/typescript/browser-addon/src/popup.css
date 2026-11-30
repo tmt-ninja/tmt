@@ -1,7 +1,7 @@
 :root {
-  /* Palette B --tmt-ui-radius and --tmt-ui-radius-badge resolve to browser.ref.radius.
+  /* Palette B --tmt-ui-radius-card and --tmt-ui-radius-badge resolve to browser.ref.radius.
      Keep the approved 2px values static for the isolated add-on's first paint. */
-  --tmt-ui-radius: 2px;
+  --tmt-ui-radius-card: 2px;
   --tmt-ui-radius-badge: 2px;
   color-scheme: light;
   font:
@@ -49,7 +49,7 @@ header p,
 .notice {
   padding: 9px;
   background: #fff0d2;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   font-size: 12px;
 }
 label {
@@ -63,7 +63,7 @@ button {
   font: inherit;
   box-sizing: border-box;
   border: 1px solid #aab9c2;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 select,
 textarea {
@@ -100,7 +100,7 @@ pre {
   padding: 10px;
   background: white;
   border: 1px solid #d5dde2;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   max-height: 140px;
   overflow: auto;
 }

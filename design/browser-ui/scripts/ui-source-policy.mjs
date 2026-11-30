@@ -41,7 +41,10 @@ export function uiCandidates(source) {
       !candidate.includes('--tmt-foundation-')
     )
       throw new Error('Arbitrary UI styling must reference the foundation token namespace');
-    if (candidate.includes('border-radius:') && !candidate.includes('--tmt-foundation-radius'))
+    if (
+      candidate.includes('border-radius:') &&
+      !/--tmt-foundation-radius-(?:field|card|menu|badge|pill)\)/.test(candidate)
+    )
       throw new Error('UI radius must reference a foundation radius token');
     // A radius is a named token (`rounded-control`, `-small`, `-surface`, `-pill`); a shadow is a level
     // of the one elevation scale (#5821): `shadow-elevation-1`, `shadow-overlay` (level 2, floating

@@ -106,7 +106,7 @@ for (const [width, theme] of [
             const style = getComputedStyle(node);
             return [style.borderTopWidth, style.borderRadius, style.boxShadow];
           });
-        expect(geometry).toEqual(['1px', tokens.browser.metric.radius, 'none']);
+        expect(geometry).toEqual(['1px', tokens.browser.metric['radius-badge'], 'none']);
       }
     });
   }

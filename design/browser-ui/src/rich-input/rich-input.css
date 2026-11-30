@@ -5,7 +5,7 @@
   display: grid;
   box-sizing: border-box;
   border: var(--tmt-foundation-rule-width) solid var(--tmt-foundation-input);
-  border-radius: var(--tmt-foundation-radius);
+  border-radius: var(--tmt-foundation-radius-card);
   background: var(--tmt-foundation-background);
   color: var(--tmt-foundation-foreground);
   font: var(--tmt-foundation-command-size) / 1.5 var(--tmt-foundation-font-body);
@@ -137,7 +137,7 @@
   padding: var(--tmt-foundation-spacing-unit);
   overflow: hidden auto;
   border: var(--tmt-foundation-rule-width) solid var(--tmt-foundation-layer-boundary);
-  border-radius: var(--tmt-foundation-radius);
+  border-radius: var(--tmt-foundation-radius-card);
   background: var(--tmt-foundation-popover);
   box-shadow: var(--tmt-foundation-shadow-overlay);
   color: var(--tmt-foundation-popover-foreground);
@@ -148,7 +148,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: calc(var(--tmt-foundation-spacing-unit) * 1.5) var(--tmt-foundation-item-padding);
-  border-radius: var(--tmt-foundation-radius-s);
+  border-radius: var(--tmt-foundation-radius-field);
   cursor: default;
 }
 .tmt-rich-input-list > li[aria-selected='true'] {

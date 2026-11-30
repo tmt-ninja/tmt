@@ -17,14 +17,14 @@ async function gallery(page: Page, width: number) {
 }
 
 for (const width of [1440, 390]) {
-  test(`gallery demos: no one-sided border, no text on a surface edge, one radius (${width}px)`, async ({
+  test(`gallery demos: no one-sided border, no text on a surface edge, semantic radii (${width}px)`, async ({
     page,
   }) => {
     await gallery(page, width);
     expect(await oneSidedBorders(page, '.gallery-main')).toEqual([]);
     expect(await textAtSurfaceEdge(page, '.gallery-main')).toEqual([]);
     const radii = await controlRadii(page, '.gallery-main');
-    expect(radii.token).toBe('2px');
+    expect(radii.roles).toEqual({ field: '10px', card: '14px', badge: '2px' });
     expect(radii.off).toEqual([]);
   });
 }

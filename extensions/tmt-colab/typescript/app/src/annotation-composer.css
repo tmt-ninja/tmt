@@ -2,7 +2,7 @@
    window: one field on the sheet surface with the toolbar inside it, and one helper line under it. */
 .annotation-compose .rich-input-surface[data-accessory] {
   border: var(--tmt-ui-field-border-width) solid var(--tmt-ui-color-edge);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
 }
 .annotation-compose .rich-input-field {
@@ -108,7 +108,7 @@
   min-height: round(up, calc(var(--tmt-ui-caption-size) * 1.5 + 8px), 1px);
   padding-inline: 12px;
   border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
   font-size: var(--tmt-ui-caption-size);

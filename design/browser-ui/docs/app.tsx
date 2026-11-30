@@ -311,7 +311,7 @@ function Principles() {
   const rules: [string, string][] = [
     [
       'Red is rare',
-      'The ninja retains its canonical pale ink on a dark tile. Accent red marks keyboard focus, the selected tab and the one primary action on a surface. Nothing else is red-filled.',
+      'The ninja retains its canonical pale ink on a dark tile. Ink marks the selected tab and the primary action. Red signals errors.',
     ],
     [
       'Status is never the accent',

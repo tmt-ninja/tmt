@@ -51,7 +51,7 @@
   margin: 0;
   padding: 10px 12px;
   border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   font-size: 13px;
 }
 .shortcut-summary > svg {
