@@ -124,7 +124,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "talk", "channel-drift", "focus", "pi"} {
+	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "talk", "native-talk", "channel-drift", "focus", "pi"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -133,6 +133,9 @@ func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
 
 func verifyPTYReentry(t *testing.T, launch string) {
 	t.Helper()
+	if launch == "native-talk" && (!flavor.NativeCompatible || os.Getenv("TMT_GO_PARITY_NATIVE") == "") {
+		t.Skip("native-talk needs the nativecompat flavor and TMT_GO_PARITY_NATIVE")
+	}
 	world, err := os.MkdirTemp("/tmp", "g3-pty-")
 	if err != nil {
 		t.Fatal(err)
@@ -267,6 +270,10 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	}
 	if launch == "talk" {
 		verifyPTYTalk(t, ctx, store, cmd, bin, root, *entry.identity, *entry.binding)
+	}
+	if launch == "native-talk" {
+		// The trial mix: native talk delivers to a Go-supervised member.
+		verifyPTYTalk(t, ctx, store, cmd, os.Getenv("TMT_GO_PARITY_NATIVE"), root, *entry.identity, *entry.binding)
 	}
 	if launch == "channel-drift" {
 		verifyPTYChannelRefresh(t, ctx, root, world, store, *entry.identity, *entry.binding)
@@ -617,6 +624,7 @@ func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, su
 			t.Fatalf("%s unanswered result %+v: %v", executable, result, err)
 		}
 	}
+	// The fake provider answers one request and exits, so each launch takes one talk.
 	check(bin, "private built-in talk")
 }
 
