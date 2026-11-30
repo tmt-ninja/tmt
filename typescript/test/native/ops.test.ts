@@ -31,7 +31,11 @@ import {
   type Sandbox,
 } from '../support/cli-process.js';
 import { install } from '../support/native-installation.js';
-import { legacyCronSource, retainedCronSource } from '../support/ops-state.js';
+import {
+  legacyCronSource,
+  retainedCronSource,
+  seedCompletedOpsKeySetup,
+} from '../support/ops-state.js';
 import { assertPrivateSocket, locateTmux, privateTmux } from '../support/private-tmux.js';
 
 // Scenario-local selector: the built squad extension, never an installed copy.
@@ -46,19 +50,14 @@ function startPrivateTmux(
   config?: string,
   { setupComplete = true } = {}
 ) {
-  if (setupComplete) {
-    // These tests start from a board whose terminal-key setup is finished.
-    const opsConfig = path.join(sandbox.globalDir, 'ops.toml');
-    mkdirSync(sandbox.globalDir, { recursive: true });
-    writeFileSync(opsConfig, 'tmux = {}\n' + readOpsConfig(opsConfig));
-  }
+  if (setupComplete) seedCompletedOpsKeySetup(sandbox.globalDir, 'tmux');
   const executable = locateTmux();
   sandbox.env.PATH = [path.dirname(executable), sandbox.env.PATH].join(path.delimiter);
   return privateTmux({ root: sandbox.root, name, env: sandbox.env, executable, config });
 }
 
 /** Puts the sole shipped `tmt-ops` command on the sandbox PATH. */
-function installSquad(sandbox: Sandbox): string {
+function installSquad(sandbox: Sandbox, boardHost?: 'hosted'): string {
   if (!path.isAbsolute(squadExecutable) || !statSync(squadExecutable).isFile()) {
     throw new Error(`Build tmt-ops first (cargo build -p tmt-ops): ${squadExecutable}`);
   }
@@ -67,6 +66,7 @@ function installSquad(sandbox: Sandbox): string {
   symlinkSync(squadExecutable, path.join(bin, 'tmt-ops'));
   sandbox.env.PATH = `${bin}${path.delimiter}${sandbox.env.PATH ?? ''}`;
   sandbox.env.XDG_CACHE_HOME = path.join(sandbox.root, 'cache');
+  if (boardHost) seedCompletedOpsKeySetup(sandbox.globalDir, boardHost);
   return bin;
 }
 
@@ -5167,7 +5167,7 @@ describe('member session foreground handoff', () => {
     'copies or confirms the exact UUID command with restored modes: %j',
     async ({ move, host, unbound, reload }) => {
       await withSandbox(async (sandbox) => {
-        const bin = installSquad(sandbox);
+        const bin = installSquad(sandbox, 'hosted');
         await identity(sandbox, 'Ben');
         const recipient = await identity(sandbox, 'worker');
         expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
@@ -5276,7 +5276,7 @@ describe('composer terminal input', () => {
     'preserves multiline source and restores terminal modes: %j',
     async (scenario) => {
       await withSandbox(async (sandbox) => {
-        installSquad(sandbox);
+        installSquad(sandbox, 'hosted');
         const sender = await identity(sandbox, 'Ben');
         const recipient = await identity(sandbox, 'worker');
         expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);

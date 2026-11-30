@@ -15,7 +15,7 @@ import { requestAttempts, requestResponses } from './request-state-oracle.js';
 import { publishDigestStep } from './claude-digest-step.js';
 import { readCompleteJsonLines } from './harness.js';
 import { waitForFileContent } from './wait-for-file.js';
-import { storedDocument } from '../support/ops-state.js';
+import { seedCompletedOpsKeySetup, storedDocument } from '../support/ops-state.js';
 import { withE2EFixture, processState, type E2EFixture, type MockEvent } from './harness.js';
 import { savedMemberExited, savedMemberLifetime } from './ops-saved-member-lifetime.js';
 
@@ -34,11 +34,7 @@ function installSquad(fixture: E2EFixture): void {
   fs.mkdirSync(home);
   fixture.tmux(['set-environment', '-g', 'HOME', home]);
   fixture.tmux(['set-environment', '-g', 'XDG_CACHE_HOME', path.join(home, 'cache')]);
-  // These scenarios exercise boards that have already finished key setup.
-  const config = path.join(fixture.globalDir, 'ops.toml');
-  fs.mkdirSync(fixture.globalDir, { recursive: true });
-  const existing = fs.existsSync(config) ? fs.readFileSync(config, 'utf8') : '';
-  fs.writeFileSync(config, 'tmux = {}\n' + existing);
+  seedCompletedOpsKeySetup(fixture.globalDir, 'tmux');
 }
 
 /** Walk a rendered list one row at a time; never send a burst past the target. */
