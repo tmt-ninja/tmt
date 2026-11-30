@@ -34,6 +34,7 @@ type bindingSelection struct {
 	freshResume *core.ResumeSnapshot
 	resumePlan  core.ResumePlan
 	frozen      *tmux.PaneSnapshot
+	guardedName bool
 }
 
 func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Report {
@@ -227,6 +228,9 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 		current, err := readBindingSelection(tx, selected)
 		if err != nil {
 			return err
+		}
+		if selected.guardedName && current.identity != nil {
+			return bindingNameTaken(selected.name.DisplayName())
 		}
 		if !sameBindingEntryForCLI(existing, current) || (selected.autoNamed && current.identity != nil) {
 			return bindingUnverified()

@@ -19,6 +19,22 @@ import (
 // EnsureServerID finds or initializes the Go server ID on an explicitly
 // selected socket. Read-only callers use ProbeBinding instead.
 func (c Client) EnsureServerID(ctx context.Context, socket string) (string, error) {
+	return c.ensureServerID(ctx, socket, nil)
+}
+
+// EnsureServerIDForPane initializes identity only inside the observed server
+// and pane incarnation, with the native tmux start coordinates checked in
+// the same command as the conditional write.
+func (c Client) EnsureServerIDForPane(ctx context.Context, frozen PaneSnapshot) (string, error) {
+	if frozen.Server.Host != "tmux" || frozen.Server.Socket != frozen.Pane.Server ||
+		frozen.Server.PID == 0 || frozen.Server.StartTime == "" ||
+		frozen.Process.PID == 0 || !validPane(frozen.Pane.PaneID) {
+		return "", errDiscovery
+	}
+	return c.ensureServerID(ctx, frozen.Pane.Server, &frozen)
+}
+
+func (c Client) ensureServerID(ctx context.Context, socket string, frozen *PaneSnapshot) (string, error) {
 	read := func() (string, error) {
 		value, err := c.run(ctx, socket, 128, nil, "show-options", "-s", "-q", "-v", ServerIDOption)
 		return strings.TrimSuffix(value, "\n"), err
@@ -27,14 +43,28 @@ func (c Client) EnsureServerID(ctx context.Context, socket string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	if frozen != nil && frozen.Server.ID != "" && frozen.Server.ID != id {
+		return "", errDiscovery
+	}
 	if id == "" {
 		var raw [16]byte
 		rand.Read(raw[:])
 		raw[6] = raw[6]&0x0f | 0x40
 		raw[8] = raw[8]&0x3f | 0x80
 		id = fmt.Sprintf("%x-%x-%x-%x-%x", raw[:4], raw[4:6], raw[6:8], raw[8:10], raw[10:])
-		if _, err := c.run(ctx, socket, 128, nil, "set-option", "-s", "-o", ServerIDOption, id); err != nil {
+		set := []string{"set-option", "-s", "-o", ServerIDOption, id}
+		if frozen != nil {
+			pane := frozen.Pane.PaneID
+			condition := andFormats(formatEqual("pane_id", pane),
+				formatEqual("pane_pid", strconv.FormatUint(frozen.Process.PID, 10)),
+				formatEqual("pid", strconv.FormatUint(frozen.Server.PID, 10)),
+				formatEqual("start_time", frozen.Server.StartTime))
+			set = []string{"if-shell", "-F", "-t", pane, condition, strings.Join(set, " "), "display-message -p TMT_GO_GUARD_CHANGED"}
+		}
+		if out, err := c.run(ctx, socket, 128, nil, set...); err != nil {
 			return "", err
+		} else if strings.TrimSpace(out) == "TMT_GO_GUARD_CHANGED" {
+			return "", errDiscovery
 		}
 		id, err = read()
 		if err != nil {

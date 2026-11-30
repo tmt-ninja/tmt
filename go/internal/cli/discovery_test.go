@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -384,5 +385,209 @@ func TestGuardedAddValidatesSelectorsBeforeAdmission(t *testing.T) {
 	}
 	if _, failure := parse([]string{"add", "term_7", "worker", "--expect", digest}); failure != nil {
 		t.Fatalf("external pane shape rejected before host selection: %v", failure)
+	}
+}
+
+func TestGuardedTmuxAdoptionMatchesNativeOnPrivateServers(t *testing.T) {
+	world := t.TempDir()
+	t.Setenv("HOME", world)
+	type command func(...string) (map[string]any, int)
+	run := func(server *tmuxtest.Server, call command, idOption string) []map[string]any {
+		t.Helper()
+		first := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+		second := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "/bin/cat", "-"))
+		scan := func(pane string) string {
+			t.Helper()
+			doc, status := call("discover", "--socket", server.Socket)
+			if status != 0 {
+				t.Fatalf("discover = %d, %+v", status, doc)
+			}
+			for _, raw := range doc["candidates"].([]any) {
+				row := raw.(map[string]any)
+				if row["pane"] == pane && row["adoptable"] == true {
+					return row["expect"].(string)
+				}
+			}
+			t.Fatalf("not adoptable: %s in %+v", pane, doc)
+			return ""
+		}
+		created, status := call("identity", "create", "existing worker")
+		if status != 0 {
+			t.Fatalf("create = %d, %+v", status, created)
+		}
+		id := created["identity"].(map[string]any)["id"].(string)
+		firstExpect, secondExpect := scan(first), scan(second)
+		add := func(pane, expect string, selector ...string) (map[string]any, int) {
+			t.Helper()
+			return call(append([]string{"add", pane, "--socket", server.Socket, "--expect", expect}, selector...)...)
+		}
+		refused, status := add(first, firstExpect, "EXISTING WORKER")
+		if status != 5 || refused["status"] != "refused" || refused["error"].(map[string]any)["code"] != "NAME_ALREADY_ACTIVE" {
+			t.Fatalf("name reuse = %d, %+v", status, refused)
+		}
+		if got := strings.TrimSpace(server.Run("show-options", "-svq", idOption)); got != "" {
+			t.Fatalf("name refusal initialized server identity: %q", got)
+		}
+		bound, status := add(first, firstExpect, "--identity", id)
+		if status != 0 || bound["status"] != "bound" || bound["id"] != id {
+			t.Fatalf("bound existing = %d, %+v", status, bound)
+		}
+		other, status := add(second, secondExpect, "second worker", "--save")
+		if status != 0 || other["status"] != "bound" || other["lifetime"] != "saved" || other["id"] == id {
+			t.Fatalf("bound other = %d, %+v", status, other)
+		}
+		secondRepeat, status := add(second, scan(second), "--identity", other["id"].(string))
+		if status != 0 || secondRepeat["status"] != "already_bound" || secondRepeat["id"] != other["id"] {
+			t.Fatalf("second durable binding = %d, %+v", status, secondRepeat)
+		}
+		repeat, status := add(first, scan(first), "--identity", id)
+		if status != 0 || repeat["status"] != "already_bound" || repeat["id"] != id {
+			t.Fatalf("repeat = %d, %+v", status, repeat)
+		}
+		stale, status := add(first, firstExpect, "--identity", id)
+		if status != 3 || stale["status"] != "refused" || stale["error"].(map[string]any)["code"] != "PANE_CHANGED" {
+			t.Fatalf("stale = %d, %+v", status, stale)
+		}
+		for _, report := range []map[string]any{bound, other, repeat} {
+			delete(report, "id")
+		}
+		return []map[string]any{refused, bound, other, repeat, stale}
+	}
+
+	local := tmuxtest.Start(t)
+	root := storagetest.Seed(t, filepath.Join(world, "go-state"))
+	app := application{}
+	got := run(local, func(args ...string) (map[string]any, int) {
+		inv, failure := parse(append(args, "--json"))
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		var report output.Report
+		switch args[0] {
+		case "discover":
+			report = app.runDiscover(t.Context(), root, inv)
+		case "identity":
+			report = app.runIdentity(t.Context(), root, inv)
+		default:
+			report = app.runBinding(t.Context(), root, inv)
+		}
+		return bindingTestJSON(t, report), report.ExitStatus()
+	}, tmux.ServerIDOption)
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
+		if !filepath.IsAbs(native) {
+			t.Fatal("native parity binary must be absolute")
+		}
+		peer := tmuxtest.Start(t)
+		bin := filepath.Join(world, "bin")
+		if err := os.Mkdir(bin, 0700); err != nil {
+			t.Fatal(err)
+		}
+		tmuxPath, err := exec.LookPath("tmux")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
+			t.Fatal(err)
+		}
+		want := run(peer, func(args ...string) (map[string]any, int) {
+			cmd := exec.CommandContext(t.Context(), native, append(args, "--json")...)
+			cmd.Dir = world
+			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+filepath.Join(world, "native-state"),
+				"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+bin+":/usr/bin:/bin")
+			out, err := cmd.Output()
+			exit := 0
+			if status, ok := err.(*exec.ExitError); ok {
+				exit = status.ExitCode()
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(out, &doc); err != nil {
+				t.Fatalf("native %v = %d, %s, %v", args, exit, out, err)
+			}
+			return doc, exit
+		}, "@tmt.server-id")
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("adoption reports differ:\nGo:     %+v\nNative: %+v", got, want)
+		}
+	}
+}
+
+func TestGuardedTmuxServerIDWriteRefusesChangedCoordinates(t *testing.T) {
+	server := tmuxtest.Start(t)
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	client, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan, err := client.Discover(t.Context(), server.Socket, pane)
+	if err != nil || len(scan.Candidates) != 1 {
+		t.Fatalf("discover = %+v, %v", scan, err)
+	}
+	changed := scan.Candidates[0]
+	changed.Server.PID++
+	if id, err := client.EnsureServerIDForPane(t.Context(), changed); id != "" || err == nil {
+		t.Fatalf("guarded initialization accepted another server: %q, %v", id, err)
+	}
+	if got := strings.TrimSpace(server.Run("show-options", "-svq", tmux.ServerIDOption)); got != "" {
+		t.Fatalf("refusal initialized an incorrect server: %q", got)
+	}
+}
+
+type guardedDriftHost struct {
+	tmux.Client
+	reads int
+}
+
+func (h *guardedDriftHost) Discover(ctx context.Context, socket, pane string) (tmux.DiscoveryObservation, error) {
+	observed, err := h.Client.Discover(ctx, socket, pane)
+	h.reads++
+	if h.reads == 4 && len(observed.Candidates) == 1 {
+		observed.Candidates[0].Command = "codex"
+	}
+	return observed, err
+}
+
+func TestGuardedTmuxAdoptionCompensatesDriftBeforePublication(t *testing.T) {
+	server := tmuxtest.Start(t)
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	b := newBindingCLI(bindingCommandStore(t), nil)
+	client := b.host.(tmux.Client)
+	observed, err := client.Discover(t.Context(), server.Socket, pane)
+	if err != nil || len(observed.Candidates) != 1 {
+		t.Fatalf("discover = %+v, %v", observed, err)
+	}
+	frozen := observed.Candidates[0]
+	fence := tmuxDiscoveryCandidate(frozen).fence
+	expected := discoveryDigest(fence, pane, discoveryDriver(frozen.Command))
+	name, err := core.ValidateName("partial worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.host = &guardedDriftHost{Client: client}
+	_, already, partial, failure := b.bindGuardedTmux(t.Context(), frozen, bindingSelection{name: name, guardedName: true, save: true}, expected)
+	if already || !partial || failure == nil || failure.Code != "PANE_CHANGED" {
+		t.Fatalf("late drift = already=%t partial=%t, failure=%+v", already, partial, failure)
+	}
+	if got := strings.TrimSpace(server.Run("show-options", "-pqv", "-t", pane, tmux.AgentOption)); got != "" {
+		t.Fatalf("late drift published a marker: %q", got)
+	}
+	err = b.store.Read(t.Context(), func(tx ports.StoreTx) error {
+		identity, err := tx.Identities().FindByCanonicalName(name.CanonicalName())
+		if err != nil || identity == nil {
+			t.Fatalf("created identity = %+v, %v", identity, err)
+		}
+		binding, err := tx.Bindings().FindByIdentity(identity.ID)
+		if err != nil || binding != nil {
+			t.Fatalf("binding = %+v, %v", binding, err)
+		}
+		reservation, err := tx.Bindings().FindReservationByIdentity(identity.ID)
+		if err != nil || reservation != nil {
+			t.Fatalf("reservation = %+v, %v", reservation, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
