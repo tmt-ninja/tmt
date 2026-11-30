@@ -16,13 +16,13 @@ import (
 const setupUsageNote = "Usage and recent responses: after each turn, TMT reads token counts and keeps this agent's answers on this computer (up to 1,000 per agent, 16 KiB each, for 7 days). Use --no-usage to stop collecting."
 const setupAnswersNote = "Chat answers: after each turn, TMT keeps this agent's answers on this computer (up to 1,000 per agent, 16 KiB each, for 7 days). No usage data is read or stored."
 
-// NOT PORTED (CLI-48): guided setup and explicit Claude and Pi writes.
+// NOT PORTED (CLI-36): guided setup and explicit Claude writes.
 func (app application) runSetup(root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	if inv.has("status") || len(inv.operands) != 1 {
 		return publish(stdout, stderr, runSetupStatus(root, inv), inv.json)
 	}
 	provider := inv.operands[0]
-	if provider != "codex" && provider != "agy" {
+	if provider != "codex" && provider != "agy" && provider != "pi" {
 		return publish(stdout, stderr, runSetupStatus(root, inv), inv.json)
 	}
 	fail := func(err error) int {
@@ -51,7 +51,13 @@ func (app application) runSetup(root home.Root, inv invocation, stdout, stderr i
 		enabled := flag == "usage"
 		requested = &enabled
 	}
-	plan, err := install.PlanFileSetup(root, provider, inv.has("remove"), requested)
+	var plan install.SetupPlan
+	var err error
+	if provider == "pi" {
+		plan, err = install.PlanPiSetup(root, inv.has("remove"), requested)
+	} else {
+		plan, err = install.PlanFileSetup(root, provider, inv.has("remove"), requested)
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -90,17 +96,27 @@ func (app application) runSetup(root home.Root, inv invocation, stdout, stderr i
 func writeSetupPreview(w io.Writer, plan install.SetupPlan) error {
 	change := plan.Preview()
 	verb := "Configure"
-	if change.Removed {
-		verb = "Remove TMT-owned"
-	}
-	if _, err := fmt.Fprintf(w, "%s %s %s in %s\nLauncher: %s\n"+
-		"Context: identity, role summary, existing notes path and unread X counts. No message bodies or permission changes. Provider hook trust review still applies.\n",
-		verb, change.Provider, plan.Events(), plan.PreviewPath(), change.Launcher); err != nil {
-		return err
-	}
-	if directory := plan.BackupDirectory(); directory != "" {
-		if _, err := fmt.Fprintf(w, "Recoverable backups: %s (warning above 32; manual cleanup only).\n", directory); err != nil {
+	if change.PerLaunch {
+		if change.Removed {
+			verb = "Remove TMT's saved"
+		}
+		if _, err := fmt.Fprintf(w, "%s %s usage consent in %s\nHooks: loaded automatically per launch (no provider settings file changed).\n",
+			verb, change.Provider, plan.PreviewPath()); err != nil {
 			return err
+		}
+	} else {
+		if change.Removed {
+			verb = "Remove TMT-owned"
+		}
+		if _, err := fmt.Fprintf(w, "%s %s %s in %s\nLauncher: %s\n"+
+			"Context: identity, role summary, existing notes path and unread X counts. No message bodies or permission changes. Provider hook trust review still applies.\n",
+			verb, change.Provider, plan.Events(), plan.PreviewPath(), change.Launcher); err != nil {
+			return err
+		}
+		if directory := plan.BackupDirectory(); directory != "" {
+			if _, err := fmt.Fprintf(w, "Recoverable backups: %s (warning above 32; manual cleanup only).\n", directory); err != nil {
+				return err
+			}
 		}
 	}
 	if change.Usage {
@@ -116,7 +132,19 @@ func writeSetupPreview(w io.Writer, plan install.SetupPlan) error {
 
 type setupWriteReport install.SetupChange
 
-func (r setupWriteReport) JSON() any                  { return r }
+func (r setupWriteReport) JSON() any {
+	if r.PerLaunch {
+		return struct {
+			Provider   string `json:"provider"`
+			Changed    bool   `json:"changed"`
+			Removed    bool   `json:"removed"`
+			PerLaunch  bool   `json:"perLaunch"`
+			Usage      bool   `json:"usage"`
+			Diagnostic string `json:"diagnostic,omitempty"`
+		}{r.Provider, r.Changed, r.Removed, true, r.Usage, r.Diagnostic}
+	}
+	return r
+}
 func (r setupWriteReport) HumanStream() output.Stream { return output.Stdout }
 func (r setupWriteReport) ExitStatus() int            { return 0 }
 
@@ -126,7 +154,11 @@ func (r setupWriteReport) Human(w io.Writer) error {
 		if r.Removed {
 			verb = "Removed"
 		}
-		if err := success(w, verb+" "+r.Provider+" hooks"); err != nil {
+		subject := " hooks"
+		if r.PerLaunch {
+			subject = " usage consent"
+		}
+		if err := success(w, verb+" "+r.Provider+subject); err != nil {
 			return err
 		}
 	} else if _, err := fmt.Fprintln(w, "Already current; no changes made."); err != nil {

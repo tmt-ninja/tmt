@@ -1471,8 +1471,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. Workspace CLI is delegated to go-4. Built-in re-entry is available. Require the exact readiness check recorded in CLI-52.
 - [ ] `CLI-35` Compose `tick` runs, status and timer controls.
   Handoff. Tick CLI is delegated to go-4. Keep argument registration and shared help aligned with its adapter.
-- [ ] `CLI-36` Compose `setup` with go-4.
-  Handoff. Setup CLI is delegated to go-4. Keep shared grammar aligned with the approved consent flow.
+- [ ] `CLI-36` Compose native `setup` with the consented provider plans.
+  Handoff. Status and explicit Codex, Agy and Pi are wired. Claude's native
+  plan also manages the marked allowance mod. Guided setup has its own
+  installation plan. Native `driver/descriptor.rs::GEMINI` has no hooks,
+  so Gemini is a skill target and has no explicit setup settings write.
 - [ ] `CLI-37` Compose `install` with managed skill ownership, approved provider integrations and the Herdr back key.
   Handoff. Managed guidance install is wired. Port the remaining provider integration and Herdr key ownership through the approved installer paths.
 - [ ] `CLI-38` Compose `upgrade` and its update alias with version selection, preview and consent.
@@ -1914,9 +1917,13 @@ both runtimes after receiving sync was added.
   pins refusal of a linked leaf. `TestAgySetupKeepsItsNativeSettingsLink`
   pins the native exception for the exact owned target, keeping the link
   intact across publication and removal.
-  Ben approved the native setup settings paths on Nov 30, 2026 (lead relay
-  about 21:2x JST). Next wire the remaining providers and guided setup, and
-  retain the same fake-home verification boundary.
+  Pi setup records per-launch usage consent under the same record lock.
+  `TestPiSetupOnlyPublishesPerLaunchConsent` compares the native report and
+  record bytes, checks idempotent inode preservation, and pins the untouched
+  fake provider directory. Ben approved the native setup settings paths on
+  Nov 30, 2026 (lead relay about 21:2x JST). Next are Claude setup and guided
+  setup, with the allowance mod and guided installation effects to review
+  separately from provider settings publication.
 - [ ] Native production upgrade and consented Go uninstall. Release preview maps
   `native_install::release::{discover_latest,upgrade_metadata}` with bounded
   HTTPS, official URL migration, record, manifest and archive digest bindings.

@@ -19,6 +19,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
+const setupRecordName = "setup-record.json"
+
 // SetupPlan freezes one provider's settings and consent choice for review.
 type SetupPlan struct {
 	file                  setupFilePlan
@@ -26,6 +28,8 @@ type SetupPlan struct {
 	launcher              string
 	removing, usageBefore bool
 	usageAfter            bool
+	perLaunch             bool
+	launchChanged         bool
 }
 
 // SetupChange carries the native settings publication report.
@@ -37,13 +41,20 @@ type SetupChange struct {
 	Launcher     string   `json:"launcher"`
 	Backup       *string  `json:"backup"`
 	Usage        bool     `json:"usage"`
+	PerLaunch    bool     `json:"perLaunch,omitempty"`
 	Diagnostic   string   `json:"diagnostic,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`
 }
 
-type SetupRecordUpdateError struct{ Err error }
+type SetupRecordUpdateError struct {
+	Err       error
+	PerLaunch bool
+}
 
 func (e *SetupRecordUpdateError) Error() string {
+	if e.PerLaunch {
+		return "The setup record could not be updated: " + e.Err.Error()
+	}
 	return "The provider settings were updated, but the setup record could not be: " + e.Err.Error()
 }
 func (e *SetupRecordUpdateError) Unwrap() error { return e.Err }
@@ -113,10 +124,40 @@ func PlanFileSetup(root home.Root, selected string, removing bool, requested *bo
 		usageBefore: before, usageAfter: !removing && (legacy && before || !legacy && explicitUsage)}, nil
 }
 
+// PlanPiSetup reads only the native per-launch consent record.
+func PlanPiSetup(root home.Root, removing bool, requested *bool) (SetupPlan, error) {
+	record, err := usage.ReadSetupRecord(root)
+	if err != nil {
+		return SetupPlan{}, err
+	}
+	sortSetupLaunchChoices(record.PerLaunch)
+	enabled := true
+	index := slices.IndexFunc(record.PerLaunch, func(entry usage.SetupLaunchConsent) bool {
+		return entry.Driver == "pi"
+	})
+	if index >= 0 {
+		enabled = record.PerLaunch[index].Usage
+	}
+	if requested != nil {
+		enabled = *requested
+	}
+	changed := index < 0 || record.PerLaunch[index].Usage != enabled
+	if removing {
+		changed = index >= 0
+		enabled = false
+	}
+	return SetupPlan{root: root, removing: removing, usageAfter: enabled, perLaunch: true, launchChanged: changed}, nil
+}
+
 func (p SetupPlan) Preview() SetupChange {
 	changes := SetupChange{Provider: p.file.provider.agent, SettingsPath: p.file.provider.settings,
 		Launcher: p.launcher, Removed: p.removing, Usage: p.usageAfter,
 		Changed: !bytes.Equal(p.file.before, p.file.after)}
+	if p.perLaunch {
+		changes.Provider = "pi"
+		changes.PerLaunch = true
+		changes.Changed = p.launchChanged
+	}
 	if !changes.Usage {
 		changes.Diagnostic = fmt.Sprintf("%s: consumption collection is off; enable it with: %s setup %s --usage",
 			changes.Provider, flavor.Binary, changes.Provider)
@@ -150,6 +191,9 @@ func (p SetupPlan) Events() string {
 }
 
 func (p SetupPlan) PreviewPath() string {
+	if p.perLaunch {
+		return filepath.Join(p.root.Dir, setupRecordName)
+	}
 	if p.file.provider.settings == p.file.target {
 		return p.file.target
 	}
@@ -167,6 +211,20 @@ func (p SetupPlan) BackupDirectory() string {
 // choice in the native setup record.
 func (p SetupPlan) Apply() (SetupChange, error) {
 	result := p.Preview()
+	if p.perLaunch {
+		err := updateSetupRecord(p.root, func(record *usage.SetupRecord) {
+			record.PerLaunch = slices.DeleteFunc(record.PerLaunch, func(entry usage.SetupLaunchConsent) bool {
+				return entry.Driver == result.Provider
+			})
+			if !p.removing {
+				record.PerLaunch = append(record.PerLaunch, usage.SetupLaunchConsent{Driver: result.Provider, Usage: result.Usage})
+			}
+		})
+		if err != nil {
+			return SetupChange{}, &SetupRecordUpdateError{Err: err, PerLaunch: true}
+		}
+		return result, nil
+	}
 	backup, err := p.file.apply()
 	if err != nil {
 		return SetupChange{}, err
@@ -176,7 +234,15 @@ func (p SetupPlan) Apply() (SetupChange, error) {
 	}
 	entry := usage.SetupHookConsent{Driver: result.Provider, Settings: result.SettingsPath,
 		Launcher: result.Launcher, Usage: &result.Usage}
-	if err := updateSetupHooks(p.root, entry, p.removing); err != nil {
+	err = updateSetupRecord(p.root, func(record *usage.SetupRecord) {
+		record.Hooks = slices.DeleteFunc(record.Hooks, func(h usage.SetupHookConsent) bool {
+			return h.Driver == entry.Driver && h.Settings == entry.Settings
+		})
+		if !p.removing {
+			record.Hooks = append(record.Hooks, entry)
+		}
+	})
+	if err != nil {
 		return SetupChange{}, &SetupRecordUpdateError{Err: err}
 	}
 	if warning := setupBackupWarning(result.SettingsPath); warning != "" {
@@ -202,7 +268,14 @@ func setupUsageOrder(use *bool) int {
 	return 0
 }
 
-func updateSetupHooks(root home.Root, entry usage.SetupHookConsent, remove bool) error {
+func sortSetupLaunchChoices(entries []usage.SetupLaunchConsent) {
+	slices.SortFunc(entries, func(a, b usage.SetupLaunchConsent) int {
+		return cmp.Or(cmp.Compare(a.Driver, b.Driver),
+			cmp.Compare(setupUsageOrder(&a.Usage), setupUsageOrder(&b.Usage)))
+	})
+}
+
+func updateSetupRecord(root home.Root, change func(*usage.SetupRecord)) error {
 	if err := os.MkdirAll(root.Dir, 0700); err != nil {
 		return err
 	}
@@ -242,31 +315,23 @@ func updateSetupHooks(root home.Root, entry usage.SetupHookConsent, remove bool)
 			setupUsageOrder(a.Usage) == setupUsageOrder(b.Usage)
 	}
 	record.Hooks = slices.CompactFunc(record.Hooks, sameHook)
-	before := slices.Clone(record.Hooks)
-	record.Hooks = slices.DeleteFunc(record.Hooks, func(h usage.SetupHookConsent) bool {
-		return h.Driver == entry.Driver && h.Settings == entry.Settings
-	})
-	if !remove {
-		record.Hooks = append(record.Hooks, entry)
-	}
+	sortSetupLaunchChoices(record.PerLaunch)
+	record.PerLaunch = slices.Compact(record.PerLaunch)
+	before := usage.SetupRecord{Hooks: slices.Clone(record.Hooks), PerLaunch: slices.Clone(record.PerLaunch)}
+	change(&record)
 	sortSetupHooks(record.Hooks)
-	if slices.EqualFunc(before, record.Hooks, sameHook) {
+	sortSetupLaunchChoices(record.PerLaunch)
+	if slices.EqualFunc(before.Hooks, record.Hooks, sameHook) && slices.Equal(before.PerLaunch, record.PerLaunch) {
 		return nil
 	}
-	slices.SortFunc(record.PerLaunch, func(a, b usage.SetupLaunchConsent) int {
-		return cmp.Or(cmp.Compare(a.Driver, b.Driver),
-			cmp.Compare(setupUsageOrder(&a.Usage), setupUsageOrder(&b.Usage)))
-	})
-	record.PerLaunch = slices.Compact(record.PerLaunch)
 	if record.Hooks == nil {
 		record.Hooks = []usage.SetupHookConsent{}
 	}
-	const name = "setup-record.json"
-	path := filepath.Join(root.Dir, name)
+	path := filepath.Join(root.Dir, setupRecordName)
 	invalid := func() error {
 		return fmt.Errorf("The setup record is invalid; it was preserved for inspection: %s", path)
 	}
-	if len(record.Hooks) > 64 {
+	if len(record.Hooks) > 64 || len(record.PerLaunch) > 64 {
 		return invalid()
 	}
 	var out bytes.Buffer
@@ -289,7 +354,7 @@ func updateSetupHooks(root home.Root, entry usage.SetupHookConsent, remove bool)
 	if err := writeStagedNativeFile(state, stage, raw, 0600); err != nil {
 		return err
 	}
-	if err := state.Rename(stage, name); err != nil {
+	if err := state.Rename(stage, setupRecordName); err != nil {
 		return err
 	}
 	return dir.Sync()
