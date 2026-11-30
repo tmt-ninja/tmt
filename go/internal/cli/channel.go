@@ -110,7 +110,7 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 			return err
 		}
 		if !direct {
-			entry, err = readBindingEntry(tx, target)
+			entry, err = readBindingEntry(tx, target, core.HostTargets{})
 		} else if host == "pty" {
 			entry, err = readPTYBindingEntry(tx, paneID)
 		}
@@ -159,7 +159,7 @@ func (app application) channelTargetBinding(ctx context.Context, root home.Root,
 		if direct {
 			fresh, err = readPTYBindingEntry(tx, paneID)
 		} else {
-			fresh, err = readBindingEntry(tx, target)
+			fresh, err = readBindingEntry(tx, target, core.HostTargets{})
 		}
 		if err == nil && !sameBindingEntryForCLI(entry, fresh) {
 			return channelMissingTarget(target, fresh.identity != nil)

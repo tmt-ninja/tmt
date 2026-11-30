@@ -470,7 +470,7 @@ func readPrivatePTYEntry(t *testing.T, ctx context.Context, store ports.Store) b
 	var entry bindingEntry
 	if err := store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
-		entry, err = readBindingEntry(tx, "Member")
+		entry, err = readBindingEntry(tx, "Member", core.HostTargets{})
 		return err
 	}); err != nil {
 		t.Fatal(err)

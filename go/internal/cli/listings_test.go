@@ -339,6 +339,21 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 				t.Fatalf("legacy identity: %s (%v), want %s", data, err, made.Identity.ID)
 			}
 		}
+		for _, name := range []string{"changed1", "missing1"} {
+			args := []string{"mv", "ok1", name, "--json"}
+			var got, want map[string]any
+			goErr := json.Unmarshal(runGo(1, args...), &got)
+			nativeErr := json.Unmarshal(runNativeStatus(t, 1, args...), &want)
+			if goErr != nil || nativeErr != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("rename %q refusal: Go=%v (%v), native=%v (%v)", name, got, goErr, want, nativeErr)
+			}
+		}
+		runGo(0, "mv", "ok1", "Legacy worker", "--json")
+		var renamed struct{ Identity identityDocument }
+		if err := json.Unmarshal(runGo(0, "identity", "show", "Legacy worker", "--json"), &renamed); err != nil ||
+			renamed.Identity.ID != made.Identity.ID {
+			t.Fatalf("legacy rename selected a different identity: %+v (%v)", renamed, err)
+		}
 		if _, err := os.Lstat(marker); !os.IsNotExist(err) {
 			t.Fatalf("name selection ran a driver: %v", err)
 		}

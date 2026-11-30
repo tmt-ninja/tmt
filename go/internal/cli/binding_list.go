@@ -952,7 +952,7 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 		if err != nil || asPane {
 			return err
 		}
-		entry, err = readBindingEntry(tx, target)
+		entry, err = readBindingEntry(tx, target, b.targets)
 		return err
 	})
 	if err != nil {

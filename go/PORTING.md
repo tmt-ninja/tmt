@@ -1475,8 +1475,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   approval grammar, following native `host/external.rs::register`. The
   paired fixture pins reserved targets from missing and changed path drivers
   and exact lookup of an identity created before the approval.
-  Handoff. Thread the grammar through ordinary binding selection and its
-  mutation rechecks, then port consented registry mutations. Native
+  Ordinary `add`, `name`, `mv` and `rm` use that same grammar for name
+  admission and identity selection. Existing tmux-only pane routing stays
+  scoped to tmux. The paired fixture pins refusal to rename into a current
+  reserved target and an exact UUID-preserving rename from a legacy name.
+  Handoff. Finish unported caller and target routing, then consented registry
+  mutations. Native
   first-party upgrades can probe and adopt a changed release within the
   recorded approval; the read-only inventory reports that drift as changed.
 - [ ] `CLI-43` Compose external command dispatch, help-tail rewriting and dynamic completion.

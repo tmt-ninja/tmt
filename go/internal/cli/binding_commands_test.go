@@ -663,7 +663,7 @@ func TestListingAndIdentityShowReadTheSameLearningDiagnostic(t *testing.T) {
 	run("add", pane, "Worker", "--save", "--json")
 	now := uint64(wallClock{}.NowMs())
 	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
-		entry, err := readBindingEntry(tx, "Worker")
+		entry, err := readBindingEntry(tx, "Worker", core.HostTargets{})
 		if err != nil {
 			return err
 		}

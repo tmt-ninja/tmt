@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -41,6 +42,7 @@ type bindingHost interface {
 type bindingCLI struct {
 	store    ports.Store
 	root     home.Root
+	targets  core.HostTargets
 	host     bindingHost
 	lookup   func(string) (string, bool)
 	discover callerDiscovery
@@ -66,6 +68,10 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	}
 	cli := newBindingCLI(app.store, app.caller.lookup)
 	cli.root = root
+	switch inv.path[0] {
+	case "add", "name", "mv", "rm":
+		cli.targets = host.ReadExternalApprovals(root).Targets()
+	}
 	if inv.path[0] == "ls" && inv.has("here") {
 		var failure *output.Failure
 		cli.here, failure = cli.listHere(ctx)
@@ -401,8 +407,8 @@ type bindingEntry struct {
 	binding  *core.Binding
 }
 
-func readBindingEntry(tx ports.StoreTx, selector string) (bindingEntry, error) {
-	identity, err := core.ResolveIdentity(tx.Identities(), selector)
+func readBindingEntry(tx ports.StoreTx, selector string, targets core.HostTargets) (bindingEntry, error) {
+	identity, err := targets.ResolveIdentity(tx.Identities(), selector)
 	if err != nil || identity == nil {
 		return bindingEntry{identity: identity}, err
 	}
@@ -435,7 +441,7 @@ func (b bindingCLI) findEntry(ctx context.Context, selector string) (bindingEntr
 	var entry bindingEntry
 	err := b.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
-		entry, err = readBindingEntry(tx, selector)
+		entry, err = readBindingEntry(tx, selector, b.targets)
 		return err
 	})
 	return entry, err

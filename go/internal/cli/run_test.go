@@ -178,7 +178,7 @@ func TestFreshPlainClaudeAdmitsOwnedInterpreterChild(t *testing.T) {
 		}
 		var admitted bool
 		err = store.Read(t.Context(), func(tx ports.StoreTx) error {
-			entry, err := readBindingEntry(tx, "Worker")
+			entry, err := readBindingEntry(tx, "Worker", core.HostTargets{})
 			if err == nil && entry.binding != nil {
 				session := entry.binding.Session
 				admitted = session.RuntimeState == "running" && session.Runtime != nil && session.Runtime.PID == pid

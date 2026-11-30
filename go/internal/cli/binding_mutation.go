@@ -62,7 +62,7 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		}
 		target := inv.operands[0]
 		rawName = inv.operands[1]
-		if !core.IsPaneTarget(target) && core.IsPaneTarget(rawName) {
+		if !b.targets.IsPaneTarget(target) && b.targets.IsPaneTarget(rawName) {
 			failure := bindingFailure("LEGACY_ADD_ORDER", "The v4 add argument order is no longer supported.", 1)
 			failure.Suggestion = fmt.Sprintf("Use: "+flavor.Binary+" add %s %s", core.CommandWord(rawName), core.CommandWord(target))
 			return failure
@@ -73,7 +73,7 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 			return failure
 		}
 	}
-	name, err := core.ValidateName(rawName)
+	name, err := b.targets.ValidateName(rawName)
 	if err != nil {
 		return bindingRejected(err)
 	}
@@ -630,7 +630,7 @@ func renameBindingIdentity(tx ports.StoreTx, current core.Identity, name core.Va
 }
 
 func (b bindingCLI) rename(ctx context.Context, selector, change string) output.Report {
-	name, err := core.ValidateName(change)
+	name, err := b.targets.ValidateName(change)
 	if err != nil {
 		return bindingRejected(err)
 	}
@@ -638,7 +638,7 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string) output.
 	var renamed *core.Identity
 	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
 		var err error
-		entry, err = readBindingEntry(tx, selector)
+		entry, err = readBindingEntry(tx, selector, b.targets)
 		if err != nil {
 			return err
 		}
