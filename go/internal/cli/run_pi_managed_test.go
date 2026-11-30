@@ -372,6 +372,9 @@ func (p *independentPi) send(payload string) string {
 	if err != nil {
 		p.t.Fatal(err)
 	}
+	// Settled captures publish through the hook queue after the callback
+	// returns, on native and Go alike; snapshots read the drained state.
+	waitPrivateHookCaptures(p.t, p.ctx, p.root)
 	return string(out)
 }
 
