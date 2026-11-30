@@ -1,11 +1,20 @@
 package workspace
 
 import (
+	"encoding/base64"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestWorkspaceCaptureAnnotatesOnlyExactRecordedBinding(t *testing.T) {
@@ -43,4 +52,72 @@ func TestWorkspaceCaptureAnnotatesOnlyExactRecordedBinding(t *testing.T) {
 	if snapshotIdentity(server, observation, process, records) != nil {
 		t.Fatal("annotation crossed the recorded server boundary")
 	}
+}
+
+// Native tmux workspace_capture admits saved argv only while its recorded
+// process is the exact live foreground in the pane carrying the marker.
+func TestWorkspaceCaptureRequiresExactForegroundCommandMarker(t *testing.T) {
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := tmux.Client{Path: path, Process: process.Runner{}}
+	first := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	other := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"))
+	topology, err := client.WorkspaceTopology(t.Context(), server.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ownerPID int
+	for _, row := range topology.Rows {
+		if row.Pane.ID == first {
+			ownerPID = int(row.Pane.PID)
+		}
+	}
+	serverPID := int(topology.Server.PID)
+	observer := runtime.Observer{Process: client.Process}
+	starts, err := observer.ObserveStarts(t.Context(), []int{serverPID, ownerPID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := SnapshotServer{Socket: server.Socket, Process: core.ProcessIncarnation{PID: uint64(serverPID), StartIdentity: starts[serverPID].Start}}
+	command := SnapshotCommand{Argv: []string{"tmt", "fixture", "literal value"}, Owner: core.ProcessIncarnation{PID: uint64(ownerPID), StartIdentity: starts[ownerPID].Start}}
+	marker := func(command SnapshotCommand) string {
+		t.Helper()
+		body, err := command.MarshalJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return base64.RawURLEncoding.EncodeToString(body)
+	}
+	dir := t.TempDir()
+	root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
+	check := func(want bool) {
+		t.Helper()
+		snapshot, err := ObserveSnapshot(t.Context(), root, expected, client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snapshot.Panes) != 2 {
+			t.Fatalf("unexpected panes: %+v", snapshot.Panes)
+		}
+		for _, pane := range snapshot.Panes {
+			if (pane.Command != nil) != (want && pane.ID == first) {
+				t.Fatalf("unexpected marker in pane %s: %+v", pane.ID, pane.Command)
+			}
+			if pane.Command != nil && (pane.Command.Owner != command.Owner || strings.Join(pane.Command.Argv, "|") != "tmt|fixture|literal value") {
+				t.Fatalf("decoded marker: %+v", pane.Command)
+			}
+		}
+	}
+	server.Run("set-option", "-p", "-t", first, flavor.OptionNamespace+"workspace-command", marker(command))
+	server.Run("set-option", "-p", "-t", other, flavor.OptionNamespace+"workspace-command", marker(command))
+	check(true)
+	stale := command
+	stale.Owner.StartIdentity += "-stale"
+	server.Run("set-option", "-p", "-t", first, flavor.OptionNamespace+"workspace-command", marker(stale))
+	check(false)
+	server.Run("set-option", "-p", "-t", first, flavor.OptionNamespace+"workspace-command", "not a marker")
+	check(false)
 }

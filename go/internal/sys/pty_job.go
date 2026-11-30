@@ -5,6 +5,7 @@ package sys
 import (
 	"errors"
 	"os"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -66,6 +67,32 @@ func PTYForegroundGroup(master *os.File) (int, error) {
 		}
 	})
 	return group, err
+}
+
+// TerminalForeground verifies the selected process group on a native tty.
+// The slave of another session can require a process-table cross-check.
+func TerminalForeground(tty string, pid int) bool {
+	if pid <= 0 || !strings.HasPrefix(tty, "/dev/") || strings.Contains(tty, "/../") {
+		return false
+	}
+	file, err := OpenReadOnlyNoFollow(tty)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	group, err := unix.Getpgid(pid)
+	if err != nil || group <= 0 {
+		return false
+	}
+	if active, err := PTYForegroundGroup(file); err == nil && active == group {
+		return true
+	}
+	var stat unix.Stat_t
+	if err := controlFile(file, func(fd int) error { return unix.Fstat(fd, &stat) }); err != nil ||
+		stat.Mode&unix.S_IFMT != unix.S_IFCHR {
+		return false
+	}
+	return processTerminalForeground(pid, uint64(stat.Rdev))
 }
 
 type PTYSignal uint8

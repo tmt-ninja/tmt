@@ -1690,7 +1690,7 @@ both runtimes after receiving sync was added.
   `TestWorkspaceCommandRefreshUsesStrictNativeInterval` pin those boundaries.
   **Handoff — automatic capture:** Bound-server CLI and foreground refresh,
   tmux post-run and command capture, built-in launch/stop and retirement, and
-  explicit-socket capture work. External foreground proof remains open.
+  explicit-socket capture work. External dispatch marker publication remains open.
   Explicit-socket `workspace save`
   copies the exact latest bytes into a private immutable name. `workspace rm`
   removes only the validated named snapshot for that socket. Their unit tests
@@ -1709,8 +1709,13 @@ both runtimes after receiving sync was added.
   admission maps to native `workspace_capture_accepts_only_empty_unattributed_input_and_creates_no_store`.
   The main-Rust fixture independently captures the same private topology in
   Go, compares encoded snapshots after aligning wall time, and pins cadence
-  and global capture disable. Event-triggered tmux bootstrap and
-  external-command marker foreground proof remain open.
+  and global capture disable. The capture reader admits native base64url
+  external-command markers only with the exact owner incarnation, pane
+  ancestry, and terminal foreground group. The private two-pane
+  `TestWorkspaceCaptureRequiresExactForegroundCommandMarker` verifies
+  live argv, wrong-pane omission, stale owner and malformed marker.
+  Dispatch publication and exact failed-exec cleanup, per native
+  `workspace.rs::DispatchMarker`, remain open.
   Pure workspace restore admission maps native
   `retained_tmux_38_layout_admits_the_original_four_panes`,
   `zoom_correspondence_uses_full_leaf_ids_not_visible_pane_dimensions`,

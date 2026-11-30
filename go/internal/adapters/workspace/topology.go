@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 var errWorkspaceTopology = errors.New("Inconsistent tmux workspace topology.")
@@ -59,24 +60,37 @@ func observeTopologySnapshot(ctx context.Context, root home.Root, topology tmux.
 	if err != nil {
 		return Snapshot{}, err
 	}
+	ancestries := make(map[int][]int)
+	contains := func(child, ancestor int) bool {
+		chain, observed := ancestries[child]
+		if !observed {
+			chain, _ = process.CallerAncestry(ctx, child)
+			ancestries[child] = chain
+		}
+		return slices.Contains(chain, ancestor)
+	}
 	if caller != nil {
 		row, exists := panes[caller.pane]
-		if !exists {
-			return Snapshot{}, ErrCaptureServerNotCurrent
-		}
-		ancestry, err := process.CallerAncestry(ctx, caller.pid)
-		if err != nil || !slices.Contains(ancestry, int(row.Pane.PID)) {
+		if !exists || !contains(caller.pid, int(row.Pane.PID)) {
 			return Snapshot{}, ErrCaptureServerNotCurrent
 		}
 	}
 	recordedPID := int(topology.Server.PID)
 	pids := []int{recordedPID}
 	seen := map[int]bool{recordedPID: true}
-	for _, pane := range snapshot.Panes {
-		pid := int(panes[pane.ID].Pane.PID)
+	addPID := func(pid int) {
 		if !seen[pid] {
 			pids = append(pids, pid)
 			seen[pid] = true
+		}
+	}
+	commands := make(map[string]SnapshotCommand)
+	for _, pane := range snapshot.Panes {
+		row := panes[pane.ID]
+		addPID(int(row.Pane.PID))
+		if command := decodeSnapshotCommandMarker(row.Command); command != nil && command.Owner.PID <= math.MaxInt32 {
+			commands[pane.ID] = *command
+			addPID(int(command.Owner.PID))
 		}
 	}
 	starts := make(map[int]runtime.Incarnation, len(pids))
@@ -110,8 +124,16 @@ func observeTopologySnapshot(ctx context.Context, root home.Root, topology tmux.
 	}
 	for i := range snapshot.Panes {
 		pane := &snapshot.Panes[i]
-		evidence := panes[pane.ID].Pane
-		pane.Identity = snapshotIdentity(topology.Server, evidence, starts[int(evidence.PID)], bindings)
+		row := panes[pane.ID]
+		pane.Identity = snapshotIdentity(topology.Server, row.Pane, starts[int(row.Pane.PID)], bindings)
+		if command, exists := commands[pane.ID]; exists {
+			pid := int(command.Owner.PID)
+			owner := starts[pid]
+			if ctx.Err() == nil && owner.PID == pid && owner.Start == command.Owner.StartIdentity &&
+				sys.TerminalForeground(row.TTY, pid) && contains(pid, int(row.Pane.PID)) {
+				pane.Command = &command
+			}
+		}
 	}
 	snapshot.CapturedAtMs = uint64(time.Now().UnixMilli())
 	return snapshot, ctx.Err()

@@ -30,3 +30,10 @@ func readProcessStart(pid int) (ProcessStart, bool) {
 	}
 	return ProcessStart{Seconds: uint64(info.Proc.P_starttime.Sec), State: state}, true
 }
+
+func processTerminalForeground(pid int, device uint64) bool {
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	return err == nil && int(info.Proc.P_pid) == pid && info.Eproc.Pgid > 0 &&
+		info.Eproc.Pgid == info.Eproc.Tpgid && info.Eproc.Tdev != -1 &&
+		uint64(uint32(info.Eproc.Tdev)) == device
+}

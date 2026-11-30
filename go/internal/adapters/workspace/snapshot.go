@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"encoding/base64"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
@@ -199,6 +200,22 @@ func (d *snapshotDecoder) command(value jsontext.Value) SnapshotCommand {
 	// the executable chosen by a later restore.
 	d.check(len(argv) >= 2 && argv[0] == "tmt" && extcmd.ValidName(argv[1]))
 	return SnapshotCommand{Argv: argv, Owner: d.process(obj["owner"])}
+}
+
+func decodeSnapshotCommandMarker(value string) *SnapshotCommand {
+	if value == "" || len(value) > 48*1024 || strings.ContainsAny(value, "\r\n") {
+		return nil
+	}
+	body, err := base64.RawURLEncoding.Strict().DecodeString(value)
+	if err != nil {
+		return nil
+	}
+	var d snapshotDecoder
+	command := d.command(body)
+	if d.invalid {
+		return nil
+	}
+	return &command
 }
 
 // DecodeSnapshot validates the native v1 wire and linked topology. It retains
