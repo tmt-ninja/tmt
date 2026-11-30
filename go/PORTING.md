@@ -1673,9 +1673,14 @@ both runtimes after receiving sync was added.
   capture uses exact host, socket, ID, PID, and tmux start time plus the stable
   OS process incarnation. It coalesces on the publication lock and may create
   the first generation. Built-in evidence selects the existing PTY path.
-  **Handoff — automatic capture:** Bound-server CLI refresh, built-in launch/stop and retirement, and
-  explicit-socket capture work. Foreground run and caller-scoped command
-  refresh and external foreground proof remain open.
+  Tmux foreground run and resume reuse that exact-server refresh before
+  spawning the provider, following native `run_command/run.rs::run_bound`.
+  `TestRunRefreshesBoundWorkspaceBeforeForeground` checks the child can see the
+  capture at startup and still supplies the exit status with a damaged index.
+  **Handoff — automatic capture:** Bound-server CLI and foreground refresh,
+  built-in launch/stop and retirement, and explicit-socket capture work.
+  Post-run caller capture (`run_command.rs`), caller-scoped command refresh
+  and external foreground proof remain open.
   Explicit-socket `workspace save`
   copies the exact latest bytes into a private immutable name. `workspace rm`
   removes only the validated named snapshot for that socket. Their unit tests

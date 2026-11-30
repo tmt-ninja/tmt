@@ -131,6 +131,11 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
+	// Native run_command/run.rs refreshes the committed server before
+	// spawning the foreground. Built-in capture follows member confirmation.
+	if entry.binding.Server.Host == "tmux" {
+		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
+	}
 	if err := ctx.Err(); err != nil {
 		return publish(stdout, stderr, bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1), false)
 	}

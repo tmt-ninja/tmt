@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,7 +15,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
-
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -70,6 +72,57 @@ func TestRunBindsAndPreparesProviderBeforeForegroundLaunch(t *testing.T) {
 	if status := app.run(t.Context(), []string{"run", "--save", "Worker", provider, "--model", "provider-owned"}, &stdout, &stderr); status != 7 ||
 		!launched || stderr.Len() != 0 {
 		t.Fatalf("run exit=%d launched=%t stdout=%q stderr=%q", status, launched, &stdout, &stderr)
+	}
+}
+
+// Native run_command/run.rs refreshes the bound workspace before the child
+// starts and ignores capture failures.
+func TestRunRefreshesBoundWorkspaceBeforeForeground(t *testing.T) {
+	server := tmuxtest.Start(t)
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	t.Setenv(flavor.EnvHome, root.Dir)
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+	t.Setenv("TMUX", server.Socket+","+pid+",0")
+	t.Setenv("TMUX_PANE", pane)
+	dir := filepath.Join(root.Dir, "workspace", fmt.Sprintf("%x", sha256.Sum256([]byte(server.Socket))))
+	latest := filepath.Join(dir, "latest.json")
+	provider := filepath.Join(world, "gemini")
+	if err := os.WriteFile(provider, []byte("#!/bin/sh\n[ -s \"$1\" ] || exit 32\nexit 31\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	app := systemApplication()
+	run := func(name string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if status := app.run(t.Context(), []string{"run", "--save", name, provider, latest}, &stdout, &stderr); status != 31 {
+			t.Fatalf("exit=%d stdout=%q stderr=%q", status, &stdout, &stderr)
+		}
+	}
+	run("Worker")
+	prior, err := os.ReadFile(latest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := workspace.DecodeSnapshot(prior)
+	if err != nil || snapshot.Server.Socket != server.Socket || len(snapshot.Panes) != 1 ||
+		snapshot.Panes[0].ID != pane || snapshot.Panes[0].Identity == nil || snapshot.Panes[0].Identity.Name != "Worker" {
+		t.Fatalf("pre-launch capture = %+v (%v)", snapshot, err)
+	}
+	index := filepath.Join(dir, "generations.json")
+	const damaged = "damaged index"
+	if err := os.WriteFile(index, []byte(damaged), 0600); err != nil {
+		t.Fatal(err)
+	}
+	otherPane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"))
+	t.Setenv("TMUX_PANE", otherPane)
+	run("Reviewer")
+	if data, err := os.ReadFile(index); err != nil || string(data) != damaged {
+		t.Fatalf("damaged index changed: %q (%v)", data, err)
+	}
+	if data, err := os.ReadFile(latest); err != nil || !bytes.Equal(data, prior) {
+		t.Fatalf("published capture changed after refusal: %v", err)
 	}
 }
 
