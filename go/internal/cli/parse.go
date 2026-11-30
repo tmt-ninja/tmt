@@ -364,6 +364,9 @@ func validateOperands(parsed invocation) string {
 		if len(parsed.operands) == 2 && parsed.has("identity") {
 			return "Option '--identity' cannot be used with a name."
 		}
+		if parsed.has("expect") {
+			return validateGuardedAdd(parsed)
+		}
 	case "check":
 		if parsed.has("expect-name") && (!parsed.has("capture-only") || !core.IsCanonicalIdentityID(parsed.operands[0])) {
 			return "--expect-name needs --capture-only and the identity's canonical UUIDv4."

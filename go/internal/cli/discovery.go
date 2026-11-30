@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
@@ -168,15 +169,19 @@ func (app application) runDiscover(ctx context.Context, root home.Root, inv invo
 	}
 	candidates := make([]discoveryCandidate, 0, len(observation.Candidates))
 	for _, pane := range observation.Candidates {
-		target := pane.Session + ":" + pane.WindowIndex + "." + pane.PaneIndex
-		candidates = append(candidates, discoveryCandidate{
-			row: discoveryRow{Host: "tmux", Session: &pane.Session, Window: &pane.WindowIndex,
-				Pane: pane.Pane.PaneID, Target: &target, Reason: discoveryOptional(pane.Reason), Duplicate: pane.Linked,
-				Display: discoveryDisplay{Title: pane.Title, Command: pane.Command, CWD: pane.CWD, Truncated: pane.TextTruncated}},
-			fence: discoveryFence{pane.Server, pane.ServerProcess, pane.Process, pane.Marker},
-		})
+		candidates = append(candidates, tmuxDiscoveryCandidate(pane))
 	}
 	return finishDiscovery(report, candidates, page, readErr, observation.Truncated || ctx.Err() != nil)
+}
+
+func tmuxDiscoveryCandidate(pane tmux.PaneSnapshot) discoveryCandidate {
+	target := pane.Session + ":" + pane.WindowIndex + "." + pane.PaneIndex
+	return discoveryCandidate{
+		row: discoveryRow{Host: "tmux", Session: &pane.Session, Window: &pane.WindowIndex,
+			Pane: pane.Pane.PaneID, Target: &target, Reason: discoveryOptional(pane.Reason), Duplicate: pane.Linked,
+			Display: discoveryDisplay{Title: pane.Title, Command: pane.Command, CWD: pane.CWD, Truncated: pane.TextTruncated}},
+		fence: discoveryFence{pane.Server, pane.ServerProcess, pane.Process, pane.Marker},
+	}
 }
 
 func discoveryRefusalSource(source host.DiscoveryRefusal) discoverySource {

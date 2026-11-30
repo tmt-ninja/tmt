@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -270,5 +272,117 @@ func TestDiscoveryDriverMatchesNativeHints(t *testing.T) {
 		if got := discoveryDriver(tc.command); got != tc.want {
 			t.Errorf("%q: hint %q, want %q", tc.command, got, tc.want)
 		}
+	}
+}
+
+// Native discovery::guarded_candidate admits only the exact observed fence
+// and never initializes SQLite or tmux metadata during admission.
+func TestGuardedTmuxAddPreflightUsesExactReadOnlyFence(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	server := tmuxtest.Start(t)
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	world := t.TempDir()
+	state := filepath.Join(world, "go-state")
+	root := home.Root{Dir: state, Database: filepath.Join(state, home.DatabaseName)}
+	app := application{}
+	inv, problem := parse([]string{"discover", "--socket", server.Socket, "--json"})
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	report := app.runDiscover(t.Context(), root, inv).(discoveryReport)
+	if len(report.Candidates) != 1 || report.Candidates[0].Pane != pane || report.Candidates[0].Expect == nil {
+		t.Fatalf("inventory = %+v", report)
+	}
+	expect := *report.Candidates[0].Expect
+	b := newBindingCLI(nil, nil)
+	frozen, failure := b.guardedTmuxCandidate(t.Context(), root, pane, server.Socket, expect)
+	if failure != nil || frozen == nil || frozen.Pane.PaneID != pane ||
+		frozen.Pane.Server != server.Socket || frozen.Server.ID != "" {
+		t.Fatalf("current fence = %+v, %+v", frozen, failure)
+	}
+	if wrong, failure := b.guardedTmuxCandidate(t.Context(), root, "%999999", server.Socket, expect); wrong != nil || failure == nil || failure.Code != "PANE_CHANGED" {
+		t.Fatalf("different pane = %+v, %+v", wrong, failure)
+	}
+	stale := []string{"add", pane, "new identity", "--socket", server.Socket, "--expect", strings.Repeat("0", 64), "--save", "--json"}
+	refused, problem := parse(stale)
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	result := app.runBinding(t.Context(), root, refused)
+	goDoc := bindingTestJSON(t, result)
+	if result.ExitStatus() != 3 || goDoc["status"] != "refused" || goDoc["pane"] != pane ||
+		goDoc["error"].(map[string]any)["code"] != "PANE_CHANGED" {
+		t.Fatalf("stale add = %d, %+v", result.ExitStatus(), goDoc)
+	}
+	if _, err := os.Stat(root.Dir); !os.IsNotExist(err) {
+		t.Fatalf("preflight provisioned the Go root: %v", err)
+	}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
+		if !filepath.IsAbs(native) {
+			t.Fatal("native parity binary must be absolute")
+		}
+		nativeState := filepath.Join(world, "native-state")
+		bin := filepath.Join(world, "bin")
+		if err := os.Mkdir(bin, 0700); err != nil {
+			t.Fatal(err)
+		}
+		tmuxPath, err := exec.LookPath("tmux")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), native, stale...)
+		cmd.Dir = world
+		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeState,
+			"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+bin+":/usr/bin:/bin")
+		out, err := cmd.Output()
+		if status, ok := err.(*exec.ExitError); !ok || status.ExitCode() != 3 {
+			t.Fatalf("native stale add = %v, %s", err, out)
+		}
+		var nativeDoc map[string]any
+		if err := json.Unmarshal(out, &nativeDoc); err != nil || !reflect.DeepEqual(nativeDoc, goDoc) {
+			t.Fatalf("native stale add = %+v, Go = %+v, %v", nativeDoc, goDoc, err)
+		}
+		scan := exec.CommandContext(t.Context(), native, "discover", "--socket", server.Socket, "--json")
+		scan.Dir, scan.Env = cmd.Dir, cmd.Env
+		body, err := scan.Output()
+		var nativeInventory discoveryReport
+		if err != nil || json.Unmarshal(body, &nativeInventory) != nil || len(nativeInventory.Candidates) != 1 ||
+			nativeInventory.Candidates[0].Expect == nil || *nativeInventory.Candidates[0].Expect != expect {
+			t.Fatalf("native expectation differs from %q: %v, %s", expect, err, body)
+		}
+		if _, err := os.Stat(nativeState); !os.IsNotExist(err) {
+			t.Fatalf("native provisioned the root on read-only admission: %v", err)
+		}
+	}
+	for _, option := range []string{tmux.ServerIDOption, "@tmt.server-id"} {
+		if value := strings.TrimSpace(server.Run("show-options", "-svq", option)); value != "" {
+			t.Fatalf("preflight initialized server option %s = %q", option, value)
+		}
+	}
+	for _, option := range []string{tmux.AgentOption, "@tmt.agent"} {
+		if value := strings.TrimSpace(server.Run("show-options", "-pqv", "-t", pane, option)); value != "" {
+			t.Fatalf("preflight initialized pane option %s = %q", option, value)
+		}
+	}
+}
+
+func TestGuardedAddValidatesSelectorsBeforeAdmission(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	for _, args := range [][]string{
+		{"add", "%3", "worker", "--expect", "bad"},
+		{"add", "%3", "worker", "--expect", strings.ToUpper(digest)},
+		{"add", "window:1", "worker", "--expect", digest},
+		{"add", "%3", "--identity", "worker", "--expect", digest},
+		{"add", "%3", "bad\x7f", "--expect", digest},
+	} {
+		if _, failure := parse(args); failure == nil || failure.Code != "USAGE_ERROR" {
+			t.Fatalf("parse %q = %+v", args, failure)
+		}
+	}
+	if _, failure := parse([]string{"add", "term_7", "worker", "--expect", digest}); failure != nil {
+		t.Fatalf("external pane shape rejected before host selection: %v", failure)
 	}
 }

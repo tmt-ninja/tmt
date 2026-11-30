@@ -47,6 +47,9 @@ type bindingCLI struct {
 // runBinding is the invocation boundary for delegated binding commands.
 // Host effects are composed outside Store.Read and Store.Write.
 func (app application) runBinding(ctx context.Context, root home.Root, inv invocation) (report output.Report) {
+	if inv.path[0] == "add" && inv.has("expect") {
+		return app.runGuardedAdd(ctx, root, inv)
+	}
 	cli := newBindingCLI(app.store, app.caller.lookup)
 	cli.root = root
 	if inv.path[0] == "ls" && inv.has("here") {

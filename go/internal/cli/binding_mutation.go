@@ -48,10 +48,6 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		}
 		ref, caller, rawName = claim.pane, claim, inv.operands[0]
 	} else {
-		if inv.has("expect") || inv.has("identity") {
-			// NOT PORTED (CLI-05): Discovery-guarded add.
-			return bindingUnavailable("--expect/--identity")
-		}
 		if len(inv.operands) < 2 {
 			return bindingFailure("USAGE_ERROR", "Provide an explicit pane and name.", 1)
 		}
