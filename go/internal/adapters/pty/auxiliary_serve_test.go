@@ -72,14 +72,13 @@ func TestAuxiliarySupervisorFencesRunAndSettlesClose(t *testing.T) {
 	}); refused.Tag != ptyprotocol.ReplyError {
 		t.Fatalf("binding publication: %+v", refused)
 	}
-	work := ptyprotocol.Control{Tag: ptyprotocol.ControlTerminalRun, Owner: string(owner.Identity),
-		MemberPID: uint64(owner.Member.PID) + 1, MemberStart: owner.Member.Start, Command: "auxiliary-verified"}
-	if stale := memberControl(t, client, work); stale.Tag != ptyprotocol.ReplyTerminalRan || stale.TerminalRan != ptyprotocol.TerminalRunStale {
-		t.Fatalf("wrong incarnation: %+v", stale)
+	wrong := owner
+	wrong.Member.PID++
+	if stale, err := RunAuxiliary(ctx, root, id, wrong, "auxiliary-verified"); err != nil || stale != ptyprotocol.TerminalRunStale {
+		t.Fatalf("wrong incarnation: %v, %v", stale, err)
 	}
-	work.MemberPID--
-	if submitted := memberControl(t, client, work); submitted.Tag != ptyprotocol.ReplyTerminalRan || submitted.TerminalRan != ptyprotocol.TerminalRunSubmitted {
-		t.Fatalf("exact shell submission: %+v (kernel image %q; expected %q)", submitted, sys.ProcessExecutable(int(child)), auxiliaryShellImage("/bin/bash"))
+	if submitted, err := RunAuxiliary(ctx, root, id, owner, "auxiliary-verified"); err != nil || submitted != ptyprotocol.TerminalRunSubmitted {
+		t.Fatalf("exact shell submission: %v, %v (kernel image %q; expected %q)", submitted, err, sys.ProcessExecutable(int(child)), auxiliaryShellImage("/bin/bash"))
 	}
 	var output strings.Builder
 	for !strings.Contains(output.String(), "[auxiliary-verified]") {
@@ -91,10 +90,8 @@ func TestAuxiliarySupervisorFencesRunAndSettlesClose(t *testing.T) {
 	}
 	// An independent authenticated client gets its own ordered close reply,
 	// unaffected by the echo/output already queued for the first client.
-	closer := connectMemberService(t, address)
-	closed := memberControl(t, closer, ptyprotocol.Control{Tag: ptyprotocol.ControlClose})
-	if closed.Tag != ptyprotocol.ReplyApplied || !closed.Applied {
-		t.Fatalf("close: %+v", closed)
+	if err := CloseAuxiliary(ctx, root, id, false); err != nil {
+		t.Fatalf("close: %v", err)
 	}
 	select {
 	case err := <-done:

@@ -1,0 +1,154 @@
+//go:build darwin || linux
+
+package pty
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+)
+
+const auxiliaryActionBudget = 5 * time.Second
+
+var (
+	ErrAuxiliaryNotFound       = errors.New("no such terminal")
+	ErrAuxiliaryBusy           = errors.New("a program is still running in this terminal")
+	ErrAuxiliaryRunUnsupported = errors.New("the terminal cannot confirm command submission")
+)
+
+// AuxiliaryRunUnconfirmed means the run control may have been accepted.
+type AuxiliaryRunUnconfirmed struct{ Cause error }
+
+func (e *AuxiliaryRunUnconfirmed) Error() string { return e.Cause.Error() }
+func (e *AuxiliaryRunUnconfirmed) Unwrap() error { return e.Cause }
+
+// CloseAuxiliary confirms that the authenticated supervisor removed its socket.
+// It sends close only after the same connection reports its busy state.
+func CloseAuxiliary(ctx context.Context, root home.Root, id string, force bool) error {
+	socket, err := validAuxiliarySocket(root, id)
+	if err != nil {
+		return err
+	}
+	probe, finishProbe := context.WithTimeout(ctx, auxiliaryListBudget)
+	client, err := connectAuxiliary(probe, socket, 0)
+	if err != nil {
+		finishProbe()
+		return ErrAuxiliaryNotFound
+	}
+	defer client.Close()
+	terminal, owner, err := describeAuxiliary(probe, client, socket, id)
+	finishProbe()
+	if err != nil || owner == "" {
+		return ErrAuxiliaryNotFound
+	}
+	if terminal.Busy && !force {
+		return ErrAuxiliaryBusy
+	}
+
+	closeCtx, cancel := context.WithTimeout(ctx, auxiliaryActionBudget)
+	defer cancel()
+	err = client.withDeadline(closeCtx, func() error {
+		reply, err := client.control(ptyprotocol.Control{Tag: ptyprotocol.ControlClose})
+		if err != nil {
+			return err
+		}
+		if reply.Tag != ptyprotocol.ReplyApplied || !reply.Applied {
+			return errors.New("unexpected terminal close reply")
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("closing is not confirmed: %w", err)
+	}
+	_ = client.Close()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, err := os.Lstat(socket); errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("closing is not confirmed: %w", err)
+		}
+		select {
+		case <-closeCtx.Done():
+			return errors.New("closing is not confirmed: the terminal did not end in time")
+		case <-tick.C:
+		}
+	}
+}
+
+// RunAuxiliary sends at most one command frame to the same supervisor that
+// advertised run support. The supervisor checks the owner and foreground.
+func RunAuxiliary(ctx context.Context, root home.Root, id string, owner AuxiliaryOwner, command string) (ptyprotocol.TerminalRunResult, error) {
+	socket, err := validAuxiliarySocket(root, id)
+	if err != nil {
+		return 0, err
+	}
+	if !validAuxiliaryOwner(owner) || !ptyprotocol.ValidCommand(command) {
+		return 0, os.ErrInvalid
+	}
+	handshake, finishHandshake := context.WithTimeout(ctx, auxiliaryActionBudget)
+	client, err := connectAuxiliary(handshake, socket, 0)
+	finishHandshake()
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, ErrAuxiliaryNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer client.Close()
+	result, err := auxiliaryControl(ctx, client, ptyprotocol.Control{Tag: ptyprotocol.ControlCapabilities})
+	if err != nil {
+		return 0, err
+	}
+	if result.Tag != ptyprotocol.ReplyCapabilities || !result.CapTermRun {
+		return 0, ErrAuxiliaryRunUnsupported
+	}
+	result, err = auxiliaryControl(ctx, client, ptyprotocol.Control{Tag: ptyprotocol.ControlTerminalRun,
+		Owner: string(owner.Identity), MemberPID: uint64(owner.Member.PID), MemberStart: owner.Member.Start, Command: command})
+	if err != nil {
+		return 0, &AuxiliaryRunUnconfirmed{Cause: err}
+	}
+	if result.Tag != ptyprotocol.ReplyTerminalRan {
+		return 0, &AuxiliaryRunUnconfirmed{Cause: errors.New("unexpected terminal run reply")}
+	}
+	return result.TerminalRan, nil
+}
+
+func auxiliaryControl(ctx context.Context, client *TerminalConnection, control ptyprotocol.Control) (ptyprotocol.ControlReply, error) {
+	ctx, cancel := context.WithTimeout(ctx, auxiliaryListBudget)
+	defer cancel()
+	var reply ptyprotocol.ControlReply
+	err := client.withDeadline(ctx, func() error {
+		var err error
+		reply, err = client.control(control)
+		return err
+	})
+	return reply, err
+}
+
+func validAuxiliarySocket(root home.Root, id string) (string, error) {
+	socket := auxiliarySocket(root, id)
+	if !filepath.IsAbs(root.Dir) || !IsAuxiliaryID(id) || len(socket) > 100 {
+		return "", ErrAuxiliaryNotFound
+	}
+	return socket, nil
+}
+
+func connectAuxiliary(ctx context.Context, socket string, supervisorPID uint64) (*TerminalConnection, error) {
+	client, err := dialVerifiedPTY(ctx, socket, supervisorPID)
+	if err != nil {
+		return nil, err
+	}
+	if err := client.withDeadline(ctx, client.hello); err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+	return client, nil
+}

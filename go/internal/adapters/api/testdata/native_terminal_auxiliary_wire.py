@@ -5,12 +5,15 @@ import os
 from pathlib import Path
 import re
 import shlex
+import socket as unix_socket
+import struct
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 native, go = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
 tmux = Path(shutil.which("tmux")).resolve(strict=True)
@@ -53,9 +56,17 @@ with tempfile.TemporaryDirectory(prefix="tmt-a-", dir=tmp) as temporary:
         return body["error"]
 
     for binary in (native, go):
+        for data in ({}, dict(terminalId=missing), dict(terminalId="term_" + "a" * 32, force=None),
+                     dict(terminalId="term_" + "a" * 32, extra=True)):
+            expect_fault(binary, "terminal.close", data, "API_INPUT_INVALID")
+        for command in ("", "line one\nline two", "echo \u202eabc", "x" * 4097):
+            expect_fault(binary, "terminal.run",
+                         dict(identityId=missing, terminalId="term_" + "a" * 32, command=command),
+                         "API_INPUT_INVALID")
         for data in ({}, dict(identityIds=[]), dict(identityIds=[missing] * 257),
                      dict(identityIds=[missing.upper()]), dict(identityId=missing, identityIds=[missing])):
             expect_fault(binary, "terminal.list", data, "API_INPUT_INVALID")
+        expect_fault(binary, "terminal.close", dict(terminalId="term_" + "a" * 32), "TERMINAL_NOT_FOUND")
     db_path = world / "state" / "tmt.db"
     assert not db_path.exists()
 
@@ -74,7 +85,10 @@ with tempfile.TemporaryDirectory(prefix="tmt-a-", dir=tmp) as temporary:
             assert time.monotonic() < deadline, pane.stdout
             time.sleep(0.05)
         with sqlite3.connect(db_path) as db:
-            member_id, = db.execute("SELECT identity_id FROM bindings WHERE pane_id=?", (pane.stdout.strip(),)).fetchone()
+            member_id, member_pid = db.execute(
+                "SELECT identity_id,pane_pid FROM bindings WHERE pane_id=?", (pane.stdout.strip(),)).fetchone()
+        start = "ps-v1:" + " ".join(
+            run(["/bin/ps", "-p", str(member_pid), "-o", "lstart="], override={"LC_ALL": "C", "TZ": "UTC"}).stdout.split())
 
         for binary in (native, go):
             for operation in ("terminal.open", "terminal.list"):
@@ -109,7 +123,7 @@ with tempfile.TemporaryDirectory(prefix="tmt-a-", dir=tmp) as temporary:
         for binary in (native, go):
             expect_fault(binary, "terminal.open", dict(identityId=member_id), "TERMINAL_LIMIT")
 
-        data = dict(identityIds=[missing, member_id, offline_id, member_id])
+        batch_query = dict(identityIds=[missing, member_id, offline_id, member_id])
         status, single = api(native, "terminal.list", dict(identityId=member_id))
         assert status == 0 and api(go, "terminal.list", dict(identityId=member_id)) == (0, single)
         entries = single["terminals"]
@@ -119,13 +133,136 @@ with tempfile.TemporaryDirectory(prefix="tmt-a-", dir=tmp) as temporary:
         for entry in entries:
             assert not entry["busy"] and entry["shell"] == shell.name and "program" not in entry, entry
         for binary in (native, go):
-            assert api(binary, "terminal.list", data) == (0, dict(lists=[single]))
+            assert api(binary, "terminal.list", batch_query) == (0, dict(lists=[single]))
+
+        for index, endpoint in enumerate(endpoints):
+            terminal_id = endpoint.stem
+            assert api((go, native)[index % 2], "terminal.close", dict(terminalId=terminal_id)) == (
+                0, dict(terminalId=terminal_id, closed=True))
+            assert not endpoint.exists(), endpoint
+            for binary in (native, go):
+                expect_fault(binary, "terminal.close", dict(terminalId=terminal_id), "TERMINAL_NOT_FOUND")
+
+        def start_shell(binary, terminal_id, owner, ready):
+            command = f"printf ready > {shlex.quote(str(ready))}; read line; eval \"$line\"; read hold"
+            return subprocess.Popen(
+                [binary, "__pty-serve", "--terminal-owner", owner, "--member-pid", str(member_pid),
+                 "--member-start", start, "--created-ms", "42", "--terminal-directory", str(world / "work"),
+                 str(world / "state" / "pty"), terminal_id, "80", "24",
+                 "/bin/bash", "--noprofile", "--norc", "-i", "-c", command],
+                env=env, cwd=world, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        def until(predicate):
+            deadline = time.monotonic() + 6
+            while not predicate():
+                assert time.monotonic() < deadline
+                time.sleep(0.02)
+
+        for server, client in ((native, go), (go, native)):
+            terminal_id = "term_" + uuid.uuid4().hex
+            endpoint = world / "state" / "pty" / (terminal_id + ".sock")
+            ready = world / (terminal_id + ".ready")
+            proof = world / (terminal_id + ".proof")
+            with start_shell(server, terminal_id, member_id, ready) as shell_server:
+                try:
+                    until(lambda: ready.is_file() and endpoint.is_socket())
+                    assert shell_server.stdout.readline().startswith(b"ready ")
+                    data = dict(identityId=member_id, terminalId=terminal_id,
+                                command=f"printf exact > {shlex.quote(str(proof))}; /bin/sleep 30")
+                    assert api(client, "terminal.run", data) == (
+                        0, dict(identityId=member_id, terminalId=terminal_id, submitted=True))
+                    until(lambda: proof.exists() and proof.read_text() == "exact")
+
+                    def busy():
+                        status, result = api(client, "terminal.list", dict(identityId=member_id))
+                        assert status == 0, result
+                        return any(item["terminalId"] == terminal_id and item["busy"] and item.get("program") == "sleep"
+                                   for item in result["terminals"])
+
+                    until(busy)
+                    for binary in (native, go):
+                        expect_fault(binary, "terminal.run",
+                                     data | {"command": f"printf duplicate > {shlex.quote(str(proof))}"},
+                                     "TERMINAL_BUSY")
+                        expect_fault(binary, "terminal.close", dict(terminalId=terminal_id), "TERMINAL_BUSY")
+                    assert proof.read_text() == "exact" and endpoint.is_socket()
+                    assert api(client, "terminal.close", dict(terminalId=terminal_id, force=True)) == (
+                        0, dict(terminalId=terminal_id, closed=True))
+                    assert shell_server.wait(timeout=6) == 0, shell_server.stderr.read()
+                    assert not endpoint.exists()
+                    expect_fault(client, "terminal.run", data, "TERMINAL_NOT_FOUND")
+                finally:
+                    if shell_server.poll() is None:
+                        shell_server.terminate()
+                        shell_server.wait(timeout=6)
+
+        def word(value):
+            return struct.pack(">H", len(value)) + value
+
+        def fake_peer(listener, outcome):
+            peer, _ = listener.accept()
+            with peer, peer.makefile("rb") as reader:
+                def receive():
+                    header = reader.read(5)
+                    if not header:
+                        return None, b""
+                    tag, size = struct.unpack(">BI", header)
+                    return tag, reader.read(size)
+
+                def frame(tag, payload):
+                    peer.sendall(struct.pack(">BI", tag, len(payload)) + payload)
+
+                peer.settimeout(6)
+                assert receive() == (1, b"\x00\x01")
+                frame(0x81, b"\x00\x01\x00\x50\x00\x18")
+                assert receive() == (0x2a, b"")
+                frame(0xa5, b"\x00" if outcome == "TERMINAL_RUN_UNSUPPORTED" else b"\x20")
+                if outcome != "TERMINAL_RUN_UNSUPPORTED":
+                    expected = word(member_id.encode()) + struct.pack(">Q", member_pid) + word(start.encode()) + word(b"printf proof")
+                    assert receive() == (0x30, expected)
+                if outcome == "TERMINAL_STALE":
+                    frame(0xa8, b"\x01")
+                if outcome == "TERMINAL_ENDED":
+                    frame(0xa8, b"\x03")
+                if outcome != "TERMINAL_RUN_UNCONFIRMED":
+                    assert receive() == (None, b""), "extra control frame"
+            if outcome == "TERMINAL_RUN_UNCONFIRMED":
+                listener.settimeout(0.3)
+                try:
+                    replay, _ = listener.accept()
+                except unix_socket.timeout:
+                    return
+                replay.close()
+                raise AssertionError("unconfirmed command reconnected")
+
+        for binary in (native, go):
+            for outcome in ("TERMINAL_RUN_UNSUPPORTED", "TERMINAL_STALE", "TERMINAL_ENDED", "TERMINAL_RUN_UNCONFIRMED"):
+                terminal_id = "term_" + uuid.uuid4().hex
+                path = world / "state" / "pty" / (terminal_id + ".sock")
+                try:
+                    with unix_socket.socket(unix_socket.AF_UNIX) as listener, ThreadPoolExecutor(max_workers=1) as worker:
+                        listener.settimeout(6)
+                        listener.bind(str(path))
+                        path.chmod(0o600)
+                        listener.listen()
+                        fake = worker.submit(fake_peer, listener, outcome)
+                        expect_fault(binary, "terminal.run",
+                                     dict(identityId=member_id, terminalId=terminal_id, command="printf proof"), outcome)
+                        fake.result(timeout=7)
+                finally:
+                    path.unlink(missing_ok=True)
+
+        # Recreate one live terminal to pin the non-probing batch path below.
+        endpoints.clear()
+        remember(open_terminal(go))
+        status, single = api(go, "terminal.list", dict(identityId=member_id))
+        assert status == 0 and len(single["terminals"]) == 1, single
 
         # Revoking only the marker proves the batch does not consult the host.
         assert mux("set-option", "-pu", "-t", pane.stdout.strip(), "@tmt.agent").returncode == 0
         for binary in (native, go):
             expect_fault(binary, "terminal.list", dict(identityId=member_id), "TERMINAL_STREAM_UNAVAILABLE")
-            assert api(binary, "terminal.list", data) == (0, dict(lists=[single]))
+            assert api(binary, "terminal.list", batch_query) == (0, dict(lists=[single]))
     finally:
         mux("kill-server")
         assert mux("list-sessions").returncode != 0
@@ -134,4 +271,4 @@ with tempfile.TemporaryDirectory(prefix="tmt-a-", dir=tmp) as temporary:
             assert time.monotonic() < deadline, endpoints
             time.sleep(0.05)
 
-print("paired native/Go terminal open, concurrent limit, exact list and cleanup passed")
+print("paired native/Go terminal open, list, close, run and private cleanup passed")

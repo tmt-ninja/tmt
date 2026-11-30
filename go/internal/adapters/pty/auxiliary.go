@@ -218,16 +218,17 @@ func askAuxiliary(ctx context.Context, socket, id string, supervisorPID uint64) 
 	if len(socket) > 100 {
 		return AuxiliaryTerminal{}, "", os.ErrInvalid
 	}
-	client, err := dialMember(ctx, socket, supervisorPID)
+	client, err := connectAuxiliary(ctx, socket, supervisorPID)
 	if err != nil {
 		return AuxiliaryTerminal{}, "", err
 	}
 	defer client.Close()
+	return describeAuxiliary(ctx, client, socket, id)
+}
+
+func describeAuxiliary(ctx context.Context, client *TerminalConnection, socket, id string) (AuxiliaryTerminal, core.IdentityID, error) {
 	var answer ptyprotocol.ControlReply
-	err = client.withDeadline(ctx, func() error {
-		if err := client.hello(); err != nil {
-			return err
-		}
+	err := client.withDeadline(ctx, func() error {
 		caps, err := client.control(ptyprotocol.Control{Tag: ptyprotocol.ControlCapabilities})
 		if err != nil {
 			return err

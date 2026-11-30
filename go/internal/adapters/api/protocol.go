@@ -330,6 +330,18 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 			return encodeFault(fault)
 		}
 		value = result
+	case opsTerminalClose:
+		result, fault := respondOpsAuxiliaryClose(ctx, s.root, request)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
+	case opsTerminalRun:
+		result, fault := s.respondOpsAuxiliaryRun(ctx, request)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case opsTerminalOpen, opsTerminalList:
 		result, fault := s.respondOpsAuxiliary(ctx, request)
 		if fault != nil {
@@ -625,7 +637,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 }
 
 func supportedOperations() []string {
-	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsRoomsWrite, opsRoomsRetire, opsIdentityMetadataApply, opsIdentityRename, opsIdentitiesStatus, opsIdentityStop, opsIdentityRemove, opsIdentityHooksRegister, opsIdentityHooksPending, opsIdentityHooksAttempt, opsIdentityHooksAck, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalOpen, opsTerminalList, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove}, digestOperations...)
+	operations := append([]string{"capabilities", "storage.root", "tick.status", "workspace.capture", "digest.wake.step", dispatchShow, dispatchCreate, orchestrationRead, orchestrationWrite, orchestrationJobRun, opsRoomsRoster, opsRoomsWrite, opsRoomsRetire, opsIdentityMetadataApply, opsIdentityRename, opsIdentitiesStatus, opsIdentityStop, opsIdentityRemove, opsIdentityHooksRegister, opsIdentityHooksPending, opsIdentityHooksAttempt, opsIdentityHooksAck, opsUserIdentity, opsUserPerson, opsChangesCursor, opsReferencesResolve, opsPaneScreen, opsTerminalStream, opsTerminalResume, opsTerminalRelaunch, opsTerminalOpen, opsTerminalList, opsTerminalClose, opsTerminalRun, opsTerminalCommandTarget, opsTerminalCommandRun, opsTerminalCommandKeep, opsTerminalSavedList, opsTerminalSavedGet, opsNotesRead, opsResponsesRecent, opsResponsesTimeline, opsRequestsList, opsRequestsShow, opsRequestsSendNow, opsRequestsAck, opsKeptList, opsKeptShow, opsKeptRemove, opsDriverModels, opsFormsList, opsFormsAnswer, opsSkillsList, opsSkillsInstall, opsSkillsRemove}, digestOperations...)
 	return append(operations, usageOperations...)
 }
 

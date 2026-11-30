@@ -97,12 +97,32 @@ func openTerminalState(ctx context.Context, root home.Root, identity core.Identi
 
 // dialMember pins a verified peer on the selected root socket.
 func dialMember(ctx context.Context, path string, supervisorPID uint64) (*TerminalConnection, error) {
-	if !privateTerminalPath(filepath.Dir(path), os.ModeDir) || !privateTerminalPath(path, os.ModeSocket) {
+	client, err := dialVerifiedPTY(ctx, path, supervisorPID)
+	if err != nil {
+		return nil, ErrTerminalUnverified
+	}
+	return client, nil
+}
+
+// dialVerifiedPTY retains the connection failure so auxiliary terminal
+// submission can distinguish an absent endpoint from unconfirmed admission.
+func dialVerifiedPTY(ctx context.Context, path string, supervisorPID uint64) (*TerminalConnection, error) {
+	if !privateTerminalPath(filepath.Dir(path), os.ModeDir) {
+		return nil, errors.New("the socket directory is not private")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode().Type() != os.ModeSocket {
+		return nil, errors.New("the member path is not a socket")
+	}
+	if !privateMemberEntry(info, os.ModeSocket) {
 		return nil, ErrTerminalUnverified
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
 	if err != nil {
-		return nil, ErrTerminalUnverified
+		return nil, err
 	}
 	socket := conn.(*net.UnixConn)
 	uid, pid, err := sys.UnixPeer(socket)

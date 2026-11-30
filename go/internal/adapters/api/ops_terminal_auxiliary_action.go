@@ -1,0 +1,95 @@
+//go:build darwin || linux
+
+package api
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"errors"
+	"fmt"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+)
+
+const (
+	opsTerminalClose = "terminal.close"
+	opsTerminalRun   = "terminal.run"
+)
+
+func respondOpsAuxiliaryClose(ctx context.Context, root home.Root, request Request) (any, *Fault) {
+	var input struct {
+		ID    string         `json:"terminalId"`
+		Force jsontext.Value `json:"force"`
+	}
+	if !decodeObject(request.Input, &input) || !pty.IsAuxiliaryID(input.ID) ||
+		input.Force != nil && input.Force.Kind() != 't' && input.Force.Kind() != 'f' {
+		return nil, invalid()
+	}
+	err := pty.CloseAuxiliary(ctx, root, input.ID, input.Force.Kind() == 't')
+	switch {
+	case errors.Is(err, pty.ErrAuxiliaryNotFound):
+		return nil, &Fault{Code: "TERMINAL_NOT_FOUND", Message: "No running terminal has this id."}
+	case errors.Is(err, pty.ErrAuxiliaryBusy):
+		return nil, &Fault{Code: "TERMINAL_BUSY",
+			Message: "A program is still running in this terminal; close with force to end it."}
+	case err != nil:
+		return nil, &Fault{Code: "API_UNAVAILABLE", Message: fmt.Sprintf("The terminal may still be running: %v.", err)}
+	default:
+		return map[string]any{"terminalId": input.ID, "closed": true}, nil
+	}
+}
+
+func (s *requestSession) respondOpsAuxiliaryRun(ctx context.Context, request Request) (any, *Fault) {
+	var input struct {
+		IdentityID core.IdentityID `json:"identityId"`
+		TerminalID string          `json:"terminalId"`
+		Command    string          `json:"command"`
+	}
+	if !decodeObject(request.Input, &input) || !validOpsReferenceID(string(input.IdentityID)) ||
+		!pty.IsAuxiliaryID(input.TerminalID) || !ptyprotocol.ValidCommand(input.Command) {
+		return nil, invalid()
+	}
+	binding, fault := s.opsAuxiliaryMember(ctx, input.IdentityID)
+	if fault != nil {
+		return nil, fault
+	}
+	member, fault := opsAuxiliaryOwner(ctx, *binding)
+	if fault != nil {
+		return nil, noOpsAuxiliaryMember()
+	}
+	result, err := pty.RunAuxiliary(ctx, s.root, input.TerminalID, pty.AuxiliaryOwner{
+		Identity: input.IdentityID, Member: member,
+	}, input.Command)
+	if err != nil {
+		return nil, opsAuxiliaryRunFault(err)
+	}
+	switch result {
+	case ptyprotocol.TerminalRunSubmitted:
+		return map[string]any{"identityId": input.IdentityID, "terminalId": input.TerminalID, "submitted": true}, nil
+	case ptyprotocol.TerminalRunBusy:
+		return nil, &Fault{Code: "TERMINAL_BUSY", Message: "The terminal's shell is not idle; nothing was submitted."}
+	case ptyprotocol.TerminalRunEnded:
+		return nil, &Fault{Code: "TERMINAL_ENDED", Message: "The terminal has ended; nothing was submitted."}
+	default:
+		return nil, &Fault{Code: "TERMINAL_STALE", Message: "The terminal belongs to a different member launch; nothing was submitted."}
+	}
+}
+
+func opsAuxiliaryRunFault(err error) *Fault {
+	var unconfirmed *pty.AuxiliaryRunUnconfirmed
+	switch {
+	case errors.Is(err, pty.ErrAuxiliaryNotFound):
+		return &Fault{Code: "TERMINAL_NOT_FOUND", Message: "No running terminal has this id; nothing was submitted."}
+	case errors.Is(err, pty.ErrAuxiliaryRunUnsupported):
+		return &Fault{Code: "TERMINAL_RUN_UNSUPPORTED", Message: "This terminal cannot confirm command submission; nothing was submitted."}
+	case errors.As(err, &unconfirmed):
+		return &Fault{Code: "TERMINAL_RUN_UNCONFIRMED",
+			Message: "The command may have been submitted; do not retry automatically: " + unconfirmed.Cause.Error()}
+	default:
+		return &Fault{Code: "TERMINAL_STREAM_UNAVAILABLE",
+			Message: "Nothing was submitted: the terminal could not be confirmed: " + err.Error()}
+	}
+}
