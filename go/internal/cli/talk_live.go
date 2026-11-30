@@ -414,6 +414,9 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if target.Binding != nil && target.Binding.Server.Host != "tmux" {
 		return app.sendHostTalkFrame(ctx, plan, target, report, frame, deadline)
 	}
+	if target.Binding == nil && target.Unbound != nil && target.Unbound.Server.Host == "pty" {
+		return app.sendPTYPaneFrame(ctx, plan, target, report, frame, deadline)
+	}
 	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	delivered, handled, err := app.live.tryCodexChannel(sendCtx, plan.root, target, frame)
 	var claudeFault channel.SendFault
@@ -600,4 +603,29 @@ func hostTalkRefusal(report *talkReport, identity core.Identity, binding core.Bi
 	}
 	failure.Suggestion = retry + failure.Suggestion
 	return failure
+}
+
+// sendPTYPaneFrame is native's Pane route on the built-in host: raw input
+// into the pane refreshed before preparation (host/pty.rs input).
+func (app application) sendPTYPaneFrame(ctx context.Context, plan talkPlan, target delivery.PasteTarget,
+	report *talkReport, frame string, deadline time.Time,
+) (ports.DeliveryOutcome, *output.Failure) {
+	if failure := talkObserverState(ctx, plan, *report, deadline); failure != nil {
+		return ports.DeliveryNotStarted, failure
+	}
+	fence := target.Unbound
+	evidence := pty.PaneEvidence{Socket: target.Pane.Server, PaneID: target.Pane.PaneID, Running: fence.Process.PID != 0,
+		Supervisor: core.ProcessIncarnation{PID: fence.Server.PID, StartIdentity: fence.Server.StartTime}, Pane: fence.Process}
+	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second+plan.pasteDelay)
+	defer stop()
+	delivered, err := pty.DeliverPane(sendCtx, plan.root, evidence, delivery.PaneInputText(frame), plan.pasteDelay)
+	if delivered == ports.DeliveryDelivered && err != nil {
+		delivered = ports.DeliveryUncertain
+	}
+	if delivered != ports.DeliveryNotStarted {
+		return delivered, nil
+	}
+	failure := report.observerFailure("DELIVERY_PREPARATION_FAILED", "No message was delivered live.", 1)
+	failure.Request.DeliveryState = "not_delivered"
+	return delivered, failure
 }

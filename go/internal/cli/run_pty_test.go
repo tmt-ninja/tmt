@@ -124,7 +124,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "channel-drift", "focus", "pi"} {
+	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -289,11 +289,23 @@ func verifyPTYReentry(t *testing.T, launch string) {
 			executable = os.Getenv("TMT_GO_PARITY_NATIVE")
 		}
 		recipient := "Member"
-		if strings.HasSuffix(talker, "direct-") {
+		unbound := strings.HasSuffix(talker, "unbound-")
+		if strings.HasSuffix(talker, "direct-") || unbound {
 			// A built-in pane ID addresses its live bound member (CLI-14).
 			recipient = entry.binding.PaneID
 		}
-		verifyPTYTalk(t, ctx, store, cmd, executable, recipient, root, *entry.identity, *entry.binding)
+		if unbound {
+			// The supervisor stays live with no active binding: native's Pane route.
+			db, err := sql.Open("sqlite", root.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, "DELETE FROM bindings WHERE id=?", entry.binding.ID); err != nil {
+				t.Fatal(err)
+			}
+			_ = db.Close()
+		}
+		verifyPTYTalk(t, ctx, store, cmd, executable, recipient, unbound, root, *entry.identity, *entry.binding)
 	}
 	if launch == "channel-drift" {
 		verifyPTYChannelRefresh(t, ctx, root, world, store, *entry.identity, *entry.binding)
@@ -608,7 +620,7 @@ func verifyPTYSendNow(t *testing.T, ctx context.Context, store *storage.Storage,
 // binding's host (native delivery.rs send_messages with Host::for_server),
 // keeps the durable receipt, and preserves the request bytes on screen.
 func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, supervisor *exec.Cmd, bin, recipient string,
-	root home.Root, identity core.Identity, binding core.Binding,
+	unbound bool, root home.Root, identity core.Identity, binding core.Binding,
 ) {
 	t.Helper()
 	sender := core.IdentityID("60000000-0000-4000-8000-000000000011")
@@ -631,6 +643,8 @@ func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, su
 		if report["status"] != "sent" || report["pane"] != binding.PaneID || !strings.HasPrefix(id, "req_") {
 			t.Fatalf("%s talk report %v", executable, report)
 		}
+		// The supervisor keeps the binding's marker after the row is gone, so
+		// the same screen proof applies to both routes.
 		waitForPrivateFake(t, ctx, func() (bool, error) {
 			evidence, screen, err := pty.ReadMemberScreen(ctx, root, identity, binding)
 			return evidence == core.BindingActive && strings.Contains(screen, message+"！") &&
@@ -640,9 +654,28 @@ func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, su
 		if err := store.Read(ctx, func(tx ports.StoreTx) error {
 			attempt, err = tx.Requests().FindByID(core.RequestID(id))
 			return err
-		}); err != nil || attempt == nil || attempt.Route.Kind != core.RequestRouteInbox || attempt.Status != core.AttemptQueued ||
-			*attempt.Recipient != identity.ID || attempt.Originator.IdentityID == nil || *attempt.Originator.IdentityID != sender {
+		}); err != nil || attempt == nil || attempt.Originator.IdentityID == nil || *attempt.Originator.IdentityID != sender {
 			t.Fatalf("%s retained attempt %+v: %v", executable, attempt, err)
+		}
+		if unbound {
+			// A built-in pane ID with no supervisor socket is a missing pane.
+			missing := exec.CommandContext(ctx, executable, "talk", "pty_ffffffffffffffffffffffffffffffff", "x", "--detach", "--identity", "Sender", "--json")
+			missing.Dir, missing.Env = supervisor.Dir, supervisor.Env
+			out, err := clitest.CombinedOutput(missing)
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 3 || !strings.Contains(string(out), `"code":"PANE_NOT_FOUND"`) {
+				t.Fatalf("%s missing pane = %s, %v", executable, out, err)
+			}
+			pane := attempt.Route.Pane
+			if attempt.Route.Kind != core.RequestRoutePane || attempt.Recipient != nil || attempt.Status != core.AttemptSent || pane == nil ||
+				pane.PaneID != binding.PaneID || pane.Server.Host != "pty" || pane.Server.Socket != binding.Server.Socket ||
+				pane.Server.PID != binding.Server.PID || pane.Server.ID != binding.Server.ID || pane.PanePID != binding.PanePID {
+				t.Fatalf("%s unbound route %+v %+v", executable, attempt, pane)
+			}
+			return
+		}
+		if attempt.Route.Kind != core.RequestRouteInbox || attempt.Status != core.AttemptQueued || *attempt.Recipient != identity.ID {
+			t.Fatalf("%s retained attempt %+v", executable, attempt)
 		}
 		if result, err := service.Result(ctx, core.RequestID(id)); err != nil || result.Final != nil {
 			t.Fatalf("%s unanswered result %+v: %v", executable, result, err)

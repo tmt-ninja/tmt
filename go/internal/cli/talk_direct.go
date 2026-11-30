@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -25,7 +26,7 @@ type directTalkPane struct {
 func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root, selector string, allowUnbound bool) (directTalkPane, *output.Failure) {
 	var result directTalkPane
 	if strings.HasPrefix(core.TargetText(selector), "pty_") {
-		return app.resolveDirectPTYPane(ctx, root, selector)
+		return app.resolveDirectPTYPane(ctx, root, selector, allowUnbound)
 	}
 	if app.caller.lookup == nil || app.tmux == nil {
 		return result, bindingPaneMissing(selector)
@@ -117,9 +118,10 @@ func directTalkEvidenceFailure() *output.Failure {
 }
 
 // resolveDirectPTYPane is native target.rs::resolve with Host::for_target on
-// the built-in host: a missing supervisor socket is a missing pane, and a
-// live bound member is addressed through its identity like a named target.
-func (app application) resolveDirectPTYPane(ctx context.Context, root home.Root, selector string) (directTalkPane, *output.Failure) {
+// the built-in host: a missing supervisor socket is a missing pane, a live
+// bound member is addressed through its identity like a named target, and a
+// live pane without an active binding takes the Pane route.
+func (app application) resolveDirectPTYPane(ctx context.Context, root home.Root, selector string, allowUnbound bool) (directTalkPane, *output.Failure) {
 	pane := core.TargetText(selector)
 	var result directTalkPane
 	socket := filepath.Join(root.Dir, "pty", pane+".sock")
@@ -142,7 +144,7 @@ func (app application) resolveDirectPTYPane(ctx context.Context, root home.Root,
 		return result, talkFailure(err)
 	}
 	if entry.binding == nil || entry.identity == nil {
-		return result, bindingFailure("NOT_PORTED", "Talk to a built-in pane without an active binding is not yet ported.", 2)
+		return app.unboundPTYPane(ctx, root, selector, result, allowUnbound)
 	}
 	state, err := pty.ReadTerminalState(ctx, root, *entry.identity, *entry.binding)
 	if err != nil {
@@ -156,6 +158,35 @@ func (app application) resolveDirectPTYPane(ctx context.Context, root home.Root,
 		}
 	}
 	result.recipient, result.binding = entry.identity, entry.binding
+	return result, nil
+}
+
+// unboundPTYPane records the observed supervisor under its host_servers ID
+// (native host/pty.rs resolve) for the request's Pane route.
+func (app application) unboundPTYPane(ctx context.Context, root home.Root, selector string, result directTalkPane, allowUnbound bool) (directTalkPane, *output.Failure) {
+	evidence, err := pty.ObservePane(ctx, root, result.snapshot.Pane.PaneID)
+	if errors.Is(err, pty.ErrPaneNotFound) {
+		return result, bindingPaneMissing(selector)
+	}
+	if err != nil {
+		return result, directPTYEvidenceFailure()
+	}
+	result.snapshot.Server = core.ServerEvidence{Host: "pty", Socket: evidence.Socket,
+		PID: evidence.Supervisor.PID, StartTime: evidence.Supervisor.StartIdentity}
+	result.snapshot.ServerProcess, result.snapshot.Process, result.snapshot.Marker = evidence.Supervisor, evidence.Pane, evidence.Marker
+	if !allowUnbound {
+		return result, nil
+	}
+	recorder, ok := app.store.(externalServerRecorder)
+	if !ok {
+		return result, directPTYEvidenceFailure()
+	}
+	id, err := recorder.HostServerID(ctx, storage.HostServerIncarnation{Host: "pty", SocketPath: evidence.Socket,
+		ServerPID: evidence.Supervisor.PID, ServerStartTime: evidence.Supervisor.StartIdentity}, uint64(wallClock{}.NowMs()))
+	if err != nil || !core.ValidUUID(id) {
+		return result, directPTYEvidenceFailure()
+	}
+	result.snapshot.Server.ID = id
 	return result, nil
 }
 

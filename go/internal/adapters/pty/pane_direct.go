@@ -1,0 +1,143 @@
+//go:build darwin || linux
+
+package pty
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+)
+
+// ErrPaneNotFound means no supervisor socket exists for the built-in pane.
+var ErrPaneNotFound = errors.New("the built-in pane was not found")
+
+// PaneEvidence is one built-in pane addressed by its pane ID, as native
+// host/pty.rs resolve and snapshot_from observe it. Pane is zero while the
+// supervisor keeps a terminal whose program has ended.
+type PaneEvidence struct {
+	Socket     string
+	PaneID     string
+	Supervisor core.ProcessIncarnation
+	Pane       core.ProcessIncarnation
+	Running    bool
+	Marker     *core.BindingMarker
+}
+
+// ObservePane reads the supervisor's state for paneID under root and verifies
+// the supervisor owns the running pane process.
+func ObservePane(ctx context.Context, root home.Root, paneID string) (PaneEvidence, error) {
+	if !filepath.IsAbs(root.Dir) || !validMember(paneID) {
+		return PaneEvidence{}, ErrTerminalUnverified
+	}
+	path := filepath.Join(root.Dir, "pty", paneID+".sock")
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return PaneEvidence{}, ErrPaneNotFound
+	}
+	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	client, err := dialMember(ctx, path, 0)
+	if err != nil {
+		return PaneEvidence{}, err
+	}
+	defer client.Close()
+	var evidence PaneEvidence
+	err = client.withDeadline(ctx, func() error {
+		var err error
+		evidence, err = inspectPane(ctx, client, path, paneID)
+		return err
+	})
+	return evidence, err
+}
+
+// DeliverPane is native host/pty.rs input for an explicit pane: paste on one
+// connection, drop it, wait, then Enter on a fresh connection. A failure
+// before the paste is sent is unsent; any later failure is uncertain.
+func DeliverPane(ctx context.Context, root home.Root, pane PaneEvidence, text string, beforeSubmit time.Duration) (ports.DeliveryOutcome, error) {
+	if len(text) > ptyprotocol.MaxPayload {
+		return ports.DeliveryNotStarted, errors.New("the message exceeds the paste byte bound")
+	}
+	path := filepath.Join(root.Dir, "pty", pane.PaneID+".sock")
+	if !filepath.IsAbs(root.Dir) || !validMember(pane.PaneID) || path != pane.Socket {
+		return ports.DeliveryNotStarted, ErrTerminalUnverified
+	}
+	if text != "" {
+		if outcome, err := paneInput(ctx, path, ptyprotocol.Control{Tag: ptyprotocol.ControlPaste, Data: []byte(text)}); err != nil {
+			return outcome, err
+		}
+	}
+	if err := delivery.WaitBeforeSubmit(ctx, beforeSubmit); err != nil {
+		return ports.DeliveryUncertain, err
+	}
+	if _, err := paneInput(ctx, path, ptyprotocol.Control{Tag: ptyprotocol.ControlEnter}); err != nil {
+		return ports.DeliveryUncertain, err
+	}
+	return ports.DeliveryDelivered, nil
+}
+
+// paneInput is native host/pty.rs connection then one control: a connection
+// failure is unsent, and a sent control without Applied(true) is uncertain.
+func paneInput(ctx context.Context, path string, control ptyprotocol.Control) (ports.DeliveryOutcome, error) {
+	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	client, err := dialMember(ctx, path, 0)
+	if err != nil {
+		return ports.DeliveryNotStarted, err
+	}
+	defer client.Close()
+	if err := client.withDeadline(ctx, client.hello); err != nil {
+		return ports.DeliveryNotStarted, err
+	}
+	return ports.DeliveryUncertain, sendMemberInput(ctx, client, control)
+}
+
+func inspectPane(ctx context.Context, client *TerminalConnection, path, paneID string) (PaneEvidence, error) {
+	if err := client.hello(); err != nil {
+		return PaneEvidence{}, err
+	}
+	state, err := client.control(ptyprotocol.Control{Tag: ptyprotocol.ControlInspect})
+	if err != nil {
+		return PaneEvidence{}, err
+	}
+	// Native snapshot_from: an unbound relaunched launcher is inconclusive.
+	if state.Tag != ptyprotocol.ReplyState || state.Relaunching || uint64(state.SupervisorPID) != client.peerPID {
+		return PaneEvidence{}, ErrTerminalUnverified
+	}
+	marker, err := terminalMarker(state.Marker)
+	if err != nil {
+		return PaneEvidence{}, err
+	}
+	running := state.Ended == nil && !state.Shell
+	observer := runtime.Observer{Process: process.Runner{}}
+	pids := []int{int(state.SupervisorPID)}
+	if running {
+		owned, err := observer.IsProcessParent(ctx, int(state.PanePID), int(state.SupervisorPID))
+		if err != nil || !owned {
+			return PaneEvidence{}, ErrTerminalUnverified
+		}
+		pids = append(pids, int(state.PanePID))
+	}
+	starts, err := observer.ObserveStarts(ctx, pids)
+	if err != nil || starts[pids[0]].Start == "" {
+		return PaneEvidence{}, ErrTerminalUnverified
+	}
+	evidence := PaneEvidence{Socket: path, PaneID: paneID, Running: running, Marker: marker,
+		Supervisor: core.ProcessIncarnation{PID: uint64(state.SupervisorPID), StartIdentity: starts[pids[0]].Start}}
+	if running {
+		if starts[pids[1]].Start == "" {
+			return PaneEvidence{}, ErrTerminalUnverified
+		}
+		evidence.Pane = core.ProcessIncarnation{PID: uint64(state.PanePID), StartIdentity: starts[pids[1]].Start}
+	}
+	return evidence, nil
+}
