@@ -1,0 +1,137 @@
+package install
+
+import (
+	"context"
+	json "encoding/json/v2"
+	"errors"
+	"path/filepath"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+)
+
+// NativeHandoffVersion is the published-channel protocol for the current
+// managed prefix. The legacy prefix and PR transfer use different versions.
+const NativeHandoffVersion = 3
+const NativeHandoffLimit = 16 << 10
+
+type nativeHandoffRequest struct {
+	Protocol        uint32                `json:"protocol"`
+	Archive         string                `json:"archive"`
+	Manifest        string                `json:"manifest"`
+	Prefix          string                `json:"prefix"`
+	Target          string                `json:"target"`
+	Version         string                `json:"version"`
+	ArchiveSHA256   string                `json:"archive_sha256"`
+	ManifestSHA256  string                `json:"manifest_sha256"`
+	Channel         release.NativeChannel `json:"channel"`
+	Pin             string                `json:"pin"`
+	ExpectedCurrent string                `json:"expected_current"`
+	ReleaseID       uint64                `json:"release_id"`
+}
+
+type NativeHandoffInstallation struct {
+	Executable       string `json:"executable"`
+	ActiveExecutable string `json:"active_executable"`
+	Version          string `json:"version"`
+	Changed          bool   `json:"changed"`
+}
+
+func decodeNativeHandoff(input []byte) (nativeHandoffRequest, error) {
+	if len(input) > NativeHandoffLimit {
+		return nativeHandoffRequest{}, errors.New("Installer handoff exceeds its bound.")
+	}
+	var request nativeHandoffRequest
+	if err := json.Unmarshal(input, &request, json.RejectUnknownMembers(true)); err != nil {
+		return nativeHandoffRequest{}, err
+	}
+	if request.Protocol != NativeHandoffVersion || request.ReleaseID == 0 {
+		return nativeHandoffRequest{}, errors.New("Unsupported native installer handoff.")
+	}
+	if !filepath.IsAbs(request.Archive) || !filepath.IsAbs(request.Manifest) || !filepath.IsAbs(request.Prefix) {
+		return nativeHandoffRequest{}, errors.New("Installer handoff paths must be absolute.")
+	}
+	if request.Channel != release.NativeAlpha && request.Channel != release.NativeStable {
+		return nativeHandoffRequest{}, errors.New("Invalid installer channel.")
+	}
+	if request.Pin != "preserve" && request.Pin != "pin" && request.Pin != "clear" {
+		return nativeHandoffRequest{}, errors.New("Invalid installer pin action.")
+	}
+	if !core.ValidUUID(request.ExpectedCurrent) {
+		return nativeHandoffRequest{}, errors.New("Invalid expected current release UUID.")
+	}
+	return request, nil
+}
+
+func (r nativeHandoffRequest) currentInstallation() (NativeInstallation, error) {
+	prefix, err := filepath.EvalSymlinks(r.Prefix)
+	if err != nil {
+		return NativeInstallation{}, err
+	}
+	current, err := ReadNativeInstallation(filepath.Join(prefix, "bin", flavor.Binary))
+	if err != nil {
+		return NativeInstallation{}, err
+	}
+	if current.receipt.Prefix != prefix || current.releaseID != r.ExpectedCurrent {
+		return NativeInstallation{}, errNativeReleaseChanged
+	}
+	return current, nil
+}
+
+func (r nativeHandoffRequest) selection(current release.NativeInstalledVersion) (release.NativeUpgradeSelection, error) {
+	var exact string
+	// The transferred same-version archive must still match the retained
+	// receipt when preserving a pin. A normal pinned upgrade has no transfer.
+	if r.Pin == "pin" || r.Pin == "preserve" && current.PinnedVersion == r.Version {
+		exact = r.Version
+	}
+	selection, err := release.SelectNativeUpgrade(current, r.Channel, exact, r.Pin == "clear")
+	if err != nil {
+		return release.NativeUpgradeSelection{}, err
+	}
+	next, err := selection.Plan(current, r.Version)
+	if err != nil {
+		return release.NativeUpgradeSelection{}, err
+	}
+	if next.Version != r.Version {
+		return release.NativeUpgradeSelection{}, errors.New("Installer handoff selected a release that no longer matches the candidate.")
+	}
+	return selection, nil
+}
+
+// InstallNativeHandoff uses the candidate's local byte proof, then sends the
+// exact observed receipt to the same fenced publisher used by upgrade.
+func InstallNativeHandoff(ctx context.Context, input []byte) (*NativeHandoffInstallation, error) {
+	request, err := decodeNativeHandoff(input)
+	if err != nil {
+		return nil, err
+	}
+	candidate, err := release.VerifyNativeTransfer(request.Archive, request.Manifest, release.NativeReleaseEvidence{
+		Channel: request.Channel, Version: request.Version, ArchiveName: filepath.Base(request.Archive),
+		ArchiveSHA256: request.ArchiveSHA256, ManifestSHA256: request.ManifestSHA256,
+		ReleaseID: request.ReleaseID, Target: request.Target,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	current, err := request.currentInstallation()
+	if err != nil {
+		return nil, err
+	}
+	selection, err := request.selection(current.State())
+	if err != nil {
+		return nil, err
+	}
+	result, err := ActivateNativeUpgrade(ctx, current, selection, candidate, nil)
+	if result.ActiveExecutable == "" {
+		return nil, err
+	}
+	return &NativeHandoffInstallation{
+		Executable: current.Launcher(), ActiveExecutable: result.ActiveExecutable,
+		Version: result.State.Version, Changed: result.Changed,
+	}, err
+}

@@ -111,6 +111,10 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 	if err != nil {
 		t.Fatal(err)
 	}
+	handoff := nativeHandoffRequest{Prefix: prefix, ExpectedCurrent: id}
+	if observed, err := handoff.currentInstallation(); err != nil || observed.Executable() != current.Executable() {
+		t.Fatalf("handoff receipt = %+v, %v", observed, err)
+	}
 	if err := withActiveGuidanceRelease(launcher, func() error {
 		directory, err := os.Open(namespace)
 		if err != nil {
@@ -166,6 +170,9 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 		t.Fatalf("new active release = %+v (%v)", selected, err)
 	}
 	probe(newer)
+	if _, err := handoff.currentInstallation(); err != errNativeReleaseChanged {
+		t.Fatalf("handoff admitted a superseded receipt: %v", err)
+	}
 	refreshRoot := filepath.Join(t.TempDir(), "refresh-state")
 	refresh := invokeNativeManagedFixture(t, selected.Executable(), refreshRoot,
 		"__native-refresh-skills", "--managed", "--json")
