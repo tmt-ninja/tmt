@@ -31,6 +31,7 @@ import { usePageLayers } from './page-layers.js';
 import { blockDraftClipboardText, restorable, type BlockDraftStore } from './block-drafts.js';
 import { blockTree } from './block-projection.js';
 import type { BlockRecord } from './block-model.js';
+import { ReplyBlockReferenceContext } from './reply-block-references.js';
 import { AgentActivityProvider } from './components/agent-activity.js';
 import { RemoteAttention, RemotePresenceProvider } from './remote-header.js';
 import { PagePinNotice, PageProjects } from './page-projects.js';
@@ -3197,6 +3198,16 @@ function OpenPage({
     const block = structuredBlocks.find((candidate) => candidate.id === anchor.block);
     return block?.id;
   };
+  const replyBlockScope = useMemo(
+    () =>
+      view.pageType === 'blocks' && view.blocks
+        ? {
+            pageId: snapshot.id,
+            blocks: new Map(structuredBlocks.map((block) => [block.id, block])),
+          }
+        : undefined,
+    [snapshot.id, structuredBlocks, view.pageType, view.blocks],
+  );
   // A block anchor whose block the page deleted (#6725); HTML anchors are never gone.
   const anchorGone = (anchor: ThreadAnchor) =>
     view.pageType === 'blocks' && 'block' in anchor && !!view.blocks?.[anchor.block]?.deleted;
@@ -4971,7 +4982,9 @@ function OpenPage({
                       : undefined
                   }
                 >
-                  {content}
+                  <ReplyBlockReferenceContext value={replyBlockScope}>
+                    {content}
+                  </ReplyBlockReferenceContext>
                 </PendingMessageContext>
               )}
             </AgentActivityProvider>

@@ -229,7 +229,8 @@ no private Core or Remote crate or state dependency. The native architecture gua
 enforces these dependency and decoder boundaries. The sole native writer owns the
 capacity-triggered content cut, edit and bounded recovery receipt in one Colab store transaction.
 
-Trusted parent chrome admits discussion and sends. Author HTML runs in an opaque
+Trusted parent chrome admits discussion and sends and resolves reply block references
+against the visible page projection. Author HTML runs in an opaque
 sandbox frame; its messages are cosmetic claims, never authority. Parent scripts
 and styles are self-hosted. The frame's policy denies network access, but author
 self-navigation can still leak a request. Only the isolated native decoder child

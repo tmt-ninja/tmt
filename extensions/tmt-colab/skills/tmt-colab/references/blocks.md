@@ -13,6 +13,7 @@ the operation refuses if the page has changed since that revision.
 tmt colab page create --title 'Release notes' --json                   # prints pageId
 tmt colab block ls PAGE --json                                         # the tree; --all adds deleted blocks
 tmt colab block get PAGE BLOCK --json                                  # one block, with its text as base
+tmt colab block link PAGE BLOCK                                        # stable token for a same-page reply
 tmt colab block insert PAGE --type heading --props '{"level":2}' --text 'Plan' --json   # prints blockIds
 tmt colab block insert PAGE --type paragraph --text 'First' --after BLOCK --json        # --first, or --parent CARD
 tmt colab block props PAGE BLOCK --set level=3 --unset tone --json

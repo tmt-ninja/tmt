@@ -397,3 +397,68 @@ test('one trusted Tidy checklists click sends the fixed Chat message to the page
     expect(other.received()).toHaveLength(0);
   });
 });
+
+test('verified Chat and annotation citations follow a block through delete and restore', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('citation-agent', { gated: true });
+    const browser = await pairBrowser(world, 'citation-author', { talk: true });
+    const cli = (args: string[], callerPane?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], undefined, callerPane));
+    world.linkExtensions();
+    const created = cli(['page', 'create', '--title', 'Cited blocks', '--no-open'], agent.pane);
+    const insert = (type: string, value: string) =>
+      cli(['block', 'insert', created.pageId, '--type', type, '--text', value])
+        .blockIds[0] as string;
+    const target = insert('heading', 'Release criteria');
+    const annotated = insert('paragraph', 'Could we check the launch checklist?');
+    const { reference } = cli(['block', 'link', created.pageId, target], agent.pane);
+    const unknown = crypto.randomUUID();
+    const foreign = `colab://block/${crypto.randomUUID()}/${target}`;
+    const body = `See the criteria.
+
+${reference}
+
+colab://block/${created.pageId}/${unknown}
+
+${foreign}`;
+    const page = await openPage(door, browser, created);
+    const chip = page.locator(`[data-block-reference="${target}"]`);
+    const release = async (index: number, panel: ReturnType<typeof page.locator>) => {
+      await until(() => agent.received().length === index + 1, 'citation request received');
+      const file = path.join(agent.gate, `${agent.received()[index].requestId}.release`);
+      fs.writeFileSync(`${file}.pending`, body);
+      fs.renameSync(`${file}.pending`, file);
+      const shown = panel.locator(`[data-block-reference="${target}"]`);
+      await expect(shown).toHaveText('↳ Jump to Release criteria');
+      await expect(shown).toHaveAttribute('data-state', 'live');
+      await expect(panel.locator(`[data-block-reference="${unknown}"]`)).toHaveAttribute(
+        'data-state',
+        'deleted',
+      );
+      await expect(panel.getByTestId('ask-reply')).toContainText(foreign);
+    };
+
+    await sendChat(page, await composeChat(page, agent, 'Where should I look?'));
+    await release(0, page.getByTestId('chat-panel'));
+    cli(['block', 'delete', created.pageId, target]);
+    await expect(chip).toHaveAttribute('data-state', 'deleted');
+    await expect(chip).toHaveText('Deleted block');
+    cli(['block', 'restore', created.pageId, target]);
+    await expect(chip).toHaveAttribute('data-state', 'live');
+    await expect(chip).toHaveText('↳ Jump to Release criteria');
+    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+
+    const paragraph = page.locator(`[data-block-id="${annotated}"]`);
+    await paragraph.hover();
+    await paragraph.getByRole('button', { name: 'Comment on block', exact: true }).click();
+    const popover = page.locator('.annotation-popover');
+    const input = await annotationInput(popover, agent.name);
+    await input.fill(`@${agent.name} Which block has the criteria?`);
+    await popover.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await release(1, popover);
+    const replies = () => agent.rows().filter((entry) => entry.event === 'replied');
+    await until(() => replies().length === 2, 'both signed replies recorded');
+    expect(replies().map((entry) => entry.body)).toEqual([body, body]);
+  });
+});

@@ -51,3 +51,23 @@
   color: var(--tmt-ui-color-link);
   text-decoration: underline;
 }
+
+.reply-block-references {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tmt-ui-space-xs);
+  margin-block-start: var(--tmt-ui-space-xs);
+}
+.reply-block-reference {
+  max-inline-size: 100%;
+  padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-pill);
+  color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-surface-sheet);
+  font-size: var(--tmt-ui-caption-size);
+  overflow-wrap: anywhere;
+}
+.reply-block-reference[data-state='deleted'] {
+  color: var(--tmt-ui-color-secondary);
+}

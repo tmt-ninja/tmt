@@ -16534,6 +16534,25 @@ fn block_cli_builds_and_edits_a_structured_page_offline_and_serving() {
             .as_str()
             .unwrap()
             .to_owned();
+        let reference = format!("colab://block/{page}/{heading_id}");
+        let linked = output(&pilot, &["block", "link", &page[..8], &heading_id]);
+        assert!(linked.status.success(), "{linked:?}");
+        assert_eq!(
+            String::from_utf8(linked.stdout).unwrap(),
+            format!("{reference}\n")
+        );
+        assert_eq!(
+            call(&pilot, &["block", "link", page, &heading_id, "--json"]),
+            json!({"pageId": page, "blockId": heading_id, "reference": reference})
+        );
+        assert_eq!(
+            code(&pilot, &["block", "link", page, &row, "--json"]),
+            "COLAB_BLOCK_NOT_FOUND"
+        );
+        assert_eq!(
+            code(&pilot, &["block", "link", page, "missing", "--json"]),
+            "COLAB_BLOCK_NOT_FOUND"
+        );
         let tree = blocks(false);
         let order: Vec<(&str, u64)> = tree
             .iter()
@@ -16753,7 +16772,15 @@ fn block_cli_builds_and_edits_a_structured_page_offline_and_serving() {
         call(&pilot, &["block", "delete", page, &heading_id, "--json"]);
         assert!(!blocks(false).iter().any(|b| b["id"] == heading_id.as_str()));
         assert!(blocks(true).iter().any(|b| b["id"] == heading_id.as_str()));
+        assert_eq!(
+            code(&pilot, &["block", "link", page, &heading_id, "--json"]),
+            "COLAB_BLOCK_NOT_FOUND"
+        );
         call(&pilot, &["block", "restore", page, &heading_id, "--json"]);
+        assert_eq!(
+            call(&pilot, &["block", "link", page, &heading_id, "--json"])["reference"],
+            reference
+        );
         let ops = pilot.root.join("ops.json");
         let extra = "10000000-0000-4000-8000-0000000000aa";
         fs::write(
@@ -16840,6 +16867,10 @@ fn block_cli_builds_and_edits_a_structured_page_offline_and_serving() {
             .to_owned();
         assert_eq!(
             code(&pilot, &["block", "ls", &html, "--json"]),
+            "COLAB_NOT_STRUCTURED"
+        );
+        assert_eq!(
+            code(&pilot, &["block", "link", &html, &heading_id, "--json"]),
             "COLAB_NOT_STRUCTURED"
         );
     }

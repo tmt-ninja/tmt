@@ -131,6 +131,16 @@ pub fn command() -> Command {
         .arg(option("write-text", "FILE", "Also write the block's text to this file")),
     )
     .subcommand(
+        spec(
+            "link",
+            "Print a stable reference to a live block for a reply",
+            "Prints a host-independent Colab block citation for a Chat or annotation reply on the same page.",
+            example!("tmt colab block link 10000000-0000-4000-8000-000000000001 20000000-0000-4000-8000-000000000002"),
+        )
+        .arg(page())
+        .arg(id_arg()),
+    )
+    .subcommand(
         placement(spec(
             "insert",
             "Add a block",
@@ -633,6 +643,34 @@ fn list(root: &Path, args: &ArgMatches) -> Result<()> {
     Ok(())
 }
 
+/// Block citations and browser jumps use the same admission for a decoded block.
+pub(crate) fn linkable_block(blocks: &Value, id: &str) -> bool {
+    blocks.get(id).is_some_and(|entry| {
+        entry.get("deleted").is_none() && entry["type"] != tmt_colab::blocks::schema::ROW
+    })
+}
+
+fn link(root: &Path, args: &ArgMatches) -> Result<()> {
+    let opened = read(root, text_of(args, "page").unwrap_or_default())?;
+    let id = text_of(args, "id").unwrap_or_default();
+    if !linkable_block(&opened.read.blocks, id) {
+        return Err(Fault::BlockNotFound.into());
+    }
+    let reference = format!("colab://block/{}/{id}", opened.page_id);
+    let json_output = args.get_flag("json");
+    let mut output = tmt_cli_style::stream::stdout(json_output);
+    if json_output {
+        writeln!(
+            output,
+            "{}",
+            json!({"pageId": opened.page_id, "blockId": id, "reference": reference})
+        )?;
+    } else {
+        writeln!(output, "{reference}")?;
+    }
+    Ok(())
+}
+
 fn get(root: &Path, args: &ArgMatches) -> Result<()> {
     let opened = read(root, text_of(args, "page").unwrap_or_default())?;
     let id = text_of(args, "id").unwrap_or_default();
@@ -792,6 +830,7 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
     match verb {
         "ls" => return list(root, args),
         "get" => return get(root, args),
+        "link" => return link(root, args),
         _ => {}
     }
     // A detach is a batch of no ops that removes one descriptor (#6190).
