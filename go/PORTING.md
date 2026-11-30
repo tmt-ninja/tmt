@@ -144,7 +144,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     full-set walk also matches `TestInspectFootprintReadsAllNativeColabBackups`
     with more entries than the notes inspection budget.
 - [ ] GO1-11: Reply callbacks, provider capture and flow accounting.
-  - Handoff. Sample storage, queued usage, flow accounting and the bounded live worker with Codex family are in. Finish the Claude launch-source handoff.
+  - Handoff. Sample storage, queued usage, flow accounting, the Claude startup source and the bounded live worker with Codex family are in. Prompt and final capture integration remains separate.
   - `ports.RuntimeUsageStore` reads the exact admitted runtime and commits a
     normalized sample with its state, source, fine buckets and five-minute
     rollup atomically. Native `storage/consumption_history.rs::record_sample`
@@ -159,6 +159,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestRememberRuntimeUsageSourceRefusesDriftWithoutWriting`. The writer
     accepts the lexical locator with no provider file and preserves prior
     samples and state, including across a change of source coordinates.
+    Native `observe_bound_lifecycle_event_with` seeds the source after the
+    committed lifecycle observation and an exact reread. Go wires the same
+    path for an already-running Claude startup under the hook work deadline
+    with the 100 ms commit reserve. `TestClaudeStartupRemembersConsentedExactSource`
+    pins consent, staged and drifted startup refusal, and lexical admission
+    before the transcript exists. The existing SessionStart context fixture
+    pins unchanged output.
   - All four bounded provider collectors are available to the hidden live worker. Native `consumption_sample_command.rs::sample` maps to strict 4 KiB input, the 1.8 s worker budget, exact binding and owner selection, verified endpoint and runtime proof, collection with storage closed and a fenced commit. `TestUsageSampleWorkerAdmitsExactPrivateCodexSource` compares native and Go on a fake Codex source and private tmux, including malformed input, missing consent, stale owner, and retained counters without transcript text. The admitted
     foreground wait starts one supervised worker every five seconds only
     after a successful launch-store close and exact runtime/owner admission.
@@ -954,7 +961,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - CLI-01 direct Claude and Codex session presence maps `runtime/session_presence/tests.rs::first_party_drivers_look_only_in_their_own_private_tree` and `an_archived_codex_thread_is_doubt_not_gone` to `TestSessionPresenceUsesOnlyExactProviderNames`. The named symlink, linked project and entry/deadline bounds map to `TestSessionPresenceDistinguishesUntrustedEntriesAndBounds`. CLI applies retry and saved-wrapper policy.
 - GO1-11 Pi and Antigravity collection use native setup consent and scoped append-only sources. Native `runtime/consumption/tests.rs::pi_reads_assistant_message_and_usage_entries_and_attributes_deltas`, `agy_response_models_override_hook_fallback_and_invalid_explicit_models_stay_unknown` and `the_current_agy_hook_does_not_attribute_historical_baseline_responses` map to `TestPiUsageAttributesAssistantAndUsageDeltas`, `TestAgyUsageExplicitModelOverridesHookFallback` and `TestAgyUsageBaselinesHistoryWithoutHookAttribution`. The source and consent tests use temporary homes and JSONL metadata.
 - GO1-11 Claude collection uses native `drivers/claude.rs::sampling_turn` and the shared append-only counter from `runtime/consumption.rs::appended_until`. Native `recorded_claude_groups_count_once_and_hook_replays_do_not_advance` maps to `TestClaudeUsageAppendsGroupsOnceWithoutReplayingHistory`. `TestClaudeUsageCollectorRequiresOwnedSettingsAndScopedLocator` pins consent, the exact process/binding fence and no locator discovery. The collector returns metadata only.
-- [ ] GO1-11 Claude first source locator: native seeds the relative locator from an admitted consented hook before sampling. The Go collector requires that locator and only reads it. Next: wire the verified, consented post-admission startup hook to the existing `RememberRuntimeUsageSource` writer; collector scheduling is separate.
+- [x] GO1-11 Claude first source locator: an exact committed and consented post-admission startup seeds the lexical projects locator through `RememberRuntimeUsageSource`. The bounded live worker reads only that locator.
 - [x] GO1-11 Claude allowance projection. Native `drivers/claude/allowance.rs::read`
   merges only the selected root's account cache and Core's pushed windows
   after a consented transcript reading. Unreadable config preserves held

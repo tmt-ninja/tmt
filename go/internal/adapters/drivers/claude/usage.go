@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -63,6 +65,26 @@ func CollectQueuedUsage(ctx context.Context, root home.Root, target core.Runtime
 	observation, err := runtime.CollectQueuedAppendedUsage(ctx, target, locator, observedAtMs, input)
 	project(observation)
 	return observation, err
+}
+
+// StartupUsageLocator projects only the consented lexical source coordinate
+// from an admitted startup. The source may not exist yet.
+func StartupUsageLocator(root home.Root, payload []byte) (*string, bool) {
+	if len(payload) > hookInputLimit || !filepath.IsAbs(root.Dir) {
+		return nil, false
+	}
+	var event struct {
+		Transcript *string `json:"transcript_path"`
+	}
+	// A missing or unreadable coordinate is a consented no-locator observation.
+	if err := jsonv2.Unmarshal(payload, &event, jsontext.AllowDuplicateNames(true)); err != nil {
+		event.Transcript = nil
+	}
+	location, consented := consentedClaudeUsage(root)
+	if !consented {
+		return nil, false
+	}
+	return usage.RelativeLocator(location.projects, event.Transcript), true
 }
 
 type claudeUsageLocation struct {

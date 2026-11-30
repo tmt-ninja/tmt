@@ -182,6 +182,7 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 	} else if committed, err := claude.AdmitStartup(ctx, body, capture, observer, store); err == nil && committed {
 		context, available := hookStartContext(ctx, root, capture.Binding, claude.StartupSession(body), capture.Probe, false)
 		app.refreshHookPaneBadge(ctx, root, capture.Binding)
+		rememberClaudeStartupSource(ctx, root, store, body, capture)
 		if !available {
 			return codexHookReport{}
 		}
