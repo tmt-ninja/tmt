@@ -12,6 +12,7 @@ import (
 )
 
 type unbindReport struct {
+	server   *core.ServerEvidence
 	Unbound  bool            `json:"unbound"`
 	ID       core.IdentityID `json:"id"`
 	Name     core.Name       `json:"name"`
@@ -19,6 +20,8 @@ type unbindReport struct {
 	Lifetime core.Lifetime   `json:"lifetime"`
 	Retired  bool            `json:"retired"`
 }
+
+func (r unbindReport) workspaceServer() *core.ServerEvidence { return r.server }
 
 func (r unbindReport) JSON() any                  { return r }
 func (r unbindReport) HumanStream() output.Stream { return output.Stdout }
@@ -118,7 +121,8 @@ func (b bindingCLI) unbind(ctx context.Context, claim callerClaim) output.Report
 		return bindingFailure("CLEANUP_ERROR", "Could not clean up command resources. Effects may already have occurred.", 1)
 	}
 	member := entry.identity
-	return unbindReport{true, member.ID, member.Name, pane.PaneID, member.Lifetime, member.Lifetime == core.LifetimeTemporary}
+	return unbindReport{server: workspaceBindingServer(entry.binding), Unbound: true, ID: member.ID,
+		Name: member.Name, Pane: pane.PaneID, Lifetime: member.Lifetime, Retired: member.Lifetime == core.LifetimeTemporary}
 }
 
 func requiredBindingLookup(err error) error {

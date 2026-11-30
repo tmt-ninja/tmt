@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -27,7 +26,7 @@ func publishBuiltinEvent(ctx context.Context, root home.Root, capture func(conte
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if err := ensureBuiltinStore(root); err != nil {
+	if err := ensureWorkspaceStore(root, builtinStoreKey); err != nil {
 		return false, err
 	}
 	store, err := openPublicationKey(root, builtinStoreKey)
@@ -109,47 +108,6 @@ func (s *publicationStore) forgetBuiltinMember(id core.IdentityID, nowMs uint64)
 		document, err := readBuiltinDocument(s.directory, name)
 		return document.entry.Digest, err
 	})
-}
-
-func ensureBuiltinStore(root home.Root) error {
-	base, err := os.OpenRoot(root.Dir)
-	if err != nil {
-		return err
-	}
-	defer base.Close()
-	if err := base.Mkdir("workspace", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	parent, err := base.Open(".")
-	if err != nil {
-		return err
-	}
-	defer parent.Close()
-	pinned, err := openPrivateDirectory(parent, "workspace")
-	if err != nil {
-		return err
-	}
-	defer pinned.Close()
-	workspace, err := base.OpenRoot("workspace")
-	if err != nil {
-		return err
-	}
-	defer workspace.Close()
-	original, err := pinned.Stat()
-	if err != nil {
-		return err
-	}
-	current, err := workspace.Stat(".")
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(original, current) {
-		return errPrivateDirectory
-	}
-	if err := workspace.Mkdir(builtinStoreKey, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	return nil
 }
 
 func (s *publicationStore) builtinPrevious() (latest, baseline *BuiltinDocument, catalogue *Catalogue, err error) {

@@ -20,20 +20,30 @@ var errWorkspaceTopology = errors.New("Inconsistent tmux workspace topology.")
 // ObserveSnapshot rechecks the recorded server before querying its socket,
 // then binds the observed topology and optional identity data to native starts.
 func ObserveSnapshot(ctx context.Context, root home.Root, previous SnapshotServer, client tmux.Client) (Snapshot, error) {
-	if previous.Process.PID > math.MaxInt32 {
+	return observeSnapshot(ctx, root, previous, nil, client)
+}
+
+func observeSnapshot(ctx context.Context, root home.Root, previous SnapshotServer, bound *core.ServerEvidence, client tmux.Client) (Snapshot, error) {
+	if previous.Process.PID == 0 || previous.Process.PID > math.MaxInt32 {
 		return Snapshot{}, ErrCaptureServerNotCurrent
 	}
 	process := runtime.Observer{Process: client.Process}
 	recordedPID := int(previous.Process.PID)
 	before, err := process.ObserveStarts(ctx, []int{recordedPID})
-	if err != nil || before[recordedPID].Start != previous.Process.StartIdentity {
+	start := before[recordedPID]
+	if err != nil || !start.Valid() || bound == nil && start.Start != previous.Process.StartIdentity {
 		return Snapshot{}, ErrCaptureServerNotCurrent
+	}
+	// A binding records tmux's server start time. The workspace document
+	// records the OS process start, which is observed across the query.
+	if bound != nil {
+		previous.Process.StartIdentity = start.Start
 	}
 	topology, err := client.WorkspaceTopology(ctx, previous.Socket)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if topology.Server.PID != previous.Process.PID {
+	if topology.Server.PID != previous.Process.PID || bound != nil && topology.Server != *bound {
 		return Snapshot{}, ErrCaptureServerChanged
 	}
 	snapshot, panes, err := assembleTopology(topology)

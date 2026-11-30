@@ -421,7 +421,7 @@ func TestWorkspaceBuiltinMemberFolderUsesProtectedThenNewestCommittedCapture(t *
 	if _, err := os.Stat(filepath.Join(root.Dir, "workspace")); !os.IsNotExist(err) {
 		t.Fatalf("read provisioned a workspace: %v", err)
 	}
-	if err := ensureBuiltinStore(root); err != nil {
+	if err := ensureWorkspaceStore(root, builtinStoreKey); err != nil {
 		t.Fatal(err)
 	}
 	store, err := openPublicationKey(root, builtinStoreKey)

@@ -15,7 +15,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -210,7 +209,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "config":
 		return publish(stdout, stderr, runConfig(ctx, root, invocation), invocation.json)
 	case "identity":
-		return publish(stdout, stderr, app.runIdentity(ctx, root, invocation), invocation.json)
+		return app.presentBinding(ctx, root, stdout, stderr, app.runIdentity(ctx, root, invocation), invocation.json)
 	case "notes":
 		return publish(stdout, stderr, app.runNotes(ctx, root, invocation), invocation.json)
 	case "role", "preamble":
@@ -228,25 +227,18 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "stop":
 		return publish(stdout, stderr, app.runStop(ctx, root, invocation), invocation.json)
 	case "unbind":
-		return publish(stdout, stderr, app.runUnbind(ctx, root), invocation.json)
+		return app.presentBinding(ctx, root, stdout, stderr, app.runUnbind(ctx, root), invocation.json)
 	case "discover":
 		return publish(stdout, stderr, app.runDiscover(ctx, root, invocation), invocation.json)
 	case "marked":
-		return publish(stdout, stderr, app.runMarked(ctx, root, invocation), invocation.json)
+		return app.presentBinding(ctx, root, stdout, stderr, app.runMarked(ctx, root, invocation), invocation.json)
 	case "whoami":
 		if invocation.has("context") {
 			return publish(stdout, stderr, app.whoamiContext(ctx, root, invocation), invocation.json)
 		}
 		return publish(stdout, stderr, app.runBinding(ctx, root, invocation), invocation.json)
 	case "add", "name", "rm", "mv", "ls":
-		report := app.runBinding(ctx, root, invocation)
-		status := publish(stdout, stderr, report, invocation.json)
-		if removed, ok := report.(removedBindingReport); ok && status == 0 {
-			// Native refreshes recovery after publishing the removal. The
-			// advisory update cannot change the completed identity result.
-			_, _ = workspace.ForgetBuiltinMember(ctx, root, removed.id, uint64(wallClock{}.NowMs()))
-		}
-		return status
+		return app.presentBinding(ctx, root, stdout, stderr, app.runBinding(ctx, root, invocation), invocation.json)
 	case "resume":
 		return app.runResume(ctx, root, invocation, stdout, stderr)
 	case "run":

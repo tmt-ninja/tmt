@@ -262,6 +262,47 @@ type publicationStore struct {
 	lock      *os.File
 }
 
+func ensureWorkspaceStore(root home.Root, key string) error {
+	base, err := os.OpenRoot(root.Dir)
+	if err != nil {
+		return err
+	}
+	defer base.Close()
+	if err := base.Mkdir("workspace", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	parent, err := base.Open(".")
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	pinned, err := openPrivateDirectory(parent, "workspace")
+	if err != nil {
+		return err
+	}
+	defer pinned.Close()
+	workspace, err := base.OpenRoot("workspace")
+	if err != nil {
+		return err
+	}
+	defer workspace.Close()
+	original, err := pinned.Stat()
+	if err != nil {
+		return err
+	}
+	current, err := workspace.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(original, current) {
+		return errPrivateDirectory
+	}
+	if err := workspace.Mkdir(key, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return nil
+}
+
 func openPublicationStore(homeRoot home.Root, socket string) (*publicationStore, error) {
 	if socket == "" {
 		return nil, errCatalogue

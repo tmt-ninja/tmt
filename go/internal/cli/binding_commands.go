@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -141,6 +142,7 @@ func bindingUnavailable(option string) *output.Failure {
 }
 
 type bindingReport struct {
+	server   *core.ServerEvidence
 	document any
 	render   func(io.Writer) error
 }
@@ -150,6 +152,47 @@ func (r bindingReport) HumanStream() output.Stream { return output.Stdout }
 func (r bindingReport) ExitStatus() int            { return 0 }
 func (r bindingReport) Human(w io.Writer) error {
 	return r.render(w)
+}
+
+func (r bindingReport) workspaceServer() *core.ServerEvidence { return r.server }
+
+func workspaceBindingServer(binding *core.Binding) *core.ServerEvidence {
+	if binding == nil {
+		return nil
+	}
+	return &binding.Server
+}
+
+// Native binding_command.rs::Presentation::refresh runs only after output.
+// An unavailable or changed workspace never replaces the binding result.
+func (app application) presentBinding(ctx context.Context, root home.Root, stdout, stderr io.Writer, report output.Report, asJSON bool) int {
+	status := publish(stdout, stderr, report, asJSON)
+	if status != 0 {
+		return status
+	}
+	if removed, ok := report.(removedBindingReport); ok {
+		_, _ = workspace.ForgetBuiltinMember(ctx, root, removed.id, uint64(wallClock{}.NowMs()))
+	}
+	if observed, ok := report.(interface{ workspaceServer() *core.ServerEvidence }); ok {
+		if server := observed.workspaceServer(); server != nil {
+			app.refreshBoundWorkspace(ctx, root, *server)
+		}
+	}
+	return status
+}
+
+func (app application) refreshBoundWorkspace(ctx context.Context, root home.Root, server core.ServerEvidence) {
+	switch server.Host {
+	case "pty":
+		_, _ = workspace.CaptureBuiltinEvent(ctx, root)
+	case "tmux":
+		if app.tmux == nil {
+			return
+		}
+		if client, err := app.tmux(); err == nil {
+			_, _ = workspace.CaptureTmuxEvent(ctx, root, server, client)
+		}
+	}
 }
 
 type boundIdentityDocument struct {

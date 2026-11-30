@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -279,7 +281,21 @@ func TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval(t *testing.T) {
 	}
 	args := []string{"rm", string(a.ID), "--force", "--json"}
 	got := invoke(0, args...)
-	check(goPath)
+	check(goPath) // A malformed protected index fails the native forget advisory.
+	// The second forced removal still reports its committed identity result.
+	index := filepath.Join(goPath, "generations.json")
+	const damaged = "not a valid generation index"
+	if err := os.WriteFile(index, []byte(damaged), 0600); err != nil {
+		t.Fatal(err)
+	}
+	removed := invoke(0, "rm", string(b.ID), "--force", "--json")
+	var outcome struct{ Removed bool }
+	if err := json.Unmarshal(removed, &outcome); err != nil || !outcome.Removed {
+		t.Fatalf("forget failure replaced the removal result: %s (%v)", removed, err)
+	}
+	if data, err := os.ReadFile(index); err != nil || string(data) != damaged {
+		t.Fatalf("failed advisory changed the index: %s (%v)", data, err)
+	}
 	if native == "" {
 		t.Log("native oracle not run: set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
 		return
@@ -295,4 +311,128 @@ func TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval(t *testing.T) {
 		t.Fatalf("native removal = %d %s %s (%v)\nGo removal = %s", result.ExitCode, result.Stdout, result.Stderr, err, got)
 	}
 	check(nativePath)
+}
+
+func TestWorkspaceBindingRefreshUsesExactCommittedServer(t *testing.T) {
+	ctx := t.Context()
+	selected, other := tmuxtest.Start(t), tmuxtest.Start(t)
+	pane := strings.TrimSpace(selected.Run("display-message", "-p", "#{pane_id}"))
+	otherPID := strings.TrimSpace(other.Run("display-message", "-p", "#{pid}"))
+	otherPane := strings.TrimSpace(other.Run("display-message", "-p", "#{pane_id}"))
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "go"))
+	t.Setenv("HOME", world)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	t.Setenv(flavor.EnvHome, root.Dir)
+	selectedPID := strings.TrimSpace(selected.Run("display-message", "-p", "#{pid}"))
+	t.Setenv("TMUX", selected.Socket+","+selectedPID+",0")
+	t.Setenv("TMUX_PANE", pane)
+	app := systemApplication()
+	run := func(status int, args ...string) []byte {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if got := app.run(ctx, append(args, "--json"), &stdout, &stderr); got != status || stderr.Len() != 0 {
+			t.Fatalf("%v: exit %d, stdout %s, stderr %s", args, got, stdout.Bytes(), stderr.Bytes())
+		}
+		return stdout.Bytes()
+	}
+	capturePath := func(dir, socket string) string {
+		return filepath.Join(dir, "workspace", fmt.Sprintf("%x", sha256.Sum256([]byte(socket))), "latest.json")
+	}
+	observe := func(path, socket, name string, wantPanes int) []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := workspace.DecodeSnapshot(data)
+		if err != nil || decoded.Server.Socket != socket || decoded.Server.ID == nil || len(decoded.Panes) != wantPanes {
+			t.Fatalf("capture %q = %+v (%v)", path, decoded, err)
+		}
+		var names []string
+		for _, p := range decoded.Panes {
+			if p.Identity != nil {
+				names = append(names, p.Identity.Name)
+			}
+		}
+		if name == "" && len(names) != 0 || name != "" && !reflect.DeepEqual(names, []string{name}) {
+			t.Fatalf("capture names = %v, want %q", names, name)
+		}
+		return data
+	}
+	out := run(0, "add", pane, "Worker", "--save")
+	var bound struct{ ID core.IdentityID }
+	if err := json.Unmarshal(out, &bound); err != nil || bound.ID == "" {
+		t.Fatalf("bound = %s (%v)", out, err)
+	}
+	path := capturePath(root.Dir, selected.Socket)
+	first := observe(path, selected.Socket, "Worker", 1)
+	if _, err := os.Lstat(filepath.Dir(capturePath(root.Dir, other.Socket))); !os.IsNotExist(err) {
+		t.Fatalf("refreshed caller instead of exact bound server: %v", err)
+	}
+	// Identity-driven refresh must ignore another live caller socket.
+	t.Setenv("TMUX", other.Socket+","+otherPID+",0")
+	t.Setenv("TMUX_PANE", otherPane)
+	selected.Run("new-window", "-d", "-t", "=t:", "-n", "changed")
+	run(0, "mv", "Worker", "Worker")
+	if got := observe(path, selected.Socket, "Worker", 1); !bytes.Equal(got, first) {
+		t.Fatal("unchanged rename unnecessarily captured the changed topology")
+	}
+	run(0, "identity", "mv", "Worker", "Reviewer")
+	observe(path, selected.Socket, "Reviewer", 2)
+	client, err := app.tmux()
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe, err := client.ProbeBinding(ctx, ports.PaneRef{Server: selected.Socket, PaneID: pane})
+	if err != nil || probe.State != core.EndpointProbeLive {
+		t.Fatalf("fixture binding = %+v (%v)", probe, err)
+	}
+	drift := probe.Server
+	drift.StartTime += "1"
+	prior := observe(path, selected.Socket, "Reviewer", 2)
+	if published, err := workspace.CaptureTmuxEvent(ctx, root, drift, client); published || !errors.Is(err, workspace.ErrCaptureServerChanged) {
+		t.Fatalf("drifted server = %v (%v)", published, err)
+	}
+	if after := observe(path, selected.Socket, "Reviewer", 2); !bytes.Equal(prior, after) {
+		t.Fatal("stale evidence changed the published generation")
+	}
+	if _, err := os.Lstat(filepath.Dir(capturePath(root.Dir, other.Socket))); !os.IsNotExist(err) {
+		t.Fatalf("rename refreshed caller instead of exact bound server: %v", err)
+	}
+	t.Setenv("TMUX", selected.Socket+","+selectedPID+",0")
+	t.Setenv("TMUX_PANE", pane)
+	run(0, "unbind")
+	observe(path, selected.Socket, "", 2)
+
+	t.Run("native", func(t *testing.T) {
+		native := os.Getenv("TMT_GO_PARITY_NATIVE")
+		if native == "" {
+			t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
+		}
+		server := tmuxtest.Start(t)
+		pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+		pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+		nativeRoot := filepath.Join(world, "native")
+		nativeEnv := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
+			"TMT_HOME="+nativeRoot, "PATH="+clitest.ToolPath, "TMUX="+server.Socket+","+pid+",0", "TMUX_PANE="+pane)
+		call := func(args ...string) {
+			t.Helper()
+			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: native, Args: append(args, "--json"),
+				Env: nativeEnv, Timeout: 8 * time.Second, MaxOut: 64 << 10})
+			if err != nil || result.ExitCode != 0 || !json.Valid(result.Stdout) {
+				t.Fatalf("native %v: exit %d, stdout %s, stderr %s (%v)", args, result.ExitCode, result.Stdout, result.Stderr, err)
+			}
+		}
+		call("add", pane, "Worker", "--save")
+		nativePath := capturePath(nativeRoot, server.Socket)
+		first := observe(nativePath, server.Socket, "Worker", 1)
+		server.Run("new-window", "-d", "-t", "=t:", "-n", "changed")
+		call("mv", "Worker", "Worker")
+		if got := observe(nativePath, server.Socket, "Worker", 1); !bytes.Equal(got, first) {
+			t.Fatal("native no-op rename published a generation")
+		}
+		call("identity", "mv", "Worker", "Reviewer")
+		observe(nativePath, server.Socket, "Reviewer", 2)
+	})
 }

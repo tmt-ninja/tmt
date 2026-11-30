@@ -6,8 +6,12 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
@@ -32,6 +36,49 @@ type CaptureReport struct {
 // CaptureSocket takes one read-only topology observation from the given
 // recorded incarnation. It verifies the recorded process before host IO.
 type CaptureSocket func(context.Context, SnapshotServer) (Snapshot, error)
+
+// CaptureTmuxEvent mirrors native workspace::capture_event for an exact
+// bound server. It may establish the first generation for that socket.
+func CaptureTmuxEvent(ctx context.Context, root home.Root, server core.ServerEvidence, client tmux.Client) (bool, error) {
+	if server.Host != "tmux" || server.ID == "" || server.PID == 0 || server.StartTime == "" ||
+		!filepath.IsAbs(server.Socket) || strings.ContainsRune(server.Socket, 0) {
+		return false, ErrCaptureServerNotCurrent
+	}
+	ctx, cancel := context.WithTimeout(ctx, CaptureBudget)
+	defer cancel()
+	enabled, err := config.WorkspaceCaptureEnabled(root)
+	if err != nil || !enabled {
+		return false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	key := digestHex([]byte(server.Socket))
+	if err := ensureWorkspaceStore(root, key); err != nil {
+		return false, err
+	}
+	store, err := openPublicationKey(root, key)
+	if errors.Is(err, ErrSnapshotBusy) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer store.close()
+	previous, catalogue, err := store.previous(server.Socket)
+	if err != nil {
+		return false, err
+	}
+	expected := SnapshotServer{Socket: server.Socket, ID: &server.ID, Process: core.ProcessIncarnation{PID: server.PID}}
+	snapshot, err := observeSnapshot(ctx, root, expected, &server, client)
+	if err != nil {
+		return false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return store.commitCapture(snapshot, previous, catalogue)
+}
 
 // CaptureRecorded scans only already recorded socket stores. One common
 // deadline and a per-incarnation coalescing stamp bound repeated attempts.

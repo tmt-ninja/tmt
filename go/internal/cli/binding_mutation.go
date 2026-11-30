@@ -79,6 +79,7 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 
 func bindingSuccess(entry bindingEntry) output.Report {
 	return bindingReport{
+		server: workspaceBindingServer(entry.binding),
 		document: struct {
 			boundIdentityDocument
 			Session bindingCallerSession `json:"session"`
@@ -541,14 +542,16 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string) output.
 		Updated bool   `json:"updated"`
 	}
 	var pane *refresh
+	var server *core.ServerEvidence
 	if changed && entry.binding != nil {
+		server = workspaceBindingServer(entry.binding)
 		probe := b.recordedProbe(ctx, *entry.binding)
 		if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe); state == core.BindingActive {
 			ok, _ := b.host.PublishBinding(ctx, *entry.binding, *renamed)
 			pane = &refresh{ID: entry.binding.PaneID, Updated: ok}
 		}
 	}
-	return bindingReport{document: struct {
+	return bindingReport{server: server, document: struct {
 		Renamed      bool             `json:"renamed"`
 		PreviousName core.Name        `json:"previousName"`
 		Identity     identityDocument `json:"identity"`
@@ -597,7 +600,7 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		return bindingRejected(err)
 	}
 	left := pty.CloseOwnedAuxiliaries(ctx, b.root, identity.ID)
-	return removedBindingReport{id: identity.ID, bindingReport: bindingReport{document: struct {
+	return removedBindingReport{id: identity.ID, bindingReport: bindingReport{server: workspaceBindingServer(binding), document: struct {
 		Removed       bool             `json:"removed"`
 		Identity      identityDocument `json:"identity"`
 		TerminalsLeft []string         `json:"terminalsLeft,omitempty"`

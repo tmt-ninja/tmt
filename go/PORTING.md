@@ -1666,8 +1666,16 @@ both runtimes after receiving sync was added.
   `TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval` maps native
   `binding_command.rs::Presentation::refresh`: offline saved identities leave
   the protected generation, a refused removal preserves it, and prior
-  generations remain selectable.
-  **Handoff — automatic capture:** Built-in launch, stop and retirement and explicit-socket tmux capture work. Next wire the native host-aware lifecycle refresh and port external foreground proof. Blocker: exact lifecycle and foreground evidence must be available at their call sites.
+  generations remain selectable. A damaged index leaves the user's successful
+  removal result intact, as in the native advisory.
+  `TestWorkspaceBindingRefreshUsesExactCommittedServer` maps the same native
+  call site for bound, changed rename, unbind and removal reports. Tmux event
+  capture uses exact host, socket, ID, PID, and tmux start time plus the stable
+  OS process incarnation. It coalesces on the publication lock and may create
+  the first generation. Built-in evidence selects the existing PTY path.
+  **Handoff — automatic capture:** Bound-server CLI refresh, built-in launch/stop and retirement, and
+  explicit-socket capture work. Foreground run and caller-scoped command
+  refresh and external foreground proof remain open.
   Explicit-socket `workspace save`
   copies the exact latest bytes into a private immutable name. `workspace rm`
   removes only the validated named snapshot for that socket. Their unit tests
