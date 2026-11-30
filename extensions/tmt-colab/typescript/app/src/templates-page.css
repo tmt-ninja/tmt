@@ -51,8 +51,11 @@
   color: inherit;
 }
 .templates-filter:focus-visible {
-  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
-  outline-offset: 2px;
+  border-color: var(--tmt-ui-color-focus);
+  outline: 0;
+}
+.templates-filter[aria-checked='true']:focus-visible {
+  border-color: var(--tmt-ui-color-on-accent);
 }
 .templates-filter-count {
   color: var(--tmt-ui-color-secondary);

@@ -1250,7 +1250,7 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
         }
       />
       <header className="colab-catalog-head">
-        <h1 className="colab-catalog-title">{listScope ?? t.allPages}</h1>
+        <h2 className="colab-catalog-title">{listScope ?? t.allPages}</h2>
         <UiTheme theme={theme}>{listActions}</UiTheme>
       </header>
       {shortcutDialog && shortcuts.store && (

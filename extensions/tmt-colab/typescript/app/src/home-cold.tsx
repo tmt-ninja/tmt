@@ -23,7 +23,7 @@ export function ColdPageList({
   return (
     <UiTheme theme={theme}>
       <header className="colab-catalog-head">
-        <h1 className="colab-catalog-title">{t.allPages}</h1>
+        <h2 className="colab-catalog-title">{t.allPages}</h2>
         <Button
           ref={create}
           type="button"

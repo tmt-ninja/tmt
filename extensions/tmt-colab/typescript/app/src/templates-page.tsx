@@ -71,7 +71,7 @@ export function TemplatesPage() {
     >
       <header className="colab-catalog-head">
         <div>
-          <h1 className="colab-catalog-title">{t.title}</h1>
+          <h2 className="colab-catalog-title">{t.title}</h2>
           <p className="colab-catalog-subtitle">{t.intro}</p>
         </div>
         {management && (
