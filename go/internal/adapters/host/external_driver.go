@@ -20,8 +20,10 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -274,6 +276,23 @@ func ReadExternalApprovals(root home.Root) ExternalApprovals {
 		approvals.records = append(approvals.records, externalApproval{record, caps, firstPartyApprovalGap(record)})
 	}
 	return approvals
+}
+
+// Targets registers syntax from the invocation's approval snapshot. Native
+// host/external.rs::register retains recorded path syntax even when the
+// executable drifts. Driver calls have their own fresh executable proof.
+func (a ExternalApprovals) Targets() core.HostTargets {
+	var grammars []*hostgrammar.HostGrammar
+	for _, approval := range a.records {
+		if approval.reason != "" {
+			continue
+		}
+		grammar, err := driverprotocol.GrammarFromCapabilities(&approval.caps)
+		if err == nil && grammar.Name() == approval.record.Name {
+			grammars = append(grammars, grammar.Host())
+		}
+	}
+	return core.NewHostTargets(grammars)
 }
 
 // externalDriverFor admits exactly the recorded executable. It never probes

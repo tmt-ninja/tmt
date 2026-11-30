@@ -1471,8 +1471,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   and `driver_protocol/registry.rs::state` map to
   `TestDriverInventoryUsesOnlyRecordedApproval`, which checks the same JSON
   on a private native registry and pins unchanged bytes and no driver runs.
-  Handoff. Compose the invocation-local host grammar and consented registry
-  mutations on the same approval snapshot. Native
+  Ordinary `identity create` and explicit `identity show` use one immutable
+  approval grammar, following native `host/external.rs::register`. The
+  paired fixture pins reserved targets from missing and changed path drivers
+  and exact lookup of an identity created before the approval.
+  Handoff. Thread the grammar through ordinary binding selection and its
+  mutation rechecks, then port consented registry mutations. Native
   first-party upgrades can probe and adopt a changed release within the
   recorded approval; the read-only inventory reports that drift as changed.
 - [ ] `CLI-43` Compose external command dispatch, help-tail rewriting and dynamic completion.

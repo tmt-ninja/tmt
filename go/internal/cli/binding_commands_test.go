@@ -680,7 +680,7 @@ func TestListingAndIdentityShowReadTheSameLearningDiagnostic(t *testing.T) {
 	}
 	name := "Worker"
 	app := application{store: store}
-	shown := app.showIdentity(t.Context(), identitySelection{explicit: &name})
+	shown := app.showIdentity(t.Context(), identitySelection{explicit: &name}, core.HostTargets{})
 	named := run("ls", "Worker", "--json")
 	listed := run("ls", "--json")
 	for _, doc := range []map[string]any{

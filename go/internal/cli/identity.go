@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -73,16 +74,20 @@ func (app application) runIdentity(ctx context.Context, root home.Root, inv invo
 			}
 		}
 	}
+	var targets core.HostTargets
+	if inv.path[1] == "create" || selection.explicit != nil {
+		targets = host.ReadExternalApprovals(root).Targets()
+	}
 	return withIdentityStore(ctx, root, app.store, identityOperationFailure(), func(store ports.Store) output.Report {
 		app.store = store
 		switch inv.path[1] {
 		case "create":
-			return createIdentity(ctx, store, inv.operands[0])
+			return createIdentity(ctx, store, inv.operands[0], targets)
 		case "show":
 			if inv.has("expect-name") {
 				return app.showPinnedIdentity(ctx, inv.operands[0], inv.options["expect-name"])
 			}
-			return app.showIdentity(ctx, selection)
+			return app.showIdentity(ctx, selection, targets)
 		case "ls":
 			filters, failed := metadataFilters(inv)
 			if failed != nil {
@@ -118,14 +123,14 @@ func identityShowFailure(failure *output.Failure) *output.Failure {
 	return failure
 }
 
-func (app application) showIdentity(ctx context.Context, selected identitySelection) output.Report {
+func (app application) showIdentity(ctx context.Context, selected identitySelection, targets core.HostTargets) output.Report {
 	var member *core.Identity
 	var display *core.RuntimeDisplay
 	var learning *core.SessionLearningDisplay
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		if selected.explicit != nil {
-			member, err = core.ResolveIdentity(tx.Identities(), *selected.explicit)
+			member, err = targets.ResolveIdentity(tx.Identities(), *selected.explicit)
 		} else {
 			member, err = verifiedCaller(tx, selected.claim, selected.probe)
 		}
@@ -159,8 +164,8 @@ func (app application) showIdentity(ctx context.Context, selected identitySelect
 	return identityDetailReport{identity: *member, resume: bindingResumeJSON(display), learning: projectBindingLearning(learning, *member, display)}
 }
 
-func createIdentity(ctx context.Context, store ports.Store, raw string) output.Report {
-	name, err := core.ValidateName(raw)
+func createIdentity(ctx context.Context, store ports.Store, raw string, targets core.HostTargets) output.Report {
+	name, err := targets.ValidateName(raw)
 	if err != nil {
 		return bindingRejected(err)
 	}
