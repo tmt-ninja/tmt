@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -64,6 +65,83 @@ func (r usageSampleRequest) valid() bool {
 	return core.ValidUUID(string(r.Identity)) && core.ValidUUID(string(r.Binding)) &&
 		r.OwnerPID > 0 && core.ValidJSSafeInteger(r.OwnerPID) && len(r.OwnerStart) <= 256 &&
 		strings.TrimSpace(r.OwnerStart) != "" && !strings.ContainsFunc(r.OwnerStart, unicode.IsControl)
+}
+
+// waitForegroundUsage observes the already admitted child without changing
+// its wait result. Native interactive.rs schedules from the start of each
+// observation and skips missed deadlines.
+func waitForegroundUsage(ctx context.Context, exited <-chan error, root home.Root, executable string, request usageSampleRequest, stderr io.Writer) error {
+	debug := invoke.Getenv("TMT_SAMPLE_DEBUG") == "1"
+	if executable == "" || !request.valid() {
+		if debug {
+			_, _ = fmt.Fprintln(stderr, "tmt: sampler wait not admitted")
+		}
+		return <-exited
+	}
+	if debug {
+		_, _ = fmt.Fprintln(stderr, "tmt: sampler wait admitted")
+	}
+	const cadence = 5 * time.Second
+	timer := time.NewTimer(cadence)
+	defer timer.Stop()
+	for count := 0; ; count++ {
+		select {
+		case waited := <-exited:
+			return waited
+		case <-ctx.Done():
+			return <-exited
+		case <-timer.C:
+		}
+		// A concurrently reaped foreground takes priority over the tick.
+		select {
+		case waited := <-exited:
+			return waited
+		default:
+		}
+		started := time.Now()
+		runForegroundUsageTick(ctx, root, executable, request, debug && count < 4, stderr)
+		delay := time.Until(started.Add(cadence))
+		if delay <= 0 {
+			delay = cadence
+		}
+		timer.Reset(delay)
+	}
+}
+
+func runForegroundUsageTick(ctx context.Context, root home.Root, executable string, request usageSampleRequest, debug bool, stderr io.Writer) {
+	data, err := json.Marshal(request)
+	if err != nil {
+		return
+	}
+	debugValue := ""
+	if debug {
+		debugValue = "worker"
+		_, _ = fmt.Fprintf(stderr, "tmt: sampler tick at %d\n", wallClock{}.NowMs())
+	}
+	env := invoke.OverlayEnv(os.Environ(), []string{home.EnvHome + "=" + root.Dir, "TMT_SAMPLE_DEBUG=" + debugValue})
+	result, err := (process.Runner{}).Run(ctx, ports.ProcessSpec{
+		Path: executable, Args: []string{"__consumption-sample"}, Env: env,
+		Stdin: data, Timeout: 2 * time.Second, MaxOut: 4096,
+	})
+	if !debug {
+		return
+	}
+	outcome := "worker exited without a report"
+	if err != nil {
+		outcome = "worker failed"
+	} else if result.ExitCode == 0 {
+		switch string(result.Stdout) {
+		case "Skipped":
+			outcome = "skipped"
+		case "CommitDeclined":
+			outcome = "commit declined"
+		case "NoCounter":
+			outcome = "commit without a counter"
+		case "CounterCommitted":
+			outcome = "counter committed"
+		}
+	}
+	_, _ = fmt.Fprintf(stderr, "tmt: sampler %s\n", outcome)
 }
 
 func (app application) runUsageSample(ctx context.Context, stdout io.Writer) int {

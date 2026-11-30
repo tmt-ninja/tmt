@@ -33,6 +33,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	app := systemApplication()
 	if executable, err := os.Executable(); err == nil {
 		app.hookFlusherExecutable = executable
+		app.launch = app.launchForeground
 	}
 	return app.run(context.Background(), args, stdout, stderr)
 }

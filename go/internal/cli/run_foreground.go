@@ -290,10 +290,15 @@ observeLaunch:
 	}
 	cancel()
 	tick.Stop()
+	var closeErr error
+	if admitted != nil && plan.closeStore != nil {
+		closeErr = plan.closeStore()
+		// Close releases the database even when checkpointing fails.
+		launchStoreClosed = true
+	}
 	if (lease != nil || claudeLease != nil || builtin) && admitted != nil {
-		if plan.closeStore != nil {
-			err = plan.closeStore()
-			launchStoreClosed = true
+		if launchStoreClosed {
+			err = closeErr
 		}
 		if lease != nil && err == nil {
 			ready, stop := context.WithTimeout(ctx, 5*time.Second)
@@ -314,6 +319,8 @@ observeLaunch:
 				_, _ = workspace.CaptureBuiltinEvent(ctx, root)
 			}
 		}
+	} else if closeErr != nil {
+		_ = warn(stderr, "could not close launch state before waiting; the command will not be restarted")
 	}
 	if admitted != nil {
 		app.refreshRuntimePaneBadge(ctx, root, *admitted)
@@ -322,7 +329,15 @@ observeLaunch:
 		if admitted == nil && admissionFailure == nil {
 			_ = warn(stderr, "command started, but runtime ownership could not be recorded; automatic delivery is not established")
 		}
-		waited = <-exited
+		var request usageSampleRequest
+		if launchStoreClosed && closeErr == nil && admitted != nil &&
+			admitted.Session.RuntimeState == "running" && admitted.Session.Runtime != nil &&
+			*admitted.Session.Runtime == foreground && admitted.Session.LaunchOwner != nil &&
+			*admitted.Session.LaunchOwner == intent.Owner {
+			request = usageSampleRequest{Identity: admitted.IdentityID, Binding: admitted.ID,
+				OwnerPID: intent.Owner.PID, OwnerStart: intent.Owner.StartIdentity}
+		}
+		waited = waitForegroundUsage(ctx, exited, root, app.hookFlusherExecutable, request, stderr)
 	}
 	status, verified := exactResumeWaitStatus(child.ProcessState, waited)
 	if plainDirect && admitted == nil && verified {

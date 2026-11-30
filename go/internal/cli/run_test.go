@@ -159,7 +159,7 @@ func TestFreshPlainClaudeAdmitsOwnedInterpreterChild(t *testing.T) {
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
 		flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath)
 	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
-	pane := strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
+	pane := strings.TrimSpace(server.Run(append(options, "-e", "TMT_SAMPLE_DEBUG=1", "/bin/sh -c "+core.CommandWord(script))...))
 	waitForPrivateFake(t, t.Context(), func() (bool, error) {
 		if status, err := os.ReadFile(statusPath); err == nil && len(status) != 0 {
 			output, _ := os.ReadFile(diagnostics)
@@ -193,6 +193,33 @@ func TestFreshPlainClaudeAdmitsOwnedInterpreterChild(t *testing.T) {
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		return readBadge() == "#[push-default]#[fg=green]●#[default]#[pop-default] Worker (tmt)", nil
 	})
+	// The real wrapper must launch its supervised sampler while the exact
+	// fake child is still waiting. Without a provider session it skips.
+	sampleCtx, stopSamplingCheck := context.WithTimeout(ctx, 8500*time.Millisecond)
+	defer stopSamplingCheck()
+	samplePoll := time.NewTicker(25 * time.Millisecond)
+	defer samplePoll.Stop()
+	for {
+		data, err := os.ReadFile(diagnostics)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte("tmt: sampler skipped\n")) {
+			if !bytes.Contains(data, []byte("tmt: sampler wait admitted\n")) ||
+				!bytes.Contains(data, []byte("tmt: sampler tick at ")) {
+				t.Fatalf("sampler diagnostics missing admission or tick: %s", data)
+			}
+			break
+		}
+		select {
+		case <-sampleCtx.Done():
+			t.Fatalf("admitted foreground did not run its sampler: %s", data)
+		case <-samplePoll.C:
+		}
+	}
+	if _, err := os.Stat(statusPath); !os.IsNotExist(err) {
+		t.Fatalf("foreground completed before the sampler tick: %v", err)
+	}
 	server.Run("send-keys", "-t", pane, "Enter")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		status, err := os.ReadFile(statusPath)
