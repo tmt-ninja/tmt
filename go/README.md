@@ -18,7 +18,7 @@ The plan, ownership and open questions are on #6938.
 
 | Path | Owner |
 | --- | --- |
-| `go.mod`, `cmd/tmt-go`, `internal/ports` (go-1 mandate: provider form ports, DispatchCreator, OrchTalkResumer and OrchConfigWriter), `internal/home`, `internal/flavor`, `internal/archtest`, `test/tmuxtest`, `test/parity`, `.github/workflows/go.yml` | tmt-go-lead |
+| `go.mod`, `cmd/tmt-go`, `internal/ports` (go-1 mandate: provider form ports, DispatchCreator, OrchTalkResumer, OrchConfigWriter and BindingRepo.BindingExists), `internal/home`, `internal/flavor`, `internal/archtest`, `test/tmuxtest`, `test/parity`, `.github/workflows/go.yml` | tmt-go-lead |
 | Everything under `go/` not listed for the lead (core, storage, adapters, cli, output, tests and fixtures). go-2, go-3 and go-4 retired 2026-11-30; their open items and backup branches are in PORTING. | go-1 |
 | `internal/jobcalendar`, `internal/hostgrammar`, `internal/driverprotocol`, `internal/ptyprotocol`, `internal/tuicomponents`, `internal/tui` | lead (ported by core-agy, returned to Core) |
 
