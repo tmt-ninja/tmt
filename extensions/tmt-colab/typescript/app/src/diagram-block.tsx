@@ -1,5 +1,13 @@
 import { CodeTextBlock } from '@tmt/browser-ui/blocks';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
+import { mountDiagram } from './diagram-paint.js';
 import { admitDiagram } from './diagram-source.js';
 import type { DiagramTheme, Drawn } from './diagram-draw.js';
 import { text as strings } from './strings.js';
@@ -180,10 +188,12 @@ function DiagramDrawing({ svg, label, hint }: { svg: string; label: string; hint
   // On a phone every diagram but the smallest scrolls; on a wider screen a flowchart that still
   // scrolls is told, while its source is open, how it would fit.
   const phone = useMedia('(max-width: 760px)');
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = box.current;
-    const drawing = node?.querySelector('svg');
-    if (!node || !drawing) return;
+    if (!node) return;
+    const mounted = mountDiagram(node, svg);
+    if (!mounted) return;
+    const { drawing } = mounted;
     const natural = drawing.viewBox.baseVal?.width || drawing.getBBox().width;
     const measure = () => {
       const fits = natural * FIT_SCALE <= node.clientWidth;
@@ -194,7 +204,10 @@ function DiagramDrawing({ svg, label, hint }: { svg: string; label: string; hint
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      mounted.clear();
+    };
   }, [svg]);
   return (
     <>
@@ -204,8 +217,6 @@ function DiagramDrawing({ svg, label, hint }: { svg: string; label: string; hint
         role="img"
         aria-label={wide ? strings.diagram.scrolls(label) : label}
         tabIndex={wide ? 0 : undefined}
-        // Mermaid's SVG, drawn in strict mode and cleaned again (diagram-draw.ts).
-        dangerouslySetInnerHTML={{ __html: svg }}
       />
       {hint && wide && !phone && <p className="structured-diagram-hint">{strings.diagram.wide}</p>}
     </>

@@ -1056,13 +1056,44 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
     const across = insert('Across', 'flowchart LR\n  A[Build] --> B{Green?}\n  B -->|yes| C[Ship]');
     const down = insert('Down', 'graph TD\n  A[Plan] --> B[Review]');
     const sequence = insert('Sequence', 'sequenceDiagram\n  Agent->>Colab: write');
-    const state = insert('State', 'stateDiagram-v2\n  [*] --> Draft\n  Draft --> Published');
+    const state = insert(
+      'State',
+      [
+        'stateDiagram-v2',
+        '  [*] --> 收起',
+        '  收起 --> 面板打開: 點 Chat/留言',
+        '  面板打開 --> 面板打開: 點另一顆或切分頁',
+        '  面板打開 --> 收起: 再點同一顆 / Esc / ✕',
+        '  收起 --> 留言新串: 選一段文字按 留言',
+        '  留言新串 --> 面板打開: 送出或取消',
+        '  收起 --> 已送出整理請求: 點 整理待辦',
+        '  已送出整理請求 --> 面板打開: 自動切到 Chat 看回覆',
+      ].join('\n'),
+    );
     const gantt = insert('Gantt', 'gantt\n  dateFormat YYYY-MM-DD\n  Design :a1, 2026-12-01, 3d');
     const classes = insert('Classes', 'classDiagram\n  Animal <|-- Duck');
     const pie = insert('Pie', 'pie\n  "A": 1');
     const math = insert('Math', 'flowchart LR\n  A["$$x^2$$"] --> B[Done]');
     const page = await browser.context.newPage();
     const { link } = JSON.parse(run(world, colab, ['open', pageId, '--json'])) as { link: string };
+    const styleViolations: string[] = [];
+    page.on('console', (message) => {
+      if (/Content Security Policy/i.test(message.text()) && /style-src/.test(message.text()))
+        styleViolations.push(message.text());
+    });
+    await page.addInitScript(() => {
+      const fonts: Record<string, string> = {};
+      Object.assign(window, { diagramMeasurementFonts: fonts });
+      const prototype = SVGGraphicsElement.prototype;
+      const measure = prototype.getBBox;
+      prototype.getBBox = function (options) {
+        const drawing = this.closest('svg[id^="diagram-"]');
+        if (drawing && drawing.parentElement?.id === `d${drawing.id}`)
+          fonts[drawing.id] = getComputedStyle(drawing).fontSize;
+        return measure.call(this, options);
+      };
+    });
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(link);
     const drawing = (id: string) =>
       page.locator(`[data-block-id="${id}"] .structured-diagram-drawing svg`);
@@ -1070,7 +1101,7 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
     await expect(drawing(down)).toContainText('Review');
     // The four other kinds draw from the one lazy diagram chunk the build keeps.
     await expect(drawing(sequence)).toContainText('Colab', { timeout: 30_000 });
-    await expect(drawing(state)).toContainText('Published');
+    await expect(drawing(state)).toContainText('自動切到 Chat 看回覆');
     await expect(drawing(gantt)).toContainText('Design');
     await expect(drawing(classes)).toContainText('Duck');
     // Labels are SVG text, so a math label shows as typed and never needs the KaTeX the build leaves
@@ -1078,6 +1109,69 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
     await expect(drawing(math)).toContainText('$$x^2$$');
     await expect(page.locator(`[data-block-id="${pie}"]`)).toContainText(text.diagram.kind);
     await expect(drawing(pie)).toHaveCount(0);
+
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.reload();
+      for (const [kind, id, selector] of [
+        ['flow', across, 'path.flowchart-link'],
+        ['state', state, 'path.transition'],
+        ['sequence', sequence, '.messageLine0'],
+        ['gantt', gantt, 'rect.task'],
+        ['class', classes, 'path.relation'],
+      ] as const) {
+        const mark = drawing(id).locator(selector).first();
+        await expect(mark).toBeAttached({ timeout: 30_000 });
+        const paint = await mark.evaluate((node) => {
+          const { fill, stroke } = getComputedStyle(node);
+          return { fill, stroke };
+        });
+        const styles = await drawing(id).evaluate((node) => ({
+          stylesheet: node.querySelector('style')?.textContent?.length ?? 0,
+          measurementFont: (
+            window as typeof window & { diagramMeasurementFonts: Record<string, string> }
+          ).diagramMeasurementFonts[node.id],
+          id: node.id,
+        }));
+        expect.soft(styles.measurementFont, `${kind} ${theme} measurement font`).toBe('16px');
+        if (process.env.COLAB_CAPTURE_DIR) {
+          console.log('MERMAID_PAINT', JSON.stringify({ kind, theme, styles, paint }));
+          await drawing(id).screenshot({
+            path: capturePath(`mermaid-${kind}-1440-${theme}.png`),
+            animations: 'disabled',
+          });
+        }
+        expect.soft(paint.stroke, `${kind} ${theme} stroke`).not.toBe('none');
+        if (kind === 'gantt')
+          expect.soft(paint.fill, `Gantt ${theme} task`).not.toBe('rgb(0, 0, 0)');
+        else if (kind !== 'sequence') expect.soft(paint.fill, `${kind} ${theme} edge`).toBe('none');
+      }
+      const flowNode = drawing(across).locator('g.node').filter({ hasText: 'Build' });
+      const padding = await flowNode.evaluate((node) => {
+        const label = node.querySelector('text')!.getBoundingClientRect();
+        const shape = node.querySelector('rect.label-container')!.getBoundingClientRect();
+        return Math.min(
+          label.left - shape.left,
+          label.top - shape.top,
+          shape.right - label.right,
+          shape.bottom - label.bottom,
+        );
+      });
+      expect.soft(padding, `flow ${theme} label inside its shape`).toBeGreaterThan(0);
+      const actor = drawing(sequence).locator('text.actor').first();
+      const alignment = await actor.evaluate((node) => {
+        const label = node.getBoundingClientRect();
+        const actor = node.parentElement!.querySelector('rect.actor')!.getBoundingClientRect();
+        return {
+          anchor: getComputedStyle(node).textAnchor,
+          xOffset: Math.abs(label.left + label.width / 2 - (actor.left + actor.width / 2)),
+        };
+      });
+      expect.soft(alignment.anchor, `sequence ${theme} actor alignment`).toBe('middle');
+      expect.soft(alignment.xOffset, `sequence ${theme} actor centering`).toBeLessThan(1);
+    }
+    if (process.env.COLAB_CAPTURE_DIR)
+      console.log('MERMAID_STYLE_CSP', JSON.stringify(styleViolations.slice(0, 5)));
   });
 });
 
