@@ -19,8 +19,15 @@ use tmt_cli_style::{Role, grid::Align};
 use tmt_tui::components::strip;
 use unicode_width::UnicodeWidthStr;
 
+/// The band height that draws the chart.
+pub(super) const CHART_BAND: u16 = 8;
+
 pub(super) fn height(_app: &App, _width: u16, available: u16) -> u16 {
-    if available >= 18 { 8 } else { 3.min(available) }
+    if available >= 18 {
+        CHART_BAND
+    } else {
+        3.min(available)
+    }
 }
 
 /// One unit's amount without its coverage: a conflict names itself, missing is `—`.
@@ -198,7 +205,7 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
             ]),
         );
     }
-    if area.height < 8 {
+    if area.height < CHART_BAND {
         super::allowance::paint_inline(frame, app, row(2));
         return;
     }

@@ -1114,6 +1114,8 @@ pub struct App {
     /// Where tabs were last drawn.
     pub tab_hits: RefCell<Vec<TabHit>>,
     body_width: u16,
+    /// The terminal area of the coming frame: layout decisions made on input read it.
+    pub(in crate::board) screen: ratatui::layout::Rect,
 }
 
 pub(super) fn matches(row: &Value, needle: &str) -> bool {

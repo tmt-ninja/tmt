@@ -564,13 +564,24 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
             }
             actions.push((Ui::Why, "w", "why"));
         }
-        Section::Effective => actions.push((Ui::Why, "w", "why")),
+        Section::Effective => {
+            moves.push(("↑↓".into(), "agent".into()));
+            actions.push((Ui::Why, "w", "why"));
+        }
         Section::Talks => {
             moves.extend([
                 ("↑↓←→".into(), "select".into()),
                 ("s".into(), "squad".into()),
+                (
+                    "t".into(),
+                    if state.matrix.traffic {
+                        "rules"
+                    } else {
+                        "traffic"
+                    }
+                    .into(),
+                ),
             ]);
-            actions[0].2 = "Rules/Traffic";
             actions.push((Ui::Why, "w", "why"));
             actions.push((
                 Ui::JobRun,

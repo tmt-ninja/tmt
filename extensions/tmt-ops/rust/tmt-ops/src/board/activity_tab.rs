@@ -60,6 +60,51 @@ fn columns(area: Rect, focus: orchestration::Section) -> Columns {
     Columns { usage, rules, feed }
 }
 
+/// The sections `columns` draws at the coming frame's size, in Tab order. A section that would
+/// not be drawn while focused is never focusable; before the first frame, every section is.
+pub(super) fn focusable(app: &App) -> Vec<orchestration::Section> {
+    use orchestration::Section;
+    let sections = app.orchestration.sections();
+    if app.screen.is_empty() || app.orchestration.matrix.expanded {
+        return sections;
+    }
+    let [band, _, body] =
+        digest_dashboard::activity_bands(app, super::view::workspace_body(app.screen));
+    sections
+        .into_iter()
+        .filter(|section| {
+            let Columns { usage, rules, feed } = columns(body, *section);
+            match section {
+                Section::Chart => digest_dashboard::activity_charted(band),
+                Section::Usage => usage.height >= 2,
+                Section::Routes | Section::Effective => rules.height >= 2,
+                Section::Talks | Section::Owner => feed.height >= 2,
+                // The matrix keeps two thirds of the feed; Jobs needs its heading and a row.
+                Section::Jobs => feed.height - feed.height * 2 / 3 >= 2,
+            }
+        })
+        .collect()
+}
+
+/// After a resize, focus moves off a section that is no longer drawn: to Rules, else the first
+/// drawn section.
+pub(super) fn keep_focus_drawn(app: &mut App) {
+    if app.shell.tab != super::shell::OpsTab::Activity {
+        return;
+    }
+    let focusable = focusable(app);
+    if focusable.contains(&app.orchestration.focus()) {
+        return;
+    }
+    if let Some(section) = focusable
+        .iter()
+        .find(|section| **section == orchestration::Section::Routes)
+        .or(focusable.first())
+    {
+        app.orchestration.section = *section;
+    }
+}
+
 pub(super) fn usage_area(app: &App, body: Rect) -> Option<Rect> {
     let usage = columns(body, app.orchestration.focus()).usage;
     (!app.orchestration.matrix.expanded && !usage.is_empty()).then_some(usage)
@@ -323,6 +368,82 @@ mod tests {
                 Section::Effective
             ]
         );
+    }
+
+    #[test]
+    fn keyboard_walk_tab_reaches_only_drawn_sections_and_every_one_moves_on() {
+        use crate::board::orchestration::Section;
+        use ratatui::{
+            Terminal,
+            backend::TestBackend,
+            crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+        };
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        for (width, height) in [(240, 40), (160, 40), (100, 40), (100, 16)] {
+            let mut app = orchestration::tests::captures::case(
+                "orchestration-jobs",
+                crate::look::Look::default(),
+            );
+            app.key(key(KeyCode::Char('2')));
+            let area = Rect::new(0, 0, width, height);
+            crate::board::view::prepare(&mut app, area);
+            let drawn = focusable(&app);
+            if height == 40 {
+                assert_eq!(drawn, app.orchestration.sections(), "{width}x{height}");
+            } else {
+                // Too short for the chart band.
+                assert!(!drawn.contains(&Section::Chart), "{drawn:?}");
+            }
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let mut seen = Vec::new();
+            for _ in 0..drawn.len() {
+                crate::board::view::prepare(&mut app, area);
+                terminal
+                    .draw(|frame| crate::board::view::render(frame, &app))
+                    .unwrap();
+                let focus = app.orchestration.focus();
+                let text = terminal
+                    .backend()
+                    .buffer()
+                    .content
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>();
+                let heading = match focus {
+                    Section::Chart => " Used ",
+                    Section::Usage => "Agents by TOK",
+                    Section::Routes => "── Rules ",
+                    Section::Effective => "Effective",
+                    Section::Talks => "Route matrix",
+                    Section::Jobs => "Jobs",
+                    Section::Owner => "Digest owner",
+                };
+                assert!(
+                    text.contains(heading),
+                    "{width}x{height} {focus:?} not drawn"
+                );
+                if matches!(focus, Section::Usage | Section::Effective) {
+                    app.key(key(KeyCode::End));
+                    let last = app.selected;
+                    app.key(key(KeyCode::Down));
+                    assert_eq!(app.selected, last, "{focus:?} stops at the last row");
+                    app.key(key(KeyCode::Home));
+                    let first = app.selected;
+                    app.key(key(KeyCode::Up));
+                    assert_eq!(app.selected, first, "{focus:?} stops at the first row");
+                    assert_ne!(first, last, "{focus:?} moves");
+                }
+                if focus == Section::Talks {
+                    app.key(key(KeyCode::Char('t')));
+                    assert!(app.orchestration.matrix.traffic);
+                }
+                seen.push(focus);
+                app.key(key(KeyCode::Tab));
+            }
+            seen.sort_by_key(|section| *section as u8);
+            seen.dedup();
+            assert_eq!(seen.len(), drawn.len(), "{width}x{height}: Tab trapped");
+        }
     }
 
     #[test]

@@ -76,7 +76,9 @@ impl App {
         }
         let control = match action {
             Ui::Fold | Ui::Expand if focus == Section::Chart => Control::Bar(action == Ui::Expand),
-            Ui::Previous | Ui::Next | Ui::First | Ui::Last if focus == Section::Usage => {
+            Ui::Previous | Ui::Next | Ui::First | Ui::Last
+                if matches!(focus, Section::Usage | Section::Effective) =>
+            {
                 let rows = super::super::digest_dashboard::activity_visible_rows(self);
                 let at = rows
                     .iter()
@@ -93,9 +95,7 @@ impl App {
                 }
                 return Some(Effect::None);
             }
-            Ui::Previous | Ui::Next | Ui::First | Ui::Last
-                if matches!(focus, Section::Chart | Section::Effective) =>
-            {
+            Ui::Previous | Ui::Next | Ui::First | Ui::Last if focus == Section::Chart => {
                 return Some(Effect::None);
             }
             Ui::OrchestrationDay => Control::Range(1),
@@ -227,6 +227,9 @@ impl App {
         if matches!(control, Control::Why) {
             return self.orchestration_open_why();
         }
+        let focusable = matches!(control, Control::Section | Control::PreviousSection)
+            .then(|| super::super::activity_tab::focusable(self))
+            .unwrap_or_default();
         let state = &mut self.orchestration;
         match control {
             Control::MatrixCell(..)
@@ -265,8 +268,8 @@ impl App {
                     state.matrix.expanded = false;
                 }
             }
-            Control::Section | Control::PreviousSection => {
-                let sections = state.sections();
+            Control::Section | Control::PreviousSection if !focusable.is_empty() => {
+                let sections = focusable;
                 let at = sections
                     .iter()
                     .position(|s| *s == state.focus())
@@ -281,6 +284,7 @@ impl App {
                     state.matrix.expanded = false;
                 }
             }
+            Control::Section | Control::PreviousSection => {}
             Control::Job(index) => {
                 let job = state
                     .snapshot()
