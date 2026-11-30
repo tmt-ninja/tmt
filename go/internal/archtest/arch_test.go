@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -490,15 +491,7 @@ func TestCoreSubprocessGuards(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		names := make(map[string]string)
-		for _, imp := range tree.Imports {
-			path, _ := strconv.Unquote(imp.Path.Value)
-			name := filepath.Base(path)
-			if imp.Name != nil {
-				name = imp.Name.Name
-			}
-			names[path] = name
-		}
+		names := importAliases(tree)
 		exec := names["os/exec"]
 		if exec == "." {
 			t.Errorf("%s: dot-importing os/exec hides Core launch sites", f.path)
@@ -567,6 +560,149 @@ func TestCoreSubprocessGuards(t *testing.T) {
 			return true
 		})
 	}
+}
+
+// TestFixtureCompilerEnvironmentOnlyForGo confines the pre-TestMain
+// environment to the compiler command and the bounded installer compiler.
+func TestFixtureCompilerEnvironmentOnlyForGo(t *testing.T) {
+	const helperPackage = module + "/test/clitest"
+	const compilerEnv = "FixtureCompilerEnvironment"
+	for _, f := range load(t) {
+		if f.pkg != "test/clitest" && !slices.Contains(f.imports, helperPackage) {
+			continue
+		}
+		fset := token.NewFileSet()
+		tree, err := parser.ParseFile(fset, f.path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := importAliases(tree)
+		helper := names[helperPackage]
+		if helper == "." {
+			t.Errorf("%s: dot-importing clitest hides compiler environment use", f.path)
+		}
+		allowed := map[ast.Expr]bool{}
+		ast.Inspect(tree, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.FuncDecl:
+				if f.pkg == "test/clitest" && node.Name.Name == compilerEnv {
+					allowed[node.Name] = true
+				}
+			case *ast.AssignStmt:
+				if f.pkg == "test/clitest" && len(node.Lhs) == 1 && len(node.Rhs) == 1 {
+					field, ok := node.Lhs[0].(*ast.SelectorExpr)
+					get, call := node.Rhs[0].(*ast.CallExpr)
+					if ok && call && field.Sel.Name == "Env" && isGoCommand(field.X, names["os/exec"]) {
+						allowed[get.Fun] = true
+					}
+				}
+			case *ast.CallExpr:
+				sel, ok := node.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Run" || !isProcessRunner(sel.X, names[module+"/internal/adapters/process"]) || len(node.Args) != 2 {
+					break
+				}
+				spec, ok := node.Args[1].(*ast.CompositeLit)
+				if !ok || !isGoToolchainPath(specField(spec, "Path"), names) {
+					break
+				}
+				if get, ok := specField(spec, "Env").(*ast.CallExpr); ok {
+					allowed[get.Fun] = true
+				}
+			}
+			return true
+		})
+		ast.Inspect(tree, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.SelectorExpr:
+				if helper != "" && identifier(node.X) == helper && node.Sel.Name == compilerEnv {
+					if !allowed[node] {
+						t.Errorf("%s: %s is restricted to an exact Go compiler invocation", fset.Position(node.Pos()), compilerEnv)
+					}
+					return false
+				}
+			case *ast.Ident:
+				if f.pkg == "test/clitest" && node.Name == compilerEnv && !allowed[node] {
+					t.Errorf("%s: %s is restricted to an exact Go compiler invocation", fset.Position(node.Pos()), compilerEnv)
+				}
+			}
+			return true
+		})
+	}
+}
+
+func importAliases(tree *ast.File) map[string]string {
+	names := make(map[string]string)
+	for _, imp := range tree.Imports {
+		path, _ := strconv.Unquote(imp.Path.Value)
+		name := filepath.Base(path)
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		names[path] = name
+	}
+	return names
+}
+
+func isGoCommand(expr ast.Expr, execName string) bool {
+	id, ok := expr.(*ast.Ident)
+	if !ok || id.Obj == nil || execName == "" {
+		return false
+	}
+	init, ok := id.Obj.Decl.(*ast.AssignStmt)
+	if !ok || len(init.Lhs) != 1 || len(init.Rhs) != 1 {
+		return false
+	}
+	call, ok := init.Rhs[0].(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || identifier(sel.X) != execName {
+		return false
+	}
+	switch sel.Sel.Name {
+	case "Command":
+		return len(call.Args) > 0 && stringLiteral(call.Args[0], "go")
+	case "CommandContext":
+		return len(call.Args) > 1 && stringLiteral(call.Args[1], "go")
+	default:
+		return false
+	}
+}
+
+func specField(spec *ast.CompositeLit, key string) ast.Expr {
+	for _, elt := range spec.Elts {
+		if field, ok := elt.(*ast.KeyValueExpr); ok && identifier(field.Key) == key {
+			return field.Value
+		}
+	}
+	return nil
+}
+
+func isGoToolchainPath(expr ast.Expr, names map[string]string) bool {
+	join, ok := expr.(*ast.CallExpr)
+	if !ok || len(join.Args) != 3 || !stringLiteral(join.Args[1], "bin") || !stringLiteral(join.Args[2], "go") {
+		return false
+	}
+	pathJoin, ok := join.Fun.(*ast.SelectorExpr)
+	if !ok || names["path/filepath"] == "" || identifier(pathJoin.X) != names["path/filepath"] || pathJoin.Sel.Name != "Join" {
+		return false
+	}
+	root, ok := join.Args[0].(*ast.CallExpr)
+	if !ok || len(root.Args) != 0 {
+		return false
+	}
+	goRoot, ok := root.Fun.(*ast.SelectorExpr)
+	return ok && names["runtime"] != "" && identifier(goRoot.X) == names["runtime"] && goRoot.Sel.Name == "GOROOT"
+}
+
+func stringLiteral(expr ast.Expr, value string) bool {
+	literal, ok := expr.(*ast.BasicLit)
+	if !ok {
+		return false
+	}
+	text, err := strconv.Unquote(literal.Value)
+	return err == nil && text == value
 }
 
 func identifier(expr ast.Expr) string {
@@ -667,34 +803,9 @@ func knownNonCoreSpec(f file, call *ast.CallExpr) bool {
 	if !ok {
 		return false
 	}
-	for _, elt := range spec.Elts {
-		field, ok := elt.(*ast.KeyValueExpr)
-		if !ok || identifier(field.Key) != "Path" {
-			continue
-		}
-		if literal, ok := field.Value.(*ast.BasicLit); ok {
-			return literal.Value == `"/bin/sh"` && f.pkg == "internal/adapters/channel" &&
-				filepath.Base(f.path) == "codex_supervisor_test.go"
-		}
-		join, ok := field.Value.(*ast.CallExpr)
-		if !ok || len(join.Args) != 3 {
-			return false
-		}
-		pathJoin, ok := join.Fun.(*ast.SelectorExpr)
-		if !ok || identifier(pathJoin.X) != "filepath" || pathJoin.Sel.Name != "Join" {
-			return false
-		}
-		root, ok := join.Args[0].(*ast.CallExpr)
-		if !ok || len(root.Args) != 0 {
-			return false
-		}
-		goRoot, ok := root.Fun.(*ast.SelectorExpr)
-		if !ok || identifier(goRoot.X) != "runtime" || goRoot.Sel.Name != "GOROOT" {
-			return false
-		}
-		bin, ok := join.Args[1].(*ast.BasicLit)
-		last, lastOK := join.Args[2].(*ast.BasicLit)
-		return ok && lastOK && bin.Value == `"bin"` && last.Value == `"go"`
+	path := specField(spec, "Path")
+	if stringLiteral(path, "/bin/sh") {
+		return f.pkg == "internal/adapters/channel" && filepath.Base(f.path) == "codex_supervisor_test.go"
 	}
-	return false
+	return isGoToolchainPath(path, map[string]string{"path/filepath": "filepath", "runtime": "runtime"})
 }
