@@ -54,7 +54,7 @@ func (r bindingRows) observeCodexTurnStart(event ports.CodexHookObservation, fen
 		return false, err
 	}
 	// Like native StartedWithoutPrompt, open the batch without binding prompt
-	// text or associating inputs. Capture retention is tracked in GO1-05.
+	// text or associating inputs.
 	if _, err := r.exec(`UPDATE capture_batches SET closed_ms=MAX(created_ms,?)
 		WHERE identity_id=? AND closed_ms IS NULL`, event.ObservedAtMs, binding.IdentityID); err != nil {
 		return false, err
@@ -62,6 +62,9 @@ func (r bindingRows) observeCodexTurnStart(event ports.CodexHookObservation, fen
 	if _, err := r.exec(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,provider_turn,created_ms)
 		VALUES(?,?,?,?,?,?,?,?,?)`, batch, binding.IdentityID, binding.ID, core.DriverCodex, event.Session,
 		event.Runtime.PID, event.Runtime.StartIdentity, event.Turn, event.ObservedAtMs); err != nil {
+		return false, err
+	}
+	if err := pruneCaptureTimeline(r.records, binding.IdentityID, event.ObservedAtMs); err != nil {
 		return false, err
 	}
 	err = refreshCodexActivityFence(r.records, binding.ID, event.Owner, fence)

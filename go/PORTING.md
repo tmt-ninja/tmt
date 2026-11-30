@@ -76,9 +76,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     committed first. `TestHookRetentionSkipsBusyCoreAndQueueAndProtectsReplay`
     pins both busy exits, rollback, the 30-day boundary, cursor wrap, and
     receipt and reservation protection until the queue acknowledgment.
+  - Native `capture_batches.rs::prune` advances each identity’s capture floor,
+    removes expired links at seven days, then removes empty expired batches.
+    The batch-open, captured final and first named reply writers share it.
+    `TestCaptureReplyPrunesExactIdentityAndKeepsReferencedBatch` pins the
+    boundary, foreign rows, reply order and rollback. The decision writer
+    prunes at most 500 by expiry and ID before inserting, covered by
+    `TestOrchJournalAppendPrunesOneNativeBatchAtomically`.
   - Handoff. Ben approved physical retention and reclaim on Nov 30, 2026
-    (lead relay about 21:2x JST). Next, port capture conversation and
-    decision retention. Admitted outgoing X housekeeping remains open.
+    (lead relay about 21:2x JST). Port admitted outgoing X housekeeping.
     Use only private guarded fixtures.
   - Native `storage/requests/service_tests/attention.rs::metadata_expiry_hides_show_and_ack_at_deadline_equality`
     and `final_state_distinguishes_expired_body_from_unavailable_body_at_retention_boundary`

@@ -253,6 +253,63 @@ func TestAnswerRequiresUnambiguousRecordedRecipient(t *testing.T) {
 	requireRequestFailure(t, err, "ANSWER_NOT_WAITING", 3)
 }
 
+// Native capture_batches.rs::reply, prune maps to first-final storage.
+func TestCaptureReplyPrunesExactIdentityAndKeepsReferencedBatch(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, clock := seedRequestService(t)
+	ctx := t.Context()
+	const cutoff = 10_000
+	const now = responseTimelineRetentionMs + cutoff
+	clock.ms = now - 1
+	input := inboxRequest("retained-thread")
+	input.ExpiresAtMs = now + 1000
+	prepared, err := service.Enqueue(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editResumeFixture(t, store, `INSERT INTO capture_batches
+		(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms,closed_ms)
+		VALUES('empty','receiver','old-binding','claude','session',1,'start',?1,?1),
+			('referenced','receiver','old-binding','claude','session',1,'start',?1,?1),
+			('foreign','other','other-binding','claude','session',2,'start',?1,?1)`, cutoff)
+	editResumeFixture(t, store, `INSERT INTO capture_entries
+		(sequence,identity_id,batch_id,kind,request_id,created_ms)
+		VALUES(10,'receiver','empty','input','expired',?1),
+			(11,'receiver','referenced','input','retained-thread',?1+1),
+			(12,'other','foreign','input','foreign-request',?1)`, cutoff)
+	editResumeFixture(t, store, `INSERT INTO capture_floor VALUES('receiver',7),('other',2)`)
+
+	clock.ms = now
+	response := core.SubmitResponse{RequestID: input.RequestID, Receipt: prepared.Receipt, Body: "exact"}
+	editResumeFixture(t, store, `CREATE TRIGGER refuse_capture_prune BEFORE DELETE ON capture_entries
+		WHEN OLD.sequence=10 BEGIN SELECT RAISE(ABORT,'fixture refuses capture prune'); END`)
+	if _, err := service.SubmitResponse(ctx, response); err == nil {
+		t.Fatal("final committed despite capture prune failure")
+	}
+	var rows, floor int
+	if err := store.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM request_responses),
+		(SELECT through_sequence FROM capture_floor WHERE identity_id='receiver')`).Scan(&rows, &floor); err != nil || rows != 0 || floor != 7 {
+		t.Fatalf("capture rollback: finals %d floor %d, %v", rows, floor, err)
+	}
+	editResumeFixture(t, store, `DROP TRIGGER refuse_capture_prune`)
+	if _, err := service.SubmitResponse(ctx, response); err != nil {
+		t.Fatal(err)
+	}
+
+	var batches, entries, floors string
+	if err := store.db.QueryRowContext(ctx, `SELECT
+		(SELECT group_concat(id) FROM (SELECT id FROM capture_batches ORDER BY id)),
+		(SELECT group_concat(sequence || ':' || batch_id || ':' || kind) FROM
+			(SELECT sequence,batch_id,kind FROM capture_entries ORDER BY sequence)),
+		(SELECT group_concat(identity_id || ':' || through_sequence) FROM
+			(SELECT identity_id,through_sequence FROM capture_floor ORDER BY identity_id))`).
+		Scan(&batches, &entries, &floors); err != nil ||
+		batches != "foreign,referenced" || entries != "11:referenced:input,12:foreign:input,13:referenced:reply" ||
+		floors != "other:2,receiver:10" {
+		t.Fatalf("retained capture batches %q, entries %q, floors %q, %v", batches, entries, floors, err)
+	}
+}
+
 // Maps native requests.rs::delete_retained, requests/flow.rs::prune, and
 // requests/digest.rs::prune_settled.
 func TestRequestRetentionBatchesFlowAndSettledDigest(t *testing.T) {

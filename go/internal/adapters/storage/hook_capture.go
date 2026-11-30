@@ -261,7 +261,7 @@ func recordHookFailure(r records, c *core.HookPendingCapture, current, duplicate
 }
 
 func appendHookFinal(r records, c *core.HookPendingCapture) (uint64, error) {
-	expires, ok := core.RetentionDeadline(c.NowMs, 7)
+	expires, ok := core.CheckedDeadline(c.NowMs, responseTimelineRetentionMs)
 	if !ok {
 		return 0, errors.New("invalid final retention time")
 	}
@@ -275,6 +275,9 @@ func appendHookFinal(r records, c *core.HookPendingCapture) (uint64, error) {
 	}
 	if _, err := r.exec("INSERT INTO capture_entries(identity_id,batch_id,kind,response_sequence,created_ms) VALUES(?,?,'final',?,?)",
 		c.Identity, c.Batch, sequence, c.NowMs); err != nil {
+		return 0, err
+	}
+	if err := pruneCaptureTimeline(r, c.Identity, c.NowMs); err != nil {
 		return 0, err
 	}
 	_, err = r.exec("UPDATE capture_batches SET kept_owner_identity_id=NULL WHERE id=? AND closed_ms IS NULL AND kept_owner_identity_id IS NOT NULL", c.Batch)

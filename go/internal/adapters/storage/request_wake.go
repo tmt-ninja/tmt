@@ -447,7 +447,9 @@ func recordWakeCapture(r records, attempt core.RequestAttempt, delivery string, 
 			activity.Session, activity.PID, activity.Start, activity.Turn, now); err != nil {
 			return err
 		}
-		// NOT PORTED (#6938, GO1-05): native capture batch retention.
+		if err := pruneCaptureTimeline(r, binding.IdentityID, now); err != nil {
+			return err
+		}
 	} else if err != nil {
 		return err
 	}

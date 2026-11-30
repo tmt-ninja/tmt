@@ -165,6 +165,11 @@ func storeFinal(r records, attempt core.RequestAttempt, body string, now uint64)
 		}
 		return core.FinalResponse{}, requestState()
 	}
+	if attempt.Recipient != nil {
+		if err := recordCaptureReply(r, *attempt.Recipient, attempt.RequestID, now); err != nil {
+			return core.FinalResponse{}, err
+		}
+	}
 	if err := recordExchangeFlow(r, attempt.Recipient, attempt.Originator.IdentityID, core.ExchangeFlowReply, final.BodyBytes, now); err != nil {
 		return core.FinalResponse{}, err
 	}
@@ -173,8 +178,18 @@ func storeFinal(r records, attempt core.RequestAttempt, body string, now uint64)
 			return core.FinalResponse{}, err
 		}
 	}
-	// NOT PORTED (#6938, GO1-11): provider capture after a final.
 	return final, nil
+}
+
+// A reply joins the recipient's captured incoming request, when one exists.
+func recordCaptureReply(r records, id core.IdentityID, request core.RequestID, now uint64) error {
+	if _, err := r.exec(`INSERT INTO capture_entries(identity_id,batch_id,kind,request_id,created_ms)
+		VALUES(?1,(SELECT batch_id FROM capture_entries
+			WHERE identity_id=?1 AND kind='input' AND request_id=?2 AND source='incoming'),
+			'reply',?2,?3) ON CONFLICT DO NOTHING`, id, request, now); err != nil {
+		return err
+	}
+	return pruneCaptureTimeline(r, id, now)
 }
 
 func (s *RequestService) Result(ctx context.Context, id core.RequestID) (core.ResponseLookup, error) {

@@ -10,6 +10,27 @@ const capturePinned = `(recent_responses.kept_owner_identity_id IS NOT NULL OR E
 		SELECT 1 FROM request_attempts a WHERE a.kept_capture_sequence=recent_responses.sequence
 		AND a.keep_reply=1 AND a.keep_removed=0))`
 
+// Native capture_batches.rs::prune records the highest missing sequence before
+// removing expired links, then drops old batches only after their last link.
+func pruneCaptureTimeline(r records, id core.IdentityID, now uint64) error {
+	cutoff := now - min(now, responseTimelineRetentionMs)
+	queries := [...]string{
+		`INSERT INTO capture_floor(identity_id,through_sequence)
+			SELECT identity_id,MAX(sequence) FROM capture_entries
+			WHERE identity_id=?1 AND created_ms<=?2 GROUP BY identity_id
+			ON CONFLICT(identity_id) DO UPDATE SET through_sequence=MAX(through_sequence,excluded.through_sequence)`,
+		`DELETE FROM capture_entries WHERE identity_id=?1 AND created_ms<=?2`,
+		`DELETE FROM capture_batches WHERE identity_id=?1 AND created_ms<=?2
+			AND NOT EXISTS(SELECT 1 FROM capture_entries WHERE batch_id=capture_batches.id)`,
+	}
+	for _, query := range queries {
+		if _, err := r.exec(query, id, cutoff); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func pruneHookResponses(r records, id core.IdentityID, now uint64) error {
 	var cutoff uint64
 	err := r.one(`SELECT COALESCE((SELECT sequence FROM recent_responses WHERE identity_id=? AND ordinary_dropped=0

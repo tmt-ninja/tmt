@@ -54,11 +54,12 @@ func beginPiPromptBatch(r records, event ports.PiPromptObservation) (string, err
 		id, event.ObservedAtMs); err != nil {
 		return "", err
 	}
-	_, err = r.exec(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+	if _, err := r.exec(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
 		VALUES(?,?,?,'pi',?,?,?,?)`, batch, id, event.Expected.ID, event.Session, event.Runtime.PID,
-		event.Runtime.StartIdentity, event.ObservedAtMs)
-	// NOT PORTED (#6938, GO1-05): native capture batch retention.
-	return batch, err
+		event.Runtime.StartIdentity, event.ObservedAtMs); err != nil {
+		return "", err
+	}
+	return batch, pruneCaptureTimeline(r, id, event.ObservedAtMs)
 }
 
 func applyPiPromptInputs(r records, event ports.PiPromptObservation) error {

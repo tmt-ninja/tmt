@@ -132,7 +132,12 @@ func insertOrchJournal(r records, entry core.OrchJournalEntry) (uint64, error) {
 		return 0, err
 	}
 	expires := entry.RecordedAtMs + min(orchJournalRetentionMs, core.MaxJSSafeInteger-entry.RecordedAtMs)
-	// NOT PORTED (#6938, GO1-05): physical pruning of expired decisions.
+	// Native storage/orchestration.rs bounds expiry pruning to one 500-row batch.
+	if _, err := r.exec(`DELETE FROM orchestration_decisions WHERE id IN (
+		SELECT id FROM orchestration_decisions WHERE expires_ms<=?
+		ORDER BY expires_ms,id LIMIT 500)`, entry.RecordedAtMs); err != nil {
+		return 0, err
+	}
 	var id uint64
 	err = r.one(`INSERT INTO orchestration_decisions(recorded_ms,expires_ms,subject_kind,subject_id,actor_id,recipient_id,
 		action,outcome,reason,configuration_revision,time_zone,sources) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,

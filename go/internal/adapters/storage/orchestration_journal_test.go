@@ -70,6 +70,57 @@ func TestOrchJournalUsesNativeLimitExclusivePagesAndRetention(t *testing.T) {
 	}
 }
 
+// Native orchestration.rs prunes by expiry and ID before the journal append.
+func TestOrchJournalAppendPrunesOneNativeBatchAtomically(t *testing.T) {
+	parallelStorageFixture(t)
+	store := testStorage(t)
+	ctx := t.Context()
+	const now = 2000
+	editResumeFixture(t, store, `WITH RECURSIVE ids(n) AS (
+		VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<502
+	) INSERT INTO orchestration_decisions(id,recorded_ms,expires_ms,subject_kind,subject_id,
+		action,outcome,reason,configuration_revision,time_zone,sources)
+		SELECT n,1000,CASE WHEN n=502 THEN ?1+1 ELSE ?1 END,
+			'job','job','jobRun','completed','fixture',0,'UTC','[]' FROM ids`, now)
+	entry := core.OrchJournalEntry{
+		RecordedAtMs: now, Subject: core.OrchJournalSubject{Kind: core.OrchSubjectJob, ID: "job"},
+		Action: core.OrchActionJobRun, Outcome: core.OrchOutcomeCompleted, Reason: "fixture",
+		TimeZone: "UTC", Sources: []core.OrchDecisionSource{},
+	}
+	appendEntry := func() error {
+		return store.transact(ctx, false, func(r records) error { return appendOrchJournal(r, entry) })
+	}
+	count := func(want int) {
+		t.Helper()
+		var got int
+		if err := store.db.QueryRowContext(ctx, "SELECT count(*) FROM orchestration_decisions").Scan(&got); err != nil || got != want {
+			t.Fatalf("journal count = %d, %v; want %d", got, err, want)
+		}
+	}
+	editResumeFixture(t, store, `CREATE TRIGGER refuse_decision_insert BEFORE INSERT ON orchestration_decisions
+		BEGIN SELECT RAISE(ABORT,'fixture refuses journal insert'); END`)
+	if err := appendEntry(); err == nil {
+		t.Fatal("journal append unexpectedly succeeded")
+	}
+	count(502)
+	editResumeFixture(t, store, `DROP TRIGGER refuse_decision_insert`)
+	if err := appendEntry(); err != nil {
+		t.Fatal(err)
+	}
+	var ids string
+	if err := store.db.QueryRowContext(ctx, `SELECT group_concat(id) FROM
+		(SELECT id FROM orchestration_decisions ORDER BY id)`).Scan(&ids); err != nil || ids != "501,502,503" {
+		t.Fatalf("first retained batch = %q, %v", ids, err)
+	}
+	if err := appendEntry(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.QueryRowContext(ctx, `SELECT group_concat(id) FROM
+		(SELECT id FROM orchestration_decisions ORDER BY id)`).Scan(&ids); err != nil || ids != "502,503,504" {
+		t.Fatalf("second retained batch = %q, %v", ids, err)
+	}
+}
+
 func TestOrchJournalRefusesCorruptStoredSourcesAndEnums(t *testing.T) {
 	parallelStorageFixture(t)
 	store := testStorage(t)
