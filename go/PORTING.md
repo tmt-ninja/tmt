@@ -1815,7 +1815,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   or has real directories, no current pointer and exact known command links.
   Both the inspection and companion reader reject damaged replacement layouts.
   Private prefix snapshots pin unchanged bytes, modes, links and inventory.
-  Handoff. Legacy-prefix activation and PR handoffs, Pi and Herdr refresh
+  Nativecompat protocol 3 moves an exact former release into the current
+  namespace, even at the same version. It takes the current installation lock
+  before the former lock. Both stay held through pointer and link publication.
+  The move does not touch the skill namespace. The former pointer and release
+  stay intact for rollback. A post-pointer finalization failure reports the
+  activated release, and a stale former request cannot move it again.
+  The private activation fixture covers lock ordering and contention,
+  exact-receipt drift, equal-version activation and partial finalization.
+  Handoff. A separate link-only repair for an already activated move, former
+  prefix retirement, legacy protocol 1/2 and PR handoffs, Pi and Herdr refresh
   follow-ups and former-skill retirement remain. Review legacy name and global
   root resolution with the home owner before adding ordinary-open fallback.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.

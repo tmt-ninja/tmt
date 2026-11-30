@@ -48,7 +48,11 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	if strings.HasPrefix(string(channel), "pr") || invocation.has("allow-schema-ahead") {
 		return publish(stdout, stderr, failedUpgrade(errors.New("Native PR upgrade admission is unavailable.")), invocation.json)
 	}
-	current, err := install.ReadNativeInstallation(app.hookFlusherExecutable)
+	readInstallation := install.ReadNativeInstallation
+	if flavor.NativeCompatible {
+		readInstallation = install.InspectNativeInstallation
+	}
+	current, err := readInstallation(app.hookFlusherExecutable)
 	if err != nil {
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 	}
@@ -75,7 +79,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	if err != nil {
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 	}
-	changed := next != current.State()
+	changed := next != current.State() || current.RequiresLayoutMove() && next.Version == metadata.Version
 	explicit := channel != "" || exact != "" || unpin
 	approved, err := app.approveUpgrade(invocation, stdout, stderr, current.State().Version, next.Version, changed || explicit)
 	if err != nil {

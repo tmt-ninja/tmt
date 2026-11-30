@@ -4,6 +4,8 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
@@ -67,11 +69,27 @@ func decodeNativeHandoff(input []byte) (nativeHandoffRequest, error) {
 }
 
 func (r nativeHandoffRequest) currentInstallation() (NativeInstallation, error) {
-	prefix, err := filepath.EvalSymlinks(r.Prefix)
+	requested := filepath.Clean(r.Prefix)
+	if err := requireNativeDirectories(requested); err != nil {
+		return NativeInstallation{}, err
+	}
+	prefix, err := filepath.EvalSymlinks(requested)
 	if err != nil {
 		return NativeInstallation{}, err
 	}
-	current, err := ReadNativeInstallation(filepath.Join(prefix, "bin", flavor.Binary))
+	executable := filepath.Join(prefix, "bin", flavor.Binary)
+	readInstallation := ReadNativeInstallation
+	if flavor.NativeCompatible {
+		readInstallation = InspectNativeInstallation
+		current := filepath.Join(prefix, "lib", flavor.Binary, "current")
+		if _, err := os.Lstat(current); errors.Is(err, fs.ErrNotExist) {
+			current = filepath.Join(prefix, "lib", "tmux-team", "current")
+		} else if err != nil {
+			return NativeInstallation{}, err
+		}
+		executable = filepath.Join(current, flavor.Binary)
+	}
+	current, err := readInstallation(executable)
 	if err != nil {
 		return NativeInstallation{}, err
 	}

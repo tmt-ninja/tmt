@@ -104,6 +104,11 @@ func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
 			testFormerNativeLayoutInspection(t, receipt, executableBytes)
 		})
 	}
+	if flavor.NativeCompatible && !flavor.Trial {
+		t.Run("former_layout_activation", func(t *testing.T) {
+			testFormerNativeActivation(t, receipt, executableBytes)
+		})
+	}
 	uninstall, err := PlanNativeUninstall(executable, "", prefix, home.Root{Dir: filepath.Join(t.TempDir(), flavor.Binary)}, false)
 	if err != nil || len(uninstall.Entries) != 2 ||
 		uninstall.Entries[0] != (NativeUninstallEntry{Path: launcher, Kind: "command"}) ||

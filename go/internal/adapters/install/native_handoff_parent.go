@@ -147,6 +147,15 @@ func runNativeHandoffParent(ctx context.Context, runner ports.Process, env []str
 	if err := ctx.Err(); err != nil {
 		return NativeActivation{}, err
 	}
+	if current.RequiresLayoutMove() {
+		observed, err := InspectNativeInstallation(current.Executable())
+		if err != nil {
+			return NativeActivation{}, err
+		}
+		if err := confirmNativeReceipt(current, observed); err != nil {
+			return NativeActivation{}, err
+		}
+	}
 	spec.Args, spec.Stdin, spec.Timeout = append(args, "--json"), input, 60*time.Second
 	// After transfer starts the bounded child owns the transaction. A parent
 	// interrupt is reported after it settles, from the result it actually gave.
@@ -203,8 +212,8 @@ func validateNativeHandoffActivation(fields map[string]json.RawMessage, current 
 	}
 	parent := filepath.Dir(*active)
 	if filepath.Base(*active) != flavor.Binary || filepath.Clean(*active) != *active ||
-		filepath.Dir(parent) != filepath.Join(current.root, "releases") || !core.ValidUUID(filepath.Base(parent)) ||
-		*changed == (*active == current.Executable()) {
+		filepath.Dir(parent) != filepath.Join(current.activationRoot(), "releases") || !core.ValidUUID(filepath.Base(parent)) ||
+		*changed == (*active == current.Executable()) || current.RequiresLayoutMove() && !*changed {
 		return NativeActivation{}, errNativeHandoffReport
 	}
 	return NativeActivation{ActiveExecutable: *active, State: next, Changed: *changed}, nil

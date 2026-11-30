@@ -66,6 +66,15 @@ func (i NativeInstallation) Launcher() string {
 func (i NativeInstallation) Target() string     { return i.receipt.Target }
 func (i NativeInstallation) Executable() string { return i.executable }
 
+// RequiresLayoutMove reports whether publication must create a current layout.
+func (i NativeInstallation) RequiresLayoutMove() bool {
+	return flavor.NativeCompatible && filepath.Base(i.root) == "tmux-team"
+}
+
+func (i NativeInstallation) activationRoot() string {
+	return filepath.Join(i.receipt.Prefix, "lib", flavor.Binary)
+}
+
 // ReadNativeInstallation is read-only and authorizes only the active Go
 // executable of the selected flavor in a managed native release layout.
 func ReadNativeInstallation(path string) (NativeInstallation, error) {
@@ -206,7 +215,7 @@ func admitFormerNativeLayout(prefix string) (bool, error) {
 }
 
 func checkNativeInspectionLinks(prefix string, hasCurrent bool) error {
-	allowed := []string{filepath.Join("..", "lib", "tmux-team", "current", flavor.Binary)}
+	allowed := []string{nativeFormerLinkTarget()}
 	if hasCurrent {
 		allowed = append(allowed, nativeManagedLinkTarget())
 	}
@@ -356,6 +365,10 @@ func nativeInstallDigest(value string) bool {
 	}
 	_, err := hex.DecodeString(value)
 	return err == nil
+}
+
+func nativeFormerLinkTarget() string {
+	return filepath.Join("..", "lib", "tmux-team", "current", flavor.Binary)
 }
 
 func nativeManagedLinkTarget() string {

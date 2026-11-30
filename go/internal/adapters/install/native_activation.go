@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -51,6 +52,15 @@ func activateNativeRelease(ctx context.Context, current NativeInstallation, sele
 	if sameVersion && evidence.ArchiveSHA256 != current.receipt.ArchiveSHA256 {
 		return NativeActivation{}, errors.New("The installed version matches, but its release archive differs. Refusing replacement.")
 	}
+	if current.RequiresLayoutMove() {
+		if flavor.Trial {
+			return NativeActivation{}, ErrTrialInstallation
+		}
+		if sameVersion && (evidence.ArchiveName != current.receipt.Archive || !equalFormerNativePayload(current.receipt, files)) {
+			return NativeActivation{}, errors.New("The installed version matches, but its release files differ. Refusing replacement.")
+		}
+		return publishNativeMove(ctx, current, next, evidence, files, observe)
+	}
 	unchanged := NativeActivation{ActiveExecutable: current.Executable(), State: current.State()}
 	if next == current.State() {
 		return unchanged, confirmNativeCurrent(current)
@@ -58,11 +68,23 @@ func activateNativeRelease(ctx context.Context, current NativeInstallation, sele
 	return publishNativeRelease(ctx, current, next, evidence, files, observe)
 }
 
+func equalFormerNativePayload(receipt nativeInstallReceipt, files map[string][]byte) bool {
+	hashes := make(map[string]string, len(files))
+	for name, body := range files {
+		hashes[name] = fmt.Sprintf("%x", sha256.Sum256(body))
+	}
+	return maps.Equal(hashes, receipt.FileSHA256)
+}
+
 func confirmNativeCurrent(before NativeInstallation) error {
 	observed, err := ReadNativeInstallation(before.Executable())
 	if err != nil {
 		return err
 	}
+	return confirmNativeReceipt(before, observed)
+}
+
+func confirmNativeReceipt(before, observed NativeInstallation) error {
 	if observed.executable != before.executable || observed.releaseID != before.releaseID ||
 		!reflect.DeepEqual(observed.receipt, before.receipt) {
 		return errNativeReleaseChanged
@@ -92,6 +114,13 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 	if err := confirmNativeCurrent(current); err != nil {
 		return NativeActivation{}, err
 	}
+	return publishNativePayload(ctx, root, directory, current, next, evidence, files, observe,
+		func() error { return confirmNativeCurrent(current) }, nil)
+}
+
+func publishNativePayload(ctx context.Context, root *os.Root, directory *os.File, current NativeInstallation,
+	next release.NativeInstalledVersion, evidence release.NativeReleaseEvidence, files map[string][]byte,
+	observe func(release.NativeProgress), confirm, finalize func() error) (_ NativeActivation, err error) {
 	if err := ctx.Err(); err != nil {
 		return NativeActivation{}, err
 	}
@@ -167,15 +196,10 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 	if err := verifyNativeInstallInventory(staged, receipt); err != nil {
 		return NativeActivation{}, err
 	}
-	observedDir, err := directory.Stat()
-	if err != nil {
+	if err := confirmNativeDirectory(directory, root.Name()); err != nil {
 		return NativeActivation{}, err
 	}
-	selectedDir, err := os.Lstat(current.root)
-	if err != nil || !os.SameFile(observedDir, selectedDir) {
-		return NativeActivation{}, errNativeReleaseChanged
-	}
-	if err := confirmNativeCurrent(current); err != nil {
+	if err := confirm(); err != nil {
 		return NativeActivation{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -185,9 +209,14 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 		return NativeActivation{}, err
 	}
 	activated = true
-	result := NativeActivation{ActiveExecutable: filepath.Join(current.root, relative, flavor.Binary), State: next, Changed: true}
+	result := NativeActivation{ActiveExecutable: filepath.Join(root.Name(), relative, flavor.Binary), State: next, Changed: true}
 	if err := directory.Sync(); err != nil {
 		return result, fmt.Errorf("release activated, but installation durability could not be confirmed: %w", err)
+	}
+	if finalize != nil {
+		if err := finalize(); err != nil {
+			return result, fmt.Errorf("release activated, but installation finalization failed: %w", err)
+		}
 	}
 	if observe != nil {
 		observe(release.NativeProgress{Kind: "activated"})
