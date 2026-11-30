@@ -1321,7 +1321,7 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
     );
     const gantt = insert('Gantt', 'gantt\n  dateFormat YYYY-MM-DD\n  Design :a1, 2026-12-01, 3d');
     const classes = insert('Classes', 'classDiagram\n  Animal <|-- Duck');
-    const pie = insert('Pie', 'pie\n  "A": 1');
+    expect(() => insert('Pie', 'pie\n  "A": 1')).toThrow(/"code":"diagram-kind"/);
     const math = insert('Math', 'flowchart LR\n  A["$$x^2$$"] --> B[Done]');
     const page = await browser.context.newPage();
     const { link } = JSON.parse(run(world, colab, ['open', pageId, '--json'])) as { link: string };
@@ -1356,8 +1356,6 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
     // Labels are SVG text, so a math label shows as typed and never needs the KaTeX the build leaves
     // out; another diagram type is refused before Mermaid is asked.
     await expect(drawing(math)).toContainText('$$x^2$$');
-    await expect(page.locator(`[data-block-id="${pie}"]`)).toContainText(text.diagram.kind);
-    await expect(drawing(pie)).toHaveCount(0);
 
     for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });

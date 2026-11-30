@@ -2,12 +2,19 @@
 import { expect, it, vi } from 'vite-plus/test';
 import { adoptDiagramRules } from '../src/diagram-paint.js';
 
-it('bounds every adopted Mermaid selector to the exact diagram and disposes its sheet', () => {
+it('skips a rejected selector, confines the remaining rules, and disposes its sheet', () => {
   // JSDOM parses ordinary CSSStyleSheet rules but does not expose constructable replaceSync.
   const NativeSheet = CSSStyleSheet;
   vi.stubGlobal(
     'CSSStyleSheet',
     class extends NativeSheet {
+      insertRule(rule: string, index?: number) {
+        // The JSDOM shim accepts pseudo-elements inside :is(); simulate a CSSOM refusal.
+        if (rule.startsWith(':is(.node::before)'))
+          throw new DOMException('Invalid selector', 'SyntaxError');
+        return super.insertRule(rule, index);
+      }
+
       replaceSync(css: string) {
         const style = document.createElement('style');
         style.textContent = css;
@@ -35,7 +42,7 @@ it('bounds every adopted Mermaid selector to the exact diagram and disposes its 
   try {
     dispose = adoptDiagramRules(
       drawing,
-      '#diagram-check { font-size: 16px } .node, #diagram-check + .neighbour { fill: none }',
+      '#diagram-check { font-size: 16px } .node::before { content: none } .node, #diagram-check + .neighbour { fill: none }',
     );
     expect(doc.adoptedStyleSheets).toHaveLength(2);
     const rules = [...doc.adoptedStyleSheets[1]!.cssRules] as CSSStyleRule[];
