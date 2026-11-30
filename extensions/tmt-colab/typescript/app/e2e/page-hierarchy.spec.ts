@@ -375,6 +375,9 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
     .filter({ hasText: 'Release plan' });
   const h1 = row.locator('h1');
   const chip = h1.locator('.page-title-number .colab-work-number');
+  await expect(
+    page.getByText('Review the release and confirm the remaining work.', { exact: true }),
+  ).toBeVisible();
   // The heading still names the page by its number.
   await expect(h1).toHaveText(/^COLAB-128\s+Release plan$/);
   const titleLine = () =>
@@ -502,6 +505,9 @@ for (const width of [1440, 390])
       await expect(tile).toHaveCSS('width', '64px');
       await expect(tile).toHaveCSS('height', '64px');
       await expect(tile.locator('svg')).toBeVisible();
+      await expect(
+        page.getByText('Review the release and confirm the remaining work.', { exact: true }),
+      ).toBeVisible();
       await page.screenshot({
         path: await capturePath(`7065-page-icon-${width}-${colorScheme}.png`),
       });
@@ -511,8 +517,8 @@ test('a reader has no page icon picker entry point', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mount(page, 'work-fields', false, true);
   await expect(page.getByRole('button', { name: /^(Add|Change) page icon$/ })).toHaveCount(0);
-  await page.evaluate(() => window.scrollTo(0, 600));
-  await expect(page.locator('.tmt-ui-topbar-title-current')).toBeVisible();
+  await page.getByText('Plan paragraph.', { exact: true }).last().scrollIntoViewIfNeeded();
+  await expect(page.locator('.tmt-ui-topbar-title-current[title="Release plan"]')).toBeVisible();
   await expect(page.getByRole('button', { name: /^(Add|Change) page icon$/ })).toHaveCount(0);
 });
 
