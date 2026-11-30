@@ -1,0 +1,124 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+)
+
+func (app application) runLocalExtensionInstall(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
+	fail := func(code, message string, status int) int {
+		return publish(stdout, stderr, bindingFailure(code, message, status), inv.json)
+	}
+	if flavor.Trial {
+		return fail("NATIVE_INSTALL_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1)
+	}
+	name := inv.operands[0]
+	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
+		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name), 1)
+	}
+	if inv.has("repair") || inv.has("to") || inv.has("skills") || !inv.has("archive") && !inv.has("manifest") {
+		return fail("UNSUPPORTED", "Go extension install supports fresh local archives with --archive and --manifest.", 1)
+	}
+	if !inv.has("archive") || !inv.has("manifest") {
+		return fail("USAGE_ERROR", "Archive and manifest must be supplied together.", 1)
+	}
+	channel := release.NativeAlpha
+	if inv.has("channel") {
+		channel = release.NativeChannel(strings.ToLower(inv.options["channel"]))
+		if channel != release.NativeAlpha && channel != release.NativeStable {
+			return fail("USAGE_ERROR", "Local extension installation requires the stable or alpha channel.", 1)
+		}
+	}
+	if !inv.has("yes") {
+		question := "Install the verified " + name + " extension"
+		diagnostic, _ := stderr.(*os.File)
+		if app.stdin == nil || diagnostic == nil ||
+			clistyle.DetectInteraction(inv.json, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
+			return fail("EXTENSION_CONSENT_REQUIRED", question+" requires explicit --yes; no changes were made.", 1)
+		}
+		accepted, err := askOrchWriteConsent(app.stdin, stderr, question, "No changes made.")
+		if err != nil {
+			return fail("EXTENSION_IO_ERROR", "Could not ask for consent.", 1)
+		}
+		if !accepted {
+			return 0
+		}
+	}
+	prefix := inv.options["prefix"]
+	if !inv.has("prefix") {
+		var err error
+		prefix, err = remoteInstallPrefix()
+		if err != nil {
+			return fail("EXTENSION_INSTALL_FAILED", err.Error(), 1)
+		}
+	}
+	result, err := install.InstallFreshLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], channel, Version)
+	if err != nil {
+		var required *install.LocalExtensionCLIRequired
+		if errors.As(err, &required) {
+			failure := bindingFailure("EXTENSION_INSTALL_FAILED", err.Error(), 1)
+			failure.Suggestion = flavor.Binary + " upgrade"
+			return publish(stdout, stderr, failure, inv.json)
+		}
+		status := 1
+		if errors.Is(err, context.Canceled) {
+			status = 130
+		}
+		code := "EXTENSION_INSTALL_FAILED"
+		var occupied *install.LocalExtensionSlotConflict
+		if result.Executable == "" && errors.As(err, &occupied) {
+			code = "EXTENSION_INSTALLATION_INVALID"
+		}
+		return fail(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", status)
+	}
+	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version, skills: result.Skills}
+	if _, present := invoke.LookupEnv("TMUX"); name == "ops" && present {
+		report.offer = "On tmux, Ops can add prefix keys: S opens the board, B opens it beside your pane, G goes back to it after a jump. See what would be written: " + flavor.Binary + " ops hotkeys install --print"
+	}
+	if len(result.Skills) != 0 {
+		report.hint = "Publish its agent skills with: " + flavor.Binary + " extension install " + name + " --skills --yes"
+	}
+	return publish(stdout, stderr, report, inv.json)
+}
+
+type localExtensionInstallReport struct {
+	product, executable, version, offer, hint string
+	skills                                    []string
+}
+
+func (r localExtensionInstallReport) ExitStatus() int            { return 0 }
+func (r localExtensionInstallReport) HumanStream() output.Stream { return output.Stdout }
+func (r localExtensionInstallReport) JSON() any {
+	skills := map[string]any{"status": "skipped", "available": r.skills, "published": []string{}, "removed": []string{}}
+	if r.hint != "" {
+		skills["hint"] = r.hint
+	}
+	return map[string]any{"extension": r.product, "installed": true, "changed": true, "version": r.version,
+		"executable": r.executable, "skills": skills}
+}
+func (r localExtensionInstallReport) Human(w io.Writer) error {
+	text := fmt.Sprintf("Installed %s %s at %s.", r.product, r.version, r.executable)
+	if err := clistyle.WriteSuccess(w, outputTerminal(w), text); err != nil {
+		return err
+	}
+	for _, line := range []string{r.offer, r.hint} {
+		if line != "" {
+			if _, err := fmt.Fprintln(w, line); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

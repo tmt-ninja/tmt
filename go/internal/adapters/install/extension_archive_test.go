@@ -6,9 +6,11 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
@@ -143,6 +146,26 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 			if stored, err := os.ReadFile(manifest); err != nil || !bytes.Equal(stored, body) {
 				t.Fatalf("manifest bytes changed: %v", err)
 			}
+			goPrefix := filepath.Join(world, "go-prefix")
+			if !flavor.Trial {
+				result, installErr := InstallFreshLocalExtension(t.Context(), product, goPrefix, archive, manifest, release.NativeAlpha, "1.2.3")
+				if tc.detail != "" {
+					if installErr == nil || installErr.Error() != tc.detail {
+						t.Fatalf("installation error = %v, want %q", installErr, tc.detail)
+					}
+					if _, err := os.Lstat(goPrefix); !os.IsNotExist(err) {
+						t.Fatalf("rejected Go archive provisioned a prefix (%v)", err)
+					}
+				} else {
+					if installErr != nil || result.Version != version || !slices.Equal(result.Skills, []string{"demo"}) {
+						t.Fatalf("Go installation = %+v (%v)", result, installErr)
+					}
+					checkFreshExtensionRefusals(t, world, product, binary, archive, manifest)
+					if _, err := InstallFreshLocalExtension(t.Context(), product, goPrefix, archive, manifest, release.NativeAlpha, "1.2.3"); err == nil {
+						t.Fatal("fresh install replaced an existing release")
+					}
+				}
+			}
 			// Native gets its own prefix. Only its CLI publishes a valid fixture.
 			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
 				prefix := filepath.Join(world, "native-prefix")
@@ -163,6 +186,40 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 					installed, err := os.ReadFile(filepath.Join(prefix, "bin", binary))
 					if err != nil || !bytes.Equal(installed, got.files[binary].body) {
 						t.Fatalf("native installed different executable bytes (%v)", err)
+					}
+					if !flavor.Trial {
+						goReceipt := privateExtensionReceipt(t, goPrefix, binary)
+						nativeReceipt := privateExtensionReceipt(t, prefix, binary)
+						if !reflect.DeepEqual(goReceipt, nativeReceipt) {
+							t.Fatalf("Go receipt = %+v, native receipt = %+v", goReceipt, nativeReceipt)
+						}
+						for _, p := range []string{prefix, goPrefix} {
+							if row := ReadExtensionInstallation(p, product, "1.2.3"); row.Version == nil || *row.Version != version || row.Status != "" {
+								t.Fatalf("Go could not inspect %s: %+v", p, row)
+							}
+						}
+						spec := ports.ProcessSpec{
+							Path: native, Dir: world, Timeout: 8 * time.Second, MaxOut: 32 << 10,
+							Args: []string{"extension", "ls", "--prefix", goPrefix, "--json"},
+							Env: []string{"HOME=" + filepath.Join(world, "home"), "TMT_HOME=" + filepath.Join(world, "core"),
+								"TMT_GO_HOME=" + filepath.Join(world, "go"), "TMUX_TMPDIR=" + filepath.Join(world, "tmux")},
+						}
+						listing, err := clitest.RunSpec(t.Context(), spec)
+						var report struct {
+							Extensions []struct {
+								Name, Version string
+								Installed     bool
+							}
+						}
+						if err != nil || listing.ExitCode != 0 || json.Unmarshal(listing.Stdout, &report) != nil ||
+							!slices.ContainsFunc(report.Extensions, func(row struct {
+								Name, Version string
+								Installed     bool
+							}) bool {
+								return row.Name == product && row.Version == version && row.Installed
+							}) {
+							t.Fatalf("native could not inspect Go installation: %s %s (%v)", listing.Stdout, listing.Stderr, err)
+						}
 					}
 				} else {
 					if result.ExitCode != 1 || !bytes.Contains(result.Stdout, []byte(tc.detail)) {
@@ -205,4 +262,94 @@ func writeExtensionArchiveFixture(t *testing.T, root string, entries []extension
 		t.Fatal(err)
 	}
 	return compressed.Bytes()
+}
+
+func privateExtensionReceipt(t *testing.T, prefix, binary string) map[string]any {
+	t.Helper()
+	namespace := filepath.Join(prefix, "lib", binary)
+	link, err := os.Readlink(filepath.Join(prefix, "bin", binary))
+	if err != nil || link != filepath.Join("..", "lib", binary, "current", binary) {
+		t.Fatalf("command link = %q (%v)", link, err)
+	}
+	target, err := os.Readlink(filepath.Join(namespace, "current"))
+	if err != nil || !strings.HasPrefix(target, "releases/") {
+		t.Fatalf("current link = %q (%v)", target, err)
+	}
+	receiptPath := filepath.Join(namespace, target, nativeReceiptName)
+	info, err := os.Stat(receiptPath)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("receipt mode wrong: %v (%v)", info, err)
+	}
+	body, err := os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipt map[string]any
+	canonical, err := filepath.EvalSymlinks(prefix)
+	if err != nil || json.Unmarshal(body, &receipt) != nil || receipt["prefix"] != canonical || receipt["release_id"] != filepath.Base(target) {
+		t.Fatalf("invalid receipt identity: %s (%v)", body, err)
+	}
+	delete(receipt, "release_id")
+	delete(receipt, "prefix")
+	return receipt
+}
+
+func checkFreshExtensionRefusals(t *testing.T, world, product, binary, archive, manifest string) {
+	t.Helper()
+	install := func(prefix, running string) error {
+		_, err := InstallFreshLocalExtension(t.Context(), product, prefix, archive, manifest, release.NativeAlpha, running)
+		return err
+	}
+	incompatible := filepath.Join(world, "incompatible")
+	var required *LocalExtensionCLIRequired
+	if err := install(incompatible, "0.0.0"); !errors.As(err, &required) {
+		t.Fatalf("CLI floor refusal = %v", err)
+	}
+	if _, err := os.Lstat(incompatible); !os.IsNotExist(err) {
+		t.Fatalf("CLI floor refusal created a prefix (%v)", err)
+	}
+
+	foreign := filepath.Join(world, "foreign")
+	command := filepath.Join(foreign, "bin", binary)
+	if err := os.MkdirAll(filepath.Dir(command), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(command, []byte("foreign command"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := install(foreign, "1.2.3"); err == nil {
+		t.Fatal("foreign command was accepted")
+	}
+	if got, err := os.ReadFile(command); err != nil || string(got) != "foreign command" {
+		t.Fatalf("foreign command changed: %q (%v)", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(foreign, "lib")); !os.IsNotExist(err) {
+		t.Fatalf("foreign command refusal created a layout (%v)", err)
+	}
+
+	contended := filepath.Join(world, "contended")
+	root := filepath.Join(contended, "lib", binary)
+	releases := filepath.Join(root, "releases")
+	if err := os.MkdirAll(releases, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(contended, "bin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	control, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close()
+	lock, err := openNativeInstallLock(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := install(contended, "1.2.3"); err == nil || !strings.Contains(err.Error(), "Cannot acquire publication lock") {
+		t.Fatalf("contention = %v", err)
+	}
+	if got, err := os.ReadDir(releases); err != nil || len(got) != 0 {
+		t.Fatalf("contended installation staged a release: %v (%v)", got, err)
+	}
 }

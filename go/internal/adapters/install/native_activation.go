@@ -120,108 +120,197 @@ func publishNativeRelease(ctx context.Context, current NativeInstallation, next 
 
 func publishNativePayload(ctx context.Context, root *os.Root, directory *os.File, current NativeInstallation,
 	next release.NativeInstalledVersion, evidence release.NativeReleaseEvidence, files map[string][]byte,
-	observe func(release.NativeProgress), confirm, finalize func() error) (_ NativeActivation, err error) {
-	if err := ctx.Err(); err != nil {
+	observe func(release.NativeProgress), confirm, finalize func() error) (NativeActivation, error) {
+	var receipt nativeInstallReceipt
+	write := func(stage *os.Root, id string) error {
+		var err error
+		receipt, err = stagedNativeReceipt(current, next, id, evidence)
+		if err != nil {
+			return err
+		}
+		for name, body := range files {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			mode := fs.FileMode(0644)
+			switch name {
+			case "tmt":
+				name, mode = flavor.Binary, 0755
+			case "tmt-driver-herdr":
+				mode = 0755
+			case "LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt":
+			default:
+				return errors.New("Unknown staged native release file.")
+			}
+			if err := writeStagedNativeFile(stage, name, body, mode); err != nil {
+				return err
+			}
+			receipt.FileSHA256[name] = fmt.Sprintf("%x", sha256.Sum256(body))
+		}
+		body, err := json.Marshal(receipt)
+		if err != nil {
+			return err
+		}
+		return writeStagedNativeFile(stage, nativeReceiptName, body, 0600)
+	}
+	verify := func(stage *os.Root) error {
+		staged, err := stage.Open(".")
+		if err != nil {
+			return err
+		}
+		defer staged.Close()
+		return verifyNativeInstallInventory(staged, receipt)
+	}
+	relative, err := publishNativeStage(ctx, root, directory, write, verify, confirm, finalize, observe)
+	if relative == "" {
 		return NativeActivation{}, err
+	}
+	return NativeActivation{ActiveExecutable: filepath.Join(root.Name(), relative, flavor.Binary), State: next, Changed: true}, err
+}
+
+// publishNativeStage owns the common release-directory and current-pointer
+// transaction. A nonempty return path means activation already happened.
+func publishNativeStage(ctx context.Context, root *os.Root, directory *os.File,
+	write func(*os.Root, string) error, verify func(*os.Root) error, confirm, finalize func() error,
+	observe func(release.NativeProgress)) (_ string, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	if observe != nil {
 		observe(release.NativeProgress{Kind: "activating"})
 	}
 
+	releases, err := openNativeChildDirectory(root, "releases", 0)
+	if err != nil {
+		return "", err
+	}
+	defer releases.Close()
+	releasesInfo, err := releases.Stat(".")
+	if err != nil {
+		return "", err
+	}
 	id := installUUID()
 	relative := filepath.Join("releases", id)
-	if err := root.Mkdir(relative, 0700); err != nil {
-		return NativeActivation{}, err
+	if err := releases.Mkdir(id, 0700); err != nil {
+		return "", err
 	}
-	var activated, ownsPointer bool
+	stageInfo, err := releases.Lstat(id)
+	if err != nil || !stageInfo.IsDir() {
+		return "", errNativeReleaseChanged
+	}
 	pointer := ".current-" + id
+	var pointerInfo fs.FileInfo
+	activated := false
 	defer func() {
 		if !activated {
-			if ownsPointer {
+			if sameNativeStageEntry(root, pointer, pointerInfo) {
 				err = errors.Join(err, root.Remove(pointer))
 			}
-			err = errors.Join(err, root.RemoveAll(relative))
+			if sameNativeStageEntry(releases, id, stageInfo) {
+				err = errors.Join(err, releases.RemoveAll(id))
+			}
 		}
 	}()
-	stage, err := root.OpenRoot(relative)
+	stage, err := releases.OpenRoot(id)
 	if err != nil {
-		return NativeActivation{}, err
+		return "", err
 	}
 	defer stage.Close()
-	receipt, err := stagedNativeReceipt(current, next, id, evidence)
-	if err != nil {
-		return NativeActivation{}, err
+	opened, err := stage.Stat(".")
+	if err != nil || !os.SameFile(opened, stageInfo) {
+		return "", errNativeReleaseChanged
 	}
-	for name, body := range files {
-		if err := ctx.Err(); err != nil {
-			return NativeActivation{}, err
-		}
-		mode := fs.FileMode(0644)
-		switch name {
-		case "tmt":
-			name, mode = flavor.Binary, 0755
-		case "tmt-driver-herdr":
-			mode = 0755
-		case "LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt":
-		default:
-			return NativeActivation{}, errors.New("Unknown staged native release file.")
-		}
-		if err := writeStagedNativeFile(stage, name, body, mode); err != nil {
-			return NativeActivation{}, err
-		}
-		receipt.FileSHA256[name] = fmt.Sprintf("%x", sha256.Sum256(body))
-	}
-	body, err := json.Marshal(receipt)
-	if err != nil {
-		return NativeActivation{}, err
-	}
-	if err := writeStagedNativeFile(stage, nativeReceiptName, body, 0600); err != nil {
-		return NativeActivation{}, err
+	if err := write(stage, id); err != nil {
+		return "", err
 	}
 	if err := syncNativeDirectory(stage, "."); err != nil {
-		return NativeActivation{}, err
+		return "", err
 	}
-	if err := syncNativeDirectory(root, "releases"); err != nil {
-		return NativeActivation{}, err
+	if err := syncNativeDirectory(releases, "."); err != nil {
+		return "", err
 	}
 	if err := root.Symlink(relative, pointer); err != nil {
-		return NativeActivation{}, err
+		return "", err
 	}
-	ownsPointer = true
-	staged, err := stage.Open(".")
+	pointerInfo, err = root.Lstat(pointer)
 	if err != nil {
-		return NativeActivation{}, err
+		return "", err
 	}
-	defer staged.Close()
-	if err := verifyNativeInstallInventory(staged, receipt); err != nil {
-		return NativeActivation{}, err
+	if verify != nil {
+		if err := verify(stage); err != nil {
+			return "", err
+		}
 	}
 	if err := confirmNativeDirectory(directory, root.Name()); err != nil {
-		return NativeActivation{}, err
+		return "", err
 	}
 	if err := confirm(); err != nil {
-		return NativeActivation{}, err
+		return "", err
 	}
 	if err := ctx.Err(); err != nil {
-		return NativeActivation{}, err
+		return "", err
+	}
+	target, err := root.Readlink(pointer)
+	if err != nil || target != relative ||
+		!sameNativeStageEntry(root, pointer, pointerInfo) || !sameNativeStageEntry(root, "releases", releasesInfo) ||
+		!sameNativeStageEntry(releases, id, stageInfo) {
+		return "", errNativeReleaseChanged
 	}
 	if err := root.Rename(pointer, "current"); err != nil {
-		return NativeActivation{}, err
+		return "", err
 	}
 	activated = true
-	result := NativeActivation{ActiveExecutable: filepath.Join(root.Name(), relative, flavor.Binary), State: next, Changed: true}
 	if err := directory.Sync(); err != nil {
-		return result, fmt.Errorf("release activated, but installation durability could not be confirmed: %w", err)
+		return relative, fmt.Errorf("release activated, but installation durability could not be confirmed: %w", err)
 	}
 	if finalize != nil {
 		if err := finalize(); err != nil {
-			return result, fmt.Errorf("release activated, but installation finalization failed: %w", err)
+			return relative, fmt.Errorf("release activated, but installation finalization failed: %w", err)
 		}
 	}
 	if observe != nil {
 		observe(release.NativeProgress{Kind: "activated"})
 	}
-	return result, nil
+	return relative, nil
+}
+
+func sameNativeStageEntry(root *os.Root, path string, expected fs.FileInfo) bool {
+	if expected == nil {
+		return false
+	}
+	got, err := root.Lstat(path)
+	return err == nil && os.SameFile(got, expected)
+}
+
+// openNativeChildDirectory opens a real directory relative to a pinned root.
+// A nonzero mode creates a missing child and syncs its parent.
+func openNativeChildDirectory(root *os.Root, name string, mode fs.FileMode) (*os.Root, error) {
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) && mode != 0 {
+		if err := root.Mkdir(name, mode); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+		if err := syncNativeDirectory(root, "."); err != nil {
+			return nil, err
+		}
+		info, err = root.Lstat(name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("Native installation directory is occupied by another entry.")
+	}
+	child, err := root.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	pinned, err := child.Stat(".")
+	if err != nil || !os.SameFile(pinned, info) || !sameNativeStageEntry(root, name, info) {
+		child.Close()
+		return nil, errNativeReleaseChanged
+	}
+	return child, nil
 }
 
 func stagedNativeReceipt(current NativeInstallation, state release.NativeInstalledVersion, id string, evidence release.NativeReleaseEvidence) (nativeInstallReceipt, error) {

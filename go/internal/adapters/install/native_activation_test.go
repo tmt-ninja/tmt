@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -292,5 +293,73 @@ func proveNativeUninstall(t *testing.T, prefix, launcher, namespace, loose, neig
 	}
 	if outside, err := os.ReadFile(neighbor); err != nil || !bytes.Equal(outside, nativeBytes) {
 		t.Fatalf("uninstall or purge changed the native neighbor: %v", err)
+	}
+}
+
+func TestNativeStageFencesReplacedPointerAndRetainsActivatedRelease(t *testing.T) {
+	for _, replace := range []bool{true, false} {
+		name := "finalization error"
+		if replace {
+			name = "replaced pointer"
+		}
+		t.Run(name, func(t *testing.T) {
+			path := t.TempDir()
+			root, err := os.OpenRoot(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			directory, err := root.Open(".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer directory.Close()
+			if err := root.Mkdir("releases", 0700); err != nil {
+				t.Fatal(err)
+			}
+			var releaseID string
+			write := func(stage *os.Root, id string) error {
+				releaseID = id
+				return writeStagedNativeFile(stage, "fixture", []byte("verified bytes"), 0644)
+			}
+			verify := func(*os.Root) error {
+				if !replace {
+					return nil
+				}
+				pointer := ".current-" + releaseID
+				// Retain the original inode, then substitute a different pointer.
+				if err := root.Rename(pointer, ".moved-current"); err != nil {
+					return err
+				}
+				return root.Symlink("unrelated", pointer)
+			}
+			finalization := errors.New("command link not published")
+			finalize := func() error { return finalization }
+			relative, err := publishNativeStage(t.Context(), root, directory, write, verify,
+				func() error { return nil }, finalize, nil)
+			if replace {
+				if relative != "" || !errors.Is(err, errNativeReleaseChanged) {
+					t.Fatalf("replacement was not refused: %q (%v)", relative, err)
+				}
+				if got, err := root.Readlink(".current-" + releaseID); err != nil || got != "unrelated" {
+					t.Fatalf("replacement pointer was touched: %q (%v)", got, err)
+				}
+				for _, removed := range []string{"current", filepath.Join("releases", releaseID)} {
+					if _, err := root.Lstat(removed); !os.IsNotExist(err) {
+						t.Fatalf("%s survived pre-activation refusal: %v", removed, err)
+					}
+				}
+				return
+			}
+			if relative != filepath.Join("releases", releaseID) || !errors.Is(err, finalization) {
+				t.Fatalf("activated release was misreported: %q (%v)", relative, err)
+			}
+			if pointer, err := root.Readlink("current"); err != nil || pointer != relative {
+				t.Fatalf("activation was not retained: %q (%v)", pointer, err)
+			}
+			if body, err := root.ReadFile(filepath.Join(relative, "fixture")); err != nil || string(body) != "verified bytes" {
+				t.Fatalf("activated bytes were lost: %q (%v)", body, err)
+			}
+		})
 	}
 }

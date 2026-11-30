@@ -1811,9 +1811,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   refuses `extension install` (including local repair and skills arguments)
   before acquisition with `NATIVE_INSTALL_TRIAL_REFUSED`.
   `TestTrialUpgradePreservesEveryPrivateInstallEntry` pins the unchanged tree.
-  Next is fresh local publication after consent and review of the writer
-  scope. Replacement, repair, network installation, upgrade and removal
-  remain open.
+  Fresh publication accepts explicit local archives after consent. Native
+  `publication.rs::publish_checked` maps to the shared staged release and
+  current-pointer publisher under the product install lock. The paired fixture
+  cross-inspects Go and native receipts and compares normalized receipt fields.
+  `TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition` covers the
+  CLI entry and consent ordering. `TestNativeStageFencesReplacedPointerAndRetainsActivatedRelease`
+  pins exact pre-activation cleanup and post-activation retention. Replacement,
+  repair, network installation, upgrade, removal and global skills remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

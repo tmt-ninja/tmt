@@ -283,16 +283,14 @@ func init() {
 	// Public help also reserves the names of commands whose execution is pending.
 	grammar.children = append(grammar.children, commandSpec{name: "upgrade", visibleAlias: "update"})
 	registerPublicHelpTopics(&grammar)
-	if flavor.Trial {
-		install := grammar.child("extension").child("install")
-		install.operands = []operandSpec{required("name")}
-		install.options = []string{"yes", "prefix", "channel", "to", "repair", "archive", "manifest", "skills"}
-		options = append(options,
-			optionSpec{name: "repair"},
-			optionSpec{name: "archive", value: true},
-			optionSpec{name: "manifest", value: true},
-			optionSpec{name: "skills"})
-	}
+	extensionInstall := grammar.child("extension").child("install")
+	extensionInstall.operands = []operandSpec{required("name")}
+	extensionInstall.options = []string{"yes", "prefix", "channel", "to", "repair", "archive", "manifest", "skills"}
+	options = append(options,
+		optionSpec{name: "repair"},
+		optionSpec{name: "archive", value: true},
+		optionSpec{name: "manifest", value: true},
+		optionSpec{name: "skills"})
 	registerOrchGrammar()
 	registerTickTimerGrammar()
 	registerWorkspaceGrammar()
