@@ -22,25 +22,26 @@ export function ColdPageList({
   const create = useRef<HTMLButtonElement>(null);
   return (
     <UiTheme theme={theme}>
+      <header className="colab-catalog-head">
+        <h1 className="colab-catalog-title">{t.allPages}</h1>
+        <Button
+          ref={create}
+          type="button"
+          collapseLabel={t.newPage}
+          disabled={!canCreate}
+          onClick={(event) => {
+            if (event.nativeEvent.isTrusted) setCreating(true);
+          }}
+        >
+          <Plus aria-hidden="true" />
+        </Button>
+      </header>
       <PageListTabs
         label="Page views"
         value="all"
         disabled
         onChange={() => {}}
         formatCount={countText}
-        actions={
-          <Button
-            ref={create}
-            type="button"
-            collapseLabel={t.newPage}
-            disabled={!canCreate}
-            onClick={(event) => {
-              if (event.nativeEvent.isTrusted) setCreating(true);
-            }}
-          >
-            <Plus aria-hidden="true" />
-          </Button>
-        }
         views={[
           { id: 'all', label: t.tabAll },
           { id: 'needs', label: t.tabNeedsYou },
