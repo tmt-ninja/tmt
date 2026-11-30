@@ -75,6 +75,32 @@ func TestAdapterCommandEntry(t *testing.T) {
 	if code != 23 || string(out) != helpWant || stderr != "" {
 		t.Fatalf("external help = %d, %q, %q; want 23, %q", code, out, stderr, helpWant)
 	}
+	prefixWant := `{"error":{"code":"USAGE_ERROR","message":"Put options after the extension name: ` +
+		flavor.Binary + ` <name> [options]."}}` + "\n"
+	// The fake exits 23, so status 1 proves no dispatch occurred.
+	for _, args := range [][]string{{"--json", "fixture", "--"}, {"--config", "ignored-value", "--json", "fixture"}} {
+		out, stderr, code := call("", args...)
+		if code != 1 || string(out) != prefixWant || stderr != "" {
+			t.Fatalf("prefixed extension %q = %d, %q, %q", args, code, out, stderr)
+		}
+	}
+	out, _, code = call("", "--config", "fixture", "--json", "missing-command")
+	if code != 1 || string(out) == prefixWant {
+		t.Fatalf("option value incorrectly selected an extension: %d, %q", code, out)
+	}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		cmd := exec.CommandContext(t.Context(), native, "--json", "fixture", "--")
+		cmd.Dir = root
+		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+root, "TMT_HOME="+goHome,
+			"XDG_CONFIG_HOME="+filepath.Join(root, "config"), "PATH="+bin)
+		var diagnostic bytes.Buffer
+		cmd.Stderr = &diagnostic
+		data, err := clitest.Output(cmd)
+		status, ok := err.(*exec.ExitError)
+		if !ok || status.ExitCode() != 1 || diagnostic.Len() != 0 || string(data) != prefixWant {
+			t.Fatalf("native prefix refusal = %s %s (%v)", data, &diagnostic, err)
+		}
+	}
 	for _, tc := range []struct{ name, usage string }{{"identity", "identity"}, {"list", "ls"}} {
 		out, stderr, code := call("", tc.name, "--help")
 		if code != 0 || !bytes.Contains(out, []byte(flavor.Binary+" "+tc.usage)) || stderr != "" {

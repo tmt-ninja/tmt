@@ -1507,8 +1507,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   core precedence, and skips workspace dispatch markers. The unchanged
   `extension-command.test.ts` nested help and alias case pins forwarding and
   missing-extension JSON diagnostics on both runtimes.
-  Handoff. Port native root-prefix refusal, missing-product diagnostics and
-  dynamic completion using the same verified executable selection.
+  Installed extension prefixes are refused using native root option arities
+  before any workspace or process action. `TestAdapterCommandEntry` pins
+  the exact paired JSON refusal and that an option value cannot name an extension.
+  Handoff. Port missing-product diagnostics and dynamic completion using
+  the same verified executable selection.
 - [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper
   preserves the pane process across the return to a login shell and writes
   the opened-intent marker on the pane it creates. Closing still requires

@@ -26,10 +26,12 @@ type invocation struct {
 
 type argumentScan struct {
 	invocation
-	helpPath  []string
-	focusArgs []string
-	helpFound bool
-	problem   string
+	helpPath         []string
+	focusArgs        []string
+	helpFound        bool
+	problem          string
+	rootExternalAt   int
+	rootExternalJSON bool
 }
 
 func (s *argumentScan) reject(format string, args ...any) {
@@ -149,6 +151,10 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 					chain = append(chain, child)
 					scan.path = append(scan.path, child.name)
 					continue
+				}
+				if command == &grammar && i > 0 && scan.problem == "" {
+					scan.rootExternalAt = i
+					scan.rootExternalJSON = scan.has("json")
 				}
 				if command == &grammar || len(command.children) > 0 && len(command.operands) == 0 {
 					scan.reject("Unrecognized subcommand '%s'.", token)

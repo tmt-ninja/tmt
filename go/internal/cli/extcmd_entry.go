@@ -2,17 +2,20 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-// NOT PORTED (CLI-43): Root-prefix diagnostics and dynamic completion.
+// NOT PORTED (CLI-43): Missing-product diagnostics and dynamic completion.
 func (app application) runAdapterCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (int, bool) {
 	if len(args) == 0 {
 		return 0, false
@@ -22,6 +25,15 @@ func (app application) runAdapterCommand(ctx context.Context, args []string, std
 	}
 	if slices.Equal(args, []string{"help", "api"}) {
 		return app.runAPI([]string{"--help"}, stdout, stderr), true
+	}
+	if name, asJSON := prefixedExtensionCandidate(args); name != "" {
+		path, err := extcmd.Resolve(name, os.Getenv("PATH"))
+		if err == nil && path != "" {
+			failure := bindingFailure("USAGE_ERROR",
+				fmt.Sprintf("Put options after the extension name: %s <name> [options].", flavor.Binary), 1)
+			return publish(stdout, stderr, failure, asJSON), true
+		}
+		return 0, false
 	}
 	name, help := externalHelpCandidate(args)
 	tail := args[1:]
@@ -63,6 +75,23 @@ func (app application) runAdapterCommand(ctx context.Context, args []string, std
 	}
 	failure := &output.Failure{Code: "EXTENSION_EXEC_FAILED", Message: err.Error(), Status: 1}
 	return publish(stdout, stderr, failure, asJSON), true
+}
+
+// prefixedExtensionCandidate uses the root scanner's option boundaries so
+// an option value is never interpreted as an executable name.
+func prefixedExtensionCandidate(args []string) (string, bool) {
+	if len(args) < 2 || !strings.HasPrefix(args[0], "-") {
+		return "", false
+	}
+	scan, _ := scanArguments(args)
+	if scan.rootExternalAt == 0 {
+		return "", false
+	}
+	name := args[scan.rootExternalAt]
+	if !extcmd.ValidName(name) {
+		return "", false
+	}
+	return name, scan.rootExternalJSON
 }
 
 func externalHelpCandidate(args []string) (string, bool) {
