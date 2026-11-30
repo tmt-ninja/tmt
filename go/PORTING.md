@@ -1838,7 +1838,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   proof and staged publication. It inherits an omitted channel, preserves the
   pin policy, rejects downgrades and equal-precedence build changes, and keeps
   the existing command link and every prior generation.
-  Repair, network installation, upgrade, removal and global skills remain open.
+  The private native local-archive repair fixture maps
+  `repair.rs::repair_using` and `publication.rs::publish_repair`. Verified
+  installations return unchanged even with missing inputs. Damaged releases
+  refuse mismatched artifacts, GitHub provenance and unsafe linked entries.
+  Exact local repair preserves version, pin and damaged bytes, publishes a
+  new UUID, reports `retainedRelease` and restores a missing owned command.
+  Go local repair awaits writer scope review. Network installation, upgrade,
+  removal and global skills remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

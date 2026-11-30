@@ -235,6 +235,9 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 					t.Run("native predecessor retention", func(t *testing.T) {
 						checkNativeExtensionPredecessor(t, nativeInstall, prefix, binary, manifest, replacementPrefix)
 					})
+					t.Run("native local archive repair", func(t *testing.T) {
+						checkNativeExtensionLocalRepair(t, nativeInstall, prefix, binary, archive, manifest)
+					})
 					t.Run("same-release replay", func(t *testing.T) {
 						checkPairedLocalExtensionReplay(t, nativeInstall, prefix, goPrefix, product, binary, archive, manifest)
 					})
@@ -806,4 +809,111 @@ func checkGoExtensionReplacement(t *testing.T, world, product, binary, archive, 
 		t.Fatalf("Go replacement changed the existing command link (%v)", err)
 	}
 	return prefix
+}
+
+func checkNativeExtensionLocalRepair(t *testing.T, install ports.ProcessSpec, originalPrefix, binary, archive, manifest string) {
+	t.Helper()
+	world := t.TempDir()
+	prefix := filepath.Join(world, "repair-prefix")
+	install = extensionFixtureArgs(install, originalPrefix, prefix)
+	run := func(spec ports.ProcessSpec) ports.Bounded {
+		t.Helper()
+		got, err := clitest.RunSpec(t.Context(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := run(install); got.ExitCode != 0 {
+		t.Fatalf("native fixture installation = %d %s %s", got.ExitCode, got.Stdout, got.Stderr)
+	}
+	repair := install
+	repair.Args = append(slices.Delete(slices.Clone(install.Args), 3, 5), "--repair")
+	absent := extensionFixtureArgs(extensionFixtureArgs(repair, archive, filepath.Join(world, "absent.tar.gz")),
+		manifest, filepath.Join(world, "absent.json"))
+	type repairResult struct {
+		Changed         *bool
+		RetainedRelease *string
+		Version         string
+	}
+	checkResult := func(got ports.Bounded, changed bool) repairResult {
+		t.Helper()
+		var result repairResult
+		if got.ExitCode != 0 || json.Unmarshal(got.Stdout, &result) != nil || result.Changed == nil || *result.Changed != changed {
+			t.Fatalf("native repair = %d %s %s", got.ExitCode, got.Stdout, got.Stderr)
+		}
+		return result
+	}
+	before := snapshotExtensionPrefix(t, prefix)
+	healthy := checkResult(run(absent), false)
+	if healthy.RetainedRelease != nil || !reflect.DeepEqual(before, snapshotExtensionPrefix(t, prefix)) {
+		t.Fatal("verified repair attempted acquisition or changed the prefix")
+	}
+
+	namespace := filepath.Join(prefix, "lib", binary)
+	current := filepath.Join(namespace, "current")
+	previous, err := filepath.EvalSymlinks(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(previous, binary), []byte("private damaged binary"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	refuse := func(spec ports.ProcessSpec, message string) {
+		t.Helper()
+		before := snapshotExtensionPrefix(t, prefix)
+		got := run(spec)
+		if got.ExitCode != 1 || !bytes.Contains(got.Stdout, []byte(message)) ||
+			!reflect.DeepEqual(before, snapshotExtensionPrefix(t, prefix)) {
+			t.Fatalf("native repair refusal = %d %s %s, want %q with unchanged prefix", got.ExitCode, got.Stdout, got.Stderr, message)
+		}
+	}
+	refuse(extensionFixtureArgs(repair, manifest, extensionManifestVersion(t, manifest, "2.0.0-alpha.1")),
+		"The original release artifact does not match its receipt; repair was refused.")
+	receipt := filepath.Join(previous, nativeReceiptName)
+	original, err := os.ReadFile(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := seedExtensionReplayReceipt(t, prefix, binary)
+	refuse(repair, "GitHub-provenance repair must acquire the original GitHub release, not a local archive.")
+	var local map[string]any
+	if err := json.Unmarshal(original, &local); err != nil {
+		t.Fatal(err)
+	}
+	local["pinned_version"] = version
+	body, err := json.Marshal(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(receipt, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	unsafe := filepath.Join(previous, "unsafe")
+	if err := os.Symlink(filepath.Join(world, "absent-link-target"), unsafe); err != nil {
+		t.Fatal(err)
+	}
+	refuse(repair, "Repair refused: an installation entry has unsafe ownership, type or permissions.")
+	if err := os.Rename(unsafe, filepath.Join(world, "held-unsafe-link")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Native admits a missing owned command during explicit repair only.
+	command := filepath.Join(prefix, "bin", binary)
+	if err := os.Rename(command, filepath.Join(world, "held-command")); err != nil {
+		t.Fatal(err)
+	}
+	damaged := snapshotExtensionPrefix(t, previous)
+	repaired := checkResult(run(repair), true)
+	if repaired.RetainedRelease == nil || *repaired.RetainedRelease != previous || repaired.Version != version ||
+		!reflect.DeepEqual(damaged, snapshotExtensionPrefix(t, previous)) {
+		t.Fatalf("native repair lost its damaged generation: %+v", repaired)
+	}
+	if target, err := filepath.EvalSymlinks(current); err != nil || target == previous {
+		t.Fatalf("native repair did not activate a new generation: %q (%v)", target, err)
+	}
+	if receipt := privateExtensionReceipt(t, prefix, binary); receipt["version"] != version || receipt["pinned_version"] != version ||
+		receipt["source"] != "local-archive" {
+		t.Fatalf("repair did not preserve pin and provenance: %+v", receipt)
+	}
 }
