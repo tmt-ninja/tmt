@@ -274,6 +274,7 @@ jobs:
                   ("test/native/host-templates.test.ts", "leaves a usable shell at the same pane_pid after pi, claude, non-zero exit, SIGINT, and SIGTERM"),
                   ("test/native/extension-command.test.ts", "executes the exact tail, preserves stdin/output/exit and exposes the invoking executable"),
                   ("test/native/extension-command.test.ts", "forwards nested help and alias tails verbatim and keeps missing-extension error mode"),
+                  ("test/native/extension-command.test.ts", "delegates literal completion and falls back on nonzero, empty, timeout and bounded output"),
                   ("test/native/check.test.ts", "distinguishes renamed-away names from existing inactive identities with exit 3"),
                   ("test/native/check.test.ts", "validates configuration before any tmux call or storage creation"),
                   ("test/native/check.test.ts", "does not create unknown names or perform endpoint IO for lookup-only misses"),
