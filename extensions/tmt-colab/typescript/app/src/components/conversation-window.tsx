@@ -1,4 +1,5 @@
 import {
+  createContext,
   useCallback,
   useId,
   useLayoutEffect,
@@ -11,6 +12,10 @@ import { BrowserAction } from '@tmt/browser-ui/react';
 import { text } from '../strings.js';
 import { useNotificationConversation } from '../reply-notification-context.js';
 import { addVisibilityListener, removeVisibilityListener } from '../page-visibility.js';
+
+/** The viewer's own writer in this window, so a turn can tell its writer's message from another
+ * person's (#7026: Chat draws only the viewer's own on the own side). */
+export const ConversationOwnWriter = createContext<string | undefined>(undefined);
 
 const bottomThreshold = 24;
 function atBottom(node: HTMLElement) {
@@ -250,60 +255,62 @@ export function ConversationWindow({
     return () => scroller.removeEventListener('scroll', scrolled);
   }, [scrolled]);
   return (
-    <section {...attributes} ref={root} className={`conversation-window ${className}`}>
-      {!hideHeader && (
-        <header className="conversation-window-bar thread-bar">
-          <div className="conversation-heading">
-            <h2 className="conversation-title" id={headingId}>
-              {title}
-            </h2>
-            {caption && <span className="conversation-caption">{caption}</span>}
+    <ConversationOwnWriter value={ownWriter}>
+      <section {...attributes} ref={root} className={`conversation-window ${className}`}>
+        {!hideHeader && (
+          <header className="conversation-window-bar thread-bar">
+            <div className="conversation-heading">
+              <h2 className="conversation-title" id={headingId}>
+                {title}
+              </h2>
+              {caption && <span className="conversation-caption">{caption}</span>}
+            </div>
+            <span className="thread-bar-actions">{actions}</span>
+          </header>
+        )}
+        {notice}
+        {collapsed && summary}
+        <div className="conversation-history" hidden={collapsed || !historyReady}>
+          <div
+            className={`conversation-messages ${historyClassName}`}
+            ref={history}
+            role="region"
+            aria-labelledby={historyLabel ? undefined : headingId}
+            aria-label={historyLabel}
+            tabIndex={-1}
+            onScroll={scrolled}
+          >
+            <div className="conversation-message-content" ref={content}>
+              {children}
+            </div>
           </div>
-          <span className="thread-bar-actions">{actions}</span>
-        </header>
-      )}
-      {notice}
-      {collapsed && summary}
-      <div className="conversation-history" hidden={collapsed || !historyReady}>
-        <div
-          className={`conversation-messages ${historyClassName}`}
-          ref={history}
-          role="region"
-          aria-labelledby={historyLabel ? undefined : headingId}
-          aria-label={historyLabel}
-          tabIndex={-1}
-          onScroll={scrolled}
-        >
-          <div className="conversation-message-content" ref={content}>
-            {children}
+          <div
+            className="conversation-arrivals"
+            ref={arrivals}
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {pending && (
+              <BrowserAction
+                type="button"
+                variant="text"
+                label={text.newMessages}
+                onActivate={(event) => {
+                  if (event.isTrusted) latest();
+                }}
+              />
+            )}
           </div>
         </div>
-        <div
-          className="conversation-arrivals"
-          ref={arrivals}
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-        >
-          {pending && (
-            <BrowserAction
-              type="button"
-              variant="text"
-              label={text.newMessages}
-              onActivate={(event) => {
-                if (event.isTrusted) latest();
-              }}
-            />
-          )}
-        </div>
-      </div>
-      {composer && (
-        <div className="conversation-composer" hidden={collapsed}>
-          {composer}
-        </div>
-      )}
-      {footer}
-      {overlay}
-    </section>
+        {composer && (
+          <div className="conversation-composer" hidden={collapsed}>
+            {composer}
+          </div>
+        )}
+        {footer}
+        {overlay}
+      </section>
+    </ConversationOwnWriter>
   );
 }

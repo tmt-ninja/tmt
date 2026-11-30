@@ -183,12 +183,16 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
       const reply = replyBody(draft.delivered());
       const entry = askEntry(s.askerPage, ask.operationId);
       await expect(entry.getByTestId('ask-reply')).toHaveText(reply);
-      await expect(entry.getByTestId('ask-reply-attribution')).toContainText(s.recipient.name);
+      await expect(entry.locator('[data-turn-role="agent"] .tmt-chat-bubble-meta')).toContainText(
+        s.recipient.name,
+      );
       const second: Page = await openPage(s.door, s.viewer, s.page);
       await openChat(second);
       const mirrored = askEntry(second, ask.operationId);
       await expect(mirrored.getByTestId('ask-reply')).toHaveText(reply);
-      await expect(mirrored.getByTestId('ask-reply-attribution')).toContainText(s.recipient.name);
+      await expect(
+        mirrored.locator('[data-turn-role="agent"] .tmt-chat-bubble-meta'),
+      ).toContainText(s.recipient.name);
       // agents.list has presence only in v1: no delivery state is shown.
       await expect(
         s.askerPage.locator('[data-testid=ask-agent-option][data-delivery=unavailable]'),
@@ -238,7 +242,10 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
           await expect(entry.getByTestId('ask-reply')).toHaveText(replyBody(initial.delivered()));
           await s.askerPage.setViewportSize({ width, height: 900 });
           if (surface === 'annotation') {
-            await s.askerPage.getByRole('button', { name: 'Close Chat', exact: true }).click();
+            await s.askerPage
+              .locator('.tmt-side-panel')
+              .getByRole('button', { name: 'Close (Esc)', exact: true })
+              .click();
             await selectInRenderer(s.askerPage, '#quote');
             await s.askerPage.getByTestId('selection-ask').click();
             await annotationInput(

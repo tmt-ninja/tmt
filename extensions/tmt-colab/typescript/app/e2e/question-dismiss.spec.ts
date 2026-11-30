@@ -203,8 +203,14 @@ for (const width of [390, 1440]) {
       const undo = page.getByRole('button', { name: 'Undo', exact: true });
       await expect(undo).toBeVisible();
       const box = (await undo.boundingBox())!;
-      const dock = (await page.locator('#ask-page-fixture .page-floating-actions').boundingBox())!;
-      expect(box.y + box.height).toBeLessThanOrEqual(dock.y);
+      // Undo stays clear of the page tools' rail: its column, or a phone's bar (#7026).
+      const rail = (await page.locator('#ask-page-fixture .tmt-side-rail').boundingBox())!;
+      expect(
+        box.x + box.width <= rail.x ||
+          box.x >= rail.x + rail.width ||
+          box.y + box.height <= rail.y ||
+          box.y >= rail.y + rail.height,
+      ).toBe(true);
       await capture('dismissed');
     });
   }

@@ -104,6 +104,21 @@ export function attachmentInputHandlers(
   };
 }
 
+/** A plain region as a drop panel's child: it takes the panel's drag handlers and draws its overlay
+ * and refusal over its own content, as Chat's tab does in the side panel (#7026). */
+export function AttachmentDropRegion({
+  overlay,
+  children,
+  ...props
+}: HTMLAttributes<HTMLDivElement> & { overlay?: ReactNode }) {
+  return (
+    <div {...props}>
+      {children}
+      {overlay}
+    </div>
+  );
+}
+
 /** File drags belong to this panel alone; moving between descendants never clears the overlay. */
 export function AttachmentDropPanel({
   target,

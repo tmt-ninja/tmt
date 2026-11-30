@@ -30,7 +30,8 @@ export function MessageToolbar({
   disabled,
 }: {
   attach?: ReactNode;
-  send: ReactNode;
+  /** Absent where the host's frame draws Send, as Chat's shared composer does. */
+  send?: ReactNode;
   asked: readonly AskedAgent[];
   candidates?: readonly AgentDestination[];
   /** The page creator, when the composer starts a fresh message with their mention. */

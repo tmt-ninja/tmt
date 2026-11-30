@@ -1,8 +1,12 @@
 import { mkdirSync } from 'node:fs';
-import { expectAvailableDockWindow } from '../test/floating-panel.js';
 import { expect, test, type Page } from '@playwright/test';
-import { commentsClose, commentsRegion } from '../test/comments-region.js';
-import { commentsAction, pageAction, chooseThreadFilter } from '../test/page-actions.js';
+import { chatRegion, commentsClose, commentsRegion } from '../test/comments-region.js';
+import {
+  chatAction,
+  commentsAction,
+  pageAction,
+  chooseThreadFilter,
+} from '../test/page-actions.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
@@ -11,6 +15,8 @@ async function run(page: Page, method: string, argument?: unknown) {
     { fixture, method, argument },
   );
 }
+
+const sidePanel = (page: Page) => page.locator('#ask-page-fixture .tmt-side-panel');
 
 /** Five numbered threads; the fifth is resolved. A marker opens the first one's Discussion view. */
 async function openFirst(page: Page, width = 1440) {
@@ -21,12 +27,42 @@ async function openFirst(page: Page, width = 1440) {
   const frame = page.frameLocator('#ask-page-fixture iframe');
   await frame.locator('[data-colab-thread]').filter({ hasText: /^1$/ }).click();
   const panel = commentsRegion(page);
-  await expect(panel.getByRole('heading', { level: 2 })).toHaveText('Discussion');
+  // Comments shows the thread's Discussion view in the side panel's tab (#7026).
+  await expect(panel.getByTestId('comments-panel')).toHaveAttribute('data-view', 'discussion');
   return { frame, panel };
 }
+// A selection's window leads Comments over the selected thread, which stays mounted under it: each
+// new window reads the agent directory once, and the thread's view is never mounted again, so
+// annotating passage after passage costs one read each (the Resolve-all scale case, #5871).
+test('new threads in Comments read the agent directory once each', async ({ page }) => {
+  const { frame, panel } = await openFirst(page);
+  await expect(panel.getByRole('combobox', { name: 'Message', exact: true })).toBeVisible();
+  const reads = async () => ((await run(page, 'directoryProof')) as { reads: number }).reads;
+  await expect.poll(reads).toBeGreaterThan(0);
+  const before = await reads();
+  const window = page.getByRole('dialog', { name: 'Annotate selection' });
+  for (let count = 1; count <= 6; count++) {
+    await frame.locator('#selected').evaluate((node) => {
+      const range = node.ownerDocument.createRange();
+      range.selectNodeContents(node);
+      const selection = node.ownerDocument.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+    await page.getByTestId('selection-ask').click();
+    await expect(window.getByRole('combobox', { name: 'Message', exact: true })).toBeFocused();
+    await expect.poll(reads).toBe(before + count);
+    await page.keyboard.press('Escape');
+    await expect(window).toHaveCount(0);
+    // The selected thread shows again, the same mounted view.
+    await expect(panel.getByTestId('comments-panel')).toHaveAttribute('data-view', 'discussion');
+    expect(await reads()).toBe(before + count);
+  }
+});
+
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
-    test(`Discussion chevrons retain their icon box at ${width}px in ${theme}`, async ({
+    test(`Comments' arrows keep their icon box at ${width}px in ${theme}`, async ({
       page,
     }, info) => {
       await page.emulateMedia({ colorScheme: theme });
@@ -56,62 +92,51 @@ test('Discussion never offers page-level comment creation', async ({ page }) => 
   await expect(panel.getByRole('button', { name: '+ Comment on page' })).toHaveCount(0);
 });
 
-test('Discussion uses twelve-pixel phone gutters above the dock', async ({ page }) => {
-  const { panel } = await openFirst(page, 390);
-  const frame = (await panel.boundingBox())!;
-  const dock = (await page.locator('#ask-page-fixture .page-floating-actions').boundingBox())!;
-  expect(frame.x).toBeCloseTo(12, 0);
-  expect(frame.x + frame.width).toBeCloseTo(378, 0);
-  const header = (await page.locator('#ask-page-fixture .tmt-ui-topbar').boundingBox())!;
-  expect(frame.y).toBeCloseTo(header.y + header.height + 12, 0);
-  expect(frame.y + frame.height).toBeLessThanOrEqual(dock.y);
-});
-
 for (const viewport of [
   { width: 1440, height: 900 },
   { width: 1280, height: 720 },
   { width: 390, height: 900 },
 ])
-  test(`Discussion fills the available height at ${viewport.width}x${viewport.height}`, async ({
+  test(`Comments fills the panel under its tabs at ${viewport.width}x${viewport.height}`, async ({
     page,
   }) => {
     const { panel } = await openFirst(page, viewport.width);
     await page.setViewportSize(viewport);
-    const topbar = page.locator('#ask-page-fixture .tmt-ui-topbar');
-    const bar = (await topbar.boundingBox())!;
-    expect((await panel.boundingBox())!.y - bar.y - bar.height).toBeCloseTo(12, 0);
-    const frame = (await panel.boundingBox())!;
-    const dock = (await page.locator('#ask-page-fixture .page-floating-actions').boundingBox())!;
-    expect(frame.y + frame.height).toBeCloseTo(dock.y - 16, 0);
+    const [frame, tabs, region] = await Promise.all([
+      sidePanel(page).boundingBox(),
+      sidePanel(page).locator('.tmt-ui-tabs-header').boundingBox(),
+      panel.boundingBox(),
+    ]);
+    expect(region!.y).toBeCloseTo(tabs!.y + tabs!.height, 0);
+    // To the panel's inner bottom: a phone's sheet draws a 1px edge.
+    const edge = await sidePanel(page).evaluate((node) =>
+      parseFloat(getComputedStyle(node).borderBottomWidth),
+    );
+    expect(edge).toBe(viewport.width <= 760 ? 1 : 0);
+    expect(region!.y + region!.height).toBeCloseTo(frame!.y + frame!.height - edge, 0);
+    // The composer stays where it is while the thread scrolls.
     const composer = panel.locator('.conversation-composer');
     const before = (await composer.boundingBox())!;
-    await panel.locator('.conversation-history').evaluate((node) => {
+    expect(before.y + before.height).toBeLessThanOrEqual(region!.y + region!.height + 0.5);
+    await panel.locator('.discussion-region').evaluate((node) => {
       node.scrollTop = 0;
     });
     expect((await composer.boundingBox())!.y).toBe(before.y);
   });
 
-test('Chat shares the non-modal Discussion frame and keeps the page interactive', async ({
-  page,
-}) => {
+test('Chat and Comments share the panel and the page stays interactive', async ({ page }) => {
   const { frame, panel } = await openFirst(page, 1440);
-  const discussion = (await panel.boundingBox())!;
-  await page
-    .locator('#ask-page-fixture .page-floating-actions')
-    .getByRole('button', { name: 'Chat', exact: true })
-    .click();
-  const chat = page.locator('#ask-page-fixture .tmt-ui-panel[data-panel="chat"]:visible');
+  const comments = (await panel.boundingBox())!;
+  await chatAction(page).click();
+  const chat = chatRegion(page);
   await expect(chat).toBeVisible();
-  const chatBox = (await chat.boundingBox())!;
-  expect(chatBox).toEqual(discussion);
-  await expect(
-    page.locator('#ask-page-fixture .tmt-ui-drawer[data-panel="chat"][open]'),
-  ).toHaveCount(0);
+  expect((await chat.boundingBox())!).toEqual(comments);
+  await expect(page.locator('#ask-page-fixture .tmt-ui-drawer[open]')).toHaveCount(0);
   await frame.getByText('Keep the preview focused.', { exact: true }).click();
   await expect(chat).toBeVisible();
   await frame.locator('[data-colab-thread]').filter({ hasText: /^1$/ }).click();
   await expect(chat).toBeHidden();
-  await expect(commentsRegion(page).getByRole('heading', { level: 2 })).toHaveText('Discussion');
+  await expect(panel.getByTestId('comments-panel')).toHaveAttribute('data-view', 'discussion');
 });
 
 const highlights = (frame: ReturnType<Page['frameLocator']>) =>
@@ -121,7 +146,7 @@ const highlights = (frame: ReturnType<Page['frameLocator']>) =>
   }));
 
 for (const width of [1440, 390])
-  test(`the header arrows walk numbered threads and the position stays static at ${width}px`, async ({
+  test(`the caption arrows walk numbered threads and the position stays static at ${width}px`, async ({
     page,
   }) => {
     const { panel } = await openFirst(page, width);
@@ -190,28 +215,25 @@ test('the anchor title shows its passage in the page and an open thread has no s
 });
 
 for (const width of [1440, 800, 390])
-  test(`Resolve and Reopen are labelled actions that fit the header at ${width}px`, async ({
+  test(`Resolve and Reopen are labelled actions that fit the caption at ${width}px`, async ({
     page,
   }) => {
     const { panel } = await openFirst(page, width);
-    const header = panel.locator('.tmt-ui-drawer-header');
-    const resolve = panel.getByRole('button', { name: 'Resolve', exact: true });
+    const caption = panel.locator('.discussion-caption');
+    const resolve = caption.getByRole('button', { name: 'Resolve', exact: true });
     await expect(resolve).toBeVisible();
     await expect(resolve).toHaveText('Resolve');
     await expect(resolve).toHaveClass(/tmt-ui-action/);
-    // The title follows the compact mock typography.
-    const title = panel.getByRole('heading', { level: 2 });
-    await expect(title).toHaveCSS('font-size', '13px');
-    await expect(title).toHaveCSS('font-weight', '620');
-    expect(await title.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    // Nothing is cut or covered: every control sits inside the header and none overlaps another.
+    // Nothing is cut or covered: every control sits inside the caption and none overlaps another.
     const row = async () =>
-      header.evaluate((node) => {
+      caption.evaluate((node) => {
         const box = node.getBoundingClientRect();
-        const items = [...node.querySelectorAll<HTMLElement>('h2, button')].map((item) => {
-          const rect = item.getBoundingClientRect();
-          return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
-        });
+        const items = [...node.querySelectorAll<HTMLElement>('.discussion-position, button')].map(
+          (item) => {
+            const rect = item.getBoundingClientRect();
+            return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
+          },
+        );
         const overlap = (a: (typeof items)[number], b: (typeof items)[number]) =>
           a.left < b.right - 0.5 &&
           b.left < a.right - 0.5 &&
@@ -228,7 +250,7 @@ for (const width of [1440, 800, 390])
     expect(await row()).toEqual({ fits: true, inside: true, apart: true });
     await chooseThreadFilter(page, 'All');
     await resolve.click();
-    const reopen = panel.getByRole('button', { name: 'Reopen', exact: true });
+    const reopen = caption.getByRole('button', { name: 'Reopen', exact: true });
     await expect(reopen).toHaveText('Reopen');
     expect(await row()).toEqual({ fits: true, inside: true, apart: true });
     // Its turns' avatars are 24px.
@@ -236,18 +258,15 @@ for (const width of [1440, 800, 390])
   });
 
 for (const width of [1440, 800, 390])
-  test(`a wider font shortens the title and overlaps nothing in the header at ${width}px`, async ({
-    page,
-  }) => {
+  test(`a wider font overlaps nothing in the caption at ${width}px`, async ({ page }) => {
     const { panel } = await openFirst(page, width);
     await page.addStyleTag({
-      content:
-        '.tmt-ui-panel[data-panel="comments"] .tmt-ui-drawer-header * { letter-spacing: 1.5px !important; }',
+      content: '.discussion-caption * { letter-spacing: 1.5px !important; }',
     });
-    const overlap = await panel.locator('.tmt-ui-drawer-header').evaluate((node) => {
+    const overlap = await panel.locator('.discussion-caption').evaluate((node) => {
       const box = node.getBoundingClientRect();
-      const items = [...node.querySelectorAll<HTMLElement>('h2, button')].map((item) =>
-        item.getBoundingClientRect(),
+      const items = [...node.querySelectorAll<HTMLElement>('.discussion-position, button')].map(
+        (item) => item.getBoundingClientRect(),
       );
       const crossed = items.some((a, index) =>
         items
@@ -269,36 +288,33 @@ for (const width of [1440, 800, 390])
   });
 
 for (const width of [1440, 390])
-  test(`the panel has one edge, one separator under its header and a composer on its own surface at ${width}px`, async ({
+  test(`Comments has one rule under the tabs and its thread and composer inset on the panel's surface at ${width}px`, async ({
     page,
   }) => {
     const { panel } = await openFirst(page, width);
-    const mode = width === 1440 ? 'card' : 'sheet';
-    await expect(panel).toHaveAttribute('data-mode', mode);
-    // Both the floating card and the sheet draw a single edge on all sides.
-    const edge = '1px';
-    for (const side of ['top', 'right', 'bottom', 'left'])
-      await expect(panel).toHaveCSS(`border-${side}-width`, edge);
-    // One horizontal separator between the header and the thread: the header's own. The last turn
-    // ends the thread and the composer starts without a rule above it.
-    const composer = panel.locator('.conversation-composer');
-    await expect(panel.locator('.tmt-ui-drawer-header')).toHaveCSS('border-bottom-width', '1px');
-    await expect(panel.locator('.conversation-turn').last()).toHaveCSS(
+    // One horizontal rule between the tabs and the thread: the tabs' own. The caption draws none, the
+    // last turn ends the thread and the composer starts without a rule above it.
+    await expect(sidePanel(page).locator('.tmt-ui-tabs-header')).toHaveCSS(
       'border-bottom-width',
-      '0px',
+      '1px',
     );
+    await expect(panel.locator('.tmt-side-panel-caption')).toHaveCSS('border-bottom-width', '0px');
+    const composer = panel.locator('.conversation-composer');
+    const turns = panel.locator('.conversation-turn');
+    await expect(turns.last()).toHaveCSS('border-bottom-width', '0px');
     await expect(composer).toHaveCSS('border-top-width', '0px');
     // The composer is on the panel's sheet surface, never a band of another colour.
-    const surface = await page.evaluate(
-      ({ mode }) =>
-        getComputedStyle(
-          mode === 'column'
-            ? document.body
-            : document.querySelector('.tmt-ui-panel[data-panel="comments"]')!,
-        ).backgroundColor,
-      { mode },
+    const surface = await sidePanel(page).evaluate(
+      (node) => getComputedStyle(node).backgroundColor,
     );
     await expect(composer).toHaveCSS('background-color', surface);
+    // The thread and its composer keep Chat's 16px inset from the panel's edges.
+    const region = (await panel.boundingBox())!;
+    for (const part of [turns.first(), composer]) {
+      const box = (await part.boundingBox())!;
+      expect(box.x - region.x).toBeCloseTo(16, 0);
+      expect(region.x + region.width - box.x - box.width).toBeCloseTo(16, 0);
+    }
     // The field alone keeps its border: some box around the editor inside the composer draws it.
     const bordered = await composer.locator('.rich-input-field').evaluate((node) => {
       for (let box = node.parentElement; box; box = box.parentElement) {
@@ -385,68 +401,44 @@ test('closing Discussion clears its selected passage by button and Escape from t
   await expect.poll(selected).toMatchObject({ selected: false });
 });
 
-test('Discussion header keeps control order and icon geometry', async ({ page }) => {
+test('the Comments caption keeps control order and icon geometry', async ({ page }) => {
   const { panel } = await openFirst(page, 1440);
-  await expect(panel).toHaveAccessibleName('Discussion');
-  const header = panel.locator('.tmt-ui-drawer-header');
-  const title = header.getByRole('heading', { name: 'Discussion' });
-  const position = header.locator('.discussion-position');
-  const filter = header.getByRole('button', { name: 'Thread filter' });
-  const previous = header.getByRole('button', { name: 'Previous', exact: true });
-  const next = header.getByRole('button', { name: 'Next', exact: true });
-  const resolve = header.getByRole('button', { name: 'Resolve', exact: true });
-  const all = header.getByRole('button', { name: /Resolve all open/ });
-  const close = header.getByRole('button', { name: 'Close (Esc)', exact: true });
-  const items = [title, position, filter, previous, next, resolve, all, close];
+  await expect(sidePanel(page)).toHaveAccessibleName('Discussion');
+  const caption = panel.locator('.discussion-caption');
+  const position = caption.locator('.discussion-position');
+  const filter = caption.getByRole('button', { name: 'Thread filter' });
+  const previous = caption.getByRole('button', { name: 'Previous', exact: true });
+  const next = caption.getByRole('button', { name: 'Next', exact: true });
+  const resolve = caption.getByRole('button', { name: 'Resolve', exact: true });
+  const all = caption.getByRole('button', { name: /Resolve all open/ });
+  const items = [position, filter, previous, next, resolve, all];
   const boxes = await Promise.all(items.map((item) => item.boundingBox()));
   for (const box of boxes) expect(box).not.toBeNull();
+  // One row, in order, centred on one line.
+  const middle = boxes[0]!.y + boxes[0]!.height / 2;
   for (let i = 1; i < boxes.length; i++) {
-    const previous = boxes[i - 1]!;
     const current = boxes[i]!;
-    if (Math.abs(current.y - previous.y) < 5)
-      expect(current.x).toBeGreaterThanOrEqual(previous.x + previous.width - 1);
-    else expect(current.y).toBeGreaterThanOrEqual(previous.y + previous.height - 1);
+    expect(current.x).toBeGreaterThanOrEqual(boxes[i - 1]!.x + boxes[i - 1]!.width - 1);
+    expect(current.y + current.height / 2).toBeCloseTo(middle, 0);
   }
-  expect(await title.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-  await expect(title).toHaveCSS('font-size', '13px');
-  await expect(title).toHaveCSS('font-weight', '620');
+  // The thread's actions end the row; the panel's Close ends the tabs' row above it.
+  const row = (await caption.boundingBox())!;
+  expect(boxes.at(-1)!.x + boxes.at(-1)!.width).toBeCloseTo(row.x + row.width, 0);
+  const close = (await sidePanel(page)
+    .getByRole('button', { name: 'Close (Esc)', exact: true })
+    .boundingBox())!;
+  expect(close.y + close.height).toBeLessThanOrEqual(row.y);
   await expect(position).toHaveCSS('font-size', '11px');
   await expect(filter).toHaveCSS('border-top-width', '1px');
   await expect(resolve).toHaveText('Resolve');
-  for (const action of [previous, next, all, close]) {
+  for (const action of [previous, next, all]) {
     await expect(action).toHaveCSS('width', '26px');
     await expect(action).toHaveCSS('height', '26px');
     await expect(action.locator('svg')).toHaveCSS('width', '16px');
     await expect(action.locator('svg')).toHaveCSS('stroke-linecap', 'round');
   }
-  await expect(header.locator('.discussion-separator')).toHaveCount(2);
+  await expect(caption.locator('.discussion-separator')).toHaveCount(1);
   await page.screenshot({ path: test.info().outputPath('discussion-mock1-1440-light.png') });
-});
-
-test('wide Discussion floats 16px above the dock without reflowing the page', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
-  await run(page, 'mount', { creator: true });
-  await run(page, 'annotationLook');
-  const frame = page.frameLocator('#ask-page-fixture iframe');
-  const pageFrame = page.locator('#ask-page-fixture iframe');
-  const before = (await pageFrame.boundingBox())!;
-  await frame.locator('[data-colab-thread]').filter({ hasText: /^1$/ }).click();
-  const panel = commentsRegion(page);
-  const dock = page.locator('#ask-page-fixture .page-floating-actions');
-  await expect(panel).toBeVisible();
-  await expect(dock).toBeVisible();
-  const windowBox = (await panel.boundingBox())!;
-  const dockBox = (await dock.boundingBox())!;
-  const after = (await pageFrame.boundingBox())!;
-  expect(windowBox.width).toBe(360);
-  await expectAvailableDockWindow(page, panel);
-  expect(Math.abs(windowBox.x + windowBox.width - dockBox.x - dockBox.width)).toBeLessThanOrEqual(
-    1,
-  );
-  expect(Math.abs(dockBox.y - (windowBox.y + windowBox.height) - 16)).toBeLessThanOrEqual(1);
-  expect(after.width).toBe(before.width);
-  expect(after.x).toBe(before.x);
 });
 
 test('Escape returns focus to the marker that opened Discussion', async ({ page }) => {
@@ -477,7 +469,7 @@ test('Escape returns focus to the grouped marker that opened Discussion', async 
 });
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`Resolve-all tooltip is below the Discussion header in ${theme}`, async ({ page }, info) => {
+  test(`Resolve-all tooltip is below the Comments caption in ${theme}`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: theme });
     const { panel } = await openFirst(page, 1440);
     const action = panel.getByRole('button', { name: 'Resolve all open (4)', exact: true });

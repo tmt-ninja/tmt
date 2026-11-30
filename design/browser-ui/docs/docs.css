@@ -728,6 +728,22 @@ code {
 .pattern-page {
   color: var(--tmt-ui-color-secondary);
 }
+/* The reader pattern's shell: its own box, so the side rail marks it and not the docs page. */
+.pattern-shell {
+  position: relative;
+  min-height: 420px;
+}
+/* Comments' caption under the panel's tabs: counter, filter, then the thread's actions. */
+.pattern-caption {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+}
+.pattern-filter {
+  padding: 0 var(--tmt-ui-space-s);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-control);
+}
 .pattern-counter {
   padding: 0 var(--tmt-ui-ref-space-1);
   font-variant-numeric: tabular-nums;
@@ -894,4 +910,13 @@ code {
 .docs-chat-example-transcript {
   display: grid;
   gap: var(--tmt-ui-space-s);
+}
+
+/* The side rail's stages scroll sideways inside the docs column when wider than it. */
+.docs-side-rail-frame {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.docs-side-rail-shell {
+  min-height: 100%;
 }

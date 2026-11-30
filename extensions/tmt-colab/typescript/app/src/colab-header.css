@@ -21,6 +21,8 @@
   --colab-header-icon-stroke: var(--tmt-ui-header-icon-stroke);
   /* A phone's second bar row (#6997): its status and labels under the title row. */
   --colab-bar-subrow: 0px;
+  /* How far below the sticky chrome a revealed block or thread lands (#7064). */
+  --colab-anchor-gap: var(--tmt-ui-space-xl);
   --page-bar-size: calc(
     var(--tmt-ui-header-height) + var(--colab-update-height) + var(--colab-bar-subrow)
   );

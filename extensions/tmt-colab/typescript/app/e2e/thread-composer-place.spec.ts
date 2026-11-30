@@ -1,11 +1,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
-import { commentsClose } from '../test/comments-region.js';
+import { commentsClose, commentsRegion } from '../test/comments-region.js';
 import { attach } from '../test/attachment-page.js';
 
 /**
  * A reply that arrives while the reader is in a thread never moves the composer under them
- * (UX ruling on #4144): the window grows upward and the new message appears above the composer.
+ * (UX ruling on #4144): after its first send a selection's window takes the Comments region like a
+ * selected thread (#7026, m3), so the new message appears above a composer pinned at its bottom.
  * Draft, caret and focus are never disturbed.
  */
 const fixture = '/test/ask-page-browser.tsx';
@@ -71,11 +72,9 @@ test('a reply that arrives grows the thread above a composer that stays where it
   const after = { composer: await place(composer), window: await place(thread) };
   expect(after.composer.y).toBe(before.composer.y);
   expect(after.composer.height).toBe(before.composer.height);
-  // The window's lower edge holds too: it grew upward, never past where it settled.
-  expect(
-    Math.abs(after.window.y + after.window.height - (before.window.y + before.window.height)),
-  ).toBeLessThanOrEqual(1);
-  expect(after.window.height).toBeGreaterThan(before.window.height);
+  // The window holds the whole Comments region before and after: its history takes the reply.
+  const region = await place(commentsRegion(page).locator('.discussion-region'));
+  for (const box of [before.window, after.window]) expect(box).toEqual(region);
   const reply = await thread.getByText('Exact associated agent reply.').boundingBox();
   expect(reply!.y + reply!.height).toBeLessThanOrEqual(after.composer.y);
   await expect(input).toBeFocused();
@@ -154,7 +153,7 @@ test('in a long thread a reader at the bottom stays pinned and the composer hold
 test('in a long thread a reader scrolled up is held and the composer holds', async ({ page }) => {
   const thread = await history(page);
   const scroller = thread.locator(
-    'xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " tmt-ui-drawer-body " )]',
+    'xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " discussion-region " )]',
   );
   const composer = thread.locator('.conversation-composer');
   await scroller.evaluate((node) => {
@@ -184,7 +183,7 @@ test('a draft with an attachment stays fixed when a thread receives a message', 
   await attach(page, [{ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Notes') }]);
   await expect(thread.getByTestId('attachment-chip')).toHaveCount(1);
   const scroller = thread.locator(
-    'xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " tmt-ui-drawer-body " )]',
+    'xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " discussion-region " )]',
   );
   await scroller.evaluate((node) => {
     node.scrollTop = 150;

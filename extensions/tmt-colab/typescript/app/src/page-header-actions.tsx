@@ -70,7 +70,7 @@ export function moreButtonRect(): DOMRect | undefined {
   return rects[rects.length - 1];
 }
 
-/** The header holds the More menu; Comments and Chat are in the page's dock. */
+/** The header holds the More menu; Comments and Chat are on the page's side rail. */
 export function PageHeaderActions({
   files,
   canExport,

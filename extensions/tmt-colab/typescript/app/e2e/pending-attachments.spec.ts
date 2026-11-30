@@ -69,8 +69,14 @@ for (const surface of ['chat', 'thread'] as const)
         expect(await input.evaluate((node, original) => node === original, editor)).toBe(true);
         expect(await actions(page)).toEqual(before);
         const geometry = await row.evaluate((row) => {
-          const shell = row.closest('.rich-input-surface')!;
+          // Chat's field is the shared chat composer's frame, with Send in its actions row (#7026).
+          const chat = !!row.closest('.tmt-chat-composer');
+          const shell = row.closest(chat ? '.tmt-chat-composer-field' : '.rich-input-surface')!;
           const input = shell.querySelector('.rich-input-field')!;
+          const send = chat
+            ? shell.querySelector('.tmt-chat-composer-send')!
+            : row.closest('.annotation-compose')!.querySelector('[data-variant="primary"]')!;
+          const frame = getComputedStyle(shell);
           const body = input.querySelector('p')!.getBoundingClientRect();
           const attachment = row.firstElementChild!.getBoundingClientRect();
           const image = row.querySelector('img')!.getBoundingClientRect();
@@ -88,12 +94,13 @@ for (const surface of ['chat', 'thread'] as const)
                 turn.querySelector('.attachment-thumbnail')!.getBoundingClientRect().left,
             ),
             rightToSend: Math.abs(
-              shell.getBoundingClientRect().right -
-                row
-                  .closest('.annotation-compose')!
-                  .querySelector('[data-variant="primary"]')!
-                  .getBoundingClientRect().right,
+              shell.getBoundingClientRect().right - send.getBoundingClientRect().right,
             ),
+            // The annotation composer's toolbar holds Send 6px in from its 1px edge; Chat's frame
+            // holds it on its padding.
+            sendInset: chat
+              ? parseFloat(frame.paddingRight) + parseFloat(frame.borderRightWidth)
+              : 7,
             inputToMessage: Math.abs(
               body.left - turn.querySelector('.comment-body')!.getBoundingClientRect().left,
             ),
@@ -103,13 +110,12 @@ for (const surface of ['chat', 'thread'] as const)
         expect(geometry.outsideText).toBe(true);
         expect(geometry.left).toBeLessThanOrEqual(1);
         expect(geometry.postedLeft).toBeLessThanOrEqual(1);
-        // A Chat bubble's text sits 32px in, past the avatar, as on the website; a thread's field is
-        // a box on the message column, so its text sits in by the box's 1px edge and 12px padding.
-        expect(
-          Math.abs(geometry.inputToMessage - (surface === 'chat' ? 32 : 13)),
-        ).toBeLessThanOrEqual(1);
-        // Send ends the field's toolbar: 6px of toolbar padding and the box's 1px edge in.
-        expect(Math.abs(geometry.rightToSend - 7)).toBeLessThanOrEqual(1);
+        // A thread's field is a box on the message column, so its text sits in by the box's 1px edge
+        // and 12px padding. Chat's own message is a bubble at the panel's end, not on that column.
+        if (surface !== 'chat')
+          expect(Math.abs(geometry.inputToMessage - 13)).toBeLessThanOrEqual(1);
+        // Send ends the field's toolbar or actions row, in from the box's edge.
+        expect(Math.abs(geometry.rightToSend - geometry.sendInset)).toBeLessThanOrEqual(1);
         // #5955: a pending image is a 96px tile it fills inside the tile's 1px edge; a file is a
         // card of the same height.
         expect(geometry.tile).toEqual([96, 96]);
@@ -209,7 +215,8 @@ for (const surface of ['chat', 'thread'] as const)
         return data;
       });
       const overlay = panel.getByTestId('attachment-drop-overlay');
-      const dropSurface = surface === 'chat' ? panel.locator('.tmt-ui-drawer-header') : panel;
+      // Chat's drop target is its tab's conversation, whose history stands in for the old header.
+      const dropSurface = surface === 'chat' ? panel.locator('.conversation-messages') : panel;
       await dropSurface.dispatchEvent('dragenter', { dataTransfer: drag });
       await expect(overlay).toHaveText(
         `⤓ Drop to attach to ${surface === 'chat' ? 'Chat' : 'this thread'}`,
@@ -222,7 +229,7 @@ for (const surface of ['chat', 'thread'] as const)
       await input.dispatchEvent('dragenter', { dataTransfer: drag });
       await (
         surface === 'chat'
-          ? panel.locator(':scope > .tmt-ui-drawer-header')
+          ? panel.locator('.conversation-messages')
           : panel.locator('.conversation-window-bar')
       ).dispatchEvent('dragleave', { dataTransfer: drag });
       await expect(overlay).toBeVisible();
@@ -358,7 +365,10 @@ test('Chat drop routing clears on close and never admits another surface', async
   await menu.press('Escape');
   await panel.dispatchEvent('dragenter', { dataTransfer: drag });
   await expect(panel.getByTestId('attachment-drop-overlay')).toBeVisible();
-  await panel.getByRole('button', { name: 'Close Chat', exact: true }).click();
+  await page
+    .locator('#ask-page-fixture .tmt-side-panel')
+    .getByRole('button', { name: 'Close (Esc)', exact: true })
+    .click();
   await expect(panel).toBeHidden();
   await expect(panel.getByTestId('attachment-drop-overlay')).toHaveCount(0);
   await panel.dispatchEvent('drop', { dataTransfer: drag });
@@ -380,7 +390,9 @@ test('Chat drop routing clears on close and never admits another surface', async
   });
   await expect(panel).toBeHidden();
   await (await pageAction(host, 'Chat')).click();
-  const next = host.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])');
+  const next = host.locator(
+    '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+  );
   await expect(next.getByTestId('attachment-chip')).toHaveCount(0);
   await expect(next.getByTestId('attachment-drop-overlay')).toHaveCount(0);
   await drag.dispose();

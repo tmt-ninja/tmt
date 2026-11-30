@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { commentsRegion } from '../test/comments-region.js';
+import { commentsClose, commentsRegion } from '../test/comments-region.js';
 import { pageAction, selectDiscussion } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openPage, selectInRenderer } from './harness/ask.js';
@@ -27,7 +27,11 @@ test('an authenticated participant comment notifies the thread author and opens 
     const original = page.getByTestId('comment-thread');
     await expect(original.getByTestId('comment-entry')).toHaveCount(1);
     const id = await original.getAttribute('data-thread-id');
-    await original.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+    await original.getByRole('button', { name: 'Close thread', exact: true }).click();
+    // Comments stays open on its list once the window goes (#7026); the author closes it, so the
+    // reply arrives while they are not reading the thread.
+    await commentsClose(page, 'discussion').click();
+    await expect(commentsRegion(page)).toBeHidden();
     await (await pageAction(other, 'Comments')).click();
     await selectDiscussion(other, 'Canonical quote.');
     const thread = other.getByTestId('comment-thread');

@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { commentsRegion } from '../test/comments-region.js';
+import { commentsClose, commentsRegion } from '../test/comments-region.js';
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: import('@playwright/test').Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -62,7 +62,7 @@ test('a reference to a resolved thread opens it even when Open is the current fi
   const panel = commentsRegion(page);
   await panel.getByRole('button', { name: 'Resolve', exact: true }).click();
   await expect(panel.getByTestId('comments-empty')).toBeVisible();
-  await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+  await commentsClose(page, 'discussion').click();
   await reference.click();
   await expect(panel.getByRole('button', { name: 'Reopen', exact: true })).toBeVisible();
   await expect(panel.getByText('Opening note')).toBeVisible();

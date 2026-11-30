@@ -424,7 +424,7 @@ async function openAnchoredThread(page: Page) {
 }
 
 for (const width of [1440, 390])
-  test(`chat: a failed row's words start flush with the message text and Retry and Edit follow them: ${width}px`, async ({
+  test(`chat: a failed row's words end under the message's bubble and Retry and Edit follow them: ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 844 });
@@ -432,7 +432,7 @@ for (const width of [1440, 390])
     await input.pressSequentially('Kept draft.');
     await input.press('Enter');
     await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
-    const body = (await echo(page).locator('.comment-body').boundingBox())!;
+    const bubble = (await echo(page).locator('.tmt-chat-bubble').boundingBox())!;
     // The label is what the eye aligns: the button's own box also holds its padding.
     const label = (name: string) =>
       echo(page).getByRole('button', { name }).locator('.tmt-ui-action-label').boundingBox();
@@ -442,10 +442,15 @@ for (const width of [1440, 390])
       await page.mouse.move(2, 2);
       await page.screenshot({ path: capturePath(`failed-row-actions-${width}.png`) });
     }
-    // The failure sits on the message's one status line (#5911): its words start where the text
-    // above starts, and Retry follows them on that line rather than adding one.
+    // The failure sits on the message's one status line (#5911), under the viewer's own bubble: the
+    // line ends where the bubble ends, with the slot the record's message actions will take, and
+    // Retry follows the words on that line rather than adding one (#7026).
     const alert = (await echo(page).getByRole('alert').boundingBox())!;
-    expect(Math.abs(alert.x - body.x)).toBeLessThanOrEqual(1);
+    const last = (await echo(page).getByRole('button', { name: text.commentEdit }).boundingBox())!;
+    const slot = (await echo(page).locator('.tmt-chat-message-actions').boundingBox())!;
+    expect(alert.y).toBeGreaterThanOrEqual(bubble.y + bubble.height);
+    expect(Math.abs(slot.x + slot.width - (bubble.x + bubble.width))).toBeLessThanOrEqual(1);
+    expect(last.x + last.width).toBeLessThanOrEqual(slot.x + 0.5);
     expect(retry.y).toBeLessThan(alert.y + alert.height);
     expect(retry.y + retry.height).toBeGreaterThan(alert.y);
     expect(retry.x).toBeGreaterThan(alert.x + alert.width);
@@ -458,13 +463,14 @@ test('anchored dialog: the first comment shows at once as the thread, and its re
 }) => {
   const { dialog, input, page_ } = await openAnnotation(page);
   await input.pressSequentially('A first comment.');
-  const popover = page.locator('.annotation-popover');
+  const popover = page.getByRole('dialog', { name: 'Annotate selection' });
   // Every change of the dialog's height from here on, with the step it came in.
   await page.evaluate(() => {
     const watch = window as unknown as { steps: { step: string; height: number }[]; step: string };
     watch.steps = [];
     watch.step = 'send';
-    const node = () => document.querySelector('.annotation-popover');
+    const node = () =>
+      document.querySelector('[role="dialog"][aria-label="Annotate selection"]:not([hidden])');
     let last = Math.round(node()!.getBoundingClientRect().height);
     const tick = () => {
       const height = Math.round(node()?.getBoundingClientRect().height ?? last);
@@ -602,7 +608,10 @@ test('chat: a failed message survives closing and reopening Chat', async ({ page
   await input.press('Enter');
   await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
   await expect(input).toHaveText('', { useInnerText: true });
-  await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+  await page
+    .locator('.tmt-side-panel')
+    .getByRole('button', { name: 'Close (Esc)', exact: true })
+    .click();
   await (await pageAction(fixtureRoot, 'Chat')).click();
   // Chat stays mounted while closed, so the row still holds the draft; Edit brings it back.
   await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
@@ -621,17 +630,20 @@ test('anchored dialog: a failed reply keeps its row while Comments restores its 
   await input.press('Enter');
   await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
   await expect(input).toHaveText('', { useInnerText: true });
-  await page.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+  await page.getByRole('button', { name: 'Close thread', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
+  // The window lived in Comments, which stays open once it goes (#7026).
+  await expect(commentsRegion(page)).toBeVisible();
 
   // #5850: Comments restores the text draft, while the original keyed composer retains the
   // failed row (and any files). The row is hidden here, not destroyed or copied into Comments.
   const reopened = commentsRegion(page);
   const composer = reopened.getByRole('combobox', { name: 'Message', exact: true });
   await expect(composer).toHaveText('Keep this unsent reply.', { useInnerText: true });
-  await expect(reopened.getByTestId('comment-echo')).toHaveCount(0);
-  await expect(reopened.getByTestId('comment-entry')).toHaveCount(1);
+  // The Discussion view shows the thread without the row; the window above it keeps the row, hidden.
+  const discussion = reopened.getByTestId('comments-panel');
+  await expect(discussion.getByTestId('comment-echo')).toHaveCount(0);
+  await expect(discussion.getByTestId('comment-entry')).toHaveCount(1);
   await expect(echo(page)).toHaveCount(1);
   await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
   await expect(echo(page)).toBeHidden();
@@ -649,7 +661,7 @@ test('comments: a reply that fails after Comments closed mid-send still holds it
   page,
 }) => {
   const { page_ } = await openAnchoredThread(page);
-  await page.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+  await page.getByRole('button', { name: 'Close thread', exact: true }).click();
   const fixtureRoot = page.locator('#ask-page-fixture');
   await (await pageAction(fixtureRoot, 'Comments')).click();
 

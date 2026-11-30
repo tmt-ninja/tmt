@@ -1,4 +1,3 @@
-import { expectAvailableDockWindow } from '../test/floating-panel.js';
 import { headerHeight } from './tokens.js';
 import { commentsClose, commentsRegion, openPanel } from '../test/comments-region.js';
 import { pageAction, chatAction } from '../test/page-actions.js';
@@ -43,7 +42,10 @@ test('Chat retains drafts across close and live edits; only trusted Enter freeze
 }) => {
   await mount(page);
   const input = await compose(page);
-  await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+  await page
+    .locator('.tmt-side-panel')
+    .getByRole('button', { name: 'Close (Esc)', exact: true })
+    .click();
   expect((await run(page, 'proof')).sends).toEqual([]);
   await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
   await expect(input).toHaveText('@Agent 1 Explain exactly', { useInnerText: true });
@@ -66,13 +68,15 @@ test('Chat retains drafts across close and live edits; only trusted Enter freeze
   await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
   await run(page, 'syncRecords');
   await expect(
-    page.locator('[data-turn-role="user"] .conversation-body > .markdown-body', {
+    page.locator('[data-turn-role="user"] .tmt-chat-bubble-body > .markdown-body', {
       hasText: '<script>',
     }),
   ).toHaveText('<script>inert ask</script>');
   await expect(page.locator('.chat-panel script,.chat-panel img')).toHaveCount(0);
   await expect(page.getByText('The agent returned an empty reply.')).toBeVisible();
-  await expect(page.getByTestId('ask-reply-attribution')).toContainText('Agent 2');
+  await expect(
+    page.getByTestId('ask-entry').locator('[data-turn-role="agent"] .tmt-chat-bubble-meta'),
+  ).toContainText('Agent 2');
   await page.getByRole('button', { name: 'Check again' }).click();
   await page.getByRole('button', { name: 'Abandon tracking' }).click();
   expect((await run(page, 'proof')).actions).toEqual([
@@ -96,7 +100,10 @@ test('closing a pending explicit send retains it and never dispatches again on r
   ).toContainText('Explain exactly');
   await expect(input).toHaveText('', { useInnerText: true });
   await expect(input).toHaveAttribute('contenteditable', 'true');
-  await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+  await page
+    .locator('.tmt-side-panel')
+    .getByRole('button', { name: 'Close (Esc)', exact: true })
+    .click();
   await run(page, 'resumePrepare');
   await expect.poll(async () => (await run(page, 'proof')).sends.length).toBe(1);
   await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
@@ -132,7 +139,9 @@ test('Chat shows held, pending, replied and display-only reply timeout without c
   await run(page, 'syncRecords', 'accepted');
   await expect(page.getByTestId('ask-state')).toHaveCount(0);
   await expect(page.getByTestId('ask-reply')).toHaveCount(2);
-  await expect(page.getByTestId('ask-reply-attribution').first()).toContainText('Agent 1');
+  await expect(
+    page.getByTestId('ask-entry').locator('[data-turn-role="agent"] .tmt-chat-bubble-meta').first(),
+  ).toContainText('Agent 1');
   await page.screenshot({ path: '/tmp/1730-390-dark-replied.png' });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
@@ -234,7 +243,9 @@ test('mobile floating Chat keeps the shared autocomplete visible and clickable',
 }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await mount(page);
-  const drawer = page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])');
+  const drawer = page.locator(
+    '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+  );
   expect(await drawer.evaluate((node) => node.matches(':modal'))).toBe(false);
   const input = drawer.getByRole('combobox', { name: 'Message' });
   await input.fill('@');
@@ -261,14 +272,22 @@ test('mobile Chat preserves an open autocomplete inside its dialog across keyboa
 }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await mount(page);
-  const drawer = page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])');
+  const drawer = page.locator(
+    '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+  );
   const input = drawer.getByRole('combobox', { name: 'Message' });
   await input.fill('@');
   await expect(page.getByRole('listbox', { name: 'Message' }).getByRole('option')).toHaveCount(5);
-  const close = drawer.getByRole('button', { name: 'Close Chat' });
+  const close = page
+    .locator('.tmt-side-panel:not([hidden])')
+    .getByRole('button', { name: 'Close (Esc)', exact: true });
   await close.focus();
   await close.press('Enter');
-  await expect(page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])')).toHaveCount(0);
+  await expect(
+    page.locator(
+      '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+    ),
+  ).toHaveCount(0);
   const toggle = await pageAction(page.locator('#ask-page-fixture'), 'Chat');
   await toggle.focus();
   await toggle.press('Enter');
@@ -296,7 +315,9 @@ for (const selected of [false, true]) {
   }) => {
     await page.setViewportSize({ width: 390, height: 900 });
     await mount(page);
-    const drawer = page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])');
+    const drawer = page.locator(
+      '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+    );
     const input = drawer.getByRole('combobox', { name: 'Message', exact: true });
     const draft = 'Before draft after';
     await input.fill(draft);
@@ -416,17 +437,16 @@ for (const theme of ['light', 'dark'] as const)
     await page.keyboard.press('c');
     const input = page.getByRole('combobox', { name: 'Message', exact: true });
     await expect(input).toBeFocused();
-    await expect(page.locator('.annotation-popover .thread-state')).toHaveAttribute(
-      'title',
-      'Exact selected text',
-    );
+    await expect(
+      page.getByRole('dialog', { name: 'Annotate selection' }).locator('.thread-state'),
+    ).toHaveAttribute('title', 'Exact selected text');
     await expect(input).toHaveText('', { useInnerText: true });
     expect((await run(page, 'proof')).sends).toEqual([]);
     // Capture the opened annotation before the separate editing and IME controls type into it.
     await page.screenshot({ path: capturePath(`selection-annotation-390-${theme}.png`) });
     await input.press('c');
     await expect(
-      page.locator('.selection-mode').getByRole('button', { name: 'Selection mode', exact: true }),
+      page.locator('.tmt-side-rail').getByRole('button', { name: 'Selection mode', exact: true }),
     ).toHaveAttribute('aria-pressed', 'false');
     await expect(input).toHaveText('c', { useInnerText: true });
     await page.evaluate(() => {
@@ -454,9 +474,9 @@ for (const theme of ['light', 'dark'] as const)
     ).toEqual({ trusted: true, composing: true });
     await expect(input).toBeFocused();
     await expect(
-      page.locator('.selection-mode').getByRole('button', { name: 'Selection mode', exact: true }),
+      page.locator('.tmt-side-rail').getByRole('button', { name: 'Selection mode', exact: true }),
     ).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.locator('.annotation-popover')).toHaveCount(1);
+    await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(1);
     expect((await run(page, 'proof')).sends).toEqual([]);
     await client.detach();
   });
@@ -474,7 +494,7 @@ for (const width of [1440, 390]) {
     await expect(live).toHaveAttribute('aria-live', 'polite');
     await expect(
       page.locator(
-        'dialog:modal .tmt-ui-notification-status, .tmt-ui-panel .tmt-ui-notification-status',
+        'dialog:modal .tmt-ui-notification-status, .tmt-side-panel .tmt-ui-notification-status',
       ),
     ).toHaveCount(0);
     await expect(legacy).toHaveCount(0);
@@ -508,7 +528,10 @@ for (const width of [1440, 390]) {
     await expect(legacy).toHaveCount(0);
     await expect(input).toBeFocused();
     await expect.poll(events).toEqual([]);
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).press('Enter');
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .press('Enter');
     await (await pageAction(page, 'Chat')).click();
     await expect(live).toHaveCount(1);
     await expect(live).toHaveText(''); // Reading at the end suppresses the event before the drawer closes.
@@ -555,7 +578,10 @@ test('initial admitted reply history stays silent after loading and reopening', 
   await (await pageAction(page, 'Chat')).click();
   await expect(page.getByTestId('ask-reply')).toHaveText('A reply from before this page opened.');
   await expect(live).toHaveText('');
-  await page.getByRole('button', { name: 'Close Chat', exact: true }).press('Enter');
+  await page
+    .locator('.tmt-side-panel')
+    .getByRole('button', { name: 'Close (Esc)', exact: true })
+    .press('Enter');
   await (await pageAction(page, 'Chat')).click();
   await expect(live).toHaveText('');
   expect((await run(page, 'proof')).sends).toEqual([]);
@@ -574,7 +600,7 @@ for (const width of [1440, 390])
       await page.goto('/');
       await run(page, 'mount');
       const mode = page
-        .locator('.selection-mode')
+        .locator('.tmt-side-rail')
         .getByRole('button', { name: 'Selection mode', exact: true });
       await expect(mode).toHaveAttribute('aria-pressed', 'false');
       await expect(mode).toHaveAttribute('aria-keyshortcuts', 'c');
@@ -591,14 +617,14 @@ for (const width of [1440, 390])
       // C above is a keyboard guard case. Capture the ordinary pointer activation separately.
       await expect(mode).toBeFocused();
       expect(await mode.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
-      // Use the preceding hint as a test-only starting point for native Tab navigation.
+      // Use the hint after the button as a test-only starting point for native Shift+Tab navigation.
       const hint = page.getByText(text.selectionModeHint, { exact: true });
       await hint.evaluate((node: HTMLElement) => {
         node.tabIndex = -1;
         node.focus();
         node.removeAttribute('tabindex');
       });
-      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
       await expect(mode).toBeFocused();
       expect(await mode.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
       // Release this test's forced keyboard focus before exercising the body shortcut.
@@ -614,14 +640,18 @@ for (const width of [1440, 390])
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       expect(await mode.evaluate((node) => getComputedStyle(node).outlineStyle)).toBe('none');
       await expect(mode.locator('..').locator('.tmt-ui-icon-action-tooltip')).toBeHidden();
+      // A pressed mode is one of the rail's ink controls: sheet-coloured ink on a text fill (#7026).
       expect(
         await mode.evaluate((node) => {
           const probe = document.createElement('span');
-          probe.style.color = 'var(--tmt-ui-color-text-action)';
+          probe.style.color = 'var(--tmt-ui-surface-sheet)';
+          probe.style.backgroundColor = 'var(--tmt-ui-color-text)';
           node.append(probe);
-          const accent = getComputedStyle(probe).color;
+          const ink = getComputedStyle(probe);
+          const look = [ink.color, ink.backgroundColor];
           probe.remove();
-          return getComputedStyle(node).color === accent;
+          const style = getComputedStyle(node);
+          return style.color === look[0] && style.backgroundColor === look[1];
         }),
       ).toBe(true);
       await page.screenshot({ path: capturePath(`1923-on-${width}-${theme}.png`) });
@@ -630,21 +660,24 @@ for (const width of [1440, 390])
       await expect(frame.locator('[data-colab-selection-outline]')).toHaveCount(1);
       await page.screenshot({ path: capturePath(`1923-hover-${width}-${theme}.png`) });
       await frame.locator('#selected').click();
-      const input = page.locator('.annotation-popover').getByRole('combobox', { name: 'Message' });
+      const input = page
+        .getByRole('dialog', { name: 'Annotate selection' })
+        .getByRole('combobox', { name: 'Message' });
       await expect(input).toBeFocused();
       // The mode stays on while the comment is written (#6725).
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.locator('.annotation-popover .thread-state')).toHaveAttribute(
-        'title',
-        'Exact selected text',
-      );
+      await expect(
+        page.getByRole('dialog', { name: 'Annotate selection' }).locator('.thread-state'),
+      ).toHaveAttribute('title', 'Exact selected text');
       await expect(page.getByText(text.selectionModeHint, { exact: true })).toHaveCount(0);
       await input.fill('Retain this selection draft');
       // C in the composer is text, not the mode's shortcut.
       await input.press('c');
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       const modeBox = (await mode.boundingBox())!;
-      const windowBox = (await page.locator('.annotation-popover').boundingBox())!;
+      const windowBox = (await page
+        .getByRole('dialog', { name: 'Annotate selection' })
+        .boundingBox())!;
       const headerBox = (await page.locator('.tmt-ui-topbar:visible').boundingBox())!;
       expect(modeBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
       expect(
@@ -655,25 +688,21 @@ for (const width of [1440, 390])
       ).toBe(true);
       await page.screenshot({ path: capturePath(`1923-discussion-${width}-${theme}.png`) });
       const originalDraft = await input.textContent();
-      await page.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+      await page.getByRole('button', { name: 'Close annotation', exact: true }).click();
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       await frame.locator('#selected').click();
       await expect(input).toHaveText(originalDraft!);
       expect((await run(page, 'proof')).sends).toEqual([]);
-      await page.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+      await page.getByRole('button', { name: 'Close annotation', exact: true }).click();
+      // A phone's Comments sheet stays over the page until the reader closes it too (#7026).
+      if (width === 390) await commentsClose(page, 'discussion').click();
       // Still in the mode: the next click annotates without turning it on again.
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       if (width === 1440) {
         await (await pageAction(page, 'Source')).click();
         await expect(openPanel(page)).toHaveCount(1);
+        // The rail stays at the window's end, under the Source drawer; the mode stays on (#7026).
         await expect(mode).toHaveAttribute('aria-pressed', 'true');
-        await expect
-          .poll(async () => {
-            const controlBox = (await mode.boundingBox())!;
-            const panelBox = (await openPanel(page).boundingBox())!;
-            return controlBox.x + controlBox.width <= panelBox.x - 24;
-          })
-          .toBe(true);
         await page.screenshot({ path: capturePath(`1923-panel-${width}-${theme}.png`) });
         await page.getByRole('button', { name: 'Close Source', exact: true }).click();
       }
@@ -685,7 +714,7 @@ for (const width of [1440, 390])
       await expect(frame.locator('#empty')).toBeVisible();
       await frame.locator('#empty').click();
       await expect(frame.getByRole('status')).toHaveText('Select some text to comment');
-      await expect(page.locator('.annotation-popover')).toHaveCount(0);
+      await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
       await page.screenshot({ path: capturePath(`1923-textless-${width}-${theme}.png`) });
       expect((await run(page, 'proof')).sends).toEqual([]);
       await frame.locator('#selected').hover();
@@ -711,7 +740,7 @@ for (const selectionMode of [false, true])
     const second = frame.locator('#second');
     if (selectionMode)
       await page
-        .locator('.selection-mode')
+        .locator('.tmt-side-rail')
         .getByRole('button', { name: 'Selection mode', exact: true })
         .click();
     await first.evaluate((node) => {
@@ -748,7 +777,9 @@ for (const selectionMode of [false, true])
     }
     if (selectionMode)
       await expect(
-        page.locator('.annotation-popover').getByRole('combobox', { name: 'Message' }),
+        page
+          .getByRole('dialog', { name: 'Annotate selection' })
+          .getByRole('combobox', { name: 'Message' }),
       ).toBeFocused();
     else await expect(page.getByTestId('selection-ask')).toBeVisible();
     expect((await run(page, 'proof')).sends).toEqual([]);
@@ -760,7 +791,7 @@ for (const gesture of ['drag', 'completed selection C'] as const)
   }) => {
     await page.goto('/');
     await run(page, 'mount');
-    const mode = page.locator('.selection-mode').getByRole('button', {
+    const mode = page.locator('.tmt-side-rail').getByRole('button', {
       name: 'Selection mode',
       exact: true,
     });
@@ -773,7 +804,9 @@ for (const gesture of ['drag', 'completed selection C'] as const)
     await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 8 });
     await page.mouse.up();
     if (gesture === 'completed selection C') await page.keyboard.press('c');
-    const input = page.locator('.annotation-popover').getByRole('combobox', { name: 'Message' });
+    const input = page
+      .getByRole('dialog', { name: 'Annotate selection' })
+      .getByRole('combobox', { name: 'Message' });
     await expect(input).toBeFocused();
     // Opening a comment leaves the mode as it was (#6725): annotating block after block needs no
     // toggle each time.
@@ -781,19 +814,26 @@ for (const gesture of ['drag', 'completed selection C'] as const)
     await expect(mode).toHaveAttribute('aria-pressed', pressed);
     await expect(page.getByText(text.selectionModeHint, { exact: true })).toHaveCount(0);
     await input.press('Escape');
-    await expect(page.locator('.annotation-popover')).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
     await expect(mode).toHaveAttribute('aria-pressed', pressed);
     if (gesture === 'drag') {
-      // The mode still annotates the next click; a second Escape leaves it.
+      // The mode still annotates the next click, and that window stays. Escape then steps back one
+      // layer at a time: the window, the Comments it opened, then the mode.
       await target.click();
-      await expect(page.locator('.annotation-popover')).toHaveCount(1);
+      const window = page.getByRole('dialog', { name: 'Annotate selection' });
+      await expect(window).toHaveCount(1);
       await page.keyboard.press('Escape');
-      await expect(page.locator('.annotation-popover')).toHaveCount(0);
+      await expect(window).toHaveCount(0);
+      await expect(commentsRegion(page)).toBeVisible();
+      await expect(mode).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.press('Escape');
+      await expect(commentsRegion(page)).toHaveCount(0);
+      await expect(mode).toHaveAttribute('aria-pressed', 'true');
       await page.keyboard.press('Escape');
       await expect(mode).toHaveAttribute('aria-pressed', 'false');
     }
     await target.click();
-    await expect(page.locator('.annotation-popover')).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
     expect((await run(page, 'proof')).sends).toEqual([]);
   });
 
@@ -826,7 +866,9 @@ for (const [width, theme, headings] of [
     const stage = page.locator('.structured-page-stage');
     const first = stage.getByRole('button', { name: 'Open comment 1', exact: true });
     const low = stage.getByRole('button', { name: 'Open comment 2', exact: true });
-    const discussion = page.locator('[data-panel="comments"][data-floating-discussion]');
+    const discussion = page.locator(
+      '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="comments"])',
+    );
     await expect(first).toBeVisible();
     const strip = page.locator('.page-outline[data-strip] .page-outline-strip');
     if (collapsed) {
@@ -834,39 +876,29 @@ for (const [width, theme, headings] of [
       await expect(strip).toHaveCount(headings ? 1 : 0);
     }
     const before = (await stage.boundingBox())!;
-    const naturalMarker = (await low.boundingBox())!;
     await first.click();
     await expect(discussion.getByText('Comment on paragraph 0.', { exact: true })).toBeVisible();
     const card = (await discussion.boundingBox())!;
-    if (width === 2200 || width === 390) {
+    if (width === 390) {
+      // The phone's sheet lies over the page: the stage keeps its place and width.
       const after = (await stage.boundingBox())!;
-      if (width === 2200 && process.env.COLAB_CAPTURE_DIR) {
-        await page.screenshot({
-          path: capturePath('6999-discussion-open-2200.png'),
-          animations: 'disabled',
-        });
-        console.log(JSON.stringify({ before, after, card, naturalMarker }));
-      }
-      // Keep the centered stage's starting edge. On desktop reserve only the part of its
-      // marker lane that overlaps Discussion; the phone keeps its width and scroll clearance.
-      const overlap =
-        width === 2200 ? Math.max(0, naturalMarker.x + naturalMarker.width + 8 - card.x) : 0;
       expect(after.x).toBeCloseTo(before.x, 0);
-      expect(after.width).toBeCloseTo(before.width - overlap, 0);
+      expect(after.width).toBeCloseTo(before.width, 0);
     }
     if (collapsed) {
+      // From 1280px the panel pushes the page: the stage, its marker lane and the outline strip all
+      // end before the panel (#7026).
       const after = (await stage.boundingBox())!;
-      expect(after.x).toBe(before.x);
-      if (naturalMarker.x + naturalMarker.width + 8 <= card.x)
-        expect(after.width).toBe(before.width);
+      expect(after.x + after.width).toBeLessThanOrEqual(card.x + 0.5);
       if (headings) {
         const outlineStrip = (await strip.boundingBox())!;
-        expect(card.x + card.width).toBeLessThan(outlineStrip.x);
+        expect(outlineStrip.x + outlineStrip.width).toBeLessThanOrEqual(card.x + 0.5);
       }
     }
-    // On desktop the marker can stay vertically alongside the card. On the phone,
-    // a reader scrolls the last marker into the exposed part of the page.
-    const target = width === 390 ? Math.max(150, card.y - 36) : card.y + card.height / 2;
+    // On desktop the marker stays vertically alongside the card. A phone's Comments sheet covers all
+    // but the bar's strip of the page, so the reader closes it and scrolls the marker into view (#7026).
+    if (width === 390) await commentsClose(page, 'discussion').click();
+    const target = width === 390 ? 450 : card.y + card.height / 2;
     await low.evaluate((button, y) => {
       const box = button.getBoundingClientRect();
       window.scrollBy({ top: box.top + box.height / 2 - y, behavior: 'instant' });
@@ -882,7 +914,7 @@ for (const [width, theme, headings] of [
       const target = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
       return {
         marker: target === button,
-        target: target?.className,
+        target: target?.closest('button, a, [role], [class]')?.outerHTML.slice(0, 160),
         at: box.toJSON(),
         stage: button.closest('.structured-page-stage')?.getBoundingClientRect().toJSON(),
       };
@@ -1089,7 +1121,10 @@ for (const width of [1440, 1280])
     const box = (await title.boundingBox())!;
     const column = (await page.locator('.structured-page-stage').boundingBox())!;
     expect(box.x + box.width).toBe(column.x + column.width);
-    expect((await strip.boundingBox())!.x - (box.x + box.width)).toBeGreaterThanOrEqual(80);
+    // The strip keeps its 40px outline gap plus the column's slack: beside the 56px rail (#7026) the
+    // main area is the window less 56px, and the slack is half of what 120 + 120 + 960 leaves of it.
+    const slack = (width - 56 - 120 - 120 - 960) / 2;
+    expect((await strip.boundingBox())!.x - (box.x + box.width)).toBeCloseTo(40 + slack, 0);
   });
 
 for (const width of [390, 900])
@@ -1379,8 +1414,9 @@ for (const width of [1440, 390])
     expect(await share(2)).toBe('0%');
     await expect(bars.nth(2).locator('.page-outline-ask')).toHaveText('?');
     await expect(bars.nth(0).locator('.page-outline-ask')).toHaveCount(0);
+    // The strip ends near the page's end, which the page tools' 56px rail now holds (#7026).
     const stripBox = (await strip.boundingBox())!;
-    expect(stripBox.x + stripBox.width).toBeGreaterThan(width - 60);
+    expect(stripBox.x + stripBox.width).toBeGreaterThan(width - 56 - 60);
     // The page reads in a centred column, and the title starts where its text does.
     const stage = (await page.locator('.structured-page-stage').boundingBox())!;
     expect(stage.width).toBe(960);
@@ -1558,7 +1594,8 @@ test('a collapsed HTML page uses the outline strip when the right gutter fits', 
         document.documentElement.dataset.fixtureResizeObserverLoop = event.message;
     });
   });
-  await page.setViewportSize({ width: 1360, height: 900 });
+  // A 1360px main area: the window less the page tools' 56px rail (#7026).
+  await page.setViewportSize({ width: 1360 + 56, height: 900 });
   await page.goto('/');
   // As above: the pointer over the page, never resting on the rail's edge zone.
   await page.mouse.move(720, 450);
@@ -1569,14 +1606,14 @@ test('a collapsed HTML page uses the outline strip when the right gutter fits', 
   const first = page
     .frameLocator('#ask-page-fixture iframe')
     .getByRole('heading', { name: 'First', exact: true });
-  // At 1360px less than 40px is left beside the intact HTML reading column (its 1280px and the
-  // 28px marker lane); the menu floats and reserves nothing (#7026).
+  // In a 1360px main area less than 40px is left beside the intact HTML reading column (its 1280px
+  // and the 28px marker lane); the menu floats and reserves nothing (#7026).
   await expect(outline.locator('.page-outline-toggle')).toBeVisible();
   await expect(outline.locator('.page-outline-toggle')).toHaveAttribute('aria-expanded', 'false');
   await expect(outline).not.toHaveAttribute('data-strip');
   await expect.poll(async () => (await first.boundingBox())?.width).toBe(1280);
 
-  // From 1388px the gutter fits the strip, so the HTML frame uses the right-side strip at 1440.
+  // A 1384px main area (1440 less the rail) fits the 36px strip beside the column and its markers.
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(outline).toHaveAttribute('data-strip', '');
   const strip = outline.getByRole('button', { name: 'Outline', exact: true });
@@ -1586,11 +1623,12 @@ test('a collapsed HTML page uses the outline strip when the right gutter fits', 
   await expect(strip.locator('.page-outline-bar[data-plain]')).toHaveCount(3);
   const stripBox = (await strip.boundingBox())!;
   const frame = (await page.locator('#ask-page-fixture iframe').boundingBox())!;
-  // It sits in the gutter, before the frame's 28px comment marker lane.
-  expect(stripBox.x + stripBox.width).toBeLessThanOrEqual(frame.x + frame.width - 28);
-  // The page's column (its first heading spans it) ends before the strip begins.
+  // It ends with the frame, over the marker lane a framed page leaves empty (#7064).
+  expect(stripBox.x + stripBox.width).toBeCloseTo(frame.x + frame.width, 0);
+  // The page's column (its first heading spans it) and the 24px markers 4px after it end before the
+  // strip begins, so a marker is never under its bars (#7064).
   const content = (await first.boundingBox())!;
-  expect(content.x + content.width).toBeLessThan(stripBox.x);
+  expect(content.x + content.width + 4 + 24).toBeLessThanOrEqual(stripBox.x);
   await strip.hover();
   await outline.getByRole('button', { name: 'Third', exact: true }).click();
   await expect(outline.locator('.page-outline-float')).toBeHidden();
@@ -1613,13 +1651,14 @@ test('HTML outline uses the strip beside a column page and takes no width from a
   await expect(outline).toHaveAttribute('data-strip', '');
   await expect(outline.locator('.page-outline-toggle')).toHaveCount(0);
   // A full page has no gutter: the outline is its toggle, closed, and takes no width, so the frame
-  // fills the main area, which is the whole window: the menu floats and reserves nothing (#7026).
+  // fills the main area, which is the window less the page tools' 56px rail: the menu floats and
+  // reserves nothing (#7026).
   await run(page, 'setLayout', { layout: 'full' });
   await expect(outline).not.toHaveAttribute('data-strip');
   await expect(outline.locator('.page-outline-toggle')).toHaveAttribute('aria-expanded', 'false');
   const main = page.locator('.tmt-ui-shell-main');
-  await expect.poll(async () => (await frame.boundingBox())!.width).toBe(2200);
-  expect((await main.boundingBox())!.width).toBe(2200);
+  await expect.poll(async () => (await frame.boundingBox())!.width).toBe(2200 - 56);
+  expect((await main.boundingBox())!.width).toBe(2200 - 56);
 });
 
 test('a structured block opens the normal annotation and sends its quoted comment', async ({
@@ -1632,7 +1671,7 @@ test('a structured block opens the normal annotation and sends its quoted commen
   await expect(block).toBeVisible();
   await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
   await block.click();
-  const annotation = page.locator('.annotation-popover');
+  const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
   const input = annotation.getByRole('combobox', { name: 'Message' });
   await expect(input).toBeFocused();
   await expect(annotation.locator('.thread-state')).toHaveAttribute('title', 'Exact selected text');
@@ -1646,7 +1685,7 @@ test('a structured block opens the normal annotation and sends its quoted commen
     block: id(98),
     quote: { exact: 'Exact selected text', prefix: '', suffix: '' },
   });
-  await annotation.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+  await annotation.getByRole('button', { name: 'Close thread', exact: true }).click();
   const marker = page.getByRole('button', { name: 'Open comment 1' });
   await expect(marker).toBeInViewport();
   const markerBox = (await marker.boundingBox())!;
@@ -1666,7 +1705,7 @@ test('a structured text selection can ask an agent with the selected quote', asy
   await page.mouse.down();
   await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2, { steps: 8 });
   await page.mouse.up();
-  const annotation = page.locator('.annotation-popover');
+  const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
   const input = annotation.getByRole('combobox', { name: 'Message' });
   await expect(input).toBeFocused();
   await input.fill('@');
@@ -1694,7 +1733,7 @@ for (const kind of ['duplicate', 'image', 'mockup'] as const)
     await expect(chosen).toBeVisible();
     await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
     await chosen.click({ position: { x: 4, y: 4 } });
-    const annotation = page.locator('.annotation-popover');
+    const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
     await annotation.getByRole('combobox', { name: 'Message' }).fill('Review this block');
     await annotation.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
     await expect.poll(async () => (await run(page, 'discussionProof'))?.length).toBe(1);
@@ -1702,7 +1741,7 @@ for (const kind of ['duplicate', 'image', 'mockup'] as const)
     expect(thread.anchor.block).toBe(id(99));
     if (kind === 'duplicate') expect(thread.anchor.quote.exact).toBe('Exact selected text');
     else expect(thread.anchor.quote).toBeUndefined();
-    await annotation.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+    await annotation.getByRole('button', { name: 'Close thread', exact: true }).click();
     await expect(chosen.getByRole('button', { name: 'Open comment 1' })).toBeVisible();
     const marker = (await chosen.getByRole('button', { name: 'Open comment 1' }).boundingBox())!;
     expect(marker.x + marker.width).toBeLessThanOrEqual(1440 - 8);
@@ -1750,12 +1789,14 @@ test('selection uses admitted comment authority without Ask; a read-only page ha
   await page.goto('/');
   await run(page, 'mount', { commentOnly: true });
   const mode = page
-    .locator('.selection-mode')
+    .locator('.tmt-side-rail')
     .getByRole('button', { name: 'Selection mode', exact: true });
   await expect(mode).toHaveAttribute('aria-pressed', 'false');
   await mode.click();
   await page.frameLocator('#ask-page-fixture iframe').locator('#selected').click();
-  const input = page.locator('.annotation-popover').getByRole('combobox', { name: 'Message' });
+  const input = page
+    .getByRole('dialog', { name: 'Annotate selection' })
+    .getByRole('combobox', { name: 'Message' });
   await expect(input).toBeFocused();
   await input.fill('A comment without Ask authority');
   expect((await run(page, 'proof')).sends).toEqual([]);
@@ -1771,7 +1812,7 @@ test('selection uses admitted comment authority without Ask; a read-only page ha
   await readonly.click();
   await page.keyboard.press('c');
   await expect(mode).toHaveCount(0);
-  await expect(page.locator('.annotation-popover')).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
   expect((await run(page, 'proof')).sends).toEqual([]);
 });
 
@@ -1796,14 +1837,18 @@ for (const width of [1440, 390])
       await expect(frame.locator('[data-colab-thread]')).toHaveCount(1);
       const before = await run(page, 'discussionProof');
       const proof = await run(page, 'proof');
-      const rect = await frame.locator('#selected').evaluate((node) => {
-        const range = node.ownerDocument.createRange();
-        range.selectNodeContents(node);
-        const box = range.getBoundingClientRect();
-        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-      });
-      const iframe = (await page.locator('#ask-page-fixture iframe').boundingBox())!;
-      const point = { x: iframe.x + rect.x, y: iframe.y + rect.y };
+      // The passage's centre in the window; opening its Discussion may scroll the page to it.
+      const passage = async () => {
+        const rect = await frame.locator('#selected').evaluate((node) => {
+          const range = node.ownerDocument.createRange();
+          range.selectNodeContents(node);
+          const box = range.getBoundingClientRect();
+          return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        });
+        const iframe = (await page.locator('#ask-page-fixture iframe').boundingBox())!;
+        return { x: iframe.x + rect.x, y: iframe.y + rect.y };
+      };
+      const point = await passage();
       await page.mouse.move(point.x, point.y);
       await expect(frame.locator('[data-colab-selection-outline]')).toHaveCount(1);
       await page.screenshot({ path: capturePath(`2586-hover-${width}-${theme}.png`) });
@@ -1820,10 +1865,11 @@ for (const width of [1440, 390])
       await commentsClose(page, 'discussion').click();
       await expect(openPanel(page)).toHaveCount(0);
       const mode = page
-        .locator('.selection-mode')
+        .locator('.tmt-side-rail')
         .getByRole('button', { name: 'Selection mode', exact: true });
       await mode.click();
-      await page.mouse.click(point.x, point.y);
+      const again = await passage();
+      await page.mouse.click(again.x, again.y);
       await expect(input).toHaveText('Keep this discussion draft');
       await expect(
         window.getByText('Existing anchored discussion', { exact: true }).first(),
@@ -1958,7 +2004,7 @@ for (const [width, height, theme] of [
     // A sheet over a short viewport leaves no room above it, and the group then hides (its state
     // stays in the DOM): the control is read through that, and pressed while the page shows it.
     const mode = page
-      .locator('.selection-mode')
+      .locator('.tmt-side-rail')
       .getByRole('button', { name: 'Selection mode', exact: true, includeHidden: true });
     await mode.click();
     await expect(mode).toHaveAccessibleName(text.selectionMode);
@@ -2040,7 +2086,9 @@ for (const width of [1440, 390]) {
     await input.press('Escape');
     await expect(page.getByRole('option')).toHaveCount(0);
     await expect(chat).toBeVisible();
-    const close = page.getByRole('button', { name: 'Close Chat', exact: true });
+    const close = page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true });
     await close.focus();
     for (const key of ['Shift+Escape', 'Alt+Escape', 'Control+Escape', 'Meta+Escape'])
       await page.keyboard.press(key);
@@ -2058,7 +2106,10 @@ for (const width of [1440, 390]) {
     await expect(
       chat.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
     ).toBeDisabled();
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).focus();
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .focus();
     // #5870: Escape closes Chat during the send, which keeps running in its hidden composer.
     await page.keyboard.press('Escape');
     await expect(chat).toBeHidden();
@@ -2146,7 +2197,9 @@ for (const [width, theme] of [
     await input.press('Escape');
     await input.fill('Retained Chat draft');
     await input.evaluate((node) => node.setAttribute('data-editor-lifetime', 'retained'));
-    const close = page.getByRole('button', { name: 'Close Chat', exact: true });
+    const close = page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true });
     await close.focus();
     await page.keyboard.press('Shift+@');
     await expect(input).toBeFocused();
@@ -2174,17 +2227,25 @@ for (const [width, theme] of [
     });
     await page.getByTestId('selection-ask').click();
     const thread = page.getByRole('dialog', { name: 'Annotate selection' });
-    const collapse = thread.getByRole('button', { name: 'Collapse thread', exact: true });
-    await expect(collapse.locator('svg')).toHaveClass(/lucide-chevron-up/);
-    await expect(collapse).toHaveAttribute('aria-keyshortcuts', 'Escape');
-    await collapse.focus();
+    // The new thread's window in Comments closes with an X named for it (#7026, m3).
+    const dismiss = thread.getByRole('button', { name: 'Close annotation', exact: true });
+    await expect(dismiss.locator('svg')).toHaveClass(/lucide-x/);
+    await dismiss.focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
-    await expect(collapse).toBeFocused();
-    await expect(thread.getByText('Collapse · Esc', { exact: true })).toBeVisible();
+    await expect(dismiss).toBeFocused();
+    await expect(thread.locator('.tmt-ui-icon-action-tooltip:popover-open')).toHaveText(
+      'Close annotation',
+    );
     await page.screenshot({ path: capturePath(`2722-thread-${width}-${theme}.png`) });
     await page.keyboard.press('Shift+@');
     await expect(input).toBeFocused();
+    // The window is Comments' and stays there, mounted, while Chat shows (#7026, m3).
+    await expect(thread).toBeHidden();
+    await page
+      .locator('.tmt-side-panel:not([hidden])')
+      .getByRole('tab', { name: /^Comments/ })
+      .click();
     await expect(thread).toBeVisible();
     expect((await run(page, 'proof')).sends).toEqual([]);
   });
@@ -2196,39 +2257,25 @@ for (const [width, theme] of [
     const frame = page.locator('#ask-page-fixture iframe');
     await expect(frame).toBeVisible();
     const before = await frame.boundingBox();
+    // Chat and Comments are the side panel's tabs now: side-rail.spec.ts holds their geometry.
     for (const [action, panel] of [
-      ['Chat', 'chat'],
       ['Source', 'source'],
       ['Agents', 'agents'],
       ['Files', 'files'],
       ['Export page', 'export'],
     ]) {
-      // Comments is a non-modal panel now: layout.spec.ts holds its geometry by mode.
       await (await pageAction(page, action!)).click();
-      const drawer = page.locator(
-        panel === 'chat'
-          ? '.tmt-ui-panel[data-panel=chat]:visible'
-          : `.tmt-ui-drawer[data-panel=${panel}][open]`,
-      );
+      const drawer = page.locator(`.tmt-ui-drawer[data-panel=${panel}][open]`);
       await expect(drawer).toBeVisible();
       const box = (await drawer.boundingBox())!;
-      if (panel === 'chat') {
-        const dock = (await page.locator('.page-floating-actions:visible').boundingBox())!;
-        expect(box.width).toBe(width === 390 ? width - 24 : 360);
-        await expectAvailableDockWindow(page, drawer);
-        expect(Math.abs(dock.y - box.y - box.height - 16)).toBeLessThanOrEqual(1);
-      } else {
-        const gap = width <= 480 ? 4 : 8;
-        expect(box.x + box.width).toBe(width - gap);
-        expect(box.y).toBe(headerHeight(width) + gap);
-        expect(box.y + box.height).toBe(900 - gap);
-      }
+      const gap = width <= 480 ? 4 : 8;
+      expect(box.x + box.width).toBe(width - gap);
+      expect(box.y).toBe(headerHeight(width) + gap);
+      expect(box.y + box.height).toBe(900 - gap);
       await expect(drawer).toHaveCSS('border-right-width', '1px');
       expect((await frame.boundingBox())?.width).toBe(before?.width);
       await page.screenshot({ path: capturePath(`2722-gutter-${panel}-${width}-${theme}.png`) });
-      await drawer
-        .getByRole('button', { name: panel === 'chat' ? 'Close Chat' : /^Close / })
-        .click();
+      await drawer.getByRole('button', { name: /^Close / }).click();
       await expect(drawer).toBeHidden();
     }
   });
@@ -2244,7 +2291,11 @@ for (const closeEarly of [false, true]) {
     const input = chat.getByRole('combobox', { name: 'Message' });
     await expect(chat).toBeVisible();
     await expect(input).toHaveText('');
-    if (closeEarly) await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    if (closeEarly)
+      await page
+        .locator('.tmt-side-panel')
+        .getByRole('button', { name: 'Close (Esc)', exact: true })
+        .click();
     await run(page, 'finishDraftRead');
     if (closeEarly) {
       await expect(chat).toBeHidden();
@@ -2287,17 +2338,15 @@ test('on a phone the annotation window leaves its quote in view (#6731)', async 
   await expect(target).toBeVisible();
   await page.getByRole('button', { name: 'Selection mode', exact: true }).click();
   await target.click();
-  const popover = page.locator('.annotation-popover');
+  const popover = page.getByRole('dialog', { name: 'Annotate selection' });
   await expect(popover.getByRole('combobox', { name: 'Message' })).toBeFocused();
-  // The window opens over the page's lower part; the page moves the quote just above it.
-  await expect
-    .poll(async () => {
-      const quote = (await target.boundingBox())!;
-      const window = (await popover.boundingBox())!;
-      return quote.y + quote.height <= window.y;
-    })
-    .toBe(true);
-  expect((await target.boundingBox())!.y).toBeGreaterThan(0);
+  // The window opens in the Comments sheet over the page, and quotes the passage at its top, in
+  // view above its field (#7026, m3).
+  const quote = popover.locator('.annotation-quote');
+  await expect(quote).toHaveText('Exact selected text');
+  await expect(quote).toBeInViewport({ ratio: 1 });
+  const field = (await popover.getByRole('combobox', { name: 'Message' }).boundingBox())!;
+  expect((await quote.boundingBox())!.y).toBeLessThan(field.y);
 });
 
 for (const ending of [

@@ -118,13 +118,29 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect(input).toHaveText(`@${agent.name} `, { useInnerText: true });
     await expect(panel.locator('.annotation-compose details')).toHaveCount(0);
     await expect(
-      first.locator('.tmt-ui-panel[data-panel=chat]:not([hidden]) .tmt-ui-drawer-caption'),
+      first.locator(
+        '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]) .tmt-side-panel-caption',
+      ),
     ).toHaveText('○ Everyone with access');
     await expect(panel.getByRole('button', { name: 'Delete thread', exact: true })).toHaveCount(0);
-    expect(await first.locator('iframe').boundingBox()).toEqual(before);
+    // From 1280px the panel pushes the page (#7026): the frame keeps its place and loses the
+    // panel's width.
+    const panelWidth = await first.evaluate((): number =>
+      parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue('--tmt-ui-side-panel-width'),
+      ),
+    );
+    expect(panelWidth).toBe(384);
+    expect(await first.locator('iframe').boundingBox()).toEqual({
+      ...before!,
+      width: before!.width - panelWidth,
+    });
     const opening = '<script>private Chat turn</script> Explain this page.';
     await input.fill(opening);
-    await first.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await first
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
     await openChat(first);
     await expect(input).toHaveText(opening, { useInnerText: true });
     expect(agent.received()).toHaveLength(0);
@@ -156,7 +172,11 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect(askEntry(first, sent.operationId).getByTestId('ask-reply')).toHaveText(reply);
     const exchange = askEntry(first, sent.operationId);
     const userTurn = exchange.locator('.conversation-turn[data-turn-role=user]');
-    await expect(userTurn.locator('header')).toContainText('You · just now');
+    // The viewer's own bubble names them and its time for assistive technology only; its side
+    // already says who wrote it (#7026).
+    await expect(userTurn.locator('.tmt-chat-bubble > .tmt-ui-visually-hidden')).toHaveText(
+      'You · just now',
+    );
     await expect(exchange.getByTestId('ask-state')).toHaveCount(0);
     await expect(exchange).toHaveAttribute('data-ledger-state', 'accepted');
     // One quiet menu holds Delete for one's own message; no disclosure of the sent bytes exists.
@@ -168,7 +188,9 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect(userTurn.locator('details')).toHaveCount(0);
     await expect(panel).not.toContainText('Show exactly what');
     await expect(exchange.locator('.conversation-turn[data-turn-role=agent]')).toHaveCount(1);
-    await expect(exchange.getByTestId('ask-reply-attribution')).toContainText(agent.name);
+    await expect(exchange.locator('[data-turn-role="agent"] .tmt-chat-bubble-meta')).toContainText(
+      agent.name,
+    );
     await expect(exchange.locator('.conversation-turn[data-turn-role=agent] details')).toHaveCount(
       0,
     );
@@ -227,7 +249,9 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect
       .poll(() =>
         first
-          .locator('.tmt-ui-panel[data-panel=chat]:not([hidden])')
+          .locator(
+            '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+          )
           .evaluate((node) => node.matches(':modal')),
       )
       .toBe(false);
@@ -335,7 +359,10 @@ test('one trusted Tidy checklists click sends the fixed Chat message to the page
     const input = panel.getByRole('combobox', { name: 'Message' });
     const draft = 'A different unsent draft.';
     await input.fill(draft);
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
 
     const tidy = page.getByRole('button', {
       name: '整理待辦',
@@ -351,7 +378,9 @@ test('one trusted Tidy checklists click sends the fixed Chat message to the page
       '請照 Colab 原則整理這頁的 checklist：每個章節（標題）底下放它自己的待辦，不要散在別處；要問我的事用問答元件放在那個章節裡。保留每項待辦的文字、勾選、負責人和期限。';
     const captureDirectory = process.env.COLAB_6996_CAPTURE_DIR;
     await tidy.hover();
-    const help = page.locator('.page-tidy-action .tmt-ui-icon-action-tooltip-label');
+    const help = page.locator(
+      '.tmt-side-rail-item[data-id="tidy"] .tmt-ui-icon-action-tooltip-label',
+    );
     await expect(help).toBeVisible();
     await expect(help).toHaveText('整理待辦\n請這頁的 agent 照原則整理 checklist', {
       useInnerText: true,
@@ -447,12 +476,15 @@ ${foreign}`;
     cli(['block', 'restore', created.pageId, target]);
     await expect(chip).toHaveAttribute('data-state', 'live');
     await expect(chip).toHaveText('↳ Jump to Release criteria');
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
 
     const paragraph = page.locator(`[data-block-id="${annotated}"]`);
     await paragraph.hover();
     await paragraph.getByRole('button', { name: 'Comment on block', exact: true }).click();
-    const popover = page.locator('.annotation-popover');
+    const popover = page.getByRole('dialog', { name: 'Annotate selection' });
     const input = await annotationInput(popover, agent.name);
     await input.fill(`@${agent.name} Which block has the criteria?`);
     await popover.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();

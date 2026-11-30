@@ -36,7 +36,7 @@ export function listedThreads(
     );
 }
 
-/** The dock opens the first unhandled thread, preferring one that needs the reader. */
+/** The rail's Comments opens the first unhandled thread, preferring one that needs the reader. */
 export function firstThread(
   threads: readonly ThreadView[],
   presentations?: readonly ThreadPresentation[],

@@ -1,4 +1,5 @@
 import { chatDoc } from './catalog-chat.js';
+import { sideRailDoc } from './catalog-side-rail.js';
 import { blockComponents } from './catalog-blocks.js';
 import { blockComponents as partBComponents } from './blocks-catalog.js';
 import { moreComponents, moreVariants } from './catalog-more.js';
@@ -592,6 +593,7 @@ export const components: ComponentDoc[] = [
   })),
   ...moreComponents,
   chatDoc,
+  sideRailDoc,
   ...blockComponents,
   ...partBComponents,
 ];

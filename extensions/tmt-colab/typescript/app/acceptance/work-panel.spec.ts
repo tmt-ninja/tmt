@@ -131,7 +131,7 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     };
     await assertCompactProgress('1/2', '50');
 
-    // The strip needs a 40px gutter outside the author column and marker lane.
+    // The strip needs room beside the author column for its markers and its own 36px (#7064).
     await page.setViewportSize({ width: 1920, height: 900 });
     const progress = outline.locator('.page-outline-strip');
     const total = progress.locator('.page-outline-strip-total');

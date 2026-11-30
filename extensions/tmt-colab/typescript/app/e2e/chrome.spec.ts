@@ -327,11 +327,7 @@ for (const width of [1440, 390, 320])
           }
           for (const icon of await page.locator('svg.lucide:visible').all()) {
             const round = await icon.evaluate((node) =>
-              Boolean(
-                node.closest(
-                  '.selection-mode, .tmt-ui-panel[data-panel=comments] .tmt-ui-drawer-header',
-                ),
-              ),
+              Boolean(node.closest('.discussion-caption-actions')),
             );
             await expect(icon).toHaveCSS('stroke-linecap', round ? 'round' : 'square');
             await expect(icon).toHaveCSS('stroke-linejoin', round ? 'round' : 'miter');
@@ -475,7 +471,7 @@ for (const width of [1440, 390, 320])
       await expect(heading).toBeVisible();
       expect(await fittingCharacters(heading)).toBeGreaterThanOrEqual(width === 390 ? 12 : 1);
       const actions = bar.getByRole('navigation', { name: 'Page actions' });
-      // Comments and Chat are the dock's; the header holds More alone.
+      // Comments and Chat are on the side rail; the header holds More alone.
       await expect(actions.getByRole('button')).toHaveCount(1);
       for (const button of await actions.getByRole('button').all()) {
         await expect(button).toBeInViewport();
@@ -525,7 +521,7 @@ for (const width of [1440, 390, 320])
       });
       const bar = page.locator('#chrome-fixture .tmt-ui-topbar');
       await expect(bar).toBeVisible();
-      for (const className of ['selection-control', 'annotation-popover', 'update-notice']) {
+      for (const className of ['selection-control', 'update-notice']) {
         const painted = await page.evaluate((className) => {
           const bar = document.querySelector('#chrome-fixture .tmt-ui-topbar')!;
           const box = bar.getBoundingClientRect();

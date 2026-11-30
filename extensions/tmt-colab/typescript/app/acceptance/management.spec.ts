@@ -41,7 +41,10 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
     const page = await openPage(door, device, first);
     await composeChat(page, recipient, 'Do not send this draft');
     // Narrow page actions must open outside the header menu and return focus there.
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'More', exact: true }).click();
     let dialog = await manage(page);
@@ -441,7 +444,10 @@ test('archive commit reopens paired tabs read-only while retaining unsent Chat d
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       await page.screenshot({ path: info.outputPath(`archived-draft-${width}-${theme}.png`) });
     }
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
     for (const [width, theme] of [
       [1440, 'light'],
       [390, 'dark'],

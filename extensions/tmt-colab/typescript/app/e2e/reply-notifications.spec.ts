@@ -25,7 +25,8 @@ async function open(page: Page, name: string) {
   await (await pageAction(page.locator('#ask-page-fixture'), name)).click();
 }
 async function close(page: Page, name: string) {
-  if (name === 'Comments') await commentsClose(page, 'discussion').click();
+  // Chat and Comments are tabs of one side panel with one Close (#7026).
+  if (name === 'Chat' || name === 'Comments') await commentsClose(page, 'discussion').click();
   else await page.getByRole('button', { name: `Close ${name}`, exact: true }).click();
 }
 async function revealVisible(history: Locator, record: Locator) {
@@ -62,7 +63,7 @@ test('own replies notify once; foreign conversations and re-delivery do not noti
   expect(proof.sends).toEqual([]);
 });
 
-test('Chat activation opens its existing Drawer and reveals the exact reply rather than the latest turn', async ({
+test('Chat activation opens Chat and reveals the exact reply rather than the latest turn', async ({
   page,
 }) => {
   await mount(page);
@@ -129,7 +130,7 @@ for (const destination of ['Chat', 'Thread'] as const) {
       await mount(page);
       await run(page, 'secondThread');
       const discussion = page
-        .locator('.page-floating-actions')
+        .locator('.tmt-side-rail')
         .getByRole('button', { name: /^Comments \(/, includeHidden: true });
       await expect(discussion).toHaveAccessibleName('Comments (2)');
       await run(page, 'agentResolves');
@@ -186,10 +187,7 @@ for (const destination of ['Chat', 'Thread'] as const) {
       expect(proof.sends).toEqual([]);
       expect(proof.actions).toEqual([]);
       expect(await run(page, 'discussionProof')).toHaveLength(3);
-      if (destination === 'Chat') await close(page, 'Chat');
-      else if ((await surface.getAttribute('data-layout')) === 'anchored') {
-        await surface.getByRole('button', { name: 'Collapse thread', exact: true }).click();
-      } else await close(page, 'Comments');
+      await close(page, destination === 'Chat' ? 'Chat' : 'Comments');
       await run(page, 'repeat');
       await expect(cards(page)).toHaveCount(0);
       await expect(discussion).toHaveAccessibleName(
@@ -260,7 +258,7 @@ test('Chat New messages attention clears at the history end without changing the
   const attention = chat.getByRole('button', { name: 'New messages', exact: true });
   await expect(attention).toBeVisible();
   await expect(live(page)).toHaveText('');
-  await expect(page.locator('.dock-count').first()).toHaveText('1');
+  await expect(page.locator('.tmt-side-rail-count').first()).toHaveText('1');
   await run(page, 'repeat');
   await expect(attention).toBeVisible();
   await expect.poll(() => history.evaluate((node) => node.scrollTop)).toBe(100);
@@ -273,7 +271,7 @@ test('Chat New messages attention clears at the history end without changing the
   await expect(chat.getByTestId('ask-reply')).toHaveText(
     'Retained reply beyond the reading position',
   );
-  await expect(page.locator('.dock-count').first()).toHaveText('1');
+  await expect(page.locator('.tmt-side-rail-count').first()).toHaveText('1');
   expect(await run(page, 'seenProof')).toBe(0);
   expect((await run(page, 'proof')).sends).toEqual([]);
 });
@@ -301,9 +299,7 @@ test('Menu and Manage suspension recheck withdrawn records before display and an
   await expect(live(page)).not.toContainText('Withdrawn');
 });
 
-test('a nested attachment modal cannot resume while its Chat Drawer remains open', async ({
-  page,
-}) => {
+test('a nested attachment modal cannot resume while Chat remains open', async ({ page }) => {
   await mount(page);
   await open(page, 'Chat');
   const chat = page.getByTestId('chat-panel');
@@ -447,7 +443,7 @@ for (const width of [1440, 390]) {
       await run(page, 'secondThread');
       await run(page, 'agentResolves');
       const discussion = page
-        .locator('.page-floating-actions')
+        .locator('.tmt-side-rail')
         .getByRole('button', { name: /^Comments \(/, includeHidden: true });
       await expect(discussion).toHaveAccessibleName('Comments (1) · New');
       await page.clock.pauseAt(await page.evaluate(() => new Date(Date.now() + 100)));
@@ -506,7 +502,7 @@ for (const [width, theme] of [
     await expect(cards(page)).toHaveCount(3);
     await expect(page.locator('.tmt-ui-notification-waiting')).toHaveText('2 more waiting');
     await expect(page.locator('.reply-announcement')).toHaveCount(0);
-    const count = await page.locator('.dock-count').first().textContent();
+    const count = await page.locator('.tmt-side-rail-count').first().textContent();
     await page.screenshot({ path: capturePath(`replies-queue-${width}-${theme}.png`) });
     await cards(page)
       .filter({ has: page.getByRole('button', { name: 'Open Thread', exact: true }) })
@@ -515,7 +511,7 @@ for (const [width, theme] of [
     await expect(page.getByTestId('comment-thread')).toBeVisible();
     await expect(page.locator('.tmt-ui-notifications')).not.toBeVisible();
     await expect(live(page)).toHaveText('');
-    await expect(page.locator('.dock-count').first()).toHaveText(count!);
+    await expect(page.locator('.tmt-side-rail-count').first()).toHaveText(count!);
     await page.screenshot({ path: capturePath(`replies-thread-${width}-${theme}.png`) });
     await run(page, 'arrive', { destination: 'Chat', body: 'Held while reading the thread' });
     await expect(page.locator('.tmt-ui-notifications')).not.toBeVisible();

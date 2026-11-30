@@ -118,7 +118,9 @@ async function readSendReceive(s: OpenOwner, label: string) {
   const reply = `ask-reply:${createHash('sha256').update(message).digest('hex').slice(0, 16)}`;
   const entry = askEntry(s.page, ask.operationId);
   await expect(entry.getByTestId('ask-reply')).toHaveText(reply, { timeout: 60_000 });
-  await expect(entry.getByTestId('ask-reply-attribution')).toContainText(s.agent.name);
+  await expect(entry.locator('[data-turn-role="agent"] .tmt-chat-bubble-meta')).toContainText(
+    s.agent.name,
+  );
   expect(s.agent.received()).toHaveLength(receivedBefore + 1);
   expect(new Set(s.agent.received().map((row) => row.requestId)).size).toBe(receivedBefore + 1);
   expect(dispatches()).toHaveLength(dispatchesBefore + 1);
@@ -449,10 +451,9 @@ test('connection soak: explicit revoke ends access and cannot dispatch a retaine
     await input.fill('@soak-agent Do not dispatch after revoke.');
     const before = world.coreCalls().filter((call) => call.operation === 'dispatch.create').length;
     revokeMachine(world, s.browser.name);
-    await expect(s.page.locator('.tmt-ui-panel[data-panel=chat]')).toContainText(
-      text.failurePairingRemoved,
-      { timeout: 90_000 },
-    );
+    await expect(
+      s.page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]'),
+    ).toContainText(text.failurePairingRemoved, { timeout: 90_000 });
     await expect(
       panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
     ).toBeDisabled();

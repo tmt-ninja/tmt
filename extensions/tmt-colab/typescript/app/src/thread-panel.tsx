@@ -4,15 +4,7 @@ import { compactRelativeTime } from './display-time.js';
 import type { ComposerConnectionPresentation } from './router.js';
 import { AttachmentDropPanel } from './attachment-drop.js';
 import type { CreatorTarget } from './creator-default.js';
-import {
-  Check,
-  ChevronUp,
-  CircleCheck,
-  CircleDot,
-  MessagesSquare,
-  RotateCcw,
-  X,
-} from 'lucide-react';
+import { Check, CircleCheck, CircleDot, MessagesSquare, RotateCcw, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import {
   BrowserAction,
@@ -103,6 +95,15 @@ export function useMessageEcho(comments: readonly CommentView[], asks: readonly 
 
 export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: string }) {
   const marked = useBusyMark(!echo.failure);
+  // The mark has no words and follows the shared busy-mark delay. Chat's bubble has no byline for
+  // the viewer's own message, so there it stands on the status line under the bubble (#7026).
+  const chat = useContext(ConversationPresentation) === 'chat';
+  const mark = !echo.failure && !echo.recipients.length && (
+    <span className="comment-echo-mark" aria-hidden="true" data-shown={marked || undefined}>
+      {' '}
+      <BusyMark />
+    </span>
+  );
   return (
     <ConversationTurn
       role="user"
@@ -114,16 +115,7 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
       data-echo={echo.failure ? 'failed' : 'pending'}
       // The verified record's message actions take this slot; holding it keeps the row's height.
       actions={<span className="comment-echo-actions" aria-hidden="true" />}
-      meta={
-        !echo.failure &&
-        !echo.recipients.length && (
-          // The mark has no words and follows the shared busy-mark delay.
-          <span className="comment-echo-mark" aria-hidden="true" data-shown={marked || undefined}>
-            {' '}
-            <BusyMark />
-          </span>
-        )
-      }
+      meta={!chat && mark}
       status={
         echo.failure ? (
           // The row is the draft and the one place this failure is reported, on its status line:
@@ -173,6 +165,8 @@ export function MessageEchoTurn({ echo, writer }: { echo: MessageEcho; writer?: 
               </span>
             ))}
           </>
+        ) : chat && mark ? (
+          mark
         ) : undefined
       }
       delivery={!echo.failure && echo.recipients.length ? <div /> : undefined}
@@ -266,6 +260,7 @@ export function DiscussionComment({
       }
       at={Number(comment.at)}
       authorTitle={comment.ref.writer}
+      writer={comment.ref.writer}
       className={answerText !== undefined ? 'comment question-answer-record' : 'comment'}
       data-testid="comment-entry"
       data-message-id={comment.messageId}
@@ -475,7 +470,7 @@ export type ThreadWindowProps = {
   anchor?: ThreadAnchor;
   /** A new annotation of a whole block, from Selection mode, rather than of text selected in it. */
   wholeBlock?: boolean;
-  layout?: 'panel' | 'anchored' | 'discussion';
+  layout?: 'panel' | 'discussion';
   attached: boolean;
   anchorsChecked: boolean;
   selection: QuoteSelector | null;
@@ -597,7 +592,6 @@ export function ThreadWindow({
     setError(false);
     setNotNotified([]);
     setPendingResolved(resolved);
-    let closeAfter = false;
     void Promise.resolve()
       .then(() => onStatusChange(resolved))
       .then(
@@ -607,8 +601,6 @@ export function ThreadWindow({
           setNotNotified(names);
           // The record that follows replaces the display; nothing changed means nothing follows.
           if (!result.changed) setPendingResolved(undefined);
-          // Keep the window open while it still has something to tell the person.
-          closeAfter = result.changed && resolved && layout === 'anchored' && !names.length;
         },
         () => {
           setPendingResolved(undefined);
@@ -618,7 +610,6 @@ export function ThreadWindow({
       .finally(() => {
         setBusy(false);
         onBusy?.(false);
-        if (closeAfter) close();
       });
   };
   // The Discussion view's Resolve, or Reopen, stands in the panel's header; the window keeps its
@@ -738,9 +729,7 @@ export function ThreadWindow({
                       : text.threadReopening
                     : thread.resolved
                       ? text.threadReopen
-                      : layout === 'anchored'
-                        ? text.threadResolveAction
-                        : text.threadResolve
+                      : text.threadResolve
                 }
                 icon={thread.resolved ? <RotateCcw /> : <CircleCheck />}
                 onActivate={(event) => {
@@ -751,16 +740,8 @@ export function ThreadWindow({
             <BrowserIconAction
               type="button"
               variant="text"
-              label={
-                layout === 'anchored'
-                  ? text.threadCollapse
-                  : thread
-                    ? text.threadClose
-                    : text.annotationClose
-              }
-              tooltipLabel={layout === 'anchored' ? text.threadCollapseHelp : undefined}
-              ariaKeyShortcuts={layout === 'anchored' ? 'Escape' : undefined}
-              icon={layout === 'anchored' ? <ChevronUp /> : <X />}
+              label={thread ? text.threadClose : text.annotationClose}
+              icon={<X />}
               busy={busy}
               onActivate={(event) => {
                 if (event.isTrusted) close();
@@ -805,7 +786,8 @@ export function ThreadWindow({
                 )}
               </>
             )}
-            {layout === 'anchored' && anchor && quote && (
+            {/* A selection's window in Comments quotes what it is about (#7026, m3). */}
+            {layout === 'panel' && anchor && quote && (
               <blockquote className="annotation-quote" title={anchorText}>
                 <q>{anchorText}</q>
               </blockquote>
@@ -961,6 +943,7 @@ export function ThreadPanel({
   connectionPresentation,
   archived = false,
   active,
+  concealed = false,
   close,
   draft,
   onDraft,
@@ -986,6 +969,8 @@ export function ThreadPanel({
   connectionPresentation?: ComposerConnectionPresentation;
   archived?: boolean;
   active: string | null;
+  /** A selection's window leads Comments: the selected thread stays mounted under it, hidden. */
+  concealed?: boolean;
   close(): void;
   draft?(ref: DiscussionRef): ComposerEdit | undefined;
   onDraft?(ref: DiscussionRef, edit: ComposerEdit): void;
@@ -1017,6 +1002,7 @@ export function ThreadPanel({
         data-testid="comments-panel"
         data-view="discussion"
         data-thread-id={thread.threadId}
+        hidden={concealed}
       >
         {/* The reserved state line keeps the quote and composer still through Resolve. */}
         <div className="discussion-status">
@@ -1074,7 +1060,12 @@ export function ThreadPanel({
     );
   }
   return (
-    <aside className="comments-panel" aria-label={text.comments} data-testid="comments-panel">
+    <aside
+      className="comments-panel"
+      aria-label={text.comments}
+      data-testid="comments-panel"
+      hidden={concealed}
+    >
       {!hideHeader && <h2>{text.comments}</h2>}
       <div className="comments-empty" data-testid="comments-empty">
         {/* The check means caught up; a page with no thread yet shows the comments mark (#6731). */}

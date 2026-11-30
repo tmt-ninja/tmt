@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { servePageRuntime } from './page-runtime.js';
@@ -923,25 +923,17 @@ test('a click on a design-system example in selection mode quotes the whole exam
   // C in the page toggles selection mode, as on any Colab page.
   await designFrame(page).locator('h1').click();
   await page.keyboard.press('c');
+  // The rail and its panel stand beside the Design header, which ends where they start (#7026).
   const designHeader = page.locator('.tmt-ui-shell-bar');
-  await expect
-    .poll(async () => {
-      const [bar, actions] = await Promise.all([
-        designHeader.boundingBox(),
-        page.locator('.page-floating-actions').boundingBox(),
-      ]);
-      return !!bar && !!actions && actions.y >= bar.y + bar.height;
-    })
-    .toBe(true);
+  const beside = (other: Locator) => async () => {
+    const [bar, box] = await Promise.all([designHeader.boundingBox(), other.boundingBox()]);
+    return !!bar && !!box && box.x >= bar.x + bar.width - 0.5;
+  };
+  await expect.poll(beside(page.locator('.tmt-side-rail'))).toBe(true);
   await example.getByRole('button', { name: 'Draft', exact: true }).click();
-  const popover = page.locator('.annotation-popover');
+  const popover = page.getByRole('dialog', { name: 'Annotate selection' });
   await expect(popover).toBeVisible();
-  await expect
-    .poll(async () => {
-      const [bar, input] = await Promise.all([designHeader.boundingBox(), popover.boundingBox()]);
-      return !!bar && !!input && input.y >= bar.y + bar.height;
-    })
-    .toBe(true);
+  await expect.poll(beside(popover)).toBe(true);
   // The anchor is the example's text: its live label and the markup that draws it.
   await expect(popover).toContainText('<acme-button variant="secondary">Draft</acme-button>');
   await page.keyboard.type('Make this the outline variant');

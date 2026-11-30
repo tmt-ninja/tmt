@@ -82,7 +82,7 @@ for (const width of [1440, 390])
       });
     });
 
-test('the dock opens the Discussion view: header, title passage, turns, reply, Resolve in the header', async ({
+test('the rail opens the thread in Comments: caption, title passage, turns, reply, Resolve in the caption', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -95,8 +95,11 @@ test('the dock opens the Discussion view: header, title passage, turns, reply, R
   await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
   const drawer = commentsRegion(page);
 
-  // The list is replaced; the drawer reads Discussion with the thread's position.
-  await expect(drawer.getByRole('heading', { level: 2 })).toHaveText('Discussion');
+  // The list is replaced; the panel shows the Comments tab with the thread's position (#7026).
+  const tab = page
+    .locator('#ask-page-fixture .tmt-side-panel:not([hidden])')
+    .getByRole('tab', { name: /^Comments/ });
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
   await expect(drawer.locator('.discussion-position')).toHaveText('1 / 1');
   await expect(drawer.getByTestId('annotation-row')).toHaveCount(0);
   // An open thread has no state label; the static position and arrows stand in the header.
@@ -129,9 +132,9 @@ test('the dock opens the Discussion view: header, title passage, turns, reply, R
   expect(Math.abs(sendBox.x + sendBox.width - (box.x + box.width))).toBeLessThanOrEqual(8);
   const helper = (await thread.locator('.annotation-helper').boundingBox())!;
   expect(helper.y).toBeGreaterThanOrEqual(box.y + box.height);
-  // There is no footer: Resolve stands in the header, flips the status line and offers Reopen.
+  // There is no footer: Resolve stands in the caption row, flips the status line and offers Reopen.
   await expect(thread.locator('.discussion-footer')).toHaveCount(0);
-  const actions = drawer.locator('.tmt-ui-drawer-header-actions');
+  const actions = drawer.locator('.discussion-caption-actions');
   await actions.getByRole('button', { name: 'Resolve', exact: true }).click();
   await expect(drawer.getByTestId('discussion-state')).toContainText('Resolved');
   await expect(actions.getByRole('button', { name: 'Reopen', exact: true })).toBeVisible();
@@ -139,5 +142,5 @@ test('the dock opens the Discussion view: header, title passage, turns, reply, R
   // Show in the page scrolls to the passage; the non-modal panel stays beside or over it.
   await drawer.getByRole('button', { name: /^Show in the page/ }).click();
   await expect(commentsRegion(page)).toBeVisible();
-  await expect(drawer.getByRole('heading', { level: 2 })).toHaveText('Discussion');
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
 });

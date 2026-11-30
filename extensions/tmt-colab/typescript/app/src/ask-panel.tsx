@@ -1,4 +1,10 @@
-import { AgentActivityLine, useMessageStates } from './components/agent-activity.js';
+import {
+  AgentActivityLine,
+  AgentTyping,
+  agentWorking,
+  useActivityPresentation,
+  useMessageStates,
+} from './components/agent-activity.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import type { AnswerBatchContext, CommentContext } from './thread-store.js';
 import { BrowserAction, BrowserIconAction, BusyMark, useBusyMark } from '@tmt/browser-ui/react';
@@ -123,6 +129,7 @@ export function AskPanel({
 }) {
   const chat = useContext(ConversationPresentation) === 'chat';
   const messageStates = useMessageStates();
+  const activityPresentation = useActivityPresentation();
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [errors, setErrors] = useState<Map<string, string>>(new Map());
   const busy = useRef(new Set<string>());
@@ -255,7 +262,10 @@ export function AskPanel({
       record.canTrack &&
       recipientRecords.every(provablyUnsent) &&
       recipientRecords.at(-1) === record;
-    const status = record.reply === undefined && (
+    // While the agent works on it, Chat shows one sign: the typing bubble on the agent's side, not
+    // a line under the person's message (#7026, m11 ②).
+    const working = chat ? agentWorking(activityPresentation, record) : undefined;
+    const status = record.reply === undefined && working === undefined && (
       <span
         className="conversation-status"
         aria-label={`Ask ${agent}`}
@@ -385,20 +395,34 @@ export function AskPanel({
         {errors.has(record.operationId) && <p role="alert">{errors.get(record.operationId)}</p>}
       </>
     );
-    const reply = record.reply !== undefined && (
-      <ConversationTurn
-        role="agent"
-        data-conversation-record={conversationRecordKey('reply', record.writer, record.operationId)}
-        author={record.agentName || text.askAgentLabel}
-        at={record.issuedAt}
-        authorTitle={record.agent}
-        bylineTestId="ask-reply-attribution"
-        aria-label={text.askReply}
-      >
-        <ReplyText value={record.reply} name={record.agentName} />
-        {record.reply === '' && <p>{text.askEmptyReply}</p>}
-      </ConversationTurn>
-    );
+    const reply =
+      working !== undefined ? (
+        <AgentTyping record={record} elapsedMs={working} />
+      ) : (
+        record.reply !== undefined && (
+          <ReplyText value={record.reply} name={record.agentName}>
+            {({ body, references }) => (
+              <ConversationTurn
+                role="agent"
+                data-conversation-record={conversationRecordKey(
+                  'reply',
+                  record.writer,
+                  record.operationId,
+                )}
+                author={record.agentName || text.askAgentLabel}
+                at={record.issuedAt}
+                authorTitle={record.agent}
+                bylineTestId="ask-reply-attribution"
+                aria-label={text.askReply}
+                references={references}
+              >
+                {body}
+                {record.reply === '' && <p>{text.askEmptyReply}</p>}
+              </ConversationTurn>
+            )}
+          </ReplyText>
+        )
+      );
     const delivery = (
       <>
         {controls}
@@ -465,6 +489,7 @@ export function AskPanel({
                 ) : (
                   <ConversationTurn
                     role="user"
+                    writer={record.writer}
                     author={record.deviceName || text.commentDevice}
                     at={record.issuedAt}
                     authorTitle={record.writer}

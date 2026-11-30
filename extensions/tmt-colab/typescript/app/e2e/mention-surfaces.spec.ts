@@ -63,7 +63,12 @@ async function appearance(composer: Locator) {
     return {
       field: read(node.querySelector('.message-composer-field')!),
       status: read(node.querySelector('.annotation-helper')!),
-      send: read(node.querySelector('.message-toolbar-end [data-variant="primary"]')!),
+      // Chat's Send is the shared chat composer's (#7026).
+      send: read(
+        node.querySelector(
+          '.message-toolbar-end [data-variant="primary"], .tmt-chat-composer-send',
+        )!,
+      ),
       structure: [...node.querySelectorAll('*')]
         .map((element) => ({ tag: element.tagName, className: element.className }))
         .filter((element) => element.tag !== 'P'),

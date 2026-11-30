@@ -2896,6 +2896,17 @@ function claimIconActionTooltip(owner, dismiss) {
 	};
 }
 function iconActionTooltipPosition(anchor, tooltipWidth, tooltipHeight, viewport, gutter, side) {
+	if (side === "start") {
+		const maxWidth = Math.max(0, anchor.left - viewport.left - gutter);
+		const maxHeight = Math.max(0, viewport.height - gutter * 2);
+		const height = Math.min(tooltipHeight, maxHeight);
+		return {
+			left: anchor.left - Math.min(tooltipWidth, maxWidth),
+			top: Math.max(viewport.top + gutter, Math.min((anchor.top + anchor.bottom - height) / 2, viewport.top + viewport.height - gutter - height)),
+			maxWidth,
+			maxHeight
+		};
+	}
 	const maxWidth = Math.max(0, viewport.width - gutter * 2);
 	const width = Math.min(tooltipWidth, maxWidth);
 	const leftEdge = viewport.left + gutter;
@@ -2926,7 +2937,9 @@ function placeIconActionTooltip(anchor, tooltip, side) {
 			if (scope) tooltip.hidden = true;
 			return;
 		}
-		const gutter = Number.parseFloat(view.getComputedStyle(tooltip).paddingTop) || 0;
+		tooltip.style.padding = side === "start" ? "0 var(--tmt-ui-toggle-gap) 0 0" : "";
+		const padding = view.getComputedStyle(tooltip);
+		const gutter = Number.parseFloat(side === "start" ? padding.paddingRight : padding.paddingTop) || 0;
 		const scopeBox = scope?.getBoundingClientRect();
 		const bounds = scopeBox ?? {
 			left: viewport?.offsetLeft ?? 0,
@@ -3017,7 +3030,7 @@ function bindIconActionTooltip(wrapper, button, tooltip, placement) {
 			return;
 		}
 		if (isOpen()) return;
-		const anchor = placement ? placement.anchor() : button;
+		const anchor = placement?.anchor ? placement.anchor() : button;
 		if (!anchor?.isConnected) return;
 		release = claimIconActionTooltip(scope ?? document, dismiss);
 		if (scope) {

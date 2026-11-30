@@ -1320,7 +1320,9 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   await expect(page.getByTestId('ask-entry')).toHaveAttribute('data-operation-id', operationId!);
   await expect(page.getByTestId('ask-state')).toHaveCount(0);
   await expect(page.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state', 'accepted');
-  await expect(page.getByTestId('ask-reply-attribution')).toContainText('Wire agent');
+  await expect(
+    page.getByTestId('ask-entry').locator('[data-turn-role="agent"] .tmt-chat-bubble-meta'),
+  ).toContainText('Wire agent');
   await expect(page.getByTestId('ask-panel').locator('script')).toHaveCount(0);
   await expect(heading).toHaveText('Live fixture');
   await f.settled();
@@ -1410,7 +1412,10 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   await f.settled();
   expect(f.entries).toHaveLength(6);
   // The anchored composer shares draft editing but cannot publish Ask or Post.
-  await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+  await page
+    .locator('.tmt-side-panel')
+    .getByRole('button', { name: 'Close (Esc)', exact: true })
+    .click();
   async function annotate() {
     await heading.evaluate((node) => {
       const range = node.ownerDocument.createRange();
@@ -1652,7 +1657,13 @@ for (const width of [1440, 390])
         const heading = page.frameLocator('iframe').getByRole('heading', { name: 'Live fixture' });
         await expect(heading).toBeVisible();
         async function openChat() {
-          if (await page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])').isVisible())
+          if (
+            await page
+              .locator(
+                '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+              )
+              .isVisible()
+          )
             return;
           const toggle = await pageAction(page, 'Chat');
           await toggle.click();
@@ -1782,7 +1793,10 @@ for (const width of [1440, 390])
         await expect(input).toHaveText('');
         await expect(page.getByTestId('ask-reply')).toHaveText('Draft recovery reply');
         if (surface === 'Chat')
-          await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
+          await page
+            .locator('.tmt-side-panel')
+            .getByRole('button', { name: 'Close (Esc)', exact: true })
+            .click();
         await backToList(page);
         await expect.poll(() => f.connections).toBe(0);
       });
@@ -1865,7 +1879,7 @@ for (const surface of ['Chat', 'annotation'] as const) {
         await scroll.evaluate((node) => {
           node.scrollTop = 0;
         });
-        await container.getByRole('button', { name: copy.threadCollapse, exact: true }).focus();
+        await container.getByRole('button', { name: copy.annotationClose, exact: true }).focus();
         await page.keyboard.press('Tab');
         await expect(status).toBeFocused();
         // Focus alignment varies by browser; keyboard scrolling must expose the action.
@@ -1978,7 +1992,7 @@ for (const surface of ['Chat', 'annotation'] as const)
     const shot = (name: string) =>
       page.screenshot({ path: capturePath(`2625-limit-${surface}-${name}.png`) });
     const focusStatus = async () => {
-      await container.getByRole('button', { name: copy.threadCollapse, exact: true }).focus();
+      await container.getByRole('button', { name: copy.annotationClose, exact: true }).focus();
       await page.keyboard.press('Tab');
       await expect(status).toBeFocused({ timeout: 1000 });
     };
@@ -2074,6 +2088,15 @@ test('an upgraded server shows the update row in the shell bar without covering 
   await expect(heading).toBeVisible();
   const row = page.locator('[data-update-notice]');
   await expect(row).toHaveText(`${copy.updated}${copy.reload}`);
+  // From 1280px the side panel runs the window's height beside the bar, which ends where the panel
+  // starts, so the row covers nothing in it; on a phone the sheet lies over bar and row alike (#7026).
+  const besideRow = async () => {
+    const [shown, line] = await Promise.all([
+      page.locator('.tmt-side-panel:not([hidden])').boundingBox(),
+      row.boundingBox(),
+    ]);
+    expect(line!.x + line!.width).toBeLessThanOrEqual(shown!.x + 0.5);
+  };
   await expect(row).toHaveAttribute('role', 'status');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -2091,21 +2114,28 @@ test('an upgraded server shows the update row in the shell bar without covering 
     expect(mainBox.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 1);
     // Chat open: the composer's actions stay reachable, not under the row.
     const toggle = await pageAction(page, 'Chat');
-    if (!(await page.locator('.tmt-ui-panel[data-panel=chat]:not([hidden])').isVisible())) {
+    if (
+      !(await page
+        .locator(
+          '.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden]):has(.discussion-region[data-panel="chat"])',
+        )
+        .isVisible())
+    ) {
       await toggle.click();
     }
     const panel = page.getByTestId('chat-panel');
     await expect(panel).toBeVisible();
-    // At 390 the drawer is a full-screen modal above header and row alike.
-    if (width === 1440)
-      expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 1);
+    if (width === 1440) await besideRow();
     await expectUncovered(panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }));
     for (const theme of ['light', 'dark']) {
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       await page.screenshot({ path: testInfo.outputPath(`update-chat-${theme}-${width}.png`) });
     }
-    await page.getByRole('button', { name: 'Close Chat', exact: true }).click();
-    // The annotate window opens below the row as well.
+    await page
+      .locator('.tmt-side-panel')
+      .getByRole('button', { name: 'Close (Esc)', exact: true })
+      .click();
+    // The annotate window opens in Comments, beside the row as well.
     await heading.evaluate((node) => {
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -2116,8 +2146,7 @@ test('an upgraded server shows the update row in the shell bar without covering 
     await page.getByTestId('selection-ask').click();
     const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
     await expect(dialog).toBeVisible();
-    if (width === 1440)
-      expect((await dialog.boundingBox())!.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 1);
+    if (width === 1440) await besideRow();
     await expectUncovered(dialog.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }));
     for (const theme of ['light', 'dark']) {
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
@@ -2386,7 +2415,7 @@ test('paired checkpoints precede an authenticated interleaved tail, preserve edi
     'Select text on the page, or turn on Selection mode, to start a thread.',
   );
   await expect(page.getByTestId('comments-empty').locator('svg[data-none]')).toHaveCount(1);
-  await expect(page.locator('.dock-count')).toHaveCount(0);
+  await expect(page.locator('.tmt-side-rail-count')).toHaveCount(0);
   await expect(commentsAction(page)).toHaveAccessibleName('Comments (0)');
   await expect(page.getByTestId('comment-entry')).toHaveCount(0);
   await (await pageAction(page, 'Source')).click();

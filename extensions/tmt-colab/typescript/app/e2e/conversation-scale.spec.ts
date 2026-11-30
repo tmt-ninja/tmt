@@ -17,6 +17,10 @@ for (const width of [1440, 390])
           (await import(fixture)).mount(surface);
         }, surface);
         const window = page.getByTestId(surface === 'annotation' ? 'comment-thread' : 'chat-panel');
+        // Chat's turns are the shared chat bubbles and its composer the shared chat composer (#7026).
+        const chat = surface === 'chat';
+        const body = chat ? '.tmt-chat-bubble-body' : '.conversation-body';
+        const byline = chat ? '.tmt-chat-bubble-meta' : '.comment-byline';
         await expect(window.getByRole('combobox', { name: 'Message', exact: true })).toContainText(
           'Please check the spacing.',
         );
@@ -83,8 +87,8 @@ for (const width of [1440, 390])
           // The composer's field is the 13px reading size of the design system's field.
           await expect(window.locator('.rich-input-field')).toHaveCSS('font-size', '13px');
           await expect(window.locator('.rich-input-field')).toHaveCSS('line-height', '20.8px');
-          await expect(window.locator('.conversation-body').first()).toHaveCSS('font-size', '14px');
-          await expect(window.locator('[data-turn-role="agent"] .conversation-body')).toHaveCSS(
+          await expect(window.locator(body).first()).toHaveCSS('font-size', '14px');
+          await expect(window.locator(`[data-turn-role="agent"] ${body}`)).toHaveCSS(
             'font-size',
             '14px',
           );
@@ -93,15 +97,18 @@ for (const width of [1440, 390])
             'font-size',
             '11px',
           );
-          await expect(window.locator('.comment-byline').first()).toHaveCSS('font-size', '11px');
-          await expect(window.locator('.comment-byline').first()).toHaveCSS(
-            'line-height',
-            '16.5px',
-          );
+          await expect(window.locator(byline).first()).toHaveCSS('font-size', '11px');
+          await expect(window.locator(byline).first()).toHaveCSS('line-height', '16.5px');
           await expect(window.locator('.conversation-composer')).toHaveCSS(
             'padding',
             '12px 16px 16px',
           );
+          // Chat's field is the frame: 8px in from its 1px edge, the text on that inline padding.
+          if (chat) {
+            await expect(window.locator('.tmt-chat-composer-field')).toHaveCSS('padding', '8px');
+            await expect(window.locator('.rich-input-field')).toHaveCSS('padding-left', '0px');
+            await expect(window.locator('.rich-input-field')).toHaveCSS('padding-right', '0px');
+          }
           if (surface === 'annotation') {
             // The annotation window's heading row is the website's taller one.
             await expect(window.locator('.conversation-window-bar')).toHaveCSS(

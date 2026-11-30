@@ -3143,6 +3143,9 @@ Escape consumes one level: a nested menu or mention list, then the active window
 Alt+Enter still explicitly requests the annotation view with exactly
 `type:"colab.render.annotate",renderId`; it cannot send. A trusted parent action captures
 the quote. Page-wide comments have null anchors.
+After the reader's own wheel, touch, key or pointer press inside it, the frame sends exactly
+`type:"colab.render.input",renderId`, at most once every 250 ms: a cosmetic notice that ends the
+parent's anchor reveal, so a reader scrolling a growing page is never moved back. It grants nothing.
 
 The parent highlight request on the bound MessagePort contains exactly
 `type:"colab.render.highlight"`, `renderId`, `requestId`, `anchors`, `threadCount`, `draft`,

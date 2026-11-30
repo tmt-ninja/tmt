@@ -36,9 +36,14 @@ test.beforeEach(() => {
   referrers.length = 0;
 });
 
-async function mount(page: Page, source: string, layout?: 'column' | 'full') {
+async function mount(
+  page: Page,
+  source: string,
+  layout?: 'column' | 'full',
+  probe: { chrome?: boolean } = {},
+) {
   return page.evaluate(
-    async ({ source, layout }) => {
+    async ({ source, layout, chrome: withChrome }) => {
       const path = '/src/renderer.ts';
       const { mountRenderer } = await import(path);
       // The app behind a probe is the space home, taller than the viewport: the probe leads. The
@@ -49,10 +54,23 @@ async function mount(page: Page, source: string, layout?: 'column' | 'full') {
       const host = document.createElement('div');
       host.id = 'probe';
       document.body.prepend(host);
+      // A stand-in for the page's sticky bar, whose height can change while an anchor is revealed.
+      const chrome = withChrome ? document.createElement('div') : null;
+      if (chrome) {
+        chrome.id = 'probe-chrome';
+        chrome.style.cssText = 'position:fixed;top:0;left:0;right:0;height:40px;z-index:1';
+        document.body.append(chrome);
+      }
       const controller = new AbortController();
       const renderer = await mountRenderer(host, source, {
         signal: controller.signal,
         ...(layout ? { layout } : {}),
+        ...(chrome
+          ? {
+              viewportInset: () => chrome.getBoundingClientRect().bottom,
+              revealChrome: () => [chrome],
+            }
+          : {}),
         onState: (state: string) => {
           host.dataset.state = state;
         },
@@ -124,7 +142,7 @@ async function mount(page: Page, source: string, layout?: 'column' | 'full') {
         source: string;
       };
     },
-    { source, layout },
+    { source, layout, chrome: probe.chrome === true },
   );
 }
 
@@ -1416,6 +1434,111 @@ test('range-end numbers keep distinct targets and quoted hints through resize an
   });
   await expect(marker).toHaveCount(0);
   await expect(page.locator('#probe')).toHaveAttribute('data-resolved', '["second"]');
+});
+
+// #7064: an anchor reveal holds the anchor's line `--colab-anchor-gap` under the live chrome while
+// the chrome or the frame still lays out; the reader's own scroll ends it, and so does the renderer's
+// end. Fonts stay pending here, so the reveal is still active when the chrome changes.
+test('an anchor reveal follows late chrome changes until the reader scrolls or the renderer stops', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    let release!: () => void;
+    const ready = new Promise((resolve) => (release = () => resolve(document.fonts)));
+    Object.defineProperty(document.fonts, 'ready', { configurable: true, get: () => ready });
+    (window as unknown as { releaseFonts(): void }).releaseFonts = release;
+  });
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await page.goto('/');
+  await mount(
+    page,
+    '<style>body{margin:20px}.space{height:1600px}</style><div class="space"></div><p id="quote">Anchored line</p><div class="space"></div>',
+    undefined,
+    { chrome: true },
+  );
+  await expect(page.locator('#probe')).toHaveAttribute('data-state', 'ready');
+  await page.evaluate(() =>
+    (
+      window as unknown as { probe: { handle: { highlight(value: unknown[]): void } } }
+    ).probe.handle.highlight([
+      { id: 'first', selector: { exact: 'Anchored line', prefix: '', suffix: '' } },
+    ]),
+  );
+  const frame = page.frameLocator('#probe iframe');
+  await expect(frame.locator('[data-colab-thread]')).toHaveCount(1);
+  const gap = await page.evaluate(
+    () =>
+      Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue('--colab-anchor-gap'),
+      ) || 0,
+  );
+  const scrollY = () => page.evaluate(() => window.scrollY);
+  const chrome = (height: number) =>
+    page.evaluate((height) => {
+      document.getElementById('probe-chrome')!.style.height = `${height}px`;
+    }, height);
+  const frames = () =>
+    page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+  await page.evaluate(() =>
+    (
+      window as unknown as { probe: { handle: { scrollAnchor(id: string): void } } }
+    ).probe.handle.scrollAnchor('first'),
+  );
+  // The page is still short when the reveal starts (the frame grows after it): the line still lands
+  // `gap` under the chrome once the frame has grown, not the growth past it.
+  const target = async () =>
+    (await page.locator('#probe iframe').evaluate((node) => node.getBoundingClientRect().top)) +
+    (await scrollY()) +
+    (await frame.locator('#quote').evaluate((node) => node.getBoundingClientRect().top)) -
+    40 -
+    gap;
+  await expect.poll(scrollY).toBeGreaterThan(1000);
+  await frames();
+  const revealed = await scrollY();
+  expect(Math.abs(revealed - (await target()))).toBeLessThanOrEqual(1);
+  expect(gap).toBeGreaterThan(0);
+  // A second bar row arrives while the reveal lays out: the page lands its height higher, so the
+  // line keeps the same gap below the taller chrome.
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    (
+      window as unknown as { probe: { handle: { scrollAnchor(id: string): void } } }
+    ).probe.handle.scrollAnchor('first');
+    document.getElementById('probe-chrome')!.style.height = '96px';
+  });
+  await expect.poll(scrollY).toBe(revealed - 56);
+  // The reader's own scroll inside the frame ends the reveal (the frame forwards it; the page sees
+  // no event there): the chrome changing again moves nothing.
+  const box = (await page.locator('#probe iframe').boundingBox())!;
+  const point = { x: box.x + box.width / 2, y: Math.max(box.y, 0) + 200 };
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, point)).toBe(
+    'IFRAME',
+  );
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.wheel(0, 120);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).not.toBe(0);
+  await frames();
+  const read = await page.evaluate(() => window.scrollY);
+  await chrome(40);
+  await frames();
+  expect(await page.evaluate(() => window.scrollY)).toBe(read);
+  // A new reveal, then the renderer stops: its observer and listeners go with it.
+  await page.evaluate(() =>
+    (
+      window as unknown as { probe: { handle: { scrollAnchor(id: string): void } } }
+    ).probe.handle.scrollAnchor('first'),
+  );
+  await expect.poll(scrollY).toBe(revealed);
+  await page.evaluate(() =>
+    (window as unknown as { probe: { controller: AbortController } }).probe.controller.abort(),
+  );
+  const stopped = await page.evaluate(() => window.scrollY);
+  await chrome(96);
+  await frames();
+  expect(await page.evaluate(() => window.scrollY)).toBe(stopped);
+  await page.evaluate(() => (window as unknown as { releaseFonts(): void }).releaseFonts());
 });
 
 test('only IDs, quote selectors and paint ordinals reach author code even when a caller supplies private comment fields', async ({

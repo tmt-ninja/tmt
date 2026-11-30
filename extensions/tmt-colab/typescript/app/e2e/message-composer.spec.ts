@@ -46,7 +46,7 @@ for (const width of [1440, 390]) {
             return { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom };
           };
           const element = node as HTMLElement;
-          const popover = document.querySelector('.annotation-popover')!;
+          const popover = document.getElementById('annotation-fixture')!;
           return {
             viewport: { width: innerWidth, height: innerHeight },
             list: rect(node),
@@ -234,14 +234,24 @@ for (const width of [1440, 390]) {
               const composer = control.closest('.annotation-compose')!;
               const chat = composer.hasAttribute('data-chat');
               const label = composer.querySelector('.tmt-ui-field-label')!;
-              const send = composer.querySelector('.message-toolbar-end [data-variant="primary"]')!;
+              // Chat's field is the shared chat composer, whose frame holds Send (#7026).
+              const frame = chat ? composer.querySelector('.tmt-chat-composer-field')! : control;
+              const send = composer.querySelector(
+                chat ? '.tmt-chat-composer-send' : '.message-toolbar-end [data-variant="primary"]',
+              )!;
+              const style = getComputedStyle(frame);
               const fieldBox = control.getBoundingClientRect(),
+                frameBox = frame.getBoundingClientRect(),
                 sendBox = send.getBoundingClientRect();
               return {
                 labelWidth: label.getBoundingClientRect().width,
                 clearance: sendBox.top - fieldBox.bottom,
-                sendRight: sendBox.right,
-                fieldRight: fieldBox.right,
+                inset: frameBox.right - sendBox.right,
+                // The annotation composer's Send sits 6px in from its box; Chat's sits on the
+                // frame's padding inside its edge.
+                expectedInset: chat
+                  ? parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth)
+                  : 6,
                 padding: parseFloat(getComputedStyle(send).paddingLeft),
                 chat,
               };
@@ -250,11 +260,12 @@ for (const width of [1440, 390]) {
         expect(fields.length).toBeGreaterThan(0);
         for (const field of fields) {
           expect(field.labelWidth).toBe(1);
-          // Send sits in the field's toolbar: 4px under the text, and 6px in from the box's edge.
+          // Send sits under the text, at least 4px below it, and in from the box's edge.
           expect(field.clearance).toBeGreaterThanOrEqual(4);
-          expect(Math.abs(field.fieldRight - field.sendRight - 6)).toBeLessThan(1);
-          // The shared round icon Send has no padding on every surface.
-          expect(field.padding).toBe(0);
+          expect(Math.abs(field.inset - field.expectedInset)).toBeLessThan(1);
+          // The annotation composer's round icon Send has no padding; Chat's is the shared chat
+          // composer's own (#7026).
+          if (!field.chat) expect(field.padding).toBe(0);
         }
         const state = await page.evaluate(() =>
           [...document.querySelectorAll<HTMLButtonElement>('.tmt-ui-action')].map((button) => {
@@ -268,6 +279,10 @@ for (const width of [1440, 390]) {
               variant: button.dataset.variant,
               // A mention chip's remove control is a filled corner badge on a device with a pointer.
               chipRemove: button.closest('.agent-chip[data-variant="chip"]') !== null,
+              // A selected tab or an open panel's opener shows that state with its fill.
+              marked:
+                button.getAttribute('aria-selected') === 'true' ||
+                button.getAttribute('aria-expanded') === 'true',
               background: style.backgroundColor,
               color: style.color,
               disabledColor: (() => {
@@ -282,6 +297,7 @@ for (const width of [1440, 390]) {
           if (
             button.variant === 'text' &&
             !button.chipRemove &&
+            !button.marked &&
             ((!button.hovered && !button.focusVisible) || button.disabled)
           )
             expect(button.background).toBe('rgba(0, 0, 0, 0)');
@@ -317,7 +333,7 @@ for (const width of [1440, 390]) {
       await capture('reply-busy');
       await run('resumePrepare');
       await expect(input).toHaveAttribute('contenteditable', 'true');
-      await dialog.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Close thread', exact: true }).click();
       const toggle = await pageAction(page.locator('#ask-page-fixture'), 'Chat');
       await toggle.click();
       const chat = page.getByTestId('chat-panel');
@@ -337,14 +353,16 @@ for (const width of [1440, 390]) {
       await capture('chat-busy');
       await run('resumePrepare');
       await expect(chatInput).toHaveAttribute('contenteditable', 'true');
-      const close = page.getByRole('button', { name: 'Close Chat', exact: true });
+      const close = page
+        .locator('.tmt-side-panel')
+        .getByRole('button', { name: 'Close (Esc)', exact: true });
       await close.focus();
       await close.press('Shift+Tab');
       await page.keyboard.press('Tab');
       await expect(close).toBeFocused();
       if (!process.env.COLAB_INTERACTION_BASELINE)
         await expect(page.locator('.tmt-ui-icon-action-tooltip:popover-open')).toHaveText(
-          'Close Chat · Esc',
+          'Close (Esc)',
         );
       await capture('drawer-focus');
       if (!process.env.COLAB_INTERACTION_BASELINE) {

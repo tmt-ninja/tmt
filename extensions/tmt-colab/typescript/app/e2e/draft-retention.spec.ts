@@ -1,5 +1,5 @@
 import { commentsClose } from '../test/comments-region.js';
-import { pageAction } from '../test/page-actions.js';
+import { chatAction, commentsAction, pageAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { annotationInput } from '../acceptance/harness/ask.js';
@@ -64,7 +64,7 @@ for (const width of [1440, 390]) {
     const input = await annotationInput(composer, 'Agent 1');
     const draft = '@Agent 1 Multiline\n文 draft with 🐈 that reload must keep.';
     await input.fill(draft);
-    await page.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+    await page.getByRole('button', { name: 'Close annotation', exact: true }).click();
     await stored(page, 'Multiline');
 
     await reload(page, 'session');
@@ -83,6 +83,65 @@ for (const width of [1440, 390]) {
     expect((await call(page, 'proof')).sends).toEqual([]);
   });
 }
+
+// Every tab of the side panel stays mounted (#7026): Comments -> Chat -> Comments keeps a new
+// thread's unsent window with its text, and the switch changes nothing Comments holds (#7064).
+test('switching to Chat and back keeps an unsent new-thread window and its text', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await mount(page, 'session');
+  await select(page);
+  const composer = page.getByRole('dialog', { name: 'Annotate selection' });
+  const input = await annotationInput(composer, 'Agent 1');
+  await input.fill('Unsent words that a tab switch must keep.');
+  const tabs = page.locator('.tmt-side-panel:not([hidden])').getByRole('tablist');
+  await tabs.getByRole('tab', { name: /^Chat/ }).click();
+  await expect(composer).toBeHidden();
+  await tabs.getByRole('tab', { name: /^Comments/ }).click();
+  await expect(composer).toBeVisible();
+  await expect(input).toHaveText('Unsent words that a tab switch must keep.', {
+    useInnerText: true,
+  });
+  // The rail's own buttons, Chat then Comments, keep it too.
+  await chatAction(page).click();
+  await expect(composer).toBeHidden();
+  await commentsAction(page).click();
+  await expect(composer).toBeVisible();
+  await expect(input).toHaveText('Unsent words that a tab switch must keep.', {
+    useInnerText: true,
+  });
+});
+
+// A window whose Resolve is in flight cannot close at once; closing the panel puts it away as soon as
+// the status settles, so no invisible window keeps its highlight and hides Annotate (#7064).
+test('closing the panel during a Resolve puts the window away once the status settles', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await mount(page, 'session');
+  await select(page);
+  const composer = page.getByRole('dialog', { name: 'Annotate selection' });
+  const input = composer.getByRole('combobox', { name: 'Message', exact: true });
+  await input.pressSequentially('A comment to resolve.');
+  await input.press('Enter');
+  await expect(composer.getByTestId('comment-entry')).toHaveCount(1);
+  await call(page, 'holdStatusOnce');
+  await composer.getByRole('button', { name: text.threadResolve, exact: true }).click();
+  // The rail's Comments is fenced while the status is busy; the panel's own Close still ends it.
+  await page
+    .locator('.tmt-side-panel:not([hidden])')
+    .getByRole('button', { name: text.discussionClose, exact: true })
+    .click();
+  await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);
+  await call(page, 'releaseStatus');
+  await expect(composer).toHaveCount(0);
+  // Annotate is back for the next selection.
+  await select(page);
+  await expect(composer).toBeVisible();
+});
 
 test('Chat and thread reply drafts survive reload; an emptied draft stays gone', async ({
   page,
@@ -147,7 +206,7 @@ test('failed device storage says drafts are not saved and keeps the in-tab draft
   await input.fill('@Agent 1 Only in this tab.');
   await expect(composer.getByText(text.draftsNotSaved)).toBeVisible();
   await expect(input).toHaveText('@Agent 1 Only in this tab.', { useInnerText: true });
-  await page.getByRole('button', { name: 'Collapse thread', exact: true }).click();
+  await page.getByRole('button', { name: 'Close annotation', exact: true }).click();
   await select(page);
   await expect(input).toHaveText('@Agent 1 Only in this tab.', { useInnerText: true });
   expect((await call(page, 'proof')).sends).toEqual([]);
