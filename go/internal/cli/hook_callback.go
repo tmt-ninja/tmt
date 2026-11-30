@@ -65,7 +65,7 @@ func (hookReport) HumanStream() output.Stream { return output.Stdout }
 func (hookReport) ExitStatus() int            { return 0 }
 
 func (app application) runHook(ctx context.Context, root home.Root, inv invocation) output.Report {
-	// NOT PORTED (CLI-29): Remaining activity. GO2-22 tracks the unbound hint and Agy context.
+	// NOT PORTED (CLI-29): Remaining activity, remembered-session rebind and Agy context.
 	if len(inv.operands) != 1 || app.caller.lookup == nil || app.stdin == nil {
 		return hookReport{}
 	}
@@ -122,6 +122,9 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 		return hookReport{}
 	}
 	prompt := claude.PromptSession(body) != ""
+	if !ok && !inv.has("activity-only") && claude.IsStartupHook(body) {
+		return hookReport{context: app.unboundStartContext(ctx, root, "claude")}
+	}
 	if !ok || inv.has("activity-only") || !prompt && !claude.IsStartupHook(body) {
 		return hookReport{}
 	}

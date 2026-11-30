@@ -284,6 +284,9 @@ func TestUnboundSessionStartMatchesNative(t *testing.T) {
 			script := "printf %s " + core.CommandWord(payload) + " | " + core.CommandWord(rt.executable) + " __hook " + provider +
 				" >" + core.CommandWord(out) + " 2>" + core.CommandWord(errs) + "; : >" + core.CommandWord(done) + "; IFS= read -r ignored"
 			options := append([]string{"new-window", "-d", "-t", "=t:"}, clitest.PaneEnvironment(t, env)...)
+			// Record the private server first, as the hand-started provider case
+			// does, so only the missing provider process withholds the hint.
+			nameOwner(t, ctx, server, options, rt.executable, filepath.Join(private, "owner-named"))
 			server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...)
 			for {
 				if _, err := os.Stat(done); err == nil {
@@ -341,6 +344,124 @@ func waitPrivateLaunchSettled(t *testing.T, exitFile string, root home.Root) {
 		select {
 		case <-ctx.Done():
 			t.Fatalf("private launcher or hook flusher still running at cleanup (status %q, logs %v): %v", status, logs, ctx.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+// GO2-22: native provider_hook_command.rs Caller::Unbound{marked: false}. A
+// provider started by hand in an unmarked private pane with no stored binding
+// sends SessionStart through `__hook` as its child; the hook observes that
+// provider caller and prints context_command::unbound_text.
+func TestUnboundProviderSessionStartHintMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	world := t.TempDir()
+	goBinary := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	providers := map[string]string{
+		"claude": `{"hook_event_name":"SessionStart","source":"startup","session_id":"22222222-2222-4222-8222-222222222222"}`,
+		"codex":  `{"hook_event_name":"SessionStart","source":"startup","session_id":"22222222-2222-4222-8222-222222222222"}`,
+		"pi":     `{"event":"session_start","session_id":"22222222-2222-4222-8222-222222222222","reason":"startup"}`,
+	}
+	bin := filepath.Join(world, "bin")
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for provider := range providers {
+		buildPrivateFixture(t, ctx, filepath.Join(bin, provider), "../../test/fixtures/fakehookcaller")
+	}
+	// The hook finds its pane through tmux on the private PATH.
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	results := map[string]map[string]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = map[string]string{}
+		for provider, payload := range providers {
+			private := filepath.Join(world, rt.name+"-caller-"+provider)
+			dir := filepath.Join(private, "caller")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			root := storagetest.Seed(t, filepath.Join(private, "state"))
+			server := tmuxtest.Start(t)
+			env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
+				"XDG_CONFIG_HOME="+filepath.Join(private, "config"), rt.rootKey+"="+root.Dir, "PATH="+bin+":"+clitest.ToolPath)
+			// Like native claude-hooks.e2e: a fixture-owned identity first records
+			// this private server, then the provider runs in a fresh unmarked pane.
+			options := append([]string{"new-window", "-d", "-t", "=t:"}, clitest.PaneEnvironment(t, env)...)
+			nameOwner(t, ctx, server, options, rt.executable, filepath.Join(private, "owner-named"))
+			exports := "export " + core.CommandWord("TMT_HOOK_CALLER_DIR="+dir) + "; export " + core.CommandWord("TMT_EXECUTABLE="+rt.executable) + "; "
+			// The provider is the pane's own process, as when a user starts it by hand.
+			server.Run(append(options, "/bin/sh -c "+core.CommandWord(exports+core.CommandWord(filepath.Join(bin, provider))+"; IFS= read -r ignored"))...)
+			wait := func(name string) {
+				t.Helper()
+				for {
+					if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+						return
+					}
+					select {
+					case <-ctx.Done():
+						t.Fatalf("%s %s caller %s: %v", rt.name, provider, name, ctx.Err())
+					case <-time.After(25 * time.Millisecond):
+					}
+				}
+			}
+			wait("ready")
+			if err := os.WriteFile(filepath.Join(dir, "event-1"), []byte(payload), 0600); err != nil {
+				t.Fatal(err)
+			}
+			wait("event-1.done")
+			stdout, _ := os.ReadFile(filepath.Join(dir, "event-1.out"))
+			stderr, _ := os.ReadFile(filepath.Join(dir, "event-1.err"))
+			if err := os.WriteFile(filepath.Join(dir, "stop"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			results[rt.name][provider] = strings.ReplaceAll(fmt.Sprintf("stdout=%q", stdout), filepath.Base(rt.executable)+" name", "<tmt> name")
+			t.Logf("%s %s: %s stderr=%q", rt.name, provider, results[rt.name][provider], stderr)
+		}
+	}
+	hint := `stdout="{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"TMT: this pane has no identity. If the user wants TMT messaging here, they can run: <tmt> name <name> (-s to save).\\n\"}}"`
+	for provider := range providers {
+		if got := results["go"][provider]; got != hint {
+			t.Fatalf("Go unbound %s caller = %s, want %s", provider, got, hint)
+		}
+	}
+	if native, ok := results["native"]; ok {
+		for provider := range providers {
+			if native[provider] != results["go"][provider] {
+				t.Fatalf("%s unbound caller\nGo:     %s\nnative: %s", provider, results["go"][provider], native[provider])
+			}
+		}
+	}
+}
+
+// nameOwner names a fixture-owned saved identity from its own pane of the
+// private server, which records that server in storage.
+func nameOwner(t *testing.T, ctx context.Context, server *tmuxtest.Server, options []string, executable, done string) {
+	t.Helper()
+	server.Run(append(options, "/bin/sh -c "+core.CommandWord(core.CommandWord(executable)+
+		" name Owner -s >/dev/null 2>&1; printf '%s' \"$?\" > "+core.CommandWord(done)+"; IFS= read -r ignored"))...)
+	for {
+		if data, err := os.ReadFile(done); err == nil && len(data) != 0 {
+			if string(data) != "0" {
+				t.Fatalf("name Owner exited %s", data)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("name Owner: %v", ctx.Err())
 		case <-time.After(25 * time.Millisecond):
 		}
 	}

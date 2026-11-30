@@ -129,6 +129,9 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 		return codexHookReport{}
 	}
 	if refresh == nil {
+		if launch == nil && event.Transition != codex.HookEnded {
+			return hookReport{context: app.unboundStartContext(ctx, root, "codex")}
+		}
 		return hookReport{}
 	}
 	var report hookReport

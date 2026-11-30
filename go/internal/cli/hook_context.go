@@ -5,9 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"reflect"
+	"strconv"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -121,4 +125,44 @@ func hookStartContext(ctx context.Context, root home.Root, binding core.Binding,
 	}
 	encoded := encodeHookContext(text)
 	return encoded, encoded != ""
+}
+
+// unboundHookContext is native context_command::unbound_text, encoded.
+func unboundHookContext() string {
+	return encodeHookContext(unboundContextHint + "\n")
+}
+
+// unboundStartContext is the native Caller::Unbound{marked: false} branch of a
+// starting callback outside any launch scope: the hook's own provider is the
+// pane's single main process, the pane carries no marker and storage has no
+// binding for it. Only the fixed naming hint is printed, never identity data.
+// Native first rebinds a saved identity that remembers this exact session
+// (bind_remembered); Go has not ported that rebind (GO2-22).
+func (app application) unboundStartContext(ctx context.Context, root home.Root, provider string) string {
+	// Without storage there is no binding evidence; observe nothing more.
+	if info, err := os.Lstat(root.Database); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	claim, probe, failure := app.caller.observe(ctx)
+	if failure != nil || len(probe.Panes) != 1 || probe.Panes[0].ID != claim.pane.PaneID || probe.Panes[0].Marker != nil {
+		return ""
+	}
+	main, err := runtime.Observer{Process: process.Runner{}}.MainInPane(ctx, os.Getpid(), int(probe.Panes[0].PID), provider)
+	if err != nil || !main.Valid() {
+		return ""
+	}
+	// Native Claude host evidence: a present CLAUDE_PID must name that process.
+	if provider == "claude" {
+		if value, ok := app.caller.lookup("CLAUDE_PID"); ok {
+			if pid, err := strconv.ParseUint(value, 10, 32); err != nil || pid == 0 || int(pid) != main.PID {
+				return ""
+			}
+		}
+	}
+	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
+	snapshot, err := storage.ReadCallerContext(ctx, root, key, uint64(wallClock{}.NowMs()))
+	if err != nil || snapshot != nil {
+		return ""
+	}
+	return unboundHookContext()
 }

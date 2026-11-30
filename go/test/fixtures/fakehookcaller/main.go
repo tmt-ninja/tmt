@@ -1,0 +1,96 @@
+// fakehookcaller is a provider started by hand in a private tmux pane, outside
+// any tmt launch: built under the provider's name, it sends each payload file
+// event-1, event-2, ... through `__hook <its own name>` as its child, so the
+// hook observes a provider caller. It records stdout and stderr separately.
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	dir, launcher := os.Getenv("TMT_HOOK_CALLER_DIR"), os.Getenv("TMT_EXECUTABLE")
+	provider := filepath.Base(os.Args[0])
+	if !filepath.IsAbs(dir) || !filepath.IsAbs(launcher) || !slices.Contains([]string{"tmt", "tmt-go"}, filepath.Base(launcher)) ||
+		!slices.Contains([]string{"claude", "codex", "pi"}, provider) {
+		return errors.New("hook caller fixture requires a private directory, an exact launcher and a provider name")
+	}
+	if err := publish(dir, "ready", []byte(fmt.Sprint(os.Getpid()))); err != nil {
+		return err
+	}
+	// A private tmux server can carry its starter's provider variables. A
+	// hand-started provider has no launch scope and only its own session
+	// markers; Claude names itself in CLAUDE_PID.
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if key == "TMT_LAUNCH_OBSERVATION" || key == "TMT_GO_HOOK_LAUNCH" || strings.HasPrefix(key, "CLAUDE") ||
+			strings.HasPrefix(key, "CODEX_") || strings.HasPrefix(key, "PI_") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	if provider == "claude" {
+		env = append(env, "CLAUDE_PID="+fmt.Sprint(os.Getpid()))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	for i := 1; ; i++ {
+		name := fmt.Sprintf("event-%d", i)
+		var payload []byte
+		for {
+			if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
+				return nil
+			}
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			if err == nil {
+				payload = data
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		var stdout, stderr bytes.Buffer
+		cmd := exec.CommandContext(ctx, launcher, "__hook", provider)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.Env = bytes.NewReader(payload), &stdout, &stderr, env
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintf(&stderr, "\nexit: %v", err)
+		}
+		if err := publish(dir, name+".out", stdout.Bytes()); err != nil {
+			return err
+		}
+		if err := publish(dir, name+".err", stderr.Bytes()); err != nil {
+			return err
+		}
+		if err := publish(dir, name+".done", nil); err != nil {
+			return err
+		}
+	}
+}
+
+func publish(dir, name string, data []byte) error {
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path+".tmp", data, 0600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}

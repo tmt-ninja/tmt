@@ -43,6 +43,9 @@ func (app application) runPiHook(ctx context.Context, root home.Root, body []byt
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
 	context, err := app.observePiHook(ctx, root, store, observer, claim, probe, event, activity, activityOnly, os.Getpid(), launch)
+	if err == nil && context == "" && launch == nil && event.Transition != "" && core.PiHookKind(event.Transition) != core.PiHookEnded {
+		context = app.unboundStartContext(ctx, root, "pi")
+	}
 	return piHookReport{hookReport: hookReport{context: context}, unavailable: err != nil}
 }
 

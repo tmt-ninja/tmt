@@ -900,30 +900,37 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [ ] #7001 Digest follow-up. The API keeps the due/pending gate and then checks held count and `DigestHeldWakes` before readiness, matching native `digest.rs::flush`. `TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline` pins quiet-only `not_idle` for both readiness modes, unchanged cursors and pending state, and a later turn-boundary claim that includes the final. Handoff: shared checklist closing guidance and short queued wakes remain.
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 
-- [ ] GO2-22: SessionStart context output for every provider. Native
+- [x] GO2-22: SessionStart context output for every provider. Native
   `provider_hook_command.rs::observe_bound_lifecycle_event` prints the
   runtime's `encode_context` (hookSpecificOutput SessionStart
   additionalContext for Claude, Codex and Pi via `runtime/hook_protocol.rs`,
   Agy via `drivers/agy.rs`) of the bound caller context, and `unbound_text`
-  for an unmarked unbound caller. Owner go-2 (12-01); overlaps CLI-29's
-  provider context.
-  - Bound context is ported for Claude, Codex and Pi: `hook_context.go`
-    `encodeHookContext` (native `CONTEXT_LIMIT` 4096) and
-    `verifiedContextText` (native `context_command::render_verified`,
-    sharing `tmt context`'s document, with `add_compaction_reminder` after
-    a Codex compaction), printed only after a committed starting callback
-    whose binding verifies before and after rendering. Paired
-    `TestClaudeSessionStartContextMatchesNative`,
-    `TestCodexSessionStartContextMatchesNative` (start, resume, compact)
-    and the Pi traces in `TestIndependentPi*` compare `__hook` stdout with
-    native byte for byte (identity ID normalized); each fails when the
-    encoder prints nothing. `TestUnboundSessionStartMatchesNative` pins
-    equal stdout for an unbound pane outside any provider process.
-  - Remaining: the unbound hint needs a fixture where native resolves the
-    provider caller in an unmarked pane (none prints it today); Agy has no
-    Go `__hook` entry yet. Callback stderr diagnostics differ from native
-    for unbound panes (native adds the session-learning line; unscoped Codex
-    is silent on native): deferred to CLI-29.
+  for an unmarked unbound caller. Owner go-2 (12-01).
+  - Bound context: `hook_context.go` `encodeHookContext` (native
+    `CONTEXT_LIMIT` 4096) and `verifiedContextText` (native
+    `context_command::render_verified`, sharing `tmt context`'s document,
+    with `add_compaction_reminder` after a Codex compaction), printed only
+    after a committed starting callback whose binding verifies before and
+    after rendering. Paired `TestClaudeSessionStartContextMatchesNative`,
+    `TestCodexSessionStartContextMatchesNative` (start, resume, compact) and
+    the Pi traces in `TestIndependentPi*` compare `__hook` stdout with native
+    byte for byte (identity ID normalized); each fails when the encoder
+    prints nothing.
+  - Unbound hint: `unboundStartContext` is native `Caller::Unbound{marked:
+    false}` for a starting callback outside any launch scope whose own
+    provider is the pane's single main process (`MainInPane`, plus Claude's
+    `CLAUDE_PID`) in an unmarked pane with no stored binding. Paired
+    `TestUnboundProviderSessionStartHintMatchesNative` (fixture
+    `fakehookcaller`, a provider started by hand after a fixture-owned
+    `name` records the private server, as native `claude-hooks.e2e` does)
+    prints the hint for Claude, Codex and Pi on both runtimes and fails
+    without the branch; `TestUnboundSessionStartMatchesNative` (same
+    recorded server, no provider process) prints no hint on both and fails
+    when the provider check is skipped.
+  - Handed to CLI-29: Agy has no Go `__hook` entry; native first rebinds a
+    saved identity that remembers the started session (`bind_remembered`
+    via `context_by_remembered_session`) before the hint, which Go does not
+    port; callback stderr diagnostics still differ for unverified callers.
 - [ ] GO2-21: Native Pi `__hook` lifecycle, activity and capture.
   Handoff: independent lifecycle, exact replacement, UI activity, before-agent prompt admission and supplied final capture are wired. Managed tmux proof e1e94d74af, private bridge 09eab8f267 and CLI direct admission fa3daaa9c1 passed paired startup and exit. Built-in PTY callbacks reuse authenticated member evidence under CLI-25. Provider context output for Pi is ported under GO2-22. Resume model projection remains open; legacy final fallback is tracked separately below.
   `drivers/pi.rs::hooks_decode_lifecycle_and_activity_and_transcript_usage`
