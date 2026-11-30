@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -58,8 +59,8 @@ PATH="$1"; export PATH
 printf '%s\n' "$?" > "$4/run-exit.tmp" && /bin/mv "$4/run-exit.tmp" "$4/run-exit" || exit
 IFS= read -r keep
 `, "fixture", bin, launcher, fake, world},
-			Env: append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "HOME="+world,
-				"CODEX_HOME="+providerHome, "TMT_GO_CODEX_HOOK_FIXTURE="+world)}})
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "HOME="+world,
+				"CODEX_HOME="+providerHome, "TMT_GO_CODEX_HOOK_FIXTURE="+world))}})
 	if err != nil {
 		t.Fatal(err)
 	}

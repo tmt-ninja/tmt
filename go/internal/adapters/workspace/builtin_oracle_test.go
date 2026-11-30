@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -68,7 +69,7 @@ func TestWorkspaceBuiltinPublicationMatchesMainRust(t *testing.T) {
 		defer cancel()
 		cmd := exec.CommandContext(ctx, native, args...)
 		cmd.Dir, cmd.Env = world, env
-		return cmd.CombinedOutput()
+		return clitest.CombinedOutput(cmd)
 	}
 	const name = "CodecWorker"
 	defer func() {

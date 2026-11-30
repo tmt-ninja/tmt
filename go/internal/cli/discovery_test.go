@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -338,7 +339,7 @@ func TestGuardedTmuxAddPreflightUsesExactReadOnlyFence(t *testing.T) {
 		cmd.Dir = world
 		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeState,
 			"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+bin+":/usr/bin:/bin")
-		out, err := cmd.Output()
+		out, err := clitest.Output(cmd)
 		if status, ok := err.(*exec.ExitError); !ok || status.ExitCode() != 3 {
 			t.Fatalf("native stale add = %v, %s", err, out)
 		}
@@ -348,7 +349,7 @@ func TestGuardedTmuxAddPreflightUsesExactReadOnlyFence(t *testing.T) {
 		}
 		scan := exec.CommandContext(t.Context(), native, "discover", "--socket", server.Socket, "--json")
 		scan.Dir, scan.Env = cmd.Dir, cmd.Env
-		body, err := scan.Output()
+		body, err := clitest.Output(scan)
 		var nativeInventory discoveryReport
 		if err != nil || json.Unmarshal(body, &nativeInventory) != nil || len(nativeInventory.Candidates) != 1 ||
 			nativeInventory.Candidates[0].Expect == nil || *nativeInventory.Candidates[0].Expect != expect {
@@ -494,7 +495,7 @@ func TestGuardedTmuxAdoptionMatchesNativeOnPrivateServers(t *testing.T) {
 			cmd.Dir = world
 			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+filepath.Join(world, "native-state"),
 				"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+bin+":/usr/bin:/bin")
-			out, err := cmd.Output()
+			out, err := clitest.Output(cmd)
 			exit := 0
 			if status, ok := err.(*exec.ExitError); ok {
 				exit = status.ExitCode()

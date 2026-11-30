@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -48,7 +49,7 @@ func runNative(t *testing.T, native, nativeHome string, args ...string) {
 		"TMT_HOME="+nativeHome,
 		"XDG_CONFIG_HOME="+filepath.Join(world, ".config"),
 	)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := clitest.CombinedOutput(cmd); err != nil {
 		t.Fatalf("native %v: %v\n%s", args, err, out)
 	}
 }

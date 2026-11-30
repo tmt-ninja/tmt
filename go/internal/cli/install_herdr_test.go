@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -73,7 +74,7 @@ func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
 				cmd.Env = append(cmd.Env, name+"="+value)
 			}
 			var err error
-			body, err = cmd.CombinedOutput()
+			body, err = clitest.CombinedOutput(cmd)
 			if err != nil {
 				t.Fatalf("native %v: %v %s", args, err, body)
 			}

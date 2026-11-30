@@ -22,6 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -79,10 +80,11 @@ exec "$1/codex"`
 		BodyBytes     uint64
 		SubmittedAtMs uint64
 	}
+	paneEnv := clitest.PaneEnvironment(t, append(tmuxtest.Env(), "PATH="+bin+":/usr/bin:/bin"))
 	for _, detach := range []bool{false, true} {
 		t.Run("detach_"+strconv.FormatBool(detach), func(t *testing.T) {
-			pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:",
-				strings.Join(args, " ")))
+			paneOptions := append([]string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:"}, paneEnv...)
+			pane := strings.TrimSpace(server.Run(append(paneOptions, strings.Join(args, " "))...))
 			waitForPrivateFake(t, ctx, func() (bool, error) {
 				return strings.Contains(server.Run("capture-pane", "-p", "-t", pane), "Ask Codex to do anything"), nil
 			})
@@ -95,8 +97,8 @@ exec "$1/codex"`
 			call := func(args ...string) (int, []byte) {
 				t.Helper()
 				cmd := exec.CommandContext(ctx, binary, args...)
-				cmd.Env = append(tmuxtest.Env(), "TMUX="+contextText)
-				data, err := cmd.CombinedOutput()
+				cmd.Env = append(tmuxtest.Env(), "PATH="+clitest.ToolPath, "TMUX="+contextText)
+				data, err := clitest.CombinedOutput(cmd)
 				if err == nil {
 					return 0, data
 				}

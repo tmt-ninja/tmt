@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -105,7 +106,7 @@ func TestInstallExplicitGuidanceMatchesNativeTargetsAndRepeat(t *testing.T) {
 			"XDG_DATA_HOME="+filepath.Join(world, "native-data"), "XDG_STATE_HOME="+filepath.Join(world, "native-state"),
 			"XDG_CACHE_HOME="+filepath.Join(world, "native-cache"), "CODEX_HOME="+filepath.Join(world, "native-codex"),
 			"CLAUDE_CONFIG_DIR="+filepath.Join(world, "native-claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "native-gemini"))
-		body, err := cmd.CombinedOutput()
+		body, err := clitest.CombinedOutput(cmd)
 		if err != nil {
 			t.Fatalf("native install = %s (%v)", body, err)
 		}
@@ -218,7 +219,7 @@ func TestInstallAllRetainsProviderOrderForSharedTargets(t *testing.T) {
 		for name, value := range nativeEnv {
 			cmd.Env = append(cmd.Env, name+"="+value)
 		}
-		body, err := cmd.CombinedOutput()
+		body, err := clitest.CombinedOutput(cmd)
 		cancel()
 		if err != nil {
 			t.Fatalf("native all %d: %v, %s", i, err, body)
@@ -392,7 +393,7 @@ func TestInstallRetiresOnlyProvenFormerGuidanceInSelectedAndRegisteredRoots(t *t
 		for key, value := range nativeEnv {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
-		body, err := cmd.CombinedOutput()
+		body, err := clitest.CombinedOutput(cmd)
 		if err != nil {
 			t.Fatalf("native retirement: %v %s", err, body)
 		}
@@ -501,7 +502,7 @@ func TestInstallLegacyClaudeGuidanceKeepsOrBacksUpOnlyNativeTarget(t *testing.T)
 		for key, value := range nativeEnv {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
-		response, err := cmd.CombinedOutput()
+		response, err := clitest.CombinedOutput(cmd)
 		cancel()
 		if err != nil {
 			t.Fatalf("native legacy install: %v %s", err, response)
@@ -571,7 +572,7 @@ func TestInstallClaudePickerHintUsesOnlyBoundedLocalList(t *testing.T) {
 			for key, value := range nativeEnv {
 				cmd.Env = append(cmd.Env, key+"="+value)
 			}
-			body, err := cmd.CombinedOutput()
+			body, err := clitest.CombinedOutput(cmd)
 			if err != nil {
 				t.Fatalf("native install claude: %v %s", err, body)
 			}
@@ -624,7 +625,7 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		for key, value := range f.env {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
-		body, err := cmd.Output()
+		body, err := clitest.Output(cmd)
 		if err != nil {
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != wantStatus {

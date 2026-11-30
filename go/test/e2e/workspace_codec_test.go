@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -64,7 +65,7 @@ func TestWorkspaceCodecRoundTripsMainRustPublication(t *testing.T) {
 		cmd := exec.CommandContext(ctx, native, args...)
 		cmd.Dir, cmd.Env = world, env
 		cmd.Stdin = strings.NewReader(input)
-		output, err := cmd.CombinedOutput()
+		output, err := clitest.CombinedOutput(cmd)
 		if err != nil {
 			t.Fatalf("native %v: %v\n%s", args, err, output)
 		}

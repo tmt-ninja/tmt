@@ -15,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -66,7 +67,7 @@ func TestRustDigestCompanionIsolation(t *testing.T) {
 		}
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
-		out, err := cmd.Output()
+		out, err := clitest.Output(cmd)
 		if err != nil || stderr.Len() != 0 {
 			t.Fatalf("tmt-go %v: %v\nstdout: %s\nstderr: %s", args, err, out, stderr.String())
 		}

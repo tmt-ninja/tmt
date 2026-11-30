@@ -31,6 +31,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -101,7 +102,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 		"HOME=" + filepath.Join(world, "home"), flavor.EnvHome + "=" + root,
 		"TMT_PTY_PANE=", "TMT_PTY_SOCKET=",
 	})
-	data, err := cmd.CombinedOutput()
+	data, err := clitest.CombinedOutput(cmd)
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.ExitCode() != 1 ||
 		!strings.Contains(string(data), "The requested command ended during startup (exit status 1)") ||
@@ -207,7 +208,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	}
 	var diagnostic bytes.Buffer
 	cmd.Stderr = &diagnostic
-	if err := cmd.Start(); err != nil {
+	if err := clitest.Start(cmd); err != nil {
 		t.Fatal(err)
 	}
 	done := false
@@ -501,7 +502,7 @@ func verifyKeptPTYRelaunch(t *testing.T, ctx context.Context, root home.Root, st
 	}
 	relaunch := exec.CommandContext(ctx, supervisor.Path, "resume", "--host", "pty", "--new", "--", string(old.identity.ID))
 	relaunch.Dir, relaunch.Env = supervisor.Dir, supervisor.Env
-	if out, err := relaunch.CombinedOutput(); err != nil || !strings.Contains(string(out), "started Member on host pty ("+old.binding.PaneID+")") {
+	if out, err := clitest.CombinedOutput(relaunch); err != nil || !strings.Contains(string(out), "started Member on host pty ("+old.binding.PaneID+")") {
 		t.Fatalf("kept relaunch: %v %s", err, out)
 	}
 	fresh := readPrivatePTYEntry(t, ctx, store)
@@ -549,7 +550,7 @@ func verifyPTYSendNow(t *testing.T, ctx context.Context, store *storage.Storage,
 		t.Helper()
 		wake := exec.CommandContext(ctx, bin, "send-now", string(request), "--identity", "Sender", "--json")
 		wake.Dir, wake.Env = supervisor.Dir, supervisor.Env
-		got, err := wake.CombinedOutput()
+		got, err := clitest.CombinedOutput(wake)
 		var report sendNowReport
 		if decode := json.Unmarshal(got, &report); err != nil || decode != nil {
 			t.Fatalf("send-now = %q, %v (decode %v)", got, err, decode)

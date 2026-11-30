@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -62,7 +63,7 @@ func helpOutput(t *testing.T, world, binary, columns string, args []string) []by
 	)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	out, err := clitest.Output(cmd)
 	if err != nil || stderr.Len() != 0 || len(out) == 0 {
 		t.Fatalf("%s %q: %v, stdout %q, stderr %q", binary, args, err, out, &stderr)
 	}

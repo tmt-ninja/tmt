@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -133,7 +134,7 @@ func TestMCPCLIDirectDispatchMatchesMainRustAndRecoversOneAcceptance(t *testing.
 		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeRoot,
 			"XDG_CONFIG_HOME="+filepath.Join(world, "native-xdg"), "PATH=/usr/bin:/bin")
 		cmd.Stdin = strings.NewReader(input)
-		body, err := cmd.CombinedOutput()
+		body, err := clitest.CombinedOutput(cmd)
 		if err != nil {
 			t.Fatalf("native MCP: %s (%v)", body, err)
 		}

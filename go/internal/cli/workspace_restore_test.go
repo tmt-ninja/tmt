@@ -22,6 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -210,7 +211,7 @@ func TestWorkspaceRestoreLayoutOnlyUsesPrivateSocketAndReportsRepeat(t *testing.
 		command.Dir = world
 		command.Env = append(tmuxtest.GuardEnv(), "TMT_HOME="+nativeRoot.Dir, "HOME="+world,
 			"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "SHELL=/bin/sh", "PATH="+bin+":/usr/bin:/bin")
-		data, err := command.CombinedOutput()
+		data, err := clitest.CombinedOutput(command)
 		if err != nil {
 			t.Fatalf("native guarded restore: %v\n%s", err, data)
 		}

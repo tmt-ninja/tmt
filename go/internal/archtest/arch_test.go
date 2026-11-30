@@ -331,3 +331,205 @@ func TestTmuxGuardedPackages(t *testing.T) {
 		}
 	}
 }
+
+// TestCoreSubprocessGuards checks the launch sites, not just the presence of
+// an import. Unknown executable paths are treated as potential Core binaries.
+func TestCoreSubprocessGuards(t *testing.T) {
+	for _, f := range load(t) {
+		if !f.test {
+			continue
+		}
+		fset := token.NewFileSet()
+		tree, err := parser.ParseFile(fset, f.path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := make(map[string]string)
+		for _, imp := range tree.Imports {
+			path, _ := strconv.Unquote(imp.Path.Value)
+			name := filepath.Base(path)
+			if imp.Name != nil {
+				name = imp.Name.Name
+			}
+			names[path] = name
+		}
+		exec := names["os/exec"]
+		if exec == "." {
+			t.Errorf("%s: dot-importing os/exec hides Core launch sites", f.path)
+		}
+		helper := names[module+"/test/clitest"]
+		guarded := make(map[*ast.Object]bool)
+		var commands = make(map[*ast.CallExpr]*ast.Object)
+		ast.Inspect(tree, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.AssignStmt:
+				for i, rhs := range node.Rhs {
+					if i >= len(node.Lhs) {
+						break
+					}
+					object, ok := node.Lhs[i].(*ast.Ident)
+					call, isCall := rhs.(*ast.CallExpr)
+					if ok && object.Obj != nil && isCall {
+						commands[call] = object.Obj
+					}
+				}
+			case *ast.CallExpr:
+				if sel, ok := node.Fun.(*ast.SelectorExpr); ok && helper != "" && identifier(sel.X) == helper &&
+					coreStartMethod(sel.Sel.Name) && len(node.Args) == 1 {
+					if object, ok := node.Args[0].(*ast.Ident); ok && object.Obj != nil {
+						guarded[object.Obj] = true
+					}
+				}
+			}
+			return true
+		})
+		requires := make(map[*ast.Object]bool)
+		ast.Inspect(tree, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			index := 0
+			if sel.Sel.Name == "CommandContext" {
+				index = 1
+			}
+			if exec != "" && identifier(sel.X) == exec && (sel.Sel.Name == "Command" || sel.Sel.Name == "CommandContext") &&
+				len(call.Args) > index && !nonCoreTestExecutable(f, call.Args[index]) {
+				command := commands[call]
+				if command == nil || !guarded[command] {
+					t.Errorf("%s: potential Core subprocess must launch through clitest", fset.Position(call.Pos()))
+				} else {
+					requires[command] = true
+				}
+			}
+			if sel.Sel.Name == "Run" && isProcessRunner(sel.X, names[module+"/internal/adapters/process"]) &&
+				!knownNonCoreSpec(f, call) {
+				t.Errorf("%s: bounded Core subprocess must use clitest.RunSpec", fset.Position(call.Pos()))
+			}
+			return true
+		})
+		ast.Inspect(tree, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && coreStartMethod(sel.Sel.Name) {
+				if object, ok := sel.X.(*ast.Ident); ok && requires[object.Obj] {
+					t.Errorf("%s: use clitest.%s for this Core subprocess", fset.Position(sel.Pos()), sel.Sel.Name)
+				}
+			}
+			return true
+		})
+	}
+}
+
+func identifier(expr ast.Expr) string {
+	if id, ok := expr.(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
+}
+
+func coreStartMethod(name string) bool {
+	switch name {
+	case "Run", "Start", "Output", "CombinedOutput":
+		return true
+	default:
+		return false
+	}
+}
+
+func nonCoreTestExecutable(f file, path ast.Expr) bool {
+	if literal, ok := path.(*ast.BasicLit); ok {
+		value, _ := strconv.Unquote(literal.Value)
+		switch value {
+		case "go", "/bin/sleep", "/bin/stty", "/usr/bin/mkfifo":
+			return true
+		case "/bin/sh":
+			switch f.pkg + "/" + filepath.Base(f.path) {
+			case "test/clitest/command_test.go", "internal/sys/process_cwd_linux_test.go", "internal/sys/pty_test.go",
+				"internal/adapters/process/run_test.go", "internal/adapters/runtime/incarnation_test.go",
+				"internal/adapters/pty/workspace_member_test.go", "internal/cli/hook_launch_test.go",
+				"internal/adapters/drivers/claude/hooks_test.go":
+				return true // shell fixtures that do not call a real Core
+			}
+		}
+	}
+	if indexed, ok := path.(*ast.IndexExpr); ok && identifier(indexed.Index) == "" {
+		if base, ok := indexed.X.(*ast.SelectorExpr); ok && identifier(base.X) == "os" && base.Sel.Name == "Args" {
+			if zero, ok := indexed.Index.(*ast.BasicLit); ok && zero.Value == "0" {
+				return true // re-exec of this Go test binary
+			}
+		}
+	}
+	switch f.pkg + "/" + filepath.Base(f.path) {
+	case "internal/sys/exec_test.go", "internal/adapters/channel/codex_supervisor_test.go":
+		return identifier(path) == "path" // re-exec of this Go test binary
+	case "internal/adapters/extcmd/dispatch_test.go":
+		return identifier(path) == "core" // re-exec of this Go test binary
+	case "internal/cli/extcmd_entry_test.go":
+		return identifier(path) == "self" // re-exec of this Go test binary
+	case "internal/adapters/pty/terminal_test.go", "internal/adapters/tmux/focus_test.go", "internal/cli/run_pty_test.go":
+		return identifier(path) == "script" // terminal utility, not Core
+	case "internal/cli/focus_test.go":
+		sel, ok := path.(*ast.SelectorExpr)
+		return ok && identifier(sel.X) == "w" && sel.Sel.Name == "script"
+	case sqliteOpenPackage + "/nativecompat_test.go":
+		return identifier(path) == "peer" // the small Rust SQLite peer, not tmt
+	default:
+		return false
+	}
+}
+
+func isProcessRunner(expr ast.Expr, name string) bool {
+	value, ok := expr.(*ast.ParenExpr)
+	if !ok {
+		return false
+	}
+	composite, ok := value.X.(*ast.CompositeLit)
+	if !ok {
+		return false
+	}
+	sel, ok := composite.Type.(*ast.SelectorExpr)
+	return ok && name != "" && identifier(sel.X) == name && sel.Sel.Name == "Runner"
+}
+
+func knownNonCoreSpec(f file, call *ast.CallExpr) bool {
+	if len(call.Args) != 2 {
+		return false
+	}
+	spec, ok := call.Args[1].(*ast.CompositeLit)
+	if !ok {
+		return false
+	}
+	for _, elt := range spec.Elts {
+		field, ok := elt.(*ast.KeyValueExpr)
+		if !ok || identifier(field.Key) != "Path" {
+			continue
+		}
+		if literal, ok := field.Value.(*ast.BasicLit); ok {
+			return literal.Value == `"/bin/sh"` && f.pkg == "internal/adapters/channel" &&
+				filepath.Base(f.path) == "codex_supervisor_test.go"
+		}
+		join, ok := field.Value.(*ast.CallExpr)
+		if !ok || len(join.Args) != 3 {
+			return false
+		}
+		pathJoin, ok := join.Fun.(*ast.SelectorExpr)
+		if !ok || identifier(pathJoin.X) != "filepath" || pathJoin.Sel.Name != "Join" {
+			return false
+		}
+		root, ok := join.Args[0].(*ast.CallExpr)
+		if !ok || len(root.Args) != 0 {
+			return false
+		}
+		goRoot, ok := root.Fun.(*ast.SelectorExpr)
+		if !ok || identifier(goRoot.X) != "runtime" || goRoot.Sel.Name != "GOROOT" {
+			return false
+		}
+		bin, ok := join.Args[1].(*ast.BasicLit)
+		last, lastOK := join.Args[2].(*ast.BasicLit)
+		return ok && lastOK && bin.Value == `"bin"` && last.Value == `"go"`
+	}
+	return false
+}

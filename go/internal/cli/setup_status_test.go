@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -140,7 +141,7 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 		for key, value := range f.env {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
-		body, err := cmd.Output()
+		body, err := clitest.Output(cmd)
 		if err != nil {
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != want {

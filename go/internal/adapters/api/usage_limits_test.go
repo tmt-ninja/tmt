@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -89,7 +89,7 @@ func TestConsumptionLimitsMatchesNativeWithoutOpeningStorage(t *testing.T) {
 		}
 	}
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
-		nativeResult, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
+		nativeResult, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
 			Path: native, Args: []string{"api"}, Stdin: []byte(request + "\n"),
 			Env: append(tmuxtest.GuardEnv(), "HOME="+world, "PATH=/usr/bin:/bin", "TMT_HOME="+root.Dir,
 				"CLAUDE_CONFIG_DIR="+configDir, "XDG_CONFIG_HOME="+filepath.Join(world, "xdg")),

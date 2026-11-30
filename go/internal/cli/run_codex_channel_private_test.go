@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -84,8 +85,8 @@ done
 printf '%s\n' "$?" > "$1/run-exit.tmp" && /bin/mv "$1/run-exit.tmp" "$1/run-exit"
 IFS= read -r keep
 `, "fixture", world, executable, fake},
-			Env: append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "HOME="+caseHome, "CODEX_HOME="+filepath.Join(world, "codex-home"),
-				"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "gemini"), "TMT_GO_CODEX_FIXTURE="+world)}})
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "HOME="+caseHome, "CODEX_HOME="+filepath.Join(world, "codex-home"),
+				"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "gemini"), "TMT_GO_CODEX_FIXTURE="+world))}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,8 +141,8 @@ IFS= read -r keep
 		t.Helper()
 		cmd := exec.CommandContext(ctx, executable, args...)
 		cmd.Dir = world
-		cmd.Env = tmuxtest.Env()
-		got, err := cmd.CombinedOutput()
+		cmd.Env = append(tmuxtest.Env(), "PATH="+bin+":"+clitest.ToolPath)
+		got, err := clitest.CombinedOutput(cmd)
 		if err != nil {
 			t.Fatalf("%v: %v %s", args, err, got)
 		}

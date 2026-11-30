@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -154,7 +155,7 @@ func humanOutput(t *testing.T, world, binary, dataHome string, status int, diagn
 	)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	stdout, err := cmd.Output()
+	stdout, err := clitest.Output(cmd)
 	if status == 0 && err != nil {
 		t.Fatalf("%s %q: %v, stderr %q", binary, args, err, &stderr)
 	}

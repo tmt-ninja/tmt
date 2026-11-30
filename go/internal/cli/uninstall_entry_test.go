@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestUninstallEmptyPrivatePrefixMatchesMainJSON(t *testing.T) {
@@ -28,7 +28,7 @@ func TestUninstallEmptyPrivatePrefixMatchesMainJSON(t *testing.T) {
 		"XDG_DATA_HOME=" + filepath.Join(scratch, "data"), "XDG_STATE_HOME=" + filepath.Join(scratch, "state"),
 		"XDG_CACHE_HOME=" + filepath.Join(scratch, "cache"),
 	}
-	want, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
+	want, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
 		Path: oracle, Args: args, Dir: scratch, Env: env, Timeout: 8 * time.Second, MaxOut: 16 << 10,
 	})
 	if err != nil || want.ExitCode != 0 || len(want.Stderr) != 0 {

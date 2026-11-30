@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -156,7 +157,7 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 	if native {
 		cmd := exec.CommandContext(ctx, executable, "identity", "create", "Recovered", "--json")
 		cmd.Dir, cmd.Env = world, env
-		body, err := cmd.CombinedOutput()
+		body, err := clitest.CombinedOutput(cmd)
 		var result struct{ Identity core.Identity }
 		if decodeErr := json.Unmarshal(body, &result); err != nil || decodeErr != nil || !core.ValidUUID(string(result.Identity.ID)) {
 			t.Fatalf("create native fixture: %v, decode %v\n%s", err, decodeErr, body)
@@ -185,7 +186,7 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 		}
 		cmd := exec.CommandContext(ctx, executable, args...)
 		cmd.Dir, cmd.Env = world, env
-		body, err := cmd.CombinedOutput()
+		body, err := clitest.CombinedOutput(cmd)
 		var report struct {
 			Status  string
 			Members []BuiltinRestoreRow

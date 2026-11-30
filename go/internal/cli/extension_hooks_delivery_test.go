@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -72,7 +73,7 @@ esac
 		cmd.Env, cmd.Dir, cmd.Stdout = env, world, out
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil || stderr.Len() != 0 {
+		if err := clitest.Run(cmd); err != nil || stderr.Len() != 0 {
 			t.Fatalf("%s %q: %v, stderr=%q", executable, args, err, stderr.String())
 		}
 	}

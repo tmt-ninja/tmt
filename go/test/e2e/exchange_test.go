@@ -22,6 +22,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -73,10 +74,14 @@ func TestRequestRoundTripAndAttention(t *testing.T) {
 	run := cli{ctx: ctx, binary: binary}
 	senderJSON := filepath.Join(dataDir, "sender.json")
 	senderStatus := filepath.Join(dataDir, "sender-status")
-	senderPane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "t:", "-P", "-F", "#{pane_id}",
-		"-n", "sender", "-c", dataDir, "/bin/sh", "-c",
+	paneEnv := clitest.PaneEnvironment(t, tmuxtest.Env())
+	newPane := func(name string, argv ...string) string {
+		options := append([]string{"new-window", "-d", "-t", "t:", "-P", "-F", "#{pane_id}", "-n", name, "-c", dataDir}, paneEnv...)
+		return strings.TrimSpace(server.Run(append(options, argv...)...))
+	}
+	senderPane := newPane("sender", "/bin/sh", "-c",
 		privateExchangeShell+`"$1" name --save Sender --json > "$2"; printf '%s\n' "$?" > "$3"; exec /bin/sh`,
-		"e2e", binary, senderJSON, senderStatus, fakeBin, fixtureHome))
+		"e2e", binary, senderJSON, senderStatus, fakeBin, fixtureHome)
 	waitForExit(t, ctx, senderStatus, "sender name")
 	document, err := os.ReadFile(senderJSON)
 	if err != nil {
@@ -95,10 +100,9 @@ func TestRequestRoundTripAndAttention(t *testing.T) {
 	}
 
 	exitFile := filepath.Join(dataDir, "run-exit")
-	workerPane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "t:", "-P", "-F", "#{pane_id}",
-		"-n", "worker", "-c", dataDir, "/bin/sh", "-c",
+	workerPane := newPane("worker", "/bin/sh", "-c",
 		privateExchangeShell+`/bin/stty -echo && "$1" run --save Worker "$2"; printf '%s\n' "$?" > "$3"; exec /bin/sh`,
-		"e2e", binary, fake, exitFile, fakeBin, fixtureHome))
+		"e2e", binary, fake, exitFile, fakeBin, fixtureHome)
 	db := readOnlyDB(t, dataDir)
 	var workerID string
 	await(t, ctx, "fake composer and recorded running binding", func() (bool, error) {
@@ -295,7 +299,7 @@ func (c cli) invoke(t *testing.T, status int, destination any, args ...string) {
 	cmd.Env = tmuxtest.Env()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
+	err := clitest.Run(cmd)
 	var exit *exec.ExitError
 	if status == 0 && err != nil || status != 0 && (!errors.As(err, &exit) || exit.ExitCode() != status) {
 		t.Fatalf("%v: want exit %d, got %v; stdout=%q stderr=%q", args, status, err, stdout.String(), stderr.String())

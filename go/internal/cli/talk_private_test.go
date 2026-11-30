@@ -22,6 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -30,6 +31,8 @@ func TestLiveTalkGetsDurableReplyFromPrivateFakeProvider(t *testing.T) {
 	server := tmuxtest.Start(t)
 	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
 	rootDir := root.Dir
+	privateHome := t.TempDir()
+	t.Setenv("HOME", privateHome)
 	bin := t.TempDir()
 	t.Setenv(flavor.EnvHome, rootDir)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -59,7 +62,7 @@ IFS= read -r ignored || exit
 "$1" run --save Worker "$2"
 printf '%s\n' "$?" > "$4"
 IFS= read -r ignored`, "fixture", binary, fake, exitFile, secondExit},
-			Env: append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+rootDir, "PATH="+os.Getenv("PATH")),
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+privateHome, flavor.EnvHome+"="+rootDir, "PATH="+clitest.ToolPath)),
 		},
 	})
 	if err != nil {
@@ -99,8 +102,8 @@ IFS= read -r ignored`, "fixture", binary, fake, exitFile, secondExit},
 	invoke := func(expected int, env []string, args ...string) []byte {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, binary, args...)
-		cmd.Env = env
-		out, err := cmd.CombinedOutput()
+		cmd.Env = append(env, "PATH="+clitest.ToolPath)
+		out, err := clitest.CombinedOutput(cmd)
 		status := 0
 		if err != nil {
 			var exited *exec.ExitError
@@ -234,7 +237,7 @@ IFS= read -r ignored`, "fixture", binary, fake, exitFile, secondExit},
 			Args: []string{"-c", `/bin/stty -echo || exit
 "$1" run --save Owned "$2"
 IFS= read -r ignored`, "fixture", binary, fake},
-			Env: append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+rootDir, "PATH="+os.Getenv("PATH")),
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+privateHome, flavor.EnvHome+"="+rootDir, "PATH="+clitest.ToolPath)),
 		},
 	}, owned)
 	if err != nil {

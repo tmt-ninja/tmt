@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestExtensionHooksConsentMatchesNativeWithPrivateExecutable(t *testing.T) {
@@ -65,7 +65,7 @@ printf 'TMT-HOOKS/1\nlifecycle_observations_v1\ncontext_v1\n'
 		if native == "" {
 			return
 		}
-		result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
+		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
 			Path: native, Args: args, Timeout: 8 * time.Second, MaxOut: 8 << 10,
 			Env: []string{"HOME=" + userHome, "PATH=" + searchPath, "TMUX_TMPDIR=" + privateTmux,
 				"TMT_HOME=" + nativeRoot, "EXPECTED_HOOK_HOME=" + nativeRoot},

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestSetupPlanPreservesOpaqueSettingsAndReversesNativeInsertion(t *testing.T) {
@@ -60,7 +60,7 @@ func TestSetupPlanPreservesOpaqueSettingsAndReversesNativeInsertion(t *testing.T
 			run := func(flags ...string) []byte {
 				t.Helper()
 				args := append([]string{"setup", test.provider, "--json", "--yes"}, flags...)
-				result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
+				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
 					Path: native, Dir: world, Args: args, Timeout: 8 * time.Second, MaxOut: 65_536,
 					Env: []string{
 						"HOME=" + home, "PATH=" + bin, "TMT_HOME=" + filepath.Join(world, "native"),

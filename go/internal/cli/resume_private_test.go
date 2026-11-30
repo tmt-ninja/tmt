@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -127,7 +128,7 @@ done
 "$1" resume -- "$2" 2>"$4"
 printf '%s\n' "$?" > "$3"
 IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnostics, fakeBin, world},
-			Env: append(tmuxtest.GuardEnv(), "HOME="+world, home.EnvHome+"="+root.Dir, "PATH="+fakeBin+":/usr/bin:/bin")}})
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, home.EnvHome+"="+root.Dir, "PATH="+fakeBin+":/usr/bin:/bin"))}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,8 +161,8 @@ IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnost
 		return (codex.Driver{}).Classify(screen) == ports.DriverIdle, err
 	})
 	cmd := exec.CommandContext(ctx, binary, "talk", "Worker", "verify exact resume", "--timeout", "5", "--json")
-	cmd.Env = append(tmuxtest.Env(), "HOME="+world, home.EnvHome+"="+root.Dir)
-	out, err := cmd.CombinedOutput()
+	cmd.Env = append(tmuxtest.Env(), "PATH="+clitest.ToolPath, "HOME="+world, home.EnvHome+"="+root.Dir)
+	out, err := clitest.CombinedOutput(cmd)
 	var reply struct{ Status, Response string }
 	if err != nil || json.Unmarshal(out, &reply) != nil || reply.Status != "completed" || reply.Response != "ack: verify exact resume" {
 		screen, _ := host.Capture(ctx, pane, ports.CaptureOpts{})

@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -222,7 +223,7 @@ func compareNativeMCPTranscript(t *testing.T, root home.Root, world, pinned, tra
 	cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "native-xdg"),
 		"TMT_HOME="+nativeRoot, "PATH=/usr/bin:/bin")
 	cmd.Stdin = strings.NewReader(transcript)
-	raw, err := cmd.CombinedOutput()
+	raw, err := clitest.CombinedOutput(cmd)
 	if err != nil {
 		t.Fatalf("native MCP oracle: %s (%v)", raw, err)
 	}

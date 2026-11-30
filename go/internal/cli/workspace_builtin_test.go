@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -106,7 +107,7 @@ func TestWorkspaceBuiltinManagementAndImplicitSelection(t *testing.T) {
 		command.Dir = world
 		command.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeRoot,
 			"PATH=/usr/bin:/bin", "XDG_CONFIG_HOME="+filepath.Join(world, "config"))
-		want, err := command.CombinedOutput()
+		want, err := clitest.CombinedOutput(command)
 		if err != nil {
 			t.Fatalf("native %v = %v, %s", args, err, want)
 		}

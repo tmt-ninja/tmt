@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestUpgradeAliasAndSelectionMatchNativeParser(t *testing.T) {
@@ -70,7 +70,7 @@ func TestUpgradeUnmanagedAndInvalidArgumentsMatchMainWithoutReleaseRequests(t *t
 				"XDG_STATE_HOME=" + filepath.Join(root, "state"),
 				"HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1",
 			}
-			expected, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
+			expected, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
 				Path: oracle, Args: argv, Dir: root, Env: env, Timeout: 8 * time.Second, MaxOut: 128 << 10,
 			})
 			if err != nil || expected.ExitCode != 1 || len(expected.Stderr) != 0 {

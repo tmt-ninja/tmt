@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -126,7 +126,7 @@ func TestConsumptionChangesMatchesNativeCursorAndResumeProjection(t *testing.T) 
 			t.Fatalf("changes %s: %s (%v, %v)", input, response.Body, err, decode)
 		}
 		if native != "" && expectNative {
-			result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{Path: native, Args: []string{"api"}, Stdin: envelope,
+			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: native, Args: []string{"api"}, Stdin: envelope,
 				Env: append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeDir, "PATH=/usr/bin:/bin",
 					"XDG_CONFIG_HOME="+filepath.Join(world, "config")),
 				Timeout: 5 * time.Second, MaxOut: 64 << 10})

@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
@@ -201,7 +202,7 @@ func invokeNativeManagedFixture(t *testing.T, executable, data string, args ...s
 		"XDG_STATE_HOME=" + filepath.Join(scratch, "state"), "XDG_CACHE_HOME=" + filepath.Join(scratch, "cache"),
 		"HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1",
 	}
-	result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
+	result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
 		Path: executable, Args: args, Dir: scratch, Env: env, Timeout: 8 * time.Second, MaxOut: 16 << 10,
 	})
 	if err != nil || result.Truncated {

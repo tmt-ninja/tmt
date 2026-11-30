@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -139,7 +140,8 @@ exec "$1/$3" run --save Worker "$1/codex"`
 	for i, arg := range args {
 		args[i] = core.CommandWord(arg)
 	}
-	paneID := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", strings.Join(args, " ")))
+	options := append([]string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:"}, clitest.PaneEnvironment(t, tmuxtest.Env())...)
+	paneID := strings.TrimSpace(server.Run(append(options, strings.Join(args, " "))...))
 	server.Run("resize-window", "-t", paneID, "-x", "240", "-y", "40")
 	pane := ports.PaneRef{Server: server.Socket, PaneID: paneID}
 	waitForPrivateFake(t, ctx, func() (bool, error) {
@@ -153,7 +155,7 @@ exec "$1/$3" run --save Worker "$1/codex"`
 		cmd.Stdin = bytes.NewReader(body)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
-		stdout, err := cmd.Output()
+		stdout, err := clitest.Output(cmd)
 		status := 0
 		if err != nil {
 			var exit *exec.ExitError

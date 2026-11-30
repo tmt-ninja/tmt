@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -49,7 +50,7 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "claude-stop", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `/bin/stty -echo && "$1" run --save Worker "$2"; IFS= read -r keep`, "fixture", launcher, fake},
-			Env: append(tmuxtest.GuardEnv(), flavor.EnvHome+"="+root.Dir, "PATH="+os.Getenv("PATH"), "CLAUDE_CONFIG_DIR="+config, "TMT_FAKE_CLAUDE="+bin)}})
+			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath, "CLAUDE_CONFIG_DIR="+config, "TMT_FAKE_CLAUDE="+bin))}})
 	if err != nil {
 		t.Fatal(err)
 	}

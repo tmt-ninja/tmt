@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -155,8 +157,8 @@ func TestHookFlushDispatchReadiesBeforeStorageAndRejectsInvalidLogID(t *testing.
 	rootDir := filepath.Join(world, "absent")
 	run := func(id string) (string, error) {
 		command := exec.CommandContext(ctx, binary, "__flush", id)
-		command.Env = invoke.OverlayEnv(os.Environ(), []string{home.EnvHome + "=" + rootDir})
-		data, err := command.CombinedOutput()
+		command.Env = invoke.OverlayEnv(tmuxtest.Env(), []string{"PATH=" + clitest.ToolPath, "HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"), home.EnvHome + "=" + rootDir})
+		data, err := clitest.CombinedOutput(command)
 		return string(data), err
 	}
 	if output, err := run("../not-a-log"); err == nil || output != "Invalid hook flusher log id\n" {
