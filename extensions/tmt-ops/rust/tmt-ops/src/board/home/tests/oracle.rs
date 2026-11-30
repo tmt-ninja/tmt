@@ -336,7 +336,11 @@ fn capture_rendered_frame(
     render: impl FnOnce(&mut ratatui::Frame),
 ) -> Value {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(render).unwrap();
+    // Existing scenes use an empty HELD fixture. The dedicated ones explicitly
+    // exercise receiving, loading, and unavailable status.
+    app.held
+        .with_empty_fixture(!state.starts_with("held-"), || terminal.draw(render))
+        .unwrap();
     let mut captured = buffer_json(terminal.backend().buffer(), styles);
     captured["state"] = json!(state);
     captured["look"] = json!(look_name);

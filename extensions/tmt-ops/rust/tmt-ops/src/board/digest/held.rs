@@ -226,6 +226,8 @@ pub(in crate::board) struct State {
     hover: Option<OpsTarget>,
     generation: u64,
     pub(in crate::board) panel: Option<Panel>,
+    #[cfg(test)]
+    empty_fixture: Cell<bool>,
 }
 
 pub(in crate::board) struct Panel {
@@ -242,6 +244,18 @@ pub(in crate::board) struct Panel {
 }
 
 impl State {
+    #[cfg(test)]
+    pub(in crate::board) fn with_empty_fixture<T>(
+        &self,
+        empty: bool,
+        draw: impl FnOnce() -> T,
+    ) -> T {
+        let previous = self.empty_fixture.replace(empty);
+        let result = draw();
+        self.empty_fixture.set(previous);
+        result
+    }
+
     pub(in crate::board) fn clear_hits(&self) {
         self.hits.borrow_mut().clear();
         if let Some(panel) = &self.panel {
@@ -285,6 +299,12 @@ pub(in crate::board) fn paint_cell(
         return;
     }
     let (count, fresh) = status(app, &row.target);
+    #[cfg(test)]
+    let (count, fresh) = if app.held.empty_fixture.get() {
+        (Some(0), true)
+    } else {
+        (count, fresh)
+    };
     let loading = !app.labels.digest_checked && app.labels.digest().is_none();
     let actionable = !loading && !(fresh && count == Some(0));
     app.held.hits.borrow_mut().push(Hit {
@@ -609,16 +629,23 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, screen: Rect) {
         .find(|hit| hit.target == panel.target)
         .map(|hit| hit.area);
     let area = if frame.area().width >= 100 {
-        anchor
-            .and_then(|anchor| {
-                let mut area = super::super::member_links::menu_area(screen, anchor, desired)?;
-                area.x = anchor
-                    .x
-                    .saturating_sub(15)
-                    .clamp(screen.x, screen.right().saturating_sub(area.width));
-                Some(area)
-            })
-            .unwrap_or(screen)
+        let Some((anchor, rows)) = anchor.zip(app.scrolls.area(crate::config::Pane::Rows)) else {
+            return;
+        };
+        let bounds = Rect {
+            x: rows.x,
+            width: rows.width,
+            ..screen
+        }
+        .intersection(screen);
+        let Some(mut area) = super::super::member_links::menu_area(bounds, anchor, desired) else {
+            return;
+        };
+        area.x = anchor
+            .x
+            .saturating_sub(15)
+            .clamp(bounds.x, bounds.right() - area.width);
+        area
     } else {
         screen
     };
@@ -1004,9 +1031,17 @@ pub(in crate::board) mod tests {
                 modifiers: KeyModifiers::NONE,
             }),
         ] {
-            paint(&app, 160);
+            let painted = paint(&app, 160);
             let area = app.held.panel.as_ref().unwrap().outer.get();
-            assert!(area.width < 160 && !area.is_empty());
+            let list = app.scrolls.area(crate::config::Pane::Rows).unwrap();
+            let held = app.held.hits.borrow().first().unwrap().area;
+            let buffer = painted.backend().buffer();
+            assert!(!area.is_empty() && area.right() <= list.right());
+            assert_eq!(
+                buffer[(held.x + held.width / 2, held.bottom())].symbol(),
+                "┴"
+            );
+            assert_eq!(buffer[(list.right() - 1, held.y)].symbol(), " ");
             app.held_event(&Event::Mouse(MouseEvent {
                 kind: MouseEventKind::Moved,
                 column: 0,

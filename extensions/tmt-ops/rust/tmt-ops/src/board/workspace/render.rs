@@ -214,7 +214,10 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
         );
     }
     if let Some(list) = placement.list {
-        tree(frame, app, list, now, now_ms);
+        let split = placement
+            .conversation
+            .is_some_and(|detail| list.y == detail.y);
+        tree(frame, app, list, split, now, now_ms);
     }
     app.agents_live.finish();
     app.conversation.borrow_mut().pane = placement.conversation;
@@ -365,7 +368,14 @@ fn squad_token_digits(
     })
 }
 
-fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_ms: u64) {
+fn tree(
+    frame: &mut Frame,
+    app: &App,
+    area: Rect,
+    split: bool,
+    now: std::time::Instant,
+    now_ms: u64,
+) {
     use super::columns::{self, AgentsField as Field};
     let Some(snapshot) = app.workspace_snapshot() else {
         return;
@@ -384,6 +394,7 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
     let slots = app.agents_layout.borrow_mut().slots_with_labels(
         Rect {
             y: inside.y + rule_height,
+            width: inside.width.saturating_sub(u16::from(split)),
             ..inside
         },
         snapshot.labels_present,
