@@ -1449,8 +1449,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 - [x] `CLI-50` Fix intermittent parallel private-tmux deadlines via GO2-01 (8d7b740d72). `TestPrivateDiscoveryAndMarkedPaneWithoutMetadata` expired its 1 s process read in the old pane's exact Discover after re-marking. `TestDiscoverAndMarkedOnPrivateTmux` returned an empty, truncated initial inventory under load. `TestPrivateFocusAndSwapExactInvokingClient` reached the 12 s fixture limit in its last focus action. A separate adapter trace pinned the 4 s swap deadline in a post-swap batched `ps` read with 368 ms left, following reads up to 944 ms. `TestFocusSwapGeometryMatchesNative` reported generic reconciliation in left and right without identifying a stage. Native start observations and one ancestry snapshot per proof replace the repeated subprocess work. All original deadlines and exact pre/post checks remain, and all four fixtures passed uncached with package parallelism in both flavors. The separate `TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane` cleanup race was fixed in `3f7e4f7d09` by waiting for the exact private pane processes before temporary HOME cleanup, with ten race runs per flavor.
 
-- [ ] `CLI-51` Match native `rm` for the unadmitted mock pane in `binding-reconciliation.e2e.test.ts` (“resolves pane selectors, preserves movement, retires dead temporary names, and never kills on rm”). Go reaches the expected moved target, temporary retirement and same-name rebind, then `rm worker` at line 390 returns `AGENT_RUNNING` (exit 5). Rust removes the binding and leaves the pane process running. Add the unchanged case to the manifest after it passes on both runtimes.
-  Handoff. Movement reaches the final remove. Compare Rust’s unadmitted runtime rule with the Go removal guard, then add the unchanged case on dual-runtime success.
+- [x] `CLI-51` `rm` follows native `verified_stop.rs::agent_ended`. An
+  unadmitted hand-bound pane keeps its foreground process and retires the
+  identity. An observed binding with a recorded runtime requires exact
+  process-end proof, even after endpoint loss. Unobserved hosts still refuse.
+  The unchanged `binding-reconciliation.e2e.test.ts` case “resolves pane
+  selectors, preserves movement, retires dead temporary names, and never
+  kills on rm” passed on main-derived Rust and nativecompat Go in the
+  private harness and is in the parity manifest.
 - [ ] `CLI-52` Preserve built-in launch readiness in relaunch and workspace
   revival. Native returns exit 0 both for a confirmed launch and for a known
   early program exit with status 0. A dependent caller must verify the exact

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"reflect"
 	"time"
@@ -590,10 +591,8 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		if state == core.BindingUnknown || state == core.BindingMarkerMismatch {
 			return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's host could not be observed, so TMT cannot tell whether its agent ended. Nothing was removed; retry once the host is reachable.", identity.Name), 5)
 		}
-		if active {
-			if failure := b.checkRemovable(ctx, identity, *binding); failure != nil {
-				return failure
-			}
+		if failure := b.checkRemovable(ctx, identity, *binding); failure != nil {
+			return failure
 		}
 	}
 	if err := b.retireIdentity(ctx, identity, binding, active); err != nil {
@@ -636,36 +635,23 @@ func (b bindingCLI) retireIdentity(ctx context.Context, identity core.Identity, 
 	return nil
 }
 
+// Native verified_stop::agent_ended guards only a recorded process key.
+// A hand-bound pane's foreground command is not a recorded agent runtime.
 func (b bindingCLI) checkRemovable(ctx context.Context, identity core.Identity, binding core.Binding) *output.Failure {
-	unproven := func() *output.Failure {
-		return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's agent is suspended or could not be observed, so it cannot be proven ended; exit it in its pane, then remove. Nothing was removed.", identity.Name), 5)
+	recorded := binding.Session.Runtime
+	if recorded == nil {
+		return nil
 	}
-	running := func() *output.Failure {
-		return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's agent is still running; stop it first with "+flavor.Binary+" stop %s or quit it in its pane, then remove. Nothing was removed.", identity.Name, core.CommandWord(string(identity.Name))), 5)
-	}
-	if recorded := binding.Session.Runtime; binding.Session.RuntimeState == "running" && recorded != nil {
-		if b.process == nil {
-			return unproven()
-		}
-		observed, err := b.process(ctx, int(recorded.PID))
-		if err != nil {
-			return unproven()
-		}
-		switch observed.Match(runtime.Incarnation{PID: int(recorded.PID), Start: recorded.StartIdentity}) {
-		case runtime.Alive:
-			return running()
-		case runtime.Gone:
-			return nil
-		default:
-			return unproven()
+	if b.process != nil && recorded.PID > 0 && recorded.PID <= math.MaxInt32 {
+		pid := int(recorded.PID)
+		if observed, err := b.process(ctx, pid); err == nil {
+			switch observed.Match(runtime.Incarnation{PID: pid, Start: recorded.StartIdentity}) {
+			case runtime.Alive:
+				return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's agent is still running; stop it first with "+flavor.Binary+" stop %s or quit it in its pane, then remove. Nothing was removed.", identity.Name, core.CommandWord(string(identity.Name))), 5)
+			case runtime.Gone:
+				return nil
+			}
 		}
 	}
-	pane := b.paneDetails(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
-	if pane == nil {
-		return unproven()
-	}
-	if !bindingShell(pane.Command) {
-		return running()
-	}
-	return nil
+	return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's agent is suspended or could not be observed, so it cannot be proven ended; exit it in its pane, then remove. Nothing was removed.", identity.Name), 5)
 }

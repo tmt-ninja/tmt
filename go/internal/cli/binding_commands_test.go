@@ -26,6 +26,71 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
+// Native verified_stop::agent_ended removes a hand-bound pane without
+// stopping its foreground program.
+func TestRemoveHandBoundProgramKeepsPaneProcess(t *testing.T) {
+	server := tmuxtest.Start(t)
+	pane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "/bin/sleep", "30"))
+	serverPID := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+	panePID := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_pid}"))
+	waitForPrivateFake(t, t.Context(), func() (bool, error) {
+		return strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_current_command}")) == "sleep", nil
+	})
+	lookup := func(key string) (string, bool) {
+		value, present := map[string]string{"TMUX": server.Socket + "," + serverPID + ",0", "TMUX_PANE": pane}[key]
+		return value, present
+	}
+	cli := newBindingCLI(bindingCommandStore(t), lookup)
+	run := func(args ...string) output.Report {
+		t.Helper()
+		inv, failure := parse(args)
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		return cli.run(t.Context(), inv)
+	}
+	if bound := run("add", pane, "Worker"); bound.ExitStatus() != 0 {
+		t.Fatalf("bind: %+v", bound.JSON())
+	}
+	if removed := run("rm", "Worker"); removed.ExitStatus() != 0 {
+		t.Fatalf("rm: %+v", removed.JSON())
+	}
+	if want, got := panePID+"|sleep", strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_pid}|#{pane_current_command}")); got != want {
+		t.Fatalf("removed or replaced the pane process: %q, want %q", got, want)
+	}
+	if marker := server.Run("show-options", "-pqv", "-t", pane, tmux.AgentOption); marker != "" {
+		t.Fatalf("binding marker survived removal: %q", marker)
+	}
+	if got := bindingTestJSON(t, run("whoami")); got["bound"] != false {
+		t.Fatalf("hand-bound caller still active: %+v", got)
+	}
+}
+
+func TestRemoveRecordedRuntimeRequiresNativeEndedProof(t *testing.T) {
+	const start = "ps-v1:Sat Jan 1 00:00:00 2000"
+	binding := core.Binding{Session: core.BindingSessionState{RuntimeState: "unknown",
+		Runtime: &core.ProcessIncarnation{PID: 42, StartIdentity: start}}}
+	for _, tc := range []struct {
+		state   runtime.State
+		start   string
+		refusal bool
+	}{
+		{runtime.Alive, start, true},
+		{runtime.Suspended, start, true},
+		{runtime.Unknown, "", true},
+		{runtime.Alive, "ps-v1:Sat Jan 1 00:00:01 2000", false},
+		{runtime.Gone, "", false},
+	} {
+		cli := bindingCLI{process: func(_ context.Context, pid int) (runtime.Observation, error) {
+			return runtime.Observation{State: tc.state, Incarnation: runtime.Incarnation{PID: pid, Start: tc.start}}, nil
+		}}
+		failure := cli.checkRemovable(t.Context(), core.Identity{Name: "Worker"}, binding)
+		if (failure != nil) != tc.refusal || failure != nil && failure.Code != "AGENT_RUNNING" {
+			t.Fatalf("runtime %v start %q: removal failure %+v", tc.state, tc.start, failure)
+		}
+	}
+}
+
 func TestBindingCommandsUseOnlyGoMetadataOnPrivateTmux(t *testing.T) {
 	server := tmuxtest.Start(t)
 	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
