@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -373,8 +374,16 @@ func (p *independentPi) send(payload string) string {
 		p.t.Fatal(err)
 	}
 	// Settled captures publish through the hook queue after the callback
-	// returns, on native and Go alike; snapshots read the drained state.
+	// returns, on native and Go alike; snapshots read the drained state once
+	// every detached flusher has committed and removed its log.
 	waitPrivateHookCaptures(p.t, p.ctx, p.root)
+	waitForManagedPi(p.t, p.ctx, func() bool {
+		logs, err := filepath.Glob(filepath.Join(p.root.Dir, "hook-flush-*.log"))
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		return len(logs) == 0
+	})
 	return string(out)
 }
 
@@ -507,7 +516,7 @@ func seedConfiguredPerson(root home.Root, _ []string) {
 // writers own, without wall times, PIDs or random IDs.
 func piPromptSnapshot(t *testing.T, ctx context.Context, root home.Root) string {
 	t.Helper()
-	db, err := sql.Open("sqlite", root.Database)
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +635,7 @@ func TestIndependentPiFinalCaptureMatchesNative(t *testing.T) {
 // or random IDs.
 func piFinalSnapshot(t *testing.T, ctx context.Context, root home.Root) string {
 	t.Helper()
-	db, err := sql.Open("sqlite", root.Database)
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -654,4 +663,13 @@ func piFinalSnapshot(t *testing.T, ctx context.Context, root home.Root) string {
 		' bytes=' || r.original_bytes || ' session=' || COALESCE(r.session_id,'-') || ' kept=' || COALESCE(k.name,'-')
 		FROM recent_responses r LEFT JOIN identities k ON k.id=r.kept_owner_identity_id ORDER BY r.sequence`)
 	return strings.Join(parts, "; ")
+}
+
+// piSnapshotDSN reads like the product's read-only inspection: mode=ro with
+// a busy timeout, so a commit in flight is waited for rather than reported as
+// SQLITE_BUSY.
+func piSnapshotDSN(root home.Root) string {
+	dsn := url.URL{Scheme: "file", Path: root.Database,
+		RawQuery: url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(5000)"}}.Encode()}
+	return dsn.String()
 }
