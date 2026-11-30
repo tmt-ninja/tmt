@@ -1829,13 +1829,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   effect is syncing the existing bin directory. An extra gzip member changes
   the archive SHA without changing any extracted bytes, and both runtimes
   refuse with the same integrity diagnostic. The fixture also pins unchanged
-  pin and source, missing command refusal, version refusal and receipt drift.
+  pin and source, missing command refusal, pinned replacement and receipt drift.
   The private native predecessor-retention fixture maps
   `publication.rs::publish_with_finalization` and `retention.rs::prune`.
   The third installation leaves the immediate predecessor byte-for-byte,
   deletes the older verified UUID generation, and preserves damaged, foreign
-  and linked entries. Replacement activation awaits scope review. Go physical
-  deletion of superseded generations requires Ben's own authorization.
+  and linked entries. Go replacement activation shares locked current-receipt
+  proof and staged publication. It inherits an omitted channel, preserves the
+  pin policy, rejects downgrades and equal-precedence build changes, and keeps
+  the existing command link and every prior generation.
   Repair, network installation, upgrade, removal and global skills remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
@@ -2067,6 +2069,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   first 4 MiB of each installed-hook provider settings file for the literal
   former path. Missing settings are skipped and linked settings fail closed.
   Private snapshots pin the size boundary, provider scope and unchanged files.
+  Native extension superseded-generation cleanup is pending Ben authorization (release pruning).
+  `retention.rs::prune` keeps the active and exact previous verified generations,
+  deletes older verified generations, and preserves damaged, foreign and linked
+  entries. The CLI-41 replacement fixture currently expects Go to retain them all.
   Former prefix retirement is pending Ben authorization (recursive former-prefix removal).
   Native `native_install/mod.rs:464–474` attempts it only after a later
   successful changed current-layout activation. The scoped plan keeps the

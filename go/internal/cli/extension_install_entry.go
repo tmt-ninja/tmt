@@ -84,7 +84,7 @@ func (app application) runLocalExtensionInstall(ctx context.Context, inv invocat
 		return fail(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", status)
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version, skills: result.Skills, changed: result.Changed}
-	if _, present := invoke.LookupEnv("TMUX"); result.Changed && name == "ops" && present {
+	if _, present := invoke.LookupEnv("TMUX"); result.Fresh && name == "ops" && present {
 		report.offer = "On tmux, Ops can add prefix keys: S opens the board, B opens it beside your pane, G goes back to it after a jump. See what would be written: " + flavor.Binary + " ops hotkeys install --print"
 	}
 	if len(result.Skills) != 0 {

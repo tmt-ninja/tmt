@@ -25,7 +25,7 @@ import (
 type LocalExtensionInstallation struct {
 	Executable, Version string
 	Skills              []string
-	Changed             bool
+	Changed, Fresh      bool
 }
 
 type LocalExtensionCLIRequired struct {
@@ -41,7 +41,7 @@ type LocalExtensionSlotConflict struct{ message string }
 func (e *LocalExtensionSlotConflict) Error() string { return e.message }
 
 // InstallLocalExtension publishes a consented local archive into a fresh slot
-// or replays an exact existing installation without changing the release.
+// or into an exact existing installation, subject to installed version policy.
 // The caller owns consent and selection of the install prefix.
 func InstallLocalExtension(ctx context.Context, product, prefix, archive, manifest string,
 	channel release.NativeChannel, running string) (LocalExtensionInstallation, error) {
@@ -63,9 +63,9 @@ func InstallLocalExtension(ctx context.Context, product, prefix, archive, manife
 	}
 	binary := "tmt-" + product
 	command := filepath.Join(prefix, "bin", binary)
-	var replay *localExtensionReplay
+	var selected *localExtensionSelection
 	if link, err := os.Readlink(command); err == nil && link == localExtensionCommandTarget(binary) {
-		replay, err = observeLocalExtensionReplay(prefix, product, binary)
+		selected, err = observeLocalExtensionSelection(prefix, product, binary)
 		if err != nil {
 			return LocalExtensionInstallation{}, &LocalExtensionSlotConflict{err.Error()}
 		}
@@ -74,8 +74,8 @@ func InstallLocalExtension(ctx context.Context, product, prefix, archive, manife
 	}
 	if channel == "" {
 		channel = release.NativeAlpha
-		if replay != nil {
-			channel = release.NativeChannel(replay.receipt.channel)
+		if selected != nil {
+			channel = release.NativeChannel(selected.receipt.channel)
 		}
 	}
 	candidate, err := verifyLocalExtensionArchive(product, manifest, archive, target)
@@ -95,8 +95,8 @@ func InstallLocalExtension(ctx context.Context, product, prefix, archive, manife
 		channel == release.NativeAlpha && (len(version.pre) == 0 || version.pre[0] != "alpha") {
 		return LocalExtensionInstallation{}, errors.New("The selected version does not belong to the selected channel.")
 	}
-	if replay != nil {
-		return replayLocalExtension(ctx, replay, product, binary, channel, candidate)
+	if selected != nil {
+		return updateLocalExtension(ctx, selected, product, binary, channel, candidate)
 	}
 	return publishFreshLocalExtension(ctx, product, prefix, channel, candidate)
 }
@@ -225,8 +225,15 @@ func publishFreshLocalExtension(ctx context.Context, product, prefix string, cha
 		}
 		return syncNativeDirectory(bin, ".")
 	}
+	result, err = publishLocalExtensionCandidate(ctx, root, control, canonical, product, binary, channel, candidate, confirm, finalize)
+	result.Fresh = result.Changed
+	return result, err
+}
+
+func publishLocalExtensionCandidate(ctx context.Context, root *os.Root, control *os.File, prefix, product, binary string,
+	channel release.NativeChannel, candidate localExtensionArchive, confirm, finalize func() error) (LocalExtensionInstallation, error) {
 	write := func(stage *os.Root, id string) error {
-		return writeLocalExtensionStage(ctx, stage, canonical, binary, id, channel, candidate)
+		return writeLocalExtensionStage(ctx, stage, prefix, binary, id, channel, candidate)
 	}
 	verify := func(stage *os.Root) error {
 		directory, err := stage.Open(".")
@@ -234,30 +241,32 @@ func publishFreshLocalExtension(ctx context.Context, product, prefix string, cha
 			return err
 		}
 		defer directory.Close()
-		_, err = readExtensionReceipt(directory, canonical, filepath.Base(stage.Name()), product, binary)
+		_, err = readExtensionReceipt(directory, prefix, filepath.Base(stage.Name()), product, binary)
 		return err
 	}
 	relative, err := publishNativeStage(ctx, root, control, write, verify, confirm, finalize, nil)
 	if relative == "" {
-		return result, err
+		return LocalExtensionInstallation{}, err
 	}
-	result = LocalExtensionInstallation{Executable: path, Version: candidate.version, Skills: localExtensionSkills(candidate), Changed: true}
-	return result, err
+	return LocalExtensionInstallation{
+		Executable: filepath.Join(prefix, "bin", binary), Version: candidate.version,
+		Skills: localExtensionSkills(candidate), Changed: true,
+	}, err
 }
 
 func localExtensionCommandTarget(binary string) string {
 	return filepath.Join("..", "lib", binary, "current", binary)
 }
 
-type localExtensionReplay struct {
+type localExtensionSelection struct {
 	prefix  string
 	entries map[string]fs.FileInfo
 	receipt installedExtensionReceipt
 }
 
-// observeLocalExtensionReplay verifies the installed release, and records the
+// observeLocalExtensionSelection verifies the installed release, and records the
 // exact directory, receipt and link identities for the lock-time reread.
-func observeLocalExtensionReplay(prefix, product, binary string) (*localExtensionReplay, error) {
+func observeLocalExtensionSelection(prefix, product, binary string) (*localExtensionSelection, error) {
 	prefix, err := filepath.Abs(prefix)
 	if err != nil {
 		return nil, err
@@ -306,10 +315,10 @@ func observeLocalExtensionReplay(prefix, product, binary string) (*localExtensio
 			return nil, errNativeReleaseChanged
 		}
 	}
-	return &localExtensionReplay{prefix: canonical, entries: entries, receipt: receipt}, nil
+	return &localExtensionSelection{prefix: canonical, entries: entries, receipt: receipt}, nil
 }
 
-func replayLocalExtension(ctx context.Context, expected *localExtensionReplay, product, binary string,
+func updateLocalExtension(ctx context.Context, expected *localExtensionSelection, product, binary string,
 	channel release.NativeChannel, candidate localExtensionArchive) (LocalExtensionInstallation, error) {
 	var result LocalExtensionInstallation
 	namespace := filepath.Join(expected.prefix, "lib", binary)
@@ -345,25 +354,29 @@ func replayLocalExtension(ctx context.Context, expected *localExtensionReplay, p
 	if held, err := lock.Stat(); err != nil || !os.SameFile(held, expected.entries[filepath.Join(namespace, "install.lock")]) {
 		return result, errNativeReleaseChanged
 	}
-	live, err := observeLocalExtensionReplay(expected.prefix, product, binary)
-	if err != nil {
+	confirm := func() error {
+		live, err := observeLocalExtensionSelection(expected.prefix, product, binary)
+		if err != nil {
+			return err
+		}
+		if live.receipt.fingerprint != expected.receipt.fingerprint || len(live.entries) != len(expected.entries) {
+			return errNativeReleaseChanged
+		}
+		for entry, previous := range expected.entries {
+			current, present := live.entries[entry]
+			if !present || !os.SameFile(current, previous) {
+				return errNativeReleaseChanged
+			}
+		}
+		return nil
+	}
+	if err := confirm(); err != nil {
 		return result, err
 	}
-	if live.receipt.fingerprint != expected.receipt.fingerprint || len(live.entries) != len(expected.entries) {
-		return result, errNativeReleaseChanged
-	}
-	for entry, previous := range expected.entries {
-		current, present := live.entries[entry]
-		if !present || !os.SameFile(current, previous) {
-			return result, errNativeReleaseChanged
-		}
-	}
-	receipt := live.receipt
-	if receipt.versionText != candidate.version || receipt.channel != string(channel) {
-		return result, errors.New("Local extension replay requires the same installed version and channel.")
-	}
-	if !sameLocalExtensionArtifact(receipt, candidate) {
-		return result, errors.New("Installed target or equal-version artifact integrity does not match.")
+	receipt := expected.receipt
+	changed, err := planLocalExtensionReplacement(receipt, candidate)
+	if err != nil {
+		return result, err
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err
@@ -373,13 +386,45 @@ func replayLocalExtension(ctx context.Context, expected *localExtensionReplay, p
 		return result, err
 	}
 	defer bin.Close()
-	if held, err := bin.Stat("."); err != nil || !os.SameFile(held, expected.entries[filepath.Dir(path)]) {
-		return result, errNativeReleaseChanged
+	finalize := func() error {
+		held, err := bin.Stat(".")
+		if err != nil || !os.SameFile(held, expected.entries[filepath.Dir(path)]) {
+			return errNativeReleaseChanged
+		}
+		live, err := os.Lstat(filepath.Dir(path))
+		if err != nil || !os.SameFile(live, held) || !sameNativeStageEntry(bin, binary, expected.entries[path]) {
+			return errNativeReleaseChanged
+		}
+		return syncNativeDirectory(bin, ".")
 	}
-	if err := syncNativeDirectory(bin, "."); err != nil {
+	if changed {
+		// A different pinned version is refused by the plan. Every admitted
+		// replacement is therefore unpinned. All prior generations are kept.
+		return publishLocalExtensionCandidate(ctx, control, directory, expected.prefix, product, binary, channel, candidate, confirm, finalize)
+	}
+	if err := finalize(); err != nil {
 		return result, err
 	}
 	return LocalExtensionInstallation{Executable: path, Version: candidate.version, Skills: localExtensionSkills(candidate)}, nil
+}
+
+// planLocalExtensionReplacement is the stable/alpha Preserve branch of
+// native_install.rs::plan_numeric_version and its installed-target check.
+func planLocalExtensionReplacement(receipt installedExtensionReceipt, candidate localExtensionArchive) (bool, error) {
+	if receipt.pinned != nil && *receipt.pinned != candidate.version {
+		return false, errors.New("The installation is pinned; explicitly select a version or unpin it.")
+	}
+	version, _ := parseExtensionVersion(candidate.version)
+	order := version.compareMinimum(receipt.version)
+	switch {
+	case order < 0:
+		return false, errors.New("Native installation does not permit a version downgrade.")
+	case order == 0 && candidate.version != receipt.versionText:
+		return false, errors.New("Build metadata alone cannot select a different installed release.")
+	case receipt.target != candidate.target || order == 0 && !sameLocalExtensionArtifact(receipt, candidate):
+		return false, errors.New("Installed target or equal-version artifact integrity does not match.")
+	}
+	return order > 0, nil
 }
 
 func sameLocalExtensionArtifact(receipt installedExtensionReceipt, candidate localExtensionArchive) bool {
