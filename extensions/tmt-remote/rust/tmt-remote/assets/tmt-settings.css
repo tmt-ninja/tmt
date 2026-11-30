@@ -304,6 +304,21 @@
 .tmt-settings-warning[data-tone='neutral'] > strong > .tmt-ui-glyph {
   color: var(--tmt-ui-color-secondary);
 }
+/* Module states use the same neutral pill as the page-list Stage badge. */
+.tmt-settings-card:has(> #tmt-settings-modules-title) :is(.tmt-settings-read-only, .tmt-settings-record-facts > .tmt-ui-chip) {
+  border-color: transparent;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-command);
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-settings-card:has(> #tmt-settings-modules-title) .tmt-settings-read-only {
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  padding: 2px var(--tmt-ui-space-m);
+}
+.tmt-settings-card:has(> #tmt-settings-modules-title) .tmt-settings-read-only > .tmt-ui-chip-label {
+  padding: 0;
+}
 .tmt-settings-records {
   display: grid;
   margin: var(--tmt-ui-space-l) 0 0;

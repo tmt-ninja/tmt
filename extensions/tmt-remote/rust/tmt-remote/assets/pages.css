@@ -134,6 +134,10 @@ body:not(:has(.tmt-ui-shell)) {
 [data-tmt-page='pair'] #status code {
   white-space: nowrap;
 }
+/* The Overview check has no idle mark. The shared settings initializer still adds the slot. */
+#check > .tmt-ui-action-mark[data-busy='false'] {
+  display: none;
+}
 #status:not(:empty) {
   margin-top: 24px;
   padding-top: 20px;
