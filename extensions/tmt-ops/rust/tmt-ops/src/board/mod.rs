@@ -479,6 +479,7 @@ pub(super) enum ActionOutcome {
     LabelEdit(Box<Result<crate::config::OpsPreferences, String>>),
     Send(Box<conversation::outgoing::Completed>),
     SendNow(Box<conversation::SendNowDone>),
+    Held(Box<digest::held::Done>),
     KeptShow {
         member_id: String,
         result: Result<kept_replies::KeptReplyDetail, String>,
@@ -723,6 +724,9 @@ fn execute(core: &Core, request: Request) -> Result<ActionOutcome, String> {
             return Ok(ActionOutcome::SendNow(Box::new(
                 conversation::SendNowDone { request, outcome },
             )));
+        }
+        Request::Held(want) => {
+            return Ok(ActionOutcome::Held(Box::new(digest::held::run(core, want))));
         }
         Request::KeptShow { member_id, key } => {
             return Ok(ActionOutcome::KeptShow {
@@ -1559,7 +1563,9 @@ fn session(
                         if sends
                             && !matches!(
                                 &outcome,
-                                Ok(ActionOutcome::Send(_) | ActionOutcome::SendNow(_))
+                                Ok(ActionOutcome::Send(_)
+                                    | ActionOutcome::SendNow(_)
+                                    | ActionOutcome::Held(_))
                             )
                         {
                             app.finish_draft(outcome.is_ok());
@@ -1596,6 +1602,7 @@ fn session(
                             }
                             Ok(ActionOutcome::Send(completed)) => app.finished_send(*completed),
                             Ok(ActionOutcome::SendNow(done)) => app.finished_send_now(*done),
+                            Ok(ActionOutcome::Held(done)) => app.finished_held(*done),
                             Ok(ActionOutcome::KeptShow { member_id, result }) => {
                                 app.finished_kept_show(&member_id, result);
                             }
@@ -2284,6 +2291,7 @@ pub fn run(
     // The labels read in the background; nothing waits for it, and a source that
     // does not answer simply never shows. Dropping it ends the thread. The first read
     // already uses the window the app opens with.
+    app.labels.digest_source = crate::labels::DigestLabelRead::initial(&label_sources);
     let labels = crate::labels::Reader::spawn(
         &core,
         label_sources,

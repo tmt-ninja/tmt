@@ -214,6 +214,7 @@ pub(in crate::board) fn render_frame(
     app.chip_hits.borrow_mut().clear();
     app.workspace_action_hits.borrow_mut().clear();
     app.cron_scope_hits.borrow_mut().clear();
+    app.held.clear_hits();
     app.workspace_strip_hits.borrow_mut().clear();
     app.selection_ink_regions.borrow_mut().clear();
     app.unread_hits.borrow_mut().clear();

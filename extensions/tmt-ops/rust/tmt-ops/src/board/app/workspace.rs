@@ -1527,6 +1527,14 @@ impl App {
         {
             return self.open_room_checklist(room);
         }
+        if self.shell.tab == OpsTab::Agents
+            && self.focused_pane() == Some(Pane::Rows)
+            && key.code == KeyCode::Char('h')
+            && key.modifiers.is_empty()
+            && !self.is_searching()
+        {
+            return self.held_key();
+        }
         Effect::None
     }
 

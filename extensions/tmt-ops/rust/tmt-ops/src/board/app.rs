@@ -223,6 +223,7 @@ pub enum Request {
         request: String,
         to: String,
     },
+    Held(super::digest::held::Want),
     KeptShow {
         member_id: String,
         key: String,
@@ -282,6 +283,10 @@ impl Request {
             | Self::Annotate { .. }
             | Self::ChecklistAsk { .. } => "Sending…",
             Self::SendNow { .. } => "Sending now…",
+            Self::Held(want) => match want.operation {
+                super::digest::held::Operation::Read => "Reading held messages…",
+                _ => "Offering held messages…",
+            },
             Self::KeptShow { .. } => "Loading kept reply…",
             Self::KeptRemove { .. } => "Removing kept reply…",
             Self::Status(_) => "Updating status…",
@@ -298,6 +303,9 @@ impl Request {
     /// Sending changes request state, and a saved order changes the tabs, so
     /// the view reloads afterwards.
     pub fn sends(&self) -> bool {
+        if let Self::Held(want) = self {
+            return want.operation != super::digest::held::Operation::Read;
+        }
         matches!(
             self,
             Self::Talk { .. }
@@ -743,6 +751,7 @@ pub(super) enum Overlay {
     OrchestrationWhy,
     ActivityPlan,
     ActivityJob,
+    Held,
     Unread,
     Discovery,
     MemberSession,
@@ -759,7 +768,7 @@ pub(super) enum Overlay {
 }
 impl Overlay {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 29] = [
+    pub(super) const ALL: [Self; 30] = [
         Self::Workspace,
         Self::Recovery,
         Self::Help,
@@ -776,6 +785,7 @@ impl Overlay {
         Self::OrchestrationWhy,
         Self::ActivityPlan,
         Self::ActivityJob,
+        Self::Held,
         Self::Unread,
         Self::Discovery,
         Self::MemberSession,
@@ -810,6 +820,7 @@ impl Overlay {
                 Self::ActivityPlan => "activity-plan",
                 Self::ActivityJob => "activity-job",
                 Self::Unread => "unread",
+                Self::Held => "held",
                 Self::Discovery => "discovery",
                 Self::MemberSession => "member-session",
                 Self::Notes => "notes",
@@ -926,6 +937,7 @@ pub struct App {
     pub(in crate::board) terminals: super::member_terminals::Terminals,
     pub(in crate::board) overview_rows: RefCell<super::overview::monitor::Cache>,
     pub(in crate::board) digest_rows: RefCell<super::digest_dashboard::Cache>,
+    pub(in crate::board) held: super::digest::held::State,
     /// The Digest tab's window, kept by the view-state layer.
     pub(in crate::board) digest_window: crate::config::DigestWindow,
     pub(in crate::board) digest_cost: bool,
@@ -4322,6 +4334,8 @@ impl App {
             Some(Overlay::ActivityJob)
         } else if self.orchestration.why.is_some() {
             Some(Overlay::OrchestrationWhy)
+        } else if self.held.panel.is_some() {
+            Some(Overlay::Held)
         } else if self.unread_overlay.is_some() {
             Some(Overlay::Unread)
         } else if self.switch_tool_shown() {
@@ -4407,6 +4421,7 @@ impl App {
                 Some(Effect::None)
             }
             Overlay::Unread => self.unread_overlay_event(event),
+            Overlay::Held => Some(self.held_event(event)),
             Overlay::MemberSession => self.member_session_event(event),
             Overlay::OfflineResume => self.offline_resume_event(event),
             Overlay::Notes => self.notes_event(event),
@@ -4893,6 +4908,7 @@ impl App {
         self.tab_hits.borrow_mut().clear();
         self.workspace_action_hits.borrow_mut().clear();
         self.cron_scope_hits.borrow_mut().clear();
+        self.held.clear_hits();
         self.workspace_strip_hits.borrow_mut().clear();
         self.selection_ink_regions.borrow_mut().clear();
         self.unread_hits.borrow_mut().clear();
@@ -5109,7 +5125,9 @@ impl App {
         })
         .flatten();
         let count_changed = count != self.unread_hover.replace(count);
-        let changed = unread_overlay_changed
+        let held_changed = self.held_hover((event.column, event.row).into());
+        let changed = held_changed
+            || unread_overlay_changed
             || chart_changed
             || notes_changed
             || resize_changed
@@ -5414,6 +5432,9 @@ impl App {
             return effect;
         }
         if !self.loading() && event.kind == MouseEventKind::Down(MouseButton::Left) {
+            if let Some(effect) = self.held_click((event.column, event.row).into()) {
+                return effect;
+            }
             let strip = self
                 .workspace_strip_hits
                 .borrow()

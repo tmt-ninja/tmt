@@ -1032,7 +1032,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         return (
           header !== undefined &&
           rule !== undefined &&
-          /^ +SQUAD \/ AGENT( [↑↓])?[ \t]+STATE[ \t]+ACTIVITY 1h[ \t]+TOK 1h[ \t]+◷[ \t]*$/.test(
+          /^ +SQUAD \/ AGENT( [↑↓])?[ \t]+STATE[ \t]+HELD[ \t]+ACTIVITY 1h[ \t]+TOK 1h[ \t]*$/.test(
             header.slice(0, 75)
           ) &&
           /Talk[ \t]+M[ \t]+Measure[ \t]+[─━]{2} Common pool /.test(rule.slice(75)) &&
@@ -1703,6 +1703,9 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       await fixture.attachSessionClient('e2e');
       const shell = fixture.createShellPane('checklist-board');
       const keyTrace = path.join(fixture.root, 'checklist-navigation.jsonl');
+      const emptyProductRoom = (screen: string) =>
+        /^[ \t]*[▸▾] product[ \t]+—[ \t]*│/m.test(screen) &&
+        /[─━]{2} product [─━]+ 0 members [─━]+/m.test(screen);
       fixture.tmux(['select-window', '-t', shell.pane]);
       // ops.toml may not exist: the user lives in Core, not in this file.
       const configPath = path.join(fixture.globalDir, 'ops.toml');
@@ -1718,12 +1721,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           `TMT_OPS_TEST_KEY_TRACE=${quote(keyTrace)} tmt ops ui --squad product; echo CHECKLIST_BOARD_EXIT=$?`,
           'Enter',
         ]);
-        await fixture.waitForCapture(
-          (screen) =>
-            /^[ \t]*[▸▾] product[ \t]+—[ \t]+0[ \t]*│/m.test(screen) &&
-            screen.includes('0 members'),
-          shell.pane
-        );
+        await fixture.waitForCapture(emptyProductRoom, shell.pane);
         fixture.tmux(['send-keys', '-t', shell.pane, ',']);
         await fixture.waitForCapture(
           (screen) => screen.includes('Enter apply or open') && screen.includes('Actions'),
@@ -1833,8 +1831,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           (screen) =>
             !screen.includes('Enter apply or open') &&
             screen.includes('Checklist · 0 todo') &&
-            /^[ \t]*[▸▾] product[ \t]+—[ \t]+0[ \t]*│/m.test(screen) &&
-            screen.includes('0 members'),
+            emptyProductRoom(screen),
           shell.pane
         );
         fixture.tmux(['send-keys', '-t', shell.pane, 'q']);

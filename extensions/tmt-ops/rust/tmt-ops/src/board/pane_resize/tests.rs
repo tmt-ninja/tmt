@@ -929,7 +929,7 @@ fn minimum_column_widths_keep_required_table_fields_whole() {
         .find(|line| line.contains("AGENT"))
         .expect("the actual painted table header");
     assert!(
-        header.contains("SQUAD / AGENT") && header.contains("STATE"),
+        header.contains("SQUAD / AGENT") && header.contains("STATE") && header.contains("HELD"),
         "{header}"
     );
     assert_eq!(

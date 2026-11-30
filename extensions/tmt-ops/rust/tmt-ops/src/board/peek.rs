@@ -142,6 +142,7 @@ impl App {
                 self.invalidate_frame_geometry();
             }
             Overlay::Unread => self.close_unread(),
+            Overlay::Held => self.held.panel = None,
             Overlay::SwitchTool => return self.switch_tool_close(),
             Overlay::IdleAlert => return self.idle_alert_close(),
             Overlay::NewMember => return self.new_member_close(),

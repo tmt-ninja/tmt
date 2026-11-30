@@ -429,6 +429,9 @@ fn agents_legend(app: &App) -> Option<Hints> {
             }
         }
     }
+    if !bindings.contains_key("h") && crate::board::digest::held::selected(app) {
+        keys.push(("h".into(), "held".into()));
+    }
     if let Some(action) = bindings.get("enter").filter(|action| {
         row_allows(app, action)
             && !matches!(action.verb, Verb::Ui(ui) if !ui.footer_hint() || matches!(ui, Ui::Quit | Ui::Help | Ui::KeepReply))
@@ -994,6 +997,11 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
                 &format!(" {} back to list · drag to copy", app.member_back_label()),
                 usize::from(hint_area.width),
             ),
+            look.role(Role::Muted),
+        )
+    } else if let Some(hint) = crate::board::digest::held::hover_hint(app) {
+        Line::styled(
+            crate::board::view::fit(&format!(" {hint}"), usize::from(hint_area.width)),
             look.role(Role::Muted),
         )
     } else if let Some(hint) = app.member_link_hint() {

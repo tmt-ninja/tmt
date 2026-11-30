@@ -508,6 +508,40 @@ fn base_frames(styles: &mut Styles) -> Vec<Value> {
     base_frames_at(styles, &[160, 100, 80, 60], |_| true)
 }
 
+fn seed_empty_held(app: &mut App) {
+    if app.shell.tab == crate::board::shell::OpsTab::Agents
+        && app.labels.digest_source == crate::labels::DigestLabelRead::Absent
+        && let Some(workspace) = app.workspace_snapshot()
+    {
+        let now = crate::status::now_ms();
+        let members: Vec<_> = workspace
+            .roster
+            .members
+            .values()
+            .map(|member| {
+                json!({
+                    "identityId": member.id,
+                    "name": member.name,
+                    "mode": "auto",
+                    "intervalMs": null,
+                    "settingSource": "default",
+                    "settingValue": "default",
+                    "heldCount": 0,
+                    "statsObservedAtMs": now,
+                    "nextSendAtMs": null,
+                    "timeToSendMs": null,
+                    "labels": []
+                })
+            })
+            .collect();
+        app.labels = crate::labels::Supplied::from_document(
+            "digest",
+            &json!({"version": 1, "observedAtMs": now, "members": members}),
+            false,
+        );
+    }
+}
+
 #[inline(never)]
 fn base_frames_at(
     styles: &mut Styles,
@@ -569,7 +603,7 @@ fn base_frames_at(
             }
             for &width in widths {
                 for height in [36, 8] {
-                    let app = if matches!(
+                    let mut app = if matches!(
                         state,
                         "digest-first-open"
                             | "digest-busy-late"
@@ -590,6 +624,7 @@ fn base_frames_at(
                     } else {
                         capture_case(state, look)
                     };
+                    seed_empty_held(&mut app);
                     let captured = capture_frame(&app, state, look_name, width, height, styles);
                     if state.starts_with("chat-") && width == 160 && height == 36 {
                         let text = captured["lines"]
@@ -1673,6 +1708,20 @@ fn kept_replies_frames(styles: &mut Styles) -> Vec<Value> {
     frames
 }
 
+fn held_frames(styles: &mut Styles) -> Vec<Value> {
+    use crate::board::digest::held::tests::{SCENES, scene};
+    let mut frames = Vec::new();
+    for (look_name, look) in looks() {
+        for &state in SCENES {
+            for width in [160, 88] {
+                let app = scene(state, look, NOW, width);
+                frames.push(capture_frame(&app, state, look_name, width, 36, styles));
+            }
+        }
+    }
+    frames
+}
+
 fn agents_work_frames(styles: &mut Styles) -> Vec<Value> {
     let mut frames = Vec::new();
     for (look_name, look) in looks() {
@@ -2067,6 +2116,7 @@ macro_rules! oracle_groups {
         $group!(7, 12, agents_work_frames($styles));
         $group!(7, 12, opening_frames($styles));
         $group!(8, 52, kept_replies_frames($styles));
+        $group!(8, 64, held_frames($styles));
     };
 }
 

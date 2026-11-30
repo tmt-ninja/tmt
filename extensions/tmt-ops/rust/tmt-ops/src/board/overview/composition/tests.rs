@@ -99,14 +99,17 @@ fn removed_count_cells_cannot_retain_their_old_timer_authority() {
         vec![],
         tmt_ops::cron::ClockStatus::NoClock,
     )));
-    paint(&mut app, 160, 36);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 36)).unwrap();
+    terminal
+        .draw(|frame| crate::board::conversation::render(frame, &app, frame.area()))
+        .unwrap();
     let old = app
         .cron_scope_hits
         .borrow()
         .first()
         .cloned()
         .expect("positive control: an actual count hit");
-    // Digest does not paint the tree's count cell.
+    // Activity does not paint the Talk header's timer control.
     app.shell.tab = OpsTab::Activity;
 
     paint(&mut app, 100, 36);
@@ -121,10 +124,6 @@ fn removed_count_cells_cannot_retain_their_old_timer_authority() {
         std::time::Instant::now(),
     );
     assert!(app.cron_list.is_none());
-    assert_eq!(
-        app.workspace.selected,
-        Some(crate::board::workspace::OpsTarget::DigestAll)
-    );
 }
 #[test]
 fn one_primary_viewport_keeps_waiting_targets_and_hits_bounded_at_short_heights() {

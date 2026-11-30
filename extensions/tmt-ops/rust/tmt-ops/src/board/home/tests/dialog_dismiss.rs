@@ -143,6 +143,7 @@ fn close_rule_test(overlay: Overlay) -> &'static str {
             "home::tests::light_dismiss::every_peek_follows_the_close_rule"
         }
         Overlay::Unread => "unread_overlay::tests::the_unread_window_follows_the_close_rule",
+        Overlay::Held => "digest::held::tests::the_held_panel_follows_the_close_rule",
         Overlay::Discovery => "discovery::tests::the_discovery_window_follows_the_close_rule",
         Overlay::MemberSession => {
             "member_session::tests::the_session_window_follows_the_close_rule"
