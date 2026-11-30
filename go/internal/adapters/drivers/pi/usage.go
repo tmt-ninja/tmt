@@ -3,8 +3,11 @@
 package pi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"io"
 	"os"
 	"path/filepath"
@@ -71,6 +74,80 @@ func CollectQueuedUsage(ctx context.Context, root home.Root, target core.Runtime
 		},
 		Parse: piUsageMessage, Context: piUsageContext, TracksCacheWrite: true,
 	})
+}
+
+// ReadLegacyFinal returns only the newest assistant final for an already
+// verified, consented Stop that supplied no final. An explicit coordinate
+// always wins over discovery, including when it is invalid or unavailable.
+func ReadLegacyFinal(ctx context.Context, session string, sourcePath *string) *core.HookFinalText {
+	sessions, err := piSessionsRoot()
+	if err != nil {
+		return nil
+	}
+	var source *usage.Source
+	if sourcePath == nil {
+		source, err = piUsageSource(ctx, sessions, nil, session)
+	} else if locator := usage.RelativeLocator(sessions, sourcePath); locator != nil {
+		source, err = usage.ReadScopedSource(ctx, sessions, *locator)
+	}
+	if err != nil || source == nil {
+		return nil
+	}
+	tail := source.Tail
+	for len(tail) > 0 && ctx.Err() == nil {
+		split := bytes.LastIndexByte(tail, '\n')
+		line := tail[split+1:]
+		if utf8.Valid(line) {
+			if final, assistant := piTranscriptFinal(line); assistant {
+				return final
+			}
+		}
+		if split < 0 {
+			break
+		}
+		tail = tail[:split]
+	}
+	return nil
+}
+
+// Even an assistant record with no text ends the search. Tool-only frames
+// cannot resurrect a final from an earlier turn.
+func piTranscriptFinal(line []byte) (*core.HookFinalText, bool) {
+	var record struct {
+		Type    string         `json:"type"`
+		Message jsontext.Value `json:"message"`
+	}
+	options := jsontext.AllowDuplicateNames(true)
+	if jsonv2.Unmarshal(line, &record, options) != nil || record.Type != "message" {
+		return nil, false
+	}
+	var message struct {
+		Role    string         `json:"role"`
+		Content jsontext.Value `json:"content"`
+	}
+	if jsonv2.Unmarshal(record.Message, &message, options) != nil || message.Role != "assistant" {
+		return nil, false
+	}
+	var blocks []jsontext.Value
+	if jsonv2.Unmarshal(message.Content, &blocks, options) != nil {
+		return nil, true
+	}
+	var joined strings.Builder
+	for _, raw := range blocks {
+		var block struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if jsonv2.Unmarshal(raw, &block, options) != nil || block.Type != "text" || block.Text == "" {
+			continue
+		}
+		if joined.Len() > 0 {
+			joined.WriteByte('\n')
+		}
+		joined.WriteString(block.Text)
+	}
+	text := joined.String()
+	return decodeHookFinal(&text, nil), true
 }
 
 func piSessionsRoot() (string, error) {

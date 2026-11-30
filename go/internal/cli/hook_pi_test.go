@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/pi"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -64,6 +67,66 @@ func TestPiSettledCaptureKeepsNativeAuthorityAndActivityOnly(t *testing.T) {
 			if (got.Final != nil) != tc.wantFinal || got.FollowUp.Usage != tc.wantUsage ||
 				(got.FollowUp.Transcript != nil) != tc.wantSource {
 				t.Fatalf("capture and follow-up: %+v", got)
+			}
+		})
+	}
+}
+
+// Native observe_turn collects a fallback only for a consented Stop whose
+// payload has no final. The existing capture preparation retains authority.
+func TestPiSettledCaptureReadsLegacyFinalOnlyWithConsent(t *testing.T) {
+	agent := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	project := filepath.Join(agent, "sessions", "project")
+	if err := os.MkdirAll(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(project, "sample_session.jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Fallback"}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root := home.Root{Dir: t.TempDir()}
+	store := struct {
+		ports.Store
+		*hookCaptureFixture
+	}{hookCaptureFixture: &hookCaptureFixture{}}
+	target := ports.PiHookTarget{Binding: core.Binding{ID: "binding"}, CaptureSelectionFingerprint: "captured"}
+	runtime := core.ProcessIncarnation{PID: 24, StartIdentity: "start"}
+	for _, tc := range []struct {
+		name                               string
+		consent, activityOnly, interrupted bool
+		supplied, want                     string
+	}{
+		{"consented legacy", true, false, false, "", "Fallback"},
+		{"no consent", false, false, false, "", ""},
+		{"supplied wins", true, false, false, "Supplied", "Supplied"},
+		{"activity only", true, true, false, "", ""},
+		{"interrupted", true, false, true, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := `{"version":1,"hooks":[],"perLaunch":[]}`
+			if tc.consent {
+				record = `{"version":1,"hooks":[],"perLaunch":[{"driver":"pi","usage":true}]}`
+			}
+			if err := os.WriteFile(filepath.Join(root.Dir, "setup-record.json"), []byte(record), 0600); err != nil {
+				t.Fatal(err)
+			}
+			turn := &pi.HookTurn{Interrupted: tc.interrupted}
+			if tc.supplied != "" {
+				turn.Final = &core.HookFinalText{Text: tc.supplied, OriginalBytes: uint64(len(tc.supplied))}
+			}
+			event := pi.Hook{Kind: pi.HookAgentSettled, Session: "session", SourcePath: &path, Turn: turn}
+			store.input = ports.HookCapturePreparation{}
+			if err := (application{}).capturePiSettled(t.Context(), root, store, target, nil, runtime, event, tc.activityOnly); err != nil {
+				t.Fatal(err)
+			}
+			if store.input.Expected.ID != target.Binding.ID || store.input.Runtime != runtime ||
+				store.input.FollowUp.Usage != (tc.consent && !tc.activityOnly && !tc.interrupted) {
+				t.Fatalf("wrong capture scope: %+v", store.input)
+			}
+			got := store.input.Final
+			if tc.want == "" && got != nil || tc.want != "" && (got == nil || got.Text != tc.want || got.OriginalBytes != uint64(len(tc.want))) {
+				t.Fatalf("final = %+v, want %q", got, tc.want)
 			}
 		})
 	}

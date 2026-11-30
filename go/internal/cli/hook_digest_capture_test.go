@@ -13,18 +13,18 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-type claudeStopCaptureFixture struct {
+type hookCaptureFixture struct {
 	input  ports.HookCapturePreparation
 	event  *core.HookCaptureEvent
 	commit *core.HookCaptureEvent
 }
 
-func (f *claudeStopCaptureFixture) PrepareHookCapture(_ context.Context, input ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
+func (f *hookCaptureFixture) PrepareHookCapture(_ context.Context, input ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
 	f.input = input
 	return f.event, nil
 }
 
-func (f *claudeStopCaptureFixture) CommitCapture(_ context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+func (f *hookCaptureFixture) CommitCapture(_ context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
 	f.commit = &event
 	return core.HookCaptureReceipt{EventID: event.ID, Outcome: core.HookCaptureCommitted}, nil
 }
@@ -42,7 +42,7 @@ func TestClaudeContinuedStopCommitsOnlyThePreparedExactCapture(t *testing.T) {
 	}
 
 	for _, prepared := range []bool{false, true} {
-		store := &claudeStopCaptureFixture{}
+		store := &hookCaptureFixture{}
 		if prepared {
 			store.event = &core.HookCaptureEvent{ID: "exact-prepared-event"}
 		}

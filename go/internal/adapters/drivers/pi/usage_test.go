@@ -3,8 +3,10 @@
 package pi
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,5 +125,67 @@ func TestPiUsageRequiresExplicitPerLaunchConsent(t *testing.T) {
 		if got := usage.PerLaunchAllowed(root, "pi"); got != tc.allowed {
 			t.Fatalf("consent = %v, want %v", got, tc.allowed)
 		}
+	}
+}
+
+// Maps native tool_only_or_empty_assistant_record_does_not_resurrect_earlier_final
+// and transcript::only_a_regular_jsonl_file_under_the_root_is_read.
+func TestPiLegacyFinalReadsOnlyTheNewestAssistantInTheBoundedSource(t *testing.T) {
+	agent := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	project := filepath.Join(agent, "sessions", "project")
+	if err := os.MkdirAll(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(project, "sample_session.jsonl")
+	link := filepath.Join(project, "linked.jsonl")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.jsonl")
+	const ordinary = `{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"First"},{"type":"thinking","text":"private"},{"type":"text","text":"Second"}]}}`
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(outside, ordinary)
+	write(path, ordinary+"\n"+`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"ignore"}]}}`+"\nnot json")
+	want := &core.HookFinalText{Text: "First\nSecond", OriginalBytes: 12}
+	for _, source := range []*string{nil, &path} {
+		if got := ReadLegacyFinal(t.Context(), "session", source); got == nil || *got != *want {
+			t.Fatalf("final = %+v, want %+v", got, want)
+		}
+	}
+	for _, source := range []string{link, outside, filepath.Join(project, "missing.jsonl"), "sample_session.jsonl"} {
+		if got := ReadLegacyFinal(t.Context(), "session", &source); got != nil {
+			t.Fatalf("inadmissible explicit path %q selected a final: %+v", source, got)
+		}
+	}
+	if got := ReadLegacyFinal(t.Context(), "unknown", nil); got != nil {
+		t.Fatalf("foreign session supplied a final: %+v", got)
+	}
+	for _, content := range []string{`[{"type":"toolCall","text":"ignore"}]`, `[]`, `null`} {
+		write(path, ordinary+"\n"+`{"type":"message","message":{"role":"assistant","content":`+content+`}}`)
+		if got := ReadLegacyFinal(t.Context(), "session", &path); got != nil {
+			t.Fatalf("newer assistant %s resurrected %+v", content, got)
+		}
+	}
+
+	// The first tail fragment is discarded even when it happens to be JSON.
+	write(path, "#"+ordinary+"\n"+strings.Repeat(" ", usage.TailLimit-len(ordinary)-1))
+	if got := ReadLegacyFinal(t.Context(), "session", &path); got != nil {
+		t.Fatalf("partial tail record supplied a final: %+v", got)
+	}
+	text := strings.Repeat("x", hookFinalLimit-2)
+	payload, err := json.Marshal(text + "🦀tail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(path, `{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":`+string(payload)+`}]}}`)
+	want = &core.HookFinalText{Text: text, OriginalBytes: uint64(len(text + "🦀tail"))}
+	if got := ReadLegacyFinal(t.Context(), "session", &path); got == nil || *got != *want {
+		t.Fatal("final did not preserve the scalar boundary and original byte count")
 	}
 }

@@ -84,6 +84,15 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 			return err
 		}
 		identity, err = tx.Identities().FindByID(target.Binding.IdentityID)
+		if err != nil || identity == nil || event.Turn == nil || event.Turn.Interrupted || event.Turn.Final != nil || activityOnly {
+			return err
+		}
+		// Native verifies the remembered provider coordinates before any
+		// legacy transcript read. Capture preparation still rechecks the fence.
+		remembered, err := tx.Bindings().ReadRuntimeDisplay(identity.ID)
+		if err != nil || remembered == nil || remembered.Driver != "pi" || remembered.Mode != "default" || remembered.Session != event.Session {
+			target = nil
+		}
 		return err
 	})
 	if err != nil || target == nil || identity == nil {
@@ -172,6 +181,9 @@ func (app application) capturePiSettled(ctx context.Context, root home.Root, sto
 	}
 	usageAllowed := !event.Turn.Interrupted && !activityOnly && usage.PerLaunchAllowed(root, "pi")
 	input := piSettledPreparation(target, candidate, event, activityOnly, usageAllowed, hookNowMs())
+	if input.FollowUp.Usage && input.Final == nil {
+		input.Final = pi.ReadLegacyFinal(ctx, event.Session, event.SourcePath)
+	}
 	if owner != nil {
 		input.Owner = *owner
 	}
@@ -197,8 +209,6 @@ func piSettledPreparation(target ports.PiHookTarget, candidate core.ProcessIncar
 	if !input.Interrupted {
 		input.FollowUp = core.HookCaptureFollowUp{Usage: usageAllowed && !activityOnly, Transcript: event.SourcePath}
 		if !activityOnly {
-			// NOT PORTED (#6938): Prior Pi payloads without final_text may
-			// recover the final from a consented provider session file.
 			input.Final = event.Turn.Final
 		}
 	}

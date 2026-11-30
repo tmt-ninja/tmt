@@ -916,13 +916,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   The CLI owner composes the adapter with the exact environment scope and
   pending intent before spawning Pi.
 
-- [ ] GO2-21 Pi legacy transcript-final fallback. Handoff: supplied
-  `agent_settled` finals and consented usage are wired. For older payloads
-  lacking `final_text`, follow native `observe_turn` and
-  `PiLifecycle::turn_observation`: read only after explicit Pi per-launch
-  usage consent, use the exact supplied session path or native exact-session
-  fallback, and preserve the no-follow 1 MiB transcript tail and 16 KiB
-  final cap. Activity-only and interrupted events must not read an answer.
+- [x] GO2-21 Pi legacy transcript-final fallback. Native `observe_turn`
+  and `PiLifecycle::turn_observation` read a final only for an authorized
+  Stop with explicit Pi usage consent and no supplied final. The Pi adapter
+  uses the supplied session path or the native exact-session lookup and
+  reuses the no-follow 1 MiB tail and scalar-safe 16 KiB final cap.
+  `TestPiLegacyFinalReadsOnlyTheNewestAssistantInTheBoundedSource` maps
+  native tool-only or empty records, transcript path refusal and tail
+  boundaries. `TestPiSettledCaptureReadsLegacyFinalOnlyWithConsent` checks
+  the existing capture input for supplied, unconsented, activity-only and
+  interrupted Stops. Optional usage remains in the existing follow-up.
 
 - [x] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go.
   Both runtimes advertise the same 76 operation names. The final operation,
