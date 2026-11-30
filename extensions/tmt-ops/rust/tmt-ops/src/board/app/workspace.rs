@@ -1235,7 +1235,8 @@ impl App {
             OrchestrationDay | OrchestrationWeek | OrchestrationMonth | OrchestrationPlans
             | OrchestrationNow | OrchestrationEarlier | OrchestrationLater | AllowOnce
             | FocusHour | EndFocus | ReleaseHeld | Why | OrchestrationSection | JobPause
-            | JobRun | OrchestrationEdit | JobNew | PlanToggle | PlanOnly => {
+            | JobRun | OrchestrationEdit | JobNew | PlanToggle | PlanOnly | OwnerView
+            | DismissSuggestion => {
                 return self.say("This key acts on the Activity tab (2).");
             }
             ClearScope => {

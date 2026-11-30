@@ -1326,6 +1326,117 @@ pub(in crate::board) mod captures {
         }
         app
     }
+    /// The Digest owner view over the night-shift roster: none chosen, a suggestion card, the
+    /// applied notice (the card settled) and a stale plan refused by Core.
+    pub(in crate::board) fn owner_case(
+        scene: &str,
+        look: crate::look::Look,
+    ) -> super::super::super::app::App {
+        use crate::digest_owner::{Change, Document, Owner, State as CardState, Suggestion};
+        let mut app = case("orchestration-loading", look);
+        let read = app.orchestration.read();
+        let Observation::Ready(mut snapshot) = read.read_with(roster_api) else {
+            unreachable!("the roster fixture reads")
+        };
+        let members = snapshot.document.members.clone();
+        let owner = Owner {
+            id: members[0].identity_id.clone(),
+            name: members[0].name.clone(),
+            set_by: "person".into(),
+            set_at_ms: WED_00,
+        };
+        let card = |state| Suggestion {
+            id: "card".into(),
+            by: owner.id.clone(),
+            by_name: owner.name.clone(),
+            created_at_ms: WED_23,
+            note: None,
+            plan_id: "plan".into(),
+            plan_name: "Codex saver".into(),
+            plan_revision: 1,
+            mutation: json!({"kind":"plan.set","plan":"plan","candidate":{"revision":1}}),
+            changes: vec![
+                Change {
+                    field: "receiving".into(),
+                    from: json!({"mode":"batch","intervalMs":300_000}),
+                    to: json!({"mode":"batch","intervalMs":600_000}),
+                },
+                Change {
+                    field: "talkLimit".into(),
+                    from: json!(20),
+                    to: json!(12),
+                },
+            ],
+            affects: members[1..5]
+                .iter()
+                .map(|member| (member.identity_id.clone(), member.name.clone()))
+                .collect(),
+            state,
+            settled_at_ms: None,
+            settled_by: None,
+            applied_revision: None,
+        };
+        let document = |owner: Option<Owner>, cards: Vec<Suggestion>| Document {
+            revision: 3,
+            owner,
+            suggestions: cards,
+        };
+        snapshot.owner = Some(Ok(match scene {
+            "owner-none" => document(None, Vec::new()),
+            _ => document(Some(owner.clone()), vec![card(CardState::Open)]),
+        }));
+        let me = app.view.as_ref().and_then(|view| view.me_id.clone());
+        if scene != "owner-none" {
+            snapshot.owner_talk = vec![
+                crate::board::digest_owner::Said {
+                    sender: me,
+                    sender_name: Some("You".into()),
+                    text: "go-* keep getting interrupted. Should we batch more?".into(),
+                },
+                crate::board::digest_owner::Said {
+                    sender: None,
+                    sender_name: None,
+                    text: "go-3 ⇄ go-4 averaged 14 talks/h over 24h; batch 5 saved 0.3%. Suggest batch 10 and a 12/h talk limit during work hours.".into(),
+                },
+            ];
+        }
+        let talk = snapshot.owner_talk.clone();
+        app.orchestration
+            .apply(read.clone(), Observation::Ready(snapshot));
+        app.orchestration.owner_view = true;
+        app.orchestration.section = Section::Owner;
+        let mutation = json!({"kind":"plan.set","plan":"plan","candidate":{"revision":1}});
+        let finished = |result| super::write::Completed {
+            task: super::write::Task {
+                step: super::write::Step::Apply(Box::new(json!({"mutation": mutation}))),
+            },
+            result,
+        };
+        match scene {
+            "owner-applied" => {
+                app.orchestration.owner_pending = Some(("card".into(), mutation.clone()));
+                app.finished_orchestration(finished(Ok(json!({"configurationRevision": 4}))));
+                // The refresh that follows the settle shows the card closed.
+                let Observation::Ready(mut snapshot) = read.read_with(roster_api) else {
+                    unreachable!("the roster fixture reads")
+                };
+                let mut applied = card(CardState::Applied);
+                applied.applied_revision = Some(4);
+                snapshot.owner = Some(Ok(document(Some(owner), vec![applied])));
+                snapshot.owner_talk = talk;
+                app.orchestration.apply(read, Observation::Ready(snapshot));
+            }
+            "owner-conflict" => {
+                app.orchestration.owner_pending = Some(("card".into(), mutation.clone()));
+                app.finished_orchestration(finished(Err(crate::core::SquadError::new(
+                    "ORCH_CONFLICT",
+                    "changed",
+                ))));
+            }
+            _ => {}
+        }
+        app
+    }
     pub(in crate::board) fn case(
         scene: &str,
         look: crate::look::Look,

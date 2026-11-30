@@ -36,7 +36,7 @@ impl AnswerRead {
         })
     }
 
-    pub(super) fn read_with(
+    pub(in crate::board) fn read_with(
         &self,
         mut call: impl FnMut(&str, Value) -> Option<Value>,
     ) -> Observation {

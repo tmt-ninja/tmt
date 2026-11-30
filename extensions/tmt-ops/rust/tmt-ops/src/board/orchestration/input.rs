@@ -42,6 +42,11 @@ pub(in crate::board) enum Control {
     PlanEdit,
     PlanNew,
     JobOpen,
+    /// The Digest owner view: choose the owner, select, apply or dismiss a card.
+    OwnerChoose,
+    OwnerCard(usize),
+    OwnerApply(usize),
+    OwnerDismiss(usize),
 }
 impl App {
     /// A bound action on the Orchestration tab: its own controls, and the list moves read as moves
@@ -53,6 +58,17 @@ impl App {
         use super::Section;
         use crate::action::OpsUiAction as Ui;
         let focus = self.orchestration.focus();
+        if action == Ui::OwnerView {
+            return Some(self.owner_toggle());
+        }
+        if focus == Section::Owner
+            && let Some(effect) = self.owner_bound(action)
+        {
+            return Some(effect);
+        }
+        if action == Ui::DismissSuggestion {
+            return Some(Effect::None);
+        }
         if focus == Section::Talks
             && let Some(effect) = self.matrix_bound(action)
         {
@@ -190,6 +206,10 @@ impl App {
                 return self.activity_plan_open(matches!(control, Control::PlanNew));
             }
             Control::JobOpen => return self.orchestration_job_message(),
+            Control::OwnerChoose
+            | Control::OwnerCard(_)
+            | Control::OwnerApply(_)
+            | Control::OwnerDismiss(_) => return self.owner_control(control),
             _ => {}
         }
         if matches!(control, Control::Resume)
@@ -215,6 +235,10 @@ impl App {
             | Control::MatrixExpand
             | Control::MatrixScope
             | Control::MatrixEdit
+            | Control::OwnerChoose
+            | Control::OwnerCard(_)
+            | Control::OwnerApply(_)
+            | Control::OwnerDismiss(_)
             | Control::Allow
             | Control::Focus(_)
             | Control::Resume
@@ -600,6 +624,9 @@ impl App {
         completed: super::write::Completed,
     ) -> Effect {
         use super::write::{Step, preview_lines};
+        if let Some(effect) = self.owner_finished(&completed) {
+            return effect;
+        }
         if matches!(&completed.task.step, Step::Preview { .. })
             && let Some(form) = &mut self.orchestration.form
         {
@@ -751,6 +778,8 @@ impl App {
                 }
                 Effect::None
             }
+            // Their results are the owner view's (`owner_finished`, above).
+            (Step::Owner { .. } | Step::Settle { .. }, Ok(_)) => Effect::Refresh,
             (_, Err(error)) => {
                 let text = match error.code.as_str() {
                     "ORCH_CONFLICT" => {

@@ -18,7 +18,30 @@ pub(in crate::board) enum Observation {
 }
 impl Read {
     pub fn complete(&self, core: &Core) -> Observation {
-        self.read_with(|operation, input| core.api(operation, input))
+        let mut observation = self.read_with(|operation, input| core.api(operation, input));
+        if let Observation::Ready(snapshot) = &mut observation {
+            let owner = crate::digest_owner::read(core).map_err(|error| error.message);
+            if let Some(owner) = owner
+                .as_ref()
+                .ok()
+                .and_then(|document| document.owner.as_ref())
+            {
+                let read = super::super::recent_responses::AnswerRead {
+                    key: (None, owner.id.clone()),
+                    before: None,
+                    held: None,
+                    rebuild: false,
+                };
+                if let super::super::recent_responses::Observation::Observed(page) =
+                    read.read_with(|operation, input| core.api(operation, input).ok())
+                    && let Some(timeline) = &page.timeline
+                {
+                    snapshot.owner_talk = super::super::digest_owner::exchanges(timeline);
+                }
+            }
+            snapshot.owner = Some(owner);
+        }
+        observation
     }
     /// The `routes` pages and the `talks` view for the same members. An older Core refuses
     /// an unknown view (`ORCH_INPUT_INVALID`): that view is not available, never an error.

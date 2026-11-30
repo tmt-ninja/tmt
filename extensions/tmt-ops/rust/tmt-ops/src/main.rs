@@ -1296,6 +1296,7 @@ fn output_boundary(command: &str, action: Option<&str>) -> Option<OpsOutput> {
             | "open" | "copy" | "digest" | "limits" | "ui",
             None,
         )
+        | ("digest", Some("suggest" | "suggestions"))
         | ("layout", Some("validate"))
         | ("config", Some("show" | "set"))
         | ("theme", None | Some("ls" | "set" | "rm"))

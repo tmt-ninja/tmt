@@ -50,9 +50,9 @@ fn columns(area: Rect, focus: orchestration::Section) -> Columns {
         orchestration::Section::Routes | orchestration::Section::Effective => {
             (area.height / 4, area.height / 2)
         }
-        orchestration::Section::Talks | orchestration::Section::Jobs => {
-            (area.height / 4, area.height / 4)
-        }
+        orchestration::Section::Talks
+        | orchestration::Section::Jobs
+        | orchestration::Section::Owner => (area.height / 4, area.height / 4),
         orchestration::Section::Chart => (area.height / 3, area.height / 3),
     };
     let (usage, rest) = rows(area, usage_height);

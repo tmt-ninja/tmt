@@ -228,7 +228,9 @@ skill (`extensions/tmt-ops/skills/tmt-ops/SKILL.md`).
 
 `state` (library module `tmt_ops::state`) owns `<dataRoot>/ops/ops.db`, a private SQLite file
 (directory 0700, file 0600) with the table `documents(kind, key, body)`: the legacy `cron` source/redirect
-(key empty) and one `checklist` document per canonical room UUID, plus the checklist mutation
+(key empty), one `digest-owner` document (key empty; owned by `digest_owner`: the person's
+chosen owner and at most 10 open and 50 settled suggestion cards, replaced under a revision
+check) and one `checklist` document per canonical room UUID, plus the checklist mutation
 log (`checklist_events`, `checklist_event_floor`, below). Admission, the five-second
 write queue, crash-atomic commits and the refusal of a database written by a newer Ops belong
 to the shared `tmt-extension-state` leaf (Store); `state` adds the slots, the import and the

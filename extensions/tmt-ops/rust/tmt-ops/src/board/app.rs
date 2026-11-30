@@ -2769,6 +2769,13 @@ impl App {
             let loading = self.current.clone().unwrap_or_default();
             return self.say(format!("Loading {loading}…"));
         }
+        // In Activity's Digest owner view, `o` chooses the owner instead.
+        if action.verb == Verb::Digest
+            && self.shell.tab == super::shell::OpsTab::Activity
+            && self.orchestration.focus() == super::orchestration::Section::Owner
+        {
+            return self.owner_control(super::orchestration::Control::OwnerChoose);
+        }
         // The Digest tab's `all` row is everybody: its digest is the one global switch.
         if action.verb == Verb::Digest
             && member.is_none()

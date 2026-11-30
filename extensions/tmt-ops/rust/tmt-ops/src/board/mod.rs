@@ -19,6 +19,7 @@ mod derived;
 mod digest;
 mod digest_dashboard;
 mod digest_matrix;
+mod digest_owner;
 mod discovery;
 mod divider;
 mod empty_state;

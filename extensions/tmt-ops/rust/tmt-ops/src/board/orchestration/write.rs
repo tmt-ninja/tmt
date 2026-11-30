@@ -26,6 +26,16 @@ pub(in crate::board) enum Step {
     JobMessage { job_id: String },
     /// Resolve who acts (and, for an edit, the stored job) before a Timers form opens.
     JobForm(JobForm),
+    /// The person sets or clears the Digest owner (Ops state, compare-and-swap).
+    Owner {
+        expected_revision: u64,
+        owner: Option<(String, String)>,
+    },
+    /// The person closes a suggestion card: applied with Core's resulting revision, or dismissed.
+    Settle {
+        id: String,
+        applied_revision: Option<u64>,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::board) enum JobOp {
@@ -60,6 +70,23 @@ pub(in crate::board) struct Completed {
 /// Mutations that record who allowed or resumed: a verified agent caller other than the
 /// recorded person is attributed (Core admits only a current lead); the person is not.
 const ATTRIBUTED: [&str; 2] = ["route.allow", "talks.resume"];
+
+/// The Digest owner and its cards belong to the person at this terminal, never to an agent.
+fn person(core: &Core) -> Result<String, SquadError> {
+    let person = crate::me::current(core)?.ok_or_else(|| {
+        SquadError::new(
+            "SQUAD_SENDER_UNKNOWN",
+            "Record yourself with tmt ops squad me <name> before choosing a Digest owner.",
+        )
+    })?;
+    if crate::me::caller(core)?.is_some_and(|caller| caller.me.id != person.id) {
+        return Err(SquadError::new(
+            "SQUAD_DIGEST_PERMISSION_DENIED",
+            "Only the recorded user chooses the Digest owner and applies its suggestions.",
+        ));
+    }
+    Ok(person.id)
+}
 
 fn actor(core: &Core) -> Result<Option<String>, SquadError> {
     let person = crate::me::current(core)?;
@@ -119,6 +146,38 @@ pub(in crate::board) fn complete(core: &Core, task: Task) -> Completed {
             .map(|done| json!({ "done": done }))
             .map_err(|message| SquadError::new("SQUAD_CRON_FAILED", &message))
         })(),
+        Step::Owner {
+            expected_revision,
+            owner,
+        } => person(core).and_then(|person| {
+            crate::digest_owner::assign(
+                &crate::migration::state_root(core)?,
+                *expected_revision,
+                owner.clone(),
+                &person,
+                crate::status::now_ms(),
+            )
+            .map(|document| document.encode())
+        }),
+        Step::Settle {
+            id,
+            applied_revision,
+        } => person(core).and_then(|person| {
+            let state = if applied_revision.is_some() {
+                crate::digest_owner::State::Applied
+            } else {
+                crate::digest_owner::State::Dismissed
+            };
+            crate::digest_owner::settle(
+                &crate::migration::state_root(core)?,
+                id,
+                state,
+                &person,
+                *applied_revision,
+                crate::status::now_ms(),
+            )
+            .map(|document| document.encode())
+        }),
         Step::JobMessage { job_id } => core.api(
             "orchestration.read",
             json!({"view": "job", "jobId": job_id}),

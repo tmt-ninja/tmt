@@ -1193,6 +1193,22 @@ Jobs uses the existing cron actions. Enter shows the selected job's message,
 `p` pauses or resumes it, `x` runs it once, and `e` edits an Ops job. A job
 managed by `tmt orch job` stays read-only on the board.
 
+### Digest owner
+
+`c` swaps Talks and Jobs for the **Digest owner** view, and back. With none chosen, `o` (or
+Choose agent…) lists agents; choosing one prefills a Talk with the owner's rules, which you
+send or discard. The view shows your last exchanges with the owner; Enter opens the Talk
+composer to it. The owner reads `tmt digest usage`, `decisions` and `status` and proposes
+changes with `tmt ops squad digest suggest --plan <plan> --set FIELD=VALUE [--note TEXT]`
+(fields: `state`, `receiving` as `auto|direct|batch:<minutes>|urgent|hold`, `sending`,
+`routine`, `talkLimit`; `inherit` removes one). Only the current owner may suggest, Core
+previews each suggestion to check it, and nothing changes until you act. Each one becomes
+a card saying which plan, what changes and whom it affects. `a` or Apply runs the usual
+preview and confirm; after Apply the card records that the owner suggested it. Delete or
+Dismiss drops it. A plan changed since the suggestion is refused by Core and the card stays.
+`tmt ops squad digest suggestions --json` lists the owner and its open and settled cards.
+The owner may review on a schedule with an ordinary Ops timer; it never applies changes.
+
 ## Cron on the board
 
 The Agents section's Timers control opens all observed rooms without retargeting
