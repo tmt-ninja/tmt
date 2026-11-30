@@ -309,7 +309,7 @@ const zshCompletion = `_tmt_go_complete() {
 
 _tmt_go_static() {
     local -a candidates
-    candidates=("${(@f)$(` + flavor.Binary + ` __complete --literal -- "${(@Q)words[2,CURRENT]}" 2>/dev/null)}")
+    candidates=("${(@f)$(` + flavor.Binary + ` __complete --literal --zsh-order -- "${(@Q)words[2,CURRENT]}" 2>/dev/null)}")
     if (( ${#candidates} )); then
         compadd -a candidates
     else
@@ -375,10 +375,10 @@ func writeCompletion(ctx context.Context, w io.Writer, inv invocation) error {
 				candidates = append(candidates, name)
 			}
 		}
-		if literal {
-			return writeCoreCompletion(w, []string{prefix}, candidates)
-		}
 		slices.Sort(candidates)
+		if literal {
+			return writeCoreCompletion(w, []string{prefix}, candidates, inv.has("zsh-order"))
+		}
 		return writeCompletionLines(w, "root", candidates)
 	}
 	if len(words) >= 2 && extensionCompletionName(words[0]) {
@@ -408,7 +408,7 @@ func writeCompletion(ctx context.Context, w io.Writer, inv invocation) error {
 		}
 		return writeCommandCompletion(ctx, w, selection)
 	case literal:
-		return writeCoreCompletion(w, words, nil)
+		return writeCoreCompletion(w, words, nil, inv.has("zsh-order"))
 	default:
 		return writeCompletionLines(w, "static", nil)
 	}
@@ -544,7 +544,7 @@ func writeCompletionLines(w io.Writer, mode string, candidates []string) error {
 	return nil
 }
 
-func writeCoreCompletion(w io.Writer, words, candidates []string) error {
+func writeCoreCompletion(w io.Writer, words, extensionNames []string, zshOrder bool) error {
 	current := ""
 	command := &grammar
 	var scan argumentScan
@@ -555,6 +555,7 @@ func writeCoreCompletion(w io.Writer, words, candidates []string) error {
 	if scan.problem != "" || command.hidden || len(scan.operands) > 0 && command.trailing {
 		return nil
 	}
+	var candidates []string
 	if !strings.HasPrefix(current, "-") && len(scan.operands) == 0 {
 		for _, child := range command.children {
 			if !child.hidden {
@@ -566,22 +567,47 @@ func writeCoreCompletion(w io.Writer, words, candidates []string) error {
 		}
 	}
 	if strings.HasPrefix(current, "-") {
-		for _, opt := range options {
-			if !opt.hidden && !opt.shortOnly && command.accepts(opt.name) && !(command.humanOnly && opt.name == "json") {
-				candidates = append(candidates, "--"+opt.name)
-				if opt.short != 0 {
-					candidates = append(candidates, "-"+string(opt.short))
-				}
-			}
-		}
+		candidates = staticOptionCandidates(command, zshOrder)
 	}
-	slices.Sort(candidates)
-	for _, candidate := range slices.Compact(candidates) {
-		if strings.HasPrefix(candidate, current) {
+	candidates = append(candidates, extensionNames...)
+	seen := make(map[string]bool)
+	for _, candidate := range candidates {
+		if strings.HasPrefix(candidate, current) && !seen[candidate] {
+			seen[candidate] = true
 			if _, err := fmt.Fprintln(w, candidate); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+func staticOptionCandidates(command *commandSpec, zshOrder bool) []string {
+	names := slices.Clone(command.options)
+	if command == &grammar {
+		names = append(names, "version")
+	}
+	if !command.humanOnly {
+		names = append(names, "json")
+	}
+	names = append(names, "help")
+
+	var flags, valued []string
+	for _, name := range names {
+		opt := findOption([]*commandSpec{command}, name, 0)
+		if opt == nil || opt.hidden || opt.shortOnly {
+			continue
+		}
+		options := []string{"--" + opt.name}
+		if opt.short != 0 {
+			options = append(options, "-"+string(opt.short))
+		}
+		// Zsh's native _arguments adds switches before options that take values.
+		if zshOrder && opt.value {
+			valued = append(valued, options...)
+		} else {
+			flags = append(flags, options...)
+		}
+	}
+	return append(flags, valued...)
 }

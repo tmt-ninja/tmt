@@ -1594,8 +1594,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   database keeps that ambiguous completion static. Bash, Zsh and Fish delegate
   at the command offset and retain static, literal and file fallbacks.
   `TestBashCompletionDelegatesWithShiftedWords` exercises a registered Bash
-  completion with private argv fixtures. Interactive missing-product install
-  offers are tracked under CLI-41; managed receipt guidance under CLI-40.
+  completion with private argv fixtures. Generated Bash, Zsh and Fish script
+  bytes differ from native: native embeds Clap's static tree, while Go asks
+  its existing grammar renderer through `__complete --literal`.
+  `TestGeneratedCompletionMatchesNativeShellCandidates` sources both scripts
+  in private Bash and Zsh and compares ordered Core and extension root words,
+  run flags, inline identities, extension tails and file fallback candidates.
+  Hosted Fish coverage runs syntax and one real root completion; paired
+  candidate comparisons cover Bash and Zsh. Interactive missing-product
+  install offers are tracked under CLI-41; managed receipt guidance under
+  CLI-40.
 - [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper
   preserves the pane process across the return to a login shell and writes
   the opened-intent marker on the pane it creates. Closing still requires

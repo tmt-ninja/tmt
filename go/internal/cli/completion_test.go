@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -76,7 +77,7 @@ func TestCompletionEmitsLiteralCandidatesAndRunnableSetup(t *testing.T) {
 	for _, shell := range completionShells {
 		var stdout, stderr bytes.Buffer
 		if status := (application{}).run(t.Context(), []string{"__completion-script", shell}, &stdout, &stderr); status != 0 ||
-			stderr.Len() != 0 || !strings.Contains(stdout.String(), flavor.Binary+" __complete --literal --") {
+			stderr.Len() != 0 || !strings.Contains(stdout.String(), flavor.Binary+" __complete --literal ") {
 			t.Fatalf("%s script exit %d: %q, %q", shell, status, &stdout, &stderr)
 		}
 	}
@@ -298,3 +299,199 @@ printf '%s\n' "${COMPREPLY[@]}"
 		t.Fatalf("bash delegation: %#v, %v", result, err)
 	}
 }
+
+func TestGeneratedCompletionMatchesNativeShellCandidates(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" || !flavor.NativeCompatible {
+		t.Skip("requires nativecompat and TMT_GO_PARITY_NATIVE")
+	}
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	tmuxDir := t.TempDir()
+	homeDir := env["HOME"]
+	goBin := filepath.Join(world, "go-bin")
+	for _, path := range []string{goBin, filepath.Join(world, "native-bin")} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goExecutable := filepath.Join(goBin, "tmt")
+	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt-go")
+	nativeBin := filepath.Join(world, "native-bin")
+	if err := os.Symlink(native, filepath.Join(nativeBin, "tmt")); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"tmt-sample":   "#!/bin/sh\n[ \"$1\" = __complete ] && [ \"$2\" = -- ] && [ \"$3\" = 'literal tail' ] || exit 1\nprintf 'answer one\\nanswer two\\n'\n",
+		"tmt-fallback": "#!/bin/sh\nexit 1\n",
+		"tmt-leaf":     "#!/bin/sh\nexit 9\n",
+	} {
+		if err := os.WriteFile(filepath.Join(env["PATH"], name), []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(world, "fixture-value.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	root := storagetest.Seed(t, env["TMT_HOME"])
+	dsn := url.URL{Scheme: "file", Path: root.Database}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, insertErr := db.ExecContext(t.Context(), `
+		PRAGMA journal_mode=DELETE;
+		INSERT INTO identities (id,name,canonical_name,lifetime,created_at,updated_at)
+		VALUES ('00000000-0000-4000-8000-000000000001','Alpha Example','alpha example','saved','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`)
+	if err := errors.Join(insertErr, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name   string
+		words  []string
+		input  string
+		expect string
+	}{
+		{"root", []string{"re"}, "tmt re", "reply"},
+		{"root extension", []string{"le"}, "tmt le", "leaf"},
+		{"run flags", []string{"run", "--"}, "tmt run --", "--model"},
+		{"inline identity", []string{"talk", "--identity=Al"}, "tmt talk --identity=Al", "Alpha"},
+		{"extension tail", []string{"sample", "literal tail", "ans"}, "tmt sample 'literal tail' ans", "answer"},
+		{"files", []string{"fallback", "fixture-v"}, "tmt fallback fixture-v", "fixture-value.txt"},
+	}
+	for _, shell := range []string{"bash", "zsh"} {
+		t.Run(shell, func(t *testing.T) {
+			shellPath := filepath.Join("/bin", shell)
+			if _, err := os.Stat(shellPath); os.IsNotExist(err) {
+				t.Skipf("%s is unavailable", shellPath)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			coreEnvs := make([][]string, 0, 2)
+			for _, binary := range []struct{ executable, dir string }{{native, nativeBin}, {goExecutable, goBin}} {
+				child := []string{
+					"HOME=" + homeDir, "ZDOTDIR=" + homeDir, "XDG_CONFIG_HOME=" + env["XDG_CONFIG_HOME"],
+					"TMT_HOME=" + root.Dir, "PATH=" + binary.dir + ":" + env["PATH"], "TMUX_TMPDIR=" + tmuxDir,
+					"TERM=xterm", "LC_ALL=C",
+				}
+				spec := ports.ProcessSpec{Path: binary.executable, Args: []string{"__completion-script", shell},
+					Dir: world, Env: child, Timeout: 5 * time.Second, MaxOut: 512 << 10}
+				out, err := clitest.RunSpec(t.Context(), spec)
+				if err != nil || out.ExitCode != 0 || out.Truncated || len(out.Stderr) != 0 {
+					t.Fatalf("generate %s completion: %d %q, %v", shell, out.ExitCode, out.Stderr, err)
+				}
+				script := filepath.Join(binary.dir, "completion")
+				if err := os.WriteFile(script, out.Stdout, 0600); err != nil {
+					t.Fatal(err)
+				}
+				coreEnvs = append(coreEnvs, append(child, "FIXTURE_COMPLETION="+script))
+			}
+			for _, test := range cases {
+				t.Run(test.name, func(t *testing.T) {
+					paired := make([][]string, 0, 2)
+					for _, child := range coreEnvs {
+						candidates := shellCompletionCandidates(t, shellPath, world, child, test.words, test.input)
+						if !slices.ContainsFunc(candidates, func(s string) bool { return strings.Contains(s, test.expect) }) {
+							t.Fatalf("%s %q returned %q, want %q", shell, test.input, candidates, test.expect)
+						}
+						paired = append(paired, candidates)
+					}
+					if !slices.Equal(paired[0], paired[1]) {
+						t.Errorf("native %q\nGo %q", paired[0], paired[1])
+					}
+				})
+			}
+		})
+	}
+	if after, err := os.ReadFile(root.Database); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("shell completion rewrote fixture: %v", err)
+	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if _, err := os.Stat(root.Database + suffix); !os.IsNotExist(err) {
+			t.Fatalf("shell completion left %s: %v", suffix, err)
+		}
+	}
+}
+
+func shellCompletionCandidates(t *testing.T, shellPath, dir string, env []string, words []string, input string) []string {
+	t.Helper()
+	args := append([]string{"--noprofile", "--norc", "-c", bashCaptureCompletions, "fixture", "tmt"}, words...)
+	var capture string
+	if filepath.Base(shellPath) == "zsh" {
+		temp := t.TempDir()
+		setup := filepath.Join(temp, "init.zsh")
+		capture = filepath.Join(temp, "matches")
+		if err := os.WriteFile(setup, []byte(zshCaptureCompletions), 0600); err != nil {
+			t.Fatal(err)
+		}
+		env = append(slices.Clone(env), "FIXTURE_INIT="+setup, "FIXTURE_MATCHES="+capture)
+		args = []string{"-f", "-c", zshCompletionDriver, "fixture", input}
+	}
+	spec := ports.ProcessSpec{Path: shellPath, Args: args, Dir: dir, Env: env, Timeout: 8 * time.Second, MaxOut: 64 << 10}
+	out, err := clitest.RunSpec(t.Context(), spec)
+	if err != nil || out.ExitCode != 0 || out.Truncated || len(out.Stderr) != 0 {
+		t.Fatalf("complete %q: %d %q %q, %v", input, out.ExitCode, out.Stdout, out.Stderr, err)
+	}
+	raw := out.Stdout
+	if capture != "" {
+		raw, err = os.ReadFile(capture)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	candidates := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	return candidates
+}
+
+const bashCaptureCompletions = `
+source "$FIXTURE_COMPLETION"
+registration=$(complete -p tmt)
+[[ $registration =~ ' -F '([^ ]+) ]] || exit 3
+function_name=${BASH_REMATCH[1]}
+COMP_WORDS=("$@")
+COMP_CWORD=$(($# - 1))
+"$function_name" tmt "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[COMP_CWORD-1]}"
+printf '%s\n' "${COMPREPLY[@]}"
+`
+const zshCaptureCompletions = `
+TMOUT=6
+PROMPT='fixture> '
+RPROMPT=''
+autoload -Uz compinit
+compinit -D
+source "$FIXTURE_COMPLETION"
+
+compadd() {
+    local -a fixture_candidates
+    if (( ! ${argv[(Ie)-A]} && ! ${argv[(Ie)-D]} && ! ${argv[(Ie)-O]} )); then
+        builtin compadd -A fixture_candidates "$@"
+        if (( $#fixture_candidates )); then
+            print -rl -- "${fixture_candidates[@]}" >> "$FIXTURE_MATCHES"
+        fi
+    fi
+    builtin compadd "$@"
+}
+_fixture_complete() {
+    zle complete-word
+    zle kill-whole-line
+    print -r -- '__FIXTURE_DONE__'
+}
+zle -N _fixture_complete
+bindkey '^I' _fixture_complete
+: > "$FIXTURE_MATCHES"
+print -r -- '__FIXTURE_READY__'
+`
+const zshCompletionDriver = `
+zmodload zsh/zpty || exit 3
+zpty fixture /bin/zsh -f || exit 4
+trap 'zpty -d fixture 2>/dev/null' EXIT
+zpty -w fixture 'source "$FIXTURE_INIT"'
+zpty -r -m fixture device '*__FIXTURE_READY__*' || { print -r -- "$device" >&2; exit 5; }
+zpty -w -n fixture "$1"$'\t'
+zpty -r -m fixture device '*__FIXTURE_DONE__*' || { print -r -- "$device" >&2; exit 6; }
+`
