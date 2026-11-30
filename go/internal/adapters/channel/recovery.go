@@ -92,7 +92,7 @@ func InspectEnrollments(ctx context.Context, runner ports.Process, root home.Roo
 	ctx, cancel := context.WithTimeout(ctx, recoveryBudget)
 	defer cancel()
 	reports := []EnrollmentReport{}
-	for _, inspect := range []func(context.Context, ports.Process, home.Root, string) (*EnrollmentReport, error){inspectClaude, inspectCodex} {
+	for _, inspect := range []func(context.Context, ports.Process, home.Root, string) (*EnrollmentReport, error){inspectClaude, inspectCodex, inspectPi} {
 		report, err := inspect(ctx, runner, root, bindingID)
 		if err != nil {
 			return nil, err
@@ -166,7 +166,7 @@ func inspectClaude(ctx context.Context, runner ports.Process, root home.Root, bi
 	if err != nil || record == nil {
 		return nil, err
 	}
-	report := enrollmentReport(ctx, runner, root, dir, *record)
+	report := enrollmentReport(ctx, runner, claudePlace(root), dir, *record)
 	return &report, nil
 }
 
@@ -192,7 +192,7 @@ func recoverClaude(ctx context.Context, runner ports.Process, root home.Root, bi
 	if err != nil || record == nil {
 		return result, err
 	}
-	report := enrollmentReport(ctx, runner, root, dir, *record)
+	report := enrollmentReport(ctx, runner, claudePlace(root), dir, *record)
 	if refusal := recoveryRefusal(&report, generation); refusal != nil {
 		return result, refusal
 	}
@@ -216,7 +216,7 @@ func recoverClaude(ctx context.Context, runner ports.Process, root home.Root, bi
 	}
 	// Remove the socket first so a failed unlink retains the evidence needed
 	// for a retry. A regular file or symlink at the socket name stays put.
-	removes, keeps, err := recoveryPaths(root, dir, bindingID)
+	removes, keeps, err := recoveryPaths(claudePlace(root), dir, bindingID)
 	if err != nil {
 		return fail(ErrRecoveryFailed, socketPath(root, bindingID))
 	}
@@ -252,6 +252,20 @@ func readEnrollment(root home.Root, bindingID string) (*channelDir, *claudeRecor
 	return dir, nil, &EvidenceError{Fault: ChannelInvalidRecord, Path: path, Detail: detail}
 }
 
+// enrollmentPlace is one driver's record directory (native ClaudeChannel
+// mechanics on channels or channels/pi).
+type enrollmentPlace struct {
+	driver string
+	base   string
+}
+
+func claudePlace(root home.Root) enrollmentPlace {
+	return enrollmentPlace{driver: "claude", base: ClaudeDirectory(root)}
+}
+
+func (p enrollmentPlace) record(binding string) string { return filepath.Join(p.base, binding+".json") }
+func (p enrollmentPlace) socket(binding string) string { return filepath.Join(p.base, binding+".sock") }
+
 func quotedRecoveryPath(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
 }
@@ -263,9 +277,9 @@ func enrollmentLocation(pane *paneRecord) string {
 	return fmt.Sprintf("pane %s on the tmux server at %s", pane.PaneID, pane.SocketPath)
 }
 
-func enrollmentReport(ctx context.Context, runner ports.Process, root home.Root, dir *channelDir, record claudeRecord) EnrollmentReport {
+func enrollmentReport(ctx context.Context, runner ports.Process, place enrollmentPlace, dir *channelDir, record claudeRecord) EnrollmentReport {
 	report := EnrollmentReport{
-		Driver: "claude", Record: recordPath(root, record.BindingID), Generation: record.Generation,
+		Driver: place.driver, Record: place.record(record.BindingID), Generation: record.Generation,
 		Pane: record.Pane, ForegroundRecorded: record.foregroundRecorded(),
 	}
 	if record.IdentityID != "" {
@@ -279,7 +293,7 @@ func enrollmentReport(ctx context.Context, runner ports.Process, root home.Root,
 			record.LaunchOwner.PID, record.LaunchOwner.Start, location)
 	}
 	var err error
-	report.Removes, report.Keeps, err = recoveryPaths(root, dir, record.BindingID)
+	report.Removes, report.Keeps, err = recoveryPaths(place, dir, record.BindingID)
 	if err != nil {
 		report.Removes, report.Keeps = []string{report.Record}, []string{}
 	}
@@ -313,8 +327,8 @@ func observeEnrollment(ctx context.Context, runner ports.Process, report *Enroll
 	}
 }
 
-func recoveryPaths(root home.Root, dir *channelDir, bindingID string) ([]string, []string, error) {
-	removes := []string{recordPath(root, bindingID)}
+func recoveryPaths(place enrollmentPlace, dir *channelDir, bindingID string) ([]string, []string, error) {
+	removes := []string{place.record(bindingID)}
 	keeps := []string{}
 	info, err := dir.root.Lstat(bindingID + ".sock")
 	if errors.Is(err, fs.ErrNotExist) {
@@ -324,9 +338,9 @@ func recoveryPaths(root home.Root, dir *channelDir, bindingID string) ([]string,
 		return removes, keeps, err
 	}
 	if info.Mode()&fs.ModeSocket != 0 && sys.FileOwnedByEffectiveUser(info) {
-		removes = append(removes, socketPath(root, bindingID))
+		removes = append(removes, place.socket(bindingID))
 	} else {
-		keeps = append(keeps, socketPath(root, bindingID))
+		keeps = append(keeps, place.socket(bindingID))
 	}
 	return removes, keeps, nil
 }

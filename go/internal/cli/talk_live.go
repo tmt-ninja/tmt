@@ -328,6 +328,12 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 		return failure
 	}
 	query := core.ReleasedWakeQuery{RequestID: prepared.RequestID, RecipientID: target.Identity.ID}
+	if !plan.passthrough {
+		if window := piReceiptWindow(ctx, plan.root, target.Binding); window != nil {
+			query.ReceiptDeadlineMs = window
+			plan.piRequest = &channel.PiRequest{Attempt: string(prepared.AttemptID), Urgent: plan.urgent, DeadlineMs: window}
+		}
+	}
 	var claim core.ReleasedWakeClaim
 	var err error
 	if plan.passthrough {
@@ -418,6 +424,26 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 		return app.sendPTYPaneFrame(ctx, plan, target, report, frame, deadline)
 	}
 	sendCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	if plan.piRequest != nil {
+		// A reserved Pi window requires the channel and never pastes
+		// (native send_messages requires_channel).
+		result := channel.SendPi(sendCtx, process.Runner{}, channel.PiDelivery{Root: plan.root, Identity: target.Identity,
+			Binding: target.Binding, Content: frame, Request: plan.piRequest, NowMs: func() uint64 { return uint64(wallClock{}.NowMs()) }})
+		stop()
+		switch result.Outcome {
+		case channel.SendQueued:
+			return ports.DeliveryDelivered, nil
+		case channel.SendUnacknowledged:
+			report.DeliveryState = "uncertain"
+			return ports.DeliveryUncertain, nil
+		case channel.SendUncertain:
+			return ports.DeliveryUncertain, nil
+		}
+		code, message := claudeTalkFault(result.Fault)
+		failure := report.observerFailure(code, message, 1)
+		failure.Request.DeliveryState = "not_delivered"
+		return ports.DeliveryNotStarted, failure
+	}
 	delivered, handled, err := app.live.tryCodexChannel(sendCtx, plan.root, target, frame)
 	var claudeFault channel.SendFault
 	if !handled && target.Binding != nil && app.live.claudeSend != nil {
@@ -551,7 +577,7 @@ func (app application) sendHostTalkFrame(ctx context.Context, plan talkPlan, tar
 			return ports.DeliveryNotStarted, hostTalkRefusal(report, target.Identity, binding, code)
 		}
 	}
-	delivered, handled, err := app.sendNowChannel(sendCtx, plan.root, runner, target, frame)
+	delivered, handled, err := app.sendNowChannel(sendCtx, plan.root, runner, target, frame, plan.piRequest)
 	if !handled {
 		text := delivery.PaneInputText(frame)
 		if binding.Server.Host == "pty" {

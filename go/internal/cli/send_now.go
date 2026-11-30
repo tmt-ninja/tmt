@@ -59,7 +59,14 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 		return sendNowReport{Status: "already", RequestID: id, State: string(*release.Already)}
 	}
 
-	query := core.ReleasedWakeQuery{RequestID: id, RecipientID: release.RecipientID}
+	// Native deliver_released reserves an enrolled Pi binding's receipt
+	// window before the claim; the claim then owns that exact deadline.
+	_, current, err := app.sendNowRecipient(ctx, release.RecipientID)
+	if err != nil {
+		return sendNowFailure(err)
+	}
+	window := piReceiptWindow(ctx, root, current)
+	query := core.ReleasedWakeQuery{RequestID: id, RecipientID: release.RecipientID, ReceiptDeadlineMs: window}
 	claim, err := app.requests.ClaimReleasedWake(ctx, query)
 	if err != nil {
 		return sendNowFailure(err)
@@ -162,7 +169,12 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 	sendCtx, cancel := context.WithTimeout(ctx, 8*time.Second+delay)
 	defer cancel()
 	target := delivery.PasteTarget{Pane: pane, Binding: binding, Identity: *recipient}
-	delivered, handled, err := app.sendNowChannel(sendCtx, root, runner, target, frame)
+	var piRequest *channel.PiRequest
+	if window != nil {
+		// Native send-now passes urgent and the reserved deadline.
+		piRequest = &channel.PiRequest{Attempt: string(attempt.AttemptID), Urgent: true, DeadlineMs: window}
+	}
+	delivered, handled, err := app.sendNowChannel(sendCtx, root, runner, target, frame, piRequest)
 	if !handled {
 		switch binding.Server.Host {
 		case "tmux":
@@ -200,17 +212,25 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 }
 
 func (app application) sendNowChannel(ctx context.Context, root home.Root, runner ports.Process,
-	target delivery.PasteTarget, text string,
+	target delivery.PasteTarget, text string, piRequest *channel.PiRequest,
 ) (ports.DeliveryOutcome, bool, error) {
 	binding := target.Binding
 	enrollments, err := channel.InspectEnrollments(ctx, runner, root, string(binding.ID))
 	if err != nil || len(enrollments) > 1 {
 		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
 	}
+	// Native send_messages: a reserved window requires the Pi channel; it
+	// never falls back to typing into the pane.
+	if piRequest != nil && (len(enrollments) == 0 || enrollments[0].Driver != "pi") {
+		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
+	}
 	if len(enrollments) == 0 {
 		return ports.DeliveryNotStarted, false, nil
 	}
 	provider := enrollments[0].Driver
+	if provider == "pi" {
+		return sendNowPi(ctx, root, runner, target, text, piRequest)
+	}
 	if binding.Server.Host == "tmux" {
 		return app.live.sendNowTmuxChannel(ctx, root, target, provider, text)
 	}
@@ -427,4 +447,27 @@ func sendNowUntyped(id core.RequestID, code string) *output.Failure {
 	failure := bindingFailure(code, message, 1)
 	failure.Suggestion = fmt.Sprintf("Nothing was typed; retry '"+flavor.Binary+" send-now %s' after it continues.", id)
 	return failure
+}
+
+// piReceiptWindow is native delivery.rs receipt_window for the recipient's
+// current binding: a deadline only for an enrolled Pi launch.
+func piReceiptWindow(ctx context.Context, root home.Root, binding *core.Binding) *uint64 {
+	if binding == nil || !channel.PiNeedsReceiptWindow(ctx, process.Runner{}, root, binding) {
+		return nil
+	}
+	deadline := uint64(wallClock{}.NowMs()) + uint64(channel.PiReceiptWindow.Milliseconds())
+	return &deadline
+}
+
+// sendNowPi is native pi::send through the registered channel: unsupported
+// may paste only without a reserved window.
+func sendNowPi(ctx context.Context, root home.Root, runner ports.Process, target delivery.PasteTarget,
+	text string, request *channel.PiRequest,
+) (ports.DeliveryOutcome, bool, error) {
+	result := channel.SendPi(ctx, runner, channel.PiDelivery{Root: root, Identity: target.Identity, Binding: target.Binding,
+		Content: text, Request: request, NowMs: func() uint64 { return uint64(wallClock{}.NowMs()) }})
+	if result.Outcome == channel.SendUnsupported && request != nil {
+		return ports.DeliveryNotStarted, true, delivery.ErrChannelEvidence
+	}
+	return sendNowChannelOutcome(result.Outcome)
 }

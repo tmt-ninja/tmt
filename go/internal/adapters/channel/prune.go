@@ -60,7 +60,7 @@ func (dir *channelDir) pruneEnded(ctx context.Context, observer runtime.Observer
 		if !absentFromSnapshot(record, pids) {
 			continue
 		}
-		remove, _, err := recoveryPaths(root, dir, record.BindingID)
+		remove, _, err := recoveryPaths(claudePlace(root), dir, record.BindingID)
 		if err != nil {
 			continue
 		}

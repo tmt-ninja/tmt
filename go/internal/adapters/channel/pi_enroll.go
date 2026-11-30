@@ -226,3 +226,29 @@ func (dir *channelDir) writeRaw(name string, data []byte) error {
 	}
 	return dir.file.Sync()
 }
+
+// inspectPi is native PiChannel inspect: ClaudeChannel inspect on channels/pi.
+func inspectPi(ctx context.Context, runner ports.Process, root home.Root, bindingID string) (*EnrollmentReport, error) {
+	dir, err := openPiDir(root, false)
+	if errors.Is(err, errNoChannelDirectory) || errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	place := enrollmentPlace{driver: "pi", base: piChannelDirectory(root)}
+	var record *claudeRecord
+	if err == nil {
+		defer dir.close()
+		record, err = dir.readClaude(bindingID)
+	}
+	if err != nil {
+		return nil, &EvidenceError{Fault: ChannelInvalidRecord, Path: place.record(bindingID),
+			Detail: "It names no process that could be verified. After confirming that the session it belonged to is gone, remove it with: rm -- " +
+				quotedRecoveryPath(place.record(bindingID)) + " " + quotedRecoveryPath(place.socket(bindingID)) + "."}
+	}
+	if record == nil {
+		return nil, nil
+	}
+	report := enrollmentReport(ctx, runner, place, dir, *record)
+	// Pi recovery is not ported yet; name no recover command for it.
+	report.Recover = nil
+	return &report, nil
+}

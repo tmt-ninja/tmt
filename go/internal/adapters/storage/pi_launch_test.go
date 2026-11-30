@@ -190,7 +190,6 @@ func TestManagedPiRefusesDriftAndUnsupportedAdmission(t *testing.T) {
 	for _, invalid := range []func(*ports.LaunchAdmission){
 		func(p *ports.LaunchAdmission) { p.LeaseSession = "a-session" },
 		func(p *ports.LaunchAdmission) { p.AlreadyExited = true },
-		func(p *ports.LaunchAdmission) { p.Channel = new(true) },
 		func(p *ports.LaunchAdmission) { p.Intent.Resume = &core.ResumeExpectation{} },
 	} {
 		in := admission
@@ -225,5 +224,41 @@ func TestManagedPiMismatchedForegroundCannotLearn(t *testing.T) {
 	if err := store.db.QueryRowContext(t.Context(), "SELECT status,reason FROM launch_observations").
 		Scan(&status, &reason); err != nil || status != "settled" || reason != "conflict" {
 		t.Fatalf("pending Pi consequence = %s %s %v", status, reason, err)
+	}
+}
+
+// Native run_command/admission.rs stores input.channel for every driver, and a
+// Pi channel lease never supplies a lease session: Pi run --channel admits with
+// channel=true, while a lease session or an exited foreground stays refused.
+func TestManagedPiChannelLaunchAdmitsAndRemembersTheChannel(t *testing.T) {
+	parallelStorageFixture(t)
+	store, _, admission, start := piManagedFixture(t)
+	observePiFixture(t, store, start, true)
+	for _, invalid := range []func(*ports.LaunchAdmission){
+		func(p *ports.LaunchAdmission) { p.LeaseSession = "a-session" },
+		func(p *ports.LaunchAdmission) { p.AlreadyExited = true },
+	} {
+		in := admission
+		in.Channel = new(true)
+		invalid(&in)
+		before := noticeChanges(t, store)
+		if got := piAdmitFixture(t, store, in); got != nil {
+			t.Fatalf("unsupported Pi channel foreground admitted: %+v", got)
+		}
+		requireNoNoticeWrites(t, store, before)
+	}
+	admission.Channel = new(true)
+	binding := piAdmitFixture(t, store, admission)
+	if binding == nil || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != start.Session {
+		t.Fatalf("Pi channel foreground binding = %+v", binding)
+	}
+	var harness string
+	var channel *bool
+	if err := store.db.QueryRowContext(t.Context(),
+		"SELECT preferred_harness, channel FROM identity_session_preferences WHERE identity_id=?", bindingOwnerID).Scan(&harness, &channel); err != nil {
+		t.Fatal(err)
+	}
+	if harness != string(piDriver) || channel == nil || !*channel {
+		t.Fatalf("remembered %s channel %v", harness, channel)
 	}
 }

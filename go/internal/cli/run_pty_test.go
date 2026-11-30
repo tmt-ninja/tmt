@@ -124,7 +124,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi"} {
+	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi", "pi-channel"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -149,7 +149,11 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		provider, providerFixture = filepath.Join(world, "pi"), "../../test/fixtures/fakepi"
 	}
 	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt-go")
-	buildPrivateFixture(t, ctx, provider, providerFixture)
+	if launch == "pi-channel" {
+		provider = installPrivatePiChannelFake(t, ctx, world)
+	} else {
+		buildPrivateFixture(t, ctx, provider, providerFixture)
+	}
 	root, err := home.Resolve(func(key string) (string, bool) {
 		if key == flavor.EnvHome {
 			return filepath.Join(world, "state"), true
@@ -169,6 +173,12 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
 	reentry := []string{"run", "--host", "pty", "--save", "--", "Member", provider}
 	if launch == "channel-drift" {
+		if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		reentry = []string{"run", "--host", "pty", "--channel", "--save", "--", "Member", provider}
+	}
+	if launch == "pi-channel" {
 		if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -203,6 +213,11 @@ func verifyPTYReentry(t *testing.T, launch string) {
 			"TMT_PI_FIXTURE_DIR=" + world, "TMT_PI_FIXTURE_SCOPE=" + hookLaunchEnv,
 			"TMT_PI_FIXTURE_NODE=" + os.Getenv("TMT_GO_PI_BRIDGE_NODE"),
 			"PI_CODING_AGENT_DIR=" + filepath.Join(world, "pi-home"),
+		})
+	}
+	if launch == "pi-channel" {
+		cmd.Env = invoke.OverlayEnv(cmd.Env, []string{
+			"TMT_TEST_ROOT=" + world, "PI_CODING_AGENT_DIR=" + filepath.Join(world, "pi-home"),
 		})
 	}
 	out, err := cmd.StdoutPipe()
@@ -259,8 +274,15 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if id := registryID(*entry.binding); id != entry.binding.Server.ID {
 		t.Fatalf("pty server ID %s, registry %s", entry.binding.Server.ID, id)
 	}
+	if launch == "pi-channel" {
+		entry = awaitPrivatePiSession(t, ctx, store)
+	}
 	boundSession := entry.binding.Session.ProviderSessionID
 	switch launch {
+	case "pi-channel":
+		if boundSession == nil {
+			t.Fatal("the Pi channel launch admitted no provider session")
+		}
 	case "resume":
 		if boundSession == nil || *boundSession != session {
 			t.Fatalf("resume bound session %v, want %s", boundSession, session)
@@ -279,6 +301,9 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		t.Fatal(err)
 	}
 	_ = connection.Close()
+	if launch == "pi-channel" {
+		verifyPTYPiChannelSendNow(t, ctx, store, cmd, bin, root, world, *entry.identity, *entry.binding)
+	}
 	if launch == "send-now" {
 		verifyPTYSendNow(t, ctx, store, cmd, bin, root, *entry.identity, *entry.binding)
 	}

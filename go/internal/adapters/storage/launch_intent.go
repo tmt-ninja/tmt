@@ -289,7 +289,8 @@ func (r bindingRows) reselectResumeDriver(intent ports.LaunchIntent, original st
 func validLaunchChannel(admission ports.LaunchAdmission) bool {
 	lease := admission.LeaseSession
 	if admission.Intent.Driver == piDriver {
-		return !admission.AlreadyExited && lease == "" && (admission.Channel == nil || !*admission.Channel)
+		// A Pi channel enrolls through its extension; it never holds a lease session.
+		return !admission.AlreadyExited && lease == ""
 	}
 	if admission.AlreadyExited {
 		driver := admission.Intent.Driver

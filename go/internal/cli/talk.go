@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"io"
 	"math"
 	"slices"
@@ -37,6 +38,9 @@ type talkPlan struct {
 	retention   uint64
 	digestKind  core.DigestKind
 	urgent      bool
+	// piRequest is the receipt window reserved for an enrolled Pi
+	// recipient before the claim (native talk_command.rs receipt_window).
+	piRequest *channel.PiRequest
 }
 
 func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {

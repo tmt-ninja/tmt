@@ -136,7 +136,7 @@ func (app application) deliverAPIWake(ctx context.Context, root home.Root, item 
 		outcome, _ = app.sendTalkFrame(ctx, plan, target, &report, text, time.Now().Add(8*time.Second+delay))
 	} else {
 		var handled bool
-		outcome, handled, err = app.sendNowChannel(ctx, root, runner, target, text)
+		outcome, handled, err = app.sendNowChannel(ctx, root, runner, target, text, nil)
 		if !handled {
 			if binding.Server.Host == "pty" {
 				outcome, err = pty.DeliverMember(ctx, root, *recipient, *binding, delivery.PaneInputText(text), delay)
