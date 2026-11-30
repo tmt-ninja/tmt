@@ -115,7 +115,7 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 	if observed, err := handoff.currentInstallation(); err != nil || observed.Executable() != current.Executable() {
 		t.Fatalf("handoff receipt = %+v, %v", observed, err)
 	}
-	if err := withActiveGuidanceRelease(launcher, func() error {
+	if err := withActiveNativeRelease(launcher, func() error {
 		directory, err := os.Open(namespace)
 		if err != nil {
 			return err
@@ -188,7 +188,8 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 	if _, err := os.Lstat(refreshRoot); !os.IsNotExist(err) {
 		t.Fatalf("managed refresh provisioned a fresh root: %v", err)
 	}
-	if err := withActiveGuidanceRelease(current.Executable(), func() error {
+	testRecordedIntegrationWorker(t, selected.Executable(), current.Executable())
+	if err := withActiveNativeRelease(current.Executable(), func() error {
 		t.Fatal("superseded release obtained managed guidance authority")
 		return nil
 	}); err == nil {

@@ -1732,7 +1732,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   a legacy usage opt-out before adding an answer Stop and retains the choice
   on publication failure. `TestRecordedIntegrationPublication` pins consent
   and lock refusal, settings drift, linked-parent refusal and exact backups.
-  Handoff. Wire the integration worker and upgrade advisory. Legacy-prefix
+  The hidden integration worker verifies the active managed release under
+  the installation lock before reading recorded scopes. It returns one JSON
+  report and refreshes or removes only an existing owned allowance mod.
+  The private managed activation fixture pins a superseded executable refusal,
+  legacy usage, repeat refresh, missing settings and allowance removal, with
+  a paired Rust report under nativecompat.
+  Handoff. Wire the bounded upgrade integration advisory. Legacy-prefix
   and PR handoffs, Pi and Herdr refresh
   follow-ups and former-skill retirement remain. Review legacy name and global
   root resolution with the home owner before adding ordinary-open fallback.

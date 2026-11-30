@@ -38,14 +38,14 @@ func RefreshGuidance(root home.Root, executable string, managed bool) (GuidanceR
 	}
 	var err error
 	if managed {
-		err = withActiveGuidanceRelease(executable, refresh)
+		err = withActiveNativeRelease(executable, refresh)
 	} else {
 		err = refresh()
 	}
 	return report, err
 }
 
-func withActiveGuidanceRelease(executable string, refresh func() error) error {
+func withActiveNativeRelease(executable string, refresh func() error) error {
 	observed, err := ReadNativeInstallation(executable)
 	if err != nil {
 		return err

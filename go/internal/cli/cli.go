@@ -141,6 +141,10 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return app.runNativeHandoff(ctx, invocation, stdout, stderr)
 	}
 
+	if invocation.path[0] == "__native-refresh-integrations" {
+		return app.runIntegrationRefresh(stdout)
+	}
+
 	if invocation.path[0] == "__native-refresh-skills" {
 		return app.runGuidanceRefresh(invocation, stdout, stderr)
 	}
