@@ -152,7 +152,9 @@ func observeFootprintPages(ctx context.Context, root *os.Root, path string) (*Da
 			pragma_page_size(),pragma_page_count(),pragma_freelist_count(),pragma_auto_vacuum()`).
 			Scan(&result.PageSize, &result.PageCount, &result.FreePages, &vacuum)
 		if err != nil {
-			return err
+			// Native exposes the observation stage on the wire, not SQLite's
+			// implementation-specific error text.
+			return errors.New("Read storage pages failed")
 		}
 		switch vacuum {
 		case 0:

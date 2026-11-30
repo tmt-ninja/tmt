@@ -1579,8 +1579,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   nativecompat quick-start bytes, both guide entries, topic order, all seven
   reference bodies and absent state on private roots. It maps to native
   `guidance_command.rs` and `learn_references.rs`.
-- [ ] `CLI-46` Complete `storage` with native maintenance guidance after retained-cleanup approval.
-  Handoff. Read-only footprint is wired. Match the native page report and explicit compaction command with recovery consent.
+- [ ] `CLI-46` Native storage diagnostics and one-time compaction.
+  Native-compatible `storage` matches the native read-only page report and
+  pending `tmt upgrade` hint. `TestStorageCompactionReportMatchesReadOnlyNative`
+  maps to `storage_command.rs` with absent, legacy, full, incremental and
+  unreadable private databases. It pins null pending state on unreadable
+  pages, unchanged database bytes and no new files. The standalone Go preview
+  reports pending state without suggesting native upgrade for its isolated root.
+  Handoff. Port native's exclusive one-time compaction and updater post-step
+  with the recovery approval. The status command only observes footprint.
 - [ ] `CLI-47` The ordinary hidden `__pty-serve` member worker accepts the
   native re-entry argv and reports one owned readiness line. Extra-terminal
   ownership operands remain open. Channel, reply notice and bounded request

@@ -9,12 +9,32 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
+const finishStorageCompaction = "tmt upgrade"
+
 type storageReport struct{ footprint storage.Footprint }
+
+func (r storageReport) compaction() (pending *bool, command *string) {
+	db := r.footprint.Database
+	if db == nil {
+		absent := false
+		return &absent, nil
+	}
+	if db.Pages == nil {
+		return nil, nil
+	}
+	needsCompaction := db.Pages.AutoVacuum != storage.AutoVacuumIncremental
+	if needsCompaction && flavor.NativeCompatible {
+		nativeCommand := finishStorageCompaction
+		command = &nativeCommand
+	}
+	return &needsCompaction, command
+}
 
 func (r storageReport) HumanStream() output.Stream { return output.Stdout }
 func (r storageReport) ExitStatus() int            { return 0 }
@@ -28,11 +48,7 @@ func (r storageReport) JSON() any {
 	var database any = pathDocument{Path: f.DatabasePath}
 	var notes any = pathDocument{Path: f.NotesPath}
 	var colab any = pathDocument{Path: f.ColabPath}
-	var pending *bool
-	if f.Database == nil {
-		absent := false
-		pending = &absent
-	} else {
+	if f.Database != nil {
 		db := f.Database
 		document := map[string]any{
 			"path": f.DatabasePath, "present": true, "bytes": db.Bytes, "walBytes": db.WALBytes,
@@ -42,8 +58,6 @@ func (r storageReport) JSON() any {
 			document["pageSize"], document["pageCount"] = pages.PageSize, pages.PageCount
 			document["freePages"], document["freeBytes"] = pages.FreePages, pages.FreeBytes()
 			document["autoVacuum"] = pages.AutoVacuum
-			needsCompaction := pages.AutoVacuum != storage.AutoVacuumIncremental
-			pending = &needsCompaction
 		}
 		database = document
 	}
@@ -61,9 +75,10 @@ func (r storageReport) JSON() any {
 			"path": f.ColabPath, "present": true, "bytes": c.Bytes, "walBytes": c.WALBytes, "backups": backups,
 		}
 	}
+	pending, command := r.compaction()
 	return map[string]any{
 		"dataRoot": f.DataRoot, "database": database, "notes": notes, "colab": colab,
-		"compaction": map[string]any{"pending": pending, "command": nil},
+		"compaction": map[string]any{"pending": pending, "command": command},
 	}
 }
 
@@ -106,7 +121,13 @@ func (r storageReport) Human(w io.Writer) error {
 			{Label: "backups", Value: display},
 		}
 	}
-	return storageSection(w, term, "Colab", shown(f.ColabPath), colab)
+	if err := storageSection(w, term, "Colab", shown(f.ColabPath), colab); err != nil {
+		return err
+	}
+	if _, command := r.compaction(); command != nil {
+		return clistyle.WriteHint(w, term, "finish the one-time compaction of tmt.db with: "+*command)
+	}
+	return nil
 }
 
 func (r storageReport) databaseFields() []clistyle.DetailField {
@@ -150,7 +171,6 @@ func storageSize(bytes, walBytes uint64) string {
 	return size + " and a " + clistyle.FormatBytes(walBytes) + " log"
 }
 
-// NOT PORTED (CLI-46): Native maintenance guidance after retained-cleanup approval.
 func runStorage(ctx context.Context, root home.Root) output.Report {
 	f, err := storage.InspectFootprint(ctx, root)
 	if err != nil {

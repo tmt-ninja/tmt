@@ -2,9 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -92,14 +95,15 @@ func TestStorageReportsPrivateFootprintWithoutMaintenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	present := read()
+	wantHint := flavor.NativeCompatible && present.Compaction.Pending
 	if !present.Database.Present || present.Database.PageSize == 0 || present.Database.Bytes != uint64(len(before)) ||
 		!present.Notes.Present || present.Notes.Bytes != 5 || present.Notes.Files != 1 || !present.Notes.Complete ||
 		!present.Colab.Present || len(present.Colab.Backups) != 1 ||
-		filepath.Base(present.Colab.Backups[0].Path) != "space.db.pre-v2.bak" || present.Compaction.Command != nil {
+		filepath.Base(present.Colab.Backups[0].Path) != "space.db.pre-v2.bak" || (present.Compaction.Command != nil) != wantHint {
 		t.Fatalf("populated footprint: %+v", present)
 	}
 	human := run()
-	if !strings.Contains(human, "5 B in 1 files") || !strings.Contains(human, "space.db.pre-v2.bak 6 B") || strings.Contains(human, flavor.Binary+" upgrade") {
+	if !strings.Contains(human, "5 B in 1 files") || !strings.Contains(human, "space.db.pre-v2.bak 6 B") || strings.Contains(human, "finish the one-time compaction of tmt.db with: tmt upgrade") != wantHint {
 		t.Fatalf("human footprint: %q", human)
 	}
 	after, err := os.ReadFile(root.Database)
@@ -114,5 +118,107 @@ func TestStorageReportsPrivateFootprintWithoutMaintenance(t *testing.T) {
 		if later[i].Name() != entries[i].Name() {
 			t.Fatalf("storage left extra state: %v, %v", later, entries)
 		}
+	}
+}
+
+func TestStorageCompactionReportMatchesReadOnlyNative(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	for _, test := range []struct {
+		name, vacuum string
+		pending      string
+	}{
+		{name: "absent", pending: "false"},
+		{name: "legacy", vacuum: "NONE", pending: "true"},
+		{name: "full", vacuum: "FULL", pending: "true"},
+		{name: "incremental", vacuum: "INCREMENTAL", pending: "false"},
+		{name: "unreadable", pending: "null"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			world := t.TempDir()
+			env := installProviderFixture(t, world)
+			env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			dir := env[home.EnvHome]
+			db := filepath.Join(dir, home.DatabaseName)
+			var before []byte
+			if test.name != "absent" {
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if test.vacuum == "" {
+					if err := os.WriteFile(db, bytes.Repeat([]byte("invalid!"), 512), 0600); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					dsn := url.URL{Scheme: "file", Path: db}
+					conn, err := sql.Open("sqlite", dsn.String())
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, execErr := conn.ExecContext(t.Context(), "PRAGMA auto_vacuum="+test.vacuum+
+						"; CREATE TABLE fixture (blob BLOB); INSERT INTO fixture VALUES (zeroblob(10240)); DELETE FROM fixture")
+					closeErr := conn.Close()
+					if execErr != nil || closeErr != nil {
+						t.Fatalf("create fixture: %v, close: %v", execErr, closeErr)
+					}
+				}
+				var err error
+				before, err = os.ReadFile(db)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			human := runSetupFixtureCommand(t, world, env, "", 0, "storage")
+			raw := runSetupFixtureCommand(t, world, env, "", 0, "storage", "--json")
+			var doc struct {
+				Compaction struct {
+					Pending json.RawMessage
+					Command *string
+				}
+			}
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatal(err)
+			}
+			wantHint := flavor.NativeCompatible && test.pending == "true"
+			hint := "hint: finish the one-time compaction of tmt.db with: tmt upgrade\n"
+			if string(doc.Compaction.Pending) != test.pending || (doc.Compaction.Command != nil) != wantHint ||
+				bytes.Contains(human, []byte(hint)) != wantHint || wantHint && *doc.Compaction.Command != "tmt upgrade" {
+				t.Fatalf("storage %s: %s\n%s", test.name, raw, human)
+			}
+			if flavor.NativeCompatible && native != "" {
+				wantHuman := runSetupFixtureCommand(t, world, env, native, 0, "storage")
+				if !bytes.Equal(human, wantHuman) {
+					t.Errorf("Go storage:\n%s\nnative storage:\n%s", human, wantHuman)
+				}
+				wantRaw := runSetupFixtureCommand(t, world, env, native, 0, "storage", "--json")
+				var got, want map[string]any
+				if err := json.Unmarshal(raw, &got); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(wantRaw, &want); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("Go storage: %s\nnative storage: %s", raw, wantRaw)
+				}
+			}
+			if before == nil {
+				if _, err := os.Stat(dir); !os.IsNotExist(err) {
+					t.Fatalf("storage provisioned data: %v", err)
+				}
+				return
+			}
+			after, err := os.ReadFile(db)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("storage rewrote data: %v", err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 1 || entries[0].Name() != home.DatabaseName {
+				t.Fatalf("storage left extra files: %v, %v", entries, err)
+			}
+		})
 	}
 }
