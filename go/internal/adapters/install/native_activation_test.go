@@ -111,6 +111,21 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := withActiveGuidanceRelease(launcher, func() error {
+		directory, err := os.Open(namespace)
+		if err != nil {
+			return err
+		}
+		defer directory.Close()
+		lock, err := openNativeInstallLock(directory)
+		if err == nil {
+			lock.Close()
+			t.Fatal("managed guidance did not retain the installation lock")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	next := release.NativeInstalledVersion{Version: newer, Channel: release.NativeAlpha}
 	evidence := release.NativeReleaseEvidence{
 		Channel: next.Channel, Version: newer, ArchiveName: archive,
@@ -151,6 +166,22 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 		t.Fatalf("new active release = %+v (%v)", selected, err)
 	}
 	probe(newer)
+	refreshRoot := filepath.Join(t.TempDir(), "refresh-state")
+	refresh := invokeNativeManagedFixture(t, selected.Executable(), refreshRoot,
+		"__native-refresh-skills", "--managed", "--json")
+	if refresh.ExitCode != 0 || len(refresh.Stderr) != 0 ||
+		string(refresh.Stdout) != "{\"refreshed\":[],\"skipped\":[],\"conflicts\":[]}\n" {
+		t.Fatalf("managed refresh worker = %s %s (exit %d)", refresh.Stdout, refresh.Stderr, refresh.ExitCode)
+	}
+	if _, err := os.Lstat(refreshRoot); !os.IsNotExist(err) {
+		t.Fatalf("managed refresh provisioned a fresh root: %v", err)
+	}
+	if err := withActiveGuidanceRelease(current.Executable(), func() error {
+		t.Fatal("superseded release obtained managed guidance authority")
+		return nil
+	}); err == nil {
+		t.Fatal("superseded release did not return a refusal")
+	}
 	for _, fixture := range []struct {
 		path     string
 		expected []byte

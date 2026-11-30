@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -154,6 +155,135 @@ func TestInstallRetirementPreservesChangedFormerAndForeignSuccessor(t *testing.T
 			}
 			if _, err := os.Lstat(filepath.Join(target, "tmt-inbox")); !os.IsNotExist(err) {
 				t.Fatalf("refused retirement added sibling guidance: %v", err)
+			}
+		})
+	}
+}
+
+func TestRefreshGuidanceOnlyPublishesExistingRecordedTargets(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := home.Root{Dir: filepath.Join(base, "state")}
+	if report, err := RefreshGuidance(root, "", false); err != nil || len(report.Refreshed) != 0 {
+		t.Fatalf("fresh refresh = %+v, %v", report, err)
+	}
+	if _, err := os.Lstat(root.Dir); !os.IsNotExist(err) {
+		t.Fatalf("fresh refresh provisioned state: %v", err)
+	}
+	targetDir := filepath.Join(base, "skills")
+	if _, err := InstallGuidance(root, targetDir); err != nil {
+		t.Fatal(err)
+	}
+	current, missing := filepath.Join(targetDir, "tmt"), filepath.Join(targetDir, "tmt-inbox")
+	source, err := os.Readlink(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{current, missing} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := []byte("prior managed guide\n")
+	prior := filepath.Join(root.Dir, "skill-assets", fmt.Sprintf("%x", sha256.Sum256(old)), "tmt")
+	if err := os.MkdirAll(prior, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prior, "SKILL.md"), old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(prior, current); err != nil {
+		t.Fatal(err)
+	}
+	unrecorded := filepath.Join(targetDir, "unrecorded")
+	if err := os.Symlink(prior, unrecorded); err != nil {
+		t.Fatal(err)
+	}
+	report, err := RefreshGuidance(root, "", false)
+	if err != nil || len(report.Refreshed) != 1 || report.Refreshed[0] != (RefreshedGuidance{Target: current, Changed: true}) ||
+		len(report.Skipped) != 1 || report.Skipped[0] != missing || len(report.Conflicts) != 0 {
+		t.Fatalf("refresh = %+v, %v", report, err)
+	}
+	if next, err := os.Readlink(current); err != nil || next != source {
+		t.Fatalf("refreshed link = %q, %v", next, err)
+	}
+	if next, err := os.Readlink(unrecorded); err != nil || next != prior {
+		t.Fatalf("unrecorded link changed = %q, %v", next, err)
+	}
+	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+		t.Fatalf("refresh republished a missing skill: %v", err)
+	}
+	replay, err := RefreshGuidance(root, "", false)
+	if err != nil || len(replay.Refreshed) != 1 || replay.Refreshed[0] != (RefreshedGuidance{Target: current}) {
+		t.Fatalf("refresh replay = %+v, %v", replay, err)
+	}
+}
+
+func TestRefreshGuidanceRefusesUnmarkedAndLinkedPaths(t *testing.T) {
+	for _, scenario := range []string{"unmarked directory", "foreign link", "linked parent", "edited generation", "broken link"} {
+		t.Run(scenario, func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := home.Root{Dir: filepath.Join(base, "state")}
+			parent := filepath.Join(base, "skills")
+			if _, err := InstallGuidance(root, parent); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(parent, "tmt")
+			before, err := os.Readlink(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := target
+			foreign := filepath.Join(base, "outside")
+			switch scenario {
+			case "linked parent":
+				if err := os.Rename(parent, foreign); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(foreign, parent); err != nil {
+					t.Fatal(err)
+				}
+				check = filepath.Join(foreign, "tmt")
+			case "edited generation":
+				if err := os.WriteFile(filepath.Join(before, "SKILL.md"), []byte("edited"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := os.Remove(target); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "unmarked directory" {
+					if err := os.Mkdir(target, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(target, "SKILL.md"), []byte("user skill"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if scenario == "broken link" {
+						foreign = filepath.Join(root.Dir, "skill-assets", strings.Repeat("a", 64), "tmt")
+					}
+					if err := os.Symlink(foreign, target); err != nil {
+						t.Fatal(err)
+					}
+					before = foreign
+				}
+			}
+			report, err := RefreshGuidance(root, "", false)
+			if err == nil || !slices.Contains(report.Conflicts, target) {
+				t.Fatalf("unsafe refresh = %+v, %v", report, err)
+			}
+			if scenario == "unmarked directory" {
+				if body, err := os.ReadFile(filepath.Join(check, "SKILL.md")); err != nil || string(body) != "user skill" {
+					t.Fatalf("unmarked skill = %q, %v", body, err)
+				}
+			} else if got, err := os.Readlink(check); err != nil || got != before {
+				t.Fatalf("refused link = %q, %v", got, err)
 			}
 		})
 	}

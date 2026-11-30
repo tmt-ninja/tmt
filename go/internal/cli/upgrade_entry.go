@@ -82,7 +82,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		return 0
 	}
 	if next.Version != metadata.Version {
-		report.observeDatabase(ctx, current.Executable(), current.Executable())
+		report.finishActivatedUpgrade(ctx, nil, current.Executable(), current.Executable())
 		return publish(stdout, stderr, report, invocation.json)
 	}
 
@@ -110,17 +110,31 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		report.failure, report.exitStatus = failed.failure, failed.exitStatus
 		return publish(stdout, stderr, report, invocation.json)
 	}
-	if activation.Changed {
-		// The new executable must own refresh. Its native managed refresh
-		// entry is pending, so do not attribute stale guidance to this release.
-		report.skillsWarning = "Native binary installation completed, but managed skill refresh from the new executable is unavailable."
-		progress.settle(false, true)
+	report.finishActivatedUpgrade(ctx, progress, current.Executable(), activation.ActiveExecutable)
+	return publish(stdout, stderr, report, invocation.json)
+}
+
+func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, progress *upgradeProgress, running, active string) {
+	if ctx.Err() == nil {
+		r.skills = observeUpgradeSkills(ctx, active)
+	}
+	if ctx.Err() != nil {
+		progress.settle(true, false)
+		message := "Native binary installation completed; managed skill refresh was interrupted."
+		if r.skills != nil {
+			message = "Native binary installation completed; update was interrupted during managed skill refresh. Inspect the skill report."
+		}
+		r.failure = &upgradeFailure{Code: "NATIVE_UPGRADE_INTERRUPTED", Message: message, Cause: ctx.Err().Error()}
+		r.exitStatus = 130
+		return
+	}
+	if r.changed {
+		progress.settle(false, r.skills.Status == "warning")
 	} else {
 		progress.close()
 	}
-	// The release block is closed before advisory work or final output.
-	report.observeDatabase(ctx, current.Executable(), activation.ActiveExecutable)
-	return publish(stdout, stderr, report, invocation.json)
+	// Close progress before the advisory database phases.
+	r.observeDatabase(ctx, running, active)
 }
 
 func upgradeIntent(inv invocation) (release.NativeChannel, string, bool, *output.Failure) {

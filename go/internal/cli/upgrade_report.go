@@ -20,7 +20,7 @@ type upgradeReport struct {
 	state              release.NativeInstalledVersion
 	changed            bool
 	skippedPinned      bool
-	skillsWarning      string
+	skills             *upgradeSkillsReport
 	databaseRename     *upgradeRenameReport
 	databaseCompaction *upgradeCompactionReport
 	failure            *upgradeFailure
@@ -122,14 +122,9 @@ func (r upgradeReport) status() string {
 }
 
 func (r upgradeReport) JSON() any {
-	var skills any
-	if r.skillsWarning != "" {
-		skills = map[string]any{"status": "warning", "refreshed": []string{}, "skipped": []string{}, "conflicts": []string{},
-			"warning": map[string]string{"code": "NATIVE_UPGRADE_SKILLS_FAILED", "message": r.skillsWarning}}
-	}
-	product := map[string]any{"product": "cli", "status": r.status(), "version": nil, "error": r.failure, "skills": skills}
+	product := map[string]any{"product": "cli", "status": r.status(), "version": nil, "error": r.failure, "skills": r.skills}
 	doc := map[string]any{
-		"changed": r.changed, "providerSetup": []string{}, "skills": skills,
+		"changed": r.changed, "providerSetup": []string{}, "skills": r.skills,
 		"integrations": nil, "integrationRefreshWarning": nil,
 		"pathWarning": r.pathWarning(), "products": []any{product},
 	}
@@ -190,8 +185,8 @@ func (r upgradeReport) Human(w io.Writer) error {
 	} else if _, err := fmt.Fprintln(w, terminal.Paint(clistyle.TokenDim, "Up to date: "+flavor.Binary+" "+r.state.Version)); err != nil {
 		return err
 	}
-	if r.skillsWarning != "" {
-		if err := clistyle.WriteWarning(w, terminal, r.skillsWarning, ""); err != nil {
+	if r.skills != nil && r.skills.Warning != nil {
+		if err := clistyle.WriteWarning(w, terminal, r.skills.Warning["message"], ""); err != nil {
 			return err
 		}
 	}

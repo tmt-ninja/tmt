@@ -1691,9 +1691,20 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestTrialWorkerDeclinesFormerNameAndAcceptsNativeLink` and
   `TestTrialDatabaseRenameRefusesWithoutOpeningFormerStore` pin unchanged
   trial files, links and sidecars.
-  Handoff. Managed refresh and install helpers are partly wired. Inventory the
-  remaining hidden install and refresh entries. Review legacy name and global
-  root resolution with the home owner before adding fallback to ordinary opens.
+  The managed `__native-refresh-skills` worker holds the active release lock
+  before the skill publication lock. Upgrade calls that executable before the
+  database advisories with native's 30-second and 4 MiB bounds. Refresh
+  verifies the recorded link against an intact TMT-owned generation, walks
+  the parent without following links, and rechecks before atomic publication.
+  Missing targets stay missing. Unmarked entries, foreign links, linked
+  parents and edited or missing generations are preserved and reported.
+  `TestGuidanceRefreshWorkerMatchesNativeOnPrivateHomes` compares empty,
+  changed and repeated reports with Rust. The private activation and safety
+  tests pin the lock, stale executable refusal and untouched conflicting paths.
+  Handoff. Pi and Herdr refresh follow-ups, former-skill retirement during
+  refresh, offline install and integration refresh remain. Review legacy name
+  and global root resolution with the home owner before adding ordinary-open
+  fallback.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.
   Handoff. Notice, Digest and finite flush workers are wired where approved. Inventory the remaining internal allowance and consumption callbacks with their owners.
 
