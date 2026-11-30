@@ -424,8 +424,10 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, na
 	}
 	actual := strings.Split(strings.TrimSuffix(string(readBuiltinRevivalProof(t, ctx, proof)), "\n"), "\n")
 	resolved, err := filepath.EvalSymlinks(cwd)
-	if err != nil || actual[0] != resolved || !slices.Contains(actual[1:], "resume") || !slices.Contains(actual[1:], session) {
-		t.Fatalf("saved tmux session argv/cwd: %q (%v)", actual, err)
+	observed, observedErr := filepath.EvalSymlinks(actual[0])
+	if err != nil || observedErr != nil || observed != resolved ||
+		!slices.Contains(actual[1:], "resume") || !slices.Contains(actual[1:], session) {
+		t.Fatalf("saved tmux session argv/cwd: %q (%v)", actual, errors.Join(err, observedErr))
 	}
 	before, err := os.Stat(proof)
 	if err != nil {

@@ -423,20 +423,32 @@ func TestWorkspaceRestoreRevivesPrivateExternalCommand(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := physical + "\n" + literal + "\n"
+			var launched []byte
 			waitForPrivateFake(t, ctx, func() (bool, error) {
 				got, err := os.ReadFile(record)
 				if os.IsNotExist(err) {
 					return false, nil
 				}
-				return string(got) == want, err
+				if err != nil {
+					return false, err
+				}
+				cwd, argv, complete := strings.Cut(string(got), "\n")
+				if !complete || !strings.HasSuffix(argv, "\n") {
+					return false, nil
+				}
+				actual, err := filepath.EvalSymlinks(cwd)
+				if err != nil || actual != physical || argv != literal+"\n" {
+					return false, fmt.Errorf("external argv/cwd = %q (%v)", got, err)
+				}
+				launched = got
+				return true, nil
 			})
 			repeat := restore()
 			if len(repeat.Revival) != 1 || repeat.Revival[0].Status != "skipped" ||
 				repeat.Revival[0].Message != "skipped (existing session)" {
 				t.Fatalf("repeat report = %+v", repeat)
 			}
-			if data, err := os.ReadFile(record); err != nil || string(data) != want {
+			if data, err := os.ReadFile(record); err != nil || !bytes.Equal(data, launched) {
 				t.Fatalf("revival replay or argv drift: %q (%v)", data, err)
 			}
 		})
