@@ -1893,8 +1893,10 @@ both runtimes after receiving sync was added.
   Tracked flake, first seen at `4d0785ca72`: `builtin_oracle_test.go:139`
   reported `latest.json differs`. Native's latest PTY snapshot had
   `members: []`, while the earlier preferred native generation and Go's
-  snapshot contained the saved member. Cause remains open. CI allows one
-  rerun for this signature; retain the original failure and the rerun result.
+  snapshot contained the saved member. The captures may have straddled the
+  member's exit. The fixture now holds the private member open independently
+  of stdin and waits for the member-bearing native latest and its committed
+  catalogue entry before observing from Go. All three byte comparisons remain.
   Built-in launch and stop use the existing snapshot writer. Successful CLI
   identity removal updates the protected baseline after publishing its result.
   `TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval` maps native

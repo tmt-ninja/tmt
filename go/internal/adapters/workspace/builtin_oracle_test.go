@@ -72,20 +72,25 @@ func TestWorkspaceBuiltinPublicationMatchesMainRust(t *testing.T) {
 		return clitest.CombinedOutput(cmd)
 	}
 	const name = "CodecWorker"
+	fifo := filepath.Join(world, "keep-member-open")
+	if out, err := exec.CommandContext(t.Context(), "/usr/bin/mkfifo", "-m", "600", fifo).CombinedOutput(); err != nil {
+		t.Fatalf("create private member FIFO: %s (%v)", out, err)
+	}
 	defer func() {
 		if err := closeBuiltinOracleFixture(filepath.Join(nativeDir, "pty")); err != nil {
 			keep = true
 			t.Errorf("private member cleanup unconfirmed, retained %s: %v", world, err)
 		}
 	}()
-	// Reuse the native plain-shell member fixture. The launch publishes
-	// without a hook or an explicit save and no provider exists in PATH.
+	// Keep the member alive until the exact supervisor is closed, even
+	// after the attaching command closes its standard input.
 	out, err := call("run", "--host", "pty", "--no-channel", "--save", name,
-		"/bin/sh", "-c", "while IFS= read -r line; do :; done")
+		"/bin/sh", "-c", `exec 3<>"$1"; IFS= read -r line <&3`, "sh", fifo)
 	if err != nil {
 		t.Fatalf("native built-in fixture: %s (%v)", out, err)
 	}
 	nativeRoot := home.Root{Dir: nativeDir, Database: filepath.Join(nativeDir, home.DatabaseName)}
+	nativeDocument := waitForBuiltinOraclePublication(t, nativeRoot, name)
 	read := func(path string) []byte {
 		t.Helper()
 		body, err := os.ReadFile(path)
@@ -106,11 +111,6 @@ func TestWorkspaceBuiltinPublicationMatchesMainRust(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-	}
-	nativeDocument, err := AcquireBuiltin(nativeRoot, "")
-	if err != nil || len(nativeDocument.snapshot.Members) != 1 ||
-		nativeDocument.snapshot.Members[0].Identity.Name != name || nativeDocument.entry.Generation == nil {
-		t.Fatalf("native capture lacked the running member: %+v (%v)", nativeDocument, err)
 	}
 	records, err := storage.ReadWorkspaceBuiltin(t.Context(), nativeRoot)
 	if err != nil || len(records) != 1 {
@@ -139,6 +139,61 @@ func TestWorkspaceBuiltinPublicationMatchesMainRust(t *testing.T) {
 			t.Fatalf("%s differs\nRust: %s\nGo: %s", name, want, got)
 		}
 	}
+}
+
+// Native launch readiness can precede capture. Wait for the actual latest
+// snapshot and its catalogue entry; the preferred generation can lag latest.
+func waitForBuiltinOraclePublication(t *testing.T, root home.Root, name string) BuiltinDocument {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		doc, ready, err := readBuiltinOraclePublication(root, name)
+		if err != nil {
+			t.Fatalf("read native publication: %v", err)
+		}
+		if ready {
+			return doc
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("native latest did not commit the running member %q: %v", name, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func readBuiltinOraclePublication(root home.Root, name string) (BuiltinDocument, bool, error) {
+	store, err := openStoreKey(root, builtinStoreKey)
+	if err != nil {
+		return BuiltinDocument{}, false, absentOraclePublication(err)
+	}
+	defer store.Close()
+	doc, err := readBuiltinDocument(store, "latest.json")
+	if err != nil {
+		return BuiltinDocument{}, false, absentOraclePublication(err)
+	}
+	if len(doc.snapshot.Members) == 0 {
+		return BuiltinDocument{}, false, nil
+	}
+	if len(doc.snapshot.Members) != 1 || doc.snapshot.Members[0].Identity.Name != name {
+		return BuiltinDocument{}, false, errors.New("native latest contains unexpected members")
+	}
+	catalogue, err := readCatalogue(store)
+	if err != nil || catalogue == nil || len(catalogue.Entries) == 0 {
+		return BuiltinDocument{}, false, err
+	}
+	latest := catalogue.Entries[len(catalogue.Entries)-1]
+	return doc, latest.ID == "g:"+doc.entry.Digest, nil
+}
+
+func absentOraclePublication(err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // The test creates one native supervisor in a dedicated directory. Close that
