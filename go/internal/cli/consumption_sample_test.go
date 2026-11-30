@@ -157,6 +157,26 @@ func verifyUsageSampleWorker(t *testing.T, executable string) {
 		strings.Contains(latest, privateText) || strings.Contains(latest, provider) {
 		t.Fatalf("retained sample %q %q %q: %v", driver, locator, latest, err)
 	}
+
+	const child = "55555555-5555-4555-8555-555555555555"
+	const childFile = "rollout-2026-11-30T00-01-00-" + child + ".jsonl"
+	childMeta := fmt.Sprintf("{\"type\":\"session_meta\",\"payload\":{\"id\":%q,\"parent_thread_id\":%q,\"cwd\":%q}}\n", child, session, provider)
+	if err := os.WriteFile(filepath.Join(sourceDir, childFile), []byte(childMeta+input), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run(encoded(request), 0, "CounterCommitted")
+	err = db.QueryRowContext(ctx, "SELECT latest FROM consumption_sources WHERE identity_id=?", binding.IdentityID).Scan(&latest)
+	if err != nil || !strings.Contains(latest, "\"inputTokens\":240") || !strings.Contains(latest, "\"outputTokens\":50") ||
+		strings.Contains(latest, privateText) || strings.Contains(latest, provider) {
+		t.Fatalf("retained family sample %q: %v", latest, err)
+	}
+	var path, base, retained string
+	err = db.QueryRowContext(ctx, "SELECT file,base,state FROM consumption_family_files WHERE identity_id=? AND child=? AND parent=?",
+		binding.IdentityID, child, session).Scan(&path, &base, &retained)
+	if err != nil || path != filepath.Join("2026", "11", "30", childFile) || base != "{\"input\":0,\"output\":0,\"cached\":0}" ||
+		strings.Contains(retained, privateText) || strings.Contains(retained, provider) {
+		t.Fatalf("retained member %q %q: %v", path, base, err)
+	}
 }
 
 func TestAllowanceIntakePublishesNativeBytes(t *testing.T) {

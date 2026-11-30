@@ -17,3 +17,15 @@ func FileOwnedByEffectiveUser(info fs.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	return ok && stat != nil && stat.Uid == uint32(os.Geteuid())
 }
+
+// FileDeviceInode returns the exact incarnation from existing file metadata.
+func FileDeviceInode(info fs.FileInfo) (device, inode uint64, ok bool) {
+	if info == nil {
+		return 0, 0, false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat == nil {
+		return 0, 0, false
+	}
+	return uint64(stat.Dev), uint64(stat.Ino), true
+}

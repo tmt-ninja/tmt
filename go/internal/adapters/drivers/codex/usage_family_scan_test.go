@@ -11,6 +11,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 func TestCodexFamilyDiscoveryOpenAllowlist(t *testing.T) {
@@ -156,4 +160,162 @@ func writeFamilyFixture(t *testing.T, path, body string) {
 		t.Fatal(err)
 	}
 	writeUsageFixture(t, path, body)
+}
+
+func TestCodexFamilyReadsOnlyAdmittedDescendants(t *testing.T) {
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	sessions := filepath.Join(codexHome, "sessions")
+	const day = "2026/11/30/"
+	id := func(n int) string { return fmt.Sprintf("00000000-0000-0000-0000-%012d", n) }
+	path := func(n int) string {
+		second := "00"
+		if n != 0 {
+			second = "01"
+		}
+		return day + "rollout-2026-11-30T01-02-" + second + "-" + id(n) + ".jsonl"
+	}
+	write := func(n, parent int, tokens uint64) {
+		writeFamilyFixture(t, filepath.Join(sessions, path(n)), familyTestHeader(id(n), id(parent))+usageFixtureLine(tokens, tokens/10, 0))
+	}
+	write(0, 0, 1_000)
+	write(2, 0, 400)
+	root, err := os.OpenRoot(sessions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	files := familyFiles(root)
+	var calls []string
+	header, baseline, tail := files.header, files.baseline, files.tail
+	files.header = func(name string) (*os.File, error) {
+		calls = append(calls, "header "+name)
+		return header(name)
+	}
+	files.baseline = func(name string) (core.UsageSourceCursor, bool) {
+		calls = append(calls, "baseline "+name)
+		return baseline(name)
+	}
+	files.tail = func(ctx context.Context, name string) (*usage.Source, error) {
+		calls = append(calls, "tail "+name)
+		return tail(ctx, name)
+	}
+	now := uint64(time.Now().UnixMilli())
+	head, first := advanceCodexFamily(t.Context(), files, path(0), id(0), now, core.UsageFamilySnapshot{})
+	if head == nil || head.counts != (core.UsageCounts{}) || head.reason != "" || first.Header.Warm ||
+		len(first.Upserts) != 1 || first.Upserts[0].Child != id(2) || first.Upserts[0].Base.Input != 400 {
+		t.Fatal("the warm family did not baseline its existing child")
+	}
+	if expected := []string{"header " + path(2), "baseline " + path(2), "tail " + path(2)}; !reflect.DeepEqual(calls, expected) {
+		t.Fatalf("warm access = %q", calls)
+	}
+	calls = nil
+	child, err := os.OpenFile(filepath.Join(sessions, path(2)), os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := child.WriteString(usageFixtureLine(450, 45, 0)); err != nil {
+		_ = child.Close()
+		t.Fatal(err)
+	}
+	if err := child.Close(); err != nil {
+		t.Fatal(err)
+	}
+	write(1, 3, 20) // The grandchild sorts before its new parent.
+	write(3, 0, 100)
+	write(4, 0, 9_000) // An independently bound seat, despite its header.
+	write(5, 4, 700)
+	writeFamilyFixture(t, filepath.Join(sessions, path(6)), familyTestHeader(id(6), "")+usageFixtureLine(5_000, 500, 0))
+	snapshot := core.UsageFamilySnapshot{
+		OtherSessions: []string{id(4)},
+		Stored:        &core.UsageFamily{Header: *first.Header, Members: first.Upserts},
+	}
+	summed, second := advanceCodexFamily(t.Context(), files, path(0), id(0), now+5000, snapshot)
+	if summed == nil || summed.reason != "" || summed.counts != (core.UsageCounts{Input: 170, Output: 17}) || len(second.Upserts) != 3 {
+		t.Fatalf("family contribution = %+v", summed)
+	}
+	want := []string{"tail " + path(2), "header " + path(1), "header " + path(3), "header " + path(4),
+		"header " + path(5), "header " + path(6), "baseline " + path(1), "tail " + path(1), "baseline " + path(3), "tail " + path(3)}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("family open allowlist = %q, want %q", calls, want)
+	}
+
+	calls = nil
+	snapshot.OtherSessions = []string{id(3), id(4)}
+	snapshot.Stored = &core.UsageFamily{Header: *second.Header, Members: second.Upserts}
+	folded, final := advanceCodexFamily(t.Context(), files, path(0), id(0), now+10_000, snapshot)
+	if folded == nil || folded.counts != summed.counts || final.Header.Closed.Input != 120 ||
+		!reflect.DeepEqual(final.Deletes, []string{path(1), path(3)}) || len(calls) != 0 {
+		t.Fatalf("other-seat branch changed total or was reopened: contribution=%+v, deletes=%q, opens=%q", folded, final.Deletes, calls)
+	}
+}
+
+func TestCodexFamilyGrowthAndReadBudget(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "*.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	info, err := sys.FingerprintFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const idle = "{\"type\":\"response_item\",\"payload\":{\"text\":\"ignored\"}}\n"
+	if _, err := file.WriteString(idle + "{"); err != nil {
+		t.Fatal(err)
+	}
+	cursor := core.UsageSourceCursor{Device: info.Device, Inode: info.Inode}
+	if offset, reason := familyMemberGrowth(file, cursor); offset != uint64(len(idle)) || reason != "" {
+		t.Fatalf("incomplete idle record advanced cursor: %d %q", offset, reason)
+	}
+	if err := file.Truncate(usage.TailLimit + 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, reason := familyMemberGrowth(file, cursor); reason != "child-backlog" {
+		t.Fatalf("over-limit append interval: %q", reason)
+	}
+
+	now := uint64(time.Now().UnixMilli())
+	rootPath := t.TempDir()
+	mainID := "00000000-0000-0000-0000-000000000000"
+	childID := "00000000-0000-0000-0000-000000000999"
+	main := "2026/11/30/rollout-2026-11-30T01-02-00-" + mainID + ".jsonl"
+	child := "2026/11/30/rollout-2026-11-30T01-02-01-" + childID + ".jsonl"
+	writeFamilyFixture(t, filepath.Join(rootPath, child), familyTestHeader(childID, mainID))
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	files := familyFiles(root)
+	var headerReads, tailReads int
+	header := files.header
+	files.header = func(path string) (*os.File, error) {
+		headerReads++
+		if path != child {
+			t.Fatalf("unexpected header access %q", path)
+		}
+		return header(path)
+	}
+	files.grew = func(string, core.UsageSourceCursor) bool { return true }
+	files.tail = func(context.Context, string) (*usage.Source, error) {
+		tailReads++
+		return nil, nil
+	}
+	files.growth = func(string, core.UsageSourceCursor) (uint64, string) { return 0, "" }
+	files.baseline = func(path string) (core.UsageSourceCursor, bool) {
+		t.Fatalf("classification obtained a fresh read slot after follow: %q", path)
+		return core.UsageSourceCursor{}, false
+	}
+	stored := &core.UsageFamily{Header: core.UsageFamilyHeader{Session: mainID}}
+	for i := 0; i < familyReadLimit; i++ {
+		stored.Members = append(stored.Members, core.UsageFamilyMember{
+			File:  fmt.Sprintf("2026/11/30/known-%d.jsonl", i),
+			State: core.UsageCounterState{Cursor: &cursor}, TouchedMs: now,
+		})
+	}
+	sampled, write := advanceCodexFamily(t.Context(), files, main, mainID, now, core.UsageFamilySnapshot{Stored: stored})
+	if sampled == nil || sampled.reason != "family-scan" || len(write.Upserts) != 0 || headerReads != 1 || tailReads != familyReadLimit {
+		t.Fatalf("shared budget: result=%+v, headers=%d, tails=%d", sampled, headerReads, tailReads)
+	}
 }

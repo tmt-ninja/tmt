@@ -113,29 +113,48 @@ func usageTokens(info usageWireInfo) (core.UsageTokens, bool) {
 }
 
 func nextUsageCounter(source *usage.Source, previous *core.UsageCounterState, legacy bool, now uint64) *core.UsageCounterState {
-	counts, complete, accepted := latestUsageTotals(source.Tail)
+	return nextUsageCounterWithFamily(source, previous, nil, legacy, now)
+}
+
+func nextUsageCounterWithFamily(source *usage.Source, previous *core.UsageCounterState, family *familyContribution, legacy bool, now uint64) *core.UsageCounterState {
+	tokens, complete, accepted := latestUsageTotals(source.Tail)
 	if accepted == nil {
 		return nil
 	}
+	counts := familyCounts(tokens)
+	var oldFamily, contribution core.UsageCounts
+	var oldIncomplete, incomplete bool
+	var reason string
+	if previous != nil && previous.Family != nil {
+		old := previous.Family
+		oldFamily = core.UsageCounts{Input: old.Input, Output: old.Output, Cached: old.Cached}
+		oldIncomplete = old.Incomplete
+	}
+	contribution, incomplete = oldFamily, oldIncomplete
+	if family != nil {
+		contribution, incomplete = family.counts, family.reason != ""
+		reason = family.reason
+	} else if incomplete {
+		reason = "family"
+	}
+	total, ok := familyAddCounts(counts, contribution)
+	if !ok {
+		return nil
+	}
 	var value core.ConsumptionReading
-	var carry *core.UsageCounterCarry
 	reset := false
 	if previous != nil {
 		if now < previous.Value.ObservedAtMs {
 			return nil
 		}
-		carry = previous.Family
-		own := previous.Value.UsageTokens
-		if carry != nil {
-			own.InputTokens -= carry.Input
-			own.OutputTokens -= carry.Output
-			own.CachedInputTokens -= carry.Cached
-		}
-		reset = previous.Cursor.Device != source.Cursor.Device || previous.Cursor.Inode != source.Cursor.Inode ||
-			previous.Cursor.Offset > source.Cursor.Offset || counts.InputTokens < own.InputTokens ||
-			counts.OutputTokens < own.OutputTokens || counts.CachedInputTokens < own.CachedInputTokens
+		old := familyCounts(previous.Value.UsageTokens)
+		own := core.UsageCounts{Input: old.Input - oldFamily.Input, Output: old.Output - oldFamily.Output, Cached: old.Cached - oldFamily.Cached}
+		reset = !own.Valid() || !familyCovers(old, oldFamily) ||
+			previous.Cursor.Device != source.Cursor.Device || previous.Cursor.Inode != source.Cursor.Inode ||
+			previous.Cursor.Offset > source.Cursor.Offset || !familyCovers(counts, own) ||
+			!familyCovers(contribution, oldFamily)
 		if !reset && own == counts && *previous.Cursor == source.Cursor &&
-			(previous.Value.Complete || !complete || carry != nil && carry.Incomplete) {
+			contribution == oldFamily && incomplete == oldIncomplete && (previous.Value.Complete || !complete || incomplete) {
 			return previous
 		}
 		if !reset {
@@ -145,33 +164,30 @@ func nextUsageCounter(source *usage.Source, previous *core.UsageCounterState, le
 			value.Epoch, value.Sequence = previous.Value.Epoch, previous.Value.Sequence+1
 		}
 	}
-	if carry != nil {
-		counts.InputTokens += carry.Input
-		counts.OutputTokens += carry.Output
-		counts.CachedInputTokens += carry.Cached
-	}
-	if !usage.ValidTotals(counts) {
-		return nil
-	}
 	if value.Epoch == "" {
 		value.Epoch, value.Sequence = usage.Epoch(), 1
 	}
-	value.UsageTokens, value.ObservedAtMs = counts, now
+	value.UsageTokens, value.ObservedAtMs = total.Tokens(), now
 	value.RateLimits, value.Credits = readUsageAllowance(accepted)
 	if detail := readUsageAttribution(source, previous, reset); detail != nil {
 		value.CacheWriteTokens, value.ModelID, value.ServiceTier, value.DeltaByModel = detail.cache, detail.model, detail.tier, detail.rows
 	}
+	if previous != nil && !reset && family != nil {
+		value.DeltaByModel = familyMergeRows(value.DeltaByModel, family.rows)
+	}
 	value.Gap = legacy || reset
-	value.Complete = complete && !value.Gap && (carry == nil || !carry.Incomplete)
+	value.Complete = complete && !value.Gap && !incomplete
 	if !reset {
-		switch {
-		case !complete:
-			reason := "partial-line"
-			value.IncompleteReason = &reason
-		case carry != nil && carry.Incomplete:
-			reason := "family"
+		if !complete {
+			reason = "partial-line"
+		}
+		if reason != "" {
 			value.IncompleteReason = &reason
 		}
+	}
+	var carry *core.UsageCounterCarry
+	if contribution != (core.UsageCounts{}) || incomplete {
+		carry = &core.UsageCounterCarry{Input: contribution.Input, Output: contribution.Output, Cached: contribution.Cached, Incomplete: incomplete}
 	}
 	cursor := source.Cursor
 	return &core.UsageCounterState{Value: value, Cursor: &cursor, Family: carry}

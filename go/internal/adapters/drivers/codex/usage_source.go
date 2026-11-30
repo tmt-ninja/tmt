@@ -15,7 +15,7 @@ import (
 
 const usageScanEntries = 4096
 
-func readUsageSource(ctx context.Context, path string, locator *string, session string) (*usage.Source, error) {
+func readUsageSource(ctx context.Context, path string, locator *string, session string, beforeTail func(*os.Root, string)) (*usage.Source, error) {
 	if ctx.Err() != nil || !filepath.IsAbs(path) {
 		return nil, ctx.Err()
 	}
@@ -29,6 +29,9 @@ func readUsageSource(ctx context.Context, path string, locator *string, session 
 		name = *locator
 	} else {
 		name = findUsageRollout(ctx, root, session)
+	}
+	if beforeTail != nil && usage.ValidLocator(name) {
+		beforeTail(root, name)
 	}
 	source, err := usage.ReadSource(ctx, root, name)
 	if source != nil && source.Tail == nil && source.Cursor.Offset > usage.TailLimit {

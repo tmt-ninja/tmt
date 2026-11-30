@@ -168,12 +168,12 @@ func TestCodexUsageLocatorRejectsLinksEscapesAndAmbiguity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, locator := range []string{"../" + name, "./" + name, "linked/" + name, outsideFile} {
-		if got, err := readUsageSource(t.Context(), root, &locator, usageFixtureSession); got != nil || err != nil {
+		if got, err := readUsageSource(t.Context(), root, &locator, usageFixtureSession, nil); got != nil || err != nil {
 			t.Fatalf("locator %s: %+v, %v", locator, got, err)
 		}
 	}
 	writeUsageFixture(t, filepath.Join(root, name), usageFixtureLine(1, 2, 0))
-	if got, err := readUsageSource(t.Context(), root, nil, usageFixtureSession); got == nil || err != nil {
+	if got, err := readUsageSource(t.Context(), root, nil, usageFixtureSession, nil); got == nil || err != nil {
 		t.Fatalf("unique rollout: %+v, %v", got, err)
 	}
 	dir := filepath.Join(root, "other")
@@ -181,7 +181,7 @@ func TestCodexUsageLocatorRejectsLinksEscapesAndAmbiguity(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeUsageFixture(t, filepath.Join(dir, name), usageFixtureLine(1, 2, 0))
-	if got, err := readUsageSource(t.Context(), root, nil, usageFixtureSession); got != nil || err != nil {
+	if got, err := readUsageSource(t.Context(), root, nil, usageFixtureSession, nil); got != nil || err != nil {
 		t.Fatalf("ambiguous rollout: %+v, %v", got, err)
 	}
 }

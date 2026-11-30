@@ -4,7 +4,9 @@ package codex
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
@@ -45,11 +47,26 @@ func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, ide
 	if state, pane := core.EvaluateBinding(identity, &binding, endpoint); state != core.BindingActive || pane == nil || pane.Incarnation == nil {
 		return nil, nil
 	}
-	source, err := readUsageSource(ctx, filepath.Join(paths.home, "sessions"), target.Locator, target.Session)
+	var family *familyContribution
+	var familyWrite *core.UsageFamilyWrite
+	var scan func(*os.Root, string)
+	if deadline, ok := ctx.Deadline(); ok && target.Family != nil {
+		scan = func(sessions *os.Root, name string) {
+			// Native gives family half the remaining worker time before reading
+			// the primary source. The worker still owns the final write reserve.
+			scanCtx, cancel := context.WithTimeout(ctx, time.Until(deadline)/2)
+			defer cancel()
+			family, familyWrite = advanceCodexFamily(scanCtx, familyFiles(sessions), name, target.Session, observedAtMs, *target.Family)
+		}
+	}
+	source, err := readUsageSource(ctx, filepath.Join(paths.home, "sessions"), target.Locator, target.Session, scan)
 	if err != nil || source == nil {
 		return nil, err
 	}
-	next, counter := sampleCodexUsage(source, target, observedAtMs)
+	next, counter, observed := sampleCodexUsage(source, target, family, observedAtMs)
+	if next == nil || !observed {
+		familyWrite = nil
+	}
 	alive, err = runtime.VerifyUsageProcesses(ctx, runner, target)
 	if err != nil || !alive {
 		return nil, err
@@ -58,7 +75,7 @@ func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, ide
 		return nil, err
 	}
 	return &core.RuntimeUsageObservation{
-		Expected: target, NextState: next, Reading: counter, Locator: &source.Locator, ObservedAtMs: observedAtMs,
+		Expected: target, NextState: next, Reading: counter, Locator: &source.Locator, ObservedAtMs: observedAtMs, Family: familyWrite,
 	}, nil
 }
 
@@ -104,7 +121,7 @@ func CollectQueuedUsage(ctx context.Context, root home.Root, target core.Runtime
 		return nil, err
 	}
 	if source != nil {
-		result.NextState, result.Reading = sampleCodexUsage(source, target, observedAtMs)
+		result.NextState, result.Reading, _ = sampleCodexUsage(source, target, nil, observedAtMs)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -112,14 +129,14 @@ func CollectQueuedUsage(ctx context.Context, root home.Root, target core.Runtime
 	return result, nil
 }
 
-func sampleCodexUsage(source *usage.Source, target core.RuntimeUsageTarget, observedAtMs uint64) (*core.ResumeDriverState, *core.ConsumptionReading) {
+func sampleCodexUsage(source *usage.Source, target core.RuntimeUsageTarget, family *familyContribution, observedAtMs uint64) (*core.ResumeDriverState, *core.ConsumptionReading, bool) {
 	fields := usage.Document(target.State)
 	previous := usage.Previous(fields["consumption"])
 	contextUsage := latestUsageContext(source.Tail, observedAtMs)
 	var reading *core.UsageCounterState
 	if contextUsage != nil || previous != nil {
-		reading = nextUsageCounter(source, previous, target.State != nil && previous == nil, observedAtMs)
+		reading = nextUsageCounterWithFamily(source, previous, family, target.State != nil && previous == nil, observedAtMs)
 	}
-	return usage.Encode(fields, contextUsage, reading)
-
+	next, counter := usage.Encode(fields, contextUsage, reading)
+	return next, counter, contextUsage != nil || counter != nil
 }

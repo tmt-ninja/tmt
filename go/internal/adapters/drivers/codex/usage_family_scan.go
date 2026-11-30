@@ -17,6 +17,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const (
@@ -28,9 +30,13 @@ const (
 )
 
 type familyScanFiles struct {
-	list   func(string) (*os.File, error)
-	header func(string) (*os.File, error)
-	stat   func(string) (os.FileInfo, error)
+	list     func(string) (*os.File, error)
+	header   func(string) (*os.File, error)
+	stat     func(string) (os.FileInfo, error)
+	grew     func(string, core.UsageSourceCursor) bool
+	tail     func(context.Context, string) (*usage.Source, error)
+	baseline func(string) (core.UsageSourceCursor, bool)
+	growth   func(string, core.UsageSourceCursor) (uint64, string)
 }
 
 func familyFiles(root *os.Root) familyScanFiles {
@@ -38,6 +44,34 @@ func familyFiles(root *os.Root) familyScanFiles {
 		list:   func(name string) (*os.File, error) { return usage.OpenDir(root, name) },
 		header: func(name string) (*os.File, error) { return usage.OpenTranscript(root, name) },
 		stat:   root.Lstat,
+		grew: func(name string, cursor core.UsageSourceCursor) bool {
+			info, err := root.Lstat(name)
+			if err != nil || !info.Mode().IsRegular() {
+				return false
+			}
+			device, inode, ok := sys.FileDeviceInode(info)
+			return ok && (device != cursor.Device || inode != cursor.Inode || uint64(info.Size()) != cursor.Offset)
+		},
+		tail: func(ctx context.Context, name string) (*usage.Source, error) {
+			return usage.ReadSource(ctx, root, name)
+		},
+		baseline: func(name string) (core.UsageSourceCursor, bool) {
+			file, err := usage.OpenTranscript(root, name)
+			if err != nil {
+				return core.UsageSourceCursor{}, false
+			}
+			defer file.Close()
+			info, err := sys.FingerprintFile(file)
+			return core.UsageSourceCursor{Device: info.Device, Inode: info.Inode}, err == nil
+		},
+		growth: func(name string, cursor core.UsageSourceCursor) (uint64, string) {
+			file, err := usage.OpenTranscript(root, name)
+			if err != nil {
+				return 0, "child-unreadable"
+			}
+			defer file.Close()
+			return familyMemberGrowth(file, cursor)
+		},
 	}
 }
 

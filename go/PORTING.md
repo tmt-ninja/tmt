@@ -144,7 +144,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     full-set walk also matches `TestInspectFootprintReadsAllNativeColabBackups`
     with more entries than the notes inspection budget.
 - [ ] GO1-11: Reply callbacks, provider capture and flow accounting.
-  - Handoff. Sample storage, queued usage, flow accounting and the bounded live worker are in. Finish launch-source handoff and the Codex family collector.
+  - Handoff. Sample storage, queued usage, flow accounting and the bounded live worker with Codex family are in. Finish the Claude launch-source handoff.
   - `ports.RuntimeUsageStore` reads the exact admitted runtime and commits a
     normalized sample with its state, source, fine buckets and five-minute
     rollup atomically. Native `storage/consumption_history.rs::record_sample`
@@ -166,7 +166,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestFreshPlainClaudeAdmitsOwnedInterpreterChild` with a fake provider.
     The worker owns its two-second process and 4 KiB output bounds. The
     cadence adds no provider source reads; the existing worker applies the
-    admitted source and consent gates. Family collection remains open.
+    admitted source and consent gates.
   - Native `storage/consumption_family.rs` maps Codex family reads and
     writes to the existing runtime usage transaction. Live targets read the
     family and other source sessions in one snapshot. Corrupt families
@@ -180,9 +180,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     and \`TestCodexFamilyDiscoveryNativeLimits\`. A private fake sessions tree
     pins exact list, metadata and header access, symlink refusal, date and
     entry bounds, classification order and partial progress. Only session
-    and parent IDs leave the header decoder. Next: prove member placement,
-    then share the native read/time budgets across member refresh and new
-    baselines, aggregate and compose with the live worker.
+    and parent IDs leave the header decoder. Native \`family.rs::follow\`,
+    \`discover\` and \`create\` map to \`TestCodexFamilyReadsOnlyAdmittedDescendants\`
+    and \`TestCodexFamilyGrowthAndReadBudget\`. The worker gives family half its
+    remaining time and shares 64 operations across member follow and new
+    baselines. The paired \`TestUsageSampleWorkerAdmitsExactPrivateCodexSource\`
+    verifies the next primary sample includes the admitted child and stores
+    its compact member row. Queued Stop keeps the last carry without rescanning.
   - Prompt and final capture integration stays separate from the sample writer.
   - Queued `HookCaptureFollowUp` usage is covered by GO1-43.
   - Fine and rollup pruning follows native `consumption_history.rs::prune`
@@ -921,7 +925,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   advance the sequence without adding tokens. `TestClaudeUsageProjectsOnlySelectedAllowanceAndPreservesCounter`
   pins both window winners, repeated and changed allowance, unavailable and
   missing account data, and the remembered-state boundary on a fake home.
-- GO1-11 Codex collection maps native `runtime/sampling.rs::source_locator_is_private_relative_and_rejects_escapes` and `codex_discovery_requires_exact_session_and_refuses_ambiguity_and_symlinks` to `TestCodexUsageLocatorRejectsLinksEscapesAndAmbiguity`. Native `runtime/consumption/tests.rs` cumulative, partial, invalid-newest, replacement, optional account metadata and attribution assertions map to `TestCodexUsageCountersKeepExactCursorAndResetOnEvidenceLoss`. `TestCodexUsageCollectionRequiresConsentAndReadableExactSource` covers owned setup/opt-out, the exact endpoint fence, stale runtime, readable no-counter and unreachable source boundaries. The collector emits the existing observation; scheduling, family collection and Stop follow-up remain separate.
+- GO1-11 Codex collection maps native `runtime/sampling.rs::source_locator_is_private_relative_and_rejects_escapes` and `codex_discovery_requires_exact_session_and_refuses_ambiguity_and_symlinks` to `TestCodexUsageLocatorRejectsLinksEscapesAndAmbiguity`. Native `runtime/consumption/tests.rs` cumulative, partial, invalid-newest, replacement, optional account metadata and attribution assertions map to `TestCodexUsageCountersKeepExactCursorAndResetOnEvidenceLoss`. `TestCodexUsageCollectionRequiresConsentAndReadableExactSource` covers owned setup/opt-out, the exact endpoint fence, stale runtime, readable no-counter and unreachable source boundaries. The collector emits the existing observation; live family accounting and bounded scheduling compose with that observation, while queued Stop preserves the existing carry.
 - Built-in workspace cwd uses native `tmt-sys::process_cwd`. `TestProcessCwdReadsOnlyAnAbsoluteExistingProcessPath` checks the live kernel result. Darwin's `a_directory_needs_the_exact_size_a_terminator_and_utf8` maps to `TestVnodeCwdRequiresExactResponseAndTerminatedPath`; Linux pins deleted-directory refusal in `TestProcessCwdOmitsDeletedDirectory`. The workspace caller owns exact parent and incarnation rechecks.
 - CLI-02 exact host terminal delivery maps native `host/external/session.rs::prompt`, staged `input_at` and `host/pty.rs::input` to `TestExternalDeliveryFencesPromptAndPasteAndNeverReplays` and `TestDeliverMemberChecksChannelAndDoesNotSubmitAfterCancel`. Both transports verify the live binding and channel evidence before writes, preserve prompt-only fallback and approval distinctions, and do not submit or replay a canceled paste. CLI owns provider-channel preference and durable settlement.
 - CLI-03 external focus maps native `external_host.rs::an_external_focus_reports_the_driver_previous_and_the_server_as_its_client` to `TestExternalFocusCallerReadIsVerifiableAndNeverMovesFocus` and `TestExternalFocusChecksCallerAndExactBoundOrUnboundTarget`. The adapter verifies a caller on the exact approved server, refuses changes before one focus operation, and uses only the driver's same-call previous pane. Interactive built-in focus can reuse the verified attach API.
