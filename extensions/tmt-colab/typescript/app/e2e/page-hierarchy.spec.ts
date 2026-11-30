@@ -502,6 +502,15 @@ for (const width of [1440, 390])
       await expect(tile).toBeVisible();
       await expect(tile).toHaveCSS('opacity', '1');
       await expect(tile).toHaveCSS('border-top-style', 'dashed');
+      const edge = await tile.evaluate((node) => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--tmt-ui-color-edge)';
+        node.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      });
+      await expect(tile).toHaveCSS('border-top-color', edge);
       await expect(tile).toHaveCSS('width', '64px');
       await expect(tile).toHaveCSS('height', '64px');
       await expect(tile.locator('svg')).toBeVisible();

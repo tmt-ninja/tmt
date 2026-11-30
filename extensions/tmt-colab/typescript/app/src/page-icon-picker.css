@@ -21,7 +21,7 @@ button.page-icon-tile:hover {
   background: var(--tmt-ui-surface-rule-soft);
 }
 button.page-icon-tile[data-placeholder] {
-  border: var(--tmt-ui-rule-width) dashed var(--tmt-ui-surface-rule);
+  border: var(--tmt-ui-rule-width) dashed var(--tmt-ui-color-edge);
   background: transparent;
   color: var(--tmt-ui-color-secondary);
 }
