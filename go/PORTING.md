@@ -1897,7 +1897,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   follow-ups and former-skill retirement remain. Review legacy name and global
   root resolution with the home owner before adding ordinary-open fallback.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.
-  Handoff. Notice, Digest and finite flush workers are wired where approved. Inventory the remaining internal allowance and consumption callbacks with their owners.
+  Claude `__allowance` follows native `allowance_command.rs` and
+  `drivers/claude/allowance.rs::push`. The owned Stop and setup opt-out
+  precede bounded stdin. The selected account UUID and existing pushed store
+  are the only intake reads after consent. Publication uses the native
+  owner-only temporary file, file sync, rename and directory sync under Core.
+  The worker is silent and never opens SQLite.
+  `TestReceiveAllowanceOpensOnlyNativeFiles` traces the four exact file opens,
+  early stops and refused links with fake Claude homes.
+  `TestAllowanceIntakePublishesNativeBytes` compares private native bytes
+  with Go at the same observation time.
+  Handoff. Notice, Digest and finite flush workers are wired where approved.
+  Inventory the remaining internal consumption callbacks with their owners.
 
 - [x] `CLI-50` Fix intermittent parallel private-tmux deadlines via GO2-01 (8d7b740d72). `TestPrivateDiscoveryAndMarkedPaneWithoutMetadata` expired its 1 s process read in the old pane's exact Discover after re-marking. `TestDiscoverAndMarkedOnPrivateTmux` returned an empty, truncated initial inventory under load. `TestPrivateFocusAndSwapExactInvokingClient` reached the 12 s fixture limit in its last focus action. A separate adapter trace pinned the 4 s swap deadline in a post-swap batched `ps` read with 368 ms left, following reads up to 944 ms. `TestFocusSwapGeometryMatchesNative` reported generic reconciliation in left and right without identifying a stage. Native start observations and one ancestry snapshot per proof replace the repeated subprocess work. All original deadlines and exact pre/post checks remain, and all four fixtures passed uncached with package parallelism in both flavors. The separate `TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane` cleanup race was fixed in `3f7e4f7d09` by waiting for the exact private pane processes before temporary HOME cleanup, with ten race runs per flavor.
 

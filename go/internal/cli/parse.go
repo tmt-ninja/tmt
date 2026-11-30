@@ -397,6 +397,12 @@ func validateOperands(parsed invocation) string {
 				return failure
 			}
 		}
+	case "__allowance":
+		switch parsed.operands[0] {
+		case "claude", "codex", "agy":
+		default:
+			return fmt.Sprintf("Invalid value '%s' for '<provider>'.", parsed.operands[0])
+		}
 	case "__digest-hook":
 		switch parsed.operands[0] {
 		case "claude", "codex", "agy":

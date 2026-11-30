@@ -47,6 +47,18 @@ type SetupLaunchConsent struct {
 // an owned Stop. Missing records are empty; malformed records refuse.
 func SettingsAllowed(root home.Root, driver, settings string) bool {
 	record, err := ReadSetupRecord(root)
+	return settingsAllowed(record, err, driver, settings)
+}
+
+// SettingsAllowedWithOpen checks the same opt-out through the caller's
+// bounded intake file opener. Only the setup record leaf is passed to it.
+func SettingsAllowedWithOpen(root home.Root, driver, settings string, open func(string) (*os.File, error)) bool {
+	path := filepath.Join(root.Dir, "setup-record.json")
+	record, err := readSetupRecordFile(path, func() (*os.File, error) { return open(path) })
+	return settingsAllowed(record, err, driver, settings)
+}
+
+func settingsAllowed(record SetupRecord, err error, driver, settings string) bool {
 	if err != nil {
 		return false
 	}
@@ -98,11 +110,17 @@ func ReadSetupRecord(root home.Root) (SetupRecord, error) {
 
 // ReadSetupRecordIn reads from an already pinned setup-record directory.
 func ReadSetupRecordIn(directory *os.File) (SetupRecord, error) {
-	var empty SetupRecord
 	const name = "setup-record.json"
 	path := filepath.Join(directory.Name(), name)
+	return readSetupRecordFile(path, func() (*os.File, error) {
+		return sys.OpenEntryNoFollow(directory, name, os.O_RDONLY, 0)
+	})
+}
+
+func readSetupRecordFile(path string, open func() (*os.File, error)) (SetupRecord, error) {
+	var empty SetupRecord
 	invalid := fmt.Errorf("The setup record is invalid; it was preserved for inspection: %s", path)
-	file, err := sys.OpenEntryNoFollow(directory, name, os.O_RDONLY, 0)
+	file, err := open()
 	if errors.Is(err, fs.ErrNotExist) {
 		return empty, nil
 	}

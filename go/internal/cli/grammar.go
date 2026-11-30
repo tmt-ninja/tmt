@@ -287,7 +287,7 @@ func init() {
 	registerTickTimerGrammar()
 	registerWorkspaceGrammar()
 	for _, name := range []string{
-		"team", "__allowance",
+		"team",
 		"__consumption-sample", "__native-compact-database",
 		"__native-install", "__native-refresh-integrations", "__native-refresh-skills",
 		"__native-rename-database", "__native-schema", "__native-upgrade-extensions",
@@ -295,6 +295,7 @@ func init() {
 		grammar.children = append(grammar.children, commandSpec{name: name, hidden: true})
 	}
 	grammar.children = append(grammar.children,
+		commandSpec{name: "__allowance", summary: "Internal bounded intake of provider allowance observations", hidden: true, operands: []operandSpec{required("provider")}},
 		commandSpec{name: "__flush", summary: "Internal finite hook queue flusher", hidden: true, operands: []operandSpec{required("log-id")}},
 		commandSpec{name: "__pty-serve", summary: "Internal built-in host member supervisor", hidden: true, trailing: true,
 			options:  []string{"terminal-owner", "member-pid", "member-start", "created-ms", "terminal-directory"},

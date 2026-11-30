@@ -26,6 +26,31 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+// Native allowance_command.rs treats every outcome as an advisory. Claude
+// is the only native lifecycle with an allowance publication implementation.
+func (app application) runAllowance(ctx context.Context, provider string) int {
+	if provider != "claude" || app.stdin == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	userHome, err := invoke.UserHomeDir()
+	if err != nil {
+		return 0
+	}
+	root, err := home.Resolve(invoke.LookupEnv, userHome)
+	if err != nil {
+		return 0
+	}
+	_ = claude.ReceiveAllowance(root, userHome, invoke.Getenv("CLAUDE_CONFIG_DIR"), func() ([]byte, error) {
+		return process.ReadInputStdinFor(app.stdin, 4096, time.Until(deadline))
+	}, func() uint64 {
+		return uint64(time.Now().UnixMilli())
+	})
+	return 0
+}
+
 const usageSampleBudget = 1800 * time.Millisecond
 
 type usageSampleRequest struct {

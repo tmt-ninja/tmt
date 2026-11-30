@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -155,4 +157,94 @@ func verifyUsageSampleWorker(t *testing.T, executable string) {
 		strings.Contains(latest, privateText) || strings.Contains(latest, provider) {
 		t.Fatalf("retained sample %q %q %q: %v", driver, locator, latest, err)
 	}
+}
+
+func TestAllowanceIntakePublishesNativeBytes(t *testing.T) {
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt-go")
+	if build.err != nil {
+		t.Fatal(build.err)
+	}
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := installProviderFixture(t, world)
+	config := env["CLAUDE_CONFIG_DIR"]
+	goRoot := filepath.Join(world, "go-state")
+	nativeRoot := filepath.Join(world, "native-state")
+	if err := os.Mkdir(config, 0700); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(world, flavor.Binary)
+	settings := fmt.Sprintf(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"'%s' __hook claude","timeout":3}]}]}}`, launcher)
+	for name, body := range map[string]string{
+		"settings.json": settings,
+		".claude.json":  `{"oauthAccount":{"accountUuid":"fake-account","emailAddress":"unrelated@example.invalid"}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(config, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payload := []byte(`{"rateLimits":[{"kind":"seven_day","percentUsed":42.25,"resetsAt":"2099-12-02T00:00:00Z"},{"kind":"five_hour","percentUsed":12,"resetsAt":"2099-12-01T00:00:00Z"}]}`)
+	run := func(executable, root string, native bool, stdin []byte) {
+		t.Helper()
+		var childEnv = append(tmuxtest.GuardEnv(), "TMT_GO_HOME="+goRoot)
+		for key, value := range env {
+			if key != "TMT_HOME" {
+				childEnv = append(childEnv, key+"="+value)
+			}
+		}
+		if native || flavor.NativeCompatible {
+			childEnv = append(childEnv, "TMT_HOME="+root)
+		} else {
+			childEnv = append(childEnv, "TMT_HOME="+nativeRoot)
+		}
+		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+			Path: executable, Args: []string{"__allowance", "claude"}, Dir: world,
+			Env: childEnv, Stdin: stdin, Timeout: 5 * time.Second, MaxOut: 4096,
+		})
+		if err != nil || result.ExitCode != 0 || len(result.Stdout)+len(result.Stderr) != 0 || result.Truncated {
+			t.Fatalf("allowance callback was not silent and successful: %+v (%v)", result, err)
+		}
+	}
+	path := filepath.Join(goRoot, "claude", "allowance.json")
+	run(build.path, goRoot, false, make([]byte, 4097))
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("oversized intake published a file: %v", err)
+	}
+	run(build.path, goRoot, false, payload)
+	generated, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(generated, []byte(`"usedPercent":12.0`)) {
+		t.Fatalf("Go callback did not publish the observation: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(goRoot, flavor.DatabaseName)); !os.IsNotExist(err) {
+		t.Fatalf("intake created SQLite: %v", err)
+	}
+	t.Run("native", func(t *testing.T) {
+		native := os.Getenv("TMT_GO_PARITY_NATIVE")
+		if !flavor.NativeCompatible || native == "" {
+			t.Skip("native-compatible oracle unavailable")
+		}
+		run(native, nativeRoot, true, payload)
+		want, err := os.ReadFile(filepath.Join(nativeRoot, "claude", "allowance.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire struct {
+			Accounts map[string]core.UsageRateLimits `json:"accounts"`
+		}
+		if err := json.Unmarshal(want, &wire); err != nil {
+			t.Fatal(err)
+		}
+		fixedRoot := home.Root{Dir: filepath.Join(world, "fixed-clock")}
+		input := func() ([]byte, error) { return payload, nil }
+		now := func() uint64 { return wire.Accounts["fake-account"].ObservedAtMs }
+		if err := claude.ReceiveAllowance(fixedRoot, env["HOME"], config, input, now); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(fixedRoot.Dir, "claude", "allowance.json"))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("fixed-clock Go: %s\nnative: %s\n%v", got, want, err)
+		}
+	})
 }

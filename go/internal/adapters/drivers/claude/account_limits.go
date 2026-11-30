@@ -5,15 +5,20 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
+	"fmt"
 	"io"
 	"math"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -22,6 +27,7 @@ import (
 const (
 	allowanceStoreLimit = 8 << 10
 	allowanceCacheLimit = 1 << 20
+	allowanceStoreName  = "allowance.json"
 )
 
 type AccountLimit struct {
@@ -100,22 +106,8 @@ func readPushedAllowances(root home.Root, now uint64) map[[32]byte]allowanceSour
 	if !filepath.IsAbs(root.Dir) {
 		return seen
 	}
-	body := readAllowanceFile(filepath.Join(root.Dir, "claude", "allowance.json"), allowanceStoreLimit)
-	var doc struct {
-		Version  uint8                       `json:"version"`
-		Accounts *map[string]storedAllowance `json:"accounts"`
-	}
-	if json.Unmarshal(body, &doc, json.RejectUnknownMembers(true)) != nil ||
-		(doc.Version != 1 && doc.Version != 2) || doc.Accounts == nil {
-		return seen
-	}
-	for rawID, wire := range *doc.Accounts {
-		limits, valid := decodePushedAllowance(wire, doc.Version)
-		if !valid {
-			// A malformed account entry makes the document unreadable.
-			clear(seen)
-			return seen
-		}
+	body := readAllowanceFile(filepath.Join(root.Dir, "claude", allowanceStoreName), allowanceStoreLimit)
+	for rawID, limits := range decodeAllowanceStore(body) {
 		if limits.Provider != "claude" || limits.ObservedAtMs > now || !validClaudeAllowance(limits) {
 			continue
 		}
@@ -127,6 +119,26 @@ func readPushedAllowances(root home.Root, now uint64) map[[32]byte]allowanceSour
 		seen[key] = allowanceSources{account: account, pushed: limits}
 	}
 	return seen
+}
+
+func decodeAllowanceStore(body []byte) map[string]*core.UsageRateLimits {
+	var doc struct {
+		Version  uint8                       `json:"version"`
+		Accounts *map[string]storedAllowance `json:"accounts"`
+	}
+	if json.Unmarshal(body, &doc, json.RejectUnknownMembers(true)) != nil ||
+		(doc.Version != 1 && doc.Version != 2) || doc.Accounts == nil {
+		return nil
+	}
+	accounts := make(map[string]*core.UsageRateLimits, len(*doc.Accounts))
+	for id, wire := range *doc.Accounts {
+		limits, valid := decodePushedAllowance(wire, doc.Version)
+		if !valid {
+			return nil
+		}
+		accounts[id] = limits
+	}
+	return accounts
 }
 
 func decodePushedAllowance(wire storedAllowance, version uint8) (*core.UsageRateLimits, bool) {
@@ -217,23 +229,28 @@ func decodeAllowanceCache(raw jsontext.Value, key [32]byte, now uint64) *core.Us
 }
 
 func readAllowanceFile(path string, limit int64) []byte {
+	data, _ := readAllowanceInput(sys.OpenReadOnlyNoFollow, path, limit)
+	return data
+}
+
+func readAllowanceInput(open func(string) (*os.File, error), path string, limit int64) ([]byte, error) {
 	if !filepath.IsAbs(path) {
-		return nil
+		return nil, fmt.Errorf("invalid allowance path: %s", path)
 	}
-	file, err := sys.OpenReadOnlyNoFollow(path)
+	file, err := open(path)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
-		return nil
+		return nil, fmt.Errorf("invalid allowance file: %s", path)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil || int64(len(data)) > limit {
-		return nil
+		return nil, fmt.Errorf("could not read allowance file: %s", path)
 	}
-	return data
+	return data, nil
 }
 
 func allowanceAccountDigest(rawID string) [32]byte {
@@ -363,4 +380,236 @@ func allowanceResetMs(text string) (uint64, bool) {
 		return 0, false
 	}
 	return uint64(stamp.UnixMilli()), true
+}
+
+// ReceiveAllowance checks Claude's owned Stop and exact setup choice before
+// acquiring one bounded observation. The provider configuration is read-only.
+func ReceiveAllowance(root home.Root, userHome, configDir string, input func() ([]byte, error), now func() uint64) error {
+	return receiveAllowance(root, userHome, configDir, input, now, sys.OpenReadOnlyNoFollow)
+}
+
+func receiveAllowance(root home.Root, userHome, configDir string, input func() ([]byte, error), now func() uint64, open func(string) (*os.File, error)) error {
+	configPath := filepath.Join(userHome, ".claude.json")
+	if configDir == "" {
+		configDir = filepath.Join(userHome, ".claude")
+	} else {
+		cwd, err := sys.PhysicalWorkingDirectory()
+		if err != nil {
+			return err
+		}
+		configDir = claudeAbsolutePath(cwd, configDir)
+		configPath = filepath.Join(configDir, ".claude.json")
+	}
+	settingsPath := filepath.Join(configDir, "settings.json")
+	settings, err := readAllowanceInput(open, settingsPath, settingsLimit)
+	if err != nil {
+		return err
+	}
+	_, hooks, err := decodeClaudeSettings(string(settings))
+	if err != nil {
+		return err
+	}
+	stops, err := hooks.groups("Stop")
+	if err != nil {
+		return err
+	}
+	owned, err := claudeSetupOwnsEvent(stops, "")
+	if err != nil {
+		return err
+	}
+	if !owned || !usage.SettingsAllowedWithOpen(root, "claude", settingsPath, open) {
+		return nil
+	}
+	body, err := input()
+	if err != nil {
+		return err
+	}
+	limits, err := parseAllowancePush(body, now())
+	if err != nil || limits == nil {
+		return err
+	}
+
+	config, err := readAllowanceInput(open, configPath, allowanceCacheLimit)
+	if err != nil {
+		return err
+	}
+	var metadata struct {
+		Account struct {
+			UUID string `json:"accountUuid"`
+		} `json:"oauthAccount"`
+	}
+	if json.Unmarshal(config, &metadata) != nil {
+		return fmt.Errorf("invalid Claude account metadata: %s", configPath)
+	}
+	id := metadata.Account.UUID
+	if strings.TrimSpace(id) == "" {
+		return nil
+	}
+	_, account := allowanceAccount(id, filepath.Base(configDir))
+	limits.Account = &account
+	return storeAllowancePush(root.Dir, id, limits, open)
+}
+
+const allowancePushLimit = 4096
+
+func parseAllowancePush(raw []byte, now uint64) (*core.UsageRateLimits, error) {
+	invalid := errors.New("Invalid Claude allowance push.")
+	var document struct {
+		Windows *[]struct {
+			Kind        *string  `json:"kind"`
+			UsedPercent *float64 `json:"percentUsed"`
+			ResetsAt    string   `json:"resetsAt"`
+		} `json:"rateLimits"`
+	}
+	if len(raw) > allowancePushLimit || json.Unmarshal(raw, &document) != nil || document.Windows == nil ||
+		len(*document.Windows) > 3 || !core.ValidJSSafeInteger(now) {
+		return nil, invalid
+	}
+	limits := &core.UsageRateLimits{Provider: "claude", ObservedAtMs: now}
+	for _, item := range *document.Windows {
+		if item.Kind == nil || item.UsedPercent == nil {
+			return nil, invalid
+		}
+		var minutes uint64
+		switch *item.Kind {
+		case "five_hour":
+			minutes = 300
+		case "seven_day":
+			minutes = 10080
+		default:
+			continue
+		}
+		reset, ok := allowanceResetMs(item.ResetsAt)
+		if !ok {
+			return nil, invalid
+		}
+		limits.Windows = append(limits.Windows, core.UsageRateWindow{
+			WindowMinutes: minutes, UsedPercent: *item.UsedPercent, ResetsAtMs: reset, ObservedAtMs: &now,
+		})
+	}
+	if len(limits.Windows) == 0 {
+		return nil, nil
+	}
+	slices.SortFunc(limits.Windows, func(a, b core.UsageRateWindow) int {
+		return int(a.WindowMinutes) - int(b.WindowMinutes)
+	})
+	if !validClaudeAllowance(limits) {
+		return nil, invalid
+	}
+	return currentAllowance(limits, now), nil
+}
+
+func storeAllowancePush(root, id string, limits *core.UsageRateLimits, open func(string) (*os.File, error)) error {
+	dir := filepath.Join(root, "claude")
+	path := filepath.Join(dir, allowanceStoreName)
+	if info, err := os.Lstat(dir); err == nil && !privateAllowanceDir(info) {
+		return fmt.Errorf("invalid allowance directory: %s", dir)
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	raw, err := readAllowanceInput(open, path, allowanceStoreLimit)
+	if err != nil && !os.IsNotExist(err) {
+		// Native replaces an unreadable store. Recover only for a regular
+		// file so a refused link or special entry stays untouched.
+		if info, statErr := os.Lstat(path); statErr != nil || !info.Mode().IsRegular() {
+			return err
+		}
+	}
+	accounts := decodeAllowanceStore(raw)
+	if accounts == nil {
+		accounts = make(map[string]*core.UsageRateLimits)
+	}
+	now := limits.ObservedAtMs
+	if old := accounts[id]; old != nil && old.Provider == "claude" &&
+		old.ObservedAtMs <= now && validClaudeAllowance(old) {
+		account := limits.Account
+		limits = mergeAllowances(currentAllowance(old, now), limits)
+		limits.Account = account
+	}
+	accounts[id] = limits
+	for len(accounts) > 8 {
+		var oldest string
+		first := true
+		for key, value := range accounts {
+			if first || value.ObservedAtMs < accounts[oldest].ObservedAtMs ||
+				value.ObservedAtMs == accounts[oldest].ObservedAtMs && key < oldest {
+				oldest, first = key, false
+			}
+		}
+		delete(accounts, oldest)
+	}
+	body, err := json.Marshal(struct {
+		Version  int                              `json:"version"`
+		Accounts map[string]*core.UsageRateLimits `json:"accounts"`
+	}{2, accounts}, json.Deterministic(true), json.WithMarshalers(allowanceMarshalers))
+	if err != nil || len(body) > allowanceStoreLimit {
+		return errors.New("Invalid Claude allowance store.")
+	}
+	return publishAllowance(dir, body)
+}
+
+// Match serde's native f64 spelling, including integral values.
+var allowanceMarshalers = json.MarshalFunc(func(value float64) ([]byte, error) {
+	if value != 0 && value < 0.00001 {
+		number := strconv.FormatFloat(value, 'e', -1, 64)
+		return []byte(strings.Replace(number, "e-0", "e-", 1)), nil
+	}
+	number := strconv.FormatFloat(value, 'f', -1, 64)
+	if !strings.Contains(number, ".") {
+		number += ".0"
+	}
+	return []byte(number), nil
+})
+
+func privateAllowanceDir(info os.FileInfo) bool {
+	return info.IsDir() && info.Mode().Perm()&0077 == 0 && sys.FileOwnedByEffectiveUser(info)
+}
+
+func publishAllowance(path string, body []byte) error {
+	if err := os.MkdirAll(path, 0700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !privateAllowanceDir(info) {
+		return fmt.Errorf("invalid allowance directory: %s", path)
+	}
+	dir, err := os.OpenRoot(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	pinned, err := dir.Open(".")
+	if err != nil {
+		return err
+	}
+	defer pinned.Close()
+	actual, err := pinned.Stat()
+	if err != nil || !os.SameFile(info, actual) {
+		return fmt.Errorf("allowance directory changed: %s", path)
+	}
+	if target, err := dir.Lstat(allowanceStoreName); err == nil && !target.Mode().IsRegular() {
+		return fmt.Errorf("invalid allowance file: %s", filepath.Join(path, allowanceStoreName))
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	stage := fmt.Sprintf(".%s.%d.tmp", allowanceStoreName, os.Getpid())
+	file, err := dir.OpenFile(stage, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = dir.Remove(stage)
+		}
+	}()
+	_, writeErr := file.Write(body)
+	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	if err := dir.Rename(stage, allowanceStoreName); err != nil {
+		return err
+	}
+	renamed = true
+	return pinned.Sync()
 }
