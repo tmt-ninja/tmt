@@ -1748,10 +1748,12 @@ both runtimes after receiving sync was added.
   `tmux/workspace_restore.rs::workspace_start_pane`. The private native/Go
   external fixture pins explicit command-only selection, literal argv and cwd,
   and a repeat with no launch. A replacement shell refuses without mutation.
-  **Handoff — tmux and external revival:** Dispatch markers, eligibility and
-  the exact-shell launch fence are wired. Next run the paired tmux saved-agent
-  restore with a real remembered-session fixture, including duplicate UUIDs
-  on linked layouts and partial-session revival.
+  The paired `tmux-saved` oracle in
+  `TestWorkspaceBuiltinRevivesPrivateSavedMember` seeds the exact remembered
+  session on each runtime, proves one resume across linked windows with a
+  duplicate UUID, and skips the same immutable generation on repeat. Native
+  `incomplete_session` is pinned by `TestWorkspaceRevivalUsesAnyWholeLinkedSession`:
+  a complete link permits revival, and an exclusively partial link waits.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

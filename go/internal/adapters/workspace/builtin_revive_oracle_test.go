@@ -86,6 +86,9 @@ func main() {
 				verifyBuiltinRevival(t, tc.executable, tc.envHome, fakeBytes, tc.native, fresh)
 			})
 		}
+		t.Run(tc.name+"/tmux-saved", func(t *testing.T) {
+			verifyTmuxRevival(t, tc.executable, tc.envHome, fakeBytes, tc.native)
+		})
 	}
 }
 
@@ -257,7 +260,7 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 	}
 }
 
-func seedBuiltinRevival(t *testing.T, ctx context.Context, root home.Root, database string, id core.IdentityID, session, folder string) {
+func seedWorkspaceRevivalSession(t *testing.T, ctx context.Context, database string, id core.IdentityID, session string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", database)
 	if err != nil {
@@ -269,6 +272,11 @@ func seedBuiltinRevival(t *testing.T, ctx context.Context, root home.Root, datab
 	if err := errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func seedBuiltinRevival(t *testing.T, ctx context.Context, root home.Root, database string, id core.IdentityID, session, folder string) {
+	t.Helper()
+	seedWorkspaceRevivalSession(t, ctx, database, id, session)
 	harness, mode := "codex", "embedded"
 	data, err := EncodeBuiltin(BuiltinSnapshot{CapturedAtMs: 1234, Members: []BuiltinMember{{
 		Cwd: &folder, Identity: SnapshotIdentity{ID: string(id), Name: "Recovered", Lifetime: "saved",
@@ -303,5 +311,130 @@ func readBuiltinRevivalProof(t *testing.T, ctx context.Context, path string) []b
 			t.Fatalf("private provider did not record its argv: %v", ctx.Err())
 		case <-timer.C:
 		}
+	}
+}
+
+func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, native bool) {
+	t.Helper()
+	world := t.TempDir()
+	state := filepath.Join(world, "state")
+	cwd := filepath.Join(world, "work")
+	bin := filepath.Join(world, "bin")
+	proof := filepath.Join(world, "argv")
+	codexHome := filepath.Join(world, "codex-home")
+	for _, path := range []string{cwd, bin, codexHome, filepath.Join(world, "claude-home"), filepath.Join(world, "gemini-home")} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bin, "codex"), fake, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
+	sessions := filepath.Join(codexHome, "sessions", "2026", "11", "30")
+	if err := os.MkdirAll(sessions, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessions, "rollout-2026-11-30T00-00-00-"+session+".jsonl"), []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"HOME=" + world, envHome + "=" + state, "PATH=" + bin + ":" + clitest.ToolPath, "SHELL=/bin/sh",
+		"XDG_CONFIG_HOME=" + filepath.Join(world, "config"), "CODEX_HOME=" + codexHome,
+		"CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-home"), "GEMINI_CLI_HOME=" + filepath.Join(world, "gemini-home"),
+		"RESTORE_PROOF=" + proof}
+	clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), env...))
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		t.Setenv(key, value)
+	}
+	server := tmuxtest.Start(t)
+	root := home.Root{Dir: state, Database: filepath.Join(state, home.DatabaseName)}
+	if native {
+		root.Database = filepath.Join(state, "tmt.db")
+	} else {
+		root = storagetest.Seed(t, state)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	call := func(args ...string) []byte {
+		t.Helper()
+		res, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: args, Dir: world,
+			Env: tmuxtest.Env(), Timeout: 10 * time.Second, MaxOut: 64 << 10})
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("%v: exit=%d stdout=%q stderr=%q (%v)", args, res.ExitCode, res.Stdout, res.Stderr, err)
+		}
+		return res.Stdout
+	}
+	var created struct{ Identity core.Identity }
+	if err := json.Unmarshal(call("identity", "create", "Recovered", "--json"), &created); err != nil || !core.ValidUUID(string(created.Identity.ID)) {
+		t.Fatalf("create retained identity: %+v (%v)", created, err)
+	}
+	id := created.Identity.ID
+	seedWorkspaceRevivalSession(t, ctx, root.Database, id, session)
+	store := filepath.Join(root.Dir, "workspace", digestHex([]byte(server.Socket)))
+	if err := os.MkdirAll(store, 0700); err != nil {
+		t.Fatal(err)
+	}
+	layoutBody := "80x24,0,0{39x24,0,0,1,40x24,40,0,2}"
+	var checksum uint16
+	for _, b := range []byte(layoutBody) {
+		checksum = (checksum>>1 | (checksum&1)<<15) + uint16(b)
+	}
+	layout := fmt.Sprintf("%04x,%s", checksum, layoutBody)
+	saved := &SnapshotIdentity{ID: string(id), Name: "Recovered", Lifetime: "saved", Binding: "previous"}
+	snapshot := Snapshot{
+		CapturedAtMs: 42, Server: SnapshotServer{Socket: server.Socket, Process: core.ProcessIncarnation{PID: 10, StartIdentity: "historical"}},
+		Sessions: []SnapshotSession{
+			{ID: "$1", Name: "revived-agent", Windows: []SnapshotLink{{Index: 0, Window: "@1", Active: true}}},
+			{ID: "$2", Name: "linked-agent", Windows: []SnapshotLink{{Index: 0, Window: "@1", Active: true}}},
+		},
+		Windows: []SnapshotWindow{{ID: "@1", Name: "work", Layout: layout, VisibleLayout: layout, Width: 80, Height: 24, ActivePane: "%1"}},
+		Panes: []SnapshotPane{
+			{ID: "%1", Window: "@1", Width: 39, Height: 24, Cwd: cwd, Identity: saved},
+			{ID: "%2", Window: "@1", Index: 1, Left: 40, Width: 40, Height: 24, Cwd: cwd, Identity: saved},
+		},
+	}
+	if published, err := PublishRecorded(root, snapshot); err != nil || !published {
+		t.Fatalf("publish tmux snapshot: %v (%v)", published, err)
+	}
+	catalogue, err := ReadCatalogue(root, server.Socket)
+	if err != nil || len(catalogue.Entries) != 1 {
+		t.Fatalf("private catalogue: %+v (%v)", catalogue, err)
+	}
+	generation := catalogue.Entries[0].ID
+	run := func() LayoutRestoreResult {
+		t.Helper()
+		var result struct {
+			Status string
+			LayoutRestoreResult
+		}
+		body := call("workspace", "restore", generation, "--expect", strings.TrimPrefix(generation, "g:"), "--socket", server.Socket, "--json")
+		if err := json.Unmarshal(body, &result); err != nil || result.Status != "completed" {
+			t.Fatalf("tmux revival: %s (%v)", body, err)
+		}
+		return result.LayoutRestoreResult
+	}
+	first := run()
+	if len(first.Windows) != 1 || len(first.Sessions) != 2 || len(first.Revival) != 2 || first.Revival[0].Status != "started" ||
+		first.Revival[1].Message != "skipped (identity already selected)" {
+		t.Fatalf("linked or duplicate revival: %+v", first)
+	}
+	actual := strings.Split(strings.TrimSuffix(string(readBuiltinRevivalProof(t, ctx, proof)), "\n"), "\n")
+	resolved, err := filepath.EvalSymlinks(cwd)
+	if err != nil || actual[0] != resolved || !slices.Contains(actual[1:], "resume") || !slices.Contains(actual[1:], session) {
+		t.Fatalf("saved tmux session argv/cwd: %q (%v)", actual, err)
+	}
+	before, err := os.Stat(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeat := run()
+	if len(repeat.Revival) != 2 || repeat.Revival[0].Message != "skipped (existing session)" ||
+		repeat.Revival[1].Message != "skipped (existing session)" || len(repeat.Panes) != 0 {
+		t.Fatalf("repeat tmux restore: %+v", repeat)
+	}
+	after, err := os.Stat(proof)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("repeat changed the running foreground: %v", err)
 	}
 }
