@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -78,6 +79,10 @@ func runOrch(ctx context.Context, root home.Root, inv invocation) output.Report 
 		return runOrchWhy(ctx, root, inv)
 	case slices.Equal(inv.path, []string{"orch", "talks"}):
 		return runOrchTalks(ctx, root, inv)
+	case slices.Equal(inv.path, []string{"orch", "route"}):
+		command := flavor.Binary + " orch route"
+		return talkUsage("error: '" + command + "' requires a subcommand but one was not provided\n" +
+			"  [subcommands: allow]\n\nUsage: " + command + " [OPTIONS] <COMMAND>\n")
 	case slices.Equal(inv.path, []string{"orch", "routes"}):
 		return runOrchRoutes(ctx, root, inv)
 	case slices.Equal(inv.path, []string{"orch", "job", "ls"}):
@@ -130,6 +135,7 @@ func runOrchWhy(ctx context.Context, root home.Root, inv invocation) output.Repo
 type orchStore interface {
 	ports.OrchReader
 	ports.OrchTalkResumer
+	ports.OrchConfigWriter
 	ports.OrchJobWriter
 	ports.OrchJobImporter
 	ports.Store

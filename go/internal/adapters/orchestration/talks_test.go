@@ -192,3 +192,93 @@ func TestTalkViewsAtMemberBoundAllowEmptySelection(t *testing.T) {
 		t.Fatalf("talks beyond cursor failure = %+v", failure)
 	}
 }
+
+type routeFenceFixture struct {
+	observed       core.OrchSnapshotPage
+	locked         core.OrchStoredState
+	builds, writes int
+}
+
+func (s *routeFenceFixture) ReadPolicySnapshot(context.Context, core.OrchSnapshotQuery) (core.OrchSnapshotPage, error) {
+	return s.observed, nil
+}
+func (s *routeFenceFixture) UpdateOrchestration(_ context.Context, change func(core.OrchStoredState) (core.OrchSnapshot, error)) (bool, error) {
+	s.builds++
+	result, err := change(s.locked)
+	if err != nil {
+		return false, err
+	}
+	if result.Revision != s.locked.Snapshot.Revision {
+		s.writes++
+		return true, nil
+	}
+	return false, nil
+}
+
+func TestRouteAllowFencesLockedZoneRevisionAndSlotBoundary(t *testing.T) {
+	at := talkNow
+	until := at + 1000
+	before := core.OrchSnapshot{Revision: 7, TimeZone: new("UTC"),
+		Identities: map[core.IdentityID]core.Name{talkAlpha: "Alpha", talkBravo: "Bravo"},
+		Plans: []core.OrchPlan{{ID: string(talkGamma), Name: "Short", Revision: 1, Priority: 1, Enabled: true,
+			Targets: []core.OrchTarget{{Kind: "all"}}, Schedule: core.OrchPlanSchedule{Kind: "once", StartMs: at - 1000, EndMs: until},
+			Fields: core.OrchPolicyFields{Sending: new(core.OrchSending("paused"))}}},
+	}
+	page := core.OrchSnapshotPage{Policy: before, IdentityIDs: []core.IdentityID{talkAlpha, talkBravo}}
+	cal, err := LoadCalendar(before.TimeZone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := RouteAllow{Kind: "route.allow", FromID: talkAlpha, ToID: talkBravo, UntilMs: at + 5000}
+	preview, _, failure := prepareRouteAllow(page, cal, m, at)
+	if failure != nil || preview.ValidUntilMs == nil || *preview.ValidUntilMs != until {
+		t.Fatalf("preview validity = %+v, %v", preview.ValidUntilMs, failure)
+	}
+	for _, test := range []struct {
+		name            string
+		zone            *string
+		revision, clock uint64
+	}{
+		{"zone drift", new("Europe/Paris"), 7, at},
+		{"revision drift", before.TimeZone, 8, at},
+		{"expiry equality", before.TimeZone, 7, until},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			current := before
+			current.TimeZone, current.Revision = test.zone, test.revision
+			store := &routeFenceFixture{observed: page, locked: core.OrchStoredState{Snapshot: current, IdentityIDs: page.IdentityIDs}}
+			_, failure := ApplyRouteAllow(t.Context(), store, m, preview.Approval(), func() uint64 { return test.clock })
+			if failure == nil || failure.Code != "ORCH_CONFLICT" || store.builds != 1 || store.writes != 0 {
+				t.Fatalf("apply = %v, builds %d writes %d", failure, store.builds, store.writes)
+			}
+		})
+	}
+}
+
+func TestRouteAllowRejectsNonleadAndInvalidDuration(t *testing.T) {
+	m := RouteAllow{Kind: "route.allow", FromID: talkAlpha, ToID: talkBravo, UntilMs: talkNow + 1000, ActorID: new(talkBravo)}
+	page := core.OrchSnapshotPage{Policy: core.OrchSnapshot{
+		Identities: map[core.IdentityID]core.Name{talkAlpha: "Alpha", talkBravo: "Bravo"}, Leads: []core.IdentityID{talkAlpha},
+	}, IdentityIDs: []core.IdentityID{talkAlpha, talkBravo}}
+	cal, err := LoadCalendar(new("UTC"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, f := prepareRouteAllow(page, cal, m, talkNow); f == nil || f.Code != "ORCH_NOT_PERMITTED" {
+		t.Fatalf("nonlead grant = %v", f)
+	}
+	m.ActorID = new(talkAlpha)
+	m.UntilMs = talkNow
+	if _, _, f := prepareRouteAllow(page, cal, m, talkNow); f == nil || f.Code != "ORCH_INPUT_INVALID" {
+		t.Fatalf("expired grant = %v", f)
+	}
+	m.UntilMs = talkNow + core.OrchMaxGrantMs + 1
+	if _, _, f := prepareRouteAllow(page, cal, m, talkNow); f == nil || f.Code != "ORCH_INPUT_INVALID" {
+		t.Fatalf("overlong grant = %v", f)
+	}
+	m.UntilMs = talkNow + 1000
+	m.ToID = talkGamma
+	if _, _, f := prepareRouteAllow(page, cal, m, talkNow); f == nil || f.Code != "ORCH_MEMBER_NOT_FOUND" {
+		t.Fatalf("missing endpoint grant = %v", f)
+	}
+}

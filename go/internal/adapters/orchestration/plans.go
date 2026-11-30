@@ -2,6 +2,8 @@ package orchestration
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"maps"
 	"slices"
 	"strings"
@@ -27,13 +29,13 @@ type PlanDocument struct {
 	Enabled  bool              `json:"enabled"`
 	Targets  []core.OrchTarget `json:"targets"`
 	Schedule planSchedule      `json:"schedule"`
-	Fields   map[string]any    `json:"fields"`
+	Fields   planFields        `json:"fields"`
 	Members  []planMember      `json:"members"`
 }
 
 type planMember struct {
 	IdentityID core.IdentityID `json:"identityId"`
-	Fields     map[string]any  `json:"fields"`
+	Fields     planFields      `json:"fields"`
 }
 
 type planSchedule struct {
@@ -68,7 +70,7 @@ func ReadPlans(ctx context.Context, reader ports.OrchReader, selector *string, n
 	}
 	documents := make([]PlanDocument, 0, len(plans))
 	for _, plan := range plans {
-		doc, err := planDocument(plan)
+		doc, err := PlanWireDocument(plan)
 		if err != nil {
 			return PlansView{}, readFailure(err)
 		}
@@ -104,7 +106,8 @@ func selectPlans(plans []core.OrchPlan, selector *string) ([]core.OrchPlan, *cor
 	return selected, nil
 }
 
-func planDocument(plan core.OrchPlan) (PlanDocument, error) {
+// PlanWireDocument projects the shared native plan serialization.
+func PlanWireDocument(plan core.OrchPlan) (PlanDocument, error) {
 	schedule, err := planScheduleDocument(plan.Schedule)
 	if err != nil {
 		return PlanDocument{}, err
@@ -138,22 +141,24 @@ type receivingDocument struct {
 	IntervalMs uint64                 `json:"intervalMs,omitzero"`
 }
 
-func policyFields(fields core.OrchPolicyFields) map[string]any {
-	out := make(map[string]any)
-	if fields.State != nil {
-		out["state"] = *fields.State
-	}
+// planFields retains Rust's field order for stored bytes and preview digests.
+type planFields struct {
+	State     *core.OrchState    `json:"state,omitempty"`
+	Receiving *receivingDocument `json:"receiving,omitempty"`
+	Sending   *core.OrchSending  `json:"sending,omitempty"`
+	Routine   *core.OrchRoutine  `json:"routine,omitempty"`
+	TalkLimit jsontext.Value     `json:"talkLimit,omitzero"`
+}
+
+func policyFields(fields core.OrchPolicyFields) planFields {
+	out := planFields{State: fields.State, Sending: fields.Sending, Routine: fields.Routine}
 	if fields.Receiving != nil {
-		out["receiving"] = receivingDocument(*fields.Receiving)
-	}
-	if fields.Sending != nil {
-		out["sending"] = *fields.Sending
-	}
-	if fields.Routine != nil {
-		out["routine"] = *fields.Routine
+		receiving := receivingDocument(*fields.Receiving)
+		out.Receiving = &receiving
 	}
 	if fields.TalkLimitPresent {
-		out["talkLimit"] = fields.TalkLimit
+		// A uint32 or null has an infallible JSON representation.
+		out.TalkLimit, _ = json.Marshal(fields.TalkLimit)
 	}
 	return out
 }

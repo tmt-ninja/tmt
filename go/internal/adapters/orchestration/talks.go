@@ -391,6 +391,9 @@ type TalkResumeResult struct {
 }
 
 func DecodeTalkResume(data jsontext.Value) (TalkResume, *JobApplyConsent, bool) {
+	if len(data) > orchConfigInputLimit {
+		return TalkResume{}, nil, false
+	}
 	raw, apply, ok := decodeOrchWriteEnvelope(data)
 	if !ok {
 		return TalkResume{}, nil, false
@@ -456,8 +459,7 @@ func ApplyTalkResume(ctx context.Context, store ports.OrchTalkResumer, m TalkRes
 		return TalkResumeResult{}, failure
 	}
 	if preview.Approval() != approved {
-		return TalkResumeResult{}, &core.RequestFailure{Code: "ORCH_CONFLICT",
-			Message: "Orchestration changed or a plan name or priority conflicts. Preview again before saving.", Status: 5}
+		return TalkResumeResult{}, orchConfigConflict()
 	}
 	expected := make([]core.RequestID, 0, len(preview.Held))
 	for _, hold := range preview.Held {

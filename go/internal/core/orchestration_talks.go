@@ -1,5 +1,10 @@
 package core
 
+import (
+	"cmp"
+	"slices"
+)
+
 type OrchTalkFactsMode string
 
 const (
@@ -106,4 +111,59 @@ func ResolveOrchSending(sender, recipient OrchEffective, evidence OrchSendingEvi
 	decision.NeedsPerson = decision.Route != OrchSendingRestricted && !evidence.SenderIsLead &&
 		evidence.Count != nil && *evidence.Count >= uint64(*decision.PairLimit)
 	return decision
+}
+
+const OrchMaxGrantMs = RetentionDayMs
+
+// ChangeOrchRouteGrant mirrors the AllowRoute branch of native
+// orchestration/mutation.rs::changed_snapshot at the preview instant.
+func ChangeOrchRouteGrant(before OrchSnapshot, grant OrchRouteGrant, at uint64) (OrchSnapshot, error) {
+	if actor := grant.GrantedBy; actor != nil {
+		if _, active := before.Identities[*actor]; !active || !slices.Contains(before.Leads, *actor) {
+			return OrchSnapshot{}, &RequestFailure{Code: "ORCH_NOT_PERMITTED",
+				Message: "Only a person or a lead may do this; the calling agent is not a lead.", Status: 1}
+		}
+	}
+	if grant.FromID == grant.ToID || at == 0 || grant.UntilMs <= at ||
+		grant.UntilMs-at > OrchMaxGrantMs || !ValidJSSafeInteger(grant.UntilMs) {
+		return OrchSnapshot{}, ErrOrchInput
+	}
+	if _, active := before.Identities[grant.FromID]; !active {
+		return OrchSnapshot{}, ErrOrchMember
+	}
+	if _, active := before.Identities[grant.ToID]; !active {
+		return OrchSnapshot{}, ErrOrchMember
+	}
+	after := before
+	after.RouteGrants = make([]OrchRouteGrant, 0, len(before.RouteGrants)+1)
+	for _, current := range before.RouteGrants {
+		if current.UntilMs > at && (current.FromID != grant.FromID || current.ToID != grant.ToID) {
+			after.RouteGrants = append(after.RouteGrants, current)
+		}
+	}
+	after.RouteGrants = append(after.RouteGrants, grant)
+	slices.SortFunc(after.RouteGrants, func(a, b OrchRouteGrant) int {
+		if a.FromID != b.FromID {
+			return cmp.Compare(a.FromID, b.FromID)
+		}
+		return cmp.Compare(a.ToID, b.ToID)
+	})
+	if slices.EqualFunc(before.RouteGrants, after.RouteGrants, sameOrchGrant) {
+		return before, nil
+	}
+	if before.Revision >= MaxJSSafeInteger {
+		return OrchSnapshot{}, ErrOrchLimit
+	}
+	after.Revision++
+	return after, nil
+}
+
+func sameOrchGrant(a, b OrchRouteGrant) bool {
+	if a.FromID != b.FromID || a.ToID != b.ToID || a.UntilMs != b.UntilMs {
+		return false
+	}
+	if a.GrantedBy == nil || b.GrantedBy == nil {
+		return a.GrantedBy == nil && b.GrantedBy == nil
+	}
+	return *a.GrantedBy == *b.GrantedBy
 }

@@ -51,8 +51,8 @@ type OverviewEffective struct {
 type OverviewReceiving struct {
 	Value         *receivingDocument `json:"value"`
 	Source        core.OrchSource    `json:"source"`
-	Available     bool               `json:"available"`
 	ProposedValue *receivingDocument `json:"proposedValue,omitempty"`
+	Available     bool               `json:"available"`
 }
 
 const BaseOnlyHint = "Base only. Create a plan with " + flavor.Binary +
@@ -131,7 +131,7 @@ func overview(page core.OrchSnapshotPage, calendar Calendar, at uint64, days uin
 		view.EmptyState = &hint
 	}
 	for _, plan := range snapshot.Plans {
-		document, err := planDocument(plan)
+		document, err := PlanWireDocument(plan)
 		if err != nil {
 			return OverviewView{}, readFailure(err)
 		}

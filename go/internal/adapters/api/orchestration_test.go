@@ -442,3 +442,164 @@ func TestTalkResumePreviewApplyMatchesNative(t *testing.T) {
 		t.Log("native oracle not run: set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
 	}
 }
+
+func TestRouteAllowPreviewApplyMatchesNative(t *testing.T) {
+	ctx := t.Context()
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "go"))
+	a, b := core.IdentityID(whyIdentity), core.IdentityID("22222222-2222-4222-8222-222222222222")
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := uint64(time.Now().UnixMilli())
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		for _, member := range []core.Identity{
+			{ID: a, Name: "Zulu", CanonicalName: "zulu", Lifetime: core.LifetimeSaved},
+			{ID: b, Name: "Alpha", CanonicalName: "alpha", Lifetime: core.LifetimeSaved},
+		} {
+			if err := tx.Identities().Insert(member, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SyncReceiving(ctx, core.DigestReceivingWrite{Enabled: true, Default: core.OrchReceiving{Mode: core.OrchReceivingAuto}}); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := store.UpdateOrchestration(ctx, func(state core.OrchStoredState) (core.OrchSnapshot, error) {
+		next := state.Snapshot
+		next.Revision++
+		next.Leads = []core.IdentityID{a}
+		next.Plans = []core.OrchPlan{{ID: "33333333-3333-4333-8333-333333333333", Name: "Night <雪>", Revision: 1, Priority: 1, Enabled: true,
+			Schedule: core.OrchPlanSchedule{Kind: "always"}, Targets: []core.OrchTarget{{Kind: "all"}},
+			Fields: core.OrchPolicyFields{State: new(core.OrchState("low")), Sending: new(core.OrchSending("paused")),
+				Receiving: new(core.OrchReceiving{Mode: core.OrchReceivingDirect}), TalkLimitPresent: true},
+		}}
+		return next, nil
+	})
+	if err != nil || !changed {
+		t.Fatalf("publish fixture plan: %v, %v", changed, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	nativeDir := filepath.Join(world, "native")
+	nativeDB := filepath.Join(nativeDir, "tmt.db")
+	paths := []string{root.Database}
+	if native != "" {
+		if err := os.Mkdir(nativeDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		content, err := os.ReadFile(root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(nativeDB, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, nativeDB)
+	}
+	// Protect native preview reconstruction from ambient calendar selection.
+	for _, path := range paths {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.ExecContext(ctx, "UPDATE orchestration_settings SET time_zone='UTC'")
+		if closeErr := db.Close(); err != nil || closeErr != nil {
+			t.Fatalf("set zone %s: %v, %v", path, err, closeErr)
+		}
+	}
+	session := requestSession{root: root}
+	defer session.close()
+	until := now + 600_000
+	mutation := fmt.Sprintf(`{"kind":"route.allow","fromId":%q,"toId":%q,"untilMs":%d,"actorId":%q}`, a, b, until, a)
+	call := func(input string, status int, compare bool) []byte {
+		t.Helper()
+		envelope := []byte(`{"version":1,"operation":"orchestration.write","input":` + input + "}")
+		response, err := session.respond(envelope)
+		if err != nil || response.Status != status {
+			t.Fatalf("Go status %d: %s, %v", response.Status, response.Body, err)
+		}
+		if native != "" && compare {
+			result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: native, Args: []string{"api"}, Stdin: envelope,
+				Timeout: 10 * time.Second, MaxOut: 64 << 10, Env: append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"), "TMT_HOME="+nativeDir, "PATH=/usr/bin:/bin")})
+			var goBody, nativeBody any
+			if err != nil || result.ExitCode != status || json.Unmarshal(result.Stdout, &nativeBody) != nil ||
+				json.Unmarshal(response.Body, &goBody) != nil || !reflect.DeepEqual(goBody, nativeBody) {
+				db, openErr := sql.Open("sqlite", nativeDB)
+				if openErr == nil {
+					var schedule, fields, receiving, zone string
+					rowErr := db.QueryRowContext(ctx, `SELECT p.schedule,p.fields,d.settings,s.time_zone FROM orchestration_plans p
+      CROSS JOIN digest_receiving_settings d CROSS JOIN orchestration_settings s`).Scan(&schedule, &fields, &receiving, &zone)
+					t.Logf("private native fixture: schedule=%s fields=%s receiving=%s zone=%s error=%v", schedule, fields, receiving, zone, rowErr)
+					db.Close()
+				}
+				t.Fatalf("Rust status %d: %s %s (%v)\nGo status %d: %s", result.ExitCode, result.Stdout, result.Stderr, err, response.Status, response.Body)
+			}
+		}
+		return response.Body
+	}
+	preview := func() orchestration.RouteAllowPreview {
+		t.Helper()
+		data := call(`{"phase":"preview","mutation":`+mutation+"}", 0, false)
+		var p orchestration.RouteAllowPreview
+		if err := json.Unmarshal(data, &p); err != nil || p.PreviewDigest == "" || !p.RequiresConsent || len(p.Changes) != 0 {
+			t.Fatalf("preview %s: %v", data, err)
+		}
+		return p
+	}
+	apply := func(p orchestration.RouteAllowPreview, status int) []byte {
+		t.Helper()
+		return call(fmt.Sprintf(`{"phase":"apply","mutation":%s,"consent":true,"previewAtMs":%d,"previewDigest":%q,"expectedConfigurationRevision":%d}`,
+			mutation, p.PreviewAtMs, p.PreviewDigest, p.ConfigurationRevision), status, true)
+	}
+	old := preview()
+	// A higher plan masks both base modes. Keep the revision fixed so only the
+	// hidden receiving input can invalidate the approved digest.
+	for _, path := range paths {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.ExecContext(ctx, `UPDATE digest_receiving_settings SET settings=json_set(settings,'$.defaultReceiving.mode','direct') WHERE id=1`)
+		if closeErr := db.Close(); err != nil || closeErr != nil {
+			t.Fatalf("change hidden base %s: %v, %v", path, err, closeErr)
+		}
+	}
+	if data := apply(old, 1); !bytes.Contains(data, []byte(`"code":"ORCH_CONFLICT"`)) {
+		t.Fatalf("missed hidden base drift: %s", data)
+	}
+	fresh := preview()
+	// The lower-priority setting is absent from the effective view.
+	if !reflect.DeepEqual(fresh.Before.Members, old.Before.Members) || fresh.PreviewDigest == old.PreviewDigest {
+		t.Fatal("changed hidden base leaked through effective policy or escaped the digest")
+	}
+	if data := apply(fresh, 0); !bytes.Contains(data, []byte(`"changed":true`)) {
+		t.Fatalf("apply: %s", data)
+	}
+	if data := apply(preview(), 0); !bytes.Contains(data, []byte(`"changed":false`)) {
+		t.Fatalf("no-op: %s", data)
+	}
+	for _, path := range paths {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var from, to, actor string
+		var end, revision uint64
+		err = db.QueryRowContext(ctx, `SELECT g.from_id,g.to_id,g.granted_by,g.until_ms,s.revision
+   FROM orchestration_route_grants g CROSS JOIN orchestration_settings s`).Scan(&from, &to, &actor, &end, &revision)
+		if closeErr := db.Close(); err != nil || closeErr != nil || from != string(a) || to != string(b) ||
+			actor != string(a) || end != until || revision != 2 {
+			t.Fatalf("grant in %s: %q %q %q until=%d revision=%d (%v, %v)", path, from, to, actor, end, revision, err, closeErr)
+		}
+	}
+	if native == "" {
+		t.Log("native oracle not run: set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
+	}
+}

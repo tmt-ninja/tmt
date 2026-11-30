@@ -89,7 +89,7 @@ func TestOrchPlanShowSelectsExactNameAndNeverTreatsUUIDAsName(t *testing.T) {
 			len(page.Plans) != 1 || page.Plans[0].Name != "Shift" || page.Plans[0].ID != shift {
 			t.Fatalf("select %q: exit %d, stdout %q, stderr %q", selector, status, &stdout, &stderr)
 		}
-		if value, present := page.Plans[0].Fields["talkLimit"]; !present || value != nil || page.Plans[0].Members == nil {
+		if string(page.Plans[0].Fields.TalkLimit) != "null" || page.Plans[0].Members == nil {
 			t.Fatalf("wire document = %s", &stdout)
 		}
 	}

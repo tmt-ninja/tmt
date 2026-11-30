@@ -174,7 +174,16 @@ type OrchJobRequest struct {
 	RecipientAcknowledged bool
 }
 
-type OrchPolicySnapshot struct {
+// OrchStoredState preserves native member order for the preview inside the
+// configuration writer. Snapshot also carries the configured zone.
+type OrchStoredState struct {
+	Snapshot    OrchSnapshot
+	IdentityIDs []IdentityID
+}
+
+type OrchPolicySnapshot = OrchSnapshot
+
+type OrchSnapshot struct {
 	Revision       uint64
 	TimeZone       *string
 	Identities     map[IdentityID]Name
@@ -243,7 +252,7 @@ const (
 
 type OrchReceiving struct {
 	Mode       OrchReceivingMode `json:"mode"`
-	IntervalMs uint64            `json:"intervalMs,omitempty"`
+	IntervalMs uint64            `json:"intervalMs,omitzero"`
 }
 
 type OrchFocus struct {

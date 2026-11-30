@@ -34,3 +34,9 @@ type OrchTalkResumer interface {
 	ReadTalkResumeFence(ctx context.Context, a, b core.IdentityID, actor *core.IdentityID) (core.OrchTalkResumeFence, error)
 	ResumeTalks(ctx context.Context, a, b core.IdentityID, actor *core.IdentityID, expected []core.RequestID) ([]core.RequestID, error)
 }
+
+// OrchConfigWriter calls change once inside the writer. The callback treats
+// the input as read-only, returns a proposed snapshot and does no external I/O.
+type OrchConfigWriter interface {
+	UpdateOrchestration(ctx context.Context, change func(core.OrchStoredState) (core.OrchSnapshot, error)) (changed bool, err error)
+}

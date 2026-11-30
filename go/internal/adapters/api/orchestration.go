@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -203,13 +204,30 @@ func (s *requestSession) writeOrchestration(ctx context.Context, input jsontext.
 		if approval == nil {
 			result, failure := orchestration.PreviewTalkResume(ctx, s.store, mutation, now)
 			if failure != nil {
-				return nil, orchTalkResumeFault(failure)
+				return nil, orchConfigWriteFault(failure)
 			}
 			return result, nil
 		}
 		result, failure := orchestration.ApplyTalkResume(ctx, s.store, mutation, *approval, now)
 		if failure != nil {
-			return nil, orchTalkResumeFault(failure)
+			return nil, orchConfigWriteFault(failure)
+		}
+		return result, nil
+	}
+	if mutation, approval, ok := orchestration.DecodeRouteAllow(input); ok {
+		if fault := s.open(ctx); fault != nil {
+			return nil, fault
+		}
+		if approval == nil {
+			result, failure := orchestration.PreviewRouteAllow(ctx, s.store, mutation, now)
+			if failure != nil {
+				return nil, orchConfigWriteFault(failure)
+			}
+			return result, nil
+		}
+		result, failure := orchestration.ApplyRouteAllow(ctx, s.store, mutation, *approval, func() uint64 { return uint64(time.Now().UnixMilli()) })
+		if failure != nil {
+			return nil, orchConfigWriteFault(failure)
 		}
 		return result, nil
 	}
@@ -234,7 +252,7 @@ func (s *requestSession) writeOrchestration(ctx context.Context, input jsontext.
 	return result, nil
 }
 
-func orchTalkResumeFault(failure *core.RequestFailure) *Fault {
+func orchConfigWriteFault(failure *core.RequestFailure) *Fault {
 	if failure.Code == "ORCH_STORAGE_UNAVAILABLE" {
 		return &Fault{Code: failure.Code, Message: "Orchestration write could not be confirmed; inspect its configuration revision before retrying."}
 	}

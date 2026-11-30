@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -411,5 +412,41 @@ func TestReadJobRunProjectsExactRequestEvidence(t *testing.T) {
 	}
 	if request := read(true); request.Final.Status != core.FinalRetained || request.Final.Response != nil {
 		t.Fatalf("answered request final = %+v", request.Final)
+	}
+}
+
+func TestOrchConfigWriterRequiresExactSuccessorAndRollsBackPublication(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	cursor := roomFixtureCursor(t, store)
+	calls := 0
+	changed, err := store.UpdateOrchestration(ctx, func(state core.OrchStoredState) (core.OrchSnapshot, error) {
+		calls++
+		return state.Snapshot, nil
+	})
+	if changed || err != nil || calls != 1 || roomFixtureCursor(t, store) != cursor {
+		t.Fatalf("no-op: changed=%v calls=%d err=%v", changed, calls, err)
+	}
+	changed, err = store.UpdateOrchestration(ctx, func(state core.OrchStoredState) (core.OrchSnapshot, error) {
+		state.Snapshot.Revision += 2
+		state.Snapshot.Leads = []core.IdentityID{bindingOwnerID}
+		return state.Snapshot, nil
+	})
+	if changed || !errors.Is(err, errInvalidOrchRow) || roomFixtureCursor(t, store) != cursor {
+		t.Fatalf("revision skip: changed=%v err=%v", changed, err)
+	}
+	changed, err = store.UpdateOrchestration(ctx, func(state core.OrchStoredState) (core.OrchSnapshot, error) {
+		state.Snapshot.Revision++
+		state.Snapshot.Leads = []core.IdentityID{bindingOwnerID}
+		state.Snapshot.RouteGrants = []core.OrchRouteGrant{{FromID: bindingOwnerID, ToID: bindingOwnerID, UntilMs: 1000}}
+		return state.Snapshot, nil
+	})
+	if changed || err == nil || roomFixtureCursor(t, store) != cursor {
+		t.Fatalf("invalid SQL publication: changed=%v err=%v", changed, err)
+	}
+	page, err := store.ReadPolicySnapshot(ctx, core.OrchSnapshotQuery{})
+	if err != nil || len(page.Policy.Leads) != 0 || page.Policy.Revision != 0 {
+		t.Fatalf("rolled-back policy = %+v, %v", page.Policy, err)
 	}
 }

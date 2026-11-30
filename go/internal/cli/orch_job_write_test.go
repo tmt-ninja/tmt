@@ -199,3 +199,36 @@ func TestOrchTalkResumeCLIPreviewAndConsent(t *testing.T) {
 		t.Fatalf("saved = %+v, windows %d", saved, windows())
 	}
 }
+
+func TestOrchRouteAllowCLIDurationAndConsent(t *testing.T) {
+	for text, want := range map[string]uint64{"30m": 1_800_000, "0.001s": 1, "1d": 86_400_000, "1.001ms": 0, "1.01d": 0, "+10": 0, "10.": 0} {
+		if got := routeGrantDuration(text); got != want {
+			t.Errorf("duration %q = %d, want %d", text, got, want)
+		}
+	}
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	t.Setenv(flavor.EnvHome, root.Dir)
+	cli := systemApplication()
+	cli.caller = callerSelector{}
+	run := func(args ...string) map[string]any {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		status := cli.run(t.Context(), append(args, "--json"), &out, &stderr)
+		var body map[string]any
+		if err := json.Unmarshal(out.Bytes(), &body); status != 0 || err != nil {
+			t.Fatalf("%v: exit %d stdout %s stderr %s (%v)", args, status, out.Bytes(), stderr.Bytes(), err)
+		}
+		return body
+	}
+	run("identity", "create", "Alice")
+	run("identity", "create", "Bob")
+	preview := run("orch", "route", "allow", "Alice", "Bob", "--until", "30m")
+	if preview["requiresConsent"] != true || preview["configurationRevision"] != float64(0) ||
+		preview["mutation"].(map[string]any)["untilMs"].(float64)-preview["previewAtMs"].(float64) != 1_800_000 {
+		t.Fatalf("preview = %+v", preview)
+	}
+	saved := run("orch", "route", "allow", "Alice", "Bob", "--until", "30m", "--yes")
+	if saved["requiresConsent"] != false || saved["changed"] != true || saved["configurationRevision"] != float64(1) {
+		t.Fatalf("saved = %+v", saved)
+	}
+}

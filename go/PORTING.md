@@ -1564,9 +1564,14 @@ both runtimes after receiving sync was added.
   `TestTalkResumePreviewApplyMatchesNative` and `TestTalkResumeMatchesNativeHeldSetAndRollsBack`.
   The native API oracle uses the Go preview's exact digest on a private copy of the fixture.
   Both writers preserve expired holds and reset the pair window even on an empty release.
-- [ ] Complete route grants. Qualify scheduled execution through
-  the tick with the unchanged Ops companion scenarios.
-  **Handoff — talk and orchestration:** Reads, talk resume, and canonical manual job acceptance are wired. Next port route-grant writes, then run the unchanged Ops job scenarios. Blocker: exact write seams require approval if absent.
+- [x] Port `orch route allow` and the `route.allow` orchestration write.
+  `OrchConfigWriter` mirrors native `storage/orchestration/write.rs::update_orchestration`.
+  Core applies the ordered grant candidate, and the adapter recomputes the native
+  preview digest and expiry under that writer. `TestRouteAllowPreviewApplyMatchesNative`
+  covers the hidden base-setting fence, changed and no-op publication, and native rows.
+- [ ] Qualify scheduled execution through the tick with the unchanged Ops companion scenarios.
+  **Handoff — talk and orchestration:** Reads, talk resume, route grants, and canonical manual job acceptance are wired.
+  Apply remaining configuration mutations through the same writer as their CLI and API surfaces are ported.
   The manual CLI and job-run API share canonical admission and an advisory
   wake after a fresh queued acceptance. Receipt recovery never wakes again.
   Sticky pause, held-slot retention, exact automation and unchanged recipient
