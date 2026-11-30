@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -219,5 +220,66 @@ func TestReadExternalDiscoveryReadsOnlyExactRecordedServer(t *testing.T) {
 	ordinary, err := ReadDiscovery(ctx, root, server.Host, server.Socket)
 	if err != nil || ordinary.ServerID != nil {
 		t.Fatalf("ordinary discovery unexpectedly read the server registry: %+v, %v", ordinary, err)
+	}
+}
+
+// Maps native host_servers.rs::one_incarnation_keeps_its_id_and_a_restart_gets_a_new_one.
+func TestHostServerIDKeepsFirstSeenAndFencesEachIncarnationField(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store := testStorage(t)
+	root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
+	server := HostServerIncarnation{"herdr", "/tmp/herdr.sock", 41, "Tue 22:09"}
+	allocate := func(incarnation HostServerIncarnation, nowMs uint64) string {
+		t.Helper()
+		id, err := store.HostServerID(ctx, incarnation, nowMs)
+		if err != nil || !core.ValidUUID(id) || id[14] != '4' || !strings.ContainsRune("89ab", rune(id[19])) {
+			t.Fatalf("record %+v = %q, %v", incarnation, id, err)
+		}
+		page, err := ReadExternalDiscovery(ctx, root, core.ServerEvidence{
+			Host: incarnation.Host, Socket: incarnation.SocketPath, PID: incarnation.ServerPID, StartTime: incarnation.ServerStartTime,
+		})
+		if err != nil || page.ServerID == nil || *page.ServerID != id {
+			t.Fatalf("discover %+v = %+v, %v", incarnation, page, err)
+		}
+		return id
+	}
+
+	first := allocate(server, 1)
+	before, _, err := store.ReadChangeCursors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again := allocate(server, 2); again != first {
+		t.Fatalf("same process got a different ID: %q then %q", first, again)
+	}
+	after, _, err := store.ReadChangeCursors(ctx)
+	if err != nil || after != before {
+		t.Fatalf("replay advanced the change cursor: %d -> %d, %v", before, after, err)
+	}
+	ids := map[string]bool{first: true}
+	for _, distinct := range []HostServerIncarnation{
+		{"herdr", server.SocketPath, server.ServerPID, "Tue 23:00"},
+		{"herdr", server.SocketPath, server.ServerPID + 1, server.ServerStartTime},
+		{"herdr", "/tmp/other.sock", server.ServerPID, server.ServerStartTime},
+		{"other", server.SocketPath, server.ServerPID, server.ServerStartTime},
+	} {
+		id := allocate(distinct, 3)
+		if ids[id] {
+			t.Fatalf("%+v reused an ID from a different incarnation: %s", distinct, id)
+		}
+		ids[id] = true
+	}
+	if err := store.transact(ctx, true, func(r records) error {
+		var firstSeen uint64
+		if err := r.one("SELECT first_seen_at_ms FROM host_servers WHERE server_id=?", first).Scan(&firstSeen); err != nil {
+			return err
+		}
+		if firstSeen != 1 {
+			t.Fatalf("repeat changed first_seen_at_ms: %d", firstSeen)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -27,6 +27,66 @@ type DiscoveryPage struct {
 	ServerID  *string
 }
 
+// HostServerIncarnation identifies the exact external server process on its
+// socket. Go has no authority to record one until the caller verifies these
+// coordinates against the driver answer and Core's process observation.
+type HostServerIncarnation struct {
+	Host            string
+	SocketPath      string
+	ServerPID       uint64
+	ServerStartTime string
+}
+
+// HostServerID returns the recorded ID for the incarnation, or allocates its
+// UUIDv4 in the same IMMEDIATE transaction as the lookup.
+func (s *Storage) HostServerID(ctx context.Context, server HostServerIncarnation, nowMs uint64) (string, error) {
+	if server.ServerPID > math.MaxInt64 {
+		return "", errors.New("invalid server PID")
+	}
+	if nowMs > math.MaxInt64 {
+		return "", errors.New("invalid clock value")
+	}
+	var id string
+	err := s.transact(ctx, false, func(r records) error {
+		existing, err := r.lookupHostServerID(server)
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			id = *existing
+			return nil
+		}
+		id, err = newStorageUUID()
+		if err != nil {
+			return err
+		}
+		_, err = r.exec(`INSERT INTO host_servers
+			(server_id, host, socket_path, server_pid, server_start_time, first_seen_at_ms)
+			VALUES (?, ?, ?, ?, ?, ?)`, id, server.Host, server.SocketPath, int64(server.ServerPID),
+			server.ServerStartTime, int64(nowMs))
+		if err != nil {
+			return fmt.Errorf("record host server: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (r records) lookupHostServerID(server HostServerIncarnation) (*string, error) {
+	var id string
+	err := r.one(`SELECT server_id FROM host_servers
+		WHERE host=? AND socket_path=? AND server_pid=? AND server_start_time=?`,
+		server.Host, server.SocketPath, int64(server.ServerPID), server.ServerStartTime).Scan(&id)
+	idOrNone, err := optional(&id, err)
+	if err != nil {
+		return nil, fmt.Errorf("read host server: %w", err)
+	}
+	return idOrNone, nil
+}
+
 // ReadDiscovery observes at most 256 active ownership records on the exact
 // host and socket. It opens existing current-schema state without provisioning.
 func ReadDiscovery(ctx context.Context, root home.Root, host, socket string) (DiscoveryPage, error) {
@@ -53,11 +113,10 @@ func readDiscovery(ctx context.Context, root home.Root, host, socket string, ser
 		}
 		// Like native RecordedHostServers::lookup, read the registered
 		// incarnation even if it has no active binding on this socket.
-		var id string
-		err := r.one(`SELECT server_id FROM host_servers
-			WHERE host=? AND socket_path=? AND server_pid=? AND server_start_time=?`,
-			server.Host, server.Socket, int64(server.PID), server.StartTime).Scan(&id)
-		page.ServerID, err = optional(&id, err)
+		var err error
+		page.ServerID, err = r.lookupHostServerID(HostServerIncarnation{
+			Host: server.Host, SocketPath: server.Socket, ServerPID: server.PID, ServerStartTime: server.StartTime,
+		})
 		return err
 	})
 	if err != nil {
