@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
+import { tokens } from './tokens.js';
 
 // #5821 / epic #5866: a page that pins a design system release gets its components as custom
 // elements in the frame. The bundle here is the repo template's, handed to mountRenderer through
@@ -189,23 +190,17 @@ test('component catalog examples retain interactive dialogs and disabled input',
 });
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`a pinned GUI page uses palette B in ${theme}`, async ({ page }) => {
+  test(`a pinned GUI page uses the browser sheet role in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme });
     const frame = await mount(
       page,
       `<meta name="tmt-ds" content="${pin}"><tmt-ui-button>Save</tmt-ui-button>`,
     );
     await expect(frame.getByRole('button', { name: 'Save' })).toBeVisible();
-    const roles = await frame.locator('html').evaluate((node, theme) => {
-      const style = getComputedStyle(node);
-      return {
-        sheet: style.getPropertyValue('--tmt-ui-surface-sheet').trim(),
-        expected: style
-          .getPropertyValue(theme === 'dark' ? '--tmt-ui-ref-ink-900' : '--tmt-ui-ref-paper-50')
-          .trim(),
-      };
-    }, theme);
-    expect(roles.sheet).toBe(roles.expected);
+    const sheet = await frame
+      .locator('html')
+      .evaluate((node) => getComputedStyle(node).getPropertyValue('--tmt-ui-surface-sheet').trim());
+    expect(sheet).toBe(tokens.browser.surface.sheet[theme]);
   });
 }
 

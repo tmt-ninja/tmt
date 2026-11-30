@@ -91,7 +91,7 @@ it('inherits semantic roles with standalone fallbacks and no palette scope', () 
   const css = uiCss();
   expect(css).not.toContain('data-tmt-palette');
   expect(css).toContain('--tmt-foundation-primary: var(--tmt-ui-color-accent-fill,');
-  expect(css).toContain('--tmt-foundation-radius: var(--tmt-ui-radius,');
+  expect(css).toContain('--tmt-foundation-radius-card: var(--tmt-ui-radius-card,');
 });
 
 it('publishes only a separate scoped namespace, without preflight, global variables or global registrations', () => {
@@ -114,7 +114,9 @@ it('publishes only a separate scoped namespace, without preflight, global variab
   const radiusValues = [...css.matchAll(/border-radius:\s*([^;]+);/g)].map((match) => match[1]);
   expect(radiusValues.length).toBeGreaterThan(0);
   expect(
-    radiusValues.every((value) => /^var\(--tmt-foundation-radius(?:-s|-l|-pill)?\)$/.test(value!)),
+    radiusValues.every((value) =>
+      /^var\(--tmt-foundation-radius-(?:card|field|menu|pill|badge)\)$/.test(value!),
+    ),
   ).toBe(true);
   const tokens = JSON.parse(
     readFileSync(new URL('../../tokens/tokens.json', import.meta.url), 'utf8'),

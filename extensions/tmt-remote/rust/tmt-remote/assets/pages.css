@@ -124,7 +124,7 @@ body:not(:has(.tmt-ui-shell)) {
 #words {
   padding: 20px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-paper);
   color: var(--tmt-ui-color-text);
   font: 600 clamp(24px, 3vw, 30px)/1.65 var(--tmt-ui-font-mono);
@@ -133,6 +133,10 @@ body:not(:has(.tmt-ui-shell)) {
 }
 [data-tmt-page='pair'] #status code {
   white-space: nowrap;
+}
+/* The Overview check has no idle mark. The shared settings initializer still adds the slot. */
+#check > .tmt-ui-action-mark[data-busy='false'] {
+  display: none;
 }
 #status:not(:empty) {
   margin-top: 24px;
@@ -352,7 +356,7 @@ body:not(:has(.tmt-ui-shell)) {
   box-sizing: border-box;
   padding: var(--tmt-ui-space-m);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   scroll-snap-align: start;
 }
 .digest-carousel-controls {
@@ -395,11 +399,11 @@ body:not(:has(.tmt-ui-shell)) {
 .digest-provider .tmt-ui-meter {
   height: 4px;
   border: 0;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
 }
 .digest-provider .tmt-ui-meter-fill {
   border: 0;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
 }
 .digest-other-windows > summary {
   font-size: var(--tmt-ui-caption-size);
@@ -493,11 +497,11 @@ body:not(:has(.tmt-ui-shell)) {
 .digest-share .tmt-ui-meter {
   height: 6px;
   border: 0;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
 }
 .digest-share .tmt-ui-meter-fill {
   border: 0;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
 }
 .digest-share-detail {
   margin: 0;

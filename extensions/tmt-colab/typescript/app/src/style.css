@@ -28,7 +28,7 @@ button {
   box-shadow: none;
   padding: 7px 12px;
   /* The website's controls round at 8px; a plain button that sits in a ruled list or row says so. */
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   cursor: pointer;
 }
 /* The shell's rail and module menu, and list-row titles, keep the design system's neutral hover. */
@@ -581,7 +581,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
     margin: 0;
     padding: var(--tmt-ui-space-xs);
     border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-edge);
-    border-radius: var(--tmt-ui-radius-l);
+    border-radius: var(--tmt-ui-radius-menu);
     background: var(--tmt-ui-surface-sheet);
     box-shadow: var(--tmt-ui-shadow-overlay);
     pointer-events: auto;
@@ -1131,7 +1131,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   background: var(--tmt-ui-surface-sheet);
   color: var(--c-text);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   box-shadow: none;
 }
 .management-dialog[open] {
@@ -1149,7 +1149,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   padding: 16px 22px 22px;
 }
 .management-dialog::backdrop {
-  background: #0008;
+  background: var(--tmt-ui-surface-scrim);
 }
 #management-title:focus {
   outline: none;
@@ -1194,7 +1194,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   color: var(--c-text);
   background: var(--tmt-ui-surface-field);
   border: 1px solid var(--tmt-ui-color-edge);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .management-dialog button:not(.tmt-ui-command-copy) {
   margin: 4px 4px 4px 0;
@@ -1203,7 +1203,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   color: var(--c-text);
   background: var(--tmt-ui-surface-sheet);
   border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .management-dialog button:not(.tmt-ui-command-copy):disabled {
   opacity: 0.55;
@@ -1248,7 +1248,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
      dialog already has. Ben chose --tmt-ui-surface-rule over the darker edge role knowingly
      (about 1.5:1, below the 3:1 floor of #3959): a deliberate exception for floating panels. */
   border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-surface-annotation-panel);
   box-shadow: var(--tmt-ui-shadow-overlay);
 }
@@ -1383,7 +1383,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .conversation-arrivals:not(:empty) {
   background: var(--c-sheet);
   border: 1px solid var(--c-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .conversation-messages {
   flex: 1 1 auto;
@@ -2133,8 +2133,8 @@ button.discussion-quote:focus-visible {
   position: relative;
   padding: 7px 8px;
   border: 0;
-  background: #26393f;
-  color: white;
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-text);
   font-size: 11px;
   line-height: 1;
 }
@@ -2146,7 +2146,7 @@ button.discussion-quote:focus-visible {
   right: 16px;
   width: 8px;
   height: 8px;
-  background: #26393f;
+  background: var(--tmt-ui-surface-sheet);
   content: '';
   transform: rotate(45deg);
 }
@@ -2169,6 +2169,7 @@ button.discussion-quote:focus-visible {
   margin: var(--conversation-gap) var(--conversation-inset);
   padding: 4px 12px;
   border-inline-start: 2px solid var(--tmt-ui-color-accent);
+  border-radius: 0;
   color: var(--tmt-ui-color-secondary);
   font-size: 0.75rem;
   line-height: 1.6;
@@ -2463,7 +2464,7 @@ p.question-history,
   margin: 0;
   max-width: min(440px, calc(100vw - 32px));
   padding: 4px 8px;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   color: var(--c-muted);
   background: var(--c-sheet);
   font-size: 12px;
@@ -2482,7 +2483,7 @@ p.question-history,
 .selection-mode kbd {
   font: inherit;
   border: 1px solid currentColor;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   padding: 0 3px;
 }
 @media (max-height: 500px) {
@@ -2536,7 +2537,7 @@ p.question-history,
   margin: 6px 0 0 var(--chat-turn-indent);
   padding: 10px var(--chat-bubble-inline);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: 0 var(--tmt-ui-radius) var(--tmt-ui-radius) var(--tmt-ui-radius);
+  border-radius: 0 var(--tmt-ui-radius-card) var(--tmt-ui-radius-card) var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-command);
 }
 .chat-panel .conversation-turn-status,
@@ -2788,7 +2789,7 @@ p.question-history,
   display: flex;
   height: 8px;
   overflow: hidden;
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-surface-rule);
   margin-bottom: 12px;
 }

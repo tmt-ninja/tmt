@@ -487,7 +487,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(tooltip).toHaveText('Resolve all open (4)');
     await expect(tooltip.locator('.tmt-ui-icon-action-tooltip-label')).toHaveCSS(
       'background-color',
-      'rgb(38, 57, 63)',
+      theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(35, 34, 31)',
     );
     const buttonBox = (await action.boundingBox())!;
     const tooltipBox = (await tooltip.boundingBox())!;

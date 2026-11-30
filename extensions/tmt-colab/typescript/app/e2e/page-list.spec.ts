@@ -1985,7 +1985,7 @@ for (const width of [1440, 390])
       expect(await operations(page)).toEqual([]);
     });
 
-test('every focusable in the shell list shows one inset frame (#3998 tab walk)', async ({
+test('every focusable in the shell list shows its one focus frame (#3998 tab walk)', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -2017,7 +2017,13 @@ test('every focusable in the shell list shows one inset frame (#3998 tab walk)',
         const outline = style.outlineStyle !== 'none' && width > 0;
         const wrong: string[] = moved ? [`a size change on focus (${moved})`] : [];
         if (style.outlineStyle === 'auto') wrong.push('a browser default ring');
-        if (outline && Number.parseFloat(style.outlineOffset) > -width)
+        const primary = element.matches(
+          '.tmt-ui-action[data-variant="primary"], [data-slot="button"][data-variant="default"]',
+        );
+        const offset = Number.parseFloat(style.outlineOffset);
+        if (primary && (!outline || width !== 2 || offset !== 2))
+          wrong.push('expected a 2px primary outline with 2px separation');
+        if (!primary && outline && offset > -width)
           wrong.push(`an outline outside its border (offset ${style.outlineOffset})`);
         if (
           style.boxShadow !== 'none' &&
@@ -2200,7 +2206,7 @@ for (const width of [390, 1440])
         };
       });
       expect(geometry.tabBottom).toBe(geometry.rowBottom);
-      expect(geometry.rowBottom - geometry.actionBottom).toBe(4);
+      expect(geometry.actionBottom).toBe(geometry.rowBottom);
       expect(Math.abs(geometry.labelCenter - geometry.actionCenter)).toBeLessThanOrEqual(1);
       expect(geometry.tabRight).toBeLessThanOrEqual(geometry.actionLeft);
       const saveBox = await actions.getByRole('button', { name: 'Save as shortcut' }).boundingBox();

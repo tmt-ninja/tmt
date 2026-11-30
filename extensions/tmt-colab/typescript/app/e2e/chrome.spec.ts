@@ -295,7 +295,7 @@ for (const width of [1440, 390, 320])
             ).toHaveCSS('color', color);
             await expect(card).toHaveCSS('box-shadow', 'none');
             await expect(card).toHaveCSS('border-top-width', '1px');
-            await expect(card).toHaveCSS('border-radius', tokens.browser.metric.radius);
+            await expect(card).toHaveCSS('border-radius', tokens.browser.metric['radius-card']);
             const stateWord =
               screen === 'rust-owner'
                 ? 'Update needed'
@@ -505,8 +505,8 @@ for (const width of [1440, 390, 320])
         new RegExp(tokens.browser.shadow.overlay[theme].split(' ').slice(1, 3).join(' ')),
       );
       await expect(surface).toHaveCSS('border-width', '1px');
-      expect(tokens.browser.metric['radius-l']).toBe('4px');
-      await expect(surface).toHaveCSS('border-radius', tokens.browser.metric['radius-l']);
+      expect(tokens.browser.metric['radius-menu']).toBe('18px');
+      await expect(surface).toHaveCSS('border-radius', tokens.browser.metric['radius-menu']);
       await page.screenshot({ path: info.outputPath(`2314-${width}-${theme}-header-menu.png`) });
       await page.keyboard.press('Escape');
       await expect(menu).toHaveCount(0);

@@ -47,8 +47,13 @@
   display: inline-flex;
   flex: none;
 }
-.work-page-state {
-  white-space: nowrap;
+:is(.work-page-state, .page-bar-status).tmt-ui-count-chip {
+  border-color: transparent;
+  border-radius: var(--tmt-ui-radius-pill);
+  color: var(--tmt-ui-color-secondary);
+}
+:is(.work-page-state, .page-bar-status).tmt-ui-count-chip:focus-visible {
+  border-color: var(--tmt-ui-color-focus);
 }
 .work-field-chip {
   cursor: default;
@@ -80,7 +85,7 @@
   height: var(--tmt-ui-control-size);
   padding-inline: var(--tmt-ui-space-s);
   border: 0;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: none;
   color: var(--tmt-ui-color-text);
   font: inherit;
@@ -103,7 +108,7 @@
   right: 0;
   width: min(36rem, calc(100vw - 2 * var(--tmt-ui-space-m)));
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-paper);
   display: grid;
   grid-template-rows: 0fr;
@@ -164,7 +169,7 @@
   column-gap: var(--tmt-ui-space-s);
   height: var(--tmt-ui-row-height);
   padding-inline: var(--tmt-ui-space-s);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .work-row-line:hover {
   background: var(--tmt-ui-surface-hover);
@@ -535,7 +540,7 @@ a.work-row-title:hover {
   height: var(--tmt-ui-control-size-l);
   margin: 0;
   padding-left: 36px;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .work-add-search .page-list-search-field:focus {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
@@ -570,7 +575,7 @@ a.work-row-title:hover {
   margin: 0 calc(-1 * var(--tmt-ui-space-xs));
   padding: 0 var(--tmt-ui-space-xs);
   border: 0;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: none;
   color: inherit;
   font: inherit;
@@ -603,7 +608,7 @@ a.work-row-title:hover {
   margin: 0 calc(-1 * var(--tmt-ui-space-xs));
   padding: 0 calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width));
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-edge);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-field);
   color: var(--tmt-ui-color-text);
   font: inherit;

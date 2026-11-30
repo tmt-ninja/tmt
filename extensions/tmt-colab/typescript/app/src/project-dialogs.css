@@ -75,7 +75,7 @@
 .project-manage li {
   padding: 18px;
   border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
 }
 .project-manage-row {
   display: flex;

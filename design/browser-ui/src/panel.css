@@ -14,7 +14,7 @@
   position: fixed;
   z-index: var(--tmt-ui-panel-layer);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-edge);
-  border-radius: var(--tmt-ui-radius-l);
+  border-radius: var(--tmt-ui-radius-menu);
   box-shadow: var(--tmt-ui-shadow-overlay);
   overflow: hidden;
 }
@@ -26,8 +26,8 @@
 .tmt-ui-panel[data-mode='sheet'] {
   inset: auto var(--tmt-ui-panel-sheet-gap) var(--tmt-ui-panel-sheet-gap);
   max-height: var(--tmt-ui-panel-sheet-max-height);
-  border-radius: var(--tmt-ui-radius-l) var(--tmt-ui-radius-l) var(--tmt-ui-radius)
-    var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-menu) var(--tmt-ui-radius-menu) var(--tmt-ui-radius-card)
+    var(--tmt-ui-radius-card);
 }
 .tmt-ui-panel[data-mode='column'] {
   background: transparent;

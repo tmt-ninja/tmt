@@ -508,7 +508,7 @@ test.describe('the app in a browser', () => {
     }
   });
 
-  test('every focusable on every route shows one inset frame (#3998 tab walk)', async () => {
+  test('every focusable on every route shows its one focus frame (#3998 tab walk)', async () => {
     const { page } = await openApp('/');
     await page.setViewportSize({ width: 1440, height: 900 });
     const problems: string[] = [];
@@ -532,8 +532,31 @@ test.describe('the app in a browser', () => {
             const outline = style.outlineStyle !== 'none' && width > 0;
             const wrong: string[] = [];
             if (style.outlineStyle === 'auto') wrong.push('a browser default ring');
-            if (outline && Number.parseFloat(style.outlineOffset) > -width)
+            const primary = element.matches(
+              '.tmt-ui-action[data-variant="primary"], [data-slot="button"][data-variant="default"]',
+            );
+            const offset = Number.parseFloat(style.outlineOffset);
+            if (primary) {
+              if (style.outlineStyle !== 'solid' || width !== 2 || offset !== 2)
+                wrong.push('expected a solid 2px primary outline with 2px separation');
+              const box = element.getBoundingClientRect();
+              const outer = width + offset;
+              for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+                const { overflowX, overflowY } = getComputedStyle(parent);
+                const bounds = parent.getBoundingClientRect();
+                if (
+                  (['hidden', 'clip', 'auto', 'scroll'].includes(overflowX) &&
+                    (box.left - outer < bounds.left || box.right + outer > bounds.right)) ||
+                  (['hidden', 'clip', 'auto', 'scroll'].includes(overflowY) &&
+                    (box.top - outer < bounds.top || box.bottom + outer > bounds.bottom))
+                ) {
+                  wrong.push('the primary outline is clipped');
+                  break;
+                }
+              }
+            } else if (outline && offset > -width) {
               wrong.push(`an outline outside its border (offset ${style.outlineOffset})`);
+            }
             if (
               style.boxShadow !== 'none' &&
               style.boxShadow.split(/,(?![^(]*\))/).some((shadow) => !/inset/.test(shadow))
@@ -1272,7 +1295,7 @@ test.describe('the Digest route on the owner reads', () => {
         'Provider usage is unavailable in this report.',
       );
       await expect(page.locator('#digest-activity')).toHaveCount(0);
-      await expect(cards.first()).toHaveCSS('border-radius', '2px');
+      await expect(cards.first()).toHaveCSS('border-radius', '14px');
       const provider = page.locator('.digest-provider').first();
       await expect(provider.locator('.digest-provider-label')).toContainText('% left');
       // #6751 B: the runway's facts are in view, with no disclosure to open first.
@@ -1406,7 +1429,7 @@ test.describe('Settings General website presentation', () => {
           await expect(general).toHaveCSS('padding-left', width === 390 ? '18px' : '36px');
           const cards = general.locator('.tmt-settings-card');
           await expect(cards).toHaveCount(4);
-          await expect(cards.first()).toHaveCSS('border-radius', '2px');
+          await expect(cards.first()).toHaveCSS('border-radius', '14px');
           const foot = general.locator('.tmt-settings-foot');
           const gridBox = await general.locator('.tmt-settings-grid').boundingBox();
           const footBox = await foot.boundingBox();

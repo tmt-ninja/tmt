@@ -829,7 +829,7 @@ stroke 1.75 and size 16 unless the page passes its own prop, is `aria-hidden` un
 `scripts/generate-runtime-theme.mjs` (`--check` runs in the app build): the `browser.*` colour roles as colour
 names (`bg-paper`, `text-text`, `border-rule`, ... , without the annotation and mention roles) that follow the app
 theme through `[data-theme=dark]`, so a page needs no author code; no default Tailwind palette; the radius of
-`browser.metric.radius` on every `rounded-*` scale; no shadows; the system part of the token font stacks; and one
+`browser.metric.radius-card` on every `rounded-*` scale; no shadows; the system part of the token font stacks; and one
 focus outline of `browser.metric.focus-width` in the focus colour. It is source for a `<style type="text/tailwindcss">`
 block, so it never contains `@import`. All are ordinary inventory files, and the chunks and
 `/assets/colab-runtime.css` are on the anonymous list above so a reader can load them. Every page loads the `base` and the

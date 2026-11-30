@@ -441,7 +441,7 @@
 .tmt-ui-chart[data-layout='heatmap'] .tmt-ui-chart-slot {
   height: 14px;
   aspect-ratio: auto;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
 }
 .tmt-ui-chart-strip-date {
   flex: 1 1 0;

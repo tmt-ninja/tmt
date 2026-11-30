@@ -795,7 +795,7 @@ for (const width of [390, 1440])
         const style = getComputedStyle(node);
         return {
           radius: style.borderRadius,
-          tokenRadius: style.getPropertyValue('--tmt-ui-radius').trim(),
+          tokenRadius: style.getPropertyValue('--tmt-ui-radius-card').trim(),
           outline: style.outlineStyle,
           width: style.outlineWidth,
           tokenWidth: style.getPropertyValue('--tmt-ui-focus-width').trim(),

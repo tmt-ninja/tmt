@@ -48,7 +48,7 @@ it('uses the selected palette in standalone UI islands without a palette attribu
     expect(css).toContain(`--tmt-foundation-foreground: ${resolve(palette.color.text[theme])};`);
     expect(css).toContain(`--tmt-foundation-background: ${resolve(palette.surface.paper[theme])};`);
   }
-  expect(css).toContain('--tmt-foundation-radius: var(--tmt-ui-radius,');
+  expect(css).toContain('--tmt-foundation-radius-card: var(--tmt-ui-radius-card,');
 });
 
 it('keeps body text, status words and visible control marks legible in both themes', () => {

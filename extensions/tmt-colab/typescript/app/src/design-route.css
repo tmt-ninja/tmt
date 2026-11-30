@@ -62,7 +62,7 @@
   padding: var(--tmt-ui-ref-space-1) var(--tmt-ui-ref-space-2);
   color: var(--tmt-ui-color-secondary);
   text-decoration: none;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .design-page-tree a:hover {
   color: var(--tmt-ui-color-text);

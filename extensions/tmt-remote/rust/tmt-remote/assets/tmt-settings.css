@@ -63,7 +63,7 @@
   background: var(--tmt-ui-surface-waiting-soft);
   border: var(--tmt-ui-rule-width) solid
     color-mix(in srgb, var(--tmt-ui-color-waiting) 35%, var(--tmt-ui-surface-rule));
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   font-size: var(--tmt-ui-header-action-size);
 }
 .tmt-settings-warning > strong {
@@ -101,7 +101,7 @@
   color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-sheet);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   font: inherit;
   cursor: pointer;
 }
@@ -137,7 +137,7 @@
   height: 100px;
   overflow: hidden;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
 }
 .tmt-settings-theme-preview-half {
   display: grid;
@@ -159,7 +159,7 @@
   height: 4px;
   margin-bottom: var(--tmt-ui-space-s);
   background: var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
 }
 .tmt-settings-theme-preview-main i:first-child {
   height: 8px;
@@ -222,7 +222,7 @@
   margin-top: var(--tmt-ui-space-l);
   padding: var(--tmt-ui-space-l);
   border: var(--tmt-ui-rule-width) dashed var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .tmt-settings-identity-table {
   width: calc(100% + 2 * var(--tmt-ui-space-xl));
@@ -240,7 +240,7 @@
   /* The leaf's focus frame is inset: padding gives it room, the negative margin keeps the text in line. */
   padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
   margin: calc(-1 * var(--tmt-ui-space-xs)) calc(-1 * var(--tmt-ui-space-s));
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
 }
 .tmt-settings-identity-detail > h2 {
   overflow-wrap: anywhere;
@@ -303,6 +303,25 @@
 }
 .tmt-settings-warning[data-tone='neutral'] > strong > .tmt-ui-glyph {
   color: var(--tmt-ui-color-secondary);
+}
+/* Module states use the same neutral pill as the page-list Stage badge. */
+.tmt-settings-card:has(> #tmt-settings-modules-title) :is(.tmt-settings-read-only, .tmt-settings-record-facts > .tmt-ui-chip) {
+  border-color: transparent;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-command);
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-settings-card:has(> #tmt-settings-modules-title)
+  .tmt-settings-record-facts > .tmt-ui-chip[data-tone='working'] > .tmt-ui-state-mark {
+  color: var(--tmt-ui-color-working);
+}
+.tmt-settings-card:has(> #tmt-settings-modules-title) .tmt-settings-read-only {
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  padding: 2px var(--tmt-ui-space-m);
+}
+.tmt-settings-card:has(> #tmt-settings-modules-title) .tmt-settings-read-only > .tmt-ui-chip-label {
+  padding: 0;
 }
 .tmt-settings-records {
   display: grid;
@@ -373,4 +392,24 @@
     grid-column: 3;
     grid-row: 1;
   }
+}
+
+.tmt-settings-sections {
+  width: fit-content;
+  max-width: 100%;
+  margin-block-end: var(--tmt-ui-space-m);
+}
+
+.tmt-settings-sections .tmt-ui-tab {
+  text-decoration: none;
+}
+
+.tmt-settings-sections .tmt-ui-tab[aria-current='page'] {
+  background: var(--tmt-ui-color-accent-fill);
+  color: var(--tmt-ui-color-on-accent);
+  font-weight: 600;
+}
+
+.tmt-settings-sections .tmt-ui-tab[aria-current='page']:focus-visible {
+  outline-color: var(--tmt-ui-color-on-accent);
 }

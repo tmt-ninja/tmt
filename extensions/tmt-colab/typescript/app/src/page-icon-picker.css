@@ -8,7 +8,7 @@
   height: 64px;
   padding: 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-hover);
   color: inherit;
   font: 36px / 1 var(--tmt-ui-font-body);
@@ -33,7 +33,7 @@ button.page-icon-tile:focus-visible,
   gap: var(--tmt-ui-space-xs);
   padding: 2px 6px;
   border: 0;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: transparent;
   color: var(--tmt-ui-color-secondary);
   font: 500 var(--tmt-ui-caption-size) / 1.4 var(--tmt-ui-font-body);
@@ -76,7 +76,7 @@ button.page-icon-tile:focus-visible,
   aspect-ratio: 1;
   padding: 0;
   border: 0;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: transparent;
   font: 20px / 1 var(--tmt-ui-font-body);
   cursor: pointer;
@@ -94,7 +94,7 @@ button.page-icon-tile:focus-visible,
   min-width: 0;
   padding: 4px 8px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-field);
   color: var(--tmt-ui-color-text);
   font: inherit;
@@ -108,7 +108,7 @@ button.page-icon-tile:focus-visible,
   .page-icon-tile {
     width: 48px;
     height: 48px;
-    border-radius: 10px;
+    border-radius: var(--tmt-ui-radius-field);
     font-size: 28px;
   }
   .page-title-row[data-icon] > h1 {

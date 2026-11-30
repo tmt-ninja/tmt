@@ -155,7 +155,7 @@
 /* Invites shows a created code once, in its dialog. */
 .invite-id { font-family: var(--tmt-ui-font-mono); }
 .invite-secret-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tmt-ui-space-s); margin-block: var(--tmt-ui-space-s); }
-.invite-secret { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m); border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule); border-radius: var(--tmt-ui-radius-s); font-family: var(--tmt-ui-font-mono); }
+.invite-secret { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m); border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule); border-radius: var(--tmt-ui-radius-field); font-family: var(--tmt-ui-font-mono); }
 .invite-secret-row:first-of-type .invite-secret { font-size: var(--tmt-ui-page-subtitle-size); font-weight: 600; letter-spacing: .1em; }
 .invite-secret-row { flex-wrap: nowrap; }
 .invite-secret-row > button { flex: none; }
@@ -179,7 +179,7 @@
 /* Match the Colab page-list project chips and stage pills. */
 .remote-role.tmt-ui-chip {
   border: 0;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: color-mix(in srgb, var(--tmt-ui-color-secondary) 13%, transparent);
   color: var(--tmt-ui-color-secondary);
   font-size: 10px;

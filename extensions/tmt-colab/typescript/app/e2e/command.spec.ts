@@ -75,7 +75,7 @@ test('verified bearer values copy exactly and remain selectable on clipboard den
           const css = getComputedStyle(node);
           return [css.borderTopWidth, css.borderRadius, css.boxShadow];
         }),
-      ).toEqual(['1px', tokens.browser.metric.radius, 'none']);
+      ).toEqual(['1px', tokens.browser.metric['radius-card'], 'none']);
       const directory = process.env.TMT_COMMAND_CAPTURE_DIR;
       if (directory && width !== 320) {
         await mkdir(directory, { recursive: true });

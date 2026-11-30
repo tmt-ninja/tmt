@@ -7,7 +7,7 @@
   color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-sheet);
   border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   pointer-events: auto;
 }
 .question-compact-block > div + div {
@@ -243,7 +243,7 @@
   row-gap: var(--tmt-ui-space-s);
 }
 .question-card .tmt-ui-choices[data-layout='stack'] .question-choice-chip {
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .question-choice-chip .tmt-ui-choice {
   position: relative;
@@ -276,7 +276,7 @@
 .question-compact-block[data-multiple] > .question-group-row {
   background: var(--tmt-ui-surface-sheet);
   border: 1px solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .question-compact-block[data-multiple] > .question-group-row + .question-group-row {
   margin-top: 6px;

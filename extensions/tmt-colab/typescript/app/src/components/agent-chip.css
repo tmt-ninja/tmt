@@ -84,7 +84,7 @@
   padding: 0 8px;
   border: 1px solid transparent;
   /* The website's tags and chips round at 5 to 7px. */
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: color-mix(in srgb, var(--tmt-ui-color-accent) 13%, transparent);
   font-size: var(--tmt-ui-caption-size);
   --tmt-ui-host-icon-action-size: 24px;

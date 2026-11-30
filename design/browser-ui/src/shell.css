@@ -203,7 +203,7 @@
   margin: 0 0 0 var(--tmt-ui-space-xs);
   padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-sheet);
   box-shadow: var(--tmt-ui-shadow-overlay);
   color: var(--tmt-ui-color-text);
@@ -220,7 +220,7 @@
   height: var(--tmt-ui-control-size);
   padding: 0;
   border: 0;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: none;
   color: var(--tmt-ui-color-secondary);
   cursor: pointer;
@@ -288,7 +288,7 @@
   gap: var(--tmt-ui-rail-item-gap);
   min-height: var(--tmt-ui-rail-item-height);
   box-sizing: border-box;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   padding: var(--tmt-ui-rail-item-padding-block) var(--tmt-ui-rail-item-padding-inline);
 }
 /* Hover and the deepest current row use soft surfaces, without an edge marker. */
@@ -350,7 +350,7 @@
   box-sizing: border-box;
   min-height: var(--tmt-ui-rail-sub-height);
   padding: var(--tmt-ui-rail-sub-padding-block) var(--tmt-ui-rail-sub-padding-inline);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-rail-sub-size);
   line-height: 1.25;
@@ -384,7 +384,7 @@ a.tmt-ui-rail-sub-item > .tmt-ui-shell-icon {
   height: var(--tmt-ui-rail-group-height);
   padding: 0;
   border: 0;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: transparent;
   color: var(--tmt-ui-color-secondary);
   cursor: pointer;
@@ -969,7 +969,7 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
     padding: var(--tmt-ui-space-xs);
     border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
     border-radius: max(
-      var(--tmt-ui-radius-s),
+      var(--tmt-ui-radius-field),
       var(--tmt-ui-rail-pill-radius) - var(--tmt-ui-rail-space)
     );
     scroll-padding-top: 0;
@@ -1036,7 +1036,7 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
       calc((var(--pill-side) + var(--tmt-ui-header-height)) * var(--pill-left))
         calc((var(--tmt-ui-rail-width) - var(--tmt-ui-rail-pill-width) - 16px) * var(--pill-left))
         calc(var(--pill-side) * var(--pill-left)) calc(16px * var(--pill-left)) round
-        calc(var(--tmt-ui-radius-l) * var(--pill-left))
+        calc(var(--tmt-ui-radius-menu) * var(--pill-left))
     );
   }
 }

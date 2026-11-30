@@ -7,22 +7,23 @@ import { cn } from './utils.js';
 import { useDsScope } from './theme.js';
 
 const buttonVariants = cva(
-  "tmt:bg-transparent tmt:appearance-none tmt:[border-radius:var(--tmt-foundation-radius)] tmt:font-body tmt:m-0 tmt:box-border tmt:border-solid tmt:border-(length:--tmt-foundation-rule-width) tmt:border-transparent tmt:inline-flex tmt:shrink-0 tmt:items-center tmt:justify-center tmt:gap-2 tmt:text-(length:--tmt-foundation-command-size) tmt:font-(weight:--tmt-foundation-eyebrow-weight) tmt:whitespace-nowrap tmt:focus-visible:border-ring tmt:focus-visible:outline-none tmt:disabled:pointer-events-none tmt:disabled:opacity-50 tmt:aria-invalid:border-destructive tmt:[&_svg]:pointer-events-none tmt:[&_svg]:shrink-0 tmt:[&_svg:not([class*='size-'])]:size-4 tmt:transition-[color,background-color,border-color] tmt:duration-(--tmt-foundation-motion-fast) tmt:ease-(--tmt-foundation-motion-ease-out)",
+  "tmt:bg-transparent tmt:appearance-none tmt:[border-radius:var(--tmt-foundation-radius-field)] tmt:font-body tmt:m-0 tmt:box-border tmt:border-solid tmt:border-(length:--tmt-foundation-rule-width) tmt:border-transparent tmt:inline-flex tmt:shrink-0 tmt:items-center tmt:justify-center tmt:gap-2 tmt:text-(length:--tmt-foundation-command-size) tmt:font-(weight:--tmt-foundation-eyebrow-weight) tmt:whitespace-nowrap tmt:focus-visible:outline-none tmt:disabled:pointer-events-none tmt:disabled:opacity-50 tmt:aria-invalid:border-destructive tmt:[&_svg]:pointer-events-none tmt:[&_svg]:shrink-0 tmt:[&_svg:not([class*='size-'])]:size-4 tmt:transition-[color,background-color,border-color] tmt:duration-(--tmt-foundation-motion-fast) tmt:ease-(--tmt-foundation-motion-ease-out)",
   {
     variants: {
       variant: {
-        // The accent fill hides an accent edge, so its focus edge is the text colour.
+        // The offset outline is visible outside the filled primary button.
         default:
-          'tmt:bg-primary tmt:text-primary-foreground tmt:hover:bg-primary tmt:focus-visible:border-foreground',
+          'tmt:bg-primary tmt:text-primary-foreground tmt:hover:bg-primary tmt:focus-visible:outline-solid tmt:focus-visible:outline-2 tmt:focus-visible:outline-offset-2 tmt:focus-visible:outline-ring',
         destructive:
           'tmt:border-border tmt:bg-secondary tmt:text-destructive tmt:hover:bg-destructive-soft tmt:focus-visible:border-destructive-ring',
         // A <button> does not inherit colour (the UA sets buttontext), so every variant names its ink.
         outline:
-          'tmt:border-border tmt:bg-background tmt:text-foreground tmt:hover:bg-accent tmt:hover:text-accent-foreground',
+          'tmt:border-border tmt:bg-background tmt:text-foreground tmt:focus-visible:border-ring tmt:hover:bg-accent tmt:hover:text-accent-foreground',
         secondary:
-          'tmt:border-border tmt:bg-secondary tmt:text-secondary-foreground tmt:hover:bg-secondary',
-        ghost: 'tmt:text-foreground tmt:hover:bg-accent tmt:hover:text-accent-foreground',
-        link: 'tmt:text-foreground tmt:underline-offset-4 tmt:hover:underline',
+          'tmt:border-border tmt:bg-secondary tmt:text-secondary-foreground tmt:focus-visible:border-ring tmt:hover:bg-secondary',
+        ghost:
+          'tmt:text-foreground tmt:hover:bg-accent tmt:hover:text-accent-foreground tmt:focus-visible:border-ring',
+        link: 'tmt:text-foreground tmt:underline-offset-4 tmt:hover:underline tmt:focus-visible:border-ring',
       },
       size: {
         default: 'tmt:h-9 tmt:px-4 tmt:py-2 tmt:has-[>svg]:px-3',

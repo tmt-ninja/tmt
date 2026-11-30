@@ -18,7 +18,7 @@
   min-width: 0;
   padding: var(--tmt-ui-ref-space-1) var(--tmt-ui-ref-space-2);
   border: 0;
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: none;
   color: var(--tmt-ui-color-secondary);
   font: inherit;
@@ -75,7 +75,7 @@
   height: 24px;
   padding: 0 var(--tmt-ui-ref-space-2);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-command);
   color: var(--tmt-ui-color-text);
   font: 500 var(--tmt-ui-ref-size-2) / 22px var(--tmt-ui-font-body);
@@ -121,7 +121,7 @@
 .reader-progress {
   flex: 0 1 240px;
   height: 4px;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-selection);
   overflow: hidden;
 }
@@ -165,7 +165,7 @@
   gap: var(--tmt-ui-ref-space-2);
   height: 40px;
   padding-right: var(--tmt-ui-ref-space-2);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
 }
 .reader-row:hover {
   background: var(--tmt-ui-surface-hover);
@@ -247,7 +247,7 @@
 }
 .reader-range {
   padding: 0.05em 0;
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   background: var(--tmt-ui-surface-annotation-highlight);
   color: inherit;
   cursor: pointer;
@@ -353,7 +353,7 @@
   min-height: 40px;
   padding: 0 var(--tmt-ui-ref-space-3);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-field);
   color: var(--tmt-ui-color-text);
   font: var(--tmt-ui-ref-size-4) var(--tmt-ui-font-body);
@@ -472,7 +472,7 @@
 .reader-thread[data-selected] {
   margin: calc(var(--tmt-ui-ref-space-2) * -1);
   padding: var(--tmt-ui-ref-space-2);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-annotation-highlight);
 }
 .reader-thread-head {

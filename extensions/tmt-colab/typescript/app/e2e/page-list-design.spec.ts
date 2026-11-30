@@ -161,7 +161,11 @@ for (const width of [390, 1440])
               getComputedStyle(node).textOverflow === 'ellipsis',
           ),
       ).toBe(true);
-      await expect(root.locator('.tmt-page-list-tabs-row')).not.toHaveCSS('box-shadow', 'none');
+      await expect(root.locator('.tmt-page-list-tabs-row')).toHaveCSS('box-shadow', 'none');
+      await expect(root.getByRole('tablist', { name: 'Page views' })).toHaveCSS(
+        'border-top-left-radius',
+        '14px',
+      );
       expect(
         await root
           .locator('.tmt-page-list-tabs-row')

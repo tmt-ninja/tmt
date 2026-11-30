@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import type { ShellAnswer, ShellMenu } from '@tmt/browser-ui/shell';
 import { moduleLinks, tmtSettingsPage } from '../src/tmt-settings-page.js';
@@ -200,10 +201,24 @@ it('lists modules as records and links an installed one to the page the shell de
   expect(colab!.textContent).toContain('alpha · 0.1.0');
   expect(office!.textContent).toContain('Not installed');
   expect(office!.textContent).not.toContain('Installed');
+  const chip = (record: Node) => record.all((node) => node.className === 'tmt-ui-chip')[0]!;
+  const mark = (record: Node) =>
+    chip(record).all((node) => node.className === 'tmt-ui-state-mark')[0]!;
+  expect([chip(colab!).dataset.tone, mark(colab!).dataset.shape]).toEqual(['working', 'dot']);
+  expect([chip(office!).dataset.tone, mark(office!).dataset.shape]).toEqual(['muted', 'ring']);
+  const css = readFileSync(
+    new URL('../../../rust/tmt-remote/assets/tmt-settings.css', import.meta.url),
+    'utf8',
+  );
+  // The neutral pill sets secondary ink. The installed dot overrides that inherited colour.
+  expect(css).toMatch(
+    /#tmt-settings-modules-title\)\s+\.tmt-settings-record-facts\s*>\s*\.tmt-ui-chip\[data-tone='working'\]\s*>\s*\.tmt-ui-state-mark\s*\{\s*color:\s*var\(--tmt-ui-color-working\);/,
+  );
   // Until the shell describes the module there is no action, and never a guessed link.
-  expect(section().all((node) => node.tag === 'a')).toEqual([]);
+  const recordLinks = () => records().flatMap((record) => record.all((node) => node.tag === 'a'));
+  expect(recordLinks()).toEqual([]);
   described!(colabAnswer);
-  const links = section().all((node) => node.tag === 'a');
+  const links = recordLinks();
   expect(links.map((link) => [link.textContent, link.href])).toEqual([
     ['Settings', '/colab/settings'],
   ]);
@@ -382,8 +397,23 @@ it('offers the four sections as the module menu and follows the hash', async () 
     ['Modules', false],
     ['Drivers & hooks', false],
   ]);
+  const navigation = () => section().all((node) => node.tag === 'nav')[0]!;
+  const links = () =>
+    navigation()
+      .all((node) => node.tag === 'a')
+      .map((node) => [node.textContent, node.href, node.attributes.get('aria-current')]);
+  expect(navigation().attributes.get('aria-label')).toBe('TMT settings');
+  expect(links()).toEqual([
+    ['General', '/settings#general', 'page'],
+    ['Identities', '/settings#identities', undefined],
+    ['Modules', '/settings#modules', undefined],
+    ['Drivers & hooks', '/settings#drivers', undefined],
+  ]);
   hash = '#identities';
   hashchange!();
+  expect(links().filter(([, , current]) => current)).toEqual([
+    ['Identities', '/settings#identities', 'page'],
+  ]);
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
   expect(titles.at(-1)).toEqual(['TMT settings', 'Identities']);
   expect(rowTitles()).toEqual(['alpha', 'beta', 'zed']);
@@ -400,8 +430,13 @@ it('offers the four sections as the module menu and follows the hash', async () 
       },
     ],
   });
-  const link = section().all((node) => node.tag === 'a')[0]!;
-  expect([link.textContent, link.href]).toEqual(['Settings', '/colab/settings']);
+  expect(links().filter(([, , current]) => current)).toEqual([
+    ['Modules', '/settings#modules', 'page'],
+  ]);
+  const moduleLinks = records().flatMap((record) => record.all((node) => node.tag === 'a'));
+  expect(moduleLinks.map((link) => [link.textContent, link.href])).toEqual([
+    ['Settings', '/colab/settings'],
+  ]);
 });
 
 it('says why a section is empty, and marks sample data', async () => {
@@ -427,7 +462,10 @@ it('reports a failed read and stops painting once cleaned up', async () => {
   let release!: (settings: TmtSettings) => void;
   tmtSettingsPage(shell(), { read: () => new Promise((resolve) => (release = resolve)) });
   const waiting = [...section().children];
-  expect(waiting.map((child) => child.className)).toEqual(['tmt-page-loading']);
+  expect(waiting.map((child) => child.className)).toEqual([
+    'tmt-ui-tab-list tmt-settings-sections',
+    'tmt-page-loading',
+  ]);
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
   expect(titles.at(-1)).toEqual(['TMT settings', 'General']);
   // Leaving the route ends the page on its signal.

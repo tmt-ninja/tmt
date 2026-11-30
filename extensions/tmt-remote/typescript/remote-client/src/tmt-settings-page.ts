@@ -300,7 +300,19 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
         },
       ],
     });
+    const sections = document.createElement('nav');
+    sections.className = 'tmt-ui-tab-list tmt-settings-sections';
+    sections.setAttribute('aria-label', 'TMT settings');
+    for (const item of SECTIONS) {
+      const link = document.createElement('a');
+      link.className = 'tmt-ui-tab';
+      link.href = href(item.id);
+      link.textContent = item.label;
+      if (item.id === section) link.setAttribute('aria-current', 'page');
+      sections.append(link);
+    }
     main.replaceChildren(
+      sections,
       ...(settings ? settingsSection(section, settings, links) : [pageLoading()]),
     );
   };

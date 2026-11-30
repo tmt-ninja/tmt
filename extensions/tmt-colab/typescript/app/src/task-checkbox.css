@@ -9,7 +9,7 @@
   color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-sheet);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-s);
+  border-radius: var(--tmt-ui-radius-field);
   box-shadow: var(--tmt-ui-shadow-overlay);
 }
 

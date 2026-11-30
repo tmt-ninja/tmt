@@ -10,7 +10,7 @@
   color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-command);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   box-shadow: none;
 }
 .tmt-ui-command-text {
@@ -55,7 +55,7 @@
   color: var(--tmt-ui-color-text);
   background: transparent;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   box-shadow: none;
   font: 13px/1.5 var(--tmt-ui-font-body);
   cursor: pointer;
@@ -96,7 +96,7 @@
   padding: 1px 4px;
   color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-code);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   font-family: var(--tmt-ui-font-mono);
   overflow-wrap: anywhere;
   box-decoration-break: clone;

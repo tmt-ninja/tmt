@@ -1,7 +1,7 @@
 /* What needs the reader, above the work: a tinted band with a title and one row per item. */
 .tmt-ui-banner {
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-text);
   font-family: var(--tmt-ui-font-body);
@@ -53,8 +53,8 @@
   cursor: pointer;
 }
 .tmt-ui-banner-row:last-child {
-  border-end-start-radius: var(--tmt-ui-radius);
-  border-end-end-radius: var(--tmt-ui-radius);
+  border-end-start-radius: var(--tmt-ui-radius-card);
+  border-end-end-radius: var(--tmt-ui-radius-card);
 }
 .tmt-ui-banner-row:hover {
   background: var(--tmt-ui-surface-hover);

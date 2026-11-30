@@ -12,7 +12,7 @@ tmt-thread-ref > :not([data-colab-ref-chip]) {
   max-width: 100%;
   padding: 0 8px;
   border: 1px solid var(--tmt-ui-color-annotation-rule);
-  border-radius: 999px;
+  border-radius: var(--tmt-ui-radius-pill);
   background: var(--tmt-ui-surface-annotation-highlight);
   color: var(--tmt-ui-color-annotation-rule-selected);
   font:

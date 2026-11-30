@@ -21,7 +21,7 @@
 .tui-mock .tui-controls {
   padding: var(--tmt-ui-ref-space-4);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius);
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-sheet);
 }
 
