@@ -144,7 +144,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     full-set walk also matches `TestInspectFootprintReadsAllNativeColabBackups`
     with more entries than the notes inspection budget.
 - [ ] GO1-11: Reply callbacks, provider capture and flow accounting.
-  - Handoff. Sample storage, queued usage, flow accounting and the bounded live worker are in. Finish launch-source handoff, then agree the transcript-family writer. Fine and rollup usage pruning remains open.
+  - Handoff. Sample storage, queued usage, flow accounting and the bounded live worker are in. Finish launch-source handoff, then agree the transcript-family writer.
   - `ports.RuntimeUsageStore` reads the exact admitted runtime and commits a
     normalized sample with its state, source, fine buckets and five-minute
     rollup atomically. Native `storage/consumption_history.rs::record_sample`
@@ -170,7 +170,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Provider transcript family collection and atomic family rows remain open.
   - Prompt and final capture integration stays separate from the sample writer.
   - Queued `HookCaptureFollowUp` usage is covered by GO1-43.
-  - Physical pruning of fine and rollup history remains a usage-writer follow-up.
+  - Fine and rollup pruning follows native `consumption_history.rs::prune`
+    in the existing sample transaction, on initial sampling or entry into
+    a new five-minute slot. Each tier deletes all of the sampled identity's
+    expired rows, then at most 256 oldest expired rows overall. Fine retains
+    two hours and rollup retains 32 days, with each cutoff aligned to its
+    own width. `TestRuntimeUsagePrunesAtRollupEntryAndRollsBackWithTheSample`
+    pins both cutoffs, the cross-identity cap and full rollback.
   - Native `storage/capture_batches/tests.rs::rejected_turn_ends_distinguish_missing_starts_from_duplicates_interrupts_and_clock_rollback`
     and the continuation assertions in `binding/session/activity.rs` map to
     `TestPrepareHookCaptureFencesExactLaunchAndCommitsFinal` for duplicate,

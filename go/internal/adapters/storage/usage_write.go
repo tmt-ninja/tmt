@@ -203,9 +203,33 @@ func recordUsageSample(r records, id core.IdentityID, next *core.ConsumptionLate
 			return err
 		}
 	}
-	// NOT PORTED (GO1-11): Native prune deletes expired fine and rollup rows.
-	_, err = r.exec("UPDATE consumption_sources SET sampled_at_ms=?,latest=? WHERE identity_id=?", now, nullableUsageJSON(snapshot), id)
-	return err
+	if _, err := r.exec("UPDATE consumption_sources SET sampled_at_ms=?,latest=? WHERE identity_id=?", now, nullableUsageJSON(snapshot), id); err != nil {
+		return err
+	}
+	if oldAt == nil || *oldAt/usageRollupWidth != now/usageRollupWidth {
+		return pruneUsageSampleHistory(r, id, now)
+	}
+	return nil
+}
+
+// Native consumption_history.rs::prune removes this identity's expired rows
+// before applying the per-tier batch across other identities.
+func pruneUsageSampleHistory(r records, id core.IdentityID, now uint64) error {
+	cutoff := subtractUsageMs(now/usageFineWidth*usageFineWidth, usageFineRetention)
+	if _, err := r.exec("DELETE FROM consumption_buckets WHERE identity_id=? AND from_ms<?", id, cutoff); err != nil {
+		return fmt.Errorf("prune identity consumption history: %w", err)
+	}
+	if _, err := r.exec("DELETE FROM consumption_buckets WHERE rowid IN (SELECT rowid FROM consumption_buckets WHERE from_ms<? ORDER BY from_ms LIMIT 256)", cutoff); err != nil {
+		return fmt.Errorf("prune inactive consumption history: %w", err)
+	}
+	rolledCutoff := subtractUsageMs(now/usageRollupWidth*usageRollupWidth, usageRollupRetention)
+	if _, err := r.exec("DELETE FROM consumption_tier5m WHERE identity_id=? AND from_ms<?", id, rolledCutoff); err != nil {
+		return fmt.Errorf("prune identity consumption rollup: %w", err)
+	}
+	if _, err := r.exec("DELETE FROM consumption_tier5m WHERE (identity_id,from_ms) IN (SELECT identity_id,from_ms FROM consumption_tier5m WHERE from_ms<? ORDER BY from_ms LIMIT 256)", rolledCutoff); err != nil {
+		return fmt.Errorf("prune inactive consumption rollup: %w", err)
+	}
+	return nil
 }
 
 func encodeUsageValue[T any](value *T) ([]byte, error) {

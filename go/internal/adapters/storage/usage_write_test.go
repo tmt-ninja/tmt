@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 func runtimeUsageFixture(t *testing.T) *Storage {
@@ -156,6 +157,112 @@ func TestRuntimeUsageRejectsDriftAndRollsBackAllSampleRows(t *testing.T) {
 		roomFixtureCursor(t, store) != cursor || runtimeUsageRows(t, store) != rows ||
 		!reflect.DeepEqual(runtimeUsageTarget(t, store), current) {
 		t.Fatalf("failed sample did not roll back: %t, %v", ok, err)
+	}
+}
+
+// Native prune_tests.rs covers rollup entry and expiry for a retired identity.
+func TestRuntimeUsagePrunesAtRollupEntryAndRollsBackWithTheSample(t *testing.T) {
+	store := runtimeUsageFixture(t)
+	const retired core.IdentityID = "8ca0e78a-2049-48c5-b556-40e64ec2991d"
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(core.Identity{
+			ID: retired, Name: "Retired", CanonicalName: "retired", Lifetime: core.LifetimeSaved,
+		}, 1000)
+	})
+	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=2000 WHERE id=?", retired)
+	sample := func(at uint64, locator string) (bool, error) {
+		return store.CommitRuntimeUsage(t.Context(), core.RuntimeUsageObservation{
+			Expected: runtimeUsageTarget(t, store), ObservedAtMs: at, Locator: &locator,
+		})
+	}
+	const slot = usageRollupRetention + 270*usageRollupWidth
+	const at = slot + 7000 // The two tiers align this observation independently.
+	if ok, err := sample(slot-10000, "first.jsonl"); !ok || err != nil {
+		t.Fatalf("initial sample = %t, %v", ok, err)
+	}
+	tiers := []struct {
+		table  string
+		width  uint64
+		cutoff uint64
+	}{
+		{"consumption_buckets", usageFineWidth, slot + usageFineWidth - usageFineRetention},
+		{"consumption_tier5m", usageRollupWidth, slot - usageRollupRetention},
+	}
+	for _, tier := range tiers {
+		for _, self := range []bool{true, false} {
+			editResumeFixture(t, store, `WITH RECURSIVE fixture(n) AS (
+				SELECT 1 UNION ALL SELECT n+1 FROM fixture WHERE n<260
+			) INSERT INTO `+tier.table+`(identity_id,from_ms,input_tokens,output_tokens,cached_input_tokens,covered_ms,complete,gap,discontinuous)
+				SELECT CASE WHEN ?1 THEN ?2 WHEN n%2=0 THEN ?3 ELSE ?4 END,
+				?5-(261-n)*?6,n,0,0,0,1,0,0 FROM fixture`,
+				self, bindingOwnerID, bindingOtherID, retired, tier.cutoff, tier.width)
+		}
+		for _, id := range []core.IdentityID{bindingOwnerID, bindingOtherID, retired} {
+			editResumeFixture(t, store, "INSERT INTO "+tier.table+`
+				(identity_id,from_ms,input_tokens,output_tokens,cached_input_tokens,covered_ms,complete,gap,discontinuous)
+				VALUES (?1,?2,900,0,0,0,1,0,0),(?1,?3,901,0,0,0,1,0,0)`, id, tier.cutoff, tier.cutoff+tier.width)
+		}
+	}
+	if ok, err := sample(slot-5000, "same-rollup.jsonl"); !ok || err != nil {
+		t.Fatalf("same-slot sample = %t, %v", ok, err)
+	}
+	for _, tier := range tiers {
+		var count int
+		if err := store.db.QueryRowContext(t.Context(), "SELECT count(*) FROM "+tier.table+" WHERE from_ms<?",
+			tier.cutoff).Scan(&count); err != nil || count != 520 {
+			t.Fatalf("%s pruned inside the same rollup: %d, %v", tier.table, count, err)
+		}
+	}
+	usageCursor := func() (value uint64) {
+		t.Helper()
+		if err := store.db.QueryRowContext(t.Context(), "SELECT value FROM usage_cursor WHERE id=1").Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	before, target, cursor := runtimeUsageRows(t, store), runtimeUsageTarget(t, store), usageCursor()
+	// Fail in the last statement, after the preceding deletes and sample writes.
+	editResumeFixture(t, store, `CREATE TRIGGER refuse_usage_prune BEFORE DELETE ON consumption_tier5m
+		WHEN OLD.identity_id<>'`+string(bindingOwnerID)+`'
+		BEGIN SELECT RAISE(ABORT,'fixture final prune failure'); END`)
+	if ok, err := sample(at, "rolled-back.jsonl"); ok || err == nil || !strings.Contains(err.Error(), "fixture final prune failure") {
+		t.Fatalf("triggered prune = %t, %v", ok, err)
+	}
+	if runtimeUsageRows(t, store) != before || usageCursor() != cursor || !reflect.DeepEqual(runtimeUsageTarget(t, store), target) {
+		t.Fatal("prune failure did not roll back both tiers, source and cursor")
+	}
+	editResumeFixture(t, store, "DROP TRIGGER refuse_usage_prune")
+
+	if ok, err := sample(at, "committed.jsonl"); !ok || err != nil {
+		t.Fatalf("new-slot sample = %t, %v", ok, err)
+	}
+	for _, tier := range tiers {
+		var expiredCount int
+		var expired string
+		query := "SELECT count(*),COALESCE(group_concat(input_tokens,','),'') FROM " +
+			"(SELECT input_tokens FROM " + tier.table + " WHERE identity_id<>? AND from_ms<? ORDER BY from_ms)"
+		if err := store.db.QueryRowContext(t.Context(), query, bindingOwnerID, tier.cutoff).Scan(&expiredCount, &expired); err != nil ||
+			expiredCount != 4 || expired != "257,258,259,260" {
+			t.Fatalf("%s retained other expired rows = %d/%q, %v", tier.table, expiredCount, expired, err)
+		}
+		if err := store.db.QueryRowContext(t.Context(), "SELECT count(*) FROM "+tier.table+
+			" WHERE identity_id=? AND from_ms<?", bindingOwnerID, tier.cutoff).Scan(&expiredCount); err != nil || expiredCount != 0 {
+			t.Fatalf("%s retained owner expired rows = %d, %v", tier.table, expiredCount, err)
+		}
+		for _, id := range []core.IdentityID{bindingOwnerID, bindingOtherID, retired} {
+			for _, boundary := range []struct {
+				from uint64
+				want int
+			}{
+				{tier.cutoff, 900}, {tier.cutoff + tier.width, 901},
+			} {
+				var tokens int
+				if err := store.db.QueryRowContext(t.Context(), "SELECT input_tokens FROM "+tier.table+
+					" WHERE identity_id=? AND from_ms=?", id, boundary.from).Scan(&tokens); err != nil || tokens != boundary.want {
+					t.Fatalf("%s boundary row %s/%d = %d, %v", tier.table, id, boundary.from, tokens, err)
+				}
+			}
+		}
 	}
 }
 
