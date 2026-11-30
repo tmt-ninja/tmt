@@ -148,10 +148,10 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
         (Some(Ok(_)), Some(owner)) => app
             .workspace_snapshot()
             .and_then(|snapshot| snapshot.roster.members.get(&owner.id))
-            .and_then(|member| member.state.clone())
+            .filter(|member| member.presence == Some(true))
             .map_or_else(
                 || Line::styled("offline", look.role(Role::Dim)),
-                |state| Line::styled(format!("● {state}"), look.role(Role::Working)),
+                |_| Line::styled("● online", look.role(Role::Working)),
             ),
     };
     super::section_rule::paint(
@@ -555,21 +555,10 @@ impl App {
                     .find(|card| card.id == id)
                     .cloned();
                 if let Some(card) = card {
-                    let summary = card
-                        .changes
-                        .iter()
-                        .map(|change| {
-                            format!(
-                                "{} {}",
-                                label(&change.field),
-                                value(&change.field, &change.to)
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                    // The card keeps what changed; the notice fits a narrow footer.
                     self.set_notice(
                         Some(format!(
-                            "✓ Applied {}: {summary} (suggested by {}).",
+                            "✓ Applied {} (suggested by {}).",
                             card.plan_name, card.by_name
                         )),
                         false,

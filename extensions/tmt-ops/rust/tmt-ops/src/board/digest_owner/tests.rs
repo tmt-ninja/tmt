@@ -26,10 +26,13 @@ fn apply_previews_the_card_then_records_it_applied_with_who_suggested() {
     let mut app = owner_case("owner-card", crate::look::Look::default());
     let painted = screen(&app, 240);
     assert!(
-        painted.contains("Suggested change · Codex saver"),
+        painted.contains("Suggested change · Shift B · Night"),
         "{painted}"
     );
-    assert!(painted.contains("talk limit 20/h → 12/h"), "{painted}");
+    assert!(
+        painted.contains("sending leads only → anyone   talk limit inherit → 12/h"),
+        "{painted}"
+    );
     let Effect::Orchestration(Task {
         step: Step::Preview { mutation, .. },
     }) = key(&mut app, KeyCode::Char('a'))
@@ -54,13 +57,7 @@ fn apply_previews_the_card_then_records_it_applied_with_who_suggested() {
     );
     assert_eq!(
         app.notice.as_deref(),
-        Some(
-            format!(
-                "✓ Applied Codex saver: receiving batch 10m, talk limit 12/h (suggested by {}).",
-                owner.name
-            )
-            .as_str()
-        )
+        Some(format!("✓ Applied Shift B · Night (suggested by {}).", owner.name).as_str())
     );
 }
 
