@@ -134,6 +134,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// Native run_command/run.rs refreshes the committed server before
 	// spawning the foreground. Built-in capture follows member confirmation.
 	if entry.binding.Server.Host == "tmux" {
+		if err := app.updatePaneBadge(ctx, root, &paneBadgeUpdate{binding: entry.binding, identity: *entry.identity}); err != nil {
+			_ = warn(stderr, "identity bound, but its cosmetic badge could not be updated")
+		}
 		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
 	}
 	if err := ctx.Err(); err != nil {
@@ -283,6 +286,9 @@ observeLaunch:
 			}
 		}
 	}
+	if admitted != nil {
+		app.refreshRuntimePaneBadge(ctx, root, *admitted)
+	}
 	if !waitDone {
 		if admitted == nil && admissionFailure == nil {
 			_ = warn(stderr, "command started, but runtime ownership could not be recorded; automatic delivery is not established")
@@ -318,6 +324,7 @@ observeLaunch:
 		if err := finishLaunchState(ctx, root, store, launchStoreClosed, *admitted, intent.Driver, child.Process.Pid, observer.Observe); err != nil {
 			_ = warn(stderr, "could not settle the exited runtime; inspect identity status before retrying")
 		}
+		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted)
 	}
 	return process.ForegroundExit(waited)
 }

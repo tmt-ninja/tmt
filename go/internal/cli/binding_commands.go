@@ -176,13 +176,8 @@ type paneBadgeUpdate struct {
 	ended    bool
 }
 
-func (app application) updatePaneBadge(ctx context.Context, root home.Root, report output.Report) error {
-	result, ok := report.(interface{ paneBadge() *paneBadgeUpdate })
-	if !ok || app.tmux == nil {
-		return nil
-	}
-	update := result.paneBadge()
-	if update == nil || update.binding == nil || update.binding.Server.Host != "tmux" {
+func (app application) updatePaneBadge(ctx context.Context, root home.Root, update *paneBadgeUpdate) error {
+	if app.tmux == nil || update == nil || update.binding == nil || update.binding.Server.Host != "tmux" {
 		return nil
 	}
 	client, err := app.tmux()
@@ -209,8 +204,10 @@ func workspaceBindingServer(binding *core.Binding) *core.ServerEvidence {
 // Native binding_command.rs::Presentation::refresh runs only after output.
 // An unavailable or changed workspace never replaces the binding result.
 func (app application) presentBinding(ctx context.Context, root home.Root, stdout, stderr io.Writer, report output.Report, asJSON bool) int {
-	if err := app.updatePaneBadge(ctx, root, report); err != nil {
-		report = bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+	if result, ok := report.(interface{ paneBadge() *paneBadgeUpdate }); ok {
+		if err := app.updatePaneBadge(ctx, root, result.paneBadge()); err != nil {
+			report = bindingFailure("CLEANUP_ERROR", "Could not clean up cosmetic operation resources. Effects may already have occurred.", 1)
+		}
 	}
 	status := publish(stdout, stderr, report, asJSON)
 	if status != 0 {
@@ -228,6 +225,22 @@ func (app application) presentBinding(ctx context.Context, root home.Root, stdou
 		}
 	}
 	return status
+}
+
+// Native pane_badge::refresh rereads the same binding after its runtime
+// transition commits. A lost or replaced binding cannot repaint the pane.
+func (app application) refreshRuntimePaneBadge(ctx context.Context, root home.Root, expected core.Binding) {
+	if expected.Server.Host != "tmux" || app.tmux == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+	defer cancel()
+	snapshot, err := storage.ReadCallerContext(ctx, root, expected.EndpointKey(), uint64(wallClock{}.NowMs()))
+	if err != nil || snapshot == nil || snapshot.Binding.ID != expected.ID ||
+		snapshot.Binding.Server != expected.Server || snapshot.Identity.ID != expected.IdentityID {
+		return
+	}
+	_ = app.updatePaneBadge(ctx, root, &paneBadgeUpdate{binding: &snapshot.Binding, identity: snapshot.Identity})
 }
 
 func (app application) refreshBoundWorkspace(ctx context.Context, root home.Root, server core.ServerEvidence) {

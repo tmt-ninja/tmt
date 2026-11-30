@@ -1346,8 +1346,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   stays intact. A marked command without a caller claim reads the native default
   once to observe the exact socket before any mutation. All four unchanged
   `marked-binding.e2e.test.ts` cases passed on native and nativecompat Go.
-  Handoff. Port the border-status hint and runtime launch and verified hook
-  badge refresh on their existing deadlines.
+  Tmux launch shows the saved badge and refreshes it from the same binding
+  after committed admission and exit, per native `run_command/run.rs`.
+  The private fake-Claude launch pins the running and ended labels.
+  Handoff. Port the border-status hint and verified lifecycle hook refresh
+  within the hook's remaining budget.
 - [x] `CLI-07` Attach by name or UUID and support native `-d` on one authenticated built-in connection. Native `pty_host/attach.rs` refusal and end-state assertions → `TestAttachRefusesPipesAndJSONBeforeOpeningStorage` and `TestAttachEndMessagesAndStatuses`; resize notice bytes and restored input modes → `TestAttachResizeNoticeUsesNativeLineEndings`, `TestAttachReportsChangedLocalClamps` and `TestAttachScreenRestoresNativeModesAfterPartialEnter`. Private main Rust and nativecompat Go runs verify live ANSI bytes, detach and reattach, sole-viewer eviction, signal 143 without stopping the member, exit 7, initial and in-stream clamps, terminal size and mode restoration.
 - [x] `CLI-08` Discover the caller pane from bounded native tmux ancestry when coordinates are missing. Keep complete and malformed claims separate from discovery, and prove the returned server and pane incarnations before using it. `TestCallerAncestryCompletesOnlyMissingEvidence` covers product routing and reused-pane refusal. Four unchanged `caller-context.e2e.test.ts` cases passed on pinned native Rust and nativecompat Go in private sockets: both missing-coordinate name variants, the `this` alias, and human `whoami`.
   - `talk` returns a name miss before caller discovery or any endpoint read. `TestTalkUnknownTargetReturnsBeforeCallerDiscovery` pins ordering, and unchanged `talk.test.ts` lookup-miss parity verifies the empty tmux tripwire and exchange tables.

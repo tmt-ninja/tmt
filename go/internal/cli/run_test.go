@@ -17,6 +17,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -185,6 +186,12 @@ func TestFreshPlainClaudeAdmitsOwnedInterpreterChild(t *testing.T) {
 		})
 		return admitted, err
 	})
+	readBadge := func() string {
+		return strings.TrimSuffix(server.Run("show-options", "-p", "-qv", "-t", pane, tmux.BadgeOption), "\n")
+	}
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		return readBadge() == "#[push-default]#[fg=green]●#[default]#[pop-default] Worker (tmt)", nil
+	})
 	server.Run("send-keys", "-t", pane, "Enter")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		status, err := os.ReadFile(statusPath)
@@ -197,6 +204,9 @@ func TestFreshPlainClaudeAdmitsOwnedInterpreterChild(t *testing.T) {
 		}
 		return err == nil, err
 	})
+	if badge := readBadge(); badge != "#[push-default]#[dim]○ Worker (tmt)#[default]#[pop-default]" {
+		t.Fatalf("ended badge = %q", badge)
+	}
 }
 
 type foregroundEndFixture struct {
