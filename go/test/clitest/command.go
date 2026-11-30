@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/providerblock"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -153,6 +154,15 @@ func Environment(input []string) ([]string, error) {
 		if _, err := privatePath(entry); err != nil {
 			return nil, fmt.Errorf("Core test PATH: %w", err)
 		}
+	}
+	// No real provider CLI may resolve: a stub blocker precedes the first
+	// system or host directory (see providerblock).
+	guardedPath, err := providerblock.Guard(path)
+	if err != nil {
+		return nil, fmt.Errorf("Core test PATH provider blocker: %w", err)
+	}
+	if guardedPath != path {
+		env = append(env, "PATH="+guardedPath)
 	}
 	if values["TMT_HOME"] == "" && values["TMT_GO_HOME"] == "" {
 		return nil, errors.New("Core test requires an explicit TMT_HOME or TMT_GO_HOME")
@@ -330,6 +340,16 @@ func PinProcessRoots(input []string) error {
 
 // RunGuarded supplies private Core, provider, and tmux roots before any test runs.
 func RunGuarded(m *testing.M, reexec bool) int {
+	// In-process launches inherit this process PATH, so it gets the provider
+	// blocker too.
+	guardedPath, err := providerblock.Guard(os.Getenv("PATH"))
+	if err == nil {
+		err = os.Setenv("PATH", guardedPath)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
 	finish, err := tmuxtest.BeginGuard()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

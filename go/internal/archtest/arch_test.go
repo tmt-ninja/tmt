@@ -809,3 +809,24 @@ func knownNonCoreSpec(f file, call *ast.CallExpr) bool {
 	}
 	return isGoToolchainPath(path, map[string]string{"path/filepath": "filepath", "runtime": "runtime"})
 }
+
+// Production code must never name a host directory that holds real provider
+// CLIs: tests rely on PATH resolution, which the provider blocker guards, and
+// an absolute provider path would bypass it.
+func TestNoHardCodedProviderPaths(t *testing.T) {
+	forbidden := []string{"/.local/bin", "/opt/homebrew", "/usr/local/bin", "/.npm-global", "/.bun/bin", "/.cargo/bin"}
+	for _, f := range load(t) {
+		if f.test || !(under(f.pkg, "internal") || under(f.pkg, "cmd")) {
+			continue
+		}
+		source, err := os.ReadFile(f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, needle := range forbidden {
+			if strings.Contains(string(source), needle) {
+				t.Errorf("%s hard-codes %q; resolve provider executables through PATH or the saved preset only", f.path, needle)
+			}
+		}
+	}
+}

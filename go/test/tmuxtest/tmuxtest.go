@@ -7,6 +7,7 @@ package tmuxtest
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/test/providerblock"
 )
 
 // hostTmpDir is TMUX_TMPDIR as the test process started, read at package
@@ -69,7 +71,11 @@ func Start(t *testing.T) *Server {
 	if err := os.WriteFile(config, []byte(paneShellConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s.Run("-f", config, "new-session", "-d", "-s", "t", "-x", "120", "-y", "40")
+	// The server's global PATH is the system tool path with the provider
+	// blocker, never the host PATH (~/.local/bin holds real provider CLIs).
+	safe := mustGuard(SystemPath)
+	s.Run("-f", config, "new-session", "-d", "-s", "t", "-x", "120", "-y", "40", "-e", "PATH="+safe)
+	s.Run("set-environment", "-g", "PATH", safe)
 	t.Cleanup(func() {
 		cmd, err := s.cmd("kill-server")
 		if err != nil {
@@ -109,9 +115,21 @@ func Env() []string {
 			inheritedSeatVariable(kv) {
 			continue
 		}
+		if path, ok := strings.CutPrefix(kv, "PATH="); ok {
+			kv = "PATH=" + mustGuard(path)
+		}
 		env = append(env, kv)
 	}
 	return env
+}
+
+// mustGuard puts the provider blocker ahead of every non-private PATH entry.
+func mustGuard(path string) string {
+	guarded, err := providerblock.Guard(path)
+	if err != nil {
+		panic(fmt.Sprintf("tmuxtest: provider blocker: %v", err))
+	}
+	return guarded
 }
 
 // keptTMTVariables are the TMT_ test controls a private server's children
@@ -161,6 +179,10 @@ func (s *Server) cmd(args ...string) (*exec.Cmd, error) {
 	return c, nil
 }
 
+// SystemPath is the operating-system and tmux tool path a private server
+// starts with (the same directories as clitest.ToolPath).
+const SystemPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
 // paneShellConfig is the private server's only configuration.
 const paneShellConfig = "set -g default-shell /bin/sh\nset -g default-command \"exec /bin/sh\"\n"
 
@@ -170,8 +192,8 @@ const paneShellConfig = "set -g default-shell /bin/sh\nset -g default-command \"
 func withPanePath(env, args []string) []string {
 	path, ok := "", false
 	for i := 0; i+1 < len(args); i++ {
-		if args[i] == "-e" && strings.HasPrefix(args[i+1], "PATH=") {
-			path, ok = args[i+1], true
+		if value, found := strings.CutPrefix(args[i+1], "PATH="); args[i] == "-e" && found {
+			path, ok = "PATH="+mustGuard(value), true
 		}
 	}
 	if !ok {
