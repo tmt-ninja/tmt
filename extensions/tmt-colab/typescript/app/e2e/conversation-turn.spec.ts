@@ -116,8 +116,8 @@ async function styles(message: Locator) {
 async function bubble(turn: Locator, filled: boolean) {
   const body = turn.locator('.conversation-body');
   await expect(body).toHaveCSS('border-top-width', filled ? '1px' : '0px');
-  // The computed shorthand collapses equal corners: 0 2 2 2 reads as three values.
-  await expect(body).toHaveCSS('border-radius', filled ? '0px 2px 2px' : '0px');
+  // The computed shorthand collapses equal corners: a zero corner and three equal corners read as three values.
+  await expect(body).toHaveCSS('border-radius', filled ? '0px 14px 14px' : '0px');
   await expect(body).toHaveCSS('margin-left', filled ? '32px' : '0px');
   const fill = await body.evaluate((node) => getComputedStyle(node).backgroundColor);
   if (filled) expect(fill).not.toBe('rgba(0, 0, 0, 0)');
