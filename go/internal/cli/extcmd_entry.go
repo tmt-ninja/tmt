@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -15,7 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-// NOT PORTED (CLI-43): Missing-product diagnostics and dynamic completion.
+// NOT PORTED (CLI-43): Interactive install offers and dynamic completion.
 func (app application) runAdapterCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (int, bool) {
 	if len(args) == 0 {
 		return 0, false
@@ -26,14 +28,18 @@ func (app application) runAdapterCommand(ctx context.Context, args []string, std
 	if slices.Equal(args, []string{"help", "api"}) {
 		return app.runAPI([]string{"--help"}, stdout, stderr), true
 	}
+	searchPath := os.Getenv("PATH")
 	if name, asJSON := prefixedExtensionCandidate(args); name != "" {
-		path, err := extcmd.Resolve(name, os.Getenv("PATH"))
-		if err == nil && path != "" {
-			failure := bindingFailure("USAGE_ERROR",
-				fmt.Sprintf("Put options after the extension name: %s <name> [options].", flavor.Binary), 1)
-			return publish(stdout, stderr, failure, asJSON), true
+		path, err := extcmd.Resolve(name, searchPath)
+		if err != nil {
+			return 0, false
 		}
-		return 0, false
+		if path == "" {
+			return publishMissingExtension(stdout, stderr, name, args, false, searchPath), true
+		}
+		failure := bindingFailure("USAGE_ERROR",
+			fmt.Sprintf("Put options after the extension name: %s <name> [options].", flavor.Binary), 1)
+		return publish(stdout, stderr, failure, asJSON), true
 	}
 	name, help := externalHelpCandidate(args)
 	tail := args[1:]
@@ -45,18 +51,12 @@ func (app application) runAdapterCommand(ctx context.Context, args []string, std
 			return 0, false
 		}
 	}
-	path, err := extcmd.Resolve(name, os.Getenv("PATH"))
+	if !extcmd.ValidName(name) {
+		return 0, false
+	}
+	path, err := extcmd.Resolve(name, searchPath)
 	if err == nil && path == "" {
-		if !help {
-			return 0, false
-		}
-		_, err := publicPath(args[1:])
-		jsonTail := args[2:]
-		if stop := slices.Index(jsonTail, "--"); stop >= 0 {
-			jsonTail = jsonTail[:stop]
-		}
-		failure := bindingFailure("USAGE_ERROR", err.Error(), 1)
-		return publish(stdout, stderr, failure, slices.Contains(jsonTail, "--json")), true
+		return publishMissingExtension(stdout, stderr, name, args, help, searchPath), true
 	}
 	asJSON := !help && slices.Contains(tail, "--json")
 	if err == nil {
@@ -75,6 +75,99 @@ func (app application) runAdapterCommand(ctx context.Context, args []string, std
 	}
 	failure := &output.Failure{Code: "EXTENSION_EXEC_FAILED", Message: err.Error(), Status: 1}
 	return publish(stdout, stderr, failure, asJSON), true
+}
+
+// The unresolved tail uses Core option arities, unlike the opaque installed tail.
+func publishMissingExtension(stdout, stderr io.Writer, name string, args []string, help bool, searchPath string) int {
+	scan, _ := scanArguments(args)
+	for _, product := range officialExtensions {
+		if product.name == name {
+			failure := bindingFailure("EXTENSION_NOT_INSTALLED",
+				fmt.Sprintf("%s %s needs the official extension %q, which is not installed.", flavor.Binary, name, name), 3)
+			failure.Suggestion = fmt.Sprintf("%s extension install %s --yes", flavor.Binary, name)
+			return publish(stdout, stderr, failure, scan.json)
+		}
+	}
+	message := ""
+	if help {
+		_, err := publicPath(args[1:])
+		message = err.Error()
+	} else {
+		message = missingExtensionUsage(name)
+	}
+	if name == "squad" || name == "sq" {
+		message += fmt.Sprintf("\nrenamed to %s ops %s\n", flavor.Binary, name)
+	}
+	if !help {
+		discovered, err := extcmd.Discover(searchPath)
+		if err != nil {
+			return publish(stdout, stderr, bindingFailure("USAGE_ERROR", err.Error(), 1), scan.json)
+		}
+		var names []string
+		for _, candidate := range slices.Sorted(maps.Keys(discovered)) {
+			if extcmd.ValidName(candidate) && grammar.child(candidate) == nil && candidate != "api" {
+				names = append(names, candidate)
+			}
+		}
+		if matches := similarSubcommands(name, names); len(matches) > 0 {
+			message += "\nSimilar command: " + strings.Join(matches, ", ") + "\n"
+		}
+	}
+	return publish(stdout, stderr, bindingFailure("USAGE_ERROR", message, 1), scan.json)
+}
+
+func missingExtensionUsage(name string) string {
+	// The embedded native help lists visible Core commands in Clap's declaration
+	// order, which is also its tie order for equally similar candidates.
+	page := helpStyleCodes.Replace(helpPages[""])
+	_, rows, _ := strings.Cut(page, "\nCommands:\n")
+	rows, _, _ = strings.Cut(rows, "\n\n")
+	var names []string
+	for line := range strings.SplitSeq(rows, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		names = append(names, fields[0])
+		if child := grammar.child(fields[0]); child != nil {
+			names = append(names, child.aliases...)
+			if child.visibleAlias != "" {
+				names = append(names, child.visibleAlias)
+			}
+		}
+	}
+	matches := similarSubcommands(name, names)
+	message := fmt.Sprintf("error: unrecognized subcommand '%s'\n", name)
+	switch len(matches) {
+	case 0:
+	case 1:
+		message += "\n  tip: a similar subcommand exists: '" + matches[0] + "'\n"
+	default:
+		message += "\n  tip: some similar subcommands exist: '" + strings.Join(matches, "', '") + "'\n"
+	}
+	return message + "\nUsage: " + flavor.Binary + " [OPTIONS] [COMMAND]\n"
+}
+
+// Clap retains every candidate above its Jaro threshold, in ascending score
+// order, retaining input order on a tie.
+func similarSubcommands(name string, names []string) []string {
+	type match struct {
+		name  string
+		score float64
+	}
+	var matches []match
+	text := []rune(name)
+	for _, candidate := range names {
+		if score := jaroSimilarity(text, []rune(candidate)); score > 0.7 {
+			matches = append(matches, match{candidate, score})
+		}
+	}
+	slices.SortStableFunc(matches, func(a, b match) int { return cmp.Compare(a.score, b.score) })
+	ordered := make([]string, 0, len(matches))
+	for _, candidate := range matches {
+		ordered = append(ordered, candidate.name)
+	}
+	return ordered
 }
 
 // prefixedExtensionCandidate uses the root scanner's option boundaries so

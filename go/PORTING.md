@@ -1513,9 +1513,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Root help inventories the same PATH selections, grouping names by resolved
   file with the longest alias first and listing reserved collisions without
   executing them. The private paired fixture pins the complete section.
-  Handoff. Port missing-product diagnostics and dynamic completion using
-  the same verified executable selection. Managed receipt guidance remains
-  in CLI-40.
+  Missing executables report native Core usage, installed-name suggestions,
+  retired squad names, or the explicit official install hint. The
+  `TestAdapterCommandEntry` private PATH oracle pins both streams and statuses,
+  including JSON after a missing command and option-value boundaries.
+  Handoff. Port dynamic completion through the existing bounded adapter.
+  Interactive missing-product install offers need the consented installer
+  (CLI-41). Managed receipt guidance remains in CLI-40.
 - [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper
   preserves the pane process across the return to a login shell and writes
   the opened-intent marker on the pane it creates. Closing still requires

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func TestAdapterCommandEntry(t *testing.T) {
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"fixture", "identity", "list", "api"} {
+	for _, name := range []string{"fixture", "identity", "list", "api", "queryone", "querytwo"} {
 		body := "#!/bin/sh\nprintf '%s\\n' \"$TMT_HOME\" \"$TMT_GO_COMPANION_ROOT\" \"$TMT_EXECUTABLE\" \"$@\"\nexit 23\n"
 		if err := os.WriteFile(filepath.Join(bin, "tmt-"+name), []byte(body), 0700); err != nil {
 			t.Fatal(err)
@@ -104,6 +105,64 @@ func TestAdapterCommandEntry(t *testing.T) {
 			t.Fatalf("native prefix refusal = %s %s (%v)", data, &diagnostic, err)
 		}
 	}
+	missing := func(name, tip, tail string) string {
+		message := "error: unrecognized subcommand '" + name + "'\n"
+		if tip != "" {
+			message += "\n  tip: " + tip + "\n"
+		}
+		return message + "\nUsage: " + flavor.Binary + " [OPTIONS] [COMMAND]\n" + tail
+	}
+	usageJSON := func(message string) string {
+		return `{"error":{"code":"USAGE_ERROR","message":` + strconv.Quote(message) + "}}\n"
+	}
+	fixtureMissing := missing("fixtur", "a similar subcommand exists: 'x'", "\nSimilar command: fixture\n")
+	officialMessage := flavor.Binary + ` ops needs the official extension "ops", which is not installed.`
+	officialHint := flavor.Binary + " extension install ops --yes"
+	officialJSON := `{"error":{"code":"EXTENSION_NOT_INSTALLED","message":` + strconv.Quote(officialMessage) +
+		`,"suggestion":` + strconv.Quote(officialHint) + "}}\n"
+	for _, tc := range []struct {
+		args           []string
+		status         int
+		stdout, stderr string
+	}{
+		{[]string{"--json", "fixtur"}, 1, usageJSON(fixtureMissing), ""},
+		{[]string{"fixtur", "--json"}, 1, usageJSON(fixtureMissing), ""},
+		{[]string{"fixtur", "--config", "--json"}, 1, "", fixtureMissing},
+		{[]string{"fixtur", "--", "--json"}, 1, "", fixtureMissing},
+		{[]string{"fixtur", "--help"}, 1, "", fixtureMissing},
+		{[]string{"--json", "no-installed-extension", "--dry-run"}, 1,
+			usageJSON(missing("no-installed-extension", "some similar subcommands exist: 'install', 'uninstall'", "")), ""},
+		{[]string{"--config", "fixture", "--json", "missing-command"}, 1, usageJSON(missing("missing-command", "", "")), ""},
+		{[]string{"--json", "query"}, 1, usageJSON(missing("query", "", "\nSimilar command: queryone, querytwo\n")), ""},
+		{[]string{"--json", "identityx"}, 1, usageJSON(missing("identityx", "some similar subcommands exist: 'init', 'identity'", "")), ""},
+		{[]string{"--json", "squad"}, 1, usageJSON(missing("squad", "", "\nrenamed to "+flavor.Binary+" ops squad\n")), ""},
+		{[]string{"--json", "sq"}, 1, usageJSON(missing("sq", "", "\nrenamed to "+flavor.Binary+" ops sq\n")), ""},
+		{[]string{"help", "fixtur", "child", "--json"}, 1,
+			usageJSON("Unknown command 'fixtur' after " + flavor.Binary + ".\nRun " + flavor.Binary + " help to see its commands."), ""},
+		{[]string{"ops", "--json"}, 3, officialJSON, ""},
+		{[]string{"--json", "ops"}, 3, officialJSON, ""},
+		{[]string{"help", "ops", "--json"}, 3, officialJSON, ""},
+		{[]string{"ops"}, 3, "", "error: " + strings.TrimSuffix(officialMessage, ".") + "\nhint: " + officialHint + "\n"},
+	} {
+		out, stderr, code := call("", tc.args...)
+		if code != tc.status || string(out) != tc.stdout || stderr != tc.stderr {
+			t.Errorf("missing extension %q = %d %q %q; want %d %q %q", tc.args, code, out, stderr, tc.status, tc.stdout, tc.stderr)
+		}
+		if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+			cmd := exec.CommandContext(t.Context(), native, tc.args...)
+			cmd.Dir = root
+			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+root, "TMT_HOME="+goHome,
+				"XDG_CONFIG_HOME="+filepath.Join(root, "config"), "PATH="+bin)
+			var diagnostic bytes.Buffer
+			cmd.Stderr = &diagnostic
+			data, err := clitest.Output(cmd)
+			if status, ok := err.(*exec.ExitError); !ok || status.ExitCode() != tc.status ||
+				string(data) != tc.stdout || diagnostic.String() != tc.stderr {
+				t.Errorf("native missing extension %q = %q %q (%v)", tc.args, data, diagnostic.String(), err)
+			}
+		}
+	}
+
 	for _, tc := range []struct{ name, usage string }{{"identity", "identity"}, {"list", "ls"}} {
 		out, stderr, code := call("", tc.name, "--help")
 		if code != 0 || !bytes.Contains(out, []byte(flavor.Binary+" "+tc.usage)) || stderr != "" {
