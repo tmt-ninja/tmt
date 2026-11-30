@@ -61,6 +61,29 @@ func TestPublishBindingKeepsNativeMetadataOnPrivateServer(t *testing.T) {
 	identity := core.Identity{ID: "identity", Name: "member", CanonicalName: "member"}
 	binding := core.Binding{ID: "binding", IdentityID: identity.ID, Server: got.Server,
 		PaneID: pane.PaneID, PanePID: observed.PID, PaneIncarnation: observed.Incarnation}
+	legacy := `{"version":1,"globalIdentity":{"name":"Legacy","canonicalName":"legacy"},"legacyBreadcrumb":"yes"}`
+	server.Run("set-option", "-p", "-t", pane.PaneID, AgentOption, legacy)
+	if got, err := client.LegacyBindingMarker(t.Context(), pane); err != nil || got != legacy {
+		t.Fatalf("legacy option = %q (%v)", got, err)
+	}
+	if published, err := client.PublishBinding(t.Context(), binding, identity); err != nil || published {
+		t.Fatalf("ordinary publication acquired legacy metadata: %t (%v)", published, err)
+	}
+	changedLegacy := strings.Replace(legacy, "yes", "changed", 1)
+	server.Run("set-option", "-p", "-t", pane.PaneID, AgentOption, changedLegacy)
+	if published, err := client.PublishBindingReplacingLegacy(t.Context(), binding, identity, legacy); err != nil || published {
+		t.Fatalf("publication acquired changed legacy metadata: %t (%v)", published, err)
+	}
+	if got := strings.TrimSuffix(server.Run("show-options", "-p", "-t", pane.PaneID, "-v", AgentOption), "\n"); got != changedLegacy {
+		t.Fatalf("refused publication changed raw option: %q", got)
+	}
+	if published, err := client.PublishBindingReplacingLegacy(t.Context(), binding, identity, changedLegacy); err != nil || !published {
+		t.Fatalf("explicit legacy publication = %t (%v)", published, err)
+	}
+	if got := server.Run("show-options", "-p", "-t", pane.PaneID, "-v", AgentOption); !strings.Contains(got, `"legacyBreadcrumb":"changed"`) {
+		t.Fatalf("publication dropped unrelated pane metadata: %q", got)
+	}
+	server.Run("set-option", "-u", "-p", "-t", pane.PaneID, AgentOption)
 	for range 2 {
 		if published, err := client.PublishBinding(t.Context(), binding, identity); err != nil || !published {
 			t.Fatalf("PublishBinding = %v, %v", published, err)

@@ -80,9 +80,48 @@ func (c Client) ensureServerID(ctx context.Context, socket string, frozen *PaneS
 // PublishBinding updates the exact pane's existing Go metadata or installs a
 // new Go marker. A changed endpoint or foreign Go marker returns false.
 func (c Client) PublishBinding(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
+	return c.publishBinding(ctx, binding, identity, priorBindingMetadata{})
+}
+
+// LegacyBindingMarker reads the exact pre-UUID option. Its value is never
+// routing authority.
+func (c Client) LegacyBindingMarker(ctx context.Context, pane ports.PaneRef) (string, error) {
+	if !validPane(pane.PaneID) {
+		return "", errDiscovery
+	}
+	raw, err := c.readPaneMetadata(ctx, pane)
+	if err != nil || len(raw) > 8192 || !isLegacyBindingMarker(uniqueObject([]byte(raw))) {
+		return "", err
+	}
+	return raw, nil
+}
+
+// PublishBindingReplacingLegacy compares the exact legacy bytes inside tmux.
+func (c Client) PublishBindingReplacingLegacy(ctx context.Context, binding core.Binding, identity core.Identity, expected string) (bool, error) {
+	if expected == "" || len(expected) > 8192 {
+		return false, nil
+	}
+	return c.publishBinding(ctx, binding, identity, priorBindingMetadata{legacy: expected})
+}
+
+// PublishBindingReplacingOrphan replaces only the observed marker. The
+// binding coordinator checks durable ownership before granting this path.
+func (c Client) PublishBindingReplacingOrphan(ctx context.Context, binding core.Binding, identity core.Identity, expected core.BindingMarker) (bool, error) {
+	if expected.BindingID == "" || expected.ServerID != binding.Server.ID || expected.PanePID == 0 {
+		return false, nil
+	}
+	return c.publishBinding(ctx, binding, identity, priorBindingMetadata{marker: &expected})
+}
+
+type priorBindingMetadata struct {
+	legacy string
+	marker *core.BindingMarker
+}
+
+func (c Client) publishBinding(ctx context.Context, binding core.Binding, identity core.Identity, prior priorBindingMetadata) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	document, raw, err := c.bindingDocument(ctx, binding, identity)
+	document, raw, err := c.bindingDocumentForPublication(ctx, binding, identity, prior)
 	if err != nil || document == nil {
 		return false, err
 	}
@@ -115,6 +154,10 @@ func (c Client) ClearBinding(ctx context.Context, binding core.Binding, identity
 }
 
 func (c Client) bindingDocument(ctx context.Context, binding core.Binding, identity core.Identity) (map[string]json.RawMessage, string, error) {
+	return c.bindingDocumentForPublication(ctx, binding, identity, priorBindingMetadata{})
+}
+
+func (c Client) bindingDocumentForPublication(ctx context.Context, binding core.Binding, identity core.Identity, prior priorBindingMetadata) (map[string]json.RawMessage, string, error) {
 	name, err := core.ValidateExistingName(string(identity.Name))
 	if err != nil || binding.ID == "" || identity.ID == "" || binding.IdentityID != identity.ID ||
 		name.CanonicalName() != identity.CanonicalName || binding.PaneIncarnation == nil {
@@ -133,18 +176,33 @@ func (c Client) bindingDocument(ctx context.Context, binding core.Binding, ident
 		return nil, "", nil
 	}
 
-	raw, err := c.run(ctx, pane.Server, bindingOptionLimit, nil,
-		"show-options", "-q", "-p", "-t", pane.PaneID, "-v", AgentOption)
+	raw, err := c.readPaneMetadata(ctx, pane)
 	if err != nil {
 		return nil, "", err
 	}
-	raw = strings.TrimSuffix(raw, "\n")
+	if prior.legacy != "" {
+		if raw != prior.legacy {
+			return nil, "", nil
+		}
+		document := uniqueObject([]byte(raw))
+		if !isLegacyBindingMarker(document) {
+			return nil, "", nil
+		}
+		return document, raw, nil
+	}
 	document := map[string]json.RawMessage{"version": json.RawMessage("1")}
 	if raw != "" {
 		document = uniqueObject([]byte(raw))
 		var version uint64
 		if json.Unmarshal(document["version"], &version) != nil || version != 1 {
 			return nil, "", errors.New("invalid existing Go pane metadata")
+		}
+		if prior.marker != nil {
+			previous := bindingMarker(raw)
+			if previous == nil || *previous != *prior.marker {
+				return nil, "", nil
+			}
+			return document, raw, nil
 		}
 		if value := document["globalIdentity"]; len(value) != 0 && string(value) != "null" {
 			previous := bindingMarker(raw)
@@ -154,7 +212,34 @@ func (c Client) bindingDocument(ctx context.Context, binding core.Binding, ident
 			}
 		}
 	}
+	if prior.marker != nil {
+		return nil, "", nil
+	}
 	return document, raw, nil
+}
+
+func (c Client) readPaneMetadata(ctx context.Context, pane ports.PaneRef) (string, error) {
+	raw, err := c.run(ctx, pane.Server, bindingOptionLimit, nil,
+		"show-options", "-q", "-p", "-t", pane.PaneID, "-v", AgentOption)
+	return strings.TrimSuffix(raw, "\n"), err
+}
+
+func isLegacyBindingMarker(document map[string]json.RawMessage) bool {
+	var version uint64
+	if json.Unmarshal(document["version"], &version) != nil || version != 1 {
+		return false
+	}
+	marker := uniqueObject(document["globalIdentity"])
+	if _, modern := marker["bindingId"]; modern {
+		return false
+	}
+	for _, key := range []string{"name", "canonicalName"} {
+		var value string
+		if json.Unmarshal(marker[key], &value) != nil || value == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func (c Client) writeBindingDocument(ctx context.Context, binding core.Binding, raw string, document map[string]json.RawMessage) (bool, error) {

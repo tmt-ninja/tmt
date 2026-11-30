@@ -26,6 +26,8 @@ type IdentityRepo interface {
 type BindingRepo interface {
 	FindByIdentity(core.IdentityID) (*core.Binding, error)
 	FindByEndpoint(core.EndpointKey) (*core.Binding, error)
+	// BindingExists includes durable owners and targets of pending reservations.
+	BindingExists(core.BindingID) (bool, error)
 	List() ([]core.Binding, error)
 
 	// ReadResume captures saved coordinates for the exact active UUID.

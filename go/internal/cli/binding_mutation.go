@@ -26,16 +26,23 @@ import (
 const bindingLeaseMs = 10_000
 
 type bindingSelection struct {
-	name        core.ValidatedName
-	id          core.IdentityID
-	save        bool
-	autoNamed   bool
-	renameAuto  bool
-	resume      *core.ResumeSnapshot
-	freshResume *core.ResumeSnapshot
-	resumePlan  core.ResumePlan
-	frozen      *tmux.PaneSnapshot
-	guardedName bool
+	name           core.ValidatedName
+	id             core.IdentityID
+	save           bool
+	autoNamed      bool
+	renameAuto     bool
+	resume         *core.ResumeSnapshot
+	freshResume    *core.ResumeSnapshot
+	resumePlan     core.ResumePlan
+	frozen         *tmux.PaneSnapshot
+	guardedName    bool
+	explicitLegacy bool
+	orphan         *orphanBindingRecovery
+}
+
+type orphanBindingRecovery struct {
+	marker core.BindingMarker
+	stale  *core.BindingReservation
 }
 
 func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Report {
@@ -71,6 +78,10 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		return bindingRejected(err)
 	}
 	selection.name = name
+	// Only ordinary, user-directed add and name can claim legacy metadata.
+	// Guarded add is dispatched before bindCommand. Run, resume, restore and
+	// marked use the default refusal below.
+	selection.explicitLegacy = inv.path[0] == "add" && !inv.has("expect") || inv.path[0] == "name"
 	entry, failure := b.bind(ctx, ref, caller, selection)
 	if failure != nil {
 		return failure
@@ -132,20 +143,42 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if selected.frozen != nil && !b.stillFrozen(ctx, *selected.frozen, probe.Server, pane) {
 		return bindingEntry{}, bindingUnverified()
 	}
+	var legacy string
+	if pane.Marker == nil {
+		legacy, err = b.host.LegacyBindingMarker(ctx, ref)
+		if err != nil || legacy != "" && !selected.explicitLegacy {
+			return bindingEntry{}, bindingUnverified()
+		}
+	}
 	key := core.EndpointKey{Host: "tmux", ServerID: probe.Server.ID, PaneID: ref.PaneID}
 	var existing bindingEntry
 	var occupant bindingEntry
+	var markerOwned bool
+	var publishedReservation *core.BindingReservation
 	err = b.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		existing, err = readBindingSelection(tx, selected)
 		if err != nil {
 			return err
 		}
-		occupant.binding, err = tx.Bindings().FindByEndpoint(key)
-		if err != nil || occupant.binding == nil {
+		bindings := tx.Bindings()
+		occupant.binding, err = bindings.FindByEndpoint(key)
+		if err != nil {
 			return err
 		}
-		occupant.identity, err = tx.Identities().FindByID(occupant.binding.IdentityID)
+		if occupant.binding != nil {
+			occupant.identity, err = tx.Identities().FindByID(occupant.binding.IdentityID)
+			return err
+		}
+		if pane.Marker != nil {
+			markerOwned, err = bindings.BindingExists(pane.Marker.BindingID)
+			if err != nil {
+				return err
+			}
+			if markerOwned {
+				publishedReservation, err = bindings.FindReservationByEndpoint(key)
+			}
+		}
 		return err
 	})
 	if err != nil {
@@ -175,8 +208,24 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		return bindingEntry{}, bindingUnverified()
 	}
 	if pane.Marker != nil {
-		// NOT PORTED (CLI-09): Reclaiming orphaned and legacy pane metadata.
-		return bindingEntry{}, bindingUnverified()
+		marker := *pane.Marker
+		if !validOrphanMarker(marker, probe.Server) {
+			return bindingEntry{}, bindingUnverified()
+		}
+		selected.orphan = &orphanBindingRecovery{marker: marker}
+		if markerOwned {
+			// A pending publication can become orphaned only after its
+			// exact publisher is gone or its lease expired.
+			if publishedReservation == nil ||
+				publishedReservation.Target.ID != marker.BindingID ||
+				publishedReservation.Target.IdentityID != marker.IdentityID ||
+				publishedReservation.Target.Server != probe.Server ||
+				publishedReservation.Target.PanePID != marker.PanePID ||
+				!b.stalePublisher(ctx, *publishedReservation) {
+				return bindingEntry{}, bindingUnverified()
+			}
+			selected.orphan.stale = publishedReservation
+		}
 	}
 	if existing.binding != nil {
 		switch state, _ := core.EvaluateBinding(*existing.identity, existing.binding, b.recordedProbe(ctx, *existing.binding)); state {
@@ -198,7 +247,67 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	if failure != nil {
 		return bindingEntry{}, failure
 	}
-	return b.publishBinding(ctx, *identity, reservation, existing.binding, selected)
+	endpoint := b.tmuxPublication()
+	switch {
+	case legacy != "":
+		endpoint.publish = func(ctx context.Context, target core.Binding, identity core.Identity) (bool, error) {
+			return b.host.PublishBindingReplacingLegacy(ctx, target, identity, legacy)
+		}
+	case selected.orphan != nil:
+		endpoint.publish = func(ctx context.Context, target core.Binding, identity core.Identity) (bool, error) {
+			return b.host.PublishBindingReplacingOrphan(ctx, target, identity, selected.orphan.marker)
+		}
+	}
+	return b.publishReservedBinding(ctx, *identity, reservation, existing.binding, selected, endpoint)
+}
+
+func validOrphanMarker(marker core.BindingMarker, server core.ServerEvidence) bool {
+	canonical := func(id string) bool {
+		return core.ValidUUID(id) && id != "00000000-0000-0000-0000-000000000000"
+	}
+	return marker.ServerID == server.ID &&
+		canonical(string(marker.BindingID)) && canonical(string(marker.IdentityID))
+}
+
+func (b bindingCLI) stalePublisher(ctx context.Context, reservation core.BindingReservation) bool {
+	if b.now() >= reservation.ExpiresAtMs {
+		return true
+	}
+	owner := reservation.Publisher
+	if owner.PID == 0 || owner.PID > math.MaxInt32 {
+		return false
+	}
+	expected := runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}
+	observed, err := b.process(ctx, expected.PID)
+	return err == nil && expected.Valid() &&
+		(observed.State == runtime.UnreapedZombie || observed.Match(expected) == runtime.Gone)
+}
+
+func (recovery orphanBindingRecovery) recheck(bindings ports.BindingRepo, key core.EndpointKey) error {
+	if recovery.stale != nil {
+		current, err := bindings.FindReservationByEndpoint(key)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(current, recovery.stale) {
+			return bindingUnverified()
+		}
+		cleared, err := bindings.ReleaseReservation(*current)
+		if err != nil {
+			return err
+		}
+		if !cleared {
+			return bindingUnverified()
+		}
+	}
+	owned, err := bindings.BindingExists(recovery.marker.BindingID)
+	if err != nil {
+		return err
+	}
+	if owned {
+		return bindingUnverified()
+	}
+	return nil
 }
 
 func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelection, existing bindingEntry,
@@ -222,8 +331,16 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 	if existing.binding != nil {
 		reservation.OldBindingID = &existing.binding.ID
 	}
+	if selected.orphan != nil {
+		reservation.ExpectedBindingID = &selected.orphan.marker.BindingID
+	}
 	var identity *core.Identity
 	err = b.store.Write(ctx, func(tx ports.StoreTx) error {
+		if selected.orphan != nil {
+			if err := selected.orphan.recheck(tx.Bindings(), key); err != nil {
+				return err
+			}
+		}
 		if err := verifyBindingLaunchSelection(tx, selected); err != nil {
 			return err
 		}
@@ -346,10 +463,6 @@ func (b bindingCLI) tmuxPublication() bindingPublication {
 	return bindingPublication{b.host.PublishBinding, func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
 		return b.host.ProbeBinding(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
 	}, b.clearMarker}
-}
-
-func (b bindingCLI) publishBinding(ctx context.Context, identity core.Identity, reservation core.BindingReservation, old *core.Binding, selected bindingSelection) (bindingEntry, *output.Failure) {
-	return b.publishReservedBinding(ctx, identity, reservation, old, selected, b.tmuxPublication())
 }
 
 func (b bindingCLI) publishReservedBinding(ctx context.Context, identity core.Identity, reservation core.BindingReservation, old *core.Binding, selected bindingSelection, endpoint bindingPublication) (bindingEntry, *output.Failure) {

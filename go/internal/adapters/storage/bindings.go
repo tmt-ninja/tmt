@@ -68,6 +68,13 @@ func (r bindingRows) FindByEndpoint(key core.EndpointKey) (*core.Binding, error)
 		" AND b.transport = ? AND b.server_id = ? AND b.pane_id = ?", key.Host, key.ServerID, key.PaneID)))
 }
 
+func (r bindingRows) BindingExists(id core.BindingID) (bool, error) {
+	var exists bool
+	err := r.one(`SELECT EXISTS(SELECT 1 FROM bindings WHERE id=?) OR
+		EXISTS(SELECT 1 FROM binding_reservations WHERE target_binding_id=?)`, id, id).Scan(&exists)
+	return exists, err
+}
+
 func (r bindingRows) List() ([]core.Binding, error) {
 	rows, err := r.query("SELECT " + bindingColumns + activeBindings + " ORDER BY i.canonical_name COLLATE BINARY")
 	if err != nil {

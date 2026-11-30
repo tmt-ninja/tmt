@@ -194,6 +194,139 @@ func TestBindingCommandsUseOnlyGoMetadataOnPrivateTmux(t *testing.T) {
 	}
 }
 
+// Native binding/operations.rs admits an explicit legacy claim and recovers a
+// pending marker only after the publisher incarnation is gone.
+func TestExplicitBindingRecoversLegacyAndOrphanMetadata(t *testing.T) {
+	ctx := t.Context()
+	server := tmuxtest.Start(t)
+	pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+	serverPID := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+	ref := ports.PaneRef{Server: server.Socket, PaneID: pane}
+	store := bindingCommandStore(t)
+	cli := newBindingCLI(store, func(key string) (string, bool) {
+		value, ok := map[string]string{"TMUX": server.Socket + "," + serverPID + ",0", "TMUX_PANE": pane}[key]
+		return value, ok
+	})
+	command := func(args ...string) output.Report {
+		t.Helper()
+		inv, failure := parse(args)
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		return cli.run(ctx, inv)
+	}
+	option := func() string {
+		return strings.TrimSuffix(server.Run("show-options", "-p", "-t", pane, "-v", tmux.AgentOption), "\n")
+	}
+
+	const legacy = `{"version":1,"globalIdentity":{"name":"Legacy","canonicalName":"legacy"},"breadcrumb":"keep"}`
+	server.Run("set-option", "-p", "-t", pane, tmux.AgentOption, legacy)
+	name, err := core.ValidateName("Recovered")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, failure := cli.bind(ctx, ref, callerClaim{}, bindingSelection{name: name}); failure == nil || option() != legacy {
+		t.Fatalf("runtime claim acquired legacy option: %v, %q", failure, option())
+	}
+	if report := command("name", "Recovered", "--save"); report.ExitStatus() != 0 || !strings.Contains(option(), `"breadcrumb":"keep"`) {
+		t.Fatalf("explicit legacy claim = %+v, %q", report.JSON(), option())
+	}
+	claim, failure := cli.callerClaim(ctx)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if report := cli.unbind(ctx, claim); report.ExitStatus() != 0 {
+		t.Fatalf("unbind = %+v", report.JSON())
+	}
+	probe, err := cli.host.ProbeBinding(ctx, ref)
+	seen := bindingPane(probe, ref)
+	if err != nil || seen == nil || seen.Marker != nil {
+		t.Fatalf("unbound probe = %+v (%v)", probe, err)
+	}
+
+	owner, err := cli.process(ctx, os.Getpid())
+	if err != nil || owner.State != runtime.Alive || !owner.Incarnation.Valid() {
+		t.Fatalf("publisher proof = %+v (%v)", owner, err)
+	}
+	oldPublisher := runtime.Incarnation{PID: 4_000_000, Start: owner.Incarnation.Start}
+	observe := cli.process
+	publisherState := runtime.Alive
+	cli.process = func(ctx context.Context, pid int) (runtime.Observation, error) {
+		if pid == oldPublisher.PID {
+			return runtime.Observation{State: publisherState, Incarnation: oldPublisher}, nil
+		}
+		return observe(ctx, pid)
+	}
+	now := cli.now()
+	cli.now = func() uint64 { return now }
+	reserved := core.BindingReservation{
+		Target:      core.Binding{ID: core.BindingID(talkUUID()), Server: probe.Server, PaneID: pane, PanePID: seen.PID, PaneIncarnation: seen.Incarnation},
+		Publisher:   core.ProcessIncarnation{PID: uint64(oldPublisher.PID), StartIdentity: oldPublisher.Start},
+		CreatedAtMs: now, ExpiresAtMs: now + bindingLeaseMs,
+	}
+	var identity *core.Identity
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		var err error
+		identity, err = tx.Identities().FindByCanonicalName("recovered")
+		if err != nil || identity == nil {
+			t.Fatalf("retained identity = %+v (%v)", identity, err)
+		}
+		reserved.Target.IdentityID = identity.ID
+		created, err := tx.Bindings().Reserve(reserved, nil)
+		if err != nil || !created {
+			t.Fatalf("pending publication reserve = %t (%v)", created, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if published, err := cli.host.PublishBinding(ctx, reserved.Target, *identity); err != nil || !published {
+		t.Fatalf("pending publication = %t (%v)", published, err)
+	}
+	raw := option()
+	for _, state := range []runtime.State{runtime.Alive, runtime.Unknown} {
+		publisherState = state
+		if report := command("name", "Recovered"); report.ExitStatus() == 0 || option() != raw {
+			t.Fatalf("publisher state %v changed the marker: %+v, %q", state, report.JSON(), option())
+		}
+	}
+	publisherState = runtime.Gone
+	report := command("name", "Recovered")
+	if report.ExitStatus() != 0 || bindingTestJSON(t, report)["id"] != string(identity.ID) ||
+		option() == raw || !strings.Contains(option(), `"breadcrumb":"keep"`) {
+		t.Fatalf("orphan recovery = %+v, %q", report.JSON(), option())
+	}
+	replacement := option()
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		bindings := tx.Bindings()
+		if exists, err := bindings.BindingExists(reserved.Target.ID); err != nil || exists {
+			t.Fatalf("old publication remains: %t (%v)", exists, err)
+		}
+		current, err := bindings.FindByEndpoint(reserved.Target.EndpointKey())
+		if err != nil || current == nil || current.IdentityID != identity.ID || !strings.Contains(replacement, string(current.ID)) {
+			t.Fatalf("active replacement = %+v (%v)", current, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A durable owner is absent, so an inherited pane PID in the old
+	// metadata does not stop replacing that exact orphan, as in native.
+	if report := cli.unbind(ctx, claim); report.ExitStatus() != 0 {
+		t.Fatalf("unbind replacement = %+v", report.JSON())
+	}
+	stalePID := strings.Replace(raw, fmt.Sprintf(`"panePid":%d`, reserved.Target.PanePID), `"panePid":1`, 1)
+	if stalePID == raw {
+		t.Fatalf("fixture did not replace the orphan PID: %q", raw)
+	}
+	server.Run("set-option", "-p", "-t", pane, tmux.AgentOption, stalePID)
+	report = command("name", "Recovered")
+	if report.ExitStatus() != 0 || bindingTestJSON(t, report)["id"] != string(identity.ID) || option() == stalePID {
+		t.Fatalf("recovery with stale marker PID = %+v, %q", report.JSON(), option())
+	}
+}
+
 func bindingCommandStore(t *testing.T) *storage.Storage {
 	t.Helper()
 	user := t.TempDir()
