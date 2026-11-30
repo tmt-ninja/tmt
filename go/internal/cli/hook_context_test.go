@@ -67,7 +67,7 @@ func claudeStartupOutput(t *testing.T, ctx context.Context, executable, rootKey,
 		t.Fatal(err)
 	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "claude-context", Dir: world,
-		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `/bin/stty -echo && "$1" run --save Worker "$2"; IFS= read -r keep`, "fixture", executable, fake},
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `/bin/stty -echo && "$1" run --save Worker "$2"; printf '%s\n' "$?" > "$3.tmp" && /bin/mv "$3.tmp" "$3"; IFS= read -r keep`, "fixture", executable, fake, filepath.Join(world, "run-exit")},
 			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir,
 				flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath, "CLAUDE_CONFIG_DIR="+config,
 				"TMT_FAKE_CLAUDE="+fixture, "TMT_EXECUTABLE="+executable))}})
@@ -79,6 +79,8 @@ func claudeStartupOutput(t *testing.T, ctx context.Context, executable, rootKey,
 			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
 		}
 	})
+	// Registered after TempDir, so it runs before the private root is removed.
+	t.Cleanup(func() { waitPrivateLaunchSettled(t, filepath.Join(world, "run-exit"), root) })
 	wait := func(ready func() bool) {
 		t.Helper()
 		for !ready() {
@@ -203,8 +205,9 @@ func codexStartOutputs(t *testing.T, ctx context.Context, executable, rootKey, b
 PATH="$1"; export PATH
 /bin/stty -echo || exit
 "$2" run --save Worker "$3"
+printf '%s\n' "$?" > "$4.tmp" && /bin/mv "$4.tmp" "$4"
 IFS= read -r keep
-`, "fixture", bin, executable, fake},
+`, "fixture", bin, executable, fake, filepath.Join(world, "run-exit")},
 			Env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
 				"HOME="+world, "CODEX_HOME="+providerHome, "TMT_GO_CODEX_HOOK_FIXTURE="+world, "TMT_EXECUTABLE="+executable))}})
 	if err != nil {
@@ -215,6 +218,8 @@ IFS= read -r keep
 			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
 		}
 	})
+	// Registered after TempDir, so it runs before the private root is removed.
+	t.Cleanup(func() { waitPrivateLaunchSettled(t, filepath.Join(world, "run-exit"), root) })
 	read := func(stage string) string {
 		t.Helper()
 		for {
@@ -308,6 +313,35 @@ func TestUnboundSessionStartMatchesNative(t *testing.T) {
 			if native[provider] != results["go"][provider] {
 				t.Fatalf("%s unbound\nGo:     %s\nnative: %s", provider, results["go"][provider], native[provider])
 			}
+		}
+	}
+}
+
+// waitPrivateLaunchSettled holds cleanup until the private launcher has
+// exited (its shell wrote the exit status) and every detached hook flusher has
+// finished and removed its log, so no native or Go writer still touches the
+// private root when TempDir removes it.
+func waitPrivateLaunchSettled(t *testing.T, exitFile string, root home.Root) {
+	t.Helper()
+	// The test context is already canceled when cleanup runs.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for {
+		status, err := os.ReadFile(exitFile)
+		logs, globErr := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+		if globErr != nil {
+			t.Fatal(globErr)
+		}
+		if err == nil && strings.TrimSpace(string(status)) != "" && len(logs) == 0 {
+			if strings.TrimSpace(string(status)) != "0" {
+				t.Errorf("private launcher exited %q", status)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("private launcher or hook flusher still running at cleanup (status %q, logs %v): %v", status, logs, ctx.Err())
+		case <-time.After(25 * time.Millisecond):
 		}
 	}
 }
