@@ -309,32 +309,74 @@ where
 
 /// Bounded-parallel archive and manifest pre-download sharing one HTTP connection pool across at
 /// most [`MAX_PARALLEL_ACQUISITION`] workers. Each product gets its own rate-limit retry state and
-/// per-product 60 s deadline started when its worker begins it. Verification and activation remain
-/// ordered per product.
+/// per-product 60 s deadline started when its worker begins it. Output order matches `requests`.
 pub fn prefetch_releases(
     requests: &[PrefetchRequest],
     checkpoint: &(impl Fn() -> bool + Sync),
 ) -> Vec<io::Result<PrefetchedRelease>> {
-    if requests.is_empty() {
-        return Vec::new();
-    }
-    let client = crate::release_http::Https::new();
-    prefetch_releases_with(requests, Duration::from_secs(60), checkpoint, &|| {
-        let scoped = client.for_acquisition();
-        move |url, accept, limit, deadline| scoped.get(url, accept, limit, deadline)
-    })
+    let mut results: Vec<_> = (0..requests.len()).map(|_| None).collect();
+    prefetch_releases_each(requests, checkpoint, &|_, _| {}, |index, result| {
+        results[index] = Some(result);
+    });
+    results
+        .into_iter()
+        .map(|slot| {
+            slot.unwrap_or_else(|| Err(io::Error::other("Download worker did not finish.")))
+        })
+        .collect()
 }
 
-pub(crate) fn prefetch_releases_with<F>(
+/// [`prefetch_releases`], handing each finished download to `ready` on the calling thread as
+/// soon as it completes, so the caller verifies and activates one product while others are
+/// still downloading. `progress` receives each request's own download observations, by index,
+/// from the worker that downloads it. `ready` runs once per request, in completion order.
+pub fn prefetch_releases_each(
+    requests: &[PrefetchRequest],
+    checkpoint: &(impl Fn() -> bool + Sync),
+    progress: &(dyn Fn(usize, super::ProgressEvent<'_>) + Sync),
+    ready: impl FnMut(usize, io::Result<PrefetchedRelease>),
+) {
+    if requests.is_empty() {
+        return;
+    }
+    let client = crate::release_http::Https::new();
+    prefetch_releases_each_with(
+        requests,
+        Duration::from_secs(60),
+        checkpoint,
+        progress,
+        &|| {
+            let scoped = client.for_acquisition();
+            move |url: &str,
+                  accept: &str,
+                  limit: usize,
+                  deadline: Instant,
+                  observe: &dyn Fn(u64, Option<u64>)| {
+                scoped.get_observed(url, accept, limit, deadline, observe)
+            }
+        },
+        ready,
+    )
+}
+
+pub(crate) fn prefetch_releases_each_with<F>(
     requests: &[PrefetchRequest],
     per_product_budget: Duration,
     checkpoint: &(impl Fn() -> bool + Sync),
+    progress: &(dyn Fn(usize, super::ProgressEvent<'_>) + Sync),
     make_get: &(impl Fn() -> F + Sync),
-) -> Vec<io::Result<PrefetchedRelease>>
-where
-    F: Fn(&str, &str, usize, Instant) -> io::Result<crate::release_http::Response>,
+    mut ready: impl FnMut(usize, io::Result<PrefetchedRelease>),
+) where
+    F: Fn(
+        &str,
+        &str,
+        usize,
+        Instant,
+        &dyn Fn(u64, Option<u64>),
+    ) -> io::Result<crate::release_http::Response>,
 {
-    let fetch_one = |request: &PrefetchRequest| -> io::Result<PrefetchedRelease> {
+    let fetch_one = |index: usize| -> io::Result<PrefetchedRelease> {
+        let request = &requests[index];
         if checkpoint() {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
@@ -352,14 +394,24 @@ where
             .map_err(|_| io::Error::other(VersionError::InvalidSelection))?;
         let get = make_get();
         let deadline = Instant::now() + per_product_budget;
+        let observe = |event: super::ProgressEvent<'_>| progress(index, event);
         let downloaded = release::download_product_observed(
             request.product,
             request.channel,
             Some(&version),
             &request.target,
             deadline,
-            |url, accept, limit, dl| get(url, accept, limit, dl),
-            &|_| {},
+            |url, accept, limit, dl| {
+                get(url, accept, limit, dl, &|received_bytes, total_bytes| {
+                    if accept == "application/octet-stream" && url.ends_with(".tar.gz") {
+                        observe(super::ProgressEvent::Download {
+                            received_bytes,
+                            total_bytes,
+                        });
+                    }
+                })
+            },
+            &observe,
         )?;
         Ok(PrefetchedRelease {
             product: request.product,
@@ -369,36 +421,45 @@ where
         })
     };
     if requests.len() <= 1 {
-        return requests.iter().map(fetch_one).collect();
+        for index in 0..requests.len() {
+            ready(index, fetch_one(index));
+        }
+        return;
     }
     let next = AtomicUsize::new(0);
-    let results: Mutex<Vec<Option<io::Result<PrefetchedRelease>>>> =
-        Mutex::new((0..requests.len()).map(|_| None).collect());
+    let (sender, receiver) = std::sync::mpsc::channel();
     let workers = MAX_PARALLEL_ACQUISITION.min(requests.len());
     std::thread::scope(|scope| {
         for _ in 0..workers {
-            scope.spawn(|| {
+            let sender = sender.clone();
+            let next = &next;
+            let fetch_one = &fetch_one;
+            scope.spawn(move || {
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(request) = requests.get(index) else {
+                    if index >= requests.len() {
                         break;
-                    };
-                    let outcome = fetch_one(request);
-                    if let Ok(mut guard) = results.lock() {
-                        guard[index] = Some(outcome);
                     }
+                    // The receiver lives until every worker is done.
+                    let _ = sender.send((index, fetch_one(index)));
                 }
             });
         }
+        drop(sender);
+        let mut delivered = vec![false; requests.len()];
+        for (index, result) in receiver {
+            delivered[index] = true;
+            ready(index, result);
+        }
+        for (index, delivered) in delivered.into_iter().enumerate() {
+            if !delivered {
+                ready(
+                    index,
+                    Err(io::Error::other("Download worker did not finish.")),
+                );
+            }
+        }
     });
-    results
-        .into_inner()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .into_iter()
-        .map(|slot| {
-            slot.unwrap_or_else(|| Err(io::Error::other("Download worker did not finish.")))
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -531,6 +592,40 @@ fn install_release_with_purpose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The collected, request-ordered form of [`prefetch_releases_each_with`].
+    fn prefetch_releases_with<F>(
+        requests: &[PrefetchRequest],
+        per_product_budget: Duration,
+        checkpoint: &(impl Fn() -> bool + Sync),
+        make_get: &(impl Fn() -> F + Sync),
+    ) -> Vec<io::Result<PrefetchedRelease>>
+    where
+        F: Fn(&str, &str, usize, Instant) -> io::Result<crate::release_http::Response>,
+    {
+        let mut results: Vec<_> = (0..requests.len()).map(|_| None).collect();
+        prefetch_releases_each_with(
+            requests,
+            per_product_budget,
+            checkpoint,
+            &|_, _| {},
+            &|| {
+                let get = make_get();
+                move |url: &str,
+                      accept: &str,
+                      limit: usize,
+                      deadline: Instant,
+                      _: &dyn Fn(u64, Option<u64>)| {
+                    get(url, accept, limit, deadline)
+                }
+            },
+            |index, result| results[index] = Some(result),
+        );
+        results
+            .into_iter()
+            .map(|slot| slot.expect("every request settles"))
+            .collect()
+    }
     use crate::test_support::TestDirectory;
 
     #[test]
@@ -1089,6 +1184,85 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
         assert!(!prefix.exists());
+    }
+
+    #[test]
+    fn each_download_is_handed_over_on_the_calling_thread_as_soon_as_it_finishes() {
+        let target = "aarch64-apple-darwin";
+        let products = [
+            (Product::Ops, "0.1.0-alpha.2"),
+            (Product::Remote, "0.1.0-alpha.3"),
+        ];
+        let mut routes = std::collections::BTreeMap::new();
+        for (idx, (product, version)) in products.into_iter().enumerate() {
+            let (fixture, manifest, archive, _) =
+                release::product_fixture(product, version, target, 500 + idx as u64);
+            routes.extend(release::indexed_routes(&fixture, &manifest, &archive));
+        }
+        let requests: Vec<PrefetchRequest> = products
+            .iter()
+            .map(|(product, version)| PrefetchRequest {
+                product: *product,
+                channel: Channel::Alpha,
+                version: (*version).into(),
+                target: target.into(),
+            })
+            .collect();
+        // Ops's archive is served only after Remote was handed over: a join of every
+        // download before the first hand-over would time out here.
+        let handed = (Mutex::new(Vec::<Product>::new()), std::sync::Condvar::new());
+        let caller = std::thread::current().id();
+        let bytes = Mutex::new(Vec::new());
+        let mut order = Vec::new();
+        prefetch_releases_each_with(
+            &requests,
+            Duration::from_secs(30),
+            &|| false,
+            &|index, event| {
+                if let super::super::ProgressEvent::Download { received_bytes, .. } = event {
+                    bytes
+                        .lock()
+                        .unwrap()
+                        .push((requests[index].product, received_bytes));
+                }
+            },
+            &|| {
+                |url: &str, _: &str, _: usize, _: Instant, observe: &dyn Fn(u64, Option<u64>)| {
+                    if url.contains("tmt-ops") && url.ends_with(".tar.gz") {
+                        let (list, changed) = &handed;
+                        let (guard, timeout) = changed
+                            .wait_timeout_while(
+                                list.lock().unwrap(),
+                                Duration::from_secs(20),
+                                |list| !list.contains(&Product::Remote),
+                            )
+                            .unwrap();
+                        assert!(!timeout.timed_out(), "Remote was never handed over");
+                        drop(guard);
+                    }
+                    let body = routes
+                        .get(url)
+                        .cloned()
+                        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing"))?;
+                    observe(body.len() as u64, Some(body.len() as u64));
+                    Ok(body.into())
+                }
+            },
+            |index, result| {
+                assert_eq!(std::thread::current().id(), caller);
+                let product = result.unwrap().product();
+                assert_eq!(product, requests[index].product);
+                order.push(product);
+                handed.0.lock().unwrap().push(product);
+                handed.1.notify_all();
+            },
+        );
+        assert_eq!(order, [Product::Remote, Product::Ops]);
+        let bytes = bytes.into_inner().unwrap();
+        // Only archive bytes are reported, each under its own product.
+        assert_eq!(bytes.len(), 2);
+        assert!(bytes.iter().any(|(product, _)| *product == Product::Ops));
+        assert!(bytes.iter().any(|(product, _)| *product == Product::Remote));
     }
 
     #[test]

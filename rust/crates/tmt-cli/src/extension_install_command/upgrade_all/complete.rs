@@ -1,6 +1,7 @@
 //! Versioned whole-upgrade plan. Legacy installed-only callers keep their original protocol.
 use super::super::setup::{self, Installation};
 use super::*;
+use crate::native_progress::child::{Reporter, UpgradeProgress};
 use crate::setup_command::guided::{extensions::choose, upgrade as providers};
 use tmt_cli_style::stream::Stream;
 use tmt_core::native_install::Channel;
@@ -387,20 +388,178 @@ pub(crate) fn apply(
     progress: bool,
     checkpoint: &(impl Fn() -> bool + Sync),
 ) -> Value {
-    apply_with(prefix, plan, progress, checkpoint, setup::apply_at)
+    run(
+        prefix,
+        plan,
+        &Reporter::new(progress),
+        checkpoint,
+        &mut Native,
+        |requests, observe, ready| {
+            native_install::prefetch_releases_each(requests, checkpoint, observe, |i, r| {
+                ready(i, r)
+            })
+        },
+    )
 }
 
-fn apply_with(
+/// The per-item effects of one apply. Tests replace the network, activation and restart.
+trait Steps {
+    type Release;
+    type Restart;
+    /// The download `item` can take ahead of its activation, if any.
+    fn prefetch(&self, prefix: &Path, item: &Item) -> Option<native_install::PrefetchRequest> {
+        item.prefetch(prefix)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn upgrade(
+        &mut self,
+        product: Product,
+        prefix: &Path,
+        previous: &str,
+        selected: &str,
+        release: Option<io::Result<Self::Release>>,
+        observe: native_install::ProgressObserver<'_>,
+        deferred: &mut Option<Self::Restart>,
+    ) -> Result<Value, Failure>;
+    fn install(
+        &mut self,
+        product: Product,
+        prefix: &Path,
+        version: Option<&str>,
+        release: Option<io::Result<Self::Release>>,
+        observe: native_install::ProgressObserver<'_>,
+    ) -> Result<Value, Failure>;
+    fn restart(&mut self, restart: Self::Restart) -> Option<&'static str>;
+}
+
+struct Native;
+
+impl Steps for Native {
+    type Release = native_install::PrefetchedRelease;
+    type Restart = native_install::DeferredRestart;
+    fn upgrade(
+        &mut self,
+        product: Product,
+        prefix: &Path,
+        previous: &str,
+        selected: &str,
+        release: Option<io::Result<Self::Release>>,
+        observe: native_install::ProgressObserver<'_>,
+        deferred: &mut Option<Self::Restart>,
+    ) -> Result<Value, Failure> {
+        let release = release
+            .transpose()
+            .map_err(|error| failure("EXTENSION_UPGRADE_FAILED", error))?;
+        super::super::list_upgrade::upgrade_at_prefetched_observed(
+            product,
+            prefix,
+            None,
+            None,
+            false,
+            Some((previous, selected)),
+            release,
+            observe,
+            Some(deferred),
+        )
+        .map(|outcome| outcome.expect("consented upgrade always reports").0)
+    }
+    fn install(
+        &mut self,
+        product: Product,
+        prefix: &Path,
+        version: Option<&str>,
+        release: Option<io::Result<Self::Release>>,
+        observe: native_install::ProgressObserver<'_>,
+    ) -> Result<Value, Failure> {
+        setup::apply_at(product, prefix, version, release, observe)
+    }
+    fn restart(&mut self, restart: Self::Restart) -> Option<&'static str> {
+        restart.run()
+    }
+}
+
+/// One planned change: an installed product to upgrade or an approved missing row.
+enum Item {
+    Upgrade {
+        product: Product,
+        previous: String,
+        selected: String,
+    },
+    Missing(Value),
+}
+
+impl Item {
+    fn product(&self) -> Product {
+        match self {
+            Self::Upgrade { product, .. } => *product,
+            Self::Missing(row) => {
+                super::protocol::product(row["product"].as_str().expect("validated product"))
+                    .expect("official product")
+            }
+        }
+    }
+
+    /// Whether applying this item may change its product.
+    fn changes(&self) -> bool {
+        match self {
+            Self::Upgrade { .. } => true,
+            Self::Missing(row) => row["status"] == "pending" && row["selected"] == true,
+        }
+    }
+
+    /// The download this item can take ahead of its activation, if any.
+    fn prefetch(&self, prefix: &Path) -> Option<native_install::PrefetchRequest> {
+        let product = self.product();
+        match self {
+            Self::Upgrade {
+                previous, selected, ..
+            } => {
+                let current = native_install::inspect_product_prefix(product, prefix).ok()?;
+                (current.state.version.to_string() == *previous
+                    && current.state.pinned_version.is_none()
+                    && !matches!(current.state.channel, Channel::Pr(_)))
+                .then(|| native_install::PrefetchRequest {
+                    product,
+                    channel: current.state.channel,
+                    version: selected.clone(),
+                    target: current.target,
+                })
+            }
+            Self::Missing(row) => {
+                let missing = setup::inventory(prefix).into_iter().any(|entry| {
+                    entry.product == product && matches!(entry.installation, Installation::Missing)
+                });
+                let target = tmt_core::native_install::native_target(
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                )?;
+                (self.changes() && row["action"] == "install" && missing).then(|| {
+                    native_install::PrefetchRequest {
+                        product,
+                        channel: Channel::Alpha,
+                        version: row["version"].as_str().unwrap_or_default().to_owned(),
+                        target: target.to_owned(),
+                    }
+                })
+            }
+        }
+    }
+}
+
+/// Downloads every item it can at once and activates each one, on this thread, as soon as
+/// its own download is ready; an item waits only for a dependency in the same plan
+/// (Colab for Remote). The one deferred Remote restart runs after every item.
+fn run<S: Steps>(
     prefix: &Path,
     plan: Plan,
-    progress: bool,
+    reporter: &Reporter,
     checkpoint: &(impl Fn() -> bool + Sync),
-    mut install: impl FnMut(
-        Product,
-        &Path,
-        Option<&str>,
-        native_install::ProgressObserver<'_>,
-    ) -> Result<Value, Failure>,
+    steps: &mut S,
+    download: impl FnOnce(
+        &[native_install::PrefetchRequest],
+        &(dyn Fn(usize, native_install::ProgressEvent<'_>) + Sync),
+        &mut dyn FnMut(usize, io::Result<S::Release>),
+    ),
 ) -> Value {
     let mut products = plan.installed.products;
     products.retain(|row| {
@@ -410,61 +569,204 @@ fn apply_with(
             .any(|missing| missing["product"] == row["product"])
     });
     // New scopes are checked and applied before any extension publication can add bundled skills.
-    let (providers, mut interrupted) = providers::apply(prefix, &plan.providers, checkpoint);
-    let mut prefetched = if interrupted {
-        std::collections::BTreeMap::new()
-    } else {
-        super::prefetch_pending(prefix, &plan.installed.pending, checkpoint)
-    };
-    for (product, previous, selected) in plan.installed.pending {
-        interrupted |= checkpoint();
-        if interrupted {
-            products.push(skipped(product));
-            continue;
-        }
-        match super::apply_pending_with(
+    let (providers, interrupted) = providers::apply(prefix, &plan.providers, checkpoint);
+    let items = plan
+        .installed
+        .pending
+        .into_iter()
+        .map(|(product, previous, selected)| Item::Upgrade {
             product,
-            prefix,
-            &previous,
-            &selected,
-            prefetched.remove(product.as_str()),
-            progress,
-        ) {
-            Ok(Some((document, _))) => products.push(super::upgraded(product, document)),
-            Ok(None) => unreachable!("consented upgrade"),
-            Err(error) => {
-                interrupted = error.status == 130;
-                let mut row = super::failed(product, error);
-                row["interrupted"] = interrupted.into();
-                products.push(row);
+            previous,
+            selected,
+        })
+        .chain(plan.missing.into_iter().map(Item::Missing))
+        .collect::<Vec<_>>();
+    let mut state = Run {
+        prefix,
+        reporter,
+        checkpoint,
+        steps,
+        rows: items.iter().map(|_| None).collect(),
+        held: Vec::new(),
+        deferred: None,
+        held_settle: None,
+        interrupted,
+        items: &items,
+    };
+    let mut requests = Vec::new();
+    let mut requested = Vec::new();
+    if !state.interrupted {
+        for (index, item) in items.iter().enumerate() {
+            if let Some(request) = state.steps.prefetch(prefix, item) {
+                requests.push(request);
+                requested.push(index);
             }
         }
     }
-    for mut row in plan.missing {
-        let product = super::protocol::product(row["product"].as_str().expect("validated product"))
-            .expect("official product");
+    let observe = |request: usize, event: native_install::ProgressEvent<'_>| {
+        reporter.observe(items[requested[request]].product(), event);
+    };
+    download(&requests, &observe, &mut |request, release| {
+        state.ready(requested[request], Some(release));
+    });
+    for index in 0..items.len() {
+        if state.rows[index].is_none() && !state.held.iter().any(|(held, _)| *held == index) {
+            state.ready(index, None);
+        }
+    }
+    while let Some((index, release)) = state.held.pop() {
+        state.apply(index, release);
+    }
+    state.restart();
+    let interrupted = state.interrupted | checkpoint();
+    products.extend(
+        state
+            .rows
+            .into_iter()
+            .map(|row| row.expect("every item settles")),
+    );
+    json!({"products":products,"providers":providers,"interrupted":interrupted})
+}
+
+struct Run<'a, S: Steps, C> {
+    prefix: &'a Path,
+    reporter: &'a Reporter,
+    checkpoint: &'a C,
+    steps: &'a mut S,
+    items: &'a [Item],
+    rows: Vec<Option<Value>>,
+    /// Ready items waiting for a dependency in the same plan.
+    held: Vec<(usize, Option<io::Result<S::Release>>)>,
+    deferred: Option<S::Restart>,
+    /// The deferred Remote's final progress line, sent after its restart.
+    held_settle: Option<(usize, bool)>,
+    interrupted: bool,
+}
+
+impl<S: Steps, C: Fn() -> bool> Run<'_, S, C> {
+    /// Applies `index` now, or holds it while a dependency in this plan is unsettled,
+    /// then applies every held item that no longer waits.
+    fn ready(&mut self, index: usize, release: Option<io::Result<S::Release>>) {
+        if self.waits(index) {
+            self.held.push((index, release));
+            return;
+        }
+        self.apply(index, release);
+        while let Some(position) = self.held.iter().position(|(held, _)| !self.waits(*held)) {
+            let (held, release) = self.held.remove(position);
+            self.apply(held, release);
+        }
+    }
+
+    fn waits(&self, index: usize) -> bool {
+        setup::dependencies(self.items[index].product())
+            .iter()
+            .any(|dependency| {
+                self.items.iter().enumerate().any(|(other, item)| {
+                    item.product() == *dependency && item.changes() && self.rows[other].is_none()
+                })
+            })
+    }
+
+    fn apply(&mut self, index: usize, release: Option<io::Result<S::Release>>) {
+        let item = &self.items[index];
+        let product = item.product();
+        let streamed = release.is_some();
+        let reporter = self.reporter;
+        // A download already showed on the screen; the activation's replay of it does not.
+        let observe = |event: native_install::ProgressEvent<'_>| {
+            if !(streamed
+                && matches!(
+                    event,
+                    native_install::ProgressEvent::Selected { .. }
+                        | native_install::ProgressEvent::Download { .. }
+                        | native_install::ProgressEvent::Downloaded
+                ))
+            {
+                reporter.observe(product, event);
+            }
+        };
+        let row = match item {
+            Item::Upgrade {
+                previous, selected, ..
+            } => {
+                self.interrupted |= (self.checkpoint)();
+                if self.interrupted {
+                    skipped(product)
+                } else {
+                    let deferring = self.deferred.is_none();
+                    let mut deferred = None;
+                    let result = self.steps.upgrade(
+                        product,
+                        self.prefix,
+                        previous,
+                        selected,
+                        release,
+                        &observe,
+                        &mut deferred,
+                    );
+                    debug_assert!(deferring || deferred.is_none(), "one Remote per plan");
+                    let held = deferred.is_some();
+                    if held {
+                        self.deferred = deferred;
+                    }
+                    match result {
+                        Ok(document) => {
+                            let warning = document["skills"]["status"] == "warning";
+                            if held {
+                                self.held_settle = Some((index, warning));
+                            } else {
+                                reporter.send(product, UpgradeProgress::Settled { warning });
+                            }
+                            super::upgraded(product, document)
+                        }
+                        Err(error) => {
+                            reporter.send(product, UpgradeProgress::Failed);
+                            self.interrupted = error.status == 130;
+                            let mut row = super::failed(product, error);
+                            row["interrupted"] = self.interrupted.into();
+                            row
+                        }
+                    }
+                }
+            }
+            Item::Missing(row) => self.install(product, row.clone(), release, &observe),
+        };
+        // A block that showed a download but ended without a final line closes as stopped.
+        if row["status"] != "changed"
+            && row["status"] != "unchanged"
+            && self.held_settle.is_none_or(|(held, _)| held != index)
+        {
+            self.close(product);
+        }
+        self.rows[index] = Some(row);
+    }
+
+    fn install(
+        &mut self,
+        product: Product,
+        mut row: Value,
+        release: Option<io::Result<S::Release>>,
+        observe: native_install::ProgressObserver<'_>,
+    ) -> Value {
         if row["status"] != "pending" {
-            products.push(row);
-            continue;
+            return row;
         }
         if row["selected"] != true {
             row["status"] = "consentRequired".into();
-            products.push(row);
-            continue;
+            return row;
         }
-        interrupted |= checkpoint();
-        if interrupted {
-            products.push(skipped(product));
-            continue;
+        self.interrupted |= (self.checkpoint)();
+        if self.interrupted {
+            return skipped(product);
         }
-        if setup::dependencies(product).contains(&Product::Remote) && !remote_ready(prefix) {
+        if setup::dependencies(product).contains(&Product::Remote) && !remote_ready(self.prefix) {
             let mut result = skipped(product);
             result["message"] = "Remote is not ready; Colab needs Remote.".into();
-            products.push(result);
-            continue;
+            return result;
         }
         let expected_missing = row["action"] == "install";
-        let state = setup::inventory(prefix)
+        let state = setup::inventory(self.prefix)
             .into_iter()
             .find(|entry| entry.product == product)
             .expect("official inventory");
@@ -480,30 +782,23 @@ fn apply_with(
         if !unchanged {
             row["status"] = "failed".into();
             row["message"] = "Installation changed after approval; run tmt upgrade again.".into();
-            products.push(row);
-            continue;
+            return row;
         }
-        let sender = std::cell::RefCell::new(crate::native_progress::child::Sender::default());
-        let result = install(
+        let version = row["version"].as_str().unwrap_or_default().to_owned();
+        match self.steps.install(
             product,
-            prefix,
-            expected_missing.then(|| row["version"].as_str().unwrap()),
-            &|event| {
-                if progress {
-                    sender.borrow_mut().observe(product, event);
-                }
-            },
-        );
-        match result {
+            self.prefix,
+            expected_missing.then_some(version.as_str()),
+            release,
+            observe,
+        ) {
             Ok(document) => {
-                if progress {
-                    sender.borrow_mut().send(
-                        product,
-                        crate::native_progress::child::UpgradeProgress::Settled {
-                            warning: document["skills"]["status"] == "warning",
-                        },
-                    );
-                }
+                self.reporter.send(
+                    product,
+                    UpgradeProgress::Settled {
+                        warning: document["skills"]["status"] == "warning",
+                    },
+                );
                 row["status"] = if document["changed"] == true {
                     "changed"
                 } else {
@@ -511,25 +806,56 @@ fn apply_with(
                 }
                 .into();
                 row["details"] = document;
-                products.push(row);
+                row
             }
             Err(error) => {
-                interrupted = error.status == 130;
-                if progress {
-                    sender.borrow_mut().send(
-                        product,
-                        crate::native_progress::child::UpgradeProgress::Failed,
-                    );
-                }
+                self.interrupted = error.status == 130;
+                self.reporter.send(product, UpgradeProgress::Failed);
                 let mut result = super::failed(product, error);
-                result["interrupted"] = interrupted.into();
-                products.push(result);
+                result["interrupted"] = self.interrupted.into();
+                result
             }
         }
     }
-    interrupted |= checkpoint();
-    json!({"products":products,"providers":providers,"interrupted":interrupted})
+
+    /// Sends a stopped line for a block left open, unless its final line was sent.
+    fn close(&self, product: Product) {
+        if self.reporter.started(product) && !self.reporter.finished(product) {
+            self.reporter.send(product, UpgradeProgress::Failed);
+        }
+    }
+
+    /// Runs the one deferred Remote restart, even when a later item failed or was
+    /// interrupted, and reports its hint on the Remote row.
+    fn restart(&mut self) {
+        let Some(restart) = self.deferred.take() else {
+            return;
+        };
+        let hint = self.steps.restart(restart);
+        let Some(index) = self.items.iter().position(|item| {
+            matches!(item, Item::Upgrade { .. }) && item.product() == Product::Remote
+        }) else {
+            return;
+        };
+        let row = self.rows[index].as_mut().expect("the Remote row settled");
+        if let Some(hint) = hint {
+            if row["status"] == "failed" {
+                let suggestion = match row["error"]["suggestion"].as_str() {
+                    Some(old) => format!("{old} {hint}"),
+                    None => hint.into(),
+                };
+                row["error"]["suggestion"] = suggestion.into();
+            } else {
+                row["details"]["restartHint"] = hint.into();
+            }
+        }
+        if let Some((_, warning)) = self.held_settle.take() {
+            self.reporter
+                .send(Product::Remote, UpgradeProgress::Settled { warning });
+        }
+    }
 }
+
 fn remote_ready(prefix: &Path) -> bool {
     native_install::inspect_product_prefix(Product::Remote, prefix).is_ok()
 }
