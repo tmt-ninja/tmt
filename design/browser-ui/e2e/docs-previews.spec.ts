@@ -375,9 +375,6 @@ for (const [width, theme] of [
       ),
     );
     expect(referenceRadius).toBe(attachmentRadius);
-    await reference.hover();
-    await expect(reference).toHaveCSS('text-decoration-line', 'underline');
-    await page.mouse.move(0, 0);
 
     const filledBubble = filled.locator('.tmt-chat-bubble[data-side="agent"]');
     await expect(filledBubble.locator('pre')).toBeVisible();
@@ -391,6 +388,9 @@ for (const [width, theme] of [
         fullPage: true,
       });
     }
+
+    await reference.hover();
+    await expect(reference).toHaveCSS('text-decoration-line', 'underline');
 
     const send = conversation.getByRole('button', { name: 'Send message' });
     await expect(send).toBeDisabled();
