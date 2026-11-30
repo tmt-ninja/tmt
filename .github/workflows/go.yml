@@ -281,6 +281,7 @@ jobs:
                   ("test/native/talk.test.ts", "does not invent unknown targets or prepare exchanges on lookup misses"),
                   ("test/native/exchange.test.ts", "uses explicit offline identity without config or tmux and keeps reads separate from acknowledgment"),
                   ("test/native/exchange.test.ts", "rejects unknown and foreign selectors without creating identities or acknowledging another owner"),
+                  ("test/native/exchange.test.ts", "rejects an unverified implicit caller before request housekeeping"),
                   ("test/native/inbox.test.ts", "keeps detach immediate and rejects missing or retired identities without another request"),
                   ("test/native/inbox.test.ts", "refuses --inbox for talk and room send, stores nothing, and still queues for an identity without a pane (#4302)"),
                   ("test/native/inbox.test.ts", "explains queueing for an identity without a pane and gives recipient pull and correlated inspection"),
