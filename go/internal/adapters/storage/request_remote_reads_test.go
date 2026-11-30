@@ -92,16 +92,6 @@ func TestRetainedRemoteRequestAndFinalUseTheRecordedOriginatorAndRoute(t *testin
 	}
 	requireNoNoticeWrites(t, store, before)
 
-	// This fixture now represents an existing peer attempt without a final.
-	// Withdrawal and new peer finals stay with the forwarding writer (GO1-04).
-	editResumeFixture(t, store, "DELETE FROM request_responses WHERE request_id=?", remoteReadID)
-	editResumeFixture(t, store, "UPDATE request_attempts SET status='sent',response_submitted_at_ms=NULL WHERE request_id=?", remoteReadID)
-	before = noticeChanges(t, store)
-	_, err = service.Withdraw(ctx, "sender", remoteReadID, "still read-only")
-	requireRequestFailure(t, err, "REQUEST_STATE_ERROR", 1)
-	_, err = service.SubmitResponse(ctx, core.SubmitResponse{RequestID: remoteReadID, Receipt: receipt, Body: remoteReadBody})
-	requireRequestFailure(t, err, "REQUEST_STATE_ERROR", 1)
-	requireNoNoticeWrites(t, store, before)
 }
 
 func TestOrphanRemoteFinalIsAbsentAndDoesNotShadowAPrefix(t *testing.T) {

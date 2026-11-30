@@ -83,11 +83,6 @@ func acceptResponse(r records, id core.RequestID, body string, proof core.Receip
 	if attempt == nil {
 		return core.FinalResponse{}, nil, requestFailure("RESPONSE_REQUEST_NOT_FOUND", "Request was not found.", 3)
 	}
-	// Remote final replay uses its stored proof above. Accepting a new peer
-	// final belongs to the remote write path.
-	if attempt.Route.Kind == core.RequestRouteRemote {
-		return core.FinalResponse{}, nil, requestState()
-	}
 	if err := proof.Verify(id, attempt.AttemptID, attempt.Route); err != nil {
 		return core.FinalResponse{}, nil, err
 	}

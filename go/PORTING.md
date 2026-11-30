@@ -54,14 +54,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestExternalHostTargetsReserveOnlyNewNames` for declaration order,
     conflicts, the 16-host cap, case-sensitive targets and legacy name precedence.
     CLI-42 still needs to pass the verified grammar set into name and target selection.
-- [ ] GO1-04: Retained Remote routes and finals are readable. Native
+- [x] GO1-04: Remote routes, peer finals and withdrawal. Native
   `storage/requests/service_tests/remote_route.rs` maps to
-  `TestRetainedRemoteRequestAndFinalUseTheRecordedOriginatorAndRoute` and
-  `TestOrphanRemoteFinalIsAbsentAndDoesNotShadowAPrefix`. Outgoing X keeps
-  local recipient and receipt absent. CLI-15 now writes Remote requests
-  (`a23700d302`).
-  - Handoff. GO1-04 owns peer final acceptance and forwarding. Agree their
-    exact writer contracts before implementing them.
+  `TestRetainedRemoteRequestAndFinalUseTheRecordedOriginatorAndRoute`,
+  `TestOrphanRemoteFinalIsAbsentAndDoesNotShadowAPrefix`,
+  `TestRemoteRequestTakesOneFinalWithItsReceipt` and
+  `TestExpiredRemoteFinalWhoseAttemptIsGoneReadsAsAbsent`. Native core
+  `service/responses.rs::accept_response` and `service/withdrawal.rs::withdraw_request`
+  have no Remote case, so peer finals and withdrawal take the generic paths
+  (`TestRemoteRequestWithdrawsLikeAnyRequest`). Remote forwards a peer final with
+  `tmt reply <id> --receipt <receipt> --stdin` (`contracts/remote-message-v1.md`);
+  `TestReplyAcceptsARemotePeerFinalInBothFlavors` pairs it with native. Outgoing X
+  keeps local recipient and receipt absent. CLI-15 writes Remote requests.
 - [x] GO1-05: Native Digest, flow, capture and decision retention with incremental page reclaim.
   - Native `request/service.rs::cleanup_records` and `storage/requests.rs::delete_retained`
     map to the existing request writer: flow buckets expire at 30 days plus
@@ -1416,7 +1420,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   - Slice 2(a) done: a `pty_` target whose supervisor socket is missing is PANE_NOT_FOUND; a live bound member is addressed through its identity (native `target.rs::resolve` with `Host::for_target` and core `pane_presence`). The `direct-talk` and `native-direct-talk` PTY cases pin it. Go built-in binds take the server ID from the shared `host_servers` registry (native `host/pty.rs::resolve`), pinned by the registry check in every PTY reentry case.
   - Slice 2(b) done: a live built-in pane without an active binding takes native's Pane route: the pane is observed before preparation (`target.rs::refresh` via `pty.ObservePane`), the route records its `host_servers` ID, and `pty.DeliverPane` is `host/pty.rs::input` (paste, then Enter on a fresh connection; unsent only before the paste). The `unbound-talk` and `native-unbound-talk` PTY cases pin identical Pane routes and PANE_NOT_FOUND for a missing pane.
   Handoff. Slice 3: direct external-host targets after GO1-03/CLI-42 grammar wiring.
-- [x] `CLI-15` Implement `talk --remote` through Remote delivery (`contracts/remote-message-v1.md`). Native `talk_command/remote.rs` refuses a missing Remote or one whose managed release does not declare message protocol 1 before storage, bounds the peer and target names, requires a confirmed sender, prepares and begins one remote attempt, hands it once to `tmt-remote message --json`, and settles sent, held (queued), definitely failed or uncertain. Native `remote/tests.rs` maps to the `TestRemoteTalk*` cases in `internal/cli/talk_remote_test.go`; `remote_message/tests.rs` maps to `internal/adapters/remotemsg`; `uses_tests.rs::message_protocols_are_one_to_eight_ascending_versions_and_nothing_else_is_admitted` maps to `TestMessageProtocolsAreOneToEightAscendingVersions`; storage `remote_route.rs` prepare, held and refusal cases map to `request_remote_writes_test.go`. The peer-final acceptance assertions of `a_sent_request_hands_remote_a_receipt_that_later_takes_the_peers_final` wait for the Remote final writer (GO1-04).
+- [x] `CLI-15` Implement `talk --remote` through Remote delivery (`contracts/remote-message-v1.md`). Native `talk_command/remote.rs` refuses a missing Remote or one whose managed release does not declare message protocol 1 before storage, bounds the peer and target names, requires a confirmed sender, prepares and begins one remote attempt, hands it once to `tmt-remote message --json`, and settles sent, held (queued), definitely failed or uncertain. Native `remote/tests.rs` maps to the `TestRemoteTalk*` cases in `internal/cli/talk_remote_test.go`; `remote_message/tests.rs` maps to `internal/adapters/remotemsg`; `uses_tests.rs::message_protocols_are_one_to_eight_ascending_versions_and_nothing_else_is_admitted` maps to `TestMessageProtocolsAreOneToEightAscendingVersions`; storage `remote_route.rs` prepare, held and refusal cases map to `request_remote_writes_test.go`. Its peer-final acceptance assertions map to GO1-04.
 - [x] `CLI-16` Scope `talk --room` to the selected member and recheck membership in the request writer.
 - [x] `CLI-17` Compose tmux `talk --passthrough` through the exact person gate, dedicated wake and guarded raw input. Native `talk_command/preparation.rs::passthrough_gate` and `tmux/transport.rs::send_on` map to `TestTalkPassthroughTypesOnlyThePersonsMessage` (refusal order, no durable refused request, exact terminal input, no Inbox attention, and result exemption). New-turn capture correlation remains with the storage/provider hook follow-up. Other hosts follow CLI-02 and CLI-14.
 - [x] `CLI-18` Apply the validated `talk --expect-name` UUID/name pin on the Remote route (CLI-15). The UUID target and expected name reach the stored route, the wire `target` and the JSON report as native does; `TestRemoteTalkTargetNamedByUUIDIsPinnedWithItsExpectedName` maps native `a_target_named_by_uuid_is_pinned_with_its_expected_name`.

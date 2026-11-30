@@ -160,3 +160,110 @@ func TestOnlyARemoteRequestCanBeHeldForLaterDelivery(t *testing.T) {
 		t.Fatalf("inbox request held: %v", err)
 	}
 }
+
+// Native remote_route.rs a_remote_request_takes_one_final_with_its_receipt_and_every_reader_lists_it.
+func TestRemoteRequestTakesOneFinalWithItsReceipt(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, _ := seedRequestService(t)
+	ctx := t.Context()
+	in := remoteWriteRequest(remoteReadID, remoteReadAttempt, remoteWriteTarget)
+	prepared, err := service.Prepare(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.BeginSend(ctx, prepared.AttemptID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Settle(ctx, prepared.AttemptID, core.SettlementSent); err != nil {
+		t.Fatal(err)
+	}
+	submit := func(receipt core.Receipt, body string) (core.FinalResponse, error) {
+		return service.SubmitResponse(ctx, core.SubmitResponse{RequestID: remoteReadID, Receipt: receipt, Body: body})
+	}
+	responses := func() (count int) {
+		t.Helper()
+		if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM request_responses").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	// Another request's receipt is not this one's.
+	foreign := core.EncodeReceipt(remoteReadID, "another-attempt", in.Route)
+	_, err = submit(foreign, "no")
+	requireRequestFailure(t, err, "RESPONSE_RECEIPT_MISMATCH", 1)
+	if responses() != 0 {
+		t.Fatal("a mismatched receipt stored a final")
+	}
+	first, err := submit(prepared.Receipt, "peer answer")
+	if err != nil || !reflect.DeepEqual(first.Route, in.Route) || first.Body != "peer answer" || responses() != 1 {
+		t.Fatalf("first final %+v: %v", first, err)
+	}
+	// The stored final keeps the route, so a retry still proves its receipt.
+	result, err := service.Result(ctx, remoteReadID)
+	if err != nil || result.Status != core.ResponseAvailable || result.Final == nil ||
+		result.Final.Body != "peer answer" || !reflect.DeepEqual(result.Final.Route, in.Route) {
+		t.Fatalf("stored final %+v: %v", result, err)
+	}
+	if again, err := submit(prepared.Receipt, "peer answer"); err != nil || !reflect.DeepEqual(again, first) {
+		t.Fatalf("identical retry %+v: %v", again, err)
+	}
+	_, err = submit(prepared.Receipt, "another answer")
+	requireRequestFailure(t, err, "RESPONSE_CONFLICT", 5)
+	_, err = submit(foreign, "peer answer")
+	requireRequestFailure(t, err, "RESPONSE_RECEIPT_MISMATCH", 1)
+	// The originator's exchange carries it; nobody local is its recipient.
+	x, err := service.ShowX(ctx, "sender", core.XOutgoing, remoteReadID)
+	if err != nil || x.Exchange.Recipient != nil || x.Exchange.Final.Response == nil || *x.Exchange.Final.Response != "peer answer" {
+		t.Fatalf("originator exchange %+v: %v", x, err)
+	}
+}
+
+// Native remote_route.rs an_expired_remote_final_whose_attempt_is_gone_reads_as_absent.
+func TestExpiredRemoteFinalWhoseAttemptIsGoneReadsAsAbsent(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, _ := seedRequestService(t)
+	ctx := t.Context()
+	prepared, err := service.Prepare(ctx, remoteWriteRequest(remoteReadID, remoteReadAttempt, remoteWriteTarget))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.BeginSend(ctx, prepared.AttemptID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Settle(ctx, prepared.AttemptID, core.SettlementSent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SubmitResponse(ctx, core.SubmitResponse{RequestID: remoteReadID, Receipt: prepared.Receipt, Body: "peer answer"}); err != nil {
+		t.Fatal(err)
+	}
+	editResumeFixture(t, store, "DELETE FROM request_attempts WHERE request_id=?", remoteReadID)
+	if result, err := service.Result(ctx, remoteReadID); err != nil || result.Status != core.ResponseUnavailable || result.Final != nil {
+		t.Fatalf("orphan remote final %+v: %v", result, err)
+	}
+}
+
+// Native withdrawal.rs withdraw_request has no Remote case: the originator
+// withdraws a remote request like any other, and a later peer final is refused.
+func TestRemoteRequestWithdrawsLikeAnyRequest(t *testing.T) {
+	parallelStorageFixture(t)
+	_, service, _ := seedRequestService(t)
+	ctx := t.Context()
+	prepared, err := service.Prepare(ctx, remoteWriteRequest(remoteReadID, remoteReadAttempt, remoteWriteTarget))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.BeginSend(ctx, prepared.AttemptID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Settle(ctx, prepared.AttemptID, core.SettlementSent); err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.Withdraw(ctx, "other", remoteReadID, "not mine")
+	requireRequestFailure(t, err, "REQUEST_ORIGINATOR_MISMATCH", 5)
+	withdrawn, err := service.Withdraw(ctx, "sender", remoteReadID, "changed my mind")
+	if err != nil || !withdrawn.Changed || withdrawn.Withdrawal.Reason != "changed my mind" {
+		t.Fatalf("withdraw %+v: %v", withdrawn, err)
+	}
+	_, err = service.SubmitResponse(ctx, core.SubmitResponse{RequestID: remoteReadID, Receipt: prepared.Receipt, Body: "late"})
+	requireRequestFailure(t, err, "REQUEST_WITHDRAWN", 5)
+}

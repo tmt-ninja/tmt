@@ -1,10 +1,14 @@
+//go:build darwin || linux
+
 package cli
 
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -17,11 +21,13 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// Ported from native tmt-cli talk_command/remote/tests.rs. The peer-final
-// acceptance assertions wait for the Remote final writer (GO1-04).
+// Ported from native tmt-cli talk_command/remote/tests.rs. Its peer-final
+// acceptance assertions are TestReplyAcceptsARemotePeerFinalInBothFlavors.
 
 const remoteBenID core.IdentityID = "11111111-1111-4111-8111-111111111111"
 
@@ -314,5 +320,72 @@ func TestRemoteTalkWithoutAnInstalledRemoteStoresNothing(t *testing.T) {
 	page, err := storage.NewRequestService(store, wallClock{}).ListX(t.Context(), core.XQuery{Identity: remoteBenID, Direction: core.XOutgoing})
 	if err != nil || len(page.Items) != 0 {
 		t.Fatalf("stored %+v %v", page, err)
+	}
+}
+
+// GO1-04: Remote forwards a peer's final with the request's own receipt
+// (contracts/remote-message-v1.md: tmt reply <requestId> --receipt <receipt>
+// --stdin). Both flavors accept it exactly once into the remote attempt.
+func TestReplyAcceptsARemotePeerFinalInBothFlavors(t *testing.T) {
+	ctx := t.Context()
+	world := t.TempDir()
+	launcher := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	for _, tc := range []struct{ flavor, executable, rootKey string }{
+		{"go", launcher, flavor.EnvHome},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
+	} {
+		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
+			continue
+		}
+		t.Run(tc.flavor, func(t *testing.T) {
+			s := newRemoteTalkSetup(t)
+			report, ok := s.send(t, s.remote(t, remoteAnswer("sent")), "reviewer", nil, "Ben").(remoteTalkReport)
+			if !ok {
+				t.Fatalf("remote send %+v", report)
+			}
+			receipt, _ := s.stdin(t)["reply"].(map[string]any)["receipt"].(string)
+			if err := s.store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			private := filepath.Join(world, tc.flavor)
+			if err := os.MkdirAll(filepath.Join(private, "home"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			reply := func(body string) ([]byte, int) {
+				t.Helper()
+				cmd := exec.CommandContext(ctx, tc.executable, "reply", string(report.RequestID), "--receipt", receipt, "--stdin", "--json")
+				cmd.Dir, cmd.Stdin = private, strings.NewReader(body)
+				cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"), tc.rootKey+"="+s.root.Dir,
+					"XDG_CONFIG_HOME="+filepath.Join(private, "config"), "PATH="+clitest.ToolPath)
+				out, err := clitest.Output(cmd)
+				var exit *exec.ExitError
+				if errors.As(err, &exit) {
+					return out, exit.ExitCode()
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				return out, 0
+			}
+			if out, status := reply("peer answer"); status != 0 || !strings.Contains(string(out), `"requestId":"`+string(report.RequestID)+`"`) {
+				t.Fatalf("reply %d: %s", status, out)
+			}
+			if out, status := reply("peer answer"); status != 0 {
+				t.Fatalf("identical retry %d: %s", status, out)
+			}
+			if out, status := reply("another answer"); status != 5 || !strings.Contains(string(out), `"code":"RESPONSE_CONFLICT"`) {
+				t.Fatalf("conflicting retry %d: %s", status, out)
+			}
+			store, err := storage.Open(ctx, s.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			result, err := storage.NewRequestService(store, wallClock{}).Result(ctx, report.RequestID)
+			if err != nil || result.Status != core.ResponseAvailable || result.Final == nil || result.Final.Body != "peer answer" ||
+				result.Final.Route.Kind != core.RequestRouteRemote {
+				t.Fatalf("stored final %+v: %v", result, err)
+			}
+		})
 	}
 }
