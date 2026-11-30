@@ -46,10 +46,30 @@ func observeSnapshot(ctx context.Context, root home.Root, previous SnapshotServe
 	if topology.Server.PID != previous.Process.PID || bound != nil && topology.Server != *bound {
 		return Snapshot{}, ErrCaptureServerChanged
 	}
+	return observeTopologySnapshot(ctx, root, topology, process, &previous, nil)
+}
+
+type workspaceCaller struct {
+	pane string
+	pid  int
+}
+
+func observeTopologySnapshot(ctx context.Context, root home.Root, topology tmux.WorkspaceTopology, process runtime.Observer, expected *SnapshotServer, caller *workspaceCaller) (Snapshot, error) {
 	snapshot, panes, err := assembleTopology(topology)
 	if err != nil {
 		return Snapshot{}, err
 	}
+	if caller != nil {
+		row, exists := panes[caller.pane]
+		if !exists {
+			return Snapshot{}, ErrCaptureServerNotCurrent
+		}
+		ancestry, err := process.CallerAncestry(ctx, caller.pid)
+		if err != nil || !slices.Contains(ancestry, int(row.Pane.PID)) {
+			return Snapshot{}, ErrCaptureServerNotCurrent
+		}
+	}
+	recordedPID := int(topology.Server.PID)
 	pids := []int{recordedPID}
 	seen := map[int]bool{recordedPID: true}
 	for _, pane := range snapshot.Panes {
@@ -74,11 +94,11 @@ func observeSnapshot(ctx context.Context, root home.Root, previous SnapshotServe
 		return Snapshot{}, errors.New("Workspace server process start could not be observed.")
 	}
 	snapshot.Server.Process = core.ProcessIncarnation{PID: uint64(observed.PID), StartIdentity: observed.Start}
-	if !sameSnapshotServer(snapshot.Server, previous) {
+	if expected != nil && !sameSnapshotServer(snapshot.Server, *expected) {
 		return Snapshot{}, ErrCaptureServerChanged
 	}
 
-	rows, err := storage.ReadWorkspaceSocket(ctx, root, previous.Socket)
+	rows, err := storage.ReadWorkspaceSocket(ctx, root, topology.Server.Socket)
 	if err != nil {
 		return Snapshot{}, err
 	}

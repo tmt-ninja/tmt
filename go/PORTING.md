@@ -1677,10 +1677,15 @@ both runtimes after receiving sync was added.
   spawning the provider, following native `run_command/run.rs::run_bound`.
   `TestRunRefreshesBoundWorkspaceBeforeForeground` checks the child can see the
   capture at startup and still supplies the exit status with a damaged index.
+  Tmux run and resume also close launch storage before an advisory capture
+  scoped to the invoking socket and pane, per native `run_command.rs`.
+  `TestWorkspacePostRunUsesCallerAncestry` checks on native and Go that the
+  same child status survives with or without ancestry, and only the verified
+  caller publishes the topology changed during the foreground run.
   **Handoff — automatic capture:** Bound-server CLI and foreground refresh,
-  built-in launch/stop and retirement, and explicit-socket capture work.
-  Post-run caller capture (`run_command.rs`), caller-scoped command refresh
-  and external foreground proof remain open.
+  tmux post-run caller capture, built-in launch/stop and retirement, and
+  explicit-socket capture work. Caller-scoped command refresh
+  (`workspace_command.rs`) and external foreground proof remain open.
   Explicit-socket `workspace save`
   copies the exact latest bytes into a private immutable name. `workspace rm`
   removes only the validated named snapshot for that socket. Their unit tests

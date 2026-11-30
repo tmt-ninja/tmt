@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -435,4 +436,83 @@ func TestWorkspaceBindingRefreshUsesExactCommittedServer(t *testing.T) {
 		call("identity", "mv", "Worker", "Reviewer")
 		observe(nativePath, server.Socket, "Reviewer", 2)
 	})
+}
+
+// Native run_command.rs captures again after the provider exits and storage
+// closes. The provider changes the topology after the pre-launch refresh.
+func TestWorkspacePostRunUsesCallerAncestry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	binary := filepath.Join(t.TempDir(), flavor.Binary)
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
+	for _, tc := range []struct{ name, binary, rootEnv string }{
+		{"go", binary, flavor.EnvHome},
+		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.binary == "" {
+				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
+			}
+			for _, proved := range []bool{true, false} {
+				server := tmuxtest.Start(t)
+				world := t.TempDir()
+				root := filepath.Join(world, "state")
+				if tc.name == "go" {
+					storagetest.Seed(t, root)
+				}
+				provider := filepath.Join(world, "gemini")
+				status := filepath.Join(world, "status")
+				latest := filepath.Join(root, "workspace", fmt.Sprintf("%x", sha256.Sum256([]byte(server.Socket))), "latest.json")
+				env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
+					tc.rootEnv+"="+root, "PATH="+clitest.ToolPath)
+				body := "#!/bin/sh\n[ -s " + core.CommandWord(latest) + " ] || exit 32\n" +
+					"tmux -S " + core.CommandWord(server.Socket) + " new-window -d -t '=t:' -n after || exit 33\nexit 31\n"
+				if err := os.WriteFile(provider, []byte(body), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if proved {
+					script := core.CommandWord(tc.binary) + " run --save Worker " + core.CommandWord(provider) +
+						" > " + core.CommandWord(status+".out") + " 2>&1; " +
+						`printf '%s\n' "$?" > ` + core.CommandWord(status) + "; IFS= read -r ignored"
+					args := append([]string{"new-window", "-d", "-t", "=t:", "-n", "caller"}, clitest.PaneEnvironment(t, env)...)
+					server.Run(append(args, "/bin/sh -c "+core.CommandWord(script))...)
+					waitForPrivateFake(t, ctx, func() (bool, error) {
+						got, err := os.ReadFile(status)
+						if os.IsNotExist(err) || err == nil && len(got) == 0 {
+							return false, nil
+						}
+						if err == nil && string(got) != "31\n" {
+							output, _ := os.ReadFile(status + ".out")
+							t.Fatalf("foreground exit %q, output %q", got, output)
+						}
+						return err == nil, err
+					})
+				} else {
+					pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
+					pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
+					env = append(env, "TMUX="+server.Socket+","+pid+",0", "TMUX_PANE="+pane)
+					result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: tc.binary, Args: []string{"run", "--save", "Worker", provider},
+						Env: env, Timeout: 8 * time.Second, MaxOut: 64 << 10})
+					if err != nil || result.ExitCode != 31 {
+						t.Fatalf("unproved Go run: %+v (%v)", result, err)
+					}
+				}
+				data, err := os.ReadFile(latest)
+				if err != nil {
+					t.Fatal(err)
+				}
+				snapshot, err := workspace.DecodeSnapshot(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				after := false
+				for _, window := range snapshot.Windows {
+					after = after || window.Name == "after"
+				}
+				if snapshot.Server.Socket != server.Socket || after != proved {
+					t.Fatalf("proved=%v: wrong post-run topology: %+v", proved, snapshot)
+				}
+			}
+		})
+	}
 }

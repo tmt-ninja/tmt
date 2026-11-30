@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -44,6 +45,28 @@ func CaptureTmuxEvent(ctx context.Context, root home.Root, server core.ServerEvi
 		!filepath.IsAbs(server.Socket) || strings.ContainsRune(server.Socket, 0) {
 		return false, ErrCaptureServerNotCurrent
 	}
+	return captureTmuxEvent(ctx, root, server.Socket, func(ctx context.Context) (Snapshot, error) {
+		expected := SnapshotServer{Socket: server.Socket, ID: &server.ID, Process: core.ProcessIncarnation{PID: server.PID}}
+		return observeSnapshot(ctx, root, expected, &server, client)
+	})
+}
+
+// CaptureTmuxCallerEvent admits the caller only through ancestry in the
+// captured topology, as native tmux workspace_capture does.
+func CaptureTmuxCallerEvent(ctx context.Context, root home.Root, socket, pane string, pid int, client tmux.Client) (bool, error) {
+	if !filepath.IsAbs(socket) || strings.ContainsRune(socket, 0) || pane == "" || pid <= 0 {
+		return false, ErrCaptureServerNotCurrent
+	}
+	return captureTmuxEvent(ctx, root, socket, func(ctx context.Context) (Snapshot, error) {
+		topology, err := client.WorkspaceTopology(ctx, socket)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		return observeTopologySnapshot(ctx, root, topology, runtime.Observer{Process: client.Process}, nil, &workspaceCaller{pane, pid})
+	})
+}
+
+func captureTmuxEvent(ctx context.Context, root home.Root, socket string, observe func(context.Context) (Snapshot, error)) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, CaptureBudget)
 	defer cancel()
 	enabled, err := config.WorkspaceCaptureEnabled(root)
@@ -53,7 +76,7 @@ func CaptureTmuxEvent(ctx context.Context, root home.Root, server core.ServerEvi
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	key := digestHex([]byte(server.Socket))
+	key := digestHex([]byte(socket))
 	if err := ensureWorkspaceStore(root, key); err != nil {
 		return false, err
 	}
@@ -65,12 +88,11 @@ func CaptureTmuxEvent(ctx context.Context, root home.Root, server core.ServerEvi
 		return false, err
 	}
 	defer store.close()
-	previous, catalogue, err := store.previous(server.Socket)
+	previous, catalogue, err := store.previous(socket)
 	if err != nil {
 		return false, err
 	}
-	expected := SnapshotServer{Socket: server.Socket, ID: &server.ID, Process: core.ProcessIncarnation{PID: server.PID}}
-	snapshot, err := observeSnapshot(ctx, root, expected, &server, client)
+	snapshot, err := observe(ctx)
 	if err != nil {
 		return false, err
 	}

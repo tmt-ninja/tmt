@@ -96,13 +96,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 			return fail(resumeStoreFailure())
 		}
 		closeStore = sync.OnceValue(opened.Close)
-		defer func() {
-			if err := closeStore(); err != nil {
-				_ = warn(stderr, "could not close remembered session state")
-			}
-		}()
 		store = opened
 	}
+	defer app.finishObservedRun(ctx, root, member == nil, closeStore, stderr, "could not close remembered session state")
 	bindings.store = store
 	if builtin && inv.has("new") {
 		return app.runFreshPTYResume(ctx, root, inv, bindings, selection, *member, closeStore, stdout, stderr)

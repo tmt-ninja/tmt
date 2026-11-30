@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -176,15 +177,11 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 			failure := bindingFailure("IDENTITY_ERROR", "Could not access launch identity state.", 1)
 			return publish(stdout, stderr, failure, false)
 		}
-		closeStore := sync.OnceValue(opened.Close)
-		plan.closeStore = closeStore
-		defer func() {
-			if err := closeStore(); err != nil {
-				_ = warn(stderr, "could not close launch state cleanly; inspect identity status before retrying")
-			}
-		}()
+		plan.closeStore = sync.OnceValue(opened.Close)
 		store = opened
 	}
+	defer app.finishObservedRun(ctx, root, member == nil, plan.closeStore, stderr,
+		"could not close launch state cleanly; inspect identity status before retrying")
 	bindings.store = store
 	var entry bindingEntry
 	if member == nil {
@@ -196,4 +193,26 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		return publish(stdout, stderr, failure, false)
 	}
 	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
+}
+
+// Native run_command.rs closes launch storage before its advisory caller event.
+// The caller's tmux coordinates select the candidate; topology proves ancestry.
+func (app application) finishObservedRun(ctx context.Context, root home.Root, tmuxCaller bool, closeStore func() error, stderr io.Writer, closeWarning string) {
+	if closeStore != nil {
+		if err := closeStore(); err != nil {
+			_ = warn(stderr, closeWarning)
+		}
+	}
+	if !tmuxCaller || app.caller.lookup == nil || app.tmux == nil {
+		return
+	}
+	raw, _ := app.caller.lookup("TMUX")
+	pane, _ := app.caller.lookup("TMUX_PANE")
+	claim, ok := parseCallerClaim(raw, pane)
+	if !ok {
+		return
+	}
+	if client, err := app.tmux(); err == nil {
+		_, _ = workspace.CaptureTmuxCallerEvent(context.WithoutCancel(ctx), root, claim.pane.Server, claim.pane.PaneID, os.Getpid(), client)
+	}
 }
