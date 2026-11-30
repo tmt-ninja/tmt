@@ -535,3 +535,105 @@ func piPromptSnapshot(t *testing.T, ctx context.Context, root home.Root) string 
 	return fmt.Sprintf("state=%s model=%s observed=%s batches=%d open=%d kept=%s entries=%v",
 		state.Activity.State, state.Model, state.Observed.Model, batches, open, kept.String, entries)
 }
+
+// GO1-49: native hook_queue/capture.rs prepare and ingest_hook_capture on
+// Pi agent_settled. An independent Pi settles a kept turn with final text, a
+// turn with its kept byte count, an aborted turn and a stale session; Go and
+// native agree on activity, batches, capture entries and kept finals.
+func TestIndependentPiFinalCaptureMatchesNative(t *testing.T) {
+	world := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	goBinary := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	fakePi := filepath.Join(world, "bin", "pi")
+	if err := os.Mkdir(filepath.Dir(fakePi), 0700); err != nil {
+		t.Fatal(err)
+	}
+	buildPrivateFixture(t, ctx, fakePi, "../../test/fixtures/fakepi")
+	type runtimeCase struct{ name, executable, rootKey, scope string }
+	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome, hookLaunchEnv}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION"})
+	}
+	s := independentPiSession
+	events := []string{
+		`{"event":"before_agent_start","session_id":"` + s + `","prompt":"/keep what is the answer"}`,
+		`{"event":"agent_settled","session_id":"` + s + `","final_text":"the kept answer"}`,
+		`{"event":"before_agent_start","session_id":"` + s + `","prompt":"/keep a long one"}`,
+		`{"event":"agent_settled","session_id":"` + s + `","final_text":"cut short","final_text_bytes":40000}`,
+		// A kept byte count only marks truncation at the stored cap (native FinalText::from_kept).
+		`{"event":"before_agent_start","session_id":"` + s + `","prompt":"/keep the longest"}`,
+		`{"event":"agent_settled","session_id":"` + s + `","final_text":"` + strings.Repeat("x", 16384) + `","final_text_bytes":40000}`,
+		`{"event":"before_agent_start","session_id":"` + s + `","prompt":"an ordinary prompt"}`,
+		`{"event":"agent_settled","session_id":"` + s + `","aborted":true,"final_text":"must not publish"}`,
+		`{"event":"before_agent_start","session_id":"` + s + `","prompt":"/keep stale"}`,
+		`{"event":"agent_settled","session_id":"33333333-3333-4333-8333-333333333333","final_text":"from another session"}`,
+	}
+	traces := map[string][]string{}
+	for _, rt := range runtimes {
+		pi := startIndependentPi(t, ctx, world, rt.name+"-final", rt.executable, rt.rootKey, rt.scope, fakePi, seedConfiguredPerson)
+		var trace []string
+		for _, event := range events {
+			out := pi.send(event)
+			trace = append(trace, fmt.Sprintf("%q %s | %s", strings.TrimSpace(out), piPromptSnapshot(t, ctx, pi.root), piFinalSnapshot(t, ctx, pi.root)))
+		}
+		pi.stop()
+		traces[rt.name] = trace
+	}
+	for name, trace := range traces {
+		for i, line := range trace {
+			t.Logf("%s[%d] %s", name, i, line)
+		}
+	}
+	joined := strings.Join(traces["go"], "\n")
+	for _, fragment := range []string{`'the kept answer'`, "'cut short' provider=pi truncated=0 bytes=9", "truncated=1 bytes=40000", "state=idle"} {
+		if !strings.Contains(joined, fragment) {
+			t.Fatalf("Go trace lacks %q:\n%s", fragment, joined)
+		}
+	}
+	if strings.Contains(joined, "must not publish") || strings.Contains(joined, "from another session") {
+		t.Fatalf("Go published an aborted or stale final:\n%s", joined)
+	}
+	if native, ok := traces["native"]; ok {
+		for i := range traces["go"] {
+			if i >= len(native) || native[i] != traces["go"][i] {
+				t.Fatalf("step %d differs\nGo:     %s\nnative: %s", i, traces["go"][i], native[min(i, len(native)-1)])
+			}
+		}
+	}
+}
+
+// piFinalSnapshot lists capture entries and kept finals without wall times
+// or random IDs.
+func piFinalSnapshot(t *testing.T, ctx context.Context, root home.Root) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var parts []string
+	collect := func(query string) {
+		rows, err := db.QueryContext(ctx, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			parts = append(parts, line)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	collect(`SELECT 'entry ' || kind || ' ' || source || ' ' || delivery || ' ' || COALESCE(failure,'-') FROM capture_entries ORDER BY sequence`)
+	collect(`SELECT 'final ' || CASE WHEN length(r.text) > 64 THEN 'len' || length(r.text) ELSE quote(r.text) END || ' provider=' || r.provider || ' truncated=' || r.truncated ||
+		' bytes=' || r.original_bytes || ' session=' || COALESCE(r.session_id,'-') || ' kept=' || COALESCE(k.name,'-')
+		FROM recent_responses r LEFT JOIN identities k ON k.id=r.kept_owner_identity_id ORDER BY r.sequence`)
+	return strings.Join(parts, "; ")
+}

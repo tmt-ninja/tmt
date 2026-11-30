@@ -738,10 +738,18 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestPiUIActivityMatchesNativeState` and `TestPiUIActivityRefusalsAreReadOnly`.
     Run the native Pi peer with a scratch path and the `activity` argument
     to regenerate `pi_activity_native_rows.txt`.
-- [ ] GO1-49: Pi final capture.
-  - Handoff. Storage admits exact Pi settled events through the native queue.
-    Go-2 wires the setup-owned final and activity-only/interrupt paths after
-    exact runtime proof. Native Pi has no Digest continuation injection.
+- [x] GO1-49: Pi final capture.
+  - Storage admits exact Pi settled events through the native queue; the hook
+    wires the setup-owned final and activity-only/interrupt paths after exact
+    runtime proof. Native Pi has no Digest continuation injection. The paired
+    CLI case `TestIndependentPiFinalCaptureMatchesNative` settles kept turns
+    through an independent fake Pi on Go and native (a plain final, a short
+    text with a larger kept byte count, a 16384-byte truncated final, an
+    aborted turn and a stale session) and requires equal activity, batches,
+    capture entries and kept finals after every step (native
+    `FinalText::from_kept` marks truncation only at the cap); it fails when an
+    aborted turn is not treated as interrupted. Fresh local pass on both
+    flavors, 2026-12-01.
   - Native `hook_queue/capture.rs::prepare` and `ingest_hook_capture` map to
     `TestPiCaptureSelectionRequiresExactAuthority`,
     `TestPiCaptureLatestActivityAndExactBatchMatchNativeRows`,
