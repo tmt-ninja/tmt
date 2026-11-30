@@ -359,11 +359,6 @@ a.work-row-title:hover {
   color: var(--tmt-ui-color-text);
   text-decoration: none;
 }
-/* The owner's Add icon sits in the padding above the title, so it never moves the title. */
-.page-icon-slot {
-  position: absolute;
-  top: 2px;
-}
 .page-meta-line {
   display: flex;
   flex-wrap: wrap;

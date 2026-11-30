@@ -280,17 +280,12 @@ export function MobileWorkTitle({
   }, [onSize]);
   return (
     <div className="page-mobile-title" ref={element}>
-      {onIcon && !icon && (
-        <div className="page-icon-slot">
-          <PageIconTile onChange={onIcon} />
-        </div>
-      )}
       <div
         className="page-title-row"
-        data-icon={icon ? '' : undefined}
+        data-icon={icon || onIcon ? '' : undefined}
         data-number={workNumber ? '' : undefined}
       >
-        {icon && <PageIconTile icon={icon} onChange={onIcon} />}
+        <PageIconTile icon={icon} onChange={onIcon} />
         <TitleRow title={title} workNumber={workNumber} rename={rename} />
       </div>
       {meta && <PageMetaLine {...meta} />}

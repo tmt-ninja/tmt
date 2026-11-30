@@ -2083,7 +2083,7 @@ function OpenPage({
         : text.rename.failed;
     }
   }
-  /** The page's icon (#6997), set or cleared from the title row: the reason it was not saved. */
+  /** Set or clear the page's icon from either owner entry point. */
   async function setPageIcon(icon: string | null): Promise<string | undefined> {
     const binding = snapshot.binding;
     if (!binding?.metadataRevision || !binding.metadata) return text.pageIcon.failed;
@@ -3605,6 +3605,7 @@ function OpenPage({
           barRef={toolbar}
           page
           titleIcon={view.icon}
+          onTitleIcon={canRename ? setPageIcon : undefined}
           titleAway={headingInView}
           title={view.title || snapshot.title || text.unknownPageTitle}
           // The page's heading is its own title below; the bar repeats it without a second h1.

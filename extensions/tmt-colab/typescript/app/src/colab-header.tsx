@@ -18,6 +18,7 @@ import { SharedTopBar } from './shared-top-bar.js';
 import { getThemeChoice, subscribeTheme } from './theme.js';
 import { setStoredTheme, THEMES } from '@tmt/browser-ui/theme';
 import { Sun } from 'lucide-react';
+import { PageIconButton, type PageIconChange } from './page-icon-picker.js';
 
 const captionId = 'colab-header-caption';
 
@@ -134,6 +135,7 @@ export function ColabHeader({
   reader = false,
   brandOnly = false,
   titleIcon,
+  onTitleIcon,
   titleAway = false,
 }: {
   title: string;
@@ -171,6 +173,7 @@ export function ColabHeader({
   brandOnly?: boolean;
   /** The page's icon (#6997), small before its title in the shared bar. */
   titleIcon?: string;
+  onTitleIcon?: PageIconChange;
   /** The page's own heading is in view (#6997, Ben's D3): a wide bar leaves the title to it and
    * names the page only once the heading scrolls under the bar. */
   titleAway?: boolean;
@@ -290,8 +293,11 @@ export function ColabHeader({
                   </span>
                 )
               )}
+              {onTitleIcon && (
+                <PageIconButton icon={titleIcon} onChange={onTitleIcon} placement="bar" />
+              )}
               <span className="tmt-ui-topbar-title-current" title={title}>
-                {titleIcon && (
+                {!onTitleIcon && titleIcon && (
                   <span className="colab-topbar-icon" aria-hidden="true">
                     {titleIcon}
                   </span>

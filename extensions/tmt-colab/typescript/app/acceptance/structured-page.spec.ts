@@ -4742,12 +4742,16 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
     const tile = page.locator('.page-mobile-title .page-icon-tile');
     await expect(tile).toHaveText('🚀');
     await expect(page.locator('.tmt-ui-topbar .page-bar-status-count')).toHaveText('1/2');
-    await tile.click();
+    const mark = page.locator('.tmt-ui-topbar').getByRole('button', { name: 'Change page icon' });
+    await expect(mark).toHaveText('🚀');
+    await mark.click();
     await page
       .locator('.page-icon-picker')
       .getByRole('button', { name: '🧭', exact: true })
       .click();
     await expect(tile).toHaveText('🧭');
+    await expect(mark).toHaveText('🧭');
+    await expect(mark).toBeFocused();
     await expect.poll(() => summary()?.icon, { timeout: 15_000 }).toBe('🧭');
     await backToPageList(page);
     await showAllPages(page);
@@ -4755,7 +4759,8 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
     // The CLI clears it; the page follows.
     await page.goto(new URL(created.path, door.origin).href);
     cli(['page', 'icon', created.pageId, '--clear']);
-    await expect(tile).toHaveCount(0);
+    await expect(tile).toHaveAccessibleName('Add page icon');
+    await expect(tile).toHaveCSS('border-top-style', 'dashed');
     expect(summary()?.icon).toBeUndefined();
   });
 });
