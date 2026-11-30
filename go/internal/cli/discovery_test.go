@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -22,6 +23,126 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
+
+func TestListDetectedUsesExactPrivateSocket(t *testing.T) {
+	server := tmuxtest.Start(t)
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	args := []string{"ls", "--detected", "--host", "tmux", "--socket", server.Socket, "--json"}
+	inv, failure := parse(args)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	app := application{}
+	got, ok := app.runBinding(t.Context(), root, inv).(bindingListReport)
+	if !ok || got.detected == nil || len(got.detected.Sources) != 1 || len(got.detected.Candidates) != 0 {
+		t.Fatalf("detected shell listing = %+v", got)
+	}
+	source := got.detected.Sources[0]
+	if source.Host != "tmux" || source.Socket == nil || *source.Socket != server.Socket || source.Status != "ok" {
+		t.Fatalf("detected selected source = %+v", source)
+	}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
+		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+			Path: native, Args: args, Dir: world, Timeout: 8 * time.Second, MaxOut: 16 << 10,
+			Env: append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+filepath.Join(world, "native-state"),
+				"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+clitest.ToolPath),
+		})
+		var want map[string]any
+		if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
+			t.Fatalf("native detected list = %+v (%v)", result, err)
+		}
+		if err := json.Unmarshal(result.Stdout, &want); err != nil {
+			t.Fatalf("native detected JSON = %s (%v)", result.Stdout, err)
+		}
+		have := bindingTestJSON(t, got)
+		for _, doc := range []map[string]any{have, want} {
+			detected, ok := doc["detected"].(map[string]any)
+			if !ok {
+				t.Fatalf("expected detected document: %+v", doc)
+			}
+			delete(detected, "observedAtMs")
+		}
+		if !reflect.DeepEqual(have, want) {
+			t.Fatalf("Go detected list = %+v, native = %+v", have, want)
+		}
+	}
+}
+
+// Native binding_command/detected.rs keeps agent-like rows and suppresses
+// only a known identity or an exact held host/socket/pane tuple.
+func TestListDetectedFiltersAndRendersNativeRows(t *testing.T) {
+	agent := "Ada"
+	socket := "/tmp/agent host's.sock"
+	makeRow := func(host, socket, pane, driver string) discoveryRow {
+		return discoveryRow{Host: host, Socket: &socket, Pane: pane,
+			location: discoveryLocation{host, socket, pane}, Runtime: map[string]any{"driver": discoveryOptional(driver)}}
+	}
+	held := makeRow("tmux", socket, "%1", "codex")
+	other := makeRow("tmux", "/other.sock", "%1", "codex")
+	other.Reason = discoveryOptional("stale_binding")
+	adoptable := makeRow("tmux", socket, "%3", "")
+	adoptable.Display.AgentName, adoptable.Adoptable, adoptable.Expect = &agent, true, discoveryOptional("expected")
+	known := makeRow("tmux", socket, "%4", "claude")
+	known.Identity = map[string]string{"name": "Worker"}
+	shell := makeRow("tmux", socket, "%5", "")
+	unknownDriver := makeRow("tmux", socket, "%6", "unknown")
+	report := bindingListReport{bound: map[discoveryLocation]struct{}{held.location: {}}}
+	scan := discoveryReport{Version: 1, Sources: []discoverySource{{Host: "tmux", Status: "ok"}},
+		Candidates: []discoveryRow{held, other, adoptable, known, shell, unknownDriver}}
+	got := report.withDetected(scan, invocation{}).(bindingListReport)
+	if want := []discoveryRow{other, adoptable}; !reflect.DeepEqual(got.detected.Candidates, want) {
+		t.Fatalf("detected rows = %+v, want %+v", got.detected.Candidates, want)
+	}
+	var human bytes.Buffer
+	if err := got.Human(&human); err != nil {
+		t.Fatal(err)
+	}
+	listed := human.String()
+	for _, want := range []string{"No identities found.\n", "\nDETECTED 2\n", "stale_binding", "Ada",
+		" add " + core.CommandWord("%3") + " <name> --expect expected --socket " + core.CommandWord(socket),
+		"a changed pane refuses with PANE_CHANGED; run:"} {
+		if !strings.Contains(listed, want) {
+			t.Errorf("missing %q in %q", want, listed)
+		}
+	}
+	if strings.Count(listed, " --expect ") != 1 {
+		t.Fatalf("detected output should have one guarded add: %s", listed)
+	}
+}
+
+func TestListDetectedCleanupPreservesMembersInPartialResult(t *testing.T) {
+	_, member, _ := requestIdentitiesFixture()
+	listing := bindingListReport{rows: []bindingPresence{{identity: member, presence: "offline"}}}
+	failure := bindingFailure("CLEANUP_ERROR", "scan cleanup failed", 1)
+	scan := failedDiscoveryScan(discoveryReport{Version: 1}, discoverySource{Host: "tmux"}, failure)
+	got := listing.withDetected(scan, invocation{})
+	var stdout, stderr bytes.Buffer
+	app := application{}
+	if status := app.presentBinding(t.Context(), home.Root{}, &stdout, &stderr, got, false); status != 1 ||
+		!strings.Contains(stdout.String(), "Worker") ||
+		!strings.Contains(stdout.String(), "DETECTED 0\n    tmux: unknown (cleanup_failed)\n") ||
+		!strings.Contains(stderr.String(), "scan cleanup failed") {
+		t.Fatalf("partial listing exit %d, stdout %q, stderr %q", status, &stdout, &stderr)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if status := app.presentBinding(t.Context(), home.Root{}, &stdout, &stderr, got, true); status != 1 || stderr.Len() != 0 {
+		t.Fatalf("partial JSON exit %d, stdout %q, stderr %q", status, &stdout, &stderr)
+	}
+	var doc struct {
+		Status     string
+		Identities []bindingListDocument
+		Detected   discoveryReport
+		Error      map[string]string
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &doc); err != nil || doc.Status != "partial" ||
+		len(doc.Identities) != 1 || doc.Error["code"] != "CLEANUP_ERROR" ||
+		!doc.Detected.Truncated || len(doc.Detected.Candidates) != 0 {
+		t.Fatalf("partial JSON = %s (%v)", &stdout, err)
+	}
+}
 
 func TestDiscoverAndMarkedOnPrivateTmux(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

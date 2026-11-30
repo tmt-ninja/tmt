@@ -33,6 +33,7 @@ type discoverySource struct {
 }
 
 type discoveryRow struct {
+	location  discoveryLocation
 	Host      string           `json:"host"`
 	Socket    *string          `json:"socket"`
 	Server    any              `json:"server"`
@@ -59,12 +60,42 @@ type discoveryDisplay struct {
 	AgentName *string `json:"agentName,omitempty"`
 }
 
+type discoveryLocation struct {
+	host, socket, pane string
+}
+
+type discoveryScanFailure struct {
+	*output.Failure
+	scan discoveryReport
+}
+
+func failedDiscoveryScan(report discoveryReport, source discoverySource, failure *output.Failure) discoveryScanFailure {
+	source.Status, source.Reason = "unknown", discoveryOptional("cleanup_failed")
+	if len(report.Sources) == 0 {
+		report.Sources = []discoverySource{source}
+	} else {
+		report.Sources[0] = source
+	}
+	report.Candidates = []discoveryRow{}
+	report.Truncated = true
+	return discoveryScanFailure{Failure: failure, scan: report}
+}
+
 type discoveryReport struct {
 	Version      int               `json:"version"`
 	ObservedAtMs uint64            `json:"observedAtMs"`
 	Sources      []discoverySource `json:"sources"`
 	Candidates   []discoveryRow    `json:"candidates"`
 	Truncated    bool              `json:"truncated"`
+}
+
+func (s discoverySource) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Host   *string `json:"host"`
+		Socket *string `json:"socket"`
+		Status string  `json:"status"`
+		Reason *string `json:"reason"`
+	}{discoveryOptional(s.Host), s.Socket, s.Status, s.Reason})
 }
 
 func (r discoveryReport) JSON() any                  { return r }
@@ -87,6 +118,14 @@ func (r discoveryReport) Human(w io.Writer) error {
 }
 
 func (app application) runDiscover(ctx context.Context, root home.Root, inv invocation) output.Report {
+	scan := app.scanDiscovery(ctx, root, inv)
+	if failed, ok := scan.(discoveryScanFailure); ok {
+		return failed.Failure
+	}
+	return scan
+}
+
+func (app application) scanDiscovery(ctx context.Context, root home.Root, inv invocation) output.Report {
 	ctx, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
 	observedAt := uint64(wallClock{}.NowMs())
@@ -119,6 +158,9 @@ func (app application) runDiscover(ctx context.Context, root home.Root, inv invo
 			besideTmux = beside
 			selection, failure := app.selectExternalFocus(ctx, approvals)
 			if failure != nil {
+				if failure.Code == "CLEANUP_ERROR" {
+					return failedDiscoveryScan(report, discoverySource{}, failure)
+				}
 				return failure
 			}
 			if caller := selection.Caller; caller != nil {
@@ -144,6 +186,9 @@ func (app application) runDiscover(ctx context.Context, root home.Root, inv invo
 		return report
 	}
 	observation, err := discoverer.Discover(ctx, socket, "")
+	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+		return failedDiscoveryScan(report, *source, bindingFailure("CLEANUP_ERROR", err.Error(), 1))
+	}
 	if err != nil {
 		reason := err.Error()
 		if explicit != "" {
@@ -204,7 +249,7 @@ func (app application) discoverExternal(ctx context.Context, root home.Root, rep
 			})
 		cancel()
 		if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
-			return bindingFailure("CLEANUP_ERROR", err.Error(), 1)
+			return failedDiscoveryScan(report, *source, bindingFailure("CLEANUP_ERROR", err.Error(), 1))
 		}
 		if caller != nil {
 			socket = caller.Server.Socket
@@ -212,7 +257,7 @@ func (app application) discoverExternal(ctx context.Context, root home.Root, rep
 	}
 	observation, err := approvals.Discover(ctx, runner, source.Host, socket, "")
 	if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
-		return bindingFailure("CLEANUP_ERROR", err.Error(), 1)
+		return failedDiscoveryScan(report, *source, bindingFailure("CLEANUP_ERROR", err.Error(), 1))
 	}
 	if err != nil {
 		source.Reason, report.Truncated = discoveryOptional(err.Error()), true
@@ -310,6 +355,7 @@ func finishDiscovery(report discoveryReport, candidates []discoveryCandidate, pa
 
 func classifyDiscovery(candidate discoveryCandidate, owners []storage.DiscoveryEntry) discoveryRow {
 	row, fence := candidate.row, candidate.fence
+	row.location = discoveryLocation{row.Host, fence.server.Socket, row.Pane}
 	row.State = "unknown"
 	row.Runtime = map[string]any{"driver": nil, "state": "unknown", "reason": "executable_hint_is_advisory", "recordedState": nil}
 	fenced := fence.serverProcess.StartIdentity != "" && fence.process.StartIdentity != ""

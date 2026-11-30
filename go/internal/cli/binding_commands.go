@@ -52,6 +52,14 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	if inv.path[0] == "add" && inv.has("expect") {
 		return app.runGuardedAdd(ctx, root, inv)
 	}
+	if inv.path[0] == "ls" && inv.has("detected") {
+		// The listing's owned connection closes before the read-only scan.
+		defer func() {
+			if listed, ok := report.(bindingListReport); ok {
+				report = listed.withDetected(app.scanDiscovery(ctx, root, inv), inv)
+			}
+		}()
+	}
 	cli := newBindingCLI(app.store, app.caller.lookup)
 	cli.root = root
 	if inv.path[0] == "ls" && inv.has("here") {
@@ -168,6 +176,9 @@ func workspaceBindingServer(binding *core.Binding) *core.ServerEvidence {
 func (app application) presentBinding(ctx context.Context, root home.Root, stdout, stderr io.Writer, report output.Report, asJSON bool) int {
 	status := publish(stdout, stderr, report, asJSON)
 	if status != 0 {
+		if listed, ok := report.(bindingListReport); ok && listed.failure != nil && !asJSON {
+			_ = (styledFailure{listed.failure}).Human(stderr)
+		}
 		return status
 	}
 	if removed, ok := report.(removedBindingReport); ok {

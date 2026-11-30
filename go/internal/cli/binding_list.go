@@ -547,14 +547,6 @@ func reconcileListedBinding(tx ports.StoreTx, previous bindingEntry, probe core.
 }
 
 func (b bindingCLI) list(ctx context.Context, inv invocation) output.Report {
-	if inv.has("detected") {
-		// NOT PORTED (CLI-12): Detected-agent projection.
-		return bindingUnavailable("--detected")
-	}
-	if inv.has("host") && inv.options["host"] != "tmux" {
-		// NOT PORTED (CLI-12): Discovery on non-tmux hosts.
-		return bindingUnavailable("--host " + inv.options["host"])
-	}
 	if len(inv.operands) > 0 {
 		return b.listTarget(ctx, inv.operands[0], b.socket(inv.options["socket"]))
 	}
@@ -567,7 +559,23 @@ func (b bindingCLI) list(ctx context.Context, inv invocation) output.Report {
 		return bindingRejected(err)
 	}
 	userHome, _ := b.lookup("HOME")
-	return bindingListReport{rows: rows, all: inv.has("all"), home: userHome}
+	report := bindingListReport{rows: rows, all: inv.has("all"), home: userHome}
+	if inv.has("detected") {
+		report.bound = make(map[discoveryLocation]struct{})
+		if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+			bindings, err := tx.Bindings().List()
+			if err != nil {
+				return err
+			}
+			for _, binding := range bindings {
+				report.bound[discoveryLocation{binding.Server.Host, binding.Server.Socket, binding.PaneID}] = struct{}{}
+			}
+			return nil
+		}); err != nil {
+			return bindingRejected(err)
+		}
+	}
+	return report
 }
 
 func (b bindingCLI) readListEntries(ctx context.Context, inv invocation) (room *core.MeetingRoom, entries []bindingEntry, err error) {
@@ -611,7 +619,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 	panes := make(map[core.ServerEvidence]map[string]ports.PaneEvidence)
 	if b.host != nil {
 		var err error
-		observations, err = observeListedBindings(ctx, entries, b.socket(inv.options["socket"]),
+		observations, err = observeListedBindings(ctx, entries, b.socket(""),
 			func(ctx context.Context, server core.ServerEvidence, ids []string) (core.EndpointProbe, error) {
 				probe, err := b.host.ProbeBindings(ctx, server, ids)
 				if err == nil && probe.State == core.EndpointProbeLive && probe.Server == server {
@@ -731,9 +739,82 @@ func (row listedBinding) paneDetails(inventory map[core.ServerEvidence]map[strin
 }
 
 type bindingListReport struct {
-	rows []bindingPresence
-	all  bool
-	home string
+	rows     []bindingPresence
+	all      bool
+	home     string
+	bound    map[discoveryLocation]struct{}
+	detected *discoveryReport
+	failure  *output.Failure
+}
+
+func (r bindingListReport) withDetected(observed output.Report, inv invocation) output.Report {
+	var scan discoveryReport
+	switch discovered := observed.(type) {
+	case discoveryReport:
+		scan = discovered
+	case discoveryScanFailure:
+		scan = discovered.scan
+		r.failure = discovered.Failure
+	default:
+		// Selection doubt is an observation. Only cleanup changes the exit status.
+		scan = discoveryReport{Version: 1, ObservedAtMs: uint64(wallClock{}.NowMs()), Truncated: true,
+			Sources: []discoverySource{{Host: inv.options["host"], Socket: discoveryOptional(inv.options["socket"]),
+				Status: "unknown", Reason: discoveryOptional("selection_unavailable")}}}
+	}
+	rows := make([]discoveryRow, 0, len(scan.Candidates))
+	for _, row := range scan.Candidates {
+		_, bound := r.bound[row.location]
+		driver, _ := row.Runtime["driver"].(*string)
+		if !bound && row.Identity == nil && (row.Display.AgentName != nil || driver != nil && nativeRunProvider(*driver)) {
+			rows = append(rows, row)
+		}
+	}
+	scan.Candidates = rows
+	r.detected = &scan
+	return r
+}
+
+func detectedListSection(scan discoveryReport, userHome string) (clistyle.ListSection, []string) {
+	table := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnName, clistyle.ColumnFixed, clistyle.ColumnDetail)
+	var adds, failed []string
+	for _, row := range scan.Candidates {
+		target := row.Pane
+		if row.Target != nil {
+			target = *row.Target
+		}
+		agent := ""
+		if row.Display.AgentName != nil {
+			agent = *row.Display.AgentName
+		}
+		cells := []clistyle.Cell{{Text: "?", Token: clistyle.TokenDim}, {Text: target},
+			{Text: agent, Token: clistyle.TokenDim}, {Text: clistyle.HomePath(row.Display.CWD, userHome)}}
+		switch {
+		case row.Adoptable && row.Expect != nil && row.Socket != nil:
+			table.AddRow(cells...)
+			adds = append(adds, fmt.Sprintf("%s add %s <name> --expect %s --socket %s",
+				flavor.Binary, core.CommandWord(row.Pane), *row.Expect, core.CommandWord(*row.Socket)))
+		case row.Reason != nil:
+			table.AddNote(*row.Reason, cells...)
+		default:
+			table.AddRow(cells...)
+		}
+	}
+	for _, source := range scan.Sources {
+		if source.Status == "ok" {
+			continue
+		}
+		host := source.Host
+		if host == "" {
+			host = "scan"
+		}
+		note := host + ": " + source.Status
+		if source.Reason != nil {
+			note += " (" + *source.Reason + ")"
+		}
+		failed = append(failed, note)
+	}
+	count := len(scan.Candidates)
+	return clistyle.ListSection{Title: "detected", Count: &count, Rows: table, Note: strings.Join(failed, " · ")}, adds
 }
 
 func (r bindingListReport) JSON() any {
@@ -741,12 +822,27 @@ func (r bindingListReport) JSON() any {
 	for _, row := range r.rows {
 		rows = append(rows, row.listed())
 	}
-	return struct {
+	doc := struct {
 		Identities []bindingListDocument `json:"identities"`
-	}{rows}
+		Detected   *discoveryReport      `json:"detected,omitempty"`
+		Status     string                `json:"status,omitempty"`
+		Error      map[string]string     `json:"error,omitempty"`
+	}{Identities: rows, Detected: r.detected}
+	if r.failure != nil {
+		doc.Status = "partial"
+		doc.Error = map[string]string{"code": r.failure.Code, "message": r.failure.Message}
+	}
+	return doc
 }
+
 func (r bindingListReport) HumanStream() output.Stream { return output.Stdout }
-func (r bindingListReport) ExitStatus() int            { return 0 }
+
+func (r bindingListReport) ExitStatus() int {
+	if r.failure != nil {
+		return r.failure.Status
+	}
+	return 0
+}
 
 func (r bindingListReport) Human(w io.Writer) error {
 	term := outputTerminal(w)
@@ -754,7 +850,12 @@ func (r bindingListReport) Human(w io.Writer) error {
 		if _, err := fmt.Fprintln(w, "No identities found."); err != nil {
 			return err
 		}
-		return clistyle.WriteHint(w, term, flavor.Binary+" name <name>")
+		if err := clistyle.WriteHint(w, term, flavor.Binary+" name <name>"); err != nil || r.detected == nil {
+			return err
+		}
+		if _, err := io.WriteString(w, "\n"); err != nil {
+			return err
+		}
 	}
 	var sections []clistyle.ListSection
 	for _, lifetime := range []core.Lifetime{core.LifetimeSaved, core.LifetimeTemporary} {
@@ -780,8 +881,24 @@ func (r bindingListReport) Human(w io.Writer) error {
 			sections = append(sections, section)
 		}
 	}
+	var adds []string
+	if r.detected != nil {
+		var section clistyle.ListSection
+		section, adds = detectedListSection(*r.detected, r.home)
+		sections = append(sections, section)
+	}
 	if err := clistyle.WriteList(w, term, sections); err != nil {
 		return err
+	}
+	for _, add := range adds {
+		if err := clistyle.WriteHint(w, term, add); err != nil {
+			return err
+		}
+	}
+	if len(adds) != 0 {
+		if err := clistyle.WriteHint(w, term, "a changed pane refuses with PANE_CHANGED; run: "+flavor.Binary+" ls --detected"); err != nil {
+			return err
+		}
 	}
 	for _, row := range r.rows {
 		if err := row.session.Learning.writeWarning(w, term, row.identity.Name); err != nil {
