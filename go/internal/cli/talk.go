@@ -288,7 +288,7 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 
 	var pane directTalkPane
 	if directPane {
-		pane, failure = app.resolveDirectTalkPane(ctx, plan.target, room == nil && !plan.passthrough)
+		pane, failure = app.resolveDirectTalkPane(ctx, plan.root, plan.target, room == nil && !plan.passthrough)
 		if failure != nil {
 			return failure
 		}

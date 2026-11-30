@@ -3,10 +3,15 @@ package cli
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -17,11 +22,10 @@ type directTalkPane struct {
 	binding   *core.Binding
 }
 
-func (app application) resolveDirectTalkPane(ctx context.Context, selector string, allowUnbound bool) (directTalkPane, *output.Failure) {
+func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root, selector string, allowUnbound bool) (directTalkPane, *output.Failure) {
 	var result directTalkPane
 	if strings.HasPrefix(core.TargetText(selector), "pty_") {
-		// NOT PORTED (CLI-14): Durable direct-pane requests on the built-in terminal host.
-		return result, bindingFailure("NOT_PORTED", "Talk to a built-in pane is not yet ported.", 2)
+		return app.resolveDirectPTYPane(ctx, root, selector)
 	}
 	if app.caller.lookup == nil || app.tmux == nil {
 		return result, bindingPaneMissing(selector)
@@ -110,4 +114,51 @@ func (app application) resolveDirectTalkPane(ctx context.Context, selector strin
 
 func directTalkEvidenceFailure() *output.Failure {
 	return bindingFailure("RECONCILIATION_FAILED", "Could not verify the recipient's tmux endpoint.", 1)
+}
+
+// resolveDirectPTYPane is native target.rs::resolve with Host::for_target on
+// the built-in host: a missing supervisor socket is a missing pane, and a
+// live bound member is addressed through its identity like a named target.
+func (app application) resolveDirectPTYPane(ctx context.Context, root home.Root, selector string) (directTalkPane, *output.Failure) {
+	pane := core.TargetText(selector)
+	var result directTalkPane
+	socket := filepath.Join(root.Dir, "pty", pane+".sock")
+	result.snapshot.Pane = ports.PaneRef{Server: socket, PaneID: pane}
+	if _, err := os.Lstat(socket); errors.Is(err, fs.ErrNotExist) {
+		return result, bindingPaneMissing(selector)
+	} else if err != nil {
+		return result, directPTYEvidenceFailure()
+	}
+	var entry bindingEntry
+	if err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		entry, err = readPTYBindingEntry(tx, pane)
+		return err
+	}); err != nil {
+		var failure *output.Failure
+		if errors.As(err, &failure) {
+			return result, failure
+		}
+		return result, talkFailure(err)
+	}
+	if entry.binding == nil || entry.identity == nil {
+		return result, bindingFailure("NOT_PORTED", "Talk to a built-in pane without an active binding is not yet ported.", 2)
+	}
+	state, err := pty.ReadTerminalState(ctx, root, *entry.identity, *entry.binding)
+	if err != nil {
+		return result, directPTYEvidenceFailure()
+	}
+	// A kept terminal stays present after its program ends; delivery then
+	// refuses with the member's state, as native does.
+	if state.Ended == nil && !state.Shell {
+		if live, _ := core.EvaluateBinding(*entry.identity, entry.binding, state.Probe); live != core.BindingActive {
+			return result, directPTYEvidenceFailure()
+		}
+	}
+	result.recipient, result.binding = entry.identity, entry.binding
+	return result, nil
+}
+
+func directPTYEvidenceFailure() *output.Failure {
+	return bindingFailure("RECONCILIATION_FAILED", "Could not verify the recipient's built-in terminal endpoint.", 1)
 }

@@ -124,7 +124,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "talk", "native-talk", "channel-drift", "focus", "pi"} {
+	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "channel-drift", "focus", "pi"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -133,7 +133,7 @@ func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
 
 func verifyPTYReentry(t *testing.T, launch string) {
 	t.Helper()
-	if launch == "native-talk" && (!flavor.NativeCompatible || os.Getenv("TMT_GO_PARITY_NATIVE") == "") {
+	if strings.HasPrefix(launch, "native-") && (!flavor.NativeCompatible || os.Getenv("TMT_GO_PARITY_NATIVE") == "") {
 		t.Skip("native-talk needs the nativecompat flavor and TMT_GO_PARITY_NATIVE")
 	}
 	world, err := os.MkdirTemp("/tmp", "g3-pty-")
@@ -245,6 +245,20 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		entry.binding.Session.RuntimeState != "running" || entry.binding.Session.Runtime == nil {
 		t.Fatalf("launch did not confirm an admitted binding: %+v", entry.binding)
 	}
+	// Native host/pty.rs resolve: the server ID is the host_servers row for
+	// this supervisor incarnation, shared by every bind on it.
+	registryID := func(binding core.Binding) string {
+		t.Helper()
+		id, err := store.HostServerID(ctx, storage.HostServerIncarnation{Host: "pty", SocketPath: binding.Server.Socket,
+			ServerPID: binding.Server.PID, ServerStartTime: binding.Server.StartTime}, hookNowMs())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	if id := registryID(*entry.binding); id != entry.binding.Server.ID {
+		t.Fatalf("pty server ID %s, registry %s", entry.binding.Server.ID, id)
+	}
 	boundSession := entry.binding.Session.ProviderSessionID
 	switch launch {
 	case "resume":
@@ -268,12 +282,18 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if launch == "send-now" {
 		verifyPTYSendNow(t, ctx, store, cmd, bin, root, *entry.identity, *entry.binding)
 	}
-	if launch == "talk" {
-		verifyPTYTalk(t, ctx, store, cmd, bin, root, *entry.identity, *entry.binding)
-	}
-	if launch == "native-talk" {
-		// The trial mix: native talk delivers to a Go-supervised member.
-		verifyPTYTalk(t, ctx, store, cmd, os.Getenv("TMT_GO_PARITY_NATIVE"), root, *entry.identity, *entry.binding)
+	if talker, target, ok := strings.Cut(launch, "talk"); ok && target == "" {
+		executable := bin
+		if strings.HasPrefix(talker, "native-") {
+			// The trial mix: native talk delivers to a Go-supervised member.
+			executable = os.Getenv("TMT_GO_PARITY_NATIVE")
+		}
+		recipient := "Member"
+		if strings.HasSuffix(talker, "direct-") {
+			// A built-in pane ID addresses its live bound member (CLI-14).
+			recipient = entry.binding.PaneID
+		}
+		verifyPTYTalk(t, ctx, store, cmd, executable, recipient, root, *entry.identity, *entry.binding)
 	}
 	if launch == "channel-drift" {
 		verifyPTYChannelRefresh(t, ctx, root, world, store, *entry.identity, *entry.binding)
@@ -282,7 +302,11 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		verifyPTYManagedPiCallbacks(t, ctx, world, store, entry)
 	}
 	if launch == "kept" {
+		first := *entry.binding
 		entry = verifyKeptPTYRelaunch(t, ctx, root, store, cmd, entry)
+		if entry.binding.ID == first.ID || entry.binding.Server != first.Server || registryID(*entry.binding) != first.Server.ID {
+			t.Fatalf("relaunch rebind on one supervisor: %+v then %+v", first.Server, entry.binding.Server)
+		}
 	}
 	if launch == "focus" {
 		verifyPTYFocus(t, ctx, cmd, *entry.binding)
@@ -583,7 +607,7 @@ func verifyPTYSendNow(t *testing.T, ctx context.Context, store *storage.Storage,
 // CLI-14: talk to a member on the built-in terminal routes through the
 // binding's host (native delivery.rs send_messages with Host::for_server),
 // keeps the durable receipt, and preserves the request bytes on screen.
-func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, supervisor *exec.Cmd, bin string,
+func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, supervisor *exec.Cmd, bin, recipient string,
 	root home.Root, identity core.Identity, binding core.Binding,
 ) {
 	t.Helper()
@@ -596,7 +620,7 @@ func verifyPTYTalk(t *testing.T, ctx context.Context, store *storage.Storage, su
 	service := storage.NewRequestService(store, wallClock{})
 	check := func(executable, message string) {
 		t.Helper()
-		talk := exec.CommandContext(ctx, executable, "talk", "Member", message+"!", "--detach", "--identity", "Sender", "--json")
+		talk := exec.CommandContext(ctx, executable, "talk", recipient, message+"!", "--detach", "--identity", "Sender", "--json")
 		talk.Dir, talk.Env = supervisor.Dir, supervisor.Env
 		got, err := clitest.CombinedOutput(talk)
 		var report map[string]any
