@@ -51,6 +51,17 @@ func InstallProviderGuidance(ctx context.Context, root home.Root, name string, f
 	return report, err
 }
 
+func setupSettingsName(driver string) string {
+	switch driver {
+	case "claude":
+		return "settings.json"
+	case "codex", "agy":
+		return "hooks.json"
+	default:
+		return ""
+	}
+}
+
 func providerGuidanceTargets(userHome, cwd string, getenv func(string) string) ([]guidanceProvider, string) {
 	providerHome := func(variable, fallback string) string {
 		if path := getenv(variable); path != "" {
@@ -80,12 +91,12 @@ func providerGuidanceTargets(userHome, cwd string, getenv func(string) string) (
 	}
 	shared := filepath.Join(agents, "skills")
 	return []guidanceProvider{
-		{guidanceTarget{agent: "claude", directory: filepath.Join(claude, "skills"), legacy: []string{filepath.Join(claude, "commands", "team.md")}}, []string{claude}, filepath.Join(claude, "settings.json")},
+		{guidanceTarget{agent: "claude", directory: filepath.Join(claude, "skills"), legacy: []string{filepath.Join(claude, "commands", "team.md")}}, []string{claude}, filepath.Join(claude, setupSettingsName("claude"))},
 		{guidanceTarget{agent: "codex", directory: shared, formerDirectories: []string{
 			filepath.Join(codexHome, "skills"), filepath.Join(codex, "skills"),
-		}}, codexConfigs, filepath.Join(codexHome, "hooks.json")},
+		}}, codexConfigs, filepath.Join(codexHome, setupSettingsName("codex"))},
 		{guidanceTarget{agent: "gemini", directory: shared}, []string{gemini}, ""},
-		{guidanceTarget{agent: "agy", directory: filepath.Join(agy, "skills")}, agyConfigs, filepath.Join(agy, "hooks.json")},
+		{guidanceTarget{agent: "agy", directory: filepath.Join(agy, "skills")}, agyConfigs, filepath.Join(agy, setupSettingsName("agy"))},
 		{guidanceTarget{agent: "pi", directory: filepath.Join(pi, "skills")}, []string{pi}, ""},
 		{guidanceTarget{agent: "opencode", directory: shared}, []string{openCode}, ""},
 		{guidanceTarget{agent: "muse", directory: shared}, []string{filepath.Join(userHome, ".config", "muse")}, ""},

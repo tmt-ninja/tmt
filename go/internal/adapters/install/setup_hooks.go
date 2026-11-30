@@ -59,23 +59,31 @@ func setupHookObject(body []byte) (map[string]jsontext.Value, error) {
 }
 
 func setupEventOwned(body []byte, provider, matcher string) (bool, error) {
+	launcher, err := setupEventLauncher(body, provider, matcher)
+	return launcher != "", err
+}
+
+func setupEventLauncher(body []byte, provider, matcher string) (string, error) {
 	if body == nil {
-		return false, nil
+		return "", nil
 	}
 	var entries []jsontext.Value
 	if json.Unmarshal(body, &entries, jsontext.AllowDuplicateNames(true)) != nil || entries == nil {
-		return false, invalidSetupSettings
+		return "", invalidSetupSettings
 	}
-	seen := false
+	var seen string
 	for _, entry := range entries {
 		launcher, err := setupEntryLauncher(entry, provider, matcher)
 		if err != nil {
-			return false, err
+			return "", err
 		}
-		if launcher != "" && seen {
-			return false, editedSetupHook
+		if launcher == "" {
+			continue
 		}
-		seen = seen || launcher != ""
+		if seen != "" {
+			return "", editedSetupHook
+		}
+		seen = launcher
 	}
 	return seen, nil
 }

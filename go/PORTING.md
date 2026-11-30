@@ -1721,10 +1721,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   installer handoff before installation discovery, input or staging.
   `TestTrialUpgradePreservesEveryPrivateInstallEntry` pins exact bytes, modes,
   links and inventory under a private prefix.
-  Handoff. Legacy-prefix and PR handoffs remain. Pi and Herdr refresh
-  follow-ups, former-skill retirement and integration refresh remain. Review legacy name
-  and global root resolution with the home owner before adding ordinary-open
-  fallback.
+  Recorded integration preflight follows `setup/refresh.rs::refresh_one`.
+  It reads the bounded consent record and only the recorded provider settings
+  filename through unlinked paths. It requires an exact installed hook and
+  the same launcher, freezes the settings proposal and preserves the recorded
+  usage scope. Private fixture tests pin missing, linked, edited and unowned
+  refusals, exact file bytes, and no lock, backup or stage on preflight.
+  Handoff. Fence the consent snapshot through the setup writer and wire the
+  integration worker. Legacy-prefix and PR handoffs, Pi and Herdr refresh
+  follow-ups and former-skill retirement remain. Review legacy name and global
+  root resolution with the home owner before adding ordinary-open fallback.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.
   Handoff. Notice, Digest and finite flush workers are wired where approved. Inventory the remaining internal allowance and consumption callbacks with their owners.
 

@@ -163,7 +163,12 @@ func readSetupInput(path string, limit int) ([]byte, error) {
 		return nil, refused
 	}
 	defer dir.Close()
-	file, err := sys.OpenEntryNoFollow(dir, filepath.Base(path), os.O_RDONLY, 0)
+	return readSetupInputEntry(dir, filepath.Base(path), limit, false)
+}
+
+func readSetupInputEntry(dir *os.File, name string, limit int, requireOwnedSettings bool) ([]byte, error) {
+	refused := errors.New("Could not read a regular input file.")
+	file, err := sys.OpenEntryNoFollow(dir, name, os.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -174,6 +179,9 @@ func readSetupInput(path string, limit int) ([]byte, error) {
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, refused
+	}
+	if requireOwnedSettings && (!sys.FileOwnedByEffectiveUser(info) || info.Mode().Perm()&0111 != 0) {
+		return nil, errors.New("Recorded settings must be a user-owned non-executable file.")
 	}
 	body, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
 	if err != nil {
