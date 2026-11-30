@@ -29,9 +29,6 @@ func init() {
 		optionSpec{name: "extension", help: "Install or refresh the Pi user extension after consent"})
 }
 
-// Enable this only with the native-compatible Pi hook and its private end-to-end proof.
-const piInstallCallbacksReady = false
-
 type guidanceInstallReport struct {
 	install.GuidanceReport
 	PiExtension *install.PiExtensionReport `json:"piExtension,omitempty"`
@@ -135,17 +132,13 @@ func (app application) runInstallGuidance(ctx context.Context, root home.Root, i
 		if inv.has("extension") && provider != "" && provider != "all" && provider != "pi" {
 			return bindingFailure("INVALID_ARGUMENT", "Only Pi supports installing a user extension.", 2)
 		}
-		if !piInstallCallbacksReady && (provider == "pi" || inv.has("extension")) {
-			return bindingFailure("PI_EXTENSION_CALLBACK_UNAVAILABLE",
-				"The Pi extension requires the Go __hook pi callback, which is not available yet.", 2)
-		}
 		report, err = install.InstallProviderGuidance(ctx, root, provider, inv.has("force"))
 	}
 	if err != nil {
 		return bindingFailure("ERROR", err.Error(), 1)
 	}
 	result := guidanceInstallReport{GuidanceReport: report}
-	if piInstallCallbacksReady && !explicit && slices.ContainsFunc(report.Installed, func(item install.GuidePublication) bool {
+	if !explicit && slices.ContainsFunc(report.Installed, func(item install.GuidePublication) bool {
 		return item.Agent == "pi"
 	}) {
 		pi, err := install.PreparePiExtension(ctx)

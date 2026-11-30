@@ -9,6 +9,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/pi"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -20,11 +21,11 @@ import (
 func (app application) runPiHook(ctx context.Context, root home.Root, body []byte, launch *hookCoordinates, activityOnly bool) output.Report {
 	event, report := decodePiHookReport(body)
 	activity := piUIActivity(event)
-	// NOT PORTED (GO2-21): Provider context and built-in PTY hook proof.
+	// NOT PORTED (GO2-21): Provider context output.
 	if report.unavailable || (event.Transition == "" && activity == "" && event.Kind != pi.HookBeforeAgent && event.Turn == nil) {
 		return report
 	}
-	claim, probe, failure := app.caller.observe(ctx)
+	claim, probe, failure := app.observePiCaller(ctx, root)
 	if failure != nil {
 		return piHookReport{unavailable: failure.Code == "PANE_NOT_FOUND"}
 	}
@@ -43,6 +44,31 @@ func (app application) runPiHook(ctx context.Context, root home.Root, body []byt
 	observer := runtime.Observer{Process: process.Runner{}}
 	err := app.observePiHook(ctx, root, store, observer, claim, probe, event, activity, activityOnly, os.Getpid(), launch)
 	return piHookReport{unavailable: err != nil}
+}
+
+// observePiCaller authenticates the built-in endpoint and the callback's
+// ancestry before trusting its marker. A failed PTY claim grants no tmux fallback.
+func (app application) observePiCaller(ctx context.Context, root home.Root) (callerClaim, core.EndpointProbe, *output.Failure) {
+	if app.caller.lookup == nil {
+		return callerClaim{}, core.EndpointProbe{}, identityRequired()
+	}
+	id, _ := app.caller.lookup("TMT_PTY_PANE")
+	socket, _ := app.caller.lookup("TMT_PTY_SOCKET")
+	if id == "" && socket == "" {
+		return app.caller.observe(ctx)
+	}
+	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())
+	if err != nil || member == nil || member.Marker == nil || member.Relaunching ||
+		member.Marker.PanePID != member.Program.PID || !core.ValidUUID(member.Marker.ServerID) {
+		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+	}
+	server := core.ServerEvidence{Host: "pty", ID: member.Marker.ServerID, Socket: member.Socket,
+		PID: member.Supervisor.PID, StartTime: member.Supervisor.StartIdentity}
+	claim := callerClaim{pane: ports.PaneRef{Server: member.Socket, PaneID: member.PaneID}}
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
+		ID: member.PaneID, PID: member.Program.PID, Incarnation: &member.Program.StartIdentity, Marker: member.Marker,
+	}}}
+	return claim, probe, nil
 }
 
 func (app application) observePiHook(ctx context.Context, root home.Root, store ports.Store, observer runtime.Observer, claim callerClaim,

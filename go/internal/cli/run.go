@@ -140,10 +140,6 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	}
 	var member *pty.MemberCallerEvidence
 	if inv.options["host"] == "pty" && len(inv.operands) >= 2 {
-		if filepath.Base(inv.operands[1]) == "pi" {
-			// NOT PORTED (CLI-25): Scoped Pi provider callbacks on the built-in host.
-			return publish(stdout, stderr, bindingUnavailable("managed Pi launch on the built-in terminal"), false)
-		}
 		var failure *output.Failure
 		member, failure = app.ptyLaunchCaller(ctx, root)
 		if failure != nil {

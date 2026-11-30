@@ -31,6 +31,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -122,7 +123,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "channel-drift", "focus"} {
+	for _, resume := range []string{"run", "resume", "new", "kept", "send-now", "channel-drift", "focus", "pi"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -139,8 +140,12 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
 	bin, provider := filepath.Join(world, flavor.Binary), filepath.Join(world, "codex")
+	providerFixture := "../../test/fixtures/fakeprovider"
+	if launch == "pi" {
+		provider, providerFixture = filepath.Join(world, "pi"), "../../test/fixtures/fakepi"
+	}
 	buildPrivateFixture(t, ctx, bin, "../../cmd/tmt-go")
-	buildPrivateFixture(t, ctx, provider, "../../test/fixtures/fakeprovider")
+	buildPrivateFixture(t, ctx, provider, providerFixture)
 	root, err := home.Resolve(func(key string) (string, bool) {
 		if key == flavor.EnvHome {
 			return filepath.Join(world, "state"), true
@@ -150,7 +155,11 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(root.Dir, 0700); err != nil {
+	if launch == "pi" {
+		// Keep the fixture within Seed's temporary root and the socket path short.
+		t.Setenv("TMPDIR", filepath.Dir(world))
+		storagetest.Seed(t, root.Dir)
+	} else if err := os.Mkdir(root.Dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
@@ -184,6 +193,13 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	})
 	if launch == "channel-drift" {
 		cmd.Env = invoke.OverlayEnv(cmd.Env, []string{"TMT_GO_CODEX_FIXTURE=" + world})
+	}
+	if launch == "pi" {
+		cmd.Env = invoke.OverlayEnv(cmd.Env, []string{
+			"TMT_PI_FIXTURE_DIR=" + world, "TMT_PI_FIXTURE_SCOPE=" + hookLaunchEnv,
+			"TMT_PI_FIXTURE_NODE=" + os.Getenv("TMT_GO_PI_BRIDGE_NODE"),
+			"PI_CODING_AGENT_DIR=" + filepath.Join(world, "pi-home"),
+		})
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -251,6 +267,9 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	if launch == "channel-drift" {
 		verifyPTYChannelRefresh(t, ctx, root, world, store, *entry.identity, *entry.binding)
 	}
+	if launch == "pi" {
+		verifyPTYManagedPiCallbacks(t, ctx, world, store, entry)
+	}
 	if launch == "kept" {
 		entry = verifyKeptPTYRelaunch(t, ctx, root, store, cmd, entry)
 	}
@@ -269,6 +288,48 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		observation, err := observer.Observe(ctx, expected.PID)
 		return observation.Match(expected) == runtime.Gone, err
+	})
+}
+
+// This uses the same private Pi process as the native tmux launch replay.
+// Built-in hook coordinates are taken from the authenticated supervisor.
+func verifyPTYManagedPiCallbacks(t *testing.T, ctx context.Context, world string, store *storage.Storage, entry bindingEntry) {
+	t.Helper()
+	path := func(name string) string { return filepath.Join(world, name) }
+	wait := func(name string) {
+		t.Helper()
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			_, err := os.Stat(path(name))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+	}
+	trigger := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(path(name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		wait(name + ".done")
+	}
+	wait("ready")
+	trigger("forged")
+	if got := readPrivatePTYEntry(t, ctx, store); got.binding.Session.ProviderSessionID != nil {
+		t.Fatalf("forged owner recorded a session: %+v", got.binding.Session)
+	}
+	trigger("startup")
+	got := readPrivatePTYEntry(t, ctx, store).binding
+	if got.ID != entry.binding.ID || got.Session.RuntimeState != "running" || got.Session.Runtime == nil || *got.Session.Runtime != *entry.binding.Session.Runtime ||
+		got.Session.ProviderSessionID == nil || *got.Session.ProviderSessionID != "11111111-1111-4111-8111-111111111111" {
+		t.Fatalf("built-in startup did not learn the exact running Pi session: %+v", got)
+	}
+	if err := os.WriteFile(path("stop"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		binding := readPrivatePTYEntry(t, ctx, store).binding
+		return binding.Session.RuntimeState == "ended", nil
 	})
 }
 

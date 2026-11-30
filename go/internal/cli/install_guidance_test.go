@@ -19,7 +19,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -611,34 +610,11 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		args := append([]string{"install", "pi", "--json"}, flags...)
 		if executable == "" {
 			t.Setenv("TMT_FIXTURE_PI_VERSION", version)
-			prepared, err := install.PreparePiExtension(t.Context())
-			if err != nil {
-				t.Fatal(err)
+			var stdout, stderr bytes.Buffer
+			if status := systemApplication().run(t.Context(), args, &stdout, &stderr); status != wantStatus || stderr.Len() != 0 {
+				t.Fatalf("Go Pi publication %v: status %d, stdout %q, stderr %q", args, status, &stdout, &stderr)
 			}
-			inv, failure := parse(args)
-			if failure != nil {
-				t.Fatal(failure)
-			}
-			var diagnostics bytes.Buffer
-			report, err := prepared.Apply(func(path string) (string, error) {
-				return (application{}).consentPiInstall(inv, &diagnostics, path)
-			})
-			var outputFailure *output.Failure
-			if errors.As(err, &outputFailure) && outputFailure.Status == wantStatus {
-				body, marshalErr := json.Marshal(map[string]any{"error": map[string]string{"code": outputFailure.Code}})
-				if marshalErr != nil {
-					t.Fatal(marshalErr)
-				}
-				return body
-			}
-			if err != nil || wantStatus != 0 || diagnostics.Len() != 0 {
-				t.Fatalf("Go Pi publication %v: %v, %s", args, err, diagnostics.Bytes())
-			}
-			body, err := json.Marshal((guidanceInstallReport{PiExtension: &report}).JSON())
-			if err != nil {
-				t.Fatal(err)
-			}
-			return body
+			return stdout.Bytes()
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
@@ -758,33 +734,5 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		}
 		decode(run(t, f, executable, "1.5.2-pre.1", 0), "refreshed")
 		readInstalled(t, f.entry, false)
-	}
-}
-
-func TestInstallPiTargetRefusesBeforeAnyWritesWithoutCallback(t *testing.T) {
-	world := t.TempDir()
-	env := installProviderFixture(t, world)
-	for key, value := range env {
-		t.Setenv(key, value)
-	}
-	root := filepath.Join(world, "go-state")
-	t.Setenv(flavor.EnvHome, root)
-	for _, args := range [][]string{
-		{"install", "pi", "--json"},
-		{"install", "pi", "--extension", "--yes", "--json"},
-		{"install", "all", "--extension", "--yes", "--json"},
-		{"install", "--extension", "--yes", "--json"},
-	} {
-		var stdout, stderr bytes.Buffer
-		if status := systemApplication().run(t.Context(), args, &stdout, &stderr); status != 2 ||
-			!strings.Contains(stdout.String(), "PI_EXTENSION_CALLBACK_UNAVAILABLE") ||
-			!strings.Contains(stdout.String(), "__hook pi") || stderr.Len() != 0 {
-			t.Fatalf("blocked Pi install %v: %d %s %s", args, status, &stdout, &stderr)
-		}
-	}
-	for _, path := range []string{root, env["PI_CODING_AGENT_DIR"], env["CLAUDE_CONFIG_DIR"], filepath.Join(env["HOME"], ".agents")} {
-		if _, err := os.Lstat(path); !os.IsNotExist(err) {
-			t.Fatalf("blocked install touched %s: %v", path, err)
-		}
 	}
 }
