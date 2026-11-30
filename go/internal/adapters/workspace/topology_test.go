@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -116,7 +117,17 @@ func TestWorkspaceCaptureRequiresExactForegroundCommandMarker(t *testing.T) {
 	check(true)
 	stale := command
 	stale.Owner.StartIdentity += "-stale"
-	server.Run("set-option", "-p", "-t", first, flavor.OptionNamespace+"workspace-command", marker(stale))
+	replacement := marker(stale)
+	pane := ports.PaneRef{Server: server.Socket, PaneID: first}
+	if err := client.SetWorkspaceCommand(t.Context(), pane, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ClearWorkspaceCommand(t.Context(), pane, marker(command)); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(server.Run("show-options", "-pqv", "-t", first, flavor.OptionNamespace+"workspace-command")); got != replacement {
+		t.Fatalf("clearing old marker changed its replacement: %q", got)
+	}
 	check(false)
 	server.Run("set-option", "-p", "-t", first, flavor.OptionNamespace+"workspace-command", "not a marker")
 	check(false)

@@ -65,7 +65,7 @@ type application struct {
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	_, driverCall := invoke.LookupEnv(driverprotocol.CallEnv)
 	if !driverCall || adapterHelpOnly(args) {
-		if status, handled := app.runAdapterCommand(args, stdout, stderr); handled {
+		if status, handled := app.runAdapterCommand(ctx, args, stdout, stderr); handled {
 			return status
 		}
 	}

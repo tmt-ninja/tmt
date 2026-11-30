@@ -80,8 +80,6 @@ func Discover(searchPath string) (map[string]string, error) {
 
 // Execute replaces the current process, leaving the extension in control of
 // stdin, stdout, stderr, the terminal and the process exit status.
-//
-// NOT PORTED (#6938): workspace restore dispatch markers.
 func Execute(executable string, args []string, root home.Root) error {
 	if !filepath.IsAbs(executable) {
 		return fmt.Errorf("extension executable path must be absolute: %q", executable)

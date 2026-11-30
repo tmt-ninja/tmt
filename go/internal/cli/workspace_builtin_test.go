@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -514,5 +515,89 @@ func TestWorkspacePostRunUsesCallerAncestry(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Native extension dispatch records the foreground process before exec and
+// removes only that marker if exec returns an error.
+func TestWorkspaceExtensionMarkerSurvivesExecAndClearsOnFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	world := t.TempDir()
+	binary := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
+	server := tmuxtest.Start(t)
+	root := filepath.Join(world, "state")
+	marker := filepath.Join(world, "marker")
+	owner := filepath.Join(world, "owner")
+	status := filepath.Join(world, "status")
+	option := flavor.OptionNamespace + "workspace-command"
+	fixture := "#!/bin/sh\nprintf '%s\n' \"$$\" > " + core.CommandWord(owner) + "\n" +
+		"tmux -S " + core.CommandWord(server.Socket) + " show-options -pqv -t \"$TMUX_PANE\" " + option + " > " +
+		core.CommandWord(marker+".tmp") + "\n/bin/mv " + core.CommandWord(marker+".tmp") + " " + core.CommandWord(marker) + "\nIFS= read -r ignored\n"
+	if err := os.WriteFile(filepath.Join(world, "tmt-fixture"), []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(world, "tmt-invalid"), []byte("not an executable format"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
+		flavor.EnvHome+"="+root, "PATH="+world+":"+clitest.ToolPath)
+	launch := func(command string) string {
+		t.Helper()
+		options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
+		script := "PATH=" + core.CommandWord(world+":"+clitest.ToolPath) + "; export PATH; " + command
+		return strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
+	}
+	diagnostic := filepath.Join(world, "diagnostic")
+	launch("exec " + core.CommandWord(binary) + " fixture 'literal value' 2>" + core.CommandWord(diagnostic))
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		if data, err := os.ReadFile(diagnostic); err == nil && len(data) != 0 {
+			t.Fatalf("extension launch: %s", data)
+		}
+		_, err := os.Stat(marker)
+		return err == nil, nil
+	})
+	wire, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(string(wire)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var command struct {
+		Argv  []string
+		Owner struct {
+			PID   uint64
+			Start string
+		}
+	}
+	if err := json.Unmarshal(body, &command); err != nil {
+		t.Fatalf("invalid marker %q: %v", body, err)
+	}
+	pid, err := os.ReadFile(owner)
+	if err != nil || fmt.Sprint(command.Owner.PID) != strings.TrimSpace(string(pid)) || command.Owner.Start == "" ||
+		!reflect.DeepEqual(command.Argv, []string{"tmt", "fixture", "literal value"}) {
+		t.Fatalf("marker did not survive exec: %+v, PID %q (%v)", command, pid, err)
+	}
+	after := launch(core.CommandWord(binary) + " invalid >/dev/null 2>&1; " +
+		`printf '%s\n' "$?" > ` + core.CommandWord(status) + "; IFS= read -r ignored")
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		got, err := os.ReadFile(status)
+		if os.IsNotExist(err) || err == nil && len(got) == 0 {
+			return false, nil
+		}
+		if err == nil && string(got) != "1\n" {
+			t.Fatalf("invalid extension exit = %q", got)
+		}
+		return err == nil, err
+	})
+	if got := server.Run("show-options", "-pqv", "-t", after, option); got != "" {
+		t.Fatalf("failed exec left marker %q", got)
+	}
+	latest := filepath.Join(root, "workspace", fmt.Sprintf("%x", sha256.Sum256([]byte(server.Socket))), "latest.json")
+	if _, err := os.Stat(latest); err != nil {
+		t.Fatalf("failed exec did not trigger caller capture: %v", err)
 	}
 }

@@ -2,10 +2,12 @@ package workspace
 
 import (
 	"context"
+	"encoding/base64"
 	json "encoding/json/v2"
 	"errors"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,6 +17,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // CaptureBudget is shared by the native-compatible bounded host observations.
@@ -85,6 +89,9 @@ func captureTmuxEvent(ctx context.Context, root home.Root, socket string, comman
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	if err := os.MkdirAll(root.Dir, 0700); err != nil {
+		return false, err
+	}
 	key := digestHex([]byte(socket))
 	if err := ensureWorkspaceStore(root, key); err != nil {
 		return false, err
@@ -117,6 +124,46 @@ func captureTmuxEvent(ctx context.Context, root home.Root, socket string, comman
 		return false, err
 	}
 	return store.commitCapture(snapshot, previous, catalogue)
+}
+
+// PrepareDispatchMarker remembers a foreground extension across exec. Its
+// returned cleanup is called only if exec returns to the same process.
+func PrepareDispatchMarker(ctx context.Context, root home.Root, pane ports.PaneRef, pid int, name string, args []string, client tmux.Client) func() {
+	if !sys.TerminalForeground("/dev/tty", pid) {
+		return nil
+	}
+	bounded, cancel := context.WithTimeout(ctx, CaptureBudget)
+	defer cancel()
+	enabled, err := config.WorkspaceCaptureEnabled(root)
+	if err != nil || !enabled {
+		return nil
+	}
+	tty, err := client.WorkspacePaneTTY(bounded, pane)
+	if err != nil || !sys.TerminalForeground(tty, pid) {
+		return nil
+	}
+	process := runtime.Observer{Process: client.Process}
+	starts, err := process.ObserveStarts(bounded, []int{pid})
+	start := starts[pid]
+	if err != nil || !start.Valid() {
+		return nil
+	}
+	command := SnapshotCommand{Argv: append([]string{"tmt", name}, args...), Owner: core.ProcessIncarnation{PID: uint64(pid), StartIdentity: start.Start}}
+	body, err := command.MarshalJSON()
+	if err != nil || len(body) > 32*1024 {
+		return nil
+	}
+	marker := base64.RawURLEncoding.EncodeToString(body)
+	if decodeSnapshotCommandMarker(marker) == nil || client.SetWorkspaceCommand(bounded, pane, marker) != nil {
+		return nil
+	}
+	return func() {
+		cleanup := context.WithoutCancel(ctx)
+		clear, finish := context.WithTimeout(cleanup, CaptureBudget)
+		_ = client.ClearWorkspaceCommand(clear, pane, marker)
+		finish()
+		_, _ = CaptureTmuxCallerEvent(cleanup, root, pane.Server, pane.PaneID, pid, client)
+	}
 }
 
 // CaptureRecorded scans only already recorded socket stores. One common

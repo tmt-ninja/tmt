@@ -1690,7 +1690,7 @@ both runtimes after receiving sync was added.
   `TestWorkspaceCommandRefreshUsesStrictNativeInterval` pin those boundaries.
   **Handoff — automatic capture:** Bound-server CLI and foreground refresh,
   tmux post-run and command capture, built-in launch/stop and retirement, and
-  explicit-socket capture work. External dispatch marker publication remains open.
+  explicit-socket capture work. Foreground external dispatch uses the native marker.
   Explicit-socket `workspace save`
   copies the exact latest bytes into a private immutable name. `workspace rm`
   removes only the validated named snapshot for that socket. Their unit tests
@@ -1714,8 +1714,12 @@ both runtimes after receiving sync was added.
   ancestry, and terminal foreground group. The private two-pane
   `TestWorkspaceCaptureRequiresExactForegroundCommandMarker` verifies
   live argv, wrong-pane omission, stale owner and malformed marker.
-  Dispatch publication and exact failed-exec cleanup, per native
-  `workspace.rs::DispatchMarker`, remain open.
+  Native `workspace.rs::DispatchMarker` publishes only for a foreground
+  controlling and pane tty before exec, and clears only its exact marker on
+  exec failure before the advisory caller capture. The private extension
+  fixture proves the owner and literal argv survive exec, and a failed exec
+  clears its marker and captures without changing the failure status.
+  The two-pane fixture also pins a changed marker surviving stale cleanup.
   Pure workspace restore admission maps native
   `retained_tmux_38_layout_admits_the_original_four_panes`,
   `zoom_correspondence_uses_full_leaf_ids_not_visible_pane_dimensions`,

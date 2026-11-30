@@ -9,7 +9,10 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+const workspaceCommandOption = flavor.OptionNamespace + "workspace-command"
 
 var errWorkspaceTopology = errors.New("tmux workspace topology is incomplete or ambiguous")
 
@@ -18,7 +21,7 @@ var workspaceTopologyFormat = fields(
 	"session_id", "session_name", "window_id", "window_index", "window_active",
 	"window_name", "window_layout", "window_visible_layout", "window_width", "window_height",
 	"pane_id", "pane_index", "pane_active", "pane_left", "pane_top", "pane_width", "pane_height",
-	"pane_current_path", "pane_pid", AgentOption, flavor.OptionNamespace+"workspace-command", "pane_tty",
+	"pane_current_path", "pane_pid", AgentOption, workspaceCommandOption, "pane_tty",
 )
 
 type WorkspaceTopology struct {
@@ -50,6 +53,48 @@ func (c Client) WorkspaceTopology(ctx context.Context, socket string) (Workspace
 		return WorkspaceTopology{}, err
 	}
 	return parseWorkspaceTopology(text, socket)
+}
+
+// WorkspacePaneTTY reads the terminal of one explicit pane.
+func (c Client) WorkspacePaneTTY(ctx context.Context, pane ports.PaneRef) (string, error) {
+	if !validPane(pane.PaneID) {
+		return "", errWorkspaceTopology
+	}
+	text, err := c.run(ctx, pane.Server, 4096, nil, "display-message", "-p", "-t", pane.PaneID, "#{pane_tty}")
+	if err != nil {
+		return "", err
+	}
+	tty := strings.TrimSuffix(text, "\n")
+	if !strings.HasPrefix(tty, "/dev/") || strings.ContainsAny(tty, "\r\n\x00") {
+		return "", errWorkspaceTopology
+	}
+	return tty, nil
+}
+
+// SetWorkspaceCommand publishes an advisory marker on the explicit pane.
+func (c Client) SetWorkspaceCommand(ctx context.Context, pane ports.PaneRef, marker string) error {
+	if !validPane(pane.PaneID) || !validWorkspaceCommandMarker(marker) {
+		return errWorkspaceTopology
+	}
+	_, err := c.run(ctx, pane.Server, 4096, nil, "set-option", "-p", "-t", pane.PaneID, workspaceCommandOption, marker)
+	return err
+}
+
+// ClearWorkspaceCommand compares and clears only the marker this exec wrote.
+func (c Client) ClearWorkspaceCommand(ctx context.Context, pane ports.PaneRef, expected string) error {
+	if !validPane(pane.PaneID) || !validWorkspaceCommandMarker(expected) {
+		return errWorkspaceTopology
+	}
+	condition := formatEqual(workspaceCommandOption, expected)
+	clear := "set-option -pu -t " + pane.PaneID + " " + workspaceCommandOption
+	_, err := c.run(ctx, pane.Server, 4096, nil, "if-shell", "-F", "-t", pane.PaneID, condition, clear)
+	return err
+}
+
+func validWorkspaceCommandMarker(value string) bool {
+	return len(value) > 0 && len(value) <= 48*1024 && !strings.ContainsFunc(value, func(r rune) bool {
+		return !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_')
+	})
 }
 
 func parseWorkspaceTopology(text, socket string) (WorkspaceTopology, error) {
