@@ -38,7 +38,12 @@ impl Frozen {
         };
         let mut lines = vec![
             format!("{moves}: {}.", names.join(", ")),
-            "The squad's lead setting is cleared. Its room history is kept.".to_owned(),
+            if self.lead {
+                "The squad's lead setting is cleared. Its room history is kept."
+            } else {
+                "Its room history is kept."
+            }
+            .to_owned(),
         ];
         lines.extend(timers);
         lines
@@ -264,6 +269,14 @@ impl App {
             .and_then(|close| close.squad.clone())
             .expect("frozen squad");
         let (message, failed) = frozen.notice(&outcome);
+        // The squad is gone: point at Common pool, where its agents now are.
+        if outcome
+            .as_ref()
+            .is_ok_and(|outcome| outcome.document["closed"] == true)
+        {
+            self.workspace.selected = Some(OpsTarget::Pool);
+            self.workspace.pool_expanded = true;
+        }
         let publication = outcome
             .as_ref()
             .ok()

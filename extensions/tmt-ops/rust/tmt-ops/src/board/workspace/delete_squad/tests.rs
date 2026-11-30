@@ -44,7 +44,8 @@ fn x_on_a_squad_reviews_who_moves_and_delete_sends_the_frozen_squad() {
     let screen = paint(&app, 100, 36);
     assert!(screen.contains("Delete squad product"), "{screen}");
     assert!(screen.contains("1 agent moves to Common pool and keeps running: worker."));
-    assert!(screen.contains("The squad's lead setting is cleared. Its room history is kept."));
+    assert!(screen.contains("Its room history is kept."));
+    assert!(!screen.contains("lead setting"), "no lead, no lead line");
     assert!(screen.contains("← ⏎ delete · Esc cancel"));
     assert_eq!(
         key(&mut app, KeyCode::Enter),
