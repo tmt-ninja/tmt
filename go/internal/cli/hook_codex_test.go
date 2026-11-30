@@ -200,8 +200,8 @@ func TestCommitCodexHookPinsTypedObservationAndPropagatesStorageFailure(t *testi
 				return false, failure
 			}}
 			event := codex.LifecycleHook{Transition: tc.event, Session: "thread", Model: new("fixture-model")}
-			err := commitCodexHook(t.Context(), store, event, evidence)
-			if !errors.Is(err, failure) || calls != 1 {
+			committed, err := commitCodexHook(t.Context(), store, event, evidence)
+			if committed || !errors.Is(err, failure) || calls != 1 {
 				t.Fatalf("%s commit = %v, writer calls = %d", tc.event, err, calls)
 			}
 		}

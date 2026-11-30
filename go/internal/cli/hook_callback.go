@@ -140,10 +140,22 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 	observer := runtime.Observer{Process: process.Runner{}}
 	if prompt {
 		_, _ = claude.AdmitDigestPrompt(ctx, body, capture, observer, store)
-	} else {
-		_, _ = claude.AdmitStartup(ctx, body, capture, observer, store)
+	} else if committed, err := claude.AdmitStartup(ctx, body, capture, observer, store); err == nil && committed {
+		app.refreshHookPaneBadge(ctx, root, capture.Binding)
 	}
 	return hookReport{}
+}
+
+// Match the native hook supervisor's publication reserve. A cosmetic refresh
+// uses only the remaining callback budget and cannot delay the hook result.
+func (app application) refreshHookPaneBadge(ctx context.Context, root home.Root, binding core.Binding) {
+	deadline, bounded := ctx.Deadline()
+	if !bounded {
+		return
+	}
+	cosmetic, cancel := context.WithDeadline(ctx, deadline.Add(-100*time.Millisecond))
+	defer cancel()
+	app.refreshRuntimePaneBadge(cosmetic, root, binding)
 }
 
 func readHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,

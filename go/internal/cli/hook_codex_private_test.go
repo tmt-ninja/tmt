@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -33,11 +34,11 @@ func TestPrivateEmbeddedCodexSessionEndThenResume(t *testing.T) {
 	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	tmux, err := exec.LookPath("tmux")
+	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(tmux, filepath.Join(bin, "tmux")); err != nil {
+	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
 		t.Fatal(err)
 	}
 	providerHome := filepath.Join(world, "codex-home")
@@ -127,10 +128,21 @@ IFS= read -r keep
 		{"fork", "running", "forked", second, ""},
 	} {
 		t.Logf("callback stage: %s", tc.stage)
+		wantBadge := "Worker (tmt)"
+		if tc.state == "running" {
+			wantBadge = "#[push-default]#[fg=green]●#[default]#[pop-default] " + wantBadge
+		}
+		if tc.diagnostic != "" {
+			wantBadge = "unmodified on refusal"
+			server.Run("set-option", "-p", "-t", pane.PaneID, tmux.BadgeOption, wantBadge)
+		}
 		server.Run("send-keys", "-t", pane.PaneID, "-l", tc.stage)
 		server.Run("send-keys", "-t", pane.PaneID, "Enter")
 		if output := readStage(tc.stage); output != tc.diagnostic {
 			t.Fatalf("%s output = %q", tc.stage, output)
+		}
+		if badge := strings.TrimSuffix(server.Run("show-options", "-p", "-qv", "-t", pane.PaneID, tmux.BadgeOption), "\n"); badge != wantBadge {
+			t.Fatalf("%s badge = %q, want %q", tc.stage, badge, wantBadge)
 		}
 		got, err := readBinding()
 		if err != nil || got == nil {

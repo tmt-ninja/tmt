@@ -110,16 +110,24 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 	if !accepted {
 		return hookReport{}
 	}
+	var refresh *core.Binding
 	err = app.withCodexHookEvidence(ctx, root, launch, event, true, process.Runner{}, func(store ports.Store, evidence codexHookEvidence) error {
 		if evidence.mode == core.ResumeRuntimeShared &&
 			(event.Transition == codex.HookForked ||
 				evidence.expected.Session.RuntimeState != "running" && event.Transition != codex.HookEnded) {
 			return errCodexHookUnavailable
 		}
-		return commitCodexHook(ctx, store, event, evidence)
+		committed, err := commitCodexHook(ctx, store, event, evidence)
+		if err == nil && committed {
+			refresh = &evidence.expected
+		}
+		return err
 	})
 	if err != nil {
 		return codexHookReport{}
+	}
+	if refresh != nil {
+		app.refreshHookPaneBadge(ctx, root, *refresh)
 	}
 	return hookReport{}
 }
@@ -164,7 +172,7 @@ func (app application) openCodexHookStore(ctx context.Context, root home.Root) (
 	return store, func() { _ = store.Close() }, nil
 }
 
-func commitCodexHook(ctx context.Context, store ports.Store, event codex.LifecycleHook, evidence codexHookEvidence) error {
+func commitCodexHook(ctx context.Context, store ports.Store, event codex.LifecycleHook, evidence codexHookEvidence) (bool, error) {
 	var kind core.CodexHookKind
 	switch event.Transition {
 	case codex.HookStarted:
@@ -180,18 +188,21 @@ func commitCodexHook(ctx context.Context, store ports.Store, event codex.Lifecyc
 	case codex.HookForked:
 		kind = core.CodexHookForked
 	default:
-		return nil
+		return false, nil
 	}
 	var model string
 	if event.Model != nil {
 		model = *event.Model
 	}
-	return store.Write(ctx, func(tx ports.StoreTx) error {
-		_, err := tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{
+	var committed bool
+	err := store.Write(ctx, func(tx ports.StoreTx) error {
+		var err error
+		committed, err = tx.Bindings().ObserveCodexHook(ports.CodexHookObservation{
 			Expected: evidence.expected, Owner: evidence.owner, Runtime: evidence.main,
 			Session: event.Session, Model: model, Kind: kind,
 			Mode: evidence.mode, ObservedAtMs: evidence.observedAt,
 		})
 		return err
 	})
+	return committed && err == nil, err
 }

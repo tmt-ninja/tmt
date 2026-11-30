@@ -161,8 +161,10 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 			return err
 		}
 	}
-	return store.Write(ctx, func(tx ports.StoreTx) error {
-		_, err := tx.Bindings().ObservePiHook(ports.PiHookObservation{
+	var committed bool
+	err = store.Write(ctx, func(tx ports.StoreTx) error {
+		var err error
+		committed, err = tx.Bindings().ObservePiHook(ports.PiHookObservation{
 			Expected: binding, PreferencesFingerprint: target.PreferencesFingerprint,
 			Owner: owner, Runtime: candidate, Session: event.Session, Model: event.Model, Kind: kind,
 			StartupInput: launch != nil && launch.StartupInput, StartupReady: event.StartupReady, IncumbentEvidence: incumbent,
@@ -170,6 +172,10 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 		})
 		return err
 	})
+	if err == nil && committed {
+		app.refreshHookPaneBadge(ctx, root, binding)
+	}
+	return err
 }
 
 func (app application) capturePiSettled(ctx context.Context, root home.Root, store ports.Store,
