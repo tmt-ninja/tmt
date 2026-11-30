@@ -2291,7 +2291,7 @@ pub fn run(
     // The labels read in the background; nothing waits for it, and a source that
     // does not answer simply never shows. Dropping it ends the thread. The first read
     // already uses the window the app opens with.
-    app.labels.digest_source = crate::labels::DigestSource::initial(&label_sources);
+    app.labels.digest_source = crate::labels::DigestLabelRead::initial(&label_sources);
     let labels = crate::labels::Reader::spawn(
         &core,
         label_sources,

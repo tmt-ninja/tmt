@@ -290,7 +290,7 @@ fn a_slow_source_is_cut_at_the_deadline_and_delivers_no_labels() {
         recorded_calls(&scratch).len() >= 2
     });
     let status = next(&received);
-    assert_eq!(status.digest_source, DigestSource::Checked);
+    assert_eq!(status.digest_source, DigestLabelRead::Checked);
     assert!(status.sources.is_empty(), "a cut read showed labels");
     assert!(
         received.try_recv().is_err(),
@@ -316,7 +316,7 @@ fn a_failed_digest_read_is_unavailable_and_an_uninstalled_source_is_absent() {
     let (reader_one, received) = reader(&failing, quick());
     eventually("retries", || recorded_calls(&scratch).len() >= 2);
     let status = next(&received);
-    assert_eq!(status.digest_source, DigestSource::Checked);
+    assert_eq!(status.digest_source, DigestLabelRead::Checked);
     assert!(status.sources.is_empty());
     assert!(received.try_recv().is_err());
     drop(reader_one);
@@ -374,7 +374,7 @@ fn failures_back_off_and_the_last_good_answer_stands_in_only_briefly() {
     assert_eq!(
         gone,
         Supplied {
-            digest_source: DigestSource::Checked,
+            digest_source: DigestLabelRead::Checked,
             ..Supplied::default()
         },
         "stale labels outlived their keep"

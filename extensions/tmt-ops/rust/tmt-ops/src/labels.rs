@@ -41,18 +41,18 @@ pub type Rows = BTreeMap<String, Vec<Label>>;
 pub struct Supplied {
     sources: Vec<(String, Snapshot)>,
     settled: Arc<digest::SettledReports>,
-    pub(crate) digest_source: DigestSource,
+    pub(crate) digest_source: DigestLabelRead,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum DigestSource {
+pub(crate) enum DigestLabelRead {
     #[default]
     Absent,
     Loading,
     Checked,
 }
 
-impl DigestSource {
+impl DigestLabelRead {
     pub(crate) fn initial(sources: &[String]) -> Self {
         if digest::configured(sources) {
             Self::Loading
@@ -94,9 +94,9 @@ impl Supplied {
         Self {
             sources: vec![(source.into(), snapshot)],
             digest_source: if source == "digest" {
-                DigestSource::Checked
+                DigestLabelRead::Checked
             } else {
-                DigestSource::Absent
+                DigestLabelRead::Absent
             },
             ..Self::default()
         }
@@ -317,7 +317,7 @@ impl Reader {
         let thread = std::thread::spawn(move || {
             let mut last: Vec<Option<(Snapshot, Instant)>> = vec![None; sources.len()];
             let mut sent = Supplied {
-                digest_source: DigestSource::initial(&sources),
+                digest_source: DigestLabelRead::initial(&sources),
                 ..Supplied::default()
             };
             let mut wait = timing.every;
@@ -330,7 +330,7 @@ impl Reader {
             loop {
                 let read_window = scope.window;
                 let mut failed = false;
-                let mut digest_source = DigestSource::Absent;
+                let mut digest_source = DigestLabelRead::Absent;
                 for (source, last) in sources.iter().zip(&mut last) {
                     let read = core.json_within(
                         &digest::status_arguments(source, read_window),
@@ -341,7 +341,7 @@ impl Reader {
                             *last = None;
                             continue;
                         }
-                        digest_source = DigestSource::Checked;
+                        digest_source = DigestLabelRead::Checked;
                     }
                     let read = read
                         .ok()
@@ -390,7 +390,7 @@ impl Reader {
                 let mut again = woke != Wake::Unchanged;
                 let window = scope.window;
                 let next = &mut next_settled[digest::settled_index(window)];
-                if digest_source != DigestSource::Absent
+                if digest_source != DigestLabelRead::Absent
                     && scope.digest_visible
                     && next.is_none_or(|at| Instant::now() >= at)
                 {

@@ -510,7 +510,7 @@ fn base_frames(styles: &mut Styles) -> Vec<Value> {
 
 fn seed_empty_held(app: &mut App) {
     if app.shell.tab == crate::board::shell::OpsTab::Agents
-        && app.labels.digest_source == crate::labels::DigestSource::Absent
+        && app.labels.digest_source == crate::labels::DigestLabelRead::Absent
         && let Some(workspace) = app.workspace_snapshot()
     {
         let now = crate::status::now_ms();

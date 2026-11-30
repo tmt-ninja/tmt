@@ -9,7 +9,7 @@ use crate::{
     },
     core::Core,
     labels::{
-        DigestSource,
+        DigestLabelRead,
         digest::{Member, Mode, SettingSource},
     },
 };
@@ -285,13 +285,13 @@ pub(in crate::board) fn paint_cell(
     now: u64,
 ) {
     if area.width != 5
-        || app.labels.digest_source == DigestSource::Absent
+        || app.labels.digest_source == DigestLabelRead::Absent
         || !matches!(row.target, OpsTarget::Member { .. })
     {
         return;
     }
     let (count, fresh) = status(app, &row.target);
-    let loading = app.labels.digest_source == DigestSource::Loading;
+    let loading = app.labels.digest_source == DigestLabelRead::Loading;
     let actionable = !loading && !(fresh && count == Some(0));
     app.held.hits.borrow_mut().push(Hit {
         area,
@@ -741,7 +741,7 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, screen: Rect) {
     );
     let state = if panel.busy && panel.page.is_some() {
         Some(" Offering delivery…".into())
-    } else if !fresh && app.labels.digest_source != DigestSource::Loading {
+    } else if !fresh && app.labels.digest_source != DigestLabelRead::Loading {
         let when = time(
             app,
             member(app, &panel.target).and_then(|(member, _)| member.stats_observed_at_ms),
@@ -978,7 +978,7 @@ pub(in crate::board) mod tests {
         );
         if scene == "held-loading" {
             app.labels = Default::default();
-            app.labels.digest_source = DigestSource::Loading;
+            app.labels.digest_source = DigestLabelRead::Loading;
             return app;
         }
         paint(&app, width);
@@ -1095,7 +1095,7 @@ pub(in crate::board) mod tests {
     #[test]
     fn held_is_blank_and_inert_without_a_digest_source() {
         let mut app = board();
-        app.labels.digest_source = DigestSource::initial(&["other".into()]);
+        app.labels.digest_source = DigestLabelRead::initial(&["other".into()]);
         let terminal = paint(&app, 160);
         let buffer = terminal.backend().buffer();
         let (x, _) = (0..buffer.area.height)
