@@ -178,3 +178,46 @@ func runStorage(ctx context.Context, root home.Root) output.Report {
 	}
 	return storageReport{footprint: f}
 }
+
+type storageCompactionReport struct{ storage.Compaction }
+
+func (r storageCompactionReport) HumanStream() output.Stream { return output.Stdout }
+func (r storageCompactionReport) ExitStatus() int            { return 0 }
+
+func (r storageCompactionReport) JSON() any {
+	document := map[string]any{"status": r.Status}
+	switch r.Status {
+	case storage.CompactionCompacted:
+		document["bytesBefore"], document["bytesAfter"] = r.BytesBefore, r.BytesAfter
+	case storage.CompactionRefused:
+		document["reason"] = r.Reason
+	}
+	return document
+}
+
+func (r storageCompactionReport) Human(w io.Writer) error {
+	var summary string
+	switch r.Status {
+	case storage.CompactionAbsent:
+		summary = "No Core database to compact."
+	case storage.CompactionCurrent:
+		summary = "The Core database already reclaims free space."
+	case storage.CompactionCompacted:
+		summary = fmt.Sprintf("Compacted the Core database from %s to %s.",
+			clistyle.FormatBytes(r.BytesBefore), clistyle.FormatBytes(r.BytesAfter))
+	case storage.CompactionInUse:
+		summary = "The Core database was not compacted: " + home.DatabaseName + " is in use by another writer; nothing changed."
+	case storage.CompactionRefused:
+		summary = fmt.Sprintf("The Core database was not compacted: %s; nothing changed.", r.Reason)
+	}
+	_, err := fmt.Fprintln(w, summary)
+	return err
+}
+
+func runStorageCompaction(ctx context.Context, root home.Root) output.Report {
+	result, err := storage.CompactDatabase(ctx, root)
+	if err != nil {
+		return bindingFailure("DATABASE_COMPACTION_FAILED", err.Error(), 1)
+	}
+	return storageCompactionReport{Compaction: result}
+}

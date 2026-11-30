@@ -222,3 +222,88 @@ func TestStorageCompactionReportMatchesReadOnlyNative(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeCompactDatabaseUsesOnlyPrivateCopies(t *testing.T) {
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	mainDir := env[home.EnvHome]
+	fixture := filepath.Join(mainDir, home.DatabaseName)
+	const worker = "__native-compact-database"
+	runGo := func(args ...string) []byte {
+		t.Helper()
+		return runSetupFixtureCommand(t, world, env, "", 0, append([]string{worker}, args...)...)
+	}
+	if got := string(runGo("--json")); got != "{\"status\":\"absent\"}\n" {
+		t.Fatalf("absent compaction: %s", got)
+	}
+	if _, err := os.Stat(mainDir); !os.IsNotExist(err) {
+		t.Fatalf("absent compaction provisioned storage: %v", err)
+	}
+	if err := os.Mkdir(mainDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	corrupt := bytes.Repeat([]byte("invalid!"), 512)
+	if err := os.WriteFile(fixture, corrupt, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(runGo()); got != "The Core database was not compacted: the file is not a SQLite database; nothing changed.\n" {
+		t.Fatalf("corrupt compaction: %s", got)
+	}
+	if got, err := os.ReadFile(fixture); err != nil || !bytes.Equal(got, corrupt) {
+		t.Fatalf("corrupt database changed: %v", err)
+	}
+	seed := storagetest.Seed(t, filepath.Join(world, "template"))
+	image, err := os.ReadFile(seed.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fixture, image, 0600); err != nil {
+		t.Fatal(err)
+	}
+	dsn := url.URL{Scheme: "file", Path: fixture}
+	conn, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, execErr := conn.ExecContext(t.Context(),
+		"CREATE TABLE fixture (note TEXT); INSERT INTO fixture VALUES ('keep')")
+	closeErr := conn.Close()
+	if execErr != nil || closeErr != nil {
+		t.Fatalf("fixture create: %v; close: %v", execErr, closeErr)
+	}
+	before, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var goReport map[string]any
+	if err := json.Unmarshal(runGo("--json"), &goReport); err != nil {
+		t.Fatal(err)
+	}
+	if goReport["status"] != "compacted" || goReport["bytesBefore"] != float64(len(before)) || goReport["bytesAfter"] == nil {
+		t.Fatalf("compaction result: %v", goReport)
+	}
+
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		nativeDir := filepath.Join(world, "native-copy")
+		if err := os.Mkdir(nativeDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		nativeDB := filepath.Join(nativeDir, home.DatabaseName)
+		if err := os.WriteFile(nativeDB, before, 0600); err != nil {
+			t.Fatal(err)
+		}
+		env["TMT_HOME"] = nativeDir
+		got := runSetupFixtureCommand(t, world, env, native, 0, worker, "--json")
+		var nativeReport map[string]any
+		if err := json.Unmarshal(got, &nativeReport); err != nil || !reflect.DeepEqual(goReport, nativeReport) {
+			t.Fatalf("Go compaction %v, native %s (%v)", goReport, got, err)
+		}
+	}
+	if got := string(runGo("--json")); got != "{\"status\":\"current\"}\n" {
+		t.Fatalf("already compacted: %s", got)
+	}
+}

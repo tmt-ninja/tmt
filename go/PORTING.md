@@ -117,6 +117,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | `hook_capture_prepare.go:OpenExistingCapture` | `NoCheckpointOnClose` | `storage/mod.rs::Storage::open_hook_with_wait`: `READ_WRITE`, then `NO_CKPT_ON_CLOSE`. Go uses it for bounded provider callbacks and queued diagnostic writes. |
   | `hook_capture_prepare.go:openHookFlusher` | `NoFollow` | `storage/hook_queue/capture.rs::Storage::open_hook_flusher`: `READ_WRITE, NOFOLLOW`, with SQLite's default close policy. |
   | `hook_capture_prepare.go:readCaptureSnapshot` | `none` | `storage/hook_queue/capture.rs::CaptureEvent::prepare` and `CaptureEvent::follow_up_context`: `READ_ONLY`, with stock VFS and close policy. |
+  | `compaction.go:compactionDSN` | `NoCheckpointOnClose` | `storage/compaction.rs::compact_with`: `READ_WRITE` with no create, zero busy timeout, then `NO_CKPT_ON_CLOSE`. |
+  | `compaction.go:trialCompactionDSN` | `NoFollow, NoCheckpointOnClose` | Trial compaction additionally refuses a linked leaf and gates the first write on exact schema and an online backup. |
   | `trial_open.go:trialCoreDSN` | `NoFollow, NoCheckpointOnClose` | Trial accepts an existing regular native Core database only and delays any checkpoint until backup admission. |
   | `trial_open.go:configureTrialQueueDSN` | `NoFollow, NoCheckpointOnClose` | Trial queue and hook flusher retain NOFOLLOW and suppress automatic close checkpointing before backup admission. |
   | `trial_backup.go:copyTrialBackup` | `NoFollow` | Trial online backup writes only an exclusively created private sibling. |
@@ -1598,8 +1600,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   unreadable private databases. It pins null pending state on unreadable
   pages, unchanged database bytes and no new files. The standalone Go preview
   reports pending state without suggesting native upgrade for its isolated root.
-  Handoff. Port native's exclusive one-time compaction and updater post-step
-  with the recovery approval. The status command only observes footprint.
+  The hidden `__native-compact-database` worker uses one existing SQLite
+  connection, zero busy timeout, no close checkpoint, and native's two-times
+  space check before the immediate probe and rewrite. Trial validates the
+  exact schema and file/sidecar evidence and takes the daily backup before that
+  probe. `TestCompactDatabaseChecksSpaceAndKeepsRetainedRows` and
+  `TestTrialCompactionRefusalsPreserveDatabaseAndWAL` pin busy and trial
+  refusals on copies. `TestNativeCompactDatabaseUsesOnlyPrivateCopies` pairs
+  the worker report against the native executable.
+  Handoff. Wire the bounded advisory compaction step after upgrade activation
+  separately. The public status command only observes footprint.
 - [ ] `CLI-47` The ordinary hidden `__pty-serve` member worker accepts the
   native re-entry argv and reports one owned readiness line. Extra-terminal
   ownership operands remain open. Channel, reply notice and bounded request

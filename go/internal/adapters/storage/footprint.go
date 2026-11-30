@@ -144,27 +144,36 @@ func inspectDatabaseFootprint(ctx context.Context, root *os.Root, path string) (
 	return &result, nil
 }
 
+const databasePagesQuery = `SELECT page_size,page_count,freelist_count,auto_vacuum FROM
+	pragma_page_size(),pragma_page_count(),pragma_freelist_count(),pragma_auto_vacuum()`
+
+func readDatabasePages(row scanner) (DatabasePages, error) {
+	var result DatabasePages
+	var vacuum uint64
+	if err := row.Scan(&result.PageSize, &result.PageCount, &result.FreePages, &vacuum); err != nil {
+		return DatabasePages{}, err
+	}
+	switch vacuum {
+	case 0:
+		result.AutoVacuum = AutoVacuumNone
+	case 1:
+		result.AutoVacuum = AutoVacuumFull
+	case 2:
+		result.AutoVacuum = AutoVacuumIncremental
+	default:
+		return DatabasePages{}, errors.New("unrecognized database auto-vacuum mode")
+	}
+	return result, nil
+}
+
 func observeFootprintPages(ctx context.Context, root *os.Root, path string) (*DatabasePages, error) {
 	var result DatabasePages
 	err := withExistingSQLiteReadOnly(ctx, root, path, 100, func(tx *sql.Tx) error {
-		var vacuum uint64
-		err := tx.QueryRowContext(ctx, `SELECT page_size,page_count,freelist_count,auto_vacuum FROM
-			pragma_page_size(),pragma_page_count(),pragma_freelist_count(),pragma_auto_vacuum()`).
-			Scan(&result.PageSize, &result.PageCount, &result.FreePages, &vacuum)
+		var err error
+		result, err = readDatabasePages(tx.QueryRowContext(ctx, databasePagesQuery))
 		if err != nil {
-			// Native exposes the observation stage on the wire, not SQLite's
-			// implementation-specific error text.
+			// Native exposes the operation stage on the wire.
 			return errors.New("Read storage pages failed")
-		}
-		switch vacuum {
-		case 0:
-			result.AutoVacuum = AutoVacuumNone
-		case 1:
-			result.AutoVacuum = AutoVacuumFull
-		case 2:
-			result.AutoVacuum = AutoVacuumIncremental
-		default:
-			return errors.New("unrecognized database auto-vacuum mode")
 		}
 		return nil
 	})

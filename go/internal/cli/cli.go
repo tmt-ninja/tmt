@@ -204,6 +204,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return publish(stdout, stderr, runOrch(ctx, root, invocation), invocation.json)
 	case "storage":
 		return publish(stdout, stderr, runStorage(ctx, root), invocation.json)
+	case "__native-compact-database":
+		return publish(stdout, stderr, runStorageCompaction(ctx, root), invocation.json)
 	case "room":
 		return publish(stdout, stderr, app.runRoom(ctx, root, invocation), invocation.json)
 	case "extension":
