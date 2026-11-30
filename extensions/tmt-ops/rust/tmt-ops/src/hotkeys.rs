@@ -1,6 +1,6 @@
 //! `tmt ops hotkeys`: tmux prefix keys that open the board. The bindings
-//! live in a squad-owned file; with consent, one owned `source-file` line is
-//! added to the user's tmux configuration. Nothing else there is touched.
+//! live in an Ops-owned file. The user controls whether to source it from
+//! their tmux configuration.
 
 use crate::{
     config::{Config, TmuxKeys},
@@ -11,11 +11,9 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
-    fs,
-    io::Write,
-    os::unix::fs::PermissionsExt,
+    fs, io,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 /// Notes that mark squad's own bindings in `list-keys`.
@@ -25,6 +23,8 @@ const FORMER_MARK: &str = "# tmt squad hotkeys";
 const MARK: &str = "# tmt ops hotkeys";
 const FILE: &str = "ops.tmux.conf";
 const FORMER_FILE: &str = "squad.tmux.conf";
+const GENERATED: &str =
+    "# tmt ops hotkeys: generated; `tmt ops hotkeys install` replaces this file.";
 
 /// What the board says once on tmux while no hotkeys are installed.
 /// Key-free, because `[tmux]` may choose other keys or a default may give way, and short
@@ -86,7 +86,7 @@ fn quoted(path: &Path) -> Result<String, SquadError> {
 pub fn bindings(keys: &TmuxKeys, launcher: &Path) -> Result<String, SquadError> {
     let tmt = quoted(launcher)?;
     let mut text = format!(
-        "{MARK}: generated; `tmt ops hotkeys install` replaces this file.\n\
+        "{GENERATED}\n\
          bind-key -N \"{NOTE} popup\" {popup} display-popup -E -w 90% -h 85% \"exec {tmt} ops ui --popup\"\n\
          bind-key -N \"{NOTE} pane\" {pane} split-window -h \"exec {tmt} ops ui\"\n",
         popup = keys.popup,
@@ -107,7 +107,7 @@ pub fn bindings(keys: &TmuxKeys, launcher: &Path) -> Result<String, SquadError> 
     Ok(text)
 }
 
-/// The one line squad owns in the user's tmux configuration.
+/// The line the user can add to their tmux configuration.
 pub fn owned_line(file: &Path) -> Result<String, SquadError> {
     Ok(format!("source-file -q {} {MARK}", quoted(file)?))
 }
@@ -127,27 +127,6 @@ pub fn candidates(home: &Path, xdg: Option<&Path>) -> Vec<PathBuf> {
 
 fn contains_line(text: &str, line: &str) -> bool {
     text.lines().any(|existing| existing == line)
-}
-
-/// Appends the line once, keeping every existing byte.
-fn with_line(text: &str, line: &str) -> String {
-    if contains_line(text, line) {
-        return text.to_owned();
-    }
-    let mut out = text.to_owned();
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out.push_str(line);
-    out.push('\n');
-    out
-}
-
-/// Removes exactly the owned line, keeping every other byte.
-fn without_line(text: &str, line: &str) -> String {
-    text.split_inclusive('\n')
-        .filter(|existing| existing.trim_end_matches(['\n', '\r']) != line)
-        .collect()
 }
 
 /// Prefix-table keys a configuration text binds (`bind`/`bind-key`).
@@ -292,116 +271,57 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, SquadError> {
     }
 }
 
-/// Symbolic links followed before a target is refused as a loop.
-const LINK_HOPS: usize = 8;
-
-/// The real file behind `path`, following links (dotfile managers link
-/// `~/.tmux.conf` into a repository). A missing plain path is itself; a link
-/// whose target is missing, or a chain of more than [`LINK_HOPS`], is refused.
-fn real_path(path: &Path) -> Result<PathBuf, SquadError> {
-    let mut current = path.to_path_buf();
-    for _ in 0..=LINK_HOPS {
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                let target = fs::read_link(&current).map_err(|error| {
-                    failed(
-                        "SQUAD_ACTION_FAILED",
-                        format!("Could not read the link {}: {error}", current.display()),
-                    )
-                })?;
-                // A relative target is relative to the link's real directory.
-                current = match current.parent() {
-                    Some(parent) if target.is_relative() => fs::canonicalize(parent)
-                        .unwrap_or_else(|_| parent.to_path_buf())
-                        .join(target),
-                    _ => target,
-                };
-            }
-            Ok(_) => return Ok(current),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && current == path => {
-                return Ok(current);
-            }
-            Err(_) => {
-                return Err(failed(
-                    "SQUAD_ACTION_REFUSED",
-                    format!(
-                        "{} is a link to {}, which does not exist; nothing was written. Fix the link, or add the line from --print yourself.",
-                        path.display(),
-                        current.display()
-                    ),
-                ));
-            }
-        }
-    }
-    Err(failed(
-        "SQUAD_ACTION_REFUSED",
-        format!(
-            "{} follows more than {LINK_HOPS} links; nothing was written. Add the line from --print yourself.",
-            path.display()
-        ),
-    ))
-}
-
-/// Replaces the real file behind `path` with `text` only if it still holds
-/// `expected` (the bytes the plan showed). A link stays a link: the backup,
-/// the temporary file and the rename all happen beside the real file. An
-/// existing file is first copied byte for byte to a backup; the replacement
-/// is atomic and keeps the file's mode.
-fn publish(
-    path: &Path,
-    expected: Option<&[u8]>,
-    text: &str,
-) -> Result<Option<PathBuf>, SquadError> {
-    let path = &real_path(path)?;
-    let io = |error: std::io::Error| {
+/// Reads generated bindings without accepting a symlink or another file type.
+fn read_generated(path: &Path) -> Result<Option<Vec<u8>>, SquadError> {
+    let refuse = || {
         failed(
-            "SQUAD_ACTION_FAILED",
+            "SQUAD_ACTION_REFUSED",
             format!(
-                "Could not write {}: {error}. Nothing else was changed; add the line from --print yourself.",
+                "{} must be a regular file generated by Ops.",
                 path.display()
             ),
         )
     };
-    if read(path)?.as_deref() != expected {
-        return Err(failed(
-            "SQUAD_CONFIG_CHANGED",
-            format!(
-                "{} changed after the plan was shown; nothing was written. Run the command again.",
-                path.display()
-            ),
-        ));
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => read(path)?.map_or(Ok(None), |bytes| {
+            if bytes.is_empty() || bytes.starts_with(GENERATED.as_bytes()) {
+                Ok(Some(bytes))
+            } else {
+                Err(refuse())
+            }
+        }),
+        Ok(_) => Err(refuse()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(failed(
+            "SQUAD_ACTION_FAILED",
+            format!("Could not inspect {}: {error}", path.display()),
+        )),
     }
-    let directory = path
-        .parent()
-        .ok_or_else(|| io(std::io::Error::other("no directory")))?;
-    fs::create_dir_all(directory).map_err(io)?;
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let backup = match expected {
-        Some(original) => {
-            let millis = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_millis());
-            let backup = directory.join(format!("{name}.tmt-ops-backup-{millis}"));
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&backup)
-                .and_then(|mut file| file.write_all(original))
-                .map_err(io)?;
-            Some(backup)
-        }
-        None => None,
-    };
-    let mode = fs::metadata(path).map_or(0o644, |metadata| metadata.permissions().mode());
-    let temporary = directory.join(format!(".{name}.tmt-ops-{}", std::process::id()));
-    let written = fs::write(&temporary, text)
-        .and_then(|()| fs::set_permissions(&temporary, fs::Permissions::from_mode(mode)))
-        .and_then(|()| fs::rename(&temporary, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written.map_err(io)?;
-    Ok(backup)
+}
+
+/// Atomically replaces the generated file, with an admission check at publication.
+fn publish(path: &Path, expected: Option<&[u8]>, text: &str) -> Result<(), SquadError> {
+    let mut refusal = None;
+    let result = crate::cache::replace_if(path, text.as_bytes(), || {
+        refusal = match read_generated(path) {
+            Ok(bytes) if bytes.as_deref() == expected => return Ok(()),
+            Ok(_) => Some(failed(
+                "SQUAD_CONFIG_CHANGED",
+                format!(
+                    "{} changed after the plan was shown. Run the command again.",
+                    path.display()
+                ),
+            )),
+            Err(error) => Some(error),
+        };
+        Err(io::Error::other("hotkey file changed"))
+    });
+    result.map_err(|error| {
+        refusal.unwrap_or_else(|| failed(
+            "SQUAD_ACTION_FAILED",
+            format!("Could not write {}: {error}. See hotkeys install --print for the setup instructions.", path.display()),
+        ))
+    })
 }
 
 /// Everything a command needs to plan: the files, the keys and the texts.
@@ -414,8 +334,6 @@ struct Plan {
     line: String,
     candidates: Vec<(PathBuf, Option<Vec<u8>>)>,
     target: PathBuf,
-    /// The real file behind `target`, or why it cannot be written.
-    resolved: Result<PathBuf, SquadError>,
     socket: Option<String>,
     /// Prefix bindings on the running server, read only.
     server: Vec<(String, String, String)>,
@@ -484,7 +402,6 @@ fn plan(core: &Core, config: &Config, explicit: Option<&Path>) -> Result<Plan, S
         former_file,
         former_line,
         candidates,
-        resolved: real_path(&target),
         target,
         socket,
         server,
@@ -534,20 +451,14 @@ pub fn install(
     consent: Consent,
 ) -> Result<Value, SquadError> {
     let plan = plan(core, config, explicit)?;
-    let original = plan
+    let user_config_exists = plan
         .candidates
         .iter()
-        .find(|(path, _)| *path == plan.target)
-        .and_then(|(_, bytes)| bytes.clone());
-    let current = text(&original);
+        .any(|(path, bytes)| path == &plan.target && bytes.is_some());
     let collisions = collisions(&plan.keys, &plan.files(), &plan.server);
-    let installed = contains_line(&current, &plan.line)
-        && !contains_line(&current, &plan.former_line)
-        && read(&plan.squad_file)?.as_deref() == Some(plan.bindings.as_bytes());
-    let document = json!({
+    let mut document = json!({
         "target": plan.target,
-        "resolved": plan.resolved.as_ref().ok(),
-        "creates": original.is_none(),
+        "targetExists": user_config_exists,
         "line": plan.line,
         "squadFile": plan.squad_file,
         "bindings": plan.bindings,
@@ -562,131 +473,87 @@ pub fn install(
     if !collisions.is_empty() {
         return Err(taken(&collisions));
     }
-    if let Err(error) = &plan.resolved {
-        return Err(error.clone());
-    }
-    if installed {
-        let mut document = document;
-        document["installed"] = json!(true);
-        document["changed"] = json!(false);
+    let previous = read_generated(&plan.squad_file)?;
+    let current = previous.as_deref() == Some(plan.bindings.as_bytes());
+    let on_server = plan.socket.as_ref().is_none_or(|_| {
+        chosen(&plan.keys).into_iter().all(|key| {
+            plan.server
+                .iter()
+                .any(|(bound, note, _)| bound == key && owned_note(note))
+        })
+    });
+    document["installed"] = json!(true);
+    document["changed"] = json!(!current || !on_server);
+    if current && on_server {
         return Ok(document);
     }
     let summary = format!(
-        "tmt ops hotkeys will:\n  write {} (squad's bindings: prefix {} popup, prefix {} pane{}{})\n  {} {} with the line:\n    {}{}",
+        "tmt ops hotkeys will write {}.\n  For future tmux sessions, add this line to {}:\n    {}{}",
         plan.squad_file.display(),
-        plan.keys.popup,
-        plan.keys.pane,
-        plan.keys
-            .back
-            .as_ref()
-            .map_or(String::new(), |key| format!(", prefix {key} back")),
-        plan.keys
-            .lead
-            .as_ref()
-            .map_or(String::new(), |key| format!(", prefix {key} lead")),
-        if original.is_some() {
-            "add to"
-        } else {
-            "create"
-        },
-        match &plan.resolved {
-            Ok(real) if *real != plan.target => {
-                format!(
-                    "{} (a link; the real file {} is edited)",
-                    plan.target.display(),
-                    real.display()
-                )
-            }
-            _ => plan.target.display().to_string(),
-        },
+        plan.target.display(),
         plan.line,
         if plan.socket.is_some() {
-            "\n  load the bindings into the running tmux server"
+            "\n  Ops will load its generated bindings into the running server."
         } else {
             ""
-        },
+        }
     ) + &skipped_text(&plan.skipped);
     ask(consent, &summary, "Install these tmux hotkeys?")?;
-    // The user's file first: if it cannot be written, nothing changed. Its
-    // line is quiet (`-q`), so squad's own file may follow.
-    let backup = publish(
-        &plan.target,
-        original.as_deref(),
-        &with_line(&without_line(&current, &plan.former_line), &plan.line),
-    )?;
-    let squad_before = read(&plan.squad_file)?;
-    publish(&plan.squad_file, squad_before.as_deref(), &plan.bindings)?;
+    let mut files = Vec::new();
+    for (path, _) in &plan.candidates {
+        if let Some(bytes) = read(path)? {
+            files.push((path.clone(), text(&Some(bytes))));
+        }
+    }
+    let live = plan.socket.as_deref().map(server_keys).transpose()?;
+    let collisions = collisions(&plan.keys, &files, live.as_deref().unwrap_or_default());
+    if !collisions.is_empty() {
+        return Err(taken(&collisions));
+    }
+    if !current {
+        publish(&plan.squad_file, previous.as_deref(), &plan.bindings)?;
+    }
     if let Some(socket) = &plan.socket {
         let squad_file = plan.squad_file.to_string_lossy().into_owned();
         tmux(socket, &["source-file", &squad_file])?;
     }
-    let mut document = document;
-    document["installed"] = json!(true);
-    document["changed"] = json!(true);
-    document["backup"] = json!(backup);
     Ok(document)
 }
 
-/// `remove [--yes]`: the owned line from every file that has it, and the
-/// running server's keys that are still squad's own.
+/// Neutralize the generated file and unbind live keys still owned by Ops.
 pub fn remove(core: &Core, config: &Config, consent: Consent) -> Result<Value, SquadError> {
     let plan = plan(core, config, None)?;
-    let owners: Vec<(PathBuf, Vec<u8>)> = plan
-        .candidates
-        .iter()
-        .filter_map(|(path, bytes)| {
-            let bytes = bytes.clone()?;
-            (contains_line(&text(&Some(bytes.clone())), &plan.line)
-                || contains_line(&text(&Some(bytes.clone())), &plan.former_line))
-            .then(|| (path.clone(), bytes))
-        })
-        .collect();
-    let ours: Vec<String> = plan
-        .server
-        .iter()
-        .filter(|(_, note, _)| owned_note(note))
-        .map(|(key, _, _)| key.clone())
-        .collect();
-    if owners.is_empty() && ours.is_empty() {
+    let previous = read_generated(&plan.squad_file)?;
+    let current = previous.as_deref().is_some_and(|bytes| !bytes.is_empty());
+    let owned = |bindings: &[(String, String, String)]| {
+        bindings
+            .iter()
+            .filter(|(_, note, _)| owned_note(note))
+            .map(|(key, _, _)| key.clone())
+            .collect::<Vec<_>>()
+    };
+    let ours = owned(&plan.server);
+    if !current && ours.is_empty() {
         return Ok(json!({"removed": [], "unbound": [], "changed": false}));
     }
     let summary = format!(
-        "tmt ops hotkeys will remove the line\n    {}\n  from {}{}",
+        "tmt ops hotkeys will disable {} and unbind its keys on this server.\n  You can remove this line from your tmux configuration:\n    {}",
+        plan.squad_file.display(),
         plan.line,
-        owners
-            .iter()
-            .map(|(path, _)| path.display().to_string())
-            .collect::<Vec<_>>()
-            .join(", "),
-        if ours.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "\n  and unbind prefix {} on the running server",
-                ours.join(", ")
-            )
-        }
     );
     ask(consent, &summary, "Remove these tmux hotkeys?")?;
-    let mut backups = Vec::new();
-    for (path, bytes) in &owners {
-        let kept = without_line(
-            &without_line(&text(&Some(bytes.clone())), &plan.line),
-            &plan.former_line,
-        );
-        backups.push(publish(path, Some(bytes), &kept)?);
+    if current {
+        publish(&plan.squad_file, previous.as_deref(), "")?;
     }
+    let mut unbound = Vec::new();
     if let Some(socket) = &plan.socket {
-        for key in &ours {
-            tmux(socket, &["unbind-key", "-T", "prefix", key])?;
+        for key in owned(&server_keys(socket)?) {
+            tmux(socket, &["unbind-key", "-T", "prefix", &key])?;
+            unbound.push(key);
         }
     }
-    Ok(json!({
-        "removed": owners.iter().map(|(path, _)| path).collect::<Vec<_>>(),
-        "backups": backups,
-        "unbound": ours,
-        "changed": true,
-    }))
+    let removed: Vec<_> = current.then_some(plan.squad_file).into_iter().collect();
+    Ok(json!({"removed": removed, "unbound": unbound, "changed": true}))
 }
 
 /// The executable a generated file records, if any.
@@ -699,33 +566,39 @@ fn recorded(bindings: &str) -> Option<PathBuf> {
 /// `show`: read-only status.
 pub fn report(core: &Core, config: &Config) -> Result<Value, SquadError> {
     let plan = plan(core, config, None)?;
+    let generated = read_generated(&plan.squad_file)?;
+    let former = read(&plan.former_file)?;
     let installed_in: Vec<&PathBuf> = plan
         .candidates
         .iter()
         .filter(|(_, bytes)| {
-            contains_line(&text(bytes), &plan.line)
-                || contains_line(&text(bytes), &plan.former_line)
+            let config = text(bytes);
+            (generated.as_ref().is_some_and(|bytes| !bytes.is_empty())
+                && contains_line(&config, &plan.line))
+                || (former.as_ref().is_some_and(|bytes| !bytes.is_empty())
+                    && contains_line(&config, &plan.former_line))
         })
         .map(|(path, _)| path)
         .collect();
-    let written = read(&plan.squad_file)?
-        .or(read(&plan.former_file)?)
+    let written = generated
+        .or(former)
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     let executable = written.as_deref().and_then(recorded);
+    let server_keys = plan
+        .server
+        .iter()
+        .filter(|(_, note, _)| owned_note(note))
+        .map(|(key, _, _)| key)
+        .collect::<Vec<_>>();
     Ok(json!({
-        "installed": !installed_in.is_empty(),
+        "installed": !installed_in.is_empty() || !server_keys.is_empty(),
         "sourcedFrom": installed_in,
         "squadFile": plan.squad_file,
         "keys": keys_json(&plan.keys),
         "current": written.as_deref() == Some(plan.bindings.as_str()),
         "executable": executable,
         "executableExists": executable.as_ref().map(|path| path.exists()),
-        "serverKeys": plan
-            .server
-            .iter()
-            .filter(|(_, note, _)| owned_note(note))
-            .map(|(key, _, _)| key)
-            .collect::<Vec<_>>(),
+        "serverKeys": server_keys,
         "skipped": plan.skipped,
     }))
 }
@@ -970,19 +843,6 @@ mod tests {
     }
 
     #[test]
-    fn the_owned_line_is_added_once_and_removed_alone() {
-        let line = "source-file -q '/c/squad.tmux.conf' # tmt ops hotkeys";
-        let original = "set -g mouse on\n# keep me\nbind r source ~/.tmux.conf";
-        let added = with_line(original, line);
-        assert_eq!(added, format!("{original}\n{line}\n"));
-        assert_eq!(with_line(&added, line), added, "idempotent");
-        assert_eq!(without_line(&added, line), format!("{original}\n"));
-        assert_eq!(with_line("", line), format!("{line}\n"));
-        let similar = format!("{line} extra\n# {line}\n");
-        assert_eq!(without_line(&similar, line), similar, "only the exact line");
-    }
-
-    #[test]
     fn tmux_loads_home_then_xdg_then_dot_config() {
         let home = Path::new("/h");
         assert_eq!(
@@ -1024,86 +884,26 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_configuration_stays_a_link_and_dangling_or_looping_links_refuse() {
+    fn publishing_generated_keys_does_not_follow_a_link_into_user_config() {
         use std::os::unix::fs::symlink;
         let root = scratch("links");
-        let dotfiles = root.join("dotfiles");
-        fs::create_dir_all(&dotfiles).unwrap();
-        let real = dotfiles.join("tmux.conf");
-        fs::write(&real, "set -g mouse on\n").unwrap();
-        let home = root.join("home");
-        fs::create_dir_all(&home).unwrap();
-        let link = home.join(".tmux.conf");
-        // A relative link through a second link, as dotfile managers make.
-        symlink("dotfiles/tmux.conf", root.join("hop")).unwrap();
-        symlink("../hop", &link).unwrap();
-        let canonical = |path: &Path| fs::canonicalize(path).unwrap();
-        assert_eq!(canonical(&real_path(&link).unwrap()), canonical(&real));
-        assert_eq!(real_path(&real).unwrap(), real);
-        assert_eq!(
-            real_path(&home.join("absent")).unwrap(),
-            home.join("absent")
-        );
+        let user = root.join("tmux.conf");
+        let generated = root.join(FILE);
+        fs::write(&user, "set -g mouse on\n").unwrap();
+        symlink(&user, &generated).unwrap();
 
-        let backup = publish(&link, Some(b"set -g mouse on\n"), "set -g mouse on\nline\n")
-            .unwrap()
-            .unwrap();
+        assert_eq!(
+            publish(&generated, None, "bindings\n").unwrap_err().code,
+            "SQUAD_ACTION_REFUSED"
+        );
+        assert_eq!(fs::read_to_string(&user).unwrap(), "set -g mouse on\n");
         assert!(
-            fs::symlink_metadata(&link)
-                .unwrap()
-                .file_type()
-                .is_symlink(),
-            "still a link"
-        );
-        assert_eq!(
-            fs::read_to_string(&real).unwrap(),
-            "set -g mouse on\nline\n"
-        );
-        assert_eq!(
-            canonical(backup.parent().unwrap()),
-            canonical(&dotfiles),
-            "backup beside the real file"
-        );
-        assert_eq!(
-            fs::read_dir(&home).unwrap().count(),
-            1,
-            "nothing written beside the link"
-        );
-
-        let dangling = home.join("dangling.conf");
-        symlink(root.join("missing.conf"), &dangling).unwrap();
-        let refused = publish(&dangling, None, "line\n").unwrap_err();
-        assert_eq!(refused.code, "SQUAD_ACTION_REFUSED");
-        assert!(refused.message.contains("--print"), "{}", refused.message);
-        assert!(
-            fs::symlink_metadata(&dangling)
+            fs::symlink_metadata(&generated)
                 .unwrap()
                 .file_type()
                 .is_symlink()
         );
-        assert!(!root.join("missing.conf").exists(), "nothing was created");
-
-        symlink(root.join("loop-b"), root.join("loop-a")).unwrap();
-        symlink(root.join("loop-a"), root.join("loop-b")).unwrap();
-        assert_eq!(
-            real_path(&root.join("loop-a")).unwrap_err().code,
-            "SQUAD_ACTION_REFUSED"
-        );
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn an_unwritable_directory_refuses_with_guidance_and_changes_nothing() {
-        let root = scratch("readonly");
-        let path = root.join(".tmux.conf");
-        fs::write(&path, "keep\n").unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).unwrap();
-        let error = publish(&path, Some(b"keep\n"), "keep\nline\n").unwrap_err();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(error.code, "SQUAD_ACTION_FAILED");
-        assert!(error.message.contains("--print"), "{}", error.message);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "keep\n");
-        let _ = fs::remove_dir_all(root);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

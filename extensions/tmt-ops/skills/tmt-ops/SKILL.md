@@ -1789,10 +1789,14 @@ written until the user agrees:
 
 ```sh
 tmt ops hotkeys install --print   # the exact file and line; changes nothing
-tmt ops hotkeys install           # shows the plan and asks
+tmt ops hotkeys install           # asks before writing ops.tmux.conf
 tmt ops hotkeys show              # installed keys, and any left out
-tmt ops hotkeys rm                # removes Ops' line, file and bindings
+tmt ops hotkeys rm                # clears the generated file and unbinds Ops keys
 ```
+
+Install prints the `source-file` line to add to your tmux configuration for future
+sessions. If you remove the keys, you can remove that line yourself. Install and
+remove operate on the generated file and Ops bindings on the running server.
 
 Installing Ops inside tmux, and the first board started on tmux without the
 keys, print that preview command once; neither writes anything.

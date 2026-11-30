@@ -414,13 +414,11 @@ scoped override semantics; CLI configuration remains available for explicit edit
   use the board composer and in-process requests, never a command or hidden `__` entry.
 - `hotkeys` generates `ops.tmux.conf` (bindings noted `tmt ops popup|pane|back|lead`;
   the optional lead key's `run-shell` job has `TMUX` but no `TMUX_PANE`, so it passes
-  `TMUX_PANE=#{pane_id}` for core to name the caller) and owns one `source-file` line in
-  the user's tmux configuration. It edits that file only after consent, rereads it before
-  publication, keeps a byte-exact backup and replaces it atomically with the original mode;
-  install retires the exact former source line; removal drops exact current/former lines.
-  The former generated file is retained. A linked configuration is resolved (at most eight
-  hops, each relative to the link's real directory) and written beside its real file;
-  dangling or looping links are refused before consent. Bindings record the first `tmt` on
+  `TMUX_PANE=#{pane_id}` for core to name the caller). Install prints the
+  `source-file` line for the user to add. With consent it publishes only the
+  Ops-owned file and loads it on the running server. Removal clears that file
+  and unbinds live Ops keys. User configurations and former source lines are
+  read for reporting and collision checks. Bindings record the first `tmt` on
   PATH that resolves to the running executable, not the release path. Collisions and
   ownership on the running server come from `list-keys -N -P "" -T prefix` (notes) and
   `list-keys -T prefix` (commands), since `list-keys -F` postdates tmux 3.2; Squad unbinds

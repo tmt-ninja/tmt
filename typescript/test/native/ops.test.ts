@@ -3197,7 +3197,7 @@ sort = ["-name"]
     });
   });
 
-  it('installs tmux hotkeys only with consent, through the stable launcher, and removes only its line', async () => {
+  it('generates tmux hotkeys with consent and leaves the user configuration intact', async () => {
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       await identity(sandbox, 'Ben');
@@ -3213,7 +3213,7 @@ sort = ["-name"]
       const hotkeys = (args: string[]) => ops(sandbox, ['hotkeys', ...args]);
 
       const printed = await hotkeys(['install', '--print']);
-      expect(printed.body).toMatchObject({ target: conf, creates: true, collisions: [] });
+      expect(printed.body).toMatchObject({ target: conf, targetExists: false, collisions: [] });
       expect(printed.body.bindings).toContain(
         `bind-key -N "tmt ops popup" S display-popup -E -w 90% -h 85% "exec '${launcher}' ops ui --popup"`
       );
@@ -3247,10 +3247,10 @@ sort = ["-name"]
       const squadToml = path.join(sandbox.globalDir, 'ops.toml');
       writeFileSync(squadToml, `${readOpsConfig(squadToml)}\n[tmux]\npopup = "C-s"\nback = "b"\n`);
       const installed = await hotkeys(['install', '--yes']);
-      expect(installed.body).toMatchObject({ installed: true, changed: true, creates: false });
+      expect(installed.body).toMatchObject({ installed: true, changed: true, targetExists: true });
       const line = `source-file -q '${squadFile}' # tmt ops hotkeys`;
-      expect(readFileSync(conf, 'utf8')).toBe(`${original}\n${line}\n`);
-      expect(readFileSync(installed.body.backup, 'utf8'), 'byte-exact backup').toBe(original);
+      expect(installed.body.line).toBe(line);
+      expect(readFileSync(conf, 'utf8')).toBe(original);
       const bindings = readFileSync(squadFile, 'utf8');
       expect(bindings).toContain(`bind-key -N "tmt ops popup" C-s display-popup`);
       expect(bindings).toContain(
@@ -3258,8 +3258,11 @@ sort = ["-name"]
       );
       const again = await hotkeys(['install', '--yes']);
       expect(again.body).toMatchObject({ installed: true, changed: false });
-      expect(again.body.backup, 'a no-op writes no backup').toBeUndefined();
-      expect(readFileSync(conf, 'utf8')).toBe(`${original}\n${line}\n`);
+      expect(readFileSync(conf, 'utf8')).toBe(original);
+
+      // The user chooses whether future tmux sessions load the generated bindings.
+      const sourced = `${original}\n${line}\n`;
+      writeFileSync(conf, sourced);
 
       const shown = await hotkeys(['show']);
       expect(shown.body).toMatchObject({
@@ -3276,92 +3279,41 @@ sort = ["-name"]
       expect(report).toContain('hint: tmt ops hotkeys install\n');
 
       const removed = await hotkeys(['remove', '--yes']);
-      expect(removed.body).toMatchObject({ removed: [conf], changed: true, unbound: [] });
-      expect(readFileSync(conf, 'utf8'), 'only the owned line is gone').toBe(`${original}\n`);
+      expect(removed.body).toMatchObject({ removed: [squadFile], changed: true, unbound: [] });
+      expect(readFileSync(squadFile, 'utf8')).toBe('');
+      expect(readFileSync(conf, 'utf8')).toBe(sourced);
+      expect((await hotkeys(['show'])).body.installed).toBe(false);
       expect((await hotkeys(['remove', '--yes'])).body.changed).toBe(false);
     });
   });
 
-  it('replaces only the exact former hotkey source line after consent and retains the old file', async () => {
-    await withSandbox(async (sandbox) => {
-      installSquad(sandbox);
-      await identity(sandbox, 'Ben');
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
-      const conf = path.join(sandbox.home, '.tmux.conf');
-      const former = path.join(sandbox.globalDir, 'squad.tmux.conf');
-      const current = path.join(sandbox.globalDir, 'ops.tmux.conf');
-      const formerLine = `source-file -q '${former}' # tmt squad hotkeys`;
-      const foreign = `${formerLine} # my custom line\r\n`;
-      const retained = '# user settings\r\n' + foreign;
-      const original = retained + formerLine + '\n';
-      const oldBindings = '# old generated bindings remain available\n';
-      writeFileSync(conf, original);
-      writeFileSync(former, oldBindings);
-      const hotkeys = (args: string[]) => ops(sandbox, ['hotkeys', ...args]);
-      expect((await hotkeys(['show'])).body).toMatchObject({ installed: true, current: false });
-      expect((await hotkeys(['install'])).body.error.code).toBe('SQUAD_CONSENT_REQUIRED');
-      expect(readFileSync(conf, 'utf8')).toBe(original);
-      expect(existsSync(current)).toBe(false);
-      const installed = await hotkeys(['install', '--yes']);
-      expect(installed.body).toMatchObject({ installed: true, changed: true });
-      expect(readFileSync(installed.body.backup, 'utf8')).toBe(original);
-      expect(readFileSync(conf, 'utf8')).toBe(
-        retained + `source-file -q '${current}' # tmt ops hotkeys\n`
-      );
-      expect(readFileSync(former, 'utf8')).toBe(oldBindings);
-      expect(readFileSync(current, 'utf8')).toContain(' ops ui --popup');
-      // A resumed installation must retire the exact former line even when
-      // the current generated file and its source line are already present.
-      const currentConfig = readFileSync(conf, 'utf8');
-      writeFileSync(conf, currentConfig + formerLine + '\n');
-      expect((await hotkeys(['install', '--yes'])).body.changed).toBe(true);
-      expect(readFileSync(conf, 'utf8')).toBe(currentConfig);
-      expect((await hotkeys(['install', '--yes'])).body.changed).toBe(false);
-      expect((await hotkeys(['remove', '--yes'])).body.changed).toBe(true);
-      expect(readFileSync(conf, 'utf8')).toBe(retained);
-      expect(readFileSync(former, 'utf8')).toBe(oldBindings);
-    });
-  });
-
-  it('keeps a dotfile-managed tmux.conf a link and refuses a dangling one', async () => {
+  it('keeps a dotfile-managed tmux.conf and its former source line intact', async () => {
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       await identity(sandbox, 'Ben');
       await squad(sandbox, ['init', 'product', '--me', 'Ben']);
       const dotfiles = path.join(sandbox.root, 'dotfiles');
       mkdirSync(dotfiles);
-      const real = path.join(dotfiles, 'tmux.conf');
-      writeFileSync(real, 'set -g mouse on\n');
+      const tmuxConfig = path.join(dotfiles, 'tmux.conf');
       const conf = path.join(sandbox.home, '.tmux.conf');
+      const former = path.join(sandbox.globalDir, 'squad.tmux.conf');
+      const generated = path.join(sandbox.globalDir, 'ops.tmux.conf');
+      const original = `# user settings\r\nsource-file -q '${former}' # tmt squad hotkeys\n`;
+      const oldBindings = '# old generated bindings remain available\n';
+      writeFileSync(tmuxConfig, original);
+      writeFileSync(former, oldBindings);
       symlinkSync('../dotfiles/tmux.conf', conf);
       const hotkeys = (args: string[]) => ops(sandbox, ['hotkeys', ...args]);
 
       const printed = await hotkeys(['install', '--print']);
-      expect(printed.body).toMatchObject({ target: conf, creates: false });
-      expect(realpathSync(printed.body.resolved)).toBe(realpathSync(real));
-      const installed = await hotkeys(['install', '--yes']);
-      expect(installed.body.changed).toBe(true);
-      expect(lstatSync(conf).isSymbolicLink(), 'the link stays a link').toBe(true);
-      expect(readFileSync(real, 'utf8')).toMatch(
-        /^set -g mouse on\nsource-file -q .* # tmt ops hotkeys\n$/
-      );
-      expect(realpathSync(path.dirname(installed.body.backup))).toBe(realpathSync(dotfiles));
-      const removed = await hotkeys(['remove', '--yes']);
-      expect(removed.body.changed).toBe(true);
-      expect(lstatSync(conf).isSymbolicLink()).toBe(true);
-      expect(readFileSync(real, 'utf8')).toBe('set -g mouse on\n');
+      expect(printed.body).toMatchObject({ target: conf, targetExists: true });
+      expect((await hotkeys(['install', '--yes'])).body.changed).toBe(true);
+      expect(readFileSync(generated, 'utf8')).toContain(' ops ui --popup');
+      expect((await hotkeys(['remove', '--yes'])).body.changed).toBe(true);
 
-      // A dangling link: install refuses and creates nothing; --print still helps.
-      unlinkSync(conf);
-      symlinkSync(path.join(sandbox.root, 'missing', 'tmux.conf'), conf);
-      const dangling = await hotkeys(['install', '--yes']);
-      expect(dangling.body.error.code).toBe('SQUAD_ACTION_REFUSED');
-      expect(dangling.body.error.message).toContain('--print');
-      expect(existsSync(path.join(sandbox.root, 'missing'))).toBe(false);
       expect(lstatSync(conf).isSymbolicLink()).toBe(true);
-      const help = await hotkeys(['install', '--print']);
-      expect(help.status).toBe(0);
-      expect(help.body.resolved).toBeNull();
+      expect(readFileSync(tmuxConfig, 'utf8')).toBe(original);
+      expect(readFileSync(former, 'utf8')).toBe(oldBindings);
     });
   });
 });

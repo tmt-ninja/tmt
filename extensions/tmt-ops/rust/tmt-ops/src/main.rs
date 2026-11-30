@@ -265,7 +265,7 @@ fn grammar() -> Command {
                             Arg::new("config")
                                 .long("config")
                                 .value_name("PATH")
-                                .help("The tmux configuration to edit (absolute path)"),
+                                .help("The tmux configuration to inspect (absolute path)"),
                         ),
                 )
                 .subcommand(
@@ -413,16 +413,18 @@ fn hotkeys_text(document: &Value, terminal: Terminal) -> String {
             done(
                 terminal,
                 &format!(
-                    "Installed hotkeys: {} sources {}.{}",
-                    path(&document["target"]),
+                    "Saved {}. For future sessions, add this line to {}:\n{}",
                     path(&document["squadFile"]),
-                    document["backup"]
-                        .as_str()
-                        .map_or(String::new(), |backup| format!(" Backup: {backup}."))
+                    path(&document["target"]),
+                    path(&document["line"])
                 ),
             )
         } else {
-            "Already installed; nothing changed.\n".into()
+            format!(
+                "Bindings are current. To load them at tmux startup, add this line to {}:\n{}\n",
+                path(&document["target"]),
+                path(&document["line"])
+            )
         };
     }
     if document.get("removed").is_some() {
