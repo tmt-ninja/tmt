@@ -1,3 +1,4 @@
+import { chatDoc } from './catalog-chat.js';
 import { blockComponents } from './catalog-blocks.js';
 import { blockComponents as partBComponents } from './blocks-catalog.js';
 import { moreComponents, moreVariants } from './catalog-more.js';
@@ -590,6 +591,7 @@ export const components: ComponentDoc[] = [
     variants: [...doc.variants, ...(moreVariants[doc.slug] ?? [])],
   })),
   ...moreComponents,
+  chatDoc,
   ...blockComponents,
   ...partBComponents,
 ];

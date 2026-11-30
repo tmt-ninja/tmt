@@ -12,6 +12,17 @@ const nativePolicy = readFileSync(
   'utf8',
 ).match(/pub const POLICY: &str = "([^"]+)";/)![1]!;
 const base = '/colab/design';
+// A new system creates one page per section and one for each document in that section.
+const templateSections = JSON.parse(
+  readFileSync(
+    new URL('../../../../../design/systems/tmt-gui/generated/pages.json', import.meta.url),
+    'utf8',
+  ),
+) as { pages: unknown[] }[];
+const creationTotal = templateSections.reduce(
+  (total, section) => total + 1 + section.pages.length,
+  0,
+);
 const captures = process.env.COLAB_DESIGN_CAPTURE_DIR;
 async function capture(page: Page, name: string) {
   if (!captures) return;
@@ -1091,7 +1102,7 @@ for (const stage of ['progress', 'stalled'] as const) {
     await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Brio');
     await dialog.getByRole('textbox', { name: 'Tag prefix', exact: true }).fill('brio');
     await dialog.getByRole('button', { name: 'Create', exact: true }).click();
-    await expect(dialog.getByRole('status')).toHaveText('Creating pages: 0 of 119');
+    await expect(dialog.getByRole('status')).toHaveText(`Creating pages: 0 of ${creationTotal}`);
     await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toBeDisabled();
     await expect(dialog.getByRole('textbox', { name: 'Tag prefix', exact: true })).toBeDisabled();
     const ink = await dialog
@@ -1109,7 +1120,7 @@ for (const stage of ['progress', 'stalled'] as const) {
     await expect(dialog.getByRole('button', { name: 'Creating…', exact: true })).toBeDisabled();
     if (stage === 'stalled')
       await expect(dialog.getByRole('status')).toHaveText(
-        'Still creating (0 of 119). This can take a while.',
+        `Still creating (0 of ${creationTotal}). This can take a while.`,
       );
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(dialog).toHaveCount(0);
@@ -1210,8 +1221,8 @@ for (const width of [1440, 390]) {
         await dialog.getByRole('button', { name: 'Create', exact: true }).click();
         await expect(dialog.getByRole('status')).toHaveText(
           stage === 'stalled'
-            ? 'Still creating (0 of 119). This can take a while.'
-            : 'Creating pages: 0 of 119',
+            ? `Still creating (0 of ${creationTotal}). This can take a while.`
+            : `Creating pages: 0 of ${creationTotal}`,
         );
         await capture(page, `${stage}-${width}-${theme}.png`);
         await dialog.getByRole('button', { name: 'Close', exact: true }).click();

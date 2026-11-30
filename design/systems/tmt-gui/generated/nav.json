@@ -94,6 +94,10 @@
      "path": "components/chart-block"
     },
     {
+     "title": "Chat",
+     "path": "components/chat"
+    },
+    {
      "title": "Checkbox",
      "path": "components/checkbox"
     },

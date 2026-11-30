@@ -877,3 +877,21 @@ code {
   cursor: pointer;
   color: var(--tmt-ui-color-secondary);
 }
+
+.docs-chat-example {
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--tmt-ui-space-m);
+  inline-size: min(100%, 384px);
+  min-inline-size: 0;
+  margin-inline: auto;
+  padding: var(--tmt-ui-space-m);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-menu);
+  color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-surface-sheet);
+}
+.docs-chat-example-transcript {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+}

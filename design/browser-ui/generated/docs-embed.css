@@ -2383,6 +2383,227 @@ a.tmt-block-mention:focus-visible {
 
 }
 
+/* src/chat/chat.css */
+@keyframes tmt-chat-dot {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@scope (.tmt-design-docs) {
+.tmt-chat-message {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--tmt-ui-space-xs);
+}
+.tmt-chat-message-footer,
+.tmt-chat-message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+}
+.tmt-chat-message[data-side='own'] .tmt-chat-message-footer {
+  justify-content: end;
+}
+.tmt-chat-message-status {
+  color: var(--tmt-ui-color-secondary);
+  font: var(--tmt-ui-caption-size) / 1.5 var(--tmt-ui-font-body);
+  overflow-wrap: anywhere;
+}
+.tmt-chat-bubble {
+  box-sizing: border-box;
+  inline-size: fit-content;
+  max-inline-size: 88%;
+  padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
+  border-radius: var(--tmt-ui-radius-card);
+  font: var(--tmt-ui-command-size) / 1.5 var(--tmt-ui-font-body);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.tmt-chat-bubble[data-side='own'] {
+  margin-inline-start: auto;
+  color: var(--tmt-ui-color-on-accent);
+  background: var(--tmt-ui-color-accent-fill);
+}
+.tmt-chat-bubble[data-side='own'] .tmt-chat-bubble-body a {
+  color: var(--tmt-ui-color-on-accent);
+  text-decoration: underline;
+}
+.tmt-chat-bubble[data-side='own'] .tmt-chat-bubble-body :focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-on-accent);
+  outline-offset: var(--tmt-ui-rule-width);
+}
+.tmt-chat-bubble-body pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tmt-chat-bubble[data-side='agent'] {
+  margin-inline-end: auto;
+  color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-surface-command);
+}
+.tmt-chat-bubble-meta,
+.tmt-chat-composer-hint,
+.tmt-chat-typing {
+  color: var(--tmt-ui-color-secondary);
+  font: var(--tmt-ui-caption-size) / 1.5 var(--tmt-ui-font-body);
+}
+.tmt-chat-bubble-meta {
+  margin-block-end: var(--tmt-ui-space-xs);
+}
+.tmt-chat-bubble-body p {
+  margin: 0;
+}
+.tmt-chat-bubble-body p + p {
+  margin-block-start: var(--tmt-ui-space-xs);
+}
+.tmt-chat-bubble-body :is(ol, ul) {
+  margin: var(--tmt-ui-space-xs) 0;
+  padding-inline-start: var(--tmt-ui-space-l);
+}
+.tmt-chat-bubble-references {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tmt-ui-space-xs);
+  margin-block-start: var(--tmt-ui-space-xs);
+}
+.tmt-chat-bubble-references > :is(a, button),
+.tmt-chat-composer-attachments .tmt-ui-chip {
+  box-sizing: border-box;
+  min-block-size: 26px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-text);
+  font: 500 var(--tmt-ui-caption-size) / 1.4 var(--tmt-ui-font-body);
+}
+.tmt-chat-bubble-references > :is(a, button) {
+  display: inline-flex;
+  max-inline-size: 100%;
+  align-items: center;
+  padding-inline: var(--tmt-ui-space-s);
+  text-decoration: none;
+}
+.tmt-chat-bubble-references > :is(a, button):hover {
+  text-decoration: underline;
+}
+.tmt-chat-bubble-references > :is(a, button):focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  outline-offset: var(--tmt-ui-rule-width);
+}
+.tmt-chat-composer-attachments .tmt-ui-chip-label:has(> svg) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+}
+.tmt-chat-composer-attachments .tmt-ui-chip-label > svg {
+  inline-size: 1em;
+  block-size: 1em;
+  flex: none;
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-chat-composer-attachments .tmt-ui-chip .tmt-ui-icon-action-control {
+  border-inline-start-color: transparent;
+}
+.tmt-chat-typing {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+}
+.tmt-chat-typing-dots {
+  display: inline-flex;
+  flex: none;
+  gap: var(--tmt-ui-space-xs);
+}
+.tmt-chat-typing-dots > span {
+  inline-size: var(--tmt-ui-space-xs);
+  block-size: var(--tmt-ui-space-xs);
+  border-radius: var(--tmt-ui-radius-pill);
+  background: currentColor;
+  animation: tmt-chat-dot var(--tmt-ui-spin-duration) var(--tmt-ui-motion-ease-out) infinite
+    alternate;
+}
+.tmt-chat-typing-dots > span:nth-child(2) {
+  animation-delay: calc(var(--tmt-ui-spin-duration) / -3);
+}
+.tmt-chat-typing-dots > span:nth-child(3) {
+  animation-delay: calc(var(--tmt-ui-spin-duration) * -2 / 3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tmt-chat-typing-dots > span {
+    animation: none;
+  }
+}
+
+.tmt-chat-composer {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--tmt-ui-space-xs);
+}
+.tmt-chat-composer-hint {
+  overflow-wrap: anywhere;
+}
+.tmt-chat-composer-hint strong {
+  color: var(--tmt-ui-color-text);
+}
+.tmt-chat-composer-field {
+  display: grid;
+  gap: var(--tmt-ui-space-xs);
+  min-inline-size: 0;
+  padding: var(--tmt-ui-space-s);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-field);
+}
+.tmt-chat-composer-field:focus-within {
+  border-color: var(--tmt-ui-color-focus);
+}
+.tmt-chat-composer-attachments,
+.tmt-chat-composer-actions,
+.tmt-chat-composer-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  min-inline-size: 0;
+}
+.tmt-chat-composer-actions {
+  justify-content: space-between;
+}
+.tmt-chat-composer-editor {
+  min-inline-size: 0;
+}
+
+.tmt-chat-composer-editor > .tmt-rich-input {
+  border: 0;
+  background: transparent;
+}
+.tmt-chat-composer-editor > .tmt-rich-input:focus-within {
+  outline: none;
+}
+.tmt-chat-composer-editor > .tmt-rich-input .tmt-rich-input-line {
+  padding: 0;
+}
+.tmt-chat-composer-editor > .tmt-rich-input .tmt-rich-input-text {
+  min-block-size: 1.5em;
+}
+.tmt-chat-composer-send {
+  flex: none;
+  margin-inline-start: auto;
+}
+.tmt-chat-composer-send:disabled {
+  border-color: var(--tmt-ui-surface-disabled);
+  color: var(--tmt-ui-color-disabled-text);
+  background: var(--tmt-ui-surface-disabled);
+  opacity: 1;
+}
+
+}
+
 /* docs/docs.css */
 
 @scope (.tmt-design-docs) {
@@ -3256,6 +3477,24 @@ code {
 .docs-more-examples > summary {
   cursor: pointer;
   color: var(--tmt-ui-color-secondary);
+}
+
+.docs-chat-example {
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--tmt-ui-space-m);
+  inline-size: min(100%, 384px);
+  min-inline-size: 0;
+  margin-inline: auto;
+  padding: var(--tmt-ui-space-m);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-menu);
+  color: var(--tmt-ui-color-text);
+  background: var(--tmt-ui-surface-sheet);
+}
+.docs-chat-example-transcript {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
 }
 
 }
