@@ -69,17 +69,32 @@ func (i NativeInstallation) Executable() string { return i.executable }
 // ReadNativeInstallation is read-only and authorizes only the active Go
 // executable of the selected flavor in a managed native release layout.
 func ReadNativeInstallation(path string) (NativeInstallation, error) {
-	return readNativeInstallation(path, false)
+	return readNativeInstallation(path, nativeCurrentInstallation)
 }
 
-// ReadActiveNativeCompanion mirrors native_install::active_companion. Only the
-// current receipt is read here. The host adapter verifies the approved bytes
-// and file incarnation before running the companion.
+// InspectNativeInstallation verifies the elected release, including an
+// eligible former native layout. The publication paths use ReadNativeInstallation.
+func InspectNativeInstallation(path string) (NativeInstallation, error) {
+	return readNativeInstallation(path, nativeActiveInstallation)
+}
+
+type nativeInstallationRead uint8
+
+const (
+	nativeCurrentInstallation nativeInstallationRead = iota
+	nativeActiveInstallation
+	nativeCompanionReceipt
+)
+
+// ReadActiveNativeCompanion mirrors native_install::active_companion. The
+// normal path reads the receipt. Falling back from an empty replacement also
+// verifies the former payload. The host adapter rechecks the companion before
+// running it.
 func ReadActiveNativeCompanion(path, name string) (companionPath, digest string, err error) {
 	if name != "tmt-driver-herdr" {
 		return "", "", nil
 	}
-	installation, err := readNativeInstallation(path, true)
+	installation, err := readNativeInstallation(path, nativeCompanionReceipt)
 	if err != nil {
 		return "", "", err
 	}
@@ -90,7 +105,7 @@ func ReadActiveNativeCompanion(path, name string) (companionPath, digest string,
 	return filepath.Join(filepath.Dir(installation.executable), name), digest, nil
 }
 
-func readNativeInstallation(path string, receiptOnly bool) (NativeInstallation, error) {
+func readNativeInstallation(path string, readMode nativeInstallationRead) (NativeInstallation, error) {
 	executable, err := filepath.EvalSymlinks(path)
 	if err != nil || !filepath.IsAbs(executable) || filepath.Base(executable) != flavor.Binary {
 		return NativeInstallation{}, errNativeUpgradeUnmanaged
@@ -102,7 +117,7 @@ func readNativeInstallation(path string, receiptOnly bool) (NativeInstallation, 
 	lib := filepath.Dir(root)
 	prefix := filepath.Dir(lib)
 	namespace := filepath.Base(root)
-	former := receiptOnly && flavor.NativeCompatible && namespace == "tmux-team"
+	former := readMode != nativeCurrentInstallation && flavor.NativeCompatible && namespace == "tmux-team"
 	if !core.ValidUUID(id) || filepath.Base(releases) != "releases" ||
 		(namespace != flavor.Binary && !former) || filepath.Base(lib) != "lib" || prefix == lib {
 		return NativeInstallation{}, errNativeUpgradeUnmanaged
@@ -111,20 +126,28 @@ func readNativeInstallation(path string, receiptOnly bool) (NativeInstallation, 
 	if err != nil || current != filepath.Join("releases", id) {
 		return NativeInstallation{}, errNativeUpgradeInactive
 	}
-	if receiptOnly {
-		for _, path := range []string{prefix, lib, filepath.Join(prefix, "bin"), root, releases} {
-			info, err := os.Lstat(path)
-			if err != nil || !info.IsDir() {
-				return NativeInstallation{}, errNativeUpgradeUnmanaged
-			}
+	verifyPayload := readMode != nativeCompanionReceipt
+	if readMode != nativeCurrentInstallation {
+		if err := requireNativeDirectories(prefix, lib, filepath.Join(prefix, "bin"), root, releases); err != nil {
+			return NativeInstallation{}, err
 		}
-		if former {
-			if _, err := os.Lstat(filepath.Join(lib, flavor.Binary, "current")); !errors.Is(err, fs.ErrNotExist) {
-				return NativeInstallation{}, errNativeUpgradeInactive
-			}
+	}
+	if former {
+		fallback, err := admitFormerNativeLayout(prefix)
+		if err != nil {
+			return NativeInstallation{}, err
 		}
-	} else if err := checkNativeLauncher(prefix); err != nil {
-		return NativeInstallation{}, err
+		// Native verifies the former payload before using it as a fallback
+		// from an intact but unactivated replacement layout.
+		verifyPayload = verifyPayload || fallback
+	} else if readMode == nativeActiveInstallation && flavor.NativeCompatible {
+		if err := checkNativeInspectionLinks(prefix, true); err != nil {
+			return NativeInstallation{}, err
+		}
+	} else if readMode != nativeCompanionReceipt {
+		if err := checkNativeLauncher(prefix); err != nil {
+			return NativeInstallation{}, err
+		}
 	}
 	directory, err := sys.OpenReadOnlyNoFollow(releaseDir)
 	if err != nil {
@@ -140,15 +163,59 @@ func readNativeInstallation(path string, receiptOnly bool) (NativeInstallation, 
 		return NativeInstallation{}, err
 	}
 	installation := NativeInstallation{executable: executable, root: root, releaseID: id, receipt: read, state: state}
-	if receiptOnly {
-		_, err = nativeInstallFiles(read)
+	if verifyPayload {
+		err = verifyNativeInstallPayload(directory, read, readMode != nativeCompanionReceipt)
 	} else {
-		err = verifyNativeInstallInventory(directory, read)
+		_, err = nativeInstallFiles(read)
 	}
 	if err != nil {
 		return NativeInstallation{}, err
 	}
 	return installation, nil
+}
+
+func requireNativeDirectories(paths ...string) error {
+	for _, path := range paths {
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() {
+			return errNativeUpgradeUnmanaged
+		}
+	}
+	return nil
+}
+
+// admitFormerNativeLayout reports whether an intact but empty replacement
+// layout was observed. A present current pointer, even damaged, forbids fallback.
+func admitFormerNativeLayout(prefix string) (bool, error) {
+	current := filepath.Join(prefix, "lib", flavor.Binary)
+	if _, err := os.Lstat(current); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if err := requireNativeDirectories(current, filepath.Join(current, "releases")); err != nil {
+		return false, err
+	}
+	if _, err := os.Lstat(filepath.Join(current, "current")); !errors.Is(err, fs.ErrNotExist) {
+		return false, errNativeUpgradeInactive
+	}
+	if err := checkNativeInspectionLinks(prefix, false); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func checkNativeInspectionLinks(prefix string, hasCurrent bool) error {
+	allowed := []string{filepath.Join("..", "lib", "tmux-team", "current", flavor.Binary)}
+	if hasCurrent {
+		allowed = append(allowed, nativeManagedLinkTarget())
+	}
+	for _, name := range []string{flavor.Binary, "tmux-team"} {
+		if err := checkNativeCommandLink(filepath.Join(prefix, "bin", name), allowed...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r nativeInstallReceipt) state() (release.NativeInstalledVersion, error) {
@@ -169,15 +236,15 @@ func checkNativeLauncher(prefix string) error {
 	if err != nil || !info.IsDir() {
 		return errNativeUpgradeUnmanaged
 	}
-	launcher := filepath.Join(bin, flavor.Binary)
-	target, err := os.Readlink(launcher)
-	if err == nil && target == nativeManagedLinkTarget() {
+	return checkNativeCommandLink(filepath.Join(bin, flavor.Binary), nativeManagedLinkTarget())
+}
+
+func checkNativeCommandLink(path string, allowed ...string) error {
+	target, err := os.Readlink(path)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && slices.Contains(allowed, target) {
 		return nil
 	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return fmt.Errorf("Refusing to replace %s. Remove it using its original package manager or choose another prefix.", launcher)
+	return fmt.Errorf("Refusing to replace %s. Remove it using its original package manager or choose another prefix.", path)
 }
 
 func readNativeInstallReceipt(directory *os.File, prefix, id string) (nativeInstallReceipt, error) {
@@ -223,6 +290,10 @@ func nativeInstallFiles(receipt nativeInstallReceipt) ([]string, error) {
 }
 
 func verifyNativeInstallInventory(directory *os.File, receipt nativeInstallReceipt) error {
+	return verifyNativeInstallPayload(directory, receipt, true)
+}
+
+func verifyNativeInstallPayload(directory *os.File, receipt nativeInstallReceipt, checkGoBinary bool) error {
 	expected, err := nativeInstallFiles(receipt)
 	if err != nil {
 		return err
@@ -241,16 +312,13 @@ func verifyNativeInstallInventory(directory *os.File, receipt nativeInstallRecei
 		if name == nativeReceiptName {
 			continue
 		}
-		if err := verifyNativeInstalledFile(directory, name, receipt.FileSHA256[name]); err != nil {
+		executable := name == flavor.Binary || name == "tmt-driver-herdr"
+		if err := verifyNativeFileDigest(directory, name, receipt.FileSHA256[name], nativeInstalledFileLimit,
+			executable, checkGoBinary && name == flavor.Binary); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func verifyNativeInstalledFile(directory *os.File, name, expected string) error {
-	executable := name == flavor.Binary || name == "tmt-driver-herdr"
-	return verifyNativeFileDigest(directory, name, expected, nativeInstalledFileLimit, executable, name == flavor.Binary)
 }
 
 func verifyNativeFileDigest(directory *os.File, name, expected string, limit int64, executable, checkGoBinary bool) error {

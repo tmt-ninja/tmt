@@ -1793,7 +1793,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   published-to-published protocol 3 path has neither gate. Go supports only
   that published path. The PR slice still needs the compiled source closure,
   reviewed latest-alpha evidence and read-only local migration history.
-  Handoff. Legacy-prefix and PR handoffs, Pi and Herdr refresh
+  Read-only former-layout admission follows `native_install/managed.rs::installed_layout`.
+  It selects the former release only when the replacement namespace is absent
+  or has real directories, no current pointer and exact known command links.
+  Both the inspection and companion reader reject damaged replacement layouts.
+  Private prefix snapshots pin unchanged bytes, modes, links and inventory.
+  Handoff. Legacy-prefix activation and PR handoffs, Pi and Herdr refresh
   follow-ups and former-skill retirement remain. Review legacy name and global
   root resolution with the home owner before adding ordinary-open fallback.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.

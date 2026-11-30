@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -97,6 +99,11 @@ func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
 		managed.State() != (release.NativeInstalledVersion{Version: pin, Channel: release.NativeAlpha, PinnedVersion: pin}) {
 		t.Fatalf("current managed release = %+v (%v)", managed, err)
 	}
+	if flavor.NativeCompatible {
+		t.Run("former_layout_read_only", func(t *testing.T) {
+			testFormerNativeLayoutInspection(t, receipt, executableBytes)
+		})
+	}
 	uninstall, err := PlanNativeUninstall(executable, "", prefix, home.Root{Dir: filepath.Join(t.TempDir(), flavor.Binary)}, false)
 	if err != nil || len(uninstall.Entries) != 2 ||
 		uninstall.Entries[0] != (NativeUninstallEntry{Path: launcher, Kind: "command"}) ||
@@ -154,6 +161,145 @@ func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
 	if _, err := ReadNativeInstallation(executable); err == nil || !strings.Contains(err.Error(), "does not contain the TMT Go executable") {
 		t.Fatalf("foreign executable admitted despite matching receipt digest: %v", err)
 	}
+}
+
+// Native managed.rs::installed_layout prefers a current pointer and only
+// falls back through an intact empty layout with exact known command links.
+func testFormerNativeLayoutInspection(t *testing.T, original nativeInstallReceipt, binary []byte) {
+	t.Helper()
+	prefix := integrationPlanFixture(t)
+	lib := filepath.Join(prefix, "lib")
+	bin := filepath.Join(prefix, "bin")
+	former := filepath.Join(lib, "tmux-team")
+	current := filepath.Join(lib, "tmt")
+	receipt := original
+	receipt.Prefix = prefix
+	receipt.FileSHA256 = maps.Clone(original.FileSHA256)
+	companion := []byte("private companion")
+	receipt.FileSHA256["tmt-driver-herdr"] = fmt.Sprintf("%x", sha256.Sum256(companion))
+	formerTarget := filepath.Join("..", "lib", "tmux-team", "current", "tmt")
+	newTarget := nativeManagedLinkTarget()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage := func(namespace string) string {
+		t.Helper()
+		dir := filepath.Join(namespace, "releases", receipt.ReleaseID)
+		for _, name := range []string{"LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt"} {
+			writeIntegrationFixture(t, filepath.Join(dir, name), []byte("fixture "+name))
+		}
+		executable := filepath.Join(dir, "tmt")
+		writeIntegrationFixture(t, executable, binary)
+		must(os.Chmod(executable, 0755))
+		writeIntegrationFixture(t, filepath.Join(dir, "tmt-driver-herdr"), companion)
+		must(os.Chmod(filepath.Join(dir, "tmt-driver-herdr"), 0755))
+		raw, err := json.Marshal(receipt)
+		must(err)
+		writeIntegrationFixture(t, filepath.Join(dir, nativeReceiptName), raw)
+		must(os.Symlink(filepath.Join("releases", receipt.ReleaseID), filepath.Join(namespace, "current")))
+		return executable
+	}
+	must(os.MkdirAll(bin, 0700))
+	for _, name := range []string{"tmt", "tmux-team"} {
+		must(os.Symlink(formerTarget, filepath.Join(bin, name)))
+	}
+	oldExecutable := stage(former)
+	prove := func(name, executable string, accepted bool) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			before := snapshotNativeInspection(t, prefix)
+			managed, err := InspectNativeInstallation(executable)
+			if accepted {
+				resolved, resolveErr := filepath.EvalSymlinks(executable)
+				if err != nil || resolveErr != nil || managed.Executable() != resolved ||
+					managed.State().Version != receipt.Version || managed.Launcher() != filepath.Join(bin, "tmt") {
+					t.Fatalf("admitted release = %+v (%v), resolved=%s (%v)", managed, err, resolved, resolveErr)
+				}
+			} else if err == nil {
+				t.Fatalf("unexpected admission: %+v", managed)
+			}
+			path, digest, err := ReadActiveNativeCompanion(executable, "tmt-driver-herdr")
+			if accepted {
+				want := filepath.Join(filepath.Dir(managed.Executable()), "tmt-driver-herdr")
+				if err != nil || path != want || digest != receipt.FileSHA256["tmt-driver-herdr"] {
+					t.Fatalf("companion = %q %q (%v)", path, digest, err)
+				}
+			} else if err == nil || path != "" || digest != "" {
+				t.Fatalf("unexpected companion = %q %q (%v)", path, digest, err)
+			}
+			if after := snapshotNativeInspection(t, prefix); !maps.Equal(before, after) {
+				t.Fatal("read-only admission changed the private installation")
+			}
+		})
+	}
+	prove("former_only", filepath.Join(bin, "tmt"), true)
+	if _, err := ReadNativeInstallation(oldExecutable); !errors.Is(err, errNativeUpgradeUnmanaged) {
+		t.Fatalf("publication admitted former layout: %v", err)
+	}
+	must(os.Symlink(former, current))
+	prove("linked_replacement", oldExecutable, false)
+	must(os.Remove(current))
+	must(os.Mkdir(current, 0700))
+	prove("missing_releases", oldExecutable, false)
+	must(os.Mkdir(filepath.Join(current, "releases"), 0700))
+	prove("intact_empty_replacement", oldExecutable, true)
+	oldNotice := filepath.Join(filepath.Dir(oldExecutable), "LICENSE")
+	writeIntegrationFixture(t, oldNotice, []byte("edited former"))
+	prove("damaged_former_payload", oldExecutable, false)
+	writeIntegrationFixture(t, oldNotice, []byte("fixture LICENSE"))
+	alias := filepath.Join(bin, "tmux-team")
+	must(os.Remove(alias))
+	must(os.Symlink(newTarget, alias))
+	prove("dangling_new_command", oldExecutable, false)
+	must(os.Remove(alias))
+	must(os.Symlink(formerTarget, alias))
+	writeIntegrationFixture(t, filepath.Join(current, "current"), []byte("foreign pointer"))
+	prove("damaged_current_pointer", oldExecutable, false)
+	must(os.Remove(filepath.Join(current, "current")))
+	newExecutable := stage(current)
+	prove("current_precedes_former", oldExecutable, false)
+	prove("current_with_former_links", newExecutable, true)
+}
+
+type nativeInspectionEntry struct {
+	mode fs.FileMode
+	data string
+}
+
+func snapshotNativeInspection(t *testing.T, prefix string) map[string]nativeInspectionEntry {
+	t.Helper()
+	entries := make(map[string]nativeInspectionEntry)
+	if err := filepath.WalkDir(prefix, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		snapshot := nativeInspectionEntry{mode: info.Mode()}
+		switch {
+		case info.Mode().IsRegular():
+			body, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			snapshot.data = fmt.Sprintf("%x", sha256.Sum256(body))
+		case info.Mode()&os.ModeSymlink != 0:
+			snapshot.data, err = os.Readlink(path)
+			if err != nil {
+				return err
+			}
+		}
+		entries[path] = snapshot
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return entries
 }
 
 func buildNativeManagedFixture(t *testing.T, executable, version string) {
