@@ -62,7 +62,14 @@ func Start(t *testing.T) *Server {
 	if sameFile(s.Socket, HostDefaultSocket()) || sameFile(s.Socket, "/private/tmp/tmux-"+strconv.Itoa(os.Getuid())+"/default") {
 		t.Fatalf("refusing host default socket %s", s.Socket)
 	}
-	s.Run("-f", "/dev/null", "new-session", "-d", "-s", "t", "-x", "120", "-y", "40")
+	// Panes run a non-login /bin/sh. tmux's default login zsh runs macOS
+	// path_helper, which puts system and Homebrew directories ahead of the
+	// test's PATH, so a PATH lookup could reach a real provider binary.
+	config := filepath.Join(dir, "tmux.conf")
+	if err := os.WriteFile(config, []byte(paneShellConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.Run("-f", config, "new-session", "-d", "-s", "t", "-x", "120", "-y", "40")
 	t.Cleanup(func() {
 		cmd, err := s.cmd("kill-server")
 		if err != nil {
@@ -150,8 +157,33 @@ func (s *Server) cmd(args ...string) (*exec.Cmd, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	s.t.Cleanup(cancel)
 	c := exec.CommandContext(ctx, "tmux", args...)
-	c.Env = env
+	c.Env = withPanePath(env, args)
 	return c, nil
+}
+
+// paneShellConfig is the private server's only configuration.
+const paneShellConfig = "set -g default-shell /bin/sh\nset -g default-command \"exec /bin/sh\"\n"
+
+// withPanePath makes an -e PATH=... argument effective. tmux gives a new pane
+// the PATH of the client process that asked for it and ignores -e PATH, so
+// the client runs with the PATH the pane must see.
+func withPanePath(env, args []string) []string {
+	path, ok := "", false
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-e" && strings.HasPrefix(args[i+1], "PATH=") {
+			path, ok = args[i+1], true
+		}
+	}
+	if !ok {
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "PATH=") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, path)
 }
 
 // Run runs one tmux command on this server and fails the test on error.
