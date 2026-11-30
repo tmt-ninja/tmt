@@ -1188,9 +1188,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     in the recorded folder after supervisor loss, and a missing-folder
     refusal. Every private endpoint closed. The paired scoped and unscoped
     Ops boards rendered Agents, Digest and Orchestration and exited 0.
-    Missing `terminal.saved.remove`,
-    `terminal.saved.openShell` and `shell.run` affect
-    preview, in-board attach/relaunch, kept terminals and Talk commands.
+    Missing `shell.run` affects Talk commands.
     Hidden `__pty-serve --terminal-owner` serves a private auxiliary
     terminal with native owner and detail replies, guarded one-shot shell
     submission and explicit close. Native `pty::tests`
@@ -1225,7 +1223,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     stop and remove share one five-second budget across scan and close.
     `TestCloseOwnedAuxiliariesReportsStalledPeersInOrder` pins one close
     attempt on each exact peer and the sorted unresolved socket IDs.
-    The standalone saved shell remains part of `terminal.saved.openShell`.
+    `terminal.saved.openShell` serves a standalone `saved_` endpoint. It
+    reserves the shell ID before spawn, then publishes the authenticated
+    supervisor PID and start. Open and remove share the native operation
+    lock outside SQLite. Remove verifies the exact revision and lease,
+    refuses a busy shell without force, and confirms the process is gone
+    before deleting the result. A held supervisor lock or uncertain start
+    retains the row and raw output. `TestSavedShellWritersRequireExactLeaseAndRevision`
+    covers the stale writer fences. The paired saved-terminal fixture
+    below covers lost startup, held lock, adoption, repeat attach, busy
+    refusal and confirmed forced removal.
     `terminal.saved.list/get` use the exact native metadata/output reader.
     Native `api/shell.rs::decode_saved` and `output_document` map to
     `TestOpsSavedTerminalReadsRequireExactInputAndReturnEmptyOrMissing`

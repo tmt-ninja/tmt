@@ -84,7 +84,7 @@ func (m *memberProcess) serveWithAdmission(ctx context.Context, size ptyprotocol
 	inputDelivered := make(chan struct{})
 	var workers sync.WaitGroup
 	var ownerGone <-chan struct{}
-	if m.terminal != nil {
+	if m.terminal != nil && m.terminal.owner.Member.PID != 0 {
 		gone := make(chan struct{})
 		ownerGone = gone
 		workers.Go(func() { m.terminal.watchOwner(ctx, gone) })

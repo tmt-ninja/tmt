@@ -164,3 +164,60 @@ func TestMoveSavedTerminalPreservesOutputAndNoOpRevision(t *testing.T) {
 		t.Fatalf("retained output = %+v, %v", output, err)
 	}
 }
+
+func TestSavedShellWritersRequireExactLeaseAndRevision(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store := testStorage(t)
+	const id, run = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	const shellID = "saved_11111111111141118111111111111111"
+	if _, err := store.KeepSavedCommand(ctx, core.KeepSavedCommand{ID: id, RunID: run,
+		Output: core.SavedTerminalOutput{SavedTerminal: core.SavedTerminal{
+			Command: "fixture", Cwd: "/fixture", StartedMs: 1, EndedMs: 2, ExitCode: new(int32(0)),
+		}, Stdout: []byte("kept")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reserved, err := store.ReserveSavedShell(ctx, id, 1, shellID)
+	lease := SavedShellLease{ID: shellID}
+	if err != nil || reserved.Revision != 2 || reserved.Shell == nil || *reserved.Shell != lease {
+		t.Fatalf("reserve = %+v, %v", reserved, err)
+	}
+	process := core.ProcessIncarnation{PID: 42, StartIdentity: "ps-v1:Mon Jan 1 00:00:00 2024"}
+	published, err := store.FinishSavedShell(ctx, id, lease, &process)
+	if err != nil || published.Revision != 3 || published.Shell == nil ||
+		*published.Shell != (SavedShellLease{ID: shellID, PID: process.PID, Start: process.StartIdentity}) {
+		t.Fatalf("publish = %+v, %v", published, err)
+	}
+	before, _, err := store.ReadChangeCursors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A stale startup can neither clear the accepted shell nor delete its output.
+	_, err = store.FinishSavedShell(ctx, id, lease, nil)
+	var failure *core.SavedTerminalFailure
+	if !errors.As(err, &failure) || failure.Code != core.SavedTerminalRevisionConflict {
+		t.Fatalf("clear after lease drift: %v", err)
+	}
+	if err := store.RemoveSavedTerminal(ctx, id, 3, &lease); !errors.Is(err, ErrSavedTerminalShellOccupied) {
+		t.Fatalf("remove after lease drift: %v", err)
+	}
+	if err := store.RemoveSavedTerminal(ctx, id, 2, published.Shell); !errors.As(err, &failure) ||
+		failure.Code != core.SavedTerminalRevisionConflict {
+		t.Fatalf("remove after revision drift: %v", err)
+	}
+	after, _, err := store.ReadChangeCursors(ctx)
+	if err != nil || after != before {
+		t.Fatalf("refusals changed cursor from %d to %d: %v", before, after, err)
+	}
+	output, err := store.ReadSavedTerminalOutput(ctx, id)
+	if err != nil || output == nil || string(output.Stdout) != "kept" {
+		t.Fatalf("retained output = %+v, %v", output, err)
+	}
+	if err := store.RemoveSavedTerminal(ctx, id, 3, published.Shell); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := store.ReadSavedTerminalOutput(ctx, id); row != nil || err != nil {
+		t.Fatalf("removed row = %+v, %v", row, err)
+	}
+}

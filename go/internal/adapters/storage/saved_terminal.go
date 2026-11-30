@@ -218,3 +218,117 @@ func scanSavedTerminal(row scanner, item *core.SavedTerminal, output ...any) err
 		&item.StartedMs, &item.EndedMs, &item.ExitCode, &item.Signal, &item.TimedOut,
 		&item.Truncated, &item.RoomID, &item.IdentityID}, output...)...)
 }
+
+// SavedShellLease is the exact persisted shell reservation. A zero PID and
+// empty start token name a reservation whose supervisor is still unconfirmed.
+type SavedShellLease struct {
+	ID    string
+	PID   uint64
+	Start string
+}
+
+type SavedTerminalState struct {
+	core.SavedTerminal
+	Shell *SavedShellLease
+}
+
+var ErrSavedTerminalShellOccupied = errors.New("saved terminal has a live or unconfirmed shell")
+
+func (s *Storage) ReadSavedTerminalState(ctx context.Context, id string, revision uint64) (*SavedTerminalState, error) {
+	var result *SavedTerminalState
+	err := s.transact(ctx, true, func(r records) error {
+		var err error
+		result, err = requireSavedTerminalState(r, id, &revision)
+		return err
+	})
+	return result, err
+}
+
+func requireSavedTerminalState(r records, id string, revision *uint64) (*SavedTerminalState, error) {
+	var state SavedTerminalState
+	var shellID, start *string
+	var pid *uint64
+	row := r.one(`SELECT `+savedTerminalMetadata+`,shell_id,shell_pid,shell_start FROM saved_terminals s WHERE terminal_id=?`, id)
+	found, err := optional(&state, scanSavedTerminal(row, &state.SavedTerminal, &shellID, &pid, &start))
+	if err != nil {
+		return nil, err
+	}
+	if found == nil {
+		return nil, &core.SavedTerminalFailure{Code: core.SavedTerminalNotFound}
+	}
+	if revision != nil && state.Revision != *revision {
+		return nil, &core.SavedTerminalFailure{Code: core.SavedTerminalRevisionConflict}
+	}
+	if shellID != nil {
+		state.Shell = &SavedShellLease{ID: *shellID}
+		if pid != nil && start != nil {
+			state.Shell.PID, state.Shell.Start = *pid, *start
+		}
+	}
+	return &state, nil
+}
+
+func (s *Storage) ReserveSavedShell(ctx context.Context, id string, revision uint64, shellID string) (*SavedTerminalState, error) {
+	return s.writeSavedTerminalState(ctx, id, func(r records) error {
+		state, err := requireSavedTerminalState(r, id, &revision)
+		if err != nil {
+			return err
+		}
+		if state.Shell != nil {
+			return ErrSavedTerminalShellOccupied
+		}
+		_, err = r.exec(`UPDATE saved_terminals SET shell_id=?,revision=revision+1 WHERE terminal_id=?`, shellID, id)
+		return err
+	})
+}
+
+func (s *Storage) FinishSavedShell(ctx context.Context, id string, expected SavedShellLease, process *core.ProcessIncarnation) (*SavedTerminalState, error) {
+	return s.writeSavedTerminalState(ctx, id, func(r records) error {
+		state, err := requireSavedTerminalState(r, id, nil)
+		if err != nil {
+			return err
+		}
+		if state.Shell == nil || *state.Shell != expected {
+			return &core.SavedTerminalFailure{Code: core.SavedTerminalRevisionConflict}
+		}
+		var shellID *string
+		var pid *uint64
+		var start *string
+		if process != nil {
+			shellID, pid, start = &expected.ID, &process.PID, &process.StartIdentity
+		}
+		_, err = r.exec(`UPDATE saved_terminals SET shell_id=?,shell_pid=?,shell_start=?,revision=revision+1 WHERE terminal_id=?`,
+			shellID, pid, start, id)
+		return err
+	})
+}
+
+func (s *Storage) writeSavedTerminalState(ctx context.Context, id string, update func(records) error) (*SavedTerminalState, error) {
+	var result *SavedTerminalState
+	err := s.transact(ctx, false, func(r records) error {
+		if err := update(r); err != nil {
+			return err
+		}
+		var err error
+		result, err = requireSavedTerminalState(r, id, nil)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *Storage) RemoveSavedTerminal(ctx context.Context, id string, revision uint64, closed *SavedShellLease) error {
+	return s.transact(ctx, false, func(r records) error {
+		state, err := requireSavedTerminalState(r, id, &revision)
+		if err != nil {
+			return err
+		}
+		if (state.Shell == nil) != (closed == nil) || state.Shell != nil && *state.Shell != *closed {
+			return ErrSavedTerminalShellOccupied
+		}
+		_, err = r.exec(`DELETE FROM saved_terminals WHERE terminal_id=?`, id)
+		return err
+	})
+}

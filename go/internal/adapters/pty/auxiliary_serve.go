@@ -34,15 +34,24 @@ type auxiliaryTerminal struct {
 
 // IsAuxiliaryID recognizes the native term_ socket identifier.
 func IsAuxiliaryID(id string) bool {
-	digits, ok := strings.CutPrefix(id, "term_")
+	return isTerminalSocketID(id, "term_")
+}
+
+func IsSavedShellID(id string) bool { return isTerminalSocketID(id, "saved_") }
+
+func isTerminalSocketID(id, prefix string) bool {
+	digits, ok := strings.CutPrefix(id, prefix)
 	return ok && len(digits) == 32 && !strings.ContainsFunc(digits, func(r rune) bool {
 		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f')
 	})
 }
 
 func validAuxiliaryOwner(owner AuxiliaryOwner) bool {
-	return core.ValidUUID(string(owner.Identity)) && owner.Identity != "00000000-0000-0000-0000-000000000000" &&
-		owner.Member.Valid()
+	return validTerminalOwner(string(owner.Identity)) && owner.Member.Valid()
+}
+
+func validTerminalOwner(id string) bool {
+	return core.ValidUUID(id) && id != "00000000-0000-0000-0000-000000000000"
 }
 
 // ServeAuxiliary runs a shell in the member's launch directory. It owns only
@@ -51,6 +60,18 @@ func ServeAuxiliary(ctx context.Context, root home.Root, id string, size ptyprot
 	if !IsAuxiliaryID(id) || !validAuxiliaryOwner(owner) || !filepath.IsAbs(spec.Dir) {
 		return os.ErrInvalid
 	}
+	return serveTerminal(ctx, root, id, size, spec, owner, ready)
+}
+
+// ServeSavedShell owns a standalone shell unrelated to any member process.
+func ServeSavedShell(ctx context.Context, root home.Root, id string, size ptyprotocol.Size, spec ports.ProcessSpec, owner string, createdMs uint64, ready func(uint32) error) error {
+	if !IsSavedShellID(id) || !validTerminalOwner(owner) || !filepath.IsAbs(spec.Dir) {
+		return os.ErrInvalid
+	}
+	return serveTerminal(ctx, root, id, size, spec, AuxiliaryOwner{Identity: core.IdentityID(owner), CreatedMs: createdMs}, ready)
+}
+
+func serveTerminal(ctx context.Context, root home.Root, id string, size ptyprotocol.Size, spec ports.ProcessSpec, owner AuxiliaryOwner, ready func(uint32) error) error {
 	terminal := auxiliaryTerminal{owner: owner,
 		shell: terminalDisplayName(strings.TrimLeft(filepath.Base(spec.Path), "-")), image: auxiliaryShellImage(spec.Path)}
 	return servePTY(ctx, root, id, size, spec, &terminal, ready)

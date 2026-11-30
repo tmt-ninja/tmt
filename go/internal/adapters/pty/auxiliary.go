@@ -109,7 +109,11 @@ func OpenAuxiliary(ctx context.Context, root home.Root, executable string, owner
 	return terminal, nil
 }
 
-func lockAuxiliaryOpen(ctx context.Context, root home.Root, id core.IdentityID) (_ *os.File, err error) {
+func lockAuxiliaryOpen(ctx context.Context, root home.Root, id core.IdentityID) (*os.File, error) {
+	return lockPTYOperation(ctx, root, "open-"+strings.ReplaceAll(string(id), "-", "")+".lock", true)
+}
+
+func lockPTYOperation(ctx context.Context, root home.Root, name string, wait bool) (_ *os.File, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	dir, err := openMemberDirectory(root)
@@ -122,7 +126,6 @@ func lockAuxiliaryOpen(ctx context.Context, root home.Root, id core.IdentityID) 
 		return nil, err
 	}
 	defer handle.Close()
-	name := "open-" + strings.ReplaceAll(string(id), "-", "") + ".lock"
 	file, err := sys.OpenEntryNoFollow(handle, name, os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
 		return nil, err
@@ -152,6 +155,9 @@ func lockAuxiliaryOpen(ctx context.Context, root home.Root, id core.IdentityID) 
 				return nil, errors.Join(ErrTerminalUnverified, err)
 			}
 			return file, nil
+		}
+		if !wait {
+			return nil, ErrMemberOccupied
 		}
 		select {
 		case <-ctx.Done():

@@ -8,6 +8,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
@@ -47,6 +48,9 @@ func (s *requestSession) respondOpsCommandKeep(ctx context.Context, input opsKee
 }
 
 func opsSavedCommandFault(err error) *Fault {
+	if errors.Is(err, storage.ErrSavedTerminalShellOccupied) {
+		return &Fault{Code: "TERMINAL_SAVED_SHELL_OCCUPIED", Message: "The saved terminal has a live or unconfirmed shell. Its result was kept."}
+	}
 	var failure *core.SavedTerminalFailure
 	if errors.As(err, &failure) {
 		switch failure.Code {

@@ -45,7 +45,7 @@ func runPTYServe(ctx context.Context, root home.Root, inv invocation, stdout, st
 	memberHost, valid := (core.HostTargets{}).PaneIDHost(id)
 	auxiliary := inv.has("terminal-owner")
 	if directory != filepath.Join(root.Dir, "pty") || !auxiliary && (!valid || memberHost != "pty") ||
-		auxiliary && !pty.IsAuxiliaryID(id) {
+		auxiliary && !pty.IsAuxiliaryID(id) && !pty.IsSavedShellID(id) {
 		return publish(stdout, stderr, bindingFailure("PTY_SERVE_FAILED", "The member supervisor could not run.", 1), false)
 	}
 	err := process.EnterDetachedSession()
@@ -75,9 +75,8 @@ func runPTYServe(ctx context.Context, root home.Root, inv invocation, stdout, st
 }
 
 func serveAuxiliaryPTY(ctx context.Context, root home.Root, inv invocation, id string, size ptyprotocol.Size, spec ports.ProcessSpec, ready func(uint32) error) error {
-	pid, pidErr := strconv.ParseUint(inv.options["member-pid"], 10, 31)
-	created, timeErr := strconv.ParseUint(inv.options["created-ms"], 10, 64)
-	if pidErr != nil || timeErr != nil {
+	created, err := strconv.ParseUint(inv.options["created-ms"], 10, 64)
+	if err != nil {
 		return os.ErrInvalid
 	}
 	spec.Dir = inv.options["terminal-directory"]
@@ -86,8 +85,19 @@ func serveAuxiliaryPTY(ctx context.Context, root home.Root, inv invocation, id s
 		"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_THREAD_ID", "CODEX_SANDBOX",
 		"PI_CODING_AGENT", "PI_SESSION_ID", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID")
 	spec.Env = ptyServeEnvironment(omit)
+	owner := inv.options["terminal-owner"]
+	if pty.IsSavedShellID(id) {
+		if pid := inv.options["member-pid"]; pid != "" && pid != "0" || inv.options["member-start"] != "" {
+			return os.ErrInvalid
+		}
+		return pty.ServeSavedShell(ctx, root, id, size, spec, owner, created, ready)
+	}
+	pid, err := strconv.ParseUint(inv.options["member-pid"], 10, 31)
+	if err != nil {
+		return os.ErrInvalid
+	}
 	return pty.ServeAuxiliary(ctx, root, id, size, spec, pty.AuxiliaryOwner{
-		Identity: core.IdentityID(inv.options["terminal-owner"]),
+		Identity: core.IdentityID(owner),
 		Member:   runtime.Incarnation{PID: int(pid), Start: inv.options["member-start"]}, CreatedMs: created,
 	}, ready)
 }
