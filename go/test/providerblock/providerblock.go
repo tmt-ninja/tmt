@@ -98,7 +98,10 @@ func private(entry string) bool {
 		candidates = append(candidates, resolved)
 	}
 	var roots []string
-	for _, root := range tempRoots() {
+	mu.Lock()
+	current := tempRoots
+	mu.Unlock()
+	for _, root := range current() {
 		roots = append(roots, filepath.Clean(root))
 		if resolved, err := filepath.EvalSymlinks(root); err == nil {
 			roots = append(roots, resolved)
@@ -125,4 +128,19 @@ var tempRoots = func() []string {
 func executable(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
+}
+
+// OverridePrivateRoots makes only roots count as private until the returned
+// restore runs. A guard test uses it to model a host directory inside its own
+// temp tree; production test code never calls it.
+func OverridePrivateRoots(roots ...string) (restore func()) {
+	mu.Lock()
+	defer mu.Unlock()
+	saved := tempRoots
+	tempRoots = func() []string { return roots }
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		tempRoots = saved
+	}
 }

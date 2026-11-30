@@ -20,9 +20,7 @@ func fakeBin(t *testing.T, names ...string) string {
 
 func TestGuardBlocksOnlyProvidersALaterEntryWouldResolve(t *testing.T) {
 	privateRoot := t.TempDir()
-	saved := tempRoots
-	t.Cleanup(func() { tempRoots = saved })
-	tempRoots = func() []string { return []string{privateRoot} }
+	t.Cleanup(OverridePrivateRoots(privateRoot))
 
 	fixture := filepath.Join(privateRoot, "fixture")
 	if err := os.Mkdir(fixture, 0o700); err != nil {

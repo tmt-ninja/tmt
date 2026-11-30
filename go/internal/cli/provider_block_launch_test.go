@@ -31,6 +31,9 @@ func TestInProcessLaunchReachesTheProviderBlockerNotARealCLI(t *testing.T) {
 	server := tmuxtest.Start(t)
 	private := t.TempDir()
 	t.Setenv("TMPDIR", private)
+	// Only this directory is private, so host counts as a host directory on
+	// every platform (os.TempDir and /tmp may contain both).
+	t.Cleanup(providerblock.OverridePrivateRoots(private))
 	guarded, err := providerblock.Guard(host + ":" + clitest.ToolPath)
 	if err != nil {
 		t.Fatal(err)
