@@ -1,4 +1,4 @@
-import hashlib, json, os, platform, shutil, subprocess, sys, tempfile
+import hashlib, json, os, platform, shutil, sqlite3, subprocess, sys, tempfile
 from pathlib import Path
 
 native, candidate = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
@@ -29,31 +29,55 @@ assert os.environ.get('TMT_DRIVER_CALL') is not None
 if op == 'capabilities':
     answer = dict(protocols=[1],kind='host',name='fake',version='0.0.0-test',
                   ops=['caller','server','resolve-target','snapshot','publish','clear','focus'],
-                  paneId=dict(prefix='fake-'),target='f{n}',callerEnv=['FAKE_PANE_ID'])
+                  paneId=dict(prefix='fake-'),target='f{n}',callerEnv=['FAKE_PANE_ID'],conditionalPublish=True)
+    if (root/'naming').exists():
+        answer['ops'].append('name-agent')
+    if (root/'legacy-publish').exists():
+        answer.pop('conditionalPublish')
 elif op == 'caller':
     caller = q.get('env',{}).get('FAKE_PANE_ID')
     answer = {'pane':dict(id=pane,socket=coordinates['socket'],shellPid=coordinates['panePid'])
                      if caller == 'f1' else None}
 elif op == 'server':
     assert q.get('socket') in (None,coordinates['socket'])
-    answer = {'server':dict(socket=coordinates['socket'],pid=coordinates['serverPid'],startTime='opaque')}
+    socket = coordinates['socket']
+    if (root/'replace-server-after-snapshot').exists() and (root/'snapshot-seen').exists():
+        socket += '.replacement'
+    answer = {'server':dict(socket=socket,pid=coordinates['serverPid'],startTime='opaque')}
 elif op == 'resolve-target':
     answer = dict(paneId=pane if q.get('target')=='f1' else None)
 else:
     assert q['socket'] == coordinates['socket']
     marker = root/'marker'
     if op == 'snapshot':
+        if (root/'replace-server-after-snapshot').exists():
+            (root/'snapshot-seen').touch()
         assert q.get('panes') in (None, [pane])
         answer = {'panes':[dict(id=pane,target='f1',cwd=str(root/'work'),command='fixture',agentName='Ada',
                                panePid=coordinates['panePid'],suggestedName=None,
                                marker=json.loads(marker.read_text()) if marker.exists() else None)]}
     elif op == 'publish':
         assert q['paneId'] == pane and q['panePid'] == coordinates['panePid']
+        expected = q['expectedBindingId']
+        current = json.loads(marker.read_text())['bindingId'] if marker.exists() else ''
+        if current != expected:
+            print(json.dumps(dict(error=dict(code='refused',message='marker changed'))))
+            sys.exit(0)
         marker.write_text(json.dumps(q['marker']))
+        if (root/'bad-publish').exists():
+            print('malformed acknowledgement')
+            sys.exit(0)
+        answer = {}
+    elif op == 'name-agent':
+        current = json.loads(marker.read_text())
+        assert q['paneId'] == pane and q['panePid'] == current['panePid'] and q['bindingId'] == current['bindingId']
+        assert q['name'] == current['name']
         answer = {}
     elif op == 'clear':
-        marker.unlink(missing_ok=True)
-        answer = dict(cleared=True)
+        cleared = marker.exists() and json.loads(marker.read_text())['bindingId'] == q['bindingId']
+        if cleared:
+            marker.unlink()
+        answer = dict(cleared=cleared)
     else:
         assert q['paneId'] == pane and op == 'focus'
         with (root/'focus.log').open('a') as log:
@@ -102,6 +126,99 @@ print(json.dumps(dict(ok=answer)))
     assert row['state']=='stale' and row['reason']=='stored_binding_stale' and row['expect'] is None,row
     assert compare('discover','--host','something-unknown')['sources'][0]['reason']=='driver_not_approved'
     print('external discovery matches native before binding, after binding, on stale evidence and unapproved host')
+
+    # Use fresh private stores with the exact existing path approval.
+    # Only the selected native/Go executable performs admission and writes.
+    def guarded_pair(binary, label, naming=False):
+        work_state = world/label
+        work_state.mkdir()
+        private = dict(TMT_HOME=str(work_state))
+        if naming:
+            doc(native,'driver','install',str(fake),'--yes',caller_env=private)
+        else:
+            shutil.copyfile(state/'drivers.json', work_state/'drivers.json')
+        db_path = work_state/'tmt.db'
+        first, = doc(binary,*options,caller_env=private)['candidates']
+        assert first['adoptable'] and not db_path.exists()
+        prefix_add = ('add', first['pane'], '--socket', socket, '--expect')
+        stale = doc(binary,*prefix_add,'0'*64,'External Worker','-s',status=3,caller_env=private)
+        assert stale['status']=='refused' and stale['error']['code']=='PANE_CHANGED'
+        assert not db_path.exists() and not marker.exists()
+        bound = doc(binary,*prefix_add,first['expect'],'External Worker','-s',caller_env=private)
+        assert bound['status']=='bound' and bound['lifetime']=='saved'
+        wanted = dict(status='set',name='External Worker') if naming else dict(status='not_linked')
+        assert bound['agentName']==wanted,bound
+        published = json.loads(marker.read_text())
+        known, = doc(binary,*options,caller_env=private)['candidates']
+        assert known['state']=='known' and known['identity']['id']==bound['id']
+        repeat = doc(binary,*prefix_add,known['expect'],'--identity',bound['id'],caller_env=private)
+        assert repeat['status']=='already_bound' and repeat['id']==bound['id']
+        assert json.loads(marker.read_text())==published
+        with sqlite3.connect(f'file:{db_path}?mode=ro',uri=True) as db:
+            owned = db.execute('SELECT server_id, host, socket_path, server_pid, server_start_time FROM host_servers').fetchall()
+            assert owned==[(published['serverId'],'fake',socket,os.getpid(),known['server']['start'])],owned
+            assert db.execute('SELECT id FROM bindings').fetchall()==[(published['bindingId'],)]
+            assert db.execute('SELECT COUNT(*) FROM binding_reservations').fetchone()==(0,)
+        marker.unlink()
+        return stale, {k:v for k,v in bound.items() if k!='id'}, {k:v for k,v in repeat.items() if k!='id'}
+    native_adoption = guarded_pair(native,'native-adoption')
+    go_adoption = guarded_pair(candidate,'go-adoption')
+    assert native_adoption == go_adoption, (native_adoption, go_adoption)
+    print('external guarded adoption, exact server row and replay match native')
+
+    partial_state=world/'go-partial'
+    partial_state.mkdir()
+    shutil.copyfile(state/'drivers.json',partial_state/'drivers.json')
+    private=dict(TMT_HOME=str(partial_state))
+    first, = doc(candidate,*options,caller_env=private)['candidates']
+    (world/'bad-publish').touch()
+    calls=world/'driver-calls'
+    before_calls=calls.read_text().splitlines()
+    partial=doc(candidate,'add',first['pane'],'Partial Worker','--save','--socket',socket,
+                '--expect',first['expect'],status=1,caller_env=private)
+    (world/'bad-publish').unlink()
+    assert partial['status']=='partial' and partial['error']['code']=='RECONCILIATION_FAILED',partial
+    steps=calls.read_text().splitlines()[len(before_calls):]
+    assert steps.count('publish')==steps.count('clear')==1 and not marker.exists(),steps
+    with sqlite3.connect(f"file:{partial_state/'tmt.db'}?mode=ro",uri=True) as db:
+        assert db.execute('SELECT COUNT(*) FROM bindings').fetchone()==(0,)
+        assert db.execute('SELECT COUNT(*) FROM binding_reservations').fetchone()==(0,)
+    print('uncertain publication clears exactly its own marker and releases the reservation')
+
+    (world/'naming').touch()
+    native_names = guarded_pair(native,'native-adoption-naming',True)
+    go_names = guarded_pair(candidate,'go-adoption-naming',True)
+    (world/'naming').unlink()
+    assert native_names == go_names,(native_names,go_names)
+    print('exact committed external agent naming matches native')
+
+    replaced_state = world/'go-replaced'
+    replaced_state.mkdir()
+    shutil.copyfile(state/'drivers.json',replaced_state/'drivers.json')
+    private=dict(TMT_HOME=str(replaced_state))
+    first, = doc(candidate,*options,caller_env=private)['candidates']
+    (world/'replace-server-after-snapshot').touch()
+    replaced=doc(candidate,'add',first['pane'],'Replaced Worker','--socket',socket,
+                 '--expect',first['expect'],status=3,caller_env=private)
+    (world/'replace-server-after-snapshot').unlink()
+    assert replaced['status']=='refused' and replaced['error']['code']=='PANE_CHANGED',replaced
+    with sqlite3.connect(f"file:{replaced_state/'tmt.db'}?mode=ro",uri=True) as db:
+        assert db.execute('SELECT COUNT(*) FROM host_servers').fetchone()==(0,)
+        assert db.execute('SELECT COUNT(*) FROM bindings').fetchone()==(0,)
+    assert not marker.exists()
+    print('server change after preflight refuses before recording any server ID')
+
+    legacy_state = world/'go-legacy'
+    legacy_state.mkdir()
+    private=dict(TMT_HOME=str(legacy_state))
+    (world/'legacy-publish').touch()
+    doc(native,'driver','install',str(fake),'--yes',caller_env=private)
+    legacy, = doc(candidate,*options,caller_env=private)['candidates']
+    refused=doc(candidate,'add',legacy['pane'],'Legacy Worker','--socket',socket,
+                '--expect',legacy['expect'],status=1,caller_env=private)
+    (world/'legacy-publish').unlink()
+    assert refused['status']=='refused' and not (legacy_state/'tmt.db').exists() and not marker.exists(),refused
+    print('driver without conditional publication refuses before provisioning')
 
     # Native companion receipts admit metadata only. File trust is rechecked
     # against the same recorded path, fingerprint and digest at each call.

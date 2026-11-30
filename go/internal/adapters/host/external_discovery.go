@@ -119,6 +119,11 @@ func (a ExternalApprovals) Discover(ctx context.Context, runner ports.Process, n
 		}
 		return result, nil
 	}
+	return driver.discover(ctx, result, pane)
+}
+
+func (driver *externalDriver) discover(ctx context.Context, result ExternalDiscovery, pane string) (ExternalDiscovery, error) {
+	socket := result.Socket
 	if !driver.supports(driverprotocol.OpServer) || !driver.supports(driverprotocol.OpSnapshot) {
 		result.Source, result.Reason = "unsupported", "driver_lacks_inventory"
 		return result, nil
@@ -162,7 +167,7 @@ func (a ExternalApprovals) Discover(ctx context.Context, runner ports.Process, n
 	for _, row := range rows {
 		pids = append(pids, int(row.PanePID))
 	}
-	starts, err := (runtime.Observer{Process: runner}).ObserveStarts(ctx, pids)
+	starts, err := (runtime.Observer{Process: driver.runner}).ObserveStarts(ctx, pids)
 	if err != nil {
 		return result, err
 	}

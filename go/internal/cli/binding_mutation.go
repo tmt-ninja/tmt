@@ -334,23 +334,38 @@ func sameBindingEntryForCLI(a, b bindingEntry) bool {
 	return reflect.DeepEqual(a.identity, b.identity) && reflect.DeepEqual(a.binding, b.binding)
 }
 
+type bindingPublication struct {
+	publish func(context.Context, core.Binding, core.Identity) (bool, error)
+	probe   func(context.Context, core.Binding) (core.EndpointProbe, error)
+	clear   func(context.Context, core.Binding, core.Identity) (bool, error)
+}
+
+func (b bindingCLI) tmuxPublication() bindingPublication {
+	return bindingPublication{b.host.PublishBinding, func(ctx context.Context, binding core.Binding) (core.EndpointProbe, error) {
+		return b.host.ProbeBinding(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
+	}, b.clearMarker}
+}
+
 func (b bindingCLI) publishBinding(ctx context.Context, identity core.Identity, reservation core.BindingReservation, old *core.Binding, selected bindingSelection) (bindingEntry, *output.Failure) {
+	return b.publishReservedBinding(ctx, identity, reservation, old, selected, b.tmuxPublication())
+}
+
+func (b bindingCLI) publishReservedBinding(ctx context.Context, identity core.Identity, reservation core.BindingReservation, old *core.Binding, selected bindingSelection, endpoint bindingPublication) (bindingEntry, *output.Failure) {
 	target := reservation.Target
-	published, err := b.host.PublishBinding(ctx, target, identity)
+	published, err := endpoint.publish(ctx, target, identity)
 	if err != nil || !published {
-		b.compensateBinding(ctx, reservation, identity, err != nil)
+		b.compensatePublication(ctx, reservation, identity, err != nil, endpoint)
 		return bindingEntry{}, bindingUnverified()
 	}
-	ref := ports.PaneRef{Server: target.Server.Socket, PaneID: target.PaneID}
-	probe, err := b.host.ProbeBinding(ctx, ref)
-	state, _ := core.EvaluateBinding(identity, &target, probe)
-	if err != nil || bindingPane(probe, ref) == nil || state != core.BindingActive {
-		b.compensateBinding(ctx, reservation, identity, true)
+	probe, err := endpoint.probe(ctx, target)
+	state, pane := core.EvaluateBinding(identity, &target, probe)
+	if err != nil || pane == nil || pane.Incarnation == nil || state != core.BindingActive {
+		b.compensatePublication(ctx, reservation, identity, true, endpoint)
 		return bindingEntry{}, bindingUnverified()
 	}
 	result, failure := b.activatePublishedBinding(ctx, identity, reservation, old, selected)
 	if failure != nil {
-		b.compensateBinding(ctx, reservation, identity, true)
+		b.compensatePublication(ctx, reservation, identity, true, endpoint)
 	}
 	return result, failure
 }
@@ -387,21 +402,34 @@ func (b bindingCLI) activatePublishedBinding(ctx context.Context, identity core.
 }
 
 func (b bindingCLI) compensateBinding(ctx context.Context, reservation core.BindingReservation, identity core.Identity, maybePublished bool) {
+	b.compensatePublication(ctx, reservation, identity, maybePublished, b.tmuxPublication())
+}
+
+func (b bindingCLI) compensatePublication(ctx context.Context, reservation core.BindingReservation, identity core.Identity, maybePublished bool, endpoint bindingPublication) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	if maybePublished {
 		target := reservation.Target
-		ref := ports.PaneRef{Server: target.Server.Socket, PaneID: target.PaneID}
-		probe, err := b.host.ProbeBinding(cleanup, ref)
-		pane := bindingPane(probe, ref)
-		if err != nil || pane == nil {
+		probe, err := endpoint.probe(cleanup, target)
+		if err != nil || probe.State != core.EndpointProbeLive || probe.Server != target.Server {
 			return
 		}
-		if pane.Marker != nil && pane.Marker.BindingID == target.ID {
-			cleared, err := b.clearMarker(cleanup, target, identity)
-			if err != nil || !cleared {
-				return
+		found := false
+		for _, pane := range probe.Panes {
+			if pane.ID != target.PaneID || pane.Incarnation == nil {
+				continue
 			}
+			found = true
+			if pane.Marker != nil && pane.Marker.BindingID == target.ID {
+				cleared, err := endpoint.clear(cleanup, target, identity)
+				if err != nil || !cleared {
+					return
+				}
+			}
+			break
+		}
+		if !found {
+			return
 		}
 	}
 	// A stale reservation cannot be released if a later owner replaced it.

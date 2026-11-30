@@ -65,10 +65,19 @@ func (r guardedAddRefusal) JSON() any {
 func (app application) runGuardedAdd(ctx context.Context, root home.Root, inv invocation) (report output.Report) {
 	pane := inv.operands[0]
 	b := newBindingCLI(app.store, app.caller.lookup)
+	b.root = root
 	expect := inv.options["expect"]
-	frozen, failure := b.guardedTmuxCandidate(ctx, root, pane, inv.options["socket"], expect)
+	socket := inv.options["socket"]
 	refuse := func(failure *output.Failure, partial bool) output.Report {
 		return guardedAddRefusal{styledFailure{failure}, pane, partial}
+	}
+	var frozen *tmux.PaneSnapshot
+	var external *guardedExternalTarget
+	var failure *output.Failure
+	if name, _ := (core.HostTargets{}).PaneIDHost(pane); name == "tmux" {
+		frozen, failure = b.guardedTmuxCandidate(ctx, root, pane, socket, expect)
+	} else {
+		external, failure = b.guardedExternalCandidate(ctx, root, pane, socket, expect)
 	}
 	if failure != nil {
 		return refuse(failure, false)
@@ -93,7 +102,13 @@ func (app application) runGuardedAdd(ctx context.Context, root home.Root, inv in
 			}
 		}()
 	}
-	bound, already, partial, failure := b.bindGuardedTmux(ctx, *frozen, selected, expect)
+	var bound bindingEntry
+	var already, partial bool
+	if external != nil {
+		bound, already, partial, failure = b.bindGuardedExternal(ctx, *external, selected, expect)
+	} else {
+		bound, already, partial, failure = b.bindGuardedTmux(ctx, *frozen, selected, expect)
+	}
 	if failure != nil {
 		return refuse(failure, partial)
 	}
@@ -101,14 +116,24 @@ func (app application) runGuardedAdd(ctx context.Context, root home.Root, inv in
 	if already {
 		status = "already_bound"
 	}
-	return bindingReport{document: struct {
+	names := guardedAgentNaming{}
+	if external != nil {
+		var failure *output.Failure
+		names, failure = guardedNameExternalAgent(ctx, external.endpoint, *bound.binding, *bound.identity)
+		if failure != nil {
+			return refuse(failure, true)
+		}
+	}
+	return guardedAddSuccess{bindingReport{document: struct {
 		Version int    `json:"version"`
 		Status  string `json:"status"`
 		boundIdentityDocument
-	}{1, status, boundIdentityJSON(bound.identity, pane)}, render: func(w io.Writer) error {
+		AgentName map[string]string   `json:"agentName,omitempty"`
+		Warnings  []map[string]string `json:"warnings,omitempty"`
+	}{1, status, boundIdentityJSON(bound.identity, pane), names.agentName, names.warnings}, render: func(w io.Writer) error {
 		_, err := fmt.Fprintf(w, "Bound %q on %s\n", bound.identity.Name, pane)
 		return err
-	}}
+	}}, names.diagnostic, names.hint}
 }
 
 type guardedTmuxHost interface {
@@ -123,7 +148,7 @@ func (b bindingCLI) bindGuardedTmux(ctx context.Context, frozen tmux.PaneSnapsho
 	if _, failure := b.recheckGuardedTmux(ctx, frozen, expect); failure != nil {
 		return bindingEntry{}, false, false, failure
 	}
-	existing, occupied, failure := b.guardedTmuxOwner(ctx, frozen, selected)
+	existing, occupied, failure := b.guardedOwner(ctx, tmuxDiscoveryCandidate(frozen), selected)
 	if failure != nil {
 		return bindingEntry{}, false, false, failure
 	}
@@ -149,25 +174,34 @@ func (b bindingCLI) bindGuardedTmux(ctx context.Context, frozen tmux.PaneSnapsho
 	if failure != nil {
 		return bindingEntry{}, false, true, failure
 	}
-	if _, failure := b.recheckGuardedTmux(ctx, frozen, expect); failure != nil {
-		b.compensateBinding(ctx, reservation, *identity, false)
-		return bindingEntry{}, false, true, failure
-	}
-	now := b.now()
-	if now > reservation.ExpiresAtMs || reservation.ExpiresAtMs-now < 4_000 || ctx.Err() != nil {
-		b.compensateBinding(ctx, reservation, *identity, false)
-		return bindingEntry{}, false, true, bindingUnverified()
-	}
-	result, failure := b.publishBinding(ctx, *identity, reservation, existing.binding, selected)
+	result, failure := b.publishGuardedReservation(ctx, *identity, reservation, existing.binding, selected, b.tmuxPublication(), func() *output.Failure {
+		_, failure := b.recheckGuardedTmux(ctx, frozen, expect)
+		return failure
+	})
 	return result, false, true, failure
 }
 
-// guardedTmuxOwner takes the same short read snapshot for the selection and
-// endpoint. Canonical name reuse refuses before the first tmux write.
-func (b bindingCLI) guardedTmuxOwner(ctx context.Context, pane tmux.PaneSnapshot, selected bindingSelection) (bindingEntry, bool, *output.Failure) {
+func (b bindingCLI) publishGuardedReservation(ctx context.Context, identity core.Identity, reservation core.BindingReservation,
+	old *core.Binding, selected bindingSelection, endpoint bindingPublication, recheck func() *output.Failure,
+) (bindingEntry, *output.Failure) {
+	if failure := recheck(); failure != nil {
+		b.compensatePublication(ctx, reservation, identity, false, endpoint)
+		return bindingEntry{}, failure
+	}
+	now := b.now()
+	if now > reservation.ExpiresAtMs || reservation.ExpiresAtMs-now < 4_000 || ctx.Err() != nil {
+		b.compensatePublication(ctx, reservation, identity, false, endpoint)
+		return bindingEntry{}, bindingUnverified()
+	}
+	return b.publishReservedBinding(ctx, identity, reservation, old, selected, endpoint)
+}
+
+// guardedOwner checks the selection and endpoint in the same read snapshot.
+func (b bindingCLI) guardedOwner(ctx context.Context, target discoveryCandidate, selected bindingSelection) (bindingEntry, bool, *output.Failure) {
+	pane, fence := target.row.Pane, target.fence
 	var existing bindingEntry
 	var occupied *core.Binding
-	key := core.EndpointKey{Host: "tmux", ServerID: pane.Server.ID, PaneID: pane.Pane.PaneID}
+	key := core.EndpointKey{Host: fence.server.Host, ServerID: fence.server.ID, PaneID: pane}
 	err := b.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		existing, err = readBindingSelection(tx, selected)
@@ -192,19 +226,19 @@ func (b bindingCLI) guardedTmuxOwner(ctx context.Context, pane tmux.PaneSnapshot
 		if existing.identity == nil || occupied.IdentityID != existing.identity.ID {
 			return bindingEntry{}, false, bindingFailure("PANE_ALREADY_BOUND", "Pane is already bound to another name.", 5)
 		}
-		probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: pane.Server, Panes: []core.PaneObservation{{
-			ID: pane.Pane.PaneID, PID: pane.Process.PID, Incarnation: &pane.Process.StartIdentity, Marker: pane.Marker,
+		probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: fence.server, Panes: []core.PaneObservation{{
+			ID: pane, PID: fence.process.PID, Incarnation: &fence.process.StartIdentity, Marker: fence.marker,
 		}}}
 		if state, _ := core.EvaluateBinding(*existing.identity, occupied, probe); state != core.BindingActive {
 			return bindingEntry{}, false, bindingUnverified()
 		}
 		return existing, true, nil
 	}
-	if pane.Marker != nil {
+	if fence.marker != nil {
 		return bindingEntry{}, false, bindingUnverified()
 	}
 	if existing.binding != nil {
-		state, _ := core.EvaluateBinding(*existing.identity, existing.binding, b.recordedProbe(ctx, *existing.binding))
+		state, _ := core.EvaluateBinding(*existing.identity, existing.binding, b.guardedRecordedProbe(ctx, *existing.binding))
 		switch state {
 		case core.BindingActive:
 			return bindingEntry{}, false, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
@@ -215,8 +249,8 @@ func (b bindingCLI) guardedTmuxOwner(ctx context.Context, pane tmux.PaneSnapshot
 		default:
 			return bindingEntry{}, false, bindingUnverified()
 		}
-		if existing.binding.Server.Socket == pane.Pane.Server && existing.binding.PaneID == pane.Pane.PaneID {
-			return bindingEntry{}, false, guardedPaneChanged()
+		if existing.binding.Server.Host == fence.server.Host && existing.binding.Server.Socket == fence.server.Socket && existing.binding.PaneID == pane {
+			return bindingEntry{}, false, guardedHostPaneChanged(fence.server.Host)
 		}
 	}
 	return existing, false, nil
@@ -243,10 +277,6 @@ func (b bindingCLI) recheckGuardedTmux(ctx context.Context, frozen tmux.PaneSnap
 // one exact pane and a bounded ownership snapshot, before opening any writer
 // or initializing a server or pane marker.
 func (b bindingCLI) guardedTmuxCandidate(ctx context.Context, root home.Root, pane, explicit, expect string) (*tmux.PaneSnapshot, *output.Failure) {
-	if name, _ := (core.HostTargets{}).PaneIDHost(pane); name != "tmux" {
-		// NOT PORTED (CLI-05): exact external pane selection and server registration.
-		return nil, bindingUnavailable("--expect/--identity for this host")
-	}
 	host, ok := b.host.(markedHost)
 	if !ok {
 		return nil, bindingUnverified()
@@ -277,14 +307,7 @@ func (b bindingCLI) guardedTmuxCandidate(ctx context.Context, root home.Root, pa
 	if err != nil {
 		return nil, bindingFailure("RECONCILIATION_FAILED", err.Error(), 1)
 	}
-	var owners []storage.DiscoveryEntry
-	for _, owner := range page.Entries {
-		if owner.Binding.PaneID == pane {
-			owners = append(owners, owner)
-		}
-	}
-	row := classifyDiscovery(tmuxDiscoveryCandidate(*frozen), owners)
-	if page.Truncated || !row.Adoptable || row.Expect == nil || *row.Expect != expect {
+	if !guardedDiscoveryMatches(page, tmuxDiscoveryCandidate(*frozen), expect) {
 		return nil, guardedPaneChanged()
 	}
 	return frozen, nil
@@ -312,6 +335,19 @@ func observeGuardedTmux(ctx context.Context, host markedHost, socket, pane strin
 	return &frozen, nil
 }
 
-func guardedPaneChanged() *output.Failure {
-	return bindingFailure("PANE_CHANGED", "Host driver tmux: discovery target changed or cannot be verified.", 3)
+func guardedPaneChanged() *output.Failure { return guardedHostPaneChanged("tmux") }
+
+func guardedHostPaneChanged(name string) *output.Failure {
+	return bindingFailure("PANE_CHANGED", fmt.Sprintf("Host driver %s: discovery target changed or cannot be verified.", name), 3)
+}
+
+func guardedDiscoveryMatches(page storage.DiscoveryPage, candidate discoveryCandidate, expect string) bool {
+	var owners []storage.DiscoveryEntry
+	for _, owner := range page.Entries {
+		if owner.Binding.PaneID == candidate.row.Pane {
+			owners = append(owners, owner)
+		}
+	}
+	row := classifyDiscovery(candidate, owners)
+	return !page.Truncated && row.Adoptable && row.Expect != nil && *row.Expect == expect
 }
