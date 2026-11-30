@@ -2,10 +2,18 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -417,5 +425,106 @@ func TestReadApplicationSchemaObservesFutureWALWithoutMigration(t *testing.T) {
 	execMigrationTest(t, conn, "UPDATE _migrations SET name='unverified' WHERE version=1")
 	if got, err := ReadApplicationSchema(t.Context(), root); got != 0 || err == nil || !strings.Contains(err.Error(), "has changed") {
 		t.Fatalf("renamed migration = %d, %v", got, err)
+	}
+}
+
+func TestCompiledSchemaCoversGoMigrationSources(t *testing.T) {
+	const storagePath = "go/internal/adapters/storage/"
+	repo, err := filepath.Abs("../../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, err := CompiledSchemaSources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	included := make(map[string]string, len(sources))
+	var previous string
+	for _, source := range sources {
+		if source.Path <= previous {
+			t.Fatalf("duplicate or unordered schema source %s", source.Path)
+		}
+		previous = source.Path
+		included[source.Path] = source.SHA256
+		body, err := os.ReadFile(filepath.Join(repo, source.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf("%x", sha256.Sum256(body)); source.SHA256 != want {
+			t.Errorf("%s digest = %s, want %s", source.Path, source.SHA256, want)
+		}
+	}
+
+	want := make(map[string]bool)
+	for _, owner := range []string{
+		"schema.go", "migration_names.go", "migrations.go", "migration_rebuilds.go",
+		"hook_queue_schema.go", "hook_queue_bootstrap.go",
+	} {
+		want[storagePath+owner] = true
+	}
+
+	// Lifecycle TEMP objects and the storage opener's transient FTS5 probe
+	// are local to a connection. Neither defines persisted database schema.
+	ddl := regexp.MustCompile("(?im)(?:^|[;\n])[\t ]*(?:CREATE[\t ]+(?:(?:UNIQUE|VIRTUAL)[\t ]+)?|(?:ALTER|DROP)[\t ]+)(?:TABLE|INDEX|TRIGGER|VIEW)\\b")
+	embedSQL := regexp.MustCompile("\\b(?:schema[/\\s]|[^\\s]+\\.sql(?:\\s|$))")
+	err = filepath.WalkDir(filepath.Join(repo, "go"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if strings.HasPrefix(entry.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		relative, err := filepath.Rel(repo, path)
+		if err != nil {
+			return err
+		}
+		relative = filepath.ToSlash(relative)
+		switch {
+		case strings.HasSuffix(path, ".sql"):
+			want[relative] = true
+		case strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go"):
+			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments|parser.SkipObjectResolution)
+			if err != nil {
+				return err
+			}
+			for _, group := range file.Comments {
+				for _, comment := range group.List {
+					if directive, ok := strings.CutPrefix(comment.Text, "//go:embed "); ok && embedSQL.MatchString(directive) {
+						want[relative] = true
+					}
+				}
+			}
+			ast.Inspect(file, func(node ast.Node) bool {
+				literal, ok := node.(*ast.BasicLit)
+				if !ok || literal.Kind != token.STRING {
+					return true
+				}
+				body, _ := strconv.Unquote(literal.Value)
+				if relative == storagePath+"store.go" && body == "CREATE VIRTUAL TABLE temp._tmt_fts5_check USING fts5(content); DROP TABLE temp._tmt_fts5_check;" {
+					return true
+				}
+				if ddl.MatchString(body) {
+					want[relative] = true
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path := range want {
+		if _, ok := included[path]; !ok {
+			t.Errorf("schema source missing from the compiled export: %s", path)
+		}
+	}
+	for path := range included {
+		if !want[path] || !(strings.HasPrefix(path, storagePath+"schema/") || filepath.Ext(path) == ".go") {
+			t.Errorf("unexpected compiled schema source: %s", path)
+		}
 	}
 }

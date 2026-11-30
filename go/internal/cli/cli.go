@@ -140,6 +140,10 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return app.runUpgrade(ctx, invocation, stdout, stderr)
 	}
 
+	if invocation.path[0] == "__native-schema" {
+		return runNativeSchemaExport(invocation, stdout, stderr)
+	}
+
 	if invocation.path[0] == "__native-install" && flavor.NativeCompatible {
 		return app.runNativeHandoff(ctx, invocation, stdout, stderr)
 	}

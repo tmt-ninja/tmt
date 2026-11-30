@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -299,5 +301,120 @@ func TestTrialWorkerDeclinesFormerNameAndAcceptsNativeLink(t *testing.T) {
 	}
 	if target, err := os.Readlink(former); err != nil || target != "tmt.db" {
 		t.Fatalf("trial changed native link = %q, %v", target, err)
+	}
+}
+
+func TestNativeSchemaExport(t *testing.T) {
+	source := strings.Repeat("a", 40)
+	args := []string{"__native-schema", "--source-sha", source, "--json"}
+	if !flavor.NativeCompatible || flavor.Trial {
+		var stdout, stderr bytes.Buffer
+		status := (application{}).run(t.Context(), args, &stdout, &stderr)
+		code := "USAGE_ERROR"
+		if flavor.Trial {
+			code = "NATIVE_SCHEMA_EXPORT_FAILED"
+		}
+		if status != 1 || stderr.Len() != 0 || !strings.Contains(stdout.String(), code) {
+			t.Fatalf("restricted exporter exit %d, stdout %q, stderr %q", status, stdout.String(), stderr.String())
+		}
+		return
+	}
+
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := installProviderFixture(t, world)
+	binary := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, t.Context(), binary, "../../cmd/tmt-go")
+	got := runSetupFixtureCommand(t, world, env, binary, 0, args...)
+	if bytes.Count(got, []byte("\n")) != 1 || !bytes.HasSuffix(got, []byte("\n")) {
+		t.Fatalf("export is not a single JSON line: %q", got)
+	}
+	var record map[string]json.RawMessage
+	if err := json.Unmarshal(got, &record); err != nil {
+		t.Fatal(err)
+	}
+	sources, err := storage.CompiledSchemaSources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exported []storage.CompiledSchemaSource
+	if err := json.Unmarshal(record["source_files"], &exported); err != nil || !slices.Equal(exported, sources) {
+		t.Fatalf("compiled source files mismatch: %v", err)
+	}
+	delete(record, "source_files")
+	want := map[string]any{
+		"schema_version": float64(1), "product": "cli", "source_sha": source,
+		"databases": []any{map[string]any{"domain": "tmt-core-db", "version": float64(storage.SchemaVersion)}},
+	}
+	envelope := func(record map[string]json.RawMessage) map[string]any {
+		t.Helper()
+		fields := make(map[string]any, len(record))
+		for key, raw := range record {
+			var value any
+			if err := json.Unmarshal(raw, &value); err != nil {
+				t.Fatal(err)
+			}
+			fields[key] = value
+		}
+		return fields
+	}
+	if gotEnvelope := envelope(record); !reflect.DeepEqual(gotEnvelope, want) {
+		t.Fatalf("export envelope = %v, want %v", gotEnvelope, want)
+	}
+	invalidArguments := [][]string{
+		{"__native-schema", "--json"},
+		{"__native-schema", "--source-sha", strings.ToUpper(source), "--json"},
+		{"__native-schema", "--source-sha", source[:39], "--json"},
+	}
+	var failures [][]byte
+	for _, invalid := range invalidArguments {
+		bad := runSetupFixtureCommand(t, world, env, binary, 1, invalid...)
+		if !bytes.Contains(bad, []byte("USAGE_ERROR")) {
+			t.Errorf("%v = %s, want USAGE_ERROR", invalid, bad)
+		}
+		failures = append(failures, bad)
+	}
+	// Native's CLI uses the last occurrence of a repeated value option.
+	repeated := []string{"__native-schema", "--source-sha", strings.Repeat("b", 40), "--source-sha", source, "--json"}
+	if output := runSetupFixtureCommand(t, world, env, binary, 0, repeated...); !bytes.Equal(output, got) {
+		t.Fatal("repeated --source-sha did not keep the last value")
+	}
+	if _, failure := parse(args[:3]); failure == nil || failure.Code != "USAGE_ERROR" {
+		t.Fatalf("omitting --json must be refused: %v", failure)
+	}
+	t.Run("native-wire", func(t *testing.T) {
+		native := os.Getenv("TMT_GO_PARITY_NATIVE")
+		if native == "" {
+			t.Skip("main Rust executable not configured")
+		}
+		var nativeRecord map[string]json.RawMessage
+		body := runSetupFixtureCommand(t, world, env, native, 0, args...)
+		if err := json.Unmarshal(body, &nativeRecord); err != nil {
+			t.Fatal(err)
+		}
+		var nativeSources []storage.CompiledSchemaSource
+		if err := json.Unmarshal(nativeRecord["source_files"], &nativeSources); err != nil || len(nativeSources) == 0 {
+			t.Fatalf("native source file shape: %v", err)
+		}
+		delete(nativeRecord, "source_files")
+		if nativeEnvelope := envelope(nativeRecord); !reflect.DeepEqual(nativeEnvelope, want) {
+			t.Fatalf("native export envelope = %v, want %v", nativeEnvelope, want)
+		}
+		for i, invalid := range invalidArguments {
+			nativeFailure := runSetupFixtureCommand(t, world, env, native, 1, invalid...)
+			if !bytes.Equal(nativeFailure, failures[i]) {
+				t.Errorf("%v: Go %s, native %s", invalid, failures[i], nativeFailure)
+			}
+		}
+		if repeatedBody := runSetupFixtureCommand(t, world, env, native, 0, repeated...); !bytes.Equal(repeatedBody, body) {
+			t.Fatal("native repeated --source-sha did not keep the last value")
+		}
+	})
+	for _, name := range []string{"state", "xdg", "xdg-data", "xdg-cache", "xdg-state"} {
+		if _, err := os.Lstat(filepath.Join(world, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("export touched %s: %v", name, err)
+		}
 	}
 }

@@ -1808,8 +1808,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   on PR-capable protocols 2 and 4. `native_install/mod.rs::activate_with_local_schema`
   also checks local data when the current receipt has PR provenance. The
   published-to-published protocol 3 path has neither gate. Go supports only
-  that published path. The PR slice still needs the compiled source closure,
-  reviewed latest-alpha evidence and read-only local migration history.
+  that published path. The PR slice still needs reviewed preparation tooling,
+  latest-alpha evidence and admission wiring.
   Read-only former-layout admission follows `native_install/managed.rs::installed_layout`.
   It selects the former release only when the replacement namespace is absent
   or has real directories, no current pointer and exact known command links.
@@ -1846,6 +1846,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   It uses the existing non-provisioning snapshot with a 100 ms busy timeout,
   checks the recorded table and known migration names, and can observe a
   contiguous future schema without admitting it for runtime use.
+  The nativecompat non-trial `__native-schema` exporter uses the v1 CLI wire
+  and hashes the embedded Go migration owners and SQL copies. It needs an
+  exact lowercase source SHA and opens no Core root.
+  `TestCompiledSchemaCoversGoMigrationSources` checks digests and coverage
+  of schema SQL and embeds. `TestNativeSchemaExport` pairs the native wire
+  and usage errors on private roots and pins the trial refusal.
+  Go preparation path in native-application-schema.mjs, needs Release and tmt-lead review at merge prep.
+  PR handoff admission stays closed until the preparation proof is reviewed.
   Handoff. Legacy protocol 1/2 and PR handoffs, Pi and Herdr refresh
   follow-ups and former-skill retirement remain. Review legacy name and global
   root resolution with the home owner before adding ordinary-open fallback.

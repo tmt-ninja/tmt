@@ -274,8 +274,11 @@ func validateCommand(command *commandSpec, parsed invocation) string {
 		}
 	}
 
-	if command.name == "learn" {
+	switch command.name {
+	case "learn":
 		return learnUsage(parsed)
+	case "__native-schema":
+		return nativeSchemaUsage(parsed)
 	}
 
 	required, conflicts, requires := commandConstraints(parsed)
