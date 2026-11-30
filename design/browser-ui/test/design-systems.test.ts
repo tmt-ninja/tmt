@@ -82,8 +82,10 @@ it('writes page markup one element per line, as an author would (#6716)', () => 
   expect(formatMarkup('</a-b>')).toBe('</a-b>');
 });
 
-it('renders every live pattern scene', () => {
+it('admits and renders every live pattern scene', () => {
   expect(livePatternSlugs).toHaveLength(22);
+  const pattern = template.components.find((component) => component.tag === 'pattern')!;
+  expect([...(pattern.props.page?.enum ?? [])].sort()).toEqual([...livePatternSlugs].sort());
   for (const slug of livePatternSlugs) {
     const markup = renderToStaticMarkup(createElement(PatternPage, { page: slug }));
     expect(markup, slug).toContain('<h1>');

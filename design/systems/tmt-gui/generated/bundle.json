@@ -65,7 +65,10 @@
       "blocks-menu",
       "blocks-drag",
       "blocks-delete",
-      "blocks-selection"
+      "blocks-selection",
+      "shell",
+      "page-layouts",
+      "responsive"
      ],
      "default": "tabs-row"
     }
@@ -3264,5 +3267,5 @@
    "code": "return ({ React, ui }) => function StatusLine({ items = '[]' }) {\n  let parsed;\n  try { parsed = JSON.parse(items); } catch { parsed = []; }\n  const safe = Array.isArray(parsed) ? parsed.filter((item) => item && ['working', 'waiting', 'review', 'blocked'].includes(item.tone) && typeof item.label === 'string').slice(0, 20) : [];\n  return React.createElement(ui.BrowserStatusLine, { items: safe });\n};\n"
   }
  ],
- "hash": "sha256-87717ec8d58f5291bfa5cdc98617f8e311e6da4e1aa2e508bf7d2439675a2fb9"
+ "hash": "sha256-b42d09397600e65bdecc58541373644ed1dc4718b33fc819d7c846946c50c777"
 }

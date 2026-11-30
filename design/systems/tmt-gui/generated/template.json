@@ -452,7 +452,10 @@
       "blocks-menu",
       "blocks-drag",
       "blocks-delete",
-      "blocks-selection"
+      "blocks-selection",
+      "shell",
+      "page-layouts",
+      "responsive"
      ],
      "default": "tabs-row"
     }
