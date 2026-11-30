@@ -59,6 +59,13 @@ pub enum Operation {
         room: RoomTarget,
         name: String,
     },
+    /// Move every frozen member to Common pool, then retire the room. `lead` says the
+    /// squad had one, so the board offers the Core leads publication afterwards.
+    DeleteSquad {
+        room: RoomTarget,
+        members: Vec<String>,
+        lead: bool,
+    },
 }
 fn failed(mut document: Value, stage: &str, error: SquadError) -> Outcome {
     document["failed"] = json!({"stage":stage,"status":"Unknown or partially applied","error":{"code":error.code,"message":error.message}});
@@ -167,6 +174,7 @@ pub fn apply(
                 config.layout(&destination.name)?,
             )
         }
+        Operation::DeleteSquad { room, members, .. } => delete_squad(core, &room, &members),
         Operation::RenameSquad { room, name } => {
             room.admit(core)?;
             rename_squad(
@@ -182,4 +190,53 @@ pub fn apply(
             )
         }
     }
+}
+
+/// Members leave one by one through the ordinary remove; the first failure stops before
+/// the room is touched, so the squad stays. Only a fully emptied squad is retired.
+fn delete_squad(core: &Core, room: &RoomTarget, members: &[String]) -> Result<Outcome, SquadError> {
+    let squad = room.admit(core)?;
+    let mut current: Vec<_> = squad
+        .roster(core)?
+        .into_iter()
+        .map(|member| member.id)
+        .collect();
+    let mut frozen = members.to_vec();
+    current.sort();
+    frozen.sort();
+    if current != frozen {
+        return Err(SquadError::new(
+            "ROOM_REVISION_CONFLICT",
+            "The squad's agents changed; close and refresh before deleting.",
+        ));
+    }
+    let mut document = json!({"squad": squad.name, "moved": [], "failed": null, "closed": false});
+    for id in members {
+        let removed = match remove(core, &squad, id) {
+            Ok(removed) => removed,
+            Err(error) => {
+                let mut outcome = removal_failed(document, "membership", &error);
+                outcome.document["failed"]["id"] = json!(id);
+                return Ok(outcome);
+            }
+        };
+        if !removed.complete {
+            let mut failed = removed.document["failed"].clone();
+            failed["id"] = json!(id);
+            document["failed"] = failed;
+            return Ok(Outcome {
+                document,
+                complete: false,
+            });
+        }
+        document["moved"]
+            .as_array_mut()
+            .expect("moved list")
+            .push(removed.document["removed"].clone());
+    }
+    if let Err(error) = core.json(&["room", "rm", &squad.room_id]) {
+        return Ok(removal_failed(document, "room", &error));
+    }
+    document["closed"] = json!(true);
+    Ok(document.into())
 }

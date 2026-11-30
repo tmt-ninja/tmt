@@ -466,6 +466,7 @@ fn agents_legend(app: &App) -> Option<Hints> {
                 (Ui::NewMember, "n", "new"),
                 (Ui::Rename, "r", "rename"),
                 (Ui::Manage, "m", "manage"),
+                (Ui::DeleteSquad, "x", "delete"),
                 (Ui::CreateSquad, "N", "create squad"),
                 (Ui::HideSquad, "H", ""),
             ],
@@ -1124,7 +1125,9 @@ mod tests {
         let squad = agents_hints(&selected(OpsTarget::Squad(ROOM.into())), 1000).unwrap();
         assert!(
             squad.starts_with("↑↓←→ move  ⏎ ")
-                && squad.contains("  n new  r rename  m manage  N create squad  H Hide squad  ")
+                && squad.contains(
+                    "  n new  r rename  m manage  x delete  N create squad  H Hide squad  "
+                )
                 && squad.ends_with("/ search  ? help  q quit"),
             "{squad}"
         );

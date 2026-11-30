@@ -52,10 +52,25 @@ fn hints(draft: &Draft) -> &'static str {
         None => "← ⏎ delete · Esc cancel",
     }
 }
+fn title(draft: &Draft) -> String {
+    match draft.close.as_ref().and_then(|close| close.squad.as_ref()) {
+        Some(squad) => format!("Delete squad {}", squad.room.name),
+        None => format!(
+            "Delete {}",
+            draft.member.as_ref().expect("frozen member").name
+        ),
+    }
+}
 fn text(draft: &Draft) -> Vec<(String, Role)> {
-    let member = draft.member.as_ref().expect("frozen member");
     let mut rows = Vec::new();
     let mut push = |text: String, role| rows.push((text, role));
+    let squad = draft.close.as_ref().and_then(|close| close.squad.as_ref());
+    if let Some(squad) = squad.filter(|_| draft.stage != Stage::Pending) {
+        for line in squad.review(draft.timer_outcome()) {
+            push(line, Role::Text);
+        }
+        return rows;
+    }
     if draft.stage == Stage::Pending {
         push(
             "◌ Checking and applying the reviewed operation…".into(),
@@ -66,6 +81,7 @@ fn text(draft: &Draft) -> Vec<(String, Role)> {
             Role::Muted,
         );
     } else if let Some(result) = draft.close.as_ref().and_then(|c| c.result.as_ref()) {
+        let member = draft.member.as_ref().expect("frozen member");
         match result {
             Outcome::Changed { pane_reason } => {
                 push(
@@ -156,6 +172,7 @@ fn text(draft: &Draft) -> Vec<(String, Role)> {
             Outcome::Removed { .. } => unreachable!("removed closes the dialog"),
         }
     } else {
+        let member = draft.member.as_ref().expect("frozen member");
         push(
             format!("{} stops and leaves the board.", member.name),
             Role::Text,
@@ -174,13 +191,15 @@ pub(in crate::board::workspace) fn render(frame: &mut Frame, app: &App, draft: &
     } else {
         actions(draft)
     };
-    let pane = app
-        .references
-        .agents
-        .get(&draft.member.as_ref().unwrap().id)
-        .is_some_and(|agent| agent.parameters["pane"].as_str().is_some());
+    let pane = draft.member.as_ref().is_some_and(|member| {
+        app.references
+            .agents
+            .get(&member.id)
+            .is_some_and(|agent| agent.parameters["pane"].as_str().is_some())
+    });
+    let title = title(draft);
     let make_dialog = |enabled: bool| Dialog {
-        title: format!("Delete {}", draft.member.as_ref().unwrap().name),
+        title: title.clone(),
         kind: DialogKind::Confirm,
         placement: Placement::Center,
         hints: if compact {
@@ -206,8 +225,7 @@ pub(in crate::board::workspace) fn render(frame: &mut Frame, app: &App, draft: &
             .map(|(text, _)| unicode_width::UnicodeWidthStr::width(text.as_str()))
             .max()
             .unwrap_or(0);
-        let title =
-            unicode_width::UnicodeWidthStr::width(draft.member.as_ref().unwrap().name.as_str()) + 9;
+        let title = unicode_width::UnicodeWidthStr::width(title.as_str()) + 2;
         let dialog = make_dialog(false);
         let footer = if !compact && draft.stage == Stage::Review && close.result.is_none() {
             Dialog {

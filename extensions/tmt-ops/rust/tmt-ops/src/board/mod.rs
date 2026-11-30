@@ -548,6 +548,10 @@ fn execute(core: &Core, request: Request) -> Result<ActionOutcome, String> {
                         &operation,
                         crate::membership::workspace::Operation::Lead { .. }
                             | crate::membership::workspace::Operation::Create { lead: Some(_), .. }
+                            | crate::membership::workspace::Operation::DeleteSquad {
+                                lead: true,
+                                ..
+                            }
                     );
                     ActionOutcome::Workspace(Box::new(Config::load(core).and_then(|mut config| {
                         let outcome =

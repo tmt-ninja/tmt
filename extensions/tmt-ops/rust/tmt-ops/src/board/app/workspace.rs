@@ -726,6 +726,7 @@ impl App {
                             | OpsUiAction::DiscoverAgents
                             | OpsUiAction::RenameMember
                             | OpsUiAction::RemoveMember
+                            | OpsUiAction::DeleteSquad
                     )
                 )
             });
@@ -1409,6 +1410,7 @@ impl App {
                 return self.workspace_owner_timers(room, owner);
             }
             RenameMember => return self.workspace_begin(Kind::RenameMember),
+            DeleteSquad => return self.delete_squad_begin(),
             RemoveMember => return self.workspace_begin(Kind::RemoveMember),
             Manage | CreateSquad | RemoveMembership | MoveMembership | OrderMember => {
                 return self.workspace_management(action);
@@ -1831,6 +1833,14 @@ impl App {
         outcome: Result<crate::membership::Outcome, crate::core::SquadError>,
     ) {
         if self.finish_membership_move(&outcome) {
+            return;
+        }
+        if self
+            .workspace_form
+            .as_ref()
+            .is_some_and(|draft| draft.kind == crate::board::workspace::manage::Kind::DeleteSquad)
+        {
+            self.finished_delete_squad(outcome);
             return;
         }
         if let Ok(outcome) = &outcome {

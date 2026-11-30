@@ -480,6 +480,12 @@ pub(in crate::board) const CRUD_SCENES: &[&str] = &[
     "close-member-pending",
     "close-member-pane-kept",
     "crud-leave-squad",
+    "delete-squad-confirm",
+    "delete-squad-empty",
+    "delete-squad-pending",
+    "delete-squad-deleted",
+    "delete-squad-refused",
+    "delete-squad-partial",
     "timers-delete-confirm",
     "cron-review",
     "leads-publication-preview",
@@ -568,6 +574,44 @@ pub(in crate::board) fn crud_capture_case(scene: &str, look: crate::look::Look) 
         }
         "crud-leave-squad" => {
             app.workspace_begin(Kind::Remove);
+        }
+        scene if scene.starts_with("delete-squad-") => {
+            app.workspace.selected = Some(OpsTarget::Squad(ROOM.into()));
+            app.delete_squad_begin();
+            let draft = app.workspace_form.as_mut().unwrap();
+            let frozen = draft.close.as_mut().unwrap().squad.as_mut().unwrap();
+            match scene {
+                "delete-squad-empty" => frozen.members.clear(),
+                "delete-squad-confirm" => {}
+                _ => {
+                    // The mockup's two agents: a lead before the fixture's worker.
+                    const LEAD: &str = "33333333-3333-4333-8333-333333333333";
+                    frozen.members.insert(0, (LEAD.into(), "lead".into()));
+                    draft.stage = Stage::Pending;
+                    let moved =
+                        |ids: &[&str]| ids.iter().map(|id| json!({"id": id})).collect::<Vec<_>>();
+                    let outcome = match scene {
+                        "delete-squad-deleted" => Some(Ok(json!({
+                            "moved": moved(&[LEAD, MEMBER]), "failed": null, "closed": true
+                        })
+                        .into())),
+                        "delete-squad-refused" => Some(Err(crate::core::SquadError::new(
+                            "ROOM_BUSY",
+                            "Core refused (room busy)",
+                        ))),
+                        "delete-squad-partial" => Some(Ok(crate::membership::Outcome {
+                            document: json!({"moved": moved(&[LEAD]), "closed": false,
+                                "failed": {"id": MEMBER, "stage": "membership", "status": "Not applied",
+                                    "error": {"code": "ROOM_BUSY", "message": "room busy"}}}),
+                            complete: false,
+                        })),
+                        _ => None,
+                    };
+                    if let Some(outcome) = outcome {
+                        app.finished_workspace(outcome);
+                    }
+                }
+            }
         }
         // A kept Rename draft opened again: its title names the agent and Discard joins Cancel.
         // The fixture has one agent, so it reopens from the same row; the title rule holds on

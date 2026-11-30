@@ -3,6 +3,7 @@
 
 pub(crate) mod close_member;
 pub(crate) mod columns;
+pub(crate) mod delete_squad;
 pub(crate) mod manage;
 pub(crate) mod moving;
 pub(crate) mod observe;
