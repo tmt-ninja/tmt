@@ -1472,11 +1472,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. Workspace CLI is delegated to go-4. Built-in re-entry is available. Require the exact readiness check recorded in CLI-52.
 - [ ] `CLI-35` Compose `tick` runs, status and timer controls.
   Handoff. Tick CLI is delegated to go-4. Keep argument registration and shared help aligned with its adapter.
-- [ ] `CLI-36` Compose native `setup` with the consented provider plans.
-  Handoff. Status and explicit Codex, Agy and Pi are wired. Claude's native
-  plan also manages the marked allowance mod. Guided setup has its own
-  installation plan. Native `driver/descriptor.rs::GEMINI` has no hooks,
-  so Gemini is a skill target and has no explicit setup settings write.
+- [x] `CLI-36` Compose explicit native provider `setup` and read-only status.
+  Claude, Codex and Agy publish consented hook settings and Pi records
+  per-launch consent. Native `driver/descriptor.rs::GEMINI` has no hooks.
+  Guided setup remains in the managed installation handoff.
 - [ ] `CLI-37` Compose `install` with managed skill ownership, approved provider integrations and the Herdr back key.
   Handoff. Managed guidance install is wired. Port the remaining provider integration and Herdr key ownership through the approved installer paths.
 - [ ] `CLI-38` Compose `upgrade` and its update alias with version selection, preview and consent.
@@ -1922,9 +1921,13 @@ both runtimes after receiving sync was added.
   `TestPiSetupOnlyPublishesPerLaunchConsent` compares the native report and
   record bytes, checks idempotent inode preservation, and pins the untouched
   fake provider directory. Ben approved the native setup settings paths on
-  Nov 30, 2026 (lead relay about 21:2x JST). Next are Claude setup and guided
-  setup, with the allowance mod and guided installation effects to review
-  separately from provider settings publication.
+  Nov 30, 2026 (lead relay about 21:2x JST). Claude setup installs, refreshes
+  and removes the exact marked allowance module after consent. The lead
+  confirmed scope in req_e54058e2. `TestClaudeSetupPublishesOnlyOwnedAllowance`
+  compares native settings, consent and module bytes on fake homes, and
+  pins refusal before settings writes for an unmarked or linked module.
+  The fixture also pins preservation of a neighboring skill. Next port
+  guided setup's extension selection and installation plan.
 - [ ] Native production upgrade and consented Go uninstall. Release preview maps
   `native_install::release::{discover_latest,upgrade_metadata}` with bounded
   HTTPS, official URL migration, record, manifest and archive digest bindings.

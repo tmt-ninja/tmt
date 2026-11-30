@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -16,13 +17,13 @@ import (
 const setupUsageNote = "Usage and recent responses: after each turn, TMT reads token counts and keeps this agent's answers on this computer (up to 1,000 per agent, 16 KiB each, for 7 days). Use --no-usage to stop collecting."
 const setupAnswersNote = "Chat answers: after each turn, TMT keeps this agent's answers on this computer (up to 1,000 per agent, 16 KiB each, for 7 days). No usage data is read or stored."
 
-// NOT PORTED (CLI-36): guided setup and explicit Claude writes.
+// NOT PORTED (CLI-36): guided setup.
 func (app application) runSetup(root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	if inv.has("status") || len(inv.operands) != 1 {
 		return publish(stdout, stderr, runSetupStatus(root, inv), inv.json)
 	}
 	provider := inv.operands[0]
-	if provider != "codex" && provider != "agy" && provider != "pi" {
+	if provider != "claude" && provider != "codex" && provider != "agy" && provider != "pi" {
 		return publish(stdout, stderr, runSetupStatus(root, inv), inv.json)
 	}
 	fail := func(err error) int {
@@ -120,11 +121,16 @@ func writeSetupPreview(w io.Writer, plan install.SetupPlan) error {
 		}
 	}
 	if change.Usage {
-		_, err := fmt.Fprintln(w, setupUsageNote)
-		return err
+		if _, err := fmt.Fprintln(w, setupUsageNote); err != nil {
+			return err
+		}
+	} else if !change.Removed {
+		if _, err := fmt.Fprintln(w, setupAnswersNote+"\n"+change.Diagnostic); err != nil {
+			return err
+		}
 	}
-	if !change.Removed {
-		_, err := fmt.Fprintln(w, setupAnswersNote+"\n"+change.Diagnostic)
+	if preview := plan.AllowancePreview(); preview != "" {
+		_, err := fmt.Fprintln(w, preview)
 		return err
 	}
 	return nil
@@ -161,8 +167,21 @@ func (r setupWriteReport) Human(w io.Writer) error {
 		if err := success(w, verb+" "+r.Provider+subject); err != nil {
 			return err
 		}
-	} else if _, err := fmt.Fprintln(w, "Already current; no changes made."); err != nil {
-		return err
+	} else if r.Mod == nil {
+		if _, err := fmt.Fprintln(w, "Already current; no changes made."); err != nil {
+			return err
+		}
+	}
+	if r.Mod != nil {
+		action := strings.ToUpper(r.Mod.Status[:1]) + r.Mod.Status[1:]
+		if err := success(w, action+" the "+r.Provider+" mod"); err != nil {
+			return err
+		}
+		if r.Mod.Note != "" {
+			if _, err := fmt.Fprintln(w, r.Mod.Note); err != nil {
+				return err
+			}
+		}
 	}
 	for _, warning := range r.Warnings {
 		if err := warn(w, warning); err != nil {

@@ -30,21 +30,32 @@ type SetupPlan struct {
 	usageAfter            bool
 	perLaunch             bool
 	launchChanged         bool
+	allowance             *providerMod
+	allowanceBefore       providerModState
 }
 
 // SetupChange carries the native settings publication report.
 type SetupChange struct {
-	Provider     string   `json:"provider"`
-	Changed      bool     `json:"changed"`
-	Removed      bool     `json:"removed"`
-	SettingsPath string   `json:"settingsPath"`
-	Launcher     string   `json:"launcher"`
-	Backup       *string  `json:"backup"`
-	Usage        bool     `json:"usage"`
-	PerLaunch    bool     `json:"perLaunch,omitempty"`
-	Diagnostic   string   `json:"diagnostic,omitempty"`
-	Warnings     []string `json:"warnings,omitempty"`
+	Provider     string          `json:"provider"`
+	Changed      bool            `json:"changed"`
+	Removed      bool            `json:"removed"`
+	SettingsPath string          `json:"settingsPath"`
+	Launcher     string          `json:"launcher"`
+	Backup       *string         `json:"backup"`
+	Usage        bool            `json:"usage"`
+	PerLaunch    bool            `json:"perLaunch,omitempty"`
+	Diagnostic   string          `json:"diagnostic,omitempty"`
+	Warnings     []string        `json:"warnings,omitempty"`
+	Mod          *SetupModChange `json:"mod,omitempty"`
 }
+
+type SetupModChange struct {
+	Path   string `json:"path"`
+	Status string `json:"status"`
+	Note   string `json:"note,omitempty"`
+}
+
+const claudeAllowanceActivation = "Usage appears once a Claude session starts with the mod: run /reload-plugins in any Claude session, or start a new one. One session per account is enough."
 
 type SetupRecordUpdateError struct {
 	Err       error
@@ -62,7 +73,7 @@ func (e *SetupRecordUpdateError) Unwrap() error { return e.Err }
 // PlanFileSetup reads the selected provider's native hooks file and setup record.
 func PlanFileSetup(root home.Root, selected string, removing bool, requested *bool) (SetupPlan, error) {
 	switch selected {
-	case "codex", "agy":
+	case "claude", "codex", "agy":
 	default:
 		return SetupPlan{}, errors.New("This provider does not support file setup in this build.")
 	}
@@ -115,13 +126,31 @@ func PlanFileSetup(root home.Root, selected string, removing bool, requested *bo
 			}
 		}
 	}
+	plan := SetupPlan{root: root, launcher: launcher, removing: removing}
+	if selected == "claude" {
+		if err := confirmClaudeSetupPaths(provider.settings); err != nil {
+			return SetupPlan{}, err
+		}
+		mod, err := claudeAllowanceMod(provider)
+		if err != nil {
+			return SetupPlan{}, err
+		}
+		mod.strictTree = true
+		state, err := mod.claudeSetupState()
+		if err != nil {
+			return SetupPlan{}, err
+		}
+		plan.allowance, plan.allowanceBefore = &mod, state
+	}
 	file, err := prepareSetupFile(provider, launcher, removing, legacy)
 	if err != nil {
 		return SetupPlan{}, err
 	}
-	before := file.stopBefore && !optedOut
-	return SetupPlan{file: file, root: root, launcher: launcher, removing: removing,
-		usageBefore: before, usageAfter: !removing && (legacy && before || !legacy && explicitUsage)}, nil
+	file.strictPaths = selected == "claude"
+	plan.file = file
+	plan.usageBefore = file.stopBefore && !optedOut
+	plan.usageAfter = !removing && (legacy && plan.usageBefore || !legacy && explicitUsage)
+	return plan, nil
 }
 
 // PlanPiSetup reads only the native per-launch consent record.
@@ -207,6 +236,58 @@ func (p SetupPlan) BackupDirectory() string {
 	return filepath.Join(filepath.Dir(p.file.provider.settings), setupBackupDirectory)
 }
 
+func confirmClaudeSetupPaths(settings string) error {
+	parent := filepath.Dir(settings)
+	for _, path := range []string{settings, filepath.Join(parent, setupBackupDirectory), filepath.Join(parent, ".tmt-setup.lock")} {
+		if err := requireUnlinkedSetupPath(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p SetupPlan) AllowancePreview() string {
+	if p.allowance == nil {
+		return ""
+	}
+	if p.usageAfter && p.allowanceBefore != modCurrent {
+		return fmt.Sprintf("claude mod: Claude Code mod that hands its rate-limit windows to tmt, so allowance figures stay fresh. TMT keeps a managed copy in %s; turning usage off, --remove and uninstall remove it.", p.allowance.target)
+	}
+	if !p.usageAfter && p.allowanceBefore != modAbsent {
+		return fmt.Sprintf("Removes TMT's managed claude mod in %s.", p.allowance.target)
+	}
+	return ""
+}
+
+func (p SetupPlan) applyAllowance() (*SetupModChange, error) {
+	mod := p.allowance
+	state, err := mod.claudeSetupState()
+	if err != nil {
+		return nil, err
+	}
+	if p.usageAfter {
+		if p.allowanceBefore == modCurrent {
+			return nil, nil
+		}
+		change := &SetupModChange{Path: mod.target, Status: "installed", Note: claudeAllowanceActivation}
+		if state == modCurrent {
+			return change, nil
+		}
+		if state == modStale {
+			change.Status = "refreshed"
+		}
+		return change, mod.publish(state)
+	}
+	if p.allowanceBefore == modAbsent {
+		return nil, nil
+	}
+	change := &SetupModChange{Path: mod.target, Status: "removed"}
+	if state == modAbsent {
+		return change, nil
+	}
+	return change, mod.removeClaudeSetup()
+}
+
 // Apply publishes settings first, then adopts their exact launcher and usage
 // choice in the native setup record.
 func (p SetupPlan) Apply() (SetupChange, error) {
@@ -224,6 +305,18 @@ func (p SetupPlan) Apply() (SetupChange, error) {
 			return SetupChange{}, &SetupRecordUpdateError{Err: err, PerLaunch: true}
 		}
 		return result, nil
+	}
+	if p.allowance != nil {
+		if err := confirmClaudeSetupPaths(p.file.provider.settings); err != nil {
+			return SetupChange{}, err
+		}
+		state, err := p.allowance.claudeSetupState()
+		if err != nil {
+			return SetupChange{}, err
+		}
+		if state != p.allowanceBefore {
+			return SetupChange{}, errors.New("The Claude allowance module changed after planning; run setup again.")
+		}
 	}
 	backup, err := p.file.apply()
 	if err != nil {
@@ -244,6 +337,12 @@ func (p SetupPlan) Apply() (SetupChange, error) {
 	})
 	if err != nil {
 		return SetupChange{}, &SetupRecordUpdateError{Err: err}
+	}
+	if p.allowance != nil {
+		result.Mod, err = p.applyAllowance()
+		if err != nil {
+			return SetupChange{}, fmt.Errorf("The claude hooks were updated, but the mod could not be: %w", err)
+		}
 	}
 	if warning := setupBackupWarning(result.SettingsPath); warning != "" {
 		result.Warnings = []string{warning}

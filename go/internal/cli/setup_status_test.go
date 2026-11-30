@@ -196,9 +196,9 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 	if len(single.Integrations) != 1 || !reflect.DeepEqual(single.Integrations[0], full.Integrations[3]) {
 		t.Fatalf("explicit Pi status = %+v", single)
 	}
-	blocked := run(t, goFixture, "", 2, "setup", "claude", "--usage", "--yes", "--json")
-	if !bytes.Contains(blocked, []byte("SETUP_WRITES_DISABLED")) {
-		t.Fatalf("write gate = %s", blocked)
+	blocked := run(t, goFixture, "", 1, "setup", "claude", "--usage", "--yes", "--json")
+	if !bytes.Contains(blocked, []byte("launcher on PATH before setup")) {
+		t.Fatalf("missing launcher refusal = %s", blocked)
 	}
 	checkFiles(t, goFixture)
 
@@ -265,13 +265,20 @@ func TestAgySetupKeepsItsNativeSettingsLink(t *testing.T) {
 	requireConsentedNativeSetup(t, "agy")
 }
 
+func TestClaudeSetupPublishesOnlyOwnedAllowance(t *testing.T) {
+	requireConsentedNativeSetup(t, "claude")
+}
+
 func requireConsentedNativeSetup(t *testing.T, provider string) {
 	t.Helper()
 	type snapshot struct {
-		settings, record string
+		settings, record, allowance string
 	}
 	runFixture := func(t *testing.T, native string) []snapshot {
-		world := t.TempDir()
+		world, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
 		env := installProviderFixture(t, world)
 		state := env["TMT_HOME"]
 		if !flavor.NativeCompatible {
@@ -289,9 +296,22 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 		if provider == "agy" {
 			settings = filepath.Join(env["HOME"], ".gemini", "config", "hooks.json")
 		}
+		allowance := filepath.Join(env["CLAUDE_CONFIG_DIR"], "skills", "tmt-allowance")
+		if provider == "claude" {
+			settings = filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json")
+		}
 		record := filepath.Join(state, "setup-record.json")
 		if err := os.MkdirAll(filepath.Dir(settings), 0700); err != nil {
 			t.Fatal(err)
+		}
+		sibling := filepath.Join(filepath.Dir(allowance), "personal-skill", "SKILL.md")
+		if provider == "claude" {
+			if err := os.MkdirAll(filepath.Dir(sibling), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(sibling, []byte("private sibling"), 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		const original = "{\n  \"unrelated\": { \"keep\": [1, 2] }\n}\n"
 		target := settings
@@ -326,7 +346,7 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 
 		var snapshots []snapshot
 		var current = original
-		for _, step := range []struct {
+		for i, step := range []struct {
 			flags                   []string
 			changed, removed, usage bool
 		}{
@@ -338,6 +358,20 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 			{[]string{"--remove"}, true, true, false},
 			{[]string{"--remove"}, false, true, false},
 		} {
+			var wantMod string
+			if provider == "claude" {
+				switch i {
+				case 0, 4:
+					wantMod = "installed"
+				case 1:
+					if err := os.WriteFile(filepath.Join(allowance, "hooks", "register.mjs"), []byte("stale fixture"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					wantMod = "refreshed"
+				case 2, 5:
+					wantMod = "removed"
+				}
+			}
 			result := call(0, append([]string{"--yes"}, step.flags...)...)
 			var change install.SetupChange
 			decoder := json.NewDecoder(bytes.NewReader(result))
@@ -366,13 +400,89 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 					t.Fatalf("Agy settings link = %q, %v; want %q", link, err, target)
 				}
 			}
+			var moduleBytes string
+			if provider == "claude" {
+				if wantMod == "" {
+					if change.Mod != nil {
+						t.Fatalf("unexpected allowance change %+v", change.Mod)
+					}
+				} else if change.Mod == nil || change.Mod.Status != wantMod || change.Mod.Path != allowance {
+					t.Fatalf("allowance = %+v, want %s at %s", change.Mod, wantMod, allowance)
+				}
+				if step.usage {
+					for _, file := range []string{".tmt-managed.json", ".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.mjs"} {
+						moduleBytes += read(filepath.Join(allowance, file)) + "\x00"
+					}
+				} else if _, err := os.Lstat(allowance); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("allowance directory remains after removal: %v", err)
+				}
+			}
 			current = next
 			snapshots = append(snapshots, snapshot{
 				strings.ReplaceAll(next, world, "/PRIVATE"),
 				strings.ReplaceAll(read(record), world, "/PRIVATE"),
+				moduleBytes,
 			})
 		}
 
+		if provider == "claude" {
+			if read(sibling) != "private sibling" {
+				t.Fatal("setup changed a neighboring skill")
+			}
+			if native != "" {
+				return snapshots
+			}
+			before := read(record)
+			if err := os.Mkdir(allowance, 0700); err != nil {
+				t.Fatal(err)
+			}
+			foreign := filepath.Join(allowance, "foreign")
+			if err := os.WriteFile(foreign, []byte("untouched"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if result := call(1, "--yes"); !bytes.Contains(result, []byte("unowned Claude allowance")) ||
+				read(foreign) != "untouched" || read(settings) != original || read(record) != before {
+				t.Fatalf("unowned allowance refusal = %s", result)
+			}
+			if err := os.Remove(foreign); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(allowance); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(world, "foreign-dir")
+			if err := os.Mkdir(target, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, allowance); err != nil {
+				t.Fatal(err)
+			}
+			if result := call(1, "--yes"); !bytes.Contains(result, []byte("linked Claude setup path")) ||
+				read(settings) != original || read(record) != before {
+				t.Fatalf("linked allowance refusal = %s", result)
+			}
+			if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
+				t.Fatalf("linked target changed: %v %v", entries, err)
+			}
+			if err := os.Remove(allowance); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(allowance, 0700); err != nil {
+				t.Fatal(err)
+			}
+			marker, _, _ := strings.Cut(snapshots[0].allowance, "\x00")
+			if err := os.WriteFile(filepath.Join(allowance, ".tmt-managed.json"), []byte(marker), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(allowance, "hooks")); err != nil {
+				t.Fatal(err)
+			}
+			if result := call(1, "--yes", "--remove"); !bytes.Contains(result, []byte("linked or unowned Claude allowance entry")) ||
+				read(settings) != original || read(record) != before || read(sibling) != "private sibling" {
+				t.Fatalf("linked descendant refusal = %s", result)
+			}
+			return snapshots
+		}
 		if provider == "agy" {
 			return snapshots
 		}

@@ -185,14 +185,22 @@ func readSetupInput(path string, limit int) ([]byte, error) {
 	return body, nil
 }
 
-func claudeAllowanceStatus(root home.Root, userHome string, provider guidanceProvider, usageEnabled bool) (SetupModStatus, error) {
+func claudeAllowanceMod(provider guidanceProvider) (providerMod, error) {
 	mod := providerMod{target: filepath.Join(provider.directory, "tmt-allowance")}
 	for _, name := range []string{".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.mjs"} {
 		body, err := claudeAllowanceFiles.ReadFile("claude-allowance/" + name)
 		if err != nil {
-			return SetupModStatus{}, err
+			return providerMod{}, err
 		}
 		mod.files = append(mod.files, providerModFile{name: name, body: body})
+	}
+	return mod, nil
+}
+
+func claudeAllowanceStatus(root home.Root, userHome string, provider guidanceProvider, usageEnabled bool) (SetupModStatus, error) {
+	mod, err := claudeAllowanceMod(provider)
+	if err != nil {
+		return SetupModStatus{}, err
 	}
 	state, err := mod.state()
 	status := SetupModStatus{State: string(state)}

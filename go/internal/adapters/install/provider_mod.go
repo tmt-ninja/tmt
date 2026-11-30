@@ -33,8 +33,9 @@ type providerModFile struct {
 }
 
 type providerMod struct {
-	target string
-	files  []providerModFile
+	target     string
+	files      []providerModFile
+	strictTree bool
 }
 
 type providerMarker struct {
@@ -91,6 +92,23 @@ func (mod providerMod) stateAt(root *os.Root, name string) (providerModState, er
 	if !ok {
 		return modForeign, nil
 	}
+	if mod.strictTree {
+		if err := fs.WalkDir(root.FS(), name, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if info.Mode()&os.ModeSymlink != 0 || !sys.FileOwnedByEffectiveUser(info) {
+				return fmt.Errorf("Refusing linked or unowned Claude allowance entry: %s", filepath.Join(filepath.Dir(mod.target), path))
+			}
+			return nil
+		}); err != nil {
+			return "", err
+		}
+	}
 	if *marker.Digest != mod.digest() {
 		return modStale, nil
 	}
@@ -143,11 +161,7 @@ func (mod providerMod) publish(expected providerModState) error {
 	if expected != modAbsent && expected != modStale {
 		return errors.New("The provider extension cannot be replaced.")
 	}
-	parent := filepath.Dir(mod.target)
-	if err := os.MkdirAll(parent, 0755); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(parent)
+	root, err := mod.publicationRoot()
 	if err != nil {
 		return err
 	}
@@ -159,7 +173,11 @@ func (mod providerMod) publish(expected providerModState) error {
 	}
 	defer root.RemoveAll(stage)
 	for _, file := range mod.files {
-		if err := root.WriteFile(filepath.Join(stage, file.name), file.body, 0600); err != nil {
+		path := filepath.Join(stage, file.name)
+		if err := root.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return err
+		}
+		if err := writeStagedNativeFile(root, path, file.body, 0600); err != nil {
 			return err
 		}
 	}
@@ -168,7 +186,7 @@ func (mod providerMod) publish(expected providerModState) error {
 	if err != nil {
 		return err
 	}
-	if err := root.WriteFile(filepath.Join(stage, providerModMarker), body, 0600); err != nil {
+	if err := writeStagedNativeFile(root, filepath.Join(stage, providerModMarker), body, 0600); err != nil {
 		return err
 	}
 	state, err := mod.stateAt(root, name)
@@ -191,6 +209,126 @@ func (mod providerMod) publish(expected providerModState) error {
 			err, root.Rename(old, name))
 	}
 	if err := root.Rename(stage, name); err != nil {
+		return errors.Join(err, root.Rename(old, name))
+	}
+	return root.RemoveAll(old)
+}
+
+func (mod providerMod) publicationRoot() (*os.Root, error) {
+	parent := filepath.Dir(mod.target)
+	if !mod.strictTree {
+		if err := os.MkdirAll(parent, 0755); err != nil {
+			return nil, err
+		}
+		return os.OpenRoot(parent)
+	}
+	config, err := openUnlinkedSetupRoot(filepath.Dir(parent))
+	if err != nil {
+		return nil, err
+	}
+	defer config.Close()
+	if err := config.Mkdir(filepath.Base(parent), 0755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	return openUnlinkedSetupRoot(parent)
+}
+
+// Match the directory used for publication to an independent no-follow walk.
+func openUnlinkedSetupRoot(path string) (*os.Root, error) {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := confirmUnlinkedSetupRoot(root, path); err != nil {
+		root.Close()
+		return nil, err
+	}
+	return root, nil
+}
+
+func confirmUnlinkedSetupRoot(root *os.Root, path string) error {
+	separator := string(filepath.Separator)
+	dir, err := os.Open(separator)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	for _, part := range strings.Split(strings.TrimPrefix(path, separator), separator) {
+		child, err := sys.OpenEntryNoFollow(dir, part, os.O_RDONLY, 0)
+		if err != nil {
+			return err
+		}
+		_ = dir.Close()
+		dir = child
+	}
+	want, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	got, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !want.IsDir() || !os.SameFile(got, want) {
+		return fmt.Errorf("Claude setup directory changed: %s", path)
+	}
+	return nil
+}
+
+// requireUnlinkedSetupPath checks existing components before any setup writes.
+// A missing suffix can be created by the approved publication.
+func requireUnlinkedSetupPath(path string) error {
+	current := string(filepath.Separator)
+	for _, part := range strings.Split(strings.TrimPrefix(path, current), current) {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("Refusing linked Claude setup path: %s", current)
+		}
+	}
+	return nil
+}
+
+func (mod providerMod) claudeSetupState() (providerModState, error) {
+	if err := requireUnlinkedSetupPath(mod.target); err != nil {
+		return "", err
+	}
+	state, err := mod.state()
+	if err != nil || state == modAbsent {
+		return state, err
+	}
+	if state == modForeign {
+		return "", fmt.Errorf("Refusing to change the unowned Claude allowance module: %s", mod.target)
+	}
+	return state, nil
+}
+
+func (mod providerMod) removeClaudeSetup() error {
+	if err := requireUnlinkedSetupPath(mod.target); err != nil {
+		return err
+	}
+	root, err := openUnlinkedSetupRoot(filepath.Dir(mod.target))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	name := filepath.Base(mod.target)
+	old := ".tmt-mod-old-" + rand.Text()
+	if err := root.Rename(name, old); err != nil {
+		return err
+	}
+	// Recheck the directory actually moved before deleting it.
+	state, err := mod.stateAt(root, old)
+	if err != nil || state == modAbsent || state == modForeign {
+		if err == nil {
+			err = errors.New("The Claude allowance module changed during removal.")
+		}
 		return errors.Join(err, root.Rename(old, name))
 	}
 	return root.RemoveAll(old)

@@ -17,11 +17,12 @@ const setupBackupDirectory = ".tmt-setup-backups"
 var setupInputChanged = errors.New("Provider settings changed after planning; run setup again to review the new plan.")
 
 type setupFilePlan struct {
-	provider   guidanceProvider
-	target     string
-	before     []byte
-	after      []byte
-	stopBefore bool
+	provider    guidanceProvider
+	target      string
+	before      []byte
+	after       []byte
+	stopBefore  bool
+	strictPaths bool
 }
 
 func prepareSetupFile(provider guidanceProvider, launcher string, removing, keepUsage bool) (setupFilePlan, error) {
@@ -37,6 +38,11 @@ func prepareSetupFile(provider guidanceProvider, launcher string, removing, keep
 }
 
 func (p setupFilePlan) confirm() error {
+	if p.strictPaths {
+		if err := confirmClaudeSetupPaths(p.provider.settings); err != nil {
+			return err
+		}
+	}
 	current, target, err := readSetupSettingsEvidence(p.provider)
 	if err != nil {
 		return err
