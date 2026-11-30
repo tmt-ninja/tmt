@@ -94,7 +94,7 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 	case invocation.path[0] == "__completion-script":
 		err = writeCompletionScript(stdout, invocation.operands[0])
 	case invocation.path[0] == "__complete":
-		err = writeCompletionCandidates(stdout, invocation.operands)
+		err = writeCompletion(ctx, stdout, invocation)
 	default:
 		return app.execute(ctx, invocation, stdout, stderr)
 	}

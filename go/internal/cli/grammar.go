@@ -150,6 +150,7 @@ var options = []optionSpec{
 	{name: "discover-launch", hidden: true},
 	{name: "worker", hidden: true},
 	{name: "work-budget-ms", value: true, hidden: true},
+	{name: "literal", hidden: true},
 }
 
 var grammar = commandSpec{
@@ -300,7 +301,7 @@ func init() {
 		commandSpec{name: "__reply-notice-worker", summary: "Internal bounded reply notice worker", hidden: true, humanOnly: true, operands: []operandSpec{required("batch-id"), required("log-id")}},
 		commandSpec{name: "__request-observer", summary: "Internal bounded request timeout observer", hidden: true, humanOnly: true, operands: []operandSpec{required("request-id")}},
 		commandSpec{name: "__completion-script", summary: "Internal shell completion script", hidden: true, humanOnly: true, operands: []operandSpec{required("shell")}},
-		commandSpec{name: "__complete", summary: "Internal shell completion context", hidden: true, humanOnly: true, trailing: true},
+		commandSpec{name: "__complete", summary: "Internal shell completion context", hidden: true, humanOnly: true, trailing: true, options: []string{"literal"}},
 		commandSpec{name: "__channel-server", summary: "Internal channel supervisor", hidden: true, humanOnly: true,
 			operands: []operandSpec{required("provider"), required("binding"), required("generation"), required("directory")}},
 	)

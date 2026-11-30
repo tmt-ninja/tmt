@@ -17,7 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-// NOT PORTED (CLI-43): Interactive install offers and dynamic completion.
+// NOT PORTED (CLI-43): Interactive install offers.
 func (app application) runAdapterCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (int, bool) {
 	if len(args) == 0 {
 		return 0, false

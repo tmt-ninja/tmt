@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -187,14 +189,14 @@ const bashCompletion = `_tmt_go_complete() {
     COMPREPLY=()
     while IFS= read -r candidate; do
         COMPREPLY+=("$candidate")
-    done < <(` + flavor.Binary + ` __complete -- "${COMP_WORDS[@]:1:COMP_CWORD}")
+    done < <(` + flavor.Binary + ` __complete --literal -- "${COMP_WORDS[@]:1:COMP_CWORD}")
 }
 complete -o default -F _tmt_go_complete ` + flavor.Binary + `
 `
 
 const zshCompletion = `_tmt_go_complete() {
     local -a candidates
-    candidates=("${(@f)$(` + flavor.Binary + ` __complete -- "${(@)words[2,CURRENT]}")}")
+    candidates=("${(@f)$(` + flavor.Binary + ` __complete --literal -- "${(@)words[2,CURRENT]}")}")
     if (( ${#candidates} )); then
         compadd -a candidates
     else
@@ -206,7 +208,7 @@ compdef _tmt_go_complete ` + flavor.Binary + `
 
 const fishCompletion = `function __tmt_go_complete
     set -l prior (commandline -opc)
-    ` + flavor.Binary + ` __complete -- $prior[2..-1] (commandline -ct | string collect --allow-empty)
+    ` + flavor.Binary + ` __complete --literal -- $prior[2..-1] (commandline -ct | string collect --allow-empty)
 end
 complete -c ` + flavor.Binary + ` -a '(__tmt_go_complete)'
 `
@@ -217,8 +219,70 @@ func writeCompletionScript(w io.Writer, shell string) error {
 	return err
 }
 
-// NOT PORTED (CLI-43): Dynamic completion for external commands.
-func writeCompletionCandidates(w io.Writer, words []string) error {
+func writeCompletion(ctx context.Context, w io.Writer, inv invocation) error {
+	words := inv.operands
+	literal := inv.has("literal")
+	if len(words) == 1 || len(words) == 2 && words[0] == "help" {
+		prefix := words[len(words)-1]
+		if !utf8.ValidString(prefix) {
+			prefix = ""
+		}
+		names, err := extcmd.Discover(os.Getenv("PATH"))
+		if err != nil {
+			return err
+		}
+		var candidates []string
+		for name := range names {
+			if extensionCompletionName(name) && strings.HasPrefix(name, prefix) {
+				candidates = append(candidates, name)
+			}
+		}
+		if literal {
+			return writeCoreCompletion(w, []string{prefix}, candidates)
+		}
+		slices.Sort(candidates)
+		return writeCompletionLines(w, "root", candidates)
+	}
+	if len(words) >= 2 && extensionCompletionName(words[0]) {
+		var candidates []string
+		path, err := extcmd.Resolve(words[0], os.Getenv("PATH"))
+		if err == nil && path != "" {
+			if root, failure := adapterRoot(); failure == nil {
+				candidates = extcmd.Complete(ctx, process.Runner{}, path, words[1:], root)
+			}
+		}
+		mode := ""
+		if !literal {
+			mode = "files"
+			if len(candidates) > 0 {
+				mode = "candidates"
+			}
+		}
+		return writeCompletionLines(w, mode, candidates)
+	}
+	return writeCoreCompletion(w, words, nil)
+}
+
+func extensionCompletionName(name string) bool {
+	return name != "api" && grammar.child(name) == nil && extcmd.ValidName(name)
+}
+
+// The hidden literal mode keeps protocol headers out of shell candidates.
+func writeCompletionLines(w io.Writer, mode string, candidates []string) error {
+	if mode != "" {
+		if _, err := fmt.Fprintln(w, mode); err != nil {
+			return err
+		}
+	}
+	for _, candidate := range candidates {
+		if _, err := fmt.Fprintln(w, candidate); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeCoreCompletion(w io.Writer, words, candidates []string) error {
 	current := ""
 	command := &grammar
 	var scan argumentScan
@@ -229,7 +293,6 @@ func writeCompletionCandidates(w io.Writer, words []string) error {
 	if scan.problem != "" || command.hidden || len(scan.operands) > 0 && command.trailing {
 		return nil
 	}
-	var candidates []string
 	if !strings.HasPrefix(current, "-") && len(scan.operands) == 0 {
 		for _, child := range command.children {
 			if !child.hidden {

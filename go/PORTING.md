@@ -1539,7 +1539,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   retired squad names, or the explicit official install hint. The
   `TestAdapterCommandEntry` private PATH oracle pins both streams and statuses,
   including JSON after a missing command and option-value boundaries.
-  Handoff. Port dynamic completion through the existing bounded adapter.
+  Native extension completion enumerates the private PATH without executing
+  candidates and delegates only the exact selected extension to the one-second,
+  64 KiB adapter. The generated shell scripts receive literal candidates and
+  use file completion when the extension declines or fails.
+  `TestExtensionCompletionUsesPrivatePathAndNativeBounds` maps to native
+  `completion.rs::extension_candidates` and the literal delegation case in
+  `extension-command.test.ts`.
+  Handoff. Native dynamic Core completion (identity and runtime contexts)
+  remains separate from extension completion.
   Interactive missing-product install offers need the consented installer
   (CLI-41). Managed receipt guidance remains in CLI-40.
 - [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper
