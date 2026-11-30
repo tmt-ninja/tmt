@@ -155,6 +155,29 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
     });
   }
 
+  for (const searchFirst of [false, true]) {
+    test(`Chat Ask reaches an agent ${searchFirst ? 'after closing global search' : 'without global search'} (#5999)`, async () => {
+      await withWorld(async (world) => {
+        const s = await scenario(world);
+        if (searchFirst) {
+          await s.askerPage.getByRole('button', { name: 'Search TMT', exact: true }).click();
+          const search = s.askerPage.getByRole('dialog', { name: 'Search TMT', exact: true });
+          await expect(search).toBeVisible();
+          await s.askerPage.keyboard.press('Escape');
+          await expect(search).toHaveCount(0);
+        }
+        const draft = await composeChat(s.askerPage, s.recipient, 'Please investigate this page');
+        const ask = await sendChat(s.askerPage, draft);
+        await until(() => s.recipient.received().length === 1, 'recipient received the ask');
+        expect(s.recipient.received()).toHaveLength(1);
+        expect(dispatches(world)).toHaveLength(1);
+        await expect(askEntry(s.askerPage, ask.operationId).getByTestId('ask-reply')).toHaveText(
+          replyBody(draft.delivered()),
+        );
+      });
+    });
+  }
+
   test(`direct Chat send: the turn reaches the recipient exactly once and the reply shows in a second viewer`, async () => {
     await withWorld(async (world) => {
       const s = await scenario(world);
