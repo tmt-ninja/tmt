@@ -1743,9 +1743,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   report and keeps unconfirmed or invalid replies advisory without replay.
   `TestUpgradeRunsRenameCompactionAndIntegrationsInOrder` and
   `TestUpgradeIntegrationsValidatesTheBoundedWorker` pin ordering, exact
-  shape, bounds and reporting. Trial upgrade refuses before these workers.
-  Direct refresh entry in a trial build still requires the active managed
-  release and the same exact recorded consent.
+  shape, bounds and reporting. Trial upgrade and direct hidden installation,
+  integration, skill refresh and extension-upgrade entry points refuse before
+  root lookup, receipt reads or provider settings reads.
+  `TestTrialUpgradePreservesEveryPrivateInstallEntry` pins exact install and
+  provider bytes, modes, links and inventory.
+  Native `native_install/handoff.rs` gates compiled/manifest schema evidence
+  on PR-capable protocols 2 and 4. `native_install/mod.rs::activate_with_local_schema`
+  also checks local data when the current receipt has PR provenance. The
+  published-to-published protocol 3 path has neither gate. Go supports only
+  that published path. The PR slice still needs the compiled source closure,
+  reviewed latest-alpha evidence and read-only local migration history.
   Handoff. Legacy-prefix and PR handoffs, Pi and Herdr refresh
   follow-ups and former-skill retirement remain. Review legacy name and global
   root resolution with the home owner before adding ordinary-open fallback.

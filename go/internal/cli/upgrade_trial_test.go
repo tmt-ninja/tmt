@@ -15,6 +15,10 @@ import (
 
 func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
 	prefix := filepath.Join(world, "prefix")
 	namespace := filepath.Join(prefix, "lib", "tmt")
 	id := "8faaf368-2d20-4720-aa0f-7731aa7dbf54"
@@ -28,6 +32,10 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 		filepath.Join(namespace, "install.lock"): "private installation lock",
 		filepath.Join(namespace, "releases", ".candidate", "dist-manifest.json"): "private staged manifest",
 		filepath.Join(namespace, "releases", ".candidate", "archive.tar.gz"):     "private staged archive",
+		filepath.Join(env["TMT_HOME"], "setup-record.json"):                      "private setup record sentinel",
+		filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json"):                 `{"hooks":{},"private":true}`,
+		filepath.Join(env["CODEX_HOME"], "hooks.json"):                           `{"hooks":{},"private":true}`,
+		filepath.Join(env["CLAUDE_CONFIG_DIR"], "skills", "tmt", "SKILL.md"):     "private skill sentinel",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
@@ -63,6 +71,10 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 		{[]string{"update", "--yes", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"__native-install", "--handoff-version", "3", "--probe", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"__native-install", "--handoff-version", "3", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
+		{[]string{"__native-refresh-integrations", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
+		{[]string{"__native-refresh-skills", "--managed", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
+		{[]string{"__native-refresh-skills", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
+		{[]string{"__native-upgrade-extensions", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 	} {
 		var stdout, stderr bytes.Buffer
 		status := app.run(t.Context(), tc.args, &stdout, &stderr)
@@ -75,7 +87,7 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 			t.Fatalf("%v: exit %d, stdout %q, stderr %q, decode %v", tc.args, status, &stdout, &stderr, err)
 		}
 		if after := snapshotTrialInstall(t, world); !reflect.DeepEqual(before, after) {
-			t.Fatalf("%v changed the native install inventory, bytes, modes or links", tc.args)
+			t.Fatalf("%v changed the private install or provider inventory, bytes, modes or links", tc.args)
 		}
 	}
 }

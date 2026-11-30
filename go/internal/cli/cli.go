@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
@@ -139,6 +140,13 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 
 	if invocation.path[0] == "__native-install" && flavor.NativeCompatible {
 		return app.runNativeHandoff(ctx, invocation, stdout, stderr)
+	}
+
+	if flavor.Trial {
+		switch invocation.path[0] {
+		case "__native-refresh-integrations", "__native-refresh-skills", "__native-upgrade-extensions":
+			return publish(stdout, stderr, bindingFailure("NATIVE_UPGRADE_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1), invocation.json)
+		}
 	}
 
 	if invocation.path[0] == "__native-refresh-integrations" {
