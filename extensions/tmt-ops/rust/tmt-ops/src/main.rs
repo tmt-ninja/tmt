@@ -17,6 +17,7 @@ mod cron_command;
 pub mod cron_service;
 mod digest;
 mod digest_command;
+mod digest_owner;
 mod display_rows;
 mod effects;
 mod filter;
@@ -36,6 +37,7 @@ mod member_actions;
 mod membership;
 mod migration;
 mod observe;
+mod plan_fields;
 mod playbook;
 mod provider;
 mod reminder;
@@ -1294,6 +1296,7 @@ fn output_boundary(command: &str, action: Option<&str>) -> Option<OpsOutput> {
             | "open" | "copy" | "digest" | "limits" | "ui",
             None,
         )
+        | ("digest", Some("suggest" | "suggestions"))
         | ("layout", Some("validate"))
         | ("config", Some("show" | "set"))
         | ("theme", None | Some("ls" | "set" | "rm"))

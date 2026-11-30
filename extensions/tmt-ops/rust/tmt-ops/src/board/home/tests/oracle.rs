@@ -1547,6 +1547,24 @@ fn action_needed_frames(styles: &mut Styles) -> Vec<Value> {
 }
 
 #[inline(never)]
+fn digest_owner_frames(styles: &mut Styles) -> Vec<Value> {
+    let mut frames = Vec::new();
+    for (look_name, look) in looks() {
+        for scene in [
+            "owner-none",
+            "owner-card",
+            "owner-applied",
+            "owner-conflict",
+        ] {
+            for width in [240, 160, 100] {
+                let app = crate::board::orchestration::tests::captures::owner_case(scene, look);
+                frames.push(capture_frame(&app, scene, look_name, width, 36, styles));
+            }
+        }
+    }
+    frames
+}
+
 fn activity_frames(styles: &mut Styles) -> Vec<Value> {
     let scenes = [
         ("activity-loading", "orchestration-loading"),
@@ -2117,6 +2135,7 @@ macro_rules! oracle_groups {
         $group!(7, 12, opening_frames($styles));
         $group!(8, 52, kept_replies_frames($styles));
         $group!(8, 64, held_frames($styles));
+        $group!(7, 48, digest_owner_frames($styles));
     };
 }
 

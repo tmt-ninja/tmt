@@ -22,6 +22,35 @@ pub fn grammar() -> Command {
                 .help("Whole s/m/h segments, 1s through 24h; off clears; omit to show"),
         )
         .arg(crate::squad_option())
+        .subcommand_negates_reqs(true)
+        .args_conflicts_with_subcommands(true)
+        .subcommand(
+            tmt_cli_style::command(crate::specs::DIGEST_SUGGEST)
+                .arg(
+                    Arg::new("plan")
+                        .long("plan")
+                        .required(true)
+                        .help("Plan name or UUID"),
+                )
+                .arg(
+                    Arg::new("set")
+                        .long("set")
+                        .required(true)
+                        .action(clap::ArgAction::Append)
+                        .help("FIELD=VALUE, repeatable"),
+                )
+                .arg(
+                    Arg::new("note")
+                        .long("note")
+                        .help("Why, in one line (500 characters at most)"),
+                )
+                .arg(
+                    Arg::new("identity")
+                        .long("identity")
+                        .help("Explicit actor; otherwise verified caller"),
+                ),
+        )
+        .subcommand(tmt_cli_style::command(crate::specs::DIGEST_SUGGESTIONS))
 }
 fn invalid() -> SquadError {
     SquadError::new(
@@ -77,6 +106,11 @@ pub(crate) fn admission(error: SquadError) -> SquadError {
     }
 }
 pub fn run(core: &Core, matches: &ArgMatches) -> Result<Value, SquadError> {
+    match matches.subcommand() {
+        Some(("suggest", matches)) => return suggest(core, matches),
+        Some(("suggestions", _)) => return Ok(crate::digest_owner::read(core)?.encode()),
+        _ => {}
+    }
     let input = matches.get_one::<String>("duration").map(String::as_str);
     let window = input
         .filter(|input| *input != "off")
@@ -134,6 +168,31 @@ pub fn run(core: &Core, matches: &ArgMatches) -> Result<Value, SquadError> {
     document["member"] = json!(target.name);
     Ok(document)
 }
+fn suggest(core: &Core, matches: &ArgMatches) -> Result<Value, SquadError> {
+    let sets = matches
+        .get_many::<String>("set")
+        .into_iter()
+        .flatten()
+        .map(|pair| {
+            pair.split_once('=')
+                .map(|(key, value)| (key.trim().to_owned(), value.to_owned()))
+                .ok_or_else(|| SquadError::new("SQUAD_INPUT_INVALID", "Use --set FIELD=VALUE."))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let card = crate::digest_owner::suggest(
+        core,
+        crate::digest_owner::Request {
+            identity: matches.get_one::<String>("identity").map(String::as_str),
+            plan: matches.get_one::<String>("plan").expect("required"),
+            sets,
+            note: matches.get_one::<String>("note").cloned(),
+        },
+    )?;
+    Ok(
+        json!({"suggested": true, "id": card.id, "plan": card.plan_name,
+        "affects": card.affects.iter().map(|(_, name)| name).collect::<Vec<_>>()}),
+    )
+}
 fn policy_document(policy: &digest::Policy) -> Value {
     let mut value = policy.row();
     value["identityId"] = json!(policy.identity_id);
@@ -142,6 +201,32 @@ fn policy_document(policy: &digest::Policy) -> Value {
 }
 pub fn text(document: &Value, terminal: Terminal) -> String {
     let mut bytes = Vec::new();
+    if document["suggested"] == true {
+        let _ = message::success(
+            &mut bytes,
+            terminal,
+            &format!(
+                "Suggested a change to {}; it waits for Apply in Ops Activity.",
+                document["plan"].as_str().unwrap_or("the plan")
+            ),
+        );
+        return String::from_utf8(bytes).unwrap_or_default();
+    }
+    if document.get("suggestions").is_some() {
+        let owner = document["owner"]["name"].as_str().unwrap_or("none");
+        let open = document["suggestions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|card| card["state"] == "open")
+            .count();
+        let _ = message::success(
+            &mut bytes,
+            terminal,
+            &format!("Digest owner: {owner} · {open} open suggestions"),
+        );
+        return String::from_utf8(bytes).unwrap_or_default();
+    }
     let line = if document["active"] == true {
         let row = json!({"digest":document});
         format!(

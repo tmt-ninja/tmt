@@ -77,6 +77,8 @@ pub enum OpsUiAction {
     OrchestrationEarlier,
     OrchestrationLater,
     AllowOnce,
+    OwnerView,
+    DismissSuggestion,
     FocusHour,
     EndFocus,
     ReleaseHeld,
@@ -529,6 +531,20 @@ const SPECS: &[OpsUiSpec] = &[
         7
     ),
     spec!(
+        OwnerView,
+        "owner-view",
+        "owner",
+        "show the Digest owner and its suggestions instead of Talks and Jobs",
+        7
+    ),
+    spec!(
+        DismissSuggestion,
+        "dismiss-suggestion",
+        "dismiss",
+        "drop the selected Digest owner suggestion without changing anything",
+        7
+    ),
+    spec!(
         FocusHour,
         "focus-hour",
         "focus",
@@ -680,6 +696,8 @@ impl OpsUiAction {
                 | Self::OrchestrationEarlier
                 | Self::OrchestrationLater
                 | Self::AllowOnce
+                | Self::OwnerView
+                | Self::DismissSuggestion
                 | Self::FocusHour
                 | Self::EndFocus
                 | Self::ReleaseHeld

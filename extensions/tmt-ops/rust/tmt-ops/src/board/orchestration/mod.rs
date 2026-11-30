@@ -11,7 +11,7 @@ pub(in crate::board) mod why;
 pub(in crate::board) mod write;
 pub(in crate::board) use input::Control;
 pub(in crate::board) use load::{Observation, Read};
-pub(in crate::board) use model::Overview;
+pub(in crate::board) use model::{Overview, field_value};
 use model::{Query, Snapshot};
 use std::sync::Arc;
 
@@ -26,6 +26,8 @@ pub(in crate::board) enum Section {
     Effective,
     Talks,
     Jobs,
+    /// The Digest owner view, shown in the feed instead of Talks and Jobs.
+    Owner,
 }
 pub(in crate::board) struct State {
     pub query: Query,
@@ -57,6 +59,12 @@ pub(in crate::board) struct State {
     pub note: Option<String>,
     /// A step past the held range: the one read it asked for, and what to keep if it finds nothing.
     edge: Option<Edge>,
+    /// The feed shows the Digest owner instead of Talks and Jobs.
+    pub owner_view: bool,
+    /// The selected open suggestion card.
+    pub owner_card: usize,
+    /// The card whose reviewed change is being applied: (card id, Core's normalized mutation).
+    pub owner_pending: Option<(String, serde_json::Value)>,
 }
 /// A step that reads the neighbouring range: its direction, the instant it started from and the
 /// observation to restore when that range holds no further change.
@@ -117,6 +125,9 @@ impl Default for State {
             cursor: None,
             hits: Default::default(),
             enlarge: Default::default(),
+            owner_view: false,
+            owner_card: 0,
+            owner_pending: None,
         }
     }
 }
@@ -176,8 +187,12 @@ impl State {
             Section::Usage,
             Section::Routes,
             Section::Effective,
-            Section::Talks,
         ];
+        if self.owner_view {
+            sections.push(Section::Owner);
+            return sections;
+        }
+        sections.push(Section::Talks);
         if self
             .snapshot()
             .is_some_and(|s| !matches!(s.jobs, model::Jobs::Unavailable))

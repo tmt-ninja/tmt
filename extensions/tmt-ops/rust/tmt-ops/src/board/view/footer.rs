@@ -526,6 +526,7 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
     let writable = state.snapshot().is_some_and(|snapshot| snapshot.writes);
     let mut actions = vec![(Ui::OrchestrationSection, "tab", "section")];
     let mut moves = Vec::new();
+    let mut actions_owner_key = None;
     match state.focus() {
         Section::Chart => {
             moves.push(("←→".into(), "bucket".into()));
@@ -587,6 +588,27 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
             {
                 actions.push((Ui::ReleaseHeld, "r", "retry"));
             }
+            actions.push((Ui::OwnerView, "c", "owner"));
+        }
+        Section::Owner => {
+            let owned = matches!(
+                crate::board::digest_owner::document(app),
+                Some(Ok(document)) if document.owner.is_some()
+            );
+            if owned {
+                actions.push((Ui::PlanOnly, "enter", "send"));
+            }
+            if !crate::board::digest_owner::open_cards(app).is_empty() {
+                moves.push(("↑↓".into(), "suggestion".into()));
+                actions.extend([
+                    (Ui::AllowOnce, "a", "apply"),
+                    (Ui::DismissSuggestion, "delete", "dismiss"),
+                ]);
+            }
+            if let Some(key) = effective_key(app, &bindings, Verb::Digest, "o") {
+                actions_owner_key = Some(key_label(&key).to_owned());
+            }
+            actions.push((Ui::OwnerView, "c", "Talks·Jobs"));
         }
         Section::Jobs => {
             moves.push(("↑↓".into(), "job".into()));
@@ -601,6 +623,7 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
                 }
             }
             actions.push((Ui::JobNew, "n", "new job"));
+            actions.push((Ui::OwnerView, "c", "owner"));
         }
     }
     if state.focus() == Section::Usage
@@ -608,6 +631,9 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
         && let Some(key) = effective_key(app, &bindings, Verb::Digest, "o")
     {
         moves.push((key_label(&key).to_owned(), "delivery mode".into()));
+    }
+    if let Some(key) = actions_owner_key {
+        moves.push((key, "owner".into()));
     }
     moves.extend(
         actions

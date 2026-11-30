@@ -140,6 +140,16 @@ pub const DIGEST: &CommandSpec = spec!(
      "Clear digest" => "tmt ops squad digest worker off"]
 );
 
+pub const DIGEST_SUGGEST: &CommandSpec = spec!(
+    "suggest", "Suggest a plan change as the Digest owner; the person applies it in Ops Activity",
+    details = "Only the Digest owner chosen in Ops Activity may suggest. Core previews the changed plan to check it; nothing changes until the person presses Apply. Fields: state, receiving (auto, direct, batch:<minutes>, urgent, hold), sending, routine, talkLimit (count or unlimited); inherit removes a field.",
+    ["Batch more and cap talks" => "tmt ops squad digest suggest --plan 'Codex saver' --set receiving=batch:10 --set talkLimit=12 --note 'go-3 and go-4 averaged 14 talks/h'"]
+);
+pub const DIGEST_SUGGESTIONS: &CommandSpec = spec!(
+    "suggestions", "List the Digest owner and its open and settled suggestions",
+    ["See what was applied" => "tmt ops squad digest suggestions --json"]
+);
+
 pub const CRON: &CommandSpec = spec!(
     "cron", "Manage time-based Squad jobs",
     details = "Writes require the recorded user or the squad's lead. Change announcements are best effort. Jobs are stored separately from ops.toml; no run results or catch-up.",

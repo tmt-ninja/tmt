@@ -1326,6 +1326,225 @@ pub(in crate::board) mod captures {
         }
         app
     }
+    /// Shift B after the owner's suggestion was applied: night members send to anyone and
+    /// have a 12/h talk limit from the plan (revision 5).
+    fn applied_api(op: &str, input: Value) -> Result<Value, crate::core::SquadError> {
+        let mut value = roster_api(op, input)?;
+        if let Some(plans) = value["plans"].as_array_mut() {
+            for plan in plans.iter_mut().filter(|plan| plan["id"] == NIGHT) {
+                plan["revision"] = json!(5);
+                plan["fields"]["sending"] = json!("anyone");
+                plan["fields"]["talkLimit"] = json!(12);
+            }
+        }
+        if let Some(members) = value["members"].as_array_mut() {
+            for member in members.iter_mut().filter(|member| {
+                member["name"]
+                    .as_str()
+                    .is_some_and(|n| n.starts_with("night"))
+            }) {
+                let effective = &mut member["effective"];
+                effective["sending"]["value"] = json!("anyone");
+                effective["sending"]["source"]["revision"] = json!(5);
+                let mut limit = effective["sending"].clone();
+                limit["value"] = json!(12);
+                effective["talkLimit"] = limit;
+            }
+        }
+        Ok(value)
+    }
+
+    /// The Digest owner view: worker-3 (online in Agents) tunes Digest and suggests opening
+    /// Shift B to everyone with a talk limit. Scenes: none chosen, the card, applied (the
+    /// refreshed rules and night-1's effective settings show the change), and a stale plan.
+    pub(in crate::board) fn owner_case(
+        scene: &str,
+        look: crate::look::Look,
+    ) -> super::super::super::app::App {
+        use crate::digest_owner::{Change, Document, Owner, State as CardState, Suggestion};
+        let mut app = case("orchestration-loading", look);
+        // Shift B covers night-*: night-2 joins the Agents roster beside night-1, as in Rules.
+        {
+            use crate::board::workspace::OpsTarget;
+            const NIGHT_2: &str = "66666666-6666-4666-8666-000000000002";
+            let workspace = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;
+            let night_1 = workspace
+                .roster
+                .members
+                .values()
+                .find(|member| member.name == "night-1")
+                .cloned()
+                .expect("the Agents fixture has night-1");
+            workspace.roster.members.insert(
+                NIGHT_2.into(),
+                crate::board::workspace::OpsMember {
+                    id: NIGHT_2.into(),
+                    name: "night-2".into(),
+                    ..night_1.clone()
+                },
+            );
+            for squad in &mut workspace.roster.squads {
+                if squad.members.contains(&night_1.id) {
+                    squad.members.push(NIGHT_2.into());
+                    if let Some(state) = squad.member_states.get(&night_1.id).cloned() {
+                        squad.member_states.insert(NIGHT_2.into(), state);
+                    }
+                }
+            }
+            let rows: Vec<_> = workspace
+                .rows
+                .iter()
+                .filter_map(|(target, row)| match target {
+                    OpsTarget::Member {
+                        room_id,
+                        identity_id,
+                    } if *identity_id == night_1.id => {
+                        let mut row = row.clone();
+                        row["id"] = json!(NIGHT_2);
+                        row["name"] = json!("night-2");
+                        Some((
+                            OpsTarget::Member {
+                                room_id: room_id.clone(),
+                                identity_id: NIGHT_2.into(),
+                            },
+                            row,
+                        ))
+                    }
+                    _ => None,
+                })
+                .collect();
+            workspace.rows.extend(rows);
+            workspace.shell_counts = workspace.roster.shell_counts();
+        }
+        app.workspace_reconcile();
+        let worker = app
+            .workspace_snapshot()
+            .and_then(|snapshot| {
+                snapshot
+                    .roster
+                    .members
+                    .values()
+                    .find(|member| member.name == "worker-3")
+                    .cloned()
+            })
+            .expect("the Agents fixture has worker-3");
+        let owner = Owner {
+            id: worker.id.clone(),
+            name: worker.name.clone(),
+            set_by: "person".into(),
+            set_at_ms: WED_00,
+        };
+        let mutation =
+            json!({"kind":"plan.set","plan":NIGHT,"candidate":{"id":NIGHT,"revision":4}});
+        let card = |state| Suggestion {
+            id: "card".into(),
+            by: owner.id.clone(),
+            by_name: owner.name.clone(),
+            created_at_ms: WED_23,
+            note: None,
+            plan_id: NIGHT.into(),
+            plan_name: "Shift B · Night".into(),
+            plan_revision: 4,
+            mutation: mutation.clone(),
+            changes: vec![
+                Change {
+                    field: "sending".into(),
+                    from: json!("leads"),
+                    to: json!("anyone"),
+                },
+                Change {
+                    field: "talkLimit".into(),
+                    from: json!("inherit"),
+                    to: json!(12),
+                },
+            ],
+            affects: [6, 7]
+                .into_iter()
+                .map(|index| (roster_id(index), ROSTER[index].0.to_owned()))
+                .collect(),
+            state,
+            settled_at_ms: None,
+            settled_by: None,
+            applied_revision: None,
+        };
+        let document = |owner: Option<Owner>, cards: Vec<Suggestion>| Document {
+            revision: 3,
+            owner,
+            suggestions: cards,
+        };
+        let me = app.view.as_ref().and_then(|view| view.me_id.clone());
+        let talk = vec![
+            crate::board::digest_owner::Said {
+                sender: me,
+                sender_name: Some("You".into()),
+                text: "Night messages to night-1 keep waiting until morning. Should Shift B take them?".into(),
+            },
+            crate::board::digest_owner::Said {
+                sender: None,
+                sender_name: None,
+                text: "Shift B lets only leads reach night-1 and night-2. Suggest anyone may send, with a 12/h talk limit.".into(),
+            },
+        ];
+        let read = app.orchestration.read();
+        let observe = |api: fn(&str, Value) -> Result<Value, crate::core::SquadError>,
+                       document: Document| {
+            let Observation::Ready(mut snapshot) = read.read_with(api) else {
+                unreachable!("the roster fixture reads")
+            };
+            snapshot.owner = Some(Ok(document));
+            if scene != "owner-none" {
+                snapshot.owner_talk = talk.clone();
+            }
+            Observation::Ready(snapshot)
+        };
+        let first = match scene {
+            "owner-none" => document(None, Vec::new()),
+            // More open cards than one frame holds: the keyboard walk's list.
+            "owner-many" => document(
+                Some(owner.clone()),
+                (0..5)
+                    .map(|index| Suggestion {
+                        id: format!("card-{index}"),
+                        ..card(CardState::Open)
+                    })
+                    .collect(),
+            ),
+            _ => document(Some(owner.clone()), vec![card(CardState::Open)]),
+        };
+        app.orchestration
+            .apply(read.clone(), observe(roster_api, first));
+        app.orchestration.owner_view = true;
+        app.orchestration.section = Section::Owner;
+        // night-1's effective settings are the ones the suggestion changes.
+        app.orchestration.selected = Some(roster_id(6));
+        let finished = |result| super::write::Completed {
+            task: super::write::Task {
+                step: super::write::Step::Apply(Box::new(json!({"mutation": mutation}))),
+            },
+            result,
+        };
+        match scene {
+            "owner-applied" => {
+                app.orchestration.owner_pending = Some(("card".into(), mutation.clone()));
+                app.finished_orchestration(finished(Ok(json!({"configurationRevision": 5}))));
+                // The refresh after the settle: the card is closed and Shift B is revision 5.
+                let mut applied = card(CardState::Applied);
+                applied.applied_revision = Some(5);
+                let after = document(Some(owner.clone()), vec![applied]);
+                app.orchestration
+                    .apply(read.clone(), observe(applied_api, after));
+            }
+            "owner-conflict" => {
+                app.orchestration.owner_pending = Some(("card".into(), mutation.clone()));
+                app.finished_orchestration(finished(Err(crate::core::SquadError::new(
+                    "ORCH_CONFLICT",
+                    "changed",
+                ))));
+            }
+            _ => {}
+        }
+        app
+    }
     pub(in crate::board) fn case(
         scene: &str,
         look: crate::look::Look,

@@ -66,7 +66,9 @@ pub(in crate::board) fn paint_activity(frame: &mut Frame, app: &App, rules: Rect
         state.focus() == Section::Routes,
     );
     let rules = Rect::new(rules.x, rules.y + 1, rules.width, rules.height - 1);
-    if !feed.is_empty() {
+    if !feed.is_empty() && state.owner_view {
+        super::super::digest_owner::paint(frame, app, feed);
+    } else if !feed.is_empty() {
         let height = if state.focus() == Section::Talks {
             feed.height.saturating_sub(3).max(feed.height / 2)
         } else {

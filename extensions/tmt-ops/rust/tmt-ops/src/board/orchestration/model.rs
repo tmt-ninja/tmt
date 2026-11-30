@@ -499,6 +499,10 @@ pub(in crate::board) struct Snapshot {
     pub jobs: Jobs,
     /// Core's plans in its order, labelled on the worker.
     pub plan_rows: Vec<PlanRow>,
+    /// The Digest owner and its cards from the Ops state database, read with the overview.
+    pub owner: Option<Result<crate::digest_owner::Document, String>>,
+    /// The owner's last exchanges, from the same timeline read the conversation uses.
+    pub owner_talk: Vec<super::super::digest_owner::Said>,
 }
 /// The policy fields a plan may set, in the order the board names them.
 const PLAN_FIELDS: [(&str, &str); 5] = [
@@ -571,7 +575,7 @@ impl PlanRow {
     }
 }
 /// A plan field's value in words.
-pub(super) fn field_value(key: &str, value: &Value) -> String {
+pub(in crate::board) fn field_value(key: &str, value: &Value) -> String {
     match (key, value) {
         ("talkLimit", Value::Null) => "unlimited".into(),
         ("talkLimit", n) => format!("{n}/h"),
@@ -776,6 +780,8 @@ impl Snapshot {
             clock,
             writes,
             jobs,
+            owner: None,
+            owner_talk: Vec::new(),
         })
     }
     pub fn short(&self, ms: u64) -> String {
