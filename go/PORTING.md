@@ -1002,8 +1002,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     with the main-derived Rust and nativecompat Go binaries. It checks
     refusal before effects, exactly one private TERM, kept-pane rendering,
     stale previews, shared-runtime refusal and removal replay.
-    Auxiliary terminal cleanup and the resulting `terminalsLeft` in
-    stop/remove depend on the unported auxiliary supervisor below.
+    On a successful bound stop with close, or after exact retirement
+    commits in API remove or CLI rm, the advisory auxiliary cleanup closes
+    only the verified owner's terminals. It leaves the primary outcome
+    intact and returns sorted `terminalsLeft` only when sockets remain.
+    The same paired fixture checks plain and unbound stop, name conflict,
+    forced CLI removal, an unrelated owner, and refusing peers.
     `identityHooks.register`, `identityHooks.pending`,
     `identityHooks.attempt` and `identityHooks.ack` share the retirement
     writer and exact consumer, identity UUID and reference coordinates.
@@ -1218,8 +1222,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     stale and ended results, and one frame on a lost reply.
     `TestAuxiliarySupervisorFencesRunAndSettlesClose` exercises these adapter
     entry points against the real private Go supervisor. Owner-scoped
-    stop and remove cleanup is next. The standalone saved shell remains
-    part of `terminal.saved.openShell`.
+    stop and remove share one five-second budget across scan and close.
+    `TestCloseOwnedAuxiliariesReportsStalledPeersInOrder` pins one close
+    attempt on each exact peer and the sorted unresolved socket IDs.
+    The standalone saved shell remains part of `terminal.saved.openShell`.
     `terminal.saved.list/get` use the exact native metadata/output reader.
     Native `api/shell.rs::decode_saved` and `output_document` map to
     `TestOpsSavedTerminalReadsRequireExactInputAndReturnEmptyOrMissing`

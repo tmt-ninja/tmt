@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 )
@@ -53,7 +56,35 @@ func CloseAuxiliary(ctx context.Context, root home.Root, id string, force bool) 
 
 	closeCtx, cancel := context.WithTimeout(ctx, auxiliaryActionBudget)
 	defer cancel()
-	err = client.withDeadline(closeCtx, func() error {
+	return closeAuxiliaryPeer(closeCtx, client, socket)
+}
+
+// CloseOwnedAuxiliaries closes verified terminals of one identity in parallel.
+// The probe and close phases share one deadline. Its return is advisory and
+// contains only admitted endpoints whose socket removal could not be confirmed.
+func CloseOwnedAuxiliaries(ctx context.Context, root home.Root, identity core.IdentityID) []string {
+	if identity == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, auxiliaryActionBudget)
+	defer cancel()
+	var left []string
+	var results sync.Mutex
+	scanAuxiliaries(ctx, root, func(terminal AuxiliaryTerminal, owner core.IdentityID, client *TerminalConnection) {
+		if owner == identity && closeAuxiliaryPeer(ctx, client, terminal.Socket) != nil {
+			if _, err := os.Lstat(terminal.Socket); !errors.Is(err, os.ErrNotExist) {
+				results.Lock()
+				left = append(left, terminal.ID)
+				results.Unlock()
+			}
+		}
+	})
+	slices.Sort(left)
+	return left
+}
+
+func closeAuxiliaryPeer(ctx context.Context, client *TerminalConnection, socket string) error {
+	err := client.withDeadline(ctx, func() error {
 		reply, err := client.control(ptyprotocol.Control{Tag: ptyprotocol.ControlClose})
 		if err != nil {
 			return err
@@ -76,7 +107,7 @@ func CloseAuxiliary(ctx context.Context, root home.Root, id string, force bool) 
 			return fmt.Errorf("closing is not confirmed: %w", err)
 		}
 		select {
-		case <-closeCtx.Done():
+		case <-ctx.Done():
 			return errors.New("closing is not confirmed: the terminal did not end in time")
 		case <-tick.C:
 		}

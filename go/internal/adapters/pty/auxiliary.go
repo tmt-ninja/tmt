@@ -174,35 +174,14 @@ func ListAuxiliary(ctx context.Context, root home.Root, ids []core.IdentityID) m
 	if len(owned) == 0 {
 		return owned
 	}
-	dir := filepath.Join(root.Dir, "pty")
-	if !filepath.IsAbs(root.Dir) || !privateTerminalPath(dir, os.ModeDir) {
-		return owned
-	}
-	ctx, cancel := context.WithTimeout(ctx, auxiliaryListBudget)
-	defer cancel()
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return owned
-	}
-	var probes sync.WaitGroup
 	var results sync.Mutex
-	for _, entry := range entries {
-		id, ok := strings.CutSuffix(entry.Name(), ".sock")
-		if !ok || !IsAuxiliaryID(id) || entry.Type() != os.ModeSocket || ctx.Err() != nil {
-			continue
+	scanAuxiliaries(ctx, root, func(terminal AuxiliaryTerminal, owner core.IdentityID, _ *TerminalConnection) {
+		results.Lock()
+		defer results.Unlock()
+		if previous, ok := owned[owner]; ok {
+			owned[owner] = append(previous, terminal)
 		}
-		probes.Go(func() {
-			terminal, owner, err := askAuxiliary(ctx, auxiliarySocket(root, id), id, 0)
-			if err == nil {
-				results.Lock()
-				if previous, ok := owned[owner]; ok {
-					owned[owner] = append(previous, terminal)
-				}
-				results.Unlock()
-			}
-		})
-	}
-	probes.Wait()
+	})
 	for _, terminals := range owned {
 		slices.SortFunc(terminals, func(a, b AuxiliaryTerminal) int {
 			if order := cmp.Compare(a.CreatedMs, b.CreatedMs); order != 0 {
@@ -212,6 +191,44 @@ func ListAuxiliary(ctx context.Context, root home.Root, ids []core.IdentityID) m
 		})
 	}
 	return owned
+}
+
+// scanAuxiliaries probes every private terminal under a common read deadline.
+// The callback may act only on the peer that made the ownership claim.
+func scanAuxiliaries(ctx context.Context, root home.Root, visit func(AuxiliaryTerminal, core.IdentityID, *TerminalConnection)) {
+	dir := filepath.Join(root.Dir, "pty")
+	if !filepath.IsAbs(root.Dir) || !privateTerminalPath(dir, os.ModeDir) {
+		return
+	}
+	probe, cancel := context.WithTimeout(ctx, auxiliaryListBudget)
+	defer cancel()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	var peers sync.WaitGroup
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".sock")
+		if !ok || !IsAuxiliaryID(id) || entry.Type() != os.ModeSocket || probe.Err() != nil {
+			continue
+		}
+		peers.Go(func() {
+			socket := auxiliarySocket(root, id)
+			if len(socket) > 100 {
+				return
+			}
+			client, err := connectAuxiliary(probe, socket, 0)
+			if err != nil {
+				return
+			}
+			defer client.Close()
+			terminal, owner, err := describeAuxiliary(probe, client, socket, id)
+			if err == nil && owner != "" {
+				visit(terminal, owner, client)
+			}
+		})
+	}
+	peers.Wait()
 }
 
 func askAuxiliary(ctx context.Context, socket, id string, supervisorPID uint64) (AuxiliaryTerminal, core.IdentityID, error) {

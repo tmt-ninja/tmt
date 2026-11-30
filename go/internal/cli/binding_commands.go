@@ -34,6 +34,7 @@ type bindingHost interface {
 
 type bindingCLI struct {
 	store    ports.Store
+	root     home.Root
 	host     bindingHost
 	lookup   func(string) (string, bool)
 	discover callerDiscovery
@@ -47,6 +48,7 @@ type bindingCLI struct {
 // Host effects are composed outside Store.Read and Store.Write.
 func (app application) runBinding(ctx context.Context, root home.Root, inv invocation) (report output.Report) {
 	cli := newBindingCLI(app.store, app.caller.lookup)
+	cli.root = root
 	if inv.path[0] == "ls" && inv.has("here") {
 		var failure *output.Failure
 		cli.here, failure = cli.listHere(ctx)

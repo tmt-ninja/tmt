@@ -1,14 +1,20 @@
 """Compare guarded identity stop and remove on a private fake tmux foreground."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import select
 import shlex
+import socket as unix_socket
+import struct
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 binaries = [Path(arg).resolve(strict=True) for arg in sys.argv[1:]]
 assert len(binaries) == 2
@@ -73,16 +79,100 @@ def compare(binary, world):
         outcomes.append(result)
         return value
 
+    pty_dir = world / "state" / "pty"
+
+    @contextmanager
+    def auxiliary(owner):
+        terminal_id = "term_" + uuid.uuid4().hex
+        endpoint = pty_dir / (terminal_id + ".sock")
+        pid = os.getpid()
+        start = "ps-v1:" + " ".join(run(["/bin/ps", "-p", str(pid), "-o", "lstart="]).stdout.split())
+        pty_dir.mkdir(mode=0o700, exist_ok=True)
+        args = [binary, "__pty-serve", "--terminal-owner", owner, "--member-pid", str(pid),
+                "--member-start", start, "--created-ms", "42", "--terminal-directory", str(world),
+                str(pty_dir), terminal_id, "80", "24", "/bin/bash", "--noprofile", "--norc", "-c", "read hold"]
+        with subprocess.Popen(args, env=env, cwd=world, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as supervisor:
+            try:
+                assert select.select([supervisor.stdout], [], [], 6)[0], terminal_id
+                ready = supervisor.stdout.readline()
+                assert ready.startswith(b"ready ") and endpoint.is_socket(), ready
+                yield endpoint, supervisor
+            finally:
+                if supervisor.poll() is None:
+                    supervisor.terminate()
+                    supervisor.wait(timeout=6)
+
+    def assert_closed(aux):
+        endpoint, supervisor = aux
+        assert supervisor.wait(timeout=6) == 0, supervisor.stderr.read()
+        assert not endpoint.exists(), endpoint
+
+    def refuse_peer(listener, owner):
+        # Native reconnects after its list probe. Go closes on the peer that
+        # reported the owner. Both must send exactly one Close.
+        owner = owner.encode()
+        detail = struct.pack(">H", len(owner)) + owner + struct.pack(">QB", 42, 1)
+        for _ in range(2):
+            peer, _ = listener.accept()
+            with peer, peer.makefile("rb") as reader:
+                peer.settimeout(6)
+                while header := reader.read(5):
+                    tag, size = struct.unpack(">BI", header)
+                    payload = reader.read(size)
+                    if tag == 0x01:
+                        assert payload == b"\x00\x01"
+                        reply, response = 0x81, b"\x00\x01\x00\x50\x00\x18"
+                    elif tag == 0x2a:
+                        reply, response = 0xa5, b"\x0c"
+                    elif tag == 0x2e:
+                        reply, response = 0xa6, detail
+                    else:
+                        assert tag == 0x2d and not payload
+                        peer.sendall(struct.pack(">BI", 0xa1, 1) + b"\x00")
+                        assert reader.read(1) == b"", "cleanup repeated a close"
+                        return
+                    peer.sendall(struct.pack(">BI", reply, len(response)) + response)
+        raise AssertionError("owned terminal received no close")
+
+    @contextmanager
+    def refuses_close(owner, number):
+        terminal_id = f"term_{number:032x}"
+        endpoint = pty_dir / (terminal_id + ".sock")
+        try:
+            with unix_socket.socket(unix_socket.AF_UNIX) as listener, ThreadPoolExecutor(max_workers=1) as worker:
+                listener.settimeout(6)
+                listener.bind(str(endpoint))
+                endpoint.chmod(0o600)
+                listener.listen()
+                future = worker.submit(refuse_peer, listener, owner)
+                yield terminal_id, endpoint
+                future.result(timeout=7)
+        finally:
+            endpoint.unlink(missing_ok=True)
+
     outcomes = []
     check(api("identity.stop", missing, "Missing"), code="API_INPUT_INVALID")
     assert not (world / "state" / "tmt.db").exists()
     offline = identity("Offline")
     before = cursor()
-    check(api("identity.stop", offline, "Offline", close=True), outcome="not-running")
-    check(api("identity.remove", offline, "Wrong"), outcome="conflict")
-    assert cursor() == before
-    check(api("identity.remove", offline, "Offline"), outcome="removed")
+    with auxiliary(offline) as extra:
+        check(api("identity.stop", offline, "Offline", close=True), outcome="not-running")
+        check(api("identity.remove", offline, "Wrong"), outcome="conflict")
+        assert extra[0].is_socket() and cursor() == before
+        check(api("identity.remove", offline, "Offline"), outcome="removed")
+        assert_closed(extra)
     check(api("identity.stop", offline, "Offline", close=False), outcome="not-found")
+
+    via_cli = identity("RemoveCli")
+    with auxiliary(via_cli) as extra, refuses_close(via_cli, 2048) as refuses:
+        refused = run([binary, "rm", "RemoveCli", "--json"], check=False)
+        assert refused.returncode == 5 and json.loads(refused.stdout)["error"]["code"] == "CONFIRMATION_REQUIRED"
+        assert extra[0].is_socket() and refuses[1].is_socket()
+        removed = run([binary, "rm", "RemoveCli", "--force", "--json"])
+        assert json.loads(removed.stdout)["terminalsLeft"] == [refuses[0]]
+        assert refuses[1].is_socket()
+        assert_closed(extra)
 
     pidfile, exitfile, bind = [world / name for name in ("pid", "exit", "binding.json")]
     fake = shlex.quote(str(world / "bin" / "codex"))
@@ -121,11 +211,25 @@ def compare(binary, world):
         assert unsupported["error"]["signalled"] is False and not exitfile.exists()
         with sqlite3.connect(world / "state" / "tmt.db") as db:
             db.execute("UPDATE identity_session_preferences SET runtime_mode='embedded' WHERE identity_id=?", (worker,))
-        check(api("identity.stop", worker, "Worker", close=False), outcome="stopped")
-        assert await_file(exitfile) == "143"
-        ended = check(api("identity.stop", worker, "Worker", close=True), outcome="already-ended")
-        assert ended["pane"] == "kept"
-        check(api("identity.remove", worker, "Worker"), outcome="removed")
+        outsider = identity("Outsider")
+        with auxiliary(worker) as extra, auxiliary(outsider) as other:
+            check(api("identity.stop", worker, "Worker", close=False), outcome="stopped")
+            assert await_file(exitfile) == "143"
+            assert extra[0].is_socket()
+            with refuses_close(worker, 2050) as first, refuses_close(worker, 2049) as second:
+                ended = check(api("identity.stop", worker, "Worker", close=True), outcome="already-ended")
+                assert ended["pane"] == "kept"
+                assert ended["terminalsLeft"] == [second[0], first[0]]
+                assert first[1].is_socket() and second[1].is_socket()
+            assert_closed(extra)
+            assert other[0].is_socket()
+            with auxiliary(worker) as remove_extra, refuses_close(worker, 2051) as refuses:
+                removed = check(api("identity.remove", worker, "Worker"), outcome="removed")
+                assert removed["terminalsLeft"] == [refuses[0]] and refuses[1].is_socket()
+                assert_closed(remove_extra)
+            assert other[0].is_socket()
+            check(api("identity.remove", outsider, "Outsider"), outcome="removed")
+            assert_closed(other)
         check(api("identity.remove", worker, "Worker"), outcome="not-found")
         assert mux("list-panes", "-a", "-F", "#{pane_id}").stdout.strip() == pane
     finally:
@@ -133,10 +237,11 @@ def compare(binary, world):
         assert mux("list-sessions", check=False).returncode != 0
 
     def normalize(data):
-        return json.dumps(data, sort_keys=True).replace(offline, "<offline>").replace(worker, "<worker>")
+        return (json.dumps(data, sort_keys=True).replace(offline, "<offline>").replace(worker, "<worker>")
+                .replace(outsider, "<outsider>"))
     return [normalize(outcome) for outcome in outcomes]
 
 with tempfile.TemporaryDirectory(prefix="tmt-identity-action-", dir=tmp) as temporary:
     results = [compare(binary, Path(temporary).resolve() / str(index)) for index, binary in enumerate(binaries)]
 assert results[0] == results[1], results
-print("paired exact identity stops, removal guards, and private TERM passed")
+print("paired identity guards, private TERM, auxiliary owner cleanup and advisory leftovers passed")

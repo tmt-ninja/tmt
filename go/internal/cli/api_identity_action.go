@@ -97,19 +97,11 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 		return fault("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session.")
 	}
 	fence := stopAPIFence{resume: *resume, evidence: probe, root: root}
-	switch report := app.stopBoundIdentity(ctx, action.Close, identity, binding, &fence).(type) {
+	switch report := app.stopWithAuxiliaryCleanup(ctx, root, action.Close, identity, binding, &fence).(type) {
 	case stopReport:
 		reportStopAPI(result, report)
 		return result, nil
 	case *output.Failure:
-		if report.Code == "PANE_NOT_CLOSED" {
-			result["outcome"] = "already-ended"
-			if fence.signalled {
-				result["outcome"] = "stopped"
-			}
-			result["pane"], result["paneReason"] = "kept", report.Message
-			return result, nil
-		}
 		if report.Code == "IDENTITY_ERROR" {
 			return nil, identityActionUnavailable(&fence.signalled)
 		}
@@ -123,6 +115,12 @@ func reportStopAPI(result map[string]any, report stopReport) {
 	result["outcome"] = strings.ReplaceAll(report.Outcome, "_", "-")
 	if report.Pane != "" && report.Pane != "none" {
 		result["pane"] = report.Pane
+	}
+	if report.PaneReason != "" {
+		result["paneReason"] = report.PaneReason
+	}
+	if len(report.TerminalsLeft) != 0 {
+		result["terminalsLeft"] = report.TerminalsLeft
 	}
 }
 
@@ -145,6 +143,7 @@ func lifecycleBindingEvidence(ctx context.Context, root home.Root, binder bindin
 func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, identity core.Identity,
 	binding *core.Binding, result map[string]any,
 ) (any, *api.Fault) {
+	cleanupCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	active := false
@@ -181,14 +180,18 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 		}
 		return nil, identityActionUnavailable(nil)
 	}
+	cancel()
+	if left := pty.CloseOwnedAuxiliaries(cleanupCtx, root, identity.ID); len(left) != 0 {
+		result["terminalsLeft"] = left
+	}
 	if active && binding != nil {
 		switch binding.Server.Host {
 		case "pty":
-			_ = pty.CloseVerifiedMember(ctx, root, identity, *binding)
+			_ = pty.CloseVerifiedMember(cleanupCtx, root, identity, *binding)
 		case "tmux":
 			// The shared writer owns exact tmux marker cleanup.
 		default:
-			_ = host.ClearExternalBinding(ctx, root, process.Runner{}, *binding)
+			_ = host.ClearExternalBinding(cleanupCtx, root, process.Runner{}, *binding)
 		}
 	}
 	result["outcome"] = "removed"

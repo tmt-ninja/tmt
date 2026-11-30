@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -30,9 +31,11 @@ type stopIdentity struct {
 }
 
 type stopReport struct {
-	Identity stopIdentity `json:"identity"`
-	Outcome  string       `json:"outcome"`
-	Pane     string       `json:"pane,omitempty"`
+	Identity      stopIdentity `json:"identity"`
+	Outcome       string       `json:"outcome"`
+	Pane          string       `json:"pane,omitempty"`
+	TerminalsLeft []string     `json:"terminalsLeft,omitempty"`
+	PaneReason    string       `json:"-"`
 }
 
 func (r stopReport) JSON() any                  { return r }
@@ -41,20 +44,32 @@ func (r stopReport) ExitStatus() int            { return 0 }
 
 func (r stopReport) Human(w io.Writer) error {
 	name := r.Identity.Name
+	var message string
 	switch r.Outcome {
 	case "stopped":
+		message = fmt.Sprintf("Stopped %s's agent; its binding and remembered session are kept", name)
 		if r.Pane == "closed" {
-			return success(w, fmt.Sprintf("Stopped %s's agent and closed its pane; its binding and remembered session are kept", name))
+			message = fmt.Sprintf("Stopped %s's agent and closed its pane; its binding and remembered session are kept", name)
 		}
-		return success(w, fmt.Sprintf("Stopped %s's agent; its binding and remembered session are kept", name))
 	case "already_ended":
+		message = fmt.Sprintf("%s's agent had already ended; nothing was signalled", name)
 		if r.Pane == "closed" {
-			return success(w, fmt.Sprintf("%s's agent had already ended; closed its pane, nothing was signalled", name))
+			message = fmt.Sprintf("%s's agent had already ended; closed its pane, nothing was signalled", name)
 		}
-		return success(w, fmt.Sprintf("%s's agent had already ended; nothing was signalled", name))
 	default:
-		return success(w, fmt.Sprintf("%s has no running agent; nothing to stop", name))
+		message = fmt.Sprintf("%s has no running agent; nothing to stop", name)
 	}
+	if err := success(w, message); err != nil {
+		return err
+	}
+	return warnRunningTerminals(w, r.TerminalsLeft)
+}
+
+func warnRunningTerminals(w io.Writer, left []string) error {
+	if len(left) == 0 {
+		return nil
+	}
+	return warn(w, fmt.Sprintf("its terminals %s were still running; each ends once its member is gone", strings.Join(left, ", ")))
 }
 
 func (app application) runStop(ctx context.Context, root home.Root, inv invocation) (report output.Report) {
@@ -90,7 +105,22 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 	if identity == nil {
 		return identityMissing(selector)
 	}
-	return app.stopBoundIdentity(ctx, inv.has("close"), *identity, binding, nil)
+	report = app.stopWithAuxiliaryCleanup(ctx, root, inv.has("close"), *identity, binding, nil)
+	if ended, ok := report.(stopReport); ok && ended.Pane == "kept" {
+		return bindingFailure("PANE_NOT_CLOSED", ended.PaneReason, 1)
+	}
+	return report
+}
+
+func (app application) stopWithAuxiliaryCleanup(ctx context.Context, root home.Root, closePane bool,
+	identity core.Identity, binding *core.Binding, fence *stopAPIFence,
+) output.Report {
+	report := app.stopBoundIdentity(ctx, closePane, identity, binding, fence)
+	if stopped, ok := report.(stopReport); ok && closePane && binding != nil {
+		stopped.TerminalsLeft = pty.CloseOwnedAuxiliaries(ctx, root, identity.ID)
+		return stopped
+	}
+	return report
 }
 
 type stopAPIFence struct {
@@ -289,8 +319,7 @@ func (app application) finishAPIStop(ctx context.Context, closePane bool, stoppe
 	} else if binding.Server.Host != "pty" {
 		reason = "its host cannot close a pane"
 	}
-	return bindingFailure("PANE_NOT_CLOSED", fmt.Sprintf(
-		"%s's agent was stopped, but its pane was left open: %s. Close the pane yourself if you no longer need it.", identity.Name, reason), 1)
+	return stopped.withKeptPane(reason)
 }
 
 func (app application) finishStop(ctx context.Context, closePane bool, stopped stopReport, identity core.Identity, binding *core.Binding) output.Report {
@@ -304,11 +333,8 @@ func (app application) finishStop(ctx context.Context, closePane bool, stopped s
 	if binding.Session.Runtime == nil || binding.Session.LaunchOwner == nil {
 		return bindingFailure("RESUME_UNAVAILABLE", "The member has no recorded agent session, so its process cannot be proven; no agent was stopped.", 1)
 	}
-	kept := func(reason string) *output.Failure {
-		return bindingFailure("PANE_NOT_CLOSED", fmt.Sprintf("%s's agent was stopped, but its pane was left open: %s. Close the pane yourself if you no longer need it.", identity.Name, reason), 1)
-	}
 	if app.tmux == nil || binding.Server.Host != "tmux" {
-		return kept("its host cannot close a pane")
+		return stopped.withKeptPane("its host cannot close a pane")
 	}
 	expected := endedCloseBinding(*binding)
 	var allowed bool
@@ -318,17 +344,17 @@ func (app application) finishStop(ctx context.Context, closePane bool, stopped s
 		return err
 	})
 	if err != nil || !allowed {
-		return kept("the stopped binding could not be confirmed or has a pending launch")
+		return stopped.withKeptPane("the stopped binding could not be confirmed or has a pending launch")
 	}
 	client, err := app.tmux()
 	if err != nil {
-		return kept("the tmux host is not available")
+		return stopped.withKeptPane("the tmux host is not available")
 	}
 	// The store read has ended. The adapter rechecks the exact endpoint
 	// and both Go ownership markers in tmux before targeting the pane.
 	outcome, err := client.CloseOwnedPane(ctx, expected, identity)
 	if err != nil {
-		return kept("the tmux host could not close it safely")
+		return stopped.withKeptPane("the tmux host could not close it safely")
 	}
 	switch outcome {
 	case tmux.PaneClosed:
@@ -336,9 +362,15 @@ func (app application) finishStop(ctx context.Context, closePane bool, stopped s
 	case tmux.PaneGone:
 		stopped.Pane = "gone"
 	default:
-		return kept("its host cannot say whether " + flavor.Binary + " opened that pane")
+		return stopped.withKeptPane("its host cannot say whether " + flavor.Binary + " opened that pane")
 	}
 	return stopped
+}
+
+func (r stopReport) withKeptPane(reason string) stopReport {
+	r.Pane = "kept"
+	r.PaneReason = fmt.Sprintf("%s's agent was stopped, but its pane was left open: %s. Close the pane yourself if you no longer need it.", r.Identity.Name, reason)
+	return r
 }
 
 func endedCloseBinding(binding core.Binding) core.Binding {

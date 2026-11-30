@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -562,11 +563,16 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 	if err := b.retireIdentity(ctx, identity, binding, active); err != nil {
 		return bindingRejected(err)
 	}
+	left := pty.CloseOwnedAuxiliaries(ctx, b.root, identity.ID)
 	return bindingReport{document: struct {
-		Removed  bool             `json:"removed"`
-		Identity identityDocument `json:"identity"`
-	}{true, identityJSON(&identity)}, render: func(w io.Writer) error {
-		return success(w, fmt.Sprintf("Removed identity '%s'; exchanges are retained", identity.Name))
+		Removed       bool             `json:"removed"`
+		Identity      identityDocument `json:"identity"`
+		TerminalsLeft []string         `json:"terminalsLeft,omitempty"`
+	}{true, identityJSON(&identity), left}, render: func(w io.Writer) error {
+		if err := success(w, fmt.Sprintf("Removed identity '%s'; exchanges are retained", identity.Name)); err != nil {
+			return err
+		}
+		return warnRunningTerminals(w, left)
 	}}
 }
 
