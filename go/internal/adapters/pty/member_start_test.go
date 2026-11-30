@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestStartMemberReturnsExactCommittedBinding(t *testing.T) {
@@ -102,6 +103,7 @@ func memberStartFixture(t *testing.T, root home.Root) string {
 		t.Fatal(err)
 	}
 	t.Setenv("TMT_TEST_MEMBER_START_BINARY", binary)
+	t.Setenv("PATH", clitest.ToolPath)
 	exe := filepath.Join(root.Dir, "fixture")
 	script := "#!/bin/sh\nexec \"$TMT_TEST_MEMBER_START_BINARY\" -test.run '^TestMemberStartFixtureProcess$' -- \"$@\"\n"
 	if err := os.WriteFile(exe, []byte(script), 0700); err != nil {

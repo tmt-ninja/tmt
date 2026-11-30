@@ -2,11 +2,13 @@ package pty
 
 import (
 	"os"
+	"slices"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
-// TestMain enters the host tmux guard: these tests start processes
-// (archtest TestTmuxGuardedPackages).
-func TestMain(m *testing.M) { os.Exit(tmuxtest.RunGuarded(m)) }
+func TestMain(m *testing.M) {
+	reexec := os.Getenv("TMT_TEST_MEMBER_START_BINARY") != "" && slices.Contains(os.Args, "__pty-serve")
+	os.Exit(clitest.RunGuarded(m, reexec))
+}

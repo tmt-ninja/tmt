@@ -9,13 +9,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 	"modernc.org/libc"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-func TestMain(m *testing.M) { os.Exit(tmuxtest.RunGuarded(m)) }
+func TestMain(m *testing.M) { os.Exit(clitest.RunGuarded(m, false)) }
 
 func openFixture(t *testing.T, dsn string) *sql.DB {
 	t.Helper()

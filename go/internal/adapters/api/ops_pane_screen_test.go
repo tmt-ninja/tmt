@@ -14,11 +14,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-func TestMain(m *testing.M) { tmuxtest.RunGuarded(m) }
+func TestMain(m *testing.M) { os.Exit(clitest.RunGuarded(m, false)) }
 
 func TestOpsPaneScreenMatchesContract(t *testing.T) {
 	raw, err := os.ReadFile("../../../../contracts/pane-screen-v1.json")

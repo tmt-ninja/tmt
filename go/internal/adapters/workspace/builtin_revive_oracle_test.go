@@ -28,13 +28,12 @@ import (
 func TestWorkspaceBuiltinRevivesPrivateSavedMember(t *testing.T) {
 	buildDir := t.TempDir()
 	executable := filepath.Join(buildDir, flavor.Binary)
-	args := []string{"build", "-o", executable}
+	args := []string{"-o", executable}
 	if flavor.NativeCompatible {
 		args = append(args, "-tags", "nativecompat")
 	}
 	args = append(args, "../../../cmd/tmt-go")
-	build := exec.CommandContext(t.Context(), "go", args...)
-	build.Env = tmuxtest.Env()
+	build := clitest.FixtureBuild(t.Context(), args...)
 	if body, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build private Core: %v\n%s", err, body)
 	}
@@ -67,8 +66,7 @@ func main() {
 		t.Fatal(err)
 	}
 	fakeBinary := filepath.Join(buildDir, "codex")
-	build = exec.CommandContext(t.Context(), "go", "build", "-o", fakeBinary, source)
-	build.Env = tmuxtest.Env()
+	build = clitest.FixtureBuild(t.Context(), "-o", fakeBinary, source)
 	if body, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build private fake Codex: %v\n%s", err, body)
 	}

@@ -323,7 +323,8 @@ func TestTmuxGuardedPackages(t *testing.T) {
 		text := string(data)
 		if strings.Contains(text, "func TestMain(") &&
 			(strings.Contains(text, "tmuxtest.RunGuarded(") || strings.Contains(text, "tmuxtest.BeginGuard(") || strings.Contains(text, "clitest.RunGuarded(") ||
-				(f.pkg == "test/tmuxtest" && (strings.Contains(text, "RunGuarded(") || strings.Contains(text, "BeginGuard(")))) {
+				(f.pkg == "test/tmuxtest" && (strings.Contains(text, "RunGuarded(") || strings.Contains(text, "BeginGuard("))) ||
+				(f.pkg == "test/clitest" && strings.Contains(text, "RunGuarded("))) {
 			guarded[f.pkg] = true
 		}
 	}
@@ -334,30 +335,93 @@ func TestTmuxGuardedPackages(t *testing.T) {
 	}
 }
 
-// These packages can resolve provider homes within a test process.
+// TestProviderGuardedPackages covers every test build that can reach invoke.
+// Production imports propagate across packages. Test imports apply only to
+// the package under test, since importing a package does not run its tests.
+// load considers all source files, so both build flavors are covered.
 func TestProviderGuardedPackages(t *testing.T) {
+	const invokePackage = module + "/internal/invoke"
+	files := load(t)
+	importers := map[string][]string{}
+	for _, f := range files {
+		if !f.test {
+			for _, imp := range f.imports {
+				importers[imp] = append(importers[imp], module+"/"+f.pkg)
+			}
+		}
+	}
+	reachesInvoke := map[string]bool{invokePackage: true}
+	queue := []string{invokePackage}
+	for len(queue) > 0 {
+		dependency := queue[0]
+		queue = queue[1:]
+		for _, importer := range importers[dependency] {
+			if !reachesInvoke[importer] {
+				reachesInvoke[importer] = true
+				queue = append(queue, importer)
+			}
+		}
+	}
 	need, guarded := map[string]bool{}, map[string]bool{}
-	for _, f := range load(t) {
-		if !f.test || !(f.pkg == "internal/cli" || f.pkg == "internal/adapters/channel" ||
-			f.pkg == "internal/adapters/runtime" || under(f.pkg, "internal/adapters/drivers")) {
+	for _, f := range files {
+		if !f.test {
 			continue
 		}
-		need[f.pkg] = true
-		data, err := os.ReadFile(f.path)
-		if err != nil {
-			t.Fatal(err)
+		if reachesInvoke[module+"/"+f.pkg] {
+			need[f.pkg] = true
 		}
-		code := string(data)
-		if strings.Contains(code, "func TestMain(") &&
-			(strings.Contains(code, "clitest.RunGuarded(") || strings.Contains(code, "clitest.BeginProcessRoots(")) {
-			guarded[f.pkg] = true
+		for _, imp := range f.imports {
+			if reachesInvoke[imp] {
+				need[f.pkg] = true
+			}
+		}
+		if !guarded[f.pkg] {
+			guarded[f.pkg] = hasProviderGuard(t, f)
 		}
 	}
 	for pkg := range need {
 		if !guarded[pkg] {
-			t.Errorf("%s: TestMain must pin private provider homes through clitest", pkg)
+			t.Errorf("%s: its test build can reach invoke; TestMain must pin private provider homes through clitest", pkg)
 		}
 	}
+}
+
+func hasProviderGuard(t *testing.T, f file) bool {
+	const clitestPackage = module + "/test/clitest"
+	tree, err := parser.ParseFile(token.NewFileSet(), f.path, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var alias string
+	for _, imp := range tree.Imports {
+		if imp.Path.Value == strconv.Quote(clitestPackage) {
+			alias = "clitest"
+			if imp.Name != nil {
+				alias = imp.Name.Name
+			}
+		}
+	}
+	for _, declaration := range tree.Decls {
+		fn, ok := declaration.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != "TestMain" || fn.Body == nil {
+			continue
+		}
+		guarded := false
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, qualified := call.Fun.(*ast.SelectorExpr)
+			guarded = guarded ||
+				(f.pkg == "test/clitest" && identifier(call.Fun) == "RunGuarded") ||
+				(qualified && alias != "" && identifier(sel.X) == alias &&
+					(sel.Sel.Name == "RunGuarded" || sel.Sel.Name == "BeginProcessRoots"))
+			return !guarded
+		})
+		return guarded
+	}
+	return false
 }
 
 // Process HOME and provider overrides enter production only through invoke.

@@ -297,18 +297,12 @@ func waitForPrivateFake(t *testing.T, ctx context.Context, probe func() (bool, e
 	}
 }
 
-// Keep the compiler's cache and tool configuration outside the private
-// provider home that the built fixtures will use at runtime.
-var fixtureBuildEnv = os.Environ()
-
 func privateFixtureBuild(ctx context.Context, path, pkg string) *exec.Cmd {
-	args := []string{"build"}
+	var args []string
 	if flavor.NativeCompatible {
 		args = append(args, "-tags=nativecompat")
 	}
-	cmd := exec.CommandContext(ctx, "go", append(args, "-o", path, pkg)...)
-	cmd.Env = fixtureBuildEnv
-	return cmd
+	return clitest.FixtureBuild(ctx, append(args, "-o", path, pkg)...)
 }
 
 type fixtureBuildResult struct {

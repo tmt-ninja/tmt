@@ -22,6 +22,15 @@ import (
 
 var tempBase = os.TempDir()
 var accountHome = accountHomeDir()
+var compilerEnv = os.Environ() // Captured before TestMain replaces the runtime homes.
+
+// FixtureBuild builds a test executable with the original Go toolchain and
+// caches. Its callers launch the built binary with a separate guarded env.
+func FixtureBuild(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "go", append([]string{"build"}, args...)...)
+	cmd.Env = slices.Clone(compilerEnv)
+	return cmd
+}
 
 func accountHomeDir() string {
 	// A guarded re-exec inherits fixture HOME. Resolve the account home

@@ -328,11 +328,11 @@ func buildPrograms(t *testing.T, ctx context.Context) (binary, fake string) {
 }
 
 func fixtureBuild(ctx context.Context, target, source string) *exec.Cmd {
-	args := []string{"build", "-o", target}
+	args := []string{"-o", target}
 	if flavor.NativeCompatible {
 		args = append(args, "-tags", "nativecompat")
 	}
-	return exec.CommandContext(ctx, "go", append(args, source)...)
+	return clitest.FixtureBuild(ctx, append(args, source)...)
 }
 
 func readOnlyDB(t *testing.T, dir string) *sql.DB {

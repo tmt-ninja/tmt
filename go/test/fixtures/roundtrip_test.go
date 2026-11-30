@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -30,11 +31,11 @@ func TestFakeProviderSubmitsCorrelatedReply(t *testing.T) {
 	fake := filepath.Join(root, "codex")
 	buildCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	args := []string{"build"}
+	var args []string
 	if flavor.NativeCompatible {
 		args = append(args, "-tags=nativecompat")
 	}
-	build := exec.CommandContext(buildCtx, "go", append(args, "-o", fake, "./fakeprovider")...)
+	build := clitest.FixtureBuild(buildCtx, append(args, "-o", fake, "./fakeprovider")...)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build fake provider: %v\n%s", err, out)
 	}

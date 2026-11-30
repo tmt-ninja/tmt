@@ -22,7 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-func TestMain(m *testing.M) { os.Exit(tmuxtest.RunGuarded(m)) }
+func TestMain(m *testing.M) { os.Exit(clitest.RunGuarded(m, false)) }
 
 func TestWorkspaceBuiltinPublicationMatchesMainRust(t *testing.T) {
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")

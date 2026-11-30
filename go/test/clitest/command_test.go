@@ -5,11 +5,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-func TestMain(m *testing.M) { os.Exit(tmuxtest.RunGuarded(m)) }
+func TestMain(m *testing.M) { os.Exit(RunGuarded(m, false)) }
 
 func TestCoreSubprocessRefusesDefaultsAndUnprovedPaths(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
