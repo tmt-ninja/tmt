@@ -350,19 +350,15 @@ body:not(:has(.tmt-ui-shell)) {
 .digest-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+  align-items: end;
   gap: var(--tmt-ui-space-m);
   margin-bottom: var(--tmt-ui-space-xl);
 }
-.digest-controls,
 .digest-provider-label,
 .digest-legend-seat {
   display: flex;
   align-items: center;
   gap: var(--tmt-ui-space-m);
-}
-.digest-controls {
-  flex-wrap: wrap;
 }
 .digest-subtitle {
   margin: 0;
@@ -391,15 +387,24 @@ body:not(:has(.tmt-ui-shell)) {
   gap: var(--tmt-ui-space-xs);
 }
 /* Coverage first (#6751 F): the seats the report cannot see, above every number. */
+.digest-coverage {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  padding-inline-start: var(--tmt-ui-space-m);
+  border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-header-action-size);
+}
 .digest-coverage-title {
   margin: 0;
-  font: inherit;
+  font-size: inherit;
+  font-weight: 550;
 }
 .digest-coverage-causes {
   display: grid;
   gap: var(--tmt-ui-space-s);
   margin: 0;
-  padding: var(--tmt-ui-space-m) var(--tmt-ui-space-xl);
+  padding: 0;
   list-style: none;
   font-size: var(--tmt-ui-header-action-size);
 }
@@ -635,9 +640,6 @@ body:not(:has(.tmt-ui-shell)) {
   margin: 0 0 var(--tmt-ui-space-m);
   font: 550 2rem/1.1 var(--tmt-ui-font-display);
 }
-.digest-legend {
-  padding-top: var(--tmt-ui-space-l);
-}
 .digest-legend-seat {
   gap: var(--tmt-ui-space-s);
 }
@@ -738,15 +740,21 @@ body:not(:has(.tmt-ui-shell)) {
   align-items: center;
   gap: var(--tmt-ui-space-s);
 }
-.digest-seat-order {
-  justify-content: end;
+.digest-seats-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tmt-ui-space-s);
+  margin-block-end: var(--tmt-ui-space-s);
+}
+.digest-seats-head > h3 {
+  margin: 0;
+  font-size: var(--tmt-ui-header-action-size);
+  font-weight: 550;
 }
 .digest-legend .tmt-ui-table tbody tr > :is(th, td) {
   border-block-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule-soft);
-}
-.digest-sort-label {
-  color: var(--tmt-ui-color-secondary);
-  font-size: var(--tmt-ui-caption-size);
 }
 .digest-controls {
   display: grid;
@@ -761,9 +769,6 @@ body:not(:has(.tmt-ui-shell)) {
 }
 .digest-controls .tmt-ui-tab {
   font-weight: 400;
-}
-.digest-legend {
-  padding-top: 0;
 }
 .digest-legend .tmt-ui-table {
   font-size: var(--tmt-ui-caption-size);
@@ -879,9 +884,6 @@ body:not(:has(.tmt-ui-shell)) {
 @media (max-width: 760px) {
   .digest-controls {
     justify-items: start;
-  }
-  .digest-seat-order {
-    justify-content: start;
   }
   .digest-messages :is(th, td) {
     padding: var(--tmt-ui-space-xs) 2px;

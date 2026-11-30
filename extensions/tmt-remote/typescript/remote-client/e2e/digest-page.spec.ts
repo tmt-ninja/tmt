@@ -424,7 +424,13 @@ test('the sample report paints every card once, in the reference order, with the
 }) => {
   const errors = await open(page);
   await expect(page.locator('#digest-sections .digest-card')).toHaveCount(8);
-  // The sample has partial seats, so the coverage banner leads, ahead of every card (#6751 F).
+  const head = page.locator('.digest-head');
+  await expect(head.getByRole('heading', { name: 'Digest', level: 2 })).toBeVisible();
+  await expect(head.getByRole('tablist', { name: 'Range' })).toBeVisible();
+  const seats = page.locator('#digest-ranking .digest-seats-head');
+  await expect(seats.getByRole('heading', { name: 'Seats', level: 3 })).toBeVisible();
+  await expect(seats.getByRole('tablist', { name: 'Seat order' })).toBeVisible();
+  // The sample has partial seats. Its coverage note leads, ahead of every card (#6751 F).
   await expect(page.locator('#digest-sections > :first-child')).toHaveId('digest-coverage');
   await expect(page.locator('#digest-coverage h2')).toHaveText(
     '1 of 6 seats covers only part of this range. Totals are lower bounds.',

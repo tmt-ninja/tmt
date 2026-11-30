@@ -351,17 +351,12 @@ function providerFacts(group: ProviderGroup, nowMs: number): HTMLElement[] {
 function coverageNotice(doc: UsageDocument): HTMLElement | undefined {
   const seen = coverage(doc);
   if (!seen.missingSeats && !seen.partialSeats && !seen.idle.length) return undefined;
-  const gap = seen.missingSeats > 0 || seen.partialSeats > 0;
-  const node = el('section', `${ui.banner} digest-coverage`);
+  const node = el('section', 'digest-coverage');
   node.id = 'digest-coverage';
-  // Idle seats alone are no gap: the band stays neutral and says so.
-  if (gap) node.dataset.tone = 'waiting';
-  const head = el('div', ui.bannerHead);
   const title = el('h2', 'digest-coverage-title', coverageHeading(seen));
   title.id = 'digest-coverage-title';
   node.setAttribute('aria-labelledby', title.id);
-  head.append(title);
-  node.append(head);
+  node.append(title);
   const rows = [
     ...seen.missing.map((gap) => [gap.id, `${gap.seats.length} ${gap.words}`, gap.seats] as const),
     // Apart from the gaps: an idle seat simply did not work, and its usage is not missing.
@@ -577,7 +572,11 @@ function providerUsageCard(doc: UsageDocument): HTMLElement {
   return card('digest-provider-usage', 'Provider usage', [scroll, note]);
 }
 
-function tokensCard(doc: UsageDocument, state: DigestViewState): HTMLElement {
+function tokensCard(
+  doc: UsageDocument,
+  state: DigestViewState,
+  seatsHead: HTMLElement,
+): HTMLElement {
   const data = tokenSeries(doc);
   const body = el('div', 'digest-token-grid tmt-ui-chart-seats');
   const chart = el('div', 'digest-token-chart');
@@ -629,7 +628,7 @@ function tokensCard(doc: UsageDocument, state: DigestViewState): HTMLElement {
   };
   draw();
   chart.append(host);
-  let legend = legendTable(doc, state);
+  let legend = legendTable(doc, state, seatsHead);
   body.append(chart, legend);
   if (data.partial)
     chart.append(
@@ -664,7 +663,7 @@ function tokensCard(doc: UsageDocument, state: DigestViewState): HTMLElement {
     (value) => {
       state.lines = value === 'lines';
       draw();
-      const next = legendTable(doc, state);
+      const next = legendTable(doc, state, seatsHead);
       legend.replaceWith(next);
       legend = next;
     },
@@ -906,7 +905,11 @@ function trendCard(doc: UsageDocument): HTMLElement {
   return card(id, title, body, { subtitle });
 }
 
-function legendTable(doc: UsageDocument, state: DigestViewState): HTMLElement {
+function legendTable(
+  doc: UsageDocument,
+  state: DigestViewState,
+  seatsHead: HTMLElement,
+): HTMLElement {
   const ranked = rankRows(doc);
   const rows = [...ranked].sort(
     (a, b) =>
@@ -967,7 +970,7 @@ function legendTable(doc: UsageDocument, state: DigestViewState): HTMLElement {
   }
   const legend = el('div', 'digest-legend');
   legend.id = 'digest-ranking';
-  legend.append(...body);
+  legend.append(seatsHead, ...body);
   return legend;
 }
 
@@ -1235,10 +1238,11 @@ export function digestPage(
     },
     { once: true },
   );
+  const seatsHead = el('div', 'digest-seats-head');
   const sort = el('div', 'digest-seat-order');
+  seatsHead.append(el('h3', undefined, 'Seats'), sort);
   const renderSort = () => {
     sort.replaceChildren(
-      el('span', 'digest-sort-label', 'Seat order'),
       tabChoice(
         'Seat order',
         'usage-panel',
@@ -1258,7 +1262,6 @@ export function digestPage(
     );
   };
   renderSort();
-  tabs.closest('.digest-controls')?.append(sort);
   const disclosures = new Map<string, boolean>();
   let matrixLeft = 0;
   let providerLeft = 0;
@@ -1298,7 +1301,8 @@ export function digestPage(
     badgeLabel.textContent = '';
     if (report.unavailable || !report.document) {
       state.dispose.splice(0).forEach((dispose) => dispose());
-      panel!.replaceChildren();
+      panel!.replaceChildren(seatsHead);
+      if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
       return notAvailable(note!, report.unavailable ?? 'Usage is not available.');
     }
     good = report;
@@ -1310,7 +1314,7 @@ export function digestPage(
       ...(covered ? [covered] : []),
       allowanceRow(report, state),
       providerUsageCard(doc),
-      tokensCard(doc, state),
+      tokensCard(doc, state, seatsHead),
       sharesCard(doc),
       trendCard(doc),
       exchangeCard(doc, state),
@@ -1369,7 +1373,7 @@ export function digestPage(
     }
     rememberView();
     state.dispose.splice(0).forEach((dispose) => dispose());
-    panel!.replaceChildren(pageLoading());
+    panel!.replaceChildren(seatsHead, pageLoading());
     const report = await source.report(range, signal);
     if (mine !== generation || signal?.aborted) return;
     paint(report);

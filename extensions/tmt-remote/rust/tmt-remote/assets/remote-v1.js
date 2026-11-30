@@ -7120,7 +7120,7 @@ var settings_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"setti
 var tmt_settings_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"tmt-settings\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\" />\n    <title>TMT settings · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/shell.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-main\">\n    <main id=\"tmt-settings-page\" class=\"tmt-page tmt-settings\" data-shell-content-column=\"padded\">\n      <p id=\"tmt-settings-note\" class=\"usage-note\" role=\"note\" hidden></p>\n      <section id=\"tmt-settings-section\" class=\"tmt-settings-section tmt-ui-section\" aria-live=\"polite\"></section>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
 //#endregion
 //#region ../../rust/tmt-remote/assets/digest.html?raw
-var digest_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"digest\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link\n      rel=\"icon\"\n      type=\"image/svg+xml\"\n      href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\"\n    />\n    <title>Digest · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/shell.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n      <div class=\"tmt-ui-shell-content\">\n        <div class=\"tmt-ui-shell-main\">\n          <main class=\"tmt-page usage digest\" data-shell-content-column>\n            <div class=\"digest-head\">\n              <div>\n                <p class=\"tmt-ui-page-subtitle\">\n                  Token usage, allowance and the conversations between seats.\n                </p>\n              </div>\n              <div class=\"digest-controls\">\n                <div class=\"tmt-ui-tabs-header\">\n                  <div\n                    id=\"usage-ranges\"\n                    class=\"tmt-ui-tab-list\"\n                    role=\"tablist\"\n                    aria-label=\"Range\"\n                  ></div>\n                </div>\n              </div>\n            </div>\n            <div class=\"digest-observation\">\n              <span id=\"usage-badge\" class=\"tmt-ui-chip\" hidden\n                ><span class=\"tmt-ui-chip-label\"></span\n              ></span>\n              <p id=\"usage-note\" class=\"usage-note\" role=\"note\" hidden></p>\n            </div>\n            <div id=\"usage-panel\" role=\"tabpanel\" aria-label=\"Usage report\">\n              <div id=\"digest-sections\" class=\"digest-sections\" aria-live=\"polite\"></div>\n            </div>\n          </main>\n        </div>\n      </div>\n    </div>\n  </body>\n</html>\n";
+var digest_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"digest\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link\n      rel=\"icon\"\n      type=\"image/svg+xml\"\n      href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\"\n    />\n    <title>Digest · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/shell.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n      <div class=\"tmt-ui-shell-content\">\n        <div class=\"tmt-ui-shell-main\">\n          <main class=\"tmt-page usage digest\" data-shell-content-column>\n            <div class=\"digest-head\">\n              <div>\n                <h2 class=\"tmt-ui-page-title\">Digest</h2>\n                <p class=\"tmt-ui-page-subtitle\">\n                  Token usage, allowance and the conversations between seats.\n                </p>\n              </div>\n              <div class=\"digest-controls\">\n                <div class=\"tmt-ui-tabs-header\">\n                  <div\n                    id=\"usage-ranges\"\n                    class=\"tmt-ui-tab-list\"\n                    role=\"tablist\"\n                    aria-label=\"Range\"\n                  ></div>\n                </div>\n              </div>\n            </div>\n            <div class=\"digest-observation\">\n              <span id=\"usage-badge\" class=\"tmt-ui-chip\" hidden\n                ><span class=\"tmt-ui-chip-label\"></span\n              ></span>\n              <p id=\"usage-note\" class=\"usage-note\" role=\"note\" hidden></p>\n            </div>\n            <div id=\"usage-panel\" role=\"tabpanel\" aria-label=\"Usage report\">\n              <div id=\"digest-sections\" class=\"digest-sections\" aria-live=\"polite\"></div>\n            </div>\n          </main>\n        </div>\n      </div>\n    </div>\n  </body>\n</html>\n";
 //#endregion
 //#region ../../../../design/browser-ui/src/chart-math.ts
 /**
@@ -9073,16 +9073,12 @@ function providerFacts(group, nowMs) {
 function coverageNotice(doc) {
 	const seen = coverage(doc);
 	if (!seen.missingSeats && !seen.partialSeats && !seen.idle.length) return void 0;
-	const gap = seen.missingSeats > 0 || seen.partialSeats > 0;
-	const node = el("section", `${browserUiClasses.banner} digest-coverage`);
+	const node = el("section", "digest-coverage");
 	node.id = "digest-coverage";
-	if (gap) node.dataset.tone = "waiting";
-	const head = el("div", browserUiClasses.bannerHead);
 	const title = el("h2", "digest-coverage-title", coverageHeading(seen));
 	title.id = "digest-coverage-title";
 	node.setAttribute("aria-labelledby", title.id);
-	head.append(title);
-	node.append(head);
+	node.append(title);
 	const rows = [...seen.missing.map((gap) => [
 		gap.id,
 		`${gap.seats.length} ${gap.words}`,
@@ -9249,7 +9245,7 @@ function providerUsageCard(doc) {
 	note.append(remainder);
 	return card$1("digest-provider-usage", "Provider usage", [scroll, note]);
 }
-function tokensCard(doc, state) {
+function tokensCard(doc, state, seatsHead) {
 	const data = tokenSeries(doc);
 	const body = el("div", "digest-token-grid tmt-ui-chart-seats");
 	const chart = el("div", "digest-token-chart");
@@ -9285,7 +9281,7 @@ function tokensCard(doc, state) {
 	};
 	draw();
 	chart.append(host);
-	let legend = legendTable(doc, state);
+	let legend = legendTable(doc, state, seatsHead);
 	body.append(chart, legend);
 	if (data.partial) chart.append(el("p", "usage-note", "Some buckets are incomplete: they are lower bounds, not errors."));
 	if (doc.usage.unavailable.length) chart.append(el("p", "usage-note", "Unavailable seats are not included in this total."));
@@ -9311,7 +9307,7 @@ function tokensCard(doc, state) {
 	}], state.lines ? "lines" : "stacked", (value) => {
 		state.lines = value === "lines";
 		draw();
-		const next = legendTable(doc, state);
+		const next = legendTable(doc, state, seatsHead);
 		legend.replaceWith(next);
 		legend = next;
 	});
@@ -9453,7 +9449,7 @@ function trendCard(doc) {
 	if (doc.usage.unavailable.length) body.push(el("p", "usage-note", "Unavailable seats are not included in this trend."));
 	return card$1(id, title, body, { subtitle });
 }
-function legendTable(doc, state) {
+function legendTable(doc, state, seatsHead) {
 	const ranked = rankRows(doc);
 	const rows = [...ranked].sort((a, b) => (state.order === "usage" ? b.tokens - a.tokens : 0) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 	const view = ranking(ranked, SERIES_KEPT);
@@ -9508,7 +9504,7 @@ function legendTable(doc, state) {
 	}
 	const legend = el("div", "digest-legend");
 	legend.id = "digest-ranking";
-	legend.append(...body);
+	legend.append(seatsHead, ...body);
 	return legend;
 }
 /** This one caller owns its count heatmap; report aggregation remains in exchange(). */
@@ -9721,9 +9717,11 @@ function digestPage(source = createDigestSource(), signal) {
 	signal?.addEventListener("abort", () => {
 		state.dispose.splice(0).forEach((dispose) => dispose());
 	}, { once: true });
+	const seatsHead = el("div", "digest-seats-head");
 	const sort = el("div", "digest-seat-order");
+	seatsHead.append(el("h3", void 0, "Seats"), sort);
 	const renderSort = () => {
-		sort.replaceChildren(el("span", "digest-sort-label", "Seat order"), tabChoice("Seat order", "usage-panel", [{
+		sort.replaceChildren(tabChoice("Seat order", "usage-panel", [{
 			value: "usage",
 			text: "Usage"
 		}, {
@@ -9738,7 +9736,6 @@ function digestPage(source = createDigestSource(), signal) {
 		}));
 	};
 	renderSort();
-	tabs.closest(".digest-controls")?.append(sort);
 	const disclosures = /* @__PURE__ */ new Map();
 	let matrixLeft = 0;
 	let providerLeft = 0;
@@ -9774,7 +9771,8 @@ function digestPage(source = createDigestSource(), signal) {
 		badgeLabel.textContent = "";
 		if (report.unavailable || !report.document) {
 			state.dispose.splice(0).forEach((dispose) => dispose());
-			panel.replaceChildren();
+			panel.replaceChildren(seatsHead);
+			if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
 			return notAvailable(note, report.unavailable ?? "Usage is not available.");
 		}
 		good = report;
@@ -9782,7 +9780,7 @@ function digestPage(source = createDigestSource(), signal) {
 		state.dispose.splice(0).forEach((dispose) => dispose());
 		const covered = coverageNotice(doc);
 		const saved = savingsCard(report);
-		panel.replaceChildren(...covered ? [covered] : [], allowanceRow(report, state), providerUsageCard(doc), tokensCard(doc, state), sharesCard(doc), trendCard(doc), exchangeCard(doc, state), ...saved ? [saved] : [], coverageCard());
+		panel.replaceChildren(...covered ? [covered] : [], allowanceRow(report, state), providerUsageCard(doc), tokensCard(doc, state, seatsHead), sharesCard(doc), trendCard(doc), exchangeCard(doc, state), ...saved ? [saved] : [], coverageCard());
 		for (const detail of panel.querySelectorAll("details[id]")) detail.open = disclosures.get(detail.id) ?? false;
 		const scroll = document.getElementById("digest-exchange-scroll");
 		if (scroll) scroll.scrollLeft = matrixLeft;
@@ -9828,7 +9826,7 @@ function digestPage(source = createDigestSource(), signal) {
 		}
 		rememberView();
 		state.dispose.splice(0).forEach((dispose) => dispose());
-		panel.replaceChildren(pageLoading());
+		panel.replaceChildren(seatsHead, pageLoading());
 		const report = await source.report(range, signal);
 		if (mine !== generation || signal?.aborted) return;
 		paint(report);
