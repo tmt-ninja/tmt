@@ -1306,7 +1306,11 @@ describe('Claude channel delivery', { concurrent: false }, () => {
           (await fixture.runCli(['ops', 'squad', 'init', 'product', '--me', 'Ben', '--json'])).code
         ).toBe(0);
         expect((await fixture.runCli(['ops', 'squad', 'add', name, '--json'])).code).toBe(0);
-        fs.appendFileSync(path.join(fixture.globalDir, 'ops.toml'), '\n[board]\nrefresh = "off"\n');
+        // Start with terminal key setup complete so the board opens on the agent rows.
+        fs.appendFileSync(
+          path.join(fixture.globalDir, 'ops.toml'),
+          '\n[board]\nrefresh = "off"\n\n[tmux]\n'
+        );
         const question = await talk(fixture, name, 'Status of the build?', [
           '--identity',
           'Ben',

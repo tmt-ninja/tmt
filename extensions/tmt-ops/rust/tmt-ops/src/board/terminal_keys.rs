@@ -709,7 +709,11 @@ pub(in crate::board) mod tests {
         height: u16,
     ) -> App {
         let mut app = crate::board::app::workspace::tests::board();
-        app.view.as_mut().unwrap().look = look;
+        let view = app.view.as_mut().unwrap();
+        view.look = look;
+        // The workspace fixture resolves squad looks from the process environment.
+        // Every captured scene uses the explicitly requested look instead.
+        view.home.as_mut().unwrap().workspace.squad_looks.clear();
         if scene == "terminal-keys-before" {
             return app;
         }

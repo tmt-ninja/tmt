@@ -1774,7 +1774,7 @@ mod tests {
             ["hotkeys"],
             "help completes command names"
         );
-        assert_eq!(complete(&words("-- help hotkeys i")), ["install"]);
+        assert_eq!(complete(&words("-- help hotkeys i")), ["install", "invoke"]);
         assert!(complete(&words("-- help --")).is_empty());
         assert!(!complete(&words("-- help ")).contains(&"help".to_owned()));
         assert_eq!(
