@@ -9,7 +9,7 @@
   color: var(--c-text);
 }
 .attachment-viewer::backdrop {
-  background: rgb(0 0 0 / 60%);
+  background: var(--tmt-ui-surface-scrim);
 }
 .attachment-viewer-header {
   display: flex;

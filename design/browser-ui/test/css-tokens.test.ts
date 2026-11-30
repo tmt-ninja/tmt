@@ -1,42 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
+import { oneSidedRounded } from '../scripts/ui-source-policy.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
-
-/**
- * Selectors that give a rounded box (radius above 0) a lone edge: a side-specific border (also an
- * override of a full `border`, which leaves unequal sides) or an inset box-shadow stripe. Rules
- * with the same selector are merged in order, so a later `.x { border-left: ... }` still meets the
- * radius an earlier `.x { ... }` set.
- */
-function oneSidedRounded(css: string): string[] {
-  const side =
-    /^border-(top|right|bottom|left|block-start|block-end|inline-start|inline-end)(-width|-style|-color)?$/;
-  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  const merged = new Map<string, Map<string, string>>();
-  for (const match of plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    for (const selector of match[1]!.split(',').map((part) => part.trim().replace(/\s+/g, ' '))) {
-      const declarations = merged.get(selector) ?? new Map<string, string>();
-      for (const declaration of match[2]!.split(';')) {
-        const at = declaration.indexOf(':');
-        if (at < 0) continue;
-        declarations.set(declaration.slice(0, at).trim(), declaration.slice(at + 1).trim());
-      }
-      merged.set(selector, declarations);
-    }
-  }
-  return [...merged].flatMap(([selector, declarations]) => {
-    const radius = declarations.get('border-radius');
-    const rounded = radius !== undefined && !/^0(px)?$/.test(radius);
-    const lone = [...declarations].some(
-      ([name, value]) =>
-        (side.test(name) && !/^(0|none)\b/.test(value)) ||
-        (name === 'box-shadow' && /\binset\b/.test(value)),
-    );
-    return rounded && lone ? [selector] : [];
-  });
-}
 
 describe('browser-ui CSS tokens', () => {
   it('defines every shared token its source CSS reads; only host tokens come from the host', () => {

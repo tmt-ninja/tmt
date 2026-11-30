@@ -1149,7 +1149,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   padding: 16px 22px 22px;
 }
 .management-dialog::backdrop {
-  background: #0008;
+  background: var(--tmt-ui-surface-scrim);
 }
 #management-title:focus {
   outline: none;
@@ -2133,8 +2133,8 @@ button.discussion-quote:focus-visible {
   position: relative;
   padding: 7px 8px;
   border: 0;
-  background: #26393f;
-  color: white;
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-text);
   font-size: 11px;
   line-height: 1;
 }
@@ -2146,7 +2146,7 @@ button.discussion-quote:focus-visible {
   right: 16px;
   width: 8px;
   height: 8px;
-  background: #26393f;
+  background: var(--tmt-ui-surface-sheet);
   content: '';
   transform: rotate(45deg);
 }
@@ -2169,6 +2169,7 @@ button.discussion-quote:focus-visible {
   margin: var(--conversation-gap) var(--conversation-inset);
   padding: 4px 12px;
   border-inline-start: 2px solid var(--tmt-ui-color-accent);
+  border-radius: 0;
   color: var(--tmt-ui-color-secondary);
   font-size: 0.75rem;
   line-height: 1.6;

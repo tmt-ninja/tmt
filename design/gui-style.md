@@ -22,13 +22,11 @@ named below; explicitly labelled design targets remain unshipped.
    stay shadow-free. A filled or framed box with no radius is a leftover unless it
    is a row of a ruled list, a bar, a divider or an action inside a clipping
    capsule; the Colab app's tests pin the radius of the boxes a sweep rounded.
-   **No one-sided border on a rounded box.** A rounded element (radius above 0)
-   never takes `border-top`, `-right`, `-bottom` or `-left` alone: the lone edge
-   curls at the corner into a hook. Use a border on all four sides, a fill or
-   tint, or a separate straight indicator (an underline bar, a rail marker) with
-   radius 0 that sits outside the rounded box instead of being its border. A row
-   that needs a divider rule stays square. The leaf's CSS test fails a rule that
-   sets a radius and a single-side border together.
+   **Keep accent stripes square.** A box with a one-sided accent border or an inset
+   shadow stripe has radius 0. A rounded box uses a full border or none. A separate
+   straight indicator can sit beside a rounded box. Top and bottom rules may
+   separate rows. Product CSS reads shared radius and colour roles. Data colours
+   and fixed authored-canvas paint retain their own meanings.
 2. **Edge to edge.** The page fills the window. There is exactly one window
    scrollbar; no region under the header scrolls on its own, except an overlay's
    body.

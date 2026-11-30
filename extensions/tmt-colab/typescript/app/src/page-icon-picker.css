@@ -8,7 +8,7 @@
   height: 64px;
   padding: 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-hover);
   color: inherit;
   font: 36px / 1 var(--tmt-ui-font-body);
@@ -108,7 +108,7 @@ button.page-icon-tile:focus-visible,
   .page-icon-tile {
     width: 48px;
     height: 48px;
-    border-radius: 10px;
+    border-radius: var(--tmt-ui-radius-field);
     font-size: 28px;
   }
   .page-title-row[data-icon] > h1 {

@@ -242,7 +242,7 @@
   top: -5px;
   width: 3px;
   height: 14px;
-  border-radius: 2px;
+  border-radius: 0;
   background: var(--tmt-ui-color-text);
   content: '';
 }
@@ -324,7 +324,7 @@
   inset-block: 7px;
   inset-inline-start: 2px;
   width: 3px;
-  border-radius: 2px;
+  border-radius: 0;
   background: var(--tmt-ui-color-text);
   content: '';
 }

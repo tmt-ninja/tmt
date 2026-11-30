@@ -400,7 +400,7 @@ button.colab-work-number:focus-visible {
   place-items: center;
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: var(--tmt-ui-radius-badge);
   background: color-mix(in srgb, var(--project-ink) 16%, transparent);
   color: var(--project-ink);
   font: 700 10px / 1 var(--tmt-ui-font-body);
