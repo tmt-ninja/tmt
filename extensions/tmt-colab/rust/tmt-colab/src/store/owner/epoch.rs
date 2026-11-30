@@ -218,6 +218,7 @@ impl OwnerTransaction<'_> {
             "DELETE FROM link_publications WHERE page=?",
             "DELETE FROM cloud_page_rows WHERE page=?",
             "DELETE FROM edit_decisions WHERE page=?",
+            "DELETE FROM diagram_draws WHERE page=?",
             "DELETE FROM receipts WHERE page=?",
             "DELETE FROM checkpoints WHERE page=?",
             "DELETE FROM streams WHERE page=?",

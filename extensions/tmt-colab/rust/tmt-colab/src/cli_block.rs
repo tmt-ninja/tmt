@@ -588,6 +588,7 @@ fn preview(block: &Value) -> String {
 struct Opened {
     page_id: String,
     read: page::BlocksPage,
+    diagrams: std::collections::BTreeMap<String, Value>,
 }
 fn read(root: &Path, page_arg: &str) -> Result<Opened> {
     let layout = Layout::existing(root)?.ok_or(Fault::Missing)?;
@@ -597,7 +598,12 @@ fn read(root: &Path, page_arg: &str) -> Result<Opened> {
     let page_id = resolve_page(&store, &key, page_arg)?;
     let mut decoder = Decoder::new(std::env::current_exe()?)?;
     let read = page::read_blocks(&store, &key, &page_id, &mut decoder)?;
-    Ok(Opened { page_id, read })
+    let diagrams = page::diagram_draws::statuses(&store, &key, &read)?;
+    Ok(Opened {
+        page_id,
+        read,
+        diagrams,
+    })
 }
 
 fn show_block(id: &str, block: &Value, depth: usize) -> Value {
@@ -616,7 +622,13 @@ fn list(root: &Path, args: &ArgMatches) -> Result<()> {
     if json_output {
         let blocks: Vec<Value> = rows
             .iter()
-            .map(|(depth, id)| show_block(id, &opened.read.blocks[id], *depth))
+            .map(|(depth, id)| {
+                let mut block = show_block(id, &opened.read.blocks[id], *depth);
+                if let Some(status) = opened.diagrams.get(id) {
+                    block["diagramStatus"] = status.clone();
+                }
+                block
+            })
             .collect();
         let value = json!({"pageId": opened.page_id, "title": opened.read.title,
             "revision": opened.read.revision, "blocks": blocks});
@@ -632,7 +644,7 @@ fn list(root: &Path, args: &ArgMatches) -> Result<()> {
         let block = &opened.read.blocks[&id];
         writeln!(
             output,
-            "{}{}  {}{}  {}",
+            "{}{}  {}{}  {}{}",
             "  ".repeat(depth),
             id,
             block["type"].as_str().unwrap_or_default(),
@@ -641,7 +653,10 @@ fn list(root: &Path, args: &ArgMatches) -> Result<()> {
             } else {
                 ""
             },
-            preview(block)
+            preview(block),
+            opened.diagrams.get(&id).map_or_else(String::new, |status| {
+                format!("  ({})", page::diagram_draws::status_label(status))
+            })
         )?;
     }
     Ok(())

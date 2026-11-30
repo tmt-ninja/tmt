@@ -57,6 +57,8 @@ pub fn http_body_bytes(path: &str) -> usize {
         crate::publication::LOCAL_WRITE_BYTES
     } else if path == crate::registration::WORK_NUMBERS_PATH {
         192 * 1024
+    } else if path == crate::registration::DIAGRAM_DRAWS_PATH {
+        crate::page::diagram_draws::REPORT_BYTES
     } else if path == crate::management::LOCAL_PATH {
         LOCAL_MANAGEMENT_BODY_BYTES
     } else {

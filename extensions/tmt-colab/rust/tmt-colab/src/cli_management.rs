@@ -1449,6 +1449,18 @@ fn run_once(
                 page["sectionProgress"] = json!(progress);
             }
         }
+        let mut diagrams = std::collections::BTreeMap::new();
+        if page["archived"] != true {
+            use tmt_colab::{
+                decoder::Decoder,
+                page::{diagram_draws, read_blocks},
+            };
+            let mut decoder = Decoder::new(std::env::current_exe()?)?;
+            if let Ok(blocks) = read_blocks(&store, &key, &id, &mut decoder) {
+                diagrams = diagram_draws::statuses(&store, &key, &blocks)?;
+                page["diagramStatuses"] = json!(&diagrams);
+            }
+        }
         attach_computed_status(&mut page, &store, &key, None);
         if catalog["membershipHead"] != inspection::catalog(&store, &key)?["membershipHead"] {
             return Err(management_error("STALE_HEAD"));
@@ -1461,7 +1473,17 @@ fn run_once(
             reach.annotate(&mut detail, &path);
             return output(&detail, true);
         }
-        return output_with(&detail, false, &page_rows(&reach, &path));
+        let mut rows = page_rows(&reach, &path);
+        rows.extend(diagrams.iter().map(|(block, status)| {
+            (
+                "Diagram",
+                format!(
+                    "{block}  {}",
+                    tmt_colab::page::diagram_draws::status_label(status)
+                ),
+            )
+        }));
+        return output_with(&detail, false, &rows);
     }
     let Some((mut operation, mut payload, confirmation)) =
         selection(command, args, &page, &detail)?

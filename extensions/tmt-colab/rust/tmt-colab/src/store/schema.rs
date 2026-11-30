@@ -243,6 +243,12 @@ const MIGRATIONS: &[&str] = &[
         digest BLOB NOT NULL CHECK(length(digest)=32), outcome BLOB NOT NULL) WITHOUT ROWID;
     CREATE INDEX recovery_operations_age ON recovery_operations(at_ms,id);
     "#,
+    // Schema 31: the latest browser draw of a diagram, owner-local and bound to its exact source.
+    r#"
+    CREATE TABLE diagram_draws(page TEXT NOT NULL, block TEXT NOT NULL, epoch TEXT NOT NULL,
+        digest BLOB NOT NULL CHECK(length(digest)=32), outcome BLOB NOT NULL,
+        PRIMARY KEY(page,block), FOREIGN KEY(page) REFERENCES pages(page)) WITHOUT ROWID;
+    "#,
 ];
 /// Whether schema step `version` creates `table`.
 #[cfg(test)]

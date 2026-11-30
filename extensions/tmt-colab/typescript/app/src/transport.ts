@@ -174,6 +174,8 @@ export interface PageBinding {
   blocks?(ops: readonly BlockOp[], attachments?: attachment.DocumentChange): Promise<BlocksOutcome>;
   /** Metadata writes belong only to the authenticated owner device, independently of Work. */
   canMetadata?(): boolean;
+  /** Best-effort readout of a diagram actually rendered on the owner page. */
+  readonly observeDiagram?: import('./diagram-source.js').ObserveDiagram;
   /** Invalidate optional owner progress after an already-observed child state changes. */
   refreshProgress?(): void;
   changeTitleMatch?(url: string, ignore: boolean): Promise<void>;

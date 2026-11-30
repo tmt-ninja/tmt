@@ -4072,6 +4072,11 @@ function OpenPage({
                     pageViewSource={pageViewSource}
                     mountMockup={mountMockup}
                     fillMockupPreview={!!mountedShell && mountedBlockPage && !compactBar}
+                    onDiagramDraw={
+                      mountedBlockPage && !liveError && !archived
+                        ? snapshot.binding?.observeDiagram
+                        : undefined
+                    }
                     imageSource={blockImageSource}
                     onDownloadFile={(id) => attachmentDownload.request(id)}
                     questionPage={{

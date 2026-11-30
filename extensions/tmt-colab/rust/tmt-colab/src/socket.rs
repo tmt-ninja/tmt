@@ -951,6 +951,48 @@ fn serve(
     }
     if request.method == "POST"
         && !request.upgrade
+        && request.path == registration::DIAGRAM_DRAWS_PATH
+    {
+        use registration::Code;
+        let result = (|| {
+            let service = registration.ok_or(Code::Unavailable)?;
+            let device = service
+                .lock()
+                .map_err(|_| Code::Unavailable)?
+                .diagram_report_device(request.context.as_deref())?;
+            let report = crate::page::diagram_draws::Report::parse(&request.body)
+                .map_err(|_| Code::Invalid)?;
+            let stop = sync
+                .ok_or(Code::Unavailable)?
+                .owner_page_token(&device, &report.page_id)
+                .ok_or(Code::Denied)?;
+            let key =
+                crate::keyring::Keyring::read(&browser.layout).map_err(|_| Code::Unavailable)?;
+            let store = Store::read(&browser.layout).map_err(|_| Code::Unavailable)?;
+            let exe = std::env::current_exe().map_err(|_| Code::Unavailable)?;
+            let mut decoder = crate::decoder::Decoder::new(exe).map_err(|_| Code::Unavailable)?;
+            let page = crate::page::read_blocks(&store, &key, &report.page_id, &mut decoder)
+                .map_err(|_| Code::Conflict)?;
+            store.close().map_err(|_| Code::Unavailable)?;
+            service
+                .lock()
+                .map_err(|_| Code::Unavailable)?
+                .record_diagram_report(request.context.as_deref(), &stop, &page, &report)
+        })();
+        let (status, body) = match result {
+            Ok(accepted) => (200, serde_json::json!({ "accepted": accepted })),
+            Err(code) => (code.status(), serde_json::json!({ "code": code.text() })),
+        };
+        let _ = response_as(
+            &mut socket,
+            status,
+            body.to_string().as_bytes(),
+            "application/json",
+        );
+        return;
+    }
+    if request.method == "POST"
+        && !request.upgrade
         && request.path == registration::WORK_NUMBERS_PATH
     {
         let result = registration
@@ -2476,6 +2518,7 @@ fn acquire(socket: &mut UnixStream) -> std::result::Result<Request, u16> {
             | "/api/pages"
             | registration::ipc::PAGE_LIST_PATH
             | registration::WORK_NUMBERS_PATH
+            | registration::DIAGRAM_DRAWS_PATH
             | registration::WORK_FACTS_PATH
             | registration::WORK_ACTIVITY_PATH
             | TEMPLATES

@@ -72,6 +72,7 @@ struct Context {
     grant_revision: u64,
 }
 pub(crate) const WORK_NUMBERS_PATH: &str = "/api/work-numbers";
+pub(crate) const DIAGRAM_DRAWS_PATH: &str = "/api/diagram-draws";
 /// What the describing Remote admits (`tmt-describe-features`); an older Remote names none and
 /// gets the primary-only answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1048,6 +1049,37 @@ impl Registration {
         Ok(token)
     }
     /// Owner-local labels for only the named blocks; never allocates on a read.
+    pub(crate) fn diagram_report_device(
+        &mut self,
+        context: Option<&str>,
+    ) -> std::result::Result<String, Code> {
+        let device = Context::parse(context)?;
+        if device.kind != "browser" {
+            return Err(Code::Denied);
+        }
+        self.active_device(context, now_ms()?)?;
+        Ok(device.device_id)
+    }
+
+    pub(crate) fn record_diagram_report(
+        &mut self,
+        context: Option<&str>,
+        stop: &std::sync::atomic::AtomicBool,
+        page: &crate::page::BlocksPage,
+        report: &crate::page::diagram_draws::Report,
+    ) -> std::result::Result<usize, Code> {
+        self.diagram_report_device(context)?;
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(Code::Denied);
+        }
+        crate::page::diagram_draws::record(&mut self.store, &self.keyring, page, report).map_err(
+            |error| match error.downcast_ref::<crate::page::Fault>() {
+                Some(crate::page::Fault::StaleBase) => Code::Conflict,
+                _ => Code::Unavailable,
+            },
+        )
+    }
+
     pub fn work_numbers(
         &self,
         context: Option<&str>,
@@ -2690,6 +2722,88 @@ mod describe_tests {
             DescribeFeatures::parse(Some("homepage")),
             DescribeFeatures::default()
         );
+    }
+
+    #[test]
+    fn diagram_draw_status_is_local_and_fenced_to_the_current_source() {
+        use crate::page::{self, BlocksPage, diagram_draws};
+        use serde_json::json;
+
+        let root = std::env::temp_dir().join(page::fresh_id().unwrap());
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                std::fs::remove_dir_all(&self.0).unwrap();
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        let layout = crate::keyring::Layout::open(&root).unwrap();
+        let key = Keyring::open(&layout).unwrap();
+        let store = Store::open(&layout).unwrap();
+        let page_id = "10000000-0000-4000-8000-000000000001";
+        let block_id = "10000000-0000-4000-8000-000000000002";
+        store.create_page(page_id).unwrap();
+        let mut service = Registration::new(store, key, "/unused-decoder".into()).unwrap();
+        service.genesis().unwrap();
+        let key = &service.keyring;
+        let store = &mut service.store;
+        store
+            .device_transaction(&key.space_id, &key.owner_public(), |tx| {
+                tx.put_epoch_secret(page_id, 1, &[1; 32])?;
+                Ok(Vec::new())
+            })
+            .unwrap();
+        let revision = page::revision(store, key, page_id).unwrap();
+        let source = "flowchart LR\n  A[";
+        let mut view = BlocksPage {
+            page_id: page_id.into(),
+            title: "Local diagram".into(),
+            revision: revision.clone(),
+            epoch: "1".into(),
+            blocks: json!({block_id: {"type":"diagram","text":{"s":source}}}),
+        };
+        let hash: String = crypto::digest(source.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let payload = json!({"pageId": page_id, "observations":[
+            {"blockId":block_id,"sourceSha256":hash,
+             "draw":{"status":"failed","reason":"Unexpected end","line":2}}
+        ]});
+        let report = diagram_draws::Report::parse(&serde_json::to_vec(&payload).unwrap()).unwrap();
+        assert_eq!(
+            diagram_draws::statuses(store, key, &view).unwrap()[block_id]["status"],
+            "not-checked"
+        );
+        view.revision = "an obsolete revision".into();
+        let refusal = diagram_draws::record(store, key, &view, &report).unwrap_err();
+        assert_eq!(
+            refusal.downcast_ref::<page::Fault>(),
+            Some(&page::Fault::StaleBase)
+        );
+        view.revision = revision;
+        assert_eq!(
+            diagram_draws::record(store, key, &view, &report).unwrap(),
+            1
+        );
+        assert_eq!(
+            diagram_draws::record(store, key, &view, &report).unwrap(),
+            1
+        );
+        assert_eq!(
+            diagram_draws::statuses(store, key, &view).unwrap()[block_id],
+            json!({"status":"failed","reason":"Unexpected end","line":2})
+        );
+        view.blocks[block_id]["text"]["s"] = json!("flowchart LR\n  A[Fixed]");
+        assert_eq!(
+            diagram_draws::record(store, key, &view, &report).unwrap(),
+            0
+        );
+        assert_eq!(
+            diagram_draws::statuses(store, key, &view).unwrap()[block_id]["status"],
+            "not-checked"
+        );
+        service.close().unwrap();
     }
 
     #[test]

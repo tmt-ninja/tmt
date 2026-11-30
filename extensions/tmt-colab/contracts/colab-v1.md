@@ -3338,6 +3338,17 @@ before writing. `page check` reports the same reason codes for exported diagram 
 These findings mean “Not drawable by Colab”; actual Mermaid syntax is checked only when a browser
 draws the source. Existing content and live browser drafts remain editable.
 
+The mounted owner browser can report a real Mermaid draw as `drawn` or `failed`. The owner
+accepts bounded reports only from an admitted browser with that page open. Each observation
+names a live diagram block and the SHA-256 of its exact UTF-8 source. The native owner compares
+the digest and fences the observation by the current page revision. Source and content writes
+are outside this endpoint. Results stay owner-local, disappear from reads when the diagram is
+removed or its source changes, and are never synchronized or exported.
+`block ls --json` gives each live diagram a `diagramStatus`; `show --json` gives a structured
+page a `page.diagramStatuses` map keyed by block ID. A value is `{status:"not-checked"}`,
+`{status:"drawn"}`, or `{status:"failed",reason,line?}`. “Not checked yet” means no owner
+browser result for that source. It makes no claim about validity.
+
 The design system draws every diagram alike. Anything else shows why, or Mermaid's line and message,
 above the numbered source, and is never a blank. The browser draws a diagram with Mermaid 11.17.2,
 loaded as one lazy chunk with all five kinds only when a page shows a diagram, in strict mode with SVG

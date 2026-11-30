@@ -2,6 +2,7 @@
 pub mod blocks;
 pub mod compact;
 pub mod compact_ipc;
+pub mod diagram_draws;
 pub mod ipc;
 pub mod lines;
 pub mod metadata;
@@ -785,6 +786,7 @@ pub struct BlocksPage {
     pub page_id: String,
     pub title: String,
     pub revision: String,
+    pub epoch: String,
     pub blocks: serde_json::Value,
 }
 pub fn read_blocks(
@@ -803,6 +805,7 @@ pub fn read_blocks(
         page_id: page.into(),
         title: view.title,
         revision: token(&key.space_id, page, &s.authority.head, s.epoch, &s.cuts)?,
+        epoch: s.epoch.to_string(),
         blocks,
     })
 }

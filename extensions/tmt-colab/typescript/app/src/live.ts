@@ -63,6 +63,7 @@ import {
   type SubpageBatchResult,
 } from './save.js';
 import type { BlockOp } from './block-model.js';
+import type { DiagramObservation, ObserveDiagram } from './diagram-source.js';
 import { hunksOf } from './save-hunks.js';
 import { prepareExport, hex, type ExportBundle } from './export.js';
 import { gatherAttachments } from './export-attachments.js';
@@ -133,6 +134,14 @@ export class Live implements PageBinding {
   readonly files: DocumentFiles;
   readonly blockDrafts?: BlockDraftStore;
   #progressReads: ProgressReads;
+  #diagramPending = new Map<
+    string,
+    { blockId: string; sourceSha256: string; draw: DiagramObservation }
+  >();
+  #diagramObserved = new Map<string, string>();
+  #diagramTimer?: ReturnType<typeof setTimeout>;
+  #diagramSending = false;
+  #diagramAbort = new AbortController();
   #answerRefs = '';
   #answerBindings?: [string, string, string | null, string | null][];
   #progressKey?: string;
@@ -1487,6 +1496,60 @@ export class Live implements PageBinding {
   refreshProgress(): void {
     void this.#progressReads.refresh();
   }
+  #diagramSource(blockId: string): string | undefined {
+    const current = this.#admitted.blocks?.[blockId];
+    return current?.type === 'diagram' && !current.deleted ? current.text?.s : undefined;
+  }
+  readonly observeDiagram: ObserveDiagram = (blockId, source, draw) => {
+    if (!this.canWork() || this.#diagramSource(blockId) !== source) return;
+    void digest(bytesOf(source))
+      .then((hash) => {
+        if (!this.canWork() || this.#diagramSource(blockId) !== source) return;
+        const sourceSha256 = hex(hash);
+        const fingerprint = JSON.stringify([sourceSha256, draw]);
+        if (this.#diagramObserved.get(blockId) === fingerprint) return;
+        this.#diagramPending.set(blockId, { blockId, sourceSha256, draw });
+        this.#queueDiagramBatch();
+      })
+      .catch(() => {});
+  };
+  #queueDiagramBatch() {
+    if (this.#diagramSending || this.#diagramTimer !== undefined || !this.#diagramPending.size)
+      return;
+    this.#diagramTimer = setTimeout(() => {
+      this.#diagramTimer = undefined;
+      void this.#sendDiagramBatch();
+    }, 80);
+  }
+  async #sendDiagramBatch() {
+    if (!this.canWork()) {
+      this.#diagramPending.clear();
+      return;
+    }
+    const observations = [...this.#diagramPending.values()].slice(0, 32);
+    for (const { blockId } of observations) this.#diagramPending.delete(blockId);
+    this.#diagramSending = true;
+    try {
+      const response = await fetch(new URL('api/diagram-draws', this.mount), {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json' },
+        signal: AbortSignal.any([this.#diagramAbort.signal, AbortSignal.timeout(10_000)]),
+        body: JSON.stringify({ pageId: this.page.pageId, observations }),
+      });
+      if (!response.ok) return;
+      for (const { blockId, sourceSha256, draw } of observations)
+        this.#diagramObserved.set(blockId, JSON.stringify([sourceSha256, draw]));
+      for (const blockId of this.#diagramObserved.keys())
+        if (this.#diagramSource(blockId) === undefined) this.#diagramObserved.delete(blockId);
+    } catch {
+      // Draw reports are diagnostic only and never delay drawing or editing.
+    } finally {
+      this.#diagramSending = false;
+      if (!this.#closed) this.#queueDiagramBatch();
+    }
+  }
   canMetadata(): boolean {
     return this.canWork();
   }
@@ -1769,6 +1832,10 @@ export class Live implements PageBinding {
     clearTimeout(this.#workFactsTimer);
     this.#cancelTodoRetries();
     this.#progressReads.close();
+    clearTimeout(this.#diagramTimer);
+    this.#diagramAbort.abort();
+    this.#diagramPending.clear();
+    this.#diagramObserved.clear();
     this.#opening = null;
     this.#observation?.abort();
     if (typeof document !== 'undefined') removeVisibilityListener(this.#visibility);
