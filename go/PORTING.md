@@ -1563,8 +1563,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   map to the paired fixture in `TestDriverInventoryUsesOnlyRecordedApproval`,
   including invalid stored argv, nested callers, and the omitted ambiguous
   versus null unnamed caller. First-party renewal remains part of CLI-42.
-- [ ] `CLI-45` Match native `learn` quick start, guide bytes and reference topics once go-4 lands the assets.
-  Handoff. Embedded guide bytes are synced. Compare native quick-start selection and emitted references with the installed inventory before closing.
+- [x] `CLI-45` Native `learn` quick start, guide bytes and reference topics.
+  The quick start uses the ordered native driver inventory from
+  `drivers.NativeExecutables`. The standalone Go flavor uses its own binary
+  spelling and preview banner. `TestLearnMatchesNativeBundledGuidance` pins
+  nativecompat quick-start bytes, both guide entries, topic order, all seven
+  reference bodies and absent state on private roots. It maps to native
+  `guidance_command.rs` and `learn_references.rs`.
 - [ ] `CLI-46` Complete `storage` with native maintenance guidance after retained-cleanup approval.
   Handoff. Read-only footprint is wired. Match the native page report and explicit compaction command with recovery consent.
 - [ ] `CLI-47` The ordinary hidden `__pty-serve` member worker accepts the

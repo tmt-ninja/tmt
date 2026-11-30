@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
@@ -52,15 +53,12 @@ func learnUsage(inv invocation) string {
 func writeLearn(w io.Writer, inv invocation) error {
 	skill := inv.options["skill"]
 	if skill == "" {
-		topics, err := skills.Topics("tmt")
-		if err != nil {
-			return err
+		runtime := "Native alpha: standalone runtime, no Node.js or daemon required."
+		if !flavor.NativeCompatible {
+			runtime = "The Go preview is a standalone runtime and requires no Node.js or daemon."
 		}
-		tail := "Use " + flavor.Binary + " help for options.\n"
-		if len(topics) > 0 {
-			tail = "Use " + flavor.Binary + " learn --skill tmt --topics for references.\n" + tail
-		}
-		_, err = io.WriteString(w, learnQuickStart+tail)
+		names := drivers.NativeExecutables()
+		_, err := fmt.Fprintf(w, learnQuickStart, runtime, strings.Join(names[:], ", "))
 		return err
 	}
 	if inv.has("topics") {
@@ -85,13 +83,17 @@ func writeLearn(w io.Writer, inv invocation) error {
 	return err
 }
 
-// NOT PORTED (CLI-45): Native quick start and bundled reference parity.
 const learnQuickStart = `TMT — collaborate with terminal agents through durable exchanges.
 
-The Go preview is a standalone runtime and requires no Node.js or daemon.
+%s
+
+Start with ` + flavor.Binary + ` install, then reload your agent's skills.
+Providers: %s. Use install all or install --dir <skills-root>.
+Installation is non-interactive and does not install agent applications.
 
   ` + flavor.Binary + ` name alice             Bind this pane temporarily; add -s to save it.
-  ` + flavor.Binary + ` add %14 reviewer       Bind another pane by stable ID.
+  ` + flavor.Binary + ` add %%14 reviewer       Bind another pane by stable ID.
+  ` + flavor.Binary + ` marked reviewer        Bind the pane explicitly marked in tmux.
   ` + flavor.Binary + ` ls                     Show lifetime and verified presence.
   ` + flavor.Binary + ` talk reviewer 'Review this patch' --timeout 300 --json
   ` + flavor.Binary + ` talk reviewer 'Run the tests' --detach --json
@@ -99,13 +101,17 @@ The Go preview is a standalone runtime and requires no Node.js or daemon.
   ` + flavor.Binary + ` x ackall --identity coordinator
   ` + flavor.Binary + ` config show --json
 
-Talk waits for ` + flavor.Binary + ` reply. Use exactly the supplied request ID and receipt
-with reply --message, --file or --stdin. Timeout ends only the observer.
-Preserve the request ID and retrieve its result before considering another send.
+Talk waits for ` + flavor.Binary + ` reply, not terminal output. Use exactly the supplied
+request ID and receipt with reply --message, --file or --stdin. Submit the
+complete result before showing a brief truthful user summary. Timeout ends
+only the observer; preserve the request ID and do not automatically resend.
 
 Outside tmux, use an existing --identity for attributed talk or x.
 Create saved identities with ` + flavor.Binary + ` identity create <name>. Talk to an
-identity with no pane queues for its inbox. Reads never ack.
+identity with no pane queues for its inbox; x listen is one bounded incoming
+wait. Reads never ack.
 
-Read ` + flavor.Binary + ` learn --skill for safety and usage guidance.
+Read ` + flavor.Binary + ` learn --skill for current safety and usage guidance, and
+` + flavor.Binary + ` learn --skill tmt --topics for its references. Use ` + flavor.Binary + ` help for options.
+Managed native installations use ` + flavor.Binary + ` upgrade; package-manager installations use their original manager.
 `

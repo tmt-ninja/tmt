@@ -57,3 +57,46 @@ func TestLearnReadsBundledGuidanceWithoutState(t *testing.T) {
 		t.Fatalf("learn touched the data root: %v", err)
 	}
 }
+
+func TestLearnMatchesNativeBundledGuidance(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		t.Skip("requires nativecompat and TMT_GO_PARITY_NATIVE")
+	}
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	compare := func(t *testing.T, args ...string) {
+		t.Helper()
+		args = append([]string{"learn"}, args...)
+		got := runSetupFixtureCommand(t, world, env, "", 0, args...)
+		want := runSetupFixtureCommand(t, world, env, native, 0, args...)
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%q differs from native (%d Go bytes, %d native bytes)", args, len(got), len(want))
+		}
+	}
+	t.Run("quick start", func(t *testing.T) { compare(t) })
+	t.Run("default skill", func(t *testing.T) { compare(t, "--skill") })
+	for _, skill := range skills.Names() {
+		t.Run(skill, func(t *testing.T) {
+			compare(t, "--skill", skill)
+			topics, err := skills.Topics(skill)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(topics) > 0 {
+				compare(t, "--skill", skill, "--topics")
+			}
+			for _, topic := range topics {
+				t.Run(topic, func(t *testing.T) { compare(t, "--skill", skill, topic) })
+			}
+		})
+	}
+	for _, key := range []string{"TMT_HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
+		if _, err := os.Stat(env[key]); !os.IsNotExist(err) {
+			t.Fatalf("learn provisioned %s: %v", key, err)
+		}
+	}
+}
