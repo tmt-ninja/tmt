@@ -34,7 +34,7 @@ func (app application) runLocalExtensionInstall(ctx context.Context, inv invocat
 	if !inv.has("archive") || !inv.has("manifest") {
 		return fail("USAGE_ERROR", "Archive and manifest must be supplied together.", 1)
 	}
-	channel := release.NativeAlpha
+	var channel release.NativeChannel
 	if inv.has("channel") {
 		channel = release.NativeChannel(strings.ToLower(inv.options["channel"]))
 		if channel != release.NativeAlpha && channel != release.NativeStable {
@@ -64,7 +64,7 @@ func (app application) runLocalExtensionInstall(ctx context.Context, inv invocat
 			return fail("EXTENSION_INSTALL_FAILED", err.Error(), 1)
 		}
 	}
-	result, err := install.InstallFreshLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], channel, Version)
+	result, err := install.InstallLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], channel, Version)
 	if err != nil {
 		var required *install.LocalExtensionCLIRequired
 		if errors.As(err, &required) {
@@ -83,8 +83,8 @@ func (app application) runLocalExtensionInstall(ctx context.Context, inv invocat
 		}
 		return fail(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", status)
 	}
-	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version, skills: result.Skills}
-	if _, present := invoke.LookupEnv("TMUX"); name == "ops" && present {
+	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version, skills: result.Skills, changed: result.Changed}
+	if _, present := invoke.LookupEnv("TMUX"); result.Changed && name == "ops" && present {
 		report.offer = "On tmux, Ops can add prefix keys: S opens the board, B opens it beside your pane, G goes back to it after a jump. See what would be written: " + flavor.Binary + " ops hotkeys install --print"
 	}
 	if len(result.Skills) != 0 {
@@ -94,6 +94,7 @@ func (app application) runLocalExtensionInstall(ctx context.Context, inv invocat
 }
 
 type localExtensionInstallReport struct {
+	changed                                   bool
 	product, executable, version, offer, hint string
 	skills                                    []string
 }
@@ -105,12 +106,16 @@ func (r localExtensionInstallReport) JSON() any {
 	if r.hint != "" {
 		skills["hint"] = r.hint
 	}
-	return map[string]any{"extension": r.product, "installed": true, "changed": true, "version": r.version,
+	return map[string]any{"extension": r.product, "installed": true, "changed": r.changed, "version": r.version,
 		"executable": r.executable, "skills": skills}
 }
 func (r localExtensionInstallReport) Human(w io.Writer) error {
-	text := fmt.Sprintf("Installed %s %s at %s.", r.product, r.version, r.executable)
-	if err := clistyle.WriteSuccess(w, outputTerminal(w), text); err != nil {
+	if r.changed {
+		text := fmt.Sprintf("Installed %s %s at %s.", r.product, r.version, r.executable)
+		if err := clistyle.WriteSuccess(w, outputTerminal(w), text); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintf(w, "%s %s is already installed.\n", r.product, r.version); err != nil {
 		return err
 	}
 	for _, line := range []string{r.offer, r.hint} {

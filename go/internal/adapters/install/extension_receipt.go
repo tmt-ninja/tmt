@@ -43,11 +43,14 @@ type extensionReceiptDamage struct {
 func (d *extensionReceiptDamage) Error() string { return d.detail }
 
 type installedExtensionReceipt struct {
-	versionText string
-	channel     string
-	pinned      *string
-	version     extensionVersion
-	declaration extensionDeclaration
+	versionText                        string
+	channel                            string
+	pinned                             *string
+	version                            extensionVersion
+	declaration                        extensionDeclaration
+	archiveName, archiveSHA256, target string
+	fileDigests                        map[string]string
+	fingerprint                        [sha256.Size]byte
 }
 
 // ExtensionInstallation is the read-only local part of native setup.rs::Entry.
@@ -235,6 +238,11 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 		return result, extensionDamage(errExtensionRequirementChanged, receipt.fields["source"])
 	}
 	receipt.installation.declaration = declaration
+	receipt.installation.archiveName = extensionReceiptText(receipt.fields["archive"])
+	receipt.installation.archiveSHA256 = extensionReceiptText(receipt.fields["archive_sha256"])
+	receipt.installation.target = extensionReceiptText(receipt.fields["target"])
+	receipt.installation.fileDigests = digests
+	receipt.installation.fingerprint = sha256.Sum256(body)
 	return receipt.installation, nil
 }
 

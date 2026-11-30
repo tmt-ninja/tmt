@@ -99,6 +99,12 @@ func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T
 		report.Version != version || report.Executable != filepath.Join(expected, "bin", "tmt-ops") || !report.Installed || !report.Changed {
 		t.Fatalf("install report = %s (%v)", &stdout, err)
 	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.run(t.Context(), append(args, "--yes"), &stdout, &stderr); code != 0 || stderr.Len() != 0 ||
+		json.Unmarshal(stdout.Bytes(), &report) != nil || report.Changed || report.Version != version {
+		t.Fatalf("replay should inherit stable and report unchanged: %d %s %s", code, &stdout, &stderr)
+	}
 	if _, err := os.Lstat(environment["TMT_HOME"]); !os.IsNotExist(err) {
 		t.Fatalf("extension install opened Core storage (%v)", err)
 	}

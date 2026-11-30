@@ -149,7 +149,7 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 			}
 			goPrefix := filepath.Join(world, "go-prefix")
 			if !flavor.Trial {
-				result, installErr := InstallFreshLocalExtension(t.Context(), product, goPrefix, archive, manifest, release.NativeAlpha, "1.2.3")
+				result, installErr := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, release.NativeAlpha, "1.2.3")
 				if tc.detail != "" {
 					if installErr == nil || installErr.Error() != tc.detail {
 						t.Fatalf("installation error = %v, want %q", installErr, tc.detail)
@@ -162,8 +162,10 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 						t.Fatalf("Go installation = %+v (%v)", result, installErr)
 					}
 					checkFreshExtensionRefusals(t, world, product, binary, archive, manifest)
-					if _, err := InstallFreshLocalExtension(t.Context(), product, goPrefix, archive, manifest, release.NativeAlpha, "1.2.3"); err == nil {
-						t.Fatal("fresh install replaced an existing release")
+					before := snapshotExtensionPrefix(t, goPrefix)
+					replayed, err := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, "", "1.2.3")
+					if err != nil || replayed.Changed || replayed.Version != version || !reflect.DeepEqual(before, snapshotExtensionPrefix(t, goPrefix)) {
+						t.Fatalf("exact replay changed the installation: %+v (%v)", replayed, err)
 					}
 				}
 			}
@@ -223,8 +225,8 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 							t.Fatalf("native could not inspect Go installation: %s %s (%v)", listing.Stdout, listing.Stderr, err)
 						}
 					}
-					t.Run("native same-release replay", func(t *testing.T) {
-						checkNativeLocalExtensionReplay(t, nativeInstall, prefix, binary, archive, manifest)
+					t.Run("same-release replay", func(t *testing.T) {
+						checkPairedLocalExtensionReplay(t, nativeInstall, prefix, goPrefix, product, binary, archive, manifest)
 					})
 				} else {
 					if result.ExitCode != 1 || !bytes.Contains(result.Stdout, []byte(tc.detail)) {
@@ -234,6 +236,10 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 						t.Fatalf("rejected native archive published a command (%v)", err)
 					}
 				}
+			} else if tc.detail == "" && !flavor.Trial {
+				t.Run("same-release replay", func(t *testing.T) {
+					checkPairedLocalExtensionReplay(t, ports.ProcessSpec{Dir: world}, "", goPrefix, product, binary, archive, manifest)
+				})
 			}
 		})
 	}
@@ -302,7 +308,7 @@ func privateExtensionReceipt(t *testing.T, prefix, binary string) map[string]any
 func checkFreshExtensionRefusals(t *testing.T, world, product, binary, archive, manifest string) {
 	t.Helper()
 	install := func(prefix, running string) error {
-		_, err := InstallFreshLocalExtension(t.Context(), product, prefix, archive, manifest, release.NativeAlpha, running)
+		_, err := InstallLocalExtension(t.Context(), product, prefix, archive, manifest, release.NativeAlpha, running)
 		return err
 	}
 	incompatible := filepath.Join(world, "incompatible")
@@ -359,9 +365,8 @@ func checkFreshExtensionRefusals(t *testing.T, world, product, binary, archive, 
 	}
 }
 
-func checkNativeLocalExtensionReplay(t *testing.T, spec ports.ProcessSpec, prefix, binary, archive, manifest string) {
+func seedExtensionReplayReceipt(t *testing.T, prefix, binary string) string {
 	t.Helper()
-	command := filepath.Join(prefix, "bin", binary)
 	receipt := filepath.Join(prefix, "lib", binary, "current", nativeReceiptName)
 	body, err := os.ReadFile(receipt)
 	if err != nil {
@@ -382,28 +387,20 @@ func checkNativeLocalExtensionReplay(t *testing.T, spec ports.ProcessSpec, prefi
 	if err := os.WriteFile(receipt, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshotExtensionPrefix(t, prefix)
-	run := func(spec ports.ProcessSpec) ports.Bounded {
-		t.Helper()
-		got, err := clitest.RunSpec(t.Context(), spec)
-		if err != nil {
-			t.Fatal(err)
+	version, _ := fields["version"].(string)
+	return version
+}
+
+func checkPairedLocalExtensionReplay(t *testing.T, spec ports.ProcessSpec, prefix, goPrefix, product, binary, archive, manifest string) {
+	t.Helper()
+	var goBefore map[string]extensionPrefixEntry
+	if !flavor.Trial {
+		version := seedExtensionReplayReceipt(t, goPrefix, binary)
+		goBefore = snapshotExtensionPrefix(t, goPrefix)
+		replay, err := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, "", "1.2.3")
+		if err != nil || replay.Changed || replay.Version != version || !reflect.DeepEqual(goBefore, snapshotExtensionPrefix(t, goPrefix)) {
+			t.Fatalf("Go pinned replay changed the prefix: %+v (%v)", replay, err)
 		}
-		return got
-	}
-	// With no explicit channel, the current receipt selects it.
-	spec.Args = slices.Delete(slices.Clone(spec.Args), 3, 5)
-	replay := run(spec)
-	var result struct {
-		Changed *bool
-		Version string
-	}
-	if replay.ExitCode != 0 || json.Unmarshal(replay.Stdout, &result) != nil || result.Changed == nil ||
-		*result.Changed || result.Version != fields["version"] {
-		t.Fatalf("native replay = %d %s %s", replay.ExitCode, replay.Stdout, replay.Stderr)
-	}
-	if after := snapshotExtensionPrefix(t, prefix); !reflect.DeepEqual(after, before) {
-		t.Fatal("native replay changed a prefix entry")
 	}
 
 	// Another empty gzip member changes archive integrity without changing the
@@ -444,6 +441,70 @@ func checkNativeLocalExtensionReplay(t *testing.T, spec ports.ProcessSpec, prefi
 			t.Fatal(err)
 		}
 	}
+	if prefix != "" {
+		checkNativeExtensionReplay(t, spec, prefix, binary, archive, manifest, newArchive, newManifest)
+	}
+
+	if !flavor.Trial {
+		const message = "Installed target or equal-version artifact integrity does not match."
+		if _, err := InstallLocalExtension(t.Context(), product, goPrefix, newArchive, newManifest, "", "1.2.3"); err == nil || err.Error() != message {
+			t.Fatalf("Go changed archive = %v, want %q", err, message)
+		}
+		if after := snapshotExtensionPrefix(t, goPrefix); !reflect.DeepEqual(after, goBefore) {
+			t.Fatal("Go integrity refusal changed the prefix")
+		}
+		checkLocalExtensionReplayDrift(t, goPrefix, product, binary, archive, manifest)
+		goCommand := filepath.Join(goPrefix, "bin", binary)
+		if err := os.Rename(goCommand, filepath.Join(spec.Dir, "held-go-command")); err != nil {
+			t.Fatal(err)
+		}
+		goBefore = snapshotExtensionPrefix(t, goPrefix)
+		_, err := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, "", "1.2.3")
+		var conflict *LocalExtensionSlotConflict
+		if !errors.As(err, &conflict) || !strings.Contains(err.Error(), "has an activation but no command link") ||
+			!reflect.DeepEqual(goBefore, snapshotExtensionPrefix(t, goPrefix)) {
+			t.Fatalf("Go missing command = %v", err)
+		}
+		if err := os.Symlink("foreign", goCommand); err != nil {
+			t.Fatal(err)
+		}
+		goBefore = snapshotExtensionPrefix(t, goPrefix)
+		_, err = InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, "", "1.2.3")
+		if !errors.As(err, &conflict) || !strings.Contains(err.Error(), "Refusing to replace") ||
+			!reflect.DeepEqual(goBefore, snapshotExtensionPrefix(t, goPrefix)) {
+			t.Fatalf("Go foreign command = %v", err)
+		}
+	}
+}
+
+func checkNativeExtensionReplay(t *testing.T, spec ports.ProcessSpec, prefix, binary, archive, manifest, newArchive, newManifest string) {
+	t.Helper()
+	command := filepath.Join(prefix, "bin", binary)
+	version := seedExtensionReplayReceipt(t, prefix, binary)
+	before := snapshotExtensionPrefix(t, prefix)
+	run := func(spec ports.ProcessSpec) ports.Bounded {
+		t.Helper()
+		got, err := clitest.RunSpec(t.Context(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// With no explicit channel, the current receipt selects it.
+	spec.Args = slices.Delete(slices.Clone(spec.Args), 3, 5)
+	replay := run(spec)
+	var result struct {
+		Changed *bool
+		Version string
+	}
+	if replay.ExitCode != 0 || json.Unmarshal(replay.Stdout, &result) != nil || result.Changed == nil ||
+		*result.Changed || result.Version != version {
+		t.Fatalf("native replay = %d %s %s", replay.ExitCode, replay.Stdout, replay.Stderr)
+	}
+	if after := snapshotExtensionPrefix(t, prefix); !reflect.DeepEqual(after, before) {
+		t.Fatal("native replay changed a prefix entry")
+	}
+
 	changed := spec
 	changed.Args = slices.Clone(spec.Args)
 	for i, arg := range changed.Args {
@@ -474,6 +535,39 @@ func checkNativeLocalExtensionReplay(t *testing.T, spec ports.ProcessSpec, prefi
 	}
 	if after := snapshotExtensionPrefix(t, prefix); !reflect.DeepEqual(after, before) {
 		t.Fatal("native partial-slot refusal changed a prefix entry")
+	}
+}
+
+func checkLocalExtensionReplayDrift(t *testing.T, prefix, product, binary, archive, manifest string) {
+	t.Helper()
+	expected, err := observeLocalExtensionReplay(prefix, product, binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _ := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	candidate, err := verifyLocalExtensionArchive(product, manifest, archive, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := candidate
+	next.version = "2.0.0-alpha.1"
+	before := snapshotExtensionPrefix(t, prefix)
+	if _, err := replayLocalExtension(t.Context(), expected, product, binary, release.NativeAlpha, next); err == nil ||
+		!strings.Contains(err.Error(), "same installed version and channel") || !reflect.DeepEqual(before, snapshotExtensionPrefix(t, prefix)) {
+		t.Fatalf("changed version replay = %v", err)
+	}
+	receipt := filepath.Join(prefix, "lib", binary, "current", nativeReceiptName)
+	body, err := os.ReadFile(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(receipt, append(body, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before = snapshotExtensionPrefix(t, prefix)
+	if _, err := replayLocalExtension(t.Context(), expected, product, binary, release.NativeAlpha, candidate); !errors.Is(err, errNativeReleaseChanged) ||
+		!reflect.DeepEqual(before, snapshotExtensionPrefix(t, prefix)) {
+		t.Fatalf("drifted receipt replay = %v", err)
 	}
 }
 

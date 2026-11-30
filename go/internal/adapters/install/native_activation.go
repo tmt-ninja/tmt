@@ -360,7 +360,11 @@ func syncNativeDirectory(root *os.Root, name string) error {
 }
 
 func openNativeInstallLock(directory *os.File) (*os.File, error) {
-	lock, err := sys.OpenEntryNoFollow(directory, "install.lock", os.O_CREATE|os.O_RDWR, 0600)
+	return lockNativeInstallation(directory, os.O_CREATE|os.O_RDWR)
+}
+
+func lockNativeInstallation(directory *os.File, flags int) (*os.File, error) {
+	lock, err := sys.OpenEntryNoFollow(directory, "install.lock", flags, 0600)
 	if err != nil {
 		return nil, err
 	}
