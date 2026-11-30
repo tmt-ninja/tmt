@@ -109,8 +109,10 @@ func versionParts(version string, bits int, canonical bool) ([3]uint64, bool) {
 // PreflightClaude returns an advisory for an accepted, untested build.
 // The command and its version probe use the same selected executable.
 func PreflightClaude(ctx context.Context, runner ports.Process, root home.Root, command ports.ProcessSpec) (string, error) {
+	// Native drivers/claude/channel.rs:402 check_provider: a relative
+	// directory or a socket path that cannot fit is ChannelError::PathTooLong.
 	if !validClaudeDirectory(root) {
-		return "", fmt.Errorf("%w: invalid Claude channel directory or socket path too long", ErrEnrollment)
+		return "", ErrPathTooLong
 	}
 	line, err := providerVersion(ctx, runner, command)
 	if err != nil {

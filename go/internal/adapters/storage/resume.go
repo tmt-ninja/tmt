@@ -607,7 +607,11 @@ func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, erro
 		}
 		successor = stored.matches(intent, digest)
 	}
-	if !original && !successor {
+	// An explicit --channel/--no-channel recorded at admission advanced the
+	// fence; that admission stored the successor (selectLaunchChannel), as
+	// native settle_resume matches the admitted runtime, not a fence.
+	recorded := !exit.BeforeAdmission && stored.matches(intent, encodeResumeFence(current.Fence))
+	if !original && !successor && !recorded {
 		return false, nil
 	}
 	// Native failure_is_trustworthy uses the actual Wait status and launch hook evidence.
@@ -784,10 +788,10 @@ func resumeRefusal(snapshot *core.ResumeSnapshot, allowPending bool, plan core.R
 		}
 	}
 	result := core.RequestFailure{Code: "RESUME_UNSUPPORTED", Status: 1}
-	// A recorded channel choice only applies to the preferred driver
-	// (native run_command/run.rs, remembered_channel).
-	selectedChannel := snapshot.PreferredDriver != nil && *snapshot.PreferredDriver == selected.Driver &&
-		selected.Channel != nil && *selected.Channel
+	// Native resumes every channel choice: run.rs resume_mode requires a
+	// remembered channel unless a flag overrides it, for Claude, Codex and Pi
+	// alike. plan.Channel records the selected policy and fences drift through
+	// the resume digest, so no channel case is refused here.
 	switch {
 	case selected.StaleAtMs != nil && !plan.Retry:
 		result.Code = "RESUME_UNAVAILABLE"
@@ -799,11 +803,6 @@ func resumeRefusal(snapshot *core.ResumeSnapshot, allowPending bool, plan core.R
 		result.Code = "RESUME_UNAVAILABLE"
 		result.Reason = "session_pending"
 		result.Message = "The remembered session has an unconfirmed resume."
-	case plan.Channel == nil && selectedChannel:
-		result.Reason = "channel_enrolled"
-		result.Message = "The remembered session requires a provider channel."
-	case plan.Channel != nil && *plan.Channel && (selected.Driver != core.DriverCodex || !selectedChannel):
-		return resumeDrift()
 	case selected.Driver != core.DriverClaude && selected.Driver != core.DriverCodex && selected.Driver != "pi":
 		// Native PiRuntime::resume admits Pi through first_party_resume.
 		result.Reason = "unsupported_driver"

@@ -403,7 +403,9 @@ func TestUnboundProviderSessionStartHintMatchesNative(t *testing.T) {
 			// this private server, then the provider runs in a fresh unmarked pane.
 			options := append([]string{"new-window", "-d", "-t", "=t:"}, clitest.PaneEnvironment(t, env)...)
 			nameOwner(t, ctx, server, options, rt.executable, filepath.Join(private, "owner-named"))
-			exports := "export " + core.CommandWord("TMT_HOOK_CALLER_DIR="+dir) + "; export " + core.CommandWord("TMT_EXECUTABLE="+rt.executable) + "; "
+			// TMT_HOOK_DEBUG names a spent callback budget on stderr (native
+			// BUDGET_SPENT_LINE), so a failure tells an overrun from a refusal.
+			exports := "export " + core.CommandWord("TMT_HOOK_CALLER_DIR="+dir) + "; export " + core.CommandWord("TMT_EXECUTABLE="+rt.executable) + "; export TMT_HOOK_DEBUG=1; "
 			// The provider is the pane's own process, as when a user starts it by hand.
 			created := append(append([]string{}, options...), "-P", "-F", "#{pane_id}")
 			pane := strings.TrimSpace(server.Run(append(created, "/bin/sh -c "+core.CommandWord(exports+core.CommandWord(filepath.Join(bin, provider))+"; IFS= read -r ignored"))...))
@@ -427,7 +429,7 @@ func TestUnboundProviderSessionStartHintMatchesNative(t *testing.T) {
 			wait("event-1.done")
 			stdout, _ := os.ReadFile(filepath.Join(dir, "event-1.out"))
 			stderr, _ := os.ReadFile(filepath.Join(dir, "event-1.err"))
-			if len(stdout) == 0 {
+			if !strings.Contains(string(stdout), "this pane has no identity") {
 				// Tracked flake: probe the same pane independently, before the
 				// provider stops, so a missing hint names the evidence it lacked.
 				fields := server.Run("display-message", "-p", "-t", pane,

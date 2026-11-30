@@ -54,13 +54,15 @@ func preparePiResume(ctx context.Context, root home.Root, inv invocation, snapsh
 	if preset := snapshot.ReplayPreset; preset != nil {
 		plan.command.Env = resumeEnvironment(plan.command.Env, preset.Env)
 	}
-	if selected.Channel != nil && *selected.Channel {
+	required := selected.Channel != nil && *selected.Channel
+	// Native remember_channel: a flagless resume never writes the choice.
+	plan.channelChoice = resumeChannelChoice(inv, required)
+	if required {
 		channelCommand, failure := preflightPiLaunch(ctx, root, plan.command)
 		if failure != nil {
-			return runPlan{}, inheritedResumeChannelFailure(snapshot.Identity.Name, failure)
+			return runPlan{}, resumeChannelFailure(inv, snapshot.Identity.Name, failure)
 		}
 		plan.command, plan.piChannel = channelCommand, true
-		plan.channelChoice = new(true)
 	}
 	return plan, nil
 }

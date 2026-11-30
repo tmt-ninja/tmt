@@ -190,3 +190,35 @@ func shortClaudeChannelRoot(t *testing.T) home.Root {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return home.Root{Dir: dir}
 }
+
+// Native drivers/claude/channel.rs:402 check_provider: a socket path that
+// cannot fit refuses a fresh `run --channel` as ChannelError::PathTooLong
+// (CHANNEL_UNAVAILABLE, its exact text) before running the provider.
+func TestClaudeChannelPathTooLongMatchesNative(t *testing.T) {
+	world := t.TempDir()
+	long := filepath.Join(world, strings.Repeat("d", 120))
+	if err := os.MkdirAll(long, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root := home.Root{Dir: long, Config: filepath.Join(long, "config.json")}
+	t.Chdir(world)
+	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fake := filepath.Join(world, "claude")
+	called := filepath.Join(world, "called")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n: > "+core.CommandWord(called)+"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	inv, failure := parse([]string{"run", "--channel", "Worker", fake})
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	_, failure = prepareRun(t.Context(), root, inv)
+	if failure == nil || failure.Code != "CHANNEL_UNAVAILABLE" || failure.Message != "The channel socket path is too long for a Unix socket." {
+		t.Fatalf("long channel path = %+v", failure)
+	}
+	if _, err := os.Stat(called); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused channel ran the provider: %v", err)
+	}
+}

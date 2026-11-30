@@ -1,0 +1,242 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/providerblock"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// GO1-17: native run.rs resume channel policy for Claude and Codex. A saved
+// Claude channel makes a flagless resume require it, so its failed preflight
+// refuses with the --no-channel suggestion (channel_preflight_failure); an
+// explicit --no-channel resumes a saved Codex channel plainly and records the
+// choice at admission (remember_channel, admission.rs:295). Go and native
+// report the same status, stderr and recorded choice.
+func TestResumeChannelPolicyMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	claudeFake, codexFake := filepath.Join(bin, "claude"), filepath.Join(bin, "codex")
+	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
+	buildPrivateFixture(t, ctx, codexFake, "../../test/fixtures/fakeprovider")
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	results := map[string]map[string]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = map[string]string{
+			"claude": resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake, ""),
+			"codex":  resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake, "--no-channel"),
+		}
+		t.Logf("%s: %v", rt.name, results[rt.name])
+	}
+	if got := results["go"]["claude"]; !strings.HasPrefix(got, "status=1 ") ||
+		!strings.Contains(got, "resume without it: <tmt> resume --no-channel -- Worker") || !strings.HasSuffix(got, " channel=1") {
+		t.Fatalf("Go flagless resume of a saved Claude channel = %s", got)
+	}
+	if got := results["go"]["codex"]; !strings.HasPrefix(got, "status=0 ") || !strings.HasSuffix(got, " channel=0") {
+		t.Fatalf("Go --no-channel resume of a saved Codex channel = %s", got)
+	}
+	if native, ok := results["native"]; ok {
+		for provider, got := range results["go"] {
+			if native[provider] != got {
+				t.Fatalf("%s resume channel policy\nGo:     %s\nnative: %s", provider, got, native[provider])
+			}
+		}
+	}
+}
+
+// resumeChannelOutcome launches the fake once so its session is remembered,
+// saves a channel choice and enables experimental.channel, then resumes with
+// flags and returns the resume status, stderr and recorded choice.
+func resumeChannelOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, fake, flags string) string {
+	t.Helper()
+	provider := filepath.Base(fake)
+	server := tmuxtest.Start(t)
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
+		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable)
+	fixture := filepath.Join(world, "fixture")
+	if err := os.Mkdir(fixture, 0700); err != nil {
+		t.Fatal(err)
+	}
+	switch provider {
+	case "claude":
+		env = append(env, "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+fixture)
+	case "codex":
+		providerHome := filepath.Join(world, "codex-home")
+		if err := os.Mkdir(providerHome, 0700); err != nil {
+			t.Fatal(err)
+		}
+		installPrivateCodexStop(t, providerHome, executable)
+		env = append(env, "CODEX_HOME="+providerHome, "TMT_GO_CODEX_HOOK_FIXTURE="+fixture)
+	}
+	gate, resumeExit, resumeErr := filepath.Join(world, "gate"), filepath.Join(world, "resume-exit"), filepath.Join(world, "resume.err")
+	// The fake comes first; every real provider later on PATH hits the blocker.
+	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "resume-channel", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$8"; export PATH
+# The resume looks the provider up on PATH: it must be the fake, never a real one.
+[ "$(command -v "$9")" = "$2" ] || { printf '97\n' > "$3"; exit 97; }
+/bin/stty -echo || exit
+"$1" run --save Worker "$2"
+printf '%s\n' "$?" > "$3.tmp" && /bin/mv "$3.tmp" "$3"
+until [ -e "$4" ]; do /bin/sleep 0.02; done
+"$1" resume $7 -- Worker 2> "$6"
+printf '%s\n' "$?" > "$5.tmp" && /bin/mv "$5.tmp" "$5"
+printf '0\n' > "$5.settled.tmp" && /bin/mv "$5.settled.tmp" "$5.settled"
+IFS= read -r keep
+`, "fixture", executable, fake, filepath.Join(world, "run-exit"), gate, resumeExit, resumeErr, flags, panePath, provider},
+			Env: clitest.RequireEnvironment(t, env)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
+		}
+	})
+	// Registered after TempDir, so it runs before the private root is removed.
+	// The resume may be refused by design; its launcher has finished either way.
+	t.Cleanup(func() { waitPrivateLaunchSettled(t, resumeExit+".settled", root) })
+	wait := func(path string) []byte {
+		t.Helper()
+		for {
+			if data, err := os.ReadFile(path); err == nil {
+				return data
+			}
+			select {
+			case <-ctx.Done():
+				stderr, _ := os.ReadFile(resumeErr)
+				t.Fatalf("%s resume channel fixture %s: %v; resume stderr %q", provider, filepath.Base(path), ctx.Err(), stderr)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	send := func(text string) {
+		server.Run("send-keys", "-t", pane.PaneID, "-l", text)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	}
+	ready := map[string]string{"claude": "ready", "codex": "provider-ready"}[provider]
+	wait(filepath.Join(fixture, ready))
+	if provider == "claude" {
+		for !claudeWorkerRunning(t, ctx, root) {
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+		send("startup")
+		wait(filepath.Join(fixture, "startup"))
+		send("exit")
+	} else {
+		send("start")
+		wait(filepath.Join(fixture, "start"))
+		send("quit")
+	}
+	if status := strings.TrimSpace(string(wait(filepath.Join(world, "run-exit")))); status != "0" {
+		t.Fatalf("%s first run exit %s", provider, status)
+	}
+	prepareSavedResumeChannel(t, ctx, root, env, executable)
+	if err := os.Remove(filepath.Join(fixture, ready)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gate, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if flags != "" {
+		// The plain resumed provider starts; once its foreground is admitted
+		// (where an explicit choice is recorded), end it like the first run.
+		wait(filepath.Join(fixture, ready))
+		for !resumedWorkerRunning(t, ctx, root) {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("%s resumed provider was not admitted: %v", provider, ctx.Err())
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+		if provider == "claude" {
+			send("exit")
+		} else {
+			send("quit")
+		}
+	}
+	status := strings.TrimSpace(string(wait(resumeExit)))
+	stderr, _ := os.ReadFile(resumeErr)
+	var lines []string
+	for line := range strings.Lines(string(stderr)) {
+		// The border hint names the private tmux socket of each run.
+		if !strings.Contains(line, "pane borders are off") {
+			lines = append(lines, line)
+		}
+	}
+	text := strings.ReplaceAll(strings.Join(lines, ""), filepath.Base(executable)+" ", "<tmt> ")
+	return "status=" + status + " " + strings.TrimSpace(text) + " channel=" + savedPiChannel(t, ctx, root)
+}
+
+// prepareSavedResumeChannel remembers a channel for the preferred driver and
+// enables experimental.channel through the runtime's own config command.
+func prepareSavedResumeChannel(t *testing.T, ctx context.Context, root home.Root, env []string, executable string) {
+	t.Helper()
+	setSavedChannel(t, ctx, root, "1")
+	cmd := exec.CommandContext(ctx, executable, "config", "set", "--global", "experimental.channel", "true")
+	cmd.Env = env
+	if out, err := clitest.Output(cmd); err != nil {
+		t.Fatalf("enable experimental.channel: %v %s", err, out)
+	}
+}
+
+// resumedWorkerRunning reports the resumed foreground's admission: the
+// Worker binding is running again after the first run ended.
+func resumedWorkerRunning(t *testing.T, ctx context.Context, root home.Root) bool {
+	t.Helper()
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var state sql.NullString
+	err = db.QueryRowContext(ctx, `SELECT bindings.runtime_state FROM bindings
+		JOIN identities ON identities.id = bindings.identity_id WHERE identities.canonical_name = 'worker'`).Scan(&state)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+	return state.Valid && state.String == "running"
+}

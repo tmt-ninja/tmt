@@ -14,10 +14,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-// processStarted is native provider_hook_command.rs::execute `started`: the
-// callback budget runs from process start, so exec and startup count.
-var processStarted = time.Now()
-
 const (
 	// hookParentReserve is the parent's diagnostic reserve
 	// (provider_hook_command.rs:84) and the render reserve (1943, 2613).
@@ -34,7 +30,7 @@ const (
 )
 
 // hookWorkDeadline is native execute's non-worker work deadline: the budget
-// (BUDGET, or the Codex channel's work duration) from process start, less
+// (BUDGET, or the Codex channel's work duration) from the callback start, less
 // the parent reserve, never before the start itself.
 func hookWorkDeadline(started time.Time, codexChannel bool) time.Time {
 	duration := hookBudget

@@ -65,6 +65,12 @@ func (hookReport) HumanStream() output.Stream { return output.Stdout }
 func (hookReport) ExitStatus() int            { return 0 }
 
 func (app application) runHook(ctx context.Context, root home.Root, inv invocation) output.Report {
+	// Native provider_hook_command.rs:57 starts the budget at the top of
+	// execute, after argument parsing; hookStarted only overrides it in tests.
+	started := app.hookStarted
+	if started.IsZero() {
+		started = time.Now()
+	}
 	// NOT PORTED (CLI-29): Remaining activity, remembered-session rebind and Agy context.
 	if len(inv.operands) != 1 || app.caller.lookup == nil || app.stdin == nil {
 		return hookReport{}
@@ -80,10 +86,6 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 			return piHookReport{unavailable: true}
 		}
 		return hookReport{}
-	}
-	started := app.hookStarted
-	if started.IsZero() {
-		started = processStarted
 	}
 	deadline := hookWorkDeadline(started, provider == "codex" && codexChannelHook(app.caller.lookup))
 	ctx, cancel := context.WithDeadline(ctx, deadline)

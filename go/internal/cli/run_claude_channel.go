@@ -36,6 +36,9 @@ func preflightClaudeLaunch(ctx context.Context, root home.Root, command ports.Pr
 	switch {
 	case err == nil:
 		return command, note, nil
+	case errors.Is(err, channel.ErrPathTooLong):
+		// Native claude/channel.rs check_provider ChannelError::PathTooLong.
+		return unavailable("The channel socket path is too long for a Unix socket.")
 	case errors.Is(err, channel.ErrProviderVersion):
 		return ports.ProcessSpec{}, "", bindingFailure("CHANNEL_PROVIDER_UNSUPPORTED", "The selected Claude Code version is outside the supported channel range.", 1)
 	case errors.Is(err, channel.ErrProviderUnavailable):

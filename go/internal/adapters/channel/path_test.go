@@ -27,7 +27,7 @@ func TestClaudeSocketPathBoundIncludesAllBytes(t *testing.T) {
 				t.Fatal("an oversized socket path reached provider preflight")
 				return ports.Bounded{}, nil
 			})
-			if _, err := PreflightClaude(t.Context(), runner, root, ports.ProcessSpec{Path: "/fake/claude"}); !errors.Is(err, ErrEnrollment) {
+			if _, err := PreflightClaude(t.Context(), runner, root, ports.ProcessSpec{Path: "/fake/claude"}); !errors.Is(err, ErrPathTooLong) {
 				t.Errorf("width %d: preflight error = %v", width, err)
 			}
 		}

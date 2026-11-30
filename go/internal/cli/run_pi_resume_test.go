@@ -4,8 +4,10 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,7 +46,7 @@ func TestPiResumeProjectsTheConcreteModelLikeNative(t *testing.T) {
 	argv := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		argv[rt.name] = map[string]string{}
-		for _, model := range []string{"fixture/model", "auto", "missing"} {
+		for _, model := range []string{"fixture/model", "auto", "missing", "channel-saved", "no-channel"} {
 			argv[rt.name][model] = resumedPiArgs(t, ctx, world, rt.name, rt.executable, rt.rootKey, rt.scope, fakePi, model)
 			t.Logf("%s %s resume argv: %s", rt.name, model, argv[rt.name][model])
 		}
@@ -59,6 +61,20 @@ func TestPiResumeProjectsTheConcreteModelLikeNative(t *testing.T) {
 	if got := argv["go"]["missing"]; !strings.HasPrefix(got, "refused 1: ") || !strings.Contains(got, "session is gone or expired") {
 		t.Fatalf("Go resume without a transcript = %s", got)
 	}
+	// Native run.rs remember_channel: a flagless resume never writes the choice.
+	if got := argv["go"]["fixture/model"]; !strings.HasSuffix(got, " channel=NULL") {
+		t.Fatalf("Go flagless resume wrote the channel choice: %s", got)
+	}
+	// Native resume_mode requires the remembered channel; its failed preflight
+	// suggests resuming without it (channel_preflight_failure).
+	if got := argv["go"]["channel-saved"]; !strings.HasPrefix(got, "refused 1: ") ||
+		!strings.Contains(got, "resume without it: "+flavor.Binary+" resume --no-channel -- Member") {
+		t.Fatalf("Go flagless resume of a saved channel = %s", got)
+	}
+	// An explicit --no-channel overrides it and records the choice.
+	if got := argv["go"]["no-channel"]; strings.Contains(got, "channel-v1.mjs") || !strings.HasSuffix(got, " channel=0") {
+		t.Fatalf("Go explicit --no-channel resume = %s", got)
+	}
 	if native, ok := argv["native"]; ok {
 		for model, got := range argv["go"] {
 			if native[model] != got {
@@ -70,8 +86,10 @@ func TestPiResumeProjectsTheConcreteModelLikeNative(t *testing.T) {
 
 // resumedPiArgs runs one managed launch that reports model, lets it exit,
 // resumes the member in the same pane and returns the resumed Pi's argv with
-// private paths normalized. For model "missing" the first Pi keeps no
-// transcript and it returns the refused resume's status and stderr.
+// private paths normalized, then the recorded channel choice. For "missing"
+// the first Pi keeps no transcript; "channel-saved" remembers a channel and
+// resumes flagless; "no-channel" remembers one and resumes with --no-channel.
+// A refused resume returns its status and stderr.
 func resumedPiArgs(t *testing.T, ctx context.Context, world, name, executable, rootKey, scope, fakePi, model string) string {
 	t.Helper()
 	private := filepath.Join(world, name+"-resume-"+strings.ReplaceAll(model, "/", "-"))
@@ -90,8 +108,8 @@ func resumedPiArgs(t *testing.T, ctx context.Context, world, name, executable, r
 	for _, assignment := range []string{"PI_CODING_AGENT_DIR=" + filepath.Join(private, "pi-home"),
 		"TMT_PI_FIXTURE_DIR=" + first, "TMT_PI_FIXTURE_SCOPE=" + scope, "TMT_EXECUTABLE=" + executable,
 		"TMT_PI_FIXTURE_MODEL=" + model} {
-		if model == "missing" {
-			assignment = strings.Replace(assignment, "TMT_PI_FIXTURE_MODEL=missing", "TMT_PI_FIXTURE_MODEL=fixture/model", 1)
+		if model != "auto" {
+			assignment = strings.Replace(assignment, "TMT_PI_FIXTURE_MODEL="+model, "TMT_PI_FIXTURE_MODEL=fixture/model", 1)
 		}
 		exports += "export " + core.CommandWord(assignment) + "; "
 	}
@@ -102,9 +120,15 @@ func resumedPiArgs(t *testing.T, ctx context.Context, world, name, executable, r
 	// Resume finds Pi on PATH, as native does without a launch preset; the
 	// pane must resolve it to the fake, never a real Pi (exit 97 otherwise).
 	guard := `[ "$(command -v pi)" = ` + word(fakePi) + ` ] || { printf '97\n' > ` + word(filepath.Join(private, "run.status")) + `; exit 97; }; `
+	flags := ""
+	if model == "no-channel" {
+		flags = " --no-channel"
+	}
+	gate := filepath.Join(private, "gate")
 	script := guard + exports + word(executable) + " run --host tmux --no-channel --save -- Member " + word(fakePi) +
 		" 2>" + word(filepath.Join(private, "run.err")) + `; printf '%s\n' "$?" > ` + word(filepath.Join(private, "run.status")) +
-		"; export TMT_PI_FIXTURE_DIR=" + word(second) + "; " + word(executable) + " resume -- Member >" + word(filepath.Join(private, "resume.out")) + " 2>" +
+		"; until [ -e " + word(gate) + " ]; do sleep 0.02; done" +
+		"; export TMT_PI_FIXTURE_DIR=" + word(second) + "; " + word(executable) + " resume" + flags + " -- Member >" + word(filepath.Join(private, "resume.out")) + " 2>" +
 		word(filepath.Join(private, "resume.err")) + `; printf '%s\n' "$?" > ` + word(filepath.Join(private, "resume.status")) +
 		"; IFS= read -r ignored"
 	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
@@ -161,7 +185,9 @@ func resumedPiArgs(t *testing.T, ctx context.Context, world, name, executable, r
 		trigger(dir, "stop")
 		if dir == first {
 			waitForManagedPi(t, ctx, status("run.status"))
-			if model == "missing" {
+			prepareSavedPiChannel(t, ctx, root, env, executable, model)
+			trigger(private, "gate")
+			if model == "missing" || model == "channel-saved" {
 				waitForManagedPi(t, ctx, func() bool {
 					data, err := os.ReadFile(filepath.Join(private, "resume.status"))
 					return err == nil && len(data) != 0
@@ -169,7 +195,7 @@ func resumedPiArgs(t *testing.T, ctx context.Context, world, name, executable, r
 				code, _ := os.ReadFile(filepath.Join(private, "resume.status"))
 				stderr, _ := os.ReadFile(filepath.Join(private, "resume.err"))
 				if _, err := os.Stat(filepath.Join(second, "ready")); err == nil {
-					t.Fatalf("%s resumed Pi without its transcript", name)
+					t.Fatalf("%s %s resume launched Pi", name, model)
 				}
 				var lines []string
 				for line := range strings.Lines(string(stderr)) {
@@ -198,7 +224,7 @@ func resumedPiArgs(t *testing.T, ctx context.Context, world, name, executable, r
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.ReplaceAll(string(encoded), private, "<private>")
+	return strings.ReplaceAll(string(encoded), private, "<private>") + " channel=" + savedPiChannel(t, ctx, root)
 }
 
 // managedPiSession reads the Member binding's provider session while it runs.
@@ -210,4 +236,60 @@ func managedPiSession(t *testing.T, ctx context.Context, root home.Root) (string
 		return "", false
 	}
 	return *session.ProviderSessionID, true
+}
+
+// prepareSavedPiChannel sets the remembered channel choice in the private
+// store between the first run and the resume, and enables
+// experimental.channel through the runtime's own config command.
+func prepareSavedPiChannel(t *testing.T, ctx context.Context, root home.Root, env []string, executable, scenario string) {
+	t.Helper()
+	saved := map[string]string{"fixture/model": "NULL", "channel-saved": "1", "no-channel": "1"}[scenario]
+	if saved == "" {
+		return
+	}
+	setSavedChannel(t, ctx, root, saved)
+	if saved == "1" {
+		cmd := exec.CommandContext(ctx, executable, "config", "set", "--global", "experimental.channel", "true")
+		cmd.Env = env
+		if out, err := clitest.Output(cmd); err != nil {
+			t.Fatalf("enable experimental.channel: %v %s", err, out)
+		}
+	}
+}
+
+// savedPiChannel reads the recorded channel choice after the resume.
+func savedPiChannel(t *testing.T, ctx context.Context, root home.Root) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var channel sql.NullBool
+	if err := db.QueryRowContext(ctx, "SELECT channel FROM identity_session_preferences").Scan(&channel); err != nil {
+		t.Fatal(err)
+	}
+	switch {
+	case !channel.Valid:
+		return "NULL"
+	case channel.Bool:
+		return "1"
+	}
+	return "0"
+}
+
+// setSavedChannel writes the single remembered channel choice in a private
+// store that no runtime is using.
+func setSavedChannel(t *testing.T, ctx context.Context, root home.Root, saved string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+root.Database+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if result, err := db.ExecContext(ctx, "UPDATE identity_session_preferences SET channel="+saved); err != nil {
+		t.Fatal(err)
+	} else if rows, _ := result.RowsAffected(); rows != 1 {
+		t.Fatalf("saved channel rows = %d", rows)
+	}
 }

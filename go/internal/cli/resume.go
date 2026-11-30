@@ -58,10 +58,6 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 			return fail(bindingUnavailable("resume --" + option))
 		}
 	}
-	if inv.has("channel") || inv.has("no-channel") {
-		// NOT PORTED (CLI-23): Resuming with explicit channel overrides.
-		return fail(bindingUnavailable("resume --channel/--no-channel"))
-	}
 	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" {
 		// NOT PORTED (CLI-25): Resume in built-in or external hosts.
 		return fail(bindingFailure("HOST_NOT_AVAILABLE", "The requested launch host is not available in "+flavor.Binary+".", 3))
@@ -118,7 +114,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if failure := resumeSessionPresenceFailure(ctx, snapshot, inv.has("retry"), app.caller.lookup); failure != nil {
 		return fail(failure)
 	}
-	selected, failure := resolveResumePlan(root, snapshot, inv.has("retry"))
+	selected, failure := resolveResumePlan(root, snapshot, inv.has("retry"), requestedChannelMode(inv))
 	if failure != nil {
 		return fail(failure)
 	}
@@ -161,20 +157,50 @@ func sameResumePlan(a, b core.ResumePlan) bool {
 	return a.Channel == nil || *a.Channel == *b.Channel
 }
 
-func resolveResumePlan(root home.Root, snapshot *core.ResumeSnapshot, retry bool) (core.ResumePlan, *output.Failure) {
+// resolveResumePlan is native run.rs channel selection for an exact resume:
+// require_enabled for an explicit --channel, then resume_mode over the choice
+// remembered for the preferred driver; without experimental.channel the
+// launch is plain. Channel records whether this resume requires a channel and
+// fences it against drift.
+func resolveResumePlan(root home.Root, snapshot *core.ResumeSnapshot, retry bool, requested channelMode) (core.ResumePlan, *output.Failure) {
 	plan := core.ResumePlan{Retry: retry}
 	session := snapshot.Selected
-	if session == nil || session.Driver != core.DriverCodex {
+	if session == nil || session.Driver != core.DriverClaude && session.Driver != core.DriverCodex && session.Driver != "pi" {
 		return plan, nil
 	}
 	settings, err := loadSettings(root)
 	if err != nil {
 		return core.ResumePlan{}, talkConfigFailure()
 	}
-	required := settings["experimental.channel"].value == true && snapshot.PreferredDriver != nil &&
-		*snapshot.PreferredDriver == session.Driver && session.Channel != nil && *session.Channel
+	enabled := settings["experimental.channel"].value == true
+	if requested == channelRequired && !enabled {
+		return core.ResumePlan{}, bindingFailure("CHANNEL_DISABLED", "Message channels require experimental.channel=true.", 1)
+	}
+	var remembered *bool
+	if snapshot.PreferredDriver != nil && *snapshot.PreferredDriver == session.Driver {
+		remembered = session.Channel
+	}
+	required := enabled && resumeChannelMode(requested, true, remembered) == channelRequired
 	plan.Channel = &required
 	return plan, nil
+}
+
+// resumeChannelFailure is native run.rs channel_preflight_failure: only an
+// inherited (flagless) required channel suggests resuming without it.
+func resumeChannelFailure(inv invocation, name core.Name, failure *output.Failure) *output.Failure {
+	if requestedChannelMode(inv) == channelDefault {
+		return inheritedResumeChannelFailure(name, failure)
+	}
+	return failure
+}
+
+// resumeChannelChoice is native run.rs remember_channel for a resume: only an
+// explicit flag records the enrolled choice.
+func resumeChannelChoice(inv invocation, required bool) *bool {
+	if !rememberResumeChannel(requestedChannelMode(inv), true) {
+		return nil
+	}
+	return &required
 }
 
 func (app application) runResumeInspect(ctx context.Context, root home.Root, inv invocation) output.Report {
@@ -562,22 +588,22 @@ func prepareExactResume(ctx context.Context, root home.Root, inv invocation, sna
 			Fence: snapshot.Fence, ResumePlan: selected,
 		},
 	}
-	if selected.Channel != nil && *selected.Channel {
-		selectedDriver, ok := driver.(codex.Driver)
-		if !ok {
-			return runPlan{}, resumeConflict()
-		}
-		if selectedDriver.Executable == "" {
-			selectedDriver.Executable, err = exec.LookPath(selectedDriver.Name())
-			if err != nil {
-				return runPlan{}, inheritedResumeChannelFailure(snapshot.Identity.Name, channelLaunchFailure(err))
+	required := selected.Channel != nil && *selected.Channel
+	plan.channelChoice = resumeChannelChoice(inv, required)
+	if required {
+		if selectedDriver, ok := driver.(codex.Driver); ok {
+			if selectedDriver.Executable == "" {
+				selectedDriver.Executable, err = exec.LookPath(selectedDriver.Name())
+				if err != nil {
+					return runPlan{}, resumeChannelFailure(inv, snapshot.Identity.Name, channelLaunchFailure(err))
+				}
 			}
+			qualified, failure := prepareCodexChannel(ctx, root, plan, selectedDriver, launch)
+			if failure != nil {
+				return runPlan{}, resumeChannelFailure(inv, snapshot.Identity.Name, failure)
+			}
+			return qualified, nil
 		}
-		qualified, failure := prepareCodexChannel(ctx, root, plan, selectedDriver, launch)
-		if failure != nil {
-			return runPlan{}, inheritedResumeChannelFailure(snapshot.Identity.Name, failure)
-		}
-		return qualified, nil
 	}
 	plan.command, err = driver.LaunchCommand(launch)
 	if err != nil {
@@ -585,6 +611,15 @@ func prepareExactResume(ctx context.Context, root home.Root, inv invocation, sna
 	}
 	if preset := snapshot.ReplayPreset; preset != nil {
 		plan.command.Env = resumeEnvironment(plan.command.Env, preset.Env)
+	}
+	if required {
+		// The Claude channel composes onto the resumed command (native
+		// ClaudeChannel preflight); Codex returned above.
+		command, note, failure := preflightClaudeLaunch(ctx, root, plan.command)
+		if failure != nil {
+			return runPlan{}, resumeChannelFailure(inv, snapshot.Identity.Name, failure)
+		}
+		plan.command, plan.channelNote, plan.claudeChannel = command, note, true
 	}
 	return plan, nil
 }

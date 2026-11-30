@@ -17,7 +17,7 @@ import (
 )
 
 // Native provider_hook_command.rs::execute: BUDGET (2000 ms, or the Codex
-// channel's 1500 ms work duration) from process start, less the 200 ms
+// channel's 1500 ms work duration) from the callback start, less the 200 ms
 // parent reserve (line 84).
 func TestHookWorkDeadlineMatchesNative(t *testing.T) {
 	started := time.Unix(1_800_000_000, 0)

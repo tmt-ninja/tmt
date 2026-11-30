@@ -93,7 +93,6 @@ func TestVerifyResumeRefusesSavedEvidenceBeforeMutation(t *testing.T) {
 		name, update, reset, code, reason string
 	}{
 		{"stale", "stale_at_ms=2000", "stale_at_ms=NULL", "RESUME_UNAVAILABLE", "session_stale"},
-		{"channel", "preferred_harness='claude',channel=1", "preferred_harness='codex',channel=0", "RESUME_UNSUPPORTED", "channel_enrolled"},
 		{"driver", "remembered_harness='gemini'", "remembered_harness='claude'", "RESUME_UNSUPPORTED", "unsupported_driver"},
 		{"mode", "runtime_mode='unsupported'", "runtime_mode='default'", "RESUME_UNSUPPORTED", "unsupported_mode"},
 		// Native drivers/pi.rs resume passes only MODE_DEFAULT.
@@ -1110,7 +1109,6 @@ func TestResumeRetryWaivesOnlyCapturedStaleEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ set, restore, reason string }{
-		{"preferred_harness='claude',channel=1", "preferred_harness='codex',channel=0", "channel_enrolled"},
 		{"remembered_harness='gemini'", "remembered_harness='claude'", "unsupported_driver"},
 		{"runtime_mode='unsupported'", "runtime_mode='default'", "unsupported_mode"},
 	} {
@@ -1406,12 +1404,9 @@ func TestResumeChannelPlanFencesLeaseAndLifecycleMode(t *testing.T) {
 			}
 			writeBindingTest(t, store, func(tx ports.StoreTx) error {
 				repo := tx.Bindings()
-				requireResumeFailure(t, repo.VerifyResume(*captured, core.ResumePlan{}), "RESUME_UNSUPPORTED", "channel_enrolled")
 				if err := repo.VerifyResume(*captured, plan); err != nil {
 					return err
 				}
-				_, err := repo.CreateLaunchIntent(intent)
-				requireResumeFailure(t, err, "RESUME_UNSUPPORTED", "channel_enrolled")
 				pending, err := repo.BeginResumeLaunch(intent)
 				if err != nil || pending == nil {
 					t.Fatalf("begin channel resume = %+v, %v", pending, err)
@@ -1455,8 +1450,10 @@ func TestResumeChannelPlanFencesLeaseAndLifecycleMode(t *testing.T) {
 				replaced.Channel = &otherPlan
 				mismatch.Intent.Resume = &replaced
 				rejectAdmission(mismatch, true)
+				// An explicit flag records exactly the prepared policy (native
+				// run.rs remember_channel); the opposite choice is refused.
 				withPreferenceWrite := admit
-				withPreferenceWrite.Channel = &tc.required
+				withPreferenceWrite.Channel = &otherPlan
 				rejectAdmission(withPreferenceWrite, false)
 
 				event := ports.CodexHookObservation{Expected: binding, Owner: intent.Owner, Runtime: runtime,
@@ -1500,7 +1497,10 @@ func TestResumeChannelPlanFencesLeaseAndLifecycleMode(t *testing.T) {
 	}
 }
 
-func TestVerifyResumeRequiredChannelMatchesSavedSelection(t *testing.T) {
+// Native run.rs resume_mode lets an explicit --channel or --no-channel
+// override any remembered choice, for any preferred driver, so storage admits
+// both policies; the plan still fences drift through the resume digest.
+func TestVerifyResumeAdmitsEitherChannelPolicyLikeNative(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)
 	seedResumeFixture(t, store)
@@ -1512,7 +1512,9 @@ func TestVerifyResumeRequiredChannelMatchesSavedSelection(t *testing.T) {
 		snapshot := resumeFixtureSnapshot(t, store, bindingOwnerID)
 		if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
 			repo := tx.Bindings()
-			requireResumeFailure(t, repo.VerifyResume(*snapshot, core.ResumePlan{Channel: &required}), "RUNTIME_CONFLICT", "resume_drift")
+			if err := repo.VerifyResume(*snapshot, core.ResumePlan{Channel: &required}); err != nil {
+				return err
+			}
 			return repo.VerifyResume(*snapshot, core.ResumePlan{Channel: &plain})
 		}); err != nil {
 			t.Fatal(err)
@@ -1603,4 +1605,93 @@ func TestPiResumeRefusesAnotherSessionLikeNative(t *testing.T) {
 		return err
 	})
 	requireResumeFailure(t, err, "RUNTIME_CONFLICT", "resume_drift")
+}
+
+// Native run.rs remember_channel and admission.rs:295: an explicit --channel
+// on an exact resume records the enrolled choice at admission; the resume
+// then confirms through its successor fence like any admitted resume.
+func TestExplicitResumeChannelIsRecordedAndSettlesLikeNative(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	seedResumeFixture(t, store)
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET preferred_harness='claude',channel=0 WHERE identity_id=?", bindingOwnerID)
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	current := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	required := true
+	intent := ports.LaunchIntent{
+		Expected: binding, Driver: core.DriverClaude, CreatedAtMs: 2500, ExpiresAtMs: 3000,
+		Owner: core.ProcessIncarnation{PID: 701, StartIdentity: "explicit-channel-owner"},
+		Resume: &core.ResumeExpectation{IdentityID: bindingOwnerID, Driver: core.DriverClaude,
+			ProviderSession: savedResumeSession, Fence: current.Fence, ResumePlan: core.ResumePlan{Channel: &required}},
+	}
+	runtime := core.ProcessIncarnation{PID: 702, StartIdentity: "explicit-channel-child"}
+	var pending *ports.LaunchIntent
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		var err error
+		pending, err = tx.Bindings().BeginResumeLaunch(intent)
+		return err
+	})
+	if pending == nil {
+		t.Fatal("explicit channel resume did not begin")
+	}
+	var admitted *core.Binding
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		var err error
+		admitted, err = tx.Bindings().AdmitLaunch(ports.LaunchAdmission{Intent: *pending, Runtime: runtime,
+			ObservedAtMs: 2600, Channel: &required})
+		return err
+	})
+	if admitted == nil {
+		t.Fatal("explicit channel resume was not admitted")
+	}
+	if got := resumeFixtureSnapshot(t, store, bindingOwnerID).Selected; got.Channel == nil || !*got.Channel {
+		t.Fatalf("explicit choice not recorded: %+v", got)
+	}
+	// Native settle_resume matches the admitted runtime and the remembered
+	// session, never a fence alone: the recorded fingerprint settles nothing else.
+	refuse := func(name string, exit ports.ResumeLaunchExit) {
+		t.Helper()
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			ok, err := tx.Bindings().SettleResumeLaunch(exit)
+			if ok || err != nil {
+				t.Fatalf("%s settled: %v, %v", name, ok, err)
+			}
+			return nil
+		})
+		if got := resumeFixtureSnapshot(t, store, bindingOwnerID).Selected; got.PendingAtMs == nil {
+			t.Fatalf("%s cleared the pending resume", name)
+		}
+	}
+	exit := ports.ResumeLaunchExit{Intent: *pending, Runtime: runtime, ObservedAtMs: 2700, ExitStatus: 1, HooksInstalled: true}
+	other := exit
+	other.Runtime = core.ProcessIncarnation{PID: 703, StartIdentity: "another-runtime"}
+	refuse("another runtime", other)
+	owner := exit
+	owner.Intent.Owner = core.ProcessIncarnation{PID: 704, StartIdentity: "another-owner"}
+	refuse("another admission owner", owner)
+	before := exit
+	before.BeforeAdmission = true
+	refuse("before admission", before)
+	for _, change := range []struct{ name, set, reset string }{
+		{"another provider session", "UPDATE bindings SET observed_provider_session_id='11111111-1111-4111-8111-111111111111' WHERE identity_id=?",
+			"UPDATE bindings SET observed_provider_session_id='" + savedResumeSession + "' WHERE identity_id=?"},
+		{"another remembered mode", "UPDATE identity_session_preferences SET runtime_mode='shared' WHERE identity_id=?",
+			"UPDATE identity_session_preferences SET runtime_mode='default' WHERE identity_id=?"},
+		{"another remembered harness", "UPDATE identity_session_preferences SET remembered_harness='codex' WHERE identity_id=?",
+			"UPDATE identity_session_preferences SET remembered_harness='claude' WHERE identity_id=?"},
+	} {
+		editResumeFixture(t, store, change.set, bindingOwnerID)
+		refuse(change.name, exit)
+		editResumeFixture(t, store, change.reset, bindingOwnerID)
+	}
+	var stale bool
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		var err error
+		stale, err = tx.Bindings().SettleResumeLaunch(ports.ResumeLaunchExit{Intent: *pending, Runtime: runtime,
+			ObservedAtMs: 2700, ExitStatus: 0})
+		return err
+	})
+	if got := resumeFixtureSnapshot(t, store, bindingOwnerID).Selected; stale || got.PendingAtMs != nil {
+		t.Fatalf("explicit channel resume did not settle: stale %v, %+v", stale, got)
+	}
 }

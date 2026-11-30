@@ -297,9 +297,14 @@ func validLaunchChannel(admission ports.LaunchAdmission) bool {
 			(driver == core.DriverClaude || driver == core.DriverCodex)
 	}
 	if resume := admission.Intent.Resume; resume != nil && resume.PendingAtMs != nil && resume.Channel != nil {
-		// Flagless resume may use a proved lease without changing the saved choice.
-		if admission.Channel != nil || *resume.Channel != (lease != "") ||
-			lease != "" && lease != resume.ProviderSession {
+		// Native run.rs remember_channel: an explicit flag records exactly the
+		// policy this resume prepared; a flagless resume records nothing.
+		if admission.Channel != nil && *admission.Channel != *resume.Channel {
+			return false
+		}
+		// A Codex channel proves its lease on the exact resumed thread.
+		if admission.Intent.Driver == core.DriverCodex &&
+			(*resume.Channel != (lease != "") || lease != "" && lease != resume.ProviderSession) {
 			return false
 		}
 	}
@@ -307,7 +312,7 @@ func validLaunchChannel(admission ports.LaunchAdmission) bool {
 		return true
 	}
 	if admission.Intent.Driver == core.DriverClaude {
-		return lease == "" && admission.Intent.Resume == nil
+		return lease == ""
 	}
 	return admission.Intent.Driver == core.DriverCodex &&
 		(lease == "" || core.ValidUUID(lease) && lease != "00000000-0000-0000-0000-000000000000") &&

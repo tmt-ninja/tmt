@@ -280,7 +280,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     pins the storage boundary for explicit name misses and stale snapshots.
     `TestResumeReconcileMissesAndKeepsCommittedPurge` pins the CLI. The unchanged
     exact remembered-session run-harness case is in the parity manifest.
-- [ ] GO1-17: Resume with saved channel settings.
+- [x] GO1-17: Resume with saved channel settings.
   - Handoff. Flagless Codex resume and fresh Claude admission are in. Agree the exact pending-resume preference successor fence before explicit channel overrides and saved Claude resume composition.
   - Go `TestResumePresetProjectionAndFence` maps the exact-session preset
     selection in native `runtime/launch_preset.rs` and the associated model
@@ -299,11 +299,37 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     strict refusal, thread mismatch and disabled experimental channels.
     The CLI plan, preflight and thread argv assertions are in
     `TestResumeUsesExactSnapshotThroughPrivateBinding`.
-    Saved Claude resume and explicit channel overrides remain open.
-    Pending-resume channel preference writes still need a successor-fence
-    contract. Fresh Claude admission reuses the existing preference write.
+    Channel policy (go-2): `resolveResumePlan` is native run.rs selection
+    for Claude, Codex and Pi: `require_enabled` refuses an explicit
+    `--channel` without `experimental.channel`, then `resumeChannelMode`
+    (channel.rs `resume_mode`) lets a flag win and otherwise requires the
+    channel remembered for the preferred driver. Only an explicit flag records
+    the choice (`remember_channel`, admission.rs:295); a flagless required
+    preflight failure suggests `resume --no-channel` (run.rs
+    `channel_preflight_failure`). Storage drops the Go-only `channel_enrolled`
+    refusal and the Codex-only channel clause; `ResumePlan.Channel` remains the
+    drift fence. `validLaunchChannel` admits an explicit choice equal to the
+    prepared policy. Successor-fence contract: `SettleResumeLaunch` also
+    accepts the fingerprint the admission's `selectLaunchChannel` recorded
+    (current fence), alongside its runtime-fact checks, matching native
+    `settle_resume`; `TestExplicitResumeChannelIsRecordedAndSettlesLikeNative`
+    pins it with refusals for another runtime or owner, before admission and a
+    changed session, mode or harness. Pairs: the Pi resume pair covers a saved
+    channel flagless and `--no-channel`; `TestResumeChannelPolicyMatchesNative`
+    pairs a saved Claude channel flagless (both refuse with
+    `PathTooLong` and the `--no-channel` suggestion; Go's `PreflightClaude`
+    now returns native's `ErrPathTooLong`, pinned for fresh `run --channel` by
+    `TestClaudeChannelPathTooLongMatchesNative`) and a Codex `--no-channel`
+    override (both record `channel=0`).
+    Fresh Claude admission reuses the existing preference write.
     `TestFreshClaudeChannelChoicePreservesVerifiedStartup` maps native
     `run_command/admission.rs` choice persistence and startup ownership.
+- [ ] GO1-17b (go-2, next after GO1-17): resume whose process exits before
+  admission. Native `admission.rs` records the already-exited resumed launch
+  (`client_exit`) and still writes an explicit channel choice (line 295); Go's
+  `validLaunchChannel` refuses an `AlreadyExited` admission with a resume, so
+  the pending resume is never admitted. Found by
+  `TestResumeChannelPolicyMatchesNative`, which waits for admission instead.
 - [x] GO1-18: Exact send-now release, guarded claim and settlement.
 - [x] GO1-19: Reply and timeout notice production. Notice policy, atomic reply and
   timeout claims, exact waiter release, read context and first-claim Digest diversion
@@ -933,7 +959,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `tmux.IsCommandExit`), used by the Claude, Codex, Pi and unbound
     callbacks; `TestHookCallerSnapshotRetriesLikeNative` pins success after
     missing snapshots, the deadline end and an immediate non-retryable end.
-    Tracked flake: `TestUnboundProviderSessionStartHintMatchesNative` once
+    Open defect (go-2, next; reclassified from flake 12-01): it has failed in
+    three gates under full-suite load, once per provider (Go Codex empty, Go
+    Claude empty, then Go Pi `{}` with the lifecycle error line in the
+    default run of 98d4b13593). The test now exports TMT_HOOK_DEBUG=1 and
+    probes the pane whenever the hint is missing, so the next red shows a
+    spent budget or a failed probe. If the budget, check native under the same
+    load; if both fail, give the test a load-independent setup, never a looser
+    assertion. Earlier record: `TestUnboundProviderSessionStartHintMatchesNative` once
     printed `lifecycle context unavailable` for Go Codex in go-1's rebased
     full gate (12-01). Hypothesis: a transient caller probe failure under
     load, which Go did not retry before `observeHook`. It recurred once for
@@ -949,7 +982,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     refusal. Same one-rerun rule. Cause: Go lacked native's callback budget
     margins, now ported in `hook_budget.go`: the work deadline is
     `provider_hook_command.rs::execute` BUDGET (2000 ms, or the Codex channel's
-    `MAXIMUM_HOOK_WORK_DURATION` 1500 ms) from process start less the 200 ms
+    `MAXIMUM_HOOK_WORK_DURATION` 1500 ms) from the top of the callback (native `execute` line 57, after argument parsing) less the 200 ms
     parent reserve (line 84); a lifecycle commit is refused when less than
     100 ms remain (`commit_observation`, line 2964); context rendering gets the
     work deadline less 200 ms (1943, 2613); a result after the work deadline
@@ -964,6 +997,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     internal worker's), so there is no paired forced refusal; unit tests only.
     Native runs the work in a supervised worker subprocess; Go keeps it in
     process with the same deadlines.
+    Tracked flake: `TestIndependentPiPromptAndActivityMatchNative` (GO1-48)
+    once saw native print the lifecycle error at its last step during go-2's
+    12-01 race gate under full-suite load while Go succeeded; native's worker
+    subprocess and debug build run slower than Go's in-process callback, so
+    under heavy load native can spend its budget first. Rerun 3/3 pass under
+    race. Same one-rerun rule.
   - Handed to CLI-29: Agy has no Go `__hook` entry; native first rebinds a
     saved identity that remembers the started session (`bind_remembered`
     via `context_by_remembered_session`) before the hint, which Go does not
