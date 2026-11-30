@@ -127,7 +127,7 @@ for (const width of [1440, 390, 320])
       await expect(
         page.locator('.page-mobile-title').getByRole('img', { name: 'Page icon 🧭' }),
       ).toHaveText('🧭');
-    await expect(page.locator('.page-icon-add')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^(Add|Change) page icon$/ })).toHaveCount(0);
     await mark.click();
     const details = page.locator('.page-status-details:visible');
     await expect(details.locator('.page-status-headline')).toContainText(
