@@ -552,7 +552,9 @@ func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, erro
 		*resume.PendingAtMs != intent.CreatedAtMs || resume.IdentityID != intent.Expected.IdentityID ||
 		resume.Driver != intent.Driver || !safeTime(exit.Runtime.PID) ||
 		!validStart(exit.Runtime.StartIdentity) || exit.Runtime == intent.Owner ||
-		!safeTime(exit.ObservedAtMs) || exit.ObservedAtMs < intent.CreatedAtMs {
+		!safeTime(exit.ObservedAtMs) || exit.ObservedAtMs < intent.CreatedAtMs ||
+		// An explicit choice records exactly the policy this resume prepared.
+		exit.Channel != nil && (resume.Channel == nil || *exit.Channel != *resume.Channel) {
 		return false, nil
 	}
 	binding, err := r.FindByIdentity(resume.IdentityID)
@@ -622,7 +624,55 @@ func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, erro
 	if err := requiredMutation(changed, err, "remembered session changed during resume settlement"); err != nil {
 		return false, err
 	}
+	if exit.BeforeAdmission {
+		if err := r.recordResumeExit(exit, *binding, *stored); err != nil {
+			return false, err
+		}
+	}
 	return stale, nil
+}
+
+// recordResumeExit is native admission.rs:173 for a resumed provider that
+// exited before admission: lifecycle.client_exit -> record_launched_exit
+// (session.rs:363) keeps the exited incarnation, its launch owner and the
+// resumed provider session as Ended, staged learning settles as
+// LaunchEnded, remember_driver selects the driver and an explicit channel is
+// recorded (admission.rs:295). The binding and intent columns are those
+// AdmitLaunch writes for an already exited launch, with the resumed session
+// native's admitted_key carries.
+func (r bindingRows) recordResumeExit(exit ports.ResumeLaunchExit, binding core.Binding, stored storedLaunchIntent) error {
+	intent := exit.Intent
+	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state = 'ended', last_transition = ?,
+		runtime_pid = ?, runtime_start_identity = ?, observed_provider_session_id = ?,
+		launch_owner_pid = ?, launch_owner_start_identity = ?, plain_program = NULL
+		WHERE id = ? AND identity_id = ? AND runtime_state IS NOT 'running'`, launchTransitionEnded,
+		exit.Runtime.PID, exit.Runtime.StartIdentity, intent.Resume.ProviderSession,
+		intent.Owner.PID, intent.Owner.StartIdentity, binding.ID, binding.IdentityID))
+	if err := requiredMutation(changed, err, "binding changed during resume exit"); err != nil {
+		return err
+	}
+	if err := endDigestContinuation(r.records, binding.IdentityID, exit.ObservedAtMs); err != nil {
+		return err
+	}
+	digest := stored.digest
+	if exit.Channel != nil {
+		if digest, err = r.selectLaunchChannel(binding, intent, *exit.Channel); err != nil {
+			return err
+		}
+	} else if _, err := r.exec(`UPDATE identity_session_preferences SET preferred_harness=?1, channel=NULL
+		WHERE identity_id=?2 AND remembered_harness=?1 AND preferred_harness IS NOT ?1`, intent.Driver, binding.IdentityID); err != nil {
+		// Native SessionPreferences::launched with this remembered driver: only a
+		// change of preferred driver clears the channel.
+		return err
+	}
+	changed, err = affectedOne(r.exec(`UPDATE launch_observations SET status = 'settled',
+		provider_pid = NULL, provider_start = NULL, provider_session = NULL, provider_transition = NULL,
+		runtime_mode = NULL, observed_at_ms = NULL, driver_state = NULL, driver_state_version = NULL,
+		step = 'storage', reason = 'launch_ended', detail = NULL, preferences_fingerprint = ?6
+		WHERE binding_id = ?1 AND owner_pid = ?2 AND owner_start = ?3
+		  AND status = ?4 AND preferences_fingerprint = ?5`, binding.ID, intent.Owner.PID, intent.Owner.StartIdentity,
+		stored.status, stored.digest, digest))
+	return requiredMutation(changed, err, "launch intent changed during resume exit")
 }
 
 func pendingResumeDigest(fence core.ResumeFence, plan core.ResumePlan) string {

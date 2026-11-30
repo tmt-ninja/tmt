@@ -377,10 +377,10 @@ func TestExactResumeExitCarriesOwnedEvidenceBeforeAdmission(t *testing.T) {
 		}
 		return true, nil
 	}}}
-	if stale, err := settleExactResume(t.Context(), store, intent, nil, owned, 52, 31, true, nil); stale || err != nil || calls != 0 {
+	if stale, err := settleExactResume(t.Context(), store, intent, nil, owned, 52, 31, true, nil, nil); stale || err != nil || calls != 0 {
 		t.Fatalf("unowned exit: stale %t, error %v, calls %d", stale, err, calls)
 	}
-	if stale, err := settleExactResume(t.Context(), store, intent, nil, owned, 53, 31, true, nil); !stale || err != nil || calls != 1 {
+	if stale, err := settleExactResume(t.Context(), store, intent, nil, owned, 53, 31, true, nil, nil); !stale || err != nil || calls != 1 {
 		t.Fatalf("exact exit: stale %t, error %v, calls %d", stale, err, calls)
 	}
 }

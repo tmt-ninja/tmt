@@ -347,7 +347,7 @@ observeLaunch:
 	}
 	if intent.Resume != nil && verified {
 		markedStale, settleErr := finishResumeState(ctx, root, store, launchStoreClosed, *intent, admitted, ownedForeground,
-			child.Process.Pid, status, hooksInstalled, observer.Observe)
+			child.Process.Pid, status, hooksInstalled, plan.channelChoice, observer.Observe)
 		if settleErr != nil {
 			_ = warn(stderr, "could not settle the remembered resume after exit; inspect identity status before retrying")
 		} else if markedStale {
@@ -411,10 +411,10 @@ func settleFreshReapedLaunch(ctx context.Context, store ports.Store, intent hook
 
 func finishResumeState(ctx context.Context, root home.Root, store ports.Store, closed bool, intent hookLaunchIntent,
 	admitted *core.Binding, owned core.ProcessIncarnation, childPID int, status uint32, hooksInstalled bool,
-	observe func(context.Context, int) (runtime.Observation, error),
+	channel *bool, observe func(context.Context, int) (runtime.Observation, error),
 ) (bool, error) {
 	if !closed {
-		return settleExactResume(ctx, store, intent, admitted, owned, childPID, status, hooksInstalled, observe)
+		return settleExactResume(ctx, store, intent, admitted, owned, childPID, status, hooksInstalled, channel, observe)
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
@@ -422,12 +422,15 @@ func finishResumeState(ctx context.Context, root home.Root, store ports.Store, c
 	if err != nil {
 		return false, err
 	}
-	markedStale, err := settleExactResume(finish, opened, intent, admitted, owned, childPID, status, hooksInstalled, observe)
+	markedStale, err := settleExactResume(finish, opened, intent, admitted, owned, childPID, status, hooksInstalled, channel, observe)
 	return markedStale, errors.Join(err, opened.Close())
 }
 
+// settleExactResume settles the remembered resume after its provider exited;
+// channel is the resume's explicit choice (nil when flagless), recorded with
+// an exit before admission as native admission.rs:295.
 func settleExactResume(ctx context.Context, store ports.Store, intent hookLaunchIntent, admitted *core.Binding,
-	owned core.ProcessIncarnation, childPID int, status uint32, hooksInstalled bool,
+	owned core.ProcessIncarnation, childPID int, status uint32, hooksInstalled bool, channel *bool,
 	observe func(context.Context, int) (runtime.Observation, error),
 ) (bool, error) {
 	settled := owned
@@ -449,7 +452,7 @@ func settleExactResume(ctx context.Context, store ports.Store, intent hookLaunch
 		var err error
 		markedStale, err = tx.Bindings().SettleResumeLaunch(ports.ResumeLaunchExit{
 			Intent: intent, Runtime: settled, ExitStatus: status, HooksInstalled: hooksInstalled,
-			ObservedAtMs: uint64(wallClock{}.NowMs()), BeforeAdmission: admitted == nil,
+			ObservedAtMs: uint64(wallClock{}.NowMs()), BeforeAdmission: admitted == nil, Channel: channel,
 		})
 		return err
 	})

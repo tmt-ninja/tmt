@@ -710,7 +710,7 @@ func TestResumeSettlementUsesNativeWaitStatus(t *testing.T) {
 			snapshot := resumeFixtureSnapshot(t, store, bindingOwnerID)
 			if snapshot.Selected.PendingAtMs != nil || (snapshot.Selected.StaleAtMs != nil) != tc.stale ||
 				tc.stale && *snapshot.Selected.StaleAtMs != exit.ObservedAtMs ||
-				tc.early && !matchBinding(snapshot.PriorBinding, &binding, false) {
+				tc.early && !recordedResumeExit(snapshot.PriorBinding, binding, exit) {
 				t.Fatalf("settled resume = %+v, binding = %+v", snapshot.Selected, snapshot.PriorBinding)
 			}
 			settleResumeFixture(t, store, exit, false, true)
@@ -1001,6 +1001,9 @@ func TestResumeDriverRestoresNativeRowsAndKeepsSelectedSessionOnFailure(t *testi
 		t.Fatalf("failed launch lost selected session or channel: %+v", afterFailure)
 	}
 	original := readChoice(core.DriverClaude)
+	// The exited launch was recorded (native record_launched_exit); a later
+	// resume reads the current binding.
+	binding = *resumeFixtureSnapshot(t, store, bindingOwnerID).PriorBinding
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
 		got, err := tx.Bindings().ActivateResumeDriver(*original, binding, core.DriverClaude)
 		if err == nil && (got == nil || got.Selected == nil || got.Selected.ProviderSession != prior ||
@@ -1197,7 +1200,7 @@ func TestResumeRetryWaivesOnlyCapturedStaleEvidence(t *testing.T) {
 		BeforeAdmission: true, HooksInstalled: true, ExitStatus: 31, ObservedAtMs: 2900}, false, false)
 	after := capture()
 	if after.Selected.StaleAtMs != nil || after.Selected.PendingAtMs != nil ||
-		!matchBinding(after.PriorBinding, next.PriorBinding, false) {
+		!recordedResumeExit(after.PriorBinding, *next.PriorBinding, ports.ResumeLaunchExit{Intent: *successor, Runtime: runtime}) {
 		t.Fatalf("early confirmed retry = %+v, binding = %+v", after.Selected, after.PriorBinding)
 	}
 }
@@ -1694,4 +1697,17 @@ func TestExplicitResumeChannelIsRecordedAndSettlesLikeNative(t *testing.T) {
 	if got := resumeFixtureSnapshot(t, store, bindingOwnerID).Selected; stale || got.PendingAtMs != nil {
 		t.Fatalf("explicit channel resume did not settle: stale %v, %+v", stale, got)
 	}
+}
+
+// recordedResumeExit is native record_launched_exit on prior: the exited
+// incarnation, its launch owner and the resumed session, Ended.
+func recordedResumeExit(current *core.Binding, prior core.Binding, exit ports.ResumeLaunchExit) bool {
+	want := prior
+	ended := "ended"
+	session := exit.Intent.Resume.ProviderSession
+	runtime, owner := exit.Runtime, exit.Intent.Owner
+	want.Session.RuntimeState, want.Session.LastTransition = ended, &ended
+	want.Session.Runtime, want.Session.LaunchOwner, want.Session.ProviderSessionID = &runtime, &owner, &session
+	want.Session.PlainProgram = nil
+	return current != nil && reflect.DeepEqual(*current, want)
 }

@@ -218,6 +218,9 @@ type ResumeLaunchExit struct {
 	ObservedAtMs   uint64
 	// BeforeAdmission requires the owned foreground incarnation proved before Wait.
 	BeforeAdmission bool
+	// Channel is the resume's explicit --channel/--no-channel choice, nil when
+	// flagless; an exit before admission records it like native admission.rs:295.
+	Channel *bool
 }
 
 // LaunchAdmission supplies live foreground runtime evidence obtained outside

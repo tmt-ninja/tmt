@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,11 @@ const composer = "› Ask Codex to do anything"
 var replyLine = regexp.MustCompile(`^tmt(?:-go)? reply (req_[0-9a-f-]{36}) --receipt (v2_[A-Za-z0-9_-]+) --message <text>$`)
 
 func main() {
+	// A resumed provider that exits as soon as it starts, before its launch is
+	// admitted (GO1-17b); every other invocation runs as usual.
+	if os.Getenv("TMT_GO_CODEX_EXIT_ON_RESUME") == "1" && slices.Contains(os.Args[1:], "resume") {
+		os.Exit(0)
+	}
 	path := os.Getenv("TMT_EXECUTABLE")
 	var err error
 	if dir := os.Getenv("TMT_GO_CODEX_HOOK_FIXTURE"); dir != "" {

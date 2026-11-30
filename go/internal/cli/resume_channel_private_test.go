@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,8 +53,9 @@ func TestResumeChannelPolicyMatchesNative(t *testing.T) {
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{
-			"claude": resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake, ""),
-			"codex":  resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake, "--no-channel"),
+			"claude":       resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake, "", ""),
+			"codex":        resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake, "--no-channel", ""),
+			"codex exited": resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake, "--no-channel", "1"),
 		}
 		t.Logf("%s: %v", rt.name, results[rt.name])
 	}
@@ -63,6 +65,11 @@ func TestResumeChannelPolicyMatchesNative(t *testing.T) {
 	}
 	if got := results["go"]["codex"]; !strings.HasPrefix(got, "status=0 ") || !strings.HasSuffix(got, " channel=0") {
 		t.Fatalf("Go --no-channel resume of a saved Codex channel = %s", got)
+	}
+	// GO1-17b: a resumed provider that exits before admission still records
+	// the explicit choice (native admission.rs:173 and :295).
+	if got := results["go"]["codex exited"]; !strings.HasPrefix(got, "status=0 ") || !strings.HasSuffix(got, " channel=0") {
+		t.Fatalf("Go --no-channel resume whose provider exits at once = %s", got)
 	}
 	if native, ok := results["native"]; ok {
 		for provider, got := range results["go"] {
@@ -76,7 +83,10 @@ func TestResumeChannelPolicyMatchesNative(t *testing.T) {
 // resumeChannelOutcome launches the fake once so its session is remembered,
 // saves a channel choice and enables experimental.channel, then resumes with
 // flags and returns the resume status, stderr and recorded choice.
-func resumeChannelOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, fake, flags string) string {
+//
+// exitAtResume "1" makes the fake exit as soon as it is resumed, so the
+// resumed launch ends before admission.
+func resumeChannelOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, fake, flags, exitAtResume string) string {
 	t.Helper()
 	provider := filepath.Base(fake)
 	server := tmuxtest.Start(t)
@@ -118,11 +128,13 @@ PATH="$8"; export PATH
 "$1" run --save Worker "$2"
 printf '%s\n' "$?" > "$3.tmp" && /bin/mv "$3.tmp" "$3"
 until [ -e "$4" ]; do /bin/sleep 0.02; done
+[ "${10}" = 1 ] && { TMT_GO_CODEX_EXIT_ON_RESUME=1; export TMT_GO_CODEX_EXIT_ON_RESUME; }
 "$1" resume $7 -- Worker 2> "$6"
 printf '%s\n' "$?" > "$5.tmp" && /bin/mv "$5.tmp" "$5"
 printf '0\n' > "$5.settled.tmp" && /bin/mv "$5.settled.tmp" "$5.settled"
 IFS= read -r keep
-`, "fixture", executable, fake, filepath.Join(world, "run-exit"), gate, resumeExit, resumeErr, flags, panePath, provider},
+`, "fixture", executable, fake, filepath.Join(world, "run-exit"), gate, resumeExit, resumeErr, flags, panePath, provider,
+			exitAtResume},
 			Env: clitest.RequireEnvironment(t, env)}})
 	if err != nil {
 		t.Fatal(err)
@@ -167,12 +179,38 @@ IFS= read -r keep
 		wait(filepath.Join(fixture, "startup"))
 		send("exit")
 	} else {
+		// Like the Claude case: start only once the foreground is admitted, so
+		// the session is learned by an admitted launch, never lost with a
+		// provider that quits before its admission.
+		for !resumedWorkerRunning(t, ctx, root) {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("%s first run was not admitted: %v", provider, ctx.Err())
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
 		send("start")
 		wait(filepath.Join(fixture, "start"))
 		send("quit")
 	}
 	if status := strings.TrimSpace(string(wait(filepath.Join(world, "run-exit")))); status != "0" {
 		t.Fatalf("%s first run exit %s", provider, status)
+	}
+	// The first run's session is remembered by its hook flush, which can
+	// commit after the provider exits; resume only once it is stored.
+	for !rememberedResumeSession(t, ctx, root) {
+		select {
+		case <-ctx.Done():
+			var files []string
+			entries, _ := os.ReadDir(fixture)
+			for _, entry := range entries {
+				data, _ := os.ReadFile(filepath.Join(fixture, entry.Name()))
+				files = append(files, fmt.Sprintf("%s=%q", entry.Name(), data))
+			}
+			t.Fatalf("%s %s first run remembered no session: %v; worker running=%t; fixture %v", filepath.Base(executable), provider,
+				ctx.Err(), resumedWorkerRunning(t, context.Background(), root), files)
+		case <-time.After(25 * time.Millisecond):
+		}
 	}
 	prepareSavedResumeChannel(t, ctx, root, env, executable)
 	if err := os.Remove(filepath.Join(fixture, ready)); err != nil {
@@ -181,7 +219,7 @@ IFS= read -r keep
 	if err := os.WriteFile(gate, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if flags != "" {
+	if flags != "" && exitAtResume == "" {
 		// The plain resumed provider starts; once its foreground is admitted
 		// (where an explicit choice is recorded), end it like the first run.
 		wait(filepath.Join(fixture, ready))
@@ -239,4 +277,22 @@ func resumedWorkerRunning(t *testing.T, ctx context.Context, root home.Root) boo
 		t.Fatal(err)
 	}
 	return state.Valid && state.String == "running"
+}
+
+// rememberedResumeSession reports a remembered provider session for the
+// preferred driver, which a flagless resume selects.
+func rememberedResumeSession(t *testing.T, ctx context.Context, root home.Root) bool {
+	t.Helper()
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var session sql.NullString
+	err = db.QueryRowContext(ctx, `SELECT provider_session_id FROM identity_session_preferences
+		WHERE remembered_harness IS NOT NULL AND remembered_harness = preferred_harness`).Scan(&session)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+	return session.Valid && session.String != ""
 }

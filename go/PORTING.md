@@ -352,12 +352,25 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     Fresh Claude admission reuses the existing preference write.
     `TestFreshClaudeChannelChoicePreservesVerifiedStartup` maps native
     `run_command/admission.rs` choice persistence and startup ownership.
-- [ ] GO1-17b (go-2, next after GO1-17): resume whose process exits before
-  admission. Native `admission.rs` records the already-exited resumed launch
-  (`client_exit`) and still writes an explicit channel choice (line 295); Go's
-  `validLaunchChannel` refuses an `AlreadyExited` admission with a resume, so
-  the pending resume is never admitted. Found by
-  `TestResumeChannelPolicyMatchesNative`, which waits for admission instead.
+- [x] GO1-17b: resume whose process exits before admission. Native
+  `admission.rs:173` records the exited resumed launch (`client_exit` ->
+  `record_launched_exit`, session.rs:363: the child incarnation, its launch
+  owner and the resumed session, Ended), settles staged learning as
+  LaunchEnded, runs `remember_driver` and writes an explicit channel
+  (line 295); `settle_resume` then matches that runtime. Go records the same
+  inside `SettleResumeLaunch`'s before-admission path (`recordResumeExit`),
+  after its unchanged fence, binding and stale checks, so the hook-confirmed
+  evidence that decides staleness stays intact; `ResumeLaunchExit.Channel`
+  carries the explicit flag and must equal the prepared plan. Every harness,
+  Pi included, takes this path. Pairs: `TestResumeExitBeforeAdmissionRecordsLikeNative`
+  (Claude, Codex and Pi; column-for-column equal to `AdmitLaunch`'s exited row
+  except the resumed session native's `admitted_key` carries) and the
+  "codex exited" case of `TestResumeChannelPolicyMatchesNative` (the fake
+  exits when resumed, `TMT_GO_CODEX_EXIT_ON_RESUME`; Go and native both
+  record `channel=0`). That pair now also waits for the first Codex run's
+  admission before its start hook, as the Claude case does, and for the
+  remembered session before resuming; without them a start before admission
+  could leave no remembered session in either runtime.
 - [x] GO1-18: Exact send-now release, guarded claim and settlement.
 - [x] GO1-19: Reply and timeout notice production. Notice policy, atomic reply and
   timeout claims, exact waiter release, read context and first-claim Digest diversion
