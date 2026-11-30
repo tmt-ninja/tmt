@@ -1,11 +1,13 @@
 package workspace
 
 import (
+	"context"
 	"encoding/base64"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -58,6 +60,10 @@ func TestWorkspaceCaptureAnnotatesOnlyExactRecordedBinding(t *testing.T) {
 // Native tmux workspace_capture admits saved argv only while its recorded
 // process is the exact live foreground in the pane carrying the marker.
 func TestWorkspaceCaptureRequiresExactForegroundCommandMarker(t *testing.T) {
+	// No account shell startup files or deferred history writes in a pane
+	// that exists only to supply a reproducible foreground process.
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("ENV", "")
 	server := tmuxtest.Start(t)
 	path, err := exec.LookPath("tmux")
 	if err != nil {
@@ -70,15 +76,18 @@ func TestWorkspaceCaptureRequiresExactForegroundCommandMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ownerPID int
+	var ownerPID, otherPID int
 	for _, row := range topology.Rows {
-		if row.Pane.ID == first {
+		switch row.Pane.ID {
+		case first:
 			ownerPID = int(row.Pane.PID)
+		case other:
+			otherPID = int(row.Pane.PID)
 		}
 	}
 	serverPID := int(topology.Server.PID)
 	observer := runtime.Observer{Process: client.Process}
-	starts, err := observer.ObserveStarts(t.Context(), []int{serverPID, ownerPID})
+	starts, err := observer.ObserveStarts(t.Context(), []int{serverPID, ownerPID, otherPID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,4 +140,34 @@ func TestWorkspaceCaptureRequiresExactForegroundCommandMarker(t *testing.T) {
 	check(false)
 	server.Run("set-option", "-p", "-t", first, flavor.OptionNamespace+"workspace-command", "not a marker")
 	check(false)
+	for _, pane := range []string{other, first} {
+		server.Run("send-keys", "-t", pane, "-l", "exit")
+		server.Run("send-keys", "-t", pane, "Enter")
+	}
+	// tmux command completion only confirms the keystroke. Both shell
+	// incarnations must be gone before TestMain removes the fixture HOME.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for _, pid := range []int{ownerPID, otherPID} {
+		expected := starts[pid]
+		if !expected.Valid() {
+			t.Fatalf("cannot pin fixture shell %d", pid)
+		}
+		for {
+			observed, err := observer.Observe(ctx, pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if observed.Match(expected) == runtime.Gone {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("fixture shell %d did not exit: %v", pid, ctx.Err())
+			case <-ticker.C:
+			}
+		}
+	}
 }
