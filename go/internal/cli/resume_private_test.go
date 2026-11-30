@@ -161,7 +161,8 @@ IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnost
 		return (codex.Driver{}).Classify(screen) == ports.DriverIdle, err
 	})
 	cmd := exec.CommandContext(ctx, binary, "talk", "Worker", "verify exact resume", "--timeout", "5", "--json")
-	cmd.Env = append(tmuxtest.Env(), "PATH="+clitest.ToolPath, "HOME="+world, home.EnvHome+"="+root.Dir)
+	cmd.Env = append(tmuxtest.Env(), "PATH="+clitest.ToolPath, "HOME="+world,
+		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), home.EnvHome+"="+root.Dir)
 	out, err := clitest.CombinedOutput(cmd)
 	var reply struct{ Status, Response string }
 	if err != nil || json.Unmarshal(out, &reply) != nil || reply.Status != "completed" || reply.Response != "ack: verify exact resume" {

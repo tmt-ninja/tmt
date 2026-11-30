@@ -33,6 +33,7 @@ func TestLiveTalkGetsDurableReplyFromPrivateFakeProvider(t *testing.T) {
 	rootDir := root.Dir
 	privateHome := t.TempDir()
 	t.Setenv("HOME", privateHome)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(privateHome, "config"))
 	bin := t.TempDir()
 	t.Setenv(flavor.EnvHome, rootDir)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)

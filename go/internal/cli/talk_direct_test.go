@@ -38,6 +38,7 @@ func TestDirectPaneTalkUsesDurableReceipt(t *testing.T) {
 		buildPrivateFixture(t, ctx, build[0], build[1])
 	}
 	t.Setenv("HOME", world)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
 	// Keep the idle login pane from choosing a user shell that writes history
 	// while the test removes its disposable home.
 	t.Setenv("SHELL", "/bin/sh")
