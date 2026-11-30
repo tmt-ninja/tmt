@@ -2,6 +2,7 @@ package digest
 
 import (
 	"context"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
@@ -14,16 +15,16 @@ import (
 
 // TmuxLaunchGuard supplies the ordinary guarded transport for a verified foreground
 // launch. The installed channel can prevent pane input at the last boundary.
-func TmuxLaunchGuard(root home.Root, client tmux.Client, readLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error)) LaunchGuard {
+func TmuxLaunchGuard(root home.Root, client tmux.Client, readLaunch func(context.Context, core.IdentityID) (*core.DigestLaunchFence, error), delay time.Duration) LaunchGuard {
 	return LaunchGuard{
 		ReadLaunch: readLaunch,
 		Host:       client,
 		Runtime:    runtime.Observer{Process: client.Process},
-		Send:       guardedDigestSend(root, client, client.Process),
+		Send:       guardedDigestSend(root, client, client.Process, delay),
 	}
 }
 
-func guardedDigestSend(root home.Root, host delivery.PasteHost, runner ports.Process) func(context.Context, core.DigestLaunchFence, string) (ports.DeliveryOutcome, bool, error) {
+func guardedDigestSend(root home.Root, host delivery.PasteHost, runner ports.Process, delay time.Duration) func(context.Context, core.DigestLaunchFence, string) (ports.DeliveryOutcome, bool, error) {
 	return func(ctx context.Context, launch core.DigestLaunchFence, text string) (ports.DeliveryOutcome, bool, error) {
 		b := launch.Expected
 		target := delivery.PasteTarget{
@@ -31,7 +32,7 @@ func guardedDigestSend(root home.Root, host delivery.PasteHost, runner ports.Pro
 			Binding:  &b,
 			Identity: core.Identity{ID: b.IdentityID},
 		}
-		input := ports.DeliveryInput{Text: text, Submit: drivers.Enter()}
+		input := ports.DeliveryInput{Text: text, Submit: drivers.Enter(), BeforeSubmit: delay}
 		outcome, _, err := delivery.GuardedPaste(ctx, host, runner, root, target, input)
 		// A successful pane submit alone does not confirm a provider turn.
 		return outcome, false, err

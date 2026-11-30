@@ -5,13 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -125,4 +129,139 @@ func TestCheckExplicitLinesStillValidatesConfigBeforeStorage(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(world, flavor.DatabaseName)); !os.IsNotExist(err) {
 		t.Fatalf("invalid config touched the database: %v", err)
 	}
+}
+
+func TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture(t *testing.T) {
+	t.Run("go", func(t *testing.T) {
+		verifyOrdinaryCheckDigest(t, "")
+	})
+	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
+		t.Run("native", func(t *testing.T) {
+			verifyOrdinaryCheckDigest(t, executable)
+		})
+	}
+}
+
+func verifyOrdinaryCheckDigest(t *testing.T, native string) {
+	t.Helper()
+	server := tmuxtest.Start(t)
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	t.Setenv("HOME", world)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	t.Setenv(flavor.EnvHome, root.Dir)
+	if err := os.WriteFile(root.Config, []byte(`{"defaults":{"pasteEnterDelayMs":0}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	received := filepath.Join(world, "received")
+	pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:",
+		"/bin/sh", "-c", `printf 'check-recipient-ready\n'; exec /bin/cat >"$1"`, "digest-fixture", received))
+	serverPID := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pid}"))
+	app := systemApplication()
+	app.caller.lookup = func(key string) (string, bool) {
+		switch key {
+		case "TMUX":
+			return server.Socket + "," + serverPID + ",0", true
+		case "TMUX_PANE":
+			return pane, true
+		}
+		return "", false
+	}
+
+	run := func(args ...string) map[string]any {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if native != "" && args[0] == "check" {
+			cmd := exec.CommandContext(t.Context(), native, append(args, "--json")...)
+			tmuxPath, err := exec.LookPath("tmux")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world,
+				"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "TMT_HOME="+root.Dir,
+				"PATH="+filepath.Dir(tmuxPath)+":/usr/bin:/bin")
+			cmd.Dir, cmd.Stdout, cmd.Stderr = world, &stdout, &stderr
+			if err := clitest.Run(cmd); err != nil || stderr.Len() != 0 {
+				t.Fatalf("native %q: %v, stdout %s, stderr %s", args, err, &stdout, &stderr)
+			}
+		} else if status := app.run(t.Context(), append(args, "--json"), &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+			t.Fatalf("%q exit %d, stdout %s, stderr %s", args, status, &stdout, &stderr)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	run("identity", "create", "Worker")
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	_, _, sender := requestIdentitiesFixture()
+	now := uint64(time.Now().UnixMilli())
+	var worker *core.Identity
+	err = store.Write(t.Context(), func(tx ports.StoreTx) error {
+		var err error
+		worker, err = tx.Identities().FindByCanonicalName("worker")
+		if err != nil {
+			return err
+		}
+		return tx.Identities().Insert(*sender, now)
+	})
+	if err != nil || worker == nil {
+		t.Fatalf("identity setup: %+v %v", worker, err)
+	}
+	if _, err := store.WritePolicy(t.Context(), core.DigestPolicyWrite{
+		IdentityID: worker.ID, OwnerID: sender.ID, SetterID: sender.ID, NowMs: now, UntilMs: now + 60_000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Retain the incoming item while the worker is unbound. Then bind it
+	// to a pane without managed activity to exercise native ordinary delivery.
+	input := core.PrepareRequest{
+		RequestID: "req_a14a3d7c-c2aa-4c6a-a912-a90ffb79f72e", AttemptID: "a_req_a14a3d7c-c2aa-4c6a-a912-a90ffb79f72e",
+		Kind: core.RequestKindRequest, Origin: core.RequestOriginAutomation,
+		Originator: core.Originator{Kind: core.OriginatorUnknown}, Recipient: &worker.ID,
+		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &worker.ID}, Message: "exact retained check prompt",
+		ExpiresAtMs: now + 120_000, RetentionDays: 1,
+		DeliveryPolicy: &core.RequestDeliveryPolicy{Kind: core.DigestKindReview, Mode: core.RequestDeliveryRequest, Automatic: true},
+	}
+	held, err := storage.NewRequestService(store, wallClock{}).Enqueue(t.Context(), input)
+	if err != nil || held.DigestUntilMs == nil {
+		t.Fatalf("retained request: %+v %v", held, err)
+	}
+	if due, err := store.MarkDue(t.Context(), core.DigestDueQuery{IdentityID: worker.ID, NowMs: now}); err != nil || due.HeldCount != 1 {
+		t.Fatalf("mark due: %+v %v", due, err)
+	}
+	run("name", "Worker", "-s")
+	history := func() core.DigestHistoryPage {
+		t.Helper()
+		page, err := store.ReadHistory(t.Context(), core.DigestChecklistQuery{IdentityID: worker.ID, NowMs: uint64(time.Now().UnixMilli()), Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	run("check", "Worker", "--capture-only")
+	before, err := os.ReadFile(received)
+	if err != nil || len(before) != 0 || len(history().Checklists) != 0 {
+		t.Fatalf("capture-only delivered input: %q %v", before, err)
+	}
+	for range 2 {
+		doc := run("check", "Worker")
+		if doc["pane"] != pane || doc["target"] != "Worker" || doc["output"] == nil {
+			t.Fatalf("ordinary check lost capture output: %v", doc)
+		}
+	}
+	page := history()
+	if len(page.Checklists) != 1 || page.Checklists[0].Summary != nil ||
+		page.Checklists[0].Outcome != core.DigestStateDelivered {
+		t.Fatalf("expected one delivered full checklist: %+v", page)
+	}
+	waitForPrivateFake(t, t.Context(), func() (bool, error) {
+		data, err := os.ReadFile(received)
+		return bytes.Count(data, []byte(input.Message)) == 1 && bytes.Contains(data, []byte(input.RequestID)), err
+	})
 }

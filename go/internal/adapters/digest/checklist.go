@@ -104,6 +104,17 @@ func renderClaim(ctx context.Context, store ports.DigestStore, batch *core.Diges
 	return nil, errors.Join(err, SettleClaim(ctx, store, *batch, ports.DeliveryNotStarted, false, now))
 }
 
+// DeliverChecklist spends a fresh checklist claim once and settles from the
+// transport outcome, including when the transport could not verify delivery.
+func DeliverChecklist(ctx context.Context, store ports.DigestStore, input ClaimInput, send SendIdle) (*ports.DeliveryOutcome, error) {
+	claim, err := ClaimChecklist(ctx, store, input)
+	if err != nil || claim == nil {
+		return nil, err
+	}
+	outcome, started, _ := send(ctx, claim.Text)
+	return &outcome, SettleClaim(ctx, store, claim.Batch, outcome, started, uint64(time.Now().UnixMilli()))
+}
+
 // SettleClaim closes the exact attempt using only the transport outcome.
 func SettleClaim(ctx context.Context, store ports.DigestStore, batch core.DigestChecklist, outcome ports.DeliveryOutcome, started bool, now uint64) error {
 	state := core.DigestStateUncertain

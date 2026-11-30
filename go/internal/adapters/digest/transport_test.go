@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -38,13 +39,14 @@ func TestDigestSendUsesLastBoundaryBindingCheck(t *testing.T) {
 	marker := binding.Marker(identity)
 	host := &digestPasteHost{probe: core.EndpointProbe{State: core.EndpointProbeLive, Server: server,
 		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: &incarnation, Marker: &marker}}}}
-	send := guardedDigestSend(root, host, nil)
+	const delay = 32 * time.Millisecond
+	send := guardedDigestSend(root, host, nil, delay)
 	launch := core.DigestLaunchFence{Expected: binding, Driver: core.DriverCodex}
 	const text = "you have 3 messages, 1 urgent: " + flavor.Binary + " inbox"
 	outcome, started, err := send(t.Context(), launch, text)
 	if err != nil || outcome != ports.DeliveryDelivered || started || host.calls != 1 ||
 		host.pane != (ports.PaneRef{Server: server.Socket, PaneID: binding.PaneID}) ||
-		!reflect.DeepEqual(host.input, ports.DeliveryInput{Text: text, Submit: []ports.KeyStep{{Key: "Enter"}}}) {
+		!reflect.DeepEqual(host.input, ports.DeliveryInput{Text: text, BeforeSubmit: delay, Submit: []ports.KeyStep{{Key: "Enter"}}}) {
 		t.Fatalf("verified paste = %v, %v, %v, host %+v", outcome, started, err, host)
 	}
 	marker.BindingID = "replacement"

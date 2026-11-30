@@ -5,7 +5,6 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"os/exec"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
@@ -98,15 +97,14 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 			return doc, err
 		}
 	}
-	claim, err := digest.ClaimChecklist(ctx, s.store, digest.ClaimInput{
+	outcome, err := digest.DeliverChecklist(ctx, s.store, digest.ClaimInput{
 		IdentityID: in.IdentityID, Opportunity: core.DigestOpportunityIdle, AllowSummary: allowSummary,
 		Launch: &target.Launch, NowMs: now,
-	})
-	if err != nil || claim == nil {
+	}, target.Send)
+	if outcome == nil {
 		return doc, err
 	}
-	outcome, started, _ := target.Send(ctx, claim.Text)
-	switch outcome {
+	switch *outcome {
 	case ports.DeliveryNotStarted:
 		doc["state"] = "unavailable"
 	case ports.DeliveryDelivered:
@@ -114,7 +112,7 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 	default:
 		doc["state"] = "uncertain"
 	}
-	return doc, digest.SettleClaim(ctx, s.store, claim.Batch, outcome, started, uint64(time.Now().UnixMilli()))
+	return doc, err
 }
 
 func (s *requestSession) prepareIdle(ctx context.Context, id core.IdentityID) (*digest.PreparedDelivery, error) {
@@ -122,7 +120,7 @@ func (s *requestSession) prepareIdle(ctx context.Context, id core.IdentityID) (*
 	if err != nil || client == nil {
 		return nil, err
 	}
-	return digest.TmuxLaunchGuard(s.root, *client, s.store.DigestIdleBinding).Prepare(ctx, id)
+	return digest.TmuxLaunchGuard(s.root, *client, s.store.DigestIdleBinding, 0).Prepare(ctx, id)
 }
 
 func (s *requestSession) prepareLive(ctx context.Context, in flushInput) (*digest.PreparedDelivery, error) {
@@ -158,7 +156,7 @@ func (s *requestSession) prepareLive(ctx context.Context, in flushInput) (*diges
 		}
 		return &core.DigestLaunchFence{Expected: *snapshot.PriorBinding, Driver: remembered.Driver, ProviderSession: remembered.ProviderSession}, nil
 	}
-	return digest.TmuxLaunchGuard(s.root, *client, read).Prepare(ctx, in.IdentityID)
+	return digest.TmuxLaunchGuard(s.root, *client, read, 0).Prepare(ctx, in.IdentityID)
 }
 
 func digestTmuxClient() (*tmux.Client, error) {

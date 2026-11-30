@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -142,8 +145,87 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 	if state != core.BindingActive || observed == nil || binding.PaneIncarnation != nil && observed.Incarnation == nil {
 		return inactiveCheckTarget(target)
 	}
-	// NOT PORTED (CLI-20): Idle Digest checklist handoff.
+	if !inv.has("capture-only") {
+		delay := timerSeconds(settings["pasteEnterDelayMs"].value.(float64) / 1000)
+		if err := app.flushCheckDigest(ctx, root, *identity, *binding, pane, delay); err != nil {
+			return bindingFailure("DIGEST_DELIVERY_ERROR", "Could not confirm Digest checklist delivery; inspect the retained checklist before retrying.", 1)
+		}
+	}
 	return app.captureCheck(ctx, target, pane, lines, identity)
+}
+
+func (app application) flushCheckDigest(ctx context.Context, root home.Root, identity core.Identity,
+	binding core.Binding, pane ports.PaneRef, delay time.Duration) error {
+	store, ok := app.store.(interface {
+		ports.DigestStore
+		ports.DigestWakeStore
+	})
+	if !ok {
+		return nil
+	}
+	now := uint64(wallClock{}.NowMs())
+	id := identity.ID
+	views, err := store.ReadPolicies(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{id}, NowMs: now})
+	if err != nil || len(views) == 0 || views[0].HeldCount == 0 {
+		return err
+	}
+	wakes, err := store.DigestHeldWakes(ctx, core.DigestDueQuery{IdentityID: id, NowMs: now})
+	if err != nil || !wakes {
+		return err
+	}
+	input := digest.ClaimInput{IdentityID: id, Opportunity: core.DigestOpportunityIdle, NowMs: now}
+	ordinary, err := app.checkOrdinaryDigestTarget(ctx, identity, binding)
+	if err != nil {
+		return err
+	}
+	if ordinary {
+		if app.live.deliver == nil {
+			return nil
+		}
+		send := func(ctx context.Context, text string) (ports.DeliveryOutcome, bool, error) {
+			fresh, err := app.checkOrdinaryDigestTarget(ctx, identity, binding)
+			if err != nil || !fresh {
+				return ports.DeliveryNotStarted, false, err
+			}
+			outcome, err := app.live.deliver(ctx, root, delivery.PasteTarget{Identity: identity, Binding: &binding, Pane: pane},
+				ports.DeliveryInput{Text: text, BeforeSubmit: delay})
+			return outcome, false, err
+		}
+		_, err = digest.DeliverChecklist(ctx, store, input, send)
+		return err
+	}
+	if app.tmux == nil {
+		return nil
+	}
+	client, err := app.tmux()
+	if err != nil {
+		return err
+	}
+	target, err := digest.TmuxLaunchGuard(root, client, store.DigestIdleBinding, delay).Prepare(ctx, id)
+	if err != nil || target == nil || !reflect.DeepEqual(target.Launch.Expected, binding) {
+		return err
+	}
+	input.Launch, input.AllowSummary = &target.Launch, true
+	_, err = digest.DeliverChecklist(ctx, store, input, target.Send)
+	return err
+}
+
+// Native permits an ordinary full checklist for an unmanaged binding. Keep
+// managed or ambiguous evidence on the idle proof path.
+func (app application) checkOrdinaryDigestTarget(ctx context.Context, identity core.Identity, binding core.Binding) (bool, error) {
+	state := binding.Session
+	if binding.PaneIncarnation == nil || state.RuntimeState != "unknown" || state.LaunchOwner != nil ||
+		state.Runtime != nil || state.ProviderSessionID != nil || state.PlainProgram != nil {
+		return false, nil
+	}
+	var current *core.ResumeSnapshot
+	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		current, err = tx.Bindings().ReadResume(identity.ID)
+		return err
+	})
+	return err == nil && current != nil && current.Identity == identity && reflect.DeepEqual(current.PriorBinding, &binding) &&
+		current.Selected == nil && current.PreferredDriver == nil, err
 }
 
 func checkIdentityFailure(err error) *output.Failure {
