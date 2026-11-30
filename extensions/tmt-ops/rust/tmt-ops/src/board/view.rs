@@ -118,7 +118,14 @@ pub fn render(frame: &mut Frame, app: &App) {
 
 /// Record the frame width before reconciling responsive workspace focus.
 pub(super) fn prepare(app: &mut App, area: Rect) {
+    app.screen = area;
     app.set_body_width(area.width);
+    super::activity_tab::keep_focus_drawn(app);
+}
+
+/// The workspace body band of a frame of this size.
+pub(super) fn workspace_body(area: Rect) -> Rect {
+    workspace_bands(area)[5]
 }
 
 fn bands(app: &App, area: Rect, has_usage: bool, limit_rows: u16) -> [Rect; 7] {

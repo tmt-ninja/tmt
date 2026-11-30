@@ -933,6 +933,11 @@ impl App {
         }
         let control = match key.code {
             KeyCode::Char('s') => Control::MatrixScope,
+            KeyCode::Char('t') => {
+                self.orchestration.matrix.traffic = !self.orchestration.matrix.traffic;
+                self.invalidate_frame_geometry();
+                return Some(Effect::None);
+            }
             KeyCode::Esc if self.orchestration.matrix.expanded => Control::MatrixExpand,
             KeyCode::Esc => Control::SelectSection(Section::Routes),
             _ => return None,
@@ -942,11 +947,6 @@ impl App {
 
     pub(super) fn matrix_bound(&mut self, action: Ui) -> Option<Effect> {
         let control = match action {
-            Ui::OrchestrationSection => {
-                self.orchestration.matrix.traffic = !self.orchestration.matrix.traffic;
-                self.invalidate_frame_geometry();
-                return Some(Effect::None);
-            }
             Ui::Fold | Ui::Expand | Ui::Previous | Ui::Next | Ui::First | Ui::Last => {
                 return Some(self.matrix_move(action));
             }

@@ -976,7 +976,10 @@ fn activity_matrix_uses_one_limit_for_both_directions_and_keeps_header_navigatio
         app.orchestration_bound(Ui::ReleaseHeld),
         Some(Effect::Orchestration(_))
     ));
-    app.orchestration_bound(Ui::OrchestrationSection);
+    app.matrix_key(ratatui::crossterm::event::KeyEvent::new(
+        ratatui::crossterm::event::KeyCode::Char('t'),
+        ratatui::crossterm::event::KeyModifiers::NONE,
+    ));
     assert!(app.orchestration.matrix.traffic);
     for _ in 0..3 {
         app.orchestration_bound(Ui::Fold);
