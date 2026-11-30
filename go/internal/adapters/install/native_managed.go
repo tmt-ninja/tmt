@@ -187,6 +187,37 @@ func readNativeInstallation(path string, readMode nativeInstallationRead) (Nativ
 	return installation, nil
 }
 
+// Verify the former pointer before resolving the executable. A pointer
+// outside this namespace is never authority to inspect another installation.
+func readRetainedNativeInstallation(root string) (*NativeInstallation, error) {
+	if err := requireNativeDirectories(root, filepath.Join(root, "releases")); err != nil {
+		return nil, err
+	}
+	target, err := os.Readlink(filepath.Join(root, "current"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	id := filepath.Base(target)
+	if !core.ValidUUID(id) || target != filepath.Join("releases", id) {
+		return nil, errNativeUpgradeInactive
+	}
+	release := filepath.Join(root, target)
+	if err := requireNativeDirectories(release); err != nil {
+		return nil, err
+	}
+	observed, err := readNativeInstallation(filepath.Join(release, flavor.Binary), nativeRetainedInstallation)
+	if err != nil {
+		return nil, err
+	}
+	if observed.root != root || observed.releaseID != id {
+		return nil, errNativeReleaseChanged
+	}
+	return &observed, nil
+}
+
 func requireNativeDirectories(paths ...string) error {
 	for _, path := range paths {
 		info, err := os.Lstat(path)

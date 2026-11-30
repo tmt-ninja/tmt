@@ -235,6 +235,15 @@ func testNativeMoveLinkRepair(t *testing.T, current NativeInstallation, selectio
 	proveRefused("stale selected receipt")
 	writeIntegrationFixture(t, receiptPath, receiptBytes)
 
+	formerPointer := filepath.Join(former, "current")
+	originalTarget, err := os.Readlink(formerPointer)
+	must(err)
+	must(os.Remove(formerPointer))
+	must(os.Symlink(filepath.Dir(current.Executable()), formerPointer))
+	proveRefused("foreign former pointer")
+	must(os.Remove(formerPointer))
+	must(os.Symlink(originalTarget, formerPointer))
+
 	must(os.Remove(alias))
 	writeIntegrationFixture(t, alias, []byte("unowned command"))
 	proveRefused("foreign command")

@@ -100,18 +100,8 @@ func repairNativeMoveLinks(ctx context.Context, current NativeInstallation) erro
 		}
 		defer formerDirectory.Close()
 		defer formerLock.Close()
-		pointer := filepath.Join(formerRoot, "current")
-		if _, err := os.Lstat(pointer); !errors.Is(err, fs.ErrNotExist) {
-			if err != nil {
-				return err
-			}
-			former, err := readNativeInstallation(filepath.Join(pointer, flavor.Binary), nativeRetainedInstallation)
-			if err != nil {
-				return err
-			}
-			if former.root != formerRoot {
-				return errNativeReleaseChanged
-			}
+		if _, err := readRetainedNativeInstallation(formerRoot); err != nil {
+			return err
 		}
 		if err := confirmNativeDirectory(formerDirectory, formerRoot); err != nil {
 			return err
