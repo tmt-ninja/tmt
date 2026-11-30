@@ -225,6 +225,9 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 							t.Fatalf("native could not inspect Go installation: %s %s (%v)", listing.Stdout, listing.Stderr, err)
 						}
 					}
+					t.Run("native predecessor retention", func(t *testing.T) {
+						checkNativeExtensionPredecessor(t, nativeInstall, prefix, binary, manifest)
+					})
 					t.Run("same-release replay", func(t *testing.T) {
 						checkPairedLocalExtensionReplay(t, nativeInstall, prefix, goPrefix, product, binary, archive, manifest)
 					})
@@ -604,4 +607,101 @@ func snapshotExtensionPrefix(t *testing.T, prefix string) map[string]extensionPr
 		t.Fatal(err)
 	}
 	return result
+}
+
+func checkNativeExtensionPredecessor(t *testing.T, spec ports.ProcessSpec, oldPrefix, binary, manifest string) {
+	t.Helper()
+	prefix := filepath.Join(t.TempDir(), "replacement-prefix")
+	spec.Args = slices.Clone(spec.Args)
+	for i, arg := range spec.Args {
+		if arg == oldPrefix {
+			spec.Args[i] = prefix
+		}
+	}
+	namespace := filepath.Join(prefix, "lib", binary)
+	generations := filepath.Join(namespace, "releases")
+	original, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	install := func(version string) string {
+		t.Helper()
+		var wire map[string]json.RawMessage
+		var releases []map[string]any
+		if err := json.Unmarshal(original, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(wire["releases"], &releases); err != nil {
+			t.Fatal(err)
+		}
+		releases[0]["app_version"] = version
+		wire["releases"], err = json.Marshal(releases)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		newManifest := filepath.Join(t.TempDir(), "manifest.json")
+		if err := os.WriteFile(newManifest, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		request := spec
+		request.Args = slices.Clone(spec.Args)
+		for i, arg := range request.Args {
+			if arg == manifest {
+				request.Args[i] = newManifest
+			}
+		}
+		got, err := clitest.RunSpec(t.Context(), request)
+		var report struct {
+			Changed bool
+			Version string
+		}
+		if err != nil || got.ExitCode != 0 || json.Unmarshal(got.Stdout, &report) != nil || !report.Changed || report.Version != version {
+			t.Fatalf("native install %s = %d %s %s (%v)", version, got.ExitCode, got.Stdout, got.Stderr, err)
+		}
+		current, err := os.Readlink(filepath.Join(namespace, "current"))
+		if err != nil || !strings.HasPrefix(current, "releases/") {
+			t.Fatalf("current = %q (%v)", current, err)
+		}
+		return filepath.Join(namespace, current)
+	}
+	first := install("1.2.3-alpha.4")
+	firstBefore := snapshotExtensionPrefix(t, first)
+	second := install("1.2.3-alpha.5")
+	if first == second || !reflect.DeepEqual(firstBefore, snapshotExtensionPrefix(t, first)) {
+		t.Fatal("the first replacement did not preserve its exact predecessor")
+	}
+	secondBefore := snapshotExtensionPrefix(t, second)
+	damaged := filepath.Join(generations, "91b19dce-ac3b-4db1-ab40-1cd5a477ed56")
+	foreign := filepath.Join(generations, "foreign")
+	for _, path := range []string{damaged, foreign} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, nativeReceiptName), []byte("unowned fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linked := filepath.Join(generations, "79148e95-19b9-493a-b629-34db84e71feb")
+	if err := os.Symlink(foreign, linked); err != nil {
+		t.Fatal(err)
+	}
+	damagedBefore, foreignBefore := snapshotExtensionPrefix(t, damaged), snapshotExtensionPrefix(t, foreign)
+	third := install("1.2.3-alpha.6")
+	if third == second || !reflect.DeepEqual(secondBefore, snapshotExtensionPrefix(t, second)) {
+		t.Fatal("the second replacement did not preserve its exact predecessor")
+	}
+	if _, err := os.Lstat(first); !os.IsNotExist(err) {
+		t.Fatalf("the older verified release survived native retention (%v)", err)
+	}
+	if !reflect.DeepEqual(damagedBefore, snapshotExtensionPrefix(t, damaged)) ||
+		!reflect.DeepEqual(foreignBefore, snapshotExtensionPrefix(t, foreign)) {
+		t.Fatal("native retention changed a damaged or foreign generation")
+	}
+	if target, err := os.Readlink(linked); err != nil || target != foreign {
+		t.Fatalf("native retention changed the linked generation: %q (%v)", target, err)
+	}
 }

@@ -1830,8 +1830,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   the archive SHA without changing any extracted bytes, and both runtimes
   refuse with the same integrity diagnostic. The fixture also pins unchanged
   pin and source, missing command refusal, version refusal and receipt drift.
-  Replacement, repair, network installation, upgrade, removal and global
-  skills remain open.
+  The private native predecessor-retention fixture maps
+  `publication.rs::publish_with_finalization` and `retention.rs::prune`.
+  The third installation leaves the immediate predecessor byte-for-byte,
+  deletes the older verified UUID generation, and preserves damaged, foreign
+  and linked entries. Replacement activation awaits scope review. Go physical
+  deletion of superseded generations requires Ben's own authorization.
+  Repair, network installation, upgrade, removal and global skills remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`
