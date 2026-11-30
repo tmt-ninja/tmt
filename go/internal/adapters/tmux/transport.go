@@ -101,6 +101,15 @@ func waitForSubmit(ctx context.Context, delay time.Duration) error {
 	}
 }
 
+// LaunchTemplateScript is the native tmux template executed by callers of
+// host templates. The opened option is intent evidence; guarded close still
+// requires the separate process-bound launch record.
+const LaunchTemplateScript = `[ -n "$1" ] && [ -n "$2" ] || { echo 'tmt-launch: a session and a command are required' >&2; exit 2; }; ` +
+	`w='trap : INT TERM; sh -c "$1"; trap - INT TERM; s="${SHELL:-/bin/sh}"; [ -x "$s" ] || s=/bin/sh; exec "$s" -l'; ` +
+	`if tmux has-session -t "=$1" 2>/dev/null; then p=$(tmux new-window -d -P -F '#{pane_id}' -t "=$1:" -- sh -c "$w" tmt-pane "$2"); ` +
+	`else p=$(tmux new-session -d -P -F '#{pane_id}' -s "$1" -- sh -c "$w" tmt-pane "$2"); fi ` +
+	`&& tmux set-option -p -t "$p" ` + openedOption + ` 1 && printf '%s\n' "$p"`
+
 // Launch opens a detached window in the exact session on the selected
 // socket, or creates that session with the command as its first window.
 func (c Client) Launch(ctx context.Context, spec ports.LaunchSpec) (ports.PaneRef, error) {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
@@ -60,8 +61,16 @@ func TestListingsReadOnlyAndKeepPATHSeparateFromApproval(t *testing.T) {
 	var hosts hostListReport
 	run(&hosts, "host", "templates")
 	if len(hosts.Hosts) != 2 || hosts.Hosts[0].Host != "tmux" || hosts.CallerHost != nil ||
-		strings.Contains(strings.Join(hosts.Hosts[0].Launch.Argv, " "), "@tmt.") {
+		!slices.Equal(hosts.Hosts[0].Launch.Argv, []string{"sh", "-c", tmux.LaunchTemplateScript, "tmt-launch", "{session}", "{command}"}) {
 		t.Fatalf("hosts: %+v", hosts)
+	}
+	script := hosts.Hosts[0].Launch.Argv[2]
+	marker := "@tmt.opened"
+	if !flavor.NativeCompatible {
+		marker = "@tmt-go.opened"
+	}
+	if strings.Count(script, "@tmt") != 1 || !strings.Contains(script, `tmux set-option -p -t "$p" `+marker+" 1") {
+		t.Fatalf("unexpected template marker command: %s", script)
 	}
 	t.Setenv("TMUX", "/invalid/advisory.sock,1,0")
 	run(&hosts, "host", "templates")

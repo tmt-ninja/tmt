@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -105,9 +106,6 @@ type hostListReport struct {
 	CallerHost *string               `json:"callerHost"`
 }
 
-// Display-only templates. A standalone shell template does not grant Go
-// binding ownership: only the tmux adapter can publish that evidence.
-const tmuxHostLaunch = `[ -n "$1" ] && [ -n "$2" ] || { echo 'tmt-launch: a session and a command are required' >&2; exit 2; }; if tmux has-session -t "=$1" 2>/dev/null; then p=$(tmux new-window -d -P -F '#{pane_id}' -t "=$1:" -- "$2"); else p=$(tmux new-session -d -P -F '#{pane_id}' -s "$1" -- "$2"); fi && printf '%s\n' "$p"`
 const ptyHostLaunch = `[ -n "$2" ] || { echo 'tmt-launch: a command is required' >&2; exit 2; }; exec sh -c "$2"`
 
 func builtinHost(name, command string) builtinHostDocument {
@@ -116,7 +114,7 @@ func builtinHost(name, command string) builtinHostDocument {
 	}}
 }
 
-// NOT PORTED (CLI-44): Remaining native host launch templates.
+// NOT PORTED (CLI-44): Approved external host launch templates.
 func listHostTemplates(root home.Root, lookup func(string) (string, bool)) output.Report {
 	if failure := checkDriverInventory(root); failure != nil {
 		return failure
@@ -134,7 +132,7 @@ func listHostTemplates(root home.Root, lookup func(string) (string, bool)) outpu
 		caller = &host
 	}
 	return hostListReport{Version: 1, Hosts: []builtinHostDocument{
-		builtinHost("tmux", tmuxHostLaunch), builtinHost("pty", ptyHostLaunch),
+		builtinHost("tmux", tmux.LaunchTemplateScript), builtinHost("pty", ptyHostLaunch),
 	}, CallerHost: caller}
 }
 
