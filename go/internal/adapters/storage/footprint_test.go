@@ -294,6 +294,54 @@ func writeFootprintFixture(t *testing.T, root, name, contents string) {
 	}
 }
 
+// Maps native compaction.rs::routine_reclaim_runs_only_after_the_switch_and_is_bounded.
+func TestRoutineReclaimIsBoundedAndRequiresIncrementalMode(t *testing.T) {
+	for _, mode := range []string{"NONE", "INCREMENTAL"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			db := openFootprintFixture(t, filepath.Join(t.TempDir(), "reclaim.db"))
+			if _, err := db.ExecContext(ctx, `PRAGMA auto_vacuum=`+mode+`;
+				CREATE TABLE fixture(id INTEGER PRIMARY KEY, data BLOB);
+				WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM rows WHERE n<100)
+				INSERT INTO fixture SELECT n,zeroblob(4096) FROM rows;
+				DELETE FROM fixture WHERE id>1`); err != nil {
+				t.Fatal(err)
+			}
+			freePages := func() int {
+				t.Helper()
+				var pages int
+				if err := db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&pages); err != nil {
+					t.Fatal(err)
+				}
+				return pages
+			}
+			before := freePages()
+			if before <= reclaimPageLimit {
+				t.Fatalf("fixture free pages = %d", before)
+			}
+			if err := transactOn(ctx, db.BeginTx, false, reclaimFreePages); err != nil {
+				t.Fatal(err)
+			}
+			want := before
+			if mode == "INCREMENTAL" {
+				want -= reclaimPageLimit
+			}
+			if after := freePages(); after != want {
+				t.Fatalf("free pages after reclaim = %d, want %d from %d", after, want, before)
+			}
+			var kept, size int
+			err := db.QueryRowContext(ctx, "SELECT id,length(data) FROM fixture").Scan(&kept, &size)
+			if err != nil || kept != 1 || size != 4096 {
+				t.Fatalf("retained page content = %d, %d, %v", kept, size, err)
+			}
+			var integrity string
+			if err := db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+				t.Fatalf("database integrity = %q, %v", integrity, err)
+			}
+		})
+	}
+}
+
 func openFootprintFixture(t *testing.T, path string) *sql.DB {
 	t.Helper()
 	dsn := url.URL{Scheme: "file", Path: path}

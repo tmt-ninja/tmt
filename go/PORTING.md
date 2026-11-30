@@ -62,7 +62,19 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   forwarding remain open.
   - Handoff. Retained reads are complete. Agree the exact Remote enqueue, final acceptance and forwarding contract before implementing the writer.
 - [ ] GO1-05: Native Digest, flow, capture and decision retention with incremental page reclaim.
-  - Handoff. Read-side expiry is complete. Physical cleanup and reclaim wait for Ben’s direct approval. The next approved step uses the native zero-wait Core-then-queue maintenance lock order in a private fixture.
+  - Native `request/service.rs::cleanup_records` and `storage/requests.rs::delete_retained`
+    map to the existing request writer: flow buckets expire at 30 days plus
+    one bucket, and only settled Digest checklists without members expire at
+    the settlement cutoff. `TestRequestRetentionBatchesFlowAndSettledDigest`
+    pins exact boundaries, ordering, the shared 100-row flow cap and rollback.
+    The writer drains up to 64 incremental-vacuum rows as best effort.
+    `TestRoutineReclaimIsBoundedAndRequiresIncrementalMode` checks the page
+    count and retained data against native `compaction.rs` invariants.
+  - Handoff. Ben approved physical retention and reclaim on Nov 30, 2026
+    (lead relay about 21:2x JST). Next, port post-commit hook receipt and
+    capture maintenance with native zero-wait Core-then-queue lock order.
+    Decision retention and admitted outgoing X housekeeping remain open.
+    Use only private guarded fixtures.
   - Native `storage/requests/service_tests/attention.rs::metadata_expiry_hides_show_and_ack_at_deadline_equality`
     and `final_state_distinguishes_expired_body_from_unavailable_body_at_retention_boundary`
     map their list/show and expired-final assertions to
@@ -117,7 +129,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     full-set walk also matches `TestInspectFootprintReadsAllNativeColabBackups`
     with more entries than the notes inspection budget.
 - [ ] GO1-11: Reply callbacks, provider capture and flow accounting.
-  - Handoff. Sample storage, queued usage, flow accounting and the bounded live worker are in. Wire foreground cadence and launch-source handoff, then agree the transcript-family writer. Physical pruning stays blocked under GO1-05.
+  - Handoff. Sample storage, queued usage, flow accounting and the bounded live worker are in. Wire foreground cadence and launch-source handoff, then agree the transcript-family writer. Physical pruning is tracked under GO1-05.
   - `ports.RuntimeUsageStore` reads the exact admitted runtime and commits a
     normalized sample with its state, source, fine buckets and five-minute
     rollup atomically. Native `storage/consumption_history.rs::record_sample`

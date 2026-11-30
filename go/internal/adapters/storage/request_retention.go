@@ -1,8 +1,15 @@
 package storage
 
-import "github.com/tmt-ninja/tmt/go/internal/core"
+import (
+	"strconv"
 
-const cleanupBatchSize = 100
+	"github.com/tmt-ninja/tmt/go/internal/core"
+)
+
+const (
+	cleanupBatchSize = 100
+	reclaimPageLimit = 64
+)
 
 // Read paths interpret deadlines in their snapshot. Bounded physical cleanup
 // runs when a request writer is already held, so a result read stays deferred.
@@ -10,6 +17,15 @@ func pruneRequests(r records, now uint64) error {
 	if err := expireAttempts(r, now); err != nil {
 		return err
 	}
+	const flowHorizon = core.ExchangeFlowMaxWindowMs + core.ExchangeFlowBucketMs
+	if now >= flowHorizon {
+		if _, err := r.exec(`DELETE FROM exchange_flow WHERE rowid IN (
+			SELECT rowid FROM exchange_flow WHERE bucket_start_ms <= ?
+			ORDER BY bucket_start_ms, rowid LIMIT ?)`, now-flowHorizon, cleanupBatchSize); err != nil {
+			return err
+		}
+	}
+	settledCutoff := now - min(now, core.MetadataSettlementFloorMs)
 	statements := [...]struct {
 		query string
 		args  []any
@@ -33,15 +49,43 @@ func pruneRequests(r records, now uint64) error {
 								OR (request_attempts.keep_reply = 1 AND request_attempts.keep_removed = 0)))
 					AND NOT (keep_reply = 1 AND keep_removed = 0 AND kept_capture_sequence IS NOT NULL)
 				ORDER BY retention_expires_at_ms, attempt_id LIMIT ?3)`,
-			[]any{now - min(now, core.MetadataSettlementFloorMs), now, cleanupBatchSize}},
+			[]any{settledCutoff, now, cleanupBatchSize}},
+		{`DELETE FROM focus_checklists WHERE id IN (
+			SELECT id FROM focus_checklists INDEXED BY focus_checklists_settled_cleanup
+			WHERE state IN ('delivered', 'definitely_unsent') AND created_at_ms <= ?
+				AND NOT EXISTS (SELECT 1 FROM focus_items WHERE checklist_id = focus_checklists.id)
+			ORDER BY created_at_ms, id LIMIT ?)`, []any{settledCutoff, cleanupBatchSize}},
 	}
 	for _, step := range statements {
 		if _, err := r.exec(step.query, step.args...); err != nil {
 			return err
 		}
 	}
-	// NOT PORTED (#6938, GO1-05): Digest, flow, capture, and incremental-vacuum cleanup.
+	// Native requests.rs::delete_retained treats reclaim failure as advisory.
+	_ = reclaimFreePages(r)
+	// NOT PORTED (#6938, GO1-05): Post-commit hook receipt and capture cleanup.
 	return nil
+}
+
+// SQLite returns one row per reclaimed page. Drain the statement within the
+// same writer, as native storage/compaction.rs::reclaim_free_pages does.
+func reclaimFreePages(r records) error {
+	var mode, freePages int
+	if err := r.one("SELECT auto_vacuum,freelist_count FROM pragma_auto_vacuum(),pragma_freelist_count()").
+		Scan(&mode, &freePages); err != nil {
+		return err
+	}
+	if mode != 2 || freePages == 0 {
+		return nil
+	}
+	rows, err := r.query("PRAGMA incremental_vacuum(" + strconv.Itoa(reclaimPageLimit) + ")")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+	}
+	return rows.Err()
 }
 
 func expireAttempts(r records, now uint64) error {

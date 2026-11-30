@@ -253,6 +253,85 @@ func TestAnswerRequiresUnambiguousRecordedRecipient(t *testing.T) {
 	requireRequestFailure(t, err, "ANSWER_NOT_WAITING", 3)
 }
 
+// Maps native requests.rs::delete_retained, requests/flow.rs::prune, and
+// requests/digest.rs::prune_settled.
+func TestRequestRetentionBatchesFlowAndSettledDigest(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, clock := seedRequestService(t)
+	ctx := t.Context()
+	const bucket = core.ExchangeFlowBucketMs
+	const flowHorizon = core.ExchangeFlowMaxWindowMs + bucket
+	const now = flowHorizon + bucket
+	const settled = now - core.MetadataSettlementFloorMs
+	if _, err := service.Enqueue(ctx, inboxRequest("linked-request")); err != nil {
+		t.Fatal(err)
+	}
+	editResumeFixture(t, store, `UPDATE request_attempts SET retention_expires_at_ms=? WHERE request_id='linked-request'`, now+1)
+	editResumeFixture(t, store, `INSERT INTO exchange_flow VALUES
+		('newer','','result',?,1,0), ('oldest','','result',0,1,0)`, 2*bucket)
+	editResumeFixture(t, store, `WITH RECURSIVE ids(n) AS (
+		VALUES(0) UNION ALL SELECT n+1 FROM ids WHERE n<100
+	) INSERT INTO exchange_flow
+		SELECT printf('flow-%03d',n),'','result',?,1,0 FROM ids`, bucket)
+	editResumeFixture(t, store, `WITH RECURSIVE ids(n) AS (
+		VALUES(0) UNION ALL SELECT n+1 FROM ids WHERE n<100
+	) INSERT INTO focus_checklists(id,identity_id,attempt_token,through_sequence,state,created_at_ms)
+		SELECT printf('settled-%03d',n),'receiver',printf('token-%03d',n),1,
+			CASE WHEN n%2=0 THEN 'delivered' ELSE 'definitely_unsent' END,?
+		FROM ids`, settled)
+	editResumeFixture(t, store, `INSERT INTO focus_checklists(id,identity_id,attempt_token,through_sequence,state,created_at_ms)
+		VALUES('claimed','receiver','claimed',1,'claimed',1),
+			('uncertain','receiver','uncertain',1,'uncertain',1),
+			('linked','receiver','linked',1,'delivered',1),
+			('newer','receiver','newer',1,'delivered',?)`, settled+1)
+	editResumeFixture(t, store, `INSERT INTO focus_items(identity_id,request_id,kind,source,created_at_ms,checklist_id)
+		VALUES('receiver','linked-request','fyi','incoming',1,'linked')`)
+
+	cleanup := func(id core.RequestID, ms int64) error {
+		clock.ms = ms
+		input := paneRequest(id)
+		input.ExpiresAtMs = uint64(ms) + 1000
+		_, err := service.Prepare(ctx, input)
+		return err
+	}
+	count := func(sql string, want int) {
+		t.Helper()
+		var got int
+		if err := store.db.QueryRowContext(ctx, sql).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s = %d, %v; want %d", sql, got, err, want)
+		}
+	}
+	if err := cleanup("before-horizon", flowHorizon-1); err != nil {
+		t.Fatal(err)
+	}
+	count("SELECT count(*) FROM exchange_flow WHERE kind='result'", 103)
+	editResumeFixture(t, store, `CREATE TRIGGER fixture_abort_digest BEFORE DELETE ON focus_checklists
+		BEGIN SELECT RAISE(ABORT, 'fixture refuses retention'); END`)
+	if err := cleanup("rolled-back", now); err == nil {
+		t.Fatal("Digest pruning failure did not abort the request writer")
+	}
+	count("SELECT count(*) FROM exchange_flow WHERE kind='result'", 103)
+	count("SELECT count(*) FROM request_attempts WHERE request_id='rolled-back'", 0)
+	editResumeFixture(t, store, `DROP TRIGGER fixture_abort_digest`)
+	if err := cleanup("first-pass", now); err != nil {
+		t.Fatal(err)
+	}
+	// The linked request published an older talk bucket. The native batch
+	// counts it toward the same cap as the 102 eligible result buckets.
+	count("SELECT count(*) FROM exchange_flow WHERE kind='talk' AND bucket_start_ms=0", 0)
+	count("SELECT count(*) FROM exchange_flow WHERE kind='result' AND sender_identity_id NOT IN ('flow-098','flow-099','flow-100','newer')", 0)
+	count("SELECT count(*) FROM exchange_flow WHERE kind='result'", 4)
+	count("SELECT count(*) FROM focus_checklists WHERE id NOT IN ('claimed','uncertain','linked','newer','settled-100')", 0)
+	count("SELECT count(*) FROM focus_checklists", 5)
+	if err := cleanup("second-pass", now); err != nil {
+		t.Fatal(err)
+	}
+	count("SELECT count(*) FROM exchange_flow WHERE kind='result' AND sender_identity_id='newer'", 1)
+	count("SELECT count(*) FROM exchange_flow WHERE kind='result'", 1)
+	count("SELECT count(*) FROM focus_checklists WHERE id IN ('claimed','uncertain','linked','newer')", 4)
+	count("SELECT count(*) FROM focus_checklists", 4)
+}
+
 func TestRequestRetentionPrunesOnWriteAndPreservesPinnedFinal(t *testing.T) {
 	parallelStorageFixture(t)
 	store, service, clock := seedRequestService(t)
