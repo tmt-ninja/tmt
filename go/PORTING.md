@@ -1515,9 +1515,10 @@ both runtimes after receiving sync was added.
   acceptance, replay, conflict and restart recovery. The incoming resource
   and identity-race assertions map to native `tests/mcp.rs` read, answer, ack,
   rename and retirement coverage. `dispatch.show` shares the receipt projection.
-- [ ] Finish local API v1 operation admission, response parity, lazy schema fencing,
+- [ ] Finish local API v1 operation admission, response parity,
   and remaining CLI composition.
-  **Handoff — API v1:** Stdio, typed operations and lifecycle delivery are wired. Start the operation audit in `api/stdio.go` and `api/protocol.go` against main Rust. For each operation, check admission and when the first storage open fences schema. The audit will identify remaining storage dependencies.
+  Native `api_command.rs::call` fences an open session even on invalid envelopes, and `api.rs::Session::run` fences immediately after opening storage. `TestOpenAPISessionFencesObservedSchemaAdvance` pins stale precedence for malformed, unsupported-version and invalid model input. `TestAPISessionStopsOnMalformedFrameAfterSchemaAdvance` pairs Go and native through framed stdio on private databases, requiring one stale response and session closure before the pipelined frame.
+  **Handoff — API v1:** Stdio, typed operations, schema fencing and lifecycle delivery are wired. Continue the operation-specific admission and response audit against native Rust.
 - [x] Port `consumption.limits` and `consumption.changes`.
   Storage-free `consumption.limits` mirrors `claude/allowance.rs::accounts` and `api/consumption.rs::limits`: 8 KiB push and 1 MiB selected-cache no-follow reads, only account UUID metadata (never credentials), opaque key, cache ties and expired/known reasons. `TestConsumptionLimitsMatchesNativeWithoutOpeningStorage` pairs both sources and proves no SQLite open; the selected-file fixture covers links, oversize and no fallback.
   `consumption.changes` uses `UsageChangesReader` (native sampler stamp,

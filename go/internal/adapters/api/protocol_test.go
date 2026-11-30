@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 func TestDecodeGuardsVersionAndAttribution(t *testing.T) {
@@ -112,8 +113,7 @@ func TestServerDiscoveryAndVersionFaultCreateNoState(t *testing.T) {
 }
 
 func TestOpenAPISessionFencesObservedSchemaAdvance(t *testing.T) {
-	dir := t.TempDir()
-	root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
 	session := requestSession{root: root}
 	if fault := session.open(t.Context()); fault != nil {
 		t.Fatal(fault)
@@ -131,9 +131,16 @@ func TestOpenAPISessionFencesObservedSchemaAdvance(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), "INSERT INTO _migrations VALUES (?, 'future-schema', 'future')", storage.SchemaVersion+1); err != nil {
 		t.Fatal(err)
 	}
-	response, err := session.respond([]byte(`{"version":1,"operation":"capabilities","input":{}}`))
-	if err != nil || !response.Stale || response.Status != 1 || !bytes.Contains(response.Body, []byte(`"code":"API_SESSION_STALE"`)) {
-		t.Fatalf("stale response = %+v (%s), %v", response, response.Body, err)
+	for _, frame := range []string{
+		`{"version":1,"operation":"capabilities","input":{}}`,
+		"{malformed",
+		`{"version":2,"operation":"capabilities","input":{}}`,
+		`{"version":1,"operation":"drivers.models","input":{"unexpected":true}}`,
+	} {
+		response, err := session.respond([]byte(frame))
+		if err != nil || !response.Stale || response.Status != 1 || !bytes.Contains(response.Body, []byte(`"code":"API_SESSION_STALE"`)) {
+			t.Fatalf("frame %q stale response = %+v (%s), %v", frame, response, response.Body, err)
+		}
 	}
 }
 

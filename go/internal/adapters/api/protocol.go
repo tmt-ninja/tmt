@@ -24,6 +24,8 @@ import (
 
 const ProtocolVersion = 1
 
+const sessionStaleCode = "API_SESSION_STALE"
+
 type versionRange struct {
 	Min uint64 `json:"min"`
 	Max uint64 `json:"max"`
@@ -204,13 +206,7 @@ func (s Server) ServeSession(input, output *os.File) (int, error) {
 }
 
 func (s *requestSession) respond(body []byte) (SessionResponse, error) {
-	request, fault := Decode(body)
-	if fault != nil {
-		return encodeFault(fault)
-	}
-	if request.Operation == opsDriverModels && !emptyObject(request.Input) {
-		return encodeFault(invalid())
-	}
+	request, decodeFault := Decode(body)
 	var keep opsKeepCommand
 	var keepOK bool
 	if request.Operation == opsTerminalCommandKeep {
@@ -227,8 +223,10 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 	now := uint64(time.Now().UnixMilli())
 	if fault := s.checkSchema(ctx); fault != nil {
 		response, err := encodeFault(fault)
-		response.Stale = fault.Code == "API_SESSION_STALE"
 		return withOpsKeepReply(response, err, keepTag)
+	}
+	if decodeFault != nil {
+		return encodeFault(decodeFault)
 	}
 
 	var value any
@@ -343,6 +341,9 @@ func (s *requestSession) respond(body []byte) (SessionResponse, error) {
 		}
 		value = result
 	case opsDriverModels:
+		if !emptyObject(request.Input) {
+			return encodeFault(invalid())
+		}
 		result, fault := respondOpsDriverModels()
 		if fault != nil {
 			return encodeFault(fault)
@@ -624,7 +625,7 @@ func (s *requestSession) open(ctx context.Context) *Fault {
 		return unavailable()
 	}
 	s.store = store
-	return nil
+	return s.checkSchema(ctx)
 }
 
 func (s *requestSession) checkSchema(ctx context.Context) *Fault {
@@ -637,7 +638,7 @@ func (s *requestSession) checkSchema(ctx context.Context) *Fault {
 	}
 	if version != uint64(storage.SchemaVersion) {
 		return &Fault{
-			Code:    "API_SESSION_STALE",
+			Code:    sessionStaleCode,
 			Message: "Core storage changed schema; reopen the API session with the current executable.",
 		}
 	}
@@ -657,7 +658,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 	if fault.Code == "METADATA_CONFLICT" {
 		status = 5
 	}
-	return SessionResponse{Body: body, Status: status}, err
+	return SessionResponse{Body: body, Status: status, Stale: fault.Code == sessionStaleCode}, err
 }
 
 func supportedOperations() []string {
