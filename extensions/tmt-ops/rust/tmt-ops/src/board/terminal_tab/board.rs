@@ -145,6 +145,13 @@ impl App {
 
     /// The key bound to `member-back`, as the board writes keys.
     pub(in crate::board) fn member_back_label(&self) -> String {
+        if let Some(keys) = &self.driver_keys
+            && keys.driver == crate::config::KeyDriver::Hosted
+            && keys.configured
+            && let Some(key) = &keys.return_key
+        {
+            return key.clone();
+        }
         let bindings = self.workspace_bindings();
         let mut keys: Vec<_> = bindings
             .iter()
@@ -311,11 +318,36 @@ impl App {
 
     /// The key is bound to `member-back` (Ctrl-g by default). It never reaches the member.
     pub(in crate::board) fn back_key(&self, key: KeyEvent) -> bool {
+        if self
+            .driver_keys
+            .as_ref()
+            .is_some_and(|keys| keys.driver == crate::config::KeyDriver::Hosted && keys.configured)
+        {
+            return matches!(
+                self.hosted_key_action(key),
+                Some(
+                    crate::config::KeyAction::GoToBoard
+                        | crate::config::KeyAction::Back
+                        | crate::config::KeyAction::Popup
+                )
+            );
+        }
         event_name(key).is_some_and(|name| {
             self.workspace_bindings()
                 .get(&name)
                 .is_some_and(|action| action.verb == Verb::Ui(OpsUiAction::MemberBack))
         })
+    }
+
+    fn hosted_key_action(&self, key: KeyEvent) -> Option<&crate::config::KeyAction> {
+        let keys = self
+            .driver_keys
+            .as_ref()
+            .filter(|keys| keys.driver == crate::config::KeyDriver::Hosted && keys.configured)?;
+        let name = event_name(key)?;
+        keys.settings
+            .entries()
+            .find_map(|(_, key)| (key.event_name() == name).then_some(&key.action))
     }
 
     /// While the frame is up every key is the program's, byte for byte, except the back key; a
@@ -327,6 +359,12 @@ impl App {
         self.terminal.framed()?;
         if self.back_key(key) {
             return Some((self.close_member_frame(), TerminalKeyOwner::Board));
+        }
+        if let Some(crate::config::KeyAction::Command(argv)) = self.hosted_key_action(key) {
+            return Some((
+                Effect::Act(super::super::app::Request::Run(argv.clone())),
+                TerminalKeyOwner::Board,
+            ));
         }
         if let Some(dialog) = self.frame_dialog() {
             return Some((self.dialog_key(dialog, key), TerminalKeyOwner::Board));

@@ -105,6 +105,7 @@ mod wheel_hint;
 pub(crate) use crate::tabs;
 mod shell;
 mod terminal;
+mod terminal_keys;
 mod theme_picker;
 mod timing;
 mod usage_report;
@@ -320,6 +321,11 @@ pub(in crate::board) enum BoardEvent {
     OfflineResume(offline_resume::Completed),
     /// The running versions, read once at start; they own no user action or progress notice.
     VersionsRead(Option<versions::Versions>),
+    DriverKeysRead {
+        anchor: Option<ratatui::layout::Rect>,
+        result: Result<crate::hotkeys::KeyObservation, SquadError>,
+    },
+    DriverKeySaved(Result<Option<String>, SquadError>),
     /// Inside tmux, the root `WheelUpPane` binding sends wheel-up to copy-mode (read once at start).
     WheelUpEscapes,
 }
@@ -377,6 +383,8 @@ impl BoardEvent {
             Self::TerminalsDone(_) => "TerminalsDone",
             Self::OfflineResume(_) => "OfflineResume",
             Self::VersionsRead(_) => "VersionsRead",
+            Self::DriverKeysRead { .. } => "DriverKeysRead",
+            Self::DriverKeySaved(_) => "DriverKeySaved",
             Self::WheelUpEscapes => "WheelUpEscapes",
             Self::Input(Event::Key(_)) => "Input::Key",
             Self::Input(Event::Mouse(_)) => "Input::Mouse",
@@ -420,8 +428,13 @@ fn observe_navigation<C, T>(
     result
 }
 
-fn spawn_input(sender: Sender<BoardEvent>, mut filter: Option<terminal::background::ReplyFilter>) {
+fn spawn_input(
+    sender: Sender<BoardEvent>,
+    mut filter: Option<terminal::background::ReplyFilter>,
+    registration: Option<std::sync::Weak<crate::hotkeys::Registration>>,
+) {
     std::thread::spawn(move || {
+        let mut used = Instant::now();
         loop {
             match event::poll(INPUT_WAIT) {
                 Ok(true) => {
@@ -433,6 +446,24 @@ fn spawn_input(sender: Sender<BoardEvent>, mut filter: Option<terminal::backgrou
                         None => vec![event],
                     };
                     for event in events {
+                        let action = matches!(
+                            event,
+                            Event::Key(_)
+                                | Event::Paste(_)
+                                | Event::FocusGained
+                                | Event::Mouse(ratatui::crossterm::event::MouseEvent {
+                                    kind: ratatui::crossterm::event::MouseEventKind::Down(_),
+                                    ..
+                                })
+                        );
+                        if action
+                            && used.elapsed() >= Duration::from_secs(1)
+                            && let Some(board) =
+                                registration.as_ref().and_then(std::sync::Weak::upgrade)
+                        {
+                            board.touch();
+                            used = Instant::now();
+                        }
                         if sender.send(BoardEvent::Input(event)).is_err() {
                             return;
                         }
@@ -1750,6 +1781,32 @@ fn session(
                         dirty = true;
                         Effect::None
                     }
+                    Ok(BoardEvent::DriverKeysRead { anchor, result }) => {
+                        if let Ok(status) = result {
+                            let first = app.driver_keys.is_none();
+                            let show_guide = status.show_guide;
+                            app.driver_keys = Some(status);
+                            if let Some(anchor) = anchor
+                                && app.menu.as_ref().is_some_and(|menu| {
+                                    menu.anchor == Some(anchor) && menu.title == "Terminal keys"
+                                })
+                            {
+                                app.open_driver_keys(anchor);
+                            } else if first && show_guide && !app.modal_open() {
+                                app.edit_terminal_key("back", true);
+                            }
+                        } else if let Err(error) = result {
+                            app.set_notice(Some(error.message), true);
+                        }
+                        dirty = true;
+                        Effect::None
+                    }
+                    Ok(BoardEvent::DriverKeySaved(result)) => {
+                        app.in_flight = app.in_flight.saturating_sub(1);
+                        app.terminal_key_saved(result);
+                        dirty = true;
+                        Effect::RefreshDriverKeys
+                    }
                     Ok(BoardEvent::WheelUpEscapes) => {
                         app.wheel_up_escapes();
                         dirty = true;
@@ -1880,6 +1937,18 @@ fn session(
                             app.host_action_selection(),
                         ))),
                     ),
+                    Effect::DriverKeys(anchor) => io(lane::Job::DriverKeys {
+                        driver: app.driver,
+                        anchor: Some(anchor),
+                    }),
+                    Effect::RefreshDriverKeys => io(lane::Job::DriverKeys {
+                        driver: app.driver,
+                        anchor: None,
+                    }),
+                    Effect::SaveDriverKey(save) => submit(app, lane::Job::SaveDriverKey(save)),
+                    Effect::CloseDriverKeys | Effect::CopyDriverInstructions => {
+                        unreachable!("handled by the terminal keys dialog")
+                    }
                     Effect::SaveSetting => {
                         if app.settings.as_mut().is_some_and(|overlay| overlay.save()) {
                             app.settings_preview();
@@ -2161,7 +2230,8 @@ pub fn run(
     // The worker's setup reads (caller identity, config location) overlap the config
     // read and the terminal's background query. Loads build looks from that
     // background, so the first request waits until `configure_background` has run.
-    let invoker_tmux = effects::tmux_socket().is_some();
+    let driver = crate::config::KeyDriver::current();
+    let invoker_tmux = driver == crate::config::KeyDriver::Tmux;
     let worker = refresh::Worker::spawn(core.clone(), invoker_tmux, events.clone(), trace.clone());
     let mut config = timing::measure(startup.as_ref(), "startup.Config::load", || {
         Config::load(&core)
@@ -2230,7 +2300,7 @@ pub fn run(
         move |delivery| events.send(BoardEvent::FileInfo(delivery)).is_ok()
     }));
     app.keyboard_enhanced = keyboard_enhanced;
-    app.invoker_tmux = invoker_tmux;
+    app.driver = driver;
     app.terminal.set_connect(Box::new({
         let events = events.clone();
         move |epoch, address| {
@@ -2263,16 +2333,7 @@ pub fn run(
             .or_else(|| config.obsolete_work_notice().map(str::to_owned))
             .or_else(|| config.obsolete_board_notice().map(str::to_owned))
             .or(startup_notice)
-            .or(placement_notice)
-            .or_else(|| {
-                crate::hotkeys::offer_once(&config, invoker_tmux)
-                    .or_else(|| {
-                        crate::hotkeys::herdr_offer_once(
-                            !invoker_tmux && std::env::var_os("HERDR_PANE_ID").is_some(),
-                        )
-                    })
-                    .map(str::to_owned)
-            }),
+            .or(placement_notice),
         false,
     );
     app.initial_look = Some(crate::look::Look::new(initial_theme));
@@ -2319,9 +2380,23 @@ pub fn run(
             let _ = events.send(BoardEvent::WheelUpEscapes);
         });
     }
-    spawn_input(events, filter);
+    let board_registration = crate::hotkeys::Registration::open(
+        &core,
+        app.workspace.visibility.scope.first().cloned(),
+        popup,
+    )
+    .map(std::sync::Arc::new);
+    spawn_input(
+        events,
+        filter,
+        board_registration.as_ref().map(std::sync::Arc::downgrade),
+    );
     app.unread.local.start();
     lane.submit(lane::Job::Versions);
+    lane.submit(lane::Job::DriverKeys {
+        driver,
+        anchor: None,
+    });
     if let Some(task) = app.offline_resume_start() {
         lane.submit(lane::Job::OfflineResume(task));
     }
@@ -2374,6 +2449,7 @@ pub fn run(
     );
     // Restore first, whatever happened; then report the session's outcome.
     let restored = guard.restore();
+    drop(board_registration);
     lane.finish();
     // Also reports a failed queued acknowledgment whose event the UI never consumed.
     // A last admitted draw drains once; failure alone never starts a retry.

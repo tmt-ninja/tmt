@@ -340,6 +340,11 @@ pub enum Effect {
     /// The settings overlay in this squad's context, reached from the Workspace settings menu.
     SquadSettings(String),
     HostAction,
+    DriverKeys(ratatui::layout::Rect),
+    SaveDriverKey(Box<crate::hotkeys::SaveKey>),
+    RefreshDriverKeys,
+    CloseDriverKeys,
+    CopyDriverInstructions,
     SaveSetting,
     ResetSetting,
     CycleTokenWindow,
@@ -367,6 +372,9 @@ pub enum Effect {
 /// What a menu entry does: run a binding, or reply to one open request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
+    DriverKeys(ratatui::layout::Rect),
+    EditDriverKey(&'static str),
+    SetupDriverKeys,
     LabelTarget(super::workspace::OpsTarget),
     MemberLabel {
         expected: std::sync::Arc<crate::config::WorkspaceLabels>,
@@ -764,11 +772,12 @@ pub(super) enum Overlay {
     Standalone,
     Confirm,
     ProviderAnswer,
+    TerminalKeys,
     PastePreview,
 }
 impl Overlay {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 30] = [
+    pub(super) const ALL: [Self; 31] = [
         Self::Workspace,
         Self::Recovery,
         Self::Help,
@@ -798,6 +807,7 @@ impl Overlay {
         Self::Standalone,
         Self::Confirm,
         Self::ProviderAnswer,
+        Self::TerminalKeys,
         Self::PastePreview,
     ];
     fn id(self) -> tmt_tui::app::ComponentId {
@@ -830,6 +840,7 @@ impl Overlay {
                 Self::UsageControls => "usage-controls",
                 Self::Confirm => "confirm",
                 Self::ProviderAnswer => "provider-answer",
+                Self::TerminalKeys => "terminal-keys",
                 Self::PastePreview => "paste-preview",
                 Self::OfflineResume => "offline-resume",
                 Self::Standalone => "run-command",
@@ -914,7 +925,9 @@ pub struct App {
     pub cron_glyphs: super::overview::cron_counts::GlyphSet,
     pub(in crate::board) conversation_return: Option<super::shell::OpsTab>,
     pub(in crate::board) monitor_details: Option<super::overview::detail::Details>,
-    pub(in crate::board) invoker_tmux: bool,
+    pub(in crate::board) driver: crate::config::KeyDriver,
+    pub(super) driver_keys: Option<crate::hotkeys::KeyObservation>,
+    pub(super) terminal_keys: Option<super::terminal_keys::Form>,
     /// Terminal-owner observation for hints only; never persisted or inferred.
     pub(in crate::board) keyboard_enhanced: bool,
     pub(super) shell: super::shell::OpsShell,
@@ -2320,7 +2333,7 @@ impl App {
                 .and_then(|target| self.target_squad(&RowTarget::Workspace(target.clone())))
                 .filter(|name| !name.is_empty()),
             scope: self.workspace_scope(),
-            invoker_tmux: self.invoker_tmux,
+            driver: self.driver,
             ops,
         }
     }
@@ -2863,11 +2876,11 @@ impl App {
             return effect;
         }
         if action.verb == Verb::Jump && self.workspace_snapshot().is_some() {
-            if !self.invoker_tmux {
+            if self.driver == crate::config::KeyDriver::Hosted {
                 self.conversation_return = Some(self.shell.tab);
                 return self.workspace_action(crate::action::OpsUiAction::Inspect);
             }
-            if let Err(reason) = super::overview::actions::host(&row, self.invoker_tmux) {
+            if let Err(reason) = super::overview::actions::host(&row, self.driver) {
                 return self.say(reason);
             }
         }
@@ -3468,6 +3481,12 @@ impl App {
 
     pub(super) fn choose(&mut self, choice: Choice) -> Effect {
         match choice {
+            Choice::DriverKeys(anchor) => {
+                self.open_driver_keys(anchor);
+                Effect::DriverKeys(anchor)
+            }
+            Choice::EditDriverKey(slot) => self.edit_terminal_key(slot, false),
+            Choice::SetupDriverKeys => self.edit_terminal_key("back", true),
             Choice::LabelTarget(target) => {
                 if !matches!(target, super::workspace::OpsTarget::Member { .. })
                     || self
@@ -3593,6 +3612,61 @@ impl App {
             }
             Choice::DigestCustom(granted) => self.digest_custom(*granted),
         }
+    }
+
+    pub(super) fn open_driver_keys(&mut self, anchor: ratatui::layout::Rect) {
+        let Some(keys) = &self.driver_keys else {
+            return;
+        };
+        let plain = |label: String| MenuEntry {
+            chip: None,
+            separator: false,
+            key: String::new(),
+            label,
+            choice: Choice::Heading,
+        };
+        let mut entries = Vec::new();
+        if let Some(pane) = &keys.pane {
+            entries.push(plain(format!("Pane {}", super::notes::single_line(pane))));
+        }
+        let selected = entries.len();
+        entries.extend(keys.rows.iter().map(|row| {
+            let mut entry = plain(format!(
+                "{} · {}",
+                row.label,
+                super::notes::single_line(&row.description)
+            ));
+            entry.choice = Choice::EditDriverKey(row.slot);
+            if row.taken {
+                entry.chip = Some(MenuChip {
+                    glyph: "◆".into(),
+                    role: tmt_cli_style::Role::Waiting,
+                });
+            }
+            entry
+        }));
+        if keys.return_key.is_none() {
+            entries.push(MenuEntry {
+                choice: Choice::SetupDriverKeys,
+                ..plain("Set up a return key".into())
+            });
+        }
+        entries.push(MenuEntry {
+            chip: None,
+            separator: false,
+            key: "z".into(),
+            label: "Change what z does on an agent".into(),
+            choice: Choice::HostAction,
+        });
+        self.menu = Some(Menu {
+            link: None,
+            prefill: String::new(),
+            title: "Terminal keys".into(),
+            entries,
+            selected,
+            anchor: Some(anchor),
+            surface: Default::default(),
+        });
     }
 
     /// Attach the selected member occurrence to the shared UUID draft owner.
@@ -4307,6 +4381,8 @@ impl App {
             Some(Overlay::Standalone)
         } else if self.provider_answer.shown() {
             Some(Overlay::ProviderAnswer)
+        } else if self.terminal_keys.is_some() {
+            Some(Overlay::TerminalKeys)
         } else if self.paste_preview_shown() {
             Some(Overlay::PastePreview)
         } else if self.monitor_details.is_some() {
@@ -4382,6 +4458,7 @@ impl App {
     fn overlay_input(&mut self, overlay: Overlay, event: &Event) -> Option<Effect> {
         match overlay {
             Overlay::ProviderAnswer => Some(self.provider_answer_event(event)),
+            Overlay::TerminalKeys => Some(self.terminal_keys_event(event)),
             Overlay::PastePreview => Some(self.paste_preview_event(event)),
             Overlay::Standalone => Some(self.standalone_event(event)),
             Overlay::Workspace => self.workspace_form_event(event),

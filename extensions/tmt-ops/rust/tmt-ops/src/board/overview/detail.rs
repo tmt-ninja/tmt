@@ -148,7 +148,7 @@ impl App {
             });
             lines.push(actions::host_preview(
                 raw,
-                self.invoker_tmux,
+                self.driver,
                 host_action,
                 Some(&self.parameter_observations(raw)),
             ));

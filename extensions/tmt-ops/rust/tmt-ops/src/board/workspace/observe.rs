@@ -543,14 +543,26 @@ mod tests {
         assert_eq!(row["pane"]["id"], "%7");
         assert_eq!(row["pane"]["location"], listed["location"]);
         assert_eq!(
-            crate::board::overview::actions::host(&row, true),
+            crate::board::overview::actions::host(&row, crate::config::KeyDriver::Tmux),
             Ok("uuid")
         );
         listed["location"]["host"] = json!("herdr");
-        assert!(crate::board::overview::actions::host(&pool_row(&listed), true).is_err());
+        assert!(
+            crate::board::overview::actions::host(
+                &pool_row(&listed),
+                crate::config::KeyDriver::Tmux
+            )
+            .is_err()
+        );
         listed.as_object_mut().unwrap().remove("location");
         assert!(pool_row(&listed)["pane"].get("location").is_none());
-        assert!(crate::board::overview::actions::host(&pool_row(&listed), true).is_err());
+        assert!(
+            crate::board::overview::actions::host(
+                &pool_row(&listed),
+                crate::config::KeyDriver::Tmux
+            )
+            .is_err()
+        );
         listed["pane"] = Value::Null;
         assert!(pool_row(&listed)["pane"].is_null());
     }
@@ -563,7 +575,7 @@ mod tests {
             "location":{"host":"tmux"}, "state":"working"}));
         let row = observed_member_row(&roster, Some(&observed));
         assert_eq!(
-            crate::board::overview::actions::host(&row, true),
+            crate::board::overview::actions::host(&row, crate::config::KeyDriver::Tmux),
             Ok("uuid")
         );
         assert_eq!(row["state"], "blocked");
@@ -571,6 +583,8 @@ mod tests {
         let absent = observed_member_row(&row, None);
         assert_eq!(absent["presence"], "unknown");
         assert!(absent["pane"].is_null());
-        assert!(crate::board::overview::actions::host(&absent, true).is_err());
+        assert!(
+            crate::board::overview::actions::host(&absent, crate::config::KeyDriver::Tmux).is_err()
+        );
     }
 }

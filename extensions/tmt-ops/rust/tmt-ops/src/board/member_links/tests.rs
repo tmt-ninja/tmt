@@ -656,7 +656,7 @@ mod additional_tests {
                 "z".into(),
                 crate::action::Action::parse("run recorder {id}").unwrap(),
             );
-        app.invoker_tmux = false;
+        app.driver = crate::config::KeyDriver::Hosted;
         let opening = OpsTarget::Squad(crate::board::app::workspace::tests::ROOM.into());
         app.workspace.selected = Some(opening.clone());
         assert_eq!(
@@ -677,7 +677,7 @@ mod additional_tests {
                 "z".into(),
                 crate::action::Action::parse("jump lead").unwrap(),
             );
-        app.invoker_tmux = true;
+        app.driver = crate::config::KeyDriver::Tmux;
         assert_eq!(
             app.member_link_action(&test_target(), true),
             Effect::None,

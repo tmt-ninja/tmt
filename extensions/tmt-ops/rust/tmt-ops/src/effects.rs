@@ -456,6 +456,9 @@ pub struct Focus {
 /// Core owns the host exchange and all caller/server/neighbour validation.
 /// Ops admits only the published success shapes; malformed success is not a swap.
 pub fn swap(core: &Core, target: &str, direction: &str) -> Result<bool, SquadError> {
+    if crate::config::KeyDriver::current() == crate::config::KeyDriver::Herdr {
+        return crate::hotkeys::swap_herdr(core, target, direction);
+    }
     let result = core.json(&["focus", target, "--into", direction])?;
     let neighbour = result["with"]["pane"]
         .as_str()

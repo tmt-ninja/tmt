@@ -7,6 +7,11 @@ pub(super) fn render(frame: &mut Frame, app: &App, body: Rect, look: crate::look
     app.peek_areas.clear();
     let set = |overlay, outer| app.peek_areas.set(overlay, outer);
     app.render_provider_answer(frame, body);
+    if app.overlay() == Some(Overlay::TerminalKeys)
+        && let Some(form) = &app.terminal_keys
+    {
+        set(Overlay::TerminalKeys, Some(form.paint(frame, app, body)));
+    }
     if app.overlay() == Some(Overlay::Standalone) {
         app.standalone.render(frame, app, body);
         set(Overlay::Standalone, Some(app.standalone.outer()));
@@ -94,9 +99,16 @@ pub(super) fn render(frame: &mut Frame, app: &App, body: Rect, look: crate::look
     if let Some(menu) = &app.menu {
         let anchor = menu.anchor;
         let body = if let Some(anchor) = anchor {
-            let Some(area) =
-                crate::board::member_links::menu_area(body, anchor, menu.entries.len() as u16 + 4)
-            else {
+            let screen = if menu.title == "Terminal keys" {
+                frame.area()
+            } else {
+                body
+            };
+            let Some(area) = crate::board::member_links::menu_area(
+                screen,
+                anchor,
+                menu.entries.len() as u16 + 4,
+            ) else {
                 return;
             };
             area

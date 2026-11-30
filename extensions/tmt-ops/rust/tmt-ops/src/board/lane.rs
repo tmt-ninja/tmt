@@ -54,6 +54,11 @@ pub(super) enum Job {
     Skills(super::skills::Task),
     /// Read the running versions once, at start.
     Versions,
+    DriverKeys {
+        driver: crate::config::KeyDriver,
+        anchor: Option<ratatui::layout::Rect>,
+    },
+    SaveDriverKey(Box<crate::hotkeys::SaveKey>),
     /// List, open or close a built-in member's extra terminals.
     Terminals(super::member_terminals::Task),
     /// Read the built-in capture once, or relaunch one offline member; the dialog shows it.
@@ -75,6 +80,7 @@ impl Job {
                 | Self::Notes(_)
                 | Self::Skills(_)
                 | Self::Versions
+                | Self::DriverKeys { .. }
                 | Self::OfflineResume(_)
                 | Self::Standalone(_)
         ) && !matches!(self, Self::Terminals(task) if task.progress().is_none())
@@ -93,6 +99,8 @@ impl Job {
             Self::Notes(_) => "Reading the checklist…",
             Self::Skills(_) => "Reading skills…",
             Self::Versions => "Reading the versions…",
+            Self::DriverKeys { .. } => "Reading the keys…",
+            Self::SaveDriverKey(_) => "Saving the key…",
             Self::Terminals(task) => task.progress().unwrap_or("Reading terminals…"),
             Self::OfflineResume(_) => "Resuming offline members…",
             Self::Recovery(_) => "Reading or applying the selected workspace snapshot…",
@@ -153,6 +161,13 @@ pub(super) fn run(core: &Core, labels: Option<&Refresh>, job: Job) -> BoardEvent
         }
         Job::Skills(task) => BoardEvent::SkillsRead(super::skills::complete(core, task)),
         Job::Versions => BoardEvent::VersionsRead(super::versions::Versions::read(core)),
+        Job::DriverKeys { driver, anchor } => BoardEvent::DriverKeysRead {
+            anchor,
+            result: crate::hotkeys::observe_driver(core, driver),
+        },
+        Job::SaveDriverKey(task) => {
+            BoardEvent::DriverKeySaved(crate::hotkeys::save_key(core, &task))
+        }
         Job::Terminals(task) => {
             BoardEvent::TerminalsDone(super::member_terminals::complete(core, task))
         }

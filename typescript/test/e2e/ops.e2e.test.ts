@@ -1689,7 +1689,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       fixture.tmux(['unbind-key', 'B']);
       expectJsonResult(await opsCli(fixture, install));
       expect(notedKeys(fixture)).toEqual(expect.arrayContaining(['G|tmt ops back']));
-      expect(boundCommand(fixture, 'G')).toContain('ops squad back');
+      expect(boundCommand(fixture, 'G')).toContain('ops hotkeys invoke back');
       expect(options(), 'install sets no server option').toBe(optionsBefore);
     });
   });

@@ -3218,7 +3218,7 @@ sort = ["-name"]
         `bind-key -N "tmt ops popup" S display-popup -E -w 90% -h 85% "exec '${launcher}' ops ui --popup"`
       );
       expect(printed.body.bindings).toContain(
-        `bind-key -N "tmt ops back" G run-shell "'${launcher}' ops squad back"`
+        `bind-key -N "tmt ops back" G run-shell -b "TMUX_PANE=#{pane_id} '${launcher}' ops hotkeys invoke back"`
       );
       expect(printed.body.skipped).toEqual([]);
       expect(printed.body.bindings).not.toContain(sandbox.cli.executable);
@@ -3245,7 +3245,10 @@ sort = ["-name"]
       writeFileSync(conf, original);
 
       const squadToml = path.join(sandbox.globalDir, 'ops.toml');
-      writeFileSync(squadToml, `${readOpsConfig(squadToml)}\n[tmux]\npopup = "C-s"\nback = "b"\n`);
+      writeFileSync(
+        squadToml,
+        `${readOpsConfig(squadToml)}\n[tmux]\npopup = "C-s"\nback = "b"\nback_action = "back"\n`
+      );
       const installed = await hotkeys(['install', '--yes']);
       expect(installed.body).toMatchObject({ installed: true, changed: true, targetExists: true });
       const line = `source-file -q '${squadFile}' # tmt ops hotkeys`;

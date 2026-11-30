@@ -420,15 +420,18 @@ scoped override semantics; CLI configuration remains available for explicit edit
   and unbinds live Ops keys. User configurations and former source lines are
   read for reporting and collision checks. Bindings record the first `tmt` on
   PATH that resolves to the running executable, not the release path. Collisions and
-  ownership on the running server come from `list-keys -N -P "" -T prefix` (notes) and
-  `list-keys -T prefix` (commands), since `list-keys -F` postdates tmux 3.2; Squad unbinds
+  ownership on the running server come from `list-keys -N -P "" -T` (notes) and
+  `list-keys -T` (commands) in the prefix and root tables, since `list-keys -F` postdates tmux 3.2. Squad unbinds
   only keys whose note is its own. `back` defaults to `G` (`back = ""` turns it off); the
   plan drops that default when a user file or the running server already binds it and
   reports it as `skipped`, while a chosen key that collides refuses the install. The board
-  prints `hotkeys::OFFER` once on tmux while no generated file exists (marker
-  `hotkeys-offered` in the `board` cache), and Core's extension install prints
-  `Product::tmux_offer` after a first install inside tmux; neither writes tmux state.
-  `board --popup` ends the session after a successful jump.
+  offers Terminal keys setup on a driver without settings. The board save
+  writes key preferences in `ops.toml` and generates `ops.tmux.conf` for tmux.
+  Herdr setup shows the configuration block for the user to apply. The
+  driver tables own the public chord and action settings documented in the
+  embedded Ops skill. The disposable board pane index stores the server,
+  pane, process, room, and last-use time. Go to Ops validates the live pane
+  before focus. A tmux popup closes after a successful jump.
 
 ## Playbooks
 

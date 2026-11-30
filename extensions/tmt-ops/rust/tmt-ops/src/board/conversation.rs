@@ -1358,10 +1358,10 @@ fn render_target(
             let host_name = row["pane"]["location"]["host"]
                 .as_str()
                 .unwrap_or("unknown");
-            let action = if !app.invoker_tmux {
+            let action = if app.driver == crate::config::KeyDriver::Hosted {
                 format!("{key} conversation")
             } else {
-                super::overview::actions::host(row, true).map_or_else(
+                super::overview::actions::host(row, app.driver).map_or_else(
                     |reason| format!("{key} unavailable: {reason}"),
                     |_| format!("{key} host"),
                 )

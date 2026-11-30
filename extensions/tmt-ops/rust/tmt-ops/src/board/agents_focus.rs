@@ -295,7 +295,7 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, area: Rect) {
             let terminal_available = raw.is_some_and(|row| {
                 (row["pane"]["location"]["host"] == super::new_member::model::BUILT_IN_HOST
                     && row["presence"] == "active")
-                    || super::overview::actions::host(row, app.invoker_tmux).is_ok()
+                    || super::overview::actions::host(row, app.driver).is_ok()
             });
             let check = snapshot.forms_stale || app.provider_answer.terminal_only(form);
             let hint = match (check, jump_key, terminal_available) {

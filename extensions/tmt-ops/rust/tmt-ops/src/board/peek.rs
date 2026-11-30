@@ -101,6 +101,7 @@ impl App {
         match overlay {
             Overlay::Standalone => return self.standalone.close(),
             Overlay::ProviderAnswer => self.provider_answer.close(),
+            Overlay::TerminalKeys => self.terminal_keys = None,
             Overlay::PastePreview => {
                 self.composer.paste_preview.get_mut().take();
             }

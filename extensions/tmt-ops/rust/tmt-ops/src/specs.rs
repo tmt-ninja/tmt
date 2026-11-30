@@ -327,6 +327,14 @@ pub const HOTKEYS_SHOW: &CommandSpec = spec!(
     ]
 );
 
+pub const HOTKEYS_INVOKE: &CommandSpec = spec!(
+    "invoke",
+    "Run a configured Ops key from its host pane",
+    [
+        "Use the configured return key" => "tmt ops hotkeys invoke back",
+    ]
+);
+
 pub const JUMP: &CommandSpec = spec!(
     "jump",
     "Show a member's pane in your tmux client (tmt focus)",

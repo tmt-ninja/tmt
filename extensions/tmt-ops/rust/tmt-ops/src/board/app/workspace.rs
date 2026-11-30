@@ -1431,6 +1431,10 @@ impl App {
         let overlay = self.overlay();
         let editing = match overlay {
             Some(Overlay::ProviderAnswer) => self.provider_answer.owns_typing(),
+            Some(Overlay::TerminalKeys) => self
+                .terminal_keys
+                .as_ref()
+                .is_some_and(|form| form.owns_typing()),
             Some(Overlay::NewMember | Overlay::SwitchTool | Overlay::IdleAlert) => true,
             Some(Overlay::Standalone) => self.standalone.editing(),
             Some(Overlay::Workspace) => self.input.is_some(),

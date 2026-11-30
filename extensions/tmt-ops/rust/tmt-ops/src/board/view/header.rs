@@ -84,6 +84,33 @@ fn paint_shell(buffer: &mut ratatui::buffer::Buffer, app: &App, area: Rect, now:
             let (version, ops) = versions.named();
             (Some(version), ops, Some(versions.compact()))
         });
+    let driver = app.driver_keys.as_ref().map(|keys| {
+        use crate::config::KeyDriver;
+        let (mark, name) = match keys.driver {
+            KeyDriver::Hosted => ("▣", "hosted"),
+            KeyDriver::Tmux => ("⧉", "tmux"),
+            KeyDriver::Herdr => ("◫", "herdr"),
+        };
+        let selected = app.terminal_keys.is_some()
+            || app
+                .menu
+                .as_ref()
+                .is_some_and(|menu| menu.title == "Terminal keys");
+        let arrow = if selected { "▴" } else { "▾" };
+        let setup = keys.return_key.is_none();
+        let mark = if setup { "◆" } else { mark };
+        let key = keys.return_key.as_deref().unwrap_or("set up");
+        let key = if keys.driver == KeyDriver::Hosted && key == "C-g" {
+            "^G"
+        } else {
+            key
+        };
+        (
+            format!("{mark} {name} · {key} {arrow}"),
+            format!("{mark} {name}"),
+            setup,
+        )
+    });
     let painted = crate::board::top_bar::paint_attention(
         buffer,
         area,
@@ -92,6 +119,13 @@ fn paint_shell(buffer: &mut ratatui::buffer::Buffer, app: &App, area: Rect, now:
             version,
             ops,
             compact,
+            driver: driver.as_ref().map(|(full, compact, setup)| {
+                crate::board::top_bar::DriverChip {
+                    full,
+                    compact,
+                    setup: *setup,
+                }
+            }),
         },
         attention.as_ref(),
         Some(&observations),
@@ -108,6 +142,11 @@ fn paint_shell(buffer: &mut ratatui::buffer::Buffer, app: &App, area: Rect, now:
             Vec::new()
         },
     );
+    if let Some(rect) = painted.driver {
+        app.workspace_strip_hits
+            .borrow_mut()
+            .push((rect, crate::board::app::Choice::DriverKeys(rect)));
+    }
     let controls = &controls[..painted.controls];
     if let Some(area) = painted.control {
         let enabled = app.workspace_strip_enabled();

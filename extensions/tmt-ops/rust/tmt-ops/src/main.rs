@@ -277,7 +277,14 @@ fn grammar() -> Command {
                                 .help("Consent without a prompt"),
                         ),
                 )
-                .subcommand(build(specs::HOTKEYS_SHOW)),
+                .subcommand(build(specs::HOTKEYS_SHOW))
+                .subcommand(
+                    build(specs::HOTKEYS_INVOKE).arg(
+                        Arg::new("slot").required(true)
+                            .value_parser(["back", "popup", "pane", "lead"])
+                            .help("The named key in the current driver's settings"),
+                    ),
+                ),
         )
         .subcommand(playbook::grammar())
         .subcommand(build(specs::LIMITS))
@@ -394,6 +401,17 @@ fn skipped(document: &Value) -> impl Iterator<Item = &str> {
 
 fn hotkeys_text(document: &Value, terminal: Terminal) -> String {
     let path = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    if let Some(action) = document["hotkeyAction"].as_str() {
+        let message = match action {
+            "go-to-board" => "Focused the Ops board.",
+            "popup" | "split" => "Opened the Ops board.",
+            "lead" => "Focused the squad lead.",
+            "back" if document["pane"].is_null() => "Nothing to go back to.",
+            "back" => "Returned to the previous pane.",
+            _ => "Started the configured command.",
+        };
+        return done(terminal, message);
+    }
     if document["bindings"].is_string() && document["installed"].is_null() {
         // --print: exactly what install would write, then any default key left out.
         let mut text = format!(
@@ -937,6 +955,11 @@ fn run(
                 &config,
                 Consent::new(flag("yes"), interaction.prompt()),
             ),
+            "invoke" => hotkeys::invoke(
+                &core,
+                &config,
+                flags.get_one::<String>("slot").expect("slot is required"),
+            ),
             _ => hotkeys::report(&core, &config),
         }
         .map(Outcome::from);
@@ -1302,7 +1325,7 @@ fn output_boundary(command: &str, action: Option<&str>) -> Option<OpsOutput> {
         | ("layout", Some("validate"))
         | ("config", Some("show" | "set"))
         | ("theme", None | Some("ls" | "set" | "rm"))
-        | ("hotkeys", Some("show" | "install" | "rm"))
+        | ("hotkeys", Some("show" | "install" | "rm" | "invoke"))
         | ("playbook", Some("ls" | "install" | "rm"))
         | (
             "cron",
@@ -1781,7 +1804,10 @@ mod tests {
             complete(&words("-- playbook install --")),
             ["--force", "--help", "--json", "--print", "--yes"]
         );
-        assert_eq!(complete(&words("-- hotkeys ")), ["install", "rm", "show"]);
+        assert_eq!(
+            complete(&words("-- hotkeys ")),
+            ["install", "invoke", "rm", "show"]
+        );
         assert_eq!(
             complete(&words("-- hotkeys install --")),
             ["--config", "--help", "--json", "--print", "--yes"]

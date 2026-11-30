@@ -1777,34 +1777,43 @@ full request/identity and exact byte range.
 For terminal-native selection, use the terminal's mouse-capture bypass modifier
 (commonly Shift); the exact modifier belongs to the terminal.
 
-## tmux prefix keys
+## Terminal keys
 
-On tmux, Ops can add three prefix keys: `S` opens the board in a popup, `B`
-beside your pane, and `G` goes back to the board after a jump (`tmt ops squad
-back`). `[tmux]` in `ops.toml` changes them (`popup`, `pane`, `back`, optional
-`lead`); `back = ""` leaves the back key out. The default `G` gives way to a `G`
-the user already binds, in a tmux.conf or on the running server (read with
-`list-keys`); a key the user chose instead refuses the install. Nothing is
-written until the user agrees:
+The chip next to the online count names the terminal and the key that returns
+to Ops. Click it to inspect or change the keys. The first launch offers setup
+when the terminal has no settings. Esc defers setup until the next launch.
+
+On tmux, prefix `G` goes to an open Ops board. It prefers a board for the
+calling agent's squad, then the most recently used board on that server. With
+none open, it opens a popup. Prefix `S` opens a popup and prefix `B` opens a
+split. Herdr uses a zoomed split for Popup, and focusing a pane moves all
+clients attached to that Herdr server. In a hosted board, `z` opens the
+agent's terminal and Ctrl-G returns by default.
+
+The `[tmux]`, `[herdr]`, and `[hosted]` tables in `ops.toml` name the `popup`,
+`pane`, `back`, and `lead` keys. For each key, add `_prefix` to choose whether
+it needs the host prefix, and `_action` to select `go-to-board`, `back` (return
+to the pane before `z`), `popup`, `split`, `lead`, or `command`. A `command`
+action takes an argument array in the corresponding `_command` setting.
+For example, `back = "M-g"` with `back_prefix = false` chooses a direct
+chord. `back = ""` leaves the return key out on tmux and Herdr. Hosted keys
+are direct. `z` stays in `[bind.<host>]`.
+
+The menu checks tmux's prefix and direct-key tables and reads Herdr's
+configuration. If a user binding takes a chord, choose another one. Ops
+generates its own tmux file and displays the instructions for loading it or
+for adding the Herdr configuration block.
 
 ```sh
-tmt ops hotkeys install --print   # the exact file and line; changes nothing
+tmt ops hotkeys install --print   # see the generated bindings and source line
 tmt ops hotkeys install           # asks before writing ops.tmux.conf
-tmt ops hotkeys show              # installed keys, and any left out
+tmt ops hotkeys show              # installed keys and any left out
 tmt ops hotkeys rm                # clears the generated file and unbinds Ops keys
 ```
 
 Install prints the `source-file` line to add to your tmux configuration for future
 sessions. If you remove the keys, you can remove that line yourself. Install and
 remove operate on the generated file and Ops bindings on the running server.
-
-Installing Ops inside tmux, and the first board started on tmux without the
-keys, print that preview command once; neither writes anything.
-
-Under Herdr, `j` and `tmt ops squad back` work the same way, but Herdr moves every
-client attached to its server, so all of them jump and return together. The back
-key there is `tmt install herdr` (Core's installer, with consent); the first board
-started under Herdr prints that command once.
 
 ## tmux wheel
 
