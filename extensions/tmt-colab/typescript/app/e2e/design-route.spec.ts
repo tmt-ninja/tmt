@@ -816,6 +816,7 @@ test('a system with no CSS of its own still draws its docs pages in the Design d
         padding: style.paddingTop,
         border: style.borderTopWidth,
         radius: style.borderTopLeftRadius,
+        cardRadius: style.getPropertyValue('--tmt-ui-radius-card').trim(),
       };
     }),
     snippet: await snippet.evaluate((node) => {
@@ -834,6 +835,7 @@ test('a system with no CSS of its own still draws its docs pages in the Design d
   expect(Number.parseFloat(drawn.canvas.padding)).toBeGreaterThanOrEqual(16);
   expect(Number.parseFloat(drawn.canvas.border)).toBeGreaterThan(0);
   expect(Number.parseFloat(drawn.canvas.radius)).toBeGreaterThan(0);
+  expect(drawn.canvas.radius).toBe(drawn.canvas.cardRadius);
   expect(Number.parseFloat(drawn.snippet.border)).toBeGreaterThan(0);
   expect(drawn.snippet.font).toMatch(/mono|Menlo|Consolas|monospace/i);
   // The code keeps its line breaks and indent; a long line wraps inside the box (#6716).

@@ -392,7 +392,10 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
   const line = await titleLine();
   expect(line.top - (chipBox.y + chipBox.height)).toBeGreaterThanOrEqual(7);
   await expect(chip).toHaveCSS('border-radius', '999px');
-  await expect(h1).toHaveCSS('font-size', '28px');
+  const headingSize = await h1.evaluate((node) =>
+    getComputedStyle(node).getPropertyValue('--tmt-ui-type-h1-size').trim(),
+  );
+  await expect(h1).toHaveCSS('font-size', headingSize);
   await expect(
     page
       .locator('.page-mobile-title')

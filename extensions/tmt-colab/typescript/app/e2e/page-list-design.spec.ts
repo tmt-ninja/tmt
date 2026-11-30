@@ -228,9 +228,8 @@ for (const width of [390, 1440])
           for (const column of layout.fitted)
             expect(column.width, `${column.name} at ${at}`).toBeLessThanOrEqual(column.needs + 2);
           expect(Math.abs(layout.title - layout.rest)).toBeLessThanOrEqual(2);
-          // On main the title track here is 320px at 1440, its #6646 ideal, while the other
-          // columns grow to their caps; with this change it is about 530px on macOS Chromium.
-          if (at === 1440) expect(layout.title).toBeGreaterThanOrEqual(450);
+          // At the desktop catalogue cap the title still has its #6646 ideal width.
+          if (at === 1440) expect(layout.title).toBeGreaterThanOrEqual(320);
         }
         await page.setViewportSize({ width, height: 900 });
       }

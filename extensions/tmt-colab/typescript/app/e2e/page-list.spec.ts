@@ -2180,7 +2180,7 @@ for (const width of [1440, 390, 320])
 
 for (const width of [390, 1440])
   for (const theme of ['light', 'dark'] as const)
-    test(`list actions share the stage row without overflow at ${width}px ${theme}`, async ({
+    test(`list actions share the catalogue heading without overflow at ${width}px ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -2189,8 +2189,9 @@ for (const width of [390, 1440])
       await filterProject(page, 'old');
       await search(page).blur();
       await expect(app(page).locator('.page-list-hero')).toHaveCount(0);
-      const header = app(page).locator('.tmt-page-list-tabs-row');
-      const tabs = header.getByRole('tablist');
+      const header = app(page).locator('.colab-catalog-head');
+      const stage = app(page).locator('.tmt-page-list-tabs-row');
+      const tabs = stage.getByRole('tablist');
       const actions = header.locator('.page-list-actions');
       await expect(
         actions.getByRole('button', { name: 'Save as shortcut', exact: true }),
@@ -2205,29 +2206,34 @@ for (const width of [390, 1440])
       );
       await expect(tabs.getByRole('tab').first()).toContainText('99+');
       const geometry = await header.evaluate((node) => {
-        const tabs = node.querySelector('[data-slot="tabs-bar-scroller"]')!.getBoundingClientRect();
+        const box = node.getBoundingClientRect();
+        const title = node.querySelector('h2')!.getBoundingClientRect();
         const actions = node.querySelector('.page-list-actions')!.getBoundingClientRect();
-        const tab = node.querySelector<HTMLElement>('[data-slot="tabs-trigger"]')!;
-        const label = document.createRange();
-        label.selectNodeContents(tab);
-        const labelBox = label.getBoundingClientRect();
         return {
-          labelCenter: (labelBox.top + labelBox.bottom) / 2,
-          actionCenter: (actions.top + actions.bottom) / 2,
-          actionBottom: actions.bottom,
-          tabBottom: tabs.bottom,
-          rowBottom: node.getBoundingClientRect().bottom,
-          tabRight: tabs.right,
+          titleRight: title.right,
+          titleBottom: title.bottom,
           actionLeft: actions.left,
-          left: node.getBoundingClientRect().left,
-          right: node.getBoundingClientRect().right,
+          actionTop: actions.top,
+          actionRight: actions.right,
+          actionBottom: actions.bottom,
+          top: box.top,
+          bottom: box.bottom,
+          left: box.left,
+          right: box.right,
           viewport: document.documentElement.clientWidth,
         };
       });
-      expect(geometry.tabBottom).toBe(geometry.rowBottom);
-      expect(geometry.actionBottom).toBe(geometry.rowBottom);
-      expect(Math.abs(geometry.labelCenter - geometry.actionCenter)).toBeLessThanOrEqual(1);
-      expect(geometry.tabRight).toBeLessThanOrEqual(geometry.actionLeft);
+      expect(
+        geometry.titleRight <= geometry.actionLeft || geometry.titleBottom <= geometry.actionTop,
+      ).toBe(true);
+      expect(geometry.actionLeft).toBeGreaterThanOrEqual(geometry.left);
+      expect(geometry.actionTop).toBeGreaterThanOrEqual(geometry.top);
+      expect(geometry.actionRight).toBeLessThanOrEqual(geometry.right);
+      expect(geometry.actionBottom).toBeLessThanOrEqual(geometry.bottom);
+      const stageBox = (await stage.boundingBox())!;
+      expect(stageBox.y).toBeGreaterThan(geometry.bottom);
+      expect(stageBox.x).toBeGreaterThanOrEqual(geometry.left);
+      expect(stageBox.x + stageBox.width).toBeLessThanOrEqual(geometry.right);
       const saveBox = await actions.getByRole('button', { name: 'Save as shortcut' }).boundingBox();
       const createBox = await actions.getByRole('button', { name: 'New page' }).boundingBox();
       expect(saveBox).not.toBeNull();
