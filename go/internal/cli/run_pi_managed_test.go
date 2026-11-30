@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -192,4 +193,148 @@ func waitForManagedPi(t *testing.T, ctx context.Context, ready func() bool) {
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
+}
+
+// GO1-47: native PiObservation::propose and BindingSessionState::admit. After
+// a managed Pi launch ends, an independent Pi started by hand in the same pane
+// replaces the gone incumbent: the binding runs the new process and session,
+// and the launch owner is cleared. Go and native agree.
+func TestManagedPiReplacedByIndependentPiMatchesNative(t *testing.T) {
+	world := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	goBinary := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	fakePi := filepath.Join(world, "bin", "pi")
+	if err := os.Mkdir(filepath.Dir(fakePi), 0700); err != nil {
+		t.Fatal(err)
+	}
+	buildPrivateFixture(t, ctx, fakePi, "../../test/fixtures/fakepi")
+	type runtimeCase struct{ name, executable, rootKey, scope string }
+	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome, hookLaunchEnv}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION"})
+	}
+	results := map[string]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = independentPiReplacement(t, ctx, world, rt.name, rt.executable, rt.rootKey, rt.scope, fakePi)
+	}
+	t.Logf("replacement: %v", results)
+	if results["go"] != "running independent-session owner=none runtime=independent" {
+		t.Fatalf("Go replacement %q", results["go"])
+	}
+	if native, ok := results["native"]; ok && native != results["go"] {
+		t.Fatalf("replacement Go %q, native %q", results["go"], native)
+	}
+}
+
+func independentPiReplacement(t *testing.T, ctx context.Context, world, name, executable, rootKey, scope, fakePi string) string {
+	t.Helper()
+	const independentSession = "22222222-2222-4222-8222-222222222222"
+	private := filepath.Join(world, name+"-replace")
+	fixture := filepath.Join(private, "fixture")
+	if err := os.MkdirAll(fixture, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root := storagetest.Seed(t, filepath.Join(private, "state"))
+	server := tmuxtest.Start(t)
+	env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
+		"XDG_CONFIG_HOME="+filepath.Join(private, "config"), rootKey+"="+root.Dir,
+		"PATH="+filepath.Dir(fakePi)+":"+clitest.ToolPath)
+	var exports string
+	for _, assignment := range []string{"PI_CODING_AGENT_DIR=" + filepath.Join(private, "pi-home"),
+		"TMT_PI_FIXTURE_DIR=" + fixture, "TMT_PI_FIXTURE_SCOPE=" + scope, "TMT_EXECUTABLE=" + executable} {
+		exports += "export " + core.CommandWord(assignment) + "; "
+	}
+	status := filepath.Join(private, "status")
+	diagnostics := filepath.Join(private, "diagnostics")
+	script := exports + core.CommandWord(executable) + " run --host tmux --no-channel --save -- Member " + core.CommandWord(fakePi) +
+		" 2>" + core.CommandWord(diagnostics) + `; printf '%s\n' "$?" > ` + core.CommandWord(status) +
+		"; TMT_PI_FIXTURE_INDEPENDENT=" + independentSession + " " + core.CommandWord(fakePi) + "; IFS= read -r ignored"
+	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
+	pane := strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
+	path := func(file string) string { return filepath.Join(fixture, file) }
+	wait := func(file string) {
+		t.Helper()
+		waitForManagedPi(t, ctx, func() bool {
+			_, err := os.Stat(path(file))
+			return err == nil
+		})
+	}
+	trigger := func(file string) {
+		t.Helper()
+		if err := os.WriteFile(path(file), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() core.BindingSessionState {
+		t.Helper()
+		store, err := storage.Open(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		var session core.BindingSessionState
+		if err := store.Read(ctx, func(tx ports.StoreTx) error {
+			entry, err := readBindingEntry(tx, "Member", core.HostTargets{})
+			if err == nil && entry.binding != nil {
+				session = entry.binding.Session
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			output, _ := os.ReadFile(diagnostics)
+			entries, _ := os.ReadDir(fixture)
+			var files []string
+			for _, entry := range entries {
+				files = append(files, entry.Name())
+			}
+			t.Logf("%s pane:\n%s\ndiagnostics:\n%s\nfixture: %v", name, server.Run("capture-pane", "-p", "-t", pane), output, files)
+		}
+	})
+	wait("ready")
+	// The managed fake first sends a forged-launcher callback, which is refused.
+	trigger("forged")
+	wait("forged.done")
+	trigger("startup")
+	wait("startup.done")
+	waitForManagedPi(t, ctx, func() bool {
+		session := read()
+		return session.ProviderSessionID != nil && session.LaunchOwner != nil
+	})
+	trigger("stop")
+	waitForManagedPi(t, ctx, func() bool {
+		data, err := os.ReadFile(status)
+		return err == nil && strings.TrimSpace(string(data)) == "0"
+	})
+	wait("independent-ready")
+	pidText, err := os.ReadFile(path("independent-ready"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trigger("independent-start")
+	wait("independent-start.done")
+	session := read()
+	trigger("independent-stop")
+	runtime := "other"
+	if session.Runtime != nil && fmt.Sprint(session.Runtime.PID) == strings.TrimSpace(string(pidText)) {
+		runtime = "independent"
+	}
+	provider := "none"
+	if session.ProviderSessionID != nil {
+		provider = *session.ProviderSessionID
+		if provider == independentSession {
+			provider = "independent-session"
+		}
+	}
+	owner := "none"
+	if session.LaunchOwner != nil {
+		owner = "kept"
+	}
+	return fmt.Sprintf("%s %s owner=%s runtime=%s", session.RuntimeState, provider, owner, runtime)
 }

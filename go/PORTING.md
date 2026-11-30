@@ -705,8 +705,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     Reuse the native Pi peer above with an absolute scratch root containing
     empty `early-end` and `conflict` subdirectories. Pass the root and
     `managed` arguments to regenerate `testdata/pi_launch_native_rows.txt`.
-- [ ] GO1-47: Pi different-runtime incumbent replacement.
-  - Handoff. Storage admits proved Gone or Alive after Ended. Go-2 must wire incumbent evidence from the frozen binding and exact independent candidate proof, then verify the managed-to-independent transition.
+- [x] GO1-47: Pi different-runtime incumbent replacement.
+  - Storage admits proved Gone or Alive after Ended. The independent callback takes incumbent evidence from the frozen binding (`TestObservePiIncumbentRequiresExactLiveness`) and exact candidate proof (`TestPiHookRequiresExactBindingAndNamedLiveAncestor`). The managed-to-independent transition maps native `PiObservation::propose` and `BindingSessionState::admit` (a new incarnation drops the launch owner) to the paired `TestManagedPiReplacedByIndependentPiMatchesNative`: after a managed launch exits, a Pi started by hand in the same pane (fake Pi independent mode, no launch scope) runs the new process and session with no launch owner on Go and native; it fails when the owner is kept. Fresh local pass on both flavors, 2026-11-30.
   - Native `PiObservation::propose`, `BindingSessionState::admit` and
     `storage/bindings.rs::set_session_state` map to
     `TestPiHookReplacementMatchesNativeStoredRowsAndClosesCapture` and

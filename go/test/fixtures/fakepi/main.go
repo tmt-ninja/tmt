@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -27,6 +28,9 @@ func run() error {
 	root, launcher := os.Getenv("TMT_PI_FIXTURE_DIR"), os.Getenv("TMT_EXECUTABLE")
 	if !filepath.IsAbs(root) || !filepath.IsAbs(launcher) || !slices.Contains([]string{"tmt", "tmt-go"}, filepath.Base(launcher)) {
 		return fmt.Errorf("expected private fixture root and exact launcher")
+	}
+	if session := os.Getenv("TMT_PI_FIXTURE_INDEPENDENT"); session != "" {
+		return independent(root, launcher, session)
 	}
 	scopeEnv := os.Getenv("TMT_PI_FIXTURE_SCOPE")
 	if !slices.Contains([]string{"TMT_LAUNCH_OBSERVATION", "TMT_GO_HOOK_LAUNCH"}, scopeEnv) {
@@ -123,4 +127,53 @@ func publish(root, name string, data []byte) error {
 		return err
 	}
 	return os.Rename(path+".tmp", path)
+}
+
+// independent is a Pi started by hand in the pane, outside any tmt launch:
+// its startup callback carries no launch scope (native PiObservation with
+// no owner or startup input).
+func independent(root, launcher, session string) error {
+	if err := publish(root, "independent-ready", []byte(fmt.Sprint(os.Getpid()))); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for _, name := range []string{"independent-start", "independent-stop"} {
+		for {
+			if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-ticker.C:
+			}
+		}
+		if name == "independent-stop" {
+			return nil
+		}
+		payload, err := json.Marshal(map[string]any{"event": "session_start", "session_id": session, "reason": "startup"})
+		if err != nil {
+			return err
+		}
+		cmd := exec.CommandContext(ctx, launcher, "__hook", "pi")
+		cmd.Stdin = bytes.NewReader(payload)
+		env := make([]string, 0, len(os.Environ()))
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "TMT_LAUNCH_OBSERVATION=") && !strings.HasPrefix(kv, "TMT_GO_HOOK_LAUNCH=") {
+				env = append(env, kv)
+			}
+		}
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("independent startup hook failed: %w: %s", err, out)
+		}
+		if err := publish(root, name+".done", out); err != nil {
+			return err
+		}
+	}
+	return nil
 }
