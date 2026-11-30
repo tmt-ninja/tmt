@@ -1823,8 +1823,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   activated release, and a stale former request cannot move it again.
   The private activation fixture covers lock ordering and contention,
   exact-receipt drift, equal-version activation and partial finalization.
-  Handoff. A separate link-only repair for an already activated move, former
-  prefix retirement, legacy protocol 1/2 and PR handoffs, Pi and Herdr refresh
+  The unchanged protocol 3 arm also repairs a previously activated move.
+  Under current-then-optional-former locks it rechecks the exact current
+  receipt and equal-version artifact, then finishes exact known command
+  links without staging or changing the active UUID. The private fixture
+  pins stale, foreign and contended refusal and unchanged replay.
+  Handoff. Former prefix retirement, legacy protocol 1/2 and PR handoffs,
+  Pi and Herdr refresh
   follow-ups and former-skill retirement remain. Review legacy name and global
   root resolution with the home owner before adding ordinary-open fallback.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.

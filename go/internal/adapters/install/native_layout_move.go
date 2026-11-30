@@ -52,18 +52,11 @@ func publishNativeMove(ctx context.Context, former NativeInstallation, next rele
 		return NativeActivation{}, err
 	}
 	defer currentLock.Close()
-	oldDirectory, err := sys.OpenReadOnlyNoFollow(former.root)
+	oldDirectory, formerLock, err := lockNativeNamespace(former.root)
 	if err != nil {
 		return NativeActivation{}, err
 	}
 	defer oldDirectory.Close()
-	if err := confirmNativeDirectory(oldDirectory, former.root); err != nil {
-		return NativeActivation{}, err
-	}
-	formerLock, err := openNativeInstallLock(oldDirectory)
-	if err != nil {
-		return NativeActivation{}, err
-	}
 	defer formerLock.Close()
 
 	confirmLocked := func() error {
@@ -77,6 +70,85 @@ func publishNativeMove(ctx context.Context, former NativeInstallation, next rele
 	}
 	return publishNativePayload(ctx, root, directory, former, next, evidence, files, observe,
 		confirmLocked, func() error { return finalizeNativeMove(former.receipt.Prefix) })
+}
+
+// repairNativeMoveLinks is the unchanged protocol 3 publication arm. The
+// current pointer already names an intact release. Keep both install locks
+// through link finalization, without staging or touching skills.
+func repairNativeMoveLinks(ctx context.Context, current NativeInstallation) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	directory, lock, err := lockNativeNamespace(current.root)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	defer lock.Close()
+
+	formerRoot := filepath.Join(current.receipt.Prefix, "lib", "tmux-team")
+	if _, err := os.Lstat(formerRoot); !errors.Is(err, fs.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		if err := requireNativeDirectories(formerRoot, filepath.Join(formerRoot, "releases")); err != nil {
+			return err
+		}
+		formerDirectory, formerLock, err := lockNativeNamespace(formerRoot)
+		if err != nil {
+			return err
+		}
+		defer formerDirectory.Close()
+		defer formerLock.Close()
+		pointer := filepath.Join(formerRoot, "current")
+		if _, err := os.Lstat(pointer); !errors.Is(err, fs.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			former, err := readNativeInstallation(filepath.Join(pointer, flavor.Binary), nativeRetainedInstallation)
+			if err != nil {
+				return err
+			}
+			if former.root != formerRoot {
+				return errNativeReleaseChanged
+			}
+		}
+		if err := confirmNativeDirectory(formerDirectory, formerRoot); err != nil {
+			return err
+		}
+	}
+
+	observed, err := InspectNativeInstallation(current.Executable())
+	if err != nil {
+		return err
+	}
+	if err := confirmNativeReceipt(current, observed); err != nil {
+		return err
+	}
+	if err := confirmNativeDirectory(directory, current.root); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return finalizeNativeMove(current.receipt.Prefix)
+}
+
+func lockNativeNamespace(path string) (*os.File, *os.File, error) {
+	directory, err := sys.OpenReadOnlyNoFollow(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := confirmNativeDirectory(directory, path); err != nil {
+		directory.Close()
+		return nil, nil, err
+	}
+	lock, err := openNativeInstallLock(directory)
+	if err != nil {
+		directory.Close()
+		return nil, nil, err
+	}
+	return directory, lock, nil
 }
 
 func confirmNativeDirectory(directory *os.File, path string) error {

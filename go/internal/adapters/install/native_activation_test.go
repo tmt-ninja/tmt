@@ -235,8 +235,12 @@ func proveNativeUninstall(t *testing.T, prefix, launcher, namespace, loose, neig
 	alias := filepath.Join(prefix, "bin", "tmux-team")
 	expected := []string{launcher, namespace}
 	if flavor.NativeCompatible {
-		if err := os.Symlink(nativeManagedLinkTarget(), alias); err != nil {
-			t.Fatal(err)
+		if flavor.Trial {
+			if err := os.Symlink(nativeManagedLinkTarget(), alias); err != nil {
+				t.Fatal(err)
+			}
+		} else if target, err := os.Readlink(alias); err != nil || target != nativeManagedLinkTarget() {
+			t.Fatalf("unchanged handoff did not restore the alias: %q, %v", target, err)
 		}
 		expected = []string{launcher, alias, namespace}
 	}

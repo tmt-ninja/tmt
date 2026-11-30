@@ -56,7 +56,7 @@ func activateNativeRelease(ctx context.Context, current NativeInstallation, sele
 		if flavor.Trial {
 			return NativeActivation{}, ErrTrialInstallation
 		}
-		if sameVersion && (evidence.ArchiveName != current.receipt.Archive || !equalFormerNativePayload(current.receipt, files)) {
+		if sameVersion && (evidence.ArchiveName != current.receipt.Archive || !equalNativePayload(current.receipt, files)) {
 			return NativeActivation{}, errors.New("The installed version matches, but its release files differ. Refusing replacement.")
 		}
 		return publishNativeMove(ctx, current, next, evidence, files, observe)
@@ -68,7 +68,7 @@ func activateNativeRelease(ctx context.Context, current NativeInstallation, sele
 	return publishNativeRelease(ctx, current, next, evidence, files, observe)
 }
 
-func equalFormerNativePayload(receipt nativeInstallReceipt, files map[string][]byte) bool {
+func equalNativePayload(receipt nativeInstallReceipt, files map[string][]byte) bool {
 	hashes := make(map[string]string, len(files))
 	for name, body := range files {
 		hashes[name] = fmt.Sprintf("%x", sha256.Sum256(body))

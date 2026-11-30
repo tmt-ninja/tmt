@@ -185,6 +185,80 @@ func testFormerNativeActivation(t *testing.T, original nativeInstallReceipt, bin
 			if _, err := request.currentInstallation(); !errors.Is(err, errNativeReleaseChanged) {
 				t.Fatalf("former request replay = %v", err)
 			}
+			if scenario == "partial finalization" {
+				must(os.Chmod(bin, 0700))
+				testNativeMoveLinkRepair(t, moved, selection, candidate, publisher)
+			}
 		})
+	}
+}
+
+func testNativeMoveLinkRepair(t *testing.T, current NativeInstallation, selection release.NativeUpgradeSelection,
+	candidate release.NativeCandidate, publisher fixtureHandoffPublisher) {
+	t.Helper()
+	prefix := current.receipt.Prefix
+	former := filepath.Join(prefix, "lib", "tmux-team")
+	alias := filepath.Join(prefix, "bin", "tmux-team")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	proveRefused := func(name string) {
+		t.Helper()
+		before := snapshotNativeInspection(t, prefix)
+		if err := repairNativeMoveLinks(t.Context(), current); err == nil {
+			t.Fatalf("%s repair was admitted", name)
+		}
+		if !maps.Equal(before, snapshotNativeInspection(t, prefix)) {
+			t.Fatalf("%s refusal changed installation bytes, modes, links or inventory", name)
+		}
+	}
+	for _, path := range []string{current.root, former} {
+		directory, lock, err := lockNativeNamespace(path)
+		must(err)
+		proveRefused("contended lock " + path)
+		must(lock.Close())
+		must(directory.Close())
+	}
+	receiptPath := filepath.Join(filepath.Dir(current.Executable()), nativeReceiptName)
+	receiptBytes, err := os.ReadFile(receiptPath)
+	must(err)
+	drift := current.receipt
+	drift.PinnedVersion = []byte("null")
+	body, err := json.Marshal(drift)
+	must(err)
+	writeIntegrationFixture(t, receiptPath, body)
+	proveRefused("stale selected receipt")
+	writeIntegrationFixture(t, receiptPath, receiptBytes)
+
+	must(os.Remove(alias))
+	writeIntegrationFixture(t, alias, []byte("unowned command"))
+	proveRefused("foreign command")
+	must(os.Remove(alias)) // The next invocation must also recreate a missing link.
+
+	kept := snapshotNativeInspection(t, filepath.Join(prefix, "lib"))
+	run := func() {
+		t.Helper()
+		result, err := ActivateNativeHandoff(t.Context(), publisher, nil, current, selection, candidate, nil)
+		if err != nil || result.Changed || result.ActiveExecutable != current.Executable() || result.State != current.State() {
+			t.Fatalf("link-only activation = %+v, %v", result, err)
+		}
+		for _, name := range []string{"tmt", "tmux-team"} {
+			target, err := os.Readlink(filepath.Join(prefix, "bin", name))
+			if err != nil || target != nativeManagedLinkTarget() {
+				t.Fatalf("repaired link %s = %q, %v", name, target, err)
+			}
+		}
+		if !maps.Equal(kept, snapshotNativeInspection(t, filepath.Join(prefix, "lib"))) {
+			t.Fatal("link-only repair changed the current or former layout")
+		}
+	}
+	run()
+	beforeReplay := snapshotNativeInspection(t, prefix)
+	run()
+	if !maps.Equal(beforeReplay, snapshotNativeInspection(t, prefix)) {
+		t.Fatal("healthy link replay changed the installation")
 	}
 }

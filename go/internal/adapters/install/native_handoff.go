@@ -149,7 +149,7 @@ func InstallNativeHandoff(ctx context.Context, input []byte) (*NativeHandoffInst
 	if err != nil {
 		return nil, err
 	}
-	result, err := ActivateNativeUpgrade(ctx, current, selection, candidate, nil)
+	result, err := activateNativeHandoff(ctx, current, selection, candidate)
 	if result.ActiveExecutable == "" {
 		return nil, err
 	}
@@ -157,4 +157,24 @@ func InstallNativeHandoff(ctx context.Context, input []byte) (*NativeHandoffInst
 		Executable: current.Launcher(), ActiveExecutable: result.ActiveExecutable,
 		Version: result.State.Version, Changed: result.Changed,
 	}, err
+}
+
+func activateNativeHandoff(ctx context.Context, current NativeInstallation, selection release.NativeUpgradeSelection,
+	candidate release.NativeCandidate) (NativeActivation, error) {
+	evidence, files := candidate.VerifiedPayload()
+	next, err := selection.Plan(current.State(), evidence.Version)
+	if err != nil {
+		return NativeActivation{}, err
+	}
+	if flavor.NativeCompatible && !current.RequiresLayoutMove() && !selection.SkippedPinned && next == current.State() && next.Version == evidence.Version {
+		if evidence.Target != current.Target() || evidence.ArchiveName != current.receipt.Archive ||
+			evidence.ArchiveSHA256 != current.receipt.ArchiveSHA256 || !equalNativePayload(current.receipt, files) {
+			return NativeActivation{}, errors.New("Installed target or equal-version artifact integrity does not match.")
+		}
+		if err := repairNativeMoveLinks(ctx, current); err != nil {
+			return NativeActivation{}, err
+		}
+		return NativeActivation{ActiveExecutable: current.Executable(), State: next}, nil
+	}
+	return activateNativeRelease(ctx, current, selection, evidence, files, nil)
 }

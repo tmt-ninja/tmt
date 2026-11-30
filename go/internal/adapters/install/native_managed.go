@@ -93,6 +93,7 @@ const (
 	nativeCurrentInstallation nativeInstallationRead = iota
 	nativeActiveInstallation
 	nativeCompanionReceipt
+	nativeRetainedInstallation
 )
 
 // ReadActiveNativeCompanion mirrors native_install::active_companion. The
@@ -127,6 +128,9 @@ func readNativeInstallation(path string, readMode nativeInstallationRead) (Nativ
 	prefix := filepath.Dir(lib)
 	namespace := filepath.Base(root)
 	former := readMode != nativeCurrentInstallation && flavor.NativeCompatible && namespace == "tmux-team"
+	if readMode == nativeRetainedInstallation && !former {
+		return NativeInstallation{}, errNativeUpgradeUnmanaged
+	}
 	if !core.ValidUUID(id) || filepath.Base(releases) != "releases" ||
 		(namespace != flavor.Binary && !former) || filepath.Base(lib) != "lib" || prefix == lib {
 		return NativeInstallation{}, errNativeUpgradeUnmanaged
@@ -141,7 +145,7 @@ func readNativeInstallation(path string, readMode nativeInstallationRead) (Nativ
 			return NativeInstallation{}, err
 		}
 	}
-	if former {
+	if former && readMode != nativeRetainedInstallation {
 		fallback, err := admitFormerNativeLayout(prefix)
 		if err != nil {
 			return NativeInstallation{}, err
@@ -153,7 +157,7 @@ func readNativeInstallation(path string, readMode nativeInstallationRead) (Nativ
 		if err := checkNativeInspectionLinks(prefix, true); err != nil {
 			return NativeInstallation{}, err
 		}
-	} else if readMode != nativeCompanionReceipt {
+	} else if readMode == nativeCurrentInstallation || readMode == nativeActiveInstallation {
 		if err := checkNativeLauncher(prefix); err != nil {
 			return NativeInstallation{}, err
 		}
@@ -173,7 +177,7 @@ func readNativeInstallation(path string, readMode nativeInstallationRead) (Nativ
 	}
 	installation := NativeInstallation{executable: executable, root: root, releaseID: id, receipt: read, state: state}
 	if verifyPayload {
-		err = verifyNativeInstallPayload(directory, read, readMode != nativeCompanionReceipt)
+		err = verifyNativeInstallPayload(directory, read, readMode == nativeCurrentInstallation || readMode == nativeActiveInstallation)
 	} else {
 		_, err = nativeInstallFiles(read)
 	}
