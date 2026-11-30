@@ -209,6 +209,77 @@ fn kept_reply_jump_pages_older_and_aligns_the_original_at_the_top() {
 }
 
 #[test]
+fn arriving_talk_form_releases_the_kept_reply_jump_anchor() {
+    use crate::board::{
+        app::workspace::tests::provider_form_fixture,
+        kept_replies::{KeptReplySummary, Source},
+    };
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let _no_commands = crate::runner::forbid_commands();
+    let mut app = workspace_fixture();
+    app.focus = 1;
+    let member_id = app.conversation_member_id().unwrap();
+    let key = "rsp_19";
+    app.kept_replies.clear_for_switch(Some(member_id.clone()));
+    app.kept_replies.publish(
+        &member_id,
+        vec![KeptReplySummary {
+            member_id: member_id.clone(),
+            key: key.into(),
+            source: Source::Terminal,
+            at_ms: 3_600_000,
+            excerpt: "Answer 19".into(),
+        }],
+    );
+    app.kept_replies.focus();
+    draw(&app, 160, 36);
+    let read = app.pane_output_plan().unwrap();
+    let mut held = (*page(17, 20, None)).clone();
+    held.items[2].response_id = Some(key.into());
+    app.apply_answer_read(&read, Observation::Observed(Arc::new(held)));
+    draw(&app, 160, 36);
+    assert_eq!(
+        app.kept_replies_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        Some(app::Effect::None)
+    );
+    draw(&app, 160, 36);
+    assert!(
+        app.conversation.borrow().sessions[&read.key]
+            .kept_anchor
+            .is_some()
+    );
+    assert!(app.scrolls.offset(Pane::Replies) > 0);
+
+    let mut incoming = workspace_fixture().view.take().unwrap();
+    incoming.home.as_mut().unwrap().workspace.forms = Some(provider_form_fixture());
+    let mut snapshot = app::tests::snapshot(crate::board::ALL, json!([]));
+    snapshot.tabs.push(crate::board::ALL.into());
+    snapshot.view = Ok(incoming);
+    app.apply(snapshot);
+
+    assert_eq!(app.scrolls.offset(Pane::Replies), 0);
+    assert!(
+        app.conversation.borrow().sessions[&read.key]
+            .kept_anchor
+            .is_none()
+    );
+
+    let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
+    terminal
+        .draw(|frame| crate::board::view::render(frame, &app))
+        .unwrap();
+    let text = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(text.contains("◆ Question form"), "{text}");
+}
+
+#[test]
 fn missing_kept_reply_original_falls_back_to_inline() {
     use crate::board::kept_replies::{KeptReplyDetail, KeptReplySummary, Source};
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

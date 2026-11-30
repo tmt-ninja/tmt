@@ -1994,7 +1994,7 @@ impl App {
                         .and_then(|old| old.home.as_ref())
                         .and_then(|old| old.workspace.forms.as_ref()));
                     if !next.is_empty() && next != previous {
-                        self.scrolls.scroll(Pane::Replies, Step::Top);
+                        self.scroll_pane(Pane::Replies, Step::Top);
                     }
                 }
                 let now = Instant::now();
