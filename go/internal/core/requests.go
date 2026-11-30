@@ -74,6 +74,9 @@ type Settlement uint8
 
 const (
 	SettlementSent Settlement = iota + 1
+	// SettlementHeld records a Remote peer holding the request for its owner's
+	// approval; only a remote route can settle this way.
+	SettlementHeld
 	SettlementUncertain
 	SettlementDefinitelyFailed
 )

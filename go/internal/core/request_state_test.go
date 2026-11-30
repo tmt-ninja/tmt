@@ -40,21 +40,28 @@ func TestPlanSettlement(t *testing.T) {
 		final   *uint64
 		want    AttemptStatus
 		err     error
+		route   RequestRouteKind
 	}{
-		{"prepared can fail before sending", AttemptPrepared, SettlementDefinitelyFailed, 149, nil, AttemptDefinitelyFailed, nil},
-		{"prepared cannot settle sent", AttemptPrepared, SettlementSent, 149, nil, "", ErrAttemptState},
-		{"successful handoff", AttemptSending, SettlementSent, 150, nil, AttemptSent, nil},
-		{"uncertain handoff", AttemptSending, SettlementUncertain, 150, nil, AttemptUncertain, nil},
-		{"expiry after begin makes failure uncertain", AttemptSending, SettlementDefinitelyFailed, expires, nil, AttemptUncertain, nil},
-		{"accepted final proves possible handoff", AttemptSending, SettlementDefinitelyFailed, 150, &submitted, AttemptUncertain, nil},
-		{"retry matches current outcome", AttemptUncertain, SettlementDefinitelyFailed, 150, &submitted, "", nil},
-		{"retry cannot overwrite terminal outcome", AttemptUncertain, SettlementSent, 150, nil, "", ErrAttemptState},
-		{"retained terminal outcome retries after expiry", AttemptSent, SettlementSent, retainedUntil, nil, "", nil},
-		{"retention expiry refuses new settlement", AttemptSending, SettlementUncertain, retainedUntil, nil, "", ErrAttemptExpired},
+		{"prepared can fail before sending", AttemptPrepared, SettlementDefinitelyFailed, 149, nil, AttemptDefinitelyFailed, nil, ""},
+		{"prepared cannot settle sent", AttemptPrepared, SettlementSent, 149, nil, "", ErrAttemptState, ""},
+		{"successful handoff", AttemptSending, SettlementSent, 150, nil, AttemptSent, nil, ""},
+		{"uncertain handoff", AttemptSending, SettlementUncertain, 150, nil, AttemptUncertain, nil, ""},
+		{"expiry after begin makes failure uncertain", AttemptSending, SettlementDefinitelyFailed, expires, nil, AttemptUncertain, nil, ""},
+		{"accepted final proves possible handoff", AttemptSending, SettlementDefinitelyFailed, 150, &submitted, AttemptUncertain, nil, ""},
+		{"retry matches current outcome", AttemptUncertain, SettlementDefinitelyFailed, 150, &submitted, "", nil, ""},
+		{"retry cannot overwrite terminal outcome", AttemptUncertain, SettlementSent, 150, nil, "", ErrAttemptState, ""},
+		{"retained terminal outcome retries after expiry", AttemptSent, SettlementSent, retainedUntil, nil, "", nil, ""},
+		{"retention expiry refuses new settlement", AttemptSending, SettlementUncertain, retainedUntil, nil, "", ErrAttemptExpired, ""},
+		// Native lifecycle.rs settle: only a Remote peer can hold a request.
+		{"remote peer holds for approval", AttemptSending, SettlementHeld, 150, nil, AttemptQueued, nil, RequestRouteRemote},
+		{"remote held retry matches", AttemptQueued, SettlementHeld, 150, nil, "", nil, RequestRouteRemote},
+		{"remote held cannot become sent", AttemptQueued, SettlementSent, 150, nil, "", ErrAttemptState, RequestRouteRemote},
+		{"local route cannot be held", AttemptSending, SettlementHeld, 150, nil, "", ErrAttemptState, RequestRouteInbox},
+		{"pane route cannot be held", AttemptSending, SettlementHeld, 150, nil, "", ErrAttemptState, RequestRoutePane},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			attempt := RequestAttempt{
-				AttemptID: "attempt-1", Status: tc.from, ExpiresAtMs: expires,
+				AttemptID: "attempt-1", Status: tc.from, ExpiresAtMs: expires, Route: RequestRoute{Kind: tc.route},
 				RetentionExpiresAtMs: retainedUntil, ResponseSubmittedAtMs: tc.final, CadenceReserved: true,
 			}
 			transition, err := PlanSettlement(attempt, tc.outcome, tc.now)

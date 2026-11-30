@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
@@ -83,8 +84,12 @@ func routeValues(route core.RequestRoute) ([]any, error) {
 		p := route.Pane
 		return []any{route.Kind, p.Server.Host, p.Server.ID, p.Server.Socket, p.Server.PID,
 			p.Server.StartTime, p.PaneID, p.PanePID}, nil
+	case core.RequestRouteRemote:
+		if route.Remote == nil || route.Pane != nil || route.Recipient != nil {
+			return nil, errors.New("invalid remote route")
+		}
+		return []any{route.Kind, nil, nil, nil, nil, nil, nil, nil}, nil
 	default:
-		// NOT PORTED (#6938, GO1-04): remote request writes and forwarding.
 		return nil, fmt.Errorf("unsupported request route %q", route.Kind)
 	}
 }
@@ -167,11 +172,15 @@ func (r requestRows) Insert(a core.RequestAttempt, prompt string) error {
 	metadata := []any{a.AttemptID, a.RequestID, a.Kind, origin, a.Originator.Kind, a.Originator.IdentityID, a.Recipient, a.RoomID,
 		a.WaitActive, a.Status, a.CadenceReserved, a.PreparedAtMs, a.ExpiresAtMs, a.RetentionDays,
 		a.RetentionExpiresAtMs, prompt, len(prompt), promptExpires}
+	remote := []any{nil, nil, nil, nil}
+	if peer := a.Route.Remote; peer != nil {
+		remote = []any{peer.Remote, peer.TargetID, peer.TargetName, peer.SenderName}
+	}
 	_, err = r.exec(`INSERT INTO request_attempts (
 		attempt_id, request_id, request_kind, origin, originator_kind, originator_identity_id, recipient_identity_id, room_id,
 		wait_active, status, cadence_reserved, prepared_at_ms, expires_at_ms, retention_days,
-		retention_expires_at_ms, message_text, message_bytes, message_expires_at_ms, inject_preamble, `+routeColumns+`
-	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?)`, append(metadata, values...)...)
+		retention_expires_at_ms, message_text, message_bytes, message_expires_at_ms, inject_preamble, `+routeColumns+`, `+attemptRemoteColumns+`
+	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?)`, slices.Concat(metadata, values, remote)...)
 	return err
 }
 

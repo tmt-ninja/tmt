@@ -156,3 +156,7 @@ func absolute(path string) (string, error) {
 func appendPath(dir, name string) string {
 	return strings.TrimSuffix(dir, string(os.PathSeparator)) + string(os.PathSeparator) + name
 }
+
+// Environment is the child environment every extension receives, including
+// the absolute Core callback (native extension_command::environment).
+func Environment(root home.Root) ([]string, error) { return childEnv(root) }

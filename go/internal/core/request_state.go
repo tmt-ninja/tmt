@@ -62,6 +62,11 @@ func PlanSettlement(attempt RequestAttempt, outcome Settlement, nowMs uint64) (*
 	switch outcome {
 	case SettlementSent:
 		effective = AttemptSent
+	case SettlementHeld:
+		if attempt.Route.Kind != RequestRouteRemote {
+			return nil, ErrAttemptState
+		}
+		effective = AttemptQueued
 	case SettlementUncertain:
 		effective = AttemptUncertain
 	case SettlementDefinitelyFailed:

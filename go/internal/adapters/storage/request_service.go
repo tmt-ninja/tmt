@@ -219,6 +219,24 @@ func validatePrepared(in core.PrepareRequest, enqueue bool) error {
 	if _, err := routeValues(in.Route); err != nil {
 		return requestState()
 	}
+	if in.Route.Kind == core.RequestRouteRemote {
+		// Native core validate_prepare and route_valid: a confirmed sender, a
+		// request, and a canonical target UUID when the target is pinned.
+		peer := in.Route.Remote
+		if peer.Remote == "" || peer.TargetName == "" || peer.SenderName == "" {
+			return requestState()
+		}
+		if peer.TargetID != nil && !canonicalRemoteTarget(string(*peer.TargetID)) {
+			return requestFailure("REQUEST_INPUT_INVALID", "A remote target id must be a canonical lowercase UUID.", 1)
+		}
+		if in.Kind != core.RequestKindRequest || in.Originator.Kind == core.OriginatorUnknown {
+			return requestFailure("REQUEST_INPUT_INVALID", "A remote request needs a confirmed sender and is never an announcement.", 1)
+		}
+		if in.Recipient != nil || in.RoomID != nil || enqueue {
+			return requestState()
+		}
+		return nil
+	}
 	if in.Route.Kind == core.RequestRouteInbox {
 		if in.Recipient == nil || *in.Recipient != *in.Route.Recipient {
 			return requestState()
@@ -234,6 +252,12 @@ func validatePrepared(in core.PrepareRequest, enqueue bool) error {
 		return requestState()
 	}
 	return nil
+}
+
+// canonicalRemoteTarget matches native dispatch::canonical_id: a lowercase,
+// hyphenated, non-nil UUID of any version.
+func canonicalRemoteTarget(id string) bool {
+	return core.ValidUUID(id) && id != "00000000-0000-0000-0000-000000000000"
 }
 
 func prepareAttempt(in core.PrepareRequest, now uint64) (core.RequestAttempt, error) {
@@ -282,6 +306,8 @@ func queueAttempt(r records, attempt core.RequestAttempt, now uint64, publishRec
 	return transition.To, changeAttempt(r, &transition)
 }
 
+// BeginSend and Settle are the only transitions a remote attempt takes; Remote
+// owns its delivery after the hand-off.
 func (s *RequestService) BeginSend(ctx context.Context, id core.AttemptID) error {
 	return s.transition(ctx, id, core.PlanBeginSend)
 }
@@ -304,9 +330,6 @@ func (s *RequestService) transition(ctx context.Context, id core.AttemptID, plan
 		}
 		if attempt == nil {
 			return requestFailure("REQUEST_STATE_ERROR", "Request attempt was not found.", 1)
-		}
-		if attempt.Route.Kind == core.RequestRouteRemote {
-			return requestState()
 		}
 		change, err := plan(*attempt, now)
 		if change == nil {

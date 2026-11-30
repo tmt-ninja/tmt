@@ -66,8 +66,9 @@ type declaredExtensionUse struct {
 }
 
 type extensionDeclaration struct {
-	Uses        []declaredExtensionUse
-	RequiresCLI string
+	Uses             []declaredExtensionUse
+	RequiresCLI      string
+	MessageProtocols []uint8
 }
 
 var errExtensionReceipt = errors.New("invalid native extension installation")
@@ -92,6 +93,7 @@ func parseExtensionDeclaration(owner string, data []byte) (extensionDeclaration,
 			return extensionDeclaration{}, errExtensionReceipt
 		}
 	}
+	var protocols []uint8
 	if wire.Protocols != nil {
 		var values []uint16
 		if json.Unmarshal(wire.Protocols, &values) != nil || len(values) == 0 || len(values) > 8 {
@@ -103,6 +105,7 @@ func parseExtensionDeclaration(owner string, data []byte) (extensionDeclaration,
 				return extensionDeclaration{}, errExtensionReceipt
 			}
 			last = value
+			protocols = append(protocols, uint8(value))
 		}
 	}
 	features := make(map[string]bool, len(wire.Uses))
@@ -115,7 +118,19 @@ func parseExtensionDeclaration(owner string, data []byte) (extensionDeclaration,
 		}
 		features[use.Feature], use.minimum = true, minimum
 	}
-	return extensionDeclaration{Uses: wire.Uses, RequiresCLI: requires}, nil
+	return extensionDeclaration{Uses: wire.Uses, RequiresCLI: requires, MessageProtocols: protocols}, nil
+}
+
+// MessageProtocols returns the message-protocol versions the installed,
+// verified release of product declares, ascending; empty when it declares
+// none. An error means product has no readable managed installation under
+// prefix (native native_install/uses.rs message_protocols).
+func MessageProtocols(prefix, product string) ([]uint8, error) {
+	receipt, err := inspectExtensionReceipt(prefix, product)
+	if err != nil {
+		return nil, err
+	}
+	return receipt.declaration.MessageProtocols, nil
 }
 
 func validUseLabel(label string) bool {

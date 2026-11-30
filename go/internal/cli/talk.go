@@ -51,11 +51,6 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 	if room, present := inv.options["room"]; present {
 		plan.room = &room
 	}
-	if inv.has("remote") {
-		// NOT PORTED (CLI-15, CLI-18): Remote name pinning and delivery.
-		return plan, &output.Failure{Code: "NOT_PORTED", Message: "Talk option '--remote' is not yet ported.", Status: 2}
-	}
-
 	if inv.has("timeout") {
 		value, failure := durationSeconds(inv.options["timeout"])
 		if failure != nil {
@@ -390,23 +385,36 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 }
 
 func (app application) talkOriginator(ctx context.Context, explicit *string, directPane bool) (core.Originator, string, *output.Failure) {
+	sender, originator, failure := app.talkSender(ctx, explicit, directPane)
+	switch {
+	case failure != nil:
+		return originator, "", failure
+	case sender == nil:
+		return originator, "unknown", nil
+	}
+	return originator, sender.CanonicalName, nil
+}
+
+// talkSender is the confirmed sender, or nil with an unknown originator when
+// none is established (native identity_context::optional).
+func (app application) talkSender(ctx context.Context, explicit *string, directPane bool) (*core.Identity, core.Originator, *output.Failure) {
 	unknown := core.Originator{Kind: core.OriginatorUnknown}
 	selected := identitySelection{explicit: explicit}
 	if explicit == nil {
 		claim, probe, failure := app.caller.observe(ctx)
 		if failure != nil {
 			if failure.Code == "IDENTITY_REQUIRED" {
-				return unknown, "unknown", nil
+				return nil, unknown, nil
 			}
 			// A raw pane can be verified before the tmux server has binding
 			// metadata. In that case the request has no inferred sender.
 			if directPane && failure.Code == "PANE_NOT_FOUND" && app.caller.lookup != nil {
 				value, _ := app.caller.lookup("TMUX")
 				if _, _, _, valid := parseTmuxClaim(value); valid {
-					return unknown, "unknown", nil
+					return nil, unknown, nil
 				}
 			}
-			return unknown, "", failure
+			return nil, unknown, failure
 		}
 		selected.claim, selected.probe = claim, probe
 	}
@@ -427,12 +435,12 @@ func (app application) talkOriginator(ctx context.Context, explicit *string, dir
 		return err
 	})
 	if err != nil {
-		return unknown, "", talkFailure(err)
+		return nil, unknown, talkFailure(err)
 	}
 	if sender == nil {
-		return unknown, "unknown", nil
+		return nil, unknown, nil
 	}
-	return core.Originator{Kind: kind, IdentityID: &sender.ID}, sender.CanonicalName, nil
+	return sender, core.Originator{Kind: kind, IdentityID: &sender.ID}, nil
 }
 
 func (app application) waitForTalk(ctx context.Context, plan talkPlan, prepared core.PreparedRequest, report talkReport) (result output.Report) {
