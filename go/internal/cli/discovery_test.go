@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,6 +66,87 @@ func TestListDetectedUsesExactPrivateSocket(t *testing.T) {
 		}
 		if !reflect.DeepEqual(have, want) {
 			t.Fatalf("Go detected list = %+v, native = %+v", have, want)
+		}
+	}
+}
+
+func TestListDetectedMatchesNativeOnApprovedExternalHost(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
+	}
+	world := t.TempDir()
+	socket := filepath.Join(world, "external.sock")
+	executable := filepath.Join(world, "tmt-driver-fake")
+	pid := os.Getpid()
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+test -n "${TMT_DRIVER_CALL-}"
+for op do :; done
+cat >/dev/null
+case "$op" in
+capabilities) printf '%%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fake","version":"0.0.0-test","ops":["caller","server","resolve-target","snapshot","publish","clear","focus"],"paneId":{"prefix":"fake-"},"target":"f{n}","callerEnv":["FAKE_PANE_ID"],"conditionalPublish":true}}' ;;
+caller) printf '%%s\n' '{"ok":{"pane":{"id":"fake-1","socket":%q,"shellPid":%d}}}' ;;
+server) printf '%%s\n' '{"ok":{"server":{"socket":%q,"pid":%d,"startTime":"opaque"}}}' ;;
+snapshot) printf '%%s\n' '{"ok":{"panes":[{"id":"fake-1","target":"f1","cwd":%q,"command":"fixture","agentName":"Ada","panePid":%d,"suggestedName":null,"marker":null}]}}' ;;
+*) exit 4 ;;
+esac
+`, socket, pid, socket, pid, world, pid)
+	if err := os.WriteFile(executable, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	nativeState := filepath.Join(world, "native-state")
+	nativeEnv := append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeState,
+		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+clitest.ToolPath, "FAKE_PANE_ID=f1")
+	runNative := func(args ...string) map[string]any {
+		t.Helper()
+		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+			Path: native, Args: append(args, "--json"), Dir: world, Env: nativeEnv,
+			Timeout: 8 * time.Second, MaxOut: 16 << 10,
+		})
+		var doc map[string]any
+		if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 ||
+			json.Unmarshal(result.Stdout, &doc) != nil {
+			t.Fatalf("native %v = %+v (%v)", args, result, err)
+		}
+		return doc
+	}
+	runNative("driver", "install", executable, "--yes")
+	approval, err := os.ReadFile(filepath.Join(nativeState, "drivers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := storagetest.Seed(t, filepath.Join(world, "go-state"))
+	if err := os.WriteFile(filepath.Join(root.Dir, "drivers.json"), approval, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := application{caller: callerSelector{lookup: func(key string) (string, bool) {
+		if key == "FAKE_PANE_ID" {
+			return "f1", true
+		}
+		return "", false
+	}}}
+	for _, scope := range [][]string{{"--host", "fake", "--socket", socket}, {"--host", "fake"}, nil} {
+		args := append([]string{"ls", "--detected"}, scope...)
+		inv, failure := parse(args)
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		have := bindingTestJSON(t, app.runBinding(t.Context(), root, inv))
+		want := runNative(args...)
+		for _, doc := range []map[string]any{have, want} {
+			scan, ok := doc["detected"].(map[string]any)
+			if !ok {
+				t.Fatalf("external %v has no detected document: %+v", scope, doc)
+			}
+			candidates, ok := scan["candidates"].([]any)
+			if !ok || len(candidates) != 1 || candidates[0].(map[string]any)["pane"] != "fake-1" {
+				t.Fatalf("external %v did not detect its agent: %+v", scope, scan)
+			}
+			delete(scan, "observedAtMs")
+		}
+		if !reflect.DeepEqual(have, want) {
+			t.Fatalf("external %v Go = %+v, native = %+v", scope, have, want)
 		}
 	}
 }

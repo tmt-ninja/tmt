@@ -1354,8 +1354,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   and JSON with native. The filter and partial-list tests pin the exact
   held host/socket/pane, advisory agent detection, guarded add hints and
   complete member output on cleanup failure.
-  Handoff. The listing reuses external discovery. Pair explicit and caller-scoped
-  external selection with native after the CLI-04 host parity work.
+  Handoff. In `origin/go-1/cli12-external-wip`, the guarded external pair
+  passed for explicit host/socket, explicit host with caller socket, and
+  implicit caller host. Apply the fixture commit, run both full Go flavors
+  serially with the native target, scope race to the discovery fixtures,
+  then close CLI-12 and push. No further production changes are pending.
 - [ ] `CLI-13` Bounded `whoami --context` is wired for verified tmux callers.
   The read-only snapshot distinguishes unavailable and unbound panes, projects
   both attention counts, and reports an existing saved notebook path without
