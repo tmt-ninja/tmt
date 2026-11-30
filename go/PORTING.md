@@ -1362,7 +1362,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   both attention counts, and reports an existing saved notebook path without
   opening its content. JSON and human output retain the 4096-byte native cap.
   Native `extension_hooks.rs::context_contributions` runs fingerprint-verified consented extensions after caller proof. The collector shares a 300 ms deadline, caps each stream at 1024 bytes and accepts only strict 240-scalar summaries. `TestCallerContextPublishesOnlyConsentedBoundedContribution` pairs Go and native Rust for consent, input minimization, quoted output, late omission, recursion and unbound bypass.
-  Handoff. Verified tmux context and consented `whoami --context` contributions shipped. Built-in and external caller proof and provider startup/prompt context remain open.
+  Verified tmux command parity is complete for exact endpoint evidence:
+  linked windows retain their shared pane identity, and a server without
+  registered metadata yields unavailable without asking extensions. The
+  same paired fixture pins both states against native
+  `tmux/evidence.rs::parse_snapshot` and `context_command.rs::observe`.
+  Handoff. Built-in and external caller proof and provider startup/prompt
+  context remain open.
 - [ ] `CLI-14` Port direct-pane talk on non-tmux hosts. Verified bound tmux panes keep the Inbox route. Unbound tmux panes retain the request against the exact endpoint and require a fresh paste fence. Private Go tests map durable receipt, detach/result, and byte preservation from `durable-talk.e2e.test.ts`, `smoke.e2e.test.ts` and `response-integrity.e2e.test.ts`.
   Handoff. Bound and raw tmux delivery are wired. Compose built-in and approved external endpoint proof before retained attempt creation. Direct transport remains tied to CLI-02 and host routing.
 - [ ] `CLI-15` Implement `talk --remote` through Remote delivery.

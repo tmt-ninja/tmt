@@ -59,8 +59,10 @@ func (app application) whoamiContext(ctx context.Context, root home.Root, inv in
 		return unavailableCallerContext()
 	}
 	pane := page.Candidates[0]
-	if pane.Pane != claim.pane || pane.Linked || pane.Reason != "" || pane.Server.PID != claim.serverPID ||
-		pane.Server.StartTime == "" || pane.Process.PID == 0 || pane.Process.StartIdentity == "" {
+	// Discovery has already rejected contradictory linked rows. Like the
+	// native endpoint snapshot, context uses the pane's shared evidence.
+	if pane.Pane != claim.pane || pane.Reason != "" || pane.Server.PID != claim.serverPID ||
+		pane.Server.ID == "" || pane.Server.StartTime == "" || pane.Process.PID == 0 || pane.Process.StartIdentity == "" {
 		return unavailableCallerContext()
 	}
 	observation := core.PaneObservation{

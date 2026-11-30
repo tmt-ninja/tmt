@@ -231,7 +231,20 @@ esac
 		t.Fatalf("unconsented extension wrote input: %v", err)
 	}
 	run(nil, "extension", "hooks", "enable", "contextfixture", "--json")
+	server.Run("new-session", "-d", "-s", "linked-context")
+	server.Run("link-window", "-d", "-s", "t:", "-t", "linked-context:")
+	panes := strings.Fields(server.Run("list-panes", "-a", "-F", "#{pane_id}"))
+	links := 0
+	for _, candidate := range panes {
+		if candidate == pane {
+			links++
+		}
+	}
+	if links != 2 {
+		t.Fatalf("wanted two locations for %s, got %v", pane, panes)
+	}
 	res := contextJSON()
+	server.Run("kill-session", "-t", "=linked-context")
 	want := exthooks.ContextContribution{Extension: "contextfixture", Summary: "Fixture: literal\n\x1b[2J"}
 	if !slices.Equal(res.Extensions, []exthooks.ContextContribution{want}) || res.ID != before.ID ||
 		res.Originated != before.Originated || res.Incoming != before.Incoming {
@@ -262,5 +275,14 @@ esac
 	if got := run(nil, "whoami", "--context", "--json"); !strings.Contains(got, `"status":"unbound"`) ||
 		string(read("input")) != "untouched after unbind" {
 		t.Fatalf("unbound context triggered the extension: %s", got)
+	}
+
+	unregistered := tmuxtest.Start(t)
+	otherPane := strings.TrimSpace(unregistered.Run("display-message", "-p", "-t", "t:", "#{pane_id}"))
+	otherPID := strings.TrimSpace(unregistered.Run("display-message", "-p", "-t", otherPane, "#{pid}"))
+	other := []string{"TMUX=" + unregistered.Socket + "," + otherPID + ",0", "TMUX_PANE=" + otherPane}
+	if got := run(other, "whoami", "--context", "--json"); strings.TrimSpace(got) != `{"bound":false,"status":"unavailable"}` ||
+		string(read("input")) != "untouched after unbind" {
+		t.Fatalf("unregistered server exposed context or ran the extension: %s", got)
 	}
 }
