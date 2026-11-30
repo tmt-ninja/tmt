@@ -48,9 +48,7 @@ impl Registration {
         let host = Host::current(core)?;
         let pane = host.invoking_pane()?;
         let pane = match host {
-            Host::Herdr { .. } => herdr(&["pane", "get", &pane])?["pane"]["terminal_id"]
-                .as_str()?
-                .to_owned(),
+            Host::Herdr { .. } => herdr_pane(&pane)?["terminal_id"].as_str()?.to_owned(),
             Host::Tmux { .. } => pane,
         };
         let pid = std::process::id();
@@ -158,10 +156,13 @@ impl Host {
                         .ok()
                         .is_some_and(|shell| live_tmux_process(board.pid, shell))
             }
-            Self::Herdr { .. } => herdr(&["pane", "process-info", "--pane", &board.pane])
-                .is_some_and(|result| {
+            Self::Herdr { .. } => herdr_pane(&board.pane).is_some_and(|pane| {
+                let Some(target) = pane["pane_id"].as_str() else {
+                    return false;
+                };
+                herdr(&["pane", "process-info", "--pane", target]).is_some_and(|result| {
                     let info = &result["process_info"];
-                    info["pane_id"].is_string()
+                    info["pane_id"] == target
                         && info["foreground_processes"]
                             .as_array()
                             .is_some_and(|processes| {
@@ -170,7 +171,8 @@ impl Host {
                                         && process["name"].as_str().is_some_and(is_board)
                                 })
                             })
-                }),
+                })
+            }),
         }
     }
 }
@@ -227,6 +229,15 @@ fn herdr(args: &[&str]) -> Option<Value> {
         .cloned()
 }
 
+// Herdr’s CLI targets the workspace pane name. Core focuses the stable
+// terminal ID. Resolve either spelling on this server before calling the CLI.
+fn herdr_pane(selector: &str) -> Option<Value> {
+    let mut reply = herdr(&["pane", "list"])?;
+    reply["panes"].as_array_mut()?.iter_mut().find_map(|pane| {
+        (pane["pane_id"] == selector || pane["terminal_id"] == selector).then(|| pane.take())
+    })
+}
+
 /// Herdr can swap a verified agent with a verified neighbour on this server.
 pub(crate) fn swap_herdr(core: &Core, target: &str, direction: &str) -> Result<bool, SquadError> {
     let unavailable = || {
@@ -239,10 +250,8 @@ pub(crate) fn swap_herdr(core: &Core, target: &str, direction: &str) -> Result<b
         return Err(unavailable());
     };
     let board = host.invoking_pane().ok_or_else(unavailable)?;
-    let board_info = herdr(&["pane", "get", &board]).ok_or_else(unavailable)?;
-    let board_target = board_info["pane"]["pane_id"]
-        .as_str()
-        .ok_or_else(unavailable)?;
+    let board_info = herdr_pane(&board).ok_or_else(unavailable)?;
+    let board_target = board_info["pane_id"].as_str().ok_or_else(unavailable)?;
     let neighbour = herdr(&[
         "pane",
         "neighbor",
@@ -263,8 +272,7 @@ pub(crate) fn swap_herdr(core: &Core, target: &str, direction: &str) -> Result<b
         return Err(unavailable());
     }
     let pane = member["pane"]["id"].as_str().ok_or_else(unavailable)?;
-    let member_pane = herdr(&["pane", "get", pane]).ok_or_else(unavailable)?;
-    let member_pane = &member_pane["pane"];
+    let member_pane = herdr_pane(pane).ok_or_else(unavailable)?;
     if member_pane["terminal_id"] != pane {
         return Err(unavailable());
     }
@@ -413,7 +421,28 @@ fn open(core: &Core, host: &Host, popup: bool) -> Result<Value, SquadError> {
             let pane = host
                 .invoking_pane()
                 .ok_or_else(|| failed("SQUAD_ACTION_REFUSED", "No Herdr pane is available."))?;
-            let split = herdr(&["pane", "split", "--pane", &pane, "--focus"]).ok_or_else(|| {
+            let pane = herdr_pane(&pane).ok_or_else(|| {
+                failed(
+                    "SQUAD_ACTION_REFUSED",
+                    "Could not verify the calling Herdr pane.",
+                )
+            })?;
+            let pane = pane["pane_id"].as_str().ok_or_else(|| {
+                failed(
+                    "SQUAD_ACTION_REFUSED",
+                    "The calling Herdr pane has no name.",
+                )
+            })?;
+            let split = herdr(&[
+                "pane",
+                "split",
+                "--pane",
+                pane,
+                "--direction",
+                "right",
+                "--focus",
+            ])
+            .ok_or_else(|| {
                 failed(
                     "SQUAD_ACTION_FAILED",
                     "Could not open a board split in Herdr.",
@@ -423,13 +452,10 @@ fn open(core: &Core, host: &Host, popup: bool) -> Result<Value, SquadError> {
                 .as_str()
                 .or_else(|| split["pane_id"].as_str())
                 .ok_or_else(|| failed("SQUAD_ACTION_FAILED", "Herdr returned no board pane."))?;
-            let executable = launcher.to_str().ok_or_else(|| {
-                failed(
-                    "SQUAD_ACTION_REFUSED",
-                    "The tmt launcher path is not UTF-8.",
-                )
-            })?;
-            herdr(&["pane", "run", target, executable, "ops", "ui"]).ok_or_else(|| {
+            // Core verifies Herdr's shell through ancestry. Keep the shell
+            // around while its foreground command runs the board.
+            let command = format!("{} ops ui", super::quoted(&launcher)?);
+            read_command("herdr", &["pane", "run", target, &command]).ok_or_else(|| {
                 failed(
                     "SQUAD_ACTION_FAILED",
                     "Could not start Ops in the Herdr split.",

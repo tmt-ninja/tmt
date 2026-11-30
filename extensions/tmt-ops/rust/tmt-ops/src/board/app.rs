@@ -928,6 +928,7 @@ pub struct App {
     pub(in crate::board) driver: crate::config::KeyDriver,
     pub(super) driver_keys: Option<crate::hotkeys::KeyObservation>,
     pub(super) terminal_keys: Option<super::terminal_keys::Form>,
+    pub(super) terminal_keys_draft: Option<super::terminal_keys::Form>,
     /// Terminal-owner observation for hints only; never persisted or inferred.
     pub(in crate::board) keyboard_enhanced: bool,
     pub(super) shell: super::shell::OpsShell,
@@ -3625,10 +3626,16 @@ impl App {
             label,
             choice: Choice::Heading,
         };
-        let mut entries = Vec::new();
-        if let Some(pane) = &keys.pane {
-            entries.push(plain(format!("Pane {}", super::notes::single_line(pane))));
-        }
+        let driver = match keys.driver {
+            crate::config::KeyDriver::Hosted => "TMT hosted",
+            crate::config::KeyDriver::Tmux => "tmux",
+            crate::config::KeyDriver::Herdr => "Herdr",
+        };
+        let heading = keys.pane.as_ref().map_or_else(
+            || driver.to_owned(),
+            |pane| format!("{driver} · Board pane {}", super::notes::single_line(pane)),
+        );
+        let mut entries = vec![plain(heading)];
         let selected = entries.len();
         entries.extend(keys.rows.iter().map(|row| {
             let mut entry = plain(format!(

@@ -1603,7 +1603,10 @@ impl Config {
                 ..
             }) = key
             {
-                table.insert(&command, toml_edit::value(argv.clone()));
+                table.insert(
+                    &command,
+                    toml_edit::value(argv.iter().collect::<toml_edit::Array>()),
+                );
             } else {
                 table.remove(&command);
             }

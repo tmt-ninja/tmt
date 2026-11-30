@@ -124,6 +124,18 @@ pub(super) fn render(frame: &mut Frame, app: &App, body: Rect, look: crate::look
             )
         });
         surface.render(&menu.entries, menu.selected, frame, look, body);
+        if let Some(anchor) = anchor
+            && menu.title == "Terminal keys"
+            && frame.area().width >= 100
+            && body.y == anchor.bottom()
+        {
+            let x = (anchor.x + anchor.width / 2).clamp(body.x + 1, body.right() - 2);
+            tmt_tui::components::strip::paint_left(
+                frame.buffer_mut(),
+                Rect::new(x, body.y, 1, 1),
+                ratatui::text::Line::styled("┴", look.role(tmt_cli_style::Role::Dim)),
+            );
+        }
         // An anchored dropdown fills its area; a docked menu reports where its sheet was drawn.
         let outer = if anchor.is_some() {
             Some(body)

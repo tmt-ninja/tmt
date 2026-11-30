@@ -4,6 +4,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   renameSync,
@@ -17,7 +18,7 @@ import {
 } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
 import Database from 'better-sqlite3';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vite-plus/test';
@@ -31,7 +32,7 @@ import {
 } from '../support/cli-process.js';
 import { install } from '../support/native-installation.js';
 import { legacyCronSource, retainedCronSource } from '../support/ops-state.js';
-import { locateTmux, privateTmux } from '../support/private-tmux.js';
+import { assertPrivateSocket, locateTmux, privateTmux } from '../support/private-tmux.js';
 
 // Scenario-local selector: the built squad extension, never an installed copy.
 const squadExecutable =
@@ -39,7 +40,18 @@ const squadExecutable =
   fileURLToPath(new URL('../../../rust/target/debug/tmt-ops', import.meta.url));
 
 /** The sandbox's own tmux server: a private socket under its root, the real tmux on PATH. */
-function startPrivateTmux(sandbox: Sandbox, name: string, config?: string) {
+function startPrivateTmux(
+  sandbox: Sandbox,
+  name: string,
+  config?: string,
+  { setupComplete = true } = {}
+) {
+  if (setupComplete) {
+    // These tests start from a board whose terminal-key setup is finished.
+    const opsConfig = path.join(sandbox.globalDir, 'ops.toml');
+    mkdirSync(sandbox.globalDir, { recursive: true });
+    writeFileSync(opsConfig, 'tmux = {}\n' + readOpsConfig(opsConfig));
+  }
   const executable = locateTmux();
   sandbox.env.PATH = [path.dirname(executable), sandbox.env.PATH].join(path.delimiter);
   return privateTmux({ root: sandbox.root, name, env: sandbox.env, executable, config });
@@ -5326,6 +5338,224 @@ describe('composer terminal input', () => {
 // waiting. Measured on a release build: placeholder 0.5 ms, first frame 111 ms, fresh
 // board 235 ms, a tab switch repaints in 10 ms. The budgets are ten times that, so only
 // blocking work placed ahead of a frame fails, not a loaded CI machine.
+describe('Ops return keys in private hosts', () => {
+  const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+  function entries(sandbox: Sandbox): { pane: string; room: string | null }[] {
+    const directory = path.join(sandbox.root, 'cache', 'tmt-ops', 'board-panes');
+    if (!existsSync(directory)) return [];
+    return readdirSync(directory)
+      .filter((file) => file.endsWith('.json'))
+      .map((file) => JSON.parse(readFileSync(path.join(directory, file), 'utf8')));
+  }
+
+  it('uses the installed tmux return command to select the live board for the caller squad', async () => {
+    await withSandbox(async (sandbox) => {
+      installSquad(sandbox);
+      const scratch = startPrivateTmux(sandbox, 'return', undefined, { setupComplete: false });
+      const { tmux } = scratch;
+      const worker = tmux(['new-session', '-d', '-s', 'return', '-P', '-F', '#{pane_id}', 'cat']);
+      const server = tmux(['display-message', '-p', '#{pid}']);
+      const session = tmux(['display-message', '-p', '-t', worker, '#{session_id}']).slice(1);
+      sandbox.env.TMUX = `${scratch.socket},${server},${session}`;
+      sandbox.env.TMUX_PANE = worker;
+      const conf = path.join(sandbox.home, '.tmux.conf');
+      const userConfig = '# fixture keys\r\nset -g mouse off\n';
+      writeFileSync(conf, userConfig);
+      let client: ReturnType<typeof spawn> | undefined;
+      try {
+        await identity(sandbox, 'Ben');
+        const bound = await runCli(sandbox, ['add', worker, 'runner', '--json']);
+        expect(bound.status, bound.stderr).toBe(0);
+        expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+        expect((await squad(sandbox, ['add', 'runner'])).status).toBe(0);
+        const config = path.join(sandbox.globalDir, 'ops.toml');
+        writeFileSync(config, readOpsConfig(config) + '\n[tmux]\nback = "G"\n');
+        const launch = (name: string, suffix = '') =>
+          tmux([
+            'new-window',
+            '-d',
+            '-t',
+            'return',
+            '-P',
+            '-F',
+            '#{pane_id}',
+            '-n',
+            name,
+            `exec ${quote(sandbox.cli.executable)} ops ui${suffix}`,
+          ]);
+        const board = launch('board', ' --squad product');
+        await vi.waitFor(
+          () =>
+            expect(entries(sandbox).find((entry) => entry.pane === board)?.room).toEqual(
+              expect.any(String)
+            ),
+          { timeout: 10_000 }
+        );
+        const other = launch('other');
+        await vi.waitFor(
+          () =>
+            expect(entries(sandbox)).toEqual(
+              expect.arrayContaining([expect.objectContaining({ pane: other, room: null })])
+            ),
+          { timeout: 10_000 }
+        );
+        assertPrivateSocket(scratch.socket, sandbox.root);
+        const env = { ...sandbox.env };
+        delete env.TMUX;
+        delete env.TMUX_PANE;
+        client = spawn(
+          scratch.executable,
+          ['-S', scratch.socket, '-C', 'attach-session', '-t', 'return'],
+          {
+            env,
+            stdio: ['pipe', 'ignore', 'ignore'],
+          }
+        );
+        client.stdout?.resume();
+        let clientError = '';
+        client.stderr?.on('data', (data) => {
+          clientError += data.toString();
+        });
+        await vi.waitFor(() =>
+          expect(tmux(['list-clients', '-F', '#{client_pid}']), clientError).toBe(
+            String(client?.pid)
+          )
+        );
+        tmux(['select-window', '-t', worker]);
+        const install = await ops(sandbox, ['hotkeys', 'install', '--yes', '--config', conf]);
+        expect(install.body.installed).toBe(true);
+        expect(tmux(['list-keys', '-T', 'prefix', 'G'])).toContain('ops hotkeys invoke back');
+        const result = await ops(sandbox, ['hotkeys', 'invoke', 'back']);
+        expect(result.body).toMatchObject({ hotkeyAction: 'go-to-board', pane: board });
+        expect(tmux(['list-clients', '-F', '#{pane_id}'])).toBe(board);
+        expect(readFileSync(conf, 'utf8')).toBe(userConfig);
+        for (const pane of [board, other]) tmux(['send-keys', '-t', pane, 'q']);
+        await vi.waitFor(() => expect(entries(sandbox)).toEqual([]), { timeout: 10_000 });
+      } finally {
+        client?.stdin?.end();
+        scratch.stop();
+        await vi.waitFor(() => expect(() => process.kill(Number(server), 0)).toThrow(), {
+          timeout: 10_000,
+        });
+      }
+    });
+  }, 60_000);
+
+  it.skipIf(!process.env.TMT_TEST_HERDR)(
+    'uses the Herdr return command and opens a zoomed split after the board closes',
+    async () => {
+      await withSandbox(async (sandbox) => {
+        installSquad(sandbox);
+        const directory = mkdtempSync(path.join(path.dirname(sandbox.root), 'ops-hdr-'));
+        const socket = path.join(directory, 's.sock');
+        assertPrivateSocket(socket, directory, {
+          ...process.env,
+          TMUX: process.env.HERDR_SOCKET_PATH,
+        });
+        expect(socket).not.toBe(process.env.HERDR_SOCKET_PATH);
+        const config = path.join(directory, 'herdr.toml');
+        const userConfig = '[update]\nversion_check = false\nmanifest_check = false\n';
+        writeFileSync(config, userConfig);
+        const executable = process.env.TMT_TEST_HERDR!;
+        for (const key of ['TMUX', 'TMUX_PANE', 'TMT_HOME', 'HERDR_ENV', 'HERDR_PANE_ID']) {
+          delete sandbox.env[key];
+        }
+        sandbox.env.PATH = `${path.dirname(executable)}${path.delimiter}${sandbox.env.PATH}`;
+        sandbox.env.HERDR_SOCKET_PATH = socket;
+        sandbox.env.HERDR_CONFIG_PATH = config;
+        sandbox.env.SHELL = '/bin/sh';
+        const env = { ...sandbox.env };
+        const run = (...args: string[]) =>
+          spawnSync(executable, args, {
+            env,
+            encoding: 'utf8',
+            timeout: 8_000,
+          });
+        const reply = (...args: string[]) => {
+          const result = run(...args);
+          expect(result.status, result.stderr).toBe(0);
+          return JSON.parse(result.stdout).result;
+        };
+        const server = spawn(executable, ['server'], { env, stdio: 'ignore' });
+        try {
+          await vi.waitFor(() =>
+            expect(run('status', 'server').stdout).toContain('status: running')
+          );
+          const driver = path.join(path.dirname(sandbox.cli.executable), 'tmt-driver-herdr');
+          expect((await runCli(sandbox, ['driver', 'install', driver, '--yes'])).status).toBe(0);
+          await identity(sandbox, 'Ben');
+          expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+          const opsConfig = path.join(sandbox.globalDir, 'ops.toml');
+          writeFileSync(opsConfig, readOpsConfig(opsConfig) + '\n[herdr]\nback = "G"\n');
+          const board = reply('workspace', 'create', '--label', 'board', '--focus').root_pane;
+          const boardError = path.join(sandbox.root, 'board.stderr');
+          const fromPane = async (pane: string, name: string, args: string) => {
+            const output = path.join(sandbox.root, name);
+            const partial = output + '.part';
+            const command = `${quote(sandbox.cli.executable)} ${args} --json >${quote(partial)} 2>>${quote(boardError)}; mv ${quote(partial)} ${quote(output)}`;
+            expect(run('pane', 'run', pane, command).status).toBe(0);
+            await vi.waitFor(
+              () => expect(existsSync(output), readOpsConfig(boardError)).toBe(true),
+              {
+                timeout: 10_000,
+              }
+            );
+            return JSON.parse(readFileSync(output, 'utf8'));
+          };
+          expect((await fromPane(board.pane_id, 'client.json', 'focus --client')).client).toMatch(
+            /^herdr:/
+          );
+          expect(
+            run(
+              'pane',
+              'run',
+              board.pane_id,
+              `${quote(sandbox.cli.executable)} ops ui --squad product 2>>${quote(boardError)}`
+            ).status
+          ).toBe(0);
+          await vi.waitFor(
+            () =>
+              expect(entries(sandbox), readOpsConfig(boardError)).toEqual(
+                expect.arrayContaining([
+                  expect.objectContaining({ pane: board.terminal_id, room: expect.any(String) }),
+                ])
+              ),
+            { timeout: 10_000 }
+          );
+          const caller = reply('workspace', 'create', '--label', 'caller', '--focus').root_pane;
+          const returned = await fromPane(caller.pane_id, 'return.json', 'ops hotkeys invoke back');
+          expect(returned).toMatchObject({
+            hotkeyAction: 'go-to-board',
+            pane: board.terminal_id,
+          });
+          expect(reply('pane', 'current').pane.terminal_id).toBe(board.terminal_id);
+          expect(run('pane', 'close', board.pane_id).status).toBe(0);
+          expect(
+            await fromPane(caller.pane_id, 'fallback.json', 'ops hotkeys invoke back')
+          ).toMatchObject({
+            hotkeyAction: 'popup',
+          });
+          await vi.waitFor(
+            () => {
+              const fresh = entries(sandbox).find((entry) => entry.pane !== board.terminal_id);
+              expect(fresh).toBeDefined();
+              expect(reply('pane', 'current').pane.terminal_id).toBe(fresh?.pane);
+            },
+            { timeout: 10_000 }
+          );
+          expect(readFileSync(config, 'utf8')).toBe(userConfig);
+        } finally {
+          run('server', 'stop');
+          await vi.waitFor(() => expect(server.exitCode).not.toBeNull(), { timeout: 10_000 });
+          expect(existsSync(socket)).toBe(false);
+          rmSync(directory, { recursive: true });
+        }
+      });
+    },
+    60_000
+  );
+});
+
 describe('large board responsiveness', () => {
   const quitBoard = async (
     scratch: ReturnType<typeof startPrivateTmux>,

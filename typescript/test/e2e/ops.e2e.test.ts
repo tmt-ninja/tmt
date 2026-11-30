@@ -34,6 +34,11 @@ function installSquad(fixture: E2EFixture): void {
   fs.mkdirSync(home);
   fixture.tmux(['set-environment', '-g', 'HOME', home]);
   fixture.tmux(['set-environment', '-g', 'XDG_CACHE_HOME', path.join(home, 'cache')]);
+  // These scenarios exercise boards that have already finished key setup.
+  const config = path.join(fixture.globalDir, 'ops.toml');
+  fs.mkdirSync(fixture.globalDir, { recursive: true });
+  const existing = fs.existsSync(config) ? fs.readFileSync(config, 'utf8') : '';
+  fs.writeFileSync(config, 'tmux = {}\n' + existing);
 }
 
 /** Walk a rendered list one row at a time; never send a burst past the target. */

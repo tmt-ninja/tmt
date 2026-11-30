@@ -35,9 +35,12 @@ pub(super) struct Form {
     custom: Editor,
     prefix: bool,
     action: usize,
+    return_choice: usize,
     jump: usize,
+    jump_command: Editor,
     jump_changed: bool,
     instructions: String,
+    instructions_top: usize,
     waiting: bool,
     state: DialogState,
     hits: RefCell<DialogHits>,
@@ -88,9 +91,12 @@ impl Form {
             custom: Editor::from(command),
             prefix: binding.is_some_and(|key| key.prefix),
             action,
+            return_choice: 0,
             jump: 0,
+            jump_command: Editor::default(),
             jump_changed: false,
             instructions: String::new(),
+            instructions_top: 0,
             waiting: false,
             state: DialogState {
                 focus: Focus::Field(0),
@@ -143,7 +149,9 @@ impl Form {
             placement: Placement::Center,
             buttons,
             hints: if self.page == Page::Instructions {
-                "c copy · r recheck · Esc close".into()
+                "↑↓ scroll · c copy · r recheck · Esc close".into()
+            } else if self.guide && self.driver != KeyDriver::Hosted {
+                "↑↓ choose · Esc later".into()
             } else {
                 "↑↓ fields · ←→ choices · Esc later".into()
             },
@@ -184,16 +192,46 @@ impl Form {
             return Vec::new();
         }
         if self.page == Page::Jump {
-            let choices = [
-                "Go to its pane",
-                "Swap it next to this board",
-                "Open its conversation here",
-            ];
-            return vec![(
-                FieldKind::Choice,
-                format!("z on an agent   ‹ {} ›", choices[self.jump]),
-            )];
+            let mut fields = radio_rows(
+                &[
+                    "Go to its pane",
+                    "Swap it next to this board",
+                    "Open its conversation here",
+                    "Custom command…",
+                ],
+                self.jump,
+            );
+            if self.jump == 3 {
+                fields.push((
+                    FieldKind::Text,
+                    format!("Command   {}", self.jump_command.as_str()),
+                ));
+            }
+            return fields;
         }
+        if self.return_picker() {
+            let mut fields = radio_rows(
+                &[
+                    "Prefix + G   ·   uses your prefix",
+                    "M-g          ·   no prefix",
+                    "Custom key…   ·   → edit",
+                    "None         ·   switch windows yourself",
+                ],
+                self.return_choice,
+            );
+            if self.return_choice == 2 {
+                fields.extend(self.binding_fields());
+            }
+            return fields;
+        }
+        self.binding_fields()
+    }
+
+    fn return_picker(&self) -> bool {
+        self.guide && self.page == Page::Return && self.driver != KeyDriver::Hosted
+    }
+
+    fn binding_fields(&self) -> Vec<(FieldKind, String)> {
         let mut fields = vec![(
             FieldKind::Text,
             format!("Key             {}", self.chord.as_str()),
@@ -231,7 +269,7 @@ impl Form {
         let demand = if self.page == Page::Instructions {
             20
         } else {
-            fields.len() as u16 + 5
+            fields.len() as u16 + 8
         };
         let areas = dialog.areas(body, [72, demand], false);
         let look = app.look();
@@ -252,9 +290,10 @@ impl Form {
             (Page::Return, KeyDriver::Hosted) => {
                 "Press z to open an agent’s terminal. Use this key to come back."
             }
-            (Page::Return, _) => {
-                "Choose how to return from an agent pane. Clear the key to skip it."
+            (Page::Return, _) if self.return_picker() => {
+                "From an agent pane, how do you come back here?"
             }
+            (Page::Return, _) => "Clear the key to stop using it.",
         };
         let width = usize::from(hits.content.width);
         let focused = match self.state.focus {
@@ -263,10 +302,12 @@ impl Form {
         };
         let reserved = focused.map_or(0, |_| 1);
         let mut y = hits.content.y;
-        for line in super::notes::wrap(intro, width.max(1))
-            .into_iter()
-            .take(usize::from(hits.content.height).saturating_sub(reserved))
-        {
+        let intro = super::notes::wrap(intro, width.max(1));
+        let visible = usize::from(hits.content.height).saturating_sub(reserved);
+        let top = self
+            .instructions_top
+            .min(intro.len().saturating_sub(visible));
+        for line in intro.into_iter().skip(top).take(visible) {
             strip::paint_left(
                 frame.buffer_mut(),
                 Rect::new(hits.content.x, y, hits.content.width, 1),
@@ -290,6 +331,69 @@ impl Form {
             hits.fields[index] = rect;
             y += 1;
         }
+        let tail = if self.return_picker() {
+            match self.driver {
+                KeyDriver::Tmux => {
+                    Some("Ops saves its own ops.tmux.conf. Load it in tmux to use the key.")
+                }
+                KeyDriver::Herdr => Some("Ops shows what to add to your Herdr configuration."),
+                KeyDriver::Hosted => None,
+            }
+            .map(str::to_owned)
+        } else if self.page == Page::Jump {
+            let target = app.workspace_snapshot().and_then(|snapshot| {
+                let target = app.workspace.selected.as_ref()?;
+                snapshot
+                    .rows
+                    .get(target)
+                    .filter(|row| row["pane"]["id"].is_string())
+                    .or_else(|| {
+                        snapshot
+                            .rows
+                            .values()
+                            .find(|row| row["pane"]["id"].is_string())
+                    })
+            });
+            let preview = match self.jump {
+                1 => "swap the agent next to this board".into(),
+                2 => "open the agent’s conversation here".into(),
+                3 => self.jump_command.as_str().to_owned(),
+                _ => target.map_or_else(
+                    || "go to the agent’s pane".into(),
+                    |row| {
+                        let name = row["name"].as_str().unwrap_or("agent");
+                        let pane = row["pane"]["id"].as_str().unwrap_or_default();
+                        let window = row["pane"]["location"]["window"].as_str();
+                        match window {
+                            Some(window) => format!("{name} → {window}, pane {pane}"),
+                            None => format!("{name} → pane {pane}"),
+                        }
+                    },
+                ),
+            };
+            let back = match self.return_choice {
+                0 => "prefix + G",
+                1 => "M-g",
+                2 => self.chord.as_str(),
+                _ => "switch windows",
+            };
+            Some(format!("Preview   z → {preview}   ·   Back: {back}"))
+        } else {
+            None
+        };
+        if let Some(tail) = tail {
+            for line in super::notes::wrap(&tail, width.max(1))
+                .into_iter()
+                .take(usize::from(hits.content.bottom().saturating_sub(y)))
+            {
+                strip::paint_left(
+                    frame.buffer_mut(),
+                    Rect::new(hits.content.x, y, hits.content.width, 1),
+                    Line::styled(line, look.role(Role::Muted)),
+                );
+                y += 1;
+            }
+        }
         let outer = hits.outer;
         self.hits.replace(hits);
         outer
@@ -308,13 +412,37 @@ impl Form {
             5 => KeyAction::Lead,
             _ => KeyAction::GoToBoard,
         };
-        let binding = (!self.chord.as_str().trim().is_empty()).then(|| DriverKey {
-            key: self.chord.as_str().trim().to_owned(),
-            prefix: self.prefix,
-            action,
-        });
-        let jump = (self.page == Page::Jump && self.jump_changed)
-            .then(|| ["jump", "swap right", "inspect"][self.jump].into());
+        let reset = |key: &str, prefix| {
+            Some(DriverKey {
+                key: key.into(),
+                prefix,
+                action: KeyAction::GoToBoard,
+            })
+        };
+        let binding = match (self.page, self.return_choice) {
+            (Page::Jump, 0) => reset("G", true),
+            (Page::Jump, 1) => reset("M-g", false),
+            (Page::Jump, 3) => None,
+            _ => (!self.chord.as_str().trim().is_empty()).then(|| DriverKey {
+                key: self.chord.as_str().trim().to_owned(),
+                prefix: self.prefix,
+                action,
+            }),
+        };
+        let jump = if self.page == Page::Jump && self.jump_changed {
+            Some(match self.jump {
+                0 => "jump".into(),
+                1 => "swap right".into(),
+                2 => "inspect".into(),
+                _ => {
+                    let command = format!("run {}", self.jump_command.as_str().trim());
+                    crate::action::Action::parse(&command)?;
+                    command
+                }
+            })
+        } else {
+            None
+        };
         self.waiting = true;
         Ok(Effect::SaveDriverKey(Box::new(SaveKey {
             driver: self.driver,
@@ -356,7 +484,34 @@ impl Form {
             DialogInput::Content(key) if key.code == KeyCode::Char('r') => {
                 Ok(Effect::RefreshDriverKeys)
             }
-            DialogInput::Content(key) if key.code == KeyCode::Enter => Ok(Effect::CloseDriverKeys),
+            DialogInput::Content(key) if self.page == Page::Instructions => {
+                match key.code {
+                    KeyCode::Up => self.instructions_top = self.instructions_top.saturating_sub(1),
+                    KeyCode::Down => {
+                        let area = self.hits.borrow().content;
+                        let lines =
+                            super::notes::wrap(&self.instructions, usize::from(area.width).max(1));
+                        self.instructions_top = (self.instructions_top + 1)
+                            .min(lines.len().saturating_sub(usize::from(area.height)));
+                    }
+                    KeyCode::Left | KeyCode::Right => {
+                        let Focus::Buttons(at) = self.state.focus else {
+                            return Ok(Effect::None);
+                        };
+                        self.state.focus = Focus::Buttons(step(
+                            key.code == KeyCode::Left,
+                            at,
+                            dialog.buttons.len(),
+                        ));
+                    }
+                    KeyCode::Enter if self.state.focus == Focus::Buttons(1) => {
+                        return Ok(Effect::CopyDriverInstructions);
+                    }
+                    KeyCode::Enter => return Ok(Effect::CloseDriverKeys),
+                    _ => {}
+                }
+                Ok(Effect::None)
+            }
             DialogInput::Choose(0)
                 if self.guide && self.page == Page::Return && self.driver != KeyDriver::Hosted =>
             {
@@ -367,30 +522,48 @@ impl Form {
             DialogInput::Choose(0) if !self.waiting => self.save(),
             DialogInput::Choose(1) if self.page == Page::Jump => {
                 self.page = Page::Return;
-                self.state.focus = Focus::Field(0);
+                self.state.focus = Focus::Field(self.return_choice);
                 Ok(Effect::None)
             }
             DialogInput::Choose(1) => Ok(Effect::CloseDriverKeys),
+            DialogInput::Moved => {
+                if let Focus::Field(index @ 0..=3) = self.state.focus {
+                    if self.page == Page::Jump {
+                        self.jump_changed |= self.jump != index;
+                        self.jump = index;
+                    } else if self.return_picker() {
+                        self.return_choice = index;
+                    }
+                }
+                Ok(Effect::None)
+            }
             DialogInput::Field(_, key) if self.page == Page::Jump => {
-                let jump = step(key.code == KeyCode::Left, self.jump, 3);
-                self.jump_changed |= jump != self.jump;
-                self.jump = jump;
+                if self.state.focus == Focus::Field(4) {
+                    self.jump_command.key(key, 60, 1024);
+                    self.jump_changed = true;
+                }
                 Ok(Effect::None)
             }
-            DialogInput::Field(0, key) => {
-                self.chord.key(key, 30, 24);
+            DialogInput::Field(2, key) if self.return_picker() && key.code == KeyCode::Right => {
+                self.state.focus = Focus::Field(4);
                 Ok(Effect::None)
             }
-            DialogInput::Field(1, _) if self.driver != KeyDriver::Hosted => {
-                self.prefix = !self.prefix;
-                Ok(Effect::None)
-            }
-            DialogInput::Field(index, key) if index == fields.len() - 1 && self.action == 3 => {
-                self.custom.key(key, 60, 1024);
-                Ok(Effect::None)
-            }
-            DialogInput::Field(_, key) => {
-                self.action = step(key.code == KeyCode::Left, self.action, self.choices().len());
+            DialogInput::Field(index, key) => {
+                let offset = if self.return_picker() { 4 } else { 0 };
+                match index.checked_sub(offset) {
+                    Some(0) => {
+                        self.chord.key(key, 30, 24);
+                    }
+                    Some(1) if self.driver != KeyDriver::Hosted => self.prefix = !self.prefix,
+                    Some(index) if index == fields.len() - offset - 1 && self.action == 3 => {
+                        self.custom.key(key, 60, 1024);
+                    }
+                    Some(_) => {
+                        self.action =
+                            step(key.code == KeyCode::Left, self.action, self.choices().len())
+                    }
+                    None => {}
+                }
                 Ok(Effect::None)
             }
             _ => Ok(Effect::None),
@@ -398,13 +571,46 @@ impl Form {
     }
 }
 
+fn radio_rows(labels: &[&str], choice: usize) -> Vec<(FieldKind, String)> {
+    labels
+        .iter()
+        .enumerate()
+        .map(|(index, label)| {
+            let mark = if index == choice { '●' } else { '○' };
+            (FieldKind::Choice, format!("{mark} {label}"))
+        })
+        .collect()
+}
+
 impl App {
     pub(super) fn edit_terminal_key(&mut self, slot: &'static str, guide: bool) -> Effect {
         if let Some(keys) = &self.driver_keys {
-            self.terminal_keys = Some(Form::new(keys, slot, guide));
+            let draft = self.terminal_keys_draft.take().filter(|form| {
+                form.driver == keys.driver
+                    && form.slot == slot
+                    && (form.guide == guide || form.page == Page::Instructions)
+                    && (form.before == keys.settings
+                        || form.waiting
+                        || form.page == Page::Instructions)
+            });
+            self.terminal_keys = Some(draft.unwrap_or_else(|| Form::new(keys, slot, guide)));
             self.invalidate_frame_geometry();
         }
         Effect::None
+    }
+
+    pub(super) fn hide_terminal_keys(&mut self) {
+        if let Some(form) = self.terminal_keys.take() {
+            self.terminal_keys_draft = (form.page != Page::Instructions).then_some(form);
+            if self
+                .terminal_keys_draft
+                .as_ref()
+                .is_some_and(|form| form.waiting)
+            {
+                self.set_notice(Some("Saving terminal keys…".into()), false);
+            }
+        }
+        self.invalidate_frame_geometry();
     }
 
     pub(super) fn terminal_keys_event(&mut self, event: &Event) -> Effect {
@@ -413,8 +619,7 @@ impl App {
         };
         match form.event(event) {
             Ok(Effect::CloseDriverKeys) => {
-                self.terminal_keys = None;
-                self.invalidate_frame_geometry();
+                self.hide_terminal_keys();
                 Effect::None
             }
             Ok(Effect::CopyDriverInstructions) => {
@@ -430,17 +635,23 @@ impl App {
         &mut self,
         result: Result<Option<String>, crate::core::SquadError>,
     ) {
-        let Some(form) = &mut self.terminal_keys else {
+        let pending = if self.terminal_keys.as_ref().is_some_and(|form| form.waiting) {
+            &mut self.terminal_keys
+        } else {
+            &mut self.terminal_keys_draft
+        };
+        let Some(form) = pending.as_mut().filter(|form| form.waiting) else {
             return;
         };
         form.waiting = false;
         match result {
             Ok(Some(instructions)) => {
                 form.instructions = instructions;
+                form.instructions_top = 0;
                 form.page = Page::Instructions;
                 form.state.focus = Focus::Buttons(0);
             }
-            Ok(None) => self.terminal_keys = None,
+            Ok(None) => *pending = None,
             Err(error) => self.set_notice(Some(error.message), true),
         }
         self.invalidate_frame_geometry();
@@ -448,7 +659,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::board) mod tests {
     use super::*;
     use ratatui::{
         Terminal,
@@ -483,6 +694,95 @@ mod tests {
         }
     }
 
+    pub(in crate::board) fn capture_case(
+        scene: &str,
+        look: crate::look::Look,
+        width: u16,
+        height: u16,
+    ) -> App {
+        let mut app = crate::board::app::workspace::tests::board();
+        app.view.as_mut().unwrap().look = look;
+        if scene == "terminal-keys-before" {
+            return app;
+        }
+        let driver = if scene.contains("hosted") {
+            KeyDriver::Hosted
+        } else if scene.contains("herdr") {
+            KeyDriver::Herdr
+        } else {
+            KeyDriver::Tmux
+        };
+        let mut keys = observation(driver);
+        keys.pane = match driver {
+            KeyDriver::Hosted => None,
+            KeyDriver::Tmux => Some("%5".into()),
+            KeyDriver::Herdr => Some("w1:p1".into()),
+        };
+        let label = if driver == KeyDriver::Hosted {
+            "C-g"
+        } else {
+            "C-b G"
+        };
+        let taken = scene.ends_with("taken");
+        if !taken && (driver == KeyDriver::Hosted || !scene.contains("-setup-")) {
+            keys.return_key = Some(label.into());
+        }
+        keys.rows.push(crate::hotkeys::KeyRow {
+            slot: "back",
+            label: label.into(),
+            description: if taken {
+                "Taken: last-window".into()
+            } else {
+                "Go to the Ops board".into()
+            },
+            taken,
+        });
+        if driver == KeyDriver::Tmux {
+            keys.rows.push(crate::hotkeys::KeyRow {
+                slot: "popup",
+                label: "C-b S".into(),
+                description: "Open the board as a popup".into(),
+                taken: false,
+            });
+        }
+        app.driver = driver;
+        app.driver_keys = Some(keys);
+        if scene.contains("-setup-") {
+            app.edit_terminal_key("back", true);
+            let form = app.terminal_keys.as_mut().unwrap();
+            if scene.ends_with("-z") {
+                form.page = Page::Jump;
+            } else if scene.ends_with("-copy") {
+                form.page = Page::Instructions;
+                form.state.focus = Focus::Buttons(0);
+                form.instructions = if driver == KeyDriver::Herdr {
+                    "Add the block to Herdr’s configuration.\n[[keys.command]]\nkey = \"prefix+G\"\ntype = \"shell\"\ncommand = \"tmt ops hotkeys invoke back\"\nRun herdr config check, then reload Herdr.".into()
+                } else {
+                    "Add to ~/.tmux.conf if missing:\nsource-file -q ~/.config/tmt/ops.tmux.conf\nThen run: tmux source-file ~/.tmux.conf\nCheck: tmux list-keys -T prefix".into()
+                };
+            }
+        } else if scene.ends_with("-keys") || taken {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| {
+                    crate::board::view::prepare(&mut app, frame.area());
+                    crate::board::view::render(frame, &app);
+                })
+                .unwrap();
+            let anchor = app
+                .workspace_strip_hits
+                .borrow()
+                .iter()
+                .find_map(|(rect, choice)| {
+                    matches!(choice, crate::board::app::Choice::DriverKeys(_)).then_some(*rect)
+                });
+            if let Some(anchor) = anchor {
+                app.open_driver_keys(anchor);
+            }
+        }
+        app
+    }
+
     #[test]
     fn the_terminal_keys_guide_follows_the_close_rule() {
         let build = || {
@@ -502,7 +802,14 @@ mod tests {
     fn terminal_keys_walk_keeps_focus_visible_and_clamps_at_each_size() {
         let app = App::new(None);
         for driver in [KeyDriver::Hosted, KeyDriver::Tmux, KeyDriver::Herdr] {
-            for (width, height) in [(240, 36), (160, 36), (100, 36), (60, 12)] {
+            for (width, height) in [
+                (240, 36),
+                (160, 36),
+                (100, 36),
+                (60, 36),
+                (44, 36),
+                (80, 12),
+            ] {
                 let mut form = Form::new(&observation(driver), "back", true);
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                 let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
@@ -540,7 +847,37 @@ mod tests {
                 if driver != KeyDriver::Hosted {
                     assert_eq!(form.event(&key(KeyCode::Enter)).unwrap(), Effect::None);
                     assert!(form.page == Page::Jump);
+                    for index in 0..=4 {
+                        assert_eq!(form.state.focus, Focus::Field(index));
+                        pass(&form, &mut terminal);
+                        assert_eq!(form.event(&key(KeyCode::Tab)).unwrap(), Effect::None);
+                        assert_eq!(form.state.focus, Focus::Field(index));
+                        assert_eq!(form.event(&key(KeyCode::Down)).unwrap(), Effect::None);
+                    }
                     pass(&form, &mut terminal);
+                    assert_eq!(form.state.focus, Focus::Buttons(0));
+                    assert_eq!(form.event(&key(KeyCode::Down)).unwrap(), Effect::None);
+                    assert_eq!(form.state.focus, Focus::Buttons(0));
+                    for index in (0..=4).rev() {
+                        assert_eq!(form.event(&key(KeyCode::Up)).unwrap(), Effect::None);
+                        assert_eq!(form.state.focus, Focus::Field(index));
+                        pass(&form, &mut terminal);
+                    }
+                    assert_eq!(form.event(&key(KeyCode::Up)).unwrap(), Effect::None);
+                    assert_eq!(form.state.focus, Focus::Field(0));
+                    form.page = Page::Instructions;
+                    form.state.focus = Focus::Buttons(0);
+                    form.instructions = "One line of setup instructions\n".repeat(40);
+                    pass(&form, &mut terminal);
+                    assert_eq!(form.event(&key(KeyCode::Up)).unwrap(), Effect::None);
+                    assert_eq!(form.instructions_top, 0);
+                    assert_eq!(form.event(&key(KeyCode::Down)).unwrap(), Effect::None);
+                    assert_eq!(form.instructions_top, 1);
+                    assert_eq!(form.event(&key(KeyCode::Right)).unwrap(), Effect::None);
+                    assert_eq!(form.state.focus, Focus::Buttons(1));
+                    pass(&form, &mut terminal);
+                    assert_eq!(form.event(&key(KeyCode::Tab)).unwrap(), Effect::None);
+                    assert_eq!(form.state.focus, Focus::Buttons(1));
                 }
                 assert_eq!(
                     form.event(&key(KeyCode::Esc)).unwrap(),

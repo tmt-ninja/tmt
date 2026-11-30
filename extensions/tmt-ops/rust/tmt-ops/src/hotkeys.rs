@@ -461,7 +461,7 @@ pub fn install(
         .candidates
         .iter()
         .any(|(path, bytes)| path == &plan.target && bytes.is_some());
-    let collisions = collisions(&plan.keys, &plan.files(), &plan.server);
+    let initial_collisions = collisions(&plan.keys, &plan.files(), &plan.server);
     let mut document = json!({
         "target": plan.target,
         "targetExists": user_config_exists,
@@ -470,14 +470,14 @@ pub fn install(
         "bindings": plan.bindings,
         "keys": keys_json(&plan.keys),
         "loadsRunningServer": plan.socket.is_some(),
-        "collisions": collisions,
+        "collisions": initial_collisions,
         "skipped": plan.skipped,
     });
     if print {
         return Ok(document);
     }
-    if !collisions.is_empty() {
-        return Err(taken(&collisions));
+    if !initial_collisions.is_empty() {
+        return Err(taken(&initial_collisions));
     }
     let previous = read_generated(&plan.squad_file)?;
     let current = previous.as_deref() == Some(plan.bindings.as_bytes());

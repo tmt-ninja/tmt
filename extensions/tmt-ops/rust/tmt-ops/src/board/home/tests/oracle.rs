@@ -2789,6 +2789,56 @@ fn dump_home_oracle() {
 }
 
 #[test]
+#[ignore = "exports resolved terminal key frames to HOME_ORACLE_OUT without recording"]
+fn dump_terminal_keys_oracle() {
+    let path = std::env::var("HOME_ORACLE_OUT").expect("task-owned evidence path");
+    let frames = crate::status::with_now_ms(NOW, || {
+        let mut styles = Styles::default();
+        let mut frames = Vec::new();
+        let scenes = [
+            "terminal-keys-before",
+            "hosted-chip",
+            "tmux-chip",
+            "herdr-chip",
+            "tmux-keys",
+            "tmux-taken",
+            "herdr-keys",
+            "hosted-setup-return",
+            "tmux-setup-return",
+            "tmux-setup-z",
+            "tmux-setup-copy",
+            "herdr-setup-return",
+            "herdr-setup-z",
+            "herdr-setup-copy",
+        ];
+        for (look_name, look) in looks() {
+            for (width, height) in [(160, 36), (100, 36), (60, 36), (44, 36), (80, 12)] {
+                for scene in scenes {
+                    let app = crate::board::terminal_keys::tests::capture_case(
+                        scene, look, width, height,
+                    );
+                    frames.push(capture_frame(
+                        &app,
+                        scene,
+                        look_name,
+                        width,
+                        height,
+                        &mut styles,
+                    ));
+                }
+            }
+        }
+        let styles = styles
+            .0
+            .into_iter()
+            .map(|(style, id)| (id, style))
+            .collect::<BTreeMap<_, _>>();
+        resolved_frames(&json!({"styles": styles, "frames": frames}))
+    });
+    fs::write(path, serde_json::to_string_pretty(&frames).unwrap() + "\n").unwrap();
+}
+
+#[test]
 #[ignore = "exports only #6754 scenes and narrow Talk footers to a task-owned path"]
 fn dump_standalone_command_oracle() {
     let path = std::env::var("HOME_ORACLE_OUT").expect("task-owned evidence path");
