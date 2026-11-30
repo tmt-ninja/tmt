@@ -166,6 +166,7 @@ elif a[0]=='room' and a[1]=='leave':
  m['jobsAtLeave']={'source':'core.jobs','jobs':[dict(id='c'+str(job['legacy']['cronId']),roomId=job['legacy']['roomId'],ownerId=job['definition']['ownerIdentityId'],pause=job['manualPause'],state='no owner' if job['definition']['ownerIdentityId'] is None else ('paused' if job['manualPause'] else 'on')) for job in m.get('jobs',{}).values() if job['legacy'] is not None]}
  if m.get('leaveFailure'): save(m); fail(m['leaveFailure'])
  id=a[a.index('--identity')+1]
+ if m.get('leaveFailureFor')==id: save(m); fail('ROOM_BUSY')
  if id not in m['rosterWithout']: m['rosterWithout'].append(id)
  save(m)
  if m.get('loseLeaveResponse'): print('interrupted'); sys.exit(0)
@@ -187,6 +188,10 @@ elif a[0]=='room' and a[1]=='show':
   room=next((room for room in m.get('otherRooms',{}).values() if a[2] in [room['id'],room['name']]),None)
   if room is None: fail('ROOM_NOT_FOUND')
  print(json.dumps({'room':room}))
+elif a[0]=='room' and a[1]=='rm':
+ m['calls'].append({'command':a})
+ if m.get('roomRmFailure'): save(m); fail(m['roomRmFailure'])
+ m['roomRetired']=True; save(m); print(json.dumps({'room':{'id':a[2],'retired':True}}))
 elif a[0]=='inbox':
  m['calls'].append({'command':a}); save(m)
  if m.get('inboxFailure'): fail('STORAGE_UNAVAILABLE')

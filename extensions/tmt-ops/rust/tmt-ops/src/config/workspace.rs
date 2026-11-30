@@ -473,6 +473,7 @@ pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
             ("N", "create-squad"),
             ("H", "hide-squad"),
             ("S", "show-squad"),
+            ("x", "delete-squad"),
         ]),
         OpsKeyScope::Member => entries.extend([
             ("r", "rename"),
@@ -1739,11 +1740,11 @@ mod tests {
         }
         // A key that is a default in some other scope is not a no-op, so it is not noticed.
         let keys = config("[bind]\nx='unbound'\n")
-            .workspace_keys(OpsKeyScope::Squad, None, None)
+            .workspace_keys(OpsKeyScope::Pool, None, None)
             .unwrap();
         assert!(
             defaults(OpsKeyScope::Member).contains_key("x")
-                && !defaults(OpsKeyScope::Squad).contains_key("x")
+                && !defaults(OpsKeyScope::Pool).contains_key("x")
         );
         assert!(keys.notices.is_empty(), "{:?}", keys.notices);
     }

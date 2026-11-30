@@ -47,11 +47,13 @@ pub(crate) struct Completed {
     pub outcome: Outcome,
 }
 pub(crate) struct Close {
-    viewer: Option<String>,
+    pub(super) viewer: Option<String>,
     pub result: Option<Outcome>,
     pub hits: RefCell<DialogHits>,
     /// The actions painted with `hits`, slot for slot.
     painted: RefCell<Vec<surface::Act>>,
+    /// Set when this dialog deletes a squad rather than one member.
+    pub squad: Option<super::delete_squad::Frozen>,
 }
 impl Close {
     pub fn new(viewer: Option<String>) -> Self {
@@ -60,10 +62,25 @@ impl Close {
             result: None,
             hits: RefCell::new(DialogHits::default()),
             painted: RefCell::new(Vec::new()),
+            squad: None,
         }
     }
     pub fn invalidate(&self) {
         *self.hits.borrow_mut() = DialogHits::default();
+    }
+    /// Delete was painted enabled in the last frame, so the person could read what it does.
+    pub(super) fn delete_shown(&self) -> bool {
+        self.painted
+            .borrow()
+            .iter()
+            .position(|act| *act == surface::Act::Delete)
+            .is_some_and(|index| {
+                self.hits
+                    .borrow()
+                    .buttons
+                    .get(index)
+                    .is_some_and(Option::is_some)
+            })
     }
 }
 fn invalid() -> SquadError {
@@ -257,6 +274,7 @@ impl App {
         use tmt_tui::components::{Button, DialogInput, DialogKind};
         let draft = self.workspace_form.as_ref()?;
         let close = draft.close.as_ref()?;
+        let close_squad = close.squad.is_some();
         let acts = close.painted.borrow().clone();
         let hits = close.hits.borrow().clone();
         let buttons: Vec<_> = acts
@@ -293,6 +311,7 @@ impl App {
                 Some(Effect::Act(Action::Jump(id)))
             }
             (_, Some(surface::Act::DeleteIdentity)) => Some(self.close_member_submit(true)),
+            (_, Some(surface::Act::Delete)) if close_squad => Some(self.delete_squad_submit()),
             (_, Some(surface::Act::Delete)) => Some(self.close_member_submit(false)),
             (DialogInput::Moved, _) => Some(Effect::None),
             _ => {

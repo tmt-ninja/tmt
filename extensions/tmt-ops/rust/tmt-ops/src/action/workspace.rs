@@ -61,6 +61,7 @@ pub enum OpsUiAction {
     OrderMember,
     RenameMember,
     RemoveMember,
+    DeleteSquad,
     ScrollUp,
     ScrollDown,
     ScrollPageUp,
@@ -448,6 +449,13 @@ const SPECS: &[OpsUiSpec] = &[
         "remove-member",
         "close",
         "stop through its host and delete this identity after confirmation",
+        8
+    ),
+    spec!(
+        DeleteSquad,
+        "delete-squad",
+        "delete",
+        "move this squad's agents to Common pool, then close its room after confirmation",
         8
     ),
     spec!(

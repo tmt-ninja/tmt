@@ -480,6 +480,12 @@ pub(in crate::board) const CRUD_SCENES: &[&str] = &[
     "close-member-pending",
     "close-member-pane-kept",
     "crud-leave-squad",
+    "delete-squad-confirm",
+    "delete-squad-empty",
+    "delete-squad-pending",
+    "delete-squad-deleted",
+    "delete-squad-refused",
+    "delete-squad-partial",
     "timers-delete-confirm",
     "cron-review",
     "leads-publication-preview",
@@ -488,6 +494,72 @@ pub(in crate::board) const CRUD_SCENES: &[&str] = &[
     "leads-publication-denied",
     "leads-publication-pending",
 ];
+const SQUAD_LEAD: &str = "66666666-6666-4666-8666-666666666666";
+
+/// Rebuild the fixture roster: `squad` lists product's agents (lead first, `None` removes the
+/// squad), `pool` the agents in Common pool. Rows and states follow, as an acquisition would.
+fn squad_roster(app: &mut App, squad: Option<&[&str]>, pool: &[&str]) {
+    let workspace = &mut app.view.as_mut().unwrap().home.as_mut().unwrap().workspace;
+    let worker = workspace.roster.members[MEMBER].clone();
+    let lead = crate::board::workspace::OpsMember {
+        id: SQUAD_LEAD.into(),
+        name: "lead".into(),
+        ..worker.clone()
+    };
+    let present: Vec<&str> = squad
+        .unwrap_or_default()
+        .iter()
+        .chain(pool)
+        .copied()
+        .collect();
+    workspace.roster.members = [(MEMBER.into(), worker), (SQUAD_LEAD.into(), lead)]
+        .into_iter()
+        .filter(|(id, _): &(String, _)| present.contains(&id.as_str()))
+        .collect();
+    let state = workspace.roster.squads[0].member_states[MEMBER].clone();
+    match squad {
+        Some(members) => {
+            let product = &mut workspace.roster.squads[0];
+            product.members = members.iter().map(|id| (*id).to_owned()).collect();
+            product.lead = members
+                .first()
+                .filter(|id| **id == SQUAD_LEAD)
+                .map(|id| (*id).into());
+            product.member_states = members
+                .iter()
+                .map(|id| ((*id).to_owned(), state.clone()))
+                .collect();
+        }
+        None => {
+            workspace.roster.squads.clear();
+            workspace.rows.remove(&OpsTarget::Squad(ROOM.into()));
+        }
+    }
+    workspace
+        .rows
+        .retain(|target, _| !matches!(target, OpsTarget::Member { .. }));
+    let row = |id: &str| {
+        let name = if id == SQUAD_LEAD { "lead" } else { "worker" };
+        json!({"id":id,"name":name,"state":"working","presence":"active","pane":{"location":{"host":"tmux"}}})
+    };
+    for (room, ids) in [(Some(ROOM), squad.unwrap_or_default()), (None, pool)] {
+        for id in ids {
+            workspace.rows.insert(
+                OpsTarget::Member {
+                    room_id: room.map(Into::into),
+                    identity_id: (*id).into(),
+                },
+                row(id),
+            );
+        }
+    }
+    if let Some(product) = workspace.rows.get_mut(&OpsTarget::Squad(ROOM.into())) {
+        product["memberIds"] = json!(squad.unwrap_or_default());
+    }
+    app.workspace.pool_expanded = !pool.is_empty();
+    app.workspace_reconcile();
+}
+
 pub(in crate::board) fn crud_capture_case(scene: &str, look: crate::look::Look) -> App {
     if scene.starts_with("leads-publication-") {
         return lead_publication_capture(scene, look);
@@ -568,6 +640,47 @@ pub(in crate::board) fn crud_capture_case(scene: &str, look: crate::look::Look) 
         }
         "crud-leave-squad" => {
             app.workspace_begin(Kind::Remove);
+        }
+        scene if scene.starts_with("delete-squad-") => {
+            // The mockup's squad: a lead and a worker. Each result scene then shows the tree
+            // that its notice describes.
+            let both = [SQUAD_LEAD, MEMBER];
+            if scene == "delete-squad-empty" {
+                squad_roster(&mut app, Some(&[]), &[MEMBER]);
+            } else {
+                squad_roster(&mut app, Some(&both), &[]);
+            }
+            app.workspace.selected = Some(OpsTarget::Squad(ROOM.into()));
+            app.delete_squad_begin();
+            if !matches!(scene, "delete-squad-confirm" | "delete-squad-empty") {
+                app.workspace_form.as_mut().unwrap().stage = Stage::Pending;
+            }
+            let moved = |ids: &[&str]| ids.iter().map(|id| json!({"id": id})).collect::<Vec<_>>();
+            let outcome = match scene {
+                "delete-squad-deleted" => {
+                    squad_roster(&mut app, None, &both);
+                    Some(Ok(
+                        json!({"moved": moved(&both), "failed": null, "closed": true}).into(),
+                    ))
+                }
+                "delete-squad-refused" => Some(Err(crate::core::SquadError::new(
+                    "ROOM_BUSY",
+                    "Core refused (room busy)",
+                ))),
+                "delete-squad-partial" => {
+                    squad_roster(&mut app, Some(&[MEMBER]), &[SQUAD_LEAD]);
+                    Some(Ok(crate::membership::Outcome {
+                        document: json!({"moved": moved(&[SQUAD_LEAD]), "closed": false,
+                            "failed": {"id": MEMBER, "stage": "membership", "status": "Not applied",
+                                "error": {"code": "ROOM_BUSY", "message": "room busy"}}}),
+                        complete: false,
+                    }))
+                }
+                _ => None,
+            };
+            if let Some(outcome) = outcome {
+                app.finished_workspace(outcome);
+            }
         }
         // A kept Rename draft opened again: its title names the agent and Discard joins Cancel.
         // The fixture has one agent, so it reopens from the same row; the title rule holds on

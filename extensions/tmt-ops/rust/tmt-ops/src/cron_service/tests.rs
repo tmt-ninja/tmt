@@ -900,3 +900,77 @@ fn a_frozen_import_recovers_after_publication_or_readback_failure_without_new_jo
         }
     }
 }
+
+fn delete_product(f: &Fixture) -> crate::membership::Outcome {
+    crate::membership::workspace::apply(
+        &f.core,
+        &mut f.config.clone(),
+        crate::membership::workspace::Operation::DeleteSquad {
+            room: crate::membership::workspace::RoomTarget {
+                id: ROOM.into(),
+                name: "product".into(),
+                revision: 1,
+            },
+            members: vec![LEAD.into(), WORKER.into(), USER.into()],
+            lead: true,
+        },
+    )
+    .unwrap()
+}
+
+fn commands(f: &Fixture) -> Vec<String> {
+    f.model()["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|call| call["command"].as_array())
+        .filter(|command| command[0] == "room")
+        .map(|command| {
+            let words: Vec<_> = command.iter().filter_map(|word| word.as_str()).collect();
+            let target = words
+                .iter()
+                .position(|word| *word == "--identity")
+                .map_or(words[2], |at| words[at + 1]);
+            format!("{} {target}", words[1])
+        })
+        .collect()
+}
+
+#[test]
+fn deleting_a_squad_moves_every_agent_before_the_room_retires() {
+    let f = Fixture::new();
+    f.add(&f.actor(USER), WORKER).unwrap();
+    let outcome = delete_product(&f);
+    assert!(outcome.complete);
+    assert_eq!(outcome.document["closed"], true);
+    assert_eq!(
+        commands(&f),
+        [
+            format!("leave {LEAD}"),
+            format!("leave {WORKER}"),
+            format!("leave {USER}"),
+            format!("rm {ROOM}")
+        ]
+    );
+    assert_eq!(
+        f.model()["members"][1]["metadata"],
+        json!({}),
+        "lead marker cleared"
+    );
+    assert_eq!(f.current_jobs().jobs()[0].state(), "paused");
+}
+
+#[test]
+fn a_failed_move_stops_the_deletion_and_keeps_the_room() {
+    let f = Fixture::new();
+    f.change_model(|model| model["leaveFailureFor"] = json!(WORKER));
+    let outcome = delete_product(&f);
+    assert!(!outcome.complete);
+    assert_eq!(outcome.document["moved"][0]["id"], LEAD);
+    assert_eq!(outcome.document["failed"]["id"], WORKER);
+    assert_eq!(
+        commands(&f),
+        [format!("leave {LEAD}"), format!("leave {WORKER}")]
+    );
+    assert!(f.model()["roomRetired"].is_null());
+}
