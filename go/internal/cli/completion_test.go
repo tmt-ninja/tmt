@@ -11,8 +11,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
@@ -58,9 +61,11 @@ func TestCompletionEmitsLiteralCandidatesAndRunnableSetup(t *testing.T) {
 		want string
 	}{
 		{[]string{"__complete", "--literal", "--", "iden"}, "identity\n"},
-		{[]string{"__complete", "--", "identity", "sta"}, "status\n"},
-		{[]string{"__complete", "--", "talk", "--de"}, "--delay\n--detach\n"},
-		{[]string{"__complete", "--", "run", "worker", "--j"}, ""},
+		{[]string{"__complete", "--literal", "--", "identity", "sta"}, "status\n"},
+		{[]string{"__complete", "--literal", "--", "talk", "--de"}, "--delay\n--detach\n"},
+		{[]string{"__complete", "--", "identity", "sta"}, "static\n"},
+		{[]string{"__complete", "--", "talk", "--de"}, "static\n"},
+		{[]string{"__complete", "--", "run", "worker", "--j"}, "command\n2\n"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if status := (application{}).run(t.Context(), tt.args, &stdout, &stderr); status != 0 ||
@@ -172,6 +177,11 @@ func TestIdentityCompletionRanksPrivateCandidatesWithoutWriting(t *testing.T) {
 	const launchers = "claude\ncodex\nagy\npi\n"
 	check("identities\n"+launchers, "run", "")
 	check("identities\n", "resume", "")
+	check("command\n1\n", "run", "claude", "")
+	check("command\n2\n", "run", "gemini", "")
+	check("command\n4\n", "run", "--host", "pty", "worker", "bash", "--")
+	check("static\n", "identity", "sta")
+	check("static\n", "run", "--resume", "worker", "--")
 	if _, err := os.Stat(env[flavor.EnvHome]); !os.IsNotExist(err) {
 		t.Fatalf("completion provisioned a home: %v", err)
 	}
@@ -189,7 +199,8 @@ func TestIdentityCompletionRanksPrivateCandidatesWithoutWriting(t *testing.T) {
 			('00000000-0000-4000-8000-000000000001', 'Alpha', 'alpha', 'temporary', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
 			('00000000-0000-4000-8000-000000000002', 'Zulu', 'zulu', 'saved', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
 			('00000000-0000-4000-8000-000000000003', 'A_percent%', 'a_percent%', 'saved', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
-			('00000000-0000-4000-8000-000000000004', 'Retired', 'retired', 'saved', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+			('00000000-0000-4000-8000-000000000004', 'Retired', 'retired', 'saved', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+			('00000000-0000-4000-8000-000000000005', 'claude', 'claude', 'temporary', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
 		UPDATE identities SET retired_at_ms=1 WHERE name='Retired';
 		INSERT INTO identity_session_preferences (identity_id, remembered_harness, runtime_mode, provider_session_id)
 			SELECT id, 'claude', 'default', 'session-fixture' FROM identities WHERE name='Alpha';
@@ -205,7 +216,7 @@ func TestIdentityCompletionRanksPrivateCandidatesWithoutWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check("identities\nA_percent%\nZulu\nAlpha\n", "talk", "")
+	check("identities\nA_percent%\nZulu\nAlpha\nclaude\n", "talk", "")
 	check("identities\nA_percent%\n", "send", "A_")
 	check("identities\n", "identity", "show", "%")
 	check("identities\nAlpha\n", "resume", "AL")
@@ -214,6 +225,8 @@ func TestIdentityCompletionRanksPrivateCandidatesWithoutWriting(t *testing.T) {
 	check("identities\nAlpha\n", "talk", "--identity", "AL")
 	check("identities\nA_percent%\n", "add", "%14", "A_")
 	check("identities\nA_percent%\nZulu\nAlpha\n"+launchers, "run", "")
+	check("command\n2\n", "run", "claude", "")
+	check("command\n1\n", "run", "codex", "--identity=x")
 	args := []string{"__complete", "--literal", "--", "talk", "--identity=AL"}
 	if got := string(runSetupFixtureCommand(t, world, env, "", 0, args...)); got != "--identity=Alpha\n" {
 		t.Fatalf("literal %q = %q", args, got)
@@ -226,5 +239,62 @@ func TestIdentityCompletionRanksPrivateCandidatesWithoutWriting(t *testing.T) {
 		if _, err := os.Stat(root.Database + suffix); !os.IsNotExist(err) {
 			t.Fatalf("completion left %s: %v", suffix, err)
 		}
+	}
+
+	unreadable := filepath.Join(world, "unreadable")
+	if err := os.Mkdir(unreadable, 0700); err != nil {
+		t.Fatal(err)
+	}
+	badDB := filepath.Join(unreadable, filepath.Base(root.Database))
+	corrupt := bytes.Repeat([]byte("invalid!"), 512)
+	if err := os.WriteFile(badDB, corrupt, 0600); err != nil {
+		t.Fatal(err)
+	}
+	env[flavor.EnvHome] = unreadable
+	t.Setenv(flavor.EnvHome, unreadable)
+	check("static\n", "run", "claude", "")
+	if after, err := os.ReadFile(badDB); err != nil || !bytes.Equal(corrupt, after) {
+		t.Fatalf("completion changed unreadable database bytes: %v", err)
+	}
+}
+
+func TestBashCompletionDelegatesWithShiftedWords(t *testing.T) {
+	world := t.TempDir()
+	script := filepath.Join(world, "completion.bash")
+	if err := os.WriteFile(script, []byte(bashCompletion), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fake := "#!/bin/sh\n" +
+		"test \"$#\" = 6 && test \"$1\" = __complete && test \"$2\" = -- && test \"$3\" = run && " +
+		"test \"$4\" = 'named identity' && test \"$5\" = fixture && test \"$6\" = 'two words' || exit 4\n" +
+		"printf 'command\\n2\\n'\n"
+	if err := os.WriteFile(filepath.Join(world, flavor.Binary), []byte(fake), 0700); err != nil {
+		t.Fatal(err)
+	}
+	spec := ports.ProcessSpec{
+		Path: "/bin/bash",
+		Args: []string{"--noprofile", "--norc", "-c", `
+source "$1"
+_fixture_complete() {
+    if [[ $COMP_CWORD == 1 && ${#COMP_WORDS[@]} == 2 &&
+          $1 == fixture && $2 == 'two words' && $3 == fixture ]]; then
+        COMPREPLY=('matched candidate')
+    fi
+}
+complete -F _fixture_complete fixture
+COMP_WORDS=("$2" run 'named identity' fixture 'two words')
+COMP_CWORD=4
+_tmt_go_complete
+printf '%s\n' "${COMPREPLY[@]}"
+`, "completion-test", script, flavor.Binary},
+		Dir: world,
+		Env: []string{"HOME=" + world, "PATH=" + world, "TMT_HOME=" + filepath.Join(world, "state"),
+			"TMUX_TMPDIR=" + t.TempDir()},
+		Timeout: 3 * time.Second,
+		MaxOut:  4096,
+	}
+	result, err := clitest.RunSpec(t.Context(), spec)
+	if err != nil || result.ExitCode != 0 || len(result.Stderr) != 0 || string(result.Stdout) != "matched candidate\n" {
+		t.Fatalf("bash delegation: %#v, %v", result, err)
 	}
 }

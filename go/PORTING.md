@@ -1536,7 +1536,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. Finish unported caller and target routing and first-party renewal.
   Native can probe and adopt a changed release within the recorded approval;
   the read-only inventory reports that drift as changed.
-- [ ] `CLI-43` Compose external command dispatch, prefix diagnostics and dynamic completion.
+- [x] `CLI-43` Compose external command dispatch, prefix diagnostics and dynamic completion.
   Installed extension help uses the native opaque tail plus `--help`, keeps
   core precedence, and skips workspace dispatch markers. The unchanged
   `extension-command.test.ts` nested help and alias case pins forwarding and
@@ -1565,10 +1565,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `identities.rs::identity_candidates` and `completion.rs::query`; it pins
   aliases, inline identities, an absent home, and unchanged older-schema bytes
   without new sidecars.
-  Handoff. Native command-offset delegation and the static protocol tag remain
-  open for Core completion.
-  Interactive missing-product install offers need the consented installer
-  (CLI-41). Managed receipt guidance remains in CLI-40.
+  Core completion emits the native static and command-offset tags. A stored
+  identity takes precedence over the same runtime executable. An unreadable
+  database keeps that ambiguous completion static. Bash, Zsh and Fish delegate
+  at the command offset and retain static, literal and file fallbacks.
+  `TestBashCompletionDelegatesWithShiftedWords` exercises a registered Bash
+  completion with private argv fixtures. Interactive missing-product install
+  offers are tracked under CLI-41; managed receipt guidance under CLI-40.
 - [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper
   preserves the pane process across the return to a login shell and writes
   the opened-intent marker on the pane it creates. Closing still requires

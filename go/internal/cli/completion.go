@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -187,19 +188,128 @@ func isCompinitLine(raw string) bool {
 	return false
 }
 
-const bashCompletion = `_tmt_go_complete() {
-    local candidate
+const bashCompletion = `# Dynamic identity discovery uses TMT's grammar; command arguments belong to the
+# selected command's completion, never to a second provider list here.
+_tmt_go_complete() {
+    local line offset spec function_name command_name quoted before open_quote
+    local -a result query_words
+    local query_cword=$COMP_CWORD
+    query_words=("${COMP_WORDS[@]}")
+    if declare -F _get_comp_words_by_ref >/dev/null; then
+        _get_comp_words_by_ref -n = -w query_words -i query_cword
+    elif ((COMP_CWORD >= 2)) && [[ ${COMP_WORDS[COMP_CWORD-1]} == = && ${COMP_WORDS[COMP_CWORD-2]} == --identity ]]; then
+        # Readline splits '=' even inside an option word. Only rejoin this
+        # tokenization when the actual input has no separating whitespace.
+        before=${COMP_LINE:0:COMP_POINT-${#COMP_WORDS[COMP_CWORD]}}
+        if [[ $before == *--identity= ]]; then
+            query_words=("${COMP_WORDS[@]:0:COMP_CWORD-2}" "--identity=${COMP_WORDS[COMP_CWORD]}")
+            query_cword=$((COMP_CWORD-2))
+        fi
+    fi
+    # Readline can retain an unfinished opening quote in the current token.
+    # Remove only that prefix for identity lookup; earlier arguments stay exact.
+    case ${query_words[query_cword]} in
+        \"*|\'*)
+            open_quote=${query_words[query_cword]:0:1}
+            query_words[query_cword]=${query_words[query_cword]:1}
+            ;;
+    esac
+    result=()
+    while IFS= read -r line; do result+=("$line"); done < <(
+        ` + flavor.Binary + ` __complete -- "${query_words[@]:1:query_cword}" 2>/dev/null
+    )
+    case "${result[0]}" in
+        root|static) _tmt_go_static "$query_cword" "${query_words[@]}";;
+        files)
+            COMPREPLY=()
+            while IFS= read -r line; do
+                printf -v quoted '%q' "$line"
+                if [[ -n $open_quote ]]; then quoted=$line; fi
+                COMPREPLY+=("$quoted")
+            done < <(compgen -f -- "${query_words[query_cword]}")
+            ;;
+        identities|candidates)
+            COMPREPLY=()
+            for line in "${result[@]:1}"; do
+                printf -v quoted '%q' "$line"
+                if [[ -n $open_quote ]]; then quoted=$line; fi
+                if [[ ${result[0]} == identities && ${COMP_WORDS[COMP_CWORD]} == --identity=* ]]; then
+                    quoted="--identity=$quoted"
+                fi
+                COMPREPLY+=("$quoted")
+            done
+            ;;
+        command)
+            offset=$((${result[1]} + 1))
+            if declare -F _comp_command_offset >/dev/null; then
+                _comp_command_offset "$offset"
+                return
+            fi
+            # Without bash-completion, already registered function completions
+            # still work. Locals preserve the caller's completion context.
+            local -a COMP_WORDS=("${COMP_WORDS[@]:offset}")
+            local COMP_CWORD=$((COMP_CWORD - offset))
+            command_name=${COMP_WORDS[0]}
+            COMPREPLY=()
+            if ((COMP_CWORD == 0)); then
+                while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -c -- "$command_name")
+                return
+            fi
+            spec=$(complete -p -- "$command_name" 2>/dev/null)
+            if [[ $spec =~ ' -F '([^ ]+) ]]; then
+                function_name=${BASH_REMATCH[1]}
+                "$function_name" "$command_name" "${COMP_WORDS[COMP_CWORD]}" "${COMP_WORDS[COMP_CWORD-1]}"
+            else
+                while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen -f -- "${COMP_WORDS[COMP_CWORD]}")
+            fi
+            ;;
+        *) _tmt_go_static "$query_cword" "${query_words[@]}";;
+    esac
+}
+if [[ ${BASH_VERSINFO[0]} -gt 4 || ${BASH_VERSINFO[0]} -eq 4 && ${BASH_VERSINFO[1]} -ge 4 ]]; then
+    complete -F _tmt_go_complete -o nosort -o default ` + flavor.Binary + `
+else
+    complete -F _tmt_go_complete -o default ` + flavor.Binary + `
+fi
+
+_tmt_go_static() {
+    local index=$1 candidate
+    shift
+    local -a query_words=("$@")
     COMPREPLY=()
     while IFS= read -r candidate; do
         COMPREPLY+=("$candidate")
-    done < <(` + flavor.Binary + ` __complete --literal -- "${COMP_WORDS[@]:1:COMP_CWORD}")
+    done < <(` + flavor.Binary + ` __complete --literal -- "${query_words[@]:1:index}" 2>/dev/null)
 }
-complete -o default -F _tmt_go_complete ` + flavor.Binary + `
 `
 
 const zshCompletion = `_tmt_go_complete() {
+    local -a result
+    local offset
+    result=("${(@f)$(` + flavor.Binary + ` __complete -- "${(@Q)words[2,CURRENT]}" 2>/dev/null)}")
+    case $result[1] in
+        root|static)
+            _tmt_go_static
+            ;;
+        candidates) compadd -V extensions -- "${(@)result[2,-1]}" ;;
+        files) _files ;;
+        identities)
+            compset -P '--identity='
+            compadd -V identities -- "${(@)result[2,-1]}"
+            ;;
+        command)
+            offset=$((result[2] + 1))
+            shift offset words
+            (( CURRENT -= offset ))
+            _normal -p ` + flavor.Binary + `
+            ;;
+        *) _tmt_go_static ;;
+    esac
+}
+
+_tmt_go_static() {
     local -a candidates
-    candidates=("${(@f)$(` + flavor.Binary + ` __complete --literal -- "${(@)words[2,CURRENT]}")}")
+    candidates=("${(@f)$(` + flavor.Binary + ` __complete --literal -- "${(@Q)words[2,CURRENT]}" 2>/dev/null)}")
     if (( ${#candidates} )); then
         compadd -a candidates
     else
@@ -211,9 +321,34 @@ compdef _tmt_go_complete ` + flavor.Binary + `
 
 const fishCompletion = `function __tmt_go_complete
     set -l prior (commandline -opc)
-    ` + flavor.Binary + ` __complete --literal -- $prior[2..-1] (commandline -ct | string collect --allow-empty)
+    set -l current (commandline -ct)
+    set -l decoded (string unescape -- "$current")
+    set -l result (` + flavor.Binary + ` __complete -- $prior[2..-1] "$decoded" 2>/dev/null)
+    switch "$result[1]"
+        case candidates
+            printf '%s\n' $result[2..-1]
+        case files
+            __fish_complete_path "$decoded"
+        case identities
+            if string match -q -- '--identity=*' "$current"
+                for candidate in $result[2..-1]
+                    printf '%s\n' "--identity=$candidate"
+                end
+            else
+                printf '%s\n' $result[2..-1]
+            end
+        case command
+            set -l first (math $result[2] + 2)
+            set -l line (string join ' ' -- (string escape -- $prior[$first..-1]))
+            if test -n "$line"
+                set line "$line "
+            end
+            complete -C "$line$current"
+        case '*'
+            ` + flavor.Binary + ` __complete --literal -- $prior[2..-1] "$decoded" 2>/dev/null
+    end
 end
-complete -c ` + flavor.Binary + ` -a '(__tmt_go_complete)'
+complete -c ` + flavor.Binary + ` -f -k -a '(__tmt_go_complete)'
 `
 
 func writeCompletionScript(w io.Writer, shell string) error {
@@ -263,15 +398,27 @@ func writeCompletion(ctx context.Context, w io.Writer, inv invocation) error {
 		}
 		return writeCompletionLines(w, mode, candidates)
 	}
-	if selection, ok := identityCompletion(words); ok {
+	selection, ok := identityCompletion(words)
+	switch {
+	case ok:
 		return writeIdentityCompletion(ctx, w, selection, literal)
+	case selection.commandOffset > 0:
+		if literal {
+			return nil
+		}
+		return writeCommandCompletion(ctx, w, selection)
+	case literal:
+		return writeCoreCompletion(w, words, nil)
+	default:
+		return writeCompletionLines(w, "static", nil)
 	}
-	return writeCoreCompletion(w, words, nil)
 }
 
 type identityCompletionSelection struct {
 	prefix, inlineOption string
 	remembered, launch   bool
+	firstCommand         string
+	commandOffset        int
 }
 
 func identityCompletion(words []string) (identityCompletionSelection, bool) {
@@ -303,6 +450,12 @@ func identityCompletion(words []string) (identityCompletionSelection, bool) {
 	if scan.options["identity"] == marker {
 		return selection, true
 	}
+	if command.name == "run" && len(scan.operands) > 1 && !scan.has("resume") &&
+		scan.operands[len(scan.operands)-1] == replacement {
+		selection.firstCommand = scan.operands[0]
+		selection.commandOffset = len(words) - len(scan.operands)
+		return selection, false
+	}
 	if strings.HasPrefix(current, "-") || len(scan.operands) == 0 || scan.operands[len(scan.operands)-1] != marker {
 		return selection, false
 	}
@@ -319,6 +472,31 @@ func identityCompletion(words []string) (identityCompletionSelection, bool) {
 	default:
 		return selection, false
 	}
+}
+
+func writeCommandCompletion(ctx context.Context, w io.Writer, selection identityCompletionSelection) error {
+	offset := selection.commandOffset
+	first := selection.firstCommand
+	nativeExecutables := drivers.NativeExecutables()
+	if !slices.Contains(nativeExecutables[:], first) {
+		offset++
+	} else {
+		root, failure := adapterRoot()
+		if failure != nil {
+			return writeCompletionLines(w, "static", nil)
+		}
+		identities, err := storage.ReadIdentityCandidates(ctx, root, first, false)
+		if err != nil {
+			return writeCompletionLines(w, "static", nil)
+		}
+		canonical := core.NormalizeName(first)
+		if !core.DriverName(first).HasNativeResumeRuntime() || slices.ContainsFunc(identities, func(identity *core.Identity) bool {
+			return identity.CanonicalName == canonical
+		}) {
+			offset++
+		}
+	}
+	return writeCompletionLines(w, "command", []string{strconv.Itoa(offset)})
 }
 
 func writeIdentityCompletion(ctx context.Context, w io.Writer, selection identityCompletionSelection, literal bool) error {
