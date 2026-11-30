@@ -5428,6 +5428,13 @@ describe('Ops return keys in private hosts', () => {
         const result = await ops(sandbox, ['hotkeys', 'invoke', 'back']);
         expect(result.body).toMatchObject({ hotkeyAction: 'go-to-board', pane: board });
         expect(tmux(['list-clients', '-F', '#{pane_id}'])).toBe(board);
+        writeFileSync(config, readOpsConfig(config).replace('back = "G"', 'back = "F12"'));
+        tmux(['bind-key', '-T', 'prefix', 'F11', 'last-window']);
+        const updated = await ops(sandbox, ['hotkeys', 'install', '--yes', '--config', conf]);
+        expect(updated.status, updated.stderr).toBe(0);
+        expect(tmux(['list-keys', '-T', 'prefix', 'F12'])).toContain('ops hotkeys invoke back');
+        expect(scratch.run(['list-keys', '-T', 'prefix', 'G']).status).not.toBe(0);
+        expect(tmux(['list-keys', '-T', 'prefix', 'F11'])).toContain('last-window');
         expect(readFileSync(conf, 'utf8')).toBe(userConfig);
         for (const pane of [board, other]) tmux(['send-keys', '-t', pane, 'q']);
         await vi.waitFor(() => expect(entries(sandbox)).toEqual([]), { timeout: 10_000 });
@@ -5489,10 +5496,12 @@ describe('Ops return keys in private hosts', () => {
           writeFileSync(opsConfig, readOpsConfig(opsConfig) + '\n[herdr]\nback = "G"\n');
           const board = reply('workspace', 'create', '--label', 'board', '--focus').root_pane;
           const boardError = path.join(sandbox.root, 'board.stderr');
-          const fromPane = async (pane: string, name: string, args: string) => {
+          const core = quote(sandbox.cli.executable);
+          const opsCommand = `TMT_EXECUTABLE=${core} ${quote(squadExecutable)}`;
+          const fromPane = async (pane: string, name: string, invocation: string) => {
             const output = path.join(sandbox.root, name);
             const partial = output + '.part';
-            const command = `${quote(sandbox.cli.executable)} ${args} --json >${quote(partial)} 2>>${quote(boardError)}; mv ${quote(partial)} ${quote(output)}`;
+            const command = `${invocation} --json >${quote(partial)} 2>>${quote(boardError)}; mv ${quote(partial)} ${quote(output)}`;
             expect(run('pane', 'run', pane, command).status).toBe(0);
             await vi.waitFor(
               () => expect(existsSync(output), readOpsConfig(boardError)).toBe(true),
@@ -5502,28 +5511,41 @@ describe('Ops return keys in private hosts', () => {
             );
             return JSON.parse(readFileSync(output, 'utf8'));
           };
-          expect((await fromPane(board.pane_id, 'client.json', 'focus --client')).client).toMatch(
-            /^herdr:/
-          );
+          expect(
+            (await fromPane(board.pane_id, 'client.json', `${core} focus --client`)).client
+          ).toMatch(/^herdr:/);
           expect(
             run(
               'pane',
               'run',
               board.pane_id,
-              `${quote(sandbox.cli.executable)} ops ui --squad product 2>>${quote(boardError)}`
+              `${opsCommand} ui --squad product 2>>${quote(boardError)}`
             ).status
           ).toBe(0);
-          await vi.waitFor(
-            () =>
-              expect(entries(sandbox), readOpsConfig(boardError)).toEqual(
-                expect.arrayContaining([
-                  expect.objectContaining({ pane: board.terminal_id, room: expect.any(String) }),
-                ])
-              ),
-            { timeout: 10_000 }
-          );
+          await vi
+            .waitFor(
+              () =>
+                expect(entries(sandbox), readOpsConfig(boardError)).toEqual(
+                  expect.arrayContaining([
+                    expect.objectContaining({ pane: board.terminal_id, room: expect.any(String) }),
+                  ])
+                ),
+              { timeout: 10_000 }
+            )
+            .catch((error) => {
+              const process = reply('pane', 'process-info', '--pane', board.pane_id);
+              const capture = run('pane', 'read', board.pane_id, '--lines', '16', '--raw');
+              throw new Error(
+                `The Herdr board did not register. ${JSON.stringify(process)}\n${capture.stdout}\n${readOpsConfig(boardError)}`,
+                { cause: error }
+              );
+            });
           const caller = reply('workspace', 'create', '--label', 'caller', '--focus').root_pane;
-          const returned = await fromPane(caller.pane_id, 'return.json', 'ops hotkeys invoke back');
+          const returned = await fromPane(
+            caller.pane_id,
+            'return.json',
+            `${opsCommand} hotkeys invoke back`
+          );
           expect(returned).toMatchObject({
             hotkeyAction: 'go-to-board',
             pane: board.terminal_id,
@@ -5531,7 +5553,7 @@ describe('Ops return keys in private hosts', () => {
           expect(reply('pane', 'current').pane.terminal_id).toBe(board.terminal_id);
           expect(run('pane', 'close', board.pane_id).status).toBe(0);
           expect(
-            await fromPane(caller.pane_id, 'fallback.json', 'ops hotkeys invoke back')
+            await fromPane(caller.pane_id, 'fallback.json', `${opsCommand} hotkeys invoke back`)
           ).toMatchObject({
             hotkeyAction: 'popup',
           });

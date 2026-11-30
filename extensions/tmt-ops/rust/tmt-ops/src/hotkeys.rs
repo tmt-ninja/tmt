@@ -260,6 +260,15 @@ fn bound(binding: &DriverKey, files: &[(PathBuf, String)], server: &[LiveKey]) -
     found
 }
 
+fn stale_key(keys: &DriverKeys, live: &LiveKey) -> bool {
+    owned_note(&live.note) && !keys.entries().any(|(_, binding)| live.matches(binding))
+}
+
+fn unbind(socket: &str, live: &LiveKey) -> Result<(), SquadError> {
+    let table = if live.prefix { "prefix" } else { "root" };
+    tmux(socket, &["unbind-key", "-T", table, &live.key]).map(|_| ())
+}
+
 fn collisions(keys: &DriverKeys, files: &[(PathBuf, String)], server: &[LiveKey]) -> Vec<String> {
     keys.entries()
         .flat_map(|(_, binding)| bound(binding, files, server))
@@ -486,7 +495,7 @@ pub fn install(
             plan.server
                 .iter()
                 .any(|live| live.matches(key) && owned_note(&live.note))
-        })
+        }) && !plan.server.iter().any(|live| stale_key(&plan.keys, live))
     });
     document["installed"] = json!(true);
     document["changed"] = json!(!current || !on_server);
@@ -522,6 +531,12 @@ pub fn install(
     if let Some(socket) = &plan.socket {
         let squad_file = plan.squad_file.to_string_lossy().into_owned();
         tmux(socket, &["source-file", &squad_file])?;
+        for key in server_keys(socket)?
+            .iter()
+            .filter(|key| stale_key(&plan.keys, key))
+        {
+            unbind(socket, key)?;
+        }
     }
     Ok(document)
 }
@@ -550,8 +565,7 @@ pub fn remove(core: &Core, config: &Config, consent: Consent) -> Result<Value, S
             .into_iter()
             .filter(|live| owned_note(&live.note))
         {
-            let table = if live.prefix { "prefix" } else { "root" };
-            tmux(socket, &["unbind-key", "-T", table, &live.key])?;
+            unbind(socket, &live)?;
             unbound.push(live.key);
         }
     }
@@ -818,10 +832,9 @@ pub(crate) fn save_key(core: &Core, save: &SaveKey) -> Result<Option<String>, Sq
                 publish(&plan.squad_file, previous.as_deref(), &plan.bindings)?;
             }
             Some(format!(
-                "Add this line to {} if it is missing:\n{}\nThen run: tmux source-file {}\nCheck: tmux list-keys -T prefix\nUse r to check the keys again here.",
+                "Add this line to {} if it is missing:\n{}\nTo use the key now, run: tmt ops hotkeys install --yes\nUse r to check the keys again here.",
                 plan.target.display(),
                 plan.line,
-                quoted(&plan.target)?,
             ))
         }
         KeyDriver::Herdr => {

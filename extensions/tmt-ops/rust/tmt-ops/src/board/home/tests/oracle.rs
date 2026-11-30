@@ -2800,9 +2800,13 @@ fn dump_terminal_keys_oracle() {
             "hosted-chip",
             "tmux-chip",
             "herdr-chip",
+            "hosted-keys",
             "tmux-keys",
             "tmux-taken",
             "herdr-keys",
+            "hosted-edit",
+            "tmux-edit",
+            "herdr-edit",
             "hosted-setup-return",
             "tmux-setup-return",
             "tmux-setup-z",
@@ -2817,14 +2821,27 @@ fn dump_terminal_keys_oracle() {
                     let app = crate::board::terminal_keys::tests::capture_case(
                         scene, look, width, height,
                     );
-                    frames.push(capture_frame(
-                        &app,
-                        scene,
-                        look_name,
-                        width,
-                        height,
-                        &mut styles,
+                    let mut frame =
+                        capture_frame(&app, scene, look_name, width, height, &mut styles);
+                    frame["chip"] = json!(app.workspace_strip_hits.borrow().iter().find_map(
+                        |(area, choice)| {
+                            matches!(choice, crate::board::app::Choice::DriverKeys(_))
+                                .then(|| format!("{area:?}"))
+                        }
                     ));
+                    if let Some(form) = &app.terminal_keys {
+                        frame["dialog"] = form.capture_geometry();
+                    }
+                    if let Some(menu) = &app.menu {
+                        let outer = menu
+                            .surface
+                            .borrow()
+                            .as_ref()
+                            .and_then(|surface| surface.outer());
+                        frame["popover"] =
+                            json!({"outer": format!("{outer:?}"), "selected": menu.selected});
+                    }
+                    frames.push(frame);
                 }
             }
         }

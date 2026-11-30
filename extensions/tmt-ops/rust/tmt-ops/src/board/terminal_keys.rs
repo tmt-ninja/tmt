@@ -47,6 +47,17 @@ pub(super) struct Form {
 }
 
 impl Form {
+    #[cfg(test)]
+    pub(in crate::board) fn capture_geometry(&self) -> serde_json::Value {
+        let hits = self.hits.borrow();
+        serde_json::json!({
+            "focus": format!("{:?}", self.state.focus),
+            "fields": format!("{:?}", hits.fields),
+            "buttons": format!("{:?}", hits.buttons),
+            "outer": format!("{:?}", hits.outer),
+        })
+    }
+
     pub(super) fn owns_typing(&self) -> bool {
         matches!(self.state.focus, Focus::Field(index)
             if self.fields().get(index).is_some_and(|(kind, _)| *kind == FieldKind::Text))
@@ -758,9 +769,11 @@ pub(in crate::board) mod tests {
                 form.instructions = if driver == KeyDriver::Herdr {
                     "Add the block to Herdr’s configuration.\n[[keys.command]]\nkey = \"prefix+G\"\ntype = \"shell\"\ncommand = \"tmt ops hotkeys invoke back\"\nRun herdr config check, then reload Herdr.".into()
                 } else {
-                    "Add to ~/.tmux.conf if missing:\nsource-file -q ~/.config/tmt/ops.tmux.conf\nThen run: tmux source-file ~/.tmux.conf\nCheck: tmux list-keys -T prefix".into()
+                    "Add to ~/.tmux.conf if missing:\nsource-file -q ~/.config/tmt/ops.tmux.conf\nTo use the key now, run: tmt ops hotkeys install --yes\nUse r to check the keys again here.".into()
                 };
             }
+        } else if scene.ends_with("-edit") {
+            app.edit_terminal_key("back", false);
         } else if scene.ends_with("-keys") || taken {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal
@@ -796,6 +809,65 @@ pub(in crate::board) mod tests {
             &mut build(),
             super::super::app::Overlay::TerminalKeys,
         );
+    }
+
+    #[test]
+    fn terminal_keys_menu_walk_stays_on_drawn_choices() {
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        for (width, height) in [
+            (240, 36),
+            (160, 36),
+            (100, 36),
+            (60, 36),
+            (44, 36),
+            (80, 12),
+        ] {
+            for scene in ["hosted-keys", "tmux-keys", "tmux-taken", "herdr-keys"] {
+                let mut app = capture_case(scene, App::new(None).look(), width, height);
+                let Some(menu) = &app.menu else {
+                    assert!(width <= 60, "missing menu at {width} for {scene}");
+                    continue;
+                };
+                let first = menu.selected;
+                let last = menu.entries.len() - 1;
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                let pass = |app: &mut App, terminal: &mut Terminal<TestBackend>, index| {
+                    terminal
+                        .draw(|frame| {
+                            crate::board::view::prepare(app, frame.area());
+                            crate::board::view::render(frame, app);
+                        })
+                        .unwrap();
+                    let menu = app.menu.as_ref().unwrap();
+                    assert_eq!(menu.selected, index, "{scene}: {width}×{height}");
+                    let surface = menu.surface.borrow();
+                    let area = surface
+                        .as_ref()
+                        .and_then(|surface| surface.outer())
+                        .unwrap();
+                    let cursor_visible = (area.y..area.bottom()).any(|y| {
+                        (area.x..area.right())
+                            .any(|x| terminal.backend().buffer()[(x, y)].symbol() == "›")
+                    });
+                    assert!(cursor_visible, "{scene}: {width}×{height}");
+                };
+                app.key(key(KeyCode::Up));
+                pass(&mut app, &mut terminal, first);
+                for index in first..=last {
+                    pass(&mut app, &mut terminal, index);
+                    app.key(key(KeyCode::Tab));
+                    pass(&mut app, &mut terminal, index);
+                    app.key(key(KeyCode::Down));
+                }
+                pass(&mut app, &mut terminal, last);
+                for index in (first..last).rev() {
+                    app.key(key(KeyCode::Up));
+                    pass(&mut app, &mut terminal, index);
+                }
+                app.key(key(KeyCode::Esc));
+                assert!(app.menu.is_none());
+            }
+        }
     }
 
     #[test]

@@ -452,9 +452,19 @@ fn open(core: &Core, host: &Host, popup: bool) -> Result<Value, SquadError> {
                 .as_str()
                 .or_else(|| split["pane_id"].as_str())
                 .ok_or_else(|| failed("SQUAD_ACTION_FAILED", "Herdr returned no board pane."))?;
-            // Core verifies Herdr's shell through ancestry. Keep the shell
-            // around while its foreground command runs the board.
-            let command = format!("{} ops ui", super::quoted(&launcher)?);
+            // Keep the Herdr shell in Core's caller ancestry. The split may
+            // have a different PATH, so launch the same Ops binary directly.
+            let ops = std::env::current_exe().map_err(|_| {
+                failed(
+                    "SQUAD_ACTION_FAILED",
+                    "Could not locate the Ops executable.",
+                )
+            })?;
+            let command = format!(
+                "TMT_EXECUTABLE={} {} ui",
+                super::quoted(&launcher)?,
+                super::quoted(&ops)?,
+            );
             read_command("herdr", &["pane", "run", target, &command]).ok_or_else(|| {
                 failed(
                     "SQUAD_ACTION_FAILED",
