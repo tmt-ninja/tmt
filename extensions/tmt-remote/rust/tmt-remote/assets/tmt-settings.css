@@ -311,6 +311,10 @@
   background: var(--tmt-ui-surface-command);
   color: var(--tmt-ui-color-secondary);
 }
+.tmt-settings-card:has(> #tmt-settings-modules-title)
+  .tmt-settings-record-facts > .tmt-ui-chip[data-tone='working'] > .tmt-ui-state-mark {
+  color: var(--tmt-ui-color-working);
+}
 .tmt-settings-card:has(> #tmt-settings-modules-title) .tmt-settings-read-only {
   align-items: center;
   gap: var(--tmt-ui-space-s);

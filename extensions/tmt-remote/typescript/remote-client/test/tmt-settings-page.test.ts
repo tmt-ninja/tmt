@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import type { ShellAnswer, ShellMenu } from '@tmt/browser-ui/shell';
 import { moduleLinks, tmtSettingsPage } from '../src/tmt-settings-page.js';
@@ -200,6 +201,19 @@ it('lists modules as records and links an installed one to the page the shell de
   expect(colab!.textContent).toContain('alpha · 0.1.0');
   expect(office!.textContent).toContain('Not installed');
   expect(office!.textContent).not.toContain('Installed');
+  const chip = (record: Node) => record.all((node) => node.className === 'tmt-ui-chip')[0]!;
+  const mark = (record: Node) =>
+    chip(record).all((node) => node.className === 'tmt-ui-state-mark')[0]!;
+  expect([chip(colab!).dataset.tone, mark(colab!).dataset.shape]).toEqual(['working', 'dot']);
+  expect([chip(office!).dataset.tone, mark(office!).dataset.shape]).toEqual(['muted', 'ring']);
+  const css = readFileSync(
+    new URL('../../../rust/tmt-remote/assets/tmt-settings.css', import.meta.url),
+    'utf8',
+  );
+  // The neutral pill sets secondary ink. The installed dot overrides that inherited colour.
+  expect(css).toMatch(
+    /#tmt-settings-modules-title\)\s+\.tmt-settings-record-facts\s*>\s*\.tmt-ui-chip\[data-tone='working'\]\s*>\s*\.tmt-ui-state-mark\s*\{\s*color:\s*var\(--tmt-ui-color-working\);/,
+  );
   // Until the shell describes the module there is no action, and never a guessed link.
   const recordLinks = () => records().flatMap((record) => record.all((node) => node.tag === 'a'));
   expect(recordLinks()).toEqual([]);
