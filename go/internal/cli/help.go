@@ -1,17 +1,22 @@
 package cli
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 // The native public grammar's help pages, captured with CLICOLOR_FORCE=1,
@@ -66,6 +71,13 @@ func registerPublicHelpTopics(root *commandSpec) {
 
 func renderHelp(w io.Writer, path []string) error {
 	page := helpPages[strings.Join(path, " ")]
+	if len(path) == 0 {
+		var err error
+		page, err = rootHelpWithExtensions(page, os.Getenv("PATH"))
+		if err != nil {
+			return err
+		}
+	}
 	if file, ok := w.(*os.File); ok {
 		if width, ok := clistyle.ProbeWidth(file); ok {
 			if width >= 40 {
@@ -79,6 +91,81 @@ func renderHelp(w io.Writer, path []string) error {
 	}
 	_, err := io.WriteString(w, helpStyleCodes.Replace(page))
 	return err
+}
+
+func rootHelpWithExtensions(page, searchPath string) (string, error) {
+	discovered, err := extcmd.Discover(searchPath)
+	if err != nil {
+		return "", err
+	}
+	userHome, _ := invoke.UserHomeDir()
+	type aliasGroup struct {
+		names []string
+		path  string
+	}
+	groups := make(map[string]*aliasGroup)
+	var ignored []clistyle.HelpEntry
+	for _, name := range slices.Sorted(maps.Keys(discovered)) {
+		path := discovered[name]
+		if grammar.child(name) != nil || name == "api" {
+			ignored = append(ignored, clistyle.HelpEntry{
+				Name: "tmt-" + name, Description: "ignored: reserved core command (" + clistyle.HomePath(path, userHome) + ")",
+			})
+			continue
+		}
+		if !extcmd.ValidName(name) {
+			continue
+		}
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			resolved = path
+		}
+		group := groups[resolved]
+		if group == nil {
+			group = &aliasGroup{path: path}
+			groups[resolved] = group
+		}
+		group.names = append(group.names, name)
+	}
+	if len(groups) == 0 && len(ignored) == 0 {
+		return page, nil
+	}
+	entries := make([]clistyle.HelpEntry, 0, len(groups)+len(ignored)+len(officialExtensions))
+	for _, group := range groups {
+		slices.SortFunc(group.names, func(a, b string) int {
+			if byLength := cmp.Compare(len(b), len(a)); byLength != 0 {
+				return byLength
+			}
+			return cmp.Compare(a, b)
+		})
+		name := group.names[0]
+		if len(group.names) > 1 {
+			name += " (also: " + strings.Join(group.names[1:], ", ") + ")"
+		}
+		entries = append(entries, clistyle.HelpEntry{Name: name, Description: clistyle.HomePath(group.path, userHome)})
+	}
+	slices.SortFunc(entries, func(a, b clistyle.HelpEntry) int { return cmp.Compare(a.Name, b.Name) })
+	entries = append(entries, ignored...)
+	// CLI-40 owns managed receipt guidance. Keep the existing install hints.
+	for _, product := range officialExtensions {
+		entries = append(entries, clistyle.HelpEntry{Name: product.name,
+			Description: "not installed; " + flavor.Binary + " extension install " + product.name + " --yes"})
+	}
+
+	const extensionHeading = "\x1b[1mExtensions:\x1b[0m\n"
+	const exampleHeading = "\x1b[1mExamples:\x1b[0m\n"
+	before, current, found := strings.Cut(page, extensionHeading)
+	_, after, ended := strings.Cut(current, exampleHeading)
+	if !found || !ended {
+		return page, nil
+	}
+	var section strings.Builder
+	err = clistyle.WriteHelpSection(&section, clistyle.Terminal{Depth: clistyle.ANSI16},
+		clistyle.HelpSection{Title: "Extensions", Entries: entries})
+	if err != nil {
+		return "", err
+	}
+	return before + section.String() + exampleHeading + after, nil
 }
 
 func wrapHelp(page string, width int) string {

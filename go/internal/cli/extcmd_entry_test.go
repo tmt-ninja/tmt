@@ -36,6 +36,9 @@ func TestAdapterCommandEntry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Symlink("tmt-fixture", filepath.Join(bin, "tmt-alias")); err != nil {
+		t.Fatal(err)
+	}
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +108,38 @@ func TestAdapterCommandEntry(t *testing.T) {
 		out, stderr, code := call("", tc.name, "--help")
 		if code != 0 || !bytes.Contains(out, []byte(flavor.Binary+" "+tc.usage)) || stderr != "" {
 			t.Fatalf("core route %q: %d %q %q", tc.name, code, out, stderr)
+		}
+	}
+	section := func(data []byte) string {
+		t.Helper()
+		_, tail, found := strings.Cut(string(data), "\nExtensions:\n")
+		rows, _, ended := strings.Cut(tail, "\n\nExamples:\n")
+		if !found || !ended {
+			t.Fatalf("extensions section missing: %s", data)
+		}
+		return rows
+	}
+	out, stderr, code = call("", "help")
+	if code != 0 || stderr != "" {
+		t.Fatalf("root help = %d, %q, %q", code, out, stderr)
+	}
+	rows := section(out)
+	for _, present := range []string{"fixture (also: alias)", "~/bin/tmt-alias", "tmt-identity", "tmt-list",
+		"ignored: reserved core command", "not installed"} {
+		if !strings.Contains(rows, present) {
+			t.Fatalf("missing %q in extension help: %s", present, rows)
+		}
+	}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		cmd := exec.CommandContext(t.Context(), native, "help")
+		cmd.Dir = root
+		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+root, "TMT_HOME="+goHome,
+			"XDG_CONFIG_HOME="+filepath.Join(root, "config"), "PATH="+bin)
+		var diagnostic bytes.Buffer
+		cmd.Stderr = &diagnostic
+		data, err := clitest.Output(cmd)
+		if err != nil || diagnostic.Len() != 0 || section(data) != rows {
+			t.Fatalf("native extension help differs: %s %s (%v), Go rows %s", data, &diagnostic, err, rows)
 		}
 	}
 	const storageRoot = `{"version":1,"operation":"storage.root","input":{}}`

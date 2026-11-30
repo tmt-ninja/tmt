@@ -77,27 +77,6 @@ func WriteHelp(output io.Writer, term Terminal, spec HelpSpec) error {
 	title := func(text string) {
 		b.WriteString(term.Paint(TokenTitle, Escape(text)+":"))
 	}
-	entries := func(name string, rows []HelpEntry, literal bool) {
-		if len(rows) == 0 {
-			return
-		}
-		title(name)
-		b.WriteByte('\n')
-		longest := 0
-		for _, row := range rows {
-			longest = max(longest, DisplayWidth(Escape(row.Name)))
-		}
-		for _, row := range rows {
-			label := Escape(row.Name)
-			labelWidth := DisplayWidth(label)
-			if literal {
-				label = term.Paint(TokenLiteral, label)
-			}
-			prefix := "  " + label + strings.Repeat(" ", longest-labelWidth+2)
-			writeHelpProse(&b, prefix, longest+4, Escape(row.Description), width, "  ")
-		}
-		b.WriteByte('\n')
-	}
 
 	prose("", spec.Summary)
 	b.WriteByte('\n')
@@ -109,11 +88,11 @@ func WriteHelp(output io.Writer, term Terminal, spec HelpSpec) error {
 		b.WriteString(Escape(spec.Usage))
 	}
 	b.WriteString("\n\n")
-	entries("Commands", spec.Commands, false)
-	entries("Arguments", spec.Arguments, false)
+	writeHelpEntries(&b, term, "Commands", spec.Commands, false, width)
+	writeHelpEntries(&b, term, "Arguments", spec.Arguments, false, width)
 	writeHelpOptions(&b, term, spec.Options, width)
 	for _, section := range spec.Sections {
-		entries(section.Title, section.Entries, true)
+		writeHelpEntries(&b, term, section.Title, section.Entries, true, width)
 	}
 	if spec.Details != "" {
 		title("Details")
@@ -180,6 +159,42 @@ func writeHelpOptions(b *strings.Builder, term Terminal, options []HelpOption, w
 
 // The prefix may contain our own SGR. Descriptions start under the label
 // where that leaves at least 20 cells for a readable continuation.
+// WriteHelpSection renders a discovered section using the normal help
+// layout, for insertion into an embedded command help page.
+func WriteHelpSection(w io.Writer, term Terminal, section HelpSection) error {
+	term.Theme = nil
+	width := 0
+	if term.Width != nil && *term.Width >= 40 {
+		width = *term.Width
+	}
+	var b strings.Builder
+	writeHelpEntries(&b, term, section.Title, section.Entries, true, width)
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func writeHelpEntries(b *strings.Builder, term Terminal, name string, rows []HelpEntry, literal bool, width int) {
+	if len(rows) == 0 {
+		return
+	}
+	b.WriteString(term.Paint(TokenTitle, Escape(name)+":"))
+	b.WriteByte('\n')
+	longest := 0
+	for _, row := range rows {
+		longest = max(longest, DisplayWidth(Escape(row.Name)))
+	}
+	for _, row := range rows {
+		label := Escape(row.Name)
+		labelWidth := DisplayWidth(label)
+		if literal {
+			label = term.Paint(TokenLiteral, label)
+		}
+		prefix := "  " + label + strings.Repeat(" ", longest-labelWidth+2)
+		writeHelpProse(b, prefix, longest+4, Escape(row.Description), width, "  ")
+	}
+	b.WriteByte('\n')
+}
+
 func writeHelpProse(b *strings.Builder, prefix string, prefixWidth int, text string, width int, indent string) {
 	if text == "" {
 		b.WriteString(strings.TrimRight(prefix, " "))
