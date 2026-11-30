@@ -1,4 +1,5 @@
 import { readerAction } from '../test/page-actions.js';
+import { rgb, tokens } from '../e2e/tokens.js';
 import { createPrivateKey, createPublicKey, randomBytes, randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import {
@@ -82,10 +83,15 @@ test('an unpaired reader draws the shipped design system like the owner', async 
           await page.setViewportSize({ width, height: 900 });
           await page.emulateMedia({ colorScheme: theme });
           await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
-          const button = page
-            .frameLocator('iframe')
-            .getByRole('button', { name: 'Approve release' });
+          const frame = page.frameLocator('iframe');
+          const button = frame.getByRole('button', { name: 'Approve release' });
           await expect(button).toBeVisible();
+          // Theme switches animate ink and fill. Compare the settled paint in each frame.
+          await expect(button).toHaveCSS(
+            'background-color',
+            rgb(tokens.browser.color['accent-fill'][theme]),
+          );
+          await expect(button).toHaveCSS('color', rgb(tokens.browser.color['on-accent'][theme]));
           styles.push(
             await button.evaluate((node) => {
               const style = getComputedStyle(node);
@@ -1082,14 +1088,13 @@ test('a structured share link renders admitted blocks and follows owner edits', 
           await page.emulateMedia({ colorScheme: theme });
           await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
         }
-        const dark = theme === 'dark';
         await expect(body.locator('body')).toHaveCSS(
           'background-color',
-          dark ? 'rgb(10, 10, 10)' : 'rgb(255, 255, 255)',
+          rgb(tokens.browser.surface.paper[theme]),
         );
         await expect(body.getByText('Ready for review.')).toHaveCSS(
           'color',
-          dark ? 'rgb(242, 239, 233)' : 'rgb(20, 20, 20)',
+          rgb(tokens.browser.color.text[theme]),
         );
         const title = await reader.page.locator('.page-mobile-title h1').boundingBox();
         const left = Math.max(16, (width - 1280) / 2);
@@ -1110,7 +1115,7 @@ test('a structured share link renders admitted blocks and follows owner edits', 
             path: path.join(captures, `reader-${width}-${theme}.png`),
           });
           await owner.page.screenshot({ path: path.join(captures, `owner-${width}-${theme}.png`) });
-          if (width === 390 && dark)
+          if (width === 390 && theme === 'dark')
             await owner.page
               .locator('.structured-section-heading')
               .first()
