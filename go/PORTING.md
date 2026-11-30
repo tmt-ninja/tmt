@@ -327,9 +327,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     (4) Failures after `app.launch` starts are not wrapped by launch_failure.
     (5) CLI-01 host effects: another pane (move_binding with a marked-pane
     refusal and request_handoff's 30 s notes request), `--move`, `--new`.
-    (6) Lead's queued check: `tmt inbox --limit 0` refuses in Go's parser
-    (parse.go optionalDecimal 1..200, so unset and 0 already differ); pair
-    it with native to confirm the text.
+    (6) Found by `TestInboxLimitBoundsMatchNative` (which pins `inbox
+    --limit 0` and `201`: both runtimes refuse with the same text, and Go's
+    parser keeps unset and 0 apart): an option value that starts with `-`,
+    such as `--limit -1`, is "unexpected argument '-1' found" with usage and
+    the help hint in native (clap), while Go says "A value is required for
+    '--limit'". This is a general parser difference, not inbox-specific;
+    it is for the parser's owner.
   - Handoff. Driver selection, retry and exit fences are in. Compose tmux move, new and explicit driver launch through the exact selection and verified stop. CLI-01 owns those host effects.
   - Native `binding/session.rs::switching_drivers_retains_each_exact_session_and_its_channel`
     and `run_command/switch_driver.rs::activate` map to
