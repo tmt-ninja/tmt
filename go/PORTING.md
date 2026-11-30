@@ -1828,6 +1828,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   receipt and equal-version artifact, then finishes exact known command
   links without staging or changing the active UUID. The private fixture
   pins stale, foreign and contended refusal and unchanged replay.
+  The read-only former reference audit mirrors `former_prefix.rs::blockers`.
+  It compares normalized command symlink targets by component and scans the
+  first 4 MiB of each installed-hook provider settings file for the literal
+  former path. Missing settings are skipped and linked settings fail closed.
+  Private snapshots pin the size boundary, provider scope and unchanged files.
   Handoff. Former prefix retirement, legacy protocol 1/2 and PR handoffs,
   Pi and Herdr refresh
   follow-ups and former-skill retirement remain. Review legacy name and global

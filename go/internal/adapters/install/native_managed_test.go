@@ -100,6 +100,9 @@ func TestNativeManagedInstallationRequiresActiveVerifiedGoBytes(t *testing.T) {
 		t.Fatalf("current managed release = %+v (%v)", managed, err)
 	}
 	if flavor.NativeCompatible {
+		if audit, err := ReadNativeFormerReferences(executable); err != nil || audit != nil {
+			t.Fatalf("absent former layout audit = %+v, %v", audit, err)
+		}
 		t.Run("former_layout_read_only", func(t *testing.T) {
 			testFormerNativeLayoutInspection(t, receipt, executableBytes)
 		})

@@ -188,6 +188,8 @@ func testFormerNativeActivation(t *testing.T, original nativeInstallReceipt, bin
 			if scenario == "partial finalization" {
 				must(os.Chmod(bin, 0700))
 				testNativeMoveLinkRepair(t, moved, selection, candidate, publisher)
+			} else {
+				testNativeFormerProviderInventory(t, moved, former)
 			}
 		})
 	}
