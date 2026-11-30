@@ -78,6 +78,7 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 	}
 	var prepared core.PreparedRequest
 	var unavailable bool
+	var retainedAt uint64
 	err := s.transact(ctx, false, func(r records, now uint64) error {
 		if isPassthroughInput(in) {
 			if err := admitPassthroughInput(r, in); err != nil {
@@ -102,6 +103,7 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 		if err := pruneRequests(r, now); err != nil {
 			return err
 		}
+		retainedAt = now
 		hold, err := incomingDigestHold(r, in, calendar, now)
 		if err != nil {
 			return err
@@ -112,6 +114,9 @@ func (s *RequestService) prepare(ctx context.Context, in core.PrepareRequest, en
 	if err != nil {
 		return core.PreparedRequest{}, err
 	}
+	// Native runs queue maintenance only after the request commits and keeps it
+	// advisory so a busy Core or queue cannot fail the committed request.
+	_ = s.store.pruneHookReceipts(ctx, retainedAt)
 	if unavailable {
 		return core.PreparedRequest{}, requestFailure("REQUEST_STATE_ERROR", "Request attempt was not found.", 1)
 	}

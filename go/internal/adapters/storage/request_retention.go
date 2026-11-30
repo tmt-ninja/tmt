@@ -63,7 +63,6 @@ func pruneRequests(r records, now uint64) error {
 	}
 	// Native requests.rs::delete_retained treats reclaim failure as advisory.
 	_ = reclaimFreePages(r)
-	// NOT PORTED (#6938, GO1-05): Post-commit hook receipt and capture cleanup.
 	return nil
 }
 

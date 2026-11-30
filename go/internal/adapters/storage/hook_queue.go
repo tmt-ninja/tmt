@@ -163,8 +163,15 @@ func (q *HookQueue) write(ctx context.Context, fn func(*sql.Tx) error) error {
 	}
 	defer conn.Close()
 	return transactOn(ctx, func(ctx context.Context, _ *sql.TxOptions) (*sql.Tx, error) {
-		return q.trial.beginWrite(ctx, conn)
+		return q.beginWriteOn(ctx, conn)
 	}, false, run)
+}
+
+func (q *HookQueue) beginWriteOn(ctx context.Context, conn *sql.Conn) (*sql.Tx, error) {
+	if q.trial != nil {
+		return q.trial.beginWrite(ctx, conn)
+	}
+	return conn.BeginTx(ctx, nil)
 }
 
 func (q *HookQueue) Enqueue(ctx context.Context, event core.HookCaptureEvent) (core.HookPublication, error) {

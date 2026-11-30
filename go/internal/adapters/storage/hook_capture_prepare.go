@@ -46,11 +46,15 @@ func OpenExistingCapture(ctx context.Context, root home.Root, wait time.Duration
 // OpenHookFlusher opens an existing, current-schema database for the finite
 // queue worker. Its SQLite close policy is independent of provider hook opens.
 func OpenHookFlusher(ctx context.Context, root home.Root) (*Storage, error) {
+	return openHookFlusher(ctx, root, 30*time.Second)
+}
+
+func openHookFlusher(ctx context.Context, root home.Root, wait time.Duration) (*Storage, error) {
 	if !filepath.IsAbs(root.Dir) || filepath.Clean(root.Database) != filepath.Join(root.Dir, home.DatabaseName) {
 		return nil, errors.New("invalid capture database path")
 	}
 	params := url.Values{"mode": {"rw"}, "_txlock": {"immediate"},
-		"_pragma": {"busy_timeout(30000)", "foreign_keys(ON)"}}
+		"_pragma": {fmt.Sprintf("busy_timeout(%d)", wait.Milliseconds()), "foreign_keys(ON)"}}
 	dsn := url.URL{Scheme: "file", Path: root.Database, RawQuery: params.Encode()}
 	var name string
 	var err error

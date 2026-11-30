@@ -39,6 +39,144 @@ func testHookOpen(t *testing.T, root home.Root) *HookQueue {
 	return q
 }
 
+// Maps native hook_queue/capture.rs::prune_hook_receipts and
+// hook_queue.rs::begin_retention onto two private SQLite databases.
+func TestHookRetentionSkipsBusyCoreAndQueueAndProtectsReplay(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store, service, clock := seedRequestService(t)
+	root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
+	queue := testHookOpen(t, root)
+	const cutoff = 10_000
+	const now = hookRetentionMs + cutoff
+	editResumeFixture(t, store, `WITH RECURSIVE ids(n) AS (
+		VALUES(0) UNION ALL SELECT n+1 FROM ids WHERE n<100
+	) INSERT INTO hook_capture_receipts(event_id,outcome,committed_ms)
+		SELECT printf('receipt-%03d',n),'not_applicable',? FROM ids`, cutoff)
+	editResumeFixture(t, store, `INSERT INTO hook_capture_receipts(event_id,outcome,committed_ms)
+		VALUES('recent','not_applicable',?)`, cutoff+1)
+	editResumeFixture(t, store, `INSERT INTO capture_batches
+		(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+		VALUES('open','receiver','test-binding','claude','session',1,'start',1)`)
+	if _, err := queue.db.ExecContext(ctx, `
+		INSERT INTO hook_writes(event_id,provisional_batch,kind,enqueued_ms,committed,payload)
+			VALUES('receipt-000','queued-batch','capture',1,1,'{}');
+		INSERT INTO provisional_batches VALUES
+			('open','open',1),('queued','queued-batch',1),('finished','missing-batch',?1),
+			('recent','recent',?1+1);
+		INSERT INTO invalid_hook_writes VALUES('expired',?1),('recent',?1+1)`, cutoff); err != nil {
+		t.Fatal(err)
+	}
+	receipts := func(want int) {
+		t.Helper()
+		var got int
+		if err := store.db.QueryRowContext(ctx, "SELECT count(*) FROM hook_capture_receipts").Scan(&got); err != nil || got != want {
+			t.Fatalf("Core receipt count = %d, %v; want %d", got, err, want)
+		}
+	}
+	cursor := func(wantAt int64, wantKey string) {
+		t.Helper()
+		var at int64
+		var key string
+		err := queue.db.QueryRowContext(ctx, "SELECT receipt_ms,receipt_id FROM hook_retention_scan WHERE id=1").Scan(&at, &key)
+		if err != nil || at != wantAt || key != wantKey {
+			t.Fatalf("queue receipt cursor = %d, %q, %v; want %d, %q", at, key, err, wantAt, wantKey)
+		}
+	}
+
+	coreBusy, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreBusyErr := store.pruneHookReceipts(ctx, now)
+	if err := coreBusy.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if !isBusy(coreBusyErr) {
+		t.Fatalf("busy Core result = %v", coreBusyErr)
+	}
+	receipts(102)
+	cursor(-1, "")
+
+	prepare := func(id core.RequestID) error {
+		clock.ms = now
+		in := paneRequest(id)
+		in.ExpiresAtMs = now + 1000
+		_, err := service.Prepare(ctx, in)
+		return err
+	}
+	queueBusy, err := queue.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queueBusyErr := prepare("busy-queue-request")
+	if err := queueBusy.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if queueBusyErr != nil {
+		t.Fatalf("busy queue failed committed request: %v", queueBusyErr)
+	}
+	receipts(102)
+	cursor(-1, "")
+
+	if _, err := queue.db.ExecContext(ctx, `CREATE TRIGGER refuse_hook_cursor BEFORE UPDATE ON hook_retention_scan
+		BEGIN SELECT RAISE(ABORT,'fixture refuses retention'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare("rollback-cleanup"); err != nil {
+		t.Fatalf("failed maintenance changed committed request result: %v", err)
+	}
+	receipts(102)
+	cursor(-1, "")
+	var quarantine int
+	if err := queue.db.QueryRowContext(ctx, "SELECT count(*) FROM invalid_hook_writes").Scan(&quarantine); err != nil || quarantine != 2 {
+		t.Fatalf("queue rollback changed quarantine: %d, %v", quarantine, err)
+	}
+	if _, err := queue.db.ExecContext(ctx, "DROP TRIGGER refuse_hook_cursor"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := prepare("first-pass"); err != nil {
+		t.Fatal(err)
+	}
+	receipts(3)
+	cursor(cutoff, "receipt-099")
+	if err := prepare("second-pass"); err != nil {
+		t.Fatal(err)
+	}
+	receipts(2)
+	cursor(-1, "")
+
+	var retained string
+	if err := store.db.QueryRowContext(ctx, `SELECT group_concat(event_id) FROM
+		(SELECT event_id FROM hook_capture_receipts ORDER BY event_id)`).Scan(&retained); err != nil || retained != "receipt-000,recent" {
+		t.Fatalf("retained receipts = %q, %v", retained, err)
+	}
+	if err := queue.db.QueryRowContext(ctx, `SELECT group_concat(turn_key) FROM
+		(SELECT turn_key FROM provisional_batches ORDER BY turn_key)`).Scan(&retained); err != nil || retained != "open,queued,recent" {
+		t.Fatalf("retained reservations = %q, %v", retained, err)
+	}
+	if err := queue.db.QueryRowContext(ctx, "SELECT event_id FROM invalid_hook_writes").Scan(&retained); err != nil || retained != "recent" {
+		t.Fatalf("retained quarantine = %q, %v", retained, err)
+	}
+	var published int
+	if err := store.db.QueryRowContext(ctx, `SELECT count(*) FROM request_attempts
+		WHERE request_id IN ('busy-queue-request','rollback-cleanup','first-pass','second-pass')`).Scan(&published); err != nil || published != 4 {
+		t.Fatalf("committed requests = %d, %v", published, err)
+	}
+	if err := queue.Acknowledge(ctx, "receipt-000"); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare("revisit-after-ack"); err != nil {
+		t.Fatal(err)
+	}
+	receipts(1)
+	if err := queue.db.QueryRowContext(ctx, `SELECT group_concat(turn_key) FROM
+		(SELECT turn_key FROM provisional_batches ORDER BY turn_key)`).Scan(&retained); err != nil || retained != "open,recent" {
+		t.Fatalf("retained reservations after acknowledgment = %q, %v", retained, err)
+	}
+}
+
 func TestHookQueueClaimAndReceiptRecovery(t *testing.T) {
 	parallelStorageFixture(t)
 	ctx := t.Context()

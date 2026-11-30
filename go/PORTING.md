@@ -70,10 +70,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     The writer drains up to 64 incremental-vacuum rows as best effort.
     `TestRoutineReclaimIsBoundedAndRequiresIncrementalMode` checks the page
     count and retained data against native `compaction.rs` invariants.
+  - Request preparation runs advisory hook retention after commit, using
+    native `hook_queue/capture.rs::prune_hook_receipts` and
+    `hook_queue.rs::begin_retention`: zero-wait Core then queue, with Core
+    committed first. `TestHookRetentionSkipsBusyCoreAndQueueAndProtectsReplay`
+    pins both busy exits, rollback, the 30-day boundary, cursor wrap, and
+    receipt and reservation protection until the queue acknowledgment.
   - Handoff. Ben approved physical retention and reclaim on Nov 30, 2026
-    (lead relay about 21:2x JST). Next, port post-commit hook receipt and
-    capture maintenance with native zero-wait Core-then-queue lock order.
-    Decision retention and admitted outgoing X housekeeping remain open.
+    (lead relay about 21:2x JST). Next, port capture conversation and
+    decision retention. Admitted outgoing X housekeeping remains open.
     Use only private guarded fixtures.
   - Native `storage/requests/service_tests/attention.rs::metadata_expiry_hides_show_and_ack_at_deadline_equality`
     and `final_state_distinguishes_expired_body_from_unavailable_body_at_retention_boundary`
@@ -102,7 +107,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   | `hook_queue_bootstrap.go:openHookSQLite` | `NoFollow` | `storage/hook_queue.rs::HookQueue::connect`: `READ_WRITE, NO_MUTEX, NOFOLLOW`. |
   | `hook_queue.go:HookQueueHasPending` | `NoFollow` | `storage/hook_queue.rs::HookQueue::has_pending`: `READ_ONLY, NO_MUTEX, NOFOLLOW`, at zero busy timeout. |
   | `hook_capture_prepare.go:OpenExistingCapture` | `NoCheckpointOnClose` | `storage/mod.rs::Storage::open_hook_with_wait`: `READ_WRITE`, then `NO_CKPT_ON_CLOSE`. Go uses it for bounded provider callbacks and queued diagnostic writes. |
-  | `hook_capture_prepare.go:OpenHookFlusher` | `NoFollow` | `storage/hook_queue/capture.rs::Storage::open_hook_flusher`: `READ_WRITE, NOFOLLOW`, with SQLite's default close policy. |
+  | `hook_capture_prepare.go:openHookFlusher` | `NoFollow` | `storage/hook_queue/capture.rs::Storage::open_hook_flusher`: `READ_WRITE, NOFOLLOW`, with SQLite's default close policy. |
   | `hook_capture_prepare.go:readCaptureSnapshot` | `none` | `storage/hook_queue/capture.rs::CaptureEvent::prepare` and `CaptureEvent::follow_up_context`: `READ_ONLY`, with stock VFS and close policy. |
   | `trial_open.go:trialCoreDSN` | `NoFollow, NoCheckpointOnClose` | Trial accepts an existing regular native Core database only and delays any checkpoint until backup admission. |
   | `trial_open.go:configureTrialQueueDSN` | `NoFollow, NoCheckpointOnClose` | Trial queue and hook flusher retain NOFOLLOW and suppress automatic close checkpointing before backup admission. |
