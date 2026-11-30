@@ -15,12 +15,14 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
 const extensionUsesFile = "TMT-USES.json"
 const extensionUsesLimit = 4 << 10
 
-type ExtensionUseStatus struct {
+type ExtensionUseFacts struct {
 	Feature   string  `json:"feature"`
 	Label     string  `json:"label"`
 	Extension string  `json:"extension"`
@@ -28,7 +30,11 @@ type ExtensionUseStatus struct {
 	Available bool    `json:"available"`
 	Installed *string `json:"installed"`
 	Reason    *string `json:"reason"`
-	Hint      string  `json:"hint"`
+}
+
+type ExtensionUseStatus struct {
+	ExtensionUseFacts
+	Hint string `json:"hint"`
 }
 
 type ExtensionUseUndeclared struct{ Message string }
@@ -249,21 +255,20 @@ func (v extensionVersion) compareMinimum(minimum extensionVersion) int {
 }
 
 func installedExtensionUse(prefix string, use declaredExtensionUse) ExtensionUseStatus {
-	status := ExtensionUseStatus{Feature: use.Feature, Label: use.Label, Extension: use.Extension, Requires: use.Requires}
+	status := ExtensionUseStatus{ExtensionUseFacts: ExtensionUseFacts{
+		Feature: use.Feature, Label: use.Label, Extension: use.Extension, Requires: use.Requires,
+	}}
 	var receipt installedExtensionReceipt
 	_, err := os.Lstat(filepath.Join(prefix, "bin", "tmt-"+use.Extension))
 	if !errors.Is(err, fs.ErrNotExist) {
 		receipt, err = inspectExtensionReceipt(prefix, use.Extension)
 	}
-	title := strings.ToUpper(use.Extension[:1]) + use.Extension[1:]
 	var reason string
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		reason = "missing"
-		status.Hint = fmt.Sprintf("%s needs the %s extension: tmt extension install %s --yes", use.Label, title, use.Extension)
 	case err != nil:
 		reason = "damaged"
-		status.Hint = fmt.Sprintf("%s needs the %s extension, which is installed but damaged: run tmt extension ls for its repair", use.Label, title)
 	default:
 		status.Installed = &receipt.versionText
 		if receipt.version.compareMinimum(use.minimum) >= 0 {
@@ -271,8 +276,41 @@ func installedExtensionUse(prefix string, use declaredExtensionUse) ExtensionUse
 			return status
 		}
 		reason = "tooOld"
-		status.Hint = fmt.Sprintf("%s needs %s %s or newer (installed %s): tmt extension upgrade %s --yes", use.Label, title, strings.TrimPrefix(use.Requires, ">="), receipt.versionText, use.Extension)
 	}
 	status.Reason = &reason
+	status.Hint = status.ListingHint("")
 	return status
+}
+
+// ListingHint follows native UseStatus::hint, including a non-default prefix.
+func (status ExtensionUseStatus) ListingHint(prefix string) string {
+	if status.Reason == nil {
+		return ""
+	}
+	name := status.Extension
+	title := strings.ToUpper(name[:1]) + name[1:]
+	label := status.Label
+	var suffix string
+	if prefix != "" {
+		suffix = " --prefix " + ExtensionCommandWord(prefix)
+	}
+	switch *status.Reason {
+	case "missing":
+		return fmt.Sprintf("%s needs the %s extension: tmt extension install %s --yes%s", label, title, name, suffix)
+	case "tooOld":
+		return fmt.Sprintf("%s needs %s %s or newer (installed %s): tmt extension upgrade %s --yes%s",
+			label, title, strings.TrimPrefix(status.Requires, ">="), *status.Installed, name, suffix)
+	default:
+		return fmt.Sprintf("%s needs the %s extension, which is installed but damaged: run tmt extension ls%s for its repair", label, title, suffix)
+	}
+}
+
+// ExtensionCommandWord is the native install guidance's shell-word format.
+func ExtensionCommandWord(value string) string {
+	if value != "" && !strings.ContainsFunc(value, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-:=@%+,", r))
+	}) {
+		return value
+	}
+	return core.CommandWord(value)
 }

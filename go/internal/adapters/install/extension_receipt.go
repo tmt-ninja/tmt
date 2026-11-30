@@ -27,8 +27,63 @@ const hostedReceiptPathLimit = 1024 + len("dist-hosted")
 
 type installedExtensionReceipt struct {
 	versionText string
+	channel     string
+	pinned      *string
 	version     extensionVersion
 	declaration extensionDeclaration
+}
+
+// ExtensionInstallation is the read-only local part of native setup.rs::Entry.
+type ExtensionInstallation struct {
+	Version, Channel, Pinned *string
+	Missing                  bool
+	Status, Detail           string
+	CLI                      *ExtensionCLICompatibility
+	Uses                     []ExtensionUseStatus
+}
+
+type ExtensionCLICompatibility struct {
+	Requires   string `json:"requires"`
+	Running    string `json:"running"`
+	Compatible bool   `json:"compatible"`
+}
+
+// ReadExtensionInstallation observes the native activation and command link
+// before verifying the receipt. A PATH command does not supply install proof.
+func ReadExtensionInstallation(prefix, product, running string) ExtensionInstallation {
+	if !officialExtension(product) {
+		return ExtensionInstallation{Status: "invalid", Detail: errExtensionReceipt.Error()}
+	}
+	command := filepath.Join(prefix, "bin", "tmt-"+product)
+	current := filepath.Join(prefix, "lib", "tmt-"+product, "current")
+	_, activeErr := os.Lstat(current)
+	_, commandErr := os.Lstat(command)
+	hasActivation := activeErr == nil
+	switch {
+	case errors.Is(commandErr, fs.ErrNotExist) && hasActivation:
+		return ExtensionInstallation{Status: "partiallyRemoved"}
+	case errors.Is(commandErr, fs.ErrNotExist) && errors.Is(activeErr, fs.ErrNotExist):
+		return ExtensionInstallation{Missing: true}
+	case !hasActivation:
+		return ExtensionInstallation{Status: "unmanaged", Detail: "no TMT installation behind it"}
+	case commandErr != nil:
+		return ExtensionInstallation{Status: "invalid", Detail: commandErr.Error()}
+	}
+	receipt, err := inspectExtensionReceipt(prefix, product)
+	if err != nil {
+		return ExtensionInstallation{Status: "invalid", Detail: err.Error()}
+	}
+	result := ExtensionInstallation{Version: &receipt.versionText, Channel: &receipt.channel, Pinned: receipt.pinned}
+	if requirement := receipt.declaration.RequiresCLI; requirement != "" {
+		minimum, _ := parseExtensionMinimum(requirement)
+		version, valid := parseExtensionVersion(running)
+		result.CLI = &ExtensionCLICompatibility{Requires: requirement, Running: running,
+			Compatible: valid && version.compareMinimum(minimum) >= 0}
+	}
+	for _, use := range receipt.declaration.Uses {
+		result.Uses = append(result.Uses, installedExtensionUse(prefix, use))
+	}
+	return result
 }
 
 func inspectExtensionReceipt(prefix, product string) (installedExtensionReceipt, error) {
@@ -45,6 +100,10 @@ func inspectExtensionReceipt(prefix, product string) (installedExtensionReceipt,
 		}
 	}
 	canonical, err := filepath.EvalSymlinks(prefix)
+	if err != nil {
+		return result, err
+	}
+	canonical, err = filepath.Abs(canonical)
 	if err != nil {
 		return result, err
 	}
@@ -101,11 +160,13 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 		channel == "alpha" && len(version.pre) > 0 && version.pre[0] == "alpha") {
 		return result, errExtensionReceipt
 	}
+	var pinned *string
 	if string(receipt.PinnedVersion) != "null" {
 		var pin string
 		if json.Unmarshal(receipt.PinnedVersion, &pin) != nil || pin != receipt.Version {
 			return result, errExtensionReceipt
 		}
+		pinned = &pin
 	}
 	var required string
 	if receipt.RequiredCLI != nil && (json.Unmarshal(receipt.RequiredCLI, &required) != nil || required == "") {
@@ -133,7 +194,7 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 	if declaration.RequiresCLI != required {
 		return result, errExtensionReceipt
 	}
-	return installedExtensionReceipt{versionText: receipt.Version, version: version, declaration: declaration}, nil
+	return installedExtensionReceipt{versionText: receipt.Version, channel: channel, pinned: pinned, version: version, declaration: declaration}, nil
 }
 
 func validExtensionSource(raw jsontext.Value) bool {

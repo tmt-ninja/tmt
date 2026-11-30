@@ -1758,8 +1758,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. Upgrade CLI is delegated to go-4. Preserve its approved bare/value parsing separately from launch channel flags.
 - [ ] `CLI-39` Compose `uninstall` with go-4.
   Handoff. Uninstall CLI is delegated to go-4 and has scoped removal consent. Verify remaining native modes in the owner’s section.
-- [ ] `CLI-40` Implement official extension receipt inventory and release checking for `extension ls --prefix` and `--check`.
-  Handoff. Basic extension inventory is wired. Add retained receipt and release-check projections behind the existing flags. Coordinate release access with go-4.
+- [ ] `CLI-40` Official extension receipt inventory and release checking.
+  Local `extension ls` and `--prefix` reuse the verified receipt reader.
+  Native `extension_install_command/setup.rs::inventory` and `list_upgrade.rs::listing`
+  map to `TestExtensionListingUsesPrivatePrefixReceipts`. Paired Go and Rust
+  output covers a verified pinned release, partial removal, unmanaged and
+  missing commands, declared uses, guidance, and canonical PATH shadowing.
+  The fixture pins unchanged receipt bytes, no command execution and no
+  Core provisioning. Handoff. Port the damage-specific `RepairRequired`
+  eligibility and precise diagnostics, then `--check` with a private
+  fixture publisher and no network fetch in tests.
 - [ ] `CLI-41` Compose consented `extension install`, `upgrade`, `rm` and hook management.
   Handoff. Extension inventory and command execution are wired. Port consented install, refresh, removal and hooks through the owned extension adapter.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.

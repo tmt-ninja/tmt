@@ -2,19 +2,25 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -418,4 +424,149 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 			t.Fatalf("withdrawing approval ran a driver: %v", err)
 		}
 	})
+}
+
+func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := filepath.Join(world, "extension prefix")
+	coreRoot := filepath.Join(world, "core")
+	claudeHome := filepath.Join(world, "fake-claude")
+	bin, alias, foreign := filepath.Join(prefix, "bin"), filepath.Join(world, "alias"), filepath.Join(world, "foreign")
+	const id = "bc28fd01-3800-4b38-aca7-feba6407cfec"
+	opsRoot := filepath.Join(prefix, "lib", "tmt-ops")
+	opsRelease := filepath.Join(opsRoot, "releases", id)
+	remoteRoot := filepath.Join(prefix, "lib", "tmt-remote")
+	for _, path := range []string{bin, alias, foreign, opsRelease, remoteRoot, claudeHome} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path string, body []byte, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, body, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(destination, name string) {
+		t.Helper()
+		if err := os.Symlink(destination, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker := filepath.Join(world, "executed")
+	script := []byte("#!/bin/sh\n: > " + core.CommandWord(marker) + "\n")
+	hashes := map[string]string{}
+	for _, name := range []string{"LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt", "tmt-ops", "TMT-USES.json"} {
+		body, mode := []byte("private inventory fixture"), os.FileMode(0600)
+		switch name {
+		case "tmt-ops":
+			body, mode = script, 0700
+		case "TMT-USES.json":
+			body = []byte("{\"version\":1,\"uses\":[{\"feature\":\"attention\",\"label\":\"Board\",\"extension\":\"digest\",\"requires\":\">=0.0.1\"}]}")
+		}
+		write(filepath.Join(opsRelease, name), body, mode)
+		hashes[name] = fmt.Sprintf("%x", sha256.Sum256(body))
+	}
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	const version = "1.2.3-alpha.4"
+	receipt, err := json.Marshal(map[string]any{
+		"schema_version": 1, "release_id": id, "prefix": prefix, "version": version, "channel": "alpha", "pinned_version": version,
+		"archive": "tmt-ops-" + target + ".tar.gz", "archive_sha256": strings.Repeat("0", 64), "target": target,
+		"source": "local-archive", "file_sha256": hashes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiptPath := filepath.Join(opsRelease, "receipt.json")
+	write(receiptPath, receipt, 0600)
+	link(filepath.Join("releases", id), filepath.Join(opsRoot, "current"))
+	link("../lib/tmt-ops/current/tmt-ops", filepath.Join(bin, "tmt-ops"))
+	link(filepath.Join(bin, "tmt-ops"), filepath.Join(alias, "tmt-ops"))
+	link(filepath.Join("releases", id), filepath.Join(remoteRoot, "current"))
+	write(filepath.Join(foreign, "tmt-ops"), script, 0700)
+	write(filepath.Join(bin, "tmt-colab"), script, 0700)
+	search := strings.Join([]string{bin, alias, foreign, foreign}, string(os.PathListSeparator))
+	t.Setenv("HOME", world)
+	t.Setenv(flavor.EnvHome, coreRoot)
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeHome)
+	t.Setenv("PATH", search)
+	runGo := func(args []string) []byte {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if status := (application{}).run(t.Context(), args, &out, &stderr); status != 0 || stderr.Len() != 0 {
+			t.Fatalf("Go extension ls exit %d stdout=%q stderr=%q", status, &out, &stderr)
+		}
+		return out.Bytes()
+	}
+	args := []string{"extension", "ls", "--prefix", prefix}
+	goJSON := runGo(append(slices.Clone(args), "--json"))
+	var report extensionListReport
+	if err := json.Unmarshal(goJSON, &report); err != nil || len(report.Extensions) != 4 {
+		t.Fatalf("listing = %s (%v)", goJSON, err)
+	}
+	ops, remote, colab, digest := report.Extensions[0], report.Extensions[1], report.Extensions[2], report.Extensions[3]
+	if !ops.Installed || ops.Missing || ops.Version == nil || *ops.Version != version || ops.Channel == nil || *ops.Channel != "alpha" ||
+		ops.Pinned == nil || *ops.Pinned != version || !slices.Equal(ops.ShadowedBy, []string{filepath.Join(foreign, "tmt-ops")}) ||
+		len(ops.Uses) != 1 || ops.Uses[0].Available {
+		t.Fatalf("managed row = %+v", ops)
+	}
+	if remote.Status != "partiallyRemoved" || remote.Missing || colab.Status != "unmanaged" || colab.Missing ||
+		!digest.Missing || digest.Installed {
+		t.Fatalf("unexpected prefix inventory: %s", goJSON)
+	}
+	goHuman := runGo(args)
+	if !bytes.Contains(goHuman, []byte(version+" (pinned "+version+")")) ||
+		!bytes.Contains(goHuman, []byte("Board needs the Digest extension")) {
+		t.Fatalf("missing human receipt detail: %s", goHuman)
+	}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		env := append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+coreRoot, "TMT_GO_HOME="+coreRoot,
+			"XDG_CONFIG_HOME="+filepath.Join(world, "xdg"), "CLAUDE_CONFIG_DIR="+claudeHome, "PATH="+search)
+		runNative := func(args []string) []byte {
+			t.Helper()
+			got, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: native, Args: args, Env: env, Dir: world,
+				Timeout: 8 * time.Second, MaxOut: 32 << 10})
+			if err != nil || got.ExitCode != 0 || len(got.Stderr) != 0 {
+				t.Fatalf("native extension ls exit %d stdout=%q stderr=%q (%v)", got.ExitCode, got.Stdout, got.Stderr, err)
+			}
+			return got.Stdout
+		}
+		var got, want any
+		wantJSON := runNative(append(slices.Clone(args), "--json"))
+		if err := json.Unmarshal(goJSON, &got); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(wantJSON, &want); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("Go JSON: %s\nnative JSON: %s (%v)", goJSON, wantJSON, err)
+		}
+		if wantHuman := runNative(args); !bytes.Equal(goHuman, wantHuman) {
+			t.Fatalf("Go listing:\n%s\nnative listing:\n%s", goHuman, wantHuman)
+		}
+	}
+	write(filepath.Join(foreign, "claude"), script, 0700)
+	if err := json.Unmarshal(runGo(append(slices.Clone(args), "--json")), &report); err != nil ||
+		!slices.ContainsFunc(report.Guidance.Actions, func(action extensionAction) bool {
+			return action.ID == "run-agent" && slices.Equal(action.Args, []string{flavor.Binary, "run", "claude"})
+		}) {
+		t.Fatal("the fake executable did not supply native run guidance")
+	}
+	link("../lib/tmt-remote/current/tmt-remote", filepath.Join(bin, "tmt-remote"))
+	if err := json.Unmarshal(runGo(append(slices.Clone(args), "--json")), &report); err != nil ||
+		report.Extensions[1].Installed || report.Extensions[1].Status != "invalid" {
+		t.Fatal("a dangling managed activation acquired installed status")
+	}
+	if got, err := os.ReadFile(receiptPath); err != nil || !bytes.Equal(got, receipt) {
+		t.Fatalf("listing changed receipt: %v", err)
+	}
+	for _, path := range []string{marker, coreRoot} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("listing unexpectedly created %q: %v", path, err)
+		}
+	}
 }

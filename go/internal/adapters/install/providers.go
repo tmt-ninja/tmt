@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
@@ -49,6 +51,21 @@ func InstallProviderGuidance(ctx context.Context, root home.Root, name string, f
 		report.PickerHint = claudePickerHint(ctx, cwd, findProviderCommand(cwd, path, "claude"))
 	}
 	return report, err
+}
+
+// DetectedGuidanceAgent follows the native Registry::detect Present branch.
+func DetectedGuidanceAgent(searchPath string) string {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	path := strings.Split(searchPath, string(os.PathListSeparator))
+	for _, driver := range drivers.NativeExecutables() {
+		if invoke.IsExecutable(findProviderCommand(cwd, path, driver)) {
+			return driver
+		}
+	}
+	return ""
 }
 
 func setupSettingsName(driver string) string {
