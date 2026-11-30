@@ -1,0 +1,282 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/providerblock"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// GO1-15: native run.rs resume --driver in the identity's own pane. Worker
+// runs Claude, then Codex (which retains the Claude record), then
+// resume --driver claude restores the Claude record: both runtimes launch
+// the Claude session with the handoff text as its initial message, make
+// Claude the preferred driver and keep the Codex record.
+func TestResumeDriverSwitchMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	claudeFake, codexFake := filepath.Join(bin, "claude"), filepath.Join(bin, "codex")
+	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
+	buildPrivateFixture(t, ctx, codexFake, "../../test/fixtures/fakeprovider")
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	type runtimeCase struct{ name, executable, rootKey string }
+	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
+	}
+	results := map[string]map[bool]string{}
+	for _, rt := range runtimes {
+		results[rt.name] = map[bool]string{}
+		for _, alive := range []bool{false, true} {
+			results[rt.name][alive] = resumeSwitchOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake, codexFake, alive)
+			t.Logf("%s alive=%t: %s", rt.name, alive, results[rt.name][alive])
+		}
+	}
+	const presetWarning = "warning: <tmt>: no launch preset is associated with this session; using its registered driver command "
+	if got := results["go"][false]; got != "status=0 "+presetWarning+"resumed=claude handoff=true preferred=claude retained=codex" {
+		t.Fatalf("Go resume --driver claude = %s", got)
+	}
+	// move_session.rs:131-140: a same-pane switch refuses while the recorded
+	// runtime is alive (check_process), whichever session it recorded.
+	if got := results["go"][true]; !strings.HasPrefix(got, "status=5 "+presetWarning) ||
+		!strings.Contains(got, "The recorded agent is still attached to pane") || !strings.Contains(got, "resume --move -- Worker") ||
+		!strings.HasSuffix(got, " resumed=none handoff=false preferred=codex retained=claude") {
+		t.Fatalf("Go resume --driver over a live runtime = %s", got)
+	}
+	if native, ok := results["native"]; ok {
+		for _, alive := range []bool{false, true} {
+			if native[alive] != results["go"][alive] {
+				t.Fatalf("resume --driver alive=%t\nGo:     %s\nnative: %s", alive, results["go"][alive], native[alive])
+			}
+		}
+	}
+}
+
+// alive points the binding's recorded runtime at the pane's own live shell
+// before the switch, so the old agent looks still attached.
+func resumeSwitchOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, claudeFake, codexFake string, alive bool) string {
+	t.Helper()
+	server := tmuxtest.Start(t)
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	claudeDir, codexDir := filepath.Join(world, "claude-fixture"), filepath.Join(world, "codex-fixture")
+	codexHome := filepath.Join(world, "codex-home")
+	for _, dir := range []string{claudeDir, codexDir, codexHome} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	installPrivateCodexStop(t, codexHome, executable)
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
+		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
+		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+claudeDir,
+		"CODEX_HOME="+codexHome, "TMT_GO_CODEX_HOOK_FIXTURE="+codexDir)
+	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := filepath.Join(world, "step")
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "resume-switch", Dir: world,
+		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `
+PATH="$5"; export PATH
+# Every provider lookup must find a fake, never a real CLI.
+[ "$(command -v claude)" = "$2" ] && [ "$(command -v codex)" = "$3" ] || { printf '97\n' > "$4.final"; exit 97; }
+/bin/stty -echo || exit
+steps="$4"
+# Inside a function $1.. are its own arguments; the step prefix is a variable.
+gate() { until [ -e "$steps.go-$1" ]; do /bin/sleep 0.02; done; }
+"$1" run --save Worker "$2"; printf '%s\n' "$?" > "$4.claude.tmp" && /bin/mv "$4.claude.tmp" "$4.claude"
+gate codex
+"$1" run Worker "$3"; printf '%s\n' "$?" > "$4.codex.tmp" && /bin/mv "$4.codex.tmp" "$4.codex"
+gate switch
+"$1" resume --driver claude -- Worker 2> "$4.err"; printf '%s\n' "$?" > "$4.final.tmp" && /bin/mv "$4.final.tmp" "$4.final"
+printf '0\n' > "$4.settled.tmp" && /bin/mv "$4.settled.tmp" "$4.settled"
+IFS= read -r keep
+`, "fixture", executable, claudeFake, codexFake, steps, panePath},
+			Env: clitest.RequireEnvironment(t, env)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
+			ps := exec.Command("/bin/ps", "-ax", "-o", "pid,ppid,stat,args")
+			ps.Env = clitest.RequireEnvironment(t, env)
+			out, _ := clitest.Output(ps)
+			for line := range strings.Lines(string(out)) {
+				if strings.Contains(line, world) || strings.Contains(line, bin) {
+					t.Log(strings.TrimSpace(line))
+				}
+			}
+		}
+	})
+	t.Cleanup(func() { waitPrivateLaunchSettled(t, steps+".settled", root) })
+	poll := func(what string, ready func() bool) {
+		t.Helper()
+		for !ready() {
+			select {
+			case <-ctx.Done():
+				stderr, _ := os.ReadFile(steps + ".err")
+				t.Fatalf("%s: %s: %v; resume stderr %q", filepath.Base(executable), what, ctx.Err(), stderr)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	exists := func(path string) func() bool {
+		return func() bool { _, err := os.Stat(path); return err == nil }
+	}
+	send := func(text string) {
+		server.Run("send-keys", "-t", pane.PaneID, "-l", text)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	}
+	release := func(name string) {
+		if err := os.WriteFile(steps+".go-"+name, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remembered := func(driver string) func() bool {
+		return func() bool { return rememberedDriverSession(t, ctx, root, driver) }
+	}
+	// Claude first: admitted, started, exited, its session remembered.
+	poll("claude ready", exists(filepath.Join(claudeDir, "ready")))
+	poll("claude admitted", func() bool { return claudeWorkerRunning(t, ctx, root) })
+	send("startup")
+	poll("claude startup", exists(filepath.Join(claudeDir, "startup")))
+	send("exit")
+	poll("claude run exit", exists(steps+".claude"))
+	poll("claude remembered", remembered("claude"))
+	// Codex next, which retains the Claude record.
+	release("codex")
+	poll("codex ready", exists(filepath.Join(codexDir, "provider-ready")))
+	poll("codex admitted", func() bool { return resumedWorkerRunning(t, ctx, root) })
+	send("start")
+	poll("codex start", exists(filepath.Join(codexDir, "start")))
+	send("quit")
+	poll("codex run exit", exists(steps+".codex"))
+	poll("codex remembered", remembered("codex"))
+	for _, name := range []string{"ready", "argv", "startup"} {
+		if err := os.Remove(filepath.Join(claudeDir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if alive {
+		db, err := sql.Open("sqlite", "file:"+root.Database+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE bindings SET runtime_pid = pane_pid, runtime_start_identity = pane_incarnation`); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+	}
+	// The switch back to Claude.
+	release("switch")
+	poll("switch ready or exit", func() bool {
+		return exists(filepath.Join(claudeDir, "ready"))() || exists(steps+".final")()
+	})
+	argv, _ := os.ReadFile(filepath.Join(claudeDir, "argv"))
+	if exists(filepath.Join(claudeDir, "ready"))() {
+		send("exit")
+	}
+	poll("resume exit", exists(steps+".final"))
+	status, _ := os.ReadFile(steps + ".final")
+	args := strings.Split(string(argv), "\x00")
+	resumed := "none"
+	for i, arg := range args {
+		if arg == "--resume" && i+1 < len(args) && args[i+1] == "55555555-5555-4555-8555-555555555555" {
+			resumed = "claude"
+		}
+	}
+	handoff := len(args) >= 2 && args[len(args)-2] == "--" && strings.HasPrefix(args[len(args)-1], "Continue identity Worker (UUID ")
+	preferred, retained := resumeDriverRows(t, ctx, root)
+	var refusal string
+	{
+		stderr, _ := os.ReadFile(steps + ".err")
+		for line := range strings.Lines(string(stderr)) {
+			if !strings.Contains(line, "pane borders are off") {
+				refusal += line
+			}
+		}
+		refusal = strings.ReplaceAll(strings.TrimSpace(refusal), filepath.Base(executable)+" ", "<tmt> ")
+		refusal = strings.ReplaceAll(refusal, filepath.Base(executable)+":", "<tmt>:")
+		refusal = strings.ReplaceAll(refusal, "\n", " ")
+		if refusal != "" {
+			refusal += " "
+		}
+	}
+	return "status=" + strings.TrimSpace(string(status)) + " " + refusal + "resumed=" + resumed + " handoff=" + map[bool]string{true: "true", false: "false"}[handoff] +
+		" preferred=" + preferred + " retained=" + retained
+}
+
+// rememberedDriverSession reports a remembered session for driver, the
+// current record or a retained one.
+func rememberedDriverSession(t *testing.T, ctx context.Context, root home.Root, driver string) bool {
+	t.Helper()
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM identity_session_preferences WHERE remembered_harness = ?1 AND provider_session_id IS NOT NULL) +
+		(SELECT COUNT(*) FROM identity_resume_records WHERE harness = ?1)`, driver).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count > 0
+}
+
+// resumeDriverRows reads the preferred driver and the retained records.
+func resumeDriverRows(t *testing.T, ctx context.Context, root home.Root) (string, string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", piSnapshotDSN(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var preferred sql.NullString
+	if err := db.QueryRowContext(ctx, "SELECT preferred_harness FROM identity_session_preferences").Scan(&preferred); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.QueryContext(ctx, "SELECT harness FROM identity_resume_records ORDER BY harness")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var retained []string
+	for rows.Next() {
+		var harness string
+		if err := rows.Scan(&harness); err != nil {
+			t.Fatal(err)
+		}
+		retained = append(retained, harness)
+	}
+	return preferred.String, strings.Join(retained, ",")
+}

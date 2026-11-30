@@ -300,16 +300,36 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     be read. Native open_requests is Go's existing `RequestService.Inbox`
     (storage request_inbox.go: limit + 1, oldest first, `More`, never
     acknowledging), so no new port was needed.
-  - Handoff (go-2, parked 12-01 09:00 JST), in order: (3) CLI wiring of `resume --driver`
-    in the identity's own pane with its old process gone (move_session.rs
-    131-140): selection (native `launched` on a copy, storage
-    ReadResumeDriver), select_command on that record with
-    `switchStaleSuggestion`, the channel refusal for a handoff that still
-    selects a channel (run.rs:407-413), the handoff text through
-    `initialHandoffMessage`, then `ActivateResumeDriver` after the bind
-    (run.rs:589). (4) CLI-01 keeps the host effects: another pane
-    (move_binding), `--new`, and `request_handoff` (30 s handoff request to
-    the running agent).
+  - Same-pane `resume --driver D` (cli/resume_switch.go, native run.rs):
+    HarnessId syntax, storage ReadResumeDriver (selection), the stale switch
+    remedy, the no-preset warning (run.rs:318), the channel refusal
+    (run.rs:413), check_process on the recorded runtime whichever session it
+    holds (move_session.rs:131-140; `preflightResume` is native
+    check_process exactly, called unconditionally here), the handoff context
+    as D's initial message, the bind, then ActivateResumeDriver
+    (run.rs:589); every refusal goes through native launch_failure (the
+    NotLaunched or OldEnded sentence, its own remedy or "Inspect the old and
+    caller panes before retrying"). `TestResumeDriverSwitchMatchesNative`
+    pairs Claude, then Codex, then `resume --driver claude` (the Claude
+    session with the handoff, preferred claude, codex retained, the same
+    stderr) and the same switch over a live recorded runtime (RUNTIME_CONFLICT
+    5 with the --move remedy, nothing changed).
+  - Handoff (go-2, parked 12-01 09:00 JST), open GO1-15 steps in order:
+    (1) `resume --driver D` when D has no remembered record: native
+    select_command (resume.rs:261-271) relaunches D fresh through
+    registry.relaunch with the handoff; Go refuses it for now
+    (resume_switch.go). (2) The channel preflight variant: native run.rs:407
+    gives a flagless Required preflight failure the channel_retry
+    suggestion; Go refuses any required channel on a switch with
+    switchChannelRefusal before the preflight. (3) Ordinary `tmt resume`
+    without a replay preset lacks native's "no launch preset is associated
+    with this session" warning (run.rs:318); only the switch path prints it.
+    (4) Failures after `app.launch` starts are not wrapped by launch_failure.
+    (5) CLI-01 host effects: another pane (move_binding with a marked-pane
+    refusal and request_handoff's 30 s notes request), `--move`, `--new`.
+    (6) Lead's queued check: `tmt inbox --limit 0` refuses in Go's parser
+    (parse.go optionalDecimal 1..200, so unset and 0 already differ); pair
+    it with native to confirm the text.
   - Handoff. Driver selection, retry and exit fences are in. Compose tmux move, new and explicit driver launch through the exact selection and verified stop. CLI-01 owns those host effects.
   - Native `binding/session.rs::switching_drivers_retains_each_exact_session_and_its_channel`
     and `run_command/switch_driver.rs::activate` map to

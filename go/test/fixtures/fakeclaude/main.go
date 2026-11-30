@@ -37,6 +37,11 @@ func run() error {
 	if launch == "" {
 		return errors.New("missing exact Digest launch argument")
 	}
+	// The launch argv, NUL-separated, so a test can read the resumed session
+	// and any initial handoff message.
+	if err := report(fixture, "argv", []byte(strings.Join(os.Args[1:], "\x00"))); err != nil {
+		return err
+	}
 	if err := report(fixture, "ready", nil); err != nil {
 		return err
 	}

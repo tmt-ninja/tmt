@@ -53,7 +53,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		}
 	}
 	for _, option := range []string{"move", "new", "driver", "save"} {
-		if inv.has(option) && !(builtin && option == "new") {
+		if inv.has(option) && !(builtin && option == "new") && !(option == "driver" && !builtin && !inv.has("move") && !inv.has("new")) {
 			// NOT PORTED (CLI-01): Explicit resume mutations outside exact resume.
 			return fail(bindingUnavailable("resume --" + option))
 		}
@@ -96,6 +96,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	}
 	defer app.finishObservedRun(ctx, root, member == nil, closeStore, stderr, "could not close remembered session state")
 	bindings.store = store
+	if inv.has("driver") {
+		return app.runResumeSwitch(ctx, root, inv, bindings, store, selection, claim, closeStore, stdout, stderr)
+	}
 	if builtin && inv.has("new") {
 		return app.runFreshPTYResume(ctx, root, inv, bindings, selection, *member, closeStore, stdout, stderr)
 	}
