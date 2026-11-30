@@ -1,22 +1,21 @@
 package api
 
 import (
-	"os"
-
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 const consumptionLimits = "consumption.limits"
 
 func consumptionLimitsDocument(root home.Root, now uint64) (any, *Fault) {
-	userHome, err := os.UserHomeDir()
+	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		return nil, unavailable()
 	}
 	var configDir *string
-	if path, present := os.LookupEnv("CLAUDE_CONFIG_DIR"); present {
+	if path, present := invoke.LookupEnv("CLAUDE_CONFIG_DIR"); present {
 		configDir = &path
 	}
 	type row struct {

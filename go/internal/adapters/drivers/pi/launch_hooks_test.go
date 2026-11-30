@@ -28,7 +28,7 @@ func TestManagedPiLaunchUsesPrivateBridgeAndNativeStartupEvidence(t *testing.T) 
 	}
 	launcher := filepath.Join(world, "tmt")
 	version := versionProbe(func(spec ports.ProcessSpec) (ports.Bounded, error) {
-		if !slices.Equal(spec.Args, []string{"--version"}) || spec.MaxOut != 1024 || spec.Timeout != 3*time.Second {
+		if !slices.Equal(spec.Env, []string{"HOME=" + world}) || !slices.Equal(spec.Args, []string{"--version"}) || spec.MaxOut != 1024 || spec.Timeout != 3*time.Second {
 			t.Fatalf("probe = %+v", spec)
 		}
 		return ports.Bounded{Stdout: []byte("pi v1.5.2\n")}, nil
@@ -53,7 +53,7 @@ func TestManagedPiLaunchUsesPrivateBridgeAndNativeStartupEvidence(t *testing.T) 
 		{"unknown", []string{"--unexpected"}, false, "tmt-pi-extension.mjs", "ordinary"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			command := ports.ProcessSpec{Path: filepath.Join(world, "pi"), Args: tc.args}
+			command := ports.ProcessSpec{Path: filepath.Join(world, "pi"), Args: tc.args, Env: []string{"HOME=" + world}}
 			startup := StartsAtPrompt(command)
 			if startup != tc.ready {
 				t.Fatalf("startup input = %t", startup)

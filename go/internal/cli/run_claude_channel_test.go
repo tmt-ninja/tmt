@@ -41,7 +41,7 @@ func TestClaudeChannelPreflightPreservesCommandAndKeepsUntestedAdvisory(t *testi
 				t.Fatal(err)
 			}
 			command := ports.ProcessSpec{
-				Path: executable, Dir: bin, Args: []string{"--model", "sonnet"}, Env: []string{"FIXTURE=1"},
+				Path: executable, Dir: bin, Args: []string{"--model", "sonnet"}, Env: []string{"HOME=" + t.TempDir(), "FIXTURE=1"},
 			}
 			got, note, failure := preflightClaudeLaunch(t.Context(), root, command)
 			if tc.code != "" {

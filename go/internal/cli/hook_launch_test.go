@@ -98,7 +98,7 @@ func TestPrepareHookLaunchScopesHooksAndRecordsIntentBeforeSpawn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{accept: tc.accept}}
 			c := hookLaunchCoordinator{store: store, now: func() time.Time { return now }}
-			input := ports.ProcessSpec{Path: "/bin/sh", Args: tc.args, Env: []string{hookLaunchEnv + "=old", "TMT_EXECUTABLE=/old/tmt", "CLAUDE_CONFIG_DIR=" + root.Dir}}
+			input := ports.ProcessSpec{Path: "/bin/sh", Args: tc.args, Env: []string{hookLaunchEnv + "=old", "TMT_EXECUTABLE=/old/tmt", "HOME=" + t.TempDir(), "CLAUDE_CONFIG_DIR=" + root.Dir}}
 			if tc.provider == "pi" {
 				input.Path = filepath.Join(t.TempDir(), "pi")
 				if err := os.WriteFile(input.Path, []byte("#!/bin/sh\nprintf 'pi 1.5.2\\n'\n"), 0700); err != nil {

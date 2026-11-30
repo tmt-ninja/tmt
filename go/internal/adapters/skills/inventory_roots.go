@@ -12,13 +12,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const inventoryIndexLimit = 1024 * 1024
 
 func inventoryRoots(global string, driver *string, directory string) ([]inventoryRoot, string, error) {
-	home, err := os.UserHomeDir()
+	home, err := invoke.UserHomeDir()
 	if err != nil {
 		return nil, "", err
 	}
@@ -55,7 +56,7 @@ func inventoryRoots(global string, driver *string, directory string) ([]inventor
 }
 
 func inventoryProviderHome(cwd, home, env, fallback string) string {
-	value := os.Getenv(env)
+	value := invoke.Getenv(env)
 	if value == "" {
 		return filepath.Join(home, fallback)
 	}

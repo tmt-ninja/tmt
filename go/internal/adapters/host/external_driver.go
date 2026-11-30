@@ -166,7 +166,7 @@ func externalDriverFor(ctx context.Context, root home.Root, runner ports.Process
 }
 
 func (a ExternalApprovals) driverFor(ctx context.Context, runner ports.Process, name string) (*externalDriver, string, error) {
-	if _, marked := os.LookupEnv(driverprotocol.CallEnv); marked {
+	if _, marked := invoke.LookupEnv(driverprotocol.CallEnv); marked {
 		return nil, "", ErrDriverCallRefused
 	}
 	if a.unreadable {

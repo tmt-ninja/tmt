@@ -8,6 +8,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -76,11 +77,11 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 }
 
 func adapterRoot() (home.Root, *output.Failure) {
-	userHome, err := os.UserHomeDir()
+	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		return home.Root{}, &output.Failure{Code: "HOME_UNKNOWN", Message: err.Error(), Status: 1}
 	}
-	root, err := home.Resolve(os.LookupEnv, userHome)
+	root, err := home.Resolve(invoke.LookupEnv, userHome)
 	if err != nil {
 		return home.Root{}, &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
 	}

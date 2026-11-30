@@ -54,6 +54,7 @@ func TestProviderBuildPolicy(t *testing.T) {
 	}
 	root := home.Root{Dir: "/tmp/short"}
 	const executable = "/fixtures/provider"
+	command := ports.ProcessSpec{Path: executable, Env: []string{"HOME=" + t.TempDir()}}
 	version := "2.1.286 (Claude Code)"
 	runner := testRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 		if _, ok := ctx.Deadline(); !ok || spec.Path != executable ||
@@ -62,15 +63,15 @@ func TestProviderBuildPolicy(t *testing.T) {
 		}
 		return ports.Bounded{Stdout: []byte(version + "\n")}, nil
 	})
-	if note, err := PreflightClaude(t.Context(), runner, root, executable); err != nil || !strings.Contains(note, "2.1.286") {
+	if note, err := PreflightClaude(t.Context(), runner, root, command); err != nil || !strings.Contains(note, "2.1.286") {
 		t.Fatalf("Claude preflight = %q, %v", note, err)
 	}
 	version = "codex-cli 0.159.4"
-	if err := PreflightCodex(t.Context(), runner, root, executable); !errors.Is(err, ErrProviderUnqualified) {
+	if err := PreflightCodex(t.Context(), runner, root, command); !errors.Is(err, ErrProviderUnqualified) {
 		t.Fatalf("Codex preflight = %v", err)
 	}
 	version = "codex-cli 0.160.0"
-	if err := PreflightCodex(t.Context(), runner, root, executable); err != nil {
+	if err := PreflightCodex(t.Context(), runner, root, command); err != nil {
 		t.Fatal(err)
 	}
 }

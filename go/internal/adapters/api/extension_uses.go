@@ -5,11 +5,11 @@ package api
 import (
 	"encoding/json/jsontext"
 	"errors"
-	"os"
 	"os/user"
 	"path/filepath"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 const extensionUses = "extensions.uses"
@@ -22,7 +22,7 @@ func respondExtensionUses(raw jsontext.Value) (any, *Fault) {
 	if !decodeObject(raw, &input) || !install.ValidExtensionUse(input.Extension, input.Feature) {
 		return nil, invalid()
 	}
-	home, present := os.LookupEnv("HOME")
+	home, present := invoke.LookupEnv("HOME")
 	if !present {
 		account, err := user.Current()
 		if err != nil || account.HomeDir == "" {

@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -111,11 +112,11 @@ func (app application) startHookFlusher(ctx context.Context, root home.Root, que
 	if !filepath.IsAbs(executable) || ctx.Err() != nil {
 		return
 	}
-	userHome, err := os.UserHomeDir()
+	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		return
 	}
-	configured, err := home.Resolve(os.LookupEnv, userHome)
+	configured, err := home.Resolve(invoke.LookupEnv, userHome)
 	if err != nil || configured != root {
 		return
 	}

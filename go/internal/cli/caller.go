@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -36,7 +37,7 @@ func newTmuxClient() (tmux.Client, error) {
 
 func systemCaller(client func() (tmux.Client, error)) callerSelector {
 	return callerSelector{
-		lookup: os.LookupEnv,
+		lookup: invoke.LookupEnv,
 		discover: func(ctx context.Context, socket string, serverPID uint64, pane string, processID int) (tmux.PaneSnapshot, error) {
 			tmuxClient, err := client()
 			if err != nil {

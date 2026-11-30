@@ -14,6 +14,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestResolveAndDiscoverUsePATHOrder(t *testing.T) {
@@ -107,17 +109,16 @@ exit 23
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), core, "-test.run", "^TestCompanionSubprocess$")
-	cmd.Env = []string{
-		"HOME=" + userHome, home.EnvHome + "=" + goHome,
-		"PATH=" + bin, "TMT_GO_EXTCMD_TEST=dispatch", "TMT_EXECUTABLE=/inherited/native/tmt",
-	}
-	if !flavor.NativeCompatible {
-		cmd.Env = append(cmd.Env, "TMT_HOME="+native)
+	inactiveGo := filepath.Join(userHome, "unused-go")
+	cmd.Env = append(tmuxtest.GuardEnv(), "TMPDIR="+os.TempDir(), "HOME="+userHome, home.EnvHome+"="+goHome,
+		"PATH="+bin, "TMT_GO_EXTCMD_TEST=dispatch", "TMT_EXECUTABLE=/inherited/native/tmt")
+	if flavor.NativeCompatible {
+		cmd.Env = append(cmd.Env, "TMT_GO_HOME="+inactiveGo)
 	}
 	cmd.Stdin = strings.NewReader("from caller\n")
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
-	if err := cmd.Start(); err != nil {
+	if err := clitest.Start(cmd); err != nil {
 		t.Fatal(err)
 	}
 	exit, ok := cmd.Wait().(*exec.ExitError)
@@ -126,7 +127,7 @@ exit 23
 	}
 	goVariable := goHome
 	if flavor.NativeCompatible {
-		goVariable = ""
+		goVariable = inactiveGo
 	}
 	want := fmt.Sprintf("pid=%d\narg=--json\narg=space ; literal\nstdin=from caller\ncore=%s\nhome=%s\ngo-home=%s\ncallback=%s\n",
 		cmd.Process.Pid, core, goHome, goVariable, goHome)
@@ -150,6 +151,7 @@ func TestCompanionSubprocess(t *testing.T) {
 	if mode == "" {
 		return
 	}
+	clitest.RequireEnvironment(t, os.Environ())
 	root, err := home.Resolve(os.LookupEnv, os.Getenv("HOME"))
 	if err != nil {
 		t.Fatal(err)

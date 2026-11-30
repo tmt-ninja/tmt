@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -79,7 +80,7 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 func newBindingCLI(store ports.Store, lookup func(string) (string, bool)) bindingCLI {
 	b := bindingCLI{store: store, lookup: lookup, now: func() uint64 { return uint64(wallClock{}.NowMs()) }}
 	if b.lookup == nil {
-		b.lookup = os.LookupEnv
+		b.lookup = invoke.LookupEnv
 	}
 	if client, err := newTmuxClient(); err == nil {
 		b.host = client

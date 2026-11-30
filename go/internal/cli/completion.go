@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -88,7 +89,7 @@ func inspectCompletion(inv invocation, lookup func(string) (string, bool)) outpu
 	if report.Shell == "" {
 		return bindingFailure("COMPLETION_SHELL_UNKNOWN", "Cannot detect a supported shell from SHELL; specify bash, zsh, or fish.", 1)
 	}
-	userHome, err := os.UserHomeDir()
+	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		return bindingFailure("COMPLETION_ERROR", "Cannot determine the home directory", 1)
 	}

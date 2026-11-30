@@ -14,8 +14,8 @@ import (
 
 // FolderTrustAdvisory is informational. The provider still resolves effective
 // trust and owns any prompt.
-func FolderTrustAdvisory(cwd string) string {
-	paths, err := currentProviderPaths()
+func FolderTrustAdvisory(cwd, launchDir string, lookup func(string) (string, bool)) string {
+	paths, err := providerPathsFromEnv(launchDir, lookup)
 	if err != nil {
 		return ""
 	}

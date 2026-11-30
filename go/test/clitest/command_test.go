@@ -37,6 +37,9 @@ func TestCoreSubprocessRefusesDefaultsAndUnprovedPaths(t *testing.T) {
 		{"isolated Go default", append(append([]string(nil), valid...), "TMT_GO_HOME="+filepath.Join(home, ".local", "share", "tmt-go"))},
 		{"outside temporary roots", append(append([]string(nil), valid...), "TMT_HOME=/no-core-test-root")},
 		{"symlink", append(append([]string(nil), valid...), "TMT_HOME="+link)},
+		{"untrusted Codex home", append(append([]string(nil), valid...), "CODEX_HOME=/no-provider-home")},
+		{"untrusted Gemini home", append(append([]string(nil), valid...), "GEMINI_CLI_HOME=/no-provider-home")},
+		{"untrusted Pi home", append(append([]string(nil), valid...), "PI_CODING_AGENT_DIR="+link)},
 		{"untrusted path", append(append([]string(nil), valid...), "PATH=relative:/bin")},
 		{"untrusted XDG", append(append([]string(nil), valid...), "XDG_CONFIG_HOME=/no-core-test-config")},
 	} {

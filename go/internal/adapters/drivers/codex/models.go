@@ -7,11 +7,9 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"io"
-	"os"
-	"os/user"
 	"path/filepath"
-	"strconv"
 
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -24,22 +22,11 @@ func LaunchModels() (models []string, fromProvider bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	userHome, ok := os.LookupEnv("HOME")
-	if !ok {
-		account, err := user.LookupId(strconv.Itoa(os.Getuid()))
-		if err != nil {
-			return nil, false, err
+	paths, pathErr := providerPathsFromEnv(cwd, invoke.LookupEnv)
+	if pathErr == nil {
+		if models := readLaunchModels(filepath.Join(paths.home, "models_cache.json")); len(models) != 0 {
+			return models, true, nil
 		}
-		userHome = account.HomeDir
-	}
-	codexHome := os.Getenv("CODEX_HOME")
-	if codexHome == "" {
-		codexHome = filepath.Join(userHome, ".codex")
-	} else {
-		codexHome = resolve(cwd, codexHome)
-	}
-	if models := readLaunchModels(filepath.Join(codexHome, "models_cache.json")); len(models) != 0 {
-		return models, true, nil
 	}
 	return []string{
 		"gpt-6.1-sol", "gpt-6-astra", "gpt-6.1-terra", "gpt-6-sol",

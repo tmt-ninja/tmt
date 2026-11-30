@@ -16,6 +16,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -33,10 +34,14 @@ func currentProviderPaths() (providerPaths, error) {
 	if err != nil {
 		return providerPaths{}, ErrHookSources
 	}
-	explicit, found := os.LookupEnv("CODEX_HOME")
-	if !found || explicit == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
+	return providerPathsFromEnv(cwd, invoke.LookupEnv)
+}
+
+func providerPathsFromEnv(cwd string, lookup func(string) (string, bool)) (providerPaths, error) {
+	explicit, _ := lookup("CODEX_HOME")
+	if explicit == "" {
+		home, _ := lookup("HOME")
+		if !filepath.IsAbs(home) {
 			return providerPaths{}, ErrHookSources
 		}
 		explicit = filepath.Join(home, ".codex")
@@ -268,7 +273,17 @@ func invocationSettings(args []string, cwd string) (map[string]any, string, erro
 
 // AddLaunchHooks composes the native Codex invocation-only hook override.
 func AddLaunchHooks(command ports.ProcessSpec, launcher string) (ports.ProcessSpec, error) {
-	paths, err := currentProviderPaths()
+	dir := command.Dir
+	if dir == "" {
+		var err error
+		dir, err = os.Getwd()
+		if err != nil {
+			return ports.ProcessSpec{}, ErrHookSources
+		}
+	}
+	paths, err := providerPathsFromEnv(dir, func(key string) (string, bool) {
+		return invoke.EnvValue(command.Env, key)
+	})
 	if err != nil {
 		return ports.ProcessSpec{}, err
 	}

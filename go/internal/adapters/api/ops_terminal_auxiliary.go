@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"os/exec"
 	"slices"
 	"unicode/utf8"
@@ -18,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -156,7 +156,7 @@ func (s *requestSession) openOpsAuxiliary(ctx context.Context, id core.IdentityI
 	}
 	directory, ok := sys.ProcessCwd(member.PID)
 	if !ok {
-		directory = os.Getenv("HOME")
+		directory = invoke.Getenv("HOME")
 		if directory == "" || !utf8.ValidString(directory) {
 			directory = "/"
 		}

@@ -105,10 +105,9 @@ func TestCodexPreflightTrustNoteUsesNativeCDAndOnlyReadsLocalSettings(t *testing
 		}
 	}
 	t.Setenv("HOME", fixture)
-	t.Setenv("CODEX_HOME", alternate)
-	// The selected shim uses the same PATH as the invoker's version probe.
-	// This directory contains only fixture executables.
-	t.Setenv("PATH", alternate)
+	t.Setenv("CODEX_HOME", filepath.Join(fixture, "ambient"))
+	// The shim and trust check must use the prepared environment.
+	t.Setenv("PATH", filepath.Join(fixture, "ambient"))
 	executable := filepath.Join(fixture, "fake-codex")
 	shim := "#!/usr/bin/env node\n"
 	probe := "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$2\" = --version ] || exit 2\nprintf 'codex-cli %s\\n' \"$CODEX_FIXTURE_VERSION\"\n"
@@ -124,14 +123,15 @@ func TestCodexPreflightTrustNoteUsesNativeCDAndOnlyReadsLocalSettings(t *testing
 	write(filepath.Join(alternate, "node"), probe, 0700)
 	original := fmt.Sprintf("[profiles.managed]\nmodel = %q\n[projects.%q]\ntrust_level = %q\n", "unused", fixture, "trusted")
 	write(settings, original, 0600)
+	env := []string{"HOME=" + fixture, "CODEX_HOME=" + alternate, "PATH=" + alternate}
 	const advisory = "Codex may ask you to trust this folder in its own window."
-	plan, err := PlanCodexLaunch(ports.ProcessSpec{Path: executable, Args: []string{"-C", "selected"}}, fixture, "")
+	plan, err := PlanCodexLaunch(ports.ProcessSpec{Path: executable, Env: env, Args: []string{"-C", "selected"}}, fixture, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	check := func(plan CodexPlan, version, want string, original string) {
 		t.Helper()
-		t.Setenv("CODEX_FIXTURE_VERSION", version)
+		plan.selected.Env = append(slices.Clone(plan.selected.Env), "CODEX_FIXTURE_VERSION="+version)
 		qualified, got, err := PreflightCodexPlan(t.Context(), process.Runner{}, root, plan)
 		if err != nil || got != want || qualified.root != root.Dir || qualified.plan.cwd != plan.cwd {
 			t.Fatalf("version %s: advisory = %q, err = %v, want %q", version, got, err, want)
@@ -148,7 +148,7 @@ func TestCodexPreflightTrustNoteUsesNativeCDAndOnlyReadsLocalSettings(t *testing
 		check(plan, version, advisory, original)
 	}
 	const session = "10000000-0000-4000-8000-000000000001"
-	resume, err := PlanCodexLaunch(ports.ProcessSpec{Path: executable, Args: []string{"resume", session}}, selected, session)
+	resume, err := PlanCodexLaunch(ports.ProcessSpec{Path: executable, Env: env, Args: []string{"resume", session}}, selected, session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,4 +160,9 @@ func TestCodexPreflightTrustNoteUsesNativeCDAndOnlyReadsLocalSettings(t *testing
 	const malformed = "malformed = ["
 	write(settings, malformed, 0600)
 	check(plan, "0.160.0", "", malformed)
+	missingHome := plan
+	missingHome.selected.Env = []string{"PATH=" + alternate}
+	if _, _, err := PreflightCodexPlan(t.Context(), process.Runner{}, root, missingHome); !errors.Is(err, ErrProviderUnavailable) {
+		t.Fatalf("preflight without an injected home = %v", err)
+	}
 }

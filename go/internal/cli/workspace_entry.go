@@ -4,9 +4,9 @@ import (
 	"context"
 	"io"
 	"maps"
-	"os"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -23,7 +23,7 @@ func (app application) workspaceCommand(ctx context.Context, root home.Root, inv
 	if !hostSet && !socketSet {
 		lookup := app.caller.lookup
 		if lookup == nil {
-			lookup = os.LookupEnv
+			lookup = invoke.LookupEnv
 		}
 		tmux, _ := lookup("TMUX")
 		if tmux == "" {

@@ -10,6 +10,8 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestAdapterCommandEntry(t *testing.T) {
@@ -41,15 +43,15 @@ func TestAdapterCommandEntry(t *testing.T) {
 	call := func(input string, args ...string) ([]byte, string, int) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), self, append([]string{"-test.run=^TestAdapterCommandEntry$", "--"}, args...)...)
-		cmd.Env = []string{"TMT_GO_CLI_TEST_ADAPTER=1", "PATH=" + bin, "HOME=" + root,
-			home.EnvHome + "=" + goHome, "TMT_EXECUTABLE=" + filepath.Join(bin, "wrong")}
+		cmd.Env = append(tmuxtest.GuardEnv(), "TMPDIR="+os.TempDir(), "TMT_GO_CLI_TEST_ADAPTER=1", "PATH="+bin, "HOME="+root,
+			home.EnvHome+"="+goHome, "TMT_EXECUTABLE="+filepath.Join(bin, "wrong"))
 		if !flavor.NativeCompatible {
 			cmd.Env = append(cmd.Env, "TMT_HOME="+native)
 		}
 		cmd.Stdin = strings.NewReader(input)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
-		out, err := cmd.Output()
+		out, err := clitest.Output(cmd)
 		code := 0
 		if status, ok := err.(*exec.ExitError); ok {
 			code = status.ExitCode()

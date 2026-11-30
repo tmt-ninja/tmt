@@ -15,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -118,7 +119,7 @@ func validOwnedFile(path string) bool {
 // InstallOwnedSkills publishes the native optional roots under the installation lock.
 // It never reads or writes provider settings or opens identity storage.
 func InstallOwnedSkills(root home.Root, owner string, input []OwnedSkill, force bool) ([]OwnedPublication, error) {
-	userHome, err := os.UserHomeDir()
+	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		return nil, &SkillFault{"SKILL_INSTALL_FAILED", "Could not determine the home directory for agent skills."}
 	}
@@ -133,7 +134,7 @@ func InstallOwnedSkills(root home.Root, owner string, input []OwnedSkill, force 
 	if err != nil {
 		return nil, err
 	}
-	providers, shared := providerGuidanceTargets(userHome, cwd, os.Getenv)
+	providers, shared := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
 	path := filepath.SplitList(os.Getenv("PATH"))
 	roots := make(map[string]*string)
 	for _, provider := range providers {

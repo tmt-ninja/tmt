@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -58,6 +59,10 @@ func PrepareLaunchHooks(ctx context.Context, root home.Root, runner ports.Proces
 	if !filepath.IsAbs(root.Dir) || !filepath.IsAbs(launcher) || !utf8.ValidString(launcher) ||
 		strings.ContainsFunc(launcher, unicode.IsControl) {
 		return ports.ProcessSpec{}, errors.New("Invalid hook launcher.")
+	}
+	homeDir, _ := invoke.EnvValue(command.Env, "HOME")
+	if !filepath.IsAbs(homeDir) {
+		return ports.ProcessSpec{}, errors.New("Pi lifecycle preflight requires a prepared HOME.")
 	}
 	result, err := runner.Run(ctx, ports.ProcessSpec{
 		Path: command.Path, Args: []string{"--version"}, Dir: command.Dir, Env: command.Env,

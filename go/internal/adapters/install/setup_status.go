@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -48,7 +49,7 @@ func ReadSetupStatus(root home.Root, selected string) ([]SetupIntegration, error
 	if err != nil {
 		return nil, err
 	}
-	userHome, err := os.UserHomeDir()
+	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +57,7 @@ func ReadSetupStatus(root home.Root, selected string) ([]SetupIntegration, error
 	if err != nil {
 		return nil, err
 	}
-	providers, _ := providerGuidanceTargets(userHome, cwd, os.Getenv)
+	providers, _ := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
 	rows := make([]SetupIntegration, 0, 4)
 	for _, provider := range providers {
 		if selected != "" && selected != provider.agent || provider.settings == "" && provider.agent != "pi" {
@@ -199,7 +200,7 @@ func claudeAllowanceStatus(root home.Root, userHome string, provider guidancePro
 		return status, err
 	}
 	accountFile := filepath.Join(userHome, ".claude.json")
-	if os.Getenv("CLAUDE_CONFIG_DIR") != "" {
+	if invoke.Getenv("CLAUDE_CONFIG_DIR") != "" {
 		accountFile = filepath.Join(filepath.Dir(provider.settings), ".claude.json")
 	}
 	status.WaitingForFirstSession = !hasClaudeAllowance(root, accountFile)

@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -151,11 +152,11 @@ func piTranscriptFinal(line []byte) (*core.HookFinalText, bool) {
 }
 
 func piSessionsRoot() (string, error) {
-	homeDir, err := os.UserHomeDir()
+	homeDir, err := invoke.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	path := os.Getenv("PI_CODING_AGENT_DIR")
+	path := invoke.Getenv("PI_CODING_AGENT_DIR")
 	switch {
 	case path == "":
 		path = filepath.Join(homeDir, ".pi", "agent")

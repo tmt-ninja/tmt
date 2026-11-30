@@ -7,17 +7,31 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 var tempBase = os.TempDir()
-var accountHome, _ = os.UserHomeDir()
+var accountHome = accountHomeDir()
+
+func accountHomeDir() string {
+	// A guarded re-exec inherits fixture HOME. Resolve the account home
+	// independently so that the fixture never becomes the forbidden path.
+	if account, err := user.LookupId(strconv.Itoa(os.Getuid())); err == nil && account.HomeDir != "" {
+		return account.HomeDir
+	}
+	dir, _ := invoke.UserHomeDir()
+	return dir
+}
 
 // ToolPath allows operating-system tools and the standard tmux installation
 // directories. Fixtures can prepend their own private tools.
@@ -91,6 +105,13 @@ func Environment(input []string) ([]string, error) {
 	fixtureHome, err := privatePath(values["HOME"])
 	if err != nil {
 		return nil, fmt.Errorf("Core test HOME: %w", err)
+	}
+	for key, value := range values {
+		if invoke.IsProviderHomeKey(key) && value != "" {
+			if _, err := privatePath(value); err != nil {
+				return nil, fmt.Errorf("Core test %s: %w", key, err)
+			}
+		}
 	}
 	env := append([]string(nil), input...)
 	configPath := values["XDG_CONFIG_HOME"]
@@ -226,4 +247,97 @@ func PaneEnvironment(t testing.TB, env []string) []string {
 		options = append(options, "-e", values[key])
 	}
 	return options
+}
+
+// BeginProcessRoots installs private defaults for a test binary that invokes
+// Core in process. TestMain calls it before running tests. A test can still
+// set more specific fixture paths with testing.T.Setenv.
+func BeginProcessRoots() (func() error, error) {
+	dir, err := os.MkdirTemp("", "tmt-core-test-process-")
+	if err != nil {
+		return nil, err
+	}
+	cleanup := func() error { return os.RemoveAll(dir) }
+	fixtureHome := filepath.Join(dir, "home")
+	if err := os.Mkdir(fixtureHome, 0700); err != nil {
+		return nil, errors.Join(err, cleanup())
+	}
+	err = PinProcessRoots([]string{
+		"HOME=" + fixtureHome,
+		"XDG_CONFIG_HOME=" + filepath.Join(dir, "config"),
+		"TMT_HOME=" + filepath.Join(dir, "native"),
+		"TMT_GO_HOME=" + filepath.Join(dir, "go"),
+		"PATH=" + ToolPath,
+	})
+	if err != nil {
+		return nil, errors.Join(err, cleanup())
+	}
+	return cleanup, nil
+}
+
+// PinProcessRoots installs only home-related keys. The test process retains
+// its existing PATH for build tools, while child launches validate their PATH.
+func PinProcessRoots(input []string) error {
+	base, _ := invoke.EnvValue(input, "HOME")
+	for _, entry := range []struct{ key, relative string }{
+		{"CODEX_HOME", ".codex"},
+		{"CODEX_SQLITE_HOME", ".codex"},
+		{"CLAUDE_CONFIG_DIR", ".claude"},
+		{"GEMINI_CLI_HOME", ".gemini"},
+		{"PI_CODING_AGENT_DIR", ".pi/agent"},
+		{"ANTIGRAVITY_APP_DATA_DIR", ".gemini/antigravity-cli"},
+		{"OPENCODE_CONFIG_DIR", ".config/opencode"},
+	} {
+		if value, _ := invoke.EnvValue(input, entry.key); value == "" {
+			input = append(input, entry.key+"="+filepath.Join(base, entry.relative))
+		}
+	}
+	env, err := Environment(input)
+	if err != nil {
+		return err
+	}
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		if key == "HOME" || key == "XDG_CONFIG_HOME" || key == "TMT_HOME" ||
+			key == "TMT_GO_HOME" || invoke.IsProviderHomeKey(key) {
+			if err := os.Setenv(key, value); err != nil {
+				return err
+			}
+		}
+	}
+	dir, err := invoke.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if _, err := privatePath(dir); err != nil {
+		return fmt.Errorf("resolved Core test HOME: %w", err)
+	}
+	return nil
+}
+
+// RunGuarded supplies private Core, provider, and tmux roots before any test runs.
+func RunGuarded(m *testing.M, reexec bool) int {
+	finish, err := tmuxtest.BeginGuard()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	var closeRoots func() error
+	if reexec {
+		err = PinProcessRoots(os.Environ())
+	} else {
+		closeRoots, err = BeginProcessRoots()
+	}
+	status := 1
+	if err == nil {
+		status = m.Run()
+		if closeRoots != nil {
+			err = closeRoots()
+		}
+	}
+	if err := errors.Join(err, finish()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return status
 }

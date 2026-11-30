@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -108,11 +108,11 @@ func versionParts(version string, bits int, canonical bool) ([3]uint64, bool) {
 
 // PreflightClaude returns an advisory for an accepted, untested build.
 // The command and its version probe use the same selected executable.
-func PreflightClaude(ctx context.Context, runner ports.Process, root home.Root, executable string) (string, error) {
+func PreflightClaude(ctx context.Context, runner ports.Process, root home.Root, command ports.ProcessSpec) (string, error) {
 	if !validClaudeDirectory(root) {
 		return "", fmt.Errorf("%w: invalid Claude channel directory or socket path too long", ErrEnrollment)
 	}
-	line, err := providerVersion(ctx, runner, executable)
+	line, err := providerVersion(ctx, runner, command)
 	if err != nil {
 		return "", err
 	}
@@ -128,11 +128,11 @@ func PreflightClaude(ctx context.Context, runner ports.Process, root home.Root, 
 }
 
 // PreflightCodex accepts only the builds qualified by the channel contract.
-func PreflightCodex(ctx context.Context, runner ports.Process, root home.Root, executable string) error {
+func PreflightCodex(ctx context.Context, runner ports.Process, root home.Root, command ports.ProcessSpec) error {
 	if !filepath.IsAbs(root.Dir) {
 		return ErrEnrollment
 	}
-	line, err := providerVersion(ctx, runner, executable)
+	line, err := providerVersion(ctx, runner, command)
 	if err != nil {
 		return err
 	}
@@ -155,7 +155,7 @@ type QualifiedCodexPlan struct {
 // PreflightCodexPlan qualifies a selected channel instance and returns the
 // native informational advisory for its effective working directory.
 func PreflightCodexPlan(ctx context.Context, runner ports.Process, root home.Root, plan CodexPlan) (QualifiedCodexPlan, string, error) {
-	if err := PreflightCodex(ctx, runner, root, plan.selected.Path); err != nil {
+	if err := PreflightCodex(ctx, runner, root, plan.selected); err != nil {
 		return QualifiedCodexPlan{}, "", err
 	}
 	qualified := QualifiedCodexPlan{plan: plan, root: root.Dir}
@@ -164,18 +164,22 @@ func PreflightCodexPlan(ctx context.Context, runner ports.Process, root home.Roo
 	if plan.resume != "" {
 		return qualified, "", nil
 	}
-	return qualified, codex.FolderTrustAdvisory(plan.cwd), nil
+	return qualified, codex.FolderTrustAdvisory(plan.cwd, plan.baseCWD, func(key string) (string, bool) {
+		return invoke.EnvValue(plan.selected.Env, key)
+	}), nil
 }
 
-func providerVersion(ctx context.Context, runner ports.Process, executable string) (string, error) {
-	if runner == nil || !filepath.IsAbs(executable) {
+func providerVersion(ctx context.Context, runner ports.Process, command ports.ProcessSpec) (string, error) {
+	home, _ := invoke.EnvValue(command.Env, "HOME")
+	if runner == nil || !filepath.IsAbs(command.Path) || !filepath.IsAbs(home) {
 		return "", ErrProviderUnavailable
 	}
 	const budget = 5 * time.Second
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	got, err := runner.Run(ctx, ports.ProcessSpec{
-		Path: executable, Args: []string{"--version"}, Env: os.Environ(), MaxOut: providerVersionLimit, Timeout: budget,
+		Path: command.Path, Dir: command.Dir, Args: []string{"--version"}, Env: command.Env,
+		MaxOut: providerVersionLimit, Timeout: budget,
 	})
 	if err != nil || ctx.Err() != nil || got.ExitCode != 0 || got.Truncated || len(got.Stdout) > providerVersionLimit {
 		return "", ErrProviderUnavailable

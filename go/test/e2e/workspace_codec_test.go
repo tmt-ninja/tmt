@@ -50,6 +50,7 @@ func TestWorkspaceCodecRoundTripsMainRustPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", userHome)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
 	t.Setenv("SHELL", "/bin/sh")
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	server := tmuxtest.Start(t)
@@ -202,9 +203,12 @@ func TestWorkspaceCodecRoundTripsMainRustPublication(t *testing.T) {
 	}
 	copyFile(filepath.Join(rustStore, "saved-alpha.json"), filepath.Join(store, "saved-alpha.json"))
 	copyFile(filepath.Join(rustRoot.Dir, "tmt.db"), filepath.Join(goRoot.Dir, home.DatabaseName))
+	t.Setenv("TMT_HOME", rustRoot.Dir)
+	t.Setenv("TMT_GO_HOME", goRoot.Dir)
 	t.Setenv(flavor.EnvHome, goRoot.Dir)
 	runGo := func(args ...string) []byte {
 		t.Helper()
+		clitest.RequireEnvironment(t, os.Environ())
 		var stdout, stderr bytes.Buffer
 		if status := gocli.Main(args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
 			t.Fatalf("Go %v: exit %d\n%s\n%s", args, status, stdout.Bytes(), stderr.Bytes())

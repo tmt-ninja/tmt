@@ -24,7 +24,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 const fixtureCodexThread = "60000000-0000-4000-8000-000000000001"
@@ -279,7 +282,9 @@ func fixtureOwnedCodexEndpoint(t *testing.T, root, mode string) ports.ProcessSpe
 	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	return ports.ProcessSpec{Path: path}
+	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "TMPDIR="+os.TempDir(), "HOME="+t.TempDir(),
+		home.EnvHome+"="+root, "PATH="+clitest.ToolPath, "CODEX_HOME="+filepath.Join(root, "fake-provider-home")))
+	return ports.ProcessSpec{Path: path, Env: env}
 }
 
 func TestOwnedCodexFixtureProcess(t *testing.T) {

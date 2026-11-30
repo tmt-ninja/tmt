@@ -22,6 +22,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestCodexSupervisorEOFKeepsEnrollmentAndWithdrawalRetiresIt(t *testing.T) {
@@ -94,13 +96,14 @@ func TestCodexSupervisorReapsOnAbruptLauncherDeath(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	launcher := exec.CommandContext(ctx, path, "-test.run=^TestCodexLauncherFixtureProcess$")
-	launcher.Env = append(os.Environ(), "TMT_GO_CODEX_FIXTURE_LAUNCHER="+root.Dir)
+	launcher.Env = append(tmuxtest.GuardEnv(), "TMPDIR="+os.TempDir(), "TMT_GO_CODEX_FIXTURE_LAUNCHER="+root.Dir,
+		"HOME="+t.TempDir(), home.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath)
 	stdout, err := launcher.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	launcher.Stderr = os.Stderr
-	if err := launcher.Start(); err != nil {
+	if err := clitest.Start(launcher); err != nil {
 		t.Fatal(err)
 	}
 	reaped := false
@@ -223,6 +226,7 @@ func TestCodexSupervisorFixtureProcess(t *testing.T) {
 	if start < 0 {
 		return
 	}
+	clitest.RequireEnvironment(t, os.Environ())
 	root := home.Root{Dir: os.Getenv(home.EnvHome)}
 	req, err := ParseCodexServeRequest(root, os.Args[start+1:], "fixture")
 	if err == nil {
@@ -240,6 +244,10 @@ func TestCodexLauncherFixtureProcess(t *testing.T) {
 	if root.Dir == "" {
 		return
 	}
+	if root.Dir != os.Getenv(home.EnvHome) {
+		t.Fatal("launcher fixture root differs from its guarded Core root")
+	}
+	clitest.RequireEnvironment(t, os.Environ())
 	supervisor := startSupervisorFixture(t, root)
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"generation": supervisor.lease.record.Generation, "endpoint": supervisor.lease.endpointProcess,

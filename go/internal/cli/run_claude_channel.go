@@ -32,7 +32,7 @@ func preflightClaudeLaunch(ctx context.Context, root home.Root, command ports.Pr
 		return unavailable("The provider version could not be verified.")
 	}
 	command.Path = executable
-	note, err := channel.PreflightClaude(ctx, process.Runner{}, root, executable)
+	note, err := channel.PreflightClaude(ctx, process.Runner{}, root, command)
 	switch {
 	case err == nil:
 		return command, note, nil

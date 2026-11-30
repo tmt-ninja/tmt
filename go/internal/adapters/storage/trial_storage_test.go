@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -313,8 +314,9 @@ func TestTrialDailyBackupAcrossIndependentProcesses(t *testing.T) {
 	run := func(mode string) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestTrialBackupChild$")
-		cmd.Env = append(tmuxtest.Env(), "TMT_TEST_TRIAL_CHILD="+mode, "TMT_TEST_TRIAL_ROOT="+root.Dir)
-		if out, err := cmd.CombinedOutput(); err != nil {
+		cmd.Env = append(tmuxtest.GuardEnv(), "TMPDIR="+os.TempDir(), "TMT_TEST_TRIAL_CHILD="+mode, "TMT_TEST_TRIAL_ROOT="+root.Dir,
+			"HOME="+t.TempDir(), home.EnvHome+"="+root.Dir)
+		if out, err := clitest.CombinedOutput(cmd); err != nil {
 			t.Fatalf("trial child %s: %v\n%s", mode, err, out)
 		}
 	}
@@ -345,14 +347,14 @@ func TestTrialBackupChild(t *testing.T) {
 		return
 	}
 	dir := os.Getenv("TMT_TEST_TRIAL_ROOT")
-	rel, err := filepath.Rel(os.TempDir(), dir)
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") || !filepath.IsAbs(dir) {
-		t.Fatalf("trial test child requires a private temp root: %v", err)
+	if dir != os.Getenv(home.EnvHome) {
+		t.Fatal("trial test child root differs from its guarded Core root")
 	}
+	clitest.RequireEnvironment(t, os.Environ())
 	root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName), TrialNative: true}
 	store := openTrialFixture(t, root)
 	var called bool
-	err = store.Write(t.Context(), func(tx ports.StoreTx) error {
+	err := store.Write(t.Context(), func(tx ports.StoreTx) error {
 		called = true
 		return tx.Identities().Insert(trialIdentity(mode), 2000)
 	})

@@ -9,6 +9,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -65,7 +66,7 @@ func (r extensionListReport) Human(w io.Writer) error {
 	for _, row := range r.Extensions {
 		width = max(width, clistyle.DisplayWidth(row.Name))
 	}
-	userHome, _ := os.UserHomeDir()
+	userHome, _ := invoke.UserHomeDir()
 	for _, row := range r.Extensions {
 		padded := clistyle.Fit(row.Name, width, clistyle.AlignLeft, clistyle.TruncateEnd)
 		if _, err := fmt.Fprintln(w, "  "+padded+"  "+term.Paint(clistyle.TokenDim, "not installed")); err != nil {

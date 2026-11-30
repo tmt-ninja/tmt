@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 const module = "github.com/tmt-ninja/tmt/go"
@@ -320,7 +322,7 @@ func TestTmuxGuardedPackages(t *testing.T) {
 		}
 		text := string(data)
 		if strings.Contains(text, "func TestMain(") &&
-			(strings.Contains(text, "tmuxtest.RunGuarded(") || strings.Contains(text, "tmuxtest.BeginGuard(") ||
+			(strings.Contains(text, "tmuxtest.RunGuarded(") || strings.Contains(text, "tmuxtest.BeginGuard(") || strings.Contains(text, "clitest.RunGuarded(") ||
 				(f.pkg == "test/tmuxtest" && (strings.Contains(text, "RunGuarded(") || strings.Contains(text, "BeginGuard(")))) {
 			guarded[f.pkg] = true
 		}
@@ -329,6 +331,86 @@ func TestTmuxGuardedPackages(t *testing.T) {
 		if !guarded[pkg] {
 			t.Errorf("%s: its tests import %s but no TestMain enters the tmux guard (tmuxtest.RunGuarded or BeginGuard)", pkg, imp)
 		}
+	}
+}
+
+// These packages can resolve provider homes within a test process.
+func TestProviderGuardedPackages(t *testing.T) {
+	need, guarded := map[string]bool{}, map[string]bool{}
+	for _, f := range load(t) {
+		if !f.test || !(f.pkg == "internal/cli" || f.pkg == "internal/adapters/channel" ||
+			f.pkg == "internal/adapters/runtime" || under(f.pkg, "internal/adapters/drivers")) {
+			continue
+		}
+		need[f.pkg] = true
+		data, err := os.ReadFile(f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := string(data)
+		if strings.Contains(code, "func TestMain(") &&
+			(strings.Contains(code, "clitest.RunGuarded(") || strings.Contains(code, "clitest.BeginProcessRoots(")) {
+			guarded[f.pkg] = true
+		}
+	}
+	for pkg := range need {
+		if !guarded[pkg] {
+			t.Errorf("%s: TestMain must pin private provider homes through clitest", pkg)
+		}
+	}
+}
+
+// Process HOME and provider overrides enter production only through invoke.
+func TestHomeEnvironmentAdapter(t *testing.T) {
+	for _, f := range load(t) {
+		if f.test || under(f.pkg, "test") || f.pkg == "internal/invoke" && filepath.Base(f.path) == "discovery.go" {
+			continue
+		}
+		fset := token.NewFileSet()
+		tree, err := parser.ParseFile(fset, f.path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var osName string
+		for _, imp := range tree.Imports {
+			if imp.Path.Value == `"os"` {
+				osName = "os"
+				if imp.Name != nil {
+					osName = imp.Name.Name
+				}
+			}
+		}
+		if osName == "" {
+			continue
+		}
+		if osName == "." {
+			t.Errorf("%s: dot importing os bypasses the environment boundary", f.path)
+			continue
+		}
+		nonHomeCalls := map[*ast.SelectorExpr]bool{}
+		ast.Inspect(tree, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 1 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			key, literal := call.Args[0].(*ast.BasicLit)
+			if ok && literal && identifier(sel.X) == osName {
+				name, err := strconv.Unquote(key.Value)
+				if err == nil && name != "HOME" && !invoke.IsProviderHomeKey(name) {
+					nonHomeCalls[sel] = true
+				}
+			}
+			return true
+		})
+		ast.Inspect(tree, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if ok && identifier(sel.X) == osName &&
+				(sel.Sel.Name == "UserHomeDir" || (sel.Sel.Name == "Getenv" || sel.Sel.Name == "LookupEnv") && !nonHomeCalls[sel]) {
+				t.Errorf("%s: %s home lookup must go through invoke", fset.Position(sel.Pos()), sel.Sel.Name)
+			}
+			return true
+		})
 	}
 }
 
@@ -398,7 +480,7 @@ func TestCoreSubprocessGuards(t *testing.T) {
 				index = 1
 			}
 			if exec != "" && identifier(sel.X) == exec && (sel.Sel.Name == "Command" || sel.Sel.Name == "CommandContext") &&
-				len(call.Args) > index && !nonCoreTestExecutable(f, call.Args[index]) {
+				len(call.Args) > index && !nonCoreTestExecutable(f, call.Args[index:]) {
 				command := commands[call]
 				if command == nil || !guarded[command] {
 					t.Errorf("%s: potential Core subprocess must launch through clitest", fset.Position(call.Pos()))
@@ -439,7 +521,8 @@ func coreStartMethod(name string) bool {
 	}
 }
 
-func nonCoreTestExecutable(f file, path ast.Expr) bool {
+func nonCoreTestExecutable(f file, args []ast.Expr) bool {
+	path := args[0]
 	if literal, ok := path.(*ast.BasicLit); ok {
 		value, _ := strconv.Unquote(literal.Value)
 		switch value {
@@ -458,17 +541,13 @@ func nonCoreTestExecutable(f file, path ast.Expr) bool {
 	if indexed, ok := path.(*ast.IndexExpr); ok && identifier(indexed.Index) == "" {
 		if base, ok := indexed.X.(*ast.SelectorExpr); ok && identifier(base.X) == "os" && base.Sel.Name == "Args" {
 			if zero, ok := indexed.Index.(*ast.BasicLit); ok && zero.Value == "0" {
-				return true // re-exec of this Go test binary
+				return nonCoreTestReexec(f, args)
 			}
 		}
 	}
 	switch f.pkg + "/" + filepath.Base(f.path) {
-	case "internal/sys/exec_test.go", "internal/adapters/channel/codex_supervisor_test.go":
-		return identifier(path) == "path" // re-exec of this Go test binary
-	case "internal/adapters/extcmd/dispatch_test.go":
-		return identifier(path) == "core" // re-exec of this Go test binary
-	case "internal/cli/extcmd_entry_test.go":
-		return identifier(path) == "self" // re-exec of this Go test binary
+	case "internal/sys/exec_test.go":
+		return identifier(path) == "path" && nonCoreTestReexec(f, args)
 	case "internal/adapters/pty/terminal_test.go", "internal/adapters/tmux/focus_test.go", "internal/cli/run_pty_test.go":
 		return identifier(path) == "script" // terminal utility, not Core
 	case "internal/cli/focus_test.go":
@@ -476,6 +555,28 @@ func nonCoreTestExecutable(f file, path ast.Expr) bool {
 		return ok && identifier(sel.X) == "w" && sel.Sel.Name == "script"
 	case sqliteOpenPackage + "/nativecompat_test.go":
 		return identifier(path) == "peer" // the small Rust SQLite peer, not tmt
+	default:
+		return false
+	}
+}
+
+// These children exercise only a syscall or an explicit private SQLite handle.
+func nonCoreTestReexec(f file, args []ast.Expr) bool {
+	if len(args) != 2 {
+		return false
+	}
+	filter, ok := args[1].(*ast.BasicLit)
+	if !ok {
+		return false
+	}
+	value, _ := strconv.Unquote(filter.Value)
+	switch f.pkg + "/" + filepath.Base(f.path) {
+	case "internal/sys/detached_test.go":
+		return value == "-test.run=^TestNewDetachedSessionChangesOnlyTheChild$"
+	case "internal/sys/exec_test.go":
+		return value == "-test.run=^TestExecReplacesProcess$"
+	case sqliteOpenPackage + "/open_test.go":
+		return value == "-test.run=^TestStockVFSProcess$"
 	default:
 		return false
 	}

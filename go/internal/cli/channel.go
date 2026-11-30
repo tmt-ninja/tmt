@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -182,7 +183,7 @@ func (app application) channelPaneBinding(ctx context.Context, store ports.Store
 	var socket string
 	lookup := app.caller.lookup
 	if lookup == nil {
-		lookup = os.LookupEnv
+		lookup = invoke.LookupEnv
 	}
 	if claim, failure := resolveCallerClaim(ctx, lookup, app.caller.discover); failure == nil {
 		socket = claim.pane.Server

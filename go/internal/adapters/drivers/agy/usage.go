@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -70,7 +71,7 @@ func CollectQueuedUsage(ctx context.Context, root home.Root, target core.Runtime
 }
 
 func agyUsageRoot(root home.Root) (string, bool) {
-	homeDir, err := os.UserHomeDir()
+	homeDir, err := invoke.UserHomeDir()
 	if err != nil {
 		return "", false
 	}
@@ -78,7 +79,7 @@ func agyUsageRoot(root home.Root) (string, bool) {
 	if !ownedAgyStop(config) || !usage.SettingsAllowed(root, "agy", filepath.Join(config, "hooks.json")) {
 		return "", false
 	}
-	appData := os.Getenv("ANTIGRAVITY_APP_DATA_DIR")
+	appData := invoke.Getenv("ANTIGRAVITY_APP_DATA_DIR")
 	if appData == "" {
 		appData = filepath.Join(homeDir, ".gemini", "antigravity-cli")
 	}
@@ -127,7 +128,7 @@ func adjustAgyReading(state, previous *usage.State, observed string) {
 
 // HasSetupStopObserver reports whether the native TMT turn-end hook is installed.
 func HasSetupStopObserver() bool {
-	homeDir, err := os.UserHomeDir()
+	homeDir, err := invoke.UserHomeDir()
 	if err != nil {
 		return false
 	}

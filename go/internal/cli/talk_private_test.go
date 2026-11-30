@@ -328,7 +328,25 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	var closeRoots func() error
+	if os.Getenv("TMT_GO_CLI_TEST_ADAPTER") == "1" || os.Getenv(focusWorkerEnv) != "" {
+		// This re-exec uses the exact roots prepared by its parent.
+		err = clitest.PinProcessRoots(os.Environ())
+	} else {
+		closeRoots, err = clitest.BeginProcessRoots()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		_ = finish()
+		os.Exit(1)
+	}
 	status := m.Run()
+	if closeRoots != nil {
+		if err := closeRoots(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			status = 1
+		}
+	}
 	if err := finish(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		status = 1

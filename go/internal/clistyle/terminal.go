@@ -54,11 +54,31 @@ func DiagnosticTerminal(stream *os.File, theme *Theme) Terminal {
 }
 
 func streamTerminal(stream *os.File, theme *Theme) Terminal {
-	depth := streamDepth(isTerminal(stream), os.LookupEnv)
+	depth := streamDepth(isTerminal(stream), terminalEnv)
 	if depth == NoColor {
 		return Terminal{}
 	}
 	return Terminal{Depth: depth, Theme: theme}
+}
+
+// terminalEnv limits the palette lookup to the terminal's own settings.
+func terminalEnv(key string) (string, bool) {
+	switch key {
+	case "NO_COLOR":
+		return os.LookupEnv("NO_COLOR")
+	case "CLICOLOR_FORCE":
+		return os.LookupEnv("CLICOLOR_FORCE")
+	case "CLICOLOR":
+		return os.LookupEnv("CLICOLOR")
+	case "TERM":
+		return os.LookupEnv("TERM")
+	case "CI":
+		return os.LookupEnv("CI")
+	case "COLORTERM":
+		return os.LookupEnv("COLORTERM")
+	default:
+		return "", false
+	}
 }
 
 func streamDepth(isTerm bool, lookup func(string) (string, bool)) Depth {

@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -58,7 +59,7 @@ type application struct {
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	_, driverCall := os.LookupEnv(driverprotocol.CallEnv)
+	_, driverCall := invoke.LookupEnv(driverprotocol.CallEnv)
 	if !driverCall || adapterHelpOnly(args) {
 		if status, handled := app.runAdapterCommand(args, stdout, stderr); handled {
 			return status
@@ -123,12 +124,12 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return app.runUpgrade(ctx, invocation, stdout, stderr)
 	}
 
-	userHome, err := os.UserHomeDir()
+	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		failure := &output.Failure{Code: "HOME_UNKNOWN", Message: err.Error(), Status: 1}
 		return publish(stdout, stderr, failure, invocation.json)
 	}
-	root, err := home.Resolve(os.LookupEnv, userHome)
+	root, err := home.Resolve(invoke.LookupEnv, userHome)
 	if err != nil {
 		failure := &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
 		return publish(stdout, stderr, failure, invocation.json)
@@ -183,10 +184,10 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		}
 	case "host":
 		if len(invocation.path) == 2 && invocation.path[1] == "templates" {
-			return publish(stdout, stderr, listHostTemplates(root, os.LookupEnv), invocation.json)
+			return publish(stdout, stderr, listHostTemplates(root, invoke.LookupEnv), invocation.json)
 		}
 	case "completion":
-		return publish(stdout, stderr, inspectCompletion(invocation, os.LookupEnv), invocation.json)
+		return publish(stdout, stderr, inspectCompletion(invocation, invoke.LookupEnv), invocation.json)
 	case "init":
 		return publish(stdout, stderr, initializeWorkspace(root), invocation.json)
 	case "config":

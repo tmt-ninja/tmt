@@ -629,7 +629,7 @@ func resumeSettings(inv invocation, snapshot *core.ResumeSnapshot, executable st
 func resumeEnvironment(base []string, saved map[string]string) []string {
 	var additions []string
 	for key, value := range saved {
-		if _, present := os.LookupEnv(key); !present {
+		if _, present := invoke.LookupEnv(key); !present {
 			additions = append(additions, key+"="+value)
 		}
 	}

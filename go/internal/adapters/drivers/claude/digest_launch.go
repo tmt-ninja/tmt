@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -87,21 +88,14 @@ func (plan *digestLaunchSettings) global(includeUser bool) (claudeHookSettings, 
 }
 
 func (plan *digestLaunchSettings) configRoot() (string, error) {
-	var config string
-	for i := len(plan.env) - 1; i >= 0; i-- {
-		if value, ok := strings.CutPrefix(plan.env[i], "CLAUDE_CONFIG_DIR="); ok && value != "" {
-			config = claudeAbsolutePath(plan.dir, value)
-			break
-		}
+	if config, _ := invoke.EnvValue(plan.env, "CLAUDE_CONFIG_DIR"); config != "" {
+		return claudeAbsolutePath(plan.dir, config), nil
 	}
-	if config == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", errClaudeSettings
-		}
-		config = filepath.Join(home, ".claude")
+	home, _ := invoke.EnvValue(plan.env, "HOME")
+	if !filepath.IsAbs(home) {
+		return "", errClaudeSettings
 	}
-	return config, nil
+	return filepath.Join(home, ".claude"), nil
 }
 
 func claudeAbsolutePath(dir, value string) string {

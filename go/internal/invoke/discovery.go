@@ -64,3 +64,33 @@ func OverlayEnv(base, values []string) []string {
 	}
 	return env
 }
+
+// LookupEnv and Getenv expose the process environment at the invocation boundary.
+func LookupEnv(key string) (string, bool) { return os.LookupEnv(key) }
+
+func Getenv(key string) string { return os.Getenv(key) }
+
+// UserHomeDir resolves the process home for callers outside a prepared launch.
+func UserHomeDir() (string, error) { return os.UserHomeDir() }
+
+// EnvValue reads the last definition in a prepared child environment.
+func EnvValue(env []string, key string) (string, bool) {
+	for i := len(env) - 1; i >= 0; i-- {
+		name, value, found := strings.Cut(env[i], "=")
+		if found && key == name {
+			return value, true
+		}
+	}
+	return "", false
+}
+
+// IsProviderHomeKey names the provider directory overrides supported by TMT.
+func IsProviderHomeKey(key string) bool {
+	switch key {
+	case "CODEX_HOME", "CODEX_SQLITE_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME",
+		"PI_CODING_AGENT_DIR", "ANTIGRAVITY_APP_DATA_DIR", "OPENCODE_CONFIG_DIR":
+		return true
+	default:
+		return false
+	}
+}

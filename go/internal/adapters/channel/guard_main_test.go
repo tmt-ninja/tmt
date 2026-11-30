@@ -2,11 +2,13 @@ package channel
 
 import (
 	"os"
+	"slices"
 	"testing"
 
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
-// TestMain enters the host tmux guard: these tests start processes
-// (archtest TestTmuxGuardedPackages).
-func TestMain(m *testing.M) { os.Exit(tmuxtest.RunGuarded(m)) }
+func TestMain(m *testing.M) {
+	reexec := os.Getenv("TMT_GO_CODEX_FIXTURE_LAUNCHER") != "" || slices.Contains(os.Args, "__channel-server")
+	os.Exit(clitest.RunGuarded(m, reexec))
+}

@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -39,7 +40,7 @@ func (e *HerdrKeysError) Error() string { return e.Message }
 // InstallHerdrKeys confines its edit to the native managed block. Refusals
 // preserve the exact original bytes, and validation runs on a sibling file.
 func InstallHerdrKeys(ctx context.Context, approve func(path, block string) (bool, error)) (HerdrKeysReport, error) {
-	path := herdrConfigPath(os.LookupEnv)
+	path := herdrConfigPath(invoke.LookupEnv)
 	if !filepath.IsAbs(path) {
 		return HerdrKeysReport{}, &HerdrKeysError{
 			Code:    "HERDR_CONFIG_UNKNOWN",

@@ -21,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -135,10 +136,12 @@ func (w focusWorld) worker(pane string) focusWorker {
 	if err := os.Symlink(w.tmux, filepath.Join(bin, "tmux")); err != nil {
 		w.t.Fatal(err)
 	}
-	args := []string{
-		"/usr/bin/env", "PATH=" + bin + ":/usr/bin:/bin", "HOME=" + w.world, home.EnvHome + "=" + w.state,
-		focusWorkerEnv + "=" + dir, w.executable, "-test.run=^TestFocusWorker$",
-	}
+	env := clitest.RequireEnvironment(w.t, []string{
+		"TMPDIR=" + os.TempDir(), "PATH=" + bin + ":/usr/bin:/bin", "HOME=" + w.world,
+		home.EnvHome + "=" + w.state, focusWorkerEnv + "=" + dir,
+	})
+	args := append([]string{"/usr/bin/env"}, env...)
+	args = append(args, w.executable, "-test.run=^TestFocusWorker$")
 	for i, arg := range args {
 		args[i] = core.CommandWord(arg)
 	}

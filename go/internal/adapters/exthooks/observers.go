@@ -2,11 +2,11 @@ package exthooks
 
 import (
 	"context"
-	"os"
 	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -26,7 +26,7 @@ type Observers struct {
 // ReadObservers enables observation only outside a hook invocation. Failure
 // to read consent leaves the command's work and output unaffected.
 func ReadObservers(root home.Root, coreExecutable string) Observers {
-	if _, nested := os.LookupEnv(deliveryMarker); nested {
+	if _, nested := invoke.LookupEnv(deliveryMarker); nested {
 		return Observers{}
 	}
 	consents, err := List(root)

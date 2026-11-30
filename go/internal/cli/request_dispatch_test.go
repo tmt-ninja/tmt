@@ -14,8 +14,48 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
+
+func TestInProcessCLIUsesGuardedFixtureRoot(t *testing.T) {
+	root := os.Getenv(home.EnvHome)
+	env := []string{
+		"HOME=" + os.Getenv("HOME"),
+		"XDG_CONFIG_HOME=" + os.Getenv("XDG_CONFIG_HOME"),
+		"TMT_HOME=" + os.Getenv("TMT_HOME"),
+		"TMT_GO_HOME=" + os.Getenv("TMT_GO_HOME"),
+		"PATH=" + clitest.ToolPath,
+	}
+	for _, key := range []string{"CODEX_HOME", "CODEX_SQLITE_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME",
+		"PI_CODING_AGENT_DIR", "ANTIGRAVITY_APP_DATA_DIR", "OPENCODE_CONFIG_DIR"} {
+		value := os.Getenv(key)
+		if value == "" {
+			t.Fatalf("TestMain did not pin %s", key)
+		}
+		env = append(env, key+"="+value)
+	}
+	clitest.RequireEnvironment(t, env)
+	input := filepath.Join(t.TempDir(), "input")
+	if err := os.WriteFile(input, []byte(`{"version":1,"operation":"storage.root","input":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	app := systemApplication()
+	app.stdin = file
+	var stdout, stderr bytes.Buffer
+	if status := app.run(t.Context(), []string{"api"}, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+		t.Fatalf("storage.root exited %d: %s %s", status, &stdout, &stderr)
+	}
+	var result struct{ DataRoot string }
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || result.DataRoot != root {
+		t.Fatalf("storage.root returned %s, want %q: %v", &stdout, root, err)
+	}
+}
 
 func TestMainUsesRealRequestStoreAcrossInvocations(t *testing.T) {
 	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))

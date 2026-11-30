@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 type guidanceProvider struct {
@@ -19,7 +20,7 @@ type guidanceProvider struct {
 // InstallProviderGuidance uses only the built-in skill destinations. It
 // captures the provider environment before publishing any of them.
 func InstallProviderGuidance(ctx context.Context, root home.Root, name string, force bool) (GuidanceReport, error) {
-	userHome, err := os.UserHomeDir()
+	userHome, err := invoke.UserHomeDir()
 	if err != nil {
 		return GuidanceReport{}, fmt.Errorf("Skill installation failed: %w", err)
 	}
@@ -28,7 +29,7 @@ func InstallProviderGuidance(ctx context.Context, root home.Root, name string, f
 		return GuidanceReport{}, fmt.Errorf("Skill installation failed: %w", err)
 	}
 	path := filepath.SplitList(os.Getenv("PATH"))
-	providers, shared := providerGuidanceTargets(userHome, cwd, os.Getenv)
+	providers, shared := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
 	var targets []guidanceTarget
 	for _, provider := range providers {
 		if name == "all" || name == provider.agent || name == "" && provider.detected(cwd, path) {

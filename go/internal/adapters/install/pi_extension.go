@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -30,7 +31,7 @@ type PiExtensionReport struct {
 // PreparePiExtension reads the provider version and prepares the exact native
 // file. It does not create a settings or extensions directory.
 func PreparePiExtension(ctx context.Context) (PiExtension, error) {
-	home, err := os.UserHomeDir()
+	home, err := invoke.UserHomeDir()
 	if err != nil {
 		return PiExtension{}, err
 	}
@@ -48,7 +49,7 @@ func PreparePiExtension(ctx context.Context) (PiExtension, error) {
 	if err != nil {
 		return PiExtension{}, err
 	}
-	directory := piAgentDirectory(home, cwd, os.Getenv("PI_CODING_AGENT_DIR"))
+	directory := piAgentDirectory(home, cwd, invoke.Getenv("PI_CODING_AGENT_DIR"))
 	return PiExtension{mod: providerMod{
 		target: filepath.Join(directory, "extensions", "tmt"),
 		files:  []providerModFile{{name: "index.js", body: source}},
