@@ -130,7 +130,15 @@ func (l *ClaudeLease) Withdraw(ctx context.Context) error {
 }
 
 func (l *ClaudeLease) withRecord(ctx context.Context, change func(*channelDir, *claudeRecord) error) error {
-	dir, err := openChannelDir(l.root, false)
+	return withLeaseRecord(ctx, func() (*channelDir, error) { return openChannelDir(l.root, false) }, l.key, change)
+}
+
+// withLeaseRecord runs change under the directory lock only while the record
+// still carries exactly this launch's generation and owner.
+func withLeaseRecord(ctx context.Context, open func() (*channelDir, error), key claudeRecord,
+	change func(*channelDir, *claudeRecord) error,
+) error {
+	dir, err := open()
 	if err != nil {
 		return errors.Join(ErrEnrollment, err)
 	}
@@ -140,11 +148,11 @@ func (l *ClaudeLease) withRecord(ctx context.Context, change func(*channelDir, *
 		return errors.Join(ErrEnrollment, err)
 	}
 	defer lock.Close()
-	record, err := dir.readClaude(l.key.BindingID)
+	record, err := dir.readClaude(key.BindingID)
 	if err != nil {
 		return errors.Join(ErrEnrollment, err)
 	}
-	if record == nil || record.Generation != l.key.Generation || record.LaunchOwner != l.key.LaunchOwner {
+	if record == nil || record.Generation != key.Generation || record.LaunchOwner != key.LaunchOwner {
 		return ErrOccupied
 	}
 	if err := ctx.Err(); err != nil {
