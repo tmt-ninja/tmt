@@ -206,7 +206,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		}
 	case "driver":
 		if len(invocation.path) == 2 && invocation.path[1] == "ls" {
-			return publish(stdout, stderr, listDrivers(root), invocation.json)
+			return publish(stdout, stderr, listDrivers(ctx, root, userHome), invocation.json)
 		}
 	case "host":
 		if len(invocation.path) == 2 && invocation.path[1] == "templates" {

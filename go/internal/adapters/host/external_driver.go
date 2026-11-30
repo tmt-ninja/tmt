@@ -30,8 +30,11 @@ import (
 const driverRegistryLimit = 64 * 1024
 
 var (
-	ErrDriverUnavailable = errors.New("the approved host driver is unavailable")
-	ErrDriverCallRefused = errors.New("a host driver cannot call the Core CLI")
+	ErrDriverUnavailable      = errors.New("the approved host driver is unavailable")
+	ErrDriverCallRefused      = errors.New("a host driver cannot call the Core CLI")
+	ErrDriverRegistryInvalid  = errors.New("The driver registry is not valid.")
+	ErrDriverRegistryVersion  = errors.New("The driver registry uses an unsupported version.")
+	ErrDriverRegistryTooLarge = errors.New("File exceeds the input bound.")
 )
 
 type driverRecord struct {
@@ -47,7 +50,7 @@ type driverRecord struct {
 }
 
 type driverRegistry struct {
-	Version  uint8          `json:"version"`
+	Version  *uint8         `json:"version"`
 	Drivers  []driverRecord `json:"drivers"`
 	Declined []string       `json:"declined"`
 }
@@ -78,27 +81,141 @@ func readDriverRegistry(root home.Root) ([]driverRecord, error) {
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > driverRegistryLimit {
-		return nil, errors.New("the driver registry is not a bounded regular file")
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fs.ErrInvalid
+	}
+	if info.Size() > driverRegistryLimit {
+		return nil, ErrDriverRegistryTooLarge
 	}
 	data, err := io.ReadAll(io.LimitReader(file, driverRegistryLimit+1))
-	if err != nil || len(data) > driverRegistryLimit || !json.Valid(data) {
-		return nil, errors.New("the driver registry is not valid")
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > driverRegistryLimit {
+		return nil, ErrDriverRegistryTooLarge
+	}
+	if !json.Valid(data) {
+		return nil, ErrDriverRegistryInvalid
 	}
 	decode := json.NewDecoder(bytes.NewReader(data))
 	decode.DisallowUnknownFields()
 	var registry driverRegistry
-	if err := decode.Decode(&registry); err != nil || registry.Version != 1 || registry.Drivers == nil {
-		return nil, errors.New("the driver registry is not valid")
+	if err := decode.Decode(&registry); err != nil || registry.Drivers == nil || registry.Version == nil {
+		return nil, ErrDriverRegistryInvalid
+	}
+	if *registry.Version != 1 {
+		return nil, ErrDriverRegistryVersion
 	}
 	for _, record := range registry.Drivers {
 		if record.ApprovedAtMs == nil || record.Name == "" || record.Protocol == 0 ||
 			len(record.Digest) != sha256.Size*2 || len(record.Capabilities) == 0 || record.Path == "" ||
 			record.Source != "" && record.Source != "path" && record.Source != "firstParty" {
-			return nil, errors.New("the driver registry is not valid")
+			return nil, ErrDriverRegistryInvalid
 		}
 	}
 	return registry.Drivers, nil
+}
+
+// DriverInventoryEntry describes a recorded approval and the current trust of
+// its executable. A read never runs a driver or renews a recorded approval.
+type DriverInventoryEntry struct {
+	Name         string
+	Path         string
+	Digest       string
+	Protocol     uint32
+	ApprovedAtMs uint64
+	FirstParty   bool
+	Host         *driverprotocol.Capabilities
+	Runtime      *driverprotocol.RuntimeCapabilities
+	Locations    json.RawMessage
+	State        string
+	Reason       *string
+}
+
+func ReadDriverInventory(ctx context.Context, root home.Root) ([]DriverInventoryEntry, error) {
+	records, err := readDriverRegistry(root)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]DriverInventoryEntry, 0, len(records))
+	for _, record := range records {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		entry := DriverInventoryEntry{
+			Name: record.Name, Path: record.Path, Digest: record.Digest, Protocol: record.Protocol,
+			ApprovedAtMs: *record.ApprovedAtMs, FirstParty: record.Source == "firstParty", Locations: record.Locations,
+		}
+		var declaration struct{ Kind string }
+		if json.Unmarshal(record.Capabilities, &declaration) != nil {
+			return nil, ErrDriverRegistryInvalid
+		}
+		switch declaration.Kind {
+		case "host":
+			entry.Host = new(driverprotocol.Capabilities)
+			err = json.Unmarshal(record.Capabilities, entry.Host)
+		case "runtime":
+			entry.Runtime = new(driverprotocol.RuntimeCapabilities)
+			err = json.Unmarshal(record.Capabilities, entry.Runtime)
+		default:
+			return nil, ErrDriverRegistryInvalid
+		}
+		if err != nil {
+			return nil, ErrDriverRegistryInvalid
+		}
+		entry.State, entry.Reason = driverInventoryState(ctx, record)
+		entries = append(entries, entry)
+	}
+	return entries, ctx.Err()
+}
+
+func driverInventoryState(ctx context.Context, record driverRecord) (string, *string) {
+	if record.Source == "firstParty" {
+		executable, err := os.Executable()
+		if err != nil {
+			reason := "this tmt is not a managed installation: " + err.Error()
+			return "missing", &reason
+		}
+		path, digest, err := install.ReadActiveNativeCompanion(executable, "tmt-driver-"+record.Name)
+		switch {
+		case err != nil:
+			reason := "this tmt is not a managed installation: " + err.Error()
+			return "missing", &reason
+		case path == "":
+			reason := fmt.Sprintf("this tmt release ships no %s driver", record.Name)
+			return "missing", &reason
+		case path != record.Path || digest != record.Digest:
+			// NOT PORTED (CLI-42): Native can verify and adopt a compatible
+			// release upgrade by probing the current shipped driver.
+			reason := "the shipped driver has changed since it was approved"
+			return "changed", &reason
+		}
+		// The active release receipt pins the digest at the shipped path.
+		// A metadata-only change does not supersede a matching receipt.
+		fingerprint, err := sys.FingerprintPath(record.Path)
+		if err == nil && fingerprint.Mode&0170000 == 0100000 {
+			record.Fingerprint = fingerprint
+			driver := externalDriver{record: record}
+			if driver.verifyDigest(ctx) {
+				return "ok", nil
+			}
+		}
+		reason := "the shipped driver doesn't match its release receipt"
+		return "changed", &reason
+	}
+	if _, err := os.Lstat(record.Path); errors.Is(err, fs.ErrNotExist) {
+		reason := "nothing is at the approved path"
+		return "missing", &reason
+	}
+	driver := externalDriver{record: record}
+	if driver.unchanged() && driver.verifyDigest(ctx) {
+		return "ok", nil
+	}
+	reason := "the executable changed since it was approved"
+	return "changed", &reason
 }
 
 // ExternalCallerVariables reads caller names from approved host grammars

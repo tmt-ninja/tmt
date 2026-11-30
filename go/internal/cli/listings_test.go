@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +14,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestListingsReadOnlyAndKeepPATHSeparateFromApproval(t *testing.T) {
@@ -80,6 +84,123 @@ func TestListingsReadOnlyAndKeepPATHSeparateFromApproval(t *testing.T) {
 	for _, path := range []string{root, filepath.Join(world, "executed")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("listing made a change at %s: %v", path, err)
+		}
+	}
+}
+
+func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" || !flavor.NativeCompatible {
+		t.Skip("requires the native oracle and nativecompat")
+	}
+	world := t.TempDir()
+	root := filepath.Join(world, "state")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", world)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	t.Setenv(flavor.EnvHome, root)
+	t.Setenv("PATH", filepath.Join(world, "bin"))
+	runNative := func(args ...string) []byte {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), native, args...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+root,
+			"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+clitest.ToolPath)
+		cmd.Dir = world
+		data, err := clitest.Output(cmd)
+		if err != nil || stderr.Len() != 0 {
+			t.Fatalf("native %q: %v, %s, %s", args, err, data, &stderr)
+		}
+		return data
+	}
+	marker := filepath.Join(world, "executed")
+	for _, state := range []string{"ok", "changed", "missing", "runtime"} {
+		name := "inventory-" + state
+		path := filepath.Join(world, name)
+		caps := map[string]any{
+			"kind": "host", "name": name, "version": "1.2.3", "protocols": []int{1},
+			"ops": []string{"snapshot"}, "paneId": map[string]string{"prefix": state + "-"},
+			"callerEnv": []string{"FIXTURE_PANE_" + strings.ToUpper(state)},
+			"launch":    []string{"fixture-open", "{session}", "{command}"},
+		}
+		if state == "runtime" {
+			caps = map[string]any{"kind": "runtime", "name": name, "version": "2", "protocols": []int{1},
+				"ops": []string{"locations"}, "executables": []string{"fixture-runtime"}}
+		}
+		declaration, err := json.Marshal(map[string]any{"ok": caps})
+		if err != nil {
+			t.Fatal(err)
+		}
+		locations, err := json.Marshal(map[string]any{"ok": map[string]any{
+			"configDirs": []string{world}, "skills": filepath.Join(world, "skills"),
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		script := "#!/bin/sh\n: > " + core.CommandWord(marker) + "\n" +
+			`case "$3" in` + "\n" +
+			"capabilities) printf '%s\\n' " + core.CommandWord(string(declaration)) + ";;\n" +
+			"locations) printf '%s\\n' " + core.CommandWord(string(locations)) + ";;\nesac\n"
+		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		runNative("driver", "install", path, "--yes", "--json")
+		switch state {
+		case "changed":
+			if err := os.Chmod(path, 0600); err != nil {
+				t.Fatal(err)
+			}
+		case "missing":
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	registry := filepath.Join(root, "drivers.json")
+	saved, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	args := []string{"driver", "ls", "--json"}
+	if status := (application{}).run(t.Context(), args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+		t.Fatalf("listing exit %d: %s, %s", status, &stdout, &stderr)
+	}
+	var got struct{ Drivers []map[string]any }
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	data := runNative(args...)
+	var want struct{ Drivers []map[string]any }
+	if err := json.Unmarshal(data, &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Go inventory %s differs from native %s", &stdout, data)
+	}
+	if len(got.Drivers) != 4 {
+		t.Fatalf("inventory: %+v", got)
+	}
+	for i, state := range []string{"changed", "missing", "ok", "ok"} {
+		if got.Drivers[i]["state"] != state {
+			t.Fatalf("inventory row %d: %+v", i, got.Drivers[i])
+		}
+	}
+	if row := got.Drivers[3]; row["kind"] != "runtime" || row["claims"] != true {
+		t.Fatalf("runtime inventory: %+v", row)
+	}
+	if current, err := os.ReadFile(registry); err != nil || !bytes.Equal(current, saved) {
+		t.Fatalf("inventory changed the registry: %v", err)
+	}
+	for _, name := range []string{marker, filepath.Join(root, flavor.DatabaseName)} {
+		if _, err := os.Lstat(name); !os.IsNotExist(err) {
+			t.Fatalf("listing touched %s: %v", name, err)
 		}
 	}
 }

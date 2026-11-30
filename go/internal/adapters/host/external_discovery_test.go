@@ -200,13 +200,38 @@ func fixtureDriverApproval(t *testing.T) (home.Root, driverRecord) {
 
 func writeFixtureApproval(t *testing.T, root home.Root, entry driverRecord) {
 	t.Helper()
-	data, err := json.Marshal(driverRegistry{Version: 1, Drivers: []driverRecord{entry}})
+	version := uint8(1)
+	data, err := json.Marshal(driverRegistry{Version: &version, Drivers: []driverRecord{entry}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root.Dir, "drivers.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestReadDriverInventoryChecksTheApprovedExecutable(t *testing.T) {
+	root, record := fixtureDriverApproval(t)
+	assertState := func(state string, reason string) {
+		t.Helper()
+		got, err := ReadDriverInventory(t.Context(), root)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("inventory: %+v, %v", got, err)
+		}
+		entry := got[0]
+		if entry.Name != record.Name || entry.Path != record.Path || entry.State != state ||
+			(entry.Reason == nil) != (reason == "") || entry.Reason != nil && *entry.Reason != reason {
+			t.Fatalf("inventory state %q: %+v", state, entry)
+		}
+	}
+	assertState("ok", "")
+	record.Digest = strings.Repeat("0", 64)
+	writeFixtureApproval(t, root, record)
+	assertState("changed", "the executable changed since it was approved")
+	if err := os.Remove(record.Path); err != nil {
+		t.Fatal(err)
+	}
+	assertState("missing", "nothing is at the approved path")
 }
 
 func fixtureHostAnswer(t *testing.T, answer any) ports.Bounded {

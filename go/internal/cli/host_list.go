@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -9,30 +10,105 @@ import (
 	"os"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 const driverRegistryLimit = 64 * 1024
 
-type driverListReport struct{}
-
-func (driverListReport) JSON() any                  { return map[string][]any{"drivers": {}} }
-func (driverListReport) HumanStream() output.Stream { return output.Stdout }
-func (driverListReport) ExitStatus() int            { return 0 }
-func (driverListReport) Human(w io.Writer) error {
-	_, err := fmt.Fprintln(w, "No host drivers are approved.")
-	return err
+type driverListReport struct {
+	entries  []host.DriverInventoryEntry
+	userHome string
 }
 
-func listDrivers(root home.Root) output.Report {
-	if failure := checkDriverInventory(root); failure != nil {
-		return failure
+func (r driverListReport) JSON() any {
+	rows := make([]map[string]any, 0, len(r.entries))
+	for _, entry := range r.entries {
+		row := map[string]any{
+			"name": entry.Name, "path": entry.Path, "sha256": entry.Digest,
+			"protocol": entry.Protocol, "approvedAtMs": entry.ApprovedAtMs,
+			"state": entry.State, "reason": entry.Reason,
+		}
+		if caps := entry.Host; caps != nil {
+			row["version"], row["ops"] = caps.Version, caps.Ops
+			row["callerEnv"] = append([]string{}, caps.CallerEnv...)
+			if caps.Launch != nil {
+				row["launch"] = *caps.Launch
+			}
+		} else if caps := entry.Runtime; caps != nil {
+			row["version"], row["ops"], row["kind"] = caps.Version, caps.Ops, "runtime"
+			row["executables"], row["claims"] = caps.Executables, caps.Claims
+			row["env"], row["sessionEnv"] = append([]string{}, caps.Env...), caps.SessionEnv
+			row["hooks"], row["locations"] = caps.Hooks, entry.Locations
+		}
+		rows = append(rows, row)
 	}
-	return driverListReport{}
+	return map[string][]map[string]any{"drivers": rows}
+}
+
+func (r driverListReport) HumanStream() output.Stream { return output.Stdout }
+func (r driverListReport) ExitStatus() int            { return 0 }
+func (r driverListReport) Human(w io.Writer) error {
+	if len(r.entries) == 0 {
+		_, err := fmt.Fprintln(w, "No host drivers are approved.")
+		return err
+	}
+	table := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnName, clistyle.ColumnFixed, clistyle.ColumnFixed, clistyle.ColumnDetail)
+	title := "host drivers"
+	var reasons []string
+	for _, entry := range r.entries {
+		var version string
+		if entry.Runtime != nil {
+			title = "drivers"
+			version = entry.Runtime.Version
+		} else {
+			version = entry.Host.Version
+		}
+		mark := clistyle.MarkRunning
+		switch entry.State {
+		case "missing":
+			mark = clistyle.MarkOffline
+		case "changed":
+			mark = clistyle.MarkFailed
+		}
+		cells := []clistyle.Cell{
+			{Text: mark.Symbol(), Token: mark.Token()}, {Text: entry.Name}, {Text: version},
+			{Text: entry.State}, {Text: clistyle.HomePath(entry.Path, r.userHome)},
+		}
+		if entry.Reason == nil {
+			table.AddRow(cells...)
+			continue
+		}
+		reasons = append(reasons, entry.Name+": "+*entry.Reason)
+		target := entry.Path
+		if entry.FirstParty {
+			target = entry.Name
+		}
+		table.AddAction(flavor.Binary+" driver install "+target, cells...)
+	}
+	count := len(r.entries)
+	return clistyle.WriteList(w, outputTerminal(w), []clistyle.ListSection{
+		{Title: title, Count: &count, Rows: table, Note: strings.Join(reasons, " · ")},
+	})
+}
+
+func listDrivers(ctx context.Context, root home.Root, userHome string) output.Report {
+	entries, err := host.ReadDriverInventory(ctx, root)
+	switch {
+	case errors.Is(err, host.ErrDriverRegistryInvalid), errors.Is(err, host.ErrDriverRegistryVersion):
+		return bindingFailure("DRIVER_REGISTRY_INVALID", err.Error(), 1)
+	case errors.Is(err, host.ErrDriverRegistryTooLarge):
+		return bindingFailure("DRIVER_REGISTRY_UNAVAILABLE", "The driver registry is unavailable: "+err.Error(), 1)
+	case err != nil:
+		return bindingFailure("DRIVER_REGISTRY_UNAVAILABLE", "The driver registry is unavailable: Could not read a regular input file.", 1)
+	default:
+		return driverListReport{entries: entries, userHome: userHome}
+	}
 }
 
 func checkDriverInventory(root home.Root) *output.Failure {

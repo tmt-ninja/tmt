@@ -1466,7 +1466,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [ ] `CLI-41` Compose consented `extension install`, `upgrade`, `rm` and hook management.
   Handoff. Extension inventory and command execution are wired. Port consented install, refresh, removal and hooks through the owned extension adapter.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
-  Handoff. Core host target matching is available. Admit the bounded approved driver registry once, then reuse it for grammar, invocations and mutation rechecks.
+  Read-only `driver ls` inventories recorded host and runtime approvals and
+  checks the fixed path and digest. Native `driver_command.rs::list_approved`
+  and `driver_protocol/registry.rs::state` map to
+  `TestDriverInventoryUsesOnlyRecordedApproval`, which checks the same JSON
+  on a private native registry and pins unchanged bytes and no driver runs.
+  Handoff. Publish verified external templates (CLI-44), then compose the
+  invocation-local host grammar and consented registry mutations. Native
+  first-party upgrades can probe and adopt a changed release within the
+  recorded approval; the read-only inventory reports that drift as changed.
 - [ ] `CLI-43` Compose external command dispatch, help-tail rewriting and dynamic completion.
   Handoff. Unknown-command dispatch is wired with go-4. Port native help-tail rewrite and dynamic completion using the same verified executable selection.
 - [ ] `CLI-44` Built-in launch templates follow native. The tmux wrapper
