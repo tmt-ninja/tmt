@@ -77,6 +77,16 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 		return doc, err
 	}
 	doc["state"] = "not_idle"
+	if stats[0].HeldCount == 0 {
+		return doc, nil
+	}
+	wakes, err := s.store.DigestHeldWakes(ctx, core.DigestDueQuery{IdentityID: in.IdentityID, NowMs: now})
+	if err != nil {
+		return nil, err
+	}
+	if !wakes {
+		return doc, nil
+	}
 	target, err := s.prepareIdle(ctx, in.IdentityID)
 	if err != nil {
 		return nil, err

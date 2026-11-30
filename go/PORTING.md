@@ -283,7 +283,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   live in `ports.RequestNoticeService`. Fixed worker windows, send ownership and
   pre-transport Digest diversion live in `ports.ReplyNoticeBatchStore`. CLI-19
   tracks the remaining unchanged offline timeout parity case.
-  - Handoff. Notice storage, batching and quiet-reply CLI are in. Wire the API quiet flush gate, then use the CLI-19 offline timeout repro to capture the stored wake and reply states before changing settlement.
+  - Handoff. Notice storage, batching, quiet-reply CLI and the API quiet flush gate are in. Use the CLI-19 offline timeout repro to capture the stored wake and reply states before changing settlement.
   - `storage/requests/service_tests/notification.rs` maps to
     `TestNoticeReplyReplayDoesNotWrite`, `TestNoticeBadReceiptCannotReleaseWaiter`,
     `TestNoticeDeliveredWaitLeavesAttentionUnread`, `TestNoticeAnswerPreflightAndWaiterFence`,
@@ -854,7 +854,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   escape cases. Tmux uses the conversion internally. CLI-02 can
   apply the helper for PTY and external pane transports.
 
-- [ ] #7001 Digest follow-up. Handoff: schema 101, held-wake reader and cron sender projection are shared. Go-4 approved the API flush change in req_6acaef9e: retain public due/pending and nothing_due, then check held count and DigestHeldWakes before prepareIdle or prepareLive and return not_idle when refused. Quiet-only due work must neither probe nor deliver; preserve the cursor and later turn claim. Shared checklist closing guidance and short queued wakes still need owner coordination.
+- [ ] #7001 Digest follow-up. The API keeps the due/pending gate and then checks held count and `DigestHeldWakes` before readiness, matching native `digest.rs::flush`. `TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline` pins quiet-only `not_idle` for both readiness modes, unchanged cursors and pending state, and a later turn-boundary claim that includes the final. Handoff: shared checklist closing guidance and short queued wakes remain.
   - Reply notice parity: native `delivery/notices.rs::a_reply_preview_is_the_first_non_empty_line_cut_at_sixty_characters` and `batch_aligns_unicode_columns_and_only_a_row_without_a_body_names_its_result` map to `TestReplyNoticeUsesFirstNonEmptyLine` and `TestReplyNoticeBatchAlignsUnicodeColumns`. The complete Digest result keeps the request ID and shares the checklist data marker (`TestClaimIncludesFullReplyUnderOneDataMarker`). All five hosted regressions passed unchanged in the private paired harness (three `reply-batching.e2e.test.ts` and two `session-routing.e2e.test.ts`).
 
 - [ ] GO2-21: Native Pi `__hook` lifecycle, activity and capture.

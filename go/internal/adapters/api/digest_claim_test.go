@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline(t *testing.T) {
 	if err != nil || prepared.DigestUntilMs == nil {
 		t.Fatalf("enqueue held request = %+v, %v", prepared, err)
 	}
-	call := func(operation, input string) SessionResponse {
+	call := func(t *testing.T, operation, input string) SessionResponse {
 		t.Helper()
 		body := fmt.Sprintf(`{"version":1,"operation":%q,"input":%s}`, operation, input)
 		response, err := session.respond([]byte(body))
@@ -74,18 +75,18 @@ func TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline(t *testing.T) {
 		}
 		return response
 	}
-	if got := call("digest.checklist.flush", fmt.Sprintf(`{"identityId":%q,"whenBusy":null}`, worker)); got.Status != 1 {
+	if got := call(t, "digest.checklist.flush", fmt.Sprintf(`{"identityId":%q,"whenBusy":null}`, worker)); got.Status != 1 {
 		t.Fatalf("null whenBusy admitted: %+v", got)
 	}
 	if _, err := session.store.MarkDue(t.Context(), core.DigestDueQuery{IdentityID: worker, NowMs: now}); err != nil {
 		t.Fatal(err)
 	}
-	got := call("digest.checklist.flush", fmt.Sprintf(`{"identityId":%q,"whenBusy":true}`, worker))
+	got := call(t, "digest.checklist.flush", fmt.Sprintf(`{"identityId":%q,"whenBusy":true}`, worker))
 	if got.Status != 0 || !strings.Contains(string(got.Body), `"state":"not_idle"`) {
 		t.Fatalf("offline flush = %s", got.Body)
 	}
 	inClaim := fmt.Sprintf(`{"identityId":%q,"opportunity":"turn_boundary"}`, worker)
-	got = call("digest.checklist.claim", inClaim)
+	got = call(t, "digest.checklist.claim", inClaim)
 	var claim struct {
 		Claimed   bool
 		Checklist struct{ ChecklistID, AttemptToken string }
@@ -100,12 +101,67 @@ func TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline(t *testing.T) {
 		!strings.Contains(claim.Text, in.Message) || !strings.Contains(claim.Text, "--receipt "+string(prepared.Receipt)) {
 		t.Fatalf("claim exact page and receipt = %s (%v)", got.Body, err)
 	}
-	if again := call("digest.checklist.claim", inClaim); string(again.Body) != `{"claimed":false}` || again.Status != 0 {
+	if again := call(t, "digest.checklist.claim", inClaim); string(again.Body) != `{"claimed":false}` || again.Status != 0 {
 		t.Fatalf("active claim replay = %s", again.Body)
 	}
 	settle := fmt.Sprintf(`{"identityId":%q,"checklistId":%q,"attemptToken":%q,"outcome":"definitely_unsent"}`,
 		worker, claim.Checklist.ChecklistID, claim.Checklist.AttemptToken)
-	if done := call("digest.checklist.settle", settle); done.Status != 0 || !strings.Contains(string(done.Body), `"changed":true`) {
+	if done := call(t, "digest.checklist.settle", settle); done.Status != 0 || !strings.Contains(string(done.Body), `"changed":true`) {
 		t.Fatalf("exact settlement = %s", done.Body)
 	}
+	t.Run("quiet result waits for a turn boundary", func(t *testing.T) {
+		in.RequestID = "req_7824dc24-aa1b-4b92-a959-4f456f058bc7"
+		in.AttemptID = core.AttemptID("a_" + string(in.RequestID))
+		in.Recipient, in.Route.Recipient = &lead, &lead
+		in.DeliveryPolicy = nil
+		service := storage.NewRequestService(session.store, digestTestClock(now))
+		queued, err := service.EnqueueWithNotifications(t.Context(), in, core.NotificationPolicy{DeadlineMs: now + 1000, TimeoutMs: 1000})
+		if err != nil || queued.DigestUntilMs != nil {
+			t.Fatalf("queue ordinary attempt = %+v, %v", queued, err)
+		}
+		const answer = "quiet answer"
+		_, hint, err := service.SubmitQuietResponseWithHint(t.Context(), core.SubmitResponse{
+			RequestID: in.RequestID, Receipt: queued.Receipt, Body: answer,
+		}, nil)
+		if err != nil || hint != nil {
+			t.Fatalf("quiet final: %+v %v", hint, err)
+		}
+		if due, err := session.store.MarkDue(t.Context(), core.DigestDueQuery{IdentityID: sender, NowMs: now}); err != nil || due.HeldCount != 1 {
+			t.Fatalf("quiet due item: %+v %v", due, err)
+		}
+		// A relative PATH entry makes readiness fail at executable lookup.
+		// The quiet-only flush must return before either readiness path.
+		t.Chdir(t.TempDir())
+		t.Setenv("PATH", ".")
+		t.Setenv("GODEBUG", "execerrdot=1")
+		if err := os.WriteFile("tmux", []byte("#!/bin/sh\nexit 97\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		cursor, usage, err := session.store.ReadChangeCursors(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforePending, err := session.store.WakePending(t.Context(), sender)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, busy := range []bool{false, true} {
+			got := call(t, "digest.checklist.flush", fmt.Sprintf(`{"identityId":%q,"whenBusy":%t}`, sender, busy))
+			if got.Status != 0 || !strings.Contains(string(got.Body), `"state":"not_idle"`) {
+				t.Fatalf("quiet flush (whenBusy=%t) = %s", busy, got.Body)
+			}
+		}
+		after, afterUsage, err := session.store.ReadChangeCursors(t.Context())
+		pending, pendingErr := session.store.WakePending(t.Context(), sender)
+		if err != nil || pendingErr != nil || pending != beforePending || after != cursor || afterUsage != usage {
+			t.Fatalf("quiet flush moved cursor or removed pending wake: %d/%d -> %d/%d, pending %t, %v %v",
+				cursor, usage, after, afterUsage, pending, err, pendingErr)
+		}
+		got := call(t, "digest.checklist.claim", fmt.Sprintf(`{"identityId":%q,"opportunity":"turn_boundary"}`, sender))
+		if got.Status != 0 || !strings.Contains(string(got.Body), `"claimed":true`) ||
+			!strings.Contains(string(got.Body), string(in.RequestID)) || !strings.Contains(string(got.Body), answer) {
+			t.Fatalf("quiet turn-boundary claim = %s", got.Body)
+		}
+	})
+
 }
