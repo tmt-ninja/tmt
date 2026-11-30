@@ -336,11 +336,7 @@ fn capture_rendered_frame(
     render: impl FnOnce(&mut ratatui::Frame),
 ) -> Value {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    // Existing scenes use an empty HELD fixture. The dedicated ones explicitly
-    // exercise receiving, loading, and unavailable status.
-    app.held
-        .with_empty_fixture(!state.starts_with("held-"), || terminal.draw(render))
-        .unwrap();
+    terminal.draw(render).unwrap();
     let mut captured = buffer_json(terminal.backend().buffer(), styles);
     captured["state"] = json!(state);
     captured["look"] = json!(look_name);
@@ -512,6 +508,40 @@ fn base_frames(styles: &mut Styles) -> Vec<Value> {
     base_frames_at(styles, &[160, 100, 80, 60], |_| true)
 }
 
+fn seed_empty_held(app: &mut App) {
+    if app.shell.tab == crate::board::shell::OpsTab::Agents
+        && app.labels.digest_source == crate::labels::DigestSource::Absent
+        && let Some(workspace) = app.workspace_snapshot()
+    {
+        let now = crate::status::now_ms();
+        let members: Vec<_> = workspace
+            .roster
+            .members
+            .values()
+            .map(|member| {
+                json!({
+                    "identityId": member.id,
+                    "name": member.name,
+                    "mode": "auto",
+                    "intervalMs": null,
+                    "settingSource": "default",
+                    "settingValue": "default",
+                    "heldCount": 0,
+                    "statsObservedAtMs": now,
+                    "nextSendAtMs": null,
+                    "timeToSendMs": null,
+                    "labels": []
+                })
+            })
+            .collect();
+        app.labels = crate::labels::Supplied::from_document(
+            "digest",
+            &json!({"version": 1, "observedAtMs": now, "members": members}),
+            false,
+        );
+    }
+}
+
 #[inline(never)]
 fn base_frames_at(
     styles: &mut Styles,
@@ -573,7 +603,7 @@ fn base_frames_at(
             }
             for &width in widths {
                 for height in [36, 8] {
-                    let app = if matches!(
+                    let mut app = if matches!(
                         state,
                         "digest-first-open"
                             | "digest-busy-late"
@@ -594,6 +624,7 @@ fn base_frames_at(
                     } else {
                         capture_case(state, look)
                     };
+                    seed_empty_held(&mut app);
                     let captured = capture_frame(&app, state, look_name, width, height, styles);
                     if state.starts_with("chat-") && width == 160 && height == 36 {
                         let text = captured["lines"]

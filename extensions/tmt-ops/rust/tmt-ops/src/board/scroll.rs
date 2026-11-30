@@ -160,8 +160,8 @@ impl Scrolls {
         self.offsets.borrow_mut().insert(pane, offset);
     }
 
-    #[cfg(test)]
-    pub(crate) fn area(&self, pane: Pane) -> Option<Rect> {
+    /// The current frame's pane bounds, when that pane was painted.
+    pub(super) fn area(&self, pane: Pane) -> Option<Rect> {
         self.drawn.borrow().get(&pane).map(|drawn| drawn.area)
     }
 

@@ -277,7 +277,7 @@ fn invalid_typed_status_does_not_invent_fields_or_discard_valid_generic_labels()
 }
 
 #[test]
-fn a_slow_source_is_cut_at_the_deadline_and_delivers_nothing() {
+fn a_slow_source_is_cut_at_the_deadline_and_delivers_no_labels() {
     let scratch = Scratch::new("labels");
     write_status(&scratch, &status_document());
     let core = fake_core(&scratch, "sleep 30");
@@ -289,7 +289,13 @@ fn a_slow_source_is_cut_at_the_deadline_and_delivers_nothing() {
     eventually("a retry after the deadline", || {
         recorded_calls(&scratch).len() >= 2
     });
-    assert!(received.try_recv().is_err(), "a cut read showed labels");
+    let status = next(&received);
+    assert_eq!(status.digest_source, DigestSource::Checked);
+    assert!(status.sources.is_empty(), "a cut read showed labels");
+    assert!(
+        received.try_recv().is_err(),
+        "a repeated timeout changed nothing"
+    );
     let pids: Vec<i32> = recorded_calls(&scratch)
         .iter()
         .filter_map(|call| call.split(' ').next()?.parse().ok())
@@ -303,27 +309,35 @@ fn a_slow_source_is_cut_at_the_deadline_and_delivers_nothing() {
 }
 
 #[test]
-fn failing_and_absent_sources_stay_unavailable_without_error() {
+fn a_failed_digest_read_is_unavailable_and_an_uninstalled_source_is_absent() {
     let scratch = Scratch::new("labels");
     // Exits non-zero with no document, then with a structured error.
     let failing = fake_core(&scratch, "exit 1");
     let (reader_one, received) = reader(&failing, quick());
     eventually("retries", || recorded_calls(&scratch).len() >= 2);
+    let status = next(&received);
+    assert_eq!(status.digest_source, DigestSource::Checked);
+    assert!(status.sources.is_empty());
     assert!(received.try_recv().is_err());
     drop(reader_one);
     write_status(
         &scratch,
         &json!({"error":{"code":"SQUAD_CORE_UNAVAILABLE","message":"no"}}),
     );
-    let erroring = fake_core(&scratch, "");
+    let erroring = fake_core(&scratch, "cat \"$(dirname \"$0\")/status.json\"; exit 1");
     let (reader_two, received) = reader(&erroring, quick());
-    std::thread::sleep(Duration::from_millis(150));
-    assert!(received.try_recv().is_err());
+    assert_eq!(next(&received), status);
     drop(reader_two);
+    write_status(
+        &scratch,
+        &json!({"error":{"code":"EXTENSION_NOT_INSTALLED","message":"Digest missing"}}),
+    );
+    let (reader_uninstalled, received) = reader(&erroring, quick());
+    assert_eq!(next(&received), Supplied::default());
+    drop(reader_uninstalled);
     let missing = Core::at(scratch.join("absent"));
     let (reader_three, received) = reader(&missing, quick());
-    std::thread::sleep(Duration::from_millis(150));
-    assert!(received.try_recv().is_err());
+    assert_eq!(next(&received), status);
     drop(reader_three);
 }
 
@@ -359,7 +373,10 @@ fn failures_back_off_and_the_last_good_answer_stands_in_only_briefly() {
     let gone = next(&received);
     assert_eq!(
         gone,
-        Supplied::default(),
+        Supplied {
+            digest_source: DigestSource::Checked,
+            ..Supplied::default()
+        },
         "stale labels outlived their keep"
     );
 }

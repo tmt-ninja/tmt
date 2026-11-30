@@ -8,7 +8,10 @@ use crate::{
         workspace::{OpsTarget, OpsTreeRow},
     },
     core::Core,
-    labels::digest::{Member, Mode, SettingSource},
+    labels::{
+        DigestSource,
+        digest::{Member, Mode, SettingSource},
+    },
 };
 use ratatui::{
     Frame,
@@ -226,8 +229,6 @@ pub(in crate::board) struct State {
     hover: Option<OpsTarget>,
     generation: u64,
     pub(in crate::board) panel: Option<Panel>,
-    #[cfg(test)]
-    empty_fixture: Cell<bool>,
 }
 
 pub(in crate::board) struct Panel {
@@ -244,18 +245,6 @@ pub(in crate::board) struct Panel {
 }
 
 impl State {
-    #[cfg(test)]
-    pub(in crate::board) fn with_empty_fixture<T>(
-        &self,
-        empty: bool,
-        draw: impl FnOnce() -> T,
-    ) -> T {
-        let previous = self.empty_fixture.replace(empty);
-        let result = draw();
-        self.empty_fixture.set(previous);
-        result
-    }
-
     pub(in crate::board) fn clear_hits(&self) {
         self.hits.borrow_mut().clear();
         if let Some(panel) = &self.panel {
@@ -295,17 +284,14 @@ pub(in crate::board) fn paint_cell(
     row: &OpsTreeRow,
     now: u64,
 ) {
-    if area.width != 5 || !matches!(row.target, OpsTarget::Member { .. }) {
+    if area.width != 5
+        || app.labels.digest_source == DigestSource::Absent
+        || !matches!(row.target, OpsTarget::Member { .. })
+    {
         return;
     }
     let (count, fresh) = status(app, &row.target);
-    #[cfg(test)]
-    let (count, fresh) = if app.held.empty_fixture.get() {
-        (Some(0), true)
-    } else {
-        (count, fresh)
-    };
-    let loading = !app.labels.digest_checked && app.labels.digest().is_none();
+    let loading = app.labels.digest_source == DigestSource::Loading;
     let actionable = !loading && !(fresh && count == Some(0));
     app.held.hits.borrow_mut().push(Hit {
         area,
@@ -755,7 +741,7 @@ pub(in crate::board) fn render(frame: &mut Frame, app: &App, screen: Rect) {
     );
     let state = if panel.busy && panel.page.is_some() {
         Some(" Offering delivery…".into())
-    } else if !fresh && (count.is_some() || app.labels.digest_checked) {
+    } else if !fresh && app.labels.digest_source != DigestSource::Loading {
         let when = time(
             app,
             member(app, &panel.target).and_then(|(member, _)| member.stats_observed_at_ms),
@@ -941,7 +927,6 @@ pub(in crate::board) mod tests {
             }),
             stale,
         );
-        app.labels.digest_checked = true;
         app
     }
 
@@ -993,6 +978,7 @@ pub(in crate::board) mod tests {
         );
         if scene == "held-loading" {
             app.labels = Default::default();
+            app.labels.digest_source = DigestSource::Loading;
             return app;
         }
         paint(&app, width);
@@ -1104,5 +1090,46 @@ pub(in crate::board) mod tests {
         let mut stale = scene("held-unavailable", Default::default(), now, 88);
         assert_eq!(stale.key(send), Effect::None);
         assert_eq!(stale.key(flush), Effect::None);
+    }
+
+    #[test]
+    fn held_is_blank_and_inert_without_a_digest_source() {
+        let mut app = board();
+        app.labels.digest_source = DigestSource::initial(&["other".into()]);
+        let terminal = paint(&app, 160);
+        let buffer = terminal.backend().buffer();
+        let (x, _) = (0..buffer.area.height)
+            .find_map(|y| {
+                (0..buffer.area.width - 4)
+                    .find(|&x| {
+                        (0..4)
+                            .map(|col| buffer[(x + col, y)].symbol())
+                            .eq(["H", "E", "L", "D"])
+                    })
+                    .map(|x| (x, y))
+            })
+            .expect("the HELD heading is painted");
+        let member_y = app
+            .hits
+            .borrow()
+            .iter()
+            .find(|hit| {
+                hit.row().is_some_and(|index| {
+                    Some(&app.workspace_rows()[index].target) == app.workspace.selected.as_ref()
+                })
+            })
+            .unwrap()
+            .y;
+        assert!((x..x + 5).all(|col| buffer[(col, member_y)].symbol() == " "));
+        assert!(app.held.hits.borrow().is_empty());
+        assert!(!selected(&app));
+        assert!(!app.held_hover((x, member_y).into()));
+        assert!(hover_hint(&app).is_none());
+        assert!(app.held_click((x, member_y).into()).is_none());
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE)),
+            Effect::None
+        );
+        assert!(app.held.panel.is_none());
     }
 }
