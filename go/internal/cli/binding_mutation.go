@@ -562,6 +562,11 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string) output.
 	}}
 }
 
+type removedBindingReport struct {
+	bindingReport
+	id core.IdentityID
+}
+
 func (b bindingCLI) remove(ctx context.Context, selector string, force bool) output.Report {
 	entry, err := b.findEntry(ctx, selector)
 	if err != nil {
@@ -592,7 +597,7 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		return bindingRejected(err)
 	}
 	left := pty.CloseOwnedAuxiliaries(ctx, b.root, identity.ID)
-	return bindingReport{document: struct {
+	return removedBindingReport{id: identity.ID, bindingReport: bindingReport{document: struct {
 		Removed       bool             `json:"removed"`
 		Identity      identityDocument `json:"identity"`
 		TerminalsLeft []string         `json:"terminalsLeft,omitempty"`
@@ -601,7 +606,7 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 			return err
 		}
 		return warnRunningTerminals(w, left)
-	}}
+	}}}
 }
 
 // retireIdentity uses the same exact binding writer for CLI removal and an

@@ -1661,8 +1661,13 @@ both runtimes after receiving sync was added.
   `TestWorkspaceBuiltinPublicationMatchesMainRust` observes the same private
   live Rust PTY from Go, aligns the capture time, and compares the latest bytes,
   generation, and index.
-  Lifecycle wiring and explicit member removal from the baseline remain open.
-  **Handoff — automatic capture:** Built-in publication and explicit-socket tmux capture work. Next wire event-triggered capture and reconcile removed members, then port external foreground proof. Blocker: exact lifecycle and foreground evidence must be available at their call sites.
+  Built-in launch and stop use the existing snapshot writer. Successful CLI
+  identity removal updates the protected baseline after publishing its result.
+  `TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval` maps native
+  `binding_command.rs::Presentation::refresh`: offline saved identities leave
+  the protected generation, a refused removal preserves it, and prior
+  generations remain selectable.
+  **Handoff — automatic capture:** Built-in launch, stop and retirement and explicit-socket tmux capture work. Next wire the native host-aware lifecycle refresh and port external foreground proof. Blocker: exact lifecycle and foreground evidence must be available at their call sites.
   Explicit-socket `workspace save`
   copies the exact latest bytes into a private immutable name. `workspace rm`
   removes only the validated named snapshot for that socket. Their unit tests

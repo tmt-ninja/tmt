@@ -10,11 +10,15 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -164,4 +168,131 @@ func TestWorkspaceBuiltinManagementAndImplicitSelection(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(root, flavor.DatabaseName)); !os.IsNotExist(err) {
 		t.Fatalf("built-in management opened storage: %v", err)
 	}
+}
+
+// Native binding_command.rs::Presentation::refresh removes an intentionally
+// retired identity from the protected built-in baseline, even when offline.
+func TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval(t *testing.T) {
+	ctx := t.Context()
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "go"))
+	t.Setenv(flavor.EnvHome, root.Dir)
+	t.Setenv("HOME", world)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	a := core.Identity{ID: "11111111-1111-4111-8111-111111111111", Name: "Alpha", CanonicalName: "alpha", Lifetime: core.LifetimeSaved}
+	b := core.Identity{ID: "22222222-2222-4222-8222-222222222222", Name: "Bravo", CanonicalName: "bravo", Lifetime: core.LifetimeSaved}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		if err := tx.Identities().Insert(a, 1); err != nil {
+			return err
+		}
+		return tx.Identities().Insert(b, 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := workspace.BuiltinSnapshot{CapturedAtMs: 1}
+	for _, identity := range []core.Identity{a, b} {
+		snapshot.Members = append(snapshot.Members, workspace.BuiltinMember{
+			Identity: workspace.SnapshotIdentity{ID: string(identity.ID), Name: string(identity.Name),
+				Lifetime: "saved", Binding: "old-" + string(identity.ID), Harness: new("codex")},
+		})
+	}
+	body, err := workspace.EncodeBuiltin(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(body))
+	generation := "g:" + digest
+	catalogue := fmt.Sprintf(`{"version":1,"protected":%q,"entries":[{"id":%q,"capturedAtMs":1,"panes":2,"agents":2,"shrink":false}]}`, generation, generation)
+	seed := func(dir string) string {
+		t.Helper()
+		path := filepath.Join(dir, "workspace", "pty")
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for name, data := range map[string][]byte{
+			"latest.json": body, "auto-" + digest + ".json": body, "generations.json": []byte(catalogue),
+		} {
+			if err := os.WriteFile(filepath.Join(path, name), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return path
+	}
+	check := func(path string) {
+		t.Helper()
+		current, err := os.ReadFile(filepath.Join(path, "latest.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := workspace.DecodeBuiltin(current)
+		if err != nil || decoded.CapturedAtMs <= snapshot.CapturedAtMs ||
+			!reflect.DeepEqual(decoded.Members, snapshot.Members[1:]) {
+			t.Fatalf("updated baseline in %s: %s (%v)", path, current, err)
+		}
+		index, err := os.ReadFile(filepath.Join(path, "generations.json"))
+		var next struct {
+			Protected string
+			Entries   []workspace.Generation
+		}
+		if err != nil || json.Unmarshal(index, &next) != nil || len(next.Entries) != 2 ||
+			next.Entries[0].ID != generation || next.Protected != next.Entries[1].ID ||
+			next.Entries[1].Shrink || next.Entries[1].Panes != 1 || next.Entries[1].Agents != 1 {
+			t.Fatalf("protected index in %s: %s (%v)", path, index, err)
+		}
+		if old, err := os.ReadFile(filepath.Join(path, "auto-"+digest+".json")); err != nil || !bytes.Equal(old, body) {
+			t.Fatalf("previous generation in %s: %s (%v)", path, old, err)
+		}
+	}
+	goPath := seed(root.Dir)
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	nativeRoot := filepath.Join(world, "native")
+	var nativePath string
+	if native != "" {
+		nativePath = seed(nativeRoot)
+		fixture, err := os.ReadFile(root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nativeRoot, "tmt.db"), fixture, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := systemApplication()
+	invoke := func(status int, args ...string) []byte {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if got := app.run(ctx, args, &out, &errOut); got != status {
+			t.Fatalf("Go %v: %d %s %s", args, got, out.Bytes(), errOut.Bytes())
+		}
+		return out.Bytes()
+	}
+	invoke(5, "rm", string(a.ID), "--json")
+	if current, err := os.ReadFile(filepath.Join(goPath, "generations.json")); err != nil || string(current) != catalogue {
+		t.Fatalf("refusal changed the baseline: %s (%v)", current, err)
+	}
+	args := []string{"rm", string(a.ID), "--force", "--json"}
+	got := invoke(0, args...)
+	check(goPath)
+	if native == "" {
+		t.Log("native oracle not run: set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
+		return
+	}
+	result, err := clitest.RunSpec(ctx, ports.ProcessSpec{
+		Path: native, Args: args, Timeout: 8 * time.Second, MaxOut: 64 << 10,
+		Env: append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeRoot,
+			"PATH=/usr/bin:/bin", "XDG_CONFIG_HOME="+filepath.Join(world, "config")),
+	})
+	var goOutput, nativeOutput any
+	if err != nil || result.ExitCode != 0 || json.Unmarshal(result.Stdout, &nativeOutput) != nil ||
+		json.Unmarshal(got, &goOutput) != nil || !reflect.DeepEqual(goOutput, nativeOutput) {
+		t.Fatalf("native removal = %d %s %s (%v)\nGo removal = %s", result.ExitCode, result.Stdout, result.Stderr, err, got)
+	}
+	check(nativePath)
 }
