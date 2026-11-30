@@ -4785,6 +4785,24 @@ threads share one turn component and attribution: each reply has one agent-name,
 agent-role and time byline followed by plain reply text. Pending, held and failed
 outcomes appear as a quiet mark-plus-word line in the requester turn; delivery state
 and recheck/abandon controls disappear when a reply exists, including an empty reply.
+A verified reply can cite a structured block with a bare
+`colab://block/PAGE_UUID/BLOCK_UUID` token. `tmt colab block link PAGE BLOCK` prints
+that token, or `{pageId, blockId, reference}` with `--json`, after local owner page
+resolution and the same live non-row check as `page open --block`. It performs
+no write, network lookup or browser handoff. The token is host-independent and grants
+no authority. HTML pages, deleted blocks, table rows and unknown IDs cannot be minted.
+
+The reply's signed text and CLI read output retain the token unchanged. In Chat and
+annotation history, the trusted parent projects up to 16 distinct canonical same-page
+tokens in the reply's Markdown text into `{blockId,label,state}`. Code and formatted
+links retain literal text, as do cross-page, malformed and over-budget tokens. The
+current visible structured projection supplies the heading text, the first 40
+characters of other block text, or the block type. Never use a title supplied by a
+reply. An absent block resolves to a muted, inert Deleted block chip and becomes live
+again if restored. A live reference is an input to the panel's local jump behavior,
+which must recheck the current block; reference parsing never authorizes navigation,
+a write, or sending data into the author-code iframe.
+
 A turn in Chat or in a thread leads with the shared avatar, then the name and the muted time.
 Chat uses the shared panel header with `Chat`, a `○ Everyone with access` caption and
 a `Close Chat` action; a Chat turn's identity row places the time at the right, and its text is a

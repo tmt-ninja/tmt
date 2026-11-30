@@ -21,6 +21,7 @@ import type { SendIdentityNotice } from './send-identity-notice.js';
 import { text } from './strings.js';
 import { agentSentence } from './components/agent-chip.js';
 import { MarkdownText } from './components/markdown-text.js';
+import { ReplyText } from './components/reply-text.js';
 import { ConversationTurn } from './components/conversation-turn.js';
 import { conversationRecordKey } from './conversation-record-key.js';
 
@@ -394,12 +395,7 @@ export function AskPanel({
         bylineTestId="ask-reply-attribution"
         aria-label={text.askReply}
       >
-        <MarkdownText
-          data-testid="ask-reply"
-          data-empty={record.reply === ''}
-          value={record.reply}
-          names={[record.agentName]}
-        />
+        <ReplyText value={record.reply} name={record.agentName} />
         {record.reply === '' && <p>{text.askEmptyReply}</p>}
       </ConversationTurn>
     );
