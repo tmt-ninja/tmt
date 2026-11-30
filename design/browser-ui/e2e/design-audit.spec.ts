@@ -127,7 +127,7 @@ for (const width of [1440, 390])
       await cell.scrollIntoViewIfNeeded();
       const box = (await cell.boundingBox())!;
       expect(box.width / box.height).toBeGreaterThanOrEqual(1.9);
-      await expect(cell).toHaveCSS('border-radius', '2px');
+      await expect(cell).toHaveCSS('border-radius', '10px');
       await cell.focus();
       await expect(cell).toBeFocused();
       await cell.dispatchEvent('pointerleave');

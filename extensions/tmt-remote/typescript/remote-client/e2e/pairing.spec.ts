@@ -1743,7 +1743,7 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
             text: tokenRgb('color', 'text', colorScheme),
             markAboveEyebrow: true,
             // The pairing views are a flush band (no border); the others are the shared card.
-            radius: browserTokens.metric.radius,
+            radius: browserTokens.metric['radius-card'],
             border: state === 'pairing' || state === 'confirmation' ? '0px' : '1px',
             bodySize: '14px',
             headingSize: width <= 650 ? '22px' : '24px',

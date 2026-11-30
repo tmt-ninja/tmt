@@ -611,12 +611,14 @@ for (const width of [1440, 390])
         await sendButton.press('Tab');
         await page.keyboard.press('Shift+Tab');
         await expect(sendButton).toBeFocused();
-        // One focus frame (#3998): the filled button's own border takes the focus edge, no outline.
+        await expect(sendButton).toHaveCSS('outline-style', 'solid');
         await expect(sendButton).toHaveCSS(
-          'border-top-color',
-          rgb(tokens.browser.color['selected-text'][scheme]),
+          'outline-color',
+          rgb(tokens.browser.color.focus[scheme]),
         );
-        await expect(sendButton).toHaveCSS('outline-style', 'none');
+        await expect(sendButton).toHaveCSS('outline-width', '2px');
+        await expect(sendButton).toHaveCSS('outline-offset', '2px');
+        await expect(sendButton).toHaveCSS('box-shadow', 'none');
         await send(page);
         await expect(card.locator('.question-controls')).toHaveCSS(
           'background-color',

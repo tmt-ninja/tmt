@@ -92,7 +92,7 @@ export function PageViewToolbar({
               {/* Framed as the Columns button beside it: the small control height and outline. */}
               <SelectTrigger
                 aria-labelledby={groupLabel}
-                className="tmt:h-8 tmt:border-border tmt:[border-radius:var(--tmt-foundation-radius-card)]"
+                className="tmt:h-8 tmt:border-border tmt:[border-radius:var(--tmt-foundation-radius-field)]"
               >
                 <SelectValue />
               </SelectTrigger>

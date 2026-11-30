@@ -106,7 +106,7 @@ for (const width of [1440, 390])
         });
         expect(geometry).toMatchObject({
           border: '1px',
-          radius: '2px',
+          radius: '10px',
           shadow: 'none',
           atCorner: true,
           inside: true,
