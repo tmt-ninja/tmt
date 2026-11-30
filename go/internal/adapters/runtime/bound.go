@@ -25,7 +25,18 @@ func (o Observer) ProveBoundMain(ctx context.Context, identity core.Identity, bi
 	if session.RuntimeState != "running" || session.Runtime == nil || session.PlainProgram != nil {
 		return BoundProvider{}, nil
 	}
-	return o.provePaneProcess(ctx, identity, binding, probe, *session.Runtime, session.LaunchOwner)
+	return o.provePaneProcess(ctx, identity, binding, probe, *session.Runtime, session.LaunchOwner, false)
+}
+
+// ProveBoundLaunchChild verifies that the recorded runtime is still the
+// exact direct foreground child of the recorded launch owner.
+func (o Observer) ProveBoundLaunchChild(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe) (bool, error) {
+	session := binding.Session
+	if session.RuntimeState != "running" || session.Runtime == nil || session.LaunchOwner == nil || session.PlainProgram != nil {
+		return false, nil
+	}
+	proven, err := o.provePaneProcess(ctx, identity, binding, probe, *session.Runtime, session.LaunchOwner, true)
+	return proven.Incarnation.Valid(), err
 }
 
 // ProveLaunchChild checks the captured child of this launch against a fresh
@@ -38,12 +49,12 @@ func (o Observer) ProveLaunchChild(ctx context.Context, identity core.Identity, 
 	if !driver.Valid() || (binding.Session.RuntimeState != "unknown" && binding.Session.RuntimeState != "ended") {
 		return false, nil
 	}
-	proven, err := o.provePaneProcess(ctx, identity, binding, probe, child, nil)
+	proven, err := o.provePaneProcess(ctx, identity, binding, probe, child, nil, false)
 	return err == nil && proven.Name == string(driver), err
 }
 
 func (o Observer) provePaneProcess(ctx context.Context, identity core.Identity, binding core.Binding,
-	probe core.EndpointProbe, process core.ProcessIncarnation, owner *core.ProcessIncarnation,
+	probe core.EndpointProbe, process core.ProcessIncarnation, owner *core.ProcessIncarnation, direct bool,
 ) (BoundProvider, error) {
 	if binding.PanePID == 0 || binding.PanePID > math.MaxInt32 || process.PID == 0 || process.PID > math.MaxInt32 {
 		return BoundProvider{}, nil
@@ -62,9 +73,19 @@ func (o Observer) provePaneProcess(ctx context.Context, identity core.Identity, 
 		return BoundProvider{}, err
 	}
 	rows := parseProcessRows(ps.Stdout, true)
-	name := foregroundProvider(rows, expected.PID, int(binding.PanePID))
-	if name == "" {
-		return BoundProvider{}, nil
+	var name string
+	if direct {
+		row, panePID := rows[expected.PID], int(binding.PanePID)
+		if owner.PID == 0 || owner.PID > math.MaxInt32 || row.parent != int(owner.PID) ||
+			row.group <= 0 || row.group != row.foreground || row.group != rows[panePID].foreground ||
+			!processDescends(rows, int(owner.PID), panePID) {
+			return BoundProvider{}, nil
+		}
+	} else {
+		name = foregroundProvider(rows, expected.PID, int(binding.PanePID))
+		if name == "" {
+			return BoundProvider{}, nil
+		}
 	}
 	if owner != nil {
 		if owner.PID == 0 || owner.PID > math.MaxInt32 {

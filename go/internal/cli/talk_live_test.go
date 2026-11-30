@@ -277,3 +277,79 @@ func TestTalkPreservesBothPaneRecoveryRefusals(t *testing.T) {
 		}
 	}
 }
+
+type plainClaudeInputStore struct {
+	ports.Store
+	ports.StoreTx
+	ports.BindingRepo
+	snapshot core.ResumeSnapshot
+}
+
+func (s plainClaudeInputStore) Read(_ context.Context, fn func(ports.StoreTx) error) error {
+	return fn(s)
+}
+
+func (s plainClaudeInputStore) Bindings() ports.BindingRepo { return s }
+
+func (s plainClaudeInputStore) ReadResume(core.IdentityID) (*core.ResumeSnapshot, error) {
+	return &s.snapshot, nil
+}
+
+func TestPlainClaudeInputKeepsApprovalAndExactProof(t *testing.T) {
+	identity := core.Identity{ID: "identity", Name: "Fixture", CanonicalName: "fixture"}
+	server := core.ServerEvidence{Host: "tmux", ID: "server", Socket: "/test/private", PID: 9, StartTime: "1700000000"}
+	pane := ports.PaneRef{Server: server.Socket, PaneID: "%1"}
+	binding := core.Binding{ID: "binding", IdentityID: identity.ID, Server: server, PaneID: pane.PaneID, PanePID: 10,
+		PaneIncarnation: new("fixture-start"), Session: core.BindingSessionState{RuntimeState: "running",
+			Runtime: &core.ProcessIncarnation{PID: 20}, LaunchOwner: &core.ProcessIncarnation{PID: 15}}}
+	marker := binding.Marker(identity)
+	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
+		ID: pane.PaneID, PID: binding.PanePID, Incarnation: binding.PaneIncarnation, Marker: &marker,
+	}}}
+	for _, tc := range []struct {
+		name, screen, code                      string
+		channel, verified, changed, passthrough bool
+	}{
+		{name: "verified plain child accepts host input", verified: true},
+		{name: "approval", verified: true, screen: "Do you want to proceed?", code: "DELIVERY_AWAITING_APPROVAL"},
+		{name: "unproved child", code: "DELIVERY_PREPARATION_FAILED"},
+		{name: "changed binding", verified: true, changed: true, code: "DELIVERY_PREPARATION_FAILED"},
+		{name: "channel preferred", verified: true, channel: true, code: "DELIVERY_PREPARATION_FAILED"},
+		{name: "passthrough requires the existing driver proof", verified: true, passthrough: true, code: "DELIVERY_PREPARATION_FAILED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := binding
+			if tc.changed {
+				current.ID = "rebound"
+			}
+			app := application{
+				store: plainClaudeInputStore{snapshot: core.ResumeSnapshot{Identity: identity, PriorBinding: &current,
+					PreferredDriver: new(core.DriverClaude), PreferredChannel: &tc.channel}},
+				caller: callerSelector{probe: func(context.Context, ports.PaneRef) (core.EndpointProbe, error) { return probe, nil }},
+				live: liveTalkHost{
+					launchChild: func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error) {
+						return tc.verified, nil
+					},
+					driver: func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error) {
+						return nil, nil
+					},
+					capture: func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error) {
+						return ports.Screen{Pane: pane, Text: tc.screen}, nil
+					},
+					deliver: func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error) {
+						t.Fatal("proof must not submit input")
+						return ports.DeliveryNotStarted, nil
+					},
+				},
+			}
+			keys, failure := app.liveSubmitPlan(t.Context(), identity, binding, pane, "fixture", tc.passthrough)
+			if tc.code == "" {
+				if failure != nil || !reflect.DeepEqual(keys, []ports.KeyStep{{Key: "Enter"}}) {
+					t.Fatalf("host input = %+v (%v)", keys, failure)
+				}
+			} else if failure == nil || failure.Code != tc.code || len(keys) != 0 {
+				t.Fatalf("host input = %+v (%+v), want %s", keys, failure, tc.code)
+			}
+		})
+	}
+}

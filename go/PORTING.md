@@ -1465,7 +1465,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 
 
-- [ ] `CLI-53` Match Claude replacement delivery in the unchanged
+- [x] `CLI-53` Match Claude replacement delivery in the unchanged
   `claude-channel.e2e.test.ts` case “a launch that never published its foreground
   is unknown and blocks only its own pane, at both paste sites, until its named
   recovery is run.” Fresh plain Claude now follows native
@@ -1476,13 +1476,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   its exact record/generation recovery command, per native
   `talk_command.rs::nothing_pasted`. `TestTalkPreservesBothPaneRecoveryRefusals`
   pins the named readiness refusal and direct final fence.
-  **Handoff:** Native passes the unchanged case with a short private TMPDIR
-  on macOS. Go now passes both exact recovery refusals and zero-paste checks
-  through line 2625, then fails unrelated Bystander paste at line 2628 with
-  `DELIVERY_PREPARATION_FAILED`. Compare Go `liveSubmitPlan`'s process-name
-  requirement with native `host/driver.rs::send` and the managed runtime
-  proof. Keep channel and approval fences, then verify unrelated-pane
-  delivery and named recovery before adding the manifest tuple.
+  Baseline input for a verified plain Claude interpreter follows native
+  `host/driver.rs::send`. It checks the exact current binding and preference,
+  direct foreground child, owner and visible approval state before the channel
+  paste fence. Reused PIDs, background or unrelated children, changed bindings,
+  enrolled and passthrough paths cannot use this fallback. The unchanged
+  replacement and recovery case passed on both main-derived Rust and
+  nativecompat Go in private fixtures and is in the parity manifest.
 
 ### Native test mappings from merged main
 

@@ -22,17 +22,25 @@ import (
 var errCodexChannelDelivery = errors.New("Codex message channel refused delivery")
 
 type liveTalkHost struct {
-	driver     func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
-	capture    func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
-	checkPaste func(context.Context, home.Root, delivery.PasteTarget) error
-	deliver    func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
-	codexSend  func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
-	claudeSend func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	launchChild func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (bool, error)
+	driver      func(context.Context, core.Identity, core.Binding, core.EndpointProbe) (ports.Driver, error)
+	capture     func(context.Context, ports.PaneRef, ports.CaptureOpts) (ports.Screen, error)
+	checkPaste  func(context.Context, home.Root, delivery.PasteTarget) error
+	deliver     func(context.Context, home.Root, delivery.PasteTarget, ports.DeliveryInput) (ports.DeliveryOutcome, error)
+	codexSend   func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
+	claudeSend  func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult
 }
 
 func systemLiveTalkHost(acquire func() (tmux.Client, error)) liveTalkHost {
 	drivers := []ports.Driver{claude.Driver{}, codex.Driver{}, gemini.Driver{}}
 	return liveTalkHost{
+		launchChild: func(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe) (bool, error) {
+			client, err := acquire()
+			if err != nil {
+				return false, err
+			}
+			return (runtime.Observer{Process: client.Process}).ProveBoundLaunchChild(ctx, identity, binding, probe)
+		},
 		driver: func(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe) (ports.Driver, error) {
 			client, err := acquire()
 			if err != nil {
@@ -152,7 +160,14 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 		return nil, &output.Failure{Code: "RECIPIENT_NOT_AGENT", Message: "The target is running a plain program, not an agent.", Status: 1}
 	}
 	driver, err := app.live.driver(ctx, recipient, binding, probe)
-	if err != nil || driver == nil {
+	if err != nil {
+		return nil, unready
+	}
+	ownedClaude := driver == nil && !passthrough && app.provePlainClaudeInput(ctx, recipient, binding, probe)
+	if ownedClaude {
+		driver = claude.Driver{}
+	}
+	if driver == nil {
 		return nil, unready
 	}
 	screen, err := app.live.capture(ctx, pane, ports.CaptureOpts{})
@@ -161,13 +176,35 @@ func (app application) liveDriverForInput(ctx context.Context, recipient core.Id
 	}
 	stateAfterCapture := driver.Classify(screen)
 	switch {
-	case stateAfterCapture == ports.DriverIdle || passthrough && stateAfterCapture == ports.DriverBusy:
+	case stateAfterCapture == ports.DriverIdle || passthrough && stateAfterCapture == ports.DriverBusy || ownedClaude && stateAfterCapture == ports.DriverUnknown:
 		return driver, nil
 	case stateAfterCapture == ports.DriverPrompt:
 		return nil, &output.Failure{Code: "DELIVERY_AWAITING_APPROVAL", Message: "The recipient is waiting on an approval prompt. No message was delivered live.", Status: 1}
 	default:
 		return nil, unready
 	}
+}
+
+// Native host input verifies the recorded runtime even when exec changed
+// its process name. The current plain Claude preference selects its screen
+// classifier only after proving the exact attached launch and child.
+func (app application) provePlainClaudeInput(ctx context.Context, recipient core.Identity, binding core.Binding, probe core.EndpointProbe) bool {
+	if app.store == nil || app.live.launchChild == nil || binding.Session.RuntimeState != "running" ||
+		binding.Session.Runtime == nil || binding.Session.LaunchOwner == nil {
+		return false
+	}
+	var snapshot *core.ResumeSnapshot
+	if err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		snapshot, err = tx.Bindings().ReadResume(recipient.ID)
+		return err
+	}); err != nil || snapshot == nil || snapshot.Identity != recipient || !reflect.DeepEqual(snapshot.PriorBinding, &binding) ||
+		snapshot.PreferredDriver == nil || *snapshot.PreferredDriver != core.DriverClaude ||
+		snapshot.PreferredChannel == nil || *snapshot.PreferredChannel {
+		return false
+	}
+	verified, err := app.live.launchChild(ctx, recipient, binding, probe)
+	return err == nil && verified
 }
 
 // A named pane without any managed runtime evidence uses native host input.
