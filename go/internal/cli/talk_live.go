@@ -309,7 +309,13 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 		return report.observerFailure("REQUEST_STATE_ERROR", "Could not verify request wake ownership.", 1)
 	}
 	proof := core.ReleasedWakeProof{RequestID: query.RequestID, RecipientID: query.RecipientID, Generation: *claim.Generation}
-	outcome, failure := app.sendClaimedTalk(ctx, plan, target, prepared, &report, deadline, proof, sender)
+	// Native settles an offline acceptance as unavailable even if the
+	// recipient binds during publication. The retained attempt stays pullable.
+	outcome := ports.DeliveryNotStarted
+	var failure *output.Failure
+	if !report.boundOffline {
+		outcome, failure = app.sendClaimedTalk(ctx, plan, target, prepared, &report, deadline, proof, sender)
+	}
 	settlement := core.WakeUnavailable
 	switch outcome {
 	case ports.DeliveryDelivered:
@@ -325,6 +331,9 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 			failure.Request.DeliveryState = "uncertain"
 		}
 		return failure
+	}
+	if report.boundOffline {
+		return report
 	}
 	return app.afterTalkInput(ctx, plan, prepared, report, deadline, outcome, failure)
 }

@@ -37,6 +37,38 @@ func (f liveRequestFake) SettleReleasedWake(_ context.Context, settlement core.R
 	return f.settle(settlement)
 }
 
+func TestOfflineTalkSettlesItsClaimWithoutReadingForTransport(t *testing.T) {
+	const recipient = core.IdentityID("fixture-recipient")
+	prepared := core.PreparedRequest{RequestID: "fixture-request"}
+	proof := core.ReleasedWakeProof{RequestID: prepared.RequestID, RecipientID: recipient, Generation: core.WakeClaimGeneration{1}}
+	var settled bool
+	app := application{requests: liveRequestFake{
+		claim: func(got core.ReleasedWakeQuery) (core.ReleasedWakeClaim, error) {
+			if want := (core.ReleasedWakeQuery{RequestID: proof.RequestID, RecipientID: recipient}); got != want {
+				t.Fatalf("offline wake claim = %+v, want %+v", got, want)
+			}
+			return core.ReleasedWakeClaim{Claimed: true, Generation: &proof.Generation}, nil
+		},
+		wake: func(core.ReleasedWakeProof) (*core.ReleasedWakePayload, error) {
+			t.Fatal("offline acceptance tried to load transport input")
+			return nil, nil
+		},
+		settle: func(got core.ReleasedWakeSettlement) error {
+			if got.Proof != proof || got.Outcome != core.WakeUnavailable || settled {
+				t.Fatalf("unexpected offline settlement %+v", got)
+			}
+			settled = true
+			return nil
+		},
+	}}
+	report := talkReport{RequestID: prepared.RequestID, RecipientIdentityID: recipient, Status: "queued", Offline: true, boundOffline: true}
+	got, ok := app.deliverQueuedTalk(t.Context(), talkPlan{timeout: time.Second},
+		delivery.PasteTarget{Identity: core.Identity{ID: recipient}}, prepared, report, false, "").(talkReport)
+	if !ok || !settled || got != report {
+		t.Fatalf("offline report = %+v, settled = %t", got, settled)
+	}
+}
+
 func TestLiveTalkFencesDeliveryAndSettlesBeforeReadingFinal(t *testing.T) {
 	store, recipient, _ := requestIdentitiesFixture()
 	start := "fixture-pane-start"

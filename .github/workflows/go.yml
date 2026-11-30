@@ -313,6 +313,7 @@ jobs:
                   ("test/e2e/reply-batching.e2e.test.ts", "each actual terminal key resets quiet while new replies leave the window fixed"),
                   ("test/e2e/session-routing.e2e.test.ts", "a detached request starts no timeout observer and its reply callback still fires once"),
                   ("test/e2e/session-routing.e2e.test.ts", "losing the offline timeout observer does not resend or suppress the later reply callback"),
+                  ("test/e2e/session-routing.e2e.test.ts", "queues an offline recipient, emits a bounded timeout hint and never re-wakes after binding"),
               ],
           }
           project = "/workspace/typescript"

@@ -217,6 +217,7 @@ func (r talkReport) heldByDigest(until uint64, recipient core.IdentityID, now ui
 	remaining := until - min(until, now)
 	r.Pane = ""
 	r.Status, r.RecipientIdentityID = "queued", recipient
+	r.Offline, r.boundOffline = false, false
 	r.Digest, r.DigestUntilMs, r.RemainingMs = true, &until, &remaining
 	r.Notification, r.WaitingFor = "held", "digest_checklist"
 	return r
@@ -375,8 +376,13 @@ func (app application) talk(ctx context.Context, plan talkPlan) output.Report {
 		report.Status, report.Offline, report.boundOffline = "queued", true, offline
 		report.Notification, report.WaitingFor = "not_attempted", "recipient_inbox_pull"
 		report.Suggestion = "no live notification was attempted; waiting for the recipient's inbox pull; " + report.recipientHints()
-		if offline && !plan.detach && originator.IdentityID != nil {
-			app.scheduleRequestObserver(ctx, plan.root, report.RequestID)
+		if offline {
+			result := app.deliverQueuedTalk(ctx, plan, delivery.PasteTarget{Identity: *recipient}, prepared, report, false, senderName)
+			if queued, ok := result.(talkReport); ok && queued.boundOffline && queued.Response == nil &&
+				!plan.detach && originator.IdentityID != nil {
+				app.scheduleRequestObserver(ctx, plan.root, report.RequestID)
+			}
+			return result
 		}
 		return report
 	}
