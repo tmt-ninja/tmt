@@ -538,6 +538,9 @@ func prepareExactResume(ctx context.Context, root home.Root, inv invocation, sna
 			return runPlan{}, bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1)
 		}
 	}
+	if session.Driver == "pi" {
+		return preparePiResume(ctx, root, inv, snapshot, selected, executable, dir)
+	}
 	var driver ports.Driver
 	switch session.Driver {
 	case core.DriverClaude:

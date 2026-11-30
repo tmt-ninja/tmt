@@ -190,7 +190,6 @@ func TestManagedPiRefusesDriftAndUnsupportedAdmission(t *testing.T) {
 	for _, invalid := range []func(*ports.LaunchAdmission){
 		func(p *ports.LaunchAdmission) { p.LeaseSession = "a-session" },
 		func(p *ports.LaunchAdmission) { p.AlreadyExited = true },
-		func(p *ports.LaunchAdmission) { p.Intent.Resume = &core.ResumeExpectation{} },
 	} {
 		in := admission
 		invalid(&in)
@@ -200,11 +199,26 @@ func TestManagedPiRefusesDriftAndUnsupportedAdmission(t *testing.T) {
 		}
 		requireNoNoticeWrites(t, store, before)
 	}
+	// A Pi resume is admitted only for its own pending remembered session
+	// (TestPiResumeAdmissionRecordsResumedLikeNative); a fresh intent
+	// replayed with a resume expectation is drift, as for every driver.
+	replayed := admission
+	replayed.Intent.Resume = &core.ResumeExpectation{}
+	before := noticeChanges(t, store)
+	err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().AdmitLaunch(replayed)
+		if got != nil {
+			t.Fatalf("replayed Pi resume admitted: %+v", got)
+		}
+		return err
+	})
+	requireResumeFailure(t, err, "RUNTIME_CONFLICT", "resume_drift")
+	requireNoNoticeWrites(t, store, before)
 	observePiFixture(t, store, start, true)
 	requirePiUnlearned(t, store, key)
 	editResumeFixture(t, store, "INSERT INTO identity_session_preferences(identity_id,preferred_harness) VALUES (?,'claude')", bindingOwnerID)
 	refuse(start)
-	before := noticeChanges(t, store)
+	before = noticeChanges(t, store)
 	if got := piAdmitFixture(t, store, admission); got != nil {
 		t.Fatalf("drifted Pi foreground admitted: %+v", got)
 	}

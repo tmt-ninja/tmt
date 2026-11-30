@@ -58,10 +58,9 @@ type storedLaunchIntent struct {
 }
 
 func validLaunchIntent(in ports.LaunchIntent) bool {
-	validDriver := in.Driver.Valid()
-	if in.Driver == piDriver {
-		validDriver = in.Resume == nil
-	}
+	// Native run_command/run.rs marks the exact resume pending for every
+	// resumed harness, Pi included (mark_resume_pending before the spawn).
+	validDriver := in.Driver.Valid() || in.Driver == piDriver
 	return validDriver && safeTime(in.Owner.PID) && validStart(in.Owner.StartIdentity) &&
 		safeTime(in.CreatedAtMs) && safeTime(in.ExpiresAtMs) && in.ExpiresAtMs > in.CreatedAtMs &&
 		in.ExpiresAtMs-in.CreatedAtMs <= launchMaximumLeaseMs

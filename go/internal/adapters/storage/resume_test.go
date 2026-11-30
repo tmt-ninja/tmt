@@ -96,6 +96,8 @@ func TestVerifyResumeRefusesSavedEvidenceBeforeMutation(t *testing.T) {
 		{"channel", "preferred_harness='claude',channel=1", "preferred_harness='codex',channel=0", "RESUME_UNSUPPORTED", "channel_enrolled"},
 		{"driver", "remembered_harness='gemini'", "remembered_harness='claude'", "RESUME_UNSUPPORTED", "unsupported_driver"},
 		{"mode", "runtime_mode='unsupported'", "runtime_mode='default'", "RESUME_UNSUPPORTED", "unsupported_mode"},
+		// Native drivers/pi.rs resume passes only MODE_DEFAULT.
+		{"pi mode", "remembered_harness='pi',runtime_mode='shared'", "remembered_harness='claude',runtime_mode='default'", "RESUME_UNSUPPORTED", "unsupported_mode"},
 		{"alias", "provider_session_id='latest'", "provider_session_id='" + savedResumeSession + "'", "RESUME_UNAVAILABLE", "invalid_session"},
 	}
 	for _, test := range tests {
@@ -133,6 +135,12 @@ func TestVerifyResumeRefusesSavedEvidenceBeforeMutation(t *testing.T) {
 			return tx.Bindings().VerifyResume(*current, core.ResumePlan{})
 		})
 	}
+	// Native PiRuntime::resume admits a remembered Pi session in its default mode.
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET remembered_harness='pi',runtime_mode='default' WHERE identity_id=?", bindingOwnerID)
+	current := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		return tx.Bindings().VerifyResume(*current, core.ResumePlan{})
+	})
 }
 
 func TestResumeFenceSurvivesActivationAndAdmissionRequiresIt(t *testing.T) {
@@ -1516,4 +1524,83 @@ func TestVerifyResumeRequiredChannelMatchesSavedSelection(t *testing.T) {
 	verify()
 	editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=NULL WHERE identity_id=?", bindingOwnerID)
 	verify()
+}
+
+// Native run_command/run.rs marks the exact resume pending for a resumed Pi
+// as for any harness (mark_resume_pending); a Pi resume intent begins.
+func TestPiResumeIntentBeginsLikeAnyHarness(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	seedResumeFixture(t, store)
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET remembered_harness='pi',runtime_mode='default' WHERE identity_id=?", bindingOwnerID)
+	publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	if current := resumeFixtureSnapshot(t, store, bindingOwnerID); current.Selected.Driver != "pi" {
+		t.Fatalf("fixture driver = %q", current.Selected.Driver)
+	}
+	pending := pendingResumeFixture(t, store, 4242, 7000)
+	if pending.Driver != "pi" || pending.Resume.Driver != "pi" {
+		t.Fatalf("Pi resume intent = %+v", pending)
+	}
+}
+
+// Native run_command/admission.rs admit_foreground: an exact Pi resume keys
+// the remembered session (admitted_key) and records Resumed (admit_launched).
+func TestPiResumeAdmissionRecordsResumedLikeNative(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	seedResumeFixture(t, store)
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET remembered_harness='pi',runtime_mode='default' WHERE identity_id=?", bindingOwnerID)
+	publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	intent := pendingResumeFixture(t, store, 4242, 7000)
+	admission := ports.LaunchAdmission{Intent: intent, ObservedAtMs: 7100,
+		Runtime: core.ProcessIncarnation{PID: 4343, StartIdentity: "resumed-pi"}}
+	var admitted *core.Binding
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		var err error
+		admitted, err = tx.Bindings().AdmitLaunch(admission)
+		return err
+	})
+	if admitted == nil || admitted.Session.RuntimeState != "running" ||
+		admitted.Session.ProviderSessionID == nil || *admitted.Session.ProviderSessionID != intent.Resume.ProviderSession {
+		t.Fatalf("Pi resume admission = %+v", admitted)
+	}
+	var transition string
+	if err := store.db.QueryRowContext(t.Context(), "SELECT last_transition FROM bindings WHERE id=?", admitted.ID).Scan(&transition); err != nil ||
+		transition != string(core.PiHookResumed) {
+		t.Fatalf("Pi resume transition = %q, %v", transition, err)
+	}
+	// A fresh Pi launch still needs an empty binding.
+	fresh := ports.LaunchIntent{Expected: *admitted, Owner: core.ProcessIncarnation{PID: 4444, StartIdentity: "fresh-owner"},
+		Driver: piDriver, CreatedAtMs: 7200, ExpiresAtMs: 7700}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().CreateLaunchIntent(fresh)
+		requireBindingChange(t, ok, err, false)
+		return nil
+	})
+}
+
+// Native resume.rs verifies the exact remembered record: a Pi resume naming
+// another provider session is refused before any launch intent.
+func TestPiResumeRefusesAnotherSessionLikeNative(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	seedResumeFixture(t, store)
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET remembered_harness='pi',runtime_mode='default' WHERE identity_id=?", bindingOwnerID)
+	publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	current := resumeFixtureSnapshot(t, store, bindingOwnerID)
+	intent := ports.LaunchIntent{
+		Expected: *current.PriorBinding, Driver: piDriver,
+		Owner:       core.ProcessIncarnation{PID: 4242, StartIdentity: "resume-owner"},
+		CreatedAtMs: 7000, ExpiresAtMs: 7500,
+		Resume: &core.ResumeExpectation{IdentityID: bindingOwnerID, Driver: piDriver,
+			ProviderSession: "22222222-2222-4222-8222-222222222222", Fence: current.Fence},
+	}
+	err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		successor, err := tx.Bindings().BeginResumeLaunch(intent)
+		if err == nil && successor != nil {
+			t.Fatalf("mismatched Pi resume began: %+v", successor)
+		}
+		return err
+	})
+	requireResumeFailure(t, err, "RUNTIME_CONFLICT", "resume_drift")
 }

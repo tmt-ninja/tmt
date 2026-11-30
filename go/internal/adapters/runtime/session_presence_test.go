@@ -97,3 +97,60 @@ func presenceFixtureWrite(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+// Native drivers/pi.rs session_presence: agent_dir resolution (default, "~",
+// "~/x", explicit), find_session_file (one project level, regular
+// *_<session>.jsonl) and a missing root as Missing.
+func TestPiSessionPresenceMatchesNative(t *testing.T) {
+	home := t.TempDir()
+	probe := func(configured *string) SessionPresence {
+		t.Helper()
+		return ProbeSessionPresence(t.Context(), "pi", presenceSession, func(key string) (string, bool) {
+			switch {
+			case key == "HOME":
+				return home, true
+			case key == "PI_CODING_AGENT_DIR" && configured != nil:
+				return *configured, true
+			}
+			return "", false
+		})
+	}
+	transcript := "2026-01-01T00-00-00-000Z_" + presenceSession + ".jsonl"
+	for _, tc := range []struct {
+		name       string
+		configured *string
+		agent      string
+	}{
+		{"default", nil, filepath.Join(home, ".pi", "agent")},
+		{"tilde", new("~"), home},
+		{"tilde path", new("~/pi-agent"), filepath.Join(home, "pi-agent")},
+		{"explicit", new(filepath.Join(home, "explicit")), filepath.Join(home, "explicit")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sessions := filepath.Join(tc.agent, "sessions")
+			if got := probe(tc.configured); got != SessionMissing {
+				t.Fatalf("missing root = %v", got)
+			}
+			project := filepath.Join(sessions, "--project--")
+			if err := os.MkdirAll(project, 0700); err != nil {
+				t.Fatal(err)
+			}
+			// Only one project level, an exact suffix and a regular file count.
+			presenceFixtureWrite(t, filepath.Join(sessions, transcript))
+			presenceFixtureWrite(t, filepath.Join(project, presenceSession+".jsonl"))
+			if err := os.Symlink(filepath.Join(sessions, transcript), filepath.Join(project, "link_"+presenceSession+".jsonl")); err != nil {
+				t.Fatal(err)
+			}
+			if got := probe(tc.configured); got != SessionMissing {
+				t.Fatalf("near misses = %v", got)
+			}
+			presenceFixtureWrite(t, filepath.Join(project, transcript))
+			if got := probe(tc.configured); got != SessionPresent {
+				t.Fatalf("exact transcript = %v", got)
+			}
+			if err := os.RemoveAll(sessions); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

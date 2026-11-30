@@ -804,7 +804,8 @@ func resumeRefusal(snapshot *core.ResumeSnapshot, allowPending bool, plan core.R
 		result.Message = "The remembered session requires a provider channel."
 	case plan.Channel != nil && *plan.Channel && (selected.Driver != core.DriverCodex || !selectedChannel):
 		return resumeDrift()
-	case selected.Driver != core.DriverClaude && selected.Driver != core.DriverCodex:
+	case selected.Driver != core.DriverClaude && selected.Driver != core.DriverCodex && selected.Driver != "pi":
+		// Native PiRuntime::resume admits Pi through first_party_resume.
 		result.Reason = "unsupported_driver"
 		result.Message = fmt.Sprintf("The %s driver cannot resume %s's remembered session. Start fresh with: tmt run %s", selected.Driver, name, name)
 	case !supportsResumeMode(*selected):
@@ -827,6 +828,9 @@ func supportsResumeMode(session core.ResumeSession) bool {
 		return session.Mode == "default"
 	case core.DriverCodex:
 		return session.Mode == core.ResumeRuntimeShared || session.Mode == core.ResumeRuntimeEmbedded
+	case "pi":
+		// Native drivers/pi.rs resume passes only MODE_DEFAULT.
+		return session.Mode == "default"
 	default:
 		return false
 	}

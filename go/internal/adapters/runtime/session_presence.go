@@ -72,8 +72,102 @@ func ProbeSessionPresence(ctx context.Context, driver core.DriverName, session s
 		if probeSessionTree(ctx, archive, 0, sessionPresenceEntries, rollout) == SessionMissing {
 			return SessionMissing
 		}
+	case "pi":
+		root := piPresenceRoot(lookup)
+		if root == "" {
+			return SessionUnknown
+		}
+		return probePiSession(ctx, root, session)
 	}
 	return SessionUnknown
+}
+
+// piPresenceRoot is native drivers/pi.rs sessions_root over agent_dir:
+// PI_CODING_AGENT_DIR with "~" and "~/" taken from HOME, else HOME/.pi/agent.
+func piPresenceRoot(lookup func(string) (string, bool)) string {
+	home, _ := lookup("HOME")
+	configured, _ := lookup("PI_CODING_AGENT_DIR")
+	agent := configured
+	switch {
+	case configured == "":
+		if home == "" {
+			return ""
+		}
+		agent = filepath.Join(home, ".pi", "agent")
+	case configured == "~":
+		agent = home
+	case strings.HasPrefix(configured, "~/"):
+		if home == "" {
+			return ""
+		}
+		agent = filepath.Join(home, configured[2:])
+	}
+	if agent == "" {
+		return ""
+	}
+	root, err := filepath.Abs(filepath.Join(agent, "sessions"))
+	if err != nil {
+		return ""
+	}
+	return root
+}
+
+// probePiSession is native drivers/pi.rs session_presence. find_session_file
+// picks the newest regular <project>/*_<session>.jsonl one level below the
+// root; no match, or a root it cannot list, is Missing. probe_exact then
+// admits that file by name and metadata only.
+func probePiSession(ctx context.Context, root, session string) SessionPresence {
+	base, err := os.Open(root)
+	if err != nil {
+		return SessionMissing
+	}
+	defer base.Close()
+	projects, err := base.ReadDir(sessionPresenceEntries + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return SessionMissing
+	}
+	if len(projects) > sessionPresenceEntries {
+		return SessionUnknown
+	}
+	suffix := "_" + session + ".jsonl"
+	var newest time.Time
+	var project, name string
+	for _, entry := range projects {
+		if ctx.Err() != nil {
+			return SessionUnknown
+		}
+		if !entry.IsDir() {
+			continue
+		}
+		dir, err := sys.OpenEntryNoFollow(base, entry.Name(), os.O_RDONLY, 0)
+		if err != nil {
+			continue
+		}
+		files, _ := dir.ReadDir(sessionPresenceEntries)
+		dir.Close()
+		for _, file := range files {
+			if !strings.HasSuffix(file.Name(), suffix) || !file.Type().IsRegular() {
+				continue
+			}
+			// Native symlink_metadata on the joined path: a regular file only.
+			info, err := os.Lstat(filepath.Join(root, entry.Name(), file.Name()))
+			if err == nil && info.Mode().IsRegular() && (name == "" || info.ModTime().After(newest)) {
+				newest, project, name = info.ModTime(), entry.Name(), file.Name()
+			}
+		}
+	}
+	if name == "" {
+		return SessionMissing
+	}
+	dir, err := sys.OpenEntryNoFollow(base, project, os.O_RDONLY, 0)
+	if err != nil {
+		return SessionUnknown
+	}
+	defer dir.Close()
+	if _, err := os.Lstat(filepath.Join(root, project, name)); errors.Is(err, fs.ErrNotExist) {
+		return SessionMissing
+	}
+	return openSessionFile(dir, name)
 }
 
 func providerPresenceRoot(lookup func(string) (string, bool), key, fallback string) string {

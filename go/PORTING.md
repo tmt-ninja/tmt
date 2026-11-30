@@ -951,8 +951,27 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     saved identity that remembers the started session (`bind_remembered`
     via `context_by_remembered_session`) before the hint, which Go does not
     port; callback stderr diagnostics still differ for unverified callers.
-- [ ] GO2-21: Native Pi `__hook` lifecycle, activity and capture.
-  Handoff: independent lifecycle, exact replacement, UI activity, before-agent prompt admission and supplied final capture are wired. Managed tmux proof e1e94d74af, private bridge 09eab8f267 and CLI direct admission fa3daaa9c1 passed paired startup and exit. Built-in PTY callbacks reuse authenticated member evidence under CLI-25. Provider context output for Pi is ported under GO2-22. Resume model projection remains open; legacy final fallback is tracked separately below.
+- [x] GO2-21: Native Pi `__hook` lifecycle, activity and capture.
+  Handoff: independent lifecycle, exact replacement, UI activity, before-agent prompt admission and supplied final capture are wired. Managed tmux proof e1e94d74af, private bridge 09eab8f267 and CLI direct admission fa3daaa9c1 passed paired startup and exit. Built-in PTY callbacks reuse authenticated member evidence under CLI-25. Provider context output for Pi is ported under GO2-22. Legacy final fallback is tracked separately below.
+  Resume: `preparePiResume` is native `PiRuntime::resume` plus
+  `resume_settings` (`--session <uuid>`, `--model` only for a concrete
+  model, preset env, inherited channel choice). Storage admits a remembered
+  Pi in mode `default` (`drivers/pi.rs` resume), begins its pending intent
+  (`run.rs` `mark_resume_pending`) and `admitPlainPi` keys the remembered
+  session and records Resumed (`admission.rs` `admit_foreground`,
+  `admitted_key`, `admit_launched`); the CLI treats a resumed Pi as its
+  direct foreground. `ProbeSessionPresence` ports `pi.rs`
+  `session_presence` (`agent_dir`, `find_session_file`, `probe_exact`).
+  `TestPiResumeProjectsTheConcreteModelLikeNative` pairs concrete, placeholder
+  and missing-transcript resumes with native; storage cases are
+  `TestPiResumeIntentBeginsLikeAnyHarness`,
+  `TestPiResumeAdmissionRecordsResumedLikeNative`,
+  `TestPiResumeRefusesAnotherSessionLikeNative` and the `pi mode` refusal;
+  `TestPiSessionPresenceMatchesNative` covers the agent-dir and tilde cases.
+  Intentional difference: native `find_session_file` lists the sessions
+  root and each project directory without a bound; Go stops at
+  `sessionPresenceEntries` (16,384) entries per listing and reports Unknown
+  above it, the same bound as the Claude and Codex presence probes.
   `drivers/pi.rs::hooks_decode_lifecycle_and_activity_and_transcript_usage`
   maps to `TestPiHookLifecycleAndActivity` and the existing usage tests.
   `prompt_text_and_settled_final_text_respect_bounds_abort_and_tool_turns`

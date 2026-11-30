@@ -129,9 +129,8 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		command = codex.RegisterEmbeddedObservers(command, executable)
 		hooksInstalled = !slices.Equal(before, command.Args)
 	case "pi":
-		if expectation != nil {
-			return ports.ProcessSpec{}, nil, false, errors.New("unsupported managed Pi resume")
-		}
+		// A resumed Pi launches like a fresh one (native PiRuntime::resume
+		// only changes the arguments); the intent carries the expectation.
 		launch := hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner,
 			StartupInput: startupInput && pi.StartsAtPrompt(command)}
 		data, err := json.Marshal(launch)

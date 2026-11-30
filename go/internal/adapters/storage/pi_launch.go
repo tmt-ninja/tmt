@@ -96,7 +96,22 @@ func (r bindingRows) settlePiIntent(binding core.BindingID, owner core.ProcessIn
 // proved. Without a pending start, leave the intent usable for late startup.
 func (r bindingRows) admitPlainPi(admission ports.LaunchAdmission, binding core.Binding, stored storedLaunchIntent) (*core.Binding, error) {
 	runtime, owner := admission.Runtime, admission.Intent.Owner
-	if !emptyPiLaunchBinding(binding) || runtime.PID == owner.PID || runtime.PID == binding.PanePID {
+	// Native run_command/admission.rs admit_foreground: an exact resume keys
+	// the remembered provider session (admitted_key) and records Resumed
+	// (admit_launched) on the binding the earlier run left behind.
+	resume := admission.Intent.Resume
+	resuming := resume != nil && resume.PendingAtMs != nil
+	if resuming {
+		if resume.Driver != piDriver || binding.Session.RuntimeState == "running" {
+			return nil, nil
+		}
+		if stored.session != nil && *stored.session != resume.ProviderSession {
+			return nil, resumeDrift()
+		}
+	} else if !emptyPiLaunchBinding(binding) {
+		return nil, nil
+	}
+	if runtime.PID == owner.PID || runtime.PID == binding.PanePID {
 		return nil, nil
 	}
 	if stored.status == "pending" && (!matchesPiPending(stored, runtime) || *stored.observedAt > admission.ObservedAtMs) {
@@ -104,13 +119,17 @@ func (r bindingRows) admitPlainPi(admission ports.LaunchAdmission, binding core.
 		return nil, requiredMutation(ok, err, "Pi intent changed during foreground conflict")
 	}
 	state, transition := "running", core.PiHookStarted
+	session := stored.session
+	if resuming {
+		transition, session = core.PiHookResumed, &resume.ProviderSession
+	}
 	if stored.status == "pending" && *stored.transition == launchTransitionEnded {
 		state, transition = "unknown", core.PiHookEnded
 	}
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,
 		runtime_start_identity=?,observed_provider_session_id=?,launch_owner_pid=?,launch_owner_start_identity=?,
 		runtime_start_refusal=NULL,plain_program=NULL WHERE id=?`, state, transition, runtime.PID,
-		runtime.StartIdentity, stored.session, owner.PID, owner.StartIdentity, binding.ID))
+		runtime.StartIdentity, session, owner.PID, owner.StartIdentity, binding.ID))
 	if err := requiredMutation(ok, err, "binding changed during Pi foreground admission"); err != nil {
 		return nil, err
 	}

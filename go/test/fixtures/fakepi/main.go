@@ -62,7 +62,20 @@ func run() error {
 		if name == "stop" {
 			return nil
 		}
-		payload := []byte(`{"event":"session_start","session_id":"11111111-1111-4111-8111-111111111111","reason":"startup","startup_ready":true}`)
+		const session = "11111111-1111-4111-8111-111111111111"
+		if name == "startup" && os.Getenv("TMT_PI_FIXTURE_TRANSCRIPT") != "" {
+			if err := writeTranscript(root, session); err != nil {
+				return err
+			}
+		}
+		start := map[string]any{"event": "session_start", "session_id": session, "reason": "startup", "startup_ready": true}
+		if model := os.Getenv("TMT_PI_FIXTURE_MODEL"); model != "" {
+			start["model"] = model
+		}
+		payload, err := json.Marshal(start)
+		if err != nil {
+			return err
+		}
 		cmd := exec.CommandContext(ctx, launcher, "__hook", "pi")
 		cmd.Stdin = bytes.NewReader(payload)
 		if node := os.Getenv("TMT_PI_FIXTURE_NODE"); name == "startup" && node != "" {
@@ -175,4 +188,20 @@ func independent(root, launcher string) error {
 			return err
 		}
 	}
+}
+
+// writeTranscript keeps the session the way Pi does
+// (<agent dir>/sessions/<project>/<time>_<session>.jsonl), only in a private
+// agent directory next to the fixture root.
+func writeTranscript(root, session string) error {
+	agent := os.Getenv("PI_CODING_AGENT_DIR")
+	if !filepath.IsAbs(agent) || filepath.Dir(filepath.Clean(agent)) != filepath.Dir(filepath.Clean(root)) {
+		return fmt.Errorf("expected a private Pi agent directory beside the fixture root")
+	}
+	project := filepath.Join(agent, "sessions", "--fixture--")
+	if err := os.MkdirAll(project, 0700); err != nil {
+		return err
+	}
+	name := "2026-01-01T00-00-00-000Z_" + session + ".jsonl"
+	return os.WriteFile(filepath.Join(project, name), []byte(`{"type":"session","id":"`+session+`"}`+"\n"), 0600)
 }
