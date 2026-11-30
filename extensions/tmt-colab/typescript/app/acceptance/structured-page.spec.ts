@@ -856,15 +856,28 @@ test('an empty mockup width field cannot delete its selected block', async () =>
     await expect(settings).toHaveAttribute('aria-expanded', 'true');
     const width = block.getByRole('spinbutton', { name: 'Stage width' });
     await width.focus();
-    // The controlled width immediately clamps on change. Put its real input into the empty
-    // native state to exercise key ownership independently of the width validation.
+    // Clear the number input in the trusted key's capture phase. A controlled render between
+    // separate Playwright calls could otherwise restore the width before the app sees the key.
     for (const key of ['Backspace', 'Delete']) {
-      await width.evaluate((node: HTMLInputElement) => {
-        node.value = '';
-      });
-      await expect(width).toHaveValue('');
+      const observed = await width.evaluateHandle((node: HTMLInputElement, expectedKey) => {
+        const evidence: { valueAtKeydown?: string } = {};
+        window.addEventListener(
+          'keydown',
+          (event) => {
+            if (!event.isTrusted || event.key !== expectedKey || event.target !== node) return;
+            node.value = '';
+            evidence.valueAtKeydown = node.value;
+          },
+          { capture: true, once: true },
+        );
+        return evidence;
+      }, key);
       await page.keyboard.press(key);
-      // The controlled input may restore its width, but focus and the block must survive.
+      expect(await observed.jsonValue()).toEqual({ valueAtKeydown: '' });
+      await observed.dispose();
+      // The key cannot turn the empty native input into a new width. A controlled render may
+      // restore the stored width without changing what the page saves.
+      expect(await width.inputValue()).toMatch(/^(?:500)?$/);
       await expect(width).toBeFocused();
       await expect(block).toHaveAttribute('data-selected', '');
     }
@@ -872,6 +885,10 @@ test('an empty mockup width field cannot delete its selected block', async () =>
       type: 'mockup',
       props: { markup, preset: 'custom', width: 500 },
     });
+    await page.reload();
+    await selectBlockByFocus(block);
+    await settings.press('Enter');
+    await expect(width).toHaveValue('500');
   });
 });
 
