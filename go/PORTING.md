@@ -1465,13 +1465,22 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 
 
 
-- [ ] `CLI-53` Match Claude replacement admission in the unchanged
+- [ ] `CLI-53` Match Claude replacement delivery in the unchanged
   `claude-channel.e2e.test.ts` case “a launch that never published its foreground
   is unknown and blocks only its own pane, at both paste sites, until its named
-  recovery is run.” At line 2599, native admits the fresh plain Claude
-  replacement and reaches inspection and exact recovery. Go starts Plain but
-  never admits its runtime, so the case stops at readiness.
-  Handoff. Go-2 owns the Claude admission diagnosis. Start at Plain readiness in line 2599, rerun the unchanged case on both runtimes, then add it to the manifest once both pass.
+  recovery is run.” Fresh plain Claude now follows native
+  `runtime/lifecycle.rs::observe_foreground` and keeps the exact owned child
+  across exec, with the existing pane and binding fences. The private
+  `TestFreshPlainClaudeAdmitsOwnedInterpreterChild` pins its runtime PID.
+  **Handoff:** Native passes this case with a short private TMPDIR on macOS.
+  Go now passes Plain and Bystander readiness, then fails at line 2612: named
+  delivery refuses but omits the exact recovery command. Compare native
+  `talk_command.rs::nothing_pasted` and `delivery::pane_channel_evidence` with
+  Go `sendTalkFrame`, which checks readiness before the final paste fence, and
+  `delivery.CheckChannelEvidence`, which flattens the typed failure. Preserve
+  the old enrollment's exact record/generation at both paste sites. Then
+  verify unrelated-pane paste and named recovery in the unchanged case
+  before adding the manifest tuple.
 
 ### Native test mappings from merged main
 
@@ -1762,7 +1771,9 @@ both runtimes after receiving sync was added.
   a complete link permits revival, and an exclusively partial link waits.
   The revival fixtures start their private server in the saved cwd to keep
   Linux's fork-before-chdir observation from racing the native one-read
-  verifier. The separate multi-directory layout fixture checks cwd selection.
+  verifier. The paired probes compare resolved paths on both sides so macOS
+  /var and /private/var aliases denote the same directory. The separate
+  multi-directory layout fixture checks cwd selection.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

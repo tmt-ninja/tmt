@@ -155,6 +155,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	freshPlain := intent.Resume == nil && lease == nil && claudeLease == nil &&
 		(intent.Driver == core.DriverClaude || intent.Driver == core.DriverCodex)
 	plainDirect := freshPlain && npmLauncher == nil && inspectionErr == nil
+	// Native's default lifecycle retains the directly owned Claude child,
+	// including an exec-style launcher whose process name is not Claude.
+	claudePlain := plainDirect && intent.Driver == core.DriverClaude
 	// Native Pi retains the incarnation of its directly owned foreground.
 	// The hook adapter verifies startup separately, including the scope and version.
 	piDirect := intent.Driver == "pi" && intent.Resume == nil && lease == nil && claudeLease == nil
@@ -198,7 +201,7 @@ observeLaunch:
 				break
 			}
 			main = foreground
-		} else if piDirect {
+		} else if piDirect || claudePlain {
 			if owned.State != runtime.Alive || ownedForeground.PID == 0 {
 				break
 			}

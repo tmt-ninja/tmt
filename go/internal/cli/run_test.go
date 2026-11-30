@@ -10,16 +10,19 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -124,6 +127,76 @@ func TestRunRefreshesBoundWorkspaceBeforeForeground(t *testing.T) {
 	if data, err := os.ReadFile(latest); err != nil || !bytes.Equal(data, prior) {
 		t.Fatalf("published capture changed after refusal: %v", err)
 	}
+}
+
+// Native's default lifecycle retains the exact started child even when an
+// explicitly selected Claude launcher runs under an interpreter process name.
+func TestFreshPlainClaudeAdmitsOwnedInterpreterChild(t *testing.T) {
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	binary := filepath.Join(world, flavor.Binary)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt-go")
+	server := tmuxtest.Start(t)
+	owner := filepath.Join(world, "child-pid")
+	provider := filepath.Join(world, "claude")
+	body := "#!/bin/sh\nprintf '%s\n' \"$$\" > " + core.CommandWord(owner) + "\nIFS= read -r ready\n"
+	if err := os.WriteFile(provider, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	statusPath := filepath.Join(world, "status")
+	diagnostics := filepath.Join(world, "diagnostics")
+	script := core.CommandWord(binary) + " run --save Worker " + core.CommandWord(provider) +
+		" 2>" + core.CommandWord(diagnostics) + `; printf '%s\n' "$?" > ` + core.CommandWord(statusPath) + "; IFS= read -r ignored"
+	env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
+		flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath)
+	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
+	pane := strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
+	waitForPrivateFake(t, t.Context(), func() (bool, error) {
+		if status, err := os.ReadFile(statusPath); err == nil && len(status) != 0 {
+			output, _ := os.ReadFile(diagnostics)
+			t.Fatalf("plain foreground exited before admission: %q %s", status, output)
+		}
+		data, err := os.ReadFile(owner)
+		if os.IsNotExist(err) || err == nil && len(data) == 0 {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		pid, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+		if err != nil {
+			return false, err
+		}
+		var admitted bool
+		err = store.Read(t.Context(), func(tx ports.StoreTx) error {
+			entry, err := readBindingEntry(tx, "Worker")
+			if err == nil && entry.binding != nil {
+				session := entry.binding.Session
+				admitted = session.RuntimeState == "running" && session.Runtime != nil && session.Runtime.PID == pid
+			}
+			return err
+		})
+		return admitted, err
+	})
+	server.Run("send-keys", "-t", pane, "Enter")
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		status, err := os.ReadFile(statusPath)
+		if os.IsNotExist(err) || err == nil && len(status) == 0 {
+			return false, nil
+		}
+		if err == nil && string(status) != "0\n" {
+			output, _ := os.ReadFile(diagnostics)
+			t.Fatalf("plain foreground exit: %q %s", status, output)
+		}
+		return err == nil, err
+	})
 }
 
 type foregroundEndFixture struct {
