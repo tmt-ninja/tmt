@@ -111,7 +111,10 @@ func agyUsageInput(brain, locator string, target core.RuntimeUsageTarget, observ
 		},
 		Parse:   func(line []byte) (*usage.Message, bool) { return agyUsageMessage(line, fallback) },
 		Context: agyUsageContext,
-		Adjust:  func(state *usage.State) { adjustAgyReading(state, previous, observed) },
+		Adjust: func(state *usage.State) *usage.State {
+			adjustAgyReading(state, previous, observed)
+			return state
+		},
 	}
 }
 

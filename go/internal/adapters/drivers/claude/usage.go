@@ -8,13 +8,17 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // CollectUsage samples main-conversation Claude usage without scanning for a
@@ -29,11 +33,14 @@ func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, ide
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	projects, consented := claudeUsageProjects(root)
+	location, consented := consentedClaudeUsage(root)
 	if !consented {
 		return nil, nil
 	}
-	return runtime.CollectAppendedUsage(ctx, runner, identity, target, probe, observedAtMs, claudeUsageInput(projects, target.Locator))
+	input, project := location.input(ctx, target, target.Locator, observedAtMs)
+	observation, err := runtime.CollectAppendedUsage(ctx, runner, identity, target, probe, observedAtMs, input)
+	project(observation)
+	return observation, err
 }
 
 // CollectQueuedUsage reads only the admitted Stop coordinate. It never falls
@@ -47,47 +54,70 @@ func CollectQueuedUsage(ctx context.Context, root home.Root, target core.Runtime
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	projects, consented := claudeUsageProjects(root)
+	location, consented := consentedClaudeUsage(root)
 	if !consented {
 		return nil, nil
 	}
-	locator := usage.RelativeLocator(projects, sourcePath)
-	return runtime.CollectQueuedAppendedUsage(ctx, target, locator, observedAtMs, claudeUsageInput(projects, locator))
+	locator := usage.RelativeLocator(location.projects, sourcePath)
+	input, project := location.input(ctx, target, locator, observedAtMs)
+	observation, err := runtime.CollectQueuedAppendedUsage(ctx, target, locator, observedAtMs, input)
+	project(observation)
+	return observation, err
 }
 
-func claudeUsageProjects(root home.Root) (string, bool) {
-	dir, err := os.Getwd()
+type claudeUsageLocation struct {
+	projects, accountConfig, label, root string
+}
+
+func consentedClaudeUsage(root home.Root) (claudeUsageLocation, bool) {
+	dir, err := sys.PhysicalWorkingDirectory()
 	if err != nil {
-		return "", false
+		return claudeUsageLocation{}, false
 	}
 	paths := digestLaunchSettings{dir: dir, env: os.Environ()}
 	config, err := paths.configRoot()
 	if err != nil {
-		return "", false
+		return claudeUsageLocation{}, false
 	}
 	hooks, err := paths.global(true)
 	if err != nil {
-		return "", false
+		return claudeUsageLocation{}, false
 	}
 	stops, err := hooks.groups("Stop")
 	if err != nil {
-		return "", false
+		return claudeUsageLocation{}, false
 	}
 	owned, err := claudeSetupOwnsEvent(stops, "")
 	if err != nil || !owned || !usage.SettingsAllowed(root, "claude", filepath.Join(config, "settings.json")) {
-		return "", false
+		return claudeUsageLocation{}, false
 	}
-	return filepath.Join(config, "projects"), true
+	accountDir := config
+	if override, _ := invoke.EnvValue(paths.env, "CLAUDE_CONFIG_DIR"); override == "" {
+		accountDir, _ = invoke.EnvValue(paths.env, "HOME")
+	}
+	return claudeUsageLocation{projects: filepath.Join(config, "projects"), accountConfig: filepath.Join(accountDir, ".claude.json"),
+		label: filepath.Base(config), root: root.Dir}, true
 }
 
-func claudeUsageInput(projects string, locator *string) runtime.AppendUsageInput {
-
+func (loc claudeUsageLocation) input(ctx context.Context, target core.RuntimeUsageTarget, locator *string,
+	now uint64,
+) (runtime.AppendUsageInput, func(*core.RuntimeUsageObservation)) {
+	previous := usage.Previous(usage.Document(target.State)["consumption"])
+	var account *core.UsageRateAccount
+	project := func(observation *core.RuntimeUsageObservation) {
+		if observation == nil || observation.Reading == nil || observation.Reading.RateLimits == nil {
+			return
+		}
+		limits := *observation.Reading.RateLimits
+		limits.Account = account
+		observation.Reading.RateLimits = &limits
+	}
 	return runtime.AppendUsageInput{
 		Read: func(ctx context.Context) (*usage.Source, error) {
 			if locator == nil {
 				return nil, nil
 			}
-			return usage.ReadScopedSource(ctx, projects, *locator)
+			return usage.ReadScopedSource(ctx, loc.projects, *locator)
 		},
 		Parse: claudeUsageMessage, Context: claudeUsageContext, TracksCacheWrite: true,
 		ScanBudget: func(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -96,7 +126,36 @@ func claudeUsageInput(projects string, locator *string) runtime.AppendUsageInput
 			}
 			return context.WithCancel(ctx)
 		},
-	}
+		Adjust: func(state *usage.State) *usage.State {
+			var next *core.UsageRateLimits
+			var observed bool
+			if ctx.Err() == nil {
+				next, account, observed = sampledAllowance(loc.root, loc.accountConfig, loc.label, now)
+			}
+			if !observed && previous != nil {
+				next = previous.Value.RateLimits
+			}
+			if next != nil {
+				legacy := *next
+				legacy.Account = nil
+				legacy.Windows = slices.Clone(next.Windows)
+				for i := range legacy.Windows {
+					legacy.Windows[i].ObservedAtMs = nil
+				}
+				next = &legacy
+			}
+			if !reflect.DeepEqual(state.Value.RateLimits, next) && previous != nil && previous.Value.Sequence == state.Value.Sequence {
+				if state.Value.Sequence >= usage.MaxInteger || now < state.Value.ObservedAtMs {
+					return nil
+				}
+				state.Value.Sequence++
+				state.Value.ObservedAtMs = now
+				state.Value.DeltaByModel = []core.UsageModel{}
+			}
+			state.Value.RateLimits = next
+			return state
+		},
+	}, project
 }
 
 type claudeUsageEvent struct {

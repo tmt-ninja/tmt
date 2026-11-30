@@ -177,21 +177,49 @@ type cachedAllowanceWindow struct {
 }
 
 func cachedAllowance(path, rootName string, now uint64) ([32]byte, allowanceSources, bool) {
+	body := readAllowanceFile(path, allowanceCacheLimit)
+	id, source := decodeCachedAllowance(body, rootName, now)
+	if id == "" {
+		return [32]byte{}, allowanceSources{}, false
+	}
+	return allowanceAccountDigest(id), source, true
+}
+
+func decodeCachedAllowance(body []byte, rootName string, now uint64) (string, allowanceSources) {
 	var doc struct {
 		Account struct {
 			UUID string `json:"accountUuid"`
 		} `json:"oauthAccount"`
 		Cache jsontext.Value `json:"cachedUsageUtilization"`
 	}
-	body := readAllowanceFile(path, allowanceCacheLimit)
 	if json.Unmarshal(body, &doc) != nil || strings.TrimSpace(doc.Account.UUID) == "" {
-		return [32]byte{}, allowanceSources{}, false
+		return "", allowanceSources{}
 	}
-	key, account := allowanceAccount(doc.Account.UUID, rootName)
-	return key, allowanceSources{account: account, cached: decodeAllowanceCache(doc.Cache, key, now)}, true
+	_, account := allowanceAccount(doc.Account.UUID, rootName)
+	return doc.Account.UUID, allowanceSources{account: account, cached: decodeAllowanceCache(doc.Cache, doc.Account.UUID, now)}
 }
 
-func decodeAllowanceCache(raw jsontext.Value, key [32]byte, now uint64) *core.UsageRateLimits {
+// sampledAllowance observes only the ambient account, as native
+// allowance.rs::read and rate_account do. A missing config observes no
+// windows; a refused read cannot replace the previous observation.
+func sampledAllowance(root, path, label string, now uint64) (*core.UsageRateLimits, *core.UsageRateAccount, bool) {
+	body, err := readAllowanceInput(sys.OpenReadOnlyNoFollow, path, allowanceCacheLimit)
+	if err != nil {
+		return nil, nil, os.IsNotExist(err)
+	}
+	id, cached := decodeCachedAllowance(body, label, now)
+	if id == "" {
+		return nil, nil, true
+	}
+	pushed := decodeAllowanceStore(readAllowanceFile(filepath.Join(root, "claude", allowanceStoreName), allowanceStoreLimit))[id]
+	if pushed != nil && (pushed.Provider != "claude" || pushed.ObservedAtMs > now || !validClaudeAllowance(pushed)) {
+		pushed = nil
+	}
+	limits := mergeAllowances(currentAllowance(cached.cached, now), currentAllowance(pushed, now))
+	return limits, &cached.account, true
+}
+
+func decodeAllowanceCache(raw jsontext.Value, accountID string, now uint64) *core.UsageRateLimits {
 	var cache struct {
 		UUID        string `json:"accountUuid"`
 		FetchedAtMs uint64 `json:"fetchedAtMs"`
@@ -201,7 +229,7 @@ func decodeAllowanceCache(raw jsontext.Value, key [32]byte, now uint64) *core.Us
 		} `json:"utilization"`
 	}
 	if json.Unmarshal(raw, &cache) != nil || cache.Utilization == nil ||
-		strings.TrimSpace(cache.UUID) == "" || allowanceAccountDigest(cache.UUID) != key ||
+		cache.UUID != accountID ||
 		cache.FetchedAtMs > now || !core.ValidJSSafeInteger(now) {
 		return nil
 	}
