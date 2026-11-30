@@ -1457,13 +1457,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   selectors, preserves movement, retires dead temporary names, and never
   kills on rm” passed on main-derived Rust and nativecompat Go in the
   private harness and is in the parity manifest.
-- [ ] `CLI-52` Preserve built-in launch readiness in relaunch and workspace
-  revival. Native returns exit 0 both for a confirmed launch and for a known
-  early program exit with status 0. A dependent caller must verify the exact
-  admitted binding and member marker before it reports a revived runtime.
-  Handoff. The launch CLI has the native known-exit behavior. Ops relaunch and workspace revival need separate exact marker and binding verification before reporting success.
-
-
+- [x] `CLI-52` Preserve built-in launch readiness in Ops relaunch and workspace
+  revival. Both depend on the authenticated readiness marker, following native
+  `pty/launch.rs::start_member`. The launcher confirms the committed binding
+  against the exact member peer before publishing the marker.
+  `TestRelaunchTerminalRequiresExactKeptMemberAndKeepsKnownExit` pins that an
+  early status-zero resume returns an exit without a marker and preserves the
+  kept binding. `TestRelaunchTerminalWaitsForSuccessorBinding` pins the exact
+  marker for an admitted successor. `TestWorkspaceBuiltinRevivesPrivateSavedMember`
+  verifies the saved/fresh revival path against native on private roots.
 
 - [x] `CLI-53` Match Claude replacement delivery in the unchanged
   `claude-channel.e2e.test.ts` case “a launch that never published its foreground

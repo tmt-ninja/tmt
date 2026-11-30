@@ -5,6 +5,7 @@ package pty
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,11 @@ func TestRelaunchTerminalRequiresExactKeptMemberAndKeepsKnownExit(t *testing.T) 
 				"-c", "read end; exit 3",
 			}}, 15*time.Second)
 			root, client, identity, binding := publishPrivateJobBinding(t, address)
-			program := []string{"/bin/sh", "-c", "printf 'relaunch-output\\n'; exit 8"}
+			status := int32(8)
+			if kind == ptyprotocol.RelaunchResume {
+				status = 0
+			}
+			program := []string{"/bin/sh", "-c", "printf 'relaunch-output\\n'; exit " + strconv.Itoa(int(status))}
 			if kind == ptyprotocol.RelaunchShell {
 				program[2] = "printf 'relaunch-output\\n'; read keep; exit 8"
 			}
@@ -51,12 +56,12 @@ func TestRelaunchTerminalRequiresExactKeptMemberAndKeepsKnownExit(t *testing.T) 
 				}
 				sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("end\r")})
 				waitRelaunchExit(t, client, 8)
-			} else if result.Exited == nil || *result.Exited != (ptyprotocol.Exit{Kind: ptyprotocol.ExitCode, Value: 8}) ||
+			} else if result.Exited == nil || *result.Exited != (ptyprotocol.Exit{Kind: ptyprotocol.ExitCode, Value: status}) ||
 				!strings.Contains(result.Output, "relaunch-output") || result.Marker != "" {
 				t.Fatalf("early exit = %+v", result)
 			}
 			state, err := ReadTerminalState(t.Context(), root, identity, binding)
-			if err != nil || state.Ended == nil || state.Ended.Value != 8 {
+			if err != nil || state.Ended == nil || state.Ended.Value != status {
 				t.Fatalf("kept binding after exit = %+v, %v", state, err)
 			}
 		})
