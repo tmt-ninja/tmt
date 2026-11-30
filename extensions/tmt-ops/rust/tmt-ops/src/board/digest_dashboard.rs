@@ -101,7 +101,7 @@ pub(in crate::board) struct Cache {
 struct Chart {
     key: SavingsKey,
     report: Option<Arc<Report>>,
-    points: Rc<[summary::Bucket]>,
+    points: Rc<[summary::Bar]>,
 }
 
 /// The admitted rows' saved sum is one read of one status; the projection key leaves labels out
@@ -215,7 +215,7 @@ pub(in crate::board) fn rows(app: &App, snapshot: &OpsWorkspaceSnapshot) -> Rc<[
 
 /// The saved sum over the admitted rows, shared by the summary tiles, Details for `all` and the
 /// table's `all` row.
-pub(super) fn chart_buckets(app: &App) -> Rc<[summary::Bucket]> {
+pub(super) fn chart_bars(app: &App) -> Rc<[summary::Bar]> {
     let Some(snapshot) = app.workspace_snapshot() else {
         return Rc::from([]);
     };
@@ -239,7 +239,7 @@ pub(super) fn chart_buckets(app: &App) -> Rc<[summary::Bucket]> {
     }
     cache.chart = None;
     let ids = rows.iter().filter_map(metrics::id).collect::<Vec<_>>();
-    let points: Rc<[summary::Bucket]> = summary::capture_buckets(app, &ids).into();
+    let points: Rc<[summary::Bar]> = summary::capture_bars(app, &ids).into();
     cache.chart = Some(Chart {
         key,
         report,

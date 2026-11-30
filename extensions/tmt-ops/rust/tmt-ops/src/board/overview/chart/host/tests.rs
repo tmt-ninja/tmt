@@ -414,8 +414,10 @@ fn bucket_click_keyboard_and_hover_share_exact_unknown_evidence_with_no_close_re
             },
             std::time::Instant::now(),
         );
-        let expected =
-            project::readout(&app.usage_chart.borrow().observed.as_ref().unwrap().buckets[2]);
+        let expected = project::readout(
+            &app.usage_chart.borrow().observed.as_ref().unwrap().buckets[2],
+            &render::zone(&app),
+        );
         assert!(expected.ends_with("— tok"));
         assert!(text(&paint(&mut app, 148, 51)).contains(&expected));
         click(&mut app, hit);

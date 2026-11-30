@@ -1599,7 +1599,7 @@ fn activity_frames(styles: &mut Styles) -> Vec<Value> {
                 captured["activityHits"] = json!(format!("{:?}", app.orchestration.hits.borrow()));
                 let expected: &[&str] = match scene {
                     "activity-populated" => {
-                        &["TOK saved", "≈ $", "lasts past reset", "out ", "TOK used"]
+                        &["TOK saved", "≈ $", "lasts past reset", "out ", "· used "]
                     }
                     "activity-why-resolved" => &["Why ·", "Quiet hours"],
                     "activity-plan-preview" => &[

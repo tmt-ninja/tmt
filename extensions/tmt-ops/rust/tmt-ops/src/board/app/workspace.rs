@@ -328,6 +328,7 @@ impl App {
     ) -> Effect {
         self.digest_window = window;
         self.digest_each = 1;
+        self.orchestration.bar = None;
         Effect::None
     }
     pub(in crate::board) fn savings_unit(&self) -> crate::config::SavingsUnit {

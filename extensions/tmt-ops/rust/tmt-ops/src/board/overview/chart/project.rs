@@ -191,10 +191,11 @@ pub(in crate::board) fn summary(observed: &Observed, minutes: u32) -> String {
     )
 }
 /// The fixed readout uses the exact interval projection, including lower bounds.
-pub(in crate::board) fn readout(reading: &Interval) -> String {
+/// The picked bar's span in the person's zone, then its total.
+pub(in crate::board) fn readout(reading: &Interval, zone: &jiff::tz::TimeZone) -> String {
     let stamp = |ms, pattern: &str| {
         jiff::Timestamp::from_millisecond(ms)
-            .map(|time| time.strftime(pattern).to_string())
+            .map(|time| time.to_zoned(zone.clone()).strftime(pattern).to_string())
             .unwrap_or_else(|_| "—".into())
     };
     let amount = reading.tokens.map_or("—".into(), |n| {
@@ -209,7 +210,7 @@ pub(in crate::board) fn readout(reading: &Interval) -> String {
         stamp(reading.from_ms, "%b %-d %H:%M"),
         stamp(
             reading.to_ms,
-            if reading.from_ms.div_euclid(86_400_000) == reading.to_ms.div_euclid(86_400_000) {
+            if stamp(reading.from_ms, "%F") == stamp(reading.to_ms, "%F") {
                 "%H:%M"
             } else {
                 "%b %-d %H:%M"
@@ -263,18 +264,32 @@ mod tests {
             .as_millisecond();
         bucket.to_ms = bucket.from_ms + 300_000;
         bucket.tokens = Some(100);
-        assert_eq!(readout(bucket), "Oct 17 14:00–14:05 · 100 tok");
+        assert_eq!(
+            readout(bucket, &jiff::tz::TimeZone::UTC),
+            "Oct 17 14:00–14:05 · 100 tok"
+        );
+        let taipei = jiff::tz::TimeZone::get("Asia/Taipei").unwrap();
+        assert_eq!(readout(bucket, &taipei), "Oct 17 22:00–22:05 · 100 tok");
         bucket.complete_identities = 0;
-        assert_eq!(readout(bucket), "Oct 17 14:00–14:05 · ~100 tok");
+        assert_eq!(
+            readout(bucket, &jiff::tz::TimeZone::UTC),
+            "Oct 17 14:00–14:05 · ~100 tok"
+        );
         bucket.tokens = None;
-        assert_eq!(readout(bucket), "Oct 17 14:00–14:05 · — tok");
+        assert_eq!(
+            readout(bucket, &jiff::tz::TimeZone::UTC),
+            "Oct 17 14:00–14:05 · — tok"
+        );
         assert_eq!(
             (bucket.from_ms, bucket.to_ms),
             (1_792_245_600_000, 1_792_245_900_000)
         );
         bucket.to_ms = bucket.from_ms + 86_400_000;
         bucket.tokens = Some(0);
-        assert_eq!(readout(bucket), "Oct 17 14:00–Oct 18 14:00 · ~0 tok");
+        assert_eq!(
+            readout(bucket, &jiff::tz::TimeZone::UTC),
+            "Oct 17 14:00–Oct 18 14:00 · ~0 tok"
+        );
     }
 
     #[test]
