@@ -1032,7 +1032,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         return (
           header !== undefined &&
           rule !== undefined &&
-          /^ +SQUAD \/ AGENT( [↑↓])?[ \t]+STATE[ \t]+ACTIVITY 1h[ \t]+TOK 1h[ \t]+◷[ \t]*$/.test(
+          /^ +SQUAD \/ AGENT( [↑↓])?[ \t]+STATE[ \t]+HELD[ \t]+ACTIVITY 1h[ \t]+TOK 1h[ \t]*$/.test(
             header.slice(0, 75)
           ) &&
           /Talk[ \t]+M[ \t]+Measure[ \t]+[─━]{2} Common pool /.test(rule.slice(75)) &&
