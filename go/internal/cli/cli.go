@@ -210,7 +210,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		}
 	case "host":
 		if len(invocation.path) == 2 && invocation.path[1] == "templates" {
-			return publish(stdout, stderr, listHostTemplates(root, invoke.LookupEnv), invocation.json)
+			return publish(stdout, stderr, listHostTemplates(ctx, root, invoke.LookupEnv), invocation.json)
 		}
 	case "completion":
 		return publish(stdout, stderr, inspectCompletion(invocation, invoke.LookupEnv), invocation.json)

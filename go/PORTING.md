@@ -1471,20 +1471,24 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   and `driver_protocol/registry.rs::state` map to
   `TestDriverInventoryUsesOnlyRecordedApproval`, which checks the same JSON
   on a private native registry and pins unchanged bytes and no driver runs.
-  Handoff. Publish verified external templates (CLI-44), then compose the
-  invocation-local host grammar and consented registry mutations. Native
+  Handoff. Compose the invocation-local host grammar and consented registry
+  mutations on the same approval snapshot. Native
   first-party upgrades can probe and adopt a changed release within the
   recorded approval; the read-only inventory reports that drift as changed.
 - [ ] `CLI-43` Compose external command dispatch, help-tail rewriting and dynamic completion.
   Handoff. Unknown-command dispatch is wired with go-4. Port native help-tail rewrite and dynamic completion using the same verified executable selection.
-- [ ] `CLI-44` Built-in launch templates follow native. The tmux wrapper
+- [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper
   preserves the pane process across the return to a login shell and writes
   the opened-intent marker on the pane it creates. Closing still requires
   the separate process-bound ownership record. All six unchanged
   `host-templates.test.ts` cases passed on native and nativecompat Go on
   private sockets.
-  Handoff. Publish verified approved external templates when the CLI-42
-  registry inventory reports their current approval state.
+  External host rows use the same read-only approval inventory as `driver ls`.
+  Only current approvals with a valid stored launch publish argv, and runtime
+  drivers are omitted. Native `host/launch.rs::compose` and `advisory_host`
+  map to the paired fixture in `TestDriverInventoryUsesOnlyRecordedApproval`,
+  including invalid stored argv, nested callers, and the omitted ambiguous
+  versus null unnamed caller. First-party renewal remains part of CLI-42.
 - [ ] `CLI-45` Match native `learn` quick start, guide bytes and reference topics once go-4 lands the assets.
   Handoff. Embedded guide bytes are synced. Compare native quick-start selection and emitted references with the installed inventory before closing.
 - [ ] `CLI-46` Complete `storage` with native maintenance guidance after retained-cleanup approval.

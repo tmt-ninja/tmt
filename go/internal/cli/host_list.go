@@ -2,12 +2,10 @@ package cli
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -16,10 +14,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
-
-const driverRegistryLimit = 64 * 1024
 
 type driverListReport struct {
 	entries  []host.DriverInventoryEntry
@@ -97,72 +94,26 @@ func (r driverListReport) Human(w io.Writer) error {
 	})
 }
 
-func listDrivers(ctx context.Context, root home.Root, userHome string) output.Report {
+func driverInventory(ctx context.Context, root home.Root) ([]host.DriverInventoryEntry, *output.Failure) {
 	entries, err := host.ReadDriverInventory(ctx, root)
 	switch {
 	case errors.Is(err, host.ErrDriverRegistryInvalid), errors.Is(err, host.ErrDriverRegistryVersion):
-		return bindingFailure("DRIVER_REGISTRY_INVALID", err.Error(), 1)
+		return nil, bindingFailure("DRIVER_REGISTRY_INVALID", err.Error(), 1)
 	case errors.Is(err, host.ErrDriverRegistryTooLarge):
-		return bindingFailure("DRIVER_REGISTRY_UNAVAILABLE", "The driver registry is unavailable: "+err.Error(), 1)
+		return nil, bindingFailure("DRIVER_REGISTRY_UNAVAILABLE", "The driver registry is unavailable: "+err.Error(), 1)
 	case err != nil:
-		return bindingFailure("DRIVER_REGISTRY_UNAVAILABLE", "The driver registry is unavailable: Could not read a regular input file.", 1)
+		return nil, bindingFailure("DRIVER_REGISTRY_UNAVAILABLE", "The driver registry is unavailable: Could not read a regular input file.", 1)
 	default:
-		return driverListReport{entries: entries, userHome: userHome}
+		return entries, nil
 	}
 }
 
-func checkDriverInventory(root home.Root) *output.Failure {
-	const name = "drivers.json"
-	invalid := func(message string) *output.Failure {
-		return bindingFailure("DRIVER_REGISTRY_INVALID", message, 1)
+func listDrivers(ctx context.Context, root home.Root, userHome string) output.Report {
+	entries, failure := driverInventory(ctx, root)
+	if failure != nil {
+		return failure
 	}
-	unavailable := func() *output.Failure {
-		return bindingFailure("DRIVER_REGISTRY_UNAVAILABLE", "The driver registry is unavailable.", 1)
-	}
-	dir, err := os.OpenRoot(root.Dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return unavailable()
-	}
-	defer dir.Close()
-	info, err := dir.Lstat(name)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil || !info.Mode().IsRegular() || info.Size() > driverRegistryLimit {
-		return unavailable()
-	}
-	file, err := dir.Open(name)
-	if err != nil {
-		return unavailable()
-	}
-	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) {
-		return unavailable()
-	}
-	raw, err := io.ReadAll(io.LimitReader(file, driverRegistryLimit+1))
-	if err != nil || len(raw) > driverRegistryLimit {
-		return unavailable()
-	}
-	var doc struct {
-		Version  *uint8           `json:"version"`
-		Drivers  []jsontext.Value `json:"drivers"`
-		Declined []string         `json:"declined"`
-	}
-	if err := json.Unmarshal(raw, &doc, json.RejectUnknownMembers(true)); err != nil || doc.Version == nil || doc.Drivers == nil {
-		return invalid("The driver registry is not valid.")
-	}
-	if *doc.Version != 1 {
-		return invalid("The driver registry uses an unsupported version.")
-	}
-	if len(doc.Drivers) != 0 {
-		// NOT PORTED (CLI-42): External approval verification and driver registry admission.
-		return bindingUnavailable("external driver approvals")
-	}
-	return nil
+	return driverListReport{entries: entries, userHome: userHome}
 }
 
 type hostLaunchDocument struct {
@@ -170,49 +121,87 @@ type hostLaunchDocument struct {
 	Placeholders []string `json:"placeholders"`
 }
 
-type builtinHostDocument struct {
-	Host   string             `json:"host"`
-	State  string             `json:"state"`
-	Launch hostLaunchDocument `json:"launch"`
+type hostTemplateDocument struct {
+	Host   string              `json:"host"`
+	State  string              `json:"state"`
+	Launch *hostLaunchDocument `json:"launch"`
 }
 
 type hostListReport struct {
-	Version    int                   `json:"version"`
-	Hosts      []builtinHostDocument `json:"hosts"`
-	CallerHost *string               `json:"callerHost"`
+	Version         int                    `json:"version"`
+	Hosts           []hostTemplateDocument `json:"hosts"`
+	CallerHost      *string                `json:"callerHost"`
+	callerAmbiguous bool
 }
 
 const ptyHostLaunch = `[ -n "$2" ] || { echo 'tmt-launch: a command is required' >&2; exit 2; }; exec sh -c "$2"`
 
-func builtinHost(name, command string) builtinHostDocument {
-	return builtinHostDocument{Host: name, State: "builtin", Launch: hostLaunchDocument{
+func builtinHost(name, command string) hostTemplateDocument {
+	return hostTemplateDocument{Host: name, State: "builtin", Launch: &hostLaunchDocument{
 		Argv: []string{"sh", "-c", command, "tmt-launch", "{session}", "{command}"}, Placeholders: []string{"session", "command"},
 	}}
 }
 
-// NOT PORTED (CLI-44): Approved external host launch templates.
-func listHostTemplates(root home.Root, lookup func(string) (string, bool)) output.Report {
-	if failure := checkDriverInventory(root); failure != nil {
+func listHostTemplates(ctx context.Context, root home.Root, lookup func(string) (string, bool)) output.Report {
+	entries, failure := driverInventory(ctx, root)
+	if failure != nil {
 		return failure
 	}
-	value := func(name string) string {
-		text, _ := lookup(name)
-		return text
-	}
-	var caller *string
-	if value("TMT_PTY_PANE") != "" || value("TMT_PTY_SOCKET") != "" {
-		host := "pty"
-		caller = &host
-	} else if value("TMUX") != "" || value("TMUX_PANE") != "" {
-		host := "tmux"
-		caller = &host
-	}
-	return hostListReport{Version: 1, Hosts: []builtinHostDocument{
+	report := hostListReport{Version: 1, Hosts: []hostTemplateDocument{
 		builtinHost("tmux", tmux.LaunchTemplateScript), builtinHost("pty", ptyHostLaunch),
-	}, CallerHost: caller}
+	}}
+	var externalCaller string
+	var ambiguous bool
+	named := func(key string) bool {
+		value, present := lookup(key)
+		return present && value != ""
+	}
+	for _, entry := range entries {
+		caps := entry.Host
+		if caps == nil {
+			continue
+		}
+		if slices.ContainsFunc(caps.CallerEnv, named) {
+			switch {
+			case externalCaller == "":
+				externalCaller = entry.Name
+			case externalCaller != entry.Name:
+				ambiguous = true
+			}
+		}
+		row := hostTemplateDocument{Host: entry.Name, State: entry.State}
+		if entry.State == "ok" && caps.Launch != nil {
+			if launch, err := hostgrammar.NewLaunchTemplate(*caps.Launch); err == nil {
+				row.Launch = &hostLaunchDocument{Argv: launch.Argv(), Placeholders: slices.Clone(hostgrammar.Placeholders[:])}
+			}
+		}
+		report.Hosts = append(report.Hosts, row)
+	}
+	pty := named("TMT_PTY_PANE") || named("TMT_PTY_SOCKET")
+	var caller string
+	switch {
+	case ambiguous || pty && externalCaller != "":
+		report.callerAmbiguous = true
+	case pty:
+		caller = "pty"
+	case named("TMUX") || named("TMUX_PANE"):
+		caller = "tmux"
+	default:
+		caller = externalCaller
+	}
+	if caller != "" {
+		report.CallerHost = &caller
+	}
+	return report
 }
 
-func (r hostListReport) JSON() any                  { return r }
+func (r hostListReport) JSON() any {
+	if r.callerAmbiguous {
+		return map[string]any{"version": r.Version, "hosts": r.Hosts}
+	}
+	return r
+}
+
 func (r hostListReport) HumanStream() output.Stream { return output.Stdout }
 func (r hostListReport) ExitStatus() int            { return 0 }
 func (r hostListReport) Human(w io.Writer) error {
@@ -223,16 +212,24 @@ func (r hostListReport) Human(w io.Writer) error {
 				return err
 			}
 		}
-		words := make([]string, 0, len(host.Launch.Argv))
-		for _, word := range host.Launch.Argv {
-			if word == "{session}" || word == "{command}" {
-				words = append(words, word)
-			} else {
-				words = append(words, core.CommandWord(word))
+		template := "none"
+		if host.Launch != nil {
+			words := make([]string, 0, len(host.Launch.Argv))
+			for _, word := range host.Launch.Argv {
+				if hostgrammar.IsPlaceholder(word) {
+					words = append(words, word)
+				} else {
+					words = append(words, core.CommandWord(word))
+				}
 			}
+			template = strings.Join(words, " ")
+		}
+		source := "built in"
+		if host.State != "builtin" {
+			source = "driver (" + host.State + ")"
 		}
 		if err := clistyle.WriteDetail(w, term, "Host "+host.Host, []clistyle.DetailField{
-			{Label: "source", Value: "built in"}, {Label: "opens a pane with", Value: strings.Join(words, " ")},
+			{Label: "source", Value: source}, {Label: "opens a pane with", Value: template},
 		}); err != nil {
 			return err
 		}

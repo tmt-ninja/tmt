@@ -64,7 +64,7 @@ func TestListingsReadOnlyAndKeepPATHSeparateFromApproval(t *testing.T) {
 	}
 	var hosts hostListReport
 	run(&hosts, "host", "templates")
-	if len(hosts.Hosts) != 2 || hosts.Hosts[0].Host != "tmux" || hosts.CallerHost != nil ||
+	if len(hosts.Hosts) != 2 || hosts.Hosts[0].Host != "tmux" || hosts.CallerHost != nil || hosts.Hosts[0].Launch == nil ||
 		!slices.Equal(hosts.Hosts[0].Launch.Argv, []string{"sh", "-c", tmux.LaunchTemplateScript, "tmt-launch", "{session}", "{command}"}) {
 		t.Fatalf("hosts: %+v", hosts)
 	}
@@ -109,6 +109,12 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 		cmd.Stderr = &stderr
 		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+root,
 			"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+clitest.ToolPath)
+		for _, key := range []string{"TMUX", "TMUX_PANE", "TMT_PTY_PANE", "TMT_PTY_SOCKET",
+			"FIXTURE_PANE_OK", "FIXTURE_PANE_CHANGED", "FIXTURE_PANE_MISSING"} {
+			if value := os.Getenv(key); value != "" {
+				cmd.Env = append(cmd.Env, key+"="+value)
+			}
+		}
 		cmd.Dir = world
 		data, err := clitest.Output(cmd)
 		if err != nil || stderr.Len() != 0 {
@@ -195,6 +201,89 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 	if row := got.Drivers[3]; row["kind"] != "runtime" || row["claims"] != true {
 		t.Fatalf("runtime inventory: %+v", row)
 	}
+	t.Run("templates", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, caller                    string
+			pty, tmux, ok, changed, missing bool
+			ambiguous                       bool
+		}{
+			{name: "plain"},
+			{name: "external", caller: "inventory-ok", ok: true},
+			{name: "missing", caller: "inventory-missing", missing: true},
+			{name: "nested", caller: "tmux", ok: true, tmux: true},
+			{name: "pty nested", caller: "pty", pty: true, tmux: true},
+			{name: "two external", ok: true, changed: true, tmux: true, ambiguous: true},
+			{name: "pty and external", pty: true, ok: true, ambiguous: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				for key, set := range map[string]bool{
+					"TMUX_PANE": tc.tmux, "TMT_PTY_PANE": tc.pty,
+					"FIXTURE_PANE_OK": tc.ok, "FIXTURE_PANE_CHANGED": tc.changed,
+					"FIXTURE_PANE_MISSING": tc.missing,
+				} {
+					value := ""
+					if set {
+						value = "advisory-only"
+					}
+					t.Setenv(key, value)
+				}
+				args := []string{"host", "templates", "--json"}
+				var out, stderr bytes.Buffer
+				if status := (application{}).run(t.Context(), args, &out, &stderr); status != 0 || stderr.Len() != 0 {
+					t.Fatalf("templates exit %d: %s, %s", status, &out, &stderr)
+				}
+				var got, want map[string]any
+				if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+					t.Fatal(err)
+				}
+				expected := runNative(args...)
+				if err := json.Unmarshal(expected, &want); err != nil || !reflect.DeepEqual(got, want) {
+					t.Fatalf("Go templates %s differ from native %s (%v)", &out, expected, err)
+				}
+				callerHost, present := got["callerHost"]
+				if present == tc.ambiguous || tc.caller != "" && callerHost != tc.caller ||
+					tc.caller == "" && callerHost != nil {
+					t.Fatalf("callerHost = %#v, present=%t", callerHost, present)
+				}
+				var hosts hostListReport
+				if err := json.Unmarshal(out.Bytes(), &hosts); err != nil || len(hosts.Hosts) != 5 {
+					t.Fatalf("invalid template rows: %s (%v)", &out, err)
+				}
+				for i, row := range hosts.Hosts[2:] {
+					if state := []string{"changed", "missing", "ok"}[i]; row.State != state ||
+						(row.Launch != nil) != (state == "ok") {
+						t.Fatalf("external template row %d: %+v", i, row)
+					}
+				}
+			})
+		}
+	})
+	t.Run("invalid stored launch", func(t *testing.T) {
+		invalid := bytes.ReplaceAll(saved, []byte(`"{command}"`), []byte(`"{command}", "{command}"`))
+		if bytes.Equal(invalid, saved) {
+			t.Fatal("fixture did not contain the recorded launch placeholder")
+		}
+		if err := os.WriteFile(registry, invalid, 0600); err != nil {
+			t.Fatal(err)
+		}
+		saved = invalid
+		args := []string{"host", "templates", "--json"}
+		var out, stderr bytes.Buffer
+		if status := (application{}).run(t.Context(), args, &out, &stderr); status != 0 || stderr.Len() != 0 {
+			t.Fatalf("templates exit %d: %s, %s", status, &out, &stderr)
+		}
+		var got, want hostListReport
+		expected := runNative(args...)
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(expected, &want); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("Go templates %s differ from native %s (%v)", &out, expected, err)
+		}
+		if len(got.Hosts) != 5 || got.Hosts[4].State != "ok" || got.Hosts[4].Launch != nil {
+			t.Fatalf("invalid stored launch exposed: %s", &out)
+		}
+	})
 	if current, err := os.ReadFile(registry); err != nil || !bytes.Equal(current, saved) {
 		t.Fatalf("inventory changed the registry: %v", err)
 	}
