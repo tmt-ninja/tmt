@@ -20,7 +20,7 @@ The plan, ownership and open questions are on #6938.
 | --- | --- |
 | `go.mod`, `cmd/tmt-go`, `internal/ports` (go-1 mandate: provider form ports, DispatchCreator, OrchTalkResumer, OrchConfigWriter and BindingRepo.BindingExists), `internal/home`, `internal/flavor`, `internal/archtest`, `test/tmuxtest`, `test/parity`, `.github/workflows/go.yml` | tmt-go-lead |
 | Everything under `go/` not listed for the lead (core, storage, adapters, cli, output, tests and fixtures). go-2, go-3 and go-4 retired 2026-11-30; their open items and backup branches are in PORTING. | go-1 |
-| night seat (Opus): CLI-15/18/14 talk Remote and non-tmux; storage mandate (11-30) for the Remote route only in `adapters/storage/request_rows.go` (remote columns), the remote rules in validatePrepared, and BeginSend/Settle on remote attempts; finals and forwarding stay GO1-04 (go-1) | go-2 |
+| night seat (Opus): CLI-15/18/14 talk Remote and non-tmux; owns `internal/adapters/remotemsg`; storage mandate (11-30) for the Remote route only in `adapters/storage/request_rows.go` (remote columns), the remote rules in validatePrepared, and BeginSend/Settle on remote attempts; finals and forwarding stay GO1-04 (go-1) | go-2 |
 | `internal/jobcalendar`, `internal/hostgrammar`, `internal/driverprotocol`, `internal/ptyprotocol`, `internal/tuicomponents`, `internal/tui` | lead (ported by core-agy, returned to Core) |
 
 `internal/archtest` enforces: core imports only the standard library and `golang.org/x/text`, with no I/O;
