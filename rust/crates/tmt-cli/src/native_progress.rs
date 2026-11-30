@@ -113,8 +113,8 @@ impl View {
     }
 }
 
-fn lock(view: &Mutex<View>) -> std::sync::MutexGuard<'_, View> {
-    view.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Redraws the spinner every tick between events. It lives only while a step may run and
@@ -500,6 +500,8 @@ pub(crate) mod child {
 
     #[derive(Default)]
     pub(crate) struct Sender {
+        /// A final line (settled or failed) was sent.
+        finished: bool,
         written: usize,
         disabled: bool,
         last_download: Option<Instant>,
@@ -518,7 +520,7 @@ pub(crate) mod child {
             &mut self,
             product: Product,
             event: ProgressEvent<'_>,
-            output: &mut impl Write,
+            output: &mut dyn Write,
             now: Instant,
         ) {
             if matches!(event, ProgressEvent::Selected { .. }) {
@@ -545,7 +547,7 @@ pub(crate) mod child {
             }
             self.send_to(product, UpgradeProgress::from_observation(event), output);
         }
-        fn flush_download(&mut self, product: Product, output: &mut impl Write) {
+        fn flush_download(&mut self, product: Product, output: &mut dyn Write) {
             if let Some((received_bytes, total_bytes)) = self.pending_download.take() {
                 self.send_to(
                     product,
@@ -562,7 +564,11 @@ pub(crate) mod child {
             self.flush_download(product, &mut output);
             self.send_to(product, event, &mut output);
         }
-        fn send_to(&mut self, product: Product, event: UpgradeProgress, output: &mut impl Write) {
+        fn send_to(&mut self, product: Product, event: UpgradeProgress, output: &mut dyn Write) {
+            self.finished |= matches!(
+                event,
+                UpgradeProgress::Settled { .. } | UpgradeProgress::Failed
+            );
             if self.disabled {
                 return;
             }
@@ -585,6 +591,59 @@ pub(crate) mod child {
             {
                 self.disabled = true;
             }
+        }
+    }
+
+    /// One apply's progress lines for every product, written from the main thread or from
+    /// any download worker. Each product keeps its own throttle; lines never interleave.
+    pub(crate) struct Reporter {
+        enabled: bool,
+        senders: Mutex<std::collections::BTreeMap<&'static str, Sender>>,
+        /// Tests read the lines here instead of standard error.
+        #[cfg(test)]
+        pub(crate) captured: Option<Mutex<Vec<u8>>>,
+    }
+    impl Reporter {
+        pub(crate) fn new(enabled: bool) -> Self {
+            Self {
+                enabled,
+                senders: Mutex::default(),
+                #[cfg(test)]
+                captured: None,
+            }
+        }
+        pub(crate) fn observe(&self, product: Product, event: ProgressEvent<'_>) {
+            self.write(product, |sender, output| {
+                sender.observe_to(product, event, output, Instant::now())
+            });
+        }
+        pub(crate) fn send(&self, product: Product, event: UpgradeProgress) {
+            self.write(product, |sender, output| {
+                sender.flush_download(product, output);
+                sender.send_to(product, event, output);
+            });
+        }
+        fn write(&self, product: Product, line: impl FnOnce(&mut Sender, &mut dyn Write)) {
+            if !self.enabled {
+                return;
+            }
+            let mut senders = lock(&self.senders);
+            let sender = senders.entry(product.as_str()).or_default();
+            #[cfg(test)]
+            if let Some(captured) = &self.captured {
+                return line(sender, &mut *lock(captured));
+            }
+            line(sender, &mut tmt_cli_style::stream::stderr());
+        }
+        /// Whether `product`'s block got its final line.
+        pub(crate) fn finished(&self, product: Product) -> bool {
+            lock(&self.senders)
+                .get(product.as_str())
+                .is_some_and(|sender| sender.finished)
+        }
+        /// Whether `product` has a block on the parent's screen.
+        pub(crate) fn started(&self, product: Product) -> bool {
+            lock(&self.senders).contains_key(product.as_str())
         }
     }
 

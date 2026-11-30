@@ -1581,7 +1581,9 @@ Only actual replacement of a previously observed running Remote calls the captur
 with exactly `restart --json --no-open`, outside the installation lock with the captured Core
 executable and secret-stripped environment. Initial installs, no-ops and stopped doors have no
 restart outcome or hint. Success reports `Remote upgraded and restarted in the background.`;
-deferred/failed/unknown outcomes retain the existing manual restart hints. A parent human upgrade
+deferred/failed/unknown outcomes retain the existing manual restart hints. In a whole `tmt upgrade`,
+that one restart runs after every other planned extension is activated, also when one of them failed,
+and Remote's progress row stays open until it returns. A parent human upgrade
 prints terminal-only `Upgrading Remote…` before applying a pending Remote replacement; its JSON
 child remains silent. Colab attachment and fresh-session re-admission retain their existing owners.
 

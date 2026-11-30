@@ -5,7 +5,7 @@ use crate::process::{CommandFailure, CommandRequest, CommandRunner, UnixCommandR
 use serde_json::Value;
 use std::{
     ffi::{OsStr, OsString},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use tmt_core::native_install::PostUpgradeCheck;
@@ -92,6 +92,90 @@ pub fn post_upgrade_hint(
     )
 }
 
+/// What one product's activation leaves to do after it: a settled hint, or the one
+/// Remote restart that a whole upgrade runs after its last product is activated, so
+/// no other product waits behind it.
+pub enum PostUpgrade {
+    Settled(Option<&'static str>),
+    Restart(DeferredRestart),
+}
+
+/// The admitted restart of a replaced Remote that was observed running. It runs at most once.
+pub struct DeferredRestart {
+    executable: PathBuf,
+    core: PathBuf,
+}
+
+/// [`post_upgrade_hint`] without running the restart it admits.
+pub fn post_upgrade_outcome(
+    product: Product,
+    report: &InstallReport,
+    replacing: bool,
+    core_executable: Option<&Path>,
+    before: PostUpgradeObservation,
+) -> PostUpgrade {
+    decide(product, report, replacing, core_executable, before)
+}
+
+impl DeferredRestart {
+    /// Runs the one bounded restart and returns its hint.
+    pub fn run(self) -> Option<&'static str> {
+        self.run_with(&UnixCommandRunner)
+    }
+
+    fn run_with(self, runner: &impl CommandRunner) -> Option<&'static str> {
+        let hint = match invoke(
+            &self.executable,
+            &self.core,
+            &["restart", "--json", "--no-open"],
+            POST_UPGRADE_RESTART_BOUND,
+            runner,
+        ) {
+            Ok(output) => remote_restart(&output.stdout),
+            Err(_) => Some(UNKNOWN),
+        };
+        if hint == Some(UNKNOWN) {
+            // Uncertainty requires one read-only status observation. Its
+            // evidence cannot prove restart completion or replace the typed
+            // outcome, so keep UNKNOWN and never authorize another mutation.
+            let _ = invoke(
+                &self.executable,
+                &self.core,
+                &["status", "--json"],
+                BUDGET,
+                runner,
+            );
+        }
+        hint
+    }
+}
+
+fn decide(
+    product: Product,
+    report: &InstallReport,
+    replacing: bool,
+    core_executable: Option<&Path>,
+    before: PostUpgradeObservation,
+) -> PostUpgrade {
+    if !replacing || !report.changed || product.post_upgrade_check().is_none() {
+        return PostUpgrade::Settled(None);
+    }
+    PostUpgrade::Settled(match before {
+        PostUpgradeObservation::NotApplicable | PostUpgradeObservation::Stopped => None,
+        PostUpgradeObservation::Legacy => Some(OUTDATED),
+        PostUpgradeObservation::Unknown => Some(UNKNOWN),
+        PostUpgradeObservation::Running => {
+            let Some(core) = core_executable else {
+                return PostUpgrade::Settled(Some(UNKNOWN));
+            };
+            return PostUpgrade::Restart(DeferredRestart {
+                executable: report.active_executable.clone(),
+                core: core.to_owned(),
+            });
+        }
+    })
+}
+
 fn observe(
     product: Product,
     report: &InstallReport,
@@ -100,41 +184,9 @@ fn observe(
     before: PostUpgradeObservation,
     runner: &impl CommandRunner,
 ) -> Option<&'static str> {
-    if !replacing || !report.changed || product.post_upgrade_check().is_none() {
-        return None;
-    }
-    match before {
-        PostUpgradeObservation::NotApplicable | PostUpgradeObservation::Stopped => None,
-        PostUpgradeObservation::Legacy => Some(OUTDATED),
-        PostUpgradeObservation::Unknown => Some(UNKNOWN),
-        PostUpgradeObservation::Running => {
-            let Some(core) = core_executable else {
-                return Some(UNKNOWN);
-            };
-            let hint = match invoke(
-                &report.active_executable,
-                core,
-                &["restart", "--json", "--no-open"],
-                POST_UPGRADE_RESTART_BOUND,
-                runner,
-            ) {
-                Ok(output) => remote_restart(&output.stdout),
-                Err(_) => Some(UNKNOWN),
-            };
-            if hint == Some(UNKNOWN) {
-                // Uncertainty requires one read-only status observation. Its
-                // evidence cannot prove restart completion or replace the typed
-                // outcome, so keep UNKNOWN and never authorize another mutation.
-                let _ = invoke(
-                    &report.active_executable,
-                    core,
-                    &["status", "--json"],
-                    BUDGET,
-                    runner,
-                );
-            }
-            hint
-        }
+    match decide(product, report, replacing, core_executable, before) {
+        PostUpgrade::Settled(hint) => hint,
+        PostUpgrade::Restart(restart) => restart.run_with(runner),
     }
 }
 

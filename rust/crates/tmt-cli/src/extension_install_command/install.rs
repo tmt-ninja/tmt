@@ -107,11 +107,17 @@ pub(super) fn install(
         .as_ref()
         .map(|current| current.state.version.to_string());
     let report = result.map_err(|error| {
-        let notice =
-            PostUpgradeNotice::after_failure(product, &error, previous_version.as_deref(), before);
+        let notice = PostUpgradeNotice::after_failure(
+            product,
+            &error,
+            previous_version.as_deref(),
+            before,
+            None,
+        );
         notice.retain(installation_failure(error))
     })?;
-    let notice = PostUpgradeNotice::observe(product, &report, previous_version.as_deref(), before);
+    let notice =
+        PostUpgradeNotice::observe(product, &report, previous_version.as_deref(), before, None);
     let human = if report.changed {
         let mut human = Human::done(format!(
             "Installed {name} {} at {}.",
