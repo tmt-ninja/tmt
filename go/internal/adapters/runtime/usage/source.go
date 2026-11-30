@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/tmt-ninja/tmt/go/internal/core"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -32,7 +32,7 @@ func ReadSource(ctx context.Context, root *os.Root, name string) (*Source, error
 	if !ValidLocator(name) || ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	file, err := openUsageFile(root, name)
+	file, err := OpenTranscript(root, name)
 	if err != nil {
 		return nil, nil
 	}
@@ -82,7 +82,11 @@ func RelativeLocator(root string, sourcePath *string) *string {
 	return &relative
 }
 
-func openUsageFile(root *os.Root, name string) (*os.File, error) {
+// OpenTranscript opens one regular JSONL leaf through its scoped directory.
+func OpenTranscript(root *os.Root, name string) (*os.File, error) {
+	if !ValidLocator(name) {
+		return nil, errors.New("Invalid provider usage locator")
+	}
 	dir, err := OpenDir(root, filepath.Dir(name))
 	if err != nil {
 		return nil, err

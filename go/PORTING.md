@@ -174,8 +174,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     deletes and member upserts run in order after the sample writer.
     `TestRuntimeUsageFamilyCommitsNativeRowsAndRollsBackWithSample` pins
     the Rust counter bytes, ordered members, stale fences, replay cursors,
-    source cascade and atomic rollback. Provider family collection remains
-    open.
+    source cascade and atomic rollback.
+  - Codex family discovery maps native \`runtime/consumption/family.rs\` anchor,
+    date listing and first-line classification to \`TestCodexFamilyDiscoveryOpenAllowlist\`
+    and \`TestCodexFamilyDiscoveryNativeLimits\`. A private fake sessions tree
+    pins exact list, metadata and header access, symlink refusal, date and
+    entry bounds, classification order and partial progress. Only session
+    and parent IDs leave the header decoder. Next: prove member placement,
+    then share the native read/time budgets across member refresh and new
+    baselines, aggregate and compose with the live worker.
   - Prompt and final capture integration stays separate from the sample writer.
   - Queued `HookCaptureFollowUp` usage is covered by GO1-43.
   - Fine and rollup pruning follows native `consumption_history.rs::prune`

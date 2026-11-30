@@ -2,14 +2,12 @@ package storage
 
 import (
 	"database/sql"
-	"encoding/hex"
 	stdjson "encoding/json"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -151,44 +149,16 @@ func validUsageFamilyHeader(h core.UsageFamilyHeader) bool {
 		}
 	}
 	for _, file := range h.Edge {
-		if familyRolloutSession(file) == "" {
+		if _, id := usage.FamilyRolloutPath(file); id == "" {
 			return false
 		}
 	}
 	return true
 }
 
-var usageFamilyRollout = regexp.MustCompile(`^([0-9]{4})/([0-9]{2})/([0-9]{2})/rollout-([0-9]{4})-([0-9]{2})-([0-9]{2})T[0-9]{2}-[0-9]{2}-[0-9]{2}-(.+)\.jsonl$`)
-
-func familyRolloutSession(file string) string {
-	parts := usageFamilyRollout.FindStringSubmatch(file)
-	if parts == nil || parts[1] != parts[4] || parts[2] != parts[5] || parts[3] != parts[6] || !validFamilyUUID(parts[7]) {
-		return ""
-	}
-	return parts[7]
-}
-
-func validFamilyUUID(value string) bool {
-	switch len(value) {
-	case 32:
-		_, err := hex.DecodeString(value)
-		return err == nil
-	case 38:
-		if value[0] != '{' || value[37] != '}' {
-			return false
-		}
-		value = value[1:37]
-	case 45:
-		if !strings.HasPrefix(value, "urn:uuid:") {
-			return false
-		}
-		value = value[9:]
-	}
-	return core.ValidUUID(strings.ToLower(value))
-}
-
 func validUsageFamilyMember(m core.UsageFamilyMember) bool {
-	return m.Child != "" && familyRolloutSession(m.File) == m.Child && validFamilyUUID(m.Parent) &&
+	_, session := usage.FamilyRolloutPath(m.File)
+	return m.Child != "" && session == m.Child && usage.ValidFamilyUUID(m.Parent) &&
 		m.TouchedMs > 0 && m.TouchedMs <= math.MaxInt64 && m.Base.Valid() &&
 		withinUsageTokens(m.Base.Tokens(), m.State.Value.UsageTokens) && m.State.Family == nil &&
 		(m.State.Cursor == nil || m.State.Cursor.Valid()) &&
