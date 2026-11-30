@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -230,8 +232,50 @@ func TestManagedPiReplacedByIndependentPiMatchesNative(t *testing.T) {
 
 func independentPiReplacement(t *testing.T, ctx context.Context, world, name, executable, rootKey, scope, fakePi string) string {
 	t.Helper()
-	const independentSession = "22222222-2222-4222-8222-222222222222"
-	private := filepath.Join(world, name+"-replace")
+	pi := startIndependentPi(t, ctx, world, name+"-replace", executable, rootKey, scope, fakePi, nil)
+	session := pi.session()
+	pi.stop()
+	runtime := "other"
+	if session.Runtime != nil && session.Runtime.PID == pi.pid {
+		runtime = "independent"
+	}
+	provider := "none"
+	if session.ProviderSessionID != nil {
+		provider = *session.ProviderSessionID
+		if provider == independentPiSession {
+			provider = "independent-session"
+		}
+	}
+	owner := "none"
+	if session.LaunchOwner != nil {
+		owner = "kept"
+	}
+	return fmt.Sprintf("%s %s owner=%s runtime=%s", session.RuntimeState, provider, owner, runtime)
+}
+
+const independentPiSession = "22222222-2222-4222-8222-222222222222"
+
+// independentPi is one runtime's pane after a managed Pi launch exited and a
+// Pi started by hand admitted its session through the fake's event files.
+type independentPi struct {
+	t       *testing.T
+	ctx     context.Context
+	root    home.Root
+	fixture string
+	env     []string
+	exe     string
+	pid     uint64
+	sent    int
+}
+
+// startIndependentPi runs a managed fake Pi launch to exit, then the
+// independent fake in the same pane, and admits its startup. setup runs
+// against the private root and environment before the launch.
+func startIndependentPi(t *testing.T, ctx context.Context, world, label, executable, rootKey, scope, fakePi string,
+	setup func(root home.Root, env []string),
+) *independentPi {
+	t.Helper()
+	private := filepath.Join(world, label)
 	fixture := filepath.Join(private, "fixture")
 	if err := os.MkdirAll(fixture, 0700); err != nil {
 		t.Fatal(err)
@@ -241,6 +285,9 @@ func independentPiReplacement(t *testing.T, ctx context.Context, world, name, ex
 	env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
 		"XDG_CONFIG_HOME="+filepath.Join(private, "config"), rootKey+"="+root.Dir,
 		"PATH="+filepath.Dir(fakePi)+":"+clitest.ToolPath)
+	if setup != nil {
+		setup(root, env)
+	}
 	var exports string
 	for _, assignment := range []string{"PI_CODING_AGENT_DIR=" + filepath.Join(private, "pi-home"),
 		"TMT_PI_FIXTURE_DIR=" + fixture, "TMT_PI_FIXTURE_SCOPE=" + scope, "TMT_EXECUTABLE=" + executable} {
@@ -250,42 +297,10 @@ func independentPiReplacement(t *testing.T, ctx context.Context, world, name, ex
 	diagnostics := filepath.Join(private, "diagnostics")
 	script := exports + core.CommandWord(executable) + " run --host tmux --no-channel --save -- Member " + core.CommandWord(fakePi) +
 		" 2>" + core.CommandWord(diagnostics) + `; printf '%s\n' "$?" > ` + core.CommandWord(status) +
-		"; TMT_PI_FIXTURE_INDEPENDENT=" + independentSession + " " + core.CommandWord(fakePi) + "; IFS= read -r ignored"
+		"; TMT_PI_FIXTURE_INDEPENDENT=1 " + core.CommandWord(fakePi) + "; IFS= read -r ignored"
 	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"}, clitest.PaneEnvironment(t, env)...)
 	pane := strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
-	path := func(file string) string { return filepath.Join(fixture, file) }
-	wait := func(file string) {
-		t.Helper()
-		waitForManagedPi(t, ctx, func() bool {
-			_, err := os.Stat(path(file))
-			return err == nil
-		})
-	}
-	trigger := func(file string) {
-		t.Helper()
-		if err := os.WriteFile(path(file), nil, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	read := func() core.BindingSessionState {
-		t.Helper()
-		store, err := storage.Open(ctx, root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer store.Close()
-		var session core.BindingSessionState
-		if err := store.Read(ctx, func(tx ports.StoreTx) error {
-			entry, err := readBindingEntry(tx, "Member", core.HostTargets{})
-			if err == nil && entry.binding != nil {
-				session = entry.binding.Session
-			}
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return session
-	}
+	pi := &independentPi{t: t, ctx: ctx, root: root, fixture: fixture, env: env, exe: executable}
 	t.Cleanup(func() {
 		if t.Failed() {
 			output, _ := os.ReadFile(diagnostics)
@@ -294,47 +309,229 @@ func independentPiReplacement(t *testing.T, ctx context.Context, world, name, ex
 			for _, entry := range entries {
 				files = append(files, entry.Name())
 			}
-			t.Logf("%s pane:\n%s\ndiagnostics:\n%s\nfixture: %v", name, server.Run("capture-pane", "-p", "-t", pane), output, files)
+			t.Logf("%s pane:\n%s\ndiagnostics:\n%s\nfixture: %v", label, server.Run("capture-pane", "-p", "-t", pane), output, files)
 		}
 	})
-	wait("ready")
+	pi.wait("ready")
 	// The managed fake first sends a forged-launcher callback, which is refused.
-	trigger("forged")
-	wait("forged.done")
-	trigger("startup")
-	wait("startup.done")
+	pi.trigger("forged")
+	pi.wait("forged.done")
+	pi.trigger("startup")
+	pi.wait("startup.done")
 	waitForManagedPi(t, ctx, func() bool {
-		session := read()
+		session := pi.session()
 		return session.ProviderSessionID != nil && session.LaunchOwner != nil
 	})
-	trigger("stop")
+	pi.trigger("stop")
 	waitForManagedPi(t, ctx, func() bool {
 		data, err := os.ReadFile(status)
 		return err == nil && strings.TrimSpace(string(data)) == "0"
 	})
-	wait("independent-ready")
-	pidText, err := os.ReadFile(path("independent-ready"))
+	pi.wait("independent-ready")
+	pidText, err := os.ReadFile(pi.path("independent-ready"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	trigger("independent-start")
-	wait("independent-start.done")
-	session := read()
-	trigger("independent-stop")
-	runtime := "other"
-	if session.Runtime != nil && fmt.Sprint(session.Runtime.PID) == strings.TrimSpace(string(pidText)) {
-		runtime = "independent"
+	if _, err := fmt.Sscan(string(pidText), &pi.pid); err != nil {
+		t.Fatal(err)
 	}
-	provider := "none"
-	if session.ProviderSessionID != nil {
-		provider = *session.ProviderSessionID
-		if provider == independentSession {
-			provider = "independent-session"
+	pi.send(fmt.Sprintf(`{"event":"session_start","session_id":%q,"reason":"startup"}`, independentPiSession))
+	return pi
+}
+
+func (p *independentPi) path(file string) string { return filepath.Join(p.fixture, file) }
+
+func (p *independentPi) wait(file string) {
+	p.t.Helper()
+	waitForManagedPi(p.t, p.ctx, func() bool {
+		_, err := os.Stat(p.path(file))
+		return err == nil
+	})
+}
+
+func (p *independentPi) trigger(file string) {
+	p.t.Helper()
+	if err := os.WriteFile(p.path(file), nil, 0600); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// send delivers one hook payload through the independent Pi and returns the
+// hook's combined output.
+func (p *independentPi) send(payload string) string {
+	p.t.Helper()
+	p.sent++
+	name := fmt.Sprintf("event-%d", p.sent)
+	if err := os.WriteFile(p.path(name), []byte(payload), 0600); err != nil {
+		p.t.Fatal(err)
+	}
+	p.wait(name + ".done")
+	out, err := os.ReadFile(p.path(name + ".done"))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return string(out)
+}
+
+func (p *independentPi) stop() { p.trigger("independent-stop") }
+
+func (p *independentPi) session() core.BindingSessionState {
+	p.t.Helper()
+	store, err := storage.Open(p.ctx, p.root)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer store.Close()
+	var session core.BindingSessionState
+	if err := store.Read(p.ctx, func(tx ports.StoreTx) error {
+		entry, err := readBindingEntry(tx, "Member", core.HostTargets{})
+		if err == nil && entry.binding != nil {
+			session = entry.binding.Session
+		}
+		return err
+	}); err != nil {
+		p.t.Fatal(err)
+	}
+	return session
+}
+
+// GO1-48: native Pi UI activity (Activity::observe, after_activity) and
+// before-agent prompt admission (commit_main_event_turn_with, confirm_by_prompt,
+// the keep reservation with the configured person). An independent Pi sends
+// the same events to Go and native; after each, the activity state, observed
+// model, capture batches, kept owner and capture entries agree.
+func TestIndependentPiPromptAndActivityMatchNative(t *testing.T) {
+	world := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	goBinary := filepath.Join(world, flavor.Binary)
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	fakePi := filepath.Join(world, "bin", "pi")
+	if err := os.Mkdir(filepath.Dir(fakePi), 0700); err != nil {
+		t.Fatal(err)
+	}
+	buildPrivateFixture(t, ctx, fakePi, "../../test/fixtures/fakepi")
+	type runtimeCase struct{ name, executable, rootKey, scope string }
+	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome, hookLaunchEnv}}
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION"})
+	}
+	events := []string{
+		// UI activity before any turn changes nothing on either runtime.
+		`{"event":"ui_prompt_start","session_id":"` + independentPiSession + `","model":"fixture/wait"}`,
+		`{"event":"before_agent_start","session_id":"` + independentPiSession + `","model":"fixture/model","prompt":"an ordinary prompt"}`,
+		`{"event":"ui_prompt_start","session_id":"` + independentPiSession + `","model":"fixture/wait"}`,
+		`{"event":"ui_prompt_end","session_id":"` + independentPiSession + `"}`,
+		`{"event":"ui_prompt_start","session_id":"` + independentPiSession + `"}`,
+		`{"event":"ui_prompt_end","session_id":"` + independentPiSession + `","idle":true}`,
+		`{"event":"before_agent_start","session_id":"` + independentPiSession + `","prompt":"/keep remember this answer"}`,
+		`{"event":"before_agent_start","session_id":"` + independentPiSession + `"}`,
+		`{"event":"before_agent_start","session_id":"33333333-3333-4333-8333-333333333333","prompt":"a stale session"}`,
+	}
+	traces := map[string][]string{}
+	for _, rt := range runtimes {
+		pi := startIndependentPi(t, ctx, world, rt.name+"-prompt", rt.executable, rt.rootKey, rt.scope, fakePi, seedConfiguredPerson)
+		trace := []string{"startup " + piPromptSnapshot(t, ctx, pi.root)}
+		for _, event := range events {
+			out := pi.send(event)
+			trace = append(trace, fmt.Sprintf("%q %s", strings.TrimSpace(out), piPromptSnapshot(t, ctx, pi.root)))
+		}
+		pi.stop()
+		traces[rt.name] = trace
+	}
+	for name, trace := range traces {
+		for i, line := range trace {
+			t.Logf("%s[%d] %s", name, i, line)
 		}
 	}
-	owner := "none"
-	if session.LaunchOwner != nil {
-		owner = "kept"
+	want := []string{"state=waiting", "state=idle", "state=working", "kept=Ben", "batches=3"}
+	joined := strings.Join(traces["go"], "\n")
+	for _, fragment := range want {
+		if !strings.Contains(joined, fragment) {
+			t.Fatalf("Go trace lacks %q:\n%s", fragment, joined)
+		}
 	}
-	return fmt.Sprintf("%s %s owner=%s runtime=%s", session.RuntimeState, provider, owner, runtime)
+	if native, ok := traces["native"]; ok {
+		for i := range traces["go"] {
+			if i >= len(native) || native[i] != traces["go"][i] {
+				t.Fatalf("step %d differs\nGo:     %s\nnative: %s", i, traces["go"][i], native[min(i, len(native)-1)])
+			}
+		}
+	}
+}
+
+// seedConfiguredPerson configures user.name Ben and marks the Ben identity as
+// the person (native ops person metadata), so a keep prompt reserves for Ben.
+func seedConfiguredPerson(root home.Root, _ []string) {
+	if err := os.WriteFile(root.Config, []byte(`{"user":{"name":"Ben"}}`), 0600); err != nil {
+		panic(err)
+	}
+	ctx := context.Background()
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		panic(err)
+	}
+	defer store.Close()
+	value := "true"
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		id := core.IdentityID("70000000-0000-4000-8000-000000000001")
+		if err := tx.Identities().Insert(core.Identity{ID: id, Name: "Ben", CanonicalName: "ben", Lifetime: core.LifetimeSaved}, hookNowMs()); err != nil {
+			return err
+		}
+		_, err := tx.Identities().ApplyMetadata(id, []core.MetadataChange{{Key: "user", Value: &value}})
+		return err
+	}); err != nil {
+		panic(err)
+	}
+}
+
+// piPromptSnapshot is the durable state the native prompt and activity
+// writers own, without wall times, PIDs or random IDs.
+func piPromptSnapshot(t *testing.T, ctx context.Context, root home.Root) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var driverState sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT p.driver_state FROM identity_session_preferences p
+		JOIN identities i ON i.id=p.identity_id WHERE i.name='Member'`).Scan(&driverState); err != nil && err != sql.ErrNoRows {
+		t.Fatal(err)
+	}
+	var state struct {
+		Model    string `json:"model"`
+		Activity struct {
+			State string `json:"state"`
+		} `json:"activity"`
+		Observed struct {
+			Model string `json:"model"`
+		} `json:"observed"`
+	}
+	if driverState.Valid {
+		_ = json.Unmarshal([]byte(driverState.String), &state)
+	}
+	var batches, open int
+	var kept sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE b.closed_ms IS NULL),
+		(SELECT k.name FROM capture_batches c JOIN identities k ON k.id=c.kept_owner_identity_id WHERE c.closed_ms IS NULL)
+		FROM capture_batches b`).Scan(&batches, &open, &kept); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.QueryContext(ctx, `SELECT kind, COUNT(*) FROM capture_entries GROUP BY kind ORDER BY kind`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var entries []string
+	for rows.Next() {
+		var kind string
+		var count int
+		if err := rows.Scan(&kind, &count); err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, fmt.Sprintf("%s:%d", kind, count))
+	}
+	return fmt.Sprintf("state=%s model=%s observed=%s batches=%d open=%d kept=%s entries=%v",
+		state.Activity.State, state.Model, state.Observed.Model, batches, open, kept.String, entries)
 }
