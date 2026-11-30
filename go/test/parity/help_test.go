@@ -3,6 +3,7 @@ package parity
 import (
 	"bytes"
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,9 @@ import (
 func TestHelpMatchesNative(t *testing.T) {
 	native := nativeExecutable(t)
 	world := t.TempDir()
+	if err := os.Mkdir(filepath.Join(world, "bin"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	goBinary := filepath.Join(world, "tmt-go")
 	buildGoBinary(t, goBinary)
 
@@ -53,7 +57,7 @@ func helpOutput(t *testing.T, world, binary, columns string, args []string) []by
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = world
 	cmd.Env = append(tmuxtest.GuardEnv(),
-		"PATH=/usr/bin:/bin",
+		"PATH="+filepath.Join(world, "bin"),
 		"HOME="+world,
 		"TMT_HOME="+filepath.Join(world, "native"),
 		"TMT_GO_HOME="+filepath.Join(world, "go"),
