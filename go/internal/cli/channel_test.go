@@ -4,16 +4,21 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 const (
@@ -93,5 +98,84 @@ func TestChannelInspectAndRecoverExactAbandonedGeneration(t *testing.T) {
 	})
 	if _, err := os.Lstat(root.Database); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("exact recovery created a database: %v", err)
+	}
+}
+
+// CLI-23: native PiChannel inspect and recover are ClaudeChannel's on
+// channels/pi. Go and native read and recover the same Pi record alike.
+func TestChannelInspectAndRecoverAPiEnrollment(t *testing.T) {
+	root := privateChannelRoot(t)
+	dir := filepath.Join(channel.ClaudeDirectory(root), "pi")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(dir, testChannelBinding+".json")
+	body := fmt.Sprintf(`{"version":1,"bindingId":%q,"generation":%q,"launchOwner":{"pid":1073741824,"start":"ps-v1:Sat Jan 1 00:00:00 2000"},"claude":null}`,
+		testChannelBinding, testChannelGeneration)
+	write := func() {
+		t.Helper()
+		if err := os.WriteFile(record, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	app := application{}
+	inspect := []string{"channel", "inspect", "--binding", testChannelBinding, "--json"}
+	recover := []string{"channel", "recover", "--binding", testChannelBinding, "--generation", testChannelGeneration, "--json"}
+	goJSON := func(args []string) (int, map[string]any) {
+		t.Helper()
+		var out, diagnostic bytes.Buffer
+		status := app.run(t.Context(), args, &out, &diagnostic)
+		var doc map[string]any
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil || diagnostic.Len() != 0 {
+			t.Fatalf("%v: %q %q %v", args, &out, &diagnostic, err)
+		}
+		return status, doc
+	}
+	status, inspected := goJSON(inspect)
+	enrollments, _ := inspected["enrollments"].([]any)
+	if status != 0 || len(enrollments) != 1 || enrollments[0].(map[string]any)["driver"] != "pi" ||
+		enrollments[0].(map[string]any)["record"] != record {
+		t.Fatalf("Go Pi inspection %d %+v", status, inspected)
+	}
+	status, recovered := goJSON(recover)
+	want := map[string]any{"bindingId": testChannelBinding, "generation": testChannelGeneration, "recovered": true,
+		"driver": "pi", "removed": []any{record}, "kept": []any{}}
+	if status != 0 || !reflect.DeepEqual(recovered, want) {
+		t.Fatalf("Go Pi recovery %d %+v", status, recovered)
+	}
+	if _, err := os.Lstat(record); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recovery left the Pi record: %v", err)
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if !flavor.NativeCompatible || native == "" {
+		return
+	}
+	run := func(args []string) (int, map[string]any) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), native, args...)
+		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+os.Getenv("HOME"), "TMT_HOME="+root.Dir,
+			"XDG_CONFIG_HOME="+os.Getenv("XDG_CONFIG_HOME"), "PATH="+clitest.ToolPath)
+		out, err := clitest.Output(cmd)
+		status := 0
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			status = exit.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatalf("native %v: %q", args, out)
+		}
+		return status, doc
+	}
+	write()
+	_, goInspected := goJSON(inspect)
+	if status, nativeInspected := run(inspect); status != 0 || !reflect.DeepEqual(nativeInspected, goInspected) {
+		t.Fatalf("native Pi inspection %d\n%+v\nGo\n%+v", status, nativeInspected, goInspected)
+	}
+	if status, nativeRecovered := run(recover); status != 0 || !reflect.DeepEqual(nativeRecovered, want) {
+		t.Fatalf("native Pi recovery %d %+v", status, nativeRecovered)
 	}
 }

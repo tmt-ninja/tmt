@@ -114,7 +114,7 @@ func RecoverEnrollment(ctx context.Context, runner ports.Process, root home.Root
 	ctx, cancel := context.WithTimeout(ctx, recoveryBudget)
 	defer cancel()
 	var invalid, other error
-	for _, recover := range []func(context.Context, ports.Process, home.Root, string, string) (RecoveryResult, error){recoverClaude, recoverCodex} {
+	for _, recover := range []func(context.Context, ports.Process, home.Root, string, string) (RecoveryResult, error){recoverClaude, recoverCodex, recoverPi} {
 		result, err := recover(ctx, runner, root, bindingID, generation)
 		var evidence *EvidenceError
 		var refusal *RecoveryRefusal
@@ -159,14 +159,18 @@ func InspectClaude(ctx context.Context, runner ports.Process, root home.Root, bi
 }
 
 func inspectClaude(ctx context.Context, runner ports.Process, root home.Root, bindingID string) (*EnrollmentReport, error) {
-	dir, record, err := readEnrollment(root, bindingID)
+	return inspectAt(ctx, runner, root, claudePlace(root), bindingID)
+}
+
+func inspectAt(ctx context.Context, runner ports.Process, root home.Root, place enrollmentPlace, bindingID string) (*EnrollmentReport, error) {
+	dir, record, err := readEnrollment(root, place, bindingID)
 	if dir != nil {
 		defer dir.close()
 	}
 	if err != nil || record == nil {
 		return nil, err
 	}
-	report := enrollmentReport(ctx, runner, claudePlace(root), dir, *record)
+	report := enrollmentReport(ctx, runner, place, dir, *record)
 	return &report, nil
 }
 
@@ -184,15 +188,19 @@ func RecoverClaude(ctx context.Context, runner ports.Process, root home.Root, bi
 }
 
 func recoverClaude(ctx context.Context, runner ports.Process, root home.Root, bindingID, generation string) (RecoveryResult, error) {
+	return recoverAt(ctx, runner, root, claudePlace(root), bindingID, generation)
+}
+
+func recoverAt(ctx context.Context, runner ports.Process, root home.Root, place enrollmentPlace, bindingID, generation string) (RecoveryResult, error) {
 	result := RecoveryResult{BindingID: bindingID, Generation: generation}
-	dir, record, err := readEnrollment(root, bindingID)
+	dir, record, err := readEnrollment(root, place, bindingID)
 	if dir != nil {
 		defer dir.close()
 	}
 	if err != nil || record == nil {
 		return result, err
 	}
-	report := enrollmentReport(ctx, runner, claudePlace(root), dir, *record)
+	report := enrollmentReport(ctx, runner, place, dir, *record)
 	if refusal := recoveryRefusal(&report, generation); refusal != nil {
 		return result, refusal
 	}
@@ -201,7 +209,7 @@ func recoverClaude(ctx context.Context, runner ports.Process, root home.Root, bi
 	}
 	lock, err := dir.lock(ctx)
 	if err != nil {
-		return fail(ErrRecoveryFailed, filepath.Join(ClaudeDirectory(root), lockName))
+		return fail(ErrRecoveryFailed, filepath.Join(place.base, lockName))
 	}
 	defer lock.Close()
 	current, err := dir.readClaude(bindingID)
@@ -211,29 +219,29 @@ func recoverClaude(ctx context.Context, runner ports.Process, root home.Root, bi
 	if current == nil {
 		return result, nil
 	}
-	if ctx.Err() != nil || checkChannelPath(dir, root) != nil {
+	if ctx.Err() != nil || checkPrivatePath(dir, place.base) != nil {
 		return fail(ErrRecoveryFailed, report.Record)
 	}
 	// Remove the socket first so a failed unlink retains the evidence needed
 	// for a retry. A regular file or symlink at the socket name stays put.
-	removes, keeps, err := recoveryPaths(claudePlace(root), dir, bindingID)
+	removes, keeps, err := recoveryPaths(place, dir, bindingID)
 	if err != nil {
-		return fail(ErrRecoveryFailed, socketPath(root, bindingID))
+		return fail(ErrRecoveryFailed, place.socket(bindingID))
 	}
 	if len(removes) > 1 {
 		if err := sys.UnlinkEntry(dir.file, bindingID+".sock", false); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fail(ErrRecoveryFailed, socketPath(root, bindingID))
+			return fail(ErrRecoveryFailed, place.socket(bindingID))
 		}
 	}
 	if err := sys.UnlinkEntry(dir.file, bindingID+".json", false); err != nil {
 		return fail(ErrRecoveryFailed, report.Record)
 	}
-	result.Driver, result.Recovered, result.Removed, result.Kept, result.Report = "claude", true, removes, &keeps, &report
+	result.Driver, result.Recovered, result.Removed, result.Kept, result.Report = place.driver, true, removes, &keeps, &report
 	return result, nil
 }
 
-func readEnrollment(root home.Root, bindingID string) (*channelDir, *claudeRecord, error) {
-	dir, err := openChannelDir(root, false)
+func readEnrollment(root home.Root, place enrollmentPlace, bindingID string) (*channelDir, *claudeRecord, error) {
+	dir, err := place.open(root)
 	if errors.Is(err, errNoChannelDirectory) || errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
 	}
@@ -243,7 +251,7 @@ func readEnrollment(root home.Root, bindingID string) (*channelDir, *claudeRecor
 			return dir, record, nil
 		}
 	}
-	path, socket := recordPath(root, bindingID), socketPath(root, bindingID)
+	path, socket := place.record(bindingID), place.socket(bindingID)
 	action := "a tool that preserves the non-UTF-8 bytes of its record and socket paths (no runnable command can name them)"
 	if utf8.ValidString(path) && utf8.ValidString(socket) {
 		action = "rm -- " + quotedRecoveryPath(path) + " " + quotedRecoveryPath(socket)
@@ -261,6 +269,18 @@ type enrollmentPlace struct {
 
 func claudePlace(root home.Root) enrollmentPlace {
 	return enrollmentPlace{driver: "claude", base: ClaudeDirectory(root)}
+}
+
+func piPlace(root home.Root) enrollmentPlace {
+	return enrollmentPlace{driver: "pi", base: piChannelDirectory(root)}
+}
+
+// open opens the place's existing record directory.
+func (p enrollmentPlace) open(root home.Root) (*channelDir, error) {
+	if p.driver == "pi" {
+		return openPiDir(root, false)
+	}
+	return openChannelDir(root, false)
 }
 
 func (p enrollmentPlace) record(binding string) string { return filepath.Join(p.base, binding+".json") }

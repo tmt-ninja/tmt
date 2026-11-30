@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -127,5 +128,61 @@ func TestPiLeaseInstallsTheExtensionAndCarriesTheChannelEnvironment(t *testing.T
 	// The Claude directory holds no Pi record.
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(directory), testBinding+".json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Pi enrollment wrote a Claude record: %v", err)
+	}
+}
+
+// Native PiChannel inspect and recover are ClaudeChannel's on channels/pi:
+// the same report and exact-generation removal, with Pi's paths and driver.
+func TestPiRecoveryRemovesOnlyTheNamedPiEnrollmentAndSocket(t *testing.T) {
+	in := fixtureEnrollment(t)
+	dir, err := openPiDir(in.Root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(dir.close)
+	pane := recordedPane(in.Binding)
+	record := claudeRecord{Version: 1, BindingID: testBinding, IdentityID: testIdentity, Generation: launchGeneration(),
+		LaunchOwner: storedProcess(in.LaunchOwner), Pane: &pane}
+	if err := dir.writeClaude(record); err != nil {
+		t.Fatal(err)
+	}
+	directory := piChannelDirectory(in.Root)
+	socket := filepath.Join(directory, testBinding+".sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener.SetUnlinkOnClose(false)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	runner := reusedProcess()
+	reports, err := InspectEnrollments(t.Context(), runner, in.Root, testBinding)
+	if err != nil || len(reports) != 1 {
+		t.Fatalf("inspect = %+v, %v", reports, err)
+	}
+	report := reports[0]
+	wantRecord := filepath.Join(directory, testBinding+".json")
+	if report.Driver != "pi" || report.Record != wantRecord || report.State != EnrollmentUnconfirmed || report.Recover == nil ||
+		!slices.Equal(report.Removes, []string{wantRecord, socket}) {
+		t.Fatalf("Pi report = %+v", report)
+	}
+	if _, err := RecoverEnrollment(t.Context(), runner, in.Root, testBinding, otherBinding); !errors.Is(err, ErrEnrollmentChanged) {
+		t.Fatalf("wrong generation recovered: %v", err)
+	}
+	result, err := RecoverEnrollment(t.Context(), runner, in.Root, testBinding, record.Generation)
+	if err != nil || !result.Recovered || result.Driver != "pi" || !slices.Equal(result.Removed, report.Removes) {
+		t.Fatalf("recovery = %+v, %v", result, err)
+	}
+	for _, path := range []string{wantRecord, socket} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s survived recovery: %v", path, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(directory, lockName)); err != nil {
+		t.Fatalf("recovery removed the Pi lock: %v", err)
+	}
+	if reports, err := InspectEnrollments(t.Context(), runner, in.Root, testBinding); err != nil || len(reports) != 0 {
+		t.Fatalf("after recovery = %+v, %v", reports, err)
 	}
 }
