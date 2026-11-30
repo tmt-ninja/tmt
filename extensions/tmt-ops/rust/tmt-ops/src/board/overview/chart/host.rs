@@ -24,7 +24,9 @@ use std::{collections::BTreeSet, rc::Rc};
 mod controls;
 mod dropdown;
 mod render;
-pub(in crate::board) use render::{overview_demand, render_controls, render_panel};
+pub(in crate::board) use render::{
+    axis_labels, mark_selected, overview_demand, render_controls, render_panel, zone,
+};
 pub(in crate::board) const MAX_REMEMBERED_ROWS: u16 = 128;
 #[cfg(test)]
 pub(in crate::board) mod tests;

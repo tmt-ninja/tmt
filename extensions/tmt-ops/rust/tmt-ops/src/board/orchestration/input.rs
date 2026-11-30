@@ -28,7 +28,7 @@ pub(in crate::board) enum Control {
     Section,
     PreviousSection,
     SelectSection(super::Section),
-    Bucket(bool),
+    Bar(bool),
     /// A Jobs row.
     Job(usize),
     /// Pause or resume, run now, edit or add a job.
@@ -75,9 +75,7 @@ impl App {
             return Some(effect);
         }
         let control = match action {
-            Ui::Fold | Ui::Expand if focus == Section::Chart => {
-                Control::Bucket(action == Ui::Expand)
-            }
+            Ui::Fold | Ui::Expand if focus == Section::Chart => Control::Bar(action == Ui::Expand),
             Ui::Previous | Ui::Next | Ui::First | Ui::Last if focus == Section::Usage => {
                 let rows = super::super::digest_dashboard::activity_visible_rows(self);
                 let at = rows
@@ -251,14 +249,15 @@ impl App {
             | Control::PlanEdit
             | Control::JobOpen => {}
             Control::Why => {}
-            Control::Bucket(forward) => {
-                let buckets = super::super::digest_dashboard::chart_buckets(self).len();
-                let index = &mut self.orchestration.bucket;
-                *index = if forward {
-                    index.saturating_add(1).min(buckets.saturating_sub(1))
-                } else {
-                    index.saturating_sub(1)
-                };
+            Control::Bar(forward) => {
+                let count = self.orchestration.chart_bars.get();
+                if let Some(at) = self.orchestration.selected_bar(count) {
+                    self.orchestration.bar = Some(if forward {
+                        (at + 1).min(count - 1)
+                    } else {
+                        at.saturating_sub(1)
+                    });
+                }
             }
             Control::SelectSection(section) => {
                 state.section = section;

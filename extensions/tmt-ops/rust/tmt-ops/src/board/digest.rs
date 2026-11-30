@@ -274,7 +274,7 @@ impl App {
             30
         };
         let unit = if count == 24 { "h" } else { "d" };
-        let entries = (1..=count)
+        let mut entries: Vec<MenuEntry> = (1..=count)
             .filter(|n| count % n == 0)
             .map(|n| MenuEntry {
                 chip: None,
@@ -284,6 +284,16 @@ impl App {
                 choice: Choice::DigestBars(n),
             })
             .collect();
+        // Saved is recorded per day over 7d and 30d, so hourly bars there could not show it.
+        if count != 24 {
+            entries.push(MenuEntry {
+                chip: None,
+                separator: true,
+                key: String::new(),
+                label: "Hourly bars: only in the 1d range".into(),
+                choice: Choice::Dismiss,
+            });
+        }
         self.menu = Some(Menu {
             link: None,
             prefill: String::new(),

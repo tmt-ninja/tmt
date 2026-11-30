@@ -3588,6 +3588,7 @@ impl App {
             Choice::DigestBarsMenu => self.digest_bars_menu(),
             Choice::DigestBars(each) => {
                 self.digest_each = each;
+                self.orchestration.bar = None;
                 Effect::None
             }
             Choice::DigestCustom(granted) => self.digest_custom(*granted),

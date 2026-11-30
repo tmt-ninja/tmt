@@ -20,7 +20,7 @@ use tmt_tui::components::strip;
 use unicode_width::UnicodeWidthStr;
 
 pub(super) fn height(_app: &App, _width: u16, available: u16) -> u16 {
-    if available >= 18 { 7 } else { 3.min(available) }
+    if available >= 18 { 8 } else { 3.min(available) }
 }
 
 /// One unit's amount without its coverage: a conflict names itself, missing is `—`.
@@ -33,13 +33,15 @@ fn amount(summary: &SavingsSummary, unit: SavingsUnit) -> String {
     value.trim_end_matches(" at list price").to_owned()
 }
 
-/// One bucket is observed usage plus estimated avoided input, with saved at its base.
+/// One bar of the window: observed usage and estimated avoided input over `[from_ms, to_ms)`.
 #[derive(Clone)]
-pub(in crate::board) struct Bucket {
+pub(in crate::board) struct Bar {
+    pub from_ms: u64,
+    pub to_ms: u64,
     pub used: Option<u64>,
     pub saved: Option<u64>,
 }
-pub(super) fn capture_buckets(app: &App, ids: &[&str]) -> Vec<Bucket> {
+pub(super) fn capture_bars(app: &App, ids: &[&str]) -> Vec<Bar> {
     let Some(report) = metrics::report(app) else {
         return Vec::new();
     };
@@ -53,7 +55,9 @@ pub(super) fn capture_buckets(app: &App, ids: &[&str]) -> Vec<Bucket> {
             crate::config::DigestWindow::Month => 30,
         };
         return vec![
-            Bucket {
+            Bar {
+                from_ms: 0,
+                to_ms: 0,
                 used: None,
                 saved: None
             };
@@ -66,7 +70,9 @@ pub(super) fn capture_buckets(app: &App, ids: &[&str]) -> Vec<Bucket> {
         .any(|series| !super::metrics::series_aligned(series, first))
     {
         return vec![
-            Bucket {
+            Bar {
+                from_ms: 0,
+                to_ms: 0,
                 used: None,
                 saved: None
             };
@@ -123,7 +129,9 @@ pub(super) fn capture_buckets(app: &App, ids: &[&str]) -> Vec<Bucket> {
                     }
                 }
             }
-            Bucket {
+            Bar {
+                from_ms: from,
+                to_ms: from + first.bucket_ms,
                 used: if used_overflow { None } else { used },
                 saved: if saved_overflow { None } else { saved },
             }
@@ -190,79 +198,248 @@ pub(super) fn paint(frame: &mut Frame, app: &App, area: Rect) {
             ]),
         );
     }
-    let buckets = super::chart_buckets(app);
-    if area.height < 7 {
+    if area.height < 8 {
         super::allowance::paint_inline(frame, app, row(2));
         return;
     }
-    let each = app.digest_each.max(1);
-    let each = if buckets.len().is_multiple_of(each) {
-        each
-    } else {
-        1
+    let chart = Rect {
+        y: area.y + 2,
+        height: 4,
+        ..area
     };
-    let grouped = buckets
-        .chunks(each)
-        .map(|chunk| {
-            (
-                chunk
-                    .iter()
-                    .try_fold(0u64, |sum, point| sum.checked_add(point.used?)),
-                chunk
-                    .iter()
-                    .try_fold(0u64, |sum, point| sum.checked_add(point.saved?)),
-            )
-        })
-        .collect::<Vec<_>>();
-    let muted = app.look().role(Role::Muted);
-    let mut legend = vec![
-        Span::styled("█", app.look().role(Role::Text)),
-        Span::styled(" used  ", muted),
-        Span::styled("█", app.look().role(Role::Working)),
-        Span::styled(" saved", muted),
-    ];
-    if app.orchestration.focus() == crate::board::orchestration::Section::Chart {
-        legend.push(Span::styled(" · ←→ select bucket", muted));
-    }
-    strip::paint_left(frame.buffer_mut(), row(2), Line::from(legend));
-    crate::board::spark_row::stacked(
-        frame.buffer_mut(),
-        Rect {
-            height: 2,
-            ..row(3)
-        },
-        &grouped,
-        app.look(),
-    );
-    if let Some((used, saved)) =
-        grouped.get((app.orchestration.bucket / each).min(grouped.len().saturating_sub(1)))
+    let bars = grouped(app, chart.width);
+    app.orchestration.chart_bars.set(bars.len());
+    let selected = app.orchestration.selected_bar(bars.len());
+    let focused = app.orchestration.focus() == crate::board::orchestration::Section::Chart;
+    paint_chart(frame, app, chart, &bars, selected.filter(|_| focused));
+    // Placeholder bars before any aligned series carry no time span to name.
+    if let Some(bar) = selected
+        .and_then(|index| bars.get(index))
+        .filter(|grouped| grouped.bar.to_ms > 0)
     {
-        let index = (app.orchestration.bucket / each).min(grouped.len() - 1);
-        let number = |value: &Option<u64>| {
-            value
-                .map(u128::from)
-                .map_or_else(|| "—".into(), crate::source::tokens)
-        };
-        let top = top_agent(app, index * each, each).unwrap_or_else(|| "—".into());
-        paint_text(
-            frame,
-            app,
-            row(5),
-            format!(
-                "Bucket {}/{} · {} TOK used · {} TOK saved · top {top}",
-                index + 1,
-                grouped.len(),
-                number(used),
-                number(saved)
-            ),
-            Role::Text,
-        );
+        paint_text(frame, app, row(6), readout(app, bar), Role::Text);
     }
-    super::allowance::paint_inline(frame, app, row(6));
+    super::allowance::paint_inline(frame, app, row(7));
 }
 
-fn top_agent(app: &App, start: usize, count: usize) -> Option<String> {
-    let report = metrics::report(app)?;
+/// A drawn bar: the window's bars from `start` for `count`, summed.
+struct Grouped {
+    bar: Bar,
+    start: usize,
+    count: usize,
+}
+
+const NAME_WIDTH: u16 = 8;
+
+/// Bars per the chosen "per bar", coarsened to the next whole grouping when the
+/// plot is narrower than one cell per bar (as the Agents chart resolves Auto).
+fn grouped(app: &App, width: u16) -> Vec<Grouped> {
+    let bars = super::chart_bars(app);
+    let track = usize::from(width)
+        .saturating_sub(crate::board::spark_row::minimum_width(&rows_data(&[], NAME_WIDTH, 1)) - 1);
+    let count = bars.len();
+    let each = (app.digest_each.max(1)..=count.max(1))
+        .find(|each| count.is_multiple_of(*each) && count / each <= track.max(1))
+        .unwrap_or(count.max(1));
+    bars.chunks(each)
+        .enumerate()
+        .map(|(index, chunk)| Grouped {
+            bar: Bar {
+                from_ms: chunk[0].from_ms,
+                to_ms: chunk[chunk.len() - 1].to_ms,
+                used: chunk
+                    .iter()
+                    .try_fold(0u64, |sum, bar| sum.checked_add(bar.used?)),
+                saved: chunk
+                    .iter()
+                    .try_fold(0u64, |sum, bar| sum.checked_add(bar.saved?)),
+            },
+            start: index * each,
+            count: chunk.len(),
+        })
+        .collect()
+}
+
+fn rows_data(
+    rows: &[crate::board::spark_row::Row],
+    name_width: u16,
+    buckets: usize,
+) -> crate::board::spark_row::Data {
+    crate::board::spark_row::Data {
+        rows: rows.to_vec(),
+        name_width,
+        share_caption: String::new(),
+        show_axis: true,
+        axis: Default::default(),
+        buckets,
+        no_data: false,
+    }
+}
+
+/// Used and Saved as two rows of the shared usage chart, with its date axis and marker.
+fn paint_chart(
+    frame: &mut Frame,
+    app: &App,
+    area: Rect,
+    bars: &[Grouped],
+    selected: Option<usize>,
+) {
+    use crate::board::spark_row::{Row, Scene, scale};
+    if bars.is_empty() {
+        // Before the first usage read: the two named rows with no bars yet.
+        let empty = |name: &str| Row {
+            name: name.into(),
+            values: vec![None],
+            total: "—".into(),
+            share: String::new(),
+            muted: true,
+            quota: false,
+        };
+        let mut data = rows_data(&[empty("Used"), empty("Saved")], NAME_WIDTH, 1);
+        data.no_data = true;
+        if let Ok(scene) = Scene::new(&data, area.width, 0) {
+            let look = app.look();
+            let plot = Rect::new(area.x, area.y, area.width, scene.rows().min(area.height));
+            let mut buffer = ratatui::buffer::Buffer::empty(plot);
+            if scene
+                .paint(&mut buffer, &look.theme, look.depth, &[], None)
+                .is_ok()
+            {
+                frame.buffer_mut().merge(&buffer);
+            }
+        }
+        return;
+    }
+    let total = |pick: fn(&Bar) -> Option<u64>| {
+        let known: Vec<u64> = bars
+            .iter()
+            .filter_map(|grouped| pick(&grouped.bar))
+            .collect();
+        if known.is_empty() {
+            return "—".to_owned();
+        }
+        let sum = known.iter().map(|n| u128::from(*n)).sum::<u128>();
+        let partial = known.len() < bars.len();
+        format!(
+            "{}{}",
+            if partial { "~" } else { "" },
+            crate::source::tokens(sum)
+        )
+    };
+    let row = |name: &str, pick: fn(&Bar) -> Option<u64>| Row {
+        name: name.into(),
+        values: bars.iter().map(|grouped| pick(&grouped.bar)).collect(),
+        total: total(pick),
+        share: String::new(),
+        muted: false,
+        quota: false,
+    };
+    let mut data = rows_data(
+        &[row("Used", |bar| bar.used), row("Saved", |bar| bar.saved)],
+        NAME_WIDTH,
+        bars.len(),
+    );
+    data.no_data = data
+        .rows
+        .iter()
+        .all(|row| row.values.iter().all(Option::is_none));
+    let starts: Vec<i64> = bars
+        .iter()
+        .map(|grouped| i64::try_from(grouped.bar.from_ms).unwrap_or(i64::MAX))
+        .collect();
+    let (range, each) = window_minutes(app, bars);
+    data.axis = crate::board::overview::chart::host::axis_labels(
+        range,
+        each,
+        &starts,
+        0..bars.len(),
+        &crate::board::overview::chart::host::zone(app),
+    );
+    let scale = scale(data.rows.iter().flat_map(|row| row.values.iter().copied())).unwrap_or(0);
+    let Ok(scene) = Scene::with_scale(&data, area.width, 0, scale) else {
+        return;
+    };
+    let look = app.look();
+    let plot = Rect::new(area.x, area.y, area.width, scene.rows().min(area.height));
+    let mut buffer = ratatui::buffer::Buffer::empty(plot);
+    let Ok(hits) = scene.paint(&mut buffer, &look.theme, look.depth, &[], None) else {
+        return;
+    };
+    let columns: Vec<(Rect, usize)> = hits
+        .iter()
+        .filter_map(|hit| {
+            let (_, index) = hit.id?.last()?.rsplit_once("bar-")?;
+            Some((
+                Rect::new(
+                    hit.rect.x.try_into().ok()?,
+                    hit.rect.y.try_into().ok()?,
+                    hit.rect.width.try_into().ok()?,
+                    hit.rect.height.try_into().ok()?,
+                ),
+                index.parse().ok()?,
+            ))
+        })
+        .collect();
+    crate::board::overview::chart::host::mark_selected(
+        &mut buffer,
+        look,
+        &hits,
+        &columns,
+        selected,
+    );
+    frame.buffer_mut().merge(&buffer);
+}
+
+/// The window and one drawn bar in minutes.
+fn window_minutes(app: &App, bars: &[Grouped]) -> (u32, u32) {
+    let range = match app.digest_window() {
+        crate::config::DigestWindow::Day => 1_440,
+        crate::config::DigestWindow::Week => 10_080,
+        crate::config::DigestWindow::Month => 43_200,
+    };
+    (range, range / u32::try_from(bars.len().max(1)).unwrap_or(1))
+}
+
+/// The line under the chart names the selected bar: its time span, used, saved and
+/// the agents that used most of it.
+fn readout(app: &App, grouped: &Grouped) -> String {
+    let zone = crate::board::overview::chart::host::zone(app);
+    let stamp = |ms: u64, pattern: &str| {
+        i64::try_from(ms)
+            .ok()
+            .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+            .map(|time| time.to_zoned(zone.clone()).strftime(pattern).to_string())
+            .unwrap_or_else(|| "—".into())
+    };
+    let bar = &grouped.bar;
+    let same_day = stamp(bar.from_ms, "%F") == stamp(bar.to_ms, "%F");
+    let span = format!(
+        "{}–{}",
+        stamp(bar.from_ms, "%b %-d %H:%M"),
+        stamp(bar.to_ms, if same_day { "%H:%M" } else { "%b %-d %H:%M" })
+    );
+    let number = |value: Option<u64>| {
+        value
+            .map(u128::from)
+            .map_or_else(|| "—".into(), crate::source::tokens)
+    };
+    let most = top_agents(app, grouped.start, grouped.count);
+    let most = if most.is_empty() {
+        String::new()
+    } else {
+        format!(" · most: {}", most.join(", "))
+    };
+    format!(
+        "▸ {span} · used {} · saved {}{most}",
+        number(bar.used),
+        number(bar.saved)
+    )
+}
+
+fn top_agents(app: &App, start: usize, count: usize) -> Vec<String> {
+    let Some(report) = metrics::report(app) else {
+        return Vec::new();
+    };
     let rows = app.workspace_rows();
     let mut totals = Vec::new();
     let mut bounds = None;
@@ -270,29 +447,33 @@ fn top_agent(app: &App, start: usize, count: usize) -> Option<String> {
         let Some(id) = metrics::id(row) else {
             continue;
         };
-        let series = report.seat(id)?.window_series.as_ref()?;
+        let Some(series) = report.seat(id).and_then(|seat| seat.window_series.as_ref()) else {
+            return Vec::new();
+        };
         let range = (series.from_ms, series.bucket_ms, series.points.len());
         if *bounds.get_or_insert(range) != range {
-            return None;
+            return Vec::new();
         }
-        let total =
-            series
-                .points
-                .get(start..start + count)?
-                .iter()
-                .try_fold(0u64, |sum, point| {
-                    point
-                        .complete
-                        .then(|| sum.checked_add(point.tokens))
-                        .flatten()
-                })?;
+        let Some(total) = series.points.get(start..start + count).and_then(|points| {
+            points.iter().try_fold(0u64, |sum, point| {
+                point
+                    .complete
+                    .then(|| sum.checked_add(point.tokens))
+                    .flatten()
+            })
+        }) else {
+            return Vec::new();
+        };
         totals.push((total, &row.title));
     }
+    let all = totals.iter().map(|(n, _)| u128::from(*n)).sum::<u128>();
+    totals.retain(|(total, _)| *total > 0);
+    totals.sort_by(|(a, name_a), (b, name_b)| b.cmp(a).then_with(|| name_a.cmp(name_b)));
     totals
         .into_iter()
-        .filter(|(total, _)| *total > 0)
-        .max_by(|(a, name_a), (b, name_b)| a.cmp(b).then_with(|| name_b.cmp(name_a)))
-        .map(|(_, name)| name.clone())
+        .take(2)
+        .map(|(total, name)| format!("{name} {}%", u128::from(total) * 100 / all.max(1)))
+        .collect()
 }
 
 fn paint_text(frame: &mut Frame, app: &App, area: Rect, text: String, role: Role) {

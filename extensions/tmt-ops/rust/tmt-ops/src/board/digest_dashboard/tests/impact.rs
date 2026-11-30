@@ -279,15 +279,12 @@ fn install_chart(app: &mut App, scene: &str, now: u64) {
 fn digest_redesign_chart_join_preserves_gaps_clock_alignment_and_cache_identity() {
     let _no_commands = crate::runner::forbid_commands();
     let mut app = capture_case("digest-chart-gaps", crate::look::Look::default());
-    let first = super::super::chart_buckets(&app);
+    let first = super::super::chart_bars(&app);
     assert!(first[0].used.is_some() && first[0].saved.is_some());
     assert!(first[2].used.is_none());
     assert!(first[3].saved.is_none());
     select_worker(&mut app);
-    assert!(std::rc::Rc::ptr_eq(
-        &first,
-        &super::super::chart_buckets(&app)
-    ));
+    assert!(std::rc::Rc::ptr_eq(&first, &super::super::chart_bars(&app)));
     let mut report = super::super::metrics::report(&app).unwrap().clone();
     report.seats[0].window_series.as_mut().unwrap().from_ms += 1;
     app.usage_report
@@ -295,7 +292,7 @@ fn digest_redesign_chart_join_preserves_gaps_clock_alignment_and_cache_identity(
             since: TokRange::Day,
             result: Ok(report),
         });
-    let shifted = super::super::chart_buckets(&app);
+    let shifted = super::super::chart_bars(&app);
     assert!(!std::rc::Rc::ptr_eq(&first, &shifted));
     assert!(shifted.iter().all(|point| point.used.is_none()));
 }
@@ -319,13 +316,7 @@ fn both_totals_units_keep_independent_coverage_and_money_never_enters_the_chart(
     for scene in SCENES.iter().filter(|scene| **scene != "impact-basis") {
         let mut app = capture_case(scene, crate::look::Look::default());
         let shown = paint(&mut app, 160, 50);
-        for label in [
-            "Range",
-            "█ used  █ saved",
-            "TOK saved",
-            "Agents by TOK",
-            "Rules",
-        ] {
+        for label in ["Range", "Saved    ", "TOK saved", "Agents by TOK", "Rules"] {
             assert!(shown.contains(label), "{scene}: {label}: {shown}");
         }
         let sum = super::super::savings(&app);
@@ -347,7 +338,11 @@ fn both_totals_units_keep_independent_coverage_and_money_never_enters_the_chart(
             assert!(!compact[1].contains('$'), "{scene}: {}", compact[1]);
         }
         let full = summary_lines(&app, 160, 8);
-        assert!(full[2].contains("█ used  █ saved") && !full[2].contains("used $"));
+        assert!(full[3].starts_with("Used ") && full[4].starts_with("Saved "));
+        assert!(
+            full[2..7].iter().all(|row| !row.contains('$')),
+            "{scene}: {full:?}"
+        );
     }
 }
 
@@ -566,31 +561,65 @@ fn money_never_skips_an_unfit_context_field() {
     }
 }
 
+/// The keyboard walk over the Activity chart at each layout width: ←→ moves a drawn
+/// marker one bar, the line below names that bar, and the marker stops at both ends.
 #[test]
-fn activity_chart_bucket_count_and_focus_follow_the_selected_window() {
+fn activity_chart_names_the_picked_bar_and_arrows_stop_at_the_ends() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let _no_commands = crate::runner::forbid_commands();
-    for (scene, window, buckets) in [
-        ("digest-chart-day", DigestWindow::Day, 24),
-        ("digest-chart-week", DigestWindow::Week, 7),
-        ("digest-chart-month", DigestWindow::Month, 30),
+    let named = |shown: &str| -> String {
+        let line = shown
+            .lines()
+            .find(|line| line.contains("· used "))
+            .unwrap_or_else(|| panic!("no bar line: {shown}"));
+        let start = line[..line.find("· used ").unwrap()].rfind("▸ ").unwrap();
+        line[start..].trim_end().to_owned()
+    };
+    for (scene, window, bars, word) in [
+        ("digest-chart-day", DigestWindow::Day, 24, "hour"),
+        ("digest-chart-week", DigestWindow::Week, 7, "day"),
+        ("digest-chart-month", DigestWindow::Month, 30, "day"),
     ] {
-        let mut app = capture_case(scene, crate::look::Look::default());
-        app.orchestration.section = crate::board::orchestration::Section::Chart;
-        assert_eq!(app.digest_window(), window);
-        let chart = super::super::chart_buckets(&app);
-        assert_eq!(chart.len(), buckets);
-        assert!(
-            chart
-                .iter()
-                .all(|bucket| bucket.used.is_some() && bucket.saved.is_some())
-        );
-        for width in [100, 120, 160] {
-            let rows = summary_lines(&app, width, 8);
-            assert!(rows[5].contains(&format!("Bucket 1/{buckets}")));
-            assert!(rows[2].contains("←→ select bucket"));
+        for width in [240, 160, 100] {
+            let mut app = capture_case(scene, crate::look::Look::default());
+            assert_eq!(app.digest_window(), window);
+            app.orchestration.section = crate::board::orchestration::Section::Chart;
+            let shown = paint(&mut app, width, 40);
             assert!(
-                rows.iter()
-                    .all(|row| row.chars().count() <= usize::from(width))
+                !shown.to_lowercase().contains("bucket"),
+                "{scene} {width}: {shown}"
+            );
+            assert!(
+                shown.contains(&format!("←→ {word}")),
+                "{scene} {width}: {shown}"
+            );
+            assert_eq!(app.orchestration.chart_bars.get(), bars, "{scene} {width}");
+            assert!(shown.contains('▲'), "{scene} {width}: marker");
+            let latest = named(&shown);
+            let mut seen = vec![latest.clone()];
+            for code in [KeyCode::Left, KeyCode::Right] {
+                for _ in 0..bars + 2 {
+                    app.key(KeyEvent::new(code, KeyModifiers::NONE));
+                    let shown = paint(&mut app, width, 40);
+                    assert!(shown.contains('▲'), "{scene} {width}: marker drawn");
+                    seen.push(named(&shown));
+                }
+                let end = if code == KeyCode::Left { 0 } else { bars - 1 };
+                assert_eq!(app.orchestration.bar, Some(end), "{scene} {width}: stops");
+            }
+            // Each step left named a different bar until the first; then it stayed.
+            let left = &seen[..bars + 3];
+            assert_eq!(
+                left.iter().collect::<std::collections::BTreeSet<_>>().len(),
+                bars,
+                "{scene} {width}: {left:?}"
+            );
+            assert_eq!(seen.last(), Some(&latest), "{scene} {width}");
+            app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+            assert_ne!(
+                app.orchestration.focus(),
+                crate::board::orchestration::Section::Chart,
+                "{scene} {width}: Tab leaves the chart"
             );
         }
     }
@@ -602,7 +631,7 @@ fn review_scenes_prove_unavailable_zero_timer_and_all_scope() {
     for (scene, expected) in [
         ("digest-zero-and-no-source", "data incomplete"),
         ("digest-all-readonly", "Agents by TOK"),
-        ("digest-dollar-totals", "█ used  █ saved"),
+        ("digest-dollar-totals", "Saved    "),
     ] {
         let mut app = capture_case(scene, crate::look::Look::default());
         let shown = paint(&mut app, 160, 50);
@@ -852,39 +881,6 @@ fn spec_fixture_has_a_timer_and_unread_observation() {
 }
 
 #[test]
-fn activity_legend_saved_mark_uses_the_saved_colour() {
-    use ratatui::{Terminal, backend::TestBackend};
-    let mut app = spec_fixture(crate::look::Look::default());
-    let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
-    terminal
-        .draw(|frame| {
-            crate::board::view::prepare(&mut app, frame.area());
-            crate::board::view::render(frame, &app);
-        })
-        .unwrap();
-    let row = terminal
-        .backend()
-        .buffer()
-        .content
-        .chunks(160)
-        .find(|row| {
-            row.iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>()
-                .contains("█ used  █ saved")
-        })
-        .unwrap();
-    let marks = row
-        .iter()
-        .filter(|cell| cell.symbol() == "█")
-        .collect::<Vec<_>>();
-    assert_eq!(
-        marks[1].fg,
-        app.look().role(tmt_cli_style::Role::Working).fg.unwrap()
-    );
-}
-
-#[test]
 fn spec_list_names_activity_window_and_missing_sources() {
     let mut app = capture_case("digest-spec", crate::look::Look::default());
     let shown = paint(&mut app, 160, 36);
@@ -933,7 +929,7 @@ fn aggregate_chart_keeps_observed_buckets_when_members_have_no_source() {
     let mut app = capture_case("digest-spec", crate::look::Look::default());
     let rows = app.workspace_rows();
     let ids: Vec<_> = rows.iter().filter_map(super::super::metrics::id).collect();
-    let buckets = super::super::summary::capture_buckets(&app, &ids);
+    let buckets = super::super::summary::capture_bars(&app, &ids);
     assert!(
         buckets
             .iter()
@@ -949,7 +945,7 @@ fn aggregate_chart_keeps_observed_buckets_when_members_have_no_source() {
         "partial total must be marked: {total}"
     );
     let shown = paint(&mut app, 160, 36);
-    assert!(shown.contains("█ used  █ saved"), "chart legend: {shown}");
+    assert!(shown.contains("Saved    "), "chart rows: {shown}");
 
     let mut report = super::super::metrics::report(&app).unwrap().clone();
     report.seats.clear();
@@ -957,7 +953,7 @@ fn aggregate_chart_keeps_observed_buckets_when_members_have_no_source() {
         since: DigestWindow::Day.range(),
         result: Ok(report),
     });
-    let buckets = super::super::summary::capture_buckets(&app, &ids);
+    let buckets = super::super::summary::capture_bars(&app, &ids);
     assert_eq!(
         buckets.len(),
         24,

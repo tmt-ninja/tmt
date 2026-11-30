@@ -529,7 +529,13 @@ fn activity_pairs(app: &App, width: usize) -> Vec<Hint> {
     let mut actions_owner_key = None;
     match state.focus() {
         Section::Chart => {
-            moves.push(("←→".into(), "bucket".into()));
+            let bar = match (app.digest_window(), app.digest_each.max(1)) {
+                (crate::config::DigestWindow::Day, 1) => "hour",
+                (crate::config::DigestWindow::Day, _) => "bar",
+                (_, 1) => "day",
+                _ => "bar",
+            };
+            moves.push(("←→".into(), bar.into()));
             actions.extend([
                 (Ui::UsageControls, "b", "range"),
                 (Ui::SavingsUnit, "$", "TOK/$"),

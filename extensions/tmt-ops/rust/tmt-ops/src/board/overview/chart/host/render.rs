@@ -311,7 +311,7 @@ fn paint_chart(
         });
     let title = selected.map_or_else(
         || title(app, &data, state.selection),
-        |index| project::readout(&data.buckets[index]),
+        |index| project::readout(&data.buckets[index], &zone(app)),
     );
     state.hits.extend(controls::header(
         frame.buffer_mut(),
@@ -341,31 +341,14 @@ fn paint_chart(
         row.values = row.values[window.clone()].to_vec();
     }
     rows.buckets = window.len();
-    rows.axis = if state.selection.range_minutes <= 1_440
-        && window.start == 0
-        && window.end == data.buckets.len()
-    {
-        super::super::format::axis(state.selection.range_minutes)
-    } else {
-        let at = |index: usize| {
-            if index == data.buckets.len() {
-                return "now".into();
-            }
-            let pattern = if (window.len() as u32 * state.selection.each_minutes) >= 1_440 {
-                "%b %-d"
-            } else {
-                "%H:%M"
-            };
-            jiff::Timestamp::from_millisecond(data.buckets[index].from_ms)
-                .map(|time| time.strftime(pattern).to_string())
-                .unwrap_or_else(|_| "—".into())
-        };
-        [
-            at(window.start),
-            at((window.start + window.end) / 2),
-            at(window.end),
-        ]
-    };
+    let starts: Vec<i64> = data.buckets.iter().map(|bucket| bucket.from_ms).collect();
+    rows.axis = axis_labels(
+        state.selection.range_minutes,
+        state.selection.each_minutes,
+        &starts,
+        window.clone(),
+        &zone(app),
+    );
     if window.start > 0 {
         rows.axis[0].insert_str(0, "  ");
     }
@@ -478,23 +461,15 @@ fn paint_chart(
             target: Target::Bar(window.start + suffix.parse::<usize>().ok()?),
         })
     }));
-    // Selection is one neutral column across all provider rows, including the
-    // unknown row. Axis markers use this same scene geometry.
-    let mut column = None;
-    for hit in &state.hits {
-        if matches!(hit.target, Target::Bar(index) if Some(index) == selected) {
-            let selected = look.selection();
-            let fill = selected.bg.map_or_else(
-                || {
-                    ratatui::style::Style::default()
-                        .add_modifier(ratatui::style::Modifier::REVERSED)
-                },
-                |bg| ratatui::style::Style::default().bg(bg),
-            );
-            buffer.set_style(hit.area, fill);
-            column = Some(hit.area.x + hit.area.width / 2);
-        }
-    }
+    let bars: Vec<(Rect, usize)> = state
+        .hits
+        .iter()
+        .filter_map(|hit| match hit.target {
+            Target::Bar(index) => Some((hit.area, index)),
+            _ => None,
+        })
+        .collect();
+    let column = mark_selected(&mut buffer, look, &hits, &bars, selected);
     if let Some(axis) = hits.iter().find(|hit| {
         hit.id
             .and_then(|p| p.last())
@@ -503,9 +478,6 @@ fn paint_chart(
         let y = axis.rect.y as u16;
         let x = axis.rect.x as u16;
         let right = x + axis.rect.width as u16 - 1;
-        if let Some(x) = column {
-            buffer[(x, y)].set_symbol("▲");
-        }
         // Keep an inspected edge bucket's marker. Its history arrow moves into
         // the existing blank axis gutter, without moving the selected column.
         if window.start > 0 {
@@ -527,4 +499,77 @@ fn paint_chart(
         }
     }
     plot.bottom() - area.y
+}
+
+/// Time labels under a chart's bars: the range's relative ticks for a whole short
+/// range, otherwise the window's own start, middle and end. Shared by every usage chart.
+pub(in crate::board) fn axis_labels(
+    range_minutes: u32,
+    each_minutes: u32,
+    starts: &[i64],
+    window: std::ops::Range<usize>,
+    zone: &jiff::tz::TimeZone,
+) -> [String; 3] {
+    if range_minutes <= 1_440 && window.start == 0 && window.end == starts.len() {
+        return super::super::format::axis(range_minutes);
+    }
+    let at = |index: usize| {
+        if index == starts.len() {
+            return "now".into();
+        }
+        let pattern = if (window.len() as u32 * each_minutes) >= 1_440 {
+            "%b %-d"
+        } else {
+            "%H:%M"
+        };
+        jiff::Timestamp::from_millisecond(starts[index])
+            .map(|time| time.to_zoned(zone.clone()).strftime(pattern).to_string())
+            .unwrap_or_else(|_| "—".into())
+    };
+    [
+        at(window.start),
+        at((window.start + window.end) / 2),
+        at(window.end),
+    ]
+}
+
+/// Selection is one neutral column across all rows; its axis marker uses the same
+/// scene geometry. Returns the marked column. Shared by every usage chart.
+pub(in crate::board) fn mark_selected(
+    buffer: &mut Buffer,
+    look: crate::look::Look,
+    scene: &[tmt_tui::paint::Hit<'_>],
+    bars: &[(Rect, usize)],
+    selected: Option<usize>,
+) -> Option<u16> {
+    let mut column = None;
+    for (area, index) in bars {
+        if Some(*index) == selected {
+            let fill = look.selection().bg.map_or_else(
+                || {
+                    ratatui::style::Style::default()
+                        .add_modifier(ratatui::style::Modifier::REVERSED)
+                },
+                |bg| ratatui::style::Style::default().bg(bg),
+            );
+            buffer.set_style(*area, fill);
+            column = Some(area.x + area.width / 2);
+        }
+    }
+    if let (Some(x), Some(axis)) = (
+        column,
+        scene.iter().find(|hit| {
+            hit.id
+                .and_then(|p| p.last())
+                .is_some_and(|id| id == "time-ticks")
+        }),
+    ) {
+        buffer[(x, axis.rect.y as u16)].set_symbol("▲");
+    }
+    column
+}
+
+/// Chart times read in the person's zone; UTC when it is unknown.
+pub(in crate::board) fn zone(app: &App) -> jiff::tz::TimeZone {
+    app.local_zone.clone().unwrap_or(jiff::tz::TimeZone::UTC)
 }

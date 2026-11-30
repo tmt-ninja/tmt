@@ -47,7 +47,10 @@ pub(in crate::board) struct State {
     pub job_text: Option<super::activity_tab::JobText>,
     pub why: Option<std::cell::RefCell<why::Why>>,
     pub plan_selection: Option<String>,
-    pub bucket: usize,
+    /// The chart bar ←→ picked; none follows the latest bar.
+    pub bar: Option<usize>,
+    /// How many bars the last chart paint drew at its width, for ←→ to stop at the ends.
+    pub chart_bars: std::cell::Cell<usize>,
     cursor: Option<u64>,
     pub hits: std::cell::RefCell<Vec<(ratatui::layout::Rect, input::Control)>>,
     /// The last paint was too small to show the tab: its footer then offers moves only.
@@ -116,7 +119,8 @@ impl Default for State {
             form: None,
             job_text: None,
             plan_selection: None,
-            bucket: 0,
+            bar: None,
+            chart_bars: Default::default(),
             report: None,
             failure: None,
             unavailable: false,
@@ -132,6 +136,11 @@ impl Default for State {
     }
 }
 impl State {
+    /// The picked chart bar within `count` drawn bars; the latest when none is picked.
+    pub(in crate::board) fn selected_bar(&self, count: usize) -> Option<usize> {
+        let last = count.checked_sub(1)?;
+        Some(self.bar.map_or(last, |bar| bar.min(last)))
+    }
     pub fn read(&self) -> Read {
         Read {
             query: self.query.clone(),

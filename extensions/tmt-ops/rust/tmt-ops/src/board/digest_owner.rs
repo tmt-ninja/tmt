@@ -293,7 +293,8 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
         }
         start += 1;
     }
-    if start > 0 {
+    // The earlier-cards line yields its row when the selected card alone fills the room.
+    if start > 0 && height(&cards[selected].1) < room {
         text(
             frame,
             y,
