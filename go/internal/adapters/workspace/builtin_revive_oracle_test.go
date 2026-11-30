@@ -347,6 +347,9 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, na
 		key, value, _ := strings.Cut(entry, "=")
 		t.Setenv(key, value)
 	}
+	// The private server and client start in the saved directory so the
+	// verifier's one read is stable across the Linux fork/chdir boundary.
+	t.Chdir(cwd)
 	server := tmuxtest.Start(t)
 	root := home.Root{Dir: state, Database: filepath.Join(state, home.DatabaseName)}
 	if native {
@@ -358,7 +361,7 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, na
 	defer cancel()
 	call := func(args ...string) []byte {
 		t.Helper()
-		res, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: args, Dir: world,
+		res, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: executable, Args: args, Dir: cwd,
 			Env: tmuxtest.Env(), Timeout: 10 * time.Second, MaxOut: 64 << 10})
 		if err != nil || res.ExitCode != 0 {
 			t.Fatalf("%v: exit=%d stdout=%q stderr=%q (%v)", args, res.ExitCode, res.Stdout, res.Stderr, err)

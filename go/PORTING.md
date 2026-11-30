@@ -1754,6 +1754,9 @@ both runtimes after receiving sync was added.
   duplicate UUID, and skips the same immutable generation on repeat. Native
   `incomplete_session` is pinned by `TestWorkspaceRevivalUsesAnyWholeLinkedSession`:
   a complete link permits revival, and an exclusively partial link waits.
+  The revival fixtures start their private server in the saved cwd to keep
+  Linux's fork-before-chdir observation from racing the native one-read
+  verifier. The separate multi-directory layout fixture checks cwd selection.
 - [x] Read-only `setup --status` shares the native setup record and maps
   `setup_command.rs::status_report` and `setup::document::has_owned_hook`.
   Private native fixtures pin ordering, per-launch consent, exact on/off

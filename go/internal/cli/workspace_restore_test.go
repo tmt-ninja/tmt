@@ -358,6 +358,9 @@ func TestWorkspaceRestoreRevivesPrivateExternalCommand(t *testing.T) {
 			root := home.Root{Dir: filepath.Join(world, "state")}
 			t.Setenv("PATH", world+":"+clitest.ToolPath)
 			t.Setenv("SHELL", "/bin/sh")
+			// Linux can report the server's cwd between fork and the child's
+			// chdir. Start the private server in the one-pane fixture cwd.
+			t.Chdir(world)
 			server := tmuxtest.Start(t)
 			record := filepath.Join(world, "ran")
 			probe := "#!/bin/sh\nprintf '%s\n%s\n' \"$PWD\" \"$1\" >> " + core.CommandWord(record) + "\n"
@@ -397,14 +400,14 @@ func TestWorkspaceRestoreRevivesPrivateExternalCommand(t *testing.T) {
 			}
 			base := []string{"workspace", "restore", "--socket", server.Socket, "--json"}
 			implicit, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: tc.executable,
-				Args: base, Env: env, Timeout: 8 * time.Second, MaxOut: 64 << 10})
+				Args: base, Dir: world, Env: env, Timeout: 8 * time.Second, MaxOut: 64 << 10})
 			if err != nil || implicit.ExitCode != 1 || !bytes.Contains(implicit.Stdout, []byte("WORKSPACE_NO_AGENT_GENERATION")) {
 				t.Fatalf("implicit restore = %d %q (%v)", implicit.ExitCode, implicit.Stdout, err)
 			}
 			restore := func() workspaceRestoreReport {
 				t.Helper()
 				res, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: tc.executable,
-					Args: append(base, catalogue.Entries[0].ID), Env: env,
+					Args: append(base, catalogue.Entries[0].ID), Dir: world, Env: env,
 					Timeout: 12 * time.Second, MaxOut: 64 << 10})
 				var report workspaceRestoreReport
 				if err != nil || res.ExitCode != 0 || json.Unmarshal(res.Stdout, &report) != nil {
