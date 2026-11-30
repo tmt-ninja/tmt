@@ -1348,14 +1348,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. Unknown and legacy markers currently refuse. Port native orphan classification and exact compare-and-replace without weakening the live-owner fence.
 - [x] `CLI-10` Project native driver support for collection `ls`: remembered driver, then stored preference, then the exact active executable. Native `presentation/list_tests.rs` precedence, additive JSON and basic-note assertions map to `TestListingDriverSupportUsesRememberedThenPreferredThenExactActiveExecutable`, `TestListingDriverSupportJSONAndBasicNote` and `TestIdentityAndNotesUseTheSavedUUID`. Sampled account display comes from the remembered-session snapshot, and session-learning diagnostics render in named/full `ls` and `identity show`. Native `session_learning.rs::from_observation` maps to `TestBindingLearningShowsOnlyAdmittedStopDiagnostics`, and `TestListingAndIdentityShowReadTheSameLearningDiagnostic` verifies the stored diagnostic, absent detail and warning. Named/full `ls` now reconcile exact tmux bindings under one grouped observation budget. Rust `binding/observation.rs::list_presence` and `reconcile_observed` map to `TestListingMakesOneBoundedProbePerServer`, `TestListingReconcilesOnlyExactBindingEvidence` and the private `ls --here` fixture. Native `binding_command.rs::session_observation` maps to `TestListingProjectsOnlyCurrentRuntimeActivity`. Native `output.rs::resume_document` is shared by list and identity show and pinned by the prior tests and `TestIdentityAndNotesUseTheSavedUUID`. Unchanged `binding.test.ts` offline/no-host and `binding-reconciliation.e2e.test.ts` reservation/publication and live Unicode columns passed on main-native Rust and nativecompat Go.
 - [x] `CLI-11` Scope `ls --room` to the active roster, including offline members.
-- [ ] `CLI-12` `ls --detected` runs the shared bounded discovery after
+- [x] `CLI-12` `ls --detected` runs the shared bounded discovery after
   closing listing storage, per native `binding_command.rs::prepare`.
   `TestListDetectedUsesExactPrivateSocket` pairs the exact tmux selection
   and JSON with native. The filter and partial-list tests pin the exact
   held host/socket/pane, advisory agent detection, guarded add hints and
   complete member output on cleanup failure.
-  Handoff. The listing reuses external discovery. Pair explicit and caller-scoped
-  external selection with native after the CLI-04 host parity work.
+  `TestListDetectedMatchesNativeOnApprovedExternalHost` pairs explicit
+  host/socket, explicit host with caller socket, and implicit approved
+  caller with native, ignoring only the observation time.
 - [ ] `CLI-13` Bounded `whoami --context` is wired for verified tmux callers.
   The read-only snapshot distinguishes unavailable and unbound panes, projects
   both attention counts, and reports an existing saved notebook path without
