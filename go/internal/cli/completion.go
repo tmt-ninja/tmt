@@ -12,9 +12,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -260,7 +263,88 @@ func writeCompletion(ctx context.Context, w io.Writer, inv invocation) error {
 		}
 		return writeCompletionLines(w, mode, candidates)
 	}
+	if selection, ok := identityCompletion(words); ok {
+		return writeIdentityCompletion(ctx, w, selection, literal)
+	}
 	return writeCoreCompletion(w, words, nil)
+}
+
+type identityCompletionSelection struct {
+	prefix, inlineOption string
+	remembered, launch   bool
+}
+
+func identityCompletion(words []string) (identityCompletionSelection, bool) {
+	var selection identityCompletionSelection
+	if len(words) < 2 {
+		return selection, false
+	}
+	current := words[len(words)-1]
+	if !utf8.ValidString(current) {
+		return selection, false
+	}
+	marker := "tmt-completion-position"
+	for slices.ContainsFunc(words, func(word string) bool { return strings.Contains(word, marker) }) {
+		marker += "x"
+	}
+	selection.prefix = current
+	replacement := marker
+	if prefix, inline := strings.CutPrefix(current, "--identity="); inline {
+		selection.prefix = prefix
+		selection.inlineOption = "--identity="
+		replacement = selection.inlineOption + marker
+	}
+	args := slices.Clone(words)
+	args[len(args)-1] = replacement
+	scan, command := scanArguments(args)
+	if scan.problem != "" || scan.helpFound || command.hidden {
+		return selection, false
+	}
+	if scan.options["identity"] == marker {
+		return selection, true
+	}
+	if strings.HasPrefix(current, "-") || len(scan.operands) == 0 || scan.operands[len(scan.operands)-1] != marker {
+		return selection, false
+	}
+	switch strings.Join(scan.path, " ") {
+	case "run", "resume":
+		selection.remembered = command.name == "resume" || scan.has("resume")
+		selection.launch = !selection.remembered
+		return selection, len(scan.operands) == 1
+	case "add":
+		return selection, len(scan.operands) == 2
+	case "name", "marked", "rm", "stop", "talk", "check", "focus", "attach", "ls", "answer",
+		"identity show", "preamble show", "preamble set", "preamble rm":
+		return selection, len(scan.operands) == 1
+	default:
+		return selection, false
+	}
+}
+
+func writeIdentityCompletion(ctx context.Context, w io.Writer, selection identityCompletionSelection, literal bool) error {
+	var names []string
+	if root, failure := adapterRoot(); failure == nil {
+		identities, err := storage.ReadIdentityCandidates(ctx, root, selection.prefix, selection.remembered)
+		if err == nil {
+			for _, identity := range identities {
+				names = append(names, string(identity.Name))
+			}
+		}
+	}
+	if selection.launch {
+		for _, name := range drivers.NativeExecutables() {
+			if core.DriverName(name).HasNativeResumeRuntime() && strings.HasPrefix(name, selection.prefix) && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	if !literal {
+		return writeCompletionLines(w, "identities", names)
+	}
+	for i := range names {
+		names[i] = selection.inlineOption + names[i]
+	}
+	return writeCompletionLines(w, "", names)
 }
 
 func extensionCompletionName(name string) bool {

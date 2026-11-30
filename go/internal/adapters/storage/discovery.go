@@ -128,6 +128,22 @@ func readDiscovery(ctx context.Context, root home.Root, host, socket string, ser
 // withCurrentReadOnlyDatabase observes only existing current-schema state
 // with a caller-supplied busy timeout. A missing home or database is an empty observation.
 func withCurrentReadOnlyDatabase(ctx context.Context, root home.Root, use string, waitMs uint64, read func(records) error) error {
+	return withReadOnlyDatabase(ctx, root, use, waitMs, func(r records) error {
+		if err := validateHistoryTable(ctx, r.tx); err != nil {
+			return err
+		}
+		version, err := validateHistory(ctx, r.tx)
+		if err != nil {
+			return err
+		}
+		if version != SchemaVersion {
+			return fmt.Errorf("%s requires schema version %d, found %d", use, SchemaVersion, version)
+		}
+		return read(r)
+	})
+}
+
+func withReadOnlyDatabase(ctx context.Context, root home.Root, use string, waitMs uint64, read func(records) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -155,16 +171,6 @@ func withCurrentReadOnlyDatabase(ctx context.Context, root home.Root, use string
 		return fmt.Errorf("%s database is not a regular file", use)
 	}
 	return withExistingSQLiteReadOnly(ctx, base, database, waitMs, func(tx *sql.Tx) error {
-		if err := validateHistoryTable(ctx, tx); err != nil {
-			return err
-		}
-		version, err := validateHistory(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if version != SchemaVersion {
-			return fmt.Errorf("%s requires schema version %d, found %d", use, SchemaVersion, version)
-		}
 		return read(records{ctx: ctx, tx: tx, readOnly: true})
 	})
 }

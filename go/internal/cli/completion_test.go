@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 func TestCompletionInspectsStartupWithoutChangingIt(t *testing.T) {
@@ -142,6 +145,86 @@ func TestExtensionCompletionUsesPrivatePathAndNativeBounds(t *testing.T) {
 	for _, key := range []string{"TMT_HOME", "TMT_GO_HOME"} {
 		if _, err := os.Stat(env[key]); !os.IsNotExist(err) {
 			t.Fatalf("completion provisioned %s: %v", key, err)
+		}
+	}
+}
+
+func TestIdentityCompletionRanksPrivateCandidatesWithoutWriting(t *testing.T) {
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	check := func(want string, words ...string) {
+		t.Helper()
+		args := append([]string{"__complete", "--"}, words...)
+		if got := string(runSetupFixtureCommand(t, world, env, "", 0, args...)); got != want {
+			t.Fatalf("Go %q = %q, want %q", args, got, want)
+		}
+		if flavor.NativeCompatible && native != "" {
+			if got := string(runSetupFixtureCommand(t, world, env, native, 0, args...)); got != want {
+				t.Fatalf("native %q = %q, want %q", args, got, want)
+			}
+		}
+	}
+	const launchers = "claude\ncodex\nagy\npi\n"
+	check("identities\n"+launchers, "run", "")
+	check("identities\n", "resume", "")
+	if _, err := os.Stat(env[flavor.EnvHome]); !os.IsNotExist(err) {
+		t.Fatalf("completion provisioned a home: %v", err)
+	}
+
+	root := storagetest.Seed(t, env[flavor.EnvHome])
+	dsn := url.URL{Scheme: "file", Path: root.Database}
+	conn, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	_, err = conn.ExecContext(t.Context(), `
+		PRAGMA journal_mode=DELETE;
+		INSERT INTO identities (id, name, canonical_name, lifetime, created_at, updated_at) VALUES
+			('00000000-0000-4000-8000-000000000001', 'Alpha', 'alpha', 'temporary', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+			('00000000-0000-4000-8000-000000000002', 'Zulu', 'zulu', 'saved', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+			('00000000-0000-4000-8000-000000000003', 'A_percent%', 'a_percent%', 'saved', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+			('00000000-0000-4000-8000-000000000004', 'Retired', 'retired', 'saved', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+		UPDATE identities SET retired_at_ms=1 WHERE name='Retired';
+		INSERT INTO identity_session_preferences (identity_id, remembered_harness, runtime_mode, provider_session_id)
+			SELECT id, 'claude', 'default', 'session-fixture' FROM identities WHERE name='Alpha';
+		PRAGMA user_version=1;
+		DELETE FROM _migrations WHERE version = (SELECT MAX(version) FROM _migrations);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("identities\nA_percent%\nZulu\nAlpha\n", "talk", "")
+	check("identities\nA_percent%\n", "send", "A_")
+	check("identities\n", "identity", "show", "%")
+	check("identities\nAlpha\n", "resume", "AL")
+	check("identities\nAlpha\n", "run", "--resume", "")
+	check("identities\nAlpha\n", "talk", "--identity=AL")
+	check("identities\nAlpha\n", "talk", "--identity", "AL")
+	check("identities\nA_percent%\n", "add", "%14", "A_")
+	check("identities\nA_percent%\nZulu\nAlpha\n"+launchers, "run", "")
+	args := []string{"__complete", "--literal", "--", "talk", "--identity=AL"}
+	if got := string(runSetupFixtureCommand(t, world, env, "", 0, args...)); got != "--identity=Alpha\n" {
+		t.Fatalf("literal %q = %q", args, got)
+	}
+	after, err := os.ReadFile(root.Database)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("completion changed database bytes: %v", err)
+	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if _, err := os.Stat(root.Database + suffix); !os.IsNotExist(err) {
+			t.Fatalf("completion left %s: %v", suffix, err)
 		}
 	}
 }

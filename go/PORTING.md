@@ -1557,8 +1557,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestExtensionCompletionUsesPrivatePathAndNativeBounds` maps to native
   `completion.rs::extension_candidates` and the literal delegation case in
   `extension-command.test.ts`.
-  Handoff. Native dynamic Core completion (identity and runtime contexts)
-  remains separate from extension completion.
+  Read-only identity completion uses the native normalized literal prefix,
+  saved-first ordering, and remembered-session filter. The runtime names for
+  the first `run` word follow the native first-party catalog.
+  `TestIdentityCompletionRanksPrivateCandidatesWithoutWriting` maps to native
+  `identities.rs::identity_candidates` and `completion.rs::query`; it pins
+  aliases, inline identities, an absent home, and unchanged older-schema bytes
+  without new sidecars.
+  Handoff. Native command-offset delegation and the static protocol tag remain
+  open for Core completion.
   Interactive missing-product install offers need the consented installer
   (CLI-41). Managed receipt guidance remains in CLI-40.
 - [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper

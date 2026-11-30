@@ -1,10 +1,12 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -24,6 +26,29 @@ func readIdentity(row scanner) (*core.Identity, error) {
 func identityFields(identity *core.Identity) []any {
 	return []any{&identity.ID, &identity.Name, &identity.CanonicalName, &identity.Lifetime,
 		&identity.CreatedAt, &identity.UpdatedAt, &identity.AutoNamed}
+}
+
+// ReadIdentityCandidates observes existing identity rows without requiring a
+// current schema. Completion must never migrate or provision storage.
+func ReadIdentityCandidates(ctx context.Context, root home.Root, prefix string, remembered bool) ([]*core.Identity, error) {
+	var identities []*core.Identity
+	prefix = core.NormalizeName(prefix)
+	err := withReadOnlyDatabase(ctx, root, "identity discovery", 100, func(r records) error {
+		var err error
+		identities, err = scanRows(r, "SELECT "+identityColumns+`
+			FROM identities WHERE retired_at_ms IS NULL
+			AND substr(canonical_name, 1, length(?1)) = ?1
+			AND (?2 = 0 OR EXISTS (
+				SELECT 1 FROM identity_session_preferences p
+				WHERE p.identity_id = identities.id AND p.provider_session_id IS NOT NULL
+			))
+			ORDER BY lifetime = 'saved' DESC, canonical_name COLLATE BINARY`, readIdentity, prefix, remembered)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return identities, nil
 }
 
 func (r identityRows) FindHistoricalIdentity(id core.IdentityID) (*core.Identity, bool, error) {
