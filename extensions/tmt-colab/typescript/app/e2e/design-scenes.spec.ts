@@ -249,7 +249,9 @@ test('the Shell pattern draws its stages without a Design page-check warning', a
   await page.addStyleTag({ content: '#design-scene iframe{display:block;width:100%;border:0}' });
   await design(page, 'patterns/shell', 760);
   const frame = page.frameLocator('#design-scene iframe');
-  await expect(frame.getByRole('heading', { name: 'Shell', exact: true, level: 1 })).toBeVisible();
+  const title = frame.locator('.docs-article > h1');
+  await expect(title).toBeVisible();
+  await expect(title).toHaveText('Shell');
   await expect(frame.locator('.tmt-ui-shell').first()).toBeVisible();
   await expect(frame.locator('[data-tmt-ds-findings]')).toHaveCount(0);
 });
