@@ -1,4 +1,5 @@
 import { writeExecutable } from '../support/executable-fixture.mjs';
+import { seedCompletedOpsKeySetup } from '../support/ops-state.js';
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -1306,6 +1307,7 @@ describe('Claude channel delivery', { concurrent: false }, () => {
           (await fixture.runCli(['ops', 'squad', 'init', 'product', '--me', 'Ben', '--json'])).code
         ).toBe(0);
         expect((await fixture.runCli(['ops', 'squad', 'add', name, '--json'])).code).toBe(0);
+        seedCompletedOpsKeySetup(fixture.globalDir, 'tmux');
         fs.appendFileSync(path.join(fixture.globalDir, 'ops.toml'), '\n[board]\nrefresh = "off"\n');
         const question = await talk(fixture, name, 'Status of the build?', [
           '--identity',

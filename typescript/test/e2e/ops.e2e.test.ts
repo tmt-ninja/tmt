@@ -15,7 +15,7 @@ import { requestAttempts, requestResponses } from './request-state-oracle.js';
 import { publishDigestStep } from './claude-digest-step.js';
 import { readCompleteJsonLines } from './harness.js';
 import { waitForFileContent } from './wait-for-file.js';
-import { storedDocument } from '../support/ops-state.js';
+import { seedCompletedOpsKeySetup, storedDocument } from '../support/ops-state.js';
 import { withE2EFixture, processState, type E2EFixture, type MockEvent } from './harness.js';
 import { savedMemberExited, savedMemberLifetime } from './ops-saved-member-lifetime.js';
 
@@ -34,6 +34,7 @@ function installSquad(fixture: E2EFixture): void {
   fs.mkdirSync(home);
   fixture.tmux(['set-environment', '-g', 'HOME', home]);
   fixture.tmux(['set-environment', '-g', 'XDG_CACHE_HOME', path.join(home, 'cache')]);
+  seedCompletedOpsKeySetup(fixture.globalDir, 'tmux');
 }
 
 /** Walk a rendered list one row at a time; never send a burst past the target. */
@@ -1671,9 +1672,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       expect(boundCommand(fixture, 'G')).toBe('last-window');
       expect(boundCommand(fixture, 'S')).toContain('ops ui --popup');
       expect(options(), 'install sets no server option').toBe(optionsBefore);
-      expect(fs.readFileSync(conf, 'utf8')).toMatch(
-        /^set -g mouse on\nsource-file -q '.*ops\.tmux\.conf' # tmt ops hotkeys\n$/
-      );
+      expect(fs.readFileSync(conf, 'utf8')).toBe('set -g mouse on\n');
 
       // The user rebinds B afterwards: removal must leave it alone.
       fixture.tmux(['bind-key', 'B', 'split-window']);
@@ -1684,13 +1683,14 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       expect(boundCommand(fixture, 'S')).toBeUndefined();
       expect(boundCommand(fixture, 'B')).toBe('split-window');
       expect(boundCommand(fixture, 'G')).toBe('last-window');
+      expect(fs.readFileSync(conf, 'utf8')).toBe('set -g mouse on\n');
 
       // With G free, install binds the default back key.
       fixture.tmux(['unbind-key', 'G']);
       fixture.tmux(['unbind-key', 'B']);
       expectJsonResult(await opsCli(fixture, install));
       expect(notedKeys(fixture)).toEqual(expect.arrayContaining(['G|tmt ops back']));
-      expect(boundCommand(fixture, 'G')).toContain('ops squad back');
+      expect(boundCommand(fixture, 'G')).toContain('ops hotkeys invoke return');
       expect(options(), 'install sets no server option').toBe(optionsBefore);
     });
   });

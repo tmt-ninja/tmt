@@ -2136,6 +2136,7 @@ macro_rules! oracle_groups {
         $group!(8, 52, kept_replies_frames($styles));
         $group!(8, 64, held_frames($styles));
         $group!(7, 48, digest_owner_frames($styles));
+        $group!(8, 360, terminal_key_frames($styles));
     };
 }
 
@@ -2786,6 +2787,76 @@ fn dump_home_oracle() {
         serde_json::to_string_pretty(&captures()).unwrap() + "\n",
     )
     .unwrap();
+}
+
+fn terminal_key_frames(styles: &mut Styles) -> Vec<Value> {
+    let mut frames = Vec::new();
+    let scenes = [
+        "terminal-keys-before",
+        "hosted-chip",
+        "tmux-chip",
+        "herdr-chip",
+        "hosted-keys",
+        "tmux-keys",
+        "tmux-taken",
+        "herdr-keys",
+        "hosted-edit",
+        "tmux-edit",
+        "herdr-edit",
+        "hosted-setup-return",
+        "tmux-setup-return",
+        "tmux-setup-z",
+        "tmux-setup-copy",
+        "herdr-setup-return",
+        "herdr-setup-z",
+        "herdr-setup-copy",
+    ];
+    for (look_name, look) in looks() {
+        for (width, height) in [(160, 36), (100, 36), (60, 36), (44, 36), (80, 12)] {
+            for scene in scenes {
+                let app =
+                    crate::board::terminal_keys::tests::capture_case(scene, look, width, height);
+                let mut frame = capture_frame(&app, scene, look_name, width, height, styles);
+                frame["chip"] = json!(app.workspace_strip_hits.borrow().iter().find_map(
+                    |(area, choice)| {
+                        matches!(choice, crate::board::app::Choice::DriverKeys(_))
+                            .then(|| format!("{area:?}"))
+                    }
+                ));
+                if let Some(form) = &app.terminal_keys {
+                    frame["dialog"] = form.capture_geometry();
+                }
+                if let Some(menu) = &app.menu {
+                    let outer = menu
+                        .surface
+                        .borrow()
+                        .as_ref()
+                        .and_then(|surface| surface.outer());
+                    frame["popover"] =
+                        json!({"outer": format!("{outer:?}"), "selected": menu.selected});
+                }
+                frames.push(frame);
+            }
+        }
+    }
+    frames
+}
+
+#[test]
+#[ignore = "exports resolved terminal key frames to HOME_ORACLE_OUT without recording"]
+fn dump_terminal_keys_oracle() {
+    let path = std::env::var("HOME_ORACLE_OUT").expect("task-owned evidence path");
+    let frames = crate::status::with_now_ms(NOW, || {
+        let mut styles = Styles::default();
+        let frames = terminal_key_frames(&mut styles);
+        let styles = styles
+            .0
+            .into_iter()
+            .map(|(style, id)| (id, style))
+            .collect::<BTreeMap<_, _>>();
+        resolved_frames(&json!({"styles": styles, "frames": frames}))
+    });
+    fs::write(path, serde_json::to_string_pretty(&frames).unwrap() + "\n").unwrap();
 }
 
 #[test]

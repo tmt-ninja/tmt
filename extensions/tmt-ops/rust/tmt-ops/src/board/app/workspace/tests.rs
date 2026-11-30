@@ -149,7 +149,7 @@ pub(in crate::board) fn board() -> App {
         identity_id: MEMBER.into(),
     });
     app.workspace_reconcile();
-    app.invoker_tmux = true;
+    app.driver = crate::config::KeyDriver::Tmux;
     app.overview_rows.borrow_mut().clear();
     app
 }

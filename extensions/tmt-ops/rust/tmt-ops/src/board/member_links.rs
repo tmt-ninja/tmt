@@ -686,8 +686,8 @@ impl App {
         if row["presence"] != "active" {
             return None;
         }
-        if self.invoker_tmux && !self.selected_built_in() {
-            super::overview::actions::host(row, self.invoker_tmux).ok()?;
+        if self.driver != crate::config::KeyDriver::Hosted && !self.selected_built_in() {
+            super::overview::actions::host(row, self.driver).ok()?;
         }
         let mut keys = self.workspace_context_bindings(
             Some(target),
@@ -738,7 +738,7 @@ impl App {
         if action.verb == crate::action::Verb::Run {
             action.argv(row)?;
         } else {
-            super::overview::actions::host(row, self.invoker_tmux).map_err(str::to_owned)?;
+            super::overview::actions::host(row, self.driver).map_err(str::to_owned)?;
         }
         Ok(action.clone())
     }

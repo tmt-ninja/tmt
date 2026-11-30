@@ -53,7 +53,7 @@ fn selection() -> super::super::settings::host_action::Selection {
         factory_bindings: crate::config::workspace_defaults(OpsKeyScope::Member),
         squad: None,
         scope: OpsKeyScope::Member,
-        invoker_tmux: true,
+        driver: crate::config::KeyDriver::Tmux,
         ops: json!({}),
     }
 }

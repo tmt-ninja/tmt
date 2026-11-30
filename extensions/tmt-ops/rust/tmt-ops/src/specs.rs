@@ -290,7 +290,7 @@ pub const UI: &CommandSpec = spec!(
 
 pub const HOTKEYS: &CommandSpec = spec!(
     "hotkeys",
-    "tmux prefix keys that open the board (added to tmux.conf only with consent)",
+    "Generate tmux keys for the Ops board",
     [
         "See whether the keys are installed" => "tmt ops hotkeys show",
         "See what install would write; nothing changes" => "tmt ops hotkeys install --print",
@@ -299,8 +299,8 @@ pub const HOTKEYS: &CommandSpec = spec!(
 
 pub const HOTKEYS_INSTALL: &CommandSpec = spec!(
     "install",
-    "Show the plan, then add squad's source-file line and bindings",
-    details = "Squad adds only its own bindings file and one source-file line to your tmux\nconfiguration, and only after you consent.",
+    "Write Ops bindings and show how to source them",
+    details = "With consent, Ops writes ops.tmux.conf and loads it on the running tmux server.\nAdd the printed source-file line to your tmux configuration for future sessions.",
     [
         "See the bindings and the line; change nothing" => "tmt ops hotkeys install --print",
         "Show the plan, ask, then install" => "tmt ops hotkeys install",
@@ -310,8 +310,8 @@ pub const HOTKEYS_INSTALL: &CommandSpec = spec!(
 
 pub const HOTKEYS_REMOVE: &CommandSpec = spec!(
     "rm",
-    "Remove only squad's line and squad's bindings",
-    details = "The rest of your tmux configuration is not touched.",
+    "Disable the generated Ops bindings",
+    details = "Ops clears ops.tmux.conf and unbinds its own keys on the running tmux server.\nRemove the source-file line from your tmux configuration if you added it.",
     [
         "Ask, then remove squad's keys" => "tmt ops hotkeys rm",
         "Remove them without a prompt" => "tmt ops hotkeys rm --yes",
@@ -324,6 +324,14 @@ pub const HOTKEYS_SHOW: &CommandSpec = spec!(
     [
         "See whether the keys are installed and current" => "tmt ops hotkeys show",
         "Check it from a script" => "tmt ops hotkeys show --json",
+    ]
+);
+
+pub const HOTKEYS_INVOKE: &CommandSpec = spec!(
+    "invoke",
+    "Run a configured Ops key from its host pane",
+    [
+        "Use the configured return key" => "tmt ops hotkeys invoke return",
     ]
 );
 

@@ -83,7 +83,7 @@ fn workspace_action_rows_join_global_panes_without_replacing_roster_metadata() {
     };
     let member = &snapshot.rows[&target];
     assert_eq!(
-        super::super::overview::actions::host(member, true),
+        super::super::overview::actions::host(member, crate::config::KeyDriver::Tmux),
         Ok("worker")
     );
     assert_eq!(member["state"], "blocked");

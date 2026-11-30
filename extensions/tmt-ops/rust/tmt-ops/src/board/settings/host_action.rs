@@ -17,7 +17,7 @@ pub(in crate::board) struct Selection {
     pub factory_bindings: crate::action::Bindings,
     pub squad: Option<String>,
     pub scope: OpsKeyScope,
-    pub invoker_tmux: bool,
+    pub driver: crate::config::KeyDriver,
     /// Opening held sample, never saved argv or live authority.
     pub ops: Value,
 }
@@ -405,10 +405,10 @@ impl HostAction {
             Verb::Jump if !action.args.is_empty() => Err(
                 "This binding targets the squad lead; Focus agent is a different preset.".into(),
             ),
-            Verb::Jump if !self.selection.invoker_tmux => {
+            Verb::Jump if self.selection.driver == crate::config::KeyDriver::Hosted => {
                 Ok("UI: open conversation (no shell command)".into())
             }
-            Verb::Jump => crate::board::overview::actions::host(row, true)
+            Verb::Jump => crate::board::overview::actions::host(row, self.selection.driver)
                 .map(|id| format!("tmt focus {id} --json"))
                 .map_err(str::to_owned),
             Verb::Copy => action.args[0]

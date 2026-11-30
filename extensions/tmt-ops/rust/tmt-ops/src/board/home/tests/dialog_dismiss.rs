@@ -163,6 +163,9 @@ fn close_rule_test(overlay: Overlay) -> &'static str {
         Overlay::ProviderAnswer => {
             "app::workspace::tests::the_provider_answer_follows_the_close_rule"
         }
+        Overlay::TerminalKeys => {
+            "terminal_keys::tests::the_terminal_keys_guide_follows_the_close_rule"
+        }
         Overlay::PastePreview => "home::tests::light_dismiss::every_peek_follows_the_close_rule",
         Overlay::OfflineResume => {
             "offline_resume::tests::the_offline_resume_dialog_follows_the_close_rule"

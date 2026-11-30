@@ -992,16 +992,101 @@ fn program(item: &Item, place: &str) -> Result<Vec<String>, SquadError> {
 /// prefix table and in common plugin sets, and next to the frame's `ctrl-g`.
 pub const DEFAULT_BACK: &str = "G";
 
-/// Prefix keys for the board and `back`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyDriver {
+    Tmux,
+    Herdr,
+    #[default]
+    Hosted,
+}
+
+impl KeyDriver {
+    pub(crate) fn current() -> Self {
+        if crate::effects::tmux_socket().is_some() {
+            Self::Tmux
+        } else if std::env::var_os("HERDR_PANE_ID").is_some()
+            && std::env::var_os("HERDR_SOCKET_PATH").is_some()
+        {
+            Self::Herdr
+        } else {
+            Self::Hosted
+        }
+    }
+
+    pub(crate) fn table(self) -> &'static str {
+        match self {
+            Self::Tmux => "tmux",
+            Self::Herdr => "herdr",
+            Self::Hosted => "hosted",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TmuxKeys {
-    pub popup: String,
-    pub pane: String,
-    pub back: Option<String>,
-    /// Whether `[tmux] back` names the key (or `""` for none). The default
-    /// key gives way to a binding the user already has; a chosen one does not.
+pub(crate) enum KeyAction {
+    GoToBoard,
+    Back,
+    Popup,
+    Split,
+    Lead,
+    Command(Vec<String>),
+}
+
+impl KeyAction {
+    pub(crate) fn setting(&self) -> &'static str {
+        match self {
+            Self::GoToBoard => "go-to-board",
+            Self::Back => "back",
+            Self::Popup => "popup",
+            Self::Split => "split",
+            Self::Lead => "lead",
+            Self::Command(_) => "command",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DriverKey {
+    pub key: String,
+    pub prefix: bool,
+    pub action: KeyAction,
+}
+
+impl DriverKey {
+    pub(crate) fn event_name(&self) -> String {
+        if let Some(key) = self.key.strip_prefix("C-") {
+            format!("ctrl-{}", key.to_ascii_lowercase())
+        } else if let Some(key) = self.key.strip_prefix("M-") {
+            format!("alt-{}", key.to_ascii_lowercase())
+        } else if self.key.starts_with('F') && self.key.len() > 1 {
+            self.key.to_ascii_lowercase()
+        } else {
+            self.key.clone()
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DriverKeys {
+    pub popup: Option<DriverKey>,
+    pub pane: Option<DriverKey>,
+    pub back: Option<DriverKey>,
+    pub lead: Option<DriverKey>,
+    /// The factory return chord gives way to other bindings.
     pub back_chosen: bool,
-    pub lead: Option<String>,
+}
+
+impl DriverKeys {
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&'static str, &DriverKey)> {
+        [
+            ("popup", &self.popup),
+            ("pane", &self.pane),
+            ("back", &self.back),
+            ("lead", &self.lead),
+        ]
+        .into_iter()
+        .filter_map(|(name, key)| key.as_ref().map(|key| (name, key)))
+    }
 }
 
 /// A tmux key that needs no quoting: one printable character other than
@@ -1323,68 +1408,223 @@ impl Config {
         Ok(handlers)
     }
 
-    /// `[tmux]`: the prefix keys that open the board as a popup (default `S`)
-    /// or a pane (default `B`), and optional keys for `tmt ops squad back` and
-    /// `tmt ops squad jump --lead`.
-    pub fn tmux_keys(&self) -> Result<TmuxKeys, SquadError> {
-        let table = match self.document.get("tmux") {
-            None => None,
-            Some(item) => Some(
+    /// Driver keys extend the named slots in the driver's own table.
+    pub(crate) fn driver_keys(&self, driver: KeyDriver) -> Result<DriverKeys, SquadError> {
+        const SLOTS: [&str; 4] = ["popup", "pane", "back", "lead"];
+        let section = driver.table();
+        let table = self
+            .document
+            .get(section)
+            .map(|item| {
                 item.as_table_like()
-                    .ok_or_else(|| invalid("`tmux` must be a table."))?,
-            ),
-        };
+                    .ok_or_else(|| invalid(format!("`{section}` must be a table.")))
+            })
+            .transpose()?;
+        let item = |name: &str| table.and_then(|table| table.get(name));
         if let Some(unknown) = table
             .into_iter()
             .flat_map(|table| table.iter().map(|(key, _)| key))
-            .find(|key| !["popup", "pane", "back", "lead"].contains(key))
+            .find(|field| {
+                !SLOTS.iter().any(|name| {
+                    *field == *name
+                        || field.strip_prefix(*name).is_some_and(|suffix| {
+                            ["_prefix", "_action", "_command"].contains(&suffix)
+                        })
+                })
+            })
         {
             return Err(invalid(format!(
-                "`tmux.{unknown}` is not a setting; use popup, pane, back or lead."
+                "`{section}.{unknown}` is not a key setting."
             )));
         }
-        let key = |name: &str| -> Result<Option<String>, SquadError> {
-            match table.and_then(|table| table.get(name)) {
-                None => Ok(None),
-                Some(item) => item
+        let binding = |name: &str, default: Option<&str>, action: KeyAction| {
+            let place = format!("{section}.{name}");
+            let flag = format!("{name}_prefix");
+            let operation = format!("{name}_action");
+            let command = format!("{name}_command");
+            let key = item(name).map_or(Ok(default), |value| {
+                value
                     .as_str()
-                    .filter(|key| tmux_key(key))
-                    .map(|key| Some(key.to_owned()))
-                    .ok_or_else(|| {
-                        invalid(format!(
-                            "`tmux.{name}` must be a tmux key such as \"S\", \"C-s\" or \"F5\"."
-                        ))
-                    }),
+                    .map(Some)
+                    .ok_or_else(|| invalid(format!("`{place}` must be a key string.")))
+            })?;
+            let prefix = item(&flag).map_or(Ok(driver != KeyDriver::Hosted), |value| {
+                value
+                    .as_bool()
+                    .ok_or_else(|| invalid(format!("`{section}.{flag}` must be a boolean.")))
+            })?;
+            if prefix && driver == KeyDriver::Hosted {
+                return Err(invalid(format!(
+                    "`{section}.{flag}` must be false for hosted keys."
+                )));
             }
+            let action = match item(&operation) {
+                None => action,
+                Some(value) => match value.as_str() {
+                    Some("go-to-board") => KeyAction::GoToBoard,
+                    Some("back") => KeyAction::Back,
+                    Some("popup") => KeyAction::Popup,
+                    Some("split") => KeyAction::Split,
+                    Some("lead") => KeyAction::Lead,
+                    Some("command") => KeyAction::Command(program(
+                        item(&command).ok_or_else(|| {
+                            invalid(format!(
+                                "`{section}.{command}` is required for the command action."
+                            ))
+                        })?,
+                        &format!("{section}.{command}"),
+                    )?),
+                    _ => {
+                        return Err(invalid(format!(
+                            "`{section}.{operation}` must be go-to-board, back, popup, split, lead or command."
+                        )));
+                    }
+                },
+            };
+            if item(&command).is_some() && !matches!(action, KeyAction::Command(_)) {
+                return Err(invalid(format!(
+                    "`{section}.{command}` requires the command action."
+                )));
+            }
+            let Some(key) = key.filter(|key| {
+                !key.is_empty() || (driver == KeyDriver::Tmux && ["popup", "pane"].contains(&name))
+            }) else {
+                return Ok(None);
+            };
+            if !tmux_key(key) {
+                return Err(invalid(format!(
+                    "`{place}` must be a key such as \"G\", \"C-g\", \"M-g\" or \"F5\"."
+                )));
+            }
+            Ok(Some(DriverKey {
+                key: key.to_owned(),
+                prefix,
+                action,
+            }))
         };
-        let back_chosen = table.is_some_and(|table| table.contains_key("back"));
-        let back = if back_chosen && table.and_then(|table| table.get("back")?.as_str()) == Some("")
-        {
-            None
+        let is_tmux = driver == KeyDriver::Tmux;
+        let back_default = if driver == KeyDriver::Hosted {
+            "C-g"
         } else {
-            key("back")?
+            DEFAULT_BACK
         };
-        let mut keys = TmuxKeys {
-            popup: key("popup")?.unwrap_or_else(|| "S".into()),
-            pane: key("pane")?.unwrap_or_else(|| "B".into()),
-            back,
+        let back_chosen = ["back", "back_prefix", "back_action", "back_command"]
+            .into_iter()
+            .any(|name| item(name).is_some());
+        let mut keys = DriverKeys {
+            popup: binding("popup", is_tmux.then_some("S"), KeyAction::Popup)?,
+            pane: binding("pane", is_tmux.then_some("B"), KeyAction::Split)?,
+            back: binding("back", Some(back_default), KeyAction::GoToBoard)?,
+            lead: binding("lead", None, KeyAction::Lead)?,
             back_chosen,
-            lead: key("lead")?,
         };
-        if !back_chosen {
-            let taken = [Some(&keys.popup), Some(&keys.pane), keys.lead.as_ref()]
-                .into_iter()
-                .flatten()
-                .any(|key| key == DEFAULT_BACK);
-            keys.back = (!taken).then(|| DEFAULT_BACK.into());
+        let same_chord = |left: &DriverKey, right: &DriverKey| {
+            left.prefix == right.prefix && left.key == right.key
+        };
+        if !back_chosen
+            && keys.back.as_ref().is_some_and(|back| {
+                keys.entries()
+                    .any(|(name, other)| name != "back" && same_chord(back, other))
+            })
+        {
+            keys.back = None;
         }
-        let mut chosen = vec![&keys.popup, &keys.pane];
-        chosen.extend(keys.back.as_ref());
-        chosen.extend(keys.lead.as_ref());
-        if (1..chosen.len()).any(|index| chosen[..index].contains(&chosen[index])) {
-            return Err(invalid("`tmux` keys must differ from each other."));
+        let chosen: Vec<_> = keys.entries().map(|(_, key)| key).collect();
+        if driver == KeyDriver::Hosted {
+            if chosen
+                .iter()
+                .any(|key| matches!(key.action, KeyAction::Split | KeyAction::Lead))
+            {
+                return Err(invalid(
+                    "Hosted terminal keys cannot open a split or jump to the squad lead.",
+                ));
+            }
+            if !chosen.iter().any(|key| {
+                matches!(
+                    key.action,
+                    KeyAction::GoToBoard | KeyAction::Back | KeyAction::Popup
+                )
+            }) {
+                return Err(invalid("Choose a return key for the hosted terminal."));
+            }
+        }
+        if (1..chosen.len()).any(|index| {
+            chosen[..index]
+                .iter()
+                .any(|key| same_chord(key, chosen[index]))
+        }) {
+            return Err(invalid(format!(
+                "`{section}` key chords must differ from each other."
+            )));
         }
         Ok(keys)
+    }
+
+    pub(crate) fn has_driver_key_settings(&self, driver: KeyDriver) -> bool {
+        self.document.get(driver.table()).is_some()
+    }
+
+    pub(crate) fn set_driver_key(
+        &mut self,
+        driver: KeyDriver,
+        slot: &str,
+        key: Option<&DriverKey>,
+        jump: Option<&str>,
+    ) -> Result<(), SquadError> {
+        if !["popup", "pane", "back", "lead"].contains(&slot) {
+            return Err(invalid("Unknown Ops key."));
+        }
+        if driver == KeyDriver::Hosted && slot == "back" && key.is_none() {
+            return Err(invalid("Choose a return key for the hosted terminal."));
+        }
+        let prefix = format!("{slot}_prefix");
+        let action = format!("{slot}_action");
+        let command = format!("{slot}_command");
+        let edit = |document: &mut DocumentMut| {
+            let root = document
+                .entry(driver.table())
+                .or_insert_with(|| Item::Table(Table::new()));
+            let table = root
+                .as_table_like_mut()
+                .expect("driver key settings validated");
+            table.insert(
+                slot,
+                toml_edit::value(key.map_or("", |key| key.key.as_str())),
+            );
+            if let Some(key) = key {
+                table.insert(&prefix, toml_edit::value(key.prefix));
+                table.insert(&action, toml_edit::value(key.action.setting()));
+            } else {
+                table.remove(&prefix);
+                table.remove(&action);
+            }
+            if let Some(DriverKey {
+                action: KeyAction::Command(argv),
+                ..
+            }) = key
+            {
+                table.insert(
+                    &command,
+                    toml_edit::value(argv.iter().collect::<toml_edit::Array>()),
+                );
+            } else {
+                table.remove(&command);
+            }
+        };
+        self.driver_keys(driver)?;
+        let mut proposed = self.clone();
+        edit(&mut proposed.document);
+        proposed.driver_keys(driver)?;
+        if let Some(jump) = jump {
+            let host = if driver == KeyDriver::Hosted {
+                "pty"
+            } else {
+                driver.table()
+            };
+            proposed =
+                proposed.preview_binding(&BindingLocation::Host(host.into()), "z", Some(jump))?;
+        }
+        self.write(|document| *document = proposed.document)
     }
 
     /// `[labels] sources`: the tmt extensions asked for member-row labels, in
@@ -3637,19 +3877,25 @@ sort = ["state", "-name"]
     fn tmux_keys_default_to_s_b_and_back_g_and_lead_is_opt_in() {
         let (_scratch, path) = temp("tmux-keys");
         fs::write(&path, "").unwrap();
-        let keys = Config::read(path.clone()).unwrap().tmux_keys().unwrap();
-        assert_eq!(
-            keys,
-            TmuxKeys {
-                popup: "S".into(),
-                pane: "B".into(),
-                back: Some("G".into()),
-                back_chosen: false,
-                lead: None,
-            }
-        );
+        let keys = Config::read(path.clone())
+            .unwrap()
+            .driver_keys(KeyDriver::Tmux)
+            .unwrap();
+        let chord = |binding: &Option<DriverKey>| {
+            binding
+                .as_ref()
+                .map(|binding| binding.key.as_str().to_owned())
+        };
+        assert_eq!(chord(&keys.popup).as_deref(), Some("S"));
+        assert_eq!(chord(&keys.pane).as_deref(), Some("B"));
+        assert_eq!(chord(&keys.back).as_deref(), Some("G"));
+        assert!(!keys.back_chosen);
+        assert_eq!(keys.lead, None);
         fs::write(&path, "[tmux]\nback = \"\"\n").unwrap();
-        let keys = Config::read(path.clone()).unwrap().tmux_keys().unwrap();
+        let keys = Config::read(path.clone())
+            .unwrap()
+            .driver_keys(KeyDriver::Tmux)
+            .unwrap();
         assert_eq!(
             (keys.back, keys.back_chosen),
             (None, true),
@@ -3657,17 +3903,24 @@ sort = ["state", "-name"]
         );
         // The default gives way to a key the user chose for something else.
         fs::write(&path, "[tmux]\nlead = \"G\"\n").unwrap();
-        let keys = Config::read(path.clone()).unwrap().tmux_keys().unwrap();
-        assert_eq!((keys.back, keys.lead.as_deref()), (None, Some("G")));
+        let keys = Config::read(path.clone())
+            .unwrap()
+            .driver_keys(KeyDriver::Tmux)
+            .unwrap();
+        assert_eq!((keys.back, chord(&keys.lead).as_deref()), (None, Some("G")));
         fs::write(
             &path,
             "[tmux]\npopup = \"C-s\"\npane = \"F5\"\nback = \"b\"\nlead = \"J\"\n",
         )
         .unwrap();
-        let keys = Config::read(path.clone()).unwrap().tmux_keys().unwrap();
-        assert_eq!((keys.popup.as_str(), keys.pane.as_str()), ("C-s", "F5"));
-        assert_eq!(keys.back.as_deref(), Some("b"));
-        assert_eq!(keys.lead.as_deref(), Some("J"));
+        let keys = Config::read(path.clone())
+            .unwrap()
+            .driver_keys(KeyDriver::Tmux)
+            .unwrap();
+        assert_eq!(chord(&keys.popup).as_deref(), Some("C-s"));
+        assert_eq!(chord(&keys.pane).as_deref(), Some("F5"));
+        assert_eq!(chord(&keys.back).as_deref(), Some("b"));
+        assert_eq!(chord(&keys.lead).as_deref(), Some("J"));
         for body in [
             "[tmux]\npopup = \"\"\n",
             "[tmux]\npopup = \"SS\"\n",
@@ -3688,9 +3941,93 @@ sort = ["state", "-name"]
         ] {
             fs::write(&path, body).unwrap();
             let error = Config::read(path.clone())
-                .and_then(|config| config.tmux_keys())
+                .and_then(|config| config.driver_keys(KeyDriver::Tmux))
                 .unwrap_err();
             assert_eq!(error.code, "SQUAD_CONFIG_INVALID", "{body}");
+        }
+    }
+
+    #[test]
+    fn driver_key_settings_extend_the_existing_slots_and_distinguish_key_tables() {
+        let (_scratch, path) = temp("driver-keys");
+        fs::write(
+            &path,
+            r#"
+[tmux]
+popup = "G"
+popup_action = "split"
+back = "G"
+back_prefix = false
+back_action = "go-to-board"
+lead = "M-l"
+lead_prefix = false
+lead_action = "command"
+lead_command = ["notice", "literal $argument"]
+
+[herdr]
+back = "M-g"
+back_prefix = false
+
+[hosted]
+back = "C-b"
+"#,
+        )
+        .unwrap();
+        let config = Config::read(path.clone()).unwrap();
+        let tmux = config.driver_keys(KeyDriver::Tmux).unwrap();
+        assert_eq!(
+            tmux.popup.unwrap(),
+            DriverKey {
+                key: "G".into(),
+                prefix: true,
+                action: KeyAction::Split
+            }
+        );
+        assert_eq!(
+            tmux.back.unwrap(),
+            DriverKey {
+                key: "G".into(),
+                prefix: false,
+                action: KeyAction::GoToBoard
+            }
+        );
+        assert_eq!(
+            tmux.lead.unwrap().action,
+            KeyAction::Command(vec!["notice".into(), "literal $argument".into()])
+        );
+        assert_eq!(
+            config.driver_keys(KeyDriver::Herdr).unwrap().back.unwrap(),
+            DriverKey {
+                key: "M-g".into(),
+                prefix: false,
+                action: KeyAction::GoToBoard
+            }
+        );
+        assert_eq!(
+            config.driver_keys(KeyDriver::Hosted).unwrap().back.unwrap(),
+            DriverKey {
+                key: "C-b".into(),
+                prefix: false,
+                action: KeyAction::GoToBoard
+            }
+        );
+
+        for (driver, config) in [
+            (KeyDriver::Tmux, "[tmux]\nback_prefix = \"false\"\n"),
+            (KeyDriver::Tmux, "[tmux]\nback_action = \"command\"\n"),
+            (KeyDriver::Herdr, "[herdr]\nback_command = [\"notice\"]\n"),
+            (KeyDriver::Hosted, "[hosted]\nback_prefix = true\n"),
+        ] {
+            fs::write(&path, config).unwrap();
+            assert_eq!(
+                Config::read(path.clone())
+                    .unwrap()
+                    .driver_keys(driver)
+                    .unwrap_err()
+                    .code,
+                "SQUAD_CONFIG_INVALID",
+                "{config}"
+            );
         }
     }
 

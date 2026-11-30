@@ -265,7 +265,7 @@ fn grammar() -> Command {
                             Arg::new("config")
                                 .long("config")
                                 .value_name("PATH")
-                                .help("The tmux configuration to edit (absolute path)"),
+                                .help("The tmux configuration to inspect (absolute path)"),
                         ),
                 )
                 .subcommand(
@@ -277,7 +277,14 @@ fn grammar() -> Command {
                                 .help("Consent without a prompt"),
                         ),
                 )
-                .subcommand(build(specs::HOTKEYS_SHOW)),
+                .subcommand(build(specs::HOTKEYS_SHOW))
+                .subcommand(
+                    build(specs::HOTKEYS_INVOKE).arg(
+                        Arg::new("slot").required(true)
+                            .value_parser(["return", "popup", "pane", "lead"])
+                            .help("The named key in the current driver's settings"),
+                    ),
+                ),
         )
         .subcommand(playbook::grammar())
         .subcommand(build(specs::LIMITS))
@@ -394,6 +401,17 @@ fn skipped(document: &Value) -> impl Iterator<Item = &str> {
 
 fn hotkeys_text(document: &Value, terminal: Terminal) -> String {
     let path = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    if let Some(action) = document["hotkeyAction"].as_str() {
+        let message = match action {
+            "go-to-board" => "Focused the Ops board.",
+            "popup" | "split" => "Opened the Ops board.",
+            "lead" => "Focused the squad lead.",
+            "back" if document["pane"].is_null() => "Nothing to go back to.",
+            "back" => "Returned to the previous pane.",
+            _ => "Started the configured command.",
+        };
+        return done(terminal, message);
+    }
     if document["bindings"].is_string() && document["installed"].is_null() {
         // --print: exactly what install would write, then any default key left out.
         let mut text = format!(
@@ -413,16 +431,18 @@ fn hotkeys_text(document: &Value, terminal: Terminal) -> String {
             done(
                 terminal,
                 &format!(
-                    "Installed hotkeys: {} sources {}.{}",
-                    path(&document["target"]),
+                    "Saved {}. For future sessions, add this line to {}:\n{}",
                     path(&document["squadFile"]),
-                    document["backup"]
-                        .as_str()
-                        .map_or(String::new(), |backup| format!(" Backup: {backup}."))
+                    path(&document["target"]),
+                    path(&document["line"])
                 ),
             )
         } else {
-            "Already installed; nothing changed.\n".into()
+            format!(
+                "Bindings are current. To load them at tmux startup, add this line to {}:\n{}\n",
+                path(&document["target"]),
+                path(&document["line"])
+            )
         };
     }
     if document.get("removed").is_some() {
@@ -935,6 +955,11 @@ fn run(
                 &config,
                 Consent::new(flag("yes"), interaction.prompt()),
             ),
+            "invoke" => hotkeys::invoke(
+                &core,
+                &config,
+                flags.get_one::<String>("slot").expect("slot is required"),
+            ),
             _ => hotkeys::report(&core, &config),
         }
         .map(Outcome::from);
@@ -1300,7 +1325,7 @@ fn output_boundary(command: &str, action: Option<&str>) -> Option<OpsOutput> {
         | ("layout", Some("validate"))
         | ("config", Some("show" | "set"))
         | ("theme", None | Some("ls" | "set" | "rm"))
-        | ("hotkeys", Some("show" | "install" | "rm"))
+        | ("hotkeys", Some("show" | "install" | "rm" | "invoke"))
         | ("playbook", Some("ls" | "install" | "rm"))
         | (
             "cron",
@@ -1749,7 +1774,7 @@ mod tests {
             ["hotkeys"],
             "help completes command names"
         );
-        assert_eq!(complete(&words("-- help hotkeys i")), ["install"]);
+        assert_eq!(complete(&words("-- help hotkeys i")), ["install", "invoke"]);
         assert!(complete(&words("-- help --")).is_empty());
         assert!(!complete(&words("-- help ")).contains(&"help".to_owned()));
         assert_eq!(
@@ -1779,7 +1804,10 @@ mod tests {
             complete(&words("-- playbook install --")),
             ["--force", "--help", "--json", "--print", "--yes"]
         );
-        assert_eq!(complete(&words("-- hotkeys ")), ["install", "rm", "show"]);
+        assert_eq!(
+            complete(&words("-- hotkeys ")),
+            ["install", "invoke", "rm", "show"]
+        );
         assert_eq!(
             complete(&words("-- hotkeys install --")),
             ["--config", "--help", "--json", "--print", "--yes"]

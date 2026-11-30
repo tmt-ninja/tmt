@@ -1,5 +1,14 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import Database from 'better-sqlite3';
+
+/** Start a private board fixture after terminal key setup, with its default bindings. */
+export function seedCompletedOpsKeySetup(globalDir: string, driver: 'tmux' | 'hosted'): void {
+  fs.mkdirSync(globalDir, { recursive: true });
+  const config = path.join(globalDir, 'ops.toml');
+  const existing = fs.existsSync(config) ? fs.readFileSync(config, 'utf8') : '';
+  fs.writeFileSync(config, `${driver} = {}\n${existing}`);
+}
 
 /**
  * A stored document of the Ops state database (`cron`, or one room's `checklist`), or

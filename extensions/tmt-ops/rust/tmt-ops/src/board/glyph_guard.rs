@@ -20,6 +20,7 @@ const STRUCTURAL_GLYPHS: &[(&str, &str)] = &[
     ),
     ("↩", "Recent exchanges reply direction"),
     ("↔↕", "pane divider resize axes"),
+    ("▣⧉◫", "hosted, tmux and Herdr terminal keys"),
     ("▪", "saved agent or squad pin in the fixed name-cell slot"),
     ("·", "separates adjacent labels without implying a state"),
     ("…", "shared text fitter's truncation indicator"),

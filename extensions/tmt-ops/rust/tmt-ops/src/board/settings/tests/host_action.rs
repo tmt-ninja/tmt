@@ -8,7 +8,7 @@ fn open(f: &mut Fixture, board_pane: Option<&str>) {
         row: Some(json!({"id":"11111111-1111-4111-8111-111111111111", "name":"alpha", "presence":"active", "fields":{"pr_link":"https://example.com/pull/42"}, "pane":{"id":"%3","location":{"host":"tmux"}}})),
         recipient: Some(json!({"id":"11111111-1111-4111-8111-111111111111", "name":"alpha", "presence":"active", "fields":{"pr_link":"https://example.com/pull/42"}, "pane":{"id":"%3","location":{"host":"tmux"}}})),
         factory_bindings: crate::config::workspace_defaults(OpsKeyScope::Member),
-        squad: Some("product".into()), scope: OpsKeyScope::Member, invoker_tmux: true, ops: json!({}),
+        squad: Some("product".into()), scope: OpsKeyScope::Member, driver: crate::config::KeyDriver::Tmux, ops: json!({}),
     }, board_pane.map(str::to_owned)).unwrap();
 }
 
@@ -138,7 +138,7 @@ fn focus_preview_uses_the_existing_host_guard_and_names_local_conversation() {
     );
     host.selection.recipient.as_mut().unwrap()["presence"] = json!("offline");
     assert!(host.preview("jump").unwrap_err().contains("offline"));
-    host.selection.invoker_tmux = false;
+    host.selection.driver = crate::config::KeyDriver::Hosted;
     assert_eq!(
         host.preview("jump").unwrap(),
         "UI: open conversation (no shell command)"
@@ -295,7 +295,7 @@ fn squad_editor_previews_the_lead_and_saves_its_host_binding_without_a_member_se
                 factory_bindings: crate::config::workspace_defaults(OpsKeyScope::Member),
                 squad: None,
                 scope: OpsKeyScope::Squad,
-                invoker_tmux: true,
+                driver: crate::config::KeyDriver::Tmux,
                 ops: json!({}),
             },
             Some("%9".into()),
