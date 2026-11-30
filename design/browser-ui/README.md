@@ -306,7 +306,8 @@ Import `BrowserChatBubble`, `BrowserChatTyping`, and `BrowserChatComposer` from
 `@tmt/browser-ui/chat`. Bubbles accept message children and an optional references slot
 for host-owned block links and buttons, which use Chat's reference pill. Optional status
 and action slots sit below the message. Pass a status for pending or failed delivery
-and omit it after delivery. Agent bubbles show a name and time. The typing indicator
+and omit it after delivery. Agent bubbles show a name and time. Own bubbles require
+`ownLabel` (such as “You”) and can include a time in their visually hidden byline. The typing indicator
 announces its status politely and suppresses dot animation when reduced motion is requested.
 
 The composer takes a recipient hint, editor, optional attachments and tools, and a

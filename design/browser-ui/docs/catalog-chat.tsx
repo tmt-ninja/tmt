@@ -44,7 +44,7 @@ function ChatExample({ mode }: { mode: 'conversation' | 'typing' | 'filled' }) {
   return (
     <section className="docs-chat-example" aria-label="Chat example">
       <div className="docs-chat-example-transcript">
-        <BrowserChatBubble side="own">
+        <BrowserChatBubble side="own" ownLabel="You" time="15:29" dateTime="15:29">
           <p id={outline}>
             {mode === 'typing' ? (
               'Keep the outline markers as short lines.'
@@ -90,7 +90,7 @@ function ChatExample({ mode }: { mode: 'conversation' | 'typing' | 'filled' }) {
           </BrowserChatBubble>
         )}
         {messages.map((message, index) => (
-          <BrowserChatBubble key={index} side="own">
+          <BrowserChatBubble key={index} side="own" ownLabel="You">
             {message}
           </BrowserChatBubble>
         ))}

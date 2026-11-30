@@ -11,18 +11,24 @@ export type BrowserChatBubbleProps = {
   status?: ReactNode;
   /** Host-owned actions such as Ask again and Retry. */
   actions?: ReactNode;
-} & ({ side: 'own' } | { side: 'agent'; name: string; time: string; dateTime?: string });
+} & (
+  | { side: 'own'; ownLabel: string; time?: string; dateTime?: string }
+  | { side: 'agent'; name: string; time: string; dateTime?: string }
+);
 
 export function BrowserChatBubble(props: BrowserChatBubbleProps) {
   return (
     <div className="tmt-chat-message" data-side={props.side}>
       <div className="tmt-chat-bubble" data-side={props.side}>
-        {props.side === 'agent' && (
-          <div className="tmt-chat-bubble-meta">
-            {props.name} <span aria-hidden="true">·</span>{' '}
-            <time dateTime={props.dateTime}>{props.time}</time>
-          </div>
-        )}
+        <div className={props.side === 'own' ? 'tmt-ui-visually-hidden' : 'tmt-chat-bubble-meta'}>
+          {props.side === 'own' ? props.ownLabel : props.name}
+          {props.time && (
+            <>
+              {' '}
+              <span aria-hidden="true">·</span> <time dateTime={props.dateTime}>{props.time}</time>
+            </>
+          )}
+        </div>
         <div className="tmt-chat-bubble-body">{props.children}</div>
         {props.references && <div className="tmt-chat-bubble-references">{props.references}</div>}
       </div>

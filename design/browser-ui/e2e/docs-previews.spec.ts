@@ -328,6 +328,12 @@ for (const [width, theme] of [
     const own = conversation.locator('.tmt-chat-bubble[data-side="own"]');
     const agent = conversation.locator('.tmt-chat-bubble[data-side="agent"]');
     await expect(agent.locator('time')).toHaveAttribute('datetime', '15:30');
+    const ownByline = own.locator('.tmt-ui-visually-hidden');
+    await expect(ownByline).toHaveCSS('position', 'absolute');
+    await expect(ownByline).toContainText('You');
+    await expect(ownByline.locator('time')).toHaveAttribute('datetime', '15:29');
+    const accessible = await own.ariaSnapshot();
+    expect(accessible).toMatch(/You[\s\S]*15:29[\s\S]*Keep the/);
     await expect(conversation.locator('.tmt-chat-message-footer')).toHaveCount(0);
     const [ownBox, agentBox] = await Promise.all([own.boundingBox(), agent.boundingBox()]);
     expect(ownBox!.x).toBeGreaterThan(agentBox!.x);
@@ -401,6 +407,9 @@ for (const [width, theme] of [
     await editor.press('Enter');
     const sent = conversation.getByText(longUrl, { exact: true });
     await expect(sent).toHaveCount(1);
+    const sentByline = sent.locator('..').locator('.tmt-ui-visually-hidden');
+    await expect(sentByline).toHaveText('You');
+    await expect(sentByline.locator('time')).toHaveCount(0);
     expect(
       await sent.evaluate((element) => {
         const bubble = element.closest('.tmt-chat-bubble')!;
