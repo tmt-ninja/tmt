@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -466,7 +467,7 @@ func validateRunOperands(inv invocation) string {
 
 // The grammar preserves native provider tails even for executables outside the
 // phase 1 driver set. Selection and host admission happen after parsing.
-var nativeRunProviders = [...]string{"claude", "codex", "gemini", "agy", "pi", "opencode", "muse", "cursor-agent"}
+var nativeRunProviders = drivers.NativeExecutables()
 
 func nativeRunProvider(executable string) bool {
 	return slices.Contains(nativeRunProviders[:], executable)

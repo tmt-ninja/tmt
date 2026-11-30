@@ -16,6 +16,12 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
+// NativeExecutables follows tmt-core driver/descriptor.rs::ALL. Admission
+// reserves these names independently of which drivers Go can launch.
+func NativeExecutables() [8]string {
+	return [8]string{"claude", "codex", "gemini", "agy", "pi", "opencode", "muse", "cursor-agent"}
+}
+
 // Command prepares a plain foreground command without starting the provider.
 func Command(provider, executable string, launch ports.AgentLaunch, args []string) (ports.ProcessSpec, error) {
 	if executable == "" {

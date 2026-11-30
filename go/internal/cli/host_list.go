@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
@@ -159,38 +161,44 @@ func driverWriteFailure(err error) *output.Failure {
 		return bindingFailure("DRIVER_UNSAFE", strings.TrimPrefix(err.Error(), host.ErrDriverUnsafe.Error()+": "), 1)
 	case errors.Is(err, host.ErrDriverRefused):
 		return bindingFailure("DRIVER_REFUSED", strings.TrimPrefix(err.Error(), host.ErrDriverRefused.Error()+": "), 1)
-	case errors.Is(err, host.ErrRuntimeDriverApproval):
-		return bindingUnavailable("runtime driver approval")
 	default:
 		return bindingFailure("DRIVER_REGISTRY_UNAVAILABLE", "The driver registry is unavailable: "+err.Error(), 1)
 	}
 }
 
-type hostDriverApprovalReport struct{ entry host.DriverInventoryEntry }
+type driverApprovalReport struct{ entry host.DriverInventoryEntry }
 
-func (r hostDriverApprovalReport) JSON() any {
+func (r driverApprovalReport) JSON() any {
 	return map[string]any{"approved": driverDocument(r.entry)}
 }
-func (r hostDriverApprovalReport) HumanStream() output.Stream { return output.Stdout }
-func (r hostDriverApprovalReport) ExitStatus() int            { return 0 }
-func (r hostDriverApprovalReport) Human(w io.Writer) error {
-	return success(w, "Approved host driver "+r.entry.Name+". Remove it with: "+flavor.Binary+" driver rm "+r.entry.Name)
+func (r driverApprovalReport) HumanStream() output.Stream { return output.Stdout }
+func (r driverApprovalReport) ExitStatus() int            { return 0 }
+func (r driverApprovalReport) Human(w io.Writer) error {
+	return success(w, "Approved "+driverApprovalKind(r.entry)+" driver "+r.entry.Name+". Remove it with: "+flavor.Binary+" driver rm "+r.entry.Name)
 }
 
-func (app application) runDriverInstall(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
+func driverApprovalKind(entry host.DriverInventoryEntry) string {
+	if entry.Runtime != nil {
+		return "runtime"
+	}
+	return "host"
+}
+
+func (app application) runDriverInstall(ctx context.Context, root home.Root, userHome string, inv invocation, stdout, stderr io.Writer) int {
 	fail := func(failure *output.Failure) int { return publish(stdout, stderr, failure, inv.json) }
 	path := inv.operands[0]
 	if path == "herdr" {
 		// NOT PORTED (CLI-42): Active release companion approval and renewal.
 		return fail(bindingUnavailable("first-party driver approval"))
 	}
-	approval, err := host.InspectHostDriver(ctx, root, process.Runner{}, path, os.Environ())
+	approval, err := host.InspectDriver(ctx, root, process.Runner{}, path, userHome, os.Environ())
 	if err != nil {
 		return fail(driverWriteFailure(err))
 	}
 	entry := approval.Entry()
+	kind := driverApprovalKind(entry)
 	if !inv.json {
-		if err := writeHostDriverPreview(stdout, entry); err != nil {
+		if err := writeDriverPreview(stdout, entry); err != nil {
 			return fail(bindingFailure("DRIVER_IO_ERROR", "Could not show the driver.", 1))
 		}
 	}
@@ -198,10 +206,14 @@ func (app application) runDriverInstall(ctx context.Context, root home.Root, inv
 		diagnostic, _ := stderr.(*os.File)
 		if clistyle.DetectInteraction(inv.json, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
 			return fail(bindingFailure("DRIVER_CONSENT_REQUIRED",
-				"Approving host driver "+entry.Name+" requires explicit --yes; nothing changed.", 1))
+				"Approving "+kind+" driver "+entry.Name+" requires explicit --yes; nothing changed.", 1))
 		}
-		accepted, err := askOrchWriteConsent(app.stdin, stderr, "Approve host driver "+entry.Name,
-			"Host driver "+entry.Name+" was not approved; nothing changed.")
+		declinedKind := "Host"
+		if kind == "runtime" {
+			declinedKind = "Runtime"
+		}
+		accepted, err := askOrchWriteConsent(app.stdin, stderr, "Approve "+kind+" driver "+entry.Name,
+			declinedKind+" driver "+entry.Name+" was not approved; nothing changed.")
 		if err != nil {
 			return fail(bindingFailure("DRIVER_IO_ERROR", "Could not ask for consent.", 1))
 		}
@@ -213,7 +225,43 @@ func (app application) runDriverInstall(ctx context.Context, root home.Root, inv
 	if err != nil {
 		return fail(driverWriteFailure(err))
 	}
-	return publish(stdout, stderr, hostDriverApprovalReport{entry}, inv.json)
+	return publish(stdout, stderr, driverApprovalReport{entry}, inv.json)
+}
+
+func writeDriverPreview(w io.Writer, entry host.DriverInventoryEntry) error {
+	if caps := entry.Runtime; caps != nil {
+		var locations driverprotocol.LocationsResponse
+		if err := json.Unmarshal(entry.Locations, &locations); err != nil {
+			return err
+		}
+		hooks := "none"
+		if caps.Hooks != nil {
+			events := make([]string, 0, len(caps.Hooks.Events))
+			for _, event := range caps.Hooks.Events {
+				events = append(events, event.Name)
+			}
+			hooks = strings.Join(events, ", ")
+		}
+		value := func(s *string) string {
+			if s == nil {
+				return "none"
+			}
+			return *s
+		}
+		return clistyle.WriteDetail(w, outputTerminal(w), "Runtime driver "+entry.Name, []clistyle.DetailField{
+			{Label: "version", Value: caps.Version}, {Label: "protocol", Value: strconv.FormatUint(uint64(entry.Protocol), 10)},
+			{Label: "executable", Value: entry.Path}, {Label: "sha256", Value: entry.Digest},
+			{Label: "operations", Value: strings.Join(caps.Ops, ", ")},
+			{Label: "executables", Value: strings.Join(caps.Executables, ", ")},
+			{Label: "claims", Value: strconv.FormatBool(caps.Claims)},
+			{Label: "argv rule", Value: "Direct launch; argv[0] must be a declared executable, never a shell."},
+			{Label: "env", Value: strings.Join(caps.Env, ", ")}, {Label: "sessionEnv", Value: value(caps.SessionEnv)},
+			{Label: "hooks", Value: hooks}, {Label: "configDirs", Value: strings.Join(locations.ConfigDirs, ", ")},
+			{Label: "skills", Value: locations.Skills}, {Label: "hookSettings", Value: value(locations.HookSettings)},
+			{Label: "transcriptRoot", Value: value(locations.TranscriptRoot)},
+		})
+	}
+	return writeHostDriverPreview(w, entry)
 }
 
 func writeHostDriverPreview(w io.Writer, entry host.DriverInventoryEntry) error {

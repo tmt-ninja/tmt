@@ -14,31 +14,34 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/hostgrammar"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 var (
-	ErrDriverUnsafe          = errors.New("driver executable refused")
-	ErrDriverRefused         = errors.New("driver approval refused")
-	ErrRuntimeDriverApproval = errors.New("runtime driver approval is not ported")
+	ErrDriverUnsafe  = errors.New("driver executable refused")
+	ErrDriverRefused = errors.New("driver approval refused")
 )
 
 // DriverApproval carries the exact declaration inspected before consent.
 type DriverApproval struct {
-	record  driverRecord
-	caps    *driverprotocol.Capabilities
-	grammar *driverprotocol.Grammar
+	record      driverRecord
+	caps        *driverprotocol.Capabilities
+	grammar     *driverprotocol.Grammar
+	runtime     *driverprotocol.RuntimeCapabilities
+	declaration *driverprotocol.RuntimeDeclaration
 }
 
 func (a DriverApproval) Entry() DriverInventoryEntry {
 	entry := DriverInventoryEntry{
 		Name: a.record.Name, Path: a.record.Path, Digest: a.record.Digest,
-		Protocol: a.record.Protocol, Host: a.caps,
+		Protocol: a.record.Protocol, Host: a.caps, Runtime: a.runtime, Locations: a.record.Locations,
 	}
 	if a.record.ApprovedAtMs != nil {
 		entry.ApprovedAtMs = *a.record.ApprovedAtMs
@@ -46,9 +49,9 @@ func (a DriverApproval) Entry() DriverInventoryEntry {
 	return entry
 }
 
-// InspectHostDriver mirrors registry::inspect and process::probe for an
-// explicit path. It runs only capabilities and changes no registry state.
-func InspectHostDriver(ctx context.Context, root home.Root, runner ports.Process, path string, env []string) (DriverApproval, error) {
+// InspectDriver mirrors registry::inspect and process::probe for an
+// explicit path. It inspects capabilities and runtime locations without writing the registry.
+func InspectDriver(ctx context.Context, root home.Root, runner ports.Process, path, userHome string, env []string) (DriverApproval, error) {
 	var approval DriverApproval
 	path, err := filepath.Abs(path)
 	if err != nil {
@@ -75,7 +78,8 @@ func InspectHostDriver(ctx context.Context, root home.Root, runner ports.Process
 	if parent.Mode().Perm()&022 != 0 {
 		return approval, fmt.Errorf("%w: %s must not be writable by others.", ErrDriverUnsafe, filepath.Dir(path))
 	}
-	d := externalDriver{record: driverRecord{Path: path, Fingerprint: fingerprint, Protocol: driverprotocol.Protocol}}
+	d := externalDriver{record: driverRecord{Path: path, Fingerprint: fingerprint, Protocol: driverprotocol.Protocol},
+		runner: runner, env: env}
 	digest, ok := d.executableDigest(ctx)
 	if !ok || !d.unchanged() {
 		return approval, fmt.Errorf("%w: %s changed while preparing approval.", ErrDriverUnsafe, path)
@@ -103,34 +107,83 @@ func InspectHostDriver(ctx context.Context, root home.Root, runner ports.Process
 	}
 	var response struct{ OK struct{ Kind string } }
 	if json.Unmarshal(result.Stdout, &response) == nil && response.OK.Kind == "runtime" {
-		return approval, ErrRuntimeDriverApproval
+		caps, declaration, decode := driverprotocol.DecodeRuntimeCapabilities(result.Stdout)
+		if decode != nil {
+			return approval, fmt.Errorf("%w: %s is not a driver: %s", ErrDriverRefused, path, decode)
+		}
+		caps.Env = append([]string{}, caps.Env...)
+		approval.runtime, approval.declaration = caps, declaration
+		d.record.Name = caps.Name
+		d.record.Capabilities, err = json.Marshal(caps)
+	} else {
+		caps, grammar, decode := driverprotocol.DecodeCapabilities(result.Stdout)
+		if decode != nil {
+			return approval, fmt.Errorf("%w: %s is not a driver: %s", ErrDriverRefused, path, decode)
+		}
+		caps.CallerEnv = append([]string{}, caps.CallerEnv...)
+		approval.caps, approval.grammar = caps, grammar
+		d.record.Name = caps.Name
+		d.record.Capabilities, err = json.Marshal(caps)
 	}
-	caps, grammar, decode := driverprotocol.DecodeCapabilities(result.Stdout)
-	if decode != nil {
-		return approval, fmt.Errorf("%w: %s is not a driver: %s", ErrDriverRefused, path, decode)
-	}
-	caps.CallerEnv = append([]string{}, caps.CallerEnv...)
-	capabilities, err := json.Marshal(caps)
 	if err != nil {
-		return approval, err
+		return DriverApproval{}, err
 	}
-	d.record.Name, d.record.Digest, d.record.Capabilities = caps.Name, digest, capabilities
+	d.record.Digest = digest
+	approval.record = d.record
 	records, err := readDriverRegistry(root)
 	if err != nil {
-		return approval, err
+		return DriverApproval{}, err
 	}
-	if err := admitHostApproval(grammar.Host(), records); err != nil {
-		return approval, err
+	if err := approval.admit(records); err != nil {
+		return DriverApproval{}, err
 	}
-	return DriverApproval{record: d.record, caps: caps, grammar: grammar}, nil
+	if approval.runtime != nil {
+		locations, err := readRuntimeApprovalLocations(ctx, &d, approval.declaration, userHome, env)
+		if err != nil {
+			return DriverApproval{}, err
+		}
+		approval.record.Locations, err = json.Marshal(locations)
+		if err != nil {
+			return DriverApproval{}, err
+		}
+	}
+	return approval, nil
+}
+
+func readRuntimeApprovalLocations(ctx context.Context, driver *externalDriver, declaration *driverprotocol.RuntimeDeclaration,
+	userHome string, env []string,
+) (driverprotocol.LocationsResponse, error) {
+	var empty driverprotocol.LocationsResponse
+	if !driver.unchanged() || !driver.verifyDigest(ctx) {
+		return empty, fmt.Errorf("%w: Driver %s is not trusted until it is approved again: the executable changed or is no longer private", ErrDriverRefused, driver.record.Name)
+	}
+	request := driverprotocol.LocationsRequest{Home: userHome, Env: make(map[string]string)}
+	for _, name := range declaration.Env() {
+		if value, ok := invoke.EnvValue(env, name); ok {
+			request.Env[name] = value
+		}
+	}
+	data, err := driver.run(ctx, driverprotocol.OpLocations, request)
+	if err != nil {
+		return empty, fmt.Errorf("%w: %w", ErrDriverRefused, err)
+	}
+	locations, refusal, decode := driverprotocol.Decode[*driverprotocol.RuntimeDeclaration, driverprotocol.LocationsResponse](declaration, data)
+	switch {
+	case decode != nil:
+		return empty, fmt.Errorf("%w: Driver %s: %s", ErrDriverRefused, driver.record.Name, decode)
+	case refusal != nil:
+		return empty, fmt.Errorf("%w: Driver %s is not trusted until it is approved again: %s", ErrDriverRefused, driver.record.Name, refusal.Message)
+	case !locations.Within(userHome):
+		return empty, fmt.Errorf("%w: Driver %s is not trusted until it is approved again: skills must lie inside configDirs or this home's shared skills root",
+			ErrDriverRefused, driver.record.Name)
+	default:
+		return locations, nil
+	}
 }
 
 func CommitDriverApproval(ctx context.Context, root home.Root, approval DriverApproval) (DriverInventoryEntry, error) {
-	if approval.grammar == nil {
-		return DriverInventoryEntry{}, ErrDriverRefused
-	}
 	err := updateDriverRegistry(ctx, root, func(registry *driverRegistry) (bool, error) {
-		if err := admitHostApproval(approval.grammar.Host(), registry.Drivers); err != nil {
+		if err := approval.admit(registry.Drivers); err != nil {
 			return false, err
 		}
 		stamp := uint64(time.Now().UnixMilli())
@@ -151,6 +204,50 @@ func CommitDriverApproval(ctx context.Context, root home.Root, approval DriverAp
 		return DriverInventoryEntry{}, err
 	}
 	return approval.Entry(), nil
+}
+
+func (a DriverApproval) admit(records []driverRecord) error {
+	if a.grammar != nil {
+		return admitHostApproval(a.grammar.Host(), records)
+	}
+	if a.declaration == nil {
+		return ErrDriverRefused
+	}
+	if a.record.Name == "tmux" {
+		return fmt.Errorf("%w: Driver %s uses a built-in host name.", ErrDriverRefused, a.record.Name)
+	}
+	builtins := drivers.NativeExecutables()
+	others := 0
+	wrongKind := false
+	claimed := make(map[string]bool)
+	for _, record := range records {
+		host, runtime, err := driverDeclaration(record)
+		if err != nil {
+			return err
+		}
+		if record.Name == a.record.Name {
+			wrongKind = wrongKind || host != nil
+			continue
+		}
+		others++
+		if runtime != nil && runtime.Claims {
+			for _, executable := range runtime.Executables {
+				claimed[executable] = true
+			}
+		}
+	}
+	for _, executable := range a.declaration.Executables() {
+		if a.declaration.Claims(executable) && (slices.Contains(builtins[:], executable) || claimed[executable]) {
+			return fmt.Errorf("%w: Command %s is already claimed.", ErrDriverRefused, executable)
+		}
+	}
+	if wrongKind {
+		return fmt.Errorf("%w: Driver name %s is already approved for another kind.", ErrDriverRefused, a.record.Name)
+	}
+	if others >= 16 {
+		return fmt.Errorf("%w: At most 16 drivers can be installed.", ErrDriverRefused)
+	}
+	return nil
 }
 
 func admitHostApproval(grammar *hostgrammar.HostGrammar, records []driverRecord) error {

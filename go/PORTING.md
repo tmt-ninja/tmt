@@ -1491,8 +1491,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   exec. Consent follows the preview, and the same locked writer rechecks
   conflicts before publication. The two driver approval tests pin the probe
   and locked recheck, private consent, and native reading a Go approval.
-  Handoff. Finish unported caller and target routing and runtime/first-party
-  driver install. Native
+  Fixed-path runtime install also validates the native `locations` answer
+  before consent. Its request contains only declared env keys. The private
+  paired fixture pins location refusal without a registry write, admitted
+  location rows, and no provisioning of provider paths. The claim check
+  shares the native executable descriptors with CLI parsing and discovery.
+  Handoff. Finish unported caller and target routing and first-party driver
+  install. Native
   first-party upgrades can probe and adopt a changed release within the
   recorded approval; the read-only inventory reports that drift as changed.
 - [ ] `CLI-43` Compose external command dispatch, help-tail rewriting and dynamic completion.

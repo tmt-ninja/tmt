@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -43,7 +44,7 @@ func TestInspectHostDriverUsesNativeProbeBoundsAndOneLockedRecheck(t *testing.T)
 	if err := os.Chmod(path, 0770); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InspectHostDriver(t.Context(), root, runner, path, env); !errors.Is(err, ErrDriverUnsafe) || calls != 0 {
+	if _, err := InspectDriver(t.Context(), root, runner, path, world, env); !errors.Is(err, ErrDriverUnsafe) || calls != 0 {
 		t.Fatalf("writable candidate was probed: calls=%d (%v)", calls, err)
 	}
 	if err := os.Chmod(path, 0700); err != nil {
@@ -52,13 +53,13 @@ func TestInspectHostDriverUsesNativeProbeBoundsAndOneLockedRecheck(t *testing.T)
 	if err := os.Chmod(world, 0770); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InspectHostDriver(t.Context(), root, runner, path, env); !errors.Is(err, ErrDriverUnsafe) || calls != 0 {
+	if _, err := InspectDriver(t.Context(), root, runner, path, world, env); !errors.Is(err, ErrDriverUnsafe) || calls != 0 {
 		t.Fatalf("candidate in writable parent was probed: calls=%d (%v)", calls, err)
 	}
 	if err := os.Chmod(world, 0700); err != nil {
 		t.Fatal(err)
 	}
-	approval, err := InspectHostDriver(t.Context(), root, runner, path, env)
+	approval, err := InspectDriver(t.Context(), root, runner, path, world, env)
 	if err != nil || approval.Entry().Name != "candidate" || calls != 1 {
 		t.Fatalf("approval=%+v calls=%d (%v)", approval.Entry(), calls, err)
 	}
@@ -85,5 +86,25 @@ func TestInspectHostDriverUsesNativeProbeBoundsAndOneLockedRecheck(t *testing.T)
 	after, err := os.ReadFile(registry)
 	if err != nil || !bytes.Equal(after, before) || calls != 1 {
 		t.Fatalf("commit changed a conflicting registry or ran a driver: calls=%d (%v)", calls, err)
+	}
+}
+
+func TestRuntimeApprovalDoesNotClaimBuiltInExecutables(t *testing.T) {
+	caps := &driverprotocol.RuntimeCapabilities{
+		Kind: "runtime", Name: "fixture-runtime", Version: "1", Protocols: []uint32{1},
+		Ops: []string{"locations"}, Executables: []string{"codex"}, Claims: true,
+	}
+	approval := DriverApproval{record: driverRecord{Name: caps.Name}, runtime: caps}
+	for _, claims := range []bool{true, false} {
+		caps.Claims = claims
+		declaration, err := driverprotocol.NewRuntimeDeclaration(caps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		approval.declaration = declaration
+		err = approval.admit(nil)
+		if claims && !errors.Is(err, ErrDriverRefused) || !claims && err != nil {
+			t.Fatalf("claims=%t: %v", claims, err)
+		}
 	}
 }

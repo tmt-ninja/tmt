@@ -208,7 +208,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		if len(invocation.path) == 2 {
 			switch invocation.path[1] {
 			case "install":
-				return app.runDriverInstall(ctx, root, invocation, stdout, stderr)
+				return app.runDriverInstall(ctx, root, userHome, invocation, stdout, stderr)
 			case "ls":
 				return publish(stdout, stderr, listDrivers(ctx, root, userHome), invocation.json)
 			case "rm":
