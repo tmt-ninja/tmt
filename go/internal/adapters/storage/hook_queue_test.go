@@ -389,3 +389,36 @@ func TestCurrentCaptureAdvancesOnlyMatchingTurnActivity(t *testing.T) {
 		"f2285bd5-97ff-48c1-bffc-8ee7220c9d28", core.DigestStateDefinitelyUnsent)
 	assertDigestContinuation(t, store, false)
 }
+
+// The queue stores native CaptureEvent bytes. HookLaunch in
+// runtime/hook_protocol.rs omits startup_input when false.
+func TestHookQueueLaunchPayloadMatchesNativeStartupInput(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	root := testRoot(t)
+	testStorageAt(t, root)
+	queue := testHookOpen(t, root)
+	const payload = `{"version":1,"id":%q,"capture":null,"diagnostic_fence":{"batch":null},"follow_up":{"usage":false,"transcript":null,"learning":{"launch":{"identity_id":%q,"binding_id":%q,"owner_pid":123,"owner_start":"start"%s},"provider":"claude","step":null,"detail":null,"failure":null}}}`
+	for _, sample := range []struct {
+		id      core.HookEventID
+		startup bool
+		field   string
+	}{{hookID1, false, ""}, {hookID2, true, `,"startup_input":true`}} {
+		event := hookDiagnostic(sample.id, bindingOwnerID)
+		event.FollowUp.Learning.Launch.StartupInput = sample.startup
+		pub, err := queue.Enqueue(ctx, event)
+		if err != nil || pub.Status != core.HookPublicationQueued {
+			t.Fatalf("enqueue startup_input=%t: %+v, %v", sample.startup, pub, err)
+		}
+		var stored string
+		err = queue.db.QueryRowContext(ctx, "SELECT payload FROM hook_writes WHERE event_id=?", sample.id).Scan(&stored)
+		want := fmt.Sprintf(payload, sample.id, bindingOwnerID, bindingID1, sample.field)
+		if err != nil || stored != want {
+			t.Fatalf("startup_input=%t payload = %s\nwant %s\nerror %v", sample.startup, stored, want, err)
+		}
+	}
+	entry, err := queue.Next(ctx)
+	if err != nil || entry == nil || entry.Event.FollowUp.Learning.Launch.StartupInput {
+		t.Fatalf("omitted startup_input must decode false: %+v, %v", entry, err)
+	}
+}

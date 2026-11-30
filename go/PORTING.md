@@ -576,6 +576,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestOpenHookFlusherRequiresExistingSchemaAndKeepsDefaultClose` maps
     native `storage/hook_queue/tests.rs` directory-alias, file-link and
     absent-store assertions and pins last-close sidecars.
+  - `TestHookQueueLaunchPayloadMatchesNativeStartupInput` pins the exact
+    queued learning event for false and true startup input. False is omitted
+    as in native `runtime/hook_protocol.rs::HookLaunch`.
 
 - Saved terminal list/get share native `storage/saved_terminal.rs::METADATA`
   in a read-only storage snapshot. `TestSavedTerminalReadsUseNativePlacementAndExactOutput`

@@ -75,7 +75,7 @@ type HookCaptureLaunch struct {
 	BindingID    BindingID  `json:"binding_id"`
 	OwnerPID     uint64     `json:"owner_pid"`
 	OwnerStart   string     `json:"owner_start"`
-	StartupInput bool       `json:"startup_input,omitempty"`
+	StartupInput bool       `json:"startup_input,omitzero"`
 }
 
 func (e HookCaptureEvent) Identity() *IdentityID {
