@@ -52,7 +52,7 @@ type AppendUsageInput struct {
 	Context          func([]byte) (uint64, bool)
 	TracksCacheWrite bool
 	ScanBudget       func(context.Context) (context.Context, context.CancelFunc)
-	Adjust           func(*usage.State) *usage.State
+	Adjust           func(*core.UsageCounterState) *core.UsageCounterState
 }
 
 // CollectAppendedUsage surrounds one admitted source read with exact process

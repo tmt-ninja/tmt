@@ -26,7 +26,7 @@ func usageFixtureLine(input, output, cached uint64) string {
 
 func TestCodexUsageCountersKeepExactCursorAndResetOnEvidenceLoss(t *testing.T) {
 	first := "{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-5.5\",\"turn_id\":\"fixture\"}}\n" + usageFixtureLine(120, 25, 30)
-	source := usage.Source{Tail: []byte(first), Cursor: usage.Cursor{Device: 2, Inode: 3, Offset: uint64(len(first))}}
+	source := usage.Source{Tail: []byte(first), Cursor: core.UsageSourceCursor{Device: 2, Inode: 3, Offset: uint64(len(first))}}
 	base := nextUsageCounter(&source, nil, false, 10)
 	if base == nil || base.Value.Sequence != 1 || base.Value.InputTokens != 120 || base.Value.OutputTokens != 25 ||
 		base.Value.CachedInputTokens != 30 || !base.Value.Complete || base.Value.Gap || base.Value.ModelID == nil ||
@@ -56,7 +56,7 @@ func TestCodexUsageCountersKeepExactCursorAndResetOnEvidenceLoss(t *testing.T) {
 		t.Fatalf("caught-up sample = %+v", caught)
 	}
 	replaced := usageFixtureLine(3, 4, 2)
-	source.Tail, source.Cursor = []byte(replaced), usage.Cursor{Device: 2, Inode: 4, Offset: uint64(len(replaced))}
+	source.Tail, source.Cursor = []byte(replaced), core.UsageSourceCursor{Device: 2, Inode: 4, Offset: uint64(len(replaced))}
 	reset := nextUsageCounter(&source, caught, false, 50)
 	if reset == nil || reset.Value.Sequence != 1 || !reset.Value.Gap || reset.Value.Complete || reset.Value.Epoch == caught.Value.Epoch {
 		t.Fatalf("replacement = %+v", reset)

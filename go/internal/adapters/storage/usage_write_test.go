@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -265,6 +266,164 @@ func TestRuntimeUsagePrunesAtRollupEntryAndRollsBackWithTheSample(t *testing.T) 
 		}
 	}
 }
+
+// Mirrors the native consumption_history/tests.rs::family storage round trip.
+func TestRuntimeUsageFamilyCommitsNativeRowsAndRollsBackWithSample(t *testing.T) {
+	store := runtimeUsageFixture(t)
+	other := publishBindingFixture(t, store, reservationFixture(bindingID2, bindingOtherID, "%2"))
+	editResumeFixture(t, store, `INSERT INTO consumption_sources(identity_id,binding_id,driver,session)
+		VALUES (?,?,'codex','other-session')`, bindingOtherID, other.ID)
+	editResumeFixture(t, store, `UPDATE identity_session_preferences
+		SET preferred_harness='codex',remembered_harness='codex',runtime_mode='embedded' WHERE identity_id=?`, bindingOwnerID)
+
+	target := func() core.RuntimeUsageTarget {
+		t.Helper()
+		got, err := store.ReadRuntimeUsageTarget(t.Context(), bindingOwnerID)
+		if err != nil || got == nil || got.Family == nil || !reflect.DeepEqual(got.Family.OtherSessions, []string{"other-session"}) {
+			t.Fatalf("Codex family target = %+v, %v", got, err)
+		}
+		return *got
+	}
+	observe := func(at uint64, expected core.RuntimeUsageTarget, family *core.UsageFamilyWrite) (bool, error) {
+		return store.CommitRuntimeUsage(t.Context(), core.RuntimeUsageObservation{
+			Expected: expected, ObservedAtMs: at, Family: family,
+		})
+	}
+	member := func(suffix string) core.UsageFamilyMember {
+		child := "00000000-0000-4000-8000-0000000000" + suffix
+		return core.UsageFamilyMember{
+			File:  "2026/10/19/rollout-2026-10-19T09-10-" + suffix + "-" + child + ".jsonl",
+			Child: child, Parent: "00000000-0000-4000-8000-0000000000ff",
+			Base: core.UsageCounts{Input: 1}, TouchedMs: 7000,
+			State: core.UsageCounterState{
+				Value: core.ConsumptionReading{
+					UsageTokens:  core.UsageTokens{InputTokens: 100, OutputTokens: 1},
+					DeltaByModel: []core.UsageModel{{ModelID: "gpt-5", UsageTokens: core.UsageTokens{InputTokens: 2, OutputTokens: 1}}},
+					RateLimits: &core.UsageRateLimits{Provider: "codex", ObservedAtMs: 7000, Windows: []core.UsageRateWindow{
+						{WindowMinutes: 300, UsedPercent: 12, ResetsAtMs: 360000, ObservedAtMs: new(uint64(7000))},
+					}},
+					Epoch: "33333333-3333-4333-8333-333333333333", Sequence: 2, ObservedAtMs: 7000, Complete: true,
+				},
+				Cursor: &core.UsageSourceCursor{Device: 1, Inode: 2, Offset: 900},
+			},
+		}
+	}
+	first, second := member("01"), member("02")
+	header := core.UsageFamilyHeader{Session: "fixture-session", Scan: new("2026-10-19T09-10-00"),
+		Edge: []string{first.File}, Closed: core.UsageCounts{Input: 5, Output: 1}}
+	write := &core.UsageFamilyWrite{Header: &header, Upserts: []core.UsageFamilyMember{second, first}}
+	initial := target()
+	if initial.Family.Stored != nil || initial.Family.Corrupt {
+		t.Fatal("missing family was not empty")
+	}
+	if ok, err := observe(7000, initial, write); err != nil || !ok {
+		t.Fatalf("family sample = %t, %v", ok, err)
+	}
+	var edge, closed, base, state string
+	if err := store.db.QueryRowContext(t.Context(), "SELECT edge,closed FROM consumption_family WHERE identity_id=?", bindingOwnerID).
+		Scan(&edge, &closed); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.QueryRowContext(t.Context(), "SELECT base,state FROM consumption_family_files WHERE identity_id=? AND file=?", bindingOwnerID, first.File).
+		Scan(&base, &state); err != nil {
+		t.Fatal(err)
+	}
+	if edge != `["`+first.File+`"]` || closed != `{"input":5,"output":1,"cached":0}` ||
+		base != `{"input":1,"output":0,"cached":0}` || state != nativeUsageFamilyCounter {
+		t.Fatalf("stored native bytes differ: %s %s %s\n%s\nwant counter:\n%s", edge, closed, base, state, nativeUsageFamilyCounter)
+	}
+	held := target()
+	family := held.Family.Stored
+	if family == nil || !reflect.DeepEqual(family.Header, header) || len(family.Members) != 2 ||
+		family.Members[0].File != first.File || family.Members[1].File != second.File {
+		t.Fatalf("ordered family = %+v", family)
+	}
+	cursor := func() (value uint64) {
+		t.Helper()
+		if err := store.db.QueryRowContext(t.Context(), "SELECT value FROM usage_cursor WHERE id=1").Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	before, sampled := cursor(), runtimeUsageRows(t, store)
+	for _, replay := range []*core.UsageFamilyWrite{nil, write} {
+		if ok, err := observe(7000, held, replay); err != nil || !ok || cursor() != before {
+			t.Fatalf("identical or nil family update changed the cursor: %t, %v", ok, err)
+		}
+	}
+	stale := held
+	stale.Fence = "stale"
+	if ok, err := observe(10000, stale, &core.UsageFamilyWrite{Reset: true}); err != nil || ok || cursor() != before {
+		t.Fatalf("stale fence admitted a reset: %t, %v", ok, err)
+	}
+	refusals := []core.UsageFamilyMember{first, first, first, first}
+	refusals[0].File = "../escape.jsonl"
+	refusals[1].Child = second.Child
+	refusals[2].Parent = "invalid"
+	refusals[3].Base.Input = 101
+	for _, bad := range refusals {
+		if ok, err := observe(10000, held, &core.UsageFamilyWrite{Upserts: []core.UsageFamilyMember{bad}}); ok || !errors.Is(err, errUsageFamily) {
+			t.Fatalf("malformed member was accepted: %t, %v", ok, err)
+		}
+	}
+	editResumeFixture(t, store, `CREATE TRIGGER refuse_family_member BEFORE INSERT ON consumption_family_files
+		WHEN NEW.file LIKE '%02.jsonl' BEGIN SELECT RAISE(ABORT,'fixture member failure'); END`)
+	if ok, err := observe(10000, held, &core.UsageFamilyWrite{
+		Reset: true, Header: &header, Upserts: []core.UsageFamilyMember{first, second},
+	}); ok || err == nil || !strings.Contains(err.Error(), "fixture member failure") {
+		t.Fatalf("failed member statement = %t, %v", ok, err)
+	}
+	if cursor() != before || runtimeUsageRows(t, store) != sampled || !reflect.DeepEqual(target(), held) {
+		t.Fatal("failed family write did not roll back the sample and family together")
+	}
+	editResumeFixture(t, store, "DROP TRIGGER refuse_family_member")
+
+	// A native state can lack a cursor. An exact member delete and update
+	// preserve the header and leave only the requested member.
+	first.State.Cursor = nil
+	if ok, err := observe(10000, held, &core.UsageFamilyWrite{
+		Deletes: []string{second.File}, Upserts: []core.UsageFamilyMember{first},
+	}); err != nil || !ok {
+		t.Fatalf("member update = %t, %v", ok, err)
+	}
+	one := target()
+	if one.Family.Stored == nil || len(one.Family.Stored.Members) != 1 ||
+		one.Family.Stored.Members[0].File != first.File || one.Family.Stored.Members[0].State.Cursor != nil ||
+		!reflect.DeepEqual(one.Family.Stored.Header, header) {
+		t.Fatalf("member update did not retain the exact header and row: %+v", one.Family)
+	}
+
+	if ok, err := observe(10000, one, &core.UsageFamilyWrite{Upserts: []core.UsageFamilyMember{second}}); err != nil || !ok {
+		t.Fatalf("restore second member = %t, %v", ok, err)
+	}
+	editResumeFixture(t, store, `UPDATE consumption_family_files SET state='{"value":1}' WHERE identity_id=? AND file=?`,
+		bindingOwnerID, second.File)
+	broken := target()
+	if !broken.Family.Corrupt || broken.Family.Stored != nil {
+		t.Fatalf("corrupt family returned a partial snapshot: %+v", broken.Family)
+	}
+	replacement := header
+	replacement.Scan = nil
+	replacement.Edge = nil
+	if ok, err := observe(11000, broken, &core.UsageFamilyWrite{
+		Reset: true, Header: &replacement, Upserts: []core.UsageFamilyMember{second},
+	}); err != nil || !ok {
+		t.Fatalf("corrupt family replacement = %t, %v", ok, err)
+	}
+	replaced := target().Family
+	if replaced.Corrupt || replaced.Stored == nil || len(replaced.Stored.Header.Edge) != 0 ||
+		len(replaced.Stored.Members) != 1 || replaced.Stored.Members[0].File != second.File {
+		t.Fatalf("replacement family = %+v", replaced)
+	}
+	editResumeFixture(t, store, "DELETE FROM consumption_sources WHERE identity_id=?", bindingOwnerID)
+	if absent := target().Family; absent.Stored != nil || absent.Corrupt {
+		t.Fatalf("source cascade left a family: %+v", absent)
+	}
+}
+
+// Native State::document and serde_json from the main-derived adapter, with
+// the consumption_history family-test counters and compact metadata.
+const nativeUsageFamilyCounter = `{"value":{"inputTokens":100,"outputTokens":1,"cachedInputTokens":0,"deltaByModel":[["gpt-5",2,1,0,null]],"rateLimits":{"provider":"codex","observedAtMs":7000,"windows":[{"windowMinutes":300,"usedPercent":12.0,"resetsAtMs":360000}]},"epoch":"33333333-3333-4333-8333-333333333333","sequence":2,"observedAtMs":7000,"complete":true,"gap":false},"cursor":{"dev":1,"ino":2,"offset":900}}`
 
 func TestRememberRuntimeUsageSourceDoesNotSample(t *testing.T) {
 	store := runtimeUsageFixture(t)

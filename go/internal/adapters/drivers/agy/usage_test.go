@@ -23,7 +23,7 @@ func TestAgyUsageExplicitModelOverridesHookFallback(t *testing.T) {
 		{`,"model":"invalid model"`, ""},
 	} {
 		message, ok := agyUsageMessage([]byte(fields+tc.field+"}"), "gemini-4-argon-high")
-		if !ok || message == nil || message.Counts != (usage.Counts{Input: 8, Output: 2}) ||
+		if !ok || message == nil || message.Counts != (core.UsageCounts{Input: 8, Output: 2}) ||
 			tc.want != "" && (message.Model == nil || *message.Model != tc.want) ||
 			tc.want == "" && message.Model != nil {
 			t.Fatalf("model %q: %+v", tc.field, message)
@@ -44,7 +44,7 @@ func TestAgyUsageBaselinesHistoryWithoutHookAttribution(t *testing.T) {
 	if err := os.WriteFile(path, []byte(first), 0600); err != nil {
 		t.Fatal(err)
 	}
-	read := func(previous *usage.State, at uint64) *usage.State {
+	read := func(previous *core.UsageCounterState, at uint64) *core.UsageCounterState {
 		t.Helper()
 		source, err := usage.ReadScopedSource(t.Context(), root, locator)
 		if err != nil || source == nil {

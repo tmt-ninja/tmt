@@ -22,7 +22,7 @@ func TestPiUsageAttributesAssistantAndUsageDeltas(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	read := func(previous *usage.State, at uint64) *usage.State {
+	read := func(previous *core.UsageCounterState, at uint64) *core.UsageCounterState {
 		t.Helper()
 		source, err := usage.ReadScopedSource(t.Context(), root, locator)
 		if err != nil || source == nil {

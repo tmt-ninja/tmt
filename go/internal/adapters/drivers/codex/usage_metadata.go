@@ -101,7 +101,7 @@ type usageAttribution struct {
 
 // readUsageAttribution follows only turn and settings metadata. A missing
 // new turn model invalidates attribution for its delta, not the totals.
-func readUsageAttribution(source *usage.Source, previous *usage.State, reset bool) *usageAttribution {
+func readUsageAttribution(source *usage.Source, previous *core.UsageCounterState, reset bool) *usageAttribution {
 	var out usageAttribution
 	var model *string
 	var turn string

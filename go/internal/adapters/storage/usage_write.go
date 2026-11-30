@@ -24,6 +24,10 @@ func (s *Storage) ReadRuntimeUsageTarget(ctx context.Context, id core.IdentityID
 	err := s.transact(ctx, true, func(r records) error {
 		var err error
 		target, err = readRuntimeUsageTarget(r, id)
+		if err != nil || target == nil || target.Driver != core.DriverCodex {
+			return err
+		}
+		target.Family, err = readUsageFamilySnapshot(r, id)
 		return err
 	})
 	return target, err
@@ -74,8 +78,16 @@ func (s *Storage) CommitRuntimeUsage(ctx context.Context, o core.RuntimeUsageObs
 		if err != nil || current == nil {
 			return err
 		}
+		if o.Family != nil && current.Driver != core.DriverCodex {
+			return errUsageFamily
+		}
 		if err := writeRuntimeUsageSample(r, current, o); err != nil {
 			return err
+		}
+		if o.Family != nil {
+			if err := applyUsageFamily(r, current.Binding.IdentityID, *o.Family); err != nil {
+				return err
+			}
 		}
 		committed = true
 		return ctx.Err()

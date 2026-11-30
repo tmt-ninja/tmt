@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,7 +22,7 @@ const TailLimit = 1024 * 1024
 
 type Source struct {
 	Locator string
-	Cursor  Cursor
+	Cursor  core.UsageSourceCursor
 	Tail    []byte
 	Raw     []byte
 }
@@ -58,7 +59,7 @@ func ReadSource(ctx context.Context, root *os.Root, name string) (*Source, error
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &Source{Locator: name, Cursor: Cursor{Device: info.Device, Inode: info.Inode, Offset: info.Size}, Tail: tail, Raw: raw}, nil
+	return &Source{Locator: name, Cursor: core.UsageSourceCursor{Device: info.Device, Inode: info.Inode, Offset: info.Size}, Tail: tail, Raw: raw}, nil
 }
 
 func ValidLocator(name string) bool {

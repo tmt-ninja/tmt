@@ -112,13 +112,13 @@ func usageTokens(info usageWireInfo) (core.UsageTokens, bool) {
 	return tokens, usage.ValidTotals(tokens) && *total.All == tokens.InputTokens+tokens.OutputTokens
 }
 
-func nextUsageCounter(source *usage.Source, previous *usage.State, legacy bool, now uint64) *usage.State {
+func nextUsageCounter(source *usage.Source, previous *core.UsageCounterState, legacy bool, now uint64) *core.UsageCounterState {
 	counts, complete, accepted := latestUsageTotals(source.Tail)
 	if accepted == nil {
 		return nil
 	}
 	var value core.ConsumptionReading
-	var carry *usage.Carry
+	var carry *core.UsageCounterCarry
 	reset := false
 	if previous != nil {
 		if now < previous.Value.ObservedAtMs {
@@ -174,5 +174,5 @@ func nextUsageCounter(source *usage.Source, previous *usage.State, legacy bool, 
 		}
 	}
 	cursor := source.Cursor
-	return &usage.State{Value: value, Cursor: &cursor, Family: carry}
+	return &core.UsageCounterState{Value: value, Cursor: &cursor, Family: carry}
 }

@@ -327,7 +327,7 @@ func piUsageMessage(line []byte) (*usage.Message, bool) {
 	if !ok || id == "" {
 		return nil, false
 	}
-	counts := usage.Counts{Input: total, Output: *output}
+	counts := core.UsageCounts{Input: total, Output: *output}
 	if cached != nil {
 		counts.Cached = *cached
 	}

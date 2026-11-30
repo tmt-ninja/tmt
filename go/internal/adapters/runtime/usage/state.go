@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -14,39 +15,6 @@ import (
 
 const MaxInteger = 1<<53 - 1
 const maxStateBytes = 4096
-
-type Cursor struct {
-	Device  uint64  `json:"dev"`
-	Inode   uint64  `json:"ino"`
-	Offset  uint64  `json:"offset"`
-	Last    string  `json:"last,omitempty"`
-	Request string  `json:"request,omitempty"`
-	Counts  *Counts `json:"counts,omitempty"`
-	Discard bool    `json:"discard,omitempty"`
-}
-
-type Counts struct {
-	Input  uint64 `json:"input"`
-	Output uint64 `json:"output"`
-	Cached uint64 `json:"cached"`
-}
-
-func (c Counts) Tokens() core.UsageTokens {
-	return core.UsageTokens{InputTokens: c.Input, OutputTokens: c.Output, CachedInputTokens: c.Cached}
-}
-
-type Carry struct {
-	Input      uint64 `json:"input"`
-	Output     uint64 `json:"output"`
-	Cached     uint64 `json:"cached"`
-	Incomplete bool   `json:"incomplete,omitempty"`
-}
-
-type State struct {
-	Value  core.ConsumptionReading `json:"value"`
-	Cursor *Cursor                 `json:"cursor,omitempty"`
-	Family *Carry                  `json:"family,omitempty"`
-}
 
 type ContextReading struct {
 	Tokens       uint64  `json:"tokens"`
@@ -75,24 +43,21 @@ func Document(state *core.ResumeDriverState) map[string]json.RawMessage {
 	return fields
 }
 
-func Previous(raw json.RawMessage) *State {
+func Previous(raw json.RawMessage) *core.UsageCounterState {
 	var stored struct {
 		Value  map[string]json.RawMessage `json:"value"`
-		Cursor *Cursor                    `json:"cursor"`
-		Family *Carry                     `json:"family"`
+		Cursor *core.UsageSourceCursor    `json:"cursor"`
+		Family *core.UsageCounterCarry    `json:"family"`
 	}
 	if json.Unmarshal(raw, &stored) != nil || stored.Cursor == nil {
 		return nil
 	}
-	cursor := stored.Cursor
-	if (cursor.Last != "") != (cursor.Counts != nil) || cursor.Last == "" && cursor.Request != "" ||
-		cursor.Last != "" && !validFingerprint(cursor.Last) || cursor.Request != "" && !validFingerprint(cursor.Request) ||
-		cursor.Counts != nil && !ValidTotals(cursor.Counts.Tokens()) {
+	if !stored.Cursor.Valid() {
 		return nil
 	}
 	// Native version 4 can store model rows as compact tuples. They are
 	// independent of the cumulative counter and are not used as cursor proof.
-	rows, ok := readUsageRows(stored.Value["deltaByModel"])
+	rows, ok := ReadCounterModels(stored.Value["deltaByModel"])
 	if !ok {
 		return nil
 	}
@@ -113,10 +78,11 @@ func Previous(raw json.RawMessage) *State {
 		}
 	}
 	reading.DeltaByModel = rows
-	return &State{Value: reading, Cursor: stored.Cursor, Family: stored.Family}
+	return &core.UsageCounterState{Value: reading, Cursor: stored.Cursor, Family: stored.Family}
 }
 
-func readUsageRows(raw json.RawMessage) ([]core.UsageModel, bool) {
+// ReadCounterModels decodes native compact model tuples or named rows.
+func ReadCounterModels(raw []byte) ([]core.UsageModel, bool) {
 	if raw == nil {
 		return nil, true
 	}
@@ -135,7 +101,7 @@ func readUsageRows(raw json.RawMessage) ([]core.UsageModel, bool) {
 				json.Unmarshal(tuple[4], &row.CacheWriteTokens) != nil {
 				return nil, false
 			}
-		} else if json.Unmarshal(data, &row) != nil {
+		} else if jsonv2.Unmarshal(data, &row, jsonv2.RejectUnknownMembers(true)) != nil {
 			return nil, false
 		}
 		if !ValidModel(row.ModelID) || !ValidTotals(row.UsageTokens) ||
@@ -155,7 +121,7 @@ func Epoch() string {
 	return text[:8] + "-" + text[8:12] + "-" + text[12:16] + "-" + text[16:20] + "-" + text[20:]
 }
 
-func Encode(fields map[string]json.RawMessage, context *ContextReading, reading *State) (*core.ResumeDriverState, *core.ConsumptionReading) {
+func Encode(fields map[string]json.RawMessage, context *ContextReading, reading *core.UsageCounterState) (*core.ResumeDriverState, *core.ConsumptionReading) {
 	if context == nil && reading == nil {
 		return nil, nil
 	}
@@ -206,7 +172,7 @@ func Encode(fields map[string]json.RawMessage, context *ContextReading, reading 
 	return nil, nil
 }
 
-func CounterDocument(reading *State) json.RawMessage {
+func CounterDocument(reading *core.UsageCounterState) json.RawMessage {
 	counter := reading.Value
 	rows := counter.DeltaByModel
 	counter.DeltaByModel = nil
@@ -214,11 +180,7 @@ func CounterDocument(reading *State) json.RawMessage {
 	var value map[string]json.RawMessage
 	_ = json.Unmarshal(encoded, &value)
 	if rows != nil {
-		tuples := make([][5]any, 0, len(rows))
-		for _, row := range rows {
-			tuples = append(tuples, [5]any{row.ModelID, row.InputTokens, row.OutputTokens, row.CachedInputTokens, row.CacheWriteTokens})
-		}
-		value["deltaByModel"], _ = json.Marshal(tuples)
+		value["deltaByModel"], _ = json.Marshal(CounterModelTuples(rows))
 	}
 	document := map[string]any{"value": value, "cursor": reading.Cursor}
 	if reading.Family != nil {
@@ -241,7 +203,11 @@ func ValidModel(model string) bool {
 		})
 }
 
-func validFingerprint(value string) bool {
-	decoded, err := hex.DecodeString(value)
-	return err == nil && len(decoded) == 32
+// CounterModelTuples is the native compact attribution representation.
+func CounterModelTuples(rows []core.UsageModel) [][5]any {
+	tuples := make([][5]any, 0, len(rows))
+	for _, row := range rows {
+		tuples = append(tuples, [5]any{row.ModelID, row.InputTokens, row.OutputTokens, row.CachedInputTokens, row.CacheWriteTokens})
+	}
+	return tuples
 }

@@ -144,7 +144,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     full-set walk also matches `TestInspectFootprintReadsAllNativeColabBackups`
     with more entries than the notes inspection budget.
 - [ ] GO1-11: Reply callbacks, provider capture and flow accounting.
-  - Handoff. Sample storage, queued usage, flow accounting and the bounded live worker are in. Finish launch-source handoff, then agree the transcript-family writer.
+  - Handoff. Sample storage, queued usage, flow accounting and the bounded live worker are in. Finish launch-source handoff and the Codex family collector.
   - `ports.RuntimeUsageStore` reads the exact admitted runtime and commits a
     normalized sample with its state, source, fine buckets and five-minute
     rollup atomically. Native `storage/consumption_history.rs::record_sample`
@@ -167,7 +167,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     The worker owns its two-second process and 4 KiB output bounds. The
     cadence adds no provider source reads; the existing worker applies the
     admitted source and consent gates. Family collection remains open.
-  - Provider transcript family collection and atomic family rows remain open.
+  - Native `storage/consumption_family.rs` maps Codex family reads and
+    writes to the existing runtime usage transaction. Live targets read the
+    family and other source sessions in one snapshot. Corrupt families
+    return no partial rows. Native replacement, header upsert, member
+    deletes and member upserts run in order after the sample writer.
+    `TestRuntimeUsageFamilyCommitsNativeRowsAndRollsBackWithSample` pins
+    the Rust counter bytes, ordered members, stale fences, replay cursors,
+    source cascade and atomic rollback. Provider family collection remains
+    open.
   - Prompt and final capture integration stays separate from the sample writer.
   - Queued `HookCaptureFollowUp` usage is covered by GO1-43.
   - Fine and rollup pruning follows native `consumption_history.rs::prune`

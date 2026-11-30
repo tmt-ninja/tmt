@@ -126,7 +126,7 @@ func (loc claudeUsageLocation) input(ctx context.Context, target core.RuntimeUsa
 			}
 			return context.WithCancel(ctx)
 		},
-		Adjust: func(state *usage.State) *usage.State {
+		Adjust: func(state *core.UsageCounterState) *core.UsageCounterState {
 			var next *core.UsageRateLimits
 			var observed bool
 			if ctx.Err() == nil {
@@ -233,10 +233,10 @@ func claudeUsageMessage(line []byte) (*usage.Message, bool) {
 	return &usage.Message{ID: id, Request: request, Counts: counts, CacheWrite: cache, Model: model}, true
 }
 
-func claudeUsageCounts(data json.RawMessage) (usage.Counts, *uint64, *uint64, bool) {
+func claudeUsageCounts(data json.RawMessage) (core.UsageCounts, *uint64, *uint64, bool) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(data, &fields) != nil || fields == nil {
-		return usage.Counts{}, nil, nil, false
+		return core.UsageCounts{}, nil, nil, false
 	}
 	read := func(key string) (*uint64, bool) {
 		var value *uint64
@@ -254,19 +254,19 @@ func claudeUsageCounts(data json.RawMessage) (usage.Counts, *uint64, *uint64, bo
 	write, validWrite := read("cache_creation_input_tokens")
 	output, _ := read("output_tokens")
 	if input == nil || !validInput || !validCached || !validWrite || *input > usage.MaxInteger {
-		return usage.Counts{}, nil, nil, false
+		return core.UsageCounts{}, nil, nil, false
 	}
-	counts := usage.Counts{Input: *input}
+	counts := core.UsageCounts{Input: *input}
 	if cached != nil {
 		if *cached > usage.MaxInteger-counts.Input {
-			return usage.Counts{}, nil, nil, false
+			return core.UsageCounts{}, nil, nil, false
 		}
 		counts.Cached = *cached
 		counts.Input += *cached
 	}
 	if write != nil {
 		if *write > usage.MaxInteger-counts.Input {
-			return usage.Counts{}, nil, nil, false
+			return core.UsageCounts{}, nil, nil, false
 		}
 		counts.Input += *write
 	}

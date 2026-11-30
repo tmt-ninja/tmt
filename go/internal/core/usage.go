@@ -1,5 +1,7 @@
 package core
 
+import "encoding/hex"
+
 // UsageChangesPage reports a complete bounded delta at one usage cursor.
 type UsageChangesPage struct {
 	Usage       uint64
@@ -49,6 +51,7 @@ type RuntimeUsageTarget struct {
 	State   *ResumeDriverState
 	Locator *string
 	Fence   string
+	Family  *UsageFamilySnapshot // present for a live Codex target
 }
 
 // RuntimeUsageObservation is an admitted sample. A nil Reading records a
@@ -59,6 +62,95 @@ type RuntimeUsageObservation struct {
 	Reading      *ConsumptionReading
 	Locator      *string
 	ObservedAtMs uint64
+	Family       *UsageFamilyWrite // nil leaves the family rows alone
+}
+
+// UsageFamilySnapshot is the retained family and the other Codex source
+// sessions observed together with a live target. A corrupt family is never partial.
+type UsageFamilySnapshot struct {
+	Stored        *UsageFamily
+	Corrupt       bool
+	OtherSessions []string
+}
+
+type UsageFamily struct {
+	Header  UsageFamilyHeader
+	Members []UsageFamilyMember
+}
+
+type UsageFamilyHeader struct {
+	Session string
+	Scan    *string
+	Edge    []string
+	Closed  UsageCounts
+	Warm    bool
+}
+
+type UsageFamilyMember struct {
+	File, Child, Parent string
+	Base                UsageCounts
+	State               UsageCounterState
+	TouchedMs           uint64
+}
+
+// UsageFamilyWrite applies a live Codex family update with its sample.
+type UsageFamilyWrite struct {
+	Reset   bool
+	Header  *UsageFamilyHeader
+	Deletes []string
+	Upserts []UsageFamilyMember
+}
+
+type UsageSourceCursor struct {
+	Device  uint64       `json:"dev"`
+	Inode   uint64       `json:"ino"`
+	Offset  uint64       `json:"offset"`
+	Last    string       `json:"last,omitempty"`
+	Request string       `json:"request,omitempty"`
+	Counts  *UsageCounts `json:"counts,omitempty"`
+	Discard bool         `json:"discard,omitempty"`
+}
+
+type UsageCounts struct {
+	Input  uint64 `json:"input"`
+	Output uint64 `json:"output"`
+	Cached uint64 `json:"cached"`
+}
+
+func (c UsageCounts) Tokens() UsageTokens {
+	return UsageTokens{InputTokens: c.Input, OutputTokens: c.Output, CachedInputTokens: c.Cached}
+}
+
+func (c UsageCounts) Valid() bool {
+	return c.Cached <= c.Input && ValidJSSafeInteger(c.Input) && c.Output <= MaxJSSafeInteger-c.Input
+}
+
+func (c UsageSourceCursor) Valid() bool {
+	if (c.Last == "") != (c.Counts == nil) || c.Last == "" && c.Request != "" {
+		return false
+	}
+	for _, value := range []string{c.Last, c.Request} {
+		if value != "" {
+			decoded, err := hex.DecodeString(value)
+			if err != nil || len(decoded) != 32 {
+				return false
+			}
+		}
+	}
+	return c.Counts == nil || c.Counts.Valid()
+}
+
+type UsageCounterCarry struct {
+	Input      uint64 `json:"input"`
+	Output     uint64 `json:"output"`
+	Cached     uint64 `json:"cached"`
+	Incomplete bool   `json:"incomplete,omitempty"`
+}
+
+type UsageCounterState struct {
+	Value  ConsumptionReading `json:"value"`
+	Cursor *UsageSourceCursor `json:"cursor,omitempty"`
+	Family *UsageCounterCarry `json:"family,omitempty"`
 }
 
 type ConsumptionLatest struct {

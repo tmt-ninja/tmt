@@ -111,14 +111,14 @@ func agyUsageInput(brain, locator string, target core.RuntimeUsageTarget, observ
 		},
 		Parse:   func(line []byte) (*usage.Message, bool) { return agyUsageMessage(line, fallback) },
 		Context: agyUsageContext,
-		Adjust: func(state *usage.State) *usage.State {
+		Adjust: func(state *core.UsageCounterState) *core.UsageCounterState {
 			adjustAgyReading(state, previous, observed)
 			return state
 		},
 	}
 }
 
-func adjustAgyReading(state, previous *usage.State, observed string) {
+func adjustAgyReading(state, previous *core.UsageCounterState, observed string) {
 	if state.Value.UsageTokens == (core.UsageTokens{}) && state.Value.Complete {
 		reason := "no-token-source"
 		state.Value.Complete, state.Value.IncompleteReason = false, &reason
@@ -287,15 +287,15 @@ func agyUsageMessage(line []byte, fallback string) (*usage.Message, bool) {
 	return &usage.Message{ID: usage.HashID(strconv.FormatUint(*step, 10)), Counts: counts, Model: model}, true
 }
 
-func agyInput(fields map[string]json.RawMessage) (usage.Counts, bool) {
+func agyInput(fields map[string]json.RawMessage) (core.UsageCounts, bool) {
 	input, cached := agyCount(fields["input_tokens"]), agyCount(fields["cache_read_tokens"])
 	if input == nil || *input > usage.MaxInteger || fields["cache_read_tokens"] != nil && cached == nil {
-		return usage.Counts{}, false
+		return core.UsageCounts{}, false
 	}
-	counts := usage.Counts{Input: *input}
+	counts := core.UsageCounts{Input: *input}
 	if cached != nil {
 		if *cached > usage.MaxInteger-counts.Input {
-			return usage.Counts{}, false
+			return core.UsageCounts{}, false
 		}
 		counts.Cached = *cached
 		counts.Input += *cached

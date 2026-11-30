@@ -21,6 +21,8 @@ type UsageStore interface {
 // RuntimeUsageStore fences provider collection without holding a transaction
 // during source or host reads.
 type RuntimeUsageStore interface {
+	// Live Codex targets also carry one snapshot of family progress and other
+	// bound source sessions. Family writes commit with the admitted sample.
 	ReadRuntimeUsageTarget(context.Context, core.IdentityID) (*core.RuntimeUsageTarget, error)
 	// RememberRuntimeUsageSource records an admitted locator without sampling.
 	// A nil locator preserves a locator already stored for the same source key.

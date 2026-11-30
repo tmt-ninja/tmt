@@ -18,7 +18,7 @@ import (
 // provider identifiers. The parser never returns record content.
 type Message struct {
 	ID, Request string
-	Counts      Counts
+	Counts      core.UsageCounts
 	CacheWrite  *uint64
 	Model       *string
 }
@@ -33,9 +33,9 @@ func HashID(id string) string {
 
 // Appended follows the native append-only consumption cursor. It never charges
 // historical records or reads past the fixed end of its admitted source.
-func Appended(ctx context.Context, source *Source, previous *State, now uint64,
+func Appended(ctx context.Context, source *Source, previous *core.UsageCounterState, now uint64,
 	parse func([]byte) (*Message, bool), tracksCacheWrite bool,
-) *State {
+) *core.UsageCounterState {
 	end := source.Cursor.Offset
 	if uint64(len(source.Raw)) > end || now == 0 || now > MaxInteger {
 		return nil
@@ -134,21 +134,21 @@ func Appended(ctx context.Context, source *Source, previous *State, now uint64,
 	return &next
 }
 
-func appendedBaseline(source *Source, now uint64, gap, boundary bool) *State {
+func appendedBaseline(source *Source, now uint64, gap, boundary bool) *core.UsageCounterState {
 	cursor := source.Cursor
 	cursor.Discard = !boundary
-	return &State{Cursor: &cursor, Value: core.ConsumptionReading{
+	return &core.UsageCounterState{Cursor: &cursor, Value: core.ConsumptionReading{
 		Epoch: Epoch(), Sequence: 1, ObservedAtMs: now, Complete: !gap, Gap: gap,
 	}}
 }
 
-func resetAppendedBaseline(source *Source, previous *State, now uint64, boundary bool) *State {
+func resetAppendedBaseline(source *Source, previous *core.UsageCounterState, now uint64, boundary bool) *core.UsageCounterState {
 	next := appendedBaseline(source, now, true, boundary)
 	next.Value.RateLimits = previous.Value.RateLimits
 	return next
 }
 
-func appendMessage(state *State, msg *Message) bool {
+func appendMessage(state *core.UsageCounterState, msg *Message) bool {
 	cursor := state.Cursor
 	if cursor.Last == msg.ID {
 		return cursor.Request == msg.Request && cursor.Counts != nil && *cursor.Counts == msg.Counts

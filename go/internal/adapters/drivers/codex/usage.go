@@ -116,7 +116,7 @@ func sampleCodexUsage(source *usage.Source, target core.RuntimeUsageTarget, obse
 	fields := usage.Document(target.State)
 	previous := usage.Previous(fields["consumption"])
 	contextUsage := latestUsageContext(source.Tail, observedAtMs)
-	var reading *usage.State
+	var reading *core.UsageCounterState
 	if contextUsage != nil || previous != nil {
 		reading = nextUsageCounter(source, previous, target.State != nil && previous == nil, observedAtMs)
 	}
