@@ -7,7 +7,7 @@ export type BrowserChatBubbleProps = {
   children: ReactNode;
   /** Host-owned block links or reference chips. */
   references?: ReactNode;
-  /** Host-owned delivery state, shown below the message. */
+  /** Host-owned pending or failed delivery state, omitted after delivery. */
   status?: ReactNode;
   /** Host-owned actions such as Ask again and Retry. */
   actions?: ReactNode;

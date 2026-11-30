@@ -2428,11 +2428,11 @@ a.tmt-block-mention:focus-visible {
   color: var(--tmt-ui-color-on-accent);
   background: var(--tmt-ui-color-accent-fill);
 }
-.tmt-chat-bubble[data-side='own'] a {
+.tmt-chat-bubble[data-side='own'] .tmt-chat-bubble-body a {
   color: var(--tmt-ui-color-on-accent);
   text-decoration: underline;
 }
-.tmt-chat-bubble[data-side='own'] :focus-visible {
+.tmt-chat-bubble[data-side='own'] .tmt-chat-bubble-body :focus-visible {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-on-accent);
   outline-offset: var(--tmt-ui-rule-width);
 }
@@ -2469,6 +2469,44 @@ a.tmt-block-mention:focus-visible {
   flex-wrap: wrap;
   gap: var(--tmt-ui-space-xs);
   margin-block-start: var(--tmt-ui-space-xs);
+}
+.tmt-chat-bubble-references > :is(a, button),
+.tmt-chat-composer-attachments .tmt-ui-chip {
+  box-sizing: border-box;
+  min-block-size: 26px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-sheet);
+  color: var(--tmt-ui-color-text);
+  font: 500 var(--tmt-ui-caption-size) / 1.4 var(--tmt-ui-font-body);
+}
+.tmt-chat-bubble-references > :is(a, button) {
+  display: inline-flex;
+  max-inline-size: 100%;
+  align-items: center;
+  padding-inline: var(--tmt-ui-space-s);
+  text-decoration: none;
+}
+.tmt-chat-bubble-references > :is(a, button):hover {
+  text-decoration: underline;
+}
+.tmt-chat-bubble-references > :is(a, button):focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  outline-offset: var(--tmt-ui-rule-width);
+}
+.tmt-chat-composer-attachments .tmt-ui-chip-label:has(> svg) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+}
+.tmt-chat-composer-attachments .tmt-ui-chip-label > svg {
+  inline-size: 1em;
+  block-size: 1em;
+  flex: none;
+  color: var(--tmt-ui-color-secondary);
+}
+.tmt-chat-composer-attachments .tmt-ui-chip .tmt-ui-icon-action-control {
+  border-inline-start-color: transparent;
 }
 .tmt-chat-typing {
   display: flex;
@@ -3457,15 +3495,6 @@ code {
 .docs-chat-example-transcript {
   display: grid;
   gap: var(--tmt-ui-space-s);
-}
-.docs-chat-example-reference {
-  display: inline-flex;
-  padding: 0 var(--tmt-ui-space-s);
-  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-pill);
-  color: var(--tmt-ui-color-text);
-  background: var(--tmt-ui-surface-sheet);
-  font-size: var(--tmt-ui-caption-size);
 }
 
 }

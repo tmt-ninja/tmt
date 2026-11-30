@@ -304,13 +304,15 @@ and tone, for example a blog-only accent set on the shared tokens.
 
 Import `BrowserChatBubble`, `BrowserChatTyping`, and `BrowserChatComposer` from
 `@tmt/browser-ui/chat`. Bubbles accept message children and an optional references slot
-for host-owned block links. Optional status and action slots sit below the message.
-Agent bubbles show a name and time. The typing indicator
+for host-owned block links and buttons, which use Chat's reference pill. Optional status
+and action slots sit below the message. Pass a status for pending or failed delivery
+and omit it after delivery. Agent bubbles show a name and time. The typing indicator
 announces its status politely and suppresses dot animation when reduced motion is requested.
 
 The composer takes a recipient hint, editor, optional attachments and tools, and a
-labeled Send action. It shares one focus frame with RichInput. The host owns the draft,
-attachments, keyboard submission, recipients, transport, and panel visibility. The
+labeled Send action. A BrowserChip in attachments gets Chat's pill shape and supports a
+file glyph in its content. The composer shares one focus frame with RichInput. The host owns
+the draft, attachments, keyboard submission, recipients, transport, and panel visibility. The
 Design tab includes live conversation, typing, and filled-composer examples.
 
 ### Compact page-list controls

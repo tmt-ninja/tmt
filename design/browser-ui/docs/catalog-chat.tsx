@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { AtSign, Paperclip } from 'lucide-react';
+import { AtSign, Image, Paperclip } from 'lucide-react';
 import { BrowserChatBubble, BrowserChatComposer, BrowserChatTyping } from '../src/chat/index.js';
 import { BrowserChip } from '../src/chips.js';
 import { emptyRichInputValue, RichInput, type RichInputValue } from '../src/rich-input/index.js';
@@ -44,7 +44,7 @@ function ChatExample({ mode }: { mode: 'conversation' | 'typing' | 'filled' }) {
   return (
     <section className="docs-chat-example" aria-label="Chat example">
       <div className="docs-chat-example-transcript">
-        <BrowserChatBubble side="own" status="Delivered">
+        <BrowserChatBubble side="own">
           <p id={outline}>
             {mode === 'typing' ? (
               'Keep the outline markers as short lines.'
@@ -67,11 +67,7 @@ function ChatExample({ mode }: { mode: 'conversation' | 'typing' | 'filled' }) {
             name={recipient}
             time="15:30"
             dateTime="15:30"
-            references={
-              <a className="docs-chat-example-reference" href={`#${outline}`}>
-                ↳ Outline
-              </a>
-            }
+            references={<a href={`#${outline}`}>↳ Outline</a>}
           >
             <p id={reply}>Updated the outline. The markers now use short, straight lines.</p>
             {mode === 'filled' && (
@@ -113,6 +109,12 @@ function ChatExample({ mode }: { mode: 'conversation' | 'typing' | 'filled' }) {
           attached && (
             <BrowserChip
               label="outline.png · 38 KB"
+              content={
+                <>
+                  <Image aria-hidden="true" />
+                  outline.png · 38 KB
+                </>
+              }
               removeLabel="Remove outline.png"
               onRemove={() => setAttached(false)}
             />

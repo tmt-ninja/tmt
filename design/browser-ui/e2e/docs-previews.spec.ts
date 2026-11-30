@@ -328,6 +328,7 @@ for (const [width, theme] of [
     const own = conversation.locator('.tmt-chat-bubble[data-side="own"]');
     const agent = conversation.locator('.tmt-chat-bubble[data-side="agent"]');
     await expect(agent.locator('time')).toHaveAttribute('datetime', '15:30');
+    await expect(conversation.locator('.tmt-chat-message-footer')).toHaveCount(0);
     const [ownBox, agentBox] = await Promise.all([own.boundingBox(), agent.boundingBox()]);
     expect(ownBox!.x).toBeGreaterThan(agentBox!.x);
     const link = own.getByRole('link', { name: 'outline markers' });
@@ -361,6 +362,22 @@ for (const [width, theme] of [
     await expect(dots.first()).toHaveCSS('animation-name', 'none');
     const filled = examples.last();
     await expect(filled.getByRole('button', { name: 'Remove outline.png' })).toBeVisible();
+
+    const reference = filled.getByRole('link', { name: '↳ Outline' });
+    const attachment = filled.locator('.tmt-chat-composer-attachments .tmt-ui-chip');
+    await expect(reference).toHaveCSS('text-decoration-line', 'none');
+    await expect(reference).toHaveCSS('font-weight', '500');
+    await expect(attachment.locator('.tmt-ui-chip-label svg')).toBeVisible();
+    expect((await reference.boundingBox())!.height).toBe((await attachment.boundingBox())!.height);
+    const [referenceRadius, attachmentRadius] = await Promise.all(
+      [reference, attachment].map((chip) =>
+        chip.evaluate((node) => getComputedStyle(node).borderRadius),
+      ),
+    );
+    expect(referenceRadius).toBe(attachmentRadius);
+    await reference.hover();
+    await expect(reference).toHaveCSS('text-decoration-line', 'underline');
+    await page.mouse.move(0, 0);
 
     const filledBubble = filled.locator('.tmt-chat-bubble[data-side="agent"]');
     await expect(filledBubble.locator('pre')).toBeVisible();
