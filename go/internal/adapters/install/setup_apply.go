@@ -48,8 +48,13 @@ func (e *SetupRecordUpdateError) Error() string {
 }
 func (e *SetupRecordUpdateError) Unwrap() error { return e.Err }
 
-// PlanCodexSetup reads only the native Codex hooks file and setup record.
-func PlanCodexSetup(root home.Root, removing bool, requested *bool) (SetupPlan, error) {
+// PlanFileSetup reads the selected provider's native hooks file and setup record.
+func PlanFileSetup(root home.Root, selected string, removing bool, requested *bool) (SetupPlan, error) {
+	switch selected {
+	case "codex", "agy":
+	default:
+		return SetupPlan{}, errors.New("This provider does not support file setup in this build.")
+	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return SetupPlan{}, err
@@ -70,7 +75,7 @@ func PlanCodexSetup(root home.Root, removing bool, requested *bool) (SetupPlan, 
 		return SetupPlan{}, err
 	}
 	providers, _ := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
-	index := slices.IndexFunc(providers, func(p guidanceProvider) bool { return p.agent == "codex" })
+	index := slices.IndexFunc(providers, func(p guidanceProvider) bool { return p.agent == selected })
 	provider := providers[index]
 	record, err := usage.ReadSetupRecord(root)
 	if err != nil {
@@ -122,9 +127,13 @@ func (p SetupPlan) Preview() SetupChange {
 func (p SetupPlan) Events() string {
 	_, events := setupHookEvents(p.file.provider.agent)
 	names := make([]string, 0, len(events)+1)
-	for _, event := range events {
+	lifecycleCount := len(setupLifecycle)
+	if p.file.provider.agent == "agy" {
+		lifecycleCount = 2 // Native NamedHooksJson: SessionStart and PreInvocation.
+	}
+	for i, event := range events {
 		name := event.name
-		if name == "Interrupt" {
+		if i >= lifecycleCount {
 			name += " (activity only)"
 		}
 		names = append(names, name)
@@ -138,6 +147,13 @@ func (p SetupPlan) Events() string {
 		names = append(names, stop)
 	}
 	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " hooks"
+}
+
+func (p SetupPlan) PreviewPath() string {
+	if p.file.provider.settings == p.file.target {
+		return p.file.target
+	}
+	return p.file.provider.settings + " -> " + p.file.target
 }
 
 func (p SetupPlan) BackupDirectory() string {

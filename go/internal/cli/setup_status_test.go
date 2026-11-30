@@ -258,6 +258,15 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 // Exercise the consented setup command and its native record on disposable
 // provider homes. Compare native setup/mod.rs and setup/record.rs publication.
 func TestCodexSetupWritesOnlyConsentedNativeSettings(t *testing.T) {
+	requireConsentedNativeSetup(t, "codex")
+}
+
+func TestAgySetupKeepsItsNativeSettingsLink(t *testing.T) {
+	requireConsentedNativeSetup(t, "agy")
+}
+
+func requireConsentedNativeSetup(t *testing.T, provider string) {
+	t.Helper()
 	type snapshot struct {
 		settings, record string
 	}
@@ -277,12 +286,22 @@ func TestCodexSetupWritesOnlyConsentedNativeSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 		settings := filepath.Join(env["CODEX_HOME"], "hooks.json")
+		if provider == "agy" {
+			settings = filepath.Join(env["HOME"], ".gemini", "config", "hooks.json")
+		}
 		record := filepath.Join(state, "setup-record.json")
 		if err := os.MkdirAll(filepath.Dir(settings), 0700); err != nil {
 			t.Fatal(err)
 		}
 		const original = "{\n  \"unrelated\": { \"keep\": [1, 2] }\n}\n"
-		if err := os.WriteFile(settings, []byte(original), 0600); err != nil {
+		target := settings
+		if provider == "agy" {
+			target = filepath.Join(world, "linked-setup-target.json")
+			if err := os.Symlink(target, settings); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(target, []byte(original), 0600); err != nil {
 			t.Fatal(err)
 		}
 		read := func(path string) string {
@@ -295,7 +314,7 @@ func TestCodexSetupWritesOnlyConsentedNativeSettings(t *testing.T) {
 		}
 		call := func(want int, flags ...string) []byte {
 			t.Helper()
-			args := append([]string{"setup", "codex", "--json"}, flags...)
+			args := append([]string{"setup", provider, "--json"}, flags...)
 			var stdout, stderr bytes.Buffer
 			status := 0
 			if native == "" {
@@ -353,7 +372,7 @@ func TestCodexSetupWritesOnlyConsentedNativeSettings(t *testing.T) {
 			if err := decoder.Decode(&change); err != nil {
 				t.Fatalf("setup result %s: %v", result, err)
 			}
-			if change.Provider != "codex" || change.Launcher != launcher || change.SettingsPath != settings ||
+			if change.Provider != provider || change.Launcher != launcher || change.SettingsPath != settings ||
 				change.Changed != step.changed || change.Removed != step.removed || change.Usage != step.usage ||
 				(change.Backup != nil) != step.changed || (change.Diagnostic == "") != step.usage {
 				t.Fatalf("setup flags %v report = %+v, want %+v", step.flags, change, step)
@@ -366,8 +385,13 @@ func TestCodexSetupWritesOnlyConsentedNativeSettings(t *testing.T) {
 			}
 			next := read(settings)
 			if step.changed == (next == current) || step.removed && next != original ||
-				!step.removed && !strings.Contains(next, ` __hook codex"`) {
+				!step.removed && !strings.Contains(next, ` __hook `+provider+`"`) {
 				t.Fatalf("setup settings %v = %q", step.flags, next)
+			}
+			if provider == "agy" {
+				if link, err := os.Readlink(settings); err != nil || link != target {
+					t.Fatalf("Agy settings link = %q, %v; want %q", link, err, target)
+				}
 			}
 			current = next
 			snapshots = append(snapshots, snapshot{
@@ -376,7 +400,10 @@ func TestCodexSetupWritesOnlyConsentedNativeSettings(t *testing.T) {
 			})
 		}
 
-		target := filepath.Join(world, "foreign-settings.json")
+		if provider == "agy" {
+			return snapshots
+		}
+		target = filepath.Join(world, "foreign-settings.json")
 		if err := os.WriteFile(target, []byte(original), 0600); err != nil {
 			t.Fatal(err)
 		}

@@ -58,9 +58,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `storage/requests/service_tests/remote_route.rs` maps to
   `TestRetainedRemoteRequestAndFinalUseTheRecordedOriginatorAndRoute` and
   `TestOrphanRemoteFinalIsAbsentAndDoesNotShadowAPrefix`. Outgoing X keeps
-  local recipient and receipt absent. Remote request and final writes and
-  forwarding remain open.
-  - Handoff. Retained reads are complete. Agree the exact Remote enqueue, final acceptance and forwarding contract before implementing the writer.
+  local recipient and receipt absent. CLI-15 now writes Remote requests
+  (`a23700d302`).
+  - Handoff. GO1-04 owns peer final acceptance and forwarding. Agree their
+    exact writer contracts before implementing them.
 - [x] GO1-05: Native Digest, flow, capture and decision retention with incremental page reclaim.
   - Native `request/service.rs::cleanup_records` and `storage/requests.rs::delete_retained`
     map to the existing request writer: flow buckets expire at 30 days plus
@@ -1905,11 +1906,14 @@ both runtimes after receiving sync was added.
 - [ ] Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.
-  **Handoff — setup and skills:** Explicit Codex setup and removal are wired,
-  including native consent, durable usage choice, the exact settings backup
-  and nonblocking setup-record publication. `TestCodexSetupWritesOnlyConsentedNativeSettings`
-  compares the settings and record bytes against native on fake homes and
-  checks denied consent, repeat, opt-out, re-enable, removal and refused symlink.
+  **Handoff — setup and skills:** Explicit Codex and Agy setup and removal
+  use native consent, durable usage choice, exact settings backups and
+  nonblocking setup-record publication. Paired fake-home fixtures compare
+  settings and record bytes across denied consent, repeat, opt-out,
+  re-enable and removal. `TestCodexSetupWritesOnlyConsentedNativeSettings`
+  pins refusal of a linked leaf. `TestAgySetupKeepsItsNativeSettingsLink`
+  pins the native exception for the exact owned target, keeping the link
+  intact across publication and removal.
   Ben approved the native setup settings paths on Nov 30, 2026 (lead relay
   about 21:2x JST). Next wire the remaining providers and guided setup, and
   retain the same fake-home verification boundary.

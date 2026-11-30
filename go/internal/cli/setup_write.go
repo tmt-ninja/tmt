@@ -16,16 +16,20 @@ import (
 const setupUsageNote = "Usage and recent responses: after each turn, TMT reads token counts and keeps this agent's answers on this computer (up to 1,000 per agent, 16 KiB each, for 7 days). Use --no-usage to stop collecting."
 const setupAnswersNote = "Chat answers: after each turn, TMT keeps this agent's answers on this computer (up to 1,000 per agent, 16 KiB each, for 7 days). No usage data is read or stored."
 
-// NOT PORTED (CLI-48): guided setup and explicit Claude, Agy and Pi writes.
+// NOT PORTED (CLI-48): guided setup and explicit Claude and Pi writes.
 func (app application) runSetup(root home.Root, inv invocation, stdout, stderr io.Writer) int {
-	if inv.has("status") || len(inv.operands) != 1 || inv.operands[0] != "codex" {
+	if inv.has("status") || len(inv.operands) != 1 {
+		return publish(stdout, stderr, runSetupStatus(root, inv), inv.json)
+	}
+	provider := inv.operands[0]
+	if provider != "codex" && provider != "agy" {
 		return publish(stdout, stderr, runSetupStatus(root, inv), inv.json)
 	}
 	fail := func(err error) int {
 		failure := bindingFailure("SETUP_ERROR", err.Error(), 1)
 		var record *install.SetupRecordUpdateError
 		if errors.As(err, &record) {
-			failure.Suggestion = "run " + flavor.Binary + " setup codex again"
+			failure.Suggestion = "run " + flavor.Binary + " setup " + provider + " again"
 		}
 		return publish(stdout, stderr, failure, inv.json)
 	}
@@ -47,7 +51,7 @@ func (app application) runSetup(root home.Root, inv invocation, stdout, stderr i
 		enabled := flag == "usage"
 		requested = &enabled
 	}
-	plan, err := install.PlanCodexSetup(root, inv.has("remove"), requested)
+	plan, err := install.PlanFileSetup(root, provider, inv.has("remove"), requested)
 	if err != nil {
 		return fail(err)
 	}
@@ -91,7 +95,7 @@ func writeSetupPreview(w io.Writer, plan install.SetupPlan) error {
 	}
 	if _, err := fmt.Fprintf(w, "%s %s %s in %s\nLauncher: %s\n"+
 		"Context: identity, role summary, existing notes path and unread X counts. No message bodies or permission changes. Provider hook trust review still applies.\n",
-		verb, change.Provider, plan.Events(), change.SettingsPath, change.Launcher); err != nil {
+		verb, change.Provider, plan.Events(), plan.PreviewPath(), change.Launcher); err != nil {
 		return err
 	}
 	if directory := plan.BackupDirectory(); directory != "" {
