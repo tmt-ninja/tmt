@@ -3,6 +3,7 @@
 package install
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
@@ -10,8 +11,11 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
@@ -174,50 +178,56 @@ func inspectExtensionReceipt(prefix, product string) (installedExtensionReceipt,
 }
 
 func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (installedExtensionReceipt, error) {
-	var receipt struct {
-		nativeInstallReceipt
-		RequiredCLI jsontext.Value `json:"requires_cli"`
-		Archive     *string        `json:"archive"`
-		Target      *string        `json:"target"`
-	}
 	var result installedExtensionReceipt
 	limit := extensionReceiptLimit
 	if product == "colab" {
 		limit += hostedReceiptEntries * (hostedReceiptPathLimit + 64 + 16)
 	}
-	if err := json.Unmarshal(readProviderFile(active, nativeReceiptName, limit), &receipt); err != nil ||
-		receipt.SchemaVersion != 1 || receipt.ReleaseID != id || receipt.Prefix != prefix ||
-		receipt.Archive == nil || receipt.Target == nil || !nativeInstallDigest(receipt.ArchiveSHA256) ||
-		!validExtensionSource(receipt.Source) {
-		return result, errExtensionReceipt
+	file, err := sys.OpenEntryNoFollow(active, nativeReceiptName, os.O_RDONLY, 0)
+	if err != nil {
+		return result, errors.New("Could not read a regular input file.")
 	}
-	version, ok := parseExtensionVersion(receipt.Version)
-	channel := strings.ToLower(string(receipt.Channel))
-	if !ok || !(channel == "stable" && len(version.pre) == 0 ||
-		channel == "alpha" && len(version.pre) > 0 && version.pre[0] == "alpha") {
-		return result, errExtensionReceipt
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return result, errors.New("Could not read a regular input file.")
 	}
-	var pinned *string
-	if string(receipt.PinnedVersion) != "null" {
-		var pin string
-		if json.Unmarshal(receipt.PinnedVersion, &pin) != nil || pin != receipt.Version {
-			return result, errExtensionReceipt
-		}
-		pinned = &pin
+	body, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	if err != nil {
+		return result, errors.New("Could not read a regular input file.")
 	}
-	var required string
-	if receipt.RequiredCLI != nil && (json.Unmarshal(receipt.RequiredCLI, &required) != nil || required == "") {
-		return result, errExtensionReceipt
+	if len(body) > limit {
+		return result, errors.New("File exceeds the input bound.")
 	}
-	tree, err := extensionInventory(receipt.FileSHA256, product, binary)
+	receipt, err := decodeExtensionReceipt(body, prefix, id)
 	if err != nil {
 		return result, err
 	}
-	if err := verifyExtensionInventory(active, "", tree, receipt.FileSHA256, binary); err != nil {
-		return result, extensionDamage(err, receipt.Source)
+	var hashes map[string]jsontext.Value
+	if receipt.fields["file_sha256"].Kind() != '{' || json.Unmarshal(receipt.fields["file_sha256"], &hashes) != nil {
+		return result, errors.New("Missing installed file digests.")
+	}
+	var required string
+	if raw, present := receipt.fields["requires_cli"]; present {
+		required = extensionReceiptText(raw)
+		if _, valid := parseExtensionMinimum(required); !valid || hashes[extensionUsesFile] == nil {
+			return result, errors.New("Invalid installed CLI requirement.")
+		}
+	}
+	tree, digests, err := extensionInventory(hashes, product, binary)
+	if err != nil {
+		return result, err
+	}
+	for _, key := range []string{"archive", "target"} {
+		if receipt.fields[key].Kind() != '"' {
+			return result, errInvalidExtensionReceipt
+		}
+	}
+	if err := verifyExtensionInventory(active, "", tree, digests, binary); err != nil {
+		return result, extensionDamage(err, receipt.fields["source"])
 	}
 	var declaration extensionDeclaration
-	if expected, present := receipt.FileSHA256[extensionUsesFile]; present {
+	if expected, present := digests[extensionUsesFile]; present {
 		body := readProviderFile(active, extensionUsesFile, extensionUsesLimit)
 		sum := sha256.Sum256(body)
 		if hex.EncodeToString(sum[:]) != expected {
@@ -229,9 +239,125 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 		}
 	}
 	if declaration.RequiresCLI != required {
-		return result, extensionDamage(errExtensionRequirementChanged, receipt.Source)
+		return result, extensionDamage(errExtensionRequirementChanged, receipt.fields["source"])
 	}
-	return installedExtensionReceipt{versionText: receipt.Version, channel: channel, pinned: pinned, version: version, declaration: declaration}, nil
+	receipt.installation.declaration = declaration
+	return receipt.installation, nil
+}
+
+var errInvalidExtensionReceipt = errors.New("Invalid native installation receipt.")
+var errInvalidExtensionReceiptJSON = errors.New("Invalid or excessive PR metadata JSON.")
+
+type extensionReceiptMetadata struct {
+	fields       map[string]jsontext.Value
+	installation installedExtensionReceipt
+}
+
+// decodeExtensionReceipt follows native_install/receipt.rs::parse_metadata_identity
+// through provenance. Later reads validate the file inventory and declaration.
+func decodeExtensionReceipt(body []byte, prefix, id string) (extensionReceiptMetadata, error) {
+	var receipt extensionReceiptMetadata
+	decoder := jsontext.NewDecoder(bytes.NewReader(body))
+	top := decoder.PeekKind()
+	for {
+		depth := decoder.StackDepth()
+		kind, count := decoder.StackIndex(depth)
+		token, err := decoder.ReadToken()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		switch token.Kind() {
+		case '}', ']':
+			depth--
+		}
+		if err != nil || depth > 12 ||
+			(kind == '{' && count%2 == 0 && token.Kind() == '"' && token.String() == "$serde_json::private::Number") {
+			return receipt, errInvalidExtensionReceiptJSON
+		}
+	}
+	if top != '{' {
+		if !jsontext.Value(body).IsValid() {
+			return receipt, errInvalidExtensionReceiptJSON
+		}
+		return receipt, errors.New("Native receipt ownership does not match its installation.")
+	}
+	if err := json.Unmarshal(body, &receipt.fields); err != nil {
+		return receipt, errInvalidExtensionReceiptJSON
+	}
+	fields := receipt.fields
+	if string(fields["schema_version"]) != "1" {
+		return receipt, errors.New("Native receipt ownership does not match its installation.")
+	}
+	for _, check := range []struct{ key, expected string }{{"release_id", id}, {"prefix", prefix}} {
+		if fields[check.key].Kind() != '"' {
+			return receipt, errInvalidExtensionReceipt
+		}
+		if extensionReceiptText(fields[check.key]) != check.expected {
+			return receipt, errors.New("Native receipt ownership does not match its installation.")
+		}
+	}
+	if fields["pinned_version"] == nil {
+		return receipt, errors.New("Native receipt digest or pin metadata is invalid.")
+	}
+	if fields["archive_sha256"].Kind() != '"' {
+		return receipt, errInvalidExtensionReceipt
+	}
+	if !nativeInstallDigest(extensionReceiptText(fields["archive_sha256"])) {
+		return receipt, errors.New("Native receipt digest or pin metadata is invalid.")
+	}
+	if fields["version"].Kind() != '"' {
+		return receipt, errInvalidExtensionReceipt
+	}
+	versionText := extensionReceiptText(fields["version"])
+	version, ok := parseExtensionVersion(versionText)
+	if !ok {
+		return receipt, errors.New("Invalid installed version.")
+	}
+	if fields["channel"].Kind() != '"' {
+		return receipt, errInvalidExtensionReceipt
+	}
+	channel := strings.ToLower(extensionReceiptText(fields["channel"]))
+	pr := false
+	if digits, ok := strings.CutPrefix(extensionReceiptText(fields["channel"]), "pr"); ok {
+		number, err := strconv.ParseUint(digits, 10, 31)
+		pr = err == nil && number > 0 && strconv.FormatUint(number, 10) == digits
+	}
+	if channel != "stable" && channel != "alpha" && !pr {
+		return receipt, errors.New("Invalid installed channel.")
+	}
+	var pinned *string
+	if fields["pinned_version"].Kind() != 'n' {
+		pin := extensionReceiptText(fields["pinned_version"])
+		if _, valid := parseExtensionVersion(pin); !valid {
+			return receipt, errors.New("Invalid installed pin.")
+		}
+		pinned = &pin
+	}
+	if (channel == "stable" && len(version.pre) != 0) ||
+		(channel == "alpha" && (len(version.pre) == 0 || version.pre[0] != "alpha")) ||
+		(pinned != nil && *pinned != versionText) {
+		return receipt, errors.New("Installed version, channel and pin disagree.")
+	}
+	if !validExtensionSource(fields["source"]) {
+		var source nativeInstallSource
+		if json.Unmarshal(fields["source"], &source) == nil && source.Kind == "github-actions" {
+			return receipt, errors.New("Invalid native PR provenance.")
+		}
+		return receipt, errors.New("Invalid native release provenance.")
+	}
+	if pr {
+		return receipt, errors.New("Native PR channel requires matching Actions provenance.")
+	}
+	receipt.installation = installedExtensionReceipt{versionText: versionText, channel: channel, pinned: pinned, version: version}
+	return receipt, nil
+}
+
+func extensionReceiptText(raw jsontext.Value) string {
+	var text string
+	if raw.Kind() == '"' {
+		_ = json.Unmarshal(raw, &text)
+	}
+	return text
 }
 
 func validExtensionSource(raw jsontext.Value) bool {
@@ -246,56 +372,74 @@ func validExtensionSource(raw jsontext.Value) bool {
 		source.ReleaseID != 0 && nativeInstallDigest(source.ManifestSHA256)
 }
 
-func extensionInventory(hashes map[string]string, product, binary string) (map[string]map[string]bool, error) {
-	required := map[string]bool{binary: true, "LICENSE": true, "NATIVE-INSTALL.md": true, "THIRD-PARTY-NOTICES.txt": true}
-	for path := range required {
-		if !nativeInstallDigest(hashes[path]) {
-			return nil, errExtensionReceipt
-		}
+func extensionInventory(hashes map[string]jsontext.Value, product, binary string) (map[string]map[string]bool, map[string]string, error) {
+	required := []string{binary, "LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt"}
+	var skillPaths, hostedPaths []string
+	optional := 0
+	if hashes[extensionUsesFile] != nil {
+		optional = 1
 	}
-	tree := map[string]map[string]bool{"": {nativeReceiptName: true}}
-	skillCounts := make(map[string]int)
-	hosted := 0
-	for path, digest := range hashes {
-		if !nativeInstallDigest(digest) {
-			return nil, errExtensionReceipt
-		}
+	for _, path := range slices.Sorted(maps.Keys(hashes)) {
 		switch {
-		case required[path] || path == extensionUsesFile:
 		case strings.HasPrefix(path, "skills/"):
-			name, file, ok := strings.Cut(strings.TrimPrefix(path, "skills/"), "/")
-			if !ok || !skills.ValidOwnedName(name) || !validOwnedFile(file) {
-				return nil, errExtensionReceipt
-			}
-			skillCounts[name]++
-		case product == "colab" && strings.HasPrefix(path, "dist-hosted/"):
-			if !validHostedReceiptPath(path) {
-				return nil, errExtensionReceipt
-			}
-			hosted++
-		default:
-			return nil, errExtensionReceipt
+			skillPaths = append(skillPaths, path)
+		case product == "colab" && strings.HasPrefix(path, "dist-hosted/") && path != "dist-hosted/":
+			hostedPaths = append(hostedPaths, path)
 		}
 	}
-	if len(skillCounts) > 16 {
-		return nil, errExtensionReceipt
-	}
-	for name, count := range skillCounts {
-		if count > 64 || hashes["skills/"+name+"/SKILL.md"] == "" {
-			return nil, errExtensionReceipt
+	for _, path := range hostedPaths {
+		if !validHostedReceiptPath(path) {
+			return nil, nil, errors.New("Unexpected hosted archive path.")
+		}
+		if extensionReceiptParentIsFile(hashes, path) {
+			return nil, nil, errors.New("Conflicting hosted archive paths.")
 		}
 	}
-	if hosted > 0 && (hashes["dist-hosted/index.html"] == "" || hashes["dist-hosted/THIRD-PARTY-NOTICES.txt"] == "") {
-		return nil, errExtensionReceipt
+	if len(hostedPaths) > 0 && (hashes["dist-hosted/index.html"] == nil || hashes["dist-hosted/THIRD-PARTY-NOTICES.txt"] == nil) {
+		return nil, nil, errors.New("Hosted archive entry or notices are missing.")
 	}
-	for path := range hashes {
+	if len(hashes) != len(required)+len(skillPaths)+len(hostedPaths)+optional {
+		return nil, nil, errors.New("Unexpected installed file digest inventory.")
+	}
+	skillsByName := make(map[string][]string)
+	for _, path := range skillPaths {
+		name, file, ok := strings.Cut(strings.TrimPrefix(path, "skills/"), "/")
+		if !ok || !skills.ValidOwnedName(name) || !validOwnedFile(file) {
+			return nil, nil, errors.New("Unexpected native archive path.")
+		}
+		skillsByName[name] = append(skillsByName[name], path)
+	}
+	if len(skillsByName) > 16 {
+		return nil, nil, errors.New("A release carries too many agent skills.")
+	}
+	for _, name := range slices.Sorted(maps.Keys(skillsByName)) {
+		if len(skillsByName[name]) > 64 || hashes["skills/"+name+"/SKILL.md"] == nil {
+			return nil, nil, errors.New("Each bundled agent skill needs a SKILL.md and at most 64 files.")
+		}
+		for _, path := range skillsByName[name] {
+			if extensionReceiptParentIsFile(hashes, path) {
+				return nil, nil, errors.New("A bundled skill path is both a file and a directory.")
+			}
+		}
+	}
+
+	tree := map[string]map[string]bool{"": {nativeReceiptName: true}}
+	digests := make(map[string]string, len(hashes))
+	paths := append(required, skillPaths...)
+	paths = append(paths, hostedPaths...)
+	if optional != 0 {
+		paths = append(paths, extensionUsesFile)
+	}
+	for _, path := range paths {
+		digest := extensionReceiptText(hashes[path])
+		if !nativeInstallDigest(digest) {
+			return nil, nil, errors.New("Invalid installed file digest.")
+		}
+		digests[path] = digest
 		for part := path; part != ""; {
 			parent, name := "", part
 			if index := strings.LastIndexByte(part, '/'); index >= 0 {
 				parent, name = part[:index], part[index+1:]
-			}
-			if _, conflict := hashes[parent]; conflict {
-				return nil, errExtensionReceipt
 			}
 			if tree[parent] == nil {
 				tree[parent] = make(map[string]bool)
@@ -304,7 +448,18 @@ func extensionInventory(hashes map[string]string, product, binary string) (map[s
 			part = parent
 		}
 	}
-	return tree, nil
+	return tree, digests, nil
+}
+
+func extensionReceiptParentIsFile(hashes map[string]jsontext.Value, path string) bool {
+	root := strings.IndexByte(path, '/')
+	for index := strings.LastIndexByte(path, '/'); index > root; index = strings.LastIndexByte(path, '/') {
+		path = path[:index]
+		if hashes[path] != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func validHostedReceiptPath(path string) bool {

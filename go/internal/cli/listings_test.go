@@ -626,6 +626,75 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 		t.Fatal("extension listing changed the damaged executable")
 	}
 	write(executable, script, 0700)
+	if err := os.Chmod(opsRelease, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		field  string
+		value  any
+		raw    string
+		detail string
+	}{
+		{name: "size bound", raw: strings.Repeat(" ", 1<<20), detail: "File exceeds the input bound."},
+		{name: "trailing document", raw: `{} {}`, detail: "Invalid or excessive PR metadata JSON."},
+		{name: "syntax", raw: `{"schema_version":`, detail: "Invalid or excessive PR metadata JSON."},
+		{name: "duplicate key", raw: `{"source":{"kind":"one","kind":"two"}}`, detail: "Invalid or excessive PR metadata JSON."},
+		{name: "reserved key", raw: `{"$serde_json::private::Number":"1"}`, detail: "Invalid or excessive PR metadata JSON."},
+		{name: "nesting bound", raw: strings.Repeat("[", 13) + "0" + strings.Repeat("]", 13), detail: "Invalid or excessive PR metadata JSON."},
+		{name: "non-object", raw: `[]`, detail: "Native receipt ownership does not match its installation."},
+		{name: "schema", field: "schema_version", value: 2, detail: "Native receipt ownership does not match its installation."},
+		{name: "owner", field: "release_id", value: "different", detail: "Native receipt ownership does not match its installation."},
+		{name: "owner field type", field: "prefix", value: 2, detail: "Invalid native installation receipt."},
+		{name: "archive digest", field: "archive_sha256", value: "bad", detail: "Native receipt digest or pin metadata is invalid."},
+		{name: "version", field: "version", value: "1.02.3", detail: "Invalid installed version."},
+		{name: "channel", field: "channel", value: "beta", detail: "Invalid installed channel."},
+		{name: "pin", field: "pinned_version", value: false, detail: "Invalid installed pin."},
+		{name: "state", field: "pinned_version", value: "1.2.3", detail: "Installed version, channel and pin disagree."},
+		{name: "provenance", field: "source", value: "unverified", detail: "Invalid native release provenance."},
+		{name: "PR provenance", field: "channel", value: "pr12", detail: "Native PR channel requires matching Actions provenance."},
+		{name: "missing digests", field: "file_sha256", value: nil, detail: "Missing installed file digests."},
+		{name: "CLI requirement", field: "requires_cli", value: "<1.2.3", detail: "Invalid installed CLI requirement."},
+		{name: "digest inventory", field: "file_sha256", value: map[string]string{}, detail: "Unexpected installed file digest inventory."},
+		{name: "individual digest", field: "file_sha256.LICENSE", value: false, detail: "Invalid installed file digest."},
+		{name: "bundled skill", field: "file_sha256.skills/tool/readme.md", value: strings.Repeat("0", 64), detail: "Each bundled agent skill needs a SKILL.md and at most 64 files."},
+		{name: "target field", field: "target", value: nil, detail: "Invalid native installation receipt."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(tc.raw)
+			if tc.field != "" {
+				var fields map[string]any
+				if err := json.Unmarshal(receipt, &fields); err != nil {
+					t.Fatal(err)
+				}
+				if key, ok := strings.CutPrefix(tc.field, "file_sha256."); ok {
+					fields["file_sha256"].(map[string]any)[key] = tc.value
+				} else {
+					fields[tc.field] = tc.value
+				}
+				var err error
+				body, err = json.Marshal(fields)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(receiptPath, body, 0600)
+			got := runGo(append(slices.Clone(args), "--json"))
+			var report extensionListReport
+			if err := json.Unmarshal(got, &report); err != nil {
+				t.Fatal(err)
+			}
+			row := report.Extensions[0]
+			if row.Status != "invalid" || row.Installed || row.Detail != tc.detail || strings.Contains(row.Hint, "--repair") {
+				t.Fatalf("malformed receipt = %+v, want invalid with %q", row, tc.detail)
+			}
+			compareNative(got, runGo(args))
+			if stored, err := os.ReadFile(receiptPath); err != nil || !bytes.Equal(stored, body) {
+				t.Fatalf("listing changed malformed receipt: %v", err)
+			}
+		})
+	}
+	write(receiptPath, receipt, 0600)
 	write(filepath.Join(foreign, "claude"), script, 0700)
 	if err := json.Unmarshal(runGo(append(slices.Clone(args), "--json")), &report); err != nil ||
 		!slices.ContainsFunc(report.Guidance.Actions, func(action extensionAction) bool {

@@ -1774,8 +1774,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   for product, tag, exact pointer/record read bounds and authentication.
   The listing fixture tests available, current and unknown guidance, and the
   ordinary listing does not contact the publisher. Check tests use injected
-  fixture publishers. Detailed malformed-receipt wording remains a parity
-  follow-up.
+  fixture publishers. The same paired fixture maps native
+  `receipt.rs::parse_metadata_identity` and `pr_json.rs::parse` for malformed
+  published receipts, including size, syntax, duplicate keys, nesting,
+  ownership, installed version/channel/pin, provenance, CLI requirement and
+  file inventory. Both outputs stay invalid with unchanged receipt bytes and
+  no repair authority. Detailed Actions provenance validation remains part of
+  the PR receipt work under CLI-48.
 - [ ] `CLI-41` Compose consented `extension install`, `upgrade`, `rm` and hook management.
   Handoff. Extension inventory and command execution are wired. Port consented install, refresh, removal and hooks through the owned extension adapter.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
