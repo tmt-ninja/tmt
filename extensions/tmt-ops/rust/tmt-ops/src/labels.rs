@@ -41,6 +41,7 @@ pub type Rows = BTreeMap<String, Vec<Label>>;
 pub struct Supplied {
     sources: Vec<(String, Snapshot)>,
     settled: Arc<digest::SettledReports>,
+    pub(crate) digest_checked: bool,
 }
 
 /// Labels and optional typed evidence from one acquisition, with one lifetime.
@@ -292,13 +293,16 @@ impl Reader {
         let (signals, wake) = mpsc::channel::<Signal>();
         let thread = std::thread::spawn(move || {
             let mut last: Vec<Option<(Snapshot, Instant)>> = vec![None; sources.len()];
-            let mut sent = Supplied::default();
+            let digest_configured = digest::configured(&sources);
+            let mut sent = Supplied {
+                digest_checked: !digest_configured,
+                ..Supplied::default()
+            };
             let mut wait = timing.every;
             let mut scope = ReadDemand {
                 window: initial_window,
                 digest_visible: false,
             };
-            let digest_configured = digest::configured(&sources);
             let mut settled = Arc::new(digest::SettledReports::default());
             let mut next_settled = [None; 3];
             loop {
@@ -345,6 +349,7 @@ impl Reader {
                         })
                         .collect(),
                     settled: Arc::clone(&settled),
+                    digest_checked: true,
                 };
                 if supplied != sent {
                     sent = supplied.clone();

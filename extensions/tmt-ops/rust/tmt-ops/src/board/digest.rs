@@ -15,6 +15,8 @@ use crate::{
     squad::Squad,
 };
 
+pub(in crate::board) mod held;
+
 /// A request to change one member's digest, before anyone has checked access.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {

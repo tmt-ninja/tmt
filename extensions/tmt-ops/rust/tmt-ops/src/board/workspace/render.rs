@@ -455,7 +455,6 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
         },
         &slots,
         look,
-        app.cron_glyphs,
         columns::AgentsHeading {
             tok: app.tok_heading(),
             activity: app.activity_window(),
@@ -632,25 +631,6 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
                 });
                 continue;
             }
-            let scope = match &row.target {
-                OpsTarget::Squad(room) => Some(
-                    crate::board::overview::cron_counts::CronCountScope::Room(room),
-                ),
-                OpsTarget::Member {
-                    room_id,
-                    identity_id,
-                } => Some(crate::board::overview::cron_counts::CronCountScope::Owner {
-                    id: identity_id,
-                    room: room_id.as_deref(),
-                }),
-                OpsTarget::Pool
-                | OpsTarget::DigestAll
-                | OpsTarget::Hidden
-                | OpsTarget::Terminal { .. }
-                | OpsTarget::LocalTerminals
-                | OpsTarget::SavedTerminal(_) => None,
-            };
-            let timers = scope.and_then(|scope| app.cron.counts.count(scope));
             // A plain program is not an agent: it has no tokens (#5769).
             let plain = match &row.target {
                 OpsTarget::Member { identity_id, .. } => app
@@ -1048,7 +1028,6 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
                         }
                         _ => String::new(),
                     },
-                    timers: timers.map(|count| count.total),
                     selected,
                     unread: app.unread_target(&row.target).total > 0,
                     in_conversation,
@@ -1199,28 +1178,15 @@ fn tree(frame: &mut Frame, app: &App, area: Rect, now: std::time::Instant, now_m
             app.selection_ink_regions
                 .borrow_mut()
                 .extend(painted.state.into_iter().chain(painted.task));
-            if let Some(area) = painted.timers {
-                let (room, owner) = match &row.target {
-                    OpsTarget::Squad(room) => (Some(room.clone()), None),
-                    OpsTarget::Member {
-                        room_id,
-                        identity_id,
-                    } => (room_id.clone(), Some(identity_id.clone())),
-                    OpsTarget::Pool
-                    | OpsTarget::DigestAll
-                    | OpsTarget::Hidden
-                    | OpsTarget::Terminal { .. }
-                    | OpsTarget::LocalTerminals
-                    | OpsTarget::SavedTerminal(_) => (None, None),
-                };
-                app.cron_scope_hits
-                    .borrow_mut()
-                    .push(crate::board::app::TimerHit {
-                        area,
-                        target: row.target.clone(),
-                        room,
-                        owner,
-                    });
+            if !plain && let Some((_, slot)) = slots.iter().find(|(field, _)| *field == Field::Held)
+            {
+                crate::board::digest::held::paint_cell(
+                    frame.buffer_mut(),
+                    app,
+                    Rect { y, ..*slot }.intersection(stripe),
+                    row,
+                    now_ms,
+                );
             }
             app.hits.borrow_mut().push(Hit {
                 x: stripe.x,

@@ -175,6 +175,11 @@ workspace's tree, conversation or pending-continuation geometry.
   `tmt` with the extension's own arguments, the chosen text as one argument, never
   through a shell, and shows the extension's refusal as is. The chip updates at once
   after a change.
+- In Agents, hover a HELD count for the oldest hold and the next scheduled batch.
+  Click the count or press `h` on the selected agent to read the held messages.
+  Press `s` for the selected message, `S` to offer a normal Digest batch now,
+  or Enter to open Talk. Digest and the recipient's current receiving policy
+  still govern the batch. Esc or an outside click closes the popover.
 - A row has the optional `colors` key only when a cell has a color:
   `{field: theme token}`. `colors.state` holds the resolved state token; other
   keys come from the user's column thresholds or a field provider's suggestion.

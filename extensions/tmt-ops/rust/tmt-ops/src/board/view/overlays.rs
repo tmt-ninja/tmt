@@ -88,6 +88,9 @@ pub(super) fn render(frame: &mut Frame, app: &App, body: Rect, look: crate::look
     if let Some(unread) = &app.unread_overlay {
         unread.render(frame, app, body);
     }
+    if app.overlay() == Some(Overlay::Held) {
+        crate::board::digest::held::render(frame, app, body);
+    }
     if let Some(menu) = &app.menu {
         let anchor = menu.anchor;
         let body = if let Some(anchor) = anchor {

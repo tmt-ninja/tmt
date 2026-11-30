@@ -11,6 +11,7 @@ pub(in crate::board) mod why;
 pub(in crate::board) mod write;
 pub(in crate::board) use input::Control;
 pub(in crate::board) use load::{Observation, Read};
+pub(in crate::board) use model::Overview;
 use model::{Query, Snapshot};
 use std::sync::Arc;
 

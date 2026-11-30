@@ -99,14 +99,17 @@ fn removed_count_cells_cannot_retain_their_old_timer_authority() {
         vec![],
         tmt_ops::cron::ClockStatus::NoClock,
     )));
-    paint(&mut app, 160, 36);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 36)).unwrap();
+    terminal
+        .draw(|frame| crate::board::conversation::render(frame, &app, frame.area()))
+        .unwrap();
     let old = app
         .cron_scope_hits
         .borrow()
         .first()
         .cloned()
         .expect("positive control: an actual count hit");
-    // Digest does not paint the tree's count cell.
+    // Activity does not paint the Talk header's timer control.
     app.shell.tab = OpsTab::Activity;
 
     paint(&mut app, 100, 36);

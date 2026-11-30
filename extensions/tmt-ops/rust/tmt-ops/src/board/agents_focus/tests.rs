@@ -274,7 +274,7 @@ fn authored_reader_and_member_keys_win_over_selected_action_defaults() {
 }
 
 #[test]
-fn timer_cells_count_owned_paused_jobs_and_keep_zero_separate_from_unavailable() {
+fn talk_timer_header_counts_owned_paused_jobs_and_distinguishes_zero_from_unavailable() {
     use crate::board::cronboard::{test_cron, test_views};
     use tmt_ops::cron::{ClockStatus, Pause};
     let mut app = observed("Observed response.");
@@ -290,9 +290,16 @@ fn timer_cells_count_owned_paused_jobs_and_keep_zero_separate_from_unavailable()
     let mut other_room = test_views(1, "elsewhere", "66666666-6666-4666-8666-666666666666");
     other_room[0].job.owner_id = Some(MEMBER.into());
     jobs.extend(other_room);
-    let unavailable = draw(&mut app, 148, 51);
+    let talk = |app: &App| {
+        let mut terminal = Terminal::new(TestBackend::new(148, 51)).unwrap();
+        terminal
+            .draw(|frame| crate::board::conversation::render(frame, app, frame.area()))
+            .unwrap();
+        screen(terminal.backend().buffer())
+    };
+    assert!(talk(&app).contains("◷ unknown"));
     app.cron.replace(Ok(test_cron(jobs, ClockStatus::NoClock)));
-    let known = draw(&mut app, 148, 51);
+    let known = talk(&app);
     let cell = app
         .cron_scope_hits
         .borrow()
@@ -300,22 +307,17 @@ fn timer_cells_count_owned_paused_jobs_and_keep_zero_separate_from_unavailable()
         .find(|hit| hit.target == selected)
         .expect("painted member timer cell")
         .area;
-    let text = |buffer: &Buffer| {
-        (cell.x..cell.right())
-            .map(|x| buffer[(x, cell.y)].symbol())
-            .collect::<String>()
-            .trim()
-            .to_owned()
-    };
-    assert_eq!(text(&unavailable), "—");
-    assert_eq!(
-        text(&known),
-        "2",
+    assert!(
+        known
+            .lines()
+            .nth(usize::from(cell.y))
+            .unwrap()
+            .contains("◷ 1/2"),
         "owned total includes paused, excludes other owner/room"
     );
     app.cron
         .replace(Ok(test_cron(vec![], ClockStatus::NoClock)));
-    assert_eq!(text(&draw(&mut app, 148, 51)), "0");
+    assert!(talk(&app).contains("◷ 0/0"));
 }
 
 #[test]

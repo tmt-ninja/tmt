@@ -65,7 +65,6 @@ pub(in crate::board) struct Row<'a> {
     pub tokens: String,
     pub tokens_bold: bool,
     pub session: String,
-    pub timers: Option<u32>,
     pub selected: bool,
     pub unread: bool,
     /// Focus is in this agent's conversation: the row takes the conversation tint and a bold name.
@@ -80,7 +79,6 @@ pub(in crate::board) struct Painted {
     pub label: Option<Rect>,
     pub state: Option<Rect>,
     pub task: Option<Rect>,
-    pub timers: Option<Rect>,
     /// The TOK figure, whichever unit it shows: a click switches the unit.
     pub tokens: Option<Rect>,
 }
@@ -376,18 +374,7 @@ pub(in crate::board) fn paint(
                     }),
                 )
             }
-            AgentsField::Cron => {
-                if row.timers.is_some() {
-                    painted.timers = Some(cell);
-                }
-                Line::styled(
-                    fit(
-                        &row.timers.map_or_else(|| "—".into(), |n| n.to_string()),
-                        Align::Center,
-                    ),
-                    look.role(Role::Muted),
-                )
-            }
+            AgentsField::Held => continue,
         };
         line.style = style(look, row, line.style, false);
         for (index, span) in line.spans.iter_mut().enumerate() {
@@ -515,7 +502,6 @@ mod tests {
                     tokens_bold: false,
                     session: String::new(),
 
-                    timers: None,
                     selected,
                     unread,
                     in_conversation: false,
@@ -616,7 +602,6 @@ mod tests {
                 tokens_bold: false,
                 session: String::new(),
 
-                timers: None,
                 selected: false,
                 unread: false,
                 in_conversation: false,
@@ -655,7 +640,6 @@ mod tests {
             tokens: String::new(),
             tokens_bold: false,
             session: String::new(),
-            timers: None,
             selected: false,
             unread: false,
             in_conversation: false,
@@ -725,7 +709,7 @@ mod tests {
             (AgentsField::Agent, Rect::new(0, 0, 25, 1)),
             (AgentsField::State, Rect::new(26, 0, 16, 1)),
             (AgentsField::Tokens, Rect::new(43, 0, 7, 1)),
-            (AgentsField::Cron, Rect::new(53, 0, 3, 1)),
+            (AgentsField::Held, Rect::new(53, 0, 5, 1)),
         ];
         let mut buffer = Buffer::empty(area);
         let painted = paint(
@@ -752,7 +736,6 @@ mod tests {
                 tokens_bold: false,
                 session: String::new(),
 
-                timers: Some(0),
                 selected: true,
                 unread: false,
                 in_conversation: false,
@@ -824,7 +807,6 @@ mod tests {
                         tokens_bold: false,
                         session: String::new(),
 
-                        timers: None,
                         selected,
                         unread: false,
                         in_conversation,

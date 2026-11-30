@@ -230,7 +230,7 @@ state only, no squad data or durable preference policy.
   derive from the acquired UUID roster instead of this document projection.
 - `workspace::render::tree` projects viewport UUID targets through `tree_row`.
   `workspace::columns` owns fixed tracks and whole optional-column removal;
-  The saved TOK range is visible with STATE, owned-timer count and a local lead marker when
+  The saved TOK range is visible with STATE, the HELD count and a local lead marker when
   they fit; `Marks::tokens` paints the TOK heading as three controls with their own strip hits in
   the tree and flat headers: the window word (`Choice::TokRange`), the unit word
   (`Choice::TokUnit`, the same switch as the row figures' `Choice::TokMoney`) and, in the flat
@@ -241,8 +241,11 @@ state only, no squad data or durable preference policy.
   `App::header_hover` follows the pointer over any of them. Connectors follow filtered siblings. Selection fills the whole row
   at normal weight, including when the conversation has focus; attention belongs
   to state glyphs. `agents_focus` owns selected member/squad projection through
-  shared identity/stat/usage/timer/exchange/input components. Digest choices and
-  timer counts publish only complete clipped current-frame hits. Unknown readings,
+  shared identity/stat/usage/timer/exchange/input components. HELD uses the same Digest
+  status observation as Activity. The selected recipient's unclaimed checklist and live
+  receiving provenance are read on the action lane. Single send reuses Core's send-now
+  path. Send all marks the batch due and offers one ordinary Digest flush. Digest choices,
+  HELD cells and Talk timer counts publish only complete clipped current-frame hits. Unknown readings,
   membership and timer totals remain distinct from observed zero. The
   [workspace surface](board-home.md#shell-geometry-and-input) owns its layout.
 

@@ -1673,6 +1673,20 @@ fn kept_replies_frames(styles: &mut Styles) -> Vec<Value> {
     frames
 }
 
+fn held_frames(styles: &mut Styles) -> Vec<Value> {
+    use crate::board::digest::held::tests::{SCENES, scene};
+    let mut frames = Vec::new();
+    for (look_name, look) in looks() {
+        for &state in SCENES {
+            for width in [160, 88] {
+                let app = scene(state, look, NOW, width);
+                frames.push(capture_frame(&app, state, look_name, width, 36, styles));
+            }
+        }
+    }
+    frames
+}
+
 fn agents_work_frames(styles: &mut Styles) -> Vec<Value> {
     let mut frames = Vec::new();
     for (look_name, look) in looks() {
@@ -2067,6 +2081,7 @@ macro_rules! oracle_groups {
         $group!(7, 12, agents_work_frames($styles));
         $group!(7, 12, opening_frames($styles));
         $group!(8, 52, kept_replies_frames($styles));
+        $group!(8, 64, held_frames($styles));
     };
 }
 
