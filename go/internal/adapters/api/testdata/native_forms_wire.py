@@ -1,6 +1,7 @@
 """Pair forms and the unchanged Ops board using private roots and fake terminal input."""
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -187,9 +188,11 @@ def board(world, scoped):
     pane = world.start("-x", "140", "-y", "40", "-s", "board", "/bin/sh", "-c", command)
     screen = lambda: world.mux("capture-pane", "-p", "-t", pane).stdout
     until(screen, lambda text: "0 todo" in text and ("worker" in text or not scoped))
-    world.mux("send-keys", "-t", pane, "2")
+    tabs = dict((label, key) for key, label in
+                re.findall(r"\b([1-9])\s+(Digest|Orchestration)\b", screen()))
+    world.mux("send-keys", "-t", pane, tabs["Digest"])
     until(screen, lambda text: "Exchanges" in text and "AGENT" in text)
-    world.mux("send-keys", "-t", pane, "3")
+    world.mux("send-keys", "-t", pane, tabs["Orchestration"])
     until(screen, lambda text: "Who may message whom" in text and "Recorded decisions" in text)
     world.mux("send-keys", "-t", pane, "q")
     until(screen, lambda text: "EXIT=0" in text)

@@ -200,6 +200,11 @@ func verifyNativeInstallInventory(directory *os.File, receipt nativeInstallRecei
 }
 
 func verifyNativeInstalledFile(directory *os.File, name, expected string) error {
+	executable := name == flavor.Binary || name == "tmt-driver-herdr"
+	return verifyNativeFileDigest(directory, name, expected, nativeInstalledFileLimit, executable, name == flavor.Binary)
+}
+
+func verifyNativeFileDigest(directory *os.File, name, expected string, limit int64, executable, checkGoBinary bool) error {
 	file, err := sys.OpenEntryNoFollow(directory, name, os.O_RDONLY, 0)
 	if err != nil {
 		return err
@@ -209,21 +214,20 @@ func verifyNativeInstalledFile(directory *os.File, name, expected string) error 
 	if err != nil {
 		return err
 	}
-	executable := name == flavor.Binary || name == "tmt-driver-herdr"
 	mode := info.Mode()
 	if !mode.IsRegular() || mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 ||
-		(executable && mode.Perm()&0111 == 0) || info.Size() > nativeInstalledFileLimit {
+		(executable && mode.Perm()&0111 == 0) || info.Size() > limit {
 		return errors.New("Installed release file metadata has changed.")
 	}
 	digest := sha256.New()
-	count, err := io.Copy(digest, io.LimitReader(file, nativeInstalledFileLimit+1))
+	count, err := io.Copy(digest, io.LimitReader(file, limit+1))
 	if err != nil {
 		return err
 	}
-	if count > nativeInstalledFileLimit || hex.EncodeToString(digest.Sum(nil)) != expected {
+	if count > limit || hex.EncodeToString(digest.Sum(nil)) != expected {
 		return errors.New("Installed release file has changed; refusing replacement.")
 	}
-	if name == flavor.Binary {
+	if checkGoBinary {
 		return release.CheckNativeGoExecutable(file)
 	}
 	return nil

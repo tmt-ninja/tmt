@@ -924,12 +924,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   fallback, and preserve the no-follow 1 MiB transcript tail and 16 KiB
   final cap. Activity-only and interrupted events must not read an answer.
 
-- [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go.
-  Handoff: the paired capability registry contains 76 native operations and
-  75 Go operations. The only missing name is `extensions.uses`, the read-only
-  optional-use check over installed receipts in native `api/extensions.rs`.
-  Port that check against the existing installation owner and rerun the paired
-  registry and private board before closing GO2-20.
+- [x] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go.
+  Both runtimes advertise the same 76 operation names. The final operation,
+  `extensions.uses`, maps native `api/extensions.rs` and
+  `native_install/{uses,receipt}.rs` to the read-only installation adapter.
+  Run `go/internal/adapters/api/testdata/native_extension_uses_wire.py` with
+  the main-derived Rust and nativecompat Go binaries. It compares strict
+  input faults, undeclared uses, missing links, prerelease version ordering,
+  available and damaged installations, and verifies unchanged private roots.
+  Rerun `native_forms_wire.py` with those binaries and the same main-derived
+  `tmt-ops` binary for the scoped and unscoped board. Both rendered Digest
+  and Orchestration and exited 0, and all 13 form outcomes matched.
   At `7cd27fdb69`, the same main-derived `tmt-ops` binary ran through public
   `tmt ops ui` dispatch against both Core binaries. Each run had a private
   HOME, TMT_HOME, XDG config/cache and exact private tmux socket. The fixture
