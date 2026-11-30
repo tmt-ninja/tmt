@@ -311,7 +311,22 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	if selected.id != "" && existing.identity == nil {
 		return bindingEntry{}, identityMissing(string(selected.id))
 	}
-	server := core.ServerEvidence{Host: "pty", ID: talkUUID(), Socket: evidence.Socket,
+	// Native host/pty.rs resolve takes the server ID from the shared
+	// host_servers registry for this supervisor incarnation, so native and Go
+	// readers match the same binding.
+	recorder, ok := b.store.(externalServerRecorder)
+	if !ok {
+		return bindingEntry{}, bindingUnverified()
+	}
+	serverID, err := recorder.HostServerID(ctx, storage.HostServerIncarnation{Host: "pty", SocketPath: evidence.Socket,
+		ServerPID: evidence.Supervisor.PID, ServerStartTime: evidence.Supervisor.StartIdentity}, b.now())
+	if err != nil {
+		return bindingEntry{}, bindingRejected(err)
+	}
+	if !core.ValidUUID(serverID) {
+		return bindingEntry{}, bindingUnverified()
+	}
+	server := core.ServerEvidence{Host: "pty", ID: serverID, Socket: evidence.Socket,
 		PID: evidence.Supervisor.PID, StartTime: evidence.Supervisor.StartIdentity}
 	var expected *core.BindingID
 	if evidence.Relaunching {
