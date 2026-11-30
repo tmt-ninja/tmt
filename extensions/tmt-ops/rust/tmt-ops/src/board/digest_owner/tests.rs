@@ -102,3 +102,47 @@ fn delete_dismisses_and_o_lists_agents_to_choose() {
             if matches!(task.step, Step::Owner { expected_revision: 3, owner: Some(_) })
     )));
 }
+
+/// The keyboard walk at each Activity layout width: Tab reaches the owner view, ↑↓ moves a
+/// drawn card selection, stops at both ends and never leaves the view.
+#[test]
+fn keyboard_walk_keeps_the_selected_card_drawn_and_stops_at_the_ends() {
+    for width in [240, 160, 100] {
+        let mut app = owner_case("owner-many", crate::look::Look::default());
+        screen(&app, width);
+        let sections = app.orchestration.sections();
+        assert_eq!(sections.last(), Some(&Section::Owner), "{width}");
+        for _ in 0..sections.len() {
+            key(&mut app, KeyCode::Tab);
+            screen(&app, width);
+        }
+        assert_eq!(
+            app.orchestration.focus(),
+            Section::Owner,
+            "Tab comes back at {width}"
+        );
+        let drawn =
+            |app: &App| {
+                let card = app.orchestration.owner_card;
+                app.orchestration.hits.borrow().iter().any(
+                    |(_, control)| matches!(control, Control::OwnerApply(index) if *index == card),
+                )
+            };
+        for (code, end) in [(KeyCode::Down, 4), (KeyCode::Up, 0)] {
+            for _ in 0..8 {
+                key(&mut app, code);
+                screen(&app, width);
+                assert_eq!(app.orchestration.focus(), Section::Owner, "{width}");
+                assert!(
+                    drawn(&app),
+                    "card {} drawn at {width}",
+                    app.orchestration.owner_card
+                );
+            }
+            assert_eq!(
+                app.orchestration.owner_card, end,
+                "stops at the end at {width}"
+            );
+        }
+    }
+}

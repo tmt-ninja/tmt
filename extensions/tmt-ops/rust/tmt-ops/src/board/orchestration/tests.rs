@@ -1499,6 +1499,16 @@ pub(in crate::board) mod captures {
         };
         let first = match scene {
             "owner-none" => document(None, Vec::new()),
+            // More open cards than one frame holds: the keyboard walk's list.
+            "owner-many" => document(
+                Some(owner.clone()),
+                (0..5)
+                    .map(|index| Suggestion {
+                        id: format!("card-{index}"),
+                        ..card(CardState::Open)
+                    })
+                    .collect(),
+            ),
             _ => document(Some(owner.clone()), vec![card(CardState::Open)]),
         };
         app.orchestration

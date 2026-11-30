@@ -268,23 +268,52 @@ pub(in crate::board) fn paint(frame: &mut Frame, app: &App, area: Rect) {
             y += 1;
         }
     }
-    let selected = state.owner_card;
-    for (index, card) in document.open().enumerate() {
-        let (changes, affects) = card_lines(card);
-        let inner = usize::from(body.width.saturating_sub(7)).max(8);
-        let lines: Vec<String> = crate::board::notes::wrap(&changes, inner)
-            .into_iter()
-            .chain(crate::board::notes::wrap(&affects, inner))
-            .collect();
-        let height = lines.len() as u16 + 3;
+    let inner = usize::from(body.width.saturating_sub(7)).max(8);
+    let cards: Vec<(&Suggestion, Vec<String>)> = document
+        .open()
+        .map(|card| {
+            let (changes, affects) = card_lines(card);
+            let lines = crate::board::notes::wrap(&changes, inner)
+                .into_iter()
+                .chain(crate::board::notes::wrap(&affects, inner))
+                .collect();
+            (card, lines)
+        })
+        .collect();
+    let height = |lines: &Vec<String>| lines.len() as u16 + 3;
+    let selected = state.owner_card.min(cards.len().saturating_sub(1));
+    // Start late enough that the selected card is drawn whole, with a line for those above.
+    let room = body.bottom().saturating_sub(y);
+    let mut start = 0;
+    while start < selected {
+        let above = u16::from(start > 0);
+        let used: u16 = cards[start..=selected].iter().map(|(_, l)| height(l)).sum();
+        if above + used <= room {
+            break;
+        }
+        start += 1;
+    }
+    if start > 0 {
+        text(
+            frame,
+            y,
+            Line::styled(
+                format!("   … {start} earlier suggestions above"),
+                look.role(Role::Muted),
+            ),
+        );
+        y += 1;
+    }
+    for (index, (card, lines)) in cards.iter().enumerate().skip(start) {
+        let height = height(lines);
         if y + height > body.bottom() {
             if y < body.bottom() {
-                let rest = document.open().count() - index;
+                let rest = cards.len() - index;
                 text(
                     frame,
                     y,
                     Line::styled(
-                        format!("   … {rest} more suggestions · enlarge to review"),
+                        format!("   … {rest} more suggestions below"),
                         look.role(Role::Muted),
                     ),
                 );
@@ -359,8 +388,8 @@ impl App {
 
     /// Keys while the owner view is focused; `None` keeps an action's usual meaning.
     pub(in crate::board) fn owner_bound(&mut self, action: Ui) -> Option<Effect> {
-        let card = self.orchestration.owner_card;
         let count = open_cards(self).len();
+        let card = self.orchestration.owner_card.min(count.saturating_sub(1));
         Some(match action {
             Ui::AllowOnce => self.owner_control(Control::OwnerApply(card)),
             Ui::DismissSuggestion => self.owner_control(Control::OwnerDismiss(card)),
