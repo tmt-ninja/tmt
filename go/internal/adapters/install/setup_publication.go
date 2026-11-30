@@ -23,6 +23,7 @@ type setupFilePlan struct {
 	after       []byte
 	stopBefore  bool
 	strictPaths bool
+	recorded    bool
 }
 
 func prepareSetupFile(provider guidanceProvider, launcher string, removing, keepUsage bool) (setupFilePlan, error) {
@@ -65,10 +66,20 @@ func (p setupFilePlan) apply() (backup string, err error) {
 		return "", nil
 	}
 	parent := filepath.Dir(p.provider.settings)
-	if err := os.MkdirAll(parent, 0755); err != nil {
+	var root *os.Root
+	if p.recorded {
+		root, err = openUnlinkedSetupRoot(parent)
+	} else {
+		if err := os.MkdirAll(parent, 0755); err != nil {
+			return "", err
+		}
+		root, err = os.OpenRoot(parent)
+	}
+	if err != nil {
 		return "", err
 	}
-	directory, err := os.Open(parent)
+	defer root.Close()
+	directory, err := root.Open(".")
 	if err != nil {
 		return "", err
 	}
@@ -92,7 +103,23 @@ func (p setupFilePlan) apply() (backup string, err error) {
 	if !held {
 		return "", errors.New("Cannot acquire publication lock; another installer may be running.")
 	}
-	if err := p.confirm(); err != nil {
+	confirm := p.confirm
+	if p.recorded {
+		confirm = func() error {
+			if err := confirmUnlinkedSetupRoot(root, parent); err != nil {
+				return err
+			}
+			current, err := readSetupInputEntry(directory, filepath.Base(p.target), setupSettingsLimit, true)
+			if err != nil {
+				return err
+			}
+			if current == nil || !bytes.Equal(current, p.before) {
+				return setupInputChanged
+			}
+			return nil
+		}
+	}
+	if err := confirm(); err != nil {
 		return "", err
 	}
 
@@ -107,7 +134,7 @@ func (p setupFilePlan) apply() (backup string, err error) {
 		}
 	}
 	if p.before != nil {
-		backup, err = backupSetupSettings(directory, parent, p.before)
+		backup, err = backupSetupSettings(root, directory, p.before)
 		if err != nil {
 			return backup, err
 		}
@@ -122,12 +149,26 @@ func (p setupFilePlan) apply() (backup string, err error) {
 			err = fmt.Errorf("Setup publication failed: %w. Recoverable backup: %s", err, recovery)
 		}
 	}()
-	stage := filepath.Join(targetParent, ".tmt-setup-"+installUUID())
+	stageName := ".tmt-setup-" + installUUID()
+	if p.target == p.provider.settings {
+		defer root.Remove(stageName)
+		if err := writeStagedNativeFile(root, stageName, p.after, 0600); err != nil {
+			return backup, err
+		}
+		if err := confirm(); err != nil {
+			return backup, err
+		}
+		if err := root.Rename(stageName, filepath.Base(p.target)); err != nil {
+			return backup, err
+		}
+		return backup, directory.Sync()
+	}
+	stage := filepath.Join(targetParent, stageName)
 	if err := writeNewSetupFile(stage, p.after); err != nil {
 		return backup, err
 	}
 	defer os.Remove(stage)
-	if err := p.confirm(); err != nil {
+	if err := confirm(); err != nil {
 		return backup, err
 	}
 	if err := os.Rename(stage, p.target); err != nil {
@@ -140,9 +181,9 @@ func (p setupFilePlan) apply() (backup string, err error) {
 	return backup, errors.Join(written.Sync(), written.Close())
 }
 
-func backupSetupSettings(parent *os.File, path string, before []byte) (string, error) {
-	dir := filepath.Join(path, setupBackupDirectory)
-	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+func backupSetupSettings(root *os.Root, parent *os.File, before []byte) (string, error) {
+	dir := filepath.Join(root.Name(), setupBackupDirectory)
+	if err := root.Mkdir(setupBackupDirectory, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
 	refusal := fmt.Errorf("Settings backup directory %s must be a private directory owned by the current user, without a symlink.", dir)

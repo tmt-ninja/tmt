@@ -378,6 +378,24 @@ func updateSetupRecord(root home.Root, change func(*usage.SetupRecord)) error {
 	if err := os.MkdirAll(root.Dir, 0700); err != nil {
 		return err
 	}
+	return withSetupRecordLock(root, func(state *os.Root, dir *os.File, record usage.SetupRecord) error {
+		before := usage.SetupRecord{Hooks: slices.Clone(record.Hooks), PerLaunch: slices.Clone(record.PerLaunch)}
+		change(&record)
+		sortSetupHooks(record.Hooks)
+		sortSetupLaunchChoices(record.PerLaunch)
+		if slices.EqualFunc(before.Hooks, record.Hooks, sameSetupHook) && slices.Equal(before.PerLaunch, record.PerLaunch) {
+			return nil
+		}
+		return writeSetupRecord(state, dir, record)
+	})
+}
+
+func sameSetupHook(a, b usage.SetupHookConsent) bool {
+	return sameIntegration(a, b) && a.Launcher == b.Launcher &&
+		setupUsageOrder(a.Usage) == setupUsageOrder(b.Usage)
+}
+
+func withSetupRecordLock(root home.Root, work func(*os.Root, *os.File, usage.SetupRecord) error) error {
 	state, err := os.OpenRoot(root.Dir)
 	if err != nil {
 		return err
@@ -393,7 +411,7 @@ func updateSetupRecord(root home.Root, change func(*usage.SetupRecord)) error {
 		return err
 	}
 	defer lock.Close()
-	if info, err := lock.Stat(); err != nil || !info.Mode().IsRegular() {
+	if info, err := lock.Stat(); err != nil || !info.Mode().IsRegular() || !sys.FileOwnedByEffectiveUser(info) {
 		return errors.New("Publication lock is not a regular file.")
 	}
 	held, err := sys.TryLockExclusive(lock)
@@ -404,29 +422,22 @@ func updateSetupRecord(root home.Root, change func(*usage.SetupRecord)) error {
 		return errors.New("Cannot acquire publication lock; another installer may be running.")
 	}
 
-	record, err := usage.ReadSetupRecord(root)
+	record, err := usage.ReadSetupRecordIn(dir)
 	if err != nil {
 		return err
 	}
 	sortSetupHooks(record.Hooks)
-	sameHook := func(a, b usage.SetupHookConsent) bool {
-		return a.Driver == b.Driver && a.Settings == b.Settings && a.Launcher == b.Launcher &&
-			setupUsageOrder(a.Usage) == setupUsageOrder(b.Usage)
-	}
-	record.Hooks = slices.CompactFunc(record.Hooks, sameHook)
+	record.Hooks = slices.CompactFunc(record.Hooks, sameSetupHook)
 	sortSetupLaunchChoices(record.PerLaunch)
 	record.PerLaunch = slices.Compact(record.PerLaunch)
-	before := usage.SetupRecord{Hooks: slices.Clone(record.Hooks), PerLaunch: slices.Clone(record.PerLaunch)}
-	change(&record)
-	sortSetupHooks(record.Hooks)
-	sortSetupLaunchChoices(record.PerLaunch)
-	if slices.EqualFunc(before.Hooks, record.Hooks, sameHook) && slices.Equal(before.PerLaunch, record.PerLaunch) {
-		return nil
-	}
+	return work(state, dir, record)
+}
+
+func writeSetupRecord(state *os.Root, dir *os.File, record usage.SetupRecord) error {
 	if record.Hooks == nil {
 		record.Hooks = []usage.SetupHookConsent{}
 	}
-	path := filepath.Join(root.Dir, setupRecordName)
+	path := filepath.Join(state.Name(), setupRecordName)
 	invalid := func() error {
 		return fmt.Errorf("The setup record is invalid; it was preserved for inspection: %s", path)
 	}

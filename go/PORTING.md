@@ -1727,8 +1727,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   the same launcher, freezes the settings proposal and preserves the recorded
   usage scope. Private fixture tests pin missing, linked, edited and unowned
   refusals, exact file bytes, and no lock, backup or stage on preflight.
-  Handoff. Fence the consent snapshot through the setup writer and wire the
-  integration worker. Legacy-prefix and PR handoffs, Pi and Herdr refresh
+  Publication follows `setup/record.rs::refresh`. It holds the setup-record
+  lock through the exact consent recheck and settings publication. It records
+  a legacy usage opt-out before adding an answer Stop and retains the choice
+  on publication failure. `TestRecordedIntegrationPublication` pins consent
+  and lock refusal, settings drift, linked-parent refusal and exact backups.
+  Handoff. Wire the integration worker and upgrade advisory. Legacy-prefix
+  and PR handoffs, Pi and Herdr refresh
   follow-ups and former-skill retirement remain. Review legacy name and global
   root resolution with the home owner before adding ordinary-open fallback.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.

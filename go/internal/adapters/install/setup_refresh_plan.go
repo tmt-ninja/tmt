@@ -1,8 +1,10 @@
 package install
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"unicode/utf8"
@@ -43,15 +45,46 @@ func PlanRecordedIntegrations(root home.Root) ([]RecordedIntegrationPlan, error)
 		return nil, err
 	}
 	sortSetupHooks(record.Hooks)
-	entries := slices.CompactFunc(record.Hooks, func(first, second usage.SetupHookConsent) bool {
-		return sameIntegration(first, second) && first.Launcher == second.Launcher &&
-			setupUsageOrder(first.Usage) == setupUsageOrder(second.Usage)
-	})
+	entries := slices.CompactFunc(record.Hooks, sameSetupHook)
 	plans := make([]RecordedIntegrationPlan, 0, len(entries))
 	for _, entry := range entries {
 		plans = append(plans, planRecordedIntegration(entries, entry))
 	}
 	return plans, nil
+}
+
+var setupConsentChanged = errors.New("Setup consent changed during refresh; review setup again.")
+
+// ApplyRecordedIntegration holds the exact recorded approval through settings
+// publication. As in native setup/record.rs::refresh, legacy refusal of usage
+// is committed before adding a Stop hook and survives a settings write error.
+func ApplyRecordedIntegration(root home.Root, plan RecordedIntegrationPlan) (changed bool, err error) {
+	if plan.file == nil {
+		return false, errors.New("Provider setup approval is required before refresh.")
+	}
+	err = withSetupRecordLock(root, func(state *os.Root, dir *os.File, record usage.SetupRecord) error {
+		index := slices.IndexFunc(record.Hooks, func(entry usage.SetupHookConsent) bool {
+			return sameIntegration(entry, plan.consent)
+		})
+		if index < 0 || !sameSetupHook(record.Hooks[index], plan.consent) {
+			return setupConsentChanged
+		}
+		if plan.consent.Usage == nil && !plan.usage {
+			disabled := false
+			record.Hooks[index].Usage = &disabled
+			sortSetupHooks(record.Hooks)
+			record.Hooks = slices.CompactFunc(record.Hooks, sameSetupHook)
+			if err := writeSetupRecord(state, dir, record); err != nil {
+				return err
+			}
+		}
+		if _, err := plan.file.apply(); err != nil {
+			return err
+		}
+		changed = !bytes.Equal(plan.file.before, plan.file.after)
+		return nil
+	})
+	return changed, err
 }
 
 func planRecordedIntegration(entries []usage.SetupHookConsent, entry usage.SetupHookConsent) RecordedIntegrationPlan {
@@ -98,7 +131,7 @@ func planRecordedIntegration(entries []usage.SetupHookConsent, entry usage.Setup
 	plan.usage = recordedIntegrationUsage(entries, entry, stop)
 	plan.file = &setupFilePlan{
 		provider: guidanceProvider{guidanceTarget: guidanceTarget{agent: entry.Driver}, settings: entry.Settings},
-		target:   entry.Settings, before: before, after: after, stopBefore: stop, strictPaths: true,
+		target:   entry.Settings, before: before, after: after, stopBefore: stop, strictPaths: true, recorded: true,
 	}
 	return plan
 }

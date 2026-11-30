@@ -3,12 +3,14 @@ package install
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 func TestRecordedIntegrationPreflightPreservesFilesAndLegacyUsageChoice(t *testing.T) {
@@ -205,4 +207,109 @@ func TestRecordedIntegrationPreflightRetainsExplicitUsageAndRefusesInvalidRecord
 	}
 	assertIntegrationFixture(t, filepath.Join(root.Dir, setupRecordName), invalid)
 	assertIntegrationFixture(t, entry.Settings, before)
+}
+
+// Native setup/record.rs::refresh keeps the consent lock through publication,
+// writes the legacy opt-out first, and preserves it if settings drift.
+func TestRecordedIntegrationPublication(t *testing.T) {
+	for _, scenario := range []string{"updated", "consent changed", "record locked", "settings changed", "parent linked"} {
+		t.Run(scenario, func(t *testing.T) {
+			world := integrationPlanFixture(t)
+			root := home.Root{Dir: filepath.Join(world, "state")}
+			entry := usage.SetupHookConsent{
+				Driver: "claude", Settings: filepath.Join(world, "fake-claude", "settings.json"),
+				Launcher: filepath.Join(world, "launcher", "tmt"),
+			}
+			before, _, err := planSetupDocument([]byte(`{"opaque":1e999}`), entry.Driver, entry.Launcher, false, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeIntegrationFixture(t, entry.Settings, before)
+			recordBefore := writeIntegrationRecord(t, root, entry)
+			plans, err := PlanRecordedIntegrations(root)
+			if err != nil || len(plans) != 1 || plans[0].file == nil {
+				t.Fatalf("legacy refresh plan = %+v, %v", plans, err)
+			}
+			recordPath := filepath.Join(root.Dir, setupRecordName)
+			parent := filepath.Dir(entry.Settings)
+			retainedPath := entry.Settings
+			switch scenario {
+			case "consent changed":
+				explicit := true
+				entry.Usage = &explicit
+				recordBefore = writeIntegrationRecord(t, root, entry)
+			case "record locked":
+				lock, err := os.OpenFile(filepath.Join(root.Dir, "setup-record.lock"), os.O_CREATE|os.O_RDWR, 0600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer lock.Close()
+				if held, err := sys.TryLockExclusive(lock); !held || err != nil {
+					t.Fatalf("hold record lock = %t, %v", held, err)
+				}
+			case "settings changed":
+				before = append(before, '\n')
+				writeIntegrationFixture(t, entry.Settings, before)
+			case "parent linked":
+				retained := filepath.Join(world, "retained")
+				if err := os.Rename(parent, retained); err != nil {
+					t.Fatal(err)
+				}
+				retainedPath = filepath.Join(retained, filepath.Base(entry.Settings))
+				outside := filepath.Join(world, "outside", filepath.Base(entry.Settings))
+				writeIntegrationFixture(t, outside, before)
+				if err := os.Symlink(filepath.Dir(outside), parent); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			changed, err := ApplyRecordedIntegration(root, plans[0])
+			if scenario == "updated" {
+				if !changed || err != nil {
+					t.Fatalf("publish = %t, %v", changed, err)
+				}
+				assertIntegrationFixture(t, entry.Settings, plans[0].file.after)
+				replay, err := PlanRecordedIntegrations(root)
+				if err != nil || len(replay) != 1 {
+					t.Fatalf("replan = %+v, %v", replay, err)
+				}
+				if changed, err := ApplyRecordedIntegration(root, replay[0]); changed || err != nil {
+					t.Fatalf("replay = %t, %v", changed, err)
+				}
+				backups, err := filepath.Glob(filepath.Join(parent, setupBackupDirectory, "*"))
+				if err != nil || len(backups) != 1 {
+					t.Fatalf("backups = %v, %v", backups, err)
+				}
+				assertIntegrationFixture(t, backups[0], before)
+			} else {
+				if changed || err == nil {
+					t.Fatalf("refused publication = %t, %v", changed, err)
+				}
+				assertIntegrationFixture(t, retainedPath, before)
+				if _, err := os.Lstat(filepath.Join(parent, setupBackupDirectory)); !os.IsNotExist(err) {
+					t.Fatalf("refusal created a backup: %v", err)
+				}
+				if scenario == "parent linked" {
+					assertIntegrationFixture(t, entry.Settings, before)
+					if _, err := os.Lstat(filepath.Join(parent, ".tmt-setup.lock")); !os.IsNotExist(err) {
+						t.Fatalf("refusal touched linked parent: %v", err)
+					}
+				}
+			}
+			if scenario == "consent changed" || scenario == "record locked" {
+				if scenario == "consent changed" && !errors.Is(err, setupConsentChanged) {
+					t.Fatalf("consent drift = %v", err)
+				}
+				assertIntegrationFixture(t, recordPath, recordBefore)
+				if _, err := os.Lstat(filepath.Join(parent, ".tmt-setup.lock")); !os.IsNotExist(err) {
+					t.Fatalf("record refusal touched settings lock: %v", err)
+				}
+				return
+			}
+			record, err := usage.ReadSetupRecord(root)
+			if err != nil || len(record.Hooks) != 1 || record.Hooks[0].Usage == nil || *record.Hooks[0].Usage {
+				t.Fatalf("legacy opt-out was not saved before settings publication: %+v, %v", record, err)
+			}
+		})
+	}
 }

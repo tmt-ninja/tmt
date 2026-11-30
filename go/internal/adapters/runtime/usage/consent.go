@@ -80,8 +80,6 @@ func PerLaunchAllowed(root home.Root, driver string) bool {
 // record leaf or provisioning its parent. Missing state is an empty record.
 func ReadSetupRecord(root home.Root) (SetupRecord, error) {
 	var empty SetupRecord
-	path := filepath.Join(root.Dir, "setup-record.json")
-	invalid := fmt.Errorf("The setup record is invalid; it was preserved for inspection: %s", path)
 	dir, err := os.OpenRoot(root.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return empty, nil
@@ -95,7 +93,16 @@ func ReadSetupRecord(root home.Root) (SetupRecord, error) {
 		return empty, err
 	}
 	defer handle.Close()
-	file, err := sys.OpenEntryNoFollow(handle, filepath.Base(path), os.O_RDONLY, 0)
+	return ReadSetupRecordIn(handle)
+}
+
+// ReadSetupRecordIn reads from an already pinned setup-record directory.
+func ReadSetupRecordIn(directory *os.File) (SetupRecord, error) {
+	var empty SetupRecord
+	const name = "setup-record.json"
+	path := filepath.Join(directory.Name(), name)
+	invalid := fmt.Errorf("The setup record is invalid; it was preserved for inspection: %s", path)
+	file, err := sys.OpenEntryNoFollow(directory, name, os.O_RDONLY, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return empty, nil
 	}
