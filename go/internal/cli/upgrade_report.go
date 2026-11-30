@@ -21,9 +21,35 @@ type upgradeReport struct {
 	changed            bool
 	skippedPinned      bool
 	skillsWarning      string
+	databaseRename     *upgradeRenameReport
 	databaseCompaction *upgradeCompactionReport
 	failure            *upgradeFailure
 	exitStatus         int
+}
+
+type upgradeRenameReport struct {
+	Status string  `json:"status"`
+	Reason *string `json:"reason,omitempty"`
+}
+
+func failedUpgradeRename(reason string) *upgradeRenameReport {
+	return &upgradeRenameReport{Status: "failed", Reason: &reason}
+}
+
+func (r *upgradeRenameReport) hint() string {
+	if r == nil {
+		return ""
+	}
+	switch r.Status {
+	case "in-use":
+		return "The Core database keeps its former name while another process holds it. Stop the processes that use it (channel sessions and serves), then finish the rename with: tmt upgrade"
+	case "refused":
+		return "The Core database keeps its former name: " + *r.Reason + ". Resolve that, then finish the rename with: tmt upgrade"
+	case "failed":
+		return "The Core database rename did not run: " + *r.Reason + ". Retry with: tmt upgrade"
+	default:
+		return ""
+	}
 }
 
 type upgradeCompactionReport struct {
@@ -119,6 +145,9 @@ func (r upgradeReport) JSON() any {
 	if r.changed {
 		product["releaseUrl"] = r.releaseURL()
 	}
+	if r.databaseRename != nil {
+		doc["databaseRename"] = r.databaseRename
+	}
 	if r.databaseCompaction != nil {
 		doc["databaseCompaction"] = r.databaseCompaction
 	}
@@ -169,8 +198,8 @@ func (r upgradeReport) Human(w io.Writer) error {
 	if _, err := fmt.Fprintf(w, "%s %s\n", terminal.Paint(mark.Token(), mark.Symbol()), summary); err != nil {
 		return err
 	}
-	hint := r.databaseCompaction.hint()
-	if r.changed || hint != "" {
+	hints := []string{r.databaseRename.hint(), r.databaseCompaction.hint()}
+	if r.changed || hints[0] != "" || hints[1] != "" {
 		if _, err := fmt.Fprintln(w, terminal.Paint(clistyle.TokenTitle, "Next:")); err != nil {
 			return err
 		}
@@ -180,9 +209,12 @@ func (r upgradeReport) Human(w io.Writer) error {
 			return err
 		}
 	}
-	if hint != "" {
-		_, err := fmt.Fprintf(w, "  %s\n", terminal.Paint(clistyle.TokenDim, clistyle.Escape(hint)))
-		return err
+	for _, hint := range hints {
+		if hint != "" {
+			if _, err := fmt.Fprintf(w, "  %s\n", terminal.Paint(clistyle.TokenDim, clistyle.Escape(hint))); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

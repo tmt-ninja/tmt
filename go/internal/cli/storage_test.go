@@ -307,3 +307,158 @@ func TestNativeCompactDatabaseUsesOnlyPrivateCopies(t *testing.T) {
 		t.Fatalf("already compacted: %s", got)
 	}
 }
+
+func TestNativeRenameDatabaseMatchesMainOnPrivateRoots(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("replacement flavor only")
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	if native == "" {
+		t.Skip("set TMT_GO_PARITY_NATIVE to the main-derived Rust binary")
+	}
+	for _, tc := range []struct {
+		name   string
+		status string
+	}{
+		{"absent", "absent"},
+		{"current", "current"},
+		{"rename", "renamed"},
+		{"interrupted", "renamed"},
+		{"reader", "in-use"},
+		{"foreign-link", "refused"},
+		{"separate-files", "refused"},
+		{"stray-journal", "refused"},
+		{"corrupt", "refused"},
+		{"error", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := installProviderFixture(t, world)
+			compare := func(side, binary string) []byte {
+				t.Helper()
+				dir := filepath.Join(world, side)
+				env[home.EnvHome] = dir
+				if binary == "" {
+					for key, value := range env {
+						t.Setenv(key, value)
+					}
+				}
+				former, current := filepath.Join(dir, "tmux-team.db"), filepath.Join(dir, "tmt.db")
+				var db *sql.DB
+				if tc.name != "absent" {
+					if err := os.Mkdir(dir, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if tc.name == "current" {
+						writeRenameFixture(t, current, []byte("existing database"))
+					} else if tc.name == "corrupt" {
+						writeRenameFixture(t, former, bytes.Repeat([]byte("invalid!"), 512))
+					} else {
+						dsn := url.URL{Scheme: "file", Path: former}
+						var err error
+						db, err = sql.Open("sqlite", dsn.String())
+						if err != nil {
+							t.Fatal(err)
+						}
+						t.Cleanup(func() { _ = db.Close() })
+						db.SetMaxOpenConns(1)
+						if _, err := db.ExecContext(t.Context(), "PRAGMA journal_mode=WAL; CREATE TABLE fixture(note TEXT); INSERT INTO fixture VALUES ('retained')"); err != nil {
+							t.Fatal(err)
+						}
+						if tc.name == "reader" {
+							// Establish an idle WAL connection, with no active
+							// transaction to confuse the lock boundary.
+							var note string
+							if err := db.QueryRowContext(t.Context(), "SELECT note FROM fixture").Scan(&note); err != nil {
+								t.Fatal(err)
+							}
+						} else if err := db.Close(); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				switch tc.name {
+				case "interrupted":
+					if err := os.Link(former, current); err != nil {
+						t.Fatal(err)
+					}
+				case "foreign-link":
+					if err := os.Rename(former, current); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(current, former); err != nil {
+						t.Fatal(err)
+					}
+				case "separate-files":
+					writeRenameFixture(t, current, []byte("other database"))
+				case "stray-journal":
+					writeRenameFixture(t, current+"-journal", []byte("potential transaction"))
+				case "error":
+					if err := os.Mkdir(current+"-wal", 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				run := func(status int, args ...string) []byte {
+					return runSetupFixtureCommand(t, world, env, binary, status, append([]string{"__native-rename-database"}, args...)...)
+				}
+				if tc.name == "error" {
+					got := run(1, "--json")
+					var document map[string]map[string]string
+					if err := json.Unmarshal(got, &document); err != nil {
+						t.Fatalf("%s rename error = %s, %v", side, got, err)
+					}
+					details := document["error"]
+					if len(document) != 1 || len(details) != 2 ||
+						details["code"] != "DATABASE_RENAME_FAILED" || details["message"] == "" {
+						t.Fatalf("%s rename error = %s", side, got)
+					}
+					if info, err := os.Lstat(current + "-wal"); err != nil || !info.IsDir() {
+						t.Fatalf("%s removed the directory at a sidecar name: %v, %v", side, info, err)
+					}
+					if _, err := os.Lstat(current); !os.IsNotExist(err) {
+						t.Fatalf("%s published the new name after a failed sidecar unlink: %v", side, err)
+					}
+					return nil
+				}
+				got := run(0, "--json")
+				var document struct{ Status string }
+				if err := json.Unmarshal(got, &document); err != nil || document.Status != tc.status {
+					t.Fatalf("%s rename = %s, %v", side, got, err)
+				}
+				switch tc.status {
+				case "renamed":
+					target, err := os.Readlink(former)
+					if err != nil || target != "tmt.db" {
+						t.Fatalf("%s former link = %q, %v", side, target, err)
+					}
+					if replay := string(run(0)); replay != "The Core database already has its current name.\n" {
+						t.Fatalf("%s replay = %q", side, replay)
+					}
+				case "absent":
+					if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+						t.Fatalf("%s provisioned an absent root: %v", side, err)
+					}
+				case "in-use":
+					if _, err := os.Lstat(current); !os.IsNotExist(err) {
+						t.Fatalf("%s renamed the held database: %v", side, err)
+					}
+				}
+				return bytes.ReplaceAll(got, []byte(dir), []byte("<root>"))
+			}
+			want := compare("native", native)
+			if got := compare("replacement", ""); !bytes.Equal(got, want) {
+				t.Fatalf("worker bytes differ: Go %s, native %s", got, want)
+			}
+		})
+	}
+}
+
+func writeRenameFixture(t *testing.T, path string, contents []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, contents, 0600); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -137,6 +137,14 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		return app.runUpgrade(ctx, invocation, stdout, stderr)
 	}
 
+	if invocation.path[0] == "__native-rename-database" && flavor.NativeCompatible {
+		root, failure := adapterRoot()
+		if failure != nil {
+			return publish(stdout, stderr, failure, invocation.json)
+		}
+		return publish(stdout, stderr, runStorageRename(ctx, root), invocation.json)
+	}
+
 	if invocation.path[0] == "__consumption-sample" {
 		return app.runUsageSample(ctx, stdout)
 	}

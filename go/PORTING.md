@@ -1670,7 +1670,23 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   observer entry points are wired.
   Handoff. Ordinary hidden PTY supervisor is wired. Add extra-terminal owner operands only with the exact member ownership and lifecycle seam.
 - [ ] `CLI-48` Compose internal managed-installation setup, refresh, upgrade and database maintenance commands.
-  Handoff. Managed refresh and install helpers are partly wired. Inventory remaining hidden maintenance entries against native and coordinate the install and storage boundaries.
+  The nativecompat `__native-rename-database` worker follows
+  `storage/database_rename.rs`. It holds one zero-wait SQLite connection
+  through the exclusive fence, checkpoint, DELETE journal mode, sidecar
+  cleanup and relative compatibility link publication. Upgrade invokes the
+  verified active executable's rename before compaction and reports both
+  outcomes as advisories, following `native_upgrade_command/database.rs`.
+  Worker failures use the shared command error envelope and exit status 1.
+  Trial reads the names locally and tells the user to run native tmt first
+  when migration remains. It accepts the current name and native compatibility
+  link. `TestNativeRenameDatabaseMatchesMainOnPrivateRoots` pairs nine native
+  outcomes. The storage tests pin WAL row retention and exact link rollback.
+  `TestTrialWorkerDeclinesFormerNameAndAcceptsNativeLink` and
+  `TestTrialDatabaseRenameRefusesWithoutOpeningFormerStore` pin unchanged
+  trial files, links and sidecars.
+  Handoff. Managed refresh and install helpers are partly wired. Inventory the
+  remaining hidden install and refresh entries. Review legacy name and global
+  root resolution with the home owner before adding fallback to ordinary opens.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.
   Handoff. Notice, Digest and finite flush workers are wired where approved. Inventory the remaining internal allowance and consumption callbacks with their owners.
 

@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -81,7 +82,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		return 0
 	}
 	if next.Version != metadata.Version {
-		report.databaseCompaction = observeUpgradeCompaction(ctx, current.Executable(), current.Executable())
+		report.observeDatabase(ctx, current.Executable(), current.Executable())
 		return publish(stdout, stderr, report, invocation.json)
 	}
 
@@ -118,7 +119,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		progress.close()
 	}
 	// The release block is closed before advisory work or final output.
-	report.databaseCompaction = observeUpgradeCompaction(ctx, current.Executable(), activation.ActiveExecutable)
+	report.observeDatabase(ctx, current.Executable(), activation.ActiveExecutable)
 	return publish(stdout, stderr, report, invocation.json)
 }
 
@@ -176,32 +177,89 @@ func (app application) approveUpgrade(inv invocation, stdout, stderr io.Writer, 
 	}
 }
 
-func observeUpgradeCompaction(ctx context.Context, running, active string) *upgradeCompactionReport {
-	if ctx.Err() != nil {
-		return failedUpgradeCompaction("the new executable did not complete")
-	}
+func (r *upgradeReport) observeDatabase(ctx context.Context, running, active string) {
 	root, failure := adapterRoot()
 	if failure != nil {
-		return failedUpgradeCompaction(failure.Message)
+		if flavor.NativeCompatible {
+			r.databaseRename = failedUpgradeRename(failure.Message)
+		}
+		r.databaseCompaction = failedUpgradeCompaction(failure.Message)
+		return
 	}
-	return runUpgradeCompaction(ctx, process.Runner{}, root, running, active)
+	r.observeDatabaseWorkers(ctx, process.Runner{}, root, running, active)
 }
 
-// The activated executable owns the worker, matching native_upgrade_command's
-// bounded advisory step. A different trial executable has no proved trial gate.
+func (r *upgradeReport) observeDatabaseWorkers(ctx context.Context, runner ports.Process, root home.Root, running, active string) {
+	if flavor.NativeCompatible {
+		r.databaseRename = runUpgradeRename(ctx, runner, root, active)
+	}
+	r.databaseCompaction = runUpgradeCompaction(ctx, runner, root, running, active)
+}
+
+func runUpgradeRename(ctx context.Context, runner ports.Process, root home.Root, active string) *upgradeRenameReport {
+	if root.TrialNative {
+		// Trial observes the names locally. An activated executable can be
+		// a replacement build with authority to carry out the rename.
+		result, err := storage.RenameDatabase(ctx, root)
+		if err != nil {
+			return failedUpgradeRename(err.Error())
+		}
+		report := &upgradeRenameReport{Status: string(result.Status)}
+		if result.Status == storage.DatabaseRenameRefused {
+			report.Reason = &result.Reason
+		}
+		return report
+	}
+	data, err := runUpgradeDatabaseStep(ctx, runner, root, active, "__native-rename-database")
+	if err != nil {
+		return failedUpgradeRename(err.Error())
+	}
+	var keys map[string]json.RawMessage
+	var report upgradeRenameReport
+	if json.Unmarshal(data, &keys) == nil && json.Unmarshal(keys["status"], &report.Status) == nil {
+		switch report.Status {
+		case "absent", "current", "renamed", "in-use":
+			if len(keys) == 1 {
+				return &report
+			}
+		case "refused":
+			if len(keys) == 2 && json.Unmarshal(keys["reason"], &report.Reason) == nil && report.Reason != nil {
+				return &report
+			}
+		}
+	}
+	return failedUpgradeRename("the new executable returned an invalid report")
+}
+
+// A different trial executable has no proved trial gate.
 func runUpgradeCompaction(ctx context.Context, runner ports.Process, root home.Root, running, active string) *upgradeCompactionReport {
 	if root.TrialNative && active != running {
 		return failedUpgradeCompaction("the activated executable has no verified trial backup protection")
 	}
+	data, err := runUpgradeDatabaseStep(ctx, runner, root, active, "__native-compact-database")
+	if err != nil {
+		return failedUpgradeCompaction(err.Error())
+	}
+	if report := decodeUpgradeCompaction(data); report != nil {
+		return report
+	}
+	return failedUpgradeCompaction("the new executable returned an invalid report")
+}
+
+// Match native_upgrade_command/database.rs for both advisory workers.
+func runUpgradeDatabaseStep(ctx context.Context, runner ports.Process, root home.Root, active, command string) ([]byte, error) {
+	if ctx.Err() != nil {
+		return nil, errors.New("the new executable did not complete")
+	}
 	out, err := runner.Run(ctx, ports.ProcessSpec{
-		Path: active, Args: []string{"__native-compact-database", "--json"},
+		Path: active, Args: []string{command, "--json"},
 		Env: home.CompanionEnv(os.Environ(), root), Timeout: 60 * time.Second, MaxOut: 16 << 10,
 	})
 	if err != nil || out.Truncated || out.ExitCode != 0 && out.ExitCode != 1 {
-		return failedUpgradeCompaction("the new executable did not complete")
+		return nil, errors.New("the new executable did not complete")
 	}
 	if len(out.Stderr) != 0 || !utf8.Valid(out.Stdout) || !json.Valid(out.Stdout) {
-		return failedUpgradeCompaction("the new executable returned an invalid report")
+		return nil, errors.New("the new executable returned an invalid report")
 	}
 	if out.ExitCode == 1 {
 		var failure struct {
@@ -209,14 +267,11 @@ func runUpgradeCompaction(ctx context.Context, runner ports.Process, root home.R
 		}
 		_ = json.Unmarshal(out.Stdout, &failure)
 		if failure.Error.Message != nil {
-			return failedUpgradeCompaction(*failure.Error.Message)
+			return nil, errors.New(*failure.Error.Message)
 		}
-		return failedUpgradeCompaction("it failed")
+		return nil, errors.New("it failed")
 	}
-	if report := decodeUpgradeCompaction(out.Stdout); report != nil {
-		return report
-	}
-	return failedUpgradeCompaction("the new executable returned an invalid report")
+	return out.Stdout, nil
 }
 
 func decodeUpgradeCompaction(data []byte) *upgradeCompactionReport {

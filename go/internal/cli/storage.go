@@ -221,3 +221,35 @@ func runStorageCompaction(ctx context.Context, root home.Root) output.Report {
 	}
 	return storageCompactionReport{Compaction: result}
 }
+
+type storageRenameReport struct{ storage.DatabaseRename }
+
+func (r storageRenameReport) HumanStream() output.Stream { return output.Stdout }
+func (r storageRenameReport) ExitStatus() int            { return 0 }
+func (r storageRenameReport) JSON() any                  { return r.DatabaseRename }
+
+func (r storageRenameReport) Human(w io.Writer) error {
+	var summary string
+	switch r.Status {
+	case storage.DatabaseRenameAbsent:
+		summary = "No Core database to rename."
+	case storage.DatabaseRenameCurrent:
+		summary = "The Core database already has its current name."
+	case storage.DatabaseRenamed:
+		summary = "Renamed the Core database to tmt.db."
+	case storage.DatabaseRenameInUse:
+		summary = "The Core database keeps its former name while another process holds it."
+	case storage.DatabaseRenameRefused:
+		summary = "The Core database keeps its former name: " + r.Reason + "."
+	}
+	_, err := fmt.Fprintln(w, summary)
+	return err
+}
+
+func runStorageRename(ctx context.Context, root home.Root) output.Report {
+	result, err := storage.RenameDatabase(ctx, root)
+	if err != nil {
+		return bindingFailure("DATABASE_RENAME_FAILED", err.Error(), 1)
+	}
+	return storageRenameReport{DatabaseRename: result}
+}

@@ -210,3 +210,89 @@ func TestUpgradeCompactionRunsGuardedWorkerOnPrivateDatabase(t *testing.T) {
 		t.Fatalf("worker touched the caller's other fixture root: %v", err)
 	}
 }
+
+func TestUpgradeRunsRenameBeforeCompactionAndKeepsAdvisoryRefusal(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("replacement flavor only")
+	}
+	root := home.Root{Dir: t.TempDir()}
+	active := filepath.Join(root.Dir, "active")
+	calls := 0
+	worker := upgradeCompactionWorker(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		calls++
+		if spec.Path != active || spec.Timeout != 60*time.Second || spec.MaxOut != 16<<10 ||
+			!slices.Contains(spec.Env, "TMT_HOME="+root.Dir) || len(spec.Args) != 2 || spec.Args[1] != "--json" {
+			t.Fatalf("database worker spec = %+v", spec)
+		}
+		switch {
+		case calls == 1 && spec.Args[0] == "__native-rename-database":
+			return ports.Bounded{Stdout: []byte(`{"status":"refused","reason":"two databases"}`)}, nil
+		case calls == 2 && spec.Args[0] == "__native-compact-database":
+			return ports.Bounded{Stdout: []byte(`{"status":"current"}`)}, nil
+		default:
+			t.Fatalf("unexpected database invocation %d: %q", calls, spec.Args)
+			return ports.Bounded{}, nil
+		}
+	})
+	report := upgradeReport{}
+	report.observeDatabaseWorkers(t.Context(), worker, root, "running", active)
+	doc := report.JSON().(map[string]any)
+	rename := report.databaseRename
+	if calls != 2 || rename == nil || rename.Status != "refused" || rename.Reason == nil || *rename.Reason != "two databases" ||
+		report.databaseCompaction.Status != "current" || doc["databaseRename"] != rename || report.ExitStatus() != 0 {
+		t.Fatalf("upgrade report = %+v, %v", report, doc)
+	}
+}
+
+func TestTrialWorkerDeclinesFormerNameAndAcceptsNativeLink(t *testing.T) {
+	if !flavor.Trial {
+		t.Skip("trial flavor only")
+	}
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	dir := env[home.EnvHome]
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	former, current := filepath.Join(dir, "tmux-team.db"), filepath.Join(dir, "tmt.db")
+	image := []byte("private trial fixture")
+	writeRenameFixture(t, former, image)
+	run := func() []byte {
+		t.Helper()
+		return runSetupFixtureCommand(t, world, env, "", 0, "__native-rename-database", "--json")
+	}
+	got := run()
+	if string(got) != "{\"status\":\"refused\",\"reason\":\"run native tmt upgrade first to rename tmux-team.db to tmt.db\"}\n" {
+		t.Fatalf("trial rename = %s", got)
+	}
+	if old, err := os.ReadFile(former); err != nil || !bytes.Equal(old, image) {
+		t.Fatalf("trial changed former database: %v", err)
+	}
+	if _, err := os.Lstat(current); !os.IsNotExist(err) {
+		t.Fatalf("trial created a new name: %v", err)
+	}
+	root := home.Root{Dir: dir, Database: current, TrialNative: true}
+	worker := upgradeCompactionWorker(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		t.Fatal("trial delegated database rename to a replacement executable")
+		return ports.Bounded{}, nil
+	})
+	report := runUpgradeRename(t.Context(), worker, root, "activated-replacement")
+	if report.Status != "refused" || report.Reason == nil || !strings.Contains(*report.Reason, "run native tmt upgrade") {
+		t.Fatalf("trial upgrade rename report = %+v", report)
+	}
+	if err := os.Rename(former, current); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("tmt.db", former); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(run()); got != "{\"status\":\"current\"}\n" {
+		t.Fatalf("trial rejected native link: %s", got)
+	}
+	if target, err := os.Readlink(former); err != nil || target != "tmt.db" {
+		t.Fatalf("trial changed native link = %q, %v", target, err)
+	}
+}
