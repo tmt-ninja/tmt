@@ -1301,6 +1301,10 @@ test.describe('the Digest route on the owner reads', () => {
       const main = shell.locator('.tmt-ui-shell-main');
       // The menu floats, so the page starts at the window's edge (#7026).
       await expect.poll(async () => (await main.boundingBox())?.x).toBe(0);
+      const column = main.locator('main.digest[data-shell-content-column]');
+      await expect(column).toBeVisible();
+      // Digest keeps its content inset while the closed menu leaves the shell at x=0.
+      await expect.poll(async () => (await column.boundingBox())!.x).toBeGreaterThanOrEqual(32);
       const messages = page.locator('#digest-exchange-scroll');
       const ranking = page.locator('#digest-ranking-rows table');
       const chart = page

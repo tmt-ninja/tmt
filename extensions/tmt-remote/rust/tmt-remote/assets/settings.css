@@ -216,6 +216,13 @@
 /* Domain layout only; tab behavior and visual roles remain the shared static contract. */
 .remote-context { margin-bottom: var(--tmt-ui-space-m); }
 .remote-context > p { margin-bottom: var(--tmt-ui-space-m); }
+[data-remote-view='overview'] .remote-context {
+  padding-inline: 0;
+}
+[data-remote-view='overview'] .remote-context .tmt-ui-tab-list {
+  width: fit-content;
+  max-width: 100%;
+}
 .remote-head-actions a[data-variant='primary'] { text-decoration: none; }
 
 .remote-tab-content > .tmt-page { margin-top: 0; }

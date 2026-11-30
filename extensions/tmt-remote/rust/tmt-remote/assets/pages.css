@@ -200,18 +200,121 @@ body:not(:has(.tmt-ui-shell)) {
   display: none;
 }
 
-/* Home: what needs you across modules, then recent pages, as shared list rows. Its own class name,
-   since a Colab route in the same document has its own `.home`. */
-.tmt-home {
+/* Home uses the module-provided destinations in a needs list and recent-page cards. */
+.tmt-page.tmt-home {
   display: grid;
-  gap: 32px;
+  width: min(100% - 32px, 880px);
+  gap: var(--tmt-ui-space-xl);
+}
+.tmt-home .tmt-ui-list {
+  margin-block-start: var(--tmt-ui-space-m);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+}
+.tmt-home .tmt-ui-list:empty {
+  display: none;
+}
+.tmt-home .tmt-ui-list-row {
+  grid-template:
+    'mark title' auto
+    'mark detail' auto / auto minmax(0, 1fr);
+  row-gap: var(--tmt-ui-space-xs);
+  padding: var(--tmt-ui-space-m);
+}
+.tmt-home .tmt-ui-list-row:last-child {
+  border-bottom: 0;
+}
+.tmt-home .tmt-ui-list-leading {
+  grid-area: mark;
+  display: grid;
+  place-items: center;
+  align-self: start;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: var(--tmt-ui-radius-field);
+  background: var(--tmt-ui-surface-command);
+}
+.tmt-home .tmt-ui-list-title {
+  grid-area: title;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.tmt-home .tmt-ui-list-meta {
+  grid-area: detail;
+  grid-template-columns: minmax(0, 1fr);
+}
+/* The trailing affordance belongs to the same link, so there is one focus stop per row. */
+.tmt-home #home-needs .tmt-ui-list-row {
+  position: relative;
+  padding-inline-end: calc(36px + 2 * var(--tmt-ui-space-m));
+}
+.tmt-home #home-needs .tmt-ui-list-title a::after {
+  content: '→' / '';
+  position: absolute;
+  inset-inline-end: var(--tmt-ui-space-m);
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-field);
+  color: var(--tmt-ui-color-text);
+}
+.tmt-home #home-needs .tmt-ui-list-title a:is(:hover, :focus-visible)::after {
+  background: var(--tmt-ui-surface-hover);
+}
+.tmt-home #home-recent {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--tmt-ui-space-m);
+  border: 0;
+  background: transparent;
+}
+.tmt-home #home-recent .tmt-ui-list-row {
+  grid-template: 'mark' 'title' 'detail' / minmax(0, 1fr);
+  align-content: start;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+}
+.tmt-home #home-recent .tmt-ui-list-leading {
+  margin-block-end: var(--tmt-ui-space-s);
 }
 .home-note {
+  margin: var(--tmt-ui-space-s) 0 0;
   color: var(--tmt-ui-color-secondary);
   font-size: 13px;
 }
-.home-note {
-  margin: 8px 0 0;
+
+/* Overview shares one measure for the header controls and the connection cards. */
+.tmt-page.remote-overview-page,
+[data-remote-view='overview'] .tmt-page.remote-context {
+  width: min(100% - 32px, 880px);
+}
+.remote-overview-page :is(#notice, #remote-guidance) {
+  --tmt-ui-host-notice-heading-size: var(--tmt-ui-type-h3-size);
+  --tmt-ui-host-notice-heading-weight: var(--tmt-ui-type-h3-weight);
+  padding: var(--tmt-ui-space-l);
+}
+.remote-overview-page #remote-guidance {
+  margin-block-start: var(--tmt-ui-space-m);
+}
+.remote-overview-page #notice .entry-status {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--tmt-ui-space-s) var(--tmt-ui-space-l);
+}
+.remote-overview-page #notice .entry-status dd {
+  margin: 0;
+}
+@media (max-width: 480px) {
+  .remote-overview-page #notice .entry-status {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--tmt-ui-space-xs);
+  }
 }
 
 /* A part the module menu opens (a heading scrolled to the top) clears the sticky header row. */
@@ -242,25 +345,20 @@ body:not(:has(.tmt-ui-shell)) {
 /* Digest follows the concept website: allowance, chart with legend, activity and messages,
    then coverage and method. Product facts and missing evidence come from the existing read. */
 .tmt-page.digest {
-  width: min(100% - 64px, 87.5rem);
+  width: min(100% - 64px, 960px);
 }
 .digest-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+  align-items: end;
   gap: var(--tmt-ui-space-m);
   margin-bottom: var(--tmt-ui-space-xl);
 }
-.digest-controls,
 .digest-provider-label,
 .digest-legend-seat {
   display: flex;
   align-items: center;
   gap: var(--tmt-ui-space-m);
-}
-.digest-controls {
-  flex-wrap: wrap;
-  padding-top: var(--tmt-ui-space-s);
 }
 .digest-subtitle {
   margin: 0;
@@ -289,15 +387,24 @@ body:not(:has(.tmt-ui-shell)) {
   gap: var(--tmt-ui-space-xs);
 }
 /* Coverage first (#6751 F): the seats the report cannot see, above every number. */
+.digest-coverage {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  padding-inline-start: var(--tmt-ui-space-m);
+  border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-header-action-size);
+}
 .digest-coverage-title {
   margin: 0;
-  font: inherit;
+  font-size: inherit;
+  font-weight: 550;
 }
 .digest-coverage-causes {
   display: grid;
   gap: var(--tmt-ui-space-s);
   margin: 0;
-  padding: var(--tmt-ui-space-m) var(--tmt-ui-space-xl);
+  padding: 0;
   list-style: none;
   font-size: var(--tmt-ui-header-action-size);
 }
@@ -344,7 +451,7 @@ body:not(:has(.tmt-ui-shell)) {
     auto-fit,
     minmax(max(17rem, calc((100% - 2 * var(--tmt-ui-space-m)) / 3)), 1fr)
   );
-  align-items: start;
+  align-items: stretch;
   gap: var(--tmt-ui-space-m);
   min-width: 0;
 }
@@ -357,6 +464,7 @@ body:not(:has(.tmt-ui-shell)) {
   padding: var(--tmt-ui-space-m);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
   scroll-snap-align: start;
 }
 .digest-carousel-controls {
@@ -532,9 +640,6 @@ body:not(:has(.tmt-ui-shell)) {
   margin: 0 0 var(--tmt-ui-space-m);
   font: 550 2rem/1.1 var(--tmt-ui-font-display);
 }
-.digest-legend {
-  padding-top: var(--tmt-ui-space-l);
-}
 .digest-legend-seat {
   gap: var(--tmt-ui-space-s);
 }
@@ -596,7 +701,7 @@ body:not(:has(.tmt-ui-shell)) {
 }
 @media (max-width: 760px) {
   .tmt-page.digest {
-    width: min(100% - 32px, 87.5rem);
+    width: min(100% - 32px, 960px);
   }
   .digest-token-grid,
   .digest-share-groups,
@@ -635,12 +740,21 @@ body:not(:has(.tmt-ui-shell)) {
   align-items: center;
   gap: var(--tmt-ui-space-s);
 }
-.digest-seat-order {
-  justify-content: end;
+.digest-seats-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tmt-ui-space-s);
+  margin-block-end: var(--tmt-ui-space-s);
 }
-.digest-sort-label {
-  color: var(--tmt-ui-color-secondary);
-  font-size: var(--tmt-ui-caption-size);
+.digest-seats-head > h3 {
+  margin: 0;
+  font-size: var(--tmt-ui-header-action-size);
+  font-weight: 550;
+}
+.digest-legend .tmt-ui-table tbody tr > :is(th, td) {
+  border-block-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule-soft);
 }
 .digest-controls {
   display: grid;
@@ -655,9 +769,6 @@ body:not(:has(.tmt-ui-shell)) {
 }
 .digest-controls .tmt-ui-tab {
   font-weight: 400;
-}
-.digest-legend {
-  padding-top: 0;
 }
 .digest-legend .tmt-ui-table {
   font-size: var(--tmt-ui-caption-size);
@@ -773,9 +884,6 @@ body:not(:has(.tmt-ui-shell)) {
 @media (max-width: 760px) {
   .digest-controls {
     justify-items: start;
-  }
-  .digest-seat-order {
-    justify-content: start;
   }
   .digest-messages :is(th, td) {
     padding: var(--tmt-ui-space-xs) 2px;
