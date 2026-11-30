@@ -38,6 +38,9 @@ func init() {
 }
 
 func (app application) runUpgrade(ctx context.Context, invocation invocation, stdout, stderr io.Writer) int {
+	if flavor.Trial {
+		return publish(stdout, stderr, bindingFailure("NATIVE_UPGRADE_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1), invocation.json)
+	}
 	channel, exact, unpin, failure := upgradeIntent(invocation)
 	if failure != nil {
 		return publish(stdout, stderr, failure, invocation.json)
@@ -96,7 +99,12 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		progress.settle(true, false)
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 	}
-	activation, err := install.ActivateNativeUpgrade(ctx, current, selection, candidate, progress.observe)
+	var activation install.NativeActivation
+	if flavor.NativeCompatible {
+		activation, err = install.ActivateNativeHandoff(ctx, process.Runner{}, os.Environ(), current, selection, candidate, progress.observe)
+	} else {
+		activation, err = install.ActivateNativeUpgrade(ctx, current, selection, candidate, progress.observe)
+	}
 	report.changed = activation.Changed
 	if activation.Changed {
 		report.state = activation.State

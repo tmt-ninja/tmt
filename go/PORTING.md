@@ -1712,9 +1712,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   and reuses the release publisher and pin policy. The private managed
   activation fixture compares the Go and Rust probes, refuses stale receipts,
   publishes a pin change and observes an exact replay.
-  Handoff. Wire upgrade's staged parent to the capability probe and one
-  bounded child call. Legacy-prefix and PR handoffs remain. Pi and Herdr
-  refresh follow-ups, former-skill retirement and integration refresh remain. Review legacy name
+  Nativecompat upgrade stages the verified executable and original files in
+  a private directory, removes release tokens from the child environment,
+  probes once and issues one bounded protocol 3 request. It validates the
+  response paths and preserves partial or uncertain completion without
+  replay. The fixture publisher covers admission, interruption, lost reports
+  and cleanup without network acquisition. Trial refuses both upgrade and
+  installer handoff before installation discovery, input or staging.
+  `TestTrialUpgradePreservesEveryPrivateInstallEntry` pins exact bytes, modes,
+  links and inventory under a private prefix.
+  Handoff. Legacy-prefix and PR handoffs remain. Pi and Herdr refresh
+  follow-ups, former-skill retirement and integration refresh remain. Review legacy name
   and global root resolution with the home owner before adding ordinary-open
   fallback.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.

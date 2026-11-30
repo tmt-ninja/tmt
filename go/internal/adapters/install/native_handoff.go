@@ -16,6 +16,8 @@ import (
 const NativeHandoffVersion = 3
 const NativeHandoffLimit = 16 << 10
 
+var ErrTrialInstallation = errors.New("The TMT trial build runs alongside native tmt and cannot replace it. Run upgrade with the installed native tmt executable directly.")
+
 type nativeHandoffRequest struct {
 	Protocol        uint32                `json:"protocol"`
 	Archive         string                `json:"archive"`
@@ -103,6 +105,9 @@ func (r nativeHandoffRequest) selection(current release.NativeInstalledVersion) 
 // InstallNativeHandoff uses the candidate's local byte proof, then sends the
 // exact observed receipt to the same fenced publisher used by upgrade.
 func InstallNativeHandoff(ctx context.Context, input []byte) (*NativeHandoffInstallation, error) {
+	if flavor.Trial {
+		return nil, ErrTrialInstallation
+	}
 	request, err := decodeNativeHandoff(input)
 	if err != nil {
 		return nil, err

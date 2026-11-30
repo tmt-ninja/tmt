@@ -1,0 +1,211 @@
+package install
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+var ErrNativeHandoffUnsupported = errors.New("This release needs a newer installer: rerun install.sh with: curl -fsSL https://github.com/tmt-ninja/tmt/releases/latest/download/install.sh | sh")
+
+var errNativeHandoffReport = errors.New("Invalid candidate installer report; inspect the active installation before retrying.")
+
+// ActivateNativeHandoff gives one staged, verified candidate the publication
+// request. The parent holds no installation lock and never retries a child.
+func ActivateNativeHandoff(ctx context.Context, runner ports.Process, env []string, current NativeInstallation,
+	selection release.NativeUpgradeSelection, candidate release.NativeCandidate, observe func(release.NativeProgress)) (result NativeActivation, err error) {
+	if flavor.Trial {
+		return NativeActivation{}, ErrTrialInstallation
+	}
+	if !flavor.NativeCompatible {
+		return NativeActivation{}, ErrNativeHandoffUnsupported
+	}
+	evidence, files := candidate.VerifiedPayload()
+	next, err := selection.Plan(current.State(), evidence.Version)
+	if err != nil {
+		return NativeActivation{}, err
+	}
+	if selection.SkippedPinned || next.Version != evidence.Version {
+		return NativeActivation{ActiveExecutable: current.Executable(), State: current.State()}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return NativeActivation{}, err
+	}
+	archive, manifest := candidate.TransferFiles()
+	if len(archive) == 0 || len(manifest) == 0 || len(files["tmt"]) == 0 ||
+		evidence.ArchiveName != "tmt-cli-"+current.Target()+".tar.gz" || evidence.Target != current.Target() {
+		return NativeActivation{}, errors.New("Installer handoff requires the verified original archive and manifest.")
+	}
+	staging, err := os.MkdirTemp("", "tmt-upgrade-")
+	if err != nil {
+		return NativeActivation{}, err
+	}
+	defer func() {
+		if cleanup := os.RemoveAll(staging); cleanup != nil {
+			err = errors.Join(err, fmt.Errorf("owned installer staging cleanup failed: %w", cleanup))
+		}
+	}()
+	dir, err := filepath.EvalSymlinks(staging)
+	if err != nil {
+		return NativeActivation{}, err
+	}
+	pin := "preserve"
+	if selection.Exact != "" {
+		pin = "pin"
+	} else if current.State().PinnedVersion != "" && next.PinnedVersion == "" {
+		pin = "clear"
+	}
+	request := nativeHandoffRequest{
+		Protocol: NativeHandoffVersion, Archive: filepath.Join(dir, evidence.ArchiveName),
+		Manifest: filepath.Join(dir, "dist-manifest.json"), Prefix: current.receipt.Prefix,
+		Target: evidence.Target, Version: evidence.Version, Channel: evidence.Channel, Pin: pin,
+		ArchiveSHA256: evidence.ArchiveSHA256, ManifestSHA256: evidence.ManifestSHA256,
+		ExpectedCurrent: current.releaseID, ReleaseID: evidence.ReleaseID,
+	}
+	if err := stageNativeHandoff(dir, files, archive, manifest, request); err != nil {
+		return NativeActivation{}, err
+	}
+	return runNativeHandoffParent(ctx, runner, nativeHandoffEnv(env), dir, current, next, request, observe)
+}
+
+func stageNativeHandoff(dir string, files map[string][]byte, archive, manifest []byte, request nativeHandoffRequest) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Mkdir("candidate", 0700); err != nil {
+		return err
+	}
+	for name, body := range files {
+		mode := os.FileMode(0600)
+		if name == "tmt" || name == "tmt-driver-herdr" {
+			mode = 0700
+		}
+		if err := writeStagedNativeFile(root, filepath.Join("candidate", name), body, mode); err != nil {
+			return err
+		}
+	}
+	if err := writeStagedNativeFile(root, filepath.Base(request.Archive), archive, 0600); err != nil {
+		return err
+	}
+	return writeStagedNativeFile(root, filepath.Base(request.Manifest), manifest, 0600)
+}
+
+func nativeHandoffEnv(env []string) []string {
+	result := make([]string, 0, len(env))
+	for _, value := range env {
+		key, _, _ := strings.Cut(value, "=")
+		if key != "GH_TOKEN" && key != "GITHUB_TOKEN" {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+func runNativeHandoffParent(ctx context.Context, runner ports.Process, env []string, dir string, current NativeInstallation,
+	next release.NativeInstalledVersion, request nativeHandoffRequest, observe func(release.NativeProgress)) (NativeActivation, error) {
+	if err := ctx.Err(); err != nil {
+		return NativeActivation{}, err
+	}
+	args := []string{"__native-install", "--handoff-version", strconv.Itoa(NativeHandoffVersion)}
+	spec := ports.ProcessSpec{
+		Path: filepath.Join(dir, "candidate", "tmt"), Args: append(slices.Clone(args), "--probe", "--json"),
+		Env: env, Timeout: 30 * time.Second, MaxOut: NativeHandoffLimit,
+	}
+	probe, err := runner.Run(ctx, spec)
+	if ctx.Err() != nil {
+		return NativeActivation{}, ctx.Err()
+	}
+	var fields map[string]int
+	if err != nil || probe.Truncated || probe.ExitCode != 0 || len(probe.Stderr) != 0 ||
+		json.Unmarshal(probe.Stdout, &fields) != nil || len(fields) != 1 || fields["protocol"] != NativeHandoffVersion {
+		return NativeActivation{}, ErrNativeHandoffUnsupported
+	}
+	input, err := json.Marshal(request)
+	if err != nil {
+		return NativeActivation{}, err
+	}
+	if len(input) > NativeHandoffLimit {
+		return NativeActivation{}, errors.New("Installer handoff exceeds its bound.")
+	}
+	if observe != nil {
+		observe(release.NativeProgress{Kind: "activating"})
+	}
+	if err := ctx.Err(); err != nil {
+		return NativeActivation{}, err
+	}
+	spec.Args, spec.Stdin, spec.Timeout = append(args, "--json"), input, 60*time.Second
+	// After transfer starts the bounded child owns the transaction. A parent
+	// interrupt is reported after it settles, from the result it actually gave.
+	out, err := runner.Run(context.WithoutCancel(ctx), spec)
+	if err != nil || out.Truncated || out.ExitCode != 0 && out.ExitCode != 1 {
+		return NativeActivation{}, errors.New("Candidate installer did not return a completed report; inspect the active installation before retrying.")
+	}
+	activation, err := decodeNativeHandoffActivation(out, current, next)
+	if activation.ActiveExecutable != "" && observe != nil {
+		observe(release.NativeProgress{Kind: "activated"})
+	}
+	return activation, err
+}
+
+func decodeNativeHandoffActivation(out ports.Bounded, current NativeInstallation, next release.NativeInstalledVersion) (NativeActivation, error) {
+	var fields map[string]json.RawMessage
+	var protocol int
+	var message *string
+	if len(out.Stderr) != 0 || json.Unmarshal(out.Stdout, &fields) != nil || len(fields) != 3 ||
+		json.Unmarshal(fields["protocol"], &protocol) != nil || protocol != NativeHandoffVersion ||
+		json.Unmarshal(fields["error"], &message) != nil || (out.ExitCode == 1) != (message != nil) {
+		return NativeActivation{}, errNativeHandoffReport
+	}
+	var result map[string]json.RawMessage
+	if json.Unmarshal(fields["installation"], &result) != nil {
+		return NativeActivation{}, errNativeHandoffReport
+	}
+	if result == nil {
+		if message == nil {
+			return NativeActivation{}, errNativeHandoffReport
+		}
+		return NativeActivation{}, errors.New(*message)
+	}
+	activation, err := validateNativeHandoffActivation(result, current, next)
+	if err != nil {
+		return NativeActivation{}, err
+	}
+	if message != nil {
+		return activation, errors.New(*message)
+	}
+	return activation, nil
+}
+
+func validateNativeHandoffActivation(fields map[string]json.RawMessage, current NativeInstallation,
+	next release.NativeInstalledVersion) (NativeActivation, error) {
+	var launcher, active, version *string
+	var changed *bool
+	if len(fields) != 4 ||
+		json.Unmarshal(fields["executable"], &launcher) != nil || launcher == nil || *launcher != current.Launcher() ||
+		json.Unmarshal(fields["active_executable"], &active) != nil || active == nil ||
+		json.Unmarshal(fields["version"], &version) != nil || version == nil || *version != next.Version ||
+		json.Unmarshal(fields["changed"], &changed) != nil || changed == nil {
+		return NativeActivation{}, errNativeHandoffReport
+	}
+	parent := filepath.Dir(*active)
+	if filepath.Base(*active) != flavor.Binary || filepath.Clean(*active) != *active ||
+		filepath.Dir(parent) != filepath.Join(current.root, "releases") || !core.ValidUUID(filepath.Base(parent)) ||
+		*changed == (*active == current.Executable()) {
+		return NativeActivation{}, errNativeHandoffReport
+	}
+	return NativeActivation{ActiveExecutable: *active, State: next, Changed: *changed}, nil
+}

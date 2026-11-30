@@ -33,6 +33,9 @@ type nativeHandoffResult struct {
 }
 
 func (app application) runNativeHandoff(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
+	if flavor.Trial {
+		return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1), inv.json)
+	}
 	if inv.options["handoff-version"] != strconv.Itoa(install.NativeHandoffVersion) {
 		return publish(stdout, stderr, bindingFailure("USAGE_ERROR", "Unsupported native installer handoff.", 1), inv.json)
 	}

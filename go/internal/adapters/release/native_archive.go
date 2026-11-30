@@ -38,6 +38,7 @@ type NativeProgress struct {
 type NativeCandidate struct {
 	metadata NativeUpgradeMetadata
 	files    map[string][]byte
+	archive  []byte
 }
 
 type NativeReleaseEvidence struct {
@@ -66,6 +67,11 @@ func (c NativeCandidate) VerifiedPayload() (NativeReleaseEvidence, map[string][]
 }
 
 func (c NativeCandidate) Executable() []byte { return slices.Clone(c.files["tmt"]) }
+
+// TransferFiles returns private copies of the original verified archive and manifest.
+func (c NativeCandidate) TransferFiles() (archive, manifest []byte) {
+	return slices.Clone(c.archive), slices.Clone(c.metadata.manifest)
+}
 
 func NativeTarget(goos, goarch string) (string, bool) {
 	var cpu, platform string
@@ -195,7 +201,7 @@ func verifyNativePayload(metadata NativeUpgradeMetadata, body []byte) (NativeCan
 	if err := CheckNativeGoExecutable(bytes.NewReader(files["tmt"])); err != nil {
 		return NativeCandidate{}, err
 	}
-	return NativeCandidate{metadata: metadata, files: files}, nil
+	return NativeCandidate{metadata: metadata, files: files, archive: body}, nil
 }
 
 // CheckNativeGoExecutable identifies the TMT Go command and this binary's

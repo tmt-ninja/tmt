@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -92,6 +93,9 @@ type upgradeFailure struct {
 func failedUpgrade(err error) upgradeReport {
 	code := "NATIVE_UPGRADE_FAILED"
 	status := 1
+	if errors.Is(err, install.ErrNativeHandoffUnsupported) {
+		code = "NATIVE_UPGRADE_INSTALLER_UNSUPPORTED"
+	}
 	if errors.Is(err, context.Canceled) {
 		status = 130
 	}

@@ -27,6 +27,9 @@ type NativeActivation struct {
 // ActivateNativeUpgrade publishes a verified release into the current Go
 // installation. No stage or command link is touched before the write fence.
 func ActivateNativeUpgrade(ctx context.Context, current NativeInstallation, selection release.NativeUpgradeSelection, candidate release.NativeCandidate, observe func(release.NativeProgress)) (NativeActivation, error) {
+	if flavor.Trial {
+		return NativeActivation{}, ErrTrialInstallation
+	}
 	evidence, files := candidate.VerifiedPayload()
 	return activateNativeRelease(ctx, current, selection, evidence, files, observe)
 }

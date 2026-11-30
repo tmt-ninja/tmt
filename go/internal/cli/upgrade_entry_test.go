@@ -51,6 +51,9 @@ func TestUpgradeAliasAndSelectionMatchNativeParser(t *testing.T) {
 }
 
 func TestUpgradeUnmanagedAndInvalidArgumentsMatchMainWithoutReleaseRequests(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("the trial refuses upgrade before installation discovery")
+	}
 	oracle := os.Getenv("TMT_GO_PARITY_NATIVE")
 	if oracle == "" {
 		t.Skip("main Rust executable not configured")
