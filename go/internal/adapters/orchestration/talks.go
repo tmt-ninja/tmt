@@ -2,7 +2,9 @@ package orchestration
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -344,4 +346,140 @@ func projectRoute(from, to core.OrchEffective, evidence core.OrchSendingEvidence
 		}
 		return "allowed", source
 	}
+}
+
+// TalkResume selects an unordered pair while retaining the invocation's order
+// in the preview document and its digest.
+type TalkResume struct {
+	AID     core.IdentityID  `json:"aId"`
+	BID     core.IdentityID  `json:"bId"`
+	ActorID *core.IdentityID `json:"actorId,omitempty"`
+}
+
+type talkResumeMutation struct {
+	Kind string `json:"kind"`
+	TalkResume
+}
+
+type TalkResumeHeld struct {
+	RequestID   core.RequestID  `json:"requestId"`
+	From        core.IdentityID `json:"from"`
+	To          core.IdentityID `json:"to"`
+	CreatedAtMs uint64          `json:"createdAtMs"`
+	ExpiresAtMs uint64          `json:"expiresAtMs"`
+	State       string          `json:"state"`
+}
+
+type TalkResumePreview struct {
+	SchemaVersion         uint8              `json:"schemaVersion"`
+	ConfigurationRevision uint64             `json:"configurationRevision"`
+	PreviewAtMs           uint64             `json:"previewAtMs"`
+	Mutation              talkResumeMutation `json:"mutation"`
+	Held                  []TalkResumeHeld   `json:"held"`
+	Releases              int                `json:"releases"`
+	RequiresConsent       bool               `json:"requiresConsent"`
+	PreviewDigest         string             `json:"previewDigest,omitempty"`
+}
+
+type TalkResumeResult struct {
+	SchemaVersion         uint8             `json:"schemaVersion"`
+	Changed               bool              `json:"changed"`
+	ConfigurationRevision uint64            `json:"configurationRevision"`
+	Released              []core.RequestID  `json:"released"`
+	RequiresConsent       bool              `json:"requiresConsent"`
+	Preview               TalkResumePreview `json:"preview"`
+}
+
+func DecodeTalkResume(data jsontext.Value) (TalkResume, *JobApplyConsent, bool) {
+	raw, apply, ok := decodeOrchWriteEnvelope(data)
+	if !ok {
+		return TalkResume{}, nil, false
+	}
+	var mutation talkResumeMutation
+	if raw.Kind() != '{' || !readStrict(raw, &mutation) || mutation.Kind != "talks.resume" || !mutation.valid() {
+		return TalkResume{}, nil, false
+	}
+	return mutation.TalkResume, apply, true
+}
+
+func (m TalkResume) valid() bool {
+	return m.AID != m.BID && canonicalOrchID(string(m.AID)) && canonicalOrchID(string(m.BID)) &&
+		(m.ActorID == nil || canonicalOrchID(string(*m.ActorID)))
+}
+
+func (p TalkResumePreview) Approval() JobApplyConsent {
+	return JobApplyConsent{Revision: p.ConfigurationRevision, AtMs: p.PreviewAtMs, Digest: p.PreviewDigest}
+}
+
+func PreviewTalkResume(ctx context.Context, store ports.OrchTalkResumer, m TalkResume, at uint64) (TalkResumePreview, *core.RequestFailure) {
+	preview, failure := prepareTalkResume(ctx, store, m, at)
+	if failure != nil {
+		return preview, failure
+	}
+	return preview, boundReadOutput(preview)
+}
+
+func prepareTalkResume(ctx context.Context, store ports.OrchTalkResumer, m TalkResume, at uint64) (TalkResumePreview, *core.RequestFailure) {
+	if !m.valid() || at == 0 || !core.ValidJSSafeInteger(at) {
+		return TalkResumePreview{}, invalidTalkResume()
+	}
+	fence, err := store.ReadTalkResumeFence(ctx, m.AID, m.BID, m.ActorID)
+	if err != nil {
+		return TalkResumePreview{}, talkResumeFailure(err)
+	}
+	preview := TalkResumePreview{SchemaVersion: 1, ConfigurationRevision: fence.ConfigurationRevision, PreviewAtMs: at,
+		Mutation: talkResumeMutation{Kind: "talks.resume", TalkResume: m}, Held: make([]TalkResumeHeld, 0, len(fence.Held)),
+		RequiresConsent: true}
+	for _, hold := range fence.Held {
+		state := "expired_unsent"
+		if at < hold.ExpiresAtMs {
+			state = "held"
+			preview.Releases++
+		}
+		preview.Held = append(preview.Held, TalkResumeHeld{RequestID: hold.RequestID, From: hold.FromID, To: hold.ToID,
+			CreatedAtMs: hold.HeldAtMs, ExpiresAtMs: hold.ExpiresAtMs, State: state})
+	}
+	data, err := json.Marshal(preview)
+	if err != nil {
+		return TalkResumePreview{}, invalidTalkResume()
+	}
+	preview.PreviewDigest = framedOrchDigest("tmt-orchestration-resume-v1", data)
+	return preview, nil
+}
+
+func ApplyTalkResume(ctx context.Context, store ports.OrchTalkResumer, m TalkResume, approved JobApplyConsent, now uint64) (TalkResumeResult, *core.RequestFailure) {
+	if approved.AtMs > now || !validJobDigest(approved.Digest) || !core.ValidJSSafeInteger(approved.Revision) {
+		return TalkResumeResult{}, invalidTalkResume()
+	}
+	preview, failure := prepareTalkResume(ctx, store, m, approved.AtMs)
+	if failure != nil {
+		return TalkResumeResult{}, failure
+	}
+	if preview.Approval() != approved {
+		return TalkResumeResult{}, &core.RequestFailure{Code: "ORCH_CONFLICT",
+			Message: "Orchestration changed or a plan name or priority conflicts. Preview again before saving.", Status: 5}
+	}
+	expected := make([]core.RequestID, 0, len(preview.Held))
+	for _, hold := range preview.Held {
+		expected = append(expected, hold.RequestID)
+	}
+	released, err := store.ResumeTalks(ctx, m.AID, m.BID, m.ActorID, expected)
+	if err != nil {
+		return TalkResumeResult{}, talkResumeFailure(err)
+	}
+	result := TalkResumeResult{SchemaVersion: 1, Changed: len(released) != 0, ConfigurationRevision: approved.Revision,
+		Released: released, Preview: preview}
+	return result, boundReadOutput(result)
+}
+
+func invalidTalkResume() *core.RequestFailure {
+	return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid orchestration input or calendar selection.", Status: 1}
+}
+
+func talkResumeFailure(err error) *core.RequestFailure {
+	var failure *core.RequestFailure
+	if errors.As(err, &failure) {
+		return failure
+	}
+	return &core.RequestFailure{Code: "ORCH_STORAGE_UNAVAILABLE", Message: "Could not publish orchestration configuration.", Status: 1}
 }

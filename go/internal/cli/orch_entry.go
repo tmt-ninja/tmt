@@ -129,6 +129,7 @@ func runOrchWhy(ctx context.Context, root home.Root, inv invocation) output.Repo
 
 type orchStore interface {
 	ports.OrchReader
+	ports.OrchTalkResumer
 	ports.OrchJobWriter
 	ports.OrchJobImporter
 	ports.Store

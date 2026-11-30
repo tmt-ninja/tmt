@@ -196,6 +196,23 @@ func (wire orchTalkPageFields) query() orchestration.TalkPageQuery {
 }
 
 func (s *requestSession) writeOrchestration(ctx context.Context, input jsontext.Value, now uint64) (any, *Fault) {
+	if mutation, approval, ok := orchestration.DecodeTalkResume(input); ok {
+		if fault := s.open(ctx); fault != nil {
+			return nil, fault
+		}
+		if approval == nil {
+			result, failure := orchestration.PreviewTalkResume(ctx, s.store, mutation, now)
+			if failure != nil {
+				return nil, orchTalkResumeFault(failure)
+			}
+			return result, nil
+		}
+		result, failure := orchestration.ApplyTalkResume(ctx, s.store, mutation, *approval, now)
+		if failure != nil {
+			return nil, orchTalkResumeFault(failure)
+		}
+		return result, nil
+	}
 	query, ok := orchestration.DecodeJobWrite(input)
 	if !ok {
 		return nil, invalid()
@@ -215,6 +232,13 @@ func (s *requestSession) writeOrchestration(ctx context.Context, input jsontext.
 		return nil, orchestrationWriteFault(failure)
 	}
 	return result, nil
+}
+
+func orchTalkResumeFault(failure *core.RequestFailure) *Fault {
+	if failure.Code == "ORCH_STORAGE_UNAVAILABLE" {
+		return &Fault{Code: failure.Code, Message: "Orchestration write could not be confirmed; inspect its configuration revision before retrying."}
+	}
+	return operationFault(failure)
 }
 
 func orchestrationWriteFault(failure *core.RequestFailure) *Fault {

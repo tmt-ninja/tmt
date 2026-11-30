@@ -232,6 +232,18 @@ type JobApplyConsent struct {
 }
 
 func DecodeJobWrite(data jsontext.Value) (JobWriteInput, bool) {
+	raw, apply, ok := decodeOrchWriteEnvelope(data)
+	if !ok {
+		return JobWriteInput{}, false
+	}
+	mutation, ok := decodeJobMutation(raw)
+	if !ok || mutation.validate() != nil {
+		return JobWriteInput{}, false
+	}
+	return JobWriteInput{Mutation: mutation, Apply: apply}, true
+}
+
+func decodeOrchWriteEnvelope(data jsontext.Value) (jsontext.Value, *JobApplyConsent, bool) {
 	var wire struct {
 		Phase    string         `json:"phase"`
 		Mutation jsontext.Value `json:"mutation"`
@@ -241,16 +253,11 @@ func DecodeJobWrite(data jsontext.Value) (JobWriteInput, bool) {
 		Consent  jsontext.Value `json:"consent"`
 	}
 	if data.Kind() != '{' || !readStrict(data, &wire) {
-		return JobWriteInput{}, false
+		return nil, nil, false
 	}
-	mutation, ok := decodeJobMutation(wire.Mutation)
-	if !ok || mutation.validate() != nil {
-		return JobWriteInput{}, false
-	}
-	query := JobWriteInput{Mutation: mutation}
 	switch wire.Phase {
 	case "preview":
-		return query, len(wire.Revision)+len(wire.AtMs)+len(wire.Digest)+len(wire.Consent) == 0
+		return wire.Mutation, nil, len(wire.Revision)+len(wire.AtMs)+len(wire.Digest)+len(wire.Consent) == 0
 	case "apply":
 		var approved JobApplyConsent
 		if !bytes.Equal(wire.Consent, []byte("true")) || wire.Revision.Kind() != '0' ||
@@ -258,12 +265,11 @@ func DecodeJobWrite(data jsontext.Value) (JobWriteInput, bool) {
 			wire.AtMs.Kind() != '0' || !readStrict(wire.AtMs, &approved.AtMs) ||
 			approved.AtMs == 0 || !core.ValidJSSafeInteger(approved.AtMs) ||
 			wire.Digest.Kind() != '"' || !readStrict(wire.Digest, &approved.Digest) || !validJobDigest(approved.Digest) {
-			return JobWriteInput{}, false
+			return nil, nil, false
 		}
-		query.Apply = &approved
-		return query, true
+		return wire.Mutation, &approved, true
 	default:
-		return JobWriteInput{}, false
+		return nil, nil, false
 	}
 }
 
@@ -280,10 +286,10 @@ func jobPreviewDigest(preview any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return framedJobDigest("tmt-orchestration-job-preview-v1", data), nil
+	return framedOrchDigest("tmt-orchestration-job-preview-v1", data), nil
 }
 
-func framedJobDigest(domain string, data []byte) string {
+func framedOrchDigest(domain string, data []byte) string {
 	digest := sha256.New()
 	digest.Write([]byte(domain))
 	digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(data))))

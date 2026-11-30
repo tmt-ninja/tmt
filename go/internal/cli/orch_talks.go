@@ -7,11 +7,14 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 type talksReport struct{ view orchestration.TalksView }
@@ -68,6 +71,10 @@ func registerTalksGrammar(orch *commandSpec) {
 	talks := orch.child("talks")
 	talks.summary = "Read agent pairs with recent or held talk"
 	talks.options = []string{"member", "limit", "after"}
+	resume := talks.child("resume")
+	resume.summary = "Preview releasing a pair's held requests and save only with consent"
+	resume.operands = []operandSpec{required("member-name"), required("other-name")}
+	resume.options = []string{"yes"}
 	routes := orch.child("routes")
 	routes.summary = "Read the sending verdict for each ordered pair of members"
 	routes.options = []string{"member", "limit", "after", "at"}
@@ -147,4 +154,87 @@ func runOrchRoutes(ctx context.Context, root home.Root, inv invocation) output.R
 		}
 		return routesReport{view: view}
 	})
+}
+
+type talkResumeReport struct {
+	preview orchestration.TalkResumePreview
+	result  *orchestration.TalkResumeResult
+}
+
+func (r talkResumeReport) JSON() any {
+	if r.result != nil {
+		return *r.result
+	}
+	return r.preview
+}
+
+func (r talkResumeReport) HumanStream() output.Stream { return output.Stdout }
+func (r talkResumeReport) ExitStatus() int            { return 0 }
+
+func (r talkResumeReport) Human(w io.Writer) error {
+	if r.result == nil {
+		return nil // The preview is printed before asking for consent.
+	}
+	return clistyle.WriteDetail(w, outputTerminal(w), "Orchestration saved",
+		[]clistyle.DetailField{{Label: "released requests", Value: strconv.Itoa(len(r.result.Released))}})
+}
+
+func (app application) runOrchTalkResume(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
+	report := withOrchStore(ctx, root, func(store orchStore, now uint64) output.Report {
+		// Use the same verified caller path as named talk. A terminal without
+		// a claimed caller acts as a person, with no attributed identity.
+		app.store = store
+		actor, _, failure := app.talkOriginator(ctx, nil, false)
+		if failure != nil {
+			return failure
+		}
+		mutation := orchestration.TalkResume{ActorID: actor.IdentityID}
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			for i, id := range []*core.IdentityID{&mutation.AID, &mutation.BID} {
+				member, err := resolveSelectedIdentity(tx, identitySelection{explicit: &inv.operands[i]})
+				if err != nil {
+					return err
+				}
+				*id = member.ID
+			}
+			return nil
+		})
+		if err != nil {
+			var typed *output.Failure
+			if errors.As(err, &typed) {
+				return typed
+			}
+			return bindingFailure("ORCH_STORAGE_UNAVAILABLE", "Could not read orchestration storage.", 1)
+		}
+		preview, problem := orchestration.PreviewTalkResume(ctx, store, mutation, now)
+		if problem != nil {
+			return bindingFailure(problem.Code, problem.Message, problem.Status)
+		}
+		approved := inv.has("yes")
+		if !inv.json {
+			if err := clistyle.WriteDetail(stdout, outputTerminal(stdout), "Talk resume preview", []clistyle.DetailField{
+				{Label: "held requests", Value: strconv.Itoa(len(preview.Held))},
+				{Label: "released on save", Value: strconv.Itoa(preview.Releases)},
+				{Label: "saved", Value: "false"},
+			}); err != nil {
+				return bindingFailure("OUTPUT_ERROR", "Could not print orchestration preview.", 1)
+			}
+			if !approved {
+				approved, err = askOrchWriteConsent(app.stdin, stderr, "Save this orchestration change", "Not saved.")
+				if err != nil {
+					return bindingFailure("OUTPUT_ERROR", "Could not read orchestration consent.", 1)
+				}
+			}
+		}
+		result := talkResumeReport{preview: preview}
+		if approved {
+			applied, problem := orchestration.ApplyTalkResume(ctx, store, mutation, preview.Approval(), uint64(time.Now().UnixMilli()))
+			if problem != nil {
+				return bindingFailure(problem.Code, problem.Message, problem.Status)
+			}
+			result.result = &applied
+		}
+		return result
+	})
+	return publish(stdout, stderr, report, inv.json)
 }

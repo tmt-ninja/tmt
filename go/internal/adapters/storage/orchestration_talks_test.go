@@ -142,3 +142,84 @@ func TestReadTalkFactsPreservesNativeMemberOverflowEvidence(t *testing.T) {
 		t.Fatalf("selected talk must retain overflow pair evidence: %+v, %v", page.Pairs, err)
 	}
 }
+
+func TestTalkResumeMatchesNativeHeldSetAndRollsBack(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+	alice, bob := bindingOwnerID, bindingOtherID
+	clock := &requestClock{ms: 10_000}
+	service := NewRequestService(store, clock)
+	hold := func(n uint64, from, to core.IdentityID, expires uint64) core.RequestID {
+		t.Helper()
+		id := core.RequestID(fmt.Sprintf("req_124e89b1-aa16-4b25-b8e3-%012d", n))
+		in := inboxRequest(id)
+		in.Originator.IdentityID, in.Recipient, in.Route.Recipient = &from, &to, &to
+		in.Wait = false
+		if _, err := service.Prepare(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		editResumeFixture(t, store, "INSERT INTO orchestration_talk_holds VALUES(?,?,?,?)", id, from, to, clock.ms)
+		editResumeFixture(t, store, "UPDATE request_attempts SET expires_at_ms=? WHERE request_id=?", expires, id)
+		return id
+	}
+	const now uint64 = 20_000
+	expired := hold(1, alice, bob, now)
+	live := hold(2, alice, bob, now+100)
+	other := hold(3, bob, alice, now+100)
+	editResumeFixture(t, store, "UPDATE request_attempts SET message_expires_at_ms=? WHERE request_id=?", now+1000, live)
+	editResumeFixture(t, store, "INSERT INTO orchestration_settings VALUES(1,7,'UTC')")
+	_, err := store.ReadTalkResumeFence(ctx, alice, bob, &alice)
+	requireRequestFailure(t, err, "ORCH_NOT_PERMITTED", 1)
+	editResumeFixture(t, store, "INSERT INTO orchestration_leads VALUES(?)", alice)
+	fence, err := store.ReadTalkResumeFence(ctx, bob, alice, &alice)
+	if err != nil || fence.ConfigurationRevision != 7 || len(fence.Held) != 3 ||
+		fence.Held[0].RequestID != expired || fence.Held[0].ExpiresAtMs != now {
+		t.Fatalf("fence = %+v, %v", fence, err)
+	}
+	resume := func(ids ...core.RequestID) ([]core.RequestID, error) {
+		return store.resumeTalks(ctx, bob, alice, &alice, ids, func() uint64 { return now })
+	}
+	before := roomFixtureCursor(t, store)
+	_, err = resume(live, other)
+	requireRequestFailure(t, err, "ORCH_CONFLICT", 5)
+	if cursor := roomFixtureCursor(t, store); cursor != before {
+		t.Fatalf("stale held set wrote cursor: %d != %d", cursor, before)
+	}
+	editResumeFixture(t, store, "UPDATE request_attempts SET status='definitely_failed' WHERE request_id=?", other)
+	before = roomFixtureCursor(t, store)
+	_, err = resume(other, expired, live)
+	requireRequestFailure(t, err, "ORCH_INPUT_INVALID", 1)
+	if cursor := roomFixtureCursor(t, store); cursor != before {
+		t.Fatalf("failed queue did not roll back: %d != %d", cursor, before)
+	}
+	editResumeFixture(t, store, "UPDATE request_attempts SET status='prepared' WHERE request_id=?", other)
+	released, err := resume(other, expired, live)
+	if err != nil || !slices.Equal(released, []core.RequestID{live, other}) {
+		t.Fatalf("released = %v, %v", released, err)
+	}
+	fence, err = store.ReadTalkResumeFence(ctx, alice, bob, nil)
+	if err != nil || len(fence.Held) != 1 || fence.Held[0].RequestID != expired {
+		t.Fatalf("remaining = %+v, %v", fence, err)
+	}
+	err = store.transact(ctx, true, func(r records) error {
+		var status core.AttemptStatus
+		var expiry, attention uint64
+		if err := r.one("SELECT status,expires_at_ms,recipient_attention_revision FROM request_attempts WHERE request_id=?", live).
+			Scan(&status, &expiry, &attention); err != nil {
+			return err
+		}
+		if status != core.AttemptQueued || expiry != now+1000 || attention == 0 {
+			t.Fatalf("queued = %s expiry=%d attention=%d", status, expiry, attention)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := store.ReadJournal(ctx, core.OrchJournalQuery{Subject: core.OrchJournalSubject{Kind: core.OrchSubjectRequest, ID: string(live)}, NowMs: now, Limit: 1})
+	if err != nil || len(journal.Items) != 1 || journal.Items[0].Reason != "talk_resumed" || journal.Items[0].ActorID == nil ||
+		*journal.Items[0].ActorID != alice || journal.Items[0].ConfigurationRevision != 7 {
+		t.Fatalf("release journal = %+v, %v", journal, err)
+	}
+}

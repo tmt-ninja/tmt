@@ -11,6 +11,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 func TestJobWriteConsentReadsOneBoundedAnswer(t *testing.T) {
@@ -154,5 +155,47 @@ func TestJobWriteCLIRequiresConsentAndPreservesJobLifecycle(t *testing.T) {
 	next := run(0, "orch", "job", "add", "--file", file, "--yes")
 	if next["job"].(map[string]any)["displayId"] != "j2" {
 		t.Fatalf("removed job number reused: %+v", next)
+	}
+}
+
+func TestOrchTalkResumeCLIPreviewAndConsent(t *testing.T) {
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	t.Setenv(flavor.EnvHome, root.Dir)
+	cli := systemApplication()
+	cli.caller = callerSelector{}
+	run := func(args ...string) map[string]any {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if status := cli.run(t.Context(), append(args, "--json"), &out, &errOut); status != 0 {
+			t.Fatalf("%v: exit %d, stdout %s, stderr %s", args, status, out.Bytes(), errOut.Bytes())
+		}
+		var result map[string]any
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+			t.Fatalf("decode %s: %v", out.Bytes(), err)
+		}
+		return result
+	}
+	run("identity", "create", "Alice")
+	run("identity", "create", "Bob")
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	windows := func() int {
+		t.Helper()
+		var n int
+		if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM orchestration_talk_resumes").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	preview := run("orch", "talks", "resume", "Alice", "Bob")
+	if preview["requiresConsent"] != true || preview["releases"] != float64(0) || windows() != 0 {
+		t.Fatalf("preview = %+v, windows %d", preview, windows())
+	}
+	saved := run("orch", "talks", "resume", "Bob", "Alice", "--yes")
+	if saved["requiresConsent"] != false || saved["changed"] != false || windows() != 1 {
+		t.Fatalf("saved = %+v, windows %d", saved, windows())
 	}
 }

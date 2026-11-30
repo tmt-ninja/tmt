@@ -104,7 +104,7 @@ func decodeJobImport(data []byte) (JobImportPlan, *core.RequestFailure) {
 		jobs = append(jobs, job)
 	}
 	return JobImportPlan{
-		SourceDigest: framedJobDigest("tmt:orchestration:legacy-jobs:v1\x00", data),
+		SourceDigest: framedOrchDigest("tmt:orchestration:legacy-jobs:v1\x00", data),
 		Jobs:         jobs, Counters: counters,
 	}, nil
 }

@@ -13,7 +13,13 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 const whyIdentity = "11111111-1111-4111-8111-111111111111"
@@ -255,5 +261,184 @@ func TestJobWriteAPIRejectsUnapprovedAndStalePublication(t *testing.T) {
 	}
 	if err != nil || list.Status != 0 || json.Unmarshal(list.Body, &page) != nil || len(page.Jobs) != 1 || page.Jobs[0].DisplayID != "j1" {
 		t.Fatalf("jobs after stale publication = (%d) %s, error = %v", list.Status, list.Body, err)
+	}
+}
+
+// The same consent document is accepted byte for byte by native's
+// orchestration/write.rs::resume. In particular an empty release still
+// persists the window in storage/orchestration/sending.rs::release_person_holds.
+func TestTalkResumePreviewApplyMatchesNative(t *testing.T) {
+	const (
+		request     core.RequestID = "req_33333333-3333-4333-8333-333333333333"
+		expiredHold core.RequestID = "req_44444444-4444-4444-8444-444444444444"
+	)
+	a, b := core.IdentityID(whyIdentity), core.IdentityID("22222222-2222-4222-8222-222222222222")
+	ctx := t.Context()
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "go"))
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UnixMilli()
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		for _, member := range []core.Identity{
+			{ID: a, Name: "Alice", CanonicalName: "alice", Lifetime: core.LifetimeSaved},
+			{ID: b, Name: "Bob", CanonicalName: "bob", Lifetime: core.LifetimeSaved},
+		} {
+			if err := tx.Identities().Insert(member, uint64(now-10_000)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := storage.NewRequestService(store, digestTestClock(now-5000))
+	for _, id := range []core.RequestID{request, expiredHold} {
+		_, err := service.Prepare(ctx, core.PrepareRequest{
+			RequestID: id, AttemptID: core.AttemptID("a_" + string(id)), Kind: core.RequestKindRequest, Origin: core.RequestOriginPerson,
+			Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &a}, Recipient: &b,
+			Route:   core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &b},
+			Message: "retained prompt", ExpiresAtMs: uint64(now + 3600_000), RetentionDays: 1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, "INSERT INTO orchestration_talk_holds(request_id,from_id,to_id,held_ms) VALUES(?,?,?,?),(?,?,?,?)",
+		request, a, b, now-3000, expiredHold, a, b, now-2000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE request_attempts SET expires_at_ms=? WHERE request_id=?", now-1000, expiredHold); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	nativeDir := filepath.Join(world, "native")
+	nativeDatabase := filepath.Join(nativeDir, "tmt.db")
+	if native != "" {
+		if err := os.Mkdir(nativeDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		content, err := os.ReadFile(root.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(nativeDatabase, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := requestSession{root: root}
+	defer session.close()
+	mutation := fmt.Sprintf(`{"kind":"talks.resume","aId":%q,"bId":%q}`, a, b)
+	call := func(input string, compareNative bool, status int) []byte {
+		t.Helper()
+		envelope := []byte(`{"version":1,"operation":"orchestration.write","input":` + input + "}")
+		response, err := session.respond(envelope)
+		if err != nil || response.Status != status {
+			t.Fatalf("Go status %d: %s, %v", response.Status, response.Body, err)
+		}
+		if native != "" && compareNative {
+			result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: native, Args: []string{"api"},
+				Stdin: envelope, Timeout: 10 * time.Second, MaxOut: 64 << 10,
+				Env: append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"), "TMT_HOME="+nativeDir, "PATH=/usr/bin:/bin", "TZ=UTC"),
+			})
+			var goBody, rustBody any
+			if err != nil || result.ExitCode != status || json.Unmarshal(result.Stdout, &rustBody) != nil ||
+				json.Unmarshal(response.Body, &goBody) != nil || !reflect.DeepEqual(goBody, rustBody) {
+				t.Fatalf("native status %d: %s %s, %v\nGo status %d: %s", result.ExitCode, result.Stdout, result.Stderr, err, response.Status, response.Body)
+			}
+		}
+		return response.Body
+	}
+	preview := func(releases int) orchestration.TalkResumePreview {
+		t.Helper()
+		result := call(`{"phase":"preview","mutation":`+mutation+"}", false, 0)
+		var p orchestration.TalkResumePreview
+		if err := json.Unmarshal(result, &p); err != nil || p.Releases != releases || !p.RequiresConsent {
+			t.Fatalf("preview = %s, %v", result, err)
+		}
+		return p
+	}
+	apply := func(p orchestration.TalkResumePreview) []byte {
+		input := fmt.Sprintf(`{"phase":"apply","mutation":%s,"expectedConfigurationRevision":%d,"previewAtMs":%d,"previewDigest":%q,"consent":true}`,
+			mutation, p.ConfigurationRevision, p.PreviewAtMs, p.PreviewDigest)
+		return call(input, true, 0)
+	}
+	first := preview(1)
+	if len(first.Held) != 2 || first.Held[0].RequestID != request || first.Held[1].State != "expired_unsent" {
+		t.Fatalf("held = %+v", first.Held)
+	}
+	result := apply(first)
+	if !bytes.Contains(result, []byte(`"released":["`+string(request)+`"]`)) {
+		t.Fatalf("live release = %s", result)
+	}
+	// Move both persisted windows to a fixed earlier stamp so the next
+	// check cannot pass merely because the first and second calls share a millisecond.
+	paths := []string{root.Database}
+	if native != "" {
+		paths = append(paths, nativeDatabase)
+	}
+	for _, path := range paths {
+		conn, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = conn.ExecContext(ctx, "UPDATE orchestration_talk_resumes SET resumed_ms=1")
+		if closeErr := conn.Close(); err != nil || closeErr != nil {
+			t.Fatalf("set window fixture %s: %v, %v", path, err, closeErr)
+		}
+	}
+	second := preview(0)
+	result = apply(second)
+	if !bytes.Contains(result, []byte(`"changed":false`)) || !bytes.Contains(result, []byte(`"released":[]`)) {
+		t.Fatalf("empty release = %s", result)
+	}
+	checkRows := func(path string) {
+		t.Helper()
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var window uint64
+		if err := db.QueryRowContext(ctx, "SELECT resumed_ms FROM orchestration_talk_resumes WHERE first_id=? AND second_id=?", a, b).Scan(&window); err != nil || window < second.PreviewAtMs {
+			t.Fatalf("zero release did not restart the window in %s: stamp %d, preview %d, %v", path, window, second.PreviewAtMs, err)
+		}
+		var status, reason string
+		var recipientRevision, settled, expires, recorded, revision uint64
+		if err := db.QueryRowContext(ctx, `SELECT a.status,a.recipient_attention_revision,a.settled_at_ms,
+   a.expires_at_ms,d.recorded_ms,d.reason,d.configuration_revision FROM request_attempts a
+   JOIN orchestration_decisions d ON d.subject_id=a.request_id WHERE a.request_id=?`, request).
+			Scan(&status, &recipientRevision, &settled, &expires, &recorded, &reason, &revision); err != nil ||
+			status != "queued" || recipientRevision != 1 || settled != recorded || settled < first.PreviewAtMs ||
+			expires != settled+core.RequestMinExpiryMs || reason != "talk_resumed" || revision != 0 {
+			t.Fatalf("durable release in %s: %s %d %d %d %d %s %d, %v", path, status, recipientRevision, settled, expires, recorded, reason, revision, err)
+		}
+		var remaining string
+		if err := db.QueryRowContext(ctx, "SELECT request_id FROM orchestration_talk_holds").Scan(&remaining); err != nil || remaining != string(expiredHold) {
+			t.Fatalf("retained expired hold in %s: %q, %v", path, remaining, err)
+		}
+	}
+	for _, path := range paths {
+		checkRows(path)
+	}
+	if native == "" {
+		t.Log("native oracle not run: set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
 	}
 }

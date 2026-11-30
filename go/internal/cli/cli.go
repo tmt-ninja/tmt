@@ -161,6 +161,9 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			return runTick(ctx, root, invocation, stdout, stderr)
 		}
 	case "orch":
+		if len(invocation.path) == 3 && invocation.path[1] == "talks" && invocation.path[2] == "resume" {
+			return app.runOrchTalkResume(ctx, root, invocation, stdout, stderr)
+		}
 		if orchJobSendCommand(invocation) {
 			return app.runOrchJobSend(ctx, root, invocation, stdout, stderr)
 		}

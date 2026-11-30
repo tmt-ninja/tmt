@@ -256,13 +256,22 @@ func queueAttempt(r records, attempt core.RequestAttempt, now uint64, publishRec
 	}
 	transition := core.AttemptTransition{
 		AttemptID: attempt.AttemptID, From: core.AttemptPrepared, To: core.AttemptQueued, AtMs: now,
+		CadenceReserved: attempt.CadenceReserved,
 	}
 	if active == nil {
 		transition.To = core.AttemptDefinitelyFailed
+		transition.CadenceReserved = false
 		transition.ReleaseWait = attempt.WaitActive
-	} else if publishRecipientAttention {
-		if err := raiseAttention(r, attempt.RequestID, recipient, true); err != nil {
-			return "", err
+	} else {
+		deadline, ok := core.CheckedDeadline(now, core.MetadataSettlementFloorMs)
+		if !ok {
+			return "", core.ErrAttemptDeadline
+		}
+		transition.RetentionExpiresAtMs = &deadline
+		if publishRecipientAttention {
+			if err := raiseAttention(r, attempt.RequestID, recipient, true); err != nil {
+				return "", err
+			}
 		}
 	}
 	return transition.To, changeAttempt(r, &transition)

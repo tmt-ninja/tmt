@@ -29,3 +29,8 @@ type OrchJobImporter interface {
 type OrchJobRunner interface {
 	RunJob(context.Context, core.OrchJobRunInput) (core.OrchJobRunResult, error)
 }
+
+type OrchTalkResumer interface {
+	ReadTalkResumeFence(ctx context.Context, a, b core.IdentityID, actor *core.IdentityID) (core.OrchTalkResumeFence, error)
+	ResumeTalks(ctx context.Context, a, b core.IdentityID, actor *core.IdentityID, expected []core.RequestID) ([]core.RequestID, error)
+}

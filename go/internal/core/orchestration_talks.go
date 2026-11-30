@@ -39,6 +39,13 @@ type OrchTalkPair struct {
 	HasLiveHold       bool
 }
 
+// OrchTalkResumeFence contains all retained holds, including expired ones,
+// in native preview order.
+type OrchTalkResumeFence struct {
+	ConfigurationRevision uint64
+	Held                  []OrchHeldTalk
+}
+
 type OrchHeldTalk struct {
 	RequestID             RequestID
 	FromID, ToID          IdentityID

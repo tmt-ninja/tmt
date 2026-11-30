@@ -1559,9 +1559,14 @@ both runtimes after receiving sync was added.
     reentrant reads and suppression for nested opens.
     `TestLifecycleCaptureTrialBackupGatesCommit` pins trial admission order.
   **Handoff — lifecycle hooks:** `adapters/exthooks/consent.go` reads bounded native consent without creating state and checks owned executable fingerprints. `adapters/exthooks/probe.go` negotiates the bounded native `extension_hooks::probe` protocol and pins observed executable bytes. `TestCapabilitiesAreAVersionedTokenSet` mirrors Rust `capabilities_are_a_versioned_token_set` 1:1. Enable/disable use native `Document::update` directory-identity lock under `document-locks`, reserved staging and 0600 consent. CLI `extension hooks enable/disable/ls` matches main Rust with private fake hooks (`TestExtensionHooksConsentMatchesNativeWithPrivateExecutable` compares replies and consent bytes, excluding the real-time timestamp). Observer transport in `adapters/exthooks/observers.go` re-verifies the executable and skips inherited markers. Native `process::communicate` applies independent 1024-byte probe caps per stream; `deliver_pending` caps each stream by the remaining 4096-byte batch budget, then charges completed bytes from both streams. CLI `main::run` and API `api_command::serve_session` order now deliver committed batches after output. `TestExtensionHookDeliverySeesCommittedWriteAndSuppressesNestedWrite` pairs Go and main Rust on a private hook, verifying committed visibility, nested write suppression, and unchanged stdout, stderr, and status. Bounded context contributions now reach verified `whoami --context` through the same consent and executable owners. Provider startup and prompt context remain tracked under CLI-13.
-- [ ] Complete talk resume and route grants. Qualify scheduled execution through
+- [x] Port `orch talks resume` and the `talks.resume` orchestration write.
+  Native `orchestration/write.rs::resume_preview` and `request/service/lifecycle.rs::resume_pair` map to
+  `TestTalkResumePreviewApplyMatchesNative` and `TestTalkResumeMatchesNativeHeldSetAndRollsBack`.
+  The native API oracle uses the Go preview's exact digest on a private copy of the fixture.
+  Both writers preserve expired holds and reset the pair window even on an empty release.
+- [ ] Complete route grants. Qualify scheduled execution through
   the tick with the unchanged Ops companion scenarios.
-  **Handoff — talk and orchestration:** Reads and canonical manual job acceptance are wired. Next port talk resume and route-grant writes against native `talk_limits.rs`, then run the unchanged Ops job scenarios. Blocker: exact write seams require approval if absent.
+  **Handoff — talk and orchestration:** Reads, talk resume, and canonical manual job acceptance are wired. Next port route-grant writes, then run the unchanged Ops job scenarios. Blocker: exact write seams require approval if absent.
   The manual CLI and job-run API share canonical admission and an advisory
   wake after a fresh queued acceptance. Receipt recovery never wakes again.
   Sticky pause, held-slot retention, exact automation and unchanged recipient
