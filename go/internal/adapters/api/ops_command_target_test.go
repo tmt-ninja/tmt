@@ -30,3 +30,19 @@ func TestOpsCommandTargetRefusesUnavailableDirectoryAndInvalidInput(t *testing.T
 		t.Fatalf("missing member target = %+v, %v", result, fault)
 	}
 }
+
+func TestOpsShellRunRejectsCallerCwdAndInvalidCommandBeforeStorage(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	session := requestSession{root: home.Root{Dir: filepath.Join(t.TempDir(), "absent")}}
+	for _, input := range []string{
+		`{"identityId":"Worker","command":"true"}`,
+		`{"identityId":"` + id + `","command":"true","cwd":"/tmp"}`,
+		`{"identityId":"` + id + `","command":"line1\nline2"}`,
+		`{"identityId":"` + id + `","command":" "}`,
+	} {
+		result, fault := session.respondOpsShellRun(t.Context(), Request{Operation: opsShellRun, Input: []byte(input)})
+		if result != nil || fault == nil || fault.Code != "API_INPUT_INVALID" || session.store != nil {
+			t.Fatalf("shell.run %s = %+v, %v; store opened: %t", input, result, fault, session.store != nil)
+		}
+	}
+}

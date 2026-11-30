@@ -144,30 +144,25 @@ func (s *requestSession) respondOpsCommandRun(ctx context.Context, request Reque
 	if input.stream {
 		observer = opsCommandProgress(session.output)
 	}
-	run, err := process.RunShell(ctx, command, cwd, session.input, 120*time.Second, 65_536, observer)
+	run, err := process.RunShell(ctx, command, cwd, session.input, opsShellBudget, opsShellOutputLimit, observer)
 	var streamErr *process.ShellProgressError
-	switch {
-	case errors.As(err, &streamErr):
+	if errors.As(err, &streamErr) {
 		return nil, nil, err
-	case errors.Is(err, process.ErrChildNotStarted):
-		return nil, &Fault{Code: "SHELL_RUN_FAILED", Message: "The shell could not be started. Nothing was run."}, nil
-	case err != nil:
-		return nil, &Fault{Code: "SHELL_RUN_UNCONFIRMED", Message: "The shell may have started; its result could not be confirmed. Do not retry automatically."}, nil
-	case run.Cancelled:
-		return nil, &Fault{Code: "SHELL_RUN_CANCELLED", Message: "Shell cancelled; its process group was terminated and reaped."}, nil
-	default:
-		launch.RunID = newOpsUUID()
-		output := &launch.Output
-		output.StartedMs, output.EndedMs = started, max(started, uint64(time.Now().UnixMilli()))
-		output.ExitCode, output.Signal = run.ExitCode, run.Signal
-		output.TimedOut, output.Truncated = run.TimedOut, run.Truncated
-		output.Stdout, output.Stderr = run.Stdout, run.Stderr
-		session.pending = &launch
-		return opsCommandResult{RunID: launch.RunID, Command: command, Cwd: cwd,
-			StartedMs: output.StartedMs, EndedMs: output.EndedMs,
-			ExitCode: output.ExitCode, Signal: output.Signal, TimedOut: output.TimedOut, Truncated: output.Truncated,
-			Stdout: invoke.LossyUTF8(string(output.Stdout)), Stderr: invoke.LossyUTF8(string(output.Stderr))}, nil, nil
 	}
+	if fault := opsShellExecutionFault(run, err); fault != nil {
+		return nil, fault, nil
+	}
+	launch.RunID = newOpsUUID()
+	output := &launch.Output
+	output.StartedMs, output.EndedMs = started, max(started, uint64(time.Now().UnixMilli()))
+	output.ExitCode, output.Signal = run.ExitCode, run.Signal
+	output.TimedOut, output.Truncated = run.TimedOut, run.Truncated
+	output.Stdout, output.Stderr = run.Stdout, run.Stderr
+	session.pending = &launch
+	return opsCommandResult{RunID: launch.RunID, Command: command, Cwd: cwd,
+		StartedMs: output.StartedMs, EndedMs: output.EndedMs,
+		ExitCode: output.ExitCode, Signal: output.Signal, TimedOut: output.TimedOut, Truncated: output.Truncated,
+		Stdout: invoke.LossyUTF8(string(output.Stdout)), Stderr: invoke.LossyUTF8(string(output.Stderr))}, nil, nil
 }
 
 func (s *requestSession) prepareOpsCommand(ctx context.Context, input opsRunCommand) (core.KeepSavedCommand, *Fault) {

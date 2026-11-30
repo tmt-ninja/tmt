@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -37,13 +38,20 @@ func (s *requestSession) respondOpsCommandTarget(ctx context.Context, request Re
 }
 
 func (s *requestSession) observeOpsCommandTarget(ctx context.Context, id core.IdentityID) (opsCommandTarget, *Fault) {
-	deadline := time.Now().Add(time.Second)
+	target, fault := s.readOpsLocalCommandTarget(ctx, id, time.Now().Add(time.Second))
+	if fault != nil || target.PaneIncarnation == "" || !validOpsCommandCwd(target.Cwd) {
+		return opsCommandTarget{}, opsCommandDirectoryUnavailable()
+	}
+	return target, nil
+}
+
+func (s *requestSession) readOpsLocalCommandTarget(ctx context.Context, id core.IdentityID, deadline time.Time) (opsCommandTarget, *Fault) {
 	identity, binding, err := readOpsIdentityBinding(ctx, s.store, id)
 	if err != nil || identity == nil || binding == nil {
 		return opsCommandTarget{}, opsCommandDirectoryUnavailable()
 	}
 	cwd, start, err := observeOpsCommandDirectory(ctx, deadline, s.root, *identity, *binding)
-	if err != nil || start == "" || !validOpsCommandCwd(cwd) {
+	if err != nil || !filepath.IsAbs(cwd) {
 		return opsCommandTarget{}, opsCommandDirectoryUnavailable()
 	}
 	return opsCommandTarget{Cwd: cwd, BindingID: binding.ID, PaneIncarnation: start}, nil
@@ -53,8 +61,11 @@ func observeOpsCommandDirectory(ctx context.Context, deadline time.Time, root ho
 	identity core.Identity, binding core.Binding) (cwd, start string, err error) {
 	switch binding.Server.Host {
 	case "tmux":
-		ctx, cancel := context.WithDeadline(ctx, deadline)
-		defer cancel()
+		if !deadline.IsZero() {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, deadline)
+			defer cancel()
+		}
 		path, err := exec.LookPath("tmux")
 		if err != nil {
 			return "", "", err
@@ -78,8 +89,11 @@ func observeSkillsDirectory(ctx context.Context, root home.Root, identity core.I
 	defer cancel()
 	switch binding.Server.Host {
 	case "tmux", "pty":
-		cwd, _, _ := observeOpsCommandDirectory(ctx, deadline, root, identity, binding)
-		return cwd
+		cwd, start, _ := observeOpsCommandDirectory(ctx, deadline, root, identity, binding)
+		if start != "" {
+			return cwd
+		}
+		return ""
 	default:
 		cwd, _, _ := host.ObserveExternalCommandDirectory(ctx, root, process.Runner{}, identity, binding)
 		return cwd

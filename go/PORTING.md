@@ -925,7 +925,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   final cap. Activity-only and interrupted events must not read an answer.
 
 - [ ] GO2-20: Milestone D, unchanged Rust Ops board on nativecompat Go.
-  Handoff: startup, references, pane screen, saved-command and board capability wire parity are shared. Continue with conversation, usage/tools, and people/workspace in order. Re-run the paired private board after each group.
+  Handoff: the paired capability registry contains 76 native operations and
+  75 Go operations. The only missing name is `extensions.uses`, the read-only
+  optional-use check over installed receipts in native `api/extensions.rs`.
+  Port that check against the existing installation owner and rerun the paired
+  registry and private board before closing GO2-20.
   At `7cd27fdb69`, the same main-derived `tmt-ops` binary ran through public
   `tmt ops ui` dispatch against both Core binaries. Each run had a private
   HOME, TMT_HOME, XDG config/cache and exact private tmux socket. The fixture
@@ -1188,7 +1192,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     in the recorded folder after supervisor loss, and a missing-folder
     refusal. Every private endpoint closed. The paired scoped and unscoped
     Ops boards rendered Agents, Digest and Orchestration and exited 0.
-    Missing `shell.run` affects Talk commands.
+    `shell.run` verifies the fresh tmux or built-in member cwd and uses the
+    shared 120-second, 65,536-byte shell runner. Framed EOF cancels and reaps
+    the shell without allocating a keep result. From `go/`, run
+    `python3 internal/adapters/api/testdata/native_shell_run_wire.py "$NATIVE_TMT" "$GO_TMT"`
+    for paired cwd, exit/signal, truncation, lossy output, spawn refusal,
+    marker drift, repeat frames, cancellation and the registry comparison.
     Hidden `__pty-serve --terminal-owner` serves a private auxiliary
     terminal with native owner and detail replies, guarded one-shot shell
     submission and explicit close. Native `pty::tests`

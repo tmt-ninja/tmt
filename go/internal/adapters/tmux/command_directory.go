@@ -45,11 +45,13 @@ func (c Client) ObserveCommandDirectory(ctx context.Context, identity core.Ident
 	if err != nil {
 		return "", "", err
 	}
-	incarnation := observed[int(pane.PID)]
-	if !incarnation.Valid() || ctx.Err() != nil {
-		return "", "", ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return "", "", err
 	}
-	pane.Incarnation = &incarnation.Start
+	incarnation := observed[int(pane.PID)]
+	if incarnation.Valid() {
+		pane.Incarnation = &incarnation.Start
+	}
 	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: seenServer, Panes: []core.PaneObservation{pane}}
 	if evidence, _ := core.EvaluateBinding(identity, &binding, probe); evidence != core.BindingActive {
 		return "", "", nil
