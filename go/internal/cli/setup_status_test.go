@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -251,5 +252,157 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 	rows := decode(t, goFixture, run(t, goFixture, "", 0, "setup", "--status", "--json")).Integrations
 	if rows[1].Usage || !strings.HasPrefix(rows[1].Diagnostic, "codex: Provider settings must be valid JSON") {
 		t.Fatalf("aggregate malformed status = %+v", rows)
+	}
+}
+
+// Exercise the consented setup command and its native record on disposable
+// provider homes. Compare native setup/mod.rs and setup/record.rs publication.
+func TestCodexSetupWritesOnlyConsentedNativeSettings(t *testing.T) {
+	type snapshot struct {
+		settings, record string
+	}
+	runFixture := func(t *testing.T, native string) []snapshot {
+		world := t.TempDir()
+		env := installProviderFixture(t, world)
+		state := env["TMT_HOME"]
+		if !flavor.NativeCompatible {
+			state = filepath.Join(world, "go-state")
+			env[flavor.EnvHome] = state
+		}
+		for key, value := range env {
+			t.Setenv(key, value)
+		}
+		launcher := filepath.Join(env["PATH"], flavor.Binary)
+		if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		settings := filepath.Join(env["CODEX_HOME"], "hooks.json")
+		record := filepath.Join(state, "setup-record.json")
+		if err := os.MkdirAll(filepath.Dir(settings), 0700); err != nil {
+			t.Fatal(err)
+		}
+		const original = "{\n  \"unrelated\": { \"keep\": [1, 2] }\n}\n"
+		if err := os.WriteFile(settings, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		read := func(path string) string {
+			t.Helper()
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
+		}
+		call := func(want int, flags ...string) []byte {
+			t.Helper()
+			args := append([]string{"setup", "codex", "--json"}, flags...)
+			var stdout, stderr bytes.Buffer
+			status := 0
+			if native == "" {
+				status = systemApplication().run(t.Context(), args, &stdout, &stderr)
+			} else {
+				ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, native, args...)
+				cmd.Dir = world
+				cmd.Env = tmuxtest.GuardEnv()
+				for key, value := range env {
+					cmd.Env = append(cmd.Env, key+"="+value)
+				}
+				cmd.Stderr = &stderr
+				data, err := clitest.Output(cmd)
+				if err != nil {
+					var exit *exec.ExitError
+					if !errors.As(err, &exit) {
+						t.Fatal(err)
+					}
+					status = exit.ExitCode()
+				}
+				stdout.Write(data)
+			}
+			if status != want || stderr.Len() != 0 {
+				t.Fatalf("%v = %d %q %q, want status %d", args, status, &stdout, &stderr, want)
+			}
+			return stdout.Bytes()
+		}
+		if result := call(1); !bytes.Contains(result, []byte(`"code":"SETUP_CONSENT_REQUIRED"`)) {
+			t.Fatalf("unapproved result = %s", result)
+		}
+		if _, err := os.Lstat(record); !errors.Is(err, os.ErrNotExist) || read(settings) != original {
+			t.Fatalf("unapproved setup altered settings or created record: %v", err)
+		}
+
+		var snapshots []snapshot
+		var current = original
+		for _, step := range []struct {
+			flags                   []string
+			changed, removed, usage bool
+		}{
+			{nil, true, false, true},
+			{nil, false, false, true},
+			{[]string{"--no-usage"}, false, false, false},
+			{nil, false, false, false},
+			{[]string{"--usage"}, false, false, true},
+			{[]string{"--remove"}, true, true, false},
+			{[]string{"--remove"}, false, true, false},
+		} {
+			result := call(0, append([]string{"--yes"}, step.flags...)...)
+			var change install.SetupChange
+			decoder := json.NewDecoder(bytes.NewReader(result))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&change); err != nil {
+				t.Fatalf("setup result %s: %v", result, err)
+			}
+			if change.Provider != "codex" || change.Launcher != launcher || change.SettingsPath != settings ||
+				change.Changed != step.changed || change.Removed != step.removed || change.Usage != step.usage ||
+				(change.Backup != nil) != step.changed || (change.Diagnostic == "") != step.usage {
+				t.Fatalf("setup flags %v report = %+v, want %+v", step.flags, change, step)
+			}
+			if change.Backup != nil {
+				if filepath.Dir(*change.Backup) != filepath.Join(filepath.Dir(settings), ".tmt-setup-backups") ||
+					read(*change.Backup) != current {
+					t.Fatalf("setup backup did not preserve exact prior bytes: %v", change.Backup)
+				}
+			}
+			next := read(settings)
+			if step.changed == (next == current) || step.removed && next != original ||
+				!step.removed && !strings.Contains(next, ` __hook codex"`) {
+				t.Fatalf("setup settings %v = %q", step.flags, next)
+			}
+			current = next
+			snapshots = append(snapshots, snapshot{
+				strings.ReplaceAll(next, world, "/PRIVATE"),
+				strings.ReplaceAll(read(record), world, "/PRIVATE"),
+			})
+		}
+
+		target := filepath.Join(world, "foreign-settings.json")
+		if err := os.WriteFile(target, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(settings); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, settings); err != nil {
+			t.Fatal(err)
+		}
+		if result := call(1, "--yes"); !bytes.Contains(result, []byte(`"code":"SETUP_ERROR"`)) {
+			t.Fatalf("symlink setup result = %s", result)
+		}
+		if link, err := os.Readlink(settings); err != nil || link != target || read(target) != original {
+			t.Fatalf("setup touched refused symlink or target: %q, %v", link, err)
+		}
+		return snapshots
+	}
+
+	var goSnapshots []snapshot
+	t.Run("Go", func(t *testing.T) { goSnapshots = runFixture(t, "") })
+	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
+		t.Run("native", func(t *testing.T) {
+			nativeSnapshots := runFixture(t, native)
+			if !reflect.DeepEqual(goSnapshots, nativeSnapshots) {
+				t.Fatalf("native settings and record differ:\nGo %q\nnative %q", goSnapshots, nativeSnapshots)
+			}
+		})
 	}
 }

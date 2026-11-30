@@ -1902,13 +1902,19 @@ both runtimes after receiving sync was added.
   hooks, allowance state, AGY settings links, and no writes or database.
   The in-memory native settings plan preserves untouched bytes, opaque numbers
   and reversible insertions. Fake-only native writes verify Claude, Codex and
-  AGY add/remove bytes. Fixture-only staged `setup::publication::apply` proves
-  a byte CAS, AGY link pinning and native recoverable backups. Production
-  provider settings mutations remain gated pending approval.
+  AGY add/remove bytes. The staged `setup::publication::apply` fixtures pin
+  the byte CAS, AGY link ownership and native recoverable backups.
 - [ ] Complete setup, owned skill
   registry and provider integration that are currently unported in the managed
   skills adapter. Keep Go launch guidance on its isolated binary and home.
-  **Handoff — setup and skills:** Read-only status and fixture-only CAS are in `adapters/install/setup*`. Next port owned registry reconciliation and approval handling. Blocker: production provider settings mutation awaits Ben’s approval.
+  **Handoff — setup and skills:** Explicit Codex setup and removal are wired,
+  including native consent, durable usage choice, the exact settings backup
+  and nonblocking setup-record publication. `TestCodexSetupWritesOnlyConsentedNativeSettings`
+  compares the settings and record bytes against native on fake homes and
+  checks denied consent, repeat, opt-out, re-enable, removal and refused symlink.
+  Ben approved the native setup settings paths on Nov 30, 2026 (lead relay
+  about 21:2x JST). Next wire the remaining providers and guided setup, and
+  retain the same fake-home verification boundary.
 - [ ] Native production upgrade and consented Go uninstall. Release preview maps
   `native_install::release::{discover_latest,upgrade_metadata}` with bounded
   HTTPS, official URL migration, record, manifest and archive digest bindings.

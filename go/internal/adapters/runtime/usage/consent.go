@@ -31,14 +31,16 @@ type SetupRecord struct {
 // SetupHookConsent records the launcher used to publish a settings entry.
 // A nil Usage preserves the older lifecycle-only record.
 type SetupHookConsent struct {
-	Driver, Settings, Launcher string
-	Usage                      *bool
+	Driver   string `json:"driver"`
+	Settings string `json:"settings"`
+	Launcher string `json:"launcher"`
+	Usage    *bool  `json:"usage,omitempty"`
 }
 
 // SetupLaunchConsent is the user choice for a per-launch driver.
 type SetupLaunchConsent struct {
-	Driver string
-	Usage  bool
+	Driver string `json:"driver"`
+	Usage  bool   `json:"usage"`
 }
 
 // SettingsAllowed checks the native setup opt-out after a driver verified

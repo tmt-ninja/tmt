@@ -1,0 +1,308 @@
+package install
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+// SetupPlan freezes one provider's settings and consent choice for review.
+type SetupPlan struct {
+	file                  setupFilePlan
+	root                  home.Root
+	launcher              string
+	removing, usageBefore bool
+	usageAfter            bool
+}
+
+// SetupChange carries the native settings publication report.
+type SetupChange struct {
+	Provider     string   `json:"provider"`
+	Changed      bool     `json:"changed"`
+	Removed      bool     `json:"removed"`
+	SettingsPath string   `json:"settingsPath"`
+	Launcher     string   `json:"launcher"`
+	Backup       *string  `json:"backup"`
+	Usage        bool     `json:"usage"`
+	Diagnostic   string   `json:"diagnostic,omitempty"`
+	Warnings     []string `json:"warnings,omitempty"`
+}
+
+type SetupRecordUpdateError struct{ Err error }
+
+func (e *SetupRecordUpdateError) Error() string {
+	return "The provider settings were updated, but the setup record could not be: " + e.Err.Error()
+}
+func (e *SetupRecordUpdateError) Unwrap() error { return e.Err }
+
+// PlanCodexSetup reads only the native Codex hooks file and setup record.
+func PlanCodexSetup(root home.Root, removing bool, requested *bool) (SetupPlan, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return SetupPlan{}, err
+	}
+	var launcher string
+	for _, dir := range strings.Split(invoke.Getenv("PATH"), string(os.PathListSeparator)) {
+		candidate := filepath.Join(absoluteFrom(cwd, dir), flavor.Binary)
+		if invoke.IsExecutable(candidate) {
+			launcher = candidate
+			break
+		}
+	}
+	if launcher == "" {
+		return SetupPlan{}, fmt.Errorf("Put the stable %s launcher on PATH before setup.", flavor.Binary)
+	}
+	userHome, err := invoke.UserHomeDir()
+	if err != nil {
+		return SetupPlan{}, err
+	}
+	providers, _ := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
+	index := slices.IndexFunc(providers, func(p guidanceProvider) bool { return p.agent == "codex" })
+	provider := providers[index]
+	record, err := usage.ReadSetupRecord(root)
+	if err != nil {
+		return SetupPlan{}, err
+	}
+	sortSetupHooks(record.Hooks)
+	explicitUsage, hasChoice := true, requested != nil
+	if hasChoice {
+		explicitUsage = *requested
+	}
+	legacy, optedOut := false, false
+	for _, hook := range record.Hooks {
+		if hook.Driver != provider.agent || hook.Settings != provider.settings {
+			continue
+		}
+		optedOut = optedOut || hook.Usage != nil && !*hook.Usage
+	}
+	if !hasChoice {
+		if i := slices.IndexFunc(record.Hooks, func(h usage.SetupHookConsent) bool {
+			return h.Driver == provider.agent && h.Settings == provider.settings
+		}); i >= 0 {
+			previous := record.Hooks[i]
+			legacy = previous.Usage == nil
+			if !legacy {
+				explicitUsage = *previous.Usage
+			}
+		}
+	}
+	file, err := prepareSetupFile(provider, launcher, removing, legacy)
+	if err != nil {
+		return SetupPlan{}, err
+	}
+	before := file.stopBefore && !optedOut
+	return SetupPlan{file: file, root: root, launcher: launcher, removing: removing,
+		usageBefore: before, usageAfter: !removing && (legacy && before || !legacy && explicitUsage)}, nil
+}
+
+func (p SetupPlan) Preview() SetupChange {
+	changes := SetupChange{Provider: p.file.provider.agent, SettingsPath: p.file.provider.settings,
+		Launcher: p.launcher, Removed: p.removing, Usage: p.usageAfter,
+		Changed: !bytes.Equal(p.file.before, p.file.after)}
+	if !changes.Usage {
+		changes.Diagnostic = fmt.Sprintf("%s: consumption collection is off; enable it with: %s setup %s --usage",
+			changes.Provider, flavor.Binary, changes.Provider)
+	}
+	return changes
+}
+
+func (p SetupPlan) Events() string {
+	_, events := setupHookEvents(p.file.provider.agent)
+	names := make([]string, 0, len(events)+1)
+	for _, event := range events {
+		name := event.name
+		if name == "Interrupt" {
+			name += " (activity only)"
+		}
+		names = append(names, name)
+	}
+	if !p.removing || p.file.stopBefore {
+		usage := p.usageAfter || p.removing && p.usageBefore
+		stop := "Stop (turn end: activity and chat answers, no usage data)"
+		if usage {
+			stop = "Stop (context usage, consumption, activity and recent responses)"
+		}
+		names = append(names, stop)
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " hooks"
+}
+
+func (p SetupPlan) BackupDirectory() string {
+	if p.file.before == nil || !p.Preview().Changed {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(p.file.provider.settings), setupBackupDirectory)
+}
+
+// Apply publishes settings first, then adopts their exact launcher and usage
+// choice in the native setup record.
+func (p SetupPlan) Apply() (SetupChange, error) {
+	result := p.Preview()
+	backup, err := p.file.apply()
+	if err != nil {
+		return SetupChange{}, err
+	}
+	if backup != "" {
+		result.Backup = &backup
+	}
+	entry := usage.SetupHookConsent{Driver: result.Provider, Settings: result.SettingsPath,
+		Launcher: result.Launcher, Usage: &result.Usage}
+	if err := updateSetupHooks(p.root, entry, p.removing); err != nil {
+		return SetupChange{}, &SetupRecordUpdateError{Err: err}
+	}
+	if warning := setupBackupWarning(result.SettingsPath); warning != "" {
+		result.Warnings = []string{warning}
+	}
+	return result, nil
+}
+
+func sortSetupHooks(hooks []usage.SetupHookConsent) {
+	slices.SortFunc(hooks, func(a, b usage.SetupHookConsent) int {
+		return cmp.Or(cmp.Compare(a.Driver, b.Driver), cmp.Compare(a.Settings, b.Settings),
+			cmp.Compare(a.Launcher, b.Launcher), cmp.Compare(setupUsageOrder(a.Usage), setupUsageOrder(b.Usage)))
+	})
+}
+
+func setupUsageOrder(use *bool) int {
+	if use == nil {
+		return -1
+	}
+	if *use {
+		return 1
+	}
+	return 0
+}
+
+func updateSetupHooks(root home.Root, entry usage.SetupHookConsent, remove bool) error {
+	if err := os.MkdirAll(root.Dir, 0700); err != nil {
+		return err
+	}
+	state, err := os.OpenRoot(root.Dir)
+	if err != nil {
+		return err
+	}
+	defer state.Close()
+	dir, err := state.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	lock, err := sys.OpenEntryNoFollow(dir, "setup-record.lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if info, err := lock.Stat(); err != nil || !info.Mode().IsRegular() {
+		return errors.New("Publication lock is not a regular file.")
+	}
+	held, err := sys.TryLockExclusive(lock)
+	if err != nil {
+		return err
+	}
+	if !held {
+		return errors.New("Cannot acquire publication lock; another installer may be running.")
+	}
+
+	record, err := usage.ReadSetupRecord(root)
+	if err != nil {
+		return err
+	}
+	sortSetupHooks(record.Hooks)
+	sameHook := func(a, b usage.SetupHookConsent) bool {
+		return a.Driver == b.Driver && a.Settings == b.Settings && a.Launcher == b.Launcher &&
+			setupUsageOrder(a.Usage) == setupUsageOrder(b.Usage)
+	}
+	record.Hooks = slices.CompactFunc(record.Hooks, sameHook)
+	before := slices.Clone(record.Hooks)
+	record.Hooks = slices.DeleteFunc(record.Hooks, func(h usage.SetupHookConsent) bool {
+		return h.Driver == entry.Driver && h.Settings == entry.Settings
+	})
+	if !remove {
+		record.Hooks = append(record.Hooks, entry)
+	}
+	sortSetupHooks(record.Hooks)
+	if slices.EqualFunc(before, record.Hooks, sameHook) {
+		return nil
+	}
+	slices.SortFunc(record.PerLaunch, func(a, b usage.SetupLaunchConsent) int {
+		return cmp.Or(cmp.Compare(a.Driver, b.Driver),
+			cmp.Compare(setupUsageOrder(&a.Usage), setupUsageOrder(&b.Usage)))
+	})
+	record.PerLaunch = slices.Compact(record.PerLaunch)
+	if record.Hooks == nil {
+		record.Hooks = []usage.SetupHookConsent{}
+	}
+	const name = "setup-record.json"
+	path := filepath.Join(root.Dir, name)
+	invalid := func() error {
+		return fmt.Errorf("The setup record is invalid; it was preserved for inspection: %s", path)
+	}
+	if len(record.Hooks) > 64 {
+		return invalid()
+	}
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(struct {
+		Version   int                        `json:"version"`
+		Hooks     []usage.SetupHookConsent   `json:"hooks"`
+		PerLaunch []usage.SetupLaunchConsent `json:"perLaunch,omitempty"`
+	}{1, record.Hooks, record.PerLaunch}); err != nil {
+		return err
+	}
+	raw := bytes.TrimSuffix(out.Bytes(), []byte("\n"))
+	if len(raw) > 65_536 {
+		return invalid()
+	}
+	stage := ".setup-record-" + installUUID()
+	defer state.Remove(stage)
+	if err := writeStagedNativeFile(state, stage, raw, 0600); err != nil {
+		return err
+	}
+	if err := state.Rename(stage, name); err != nil {
+		return err
+	}
+	return dir.Sync()
+}
+
+func setupBackupWarning(settings string) string {
+	directory := filepath.Join(filepath.Dir(settings), setupBackupDirectory)
+	f, err := os.Open(directory)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	count := 0
+	for count <= 32 {
+		names, err := f.Readdirnames(64)
+		for _, name := range names {
+			if strings.HasPrefix(name, "settings.tmt-backup-") && strings.HasSuffix(name, ".json") {
+				count++
+			}
+		}
+		if err != nil {
+			if err != io.EOF {
+				return ""
+			}
+			break
+		}
+	}
+	if count <= 32 {
+		return ""
+	}
+	return fmt.Sprintf("More than 32 settings backups in %s. Review recovery copies and manually remove only those you no longer need; TMT never deletes or migrates backups automatically.", directory)
+}

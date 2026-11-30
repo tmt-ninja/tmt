@@ -17,10 +17,11 @@ const setupBackupDirectory = ".tmt-setup-backups"
 var setupInputChanged = errors.New("Provider settings changed after planning; run setup again to review the new plan.")
 
 type setupFilePlan struct {
-	provider guidanceProvider
-	target   string
-	before   []byte
-	after    []byte
+	provider   guidanceProvider
+	target     string
+	before     []byte
+	after      []byte
+	stopBefore bool
 }
 
 func prepareSetupFile(provider guidanceProvider, launcher string, removing, keepUsage bool) (setupFilePlan, error) {
@@ -28,11 +29,11 @@ func prepareSetupFile(provider guidanceProvider, launcher string, removing, keep
 	if err != nil {
 		return setupFilePlan{}, err
 	}
-	after, _, err := planSetupDocument(before, provider.agent, launcher, removing, keepUsage)
+	after, stopBefore, err := planSetupDocument(before, provider.agent, launcher, removing, keepUsage)
 	if err != nil {
 		return setupFilePlan{}, err
 	}
-	return setupFilePlan{provider: provider, target: target, before: before, after: after}, nil
+	return setupFilePlan{provider: provider, target: target, before: before, after: after, stopBefore: stopBefore}, nil
 }
 
 func (p setupFilePlan) confirm() error {
@@ -52,8 +53,7 @@ func (p setupFilePlan) confirm() error {
 	return nil
 }
 
-// apply publishes an exact, approved plan. CLI wiring stays disabled while
-// provider-settings publication is limited to private fixture verification.
+// apply publishes the approved bytes under the provider's native setup lock.
 func (p setupFilePlan) apply() (backup string, err error) {
 	if bytes.Equal(p.before, p.after) {
 		return "", nil
