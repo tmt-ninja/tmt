@@ -73,9 +73,10 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 	if driverCall {
 		adapterCommand := isDriverAdapterCommand(args)
 		if adapterCommand || failure == nil && !invocation.help && !invocation.version {
+			_, extensionHelp := externalHelpCandidate(args)
 			return publish(stdout, stderr, bindingFailure("DRIVER_CALL_REFUSED",
 				flavor.Binary+" runs no command for a host driver; a driver gets what it needs in its request.", 1),
-				invocation.json || adapterCommand && slices.Contains(args, "--json"))
+				!extensionHelp && (invocation.json || adapterCommand && slices.Contains(args, "--json")))
 		}
 	}
 	if failure != nil {
@@ -112,6 +113,9 @@ func adapterHelpOnly(args []string) bool {
 func isDriverAdapterCommand(args []string) bool {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return false
+	}
+	if _, help := externalHelpCandidate(args); help {
+		return true
 	}
 	if args[0] == "api" {
 		return true

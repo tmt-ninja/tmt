@@ -12,7 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-// NOT PORTED (CLI-43): External help-tail rewriting and root-prefix diagnostics.
+// NOT PORTED (CLI-43): Root-prefix diagnostics and dynamic completion.
 func (app application) runAdapterCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (int, bool) {
 	if len(args) == 0 {
 		return 0, false
@@ -23,26 +23,54 @@ func (app application) runAdapterCommand(ctx context.Context, args []string, std
 	if slices.Equal(args, []string{"help", "api"}) {
 		return app.runAPI([]string{"--help"}, stdout, stderr), true
 	}
-	if grammar.child(args[0]) != nil {
-		return 0, false
+	name, help := externalHelpCandidate(args)
+	tail := args[1:]
+	if help {
+		tail = append(slices.Clip(args[2:]), "--help")
+	} else {
+		name = args[0]
+		if grammar.child(name) != nil {
+			return 0, false
+		}
 	}
-	path, err := extcmd.Resolve(args[0], os.Getenv("PATH"))
+	path, err := extcmd.Resolve(name, os.Getenv("PATH"))
 	if err == nil && path == "" {
-		return 0, false
+		if !help {
+			return 0, false
+		}
+		_, err := publicPath(args[1:])
+		jsonTail := args[2:]
+		if stop := slices.Index(jsonTail, "--"); stop >= 0 {
+			jsonTail = jsonTail[:stop]
+		}
+		failure := bindingFailure("USAGE_ERROR", err.Error(), 1)
+		return publish(stdout, stderr, failure, slices.Contains(jsonTail, "--json")), true
 	}
+	asJSON := !help && slices.Contains(tail, "--json")
 	if err == nil {
 		root, failure := adapterRoot()
 		if failure != nil {
-			return publish(stdout, stderr, failure, slices.Contains(args[1:], "--json")), true
+			return publish(stdout, stderr, failure, asJSON), true
 		}
-		failed := app.prepareExtensionWorkspaceMarker(ctx, root, args[0], args[1:])
-		err = extcmd.Execute(path, args[1:], root)
+		var failed func()
+		if !help {
+			failed = app.prepareExtensionWorkspaceMarker(ctx, root, name, tail)
+		}
+		err = extcmd.Execute(path, tail, root)
 		if failed != nil {
 			failed()
 		}
 	}
 	failure := &output.Failure{Code: "EXTENSION_EXEC_FAILED", Message: err.Error(), Status: 1}
-	return publish(stdout, stderr, failure, slices.Contains(args[1:], "--json")), true
+	return publish(stdout, stderr, failure, asJSON), true
+}
+
+func externalHelpCandidate(args []string) (string, bool) {
+	if len(args) < 2 || args[0] != "help" {
+		return "", false
+	}
+	name := args[1]
+	return name, grammar.child(name) == nil && extcmd.ValidName(name)
 }
 
 func (app application) prepareExtensionWorkspaceMarker(ctx context.Context, root home.Root, name string, args []string) func() {

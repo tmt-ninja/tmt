@@ -69,6 +69,12 @@ func TestAdapterCommandEntry(t *testing.T) {
 	if code != 23 || string(out) != want || stderr != "" {
 		t.Fatalf("external dispatch = %d, %q, %q; want 23, %q", code, out, stderr, want)
 	}
+	tail := []string{"child", "--json", "--", string([]byte{0xff}), ""}
+	out, stderr, code = call("", append([]string{"help", "fixture"}, tail...)...)
+	helpWant := strings.Join(append([]string{goHome, marker, self}, tail...), "\n") + "\n--help\n"
+	if code != 23 || string(out) != helpWant || stderr != "" {
+		t.Fatalf("external help = %d, %q, %q; want 23, %q", code, out, stderr, helpWant)
+	}
 	for _, tc := range []struct{ name, usage string }{{"identity", "identity"}, {"list", "ls"}} {
 		out, stderr, code := call("", tc.name, "--help")
 		if code != 0 || !bytes.Contains(out, []byte(flavor.Binary+" "+tc.usage)) || stderr != "" {

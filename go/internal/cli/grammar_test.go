@@ -330,6 +330,12 @@ func TestDriverCallMarkerAllowsOnlyHelpAndVersion(t *testing.T) {
 		out.Len() != 0 || !strings.Contains(diagnostic.String(), "runs no command for a host driver") {
 		t.Fatalf("literal --json -> exit %d, stdout %q, stderr %q", status, &out, &diagnostic)
 	}
+	out.Reset()
+	diagnostic.Reset()
+	if status := app.run(t.Context(), []string{"help", "external-fixture", "--json"}, &out, &diagnostic); status != 1 ||
+		out.Len() != 0 || !strings.Contains(diagnostic.String(), "runs no command for a host driver") {
+		t.Fatalf("external help through driver marker -> exit %d, stdout %q, stderr %q", status, &out, &diagnostic)
+	}
 	if _, err := os.Lstat(root); !os.IsNotExist(err) {
 		t.Fatalf("driver invocation created state: %v", err)
 	}

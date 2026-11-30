@@ -1502,8 +1502,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. Finish unported caller and target routing and first-party renewal.
   Native can probe and adopt a changed release within the recorded approval;
   the read-only inventory reports that drift as changed.
-- [ ] `CLI-43` Compose external command dispatch, help-tail rewriting and dynamic completion.
-  Handoff. Unknown-command dispatch is wired with go-4. Port native help-tail rewrite and dynamic completion using the same verified executable selection.
+- [ ] `CLI-43` Compose external command dispatch, prefix diagnostics and dynamic completion.
+  Installed extension help uses the native opaque tail plus `--help`, keeps
+  core precedence, and skips workspace dispatch markers. The unchanged
+  `extension-command.test.ts` nested help and alias case pins forwarding and
+  missing-extension JSON diagnostics on both runtimes.
+  Handoff. Port native root-prefix refusal, missing-product diagnostics and
+  dynamic completion using the same verified executable selection.
 - [x] `CLI-44` Built-in and recorded external launch templates follow native. The tmux wrapper
   preserves the pane process across the return to a login shell and writes
   the opened-intent marker on the pane it creates. Closing still requires
