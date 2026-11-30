@@ -61,6 +61,7 @@ fn options(index: usize) -> &'static [&'static str] {
 
 pub(in crate::board) struct Form {
     original: Value,
+    new_id: Option<String>,
     values: [Editor; LABELS.len()],
     state: DialogState,
     hits: RefCell<DialogHits>,
@@ -69,7 +70,20 @@ pub(in crate::board) struct Form {
 }
 
 impl Form {
-    fn new(original: Value) -> Self {
+    fn new(original: Option<Value>) -> Self {
+        let new_id = original.is_none().then(|| {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let seed = format!(
+                "ops-plan:{}:{:?}:{}",
+                std::process::id(),
+                std::time::SystemTime::now(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            );
+            tmt_ops::operation::uuid_v8(&Sha256::digest(seed.as_bytes()))
+        });
+        let original = original.unwrap_or_else(|| {
+            json!({"revision":1,"name":"","enabled":true,"targets":[{"kind":"all"}],"schedule":{"kind":"always"},"fields":{},"members":[]})
+        });
         let fields = &original["fields"];
         let text = |key| fields[key].as_str().unwrap_or("inherit");
         let targets = original["targets"]
@@ -108,6 +122,7 @@ impl Form {
         .map(Editor::from);
         Self {
             original,
+            new_id,
             values,
             state: DialogState {
                 focus: Focus::Field(0),
@@ -118,10 +133,12 @@ impl Form {
         }
     }
 
+    fn existing_id(&self) -> Option<&str> {
+        self.original["id"].as_str()
+    }
+
     fn dialog(&self) -> Dialog<'static> {
-        let editing = self.original["name"]
-            .as_str()
-            .is_some_and(|name| !name.is_empty());
+        let editing = self.existing_id().is_some();
         let mut buttons = vec![
             Button::primary("Preview").enabled(!self.waiting),
             Button::secondary("Cancel"),
@@ -227,8 +244,9 @@ impl Form {
     }
 
     fn mutation(&self, remove: bool, members: &[Member]) -> Result<Value, &'static str> {
-        let id = &self.original["id"];
+        let id = self.existing_id();
         if remove {
+            let id = id.ok_or("Select a plan to delete.")?;
             return Ok(json!({"kind":"plan.rm","plan":id}));
         }
         let field = |index: usize| self.values[index].as_str().trim();
@@ -302,10 +320,11 @@ impl Form {
             }
         }
         candidate["fields"] = fields.into();
-        Ok(if self.original["name"] == "" {
-            json!({"kind":"plan.add","candidate":candidate})
-        } else {
+        Ok(if let Some(id) = id {
             json!({"kind":"plan.set","plan":id,"candidate":candidate})
+        } else {
+            candidate["id"] = json!(self.new_id);
+            json!({"kind":"plan.add","candidate":candidate})
         })
     }
 }
@@ -396,15 +415,7 @@ impl App {
             return self.say("Plan changes are unavailable.");
         };
         let original = if new {
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            let seed = format!(
-                "ops-plan:{}:{:?}:{}",
-                std::process::id(),
-                std::time::SystemTime::now(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            );
-            let id = tmt_ops::operation::uuid_v8(&Sha256::digest(seed.as_bytes()));
-            json!({"id":id,"revision":1,"name":"","enabled":true,"targets":[{"kind":"all"}],"schedule":{"kind":"always"},"fields":{},"members":[]})
+            None
         } else {
             let Some(plan) = state.selected_plan().and_then(|selected| {
                 snapshot
@@ -415,15 +426,11 @@ impl App {
             }) else {
                 return self.say("Select a plan to edit.");
             };
-            plan.clone()
+            Some(plan.clone())
         };
+        let id = original.as_ref().and_then(|plan| plan["id"].as_str());
         match &mut state.form {
-            Some(form)
-                if (new && form.original["name"] == "")
-                    || form.original["id"] == original["id"] =>
-            {
-                form.shown = true
-            }
+            Some(form) if form.existing_id() == id => form.shown = true,
             _ => state.form = Some(Box::new(Form::new(original))),
         }
         self.invalidate_frame_geometry();
@@ -548,7 +555,7 @@ mod tests {
     #[test]
     fn draft_edits_only_the_candidate_and_preserves_the_revision_and_member_overrides() {
         let original = candidate();
-        let mut form = Form::new(original.clone());
+        let mut form = Form::new(Some(original.clone()));
         form.values[5] = Editor::from("batch");
         form.values[6] = Editor::from("5");
         let mutation = form.mutation(false, &[]).unwrap();
@@ -563,15 +570,68 @@ mod tests {
             json!({"kind":"plan.rm","plan":original["id"]})
         );
 
-        let mut seed = original;
-        seed["revision"] = 1.into();
-        seed["name"] = "".into();
-        let mut form = Form::new(seed);
+        let mut form = Form::new(None);
         form.values[0] = Editor::from("New");
         let mutation = form.mutation(false, &[]).unwrap();
         assert_eq!(mutation["kind"], "plan.add");
         assert_eq!(mutation["candidate"]["name"], "New");
+        assert!(
+            mutation["candidate"]["id"]
+                .as_str()
+                .is_some_and(crate::config::uuid_like)
+        );
+        assert_eq!(form.mutation(false, &[]).unwrap(), mutation);
         assert!(mutation.get("plan").is_none());
+    }
+
+    #[test]
+    fn an_empty_name_keeps_the_stored_plan_id_for_edit_and_delete() {
+        use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+
+        let mut app = super::super::tests::captures::case(
+            "orchestration-plans",
+            crate::look::Look::default(),
+        );
+        let id = app.orchestration.selected_plan().unwrap().id.clone();
+        let mut snapshot = app.orchestration.snapshot().unwrap().clone();
+        let original = snapshot
+            .document
+            .plans
+            .iter_mut()
+            .find(|plan| plan["id"] == id)
+            .unwrap();
+        original["name"] = "".into();
+        app.orchestration.apply(
+            app.orchestration.read(),
+            super::super::Observation::Ready(Box::new(snapshot)),
+        );
+
+        assert_eq!(app.activity_plan_open(false), Effect::None);
+        let form = app.orchestration.form.as_mut().unwrap();
+        let dialog = form.dialog();
+        assert_eq!(dialog.title, "Edit plan");
+        assert_eq!(dialog.buttons[2].label, "Delete");
+        assert_eq!(
+            form.mutation(true, &[]).unwrap(),
+            json!({"kind":"plan.rm","plan":id})
+        );
+        form.values[0] = Editor::from("Named plan");
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let Effect::Orchestration(task) = app.activity_plan_event(&Event::Key(enter)) else {
+            panic!("Editing the plan must request a preview");
+        };
+        let Step::Preview { mutation, .. } = task.step else {
+            panic!("Editing must preview before applying");
+        };
+        assert_eq!(mutation["kind"], "plan.set");
+        assert_eq!(mutation["plan"], id);
+        assert_eq!(mutation["candidate"]["id"], id);
+        assert_eq!(mutation["candidate"]["name"], "Named plan");
+
+        assert_eq!(app.activity_plan_open(true), Effect::None);
+        let form = app.orchestration.form.as_ref().unwrap();
+        assert_eq!(form.dialog().title, "New plan");
+        assert!(form.values[0].as_str().is_empty());
     }
 
     #[test]
@@ -622,7 +682,7 @@ mod tests {
                 "orchestration-plans",
                 crate::look::Look::default(),
             );
-            app.orchestration.form = Some(Box::new(Form::new(candidate())));
+            app.orchestration.form = Some(Box::new(Form::new(Some(candidate()))));
             app
         };
         let mut escape = build();
