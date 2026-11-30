@@ -6,10 +6,18 @@
   justify-self: stretch;
 }
 
-/* General and Identities use the shared page inset; other sections retain their layout. */
+/* Keep one centered measure for the section strip and the section beneath it. */
 .tmt-page.tmt-settings.tmt-ui-page {
+  --tmt-settings-inset: var(--tmt-ui-page-padding-inline);
   width: 100%;
-  margin: 0;
+  max-width: calc(880px + 2 * var(--tmt-settings-inset));
+  margin-inline: auto;
+  margin-block: 0;
+}
+@media (max-width: 760px) {
+  .tmt-page.tmt-settings.tmt-ui-page {
+    --tmt-settings-inset: var(--tmt-ui-page-compact-padding-inline);
+  }
 }
 .tmt-settings.tmt-ui-page .tmt-settings-section {
   display: block;
@@ -346,7 +354,7 @@
   min-width: 0;
 }
 .tmt-settings-record-body > strong {
-  font-weight: 550;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .tmt-settings-record-meta {

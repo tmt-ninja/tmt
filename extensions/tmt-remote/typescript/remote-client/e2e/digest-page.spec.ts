@@ -337,7 +337,7 @@ for (const [name, size] of [
     await expect(page.getByRole('navigation', { name: 'TMT', exact: true })).toBeHidden();
     const width = await page.locator('#digest-sections').evaluate((node) => node.clientWidth);
     if (name === '1440') {
-      expect(width).toBeGreaterThan(1000);
+      expect(width).toBe(960);
       // Only the observed provider has a card; the token chart still sits beside the ranking.
       const beside = async (left: string, right: string) => {
         const a = (await page.locator(left).boundingBox())!;
