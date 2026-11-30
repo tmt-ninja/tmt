@@ -270,37 +270,20 @@ impl Form {
             .map_err(|_| "Priority must be an integer.")?
             .into();
         let mut fields = serde_json::Map::new();
-        for (index, key) in [(4, "state"), (7, "sending"), (8, "routine")] {
-            if field(index) != "inherit" {
-                fields.insert(key.into(), field(index).into());
-            }
+        for (index, key) in [
+            (4, "state"),
+            (7, "sending"),
+            (8, "routine"),
+            (9, "talkLimit"),
+        ] {
+            crate::plan_fields::set(&mut fields, key, field(index))?;
         }
-        if field(5) != "inherit" {
-            let mut receiving = json!({"mode":field(5)});
-            if field(5) == "batch" {
-                let minutes = field(6)
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|minutes| (1..=1440).contains(minutes))
-                    .ok_or("Batch minutes must be 1–1440.")?;
-                receiving["intervalMs"] = (minutes * 60_000).into();
-            }
-            fields.insert("receiving".into(), receiving);
-        }
-        match field(9) {
-            "inherit" => {}
-            "unlimited" => {
-                fields.insert("talkLimit".into(), Value::Null);
-            }
-            count => {
-                let count = count
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|count| *count > 0)
-                    .ok_or("Talk limit must be positive, unlimited, or inherit.")?;
-                fields.insert("talkLimit".into(), count.into());
-            }
-        }
+        let receiving = if field(5) == "batch" {
+            format!("batch:{}", field(6))
+        } else {
+            field(5).to_owned()
+        };
+        crate::plan_fields::set(&mut fields, "receiving", &receiving)?;
         candidate["fields"] = fields.into();
         Ok(if self.original["name"] == "" {
             json!({"kind":"plan.add","candidate":candidate})
