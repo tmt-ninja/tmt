@@ -1268,7 +1268,13 @@ export class Live implements PageBinding {
     try {
       result = await c.save(operationId, base, source, change, hunks);
     } catch (error) {
-      if (!(error instanceof Error) || error instanceof SaveTooLarge || c.active) throw error;
+      if (
+        !(error instanceof Error) ||
+        error instanceof SaveTooLarge ||
+        error instanceof SaveNotApplied ||
+        c.active
+      )
+        throw error;
       result = await this.#settleLost(c, operationId);
       recovered = true;
     }
@@ -1452,7 +1458,7 @@ export class Live implements PageBinding {
     try {
       result = await c.blocks(operationId, ops, attachments);
     } catch (error) {
-      if (!(error instanceof Error) || c.active) throw error;
+      if (error instanceof SaveNotApplied || !(error instanceof Error) || c.active) throw error;
       result = await this.#settleLost(c, operationId);
     }
     settled(result);
@@ -1599,7 +1605,7 @@ export class Live implements PageBinding {
     try {
       result = await c.metadata(operationId, action, body, expectedRevision);
     } catch (error) {
-      if (!(error instanceof Error) || c.active) throw error;
+      if (error instanceof SaveNotApplied || !(error instanceof Error) || c.active) throw error;
       result = await this.#settleLost(c, operationId);
     }
     if (
@@ -1615,7 +1621,8 @@ export class Live implements PageBinding {
           try {
             result = await c.metadata(retryId, action, body, revision);
           } catch (error) {
-            if (!(error instanceof Error) || c.active) throw error;
+            if (error instanceof SaveNotApplied || !(error instanceof Error) || c.active)
+              throw error;
             result = await this.#settleLost(c, retryId);
           }
         }

@@ -3,12 +3,15 @@ import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { binary, concat, digest, encodeBinary, text } from '@tmt/colab-client';
 import type { TitleReadBudget } from '../src/transport.js';
 import type { Admission } from '../src/admission.js';
+import { AskController } from '../src/ask-attempt.js';
+import type { AskRecordStore } from '../src/ask-record-store.js';
 import { Connection, type RetainedFold } from '../src/connection.js';
 import { ResumeRejected, SYNC_DISCONNECTED } from '../src/connection-state.js';
 import { recoveryDiagnostics } from '../src/recovery-diagnostics.js';
 import type { ReceivedEntry } from '../src/objects.js';
 import type { OwnState } from '../src/fold-protocol.js';
 import { SAVE_SOURCE_BYTES, SaveNotApplied, SaveTooLarge } from '../src/save.js';
+import { RemoteDouble, id, selection } from './ask-fixtures.js';
 
 const calls = vi.hoisted(() => [] as string[]);
 const closedFolds = vi.hoisted(() => vi.fn());
@@ -764,22 +767,63 @@ it('closes on a work reply that nobody asked for', async () => {
   expect(connection.active).toBe(false);
 });
 
-it('allows one save or status request at a time per connection', async () => {
+it('queues status behind a save and keeps its original operation ID', async () => {
   const { connection, socket } = await open();
   try {
-    const first = connection.save(operation, 'old', 'new');
+    const save = connection.save(operation, 'old', 'new');
     await awaitSent(socket, 1);
-    await expect(connection.saveStatus(operation)).rejects.toThrow();
-    socket.receive(savedFrame({ state: 'committed', revision: '1' }));
-    await first;
     const status = connection.saveStatus(operation);
-    await awaitSent(socket, 2);
+    const outcome = status.catch((error: unknown) => error);
+    await Promise.resolve();
+    expect(sent(socket)).toHaveLength(1);
+    socket.receive(savedFrame({ state: 'committed', revision: '1' }));
+    await expect(save).resolves.toMatchObject({ state: 'committed', revision: '1' });
+    expect(await Promise.race([outcome, awaitSent(socket, 2).then(() => 'sent')])).toBe('sent');
     expect(sent(socket).at(-1)).toEqual({ ...scope, type: 'savestatus', operationId: operation });
     socket.receive(savedFrame({ state: 'absent' }));
     await expect(status).resolves.toEqual({ operationId: operation, state: 'absent' });
   } finally {
     connection.close();
   }
+});
+
+it('expires a queued request without closing the socket or sending its frame later', async () => {
+  vi.useFakeTimers();
+  const { connection, socket } = await open();
+  try {
+    const active = connection.metadata(operation, 'question.agent', { id: 'question' }, 'v1:base');
+    await awaitSent(socket, 1);
+    const waitingId = '40000000-0000-4000-8000-000000000002';
+    const waiting = connection.work(waitingId, 'subpage.create', { title: 'Page' }, 10);
+    const expired = expect(waiting).rejects.toMatchObject({ operationId: waitingId });
+    await vi.advanceTimersByTimeAsync(10);
+    await expired;
+    expect(connection.active).toBe(true);
+    socket.receive({
+      ...savedFrame({ state: 'committed', revision: 'v1:new' }),
+      type: 'metadataresult',
+    });
+    await expect(active).resolves.toMatchObject({ operationId: operation, revision: 'v1:new' });
+    expect(sent(socket)).toHaveLength(1);
+  } finally {
+    connection.close();
+  }
+});
+
+it('distinguishes an unfinished sent request from an unsent waiter when the socket closes', async () => {
+  const { connection, socket } = await open();
+  const active = connection.metadata(operation, 'question.agent', { id: 'question' }, 'v1:base');
+  await awaitSent(socket, 1);
+  const waitingId = '40000000-0000-4000-8000-000000000002';
+  const waiting = connection.saveStatus(waitingId);
+  const dropped = new Error('Connection dropped');
+  const sentOutcome = expect(active).rejects.toBe(dropped);
+  const waitingOutcome = expect(waiting).rejects.toEqual(new SaveNotApplied(waitingId));
+  // Let saveStatus enter the waiting queue after its readiness await.
+  await Promise.resolve();
+  connection.close(dropped);
+  await Promise.all([sentOutcome, waitingOutcome]);
+  expect(sent(socket)).toHaveLength(1);
 });
 
 it('closes on a reply for another operation or one nobody asked for', async () => {
@@ -1145,6 +1189,63 @@ it('serializes a held local decoder command ahead of an arriving broadcast', asy
     });
     expect(failed).not.toHaveBeenCalled();
   } finally {
+    connection.close();
+  }
+});
+
+it('sends a question recipient clear after an outstanding save without replacing its base', async () => {
+  const { connection, socket } = await open();
+  const remote = new RemoteDouble();
+  const reading = Promise.withResolvers<void>();
+  const agents = Promise.withResolvers<Awaited<ReturnType<typeof remote.listAgents>>>();
+  vi.spyOn(remote, 'listAgents').mockImplementation(async () => {
+    reading.resolve();
+    return agents.promise;
+  });
+  const ask = new AskController({
+    remote,
+    store: { scope: { deviceId: id(4) } } as AskRecordStore,
+    key: {} as CryptoKey,
+    selection,
+  });
+  const directory = ask.destinations();
+  try {
+    await reading.promise;
+    const save = connection.save(operation, 'old', 'new');
+    await awaitSent(socket, 1);
+    const clearId = '40000000-0000-4000-8000-000000000002';
+    const body = { id: 'question' };
+    const clear = connection.metadata(clearId, 'question.agent', body, 'v1:base');
+    const outcome = clear.catch((error: unknown) => error);
+    await Promise.resolve();
+    expect(sent(socket)).toHaveLength(1);
+    socket.receive(savedFrame({ state: 'committed', revision: 'v1:new' }));
+    await expect(save).resolves.toMatchObject({ operationId: operation, revision: 'v1:new' });
+    const next = await Promise.race([outcome, awaitSent(socket, 2).then(() => 'sent')]);
+    expect(next).toBe('sent');
+    expect(sent(socket).at(-1)).toEqual({
+      ...scope,
+      type: 'metadata',
+      operationId: clearId,
+      action: 'question.agent',
+      body,
+      expectedRevision: 'v1:base',
+    });
+    socket.receive({
+      ...savedFrame({ state: 'rejected', code: 'COLAB_STALE_BASE', message: 'Page moved.' }),
+      type: 'metadataresult',
+      operationId: clearId,
+    });
+    await expect(clear).resolves.toMatchObject({
+      operationId: clearId,
+      state: 'rejected',
+      code: 'COLAB_STALE_BASE',
+    });
+    expect(connection.active).toBe(true);
+    expect(sent(socket)).toHaveLength(2);
+  } finally {
+    agents.resolve([]);
+    await directory;
     connection.close();
   }
 });
