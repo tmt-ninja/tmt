@@ -153,6 +153,23 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","invocationNum":1}`
 		case "stop-interrupt", "stop-interrupt-repeat":
 			body = `{"conversationId":"` + session + `","terminationReason":"USER_CANCELED","finalModelOutput":"never keep this","transcriptPath":"never-read.jsonl"}`
+		case "tool-before":
+			body = `{"conversationId":"` + session + `","invocationNum":1}`
+		case "tool-invalid":
+			body = `{"conversationId":"` + session + `","hookEventName":"PreToolUse","toolCall":{"name":"other"}}`
+		case "tool-post":
+			body = `{"conversationId":"` + session + `","hookEventName":"PostToolUse","toolCall":null}`
+		case "tool-idle", "tool-foreign", "tool-pre", "tool-replay", "tool-form-failure", "tool-recover":
+			thread, id, question := session, "tool-one", "First question?"
+			switch kind {
+			case "tool-foreign":
+				thread = "foreign-thread"
+			case "tool-replay":
+				question = "Different replay?"
+			case "tool-form-failure", "tool-recover":
+				id, question = "tool-two", "Next question?"
+			}
+			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreToolUse","toolCall":{"name":"ask_question","id":%q,"args":{"questions":[{"question":%q,"options":["one"]}]}}}`, thread, id, question)
 		case "digest", "repeat":
 			args = []string{"__digest-hook", "agy", "--discover-launch"}
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true}`

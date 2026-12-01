@@ -1425,7 +1425,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     The private fixture compares public form JSON and faults, exact
     sent-before-key evidence, native confirmation and timeout, no duplicate
     keys, and scoped/unscoped Ops board navigation and clean exit. Go
-    provider-hook form recording remains separate from these three storage
+    Antigravity provider-hook form recording is on CLI-29, separate from these storage
     operations and API parity on native-recorded forms.
     `dispatch.create` maps native `api/dispatch.rs`, `storage/dispatch.rs` and
     `dispatch/wake.rs`. It shares the ledger with Room, Jobs and MCP and hands
@@ -1775,7 +1775,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   bytes on the same private pane, normalizing only the observed timestamp.
   Forged ancestry and stale binding/current/retained fences grant no write.
   Managed and replacement startup, unbound remembered rebinding and hint,
-  tools/forms and PTY remain open. The pure PreInvocation
+  and PTY remain open. The pure PreInvocation
   decoder pins first versus later invocation and first-only prompt text
   in `TestAgyPreInvocationMatchesNativePromptShape`. An exact unowned
   running tmux session now renders native incoming-only ephemeral context,
@@ -1793,6 +1793,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pins keep a historical final with its original batch and leave newer
   activity untouched. Managed Stop, transcript fallback and usage
   follow-up remain open.
+  Main Agy tool callbacks now apply exact unowned tmux activity:
+  `PreToolUse` with a bounded `ask_question` moves Working to Waiting,
+  and `PostToolUse` moves Waiting to Working. The separate native form
+  writer keeps the first tool-ID row and its sent mark, prunes only the
+  binding's earlier periods or other sessions, and leaves Waiting visible
+  when it fails. The paired fixture checks form document bytes, terminal-only
+  API visibility, and retired waiting periods. Managed/PTY tools are open.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.

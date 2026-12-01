@@ -132,3 +132,47 @@ func decodeStoredProviderForm(document []byte) (core.ProviderForm, error) {
 	}
 	return result, nil
 }
+
+// RecordProviderForm follows the native post-activity, best-effort writer.
+// The caller has already proved the binding and its waiting period.
+func (s *Storage) RecordProviderForm(ctx context.Context, event ports.ProviderFormObservation) (string, error) {
+	form := event.Form
+	document, err := json.Marshal(struct {
+		Kind      core.FormKind          `json:"kind"`
+		ToolUseID *string                `json:"toolUseId,omitempty"`
+		Questions []core.FormQuestionRow `json:"questions,omitempty"`
+		Tool      *core.FormTool         `json:"tool,omitempty"`
+		Plan      *string                `json:"plan,omitempty"`
+		Truncated bool                   `json:"truncated"`
+	}{form.Kind, event.ToolUseID, form.Questions, form.Tool, form.Plan, form.Truncated})
+	if err != nil {
+		return "", err
+	}
+	var id string
+	err = s.transact(ctx, false, func(r records) error {
+		if _, err := r.exec(`DELETE FROM provider_forms WHERE binding_id=? AND (opened_ms<? OR provider_session<>?)`,
+			event.BindingID, min(event.WaitingSinceMs, math.MaxInt64), event.Session); err != nil {
+			return err
+		}
+		if event.ToolUseID != nil {
+			err := r.one(`SELECT form_id FROM provider_forms WHERE binding_id=? AND json_extract(document,'$.toolUseId')=?`,
+				event.BindingID, *event.ToolUseID).Scan(&id)
+			if !isNoRows(err) {
+				return err
+			}
+		}
+		var err error
+		id, err = newStorageUUID()
+		if err != nil {
+			return err
+		}
+		_, err = r.exec(`INSERT INTO provider_forms(form_id,binding_id,identity_id,provider_session,kind,opened_ms,document,provider_version)
+			VALUES(?,?,?,?,?,?,?,?)`, id, event.BindingID, event.IdentityID, event.Session, form.Kind,
+			min(event.OpenedAtMs, math.MaxInt64), string(document), event.ProviderVersion)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}

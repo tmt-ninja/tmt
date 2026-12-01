@@ -276,3 +276,66 @@ func TestAgyQueuedStopRetainsHistoricalFinalWithoutIdlingNewerBatch(t *testing.T
 		t.Fatalf("historical final = %q, batch = %q, live batch = %q: %v", text, batch, open, err)
 	}
 }
+
+func TestAgyToolActivityReturnsOnlyExactWaitingPeriod(t *testing.T) {
+	store, key, capture := agyActiveCaptureFixture(t)
+	ctx := t.Context()
+	read := func() ports.AgyHookTarget {
+		t.Helper()
+		var target *ports.AgyHookTarget
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			target, err = tx.Bindings().ReadAgyHookTarget(key)
+			return err
+		})
+		if err != nil || target == nil {
+			t.Fatalf("target = %+v, %v", target, err)
+		}
+		return *target
+	}
+	event := ports.AgyToolActivityObservation{
+		Target: read(), Runtime: capture.Runtime, Session: capture.ProviderSession,
+		Kind: ports.AgyApprovalPrompt, ObservedAtMs: 13_000,
+	}
+	observe := func(event ports.AgyToolActivityObservation, want uint64) {
+		t.Helper()
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			got, err := tx.Bindings().ObserveAgyToolActivity(event)
+			if err != nil || want == 0 && got != nil || want != 0 && (got == nil || *got != want) {
+				t.Fatalf("waiting period = %v, want %d: %v", got, want, err)
+			}
+			return nil
+		})
+	}
+	before := noticeChanges(t, store)
+	foreign := event
+	foreign.Session = "other"
+	observe(foreign, 0)
+	foreign = event
+	foreign.Runtime.StartIdentity = "other"
+	observe(foreign, 0)
+	foreign = event
+	foreign.ObservedAtMs = 11_999
+	observe(foreign, 0)
+	requireNoNoticeWrites(t, store, before)
+	observe(event, 13_000)
+	before = noticeChanges(t, store)
+	observe(event, 0) // The first committed Waiting preference changed the snapshot.
+	event.Target = read()
+	event.ObservedAtMs++
+	observe(event, 13_000)
+	requireNoNoticeWrites(t, store, before)
+	event.Kind = ports.AgyToolFinished
+	observe(event, 0)
+	event.Target = read()
+	before = noticeChanges(t, store)
+	observe(event, 0)
+	requireNoNoticeWrites(t, store, before)
+	event.Kind = ports.AgyApprovalPrompt
+	event.ObservedAtMs++
+	editResumeFixture(t, store, `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
+		VALUES (?,'codex','embedded','changed')`, capture.Expected.IdentityID)
+	before = noticeChanges(t, store)
+	observe(event, 0)
+	requireNoNoticeWrites(t, store, before)
+}

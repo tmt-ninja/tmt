@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 func TestProviderFormsOrderScopeAndMarkSentOnce(t *testing.T) {
@@ -69,5 +70,48 @@ func TestProviderFormsOrderScopeAndMarkSentOnce(t *testing.T) {
 	editResumeFixture(t, store, "DELETE FROM bindings WHERE id=?", second.ID)
 	if got, err := store.ProviderForm(ctx, tied); got != nil || err != nil {
 		t.Fatalf("form outlived binding: %+v, %v", got, err)
+	}
+}
+
+func TestRecordProviderFormKeepsFirstAndPrunesOnlyItsBinding(t *testing.T) {
+	store := bindingFixture(t)
+	first := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	second := publishBindingFixture(t, store, reservationFixture(bindingID2, bindingOtherID, "%2"))
+	ctx := t.Context()
+	form := core.ProviderForm{Kind: core.FormQuestion, Questions: []core.FormQuestionRow{{
+		Text: "which?", Choice: core.FormSingle, Options: []core.FormOption{{Label: "one"}}, FreeText: true,
+	}}}
+	record := func(binding core.Binding, session, tool string, since, now uint64) string {
+		t.Helper()
+		id, err := store.RecordProviderForm(ctx, ports.ProviderFormObservation{
+			BindingID: binding.ID, IdentityID: binding.IdentityID, Session: session, Form: form,
+			ToolUseID: &tool, WaitingSinceMs: since, OpenedAtMs: now,
+		})
+		if err != nil || !core.ValidUUID(id) {
+			t.Fatalf("recorded form = %q, %v", id, err)
+		}
+		return id
+	}
+	other := record(second, "other", "tool", 1, 2)
+	otherSession := record(first, "old", "tool", 10, 15)
+	early := record(first, "current", "tool", 1, 2)
+	firstID := record(first, "current", "tool", 10, 12)
+	if changed, err := store.MarkProviderFormSent(ctx, firstID, 13); err != nil || !changed {
+		t.Fatalf("sent mark = %t, %v", changed, err)
+	}
+	form.Questions[0].Text = "changed replay"
+	before := noticeChanges(t, store)
+	if replay := record(first, "current", "tool", 10, 14); replay != firstID {
+		t.Fatalf("replay UUID = %s, want %s", replay, firstID)
+	}
+	requireNoNoticeWrites(t, store, before)
+	if stored, err := store.ProviderForm(ctx, firstID); err != nil || stored == nil || stored.OpenedMs != 12 ||
+		stored.SentMs == nil || *stored.SentMs != 13 || stored.ProviderVersion != nil || stored.Form.Questions[0].Text != "which?" {
+		t.Fatalf("replayed row = %+v, %v", stored, err)
+	}
+	all, err := store.ProviderForms(ctx, nil)
+	if err != nil || len(all) != 2 || all[0].FormID != other || all[1].FormID != firstID ||
+		early == firstID || otherSession == firstID {
+		t.Fatalf("forms after scoped prune = %+v, %v", all, err)
 	}
 }

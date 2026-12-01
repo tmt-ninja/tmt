@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -113,7 +114,7 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 		Env:   append(env, fmt.Sprintf("TMUX=%s,%d,0", server.Socket, binding.Server.PID), "TMUX_PANE="+pane.PaneID),
 		Stdin: []byte(`{"conversationId":"agy-fixture-session","hookEventName":"SessionStart"}`), Timeout: 3 * time.Second, MaxOut: 4096,
 	})
-	if err != nil || forged.ExitCode != 0 || len(forged.Stdout) != 0 {
+	if err != nil || forged.ExitCode != 0 || string(forged.Stdout) != "{}" {
 		t.Fatalf("forged callback: %+v, %v", forged, err)
 	}
 	var count int
@@ -333,10 +334,85 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 		return results
 	}
 	stops := stopsRun("", launcher)
+	type toolSnapshot struct {
+		Phase, Rows string
+		Visible     int
+	}
+	toolsRun := func(prefix, executable string) []toolSnapshot {
+		t.Helper()
+		var out []toolSnapshot
+		for _, stage := range []string{"tool-idle", "tool-before", "tool-invalid", "tool-foreign", "tool-pre", "tool-replay",
+			"tool-post", "tool-form-failure", "tool-recover"} {
+			if stage == "tool-replay" {
+				execSQL("UPDATE provider_forms SET sent_ms=opened_ms WHERE binding_id=?", binding.ID)
+			}
+			if stage == "tool-form-failure" {
+				execSQL(`CREATE TRIGGER fail_gy_form BEFORE INSERT ON provider_forms BEGIN SELECT RAISE(ABORT,'fixture form error'); END`)
+			}
+			name := prefix + stage
+			send(name)
+			if got := readStage(name); stage != "tool-before" && got != "{}" {
+				t.Fatalf("%s output = %q, want empty provider object", name, got)
+			}
+			if stage == "tool-form-failure" {
+				execSQL("DROP TRIGGER fail_gy_form")
+			}
+			var snapshot toolSnapshot
+			if err := db.QueryRowContext(ctx, "SELECT json_extract(driver_state,'$.activity.state') FROM identity_session_preferences").Scan(&snapshot.Phase); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.QueryRowContext(ctx, `SELECT json_group_array(json_array(kind,document,provider_session,provider_version,sent_ms IS NOT NULL))
+				FROM (SELECT * FROM provider_forms ORDER BY opened_ms,form_id)`).Scan(&snapshot.Rows); err != nil {
+				t.Fatal(err)
+			}
+			apiResult, err := clitest.RunSpec(ctx, ports.ProcessSpec{
+				Path: executable, Args: []string{"api"}, Dir: world, Env: env,
+				Stdin: []byte(`{"version":1,"operation":"forms.list","input":{}}`), Timeout: 3 * time.Second, MaxOut: 8192,
+			})
+			var listed struct {
+				Forms []map[string]any `json:"forms"`
+			}
+			if err != nil || apiResult.ExitCode != 0 || apiResult.Truncated ||
+				json.Unmarshal(apiResult.Stdout, &listed) != nil || listed.Forms == nil {
+				t.Fatalf("%s forms.list = %s (%v)", name, apiResult.Stdout, err)
+			}
+			snapshot.Visible = len(listed.Forms)
+			for _, form := range listed.Forms {
+				if _, correlated := form["toolUseId"]; correlated || form["answerable"] != false || form["answerIn"] != "terminal" {
+					t.Fatalf("%s unexpectedly exposed correlation or client keys: %v", name, form)
+				}
+			}
+			out = append(out, snapshot)
+		}
+		for i, want := range []struct {
+			phase string
+			text  string
+			shown int
+		}{
+			{"idle", "", 0}, {"working", "", 0}, {"working", "", 0}, {"working", "", 0},
+			{"waiting", "First question?", 1}, {"waiting", "First question?", 1}, {"working", "First question?", 0},
+			{"waiting", "First question?", 0}, {"waiting", "Next question?", 1},
+		} {
+			snap := out[i]
+			if snap.Phase != want.phase || snap.Visible != want.shown ||
+				want.text == "" && snap.Rows != "[]" ||
+				want.text != "" && !strings.Contains(snap.Rows, want.text) {
+				t.Fatalf("%s tool %d = %+v, want %+v", prefix, i, snap, want)
+			}
+		}
+		sent := strings.Replace(out[4].Rows, ",0]]", ",1]]", 1)
+		if out[5].Rows != sent || out[6].Rows != sent || out[7].Rows != sent ||
+			strings.Contains(out[8].Rows, "First question?") {
+			t.Fatalf("replay, failed writer or prune changed the wrong form rows: %+v", out)
+		}
+		return out
+	}
+	tools := toolsRun("", launcher)
 	if native != "" {
 		execSQL(`UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,runtime_start_identity=NULL,
 			observed_provider_session_id=NULL WHERE id=?`, binding.ID)
 		execSQL("DELETE FROM identity_session_preferences WHERE identity_id=?", identity.ID)
+		execSQL("DELETE FROM provider_forms WHERE binding_id=?", binding.ID)
 		execSQL("DELETE FROM hook_capture_receipts WHERE identity_id=?", identity.ID)
 		execSQL("DELETE FROM capture_entries WHERE identity_id=?", identity.ID)
 		execSQL("DELETE FROM recent_responses WHERE identity_id=?", identity.ID)
@@ -355,7 +431,10 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 		if nativeStops := stopsRun("native-", native); !slices.Equal(nativeStops, stops) {
 			t.Fatalf("Go Stop = %+v\nnative = %+v", stops, nativeStops)
 		}
-		t.Log("native startup, PreInvocation and Stop output and rows matched")
+		if nativeTools := toolsRun("native-", native); !slices.Equal(nativeTools, tools) {
+			t.Fatalf("Go tools = %+v\nnative = %+v", tools, nativeTools)
+		}
+		t.Log("native startup, PreInvocation, Stop and tool/form output and rows matched")
 	} else {
 		t.Log("native pair not run: nativecompat and configured native oracle required")
 	}

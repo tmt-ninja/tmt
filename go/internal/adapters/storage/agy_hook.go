@@ -1,10 +1,12 @@
 package storage
 
 import (
+	"context"
 	"encoding/json"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -27,6 +29,34 @@ func (r bindingRows) ReadAgyHookTarget(endpoint core.EndpointKey) (*ports.AgyHoo
 		return nil, err
 	}
 	return &ports.AgyHookTarget{Binding: *binding, PreferencesFingerprint: fingerprint, CaptureSelectionFingerprint: selection}, nil
+}
+
+// HasWaitingAgyToolSession implements native's sole-session read-only
+// shortcut. A positive result never supplies callback or write authority.
+func HasWaitingAgyToolSession(ctx context.Context, root home.Root, session string) bool {
+	waiting := false
+	err := withCurrentReadOnlyDatabase(ctx, root, "Antigravity tool activity", callerContextWaitMs, func(r records) error {
+		states, err := scanRows(r, `SELECT p.driver_state,p.driver_state_version
+			FROM bindings b JOIN identities i ON i.id=b.identity_id
+			JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+			WHERE i.retired_at_ms IS NULL AND b.observed_provider_session_id=?1
+			  AND p.provider_session_id=?1 AND p.remembered_harness='agy' LIMIT 2`,
+			func(row scanner) (*core.ResumeDriverState, error) {
+				var raw *string
+				var version *uint16
+				if err := row.Scan(&raw, &version); err != nil || raw == nil || version == nil {
+					return nil, err
+				}
+				return &core.ResumeDriverState{JSON: *raw, Version: *version}, nil
+			}, session)
+		if err != nil || len(states) != 1 {
+			return err
+		}
+		state := readDriverState(states[0])
+		waiting = state != nil && state.activity != nil && state.activity.Session == session && state.activity.State == "waiting"
+		return nil
+	})
+	return err == nil && waiting
 }
 
 func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool, error) {
@@ -83,80 +113,144 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	return err == nil, err
 }
 
-func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObservation) (bool, error) {
-	target := event.Target
+type agyActivityState struct {
+	raw      *string
+	version  *uint16
+	document map[string]json.RawMessage
+	previous *launchActivity
+}
+
+// readAgyActivity fences the exact already-admitted independent session and
+// both preference sets inside the caller's write transaction.
+func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, runtime core.ProcessIncarnation,
+	providerSession string, model *string, now uint64,
+) (*agyActivityState, error) {
 	expected := &target.Binding
 	session := expected.Session
-	if event.Invocation == 0 || expected.Server.Host != "tmux" || session.RuntimeState != "running" ||
-		session.LaunchOwner != nil || session.PlainProgram != nil || session.Runtime == nil || *session.Runtime != event.Runtime ||
-		session.ProviderSessionID == nil || *session.ProviderSessionID != event.Session ||
-		event.Runtime.PID == expected.PanePID || !safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
-		!validStart(event.Session) || !safeTime(event.ObservedAtMs) || event.Model != nil && !validHookModel(*event.Model) ||
-		event.Prompt != nil && (event.Invocation != 1 || *event.Prompt == "" || len(*event.Prompt) > 64*1024 || !utf8.ValidString(*event.Prompt)) {
-		return false, nil
+	if expected.Server.Host != "tmux" || session.RuntimeState != "running" || session.LaunchOwner != nil ||
+		session.PlainProgram != nil || session.Runtime == nil || *session.Runtime != runtime ||
+		session.ProviderSessionID == nil || *session.ProviderSessionID != providerSession ||
+		runtime.PID == expected.PanePID || !safeTime(runtime.PID) || !validStart(runtime.StartIdentity) ||
+		!validStart(providerSession) || !safeTime(now) || model != nil && !validHookModel(*model) {
+		return nil, nil
 	}
 	current, err := r.FindByIdentity(expected.IdentityID)
 	if err != nil || !matchBinding(current, expected, false) {
-		return false, err
+		return nil, err
 	}
 	fingerprint, err := launchPreferencesFingerprint(r.records, expected.ID)
 	if err != nil || fingerprint != target.PreferencesFingerprint {
-		return false, err
+		return nil, err
 	}
-	var raw *string
-	var version *uint16
+	var state agyActivityState
 	err = r.one(`SELECT driver_state,driver_state_version FROM identity_session_preferences
 		WHERE identity_id=? AND remembered_harness='agy' AND runtime_mode='default' AND provider_session_id=?`,
-		expected.IdentityID, event.Session).Scan(&raw, &version)
+		expected.IdentityID, providerSession).Scan(&state.raw, &state.version)
 	if isNoRows(err) {
-		return false, nil
+		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	readable := state.raw
+	if state.raw != nil && (state.version == nil || readDriverState(&core.ResumeDriverState{Version: *state.version, JSON: *state.raw}) == nil) {
+		readable = nil
+	}
+	document, previous, valid := loadActivityDocument(readable, state.version)
+	if !valid {
+		return nil, nil
+	}
+	if previous != nil && (previous.Session != providerSession || previous.PID != runtime.PID || previous.Start != runtime.StartIdentity) {
+		previous = nil
+	}
+	state.document, state.previous = document, previous
+	return &state, nil
+}
+
+func (r bindingRows) writeAgyActivity(identity core.IdentityID, state *agyActivityState, next launchActivity, model *string) (bool, error) {
+	if model != nil {
+		if err := recordHookModel(state.document, *model, next.LastActivityMs); err != nil {
+			return false, err
+		}
+	}
+	encoded, version, err := runtimeActivityDocument(state.document, &next)
 	if err != nil {
 		return false, err
 	}
-	readable := raw
-	if raw != nil && (version == nil || readDriverState(&core.ResumeDriverState{Version: *version, JSON: *raw}) == nil) {
-		readable = nil
-	}
-	document, previous, valid := loadActivityDocument(readable, version)
-	if !valid {
+	if state.raw != nil && state.version != nil && *state.raw == encoded && *state.version == version {
 		return false, nil
 	}
-	if previous != nil && (previous.Session != event.Session || previous.PID != event.Runtime.PID || previous.Start != event.Runtime.StartIdentity) {
-		previous = nil
+	changed, err := affectedOne(r.exec(`UPDATE identity_session_preferences SET driver_state=?,driver_state_version=?
+		WHERE identity_id=? AND remembered_harness='agy' AND runtime_mode='default' AND provider_session_id=?`,
+		encoded, version, identity, next.Session))
+	return changed, requiredMutation(changed, err, "Antigravity preferences changed during activity")
+}
+
+func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObservation) (bool, error) {
+	if event.Invocation == 0 || event.Prompt != nil && (event.Invocation != 1 || *event.Prompt == "" ||
+		len(*event.Prompt) > 64*1024 || !utf8.ValidString(*event.Prompt)) {
+		return false, nil
+	}
+	state, err := r.readAgyActivity(event.Target, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
+	if err != nil || state == nil {
+		return false, err
 	}
 	// Native Activity::observe rejects clock rollback. A later invocation
 	// is ToolFinished and can only take a matching uncorrelated Waiting turn
 	// to Working. An exact no-op retains authority to render prompt context.
-	now := event.ObservedAtMs
+	now, previous := event.ObservedAtMs, state.previous
 	if previous != nil && now < previous.LastActivityMs ||
 		event.Invocation > 1 && (previous == nil || previous.Turn != nil || previous.State != "waiting") {
 		return true, nil
 	}
-	if event.Model != nil {
-		if err := recordHookModel(document, *event.Model, now); err != nil {
-			return false, err
-		}
-	}
-	next := launchActivity{Session: event.Session, PID: event.Runtime.PID, Start: event.Runtime.StartIdentity,
-		State: "working", SinceMs: now, LastActivityMs: now}
-	encoded, nextVersion, err := runtimeActivityDocument(document, &next)
+	binding := event.Target.Binding
+	changed, err := r.writeAgyActivity(binding.IdentityID, state, launchActivity{
+		Session: event.Session, PID: event.Runtime.PID, Start: event.Runtime.StartIdentity,
+		State: "working", SinceMs: now, LastActivityMs: now,
+	}, event.Model)
 	if err != nil {
 		return false, err
 	}
-	if raw != nil && version != nil && *raw == encoded && *version == nextVersion {
-		return true, nil
-	}
-	changed, err := affectedOne(r.exec(`UPDATE identity_session_preferences SET driver_state=?,driver_state_version=?
-		WHERE identity_id=? AND remembered_harness='agy' AND runtime_mode='default' AND provider_session_id=?`,
-		encoded, nextVersion, expected.IdentityID, event.Session))
-	if err := requiredMutation(changed, err, "Antigravity preferences changed during prompt"); err != nil {
-		return false, err
-	}
-	if event.Invocation == 1 {
+	if changed && event.Invocation == 1 {
 		err = recordPromptBoundary(r.records, promptBoundary{
-			binding: *expected, driver: agyDriver, runtime: event.Runtime, session: event.Session, now: now,
+			binding: binding, driver: agyDriver, runtime: event.Runtime, session: event.Session, now: now,
 		}, event.Prompt, event.KeepOwner)
 	}
 	return err == nil, err
+}
+
+func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservation) (*uint64, error) {
+	if event.Kind != ports.AgyApprovalPrompt && event.Kind != ports.AgyToolFinished {
+		return nil, nil
+	}
+	state, err := r.readAgyActivity(event.Target, event.Runtime, event.Session, event.Model, event.ObservedAtMs)
+	if err != nil || state == nil || state.previous == nil || state.previous.Turn != nil {
+		return nil, err
+	}
+	now, previous := event.ObservedAtMs, state.previous
+	phase := "working"
+	if event.Kind == ports.AgyApprovalPrompt {
+		if previous.State == "waiting" {
+			// A repeated approval signal may still record a form for the
+			// existing period, without renewing its activity timestamp.
+			return &previous.SinceMs, nil
+		}
+		if previous.State != "working" {
+			return nil, nil
+		}
+		phase = "waiting"
+	} else if previous.State != "waiting" {
+		return nil, nil
+	}
+	if now < previous.LastActivityMs {
+		return nil, nil
+	}
+	changed, err := r.writeAgyActivity(event.Target.Binding.IdentityID, state, launchActivity{
+		Session: event.Session, PID: event.Runtime.PID, Start: event.Runtime.StartIdentity,
+		State: phase, SinceMs: now, LastActivityMs: now,
+	}, event.Model)
+	if err == nil && changed && phase == "waiting" {
+		return &now, nil
+	}
+	return nil, err
 }

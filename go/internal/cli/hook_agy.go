@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
@@ -22,30 +23,37 @@ import (
 )
 
 func (app application) runAgyHook(ctx context.Context, root home.Root, body []byte, scoped, activityOnly bool) (report hookReport) {
+	// Native Agy always returns a provider object when no context was produced.
+	defer func() {
+		if report.context == "" {
+			report.context = "{}"
+		}
+	}()
 	if scoped {
 		return hookReport{}
 	}
 	stop, isStop := agy.DecodeStopCapture(body)
 	var prompt agy.PreInvocation
-	var isPrompt bool
+	var tool agy.ToolActivity
+	var isPrompt, isTool bool
+	var startup agy.Startup
 	if !isStop {
 		prompt, isPrompt = agy.DecodePreInvocation(body)
-	}
-	var startup agy.Startup
-	if isStop || isPrompt {
-		// Native Agy requires an empty provider object when the callback
-		// has no context, including an unmatched session.
-		defer func() {
-			if report.context == "" {
-				report.context = "{}"
+		if !isPrompt {
+			tool, isTool = agy.DecodeToolActivity(body)
+			if !isTool {
+				var ok bool
+				startup, ok = agy.DecodeStartup(body)
+				if !ok || startup.Transition != agy.StartupStarted {
+					return hookReport{}
+				}
 			}
-		}()
-	} else {
-		var ok bool
-		startup, ok = agy.DecodeStartup(body)
-		if !ok || startup.Transition != agy.StartupStarted {
-			return hookReport{}
 		}
+	}
+	// Like native observe_activity_event, this shortcut only rules out
+	// completion when there is no sole matching Waiting provider session.
+	if isTool && tool.Form == nil && !storage.HasWaitingAgyToolSession(ctx, root, tool.Session) {
+		return hookReport{}
 	}
 	if isStop && activityOnly && agy.HasSetupStopObserver() {
 		return hookReport{}
@@ -73,7 +81,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	binding := target.Binding
-	if !isStop && !isPrompt && binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
+	if !isStop && !isPrompt && !isTool && binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 		return hookReport{}
 	}
 	proved := proveAgyStartup(ctx, runtime.Observer{Process: process.Runner{}}, os.Getpid(), *identity, binding, probe)
@@ -87,6 +95,10 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	if isPrompt {
 		return publishAgyPrompt(ctx, root, store, *target, probe, incarnation, prompt)
+	}
+	if isTool {
+		recordAgyToolActivity(ctx, store, *target, incarnation, tool)
+		return hookReport{}
 	}
 	var admitted bool
 	err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
@@ -127,6 +139,35 @@ func (app application) captureAgyStop(ctx context.Context, root home.Root, store
 		return
 	}
 	_, _ = app.publishPreparedProviderCapture(ctx, root, capture, *prepared)
+}
+
+func recordAgyToolActivity(ctx context.Context, store ports.Store, target ports.AgyHookTarget,
+	runtime core.ProcessIncarnation, event agy.ToolActivity,
+) {
+	kind := ports.AgyToolFinished
+	if event.Form != nil {
+		kind = ports.AgyApprovalPrompt
+	}
+	var waitingSince *uint64
+	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		var err error
+		waitingSince, err = tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+			Target: target, Runtime: runtime, Session: event.Session, Kind: kind,
+			Model: event.Model, ObservedAtMs: hookNowMs(),
+		})
+		return err
+	})
+	forms, canRecord := store.(ports.ProviderFormStore)
+	if err != nil || waitingSince == nil || event.Form == nil || !canRecord || !commitWindowOpen(ctx, time.Now()) {
+		return
+	}
+	// This observation is best-effort after activity committed. Antigravity
+	// has no captured client key plan, so ProviderVersion remains nil.
+	binding := target.Binding
+	_, _ = forms.RecordProviderForm(ctx, ports.ProviderFormObservation{
+		BindingID: binding.ID, IdentityID: binding.IdentityID, Session: event.Session,
+		Form: *event.Form, ToolUseID: event.ToolUseID, WaitingSinceMs: *waitingSince, OpenedAtMs: hookNowMs(),
+	})
 }
 
 func readAgyHookTarget(ctx context.Context, store ports.Store, endpoint core.EndpointKey) (*ports.AgyHookTarget, *core.Identity, error) {

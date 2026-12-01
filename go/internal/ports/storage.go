@@ -72,6 +72,7 @@ type BindingRepo interface {
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
 	ObserveAgyStartup(AgyStartupObservation) (bool, error)
 	ObserveAgyPreInvocation(AgyPreInvocationObservation) (bool, error)
+	ObserveAgyToolActivity(AgyToolActivityObservation) (*uint64, error)
 	ReadPiHookTarget(core.EndpointKey) (*PiHookTarget, error)
 	ObservePiHook(PiHookObservation) (bool, error)
 	ObservePiActivity(PiActivityObservation) (bool, error)
@@ -139,6 +140,24 @@ type AgyPreInvocationObservation struct {
 	Model        *string
 	Prompt       *string
 	KeepOwner    *core.IdentityID
+	ObservedAtMs uint64
+}
+
+type AgyToolActivityKind string
+
+const (
+	AgyApprovalPrompt AgyToolActivityKind = "approvalPrompt"
+	AgyToolFinished   AgyToolActivityKind = "toolFinished"
+)
+
+// AgyToolActivityObservation carries exact independent tool activity evidence.
+// Only a current approval prompt can return a waiting-period timestamp.
+type AgyToolActivityObservation struct {
+	Target       AgyHookTarget
+	Runtime      core.ProcessIncarnation
+	Session      string
+	Kind         AgyToolActivityKind
+	Model        *string
 	ObservedAtMs uint64
 }
 
