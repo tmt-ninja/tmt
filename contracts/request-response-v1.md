@@ -728,7 +728,7 @@ attention, appears in the recipient's inbox and Digest, and keeps its receipt, r
 states. Only what is typed and how its reply is recorded differ:
 
 - The typed text is the message followed by `<tmt-request from="<sender>">Answer in this turn:
-  your final message is recorded as the reply. Do not run tmt reply.</tmt-request>`. It carries
+your final message is recorded as the reply. Do not run tmt reply.</tmt-request>`. It carries
   no reply command or receipt.
 - Before the text is typed, Core starts the request's capture with that exact text. It binds
   only a turn whose reported prompt is that text, compared with the same `!` conversion and
