@@ -1656,25 +1656,33 @@ for (const width of [1440, 390])
       });
     expect(await paint(pinButton)).toEqual({ filled: false, solid: false });
     await pinButton.click();
-    const unpin = float.getByRole('button', { name: 'Unpin outline', exact: true });
-    await expect(unpin).toHaveAttribute('aria-pressed', 'true');
+    // Pinning on a wide viewport with room turns the outline into a plain 240px inline column (#7108).
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
     await expect(outline).toHaveAttribute('data-pinned', '');
-    await page.mouse.move(700, 450);
-    await expect(float).toBeVisible();
+    await expect(outline.locator('.page-outline-float')).toHaveCount(0);
+    const unpin = outline.getByRole('button', { name: 'Unpin outline', exact: true });
+    await expect(unpin).toHaveAttribute('aria-pressed', 'true');
     expect(await paint(unpin)).toEqual({ filled: true, solid: true });
-    await float.getByRole('button', { name: /^Overview/ }).click();
+    await expect(outline).toHaveCSS('box-shadow', 'none');
+    await expect(outline).toHaveCSS('border-top-width', '0px');
+    await page.mouse.move(700, 450);
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+    await outline.getByRole('button', { name: /^Overview/ }).click();
     await expect(
       page.locator('.structured-page-stage').getByRole('heading', { name: 'Overview' }),
     ).toBeInViewport();
-    await expect(bars.nth(0)).toHaveAttribute('data-current', '');
-    await expect(float).toBeVisible();
-    await expect(strip).toHaveAttribute('aria-expanded', 'true');
-    // The pin is remembered for the next page.
+    await expect(outline.locator('.page-outline-list button').nth(0)).toHaveAttribute(
+      'aria-current',
+      'location',
+    );
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+    // The pin is remembered for the next page and renders inline again when room fits.
     await page.reload();
     await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
-    await expect(outline.locator('.page-outline-float')).toBeVisible();
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
     await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
     await expect(outline).not.toHaveAttribute('data-pinned');
+    await expect(outline).not.toHaveAttribute('data-inline-pinned');
     await page.mouse.move(700, 450);
     await expect(float).toBeHidden();
     // Leaving closes the list, and keyboard focus opens it again. Escape returns to the strip.
@@ -1695,6 +1703,150 @@ for (const width of [1440, 390])
     await expect(page.locator('.page-outline-strip-total')).toHaveCount(0);
     await expect(page.locator('.page-outline-bar')).toHaveCount(14);
   });
+
+for (const width of [1440, 1280] as const)
+  test(`pinned outline becomes an inline column at ${width} and falls back to strip when room shrinks (#7108)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 860 });
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await page.goto('/test/ask-page-browser.html');
+    await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
+    const outline = page.getByRole('navigation', { name: 'Page outline' });
+    const strip = outline.locator('.page-outline-strip');
+    await expect(strip).toBeVisible();
+    // Strip first tick and popover top align with the title row within 4px; no total-count element.
+    const titleRowTop = (await page.locator('.page-mobile-title .page-title-row').boundingBox())!.y;
+    const firstTickTop = (await strip.locator('.page-outline-bar').first().boundingBox())!.y;
+    expect(Math.abs(firstTickTop - titleRowTop)).toBeLessThanOrEqual(4);
+    await strip.hover();
+    const float = outline.locator('.page-outline-float');
+    await expect(float).toBeVisible();
+    expect(Math.abs((await float.boundingBox())!.y - titleRowTop)).toBeLessThanOrEqual(4);
+    await expect(outline.locator('.page-outline-strip-total')).toHaveCount(0);
+    await expect(outline.locator('.page-outline-progress')).toHaveCount(0);
+    await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
+
+    // Pin -> plain 240px inline column beside content, no card border or shadow, zero overlap.
+    await float.getByRole('button', { name: 'Pin outline', exact: true }).click();
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+    await expect(outline.locator('.page-outline-float')).toHaveCount(0);
+    const columnBox = (await outline.boundingBox())!;
+    const stageBox = (await page.locator('.structured-page-stage').boundingBox())!;
+    expect(Math.round(columnBox.width)).toBe(240);
+    expect(stageBox.x + stageBox.width).toBeLessThanOrEqual(columnBox.x + 1);
+    await expect(outline).toHaveCSS('box-shadow', 'none');
+    await expect(outline).toHaveCSS('border-top-width', '0px');
+    if (process.env.COLAB_CAPTURE_DIR) {
+      await page.screenshot({
+        path: `${process.env.COLAB_CAPTURE_DIR}/7108-pinned-${width}-light.png`,
+      });
+    }
+
+    // Opening Chat at 1440 or 1280 drops the pinned outline to the strip without losing the pin;
+    // closing Chat restores the inline column.
+    const chatButton = page.locator('.tmt-side-rail').getByRole('button', { name: /^Chat/ });
+    await chatButton.click();
+    await expect(outline).toHaveAttribute('data-strip', '');
+    await expect(outline).not.toHaveAttribute('data-inline-pinned');
+    expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBe('pinned');
+    await chatButton.click();
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+
+    // Narrowing to 1024 drops to strip; widening back restores inline.
+    await page.setViewportSize({ width: 1024, height: 860 });
+    await expect(outline).toHaveAttribute('data-strip', '');
+    await expect(outline).not.toHaveAttribute('data-inline-pinned');
+    await page.setViewportSize({ width, height: 860 });
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+
+    // Phone offers no pin and no inline column, preserving desktop pin preference.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(outline).not.toHaveAttribute('data-inline-pinned');
+    await expect(outline.getByRole('button', { name: /Pin outline|Unpin outline/ })).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBe('pinned');
+    await page.setViewportSize({ width, height: 860 });
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+
+    // Unpin returns to strip and clears preference.
+    await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
+    await expect(outline).toHaveAttribute('data-strip', '');
+    expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBeNull();
+  });
+
+test('a 40+ section page self-scrolls the strip, popover, and pinned column to keep current in view (#7108)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.goto('/test/ask-page-browser.html');
+  await run(page, 'mount', { structuredOutline: true, outlineSections: 44, outlineTodos: true });
+  const outline = page.getByRole('navigation', { name: 'Page outline' });
+  const strip = outline.locator('.page-outline-strip');
+  const ticks = outline.locator('.page-outline-strip-ticks');
+  await expect(strip).toBeVisible();
+  await expect(outline.locator('.page-outline-bar')).toHaveCount(44);
+  await expect(ticks).toHaveAttribute('data-more-bottom', 'true');
+
+  // Scroll to the last section; the active tick stays inside both the strip and viewport.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const lastTick = outline.locator('.page-outline-bar').last();
+  await expect(lastTick).toHaveAttribute('data-current', '');
+  await expect(ticks).toHaveAttribute('data-more-top', 'true');
+  const tickInView = await lastTick.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const container = node.closest('.page-outline-strip-ticks')!.getBoundingClientRect();
+    return (
+      box.top >= container.top - 1 &&
+      box.bottom <= container.bottom + 1 &&
+      box.top >= 0 &&
+      box.bottom <= innerHeight
+    );
+  });
+  expect(tickInView).toBe(true);
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7108-long-strip-1440-light.png`,
+    });
+  }
+
+  // Hovering the strip opens the popover scrolled to the current (last) section.
+  await strip.hover();
+  const float = outline.locator('.page-outline-float');
+  await expect(float).toBeVisible();
+  const floatCurrent = float.locator('.page-outline-list button[aria-current]');
+  await expect(floatCurrent).toBeVisible();
+  const floatRowInView = await floatCurrent.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const listBox = node.closest('.page-outline-list')!.getBoundingClientRect();
+    return box.top >= listBox.top - 1 && box.bottom <= listBox.bottom + 1;
+  });
+  expect(floatRowInView).toBe(true);
+
+  // Pinning keeps the current (last) row in view inside the inline column with top fade.
+  await float.getByRole('button', { name: 'Pin outline', exact: true }).click();
+  await expect(outline).toHaveAttribute('data-inline-pinned', '');
+  const pinnedList = outline.locator('.page-outline-list');
+  await expect(pinnedList).toHaveAttribute('data-more-top', 'true');
+  const pinnedCurrent = pinnedList.locator('button[aria-current]');
+  const pinnedRowInView = await pinnedCurrent.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const listBox = node.closest('.page-outline-list')!.getBoundingClientRect();
+    return (
+      box.top >= listBox.top - 1 &&
+      box.bottom <= listBox.bottom + 1 &&
+      box.top >= 0 &&
+      box.bottom <= innerHeight
+    );
+  });
+  expect(pinnedRowInView).toBe(true);
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7108-long-pinned-1440-light.png`,
+    });
+  }
+  await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
+});
 
 test('a collapsed HTML page uses the outline strip when the right gutter fits', async ({
   page,
