@@ -59,8 +59,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	independentStart := launch == nil && !isPrompt && !isStop && !isTool
-	allowPTY := launch != nil || independentStart || isPrompt || isStop && !stop.Interrupted
-	claim, probe, failure := app.observeAgyCaller(ctx, root, allowPTY)
+	claim, probe, failure := app.observeAgyCaller(ctx, root)
 	if failure != nil {
 		return hookReport{}
 	}
@@ -129,8 +128,27 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		if independentStart {
 			session.StartRefusal = nil
 		}
-		if session != (core.BindingSessionState{RuntimeState: "unknown"}) {
-			return hookReport{}
+		empty := session == (core.BindingSessionState{RuntimeState: "unknown"})
+		switch {
+		case independentStart:
+			if !empty {
+				return hookReport{}
+			}
+		case empty:
+			if isTool || isStop && stop.Interrupted {
+				return hookReport{}
+			}
+		default:
+			eventSession := prompt.Session
+			if isTool {
+				eventSession = tool.Session
+			} else if isStop {
+				eventSession = stop.Session
+			}
+			if session.RuntimeState != "running" || session.LaunchOwner != nil || session.PlainProgram != nil ||
+				session.Runtime == nil || session.ProviderSessionID == nil || *session.ProviderSessionID != eventSession {
+				return hookReport{}
+			}
 		}
 	}
 	proved, err := observer.MainInPane(ctx, callerPID, int(binding.PanePID), "agy")
@@ -146,7 +164,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	if original.Valid() && proved != original {
 		return hookReport{}
 	}
-	allowPaneProcess := independentStart || launch == nil && (isPrompt || isStop)
+	allowPaneProcess := independentStart || launch == nil && (isPrompt || isStop || independentPTY && isTool)
 	if uint64(proved.PID) == binding.PanePID &&
 		(!allowPaneProcess || proved.Start != *binding.PaneIncarnation) {
 		return hookReport{}
@@ -161,6 +179,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		}
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(proved.PID), StartIdentity: proved.Start}
+	if recorded := binding.Session.Runtime; independentPTY && recorded != nil && *recorded != incarnation {
+		return hookReport{}
+	}
 	var owner *core.ProcessIncarnation
 	if launch != nil {
 		if launch.IdentityID != binding.IdentityID || launch.BindingID != binding.ID ||
@@ -220,7 +241,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 				return hookReport{}
 			}
 		}
-		if owner == nil && prompt.Invocation == 1 {
+		if owner == nil && prompt.Invocation == 1 && !independentPTY {
 			attempt, evidence, reason := classifyAgyStart(ctx, store, observer, *target, incarnation, prompt.Session, true)
 			if reason.Valid() {
 				return refuse(prompt.Session, reason)
@@ -268,7 +289,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 
 // observeAgyCaller mirrors native observed_hook_pane for a supported PTY
 // callback. Refused PTY locators and mixed claims cannot select tmux here.
-func (app application) observeAgyCaller(ctx context.Context, root home.Root, allowPTY bool) (callerClaim, core.EndpointProbe, *output.Failure) {
+func (app application) observeAgyCaller(ctx context.Context, root home.Root) (callerClaim, core.EndpointProbe, *output.Failure) {
 	if app.caller.lookup == nil {
 		return callerClaim{}, core.EndpointProbe{}, identityRequired()
 	}
@@ -283,7 +304,7 @@ func (app application) observeAgyCaller(ctx context.Context, root home.Root, all
 	}
 	tmuxSocket, _ := app.caller.lookup("TMUX")
 	tmuxPane, _ := app.caller.lookup("TMUX_PANE")
-	if !allowPTY || id == "" || socket == "" || tmuxSocket != "" || tmuxPane != "" ||
+	if id == "" || socket == "" || tmuxSocket != "" || tmuxPane != "" ||
 		host.ReadExternalApprovals(root).NamesExternalCaller(app.caller.lookup) {
 		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
 	}

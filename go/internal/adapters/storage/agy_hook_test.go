@@ -247,6 +247,65 @@ func TestAgyIndependentPTYStartupOnlyAdmitsEmptyBinding(t *testing.T) {
 	requireNoNoticeWrites(t, store, before)
 }
 
+func TestAgyPTYToolActivityFencesPaneAndOwner(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name       string
+		bindingSQL string
+		drift      bool
+		want       bool
+	}{
+		{name: "exact unowned pane", want: true},
+		{name: "owned pane", bindingSQL: "UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fixture-owner'"},
+		{name: "reused pane runtime", bindingSQL: "UPDATE bindings SET runtime_start_identity='wrong-start'"},
+		{name: "preference drift", drift: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, key, capture := agyActiveCaptureFixture(t)
+			key.Host = "pty"
+			editResumeFixture(t, store, `UPDATE bindings SET transport='pty',
+				runtime_pid=pane_pid,runtime_start_identity=pane_incarnation`)
+			if tc.bindingSQL != "" {
+				editResumeFixture(t, store, tc.bindingSQL)
+			}
+			editResumeFixture(t, store, `UPDATE identity_session_preferences SET driver_state=json_set(driver_state,
+				'$.activity.pid',(SELECT runtime_pid FROM bindings),
+				'$.activity.start',(SELECT runtime_start_identity FROM bindings))`)
+			var target *ports.AgyHookTarget
+			if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				target, err = tx.Bindings().ReadAgyHookTarget(key)
+				return err
+			}); err != nil || target == nil || target.Binding.Session.Runtime == nil {
+				t.Fatalf("PTY tool target = %+v: %v", target, err)
+			}
+			if tc.drift {
+				editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=1")
+			}
+			before := noticeChanges(t, store)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				period, err := tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
+					Target: *target, Runtime: *target.Binding.Session.Runtime, Owner: target.Binding.Session.LaunchOwner,
+					Session: capture.ProviderSession, Kind: ports.AgyApprovalPrompt, ObservedAtMs: capture.ObservedAtMs,
+				})
+				if err != nil || (period != nil) != tc.want || period != nil && *period != capture.ObservedAtMs {
+					t.Fatalf("PTY tool waiting period = %v: %v, want accepted %t", period, err, tc.want)
+				}
+				return err
+			})
+			if !tc.want {
+				requireNoNoticeWrites(t, store, before)
+				return
+			}
+			var phase string
+			if err := store.db.QueryRowContext(t.Context(), `SELECT json_extract(driver_state,'$.activity.state')
+				FROM identity_session_preferences`).Scan(&phase); err != nil || phase != "waiting" {
+				t.Fatalf("unowned pane tool activity = %q: %v", phase, err)
+			}
+		})
+	}
+}
+
 func TestAgyPTYStopCaptureRequiresExactScope(t *testing.T) {
 	store, key, input := agyActiveCaptureFixture(t)
 	ctx := t.Context()
@@ -287,20 +346,6 @@ func TestAgyPTYStopCaptureRequiresExactScope(t *testing.T) {
 		event.Capture == nil || event.Capture.Admitted != core.HookCaptureCommitted {
 		t.Fatalf("exact unowned PTY Stop did not prepare capture: %+v, %v", event, err)
 	}
-	writeBindingTest(t, store, func(tx ports.StoreTx) error {
-		target, err := tx.Bindings().ReadAgyHookTarget(key)
-		if err != nil || target == nil {
-			t.Fatalf("unowned PTY tool target = %+v: %v", target, err)
-		}
-		period, err := tx.Bindings().ObserveAgyToolActivity(ports.AgyToolActivityObservation{
-			Target: *target, Runtime: input.Runtime, Session: input.ProviderSession,
-			Kind: ports.AgyApprovalPrompt, ObservedAtMs: input.ObservedAtMs,
-		})
-		if err != nil || period != nil {
-			t.Fatalf("unowned PTY service tool period = %v: %v", period, err)
-		}
-		return nil
-	})
 	requireNoNoticeWrites(t, store, before)
 	editResumeFixture(t, store, "UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='pty-owner'")
 	refresh()

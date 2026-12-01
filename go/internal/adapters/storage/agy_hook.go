@@ -469,8 +469,8 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 }
 
 func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservation) (*uint64, error) {
-	if event.Runtime.PID == event.Target.Binding.PanePID ||
-		event.Target.Binding.Server.Host == "pty" && event.Owner == nil ||
+	binding := event.Target.Binding
+	if event.Runtime.PID == binding.PanePID && (binding.Server.Host != "pty" || event.Owner != nil) ||
 		event.Kind != ports.AgyApprovalPrompt && event.Kind != ports.AgyToolFinished {
 		return nil, nil
 	}

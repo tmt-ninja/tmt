@@ -62,6 +62,10 @@ func TestIndependentAgyPTYInitialAdoptionMatchesNative(t *testing.T) {
 		"Stop child", "Stop pane", "Stop activity only", "Stop observer", "empty interrupt"}, true)
 }
 
+func TestIndependentAgyPTYRunningCallbacksMatchNative(t *testing.T) {
+	checkIndependentAgyPTY(t, []string{"running child", "running pane"}, true)
+}
+
 func checkIndependentAgyPTY(t *testing.T, scenarios []string, adopt bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -250,7 +254,8 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 			b.runtime_state,b.last_transition,b.runtime_pid,b.runtime_start_identity,b.launch_owner_pid,b.launch_owner_start_identity,
 			b.observed_provider_session_id,b.runtime_start_refusal,p.preferred_harness,p.channel,p.provider_session_id,
 			p.driver_state_version,p.driver_state,(SELECT count(*) FROM host_servers),(SELECT count(*) FROM launch_observations),
-			(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM identities))
+			(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM identities),
+			(SELECT count(*) FROM provider_forms),(SELECT count(*) FROM hook_capture_receipts))
 			FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`)
 	}
 	refused := func(stage string) {
@@ -450,7 +455,66 @@ func independentAgyPTYAdoptionEvidence(t *testing.T, ctx context.Context, db *sq
 	if rows != want {
 		t.Fatalf("independent PTY prompt rows = %s, want %s", rows, want)
 	}
+	if strings.HasPrefix(scenario, "running ") {
+		rows += "\n" + independentAgyPTYRunningEvidence(t, ctx, db, root, world, executable, binding, child,
+			native, wantContext, callback, refused, row, write)
+	}
 	return out + "\n" + rows
+}
+
+func independentAgyPTYRunningEvidence(t *testing.T, ctx context.Context, db *sql.DB,
+	root home.Root, world, executable string, binding core.Binding, child runtime.Incarnation, native bool, wantContext string,
+	callback func(string) (string, string), refused func(string), row func(string, ...any) string, write func(string, ...any),
+) string {
+	t.Helper()
+	if !native {
+		// An otherwise current session cannot treat a recorded launch owner
+		// as proof of a scope the callback did not actually present.
+		write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fixture-owner'")
+		refused("adopt-first")
+		refused("tool-pre")
+		refused("stop-final")
+		write("UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL")
+	}
+	write("UPDATE bindings SET runtime_start_identity='fixture-runtime-drift'")
+	refused("adopt-later")
+	if !native {
+		refused("adopt-first")
+	}
+	write("UPDATE bindings SET runtime_start_identity=?", child.Start)
+	write("UPDATE bindings SET pane_incarnation='fixture-pane-drift'")
+	refused("adopt-later")
+	write("UPDATE bindings SET pane_incarnation=?", *binding.PaneIncarnation)
+	write("UPDATE bindings SET observed_provider_session_id='another-session'")
+	refused("adopt-later")
+	write("UPDATE bindings SET observed_provider_session_id='agy-fixture-session'")
+	write("UPDATE identity_session_preferences SET remembered_harness='codex',runtime_mode='embedded'")
+	refused("adopt-later")
+	write("UPDATE identity_session_preferences SET remembered_harness='agy',runtime_mode='default'")
+	refused("tool-post")
+	refused("foreign")
+	out, _ := callback("adopt-repeat")
+	if out != wantContext || row("SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL") != "1" ||
+		row("SELECT count(*) FROM capture_batches") != "2" {
+		t.Fatalf("already-admitted prompt returned %q or failed to replace the current batch", out)
+	}
+	write("UPDATE request_attempts SET recipient_attention_acknowledged_revision=recipient_attention_revision")
+	run := func(stage string) string {
+		t.Helper()
+		out, _ := callback(stage)
+		return out
+	}
+	tools := agyToolEvidence(t, ctx, db, native, false, run, write)
+	if out := run("tool-post"); out != "{}" ||
+		row(`SELECT json_extract(driver_state,'$.activity.state') FROM identity_session_preferences`) != "working" {
+		t.Fatalf("closing unowned waiting state: %q", out)
+	}
+	refused("tool-post")
+	stops := agyStopEvidence(t, ctx, db, root, world, executable, native, false, run)
+	if row(`SELECT launch_owner_pid IS NULL AND launch_owner_start_identity IS NULL FROM bindings`) != "1" {
+		t.Fatal("ordinary unscoped callbacks inferred a launch owner")
+	}
+	return out + "\n" + tools + "\n" + stops
 }
 
 func checkManagedAgyPTYCallbacks(t *testing.T, scenarios []string) {
@@ -797,7 +861,7 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 				t.Fatalf("refused PTY Stop published receipts: %s -> %s", before, got)
 			}
 		}
-		return evidence + managedAgyStopEvidence(t, ctx, db, root, private, executable, native, callback)
+		return evidence + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
 	case strings.HasPrefix(scenario, "await stop "):
 		result := managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, native, callback, preset, write)
 		if scenario == "await stop observer owns capture" {
@@ -839,7 +903,7 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		t.Fatalf("later Waiting prompt returned %q or opened another turn: %s", out, rawState())
 	}
 	return first + "\n" + start + "\n" + promptless + "\n" + captures() + "\n" +
-		managedAgyToolEvidence(t, ctx, db, native, callback, write)
+		agyToolEvidence(t, ctx, db, native, true, callback, write)
 }
 
 func TestManagedAgyAwaitingContinuationMatchesNative(t *testing.T) {
@@ -1251,14 +1315,14 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 	}
 	if scenario == "tools" {
-		evidence += "\n" + managedAgyToolEvidence(t, ctx, db, native, callback, write)
+		evidence += "\n" + agyToolEvidence(t, ctx, db, native, true, callback, write)
 		running = snapshot()
 		if !strings.HasSuffix(running, `,[["agy","agy-fixture-session",1,1,null,1,null]]]`) {
 			t.Fatalf("managed tool callbacks changed the input batch: %s", running)
 		}
 	}
 	if scenario == "stop" {
-		evidence += "\n" + managedAgyStopEvidence(t, ctx, db, root, private, executable, native, callback)
+		evidence += "\n" + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
 		running = snapshot()
 	}
 	send("quit")
@@ -1470,7 +1534,7 @@ func managedAgyReplayEvidence(t *testing.T, ctx context.Context, db *sql.DB, sce
 	return result + "\n" + preset()
 }
 
-func managedAgyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native bool,
+func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native, scoped bool,
 	callback func(string) string, write func(string, ...any),
 ) string {
 	t.Helper()
@@ -1506,7 +1570,7 @@ func managedAgyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, nativ
 	if got := run("tool-foreign"); got != working {
 		t.Fatalf("foreign tool event changed managed state: %+v", got)
 	}
-	if !native {
+	if !native && scoped {
 		if got := run("managed-forged-tool"); got != working {
 			t.Fatalf("forged tool owner changed managed state: %+v", got)
 		}
@@ -1780,8 +1844,8 @@ func managedAgyAwaitingStopEvidence(t *testing.T, ctx context.Context, db *sql.D
 	return want
 }
 
-func managedAgyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
-	private, executable string, native bool, callback func(string) string,
+func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
+	private, executable string, native, scoped bool, callback func(string) string,
 ) string {
 	t.Helper()
 	config := installManagedAgyStopObserver(t, private, executable)
@@ -1821,9 +1885,12 @@ func managedAgyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root 
 	if got := run("stop-activity-owned"); got != working {
 		t.Fatalf("installed observer lost Stop authority: %+v", got)
 	}
-	var advisory int
+	var advisory, wantAdvisory int
+	if native && scoped {
+		wantAdvisory = 1
+	}
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM hook_capture_receipts WHERE batch_id IS NULL AND outcome='not_applicable'").Scan(&advisory); err != nil ||
-		native && advisory != 1 || !native && advisory != 0 {
+		advisory != wantAdvisory {
 		t.Fatalf("installed-observer learning receipts = %d: %v", advisory, err)
 	}
 	if err := os.Remove(config); err != nil {
@@ -1832,7 +1899,7 @@ func managedAgyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root 
 	if got := run("managed-stop-foreign"); got != working {
 		t.Fatalf("foreign Stop changed managed state: %+v", got)
 	}
-	if !native {
+	if !native && scoped {
 		if got := run("managed-forged-stop"); got != working {
 			t.Fatalf("forged Stop owner changed managed state: %+v", got)
 		}
