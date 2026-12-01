@@ -443,6 +443,10 @@ test('the collapsed desktop board uses one centered column for all block types a
     const previewFrame = stage.locator('.tmt-block-mockup-viewport iframe');
     const previewSurface = previewFrame.contentFrame().locator('#release-preview');
     const fullSize = stage.getByRole('button', { name: 'Open at full size', exact: true });
+    for (const id of Object.values(ids))
+      await expect(
+        stage.locator(`[data-block-id="${id}"] > .structured-comment-action button`),
+      ).toBeAttached();
 
     for (const width of [1440, 1280, 1512, 1920]) {
       await page.setViewportSize({ width, height: 1000 });
@@ -465,6 +469,9 @@ test('the collapsed desktop board uses one centered column for all block types a
               {
                 left: rect.left + parseFloat(style.paddingLeft),
                 right: rect.right - parseFloat(style.paddingRight),
+                commentLeft: edges(
+                  node.querySelector(':scope > .structured-comment-action button')!,
+                ).left,
               },
             ];
           }),
@@ -504,6 +511,7 @@ test('the collapsed desktop board uses one centered column for all block types a
       for (const [type, box] of Object.entries(blocks)) {
         near(box.left, content.left, `${type} left`);
         near(box.right, content.right, `${type} right`);
+        near(box.commentLeft, content.right + 4, `${type} comment lane start`);
       }
       near(titleRow.left, content.left, 'title row start');
       near(titleRow.right, track.right, 'title row end');
