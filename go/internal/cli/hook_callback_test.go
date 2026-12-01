@@ -17,7 +17,8 @@ import (
 const hookStart = "ps-v1:Sat Jan 1 00:00:00 2000"
 
 func TestHookCoordinatesRejectUnknownAndDuplicateFields(t *testing.T) {
-	coords := hookCoordinates{IdentityID: "identity", BindingID: "binding",
+	// Native HookLaunch requires canonical UUIDs (dispatch.rs canonical_id).
+	coords := hookCoordinates{IdentityID: "11111111-1111-4111-8111-111111111111", BindingID: "22222222-2222-4222-8222-222222222222",
 		Owner: core.ProcessIncarnation{PID: 42, StartIdentity: hookStart}, StartupInput: true}
 	raw, err := json.Marshal(coords)
 	if err != nil {

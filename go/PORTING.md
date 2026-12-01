@@ -382,6 +382,38 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     presence and the recorded runtime; the reply fixture draws Claude's idle
     prompt meanwhile.
     (5) CLI-01 host effects still open: `--new` (5c).
+
+GO2-23 resume launch fingerprint and GO2-25 launch observation: landed
+(go-2, 12-02). Every launch row, fresh or resume, stores native's single
+preferences fingerprint (tmt-adapters storage/launch_observations.rs:251,
+written by begin :100-131 and advance_preferences :133-146, matched by
+preferences_match :283-306) through launch_activity.go
+fingerprintPreferenceRows; Go's resume digests are gone and the admission
+fence stays in process. The Claude continuation follows native
+continue_awaiting_session (provider_hook_command.rs:2175-2246), and the
+hooks read native's HookLaunch (runtime/hook_protocol.rs) from
+flavor.EnvLaunchObservation (TMT_LAUNCH_OBSERVATION in nativecompat).
+TestLaunchRowsConfirmAcrossRuntimes confirms fresh and resume rows in all
+four launcher/hook pairs; TestCodexResumeHookForAnotherThreadMatchesNative
+(learned) and TestClaudeResumeStartupForAnotherSessionMatchesNative
+(refused when keyed) pair the foreign-session cases.
+
+GO2-23 follow-up (later): the Codex hook mode is host evidence and is
+learned, never compared with the launch plan (native drivers/codex.rs
+:1059-1083); the storage test pins that, and an end-to-end pair needs a
+shared Codex app-server fixture whose hook host evidence disagrees with the
+launch plan.
+
+GO2-24 (shared native behavior, not a Go gap): a Codex hook whose
+captured binding is overtaken by the launcher's admission is refused in
+both runtimes (native provider_hook_command.rs commit_session :2304 and
+continue_awaiting_session :2232-2246 compare the captured binding inside
+the transaction; Go codex_hook.go matchBinding). Parity kept; candidate
+upstream fix for later. The paired GO2-23 test steps the hook after the
+visible admission for that reason.
+
+orch_job_wake advisory wake has no native counterpart; decide whether to
+remove or keep (lead final gap review).
     (6) Found by `TestInboxLimitBoundsMatchNative` (which pins `inbox
     --limit 0` and `201`: both runtimes refuse with the same text, and Go's
     parser keeps unset and 0 apart): an option value that starts with `-`,

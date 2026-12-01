@@ -37,10 +37,27 @@ func run() error {
 	if launch == "" {
 		return errors.New("missing exact Digest launch argument")
 	}
+	// Opt in with TMT_FAKE_CLAUDE_HOOK_EXECUTABLE to run the hooks through
+	// another runtime: only the pinned native oracle or a binary beside this
+	// fake in the test's private directory, never one resolved from PATH.
+	if hook := os.Getenv("TMT_FAKE_CLAUDE_HOOK_EXECUTABLE"); hook != "" {
+		self, err := os.Executable()
+		if err != nil || !filepath.IsAbs(hook) || filepath.Base(hook) != flavor.Binary ||
+			hook != os.Getenv("TMT_GO_PARITY_NATIVE") && filepath.Dir(hook) != filepath.Dir(self) {
+			return errors.New("hook executable must be the native oracle or a private test binary")
+		}
+		binary = hook
+	}
 	// The launch argv, NUL-separated, so a test can read the resumed session
 	// and any initial handoff message.
 	if err := report(fixture, "argv", []byte(strings.Join(os.Args[1:], "\x00"))); err != nil {
 		return err
+	}
+	if other := os.Getenv("TMT_FAKE_CLAUDE_SESSION"); other != "" {
+		// The override is reported so a test can prove it reached the fake.
+		if err := report(fixture, "session", []byte(other)); err != nil {
+			return err
+		}
 	}
 	if err := report(fixture, "ready", nil); err != nil {
 		return err
@@ -173,6 +190,10 @@ func turn(binary, fixture, launch, step string) error {
 
 func invoke(binary string, args []string, body map[string]any) ([]byte, error) {
 	body["session_id"] = session
+	// Opt in with TMT_FAKE_CLAUDE_SESSION to report another session id.
+	if other := os.Getenv("TMT_FAKE_CLAUDE_SESSION"); other != "" {
+		body["session_id"] = other
+	}
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, err

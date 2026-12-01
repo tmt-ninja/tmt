@@ -11,6 +11,8 @@ const (
 	DatabaseName    = "tmt.db"
 	WorkspaceFile   = "tmt.json"
 	OptionNamespace = "@tmt."
+	// Native session_learning.rs ENVIRONMENT.
+	EnvLaunchObservation = "TMT_LAUNCH_OBSERVATION"
 )
 
 // DefaultRoot is native's global root below the user's home

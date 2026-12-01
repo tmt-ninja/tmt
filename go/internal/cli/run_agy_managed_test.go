@@ -598,7 +598,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 		return value
 	}
-	native := scope == "TMT_LAUNCH_OBSERVATION"
+	// The executed binary, never the env name: in the nativecompat build Go's
+	// hook launch env is native's TMT_LAUNCH_OBSERVATION too (GO2-25).
+	native := os.Getenv("TMT_GO_PARITY_NATIVE") != "" && executable == os.Getenv("TMT_GO_PARITY_NATIVE")
 	snapshot := func() string {
 		t.Helper()
 		var rows string

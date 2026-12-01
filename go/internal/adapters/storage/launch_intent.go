@@ -197,9 +197,9 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		transition, runtimeState, session = launchTransitionEnded, "ended", nil
 		status, step, reason = "settled", new("storage"), new("launch_ended")
 	} else if stored.status == "pending" {
-		if intent.Resume != nil && *stored.session != intent.Resume.ProviderSession {
-			return nil, resumeDrift()
-		}
+		// Native admission learns the staged session whatever it is
+		// (preferences_match only); a resumed hook may name another thread.
+		session = stored.session
 		if err := r.rememberLaunch(binding.IdentityID, intent.Driver, *stored); err != nil {
 			return nil, err
 		}
@@ -340,14 +340,8 @@ func (r bindingRows) selectLaunchChannel(binding core.Binding, intent ports.Laun
 	if err := r.selectRememberedDriver(id, intent.Driver, &channel); err != nil {
 		return "", err
 	}
-	if intent.Resume == nil {
-		return launchPreferencesFingerprint(r.records, binding.ID)
-	}
-	snapshot, err := r.readResumePreferences(core.Identity{ID: id})
-	if err != nil {
-		return "", err
-	}
-	return encodeResumeFence(snapshot.Fence), nil
+	// Native advance_preferences: one fingerprint, fresh or resume.
+	return launchPreferencesFingerprint(r.records, binding.ID)
 }
 
 func (r bindingRows) selectRememberedDriver(id core.IdentityID, driver core.DriverName, channel *bool) error {

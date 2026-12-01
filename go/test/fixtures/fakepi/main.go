@@ -95,15 +95,11 @@ func run() error {
 			if err := json.Unmarshal([]byte(scope), &change); err != nil {
 				return err
 			}
-			if scopeEnv == "TMT_GO_HOOK_LAUNCH" {
-				owner, ok := change["owner"].(map[string]any)
-				if !ok || owner["StartIdentity"] == nil {
-					return fmt.Errorf("expected exact Go owner coordinates")
-				}
-				owner["StartIdentity"] = "not-the-owner"
-			} else {
-				change["owner_start"] = "not-the-owner"
+			// Both builds write native's HookLaunch (GO2-25).
+			if change["owner_start"] == nil {
+				return fmt.Errorf("expected native HookLaunch owner coordinates")
 			}
+			change["owner_start"] = "not-the-owner"
 			forged, err := json.Marshal(change)
 			if err != nil {
 				return err
