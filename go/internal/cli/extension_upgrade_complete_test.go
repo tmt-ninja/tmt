@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -1017,6 +1018,173 @@ func TestFrozenProviderApplyPreservesLateGuide(t *testing.T) {
 		filepath.Join(root.Dir, "skill-assets")} {
 		if _, err := os.Lstat(missing); !os.IsNotExist(err) {
 			t.Fatalf("conflicted scope published %s (%v)", missing, err)
+		}
+	}
+}
+
+func TestCompleteExtensionWorkerAppliesInNativeOrder(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial refuses worker apply")
+	}
+	executable := buildExtensionPlanCore(t)
+	for _, canceled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("interrupted=%t", canceled), func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(world)
+			env := installProviderFixture(t, world)
+			if !flavor.NativeCompatible {
+				env[flavor.EnvHome] = filepath.Join(world, "go-state")
+			}
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			prefix := env["PREFIX"]
+			root := home.Root{Dir: env[flavor.EnvHome]}
+			launcher := writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", executable)
+			writeExtensionPlanRelease(t, prefix, "ops", "tmt-ops", "", []byte("#!/bin/sh\nexit 49\n"))
+			if err := os.WriteFile(filepath.Join(env["PATH"], "codex"), []byte("#!/bin/sh\nexit 99\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			const previous, selected = "1.2.3-alpha.4", "1.2.3-alpha.5"
+			plan := decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(
+				`{"products":[{"product":"digest","status":"unchanged","version":"1.2.3-alpha.4"}],"pending":[{"product":"ops","version":"1.2.3-alpha.4","selected":"1.2.3-alpha.5"}]}`,
+				strings.Replace(completePlanMissingDigest, `"action":"skills","version":"1.2.3-alpha.4","status":"pending","selected":false`,
+					`"action":"install","version":"1.2.3-alpha.5","channel":"alpha","status":"pending","selected":true`, 1), "")))
+			if plan == nil {
+				t.Fatal("invalid fixture")
+			}
+			plan.wire = nil
+			plan.providers = prepareCompleteExtensionProviders(root, prefix)
+			wire, err := encodeCompleteExtensionUpgradePlan(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdinPath := filepath.Join(world, "approved.json")
+			if err := os.WriteFile(stdinPath, wire, 0600); err != nil {
+				t.Fatal(err)
+			}
+			input, err := os.Open(stdinPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer input.Close()
+			var acquired []string
+			app := application{hookFlusherExecutable: launcher, stdin: input,
+				extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, target string,
+					_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+					acquired = append(acquired, product)
+					record, err := usage.ReadSetupRecord(root)
+					if err != nil || len(record.Hooks) != 1 || record.Hooks[0].Driver != "codex" {
+						t.Fatalf("provider apply did not precede product acquisition: %+v (%v)", record, err)
+					}
+					if exact != selected || channel != release.NativeAlpha {
+						t.Fatalf("wrong acquisition: %s %s %s", product, exact, channel)
+					}
+					if canceled {
+						return release.NativeReleaseEvidence{}, context.Canceled
+					}
+					if product == "digest" {
+						current := install.ReadExtensionInstallation(prefix, "ops", Version)
+						if current.Version == nil || *current.Version != selected {
+							t.Fatalf("missing product ran before installed activation: %+v", current)
+						}
+					}
+					name := "tmt-" + product + "-" + target + ".tar.gz"
+					manifest, archive := privateExtensionArchive(t, product, name, target, exact, "")
+					evidence := release.NativeReleaseEvidence{Version: exact, Channel: channel, Target: target, ReleaseID: 42, ArchiveName: name,
+						ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
+					return evidence, checks.Verify(evidence, manifest, archive)
+				}}
+			var stdout, stderr bytes.Buffer
+			status := app.run(t.Context(), []string{"__native-upgrade-extensions", "--complete", "--yes", "--json"}, &stdout, &stderr)
+			var result struct {
+				Products []struct {
+					Product, Status, Message string
+					Interrupted              bool
+				}
+				Providers   []struct{ Provider, Status string }
+				Interrupted bool
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || stderr.Len() != 0 || len(result.Products) != 2 ||
+				len(result.Providers) != 1 || result.Providers[0].Status != "changed" || result.Interrupted != canceled ||
+				result.Products[0].Product != "ops" || result.Products[1].Product != "digest" {
+				t.Fatalf("result %s (status %d, stderr %s, err %v)", &stdout, status, &stderr, err)
+			}
+			if canceled {
+				current := install.ReadExtensionInstallation(prefix, "ops", Version)
+				if status != 130 || !reflect.DeepEqual(acquired, []string{"ops"}) || current.Version == nil || *current.Version != previous ||
+					!result.Products[0].Interrupted || result.Products[1].Message != "Upgrade interrupted; no later item was changed." {
+					t.Fatalf("interruption: status=%d acquired=%v result=%s", status, acquired, &stdout)
+				}
+			} else if status != 0 || !reflect.DeepEqual(acquired, []string{"ops", "digest"}) ||
+				result.Products[0].Status != "changed" || result.Products[1].Status != "changed" {
+				t.Fatalf("apply: status=%d acquired=%v result=%s", status, acquired, &stdout)
+			}
+		})
+	}
+}
+
+func TestCompleteExtensionWorkerPlanReadFallback(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial refuses the worker before reading")
+	}
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := installProviderFixture(t, world)
+	if !flavor.NativeCompatible {
+		env[flavor.EnvHome] = filepath.Join(world, "go-state")
+	}
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	launcher := writeExtensionPlanRelease(t, env["PREFIX"], "cli", flavor.Binary, "", buildExtensionPlanCore(t))
+	empty := completePlanFixture(emptyExtensionPlan, "", "")
+	var lock sync.Mutex
+	discoveries := 0
+	app := application{hookFlusherExecutable: launcher, extensionLatest: func(_ context.Context, _ string, _ release.NativeChannel) (string, error) {
+		lock.Lock()
+		defer lock.Unlock()
+		discoveries++
+		return "1.2.3-alpha.5", nil
+	}}
+	for _, tc := range []struct {
+		input, mode, wantCode string
+		wantDiscoveries       int
+	}{
+		{"{bad", "--plan", "", 4},
+		{empty, "--plan", "", 0},
+		{"", "--yes", "EXTENSION_UPGRADE_FAILED", 0},
+	} {
+		path := world // Reading a directory models a stdin read failure.
+		if tc.input != "" {
+			path = filepath.Join(world, "plan-input.json")
+			if err := os.WriteFile(path, []byte(tc.input), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		input, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.stdin = input
+		discoveries = 0
+		var stdout, stderr bytes.Buffer
+		status := app.run(t.Context(), []string{"__native-upgrade-extensions", "--complete", tc.mode, "--json"}, &stdout, &stderr)
+		input.Close()
+		if discoveries != tc.wantDiscoveries {
+			t.Fatalf("%s made %d discovery calls, want %d", tc.mode, discoveries, tc.wantDiscoveries)
+		}
+		if tc.mode == "--plan" {
+			if status != 0 || stderr.String() != completeExtensionUpgradeCapability || decodeCompleteExtensionUpgradePlan(stdout.Bytes()) == nil {
+				t.Fatalf("plan = %s %s (status %d)", &stdout, &stderr, status)
+			}
+		} else if status != 1 || stderr.Len() != 0 || !strings.Contains(stdout.String(), tc.wantCode) {
+			t.Fatalf("apply = %s %s (status %d)", &stdout, &stderr, status)
 		}
 	}
 }

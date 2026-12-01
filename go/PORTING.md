@@ -2274,7 +2274,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   hooks use the setup file and record writers with a before-byte check.
   Private fake homes pin decline, drift, interruption, shared roots and
   native outcome rows. Provider commands, mods and per-launch choices are
-  outside this scope. Worker emission and negotiation are pending.
+  outside this scope. The hidden `--complete` worker follows
+  `complete.rs::execute`: scoped plan v2 on stdout, its exact planning
+  capability on stderr, then provider, installed and missing apply order
+  with native refusal and interruption exits. Guarded private CLI
+  fixtures cover both v1 and v2, exact input bounds, and no effects in
+  trial. Public parent negotiation is pending. If a command link is
+  removed after preview, an exact retained receipt still maps stale
+  predecessor or pin drift to the native refusal. Recovery of a missing
+  link for a matching predecessor remains outside the shared updater.
   The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock

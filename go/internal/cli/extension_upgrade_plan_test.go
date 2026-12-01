@@ -350,6 +350,39 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 			}
 		}
 	})
+	t.Run("complete", func(t *testing.T) {
+		empty := completePlanFixture(emptyExtensionPlan, "", "")
+		declined := completePlanFixture(emptyExtensionPlan, "", strings.Replace(completePlanClaude, `"selected":true`, `"selected":false`, 1))
+		remaining := completePlanFixture(completePlanInstalled, completePlanMissingOps, "")
+		for _, tc := range []struct {
+			mode, input, stderr string
+			status              int
+		}{
+			{"--plan", empty, completeExtensionUpgradeCapability, 0},
+			{"--yes", empty, "", 0},
+			{"--yes", declined, "", 0},
+			{"--yes", remaining, "", 1},
+			{"--yes", empty + strings.Repeat(" ", extensionUpgradePlanLimit-len(empty)), "", 0},
+			{"--yes", empty + strings.Repeat(" ", extensionUpgradePlanLimit+1-len(empty)), "", 1},
+			{"--yes", emptyExtensionPlan, "", 1},
+		} {
+			native := run(nativeWorld, nativeCore, nativeEnv, tc.input, tc.mode, tc.status, "--complete")
+			goResult := run(goWorld, goCore, goEnv, tc.input, tc.mode, tc.status, "--complete")
+			normalize := func(body []byte, launcher string) string {
+				return strings.ReplaceAll(string(body), filepath.Dir(filepath.Dir(launcher)), "/fixture")
+			}
+			if string(native.Stderr) != tc.stderr || !bytes.Equal(native.Stderr, goResult.Stderr) ||
+				normalize(native.Stdout, nativeCore) != normalize(goResult.Stdout, goCore) {
+				t.Fatalf("complete %s: native %s %q, Go %s %q", tc.mode, native.Stdout, native.Stderr, goResult.Stdout, goResult.Stderr)
+			}
+			if tc.mode == "--plan" {
+				progress := run(goWorld, goCore, goEnv, tc.input, tc.mode, tc.status, "--complete", "--progress")
+				if !bytes.Equal(goResult.Stderr, progress.Stderr) || !bytes.Equal(goResult.Stdout, progress.Stdout) {
+					t.Fatal("progress changed the v2 planning handshake")
+				}
+			}
+		}
+	})
 }
 
 const emptyExtensionPlan = `{"products":[],"pending":[]}`

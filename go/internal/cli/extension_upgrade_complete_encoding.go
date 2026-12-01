@@ -109,18 +109,7 @@ func (plan *completeExtensionUpgradePlan) withoutConsent() completeExtensionCons
 			{"availableVersion", pending.Selected}, {"hint", "tmt upgrade --yes"},
 		})
 	}
-	products = slices.DeleteFunc(products, func(value any) bool {
-		var product any
-		switch row := value.(type) {
-		case extensionUpgradePlanRow:
-			product = row.Product
-		case orderedCompleteObject:
-			product = row.get("product")
-		}
-		return slices.ContainsFunc(missing, func(offer orderedCompleteObject) bool {
-			return offer.get("product") == product
-		})
-	})
+	products = plan.excludeMissingProducts(products)
 	for _, row := range missing {
 		row.requireConsent()
 		products = append(products, row)
@@ -131,7 +120,30 @@ func (plan *completeExtensionUpgradePlan) withoutConsent() completeExtensionCons
 	return completeExtensionConsentResult{Products: products, Providers: providers}
 }
 
-func (plan *completeExtensionUpgradePlan) orderedRows() ([]any, []orderedCompleteObject, []orderedCompleteObject) {
+func (plan *completeExtensionUpgradePlan) excludeMissingProducts(products []any) []any {
+	return slices.DeleteFunc(products, func(row any) bool {
+		return slices.ContainsFunc(plan.missing, func(offer map[string]any) bool {
+			return completeProductField(row, "product") == offer["product"]
+		})
+	})
+}
+
+func completeProductField(value any, field string) any {
+	switch row := value.(type) {
+	case extensionUpgradePlanRow:
+		switch field {
+		case "product":
+			return row.Product
+		case "status":
+			return row.Status
+		}
+	case orderedCompleteObject:
+		return row.get(field)
+	}
+	return nil
+}
+
+func (plan *completeExtensionUpgradePlan) orderedInstalledRows() []any {
 	products := make([]any, 0, len(plan.installed.Products))
 	if plan.wire == nil {
 		for _, row := range plan.installed.Products {
@@ -142,11 +154,15 @@ func (plan *completeExtensionUpgradePlan) orderedRows() ([]any, []orderedComplet
 		products = installed.get("products").([]any)
 	}
 
+	return products
+}
+
+func (plan *completeExtensionUpgradePlan) orderedRows() ([]any, []orderedCompleteObject, []orderedCompleteObject) {
 	missing := orderedCompleteOffers(plan.missing, plan.wire["missing"], "product",
 		"product", "action", "version", "channel", "status", "selected", "message", "hint")
 	providers := orderedCompleteOffers(plan.providers, plan.wire["providers"], "provider",
 		"provider", "status", "selected", "skills", "hooks", "message", "hint")
-	return products, missing, providers
+	return plan.orderedInstalledRows(), missing, providers
 }
 
 func orderedCompleteOffers(rows []map[string]any, raw jsontext.Value, identity string, keys ...string) []orderedCompleteObject {

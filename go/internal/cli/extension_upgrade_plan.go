@@ -60,7 +60,14 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 	}
 	current, err := install.InspectNativeInstallation(app.hookFlusherExecutable)
 	if err != nil {
-		return fail("EXTENSION_INSTALLATION_INVALID", err.Error()+" Inspect with: tmt extension ls")
+		code := "EXTENSION_INSTALLATION_INVALID"
+		if inv.has("complete") {
+			code = "EXTENSION_UPGRADE_FAILED"
+		}
+		return fail(code, err.Error()+" Inspect with: tmt extension ls")
+	}
+	if inv.has("complete") {
+		return app.runCompleteExtensionUpgradeWorker(ctx, inv, current.Prefix(), stdout, stderr)
 	}
 	var progress io.Writer
 	if inv.has("progress") {
@@ -69,10 +76,7 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 			_, _ = io.WriteString(stderr, extensionProgressCapability)
 		}
 	}
-	var input []byte
-	if app.stdin != nil {
-		input, err = io.ReadAll(io.LimitReader(app.stdin, extensionUpgradePlanLimit+1))
-	}
+	input, err := app.readExtensionUpgradeWorkerInput()
 	encoder := json.NewEncoder(stdout)
 	encoder.SetEscapeHTML(false)
 	// Native planning can reuse bytes read before an input error. Apply
@@ -104,6 +108,13 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 		return publish(stdout, stderr, bindingFailure("EXTENSION_UPGRADE_FAILED", err.Error(), 1), false)
 	}
 	return 0
+}
+
+func (app application) readExtensionUpgradeWorkerInput() ([]byte, error) {
+	if app.stdin == nil {
+		return nil, nil
+	}
+	return io.ReadAll(io.LimitReader(app.stdin, extensionUpgradePlanLimit+1))
 }
 
 type extensionUpgradeInventoryEntry struct {
@@ -395,53 +406,61 @@ func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix str
 	status := 0
 	prefetched := app.prefetchExtensionUpgrades(ctx, prefix, pending)
 	for _, row := range pending {
-		sender := extensionProgressSender{output: progress, product: row.Product}
-		var observe func(release.NativeProgress)
-		if progress != nil {
-			observe = sender.observe
-		}
-		acquire := app.publishedExtensionAcquirer()
 		cached, buffered := prefetched[row.Product]
 		delete(prefetched, row.Product)
-		if buffered {
-			acquire = cached.archive.Acquire
-		}
-		var result install.PublishedExtensionUpgrade
-		err := cached.archive.Err
-		if err == nil {
-			result, err = install.UpgradeSelectedPublishedExtension(ctx, row.Product, prefix, row.Version, row.Selected,
-				Version, acquire, app.remoteUpgradeHooks(), observe, cached.predecessor)
-		}
-		applied := extensionUpgradeApplyRow{Product: row.Product, Status: "unchanged"}
-		var warning bool
+		applied, err := app.applyInstalledExtensionUpgrade(ctx, prefix, row, cached, buffered, progress)
 		if err != nil {
 			status = 1
-			applied.Status = "failed"
-			applied.Error = extensionUpgradeApplyError(row.Product, err, result.RestartHint)
-		} else {
-			applied.Version = result.Version
-			if result.Changed {
-				applied.Status = "changed"
-			}
-			details := localExtensionInstallReport{
-				product: row.Product, executable: result.Executable, version: result.Version, upgrade: true, changed: result.Changed,
-				publication: refreshExtensionSkills(prefix, row.Product, result.LocalExtensionInstallation), restartHint: result.RestartHint,
-			}
-			warning = details.publication.warning != nil
-			if result.Changed {
-				switch row.Product {
-				case "ops":
-					details.restartHint = fmt.Sprintf("If an Ops board is open, restart it to use ops %s.", result.Version)
-				case "colab":
-					details.restartHint = fmt.Sprintf("If Colab serve is running, restart it to use colab %s.", result.Version)
-				}
-			}
-			applied.Details = details.JSON()
 		}
-		sender.settle(err != nil, warning)
 		report.Products = append(report.Products, applied)
 	}
 	return report, status
+}
+
+func (app application) applyInstalledExtensionUpgrade(ctx context.Context, prefix string, row extensionUpgradePlanPending,
+	cached prefetchedExtensionUpgrade, buffered bool, progress io.Writer) (extensionUpgradeApplyRow, error) {
+	sender := extensionProgressSender{output: progress, product: row.Product}
+	var observe func(release.NativeProgress)
+	if progress != nil {
+		observe = sender.observe
+	}
+	acquire := app.publishedExtensionAcquirer()
+	if buffered {
+		acquire = cached.archive.Acquire
+	}
+	var result install.PublishedExtensionUpgrade
+	err := cached.archive.Err
+	if err == nil {
+		result, err = install.UpgradeSelectedPublishedExtension(ctx, row.Product, prefix, row.Version, row.Selected,
+			Version, acquire, app.remoteUpgradeHooks(), observe, cached.predecessor)
+	}
+	applied := extensionUpgradeApplyRow{Product: row.Product, Status: "unchanged"}
+	var warning bool
+	if err != nil {
+		applied.Status = "failed"
+		applied.Error = extensionUpgradeApplyError(row.Product, err, result.RestartHint)
+	} else {
+		applied.Version = result.Version
+		if result.Changed {
+			applied.Status = "changed"
+		}
+		details := localExtensionInstallReport{
+			product: row.Product, executable: result.Executable, version: result.Version, upgrade: true, changed: result.Changed,
+			publication: refreshExtensionSkills(prefix, row.Product, result.LocalExtensionInstallation), restartHint: result.RestartHint,
+		}
+		warning = details.publication.warning != nil
+		if result.Changed {
+			switch row.Product {
+			case "ops":
+				details.restartHint = fmt.Sprintf("If an Ops board is open, restart it to use ops %s.", result.Version)
+			case "colab":
+				details.restartHint = fmt.Sprintf("If Colab serve is running, restart it to use colab %s.", result.Version)
+			}
+		}
+		applied.Details = details.JSON()
+	}
+	sender.settle(err != nil, warning)
+	return applied, err
 }
 
 func extensionUpgradeApplyError(product string, err error, restartHint string) *extensionUpgradePlanError {

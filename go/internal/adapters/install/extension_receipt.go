@@ -129,6 +129,16 @@ func ReadExtensionInstallation(prefix, product, running string) ExtensionInstall
 // SelectedRelease returns the receipt-bound release of a verified inventory row.
 func (i ExtensionInstallation) SelectedRelease() LocalExtensionInstallation { return i.managed }
 
+// FrozenExtensionPredecessorChanged observes the retained receipt even when
+// the command link was removed. It grants no publication authority.
+func FrozenExtensionPredecessorChanged(prefix, product, previous string) bool {
+	if !officialExtension(product) {
+		return false
+	}
+	receipt, err := inspectExtensionReceipt(prefix, product)
+	return err == nil && (receipt.versionText != previous || receipt.pinned != nil)
+}
+
 // WithActiveSkills reads the exact release selected by the inventory entry.
 func (i ExtensionInstallation) WithActiveSkills(prefix, product string, use func([]OwnedSkill)) error {
 	return i.managed.WithActiveSkills(prefix, product, use)

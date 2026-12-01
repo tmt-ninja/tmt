@@ -15,10 +15,12 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 type completeExtensionUpgradePlan struct {
@@ -437,7 +439,7 @@ func (app application) applyCompleteProductOffers(ctx context.Context, root home
 			status = "changed"
 		}
 		row.set("status", status)
-		offers[i] = row.set("details", details)
+		offers[i] = row.set("details", orderedCompleteInstallDetails(details))
 	}
 	return offers, interrupted || ctx.Err() != nil, nil
 }
@@ -497,4 +499,152 @@ func (app application) applyCompleteProductOffer(ctx context.Context, root home.
 	details := localExtensionInstallReport{product: product, executable: selected.Executable, version: selected.Version,
 		changed: selected.Changed, publication: publication}
 	return details.installationDocument(), selected.Changed, publication.warning != nil, nil
+}
+
+const completeExtensionUpgradeCapability = "{\"upgradePlan\":2}\n"
+
+// runCompleteExtensionUpgradeWorker mirrors complete.rs::execute. The legacy
+// worker remains the entry point when the caller does not request --complete.
+func (app application) runCompleteExtensionUpgradeWorker(ctx context.Context, inv invocation, prefix string, stdout, stderr io.Writer) int {
+	fail := func(code, message string) int {
+		return publish(stdout, stderr, bindingFailure(code, message, 1), inv.json)
+	}
+	if inv.has("plan") {
+		if _, err := io.WriteString(stderr, completeExtensionUpgradeCapability); err != nil {
+			return fail("EXTENSION_UPGRADE_FAILED", err.Error()+" Inspect with: tmt extension ls")
+		}
+	}
+	input, readErr := app.readExtensionUpgradeWorkerInput()
+	approved := decodeCompleteExtensionUpgradePlan(input)
+	if inv.has("yes") {
+		if readErr != nil {
+			return fail("EXTENSION_UPGRADE_FAILED", readErr.Error()+" Inspect with: tmt extension ls")
+		}
+		if approved == nil {
+			return fail("EXTENSION_UPGRADE_PLAN_INVALID", "Invalid whole-upgrade plan; run tmt upgrade again.")
+		}
+	}
+
+	root, failure := adapterRoot()
+	if failure != nil {
+		return publish(stdout, stderr, failure, inv.json)
+	}
+	var status int
+	var wire []byte
+	var err error
+	if inv.has("plan") {
+		latest := app.extensionLatest
+		if approved == nil && latest == nil {
+			latest = release.NewNativeSource().LatestExtensionVersion
+		}
+		plan := prepareCompleteExtensionProducts(ctx, root, prefix, false, approved, latest)
+		plan.providers = prepareCompleteExtensionProviders(root, prefix)
+		wire, err = encodeCompleteExtensionUpgradePlan(plan)
+	} else {
+		userHome, homeErr := invoke.UserHomeDir()
+		if homeErr != nil {
+			return fail("HOME_UNKNOWN", homeErr.Error())
+		}
+		var progress io.Writer
+		if inv.has("progress") {
+			progress = stderr
+		}
+		ctx, stop := interrupt.NotifyTermination(ctx)
+		defer stop()
+		var result completeExtensionApplyResult
+		result, err = app.applyCompleteExtensionUpgradePlan(ctx, root, userHome, prefix, approved, progress)
+		if err == nil {
+			status = result.exitStatus()
+			wire, err = jsonv2.Marshal(result)
+		}
+	}
+	if err == nil {
+		_, err = stdout.Write(append(wire, '\n'))
+	}
+	if err != nil {
+		return fail("EXTENSION_UPGRADE_FAILED", err.Error()+" Inspect with: tmt extension ls")
+	}
+	return status
+}
+
+type completeExtensionApplyResult struct {
+	Products    []any                   `json:"products"`
+	Providers   []orderedCompleteObject `json:"providers"`
+	Interrupted bool                    `json:"interrupted"`
+}
+
+func (result completeExtensionApplyResult) exitStatus() int {
+	if result.Interrupted {
+		return 130
+	}
+	if slices.ContainsFunc(result.Products, func(row any) bool { return completeProductField(row, "status") == "failed" }) ||
+		slices.ContainsFunc(result.Providers, func(row orderedCompleteObject) bool { return row.get("status") == "failed" }) {
+		return 1
+	}
+	return 0
+}
+
+func (app application) applyCompleteExtensionUpgradePlan(ctx context.Context, root home.Root, userHome, prefix string,
+	plan *completeExtensionUpgradePlan, progress io.Writer) (completeExtensionApplyResult, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	products := plan.excludeMissingProducts(plan.orderedInstalledRows())
+	providers, interrupted, err := applyCompleteProviderOffers(ctx, root, prefix, plan)
+	if err != nil {
+		return completeExtensionApplyResult{}, err
+	}
+	if interrupted {
+		cancel()
+	}
+	prefetched := app.prefetchExtensionUpgrades(ctx, prefix, plan.installed.Pending)
+	for _, row := range plan.installed.Pending {
+		if ctx.Err() != nil {
+			products = append(products, skippedCompleteProduct(row.Product, "Upgrade interrupted; no later item was changed."))
+			continue
+		}
+		cached, buffered := prefetched[row.Product]
+		delete(prefetched, row.Product)
+		applied, err := app.applyInstalledExtensionUpgrade(ctx, prefix, row, cached, buffered, progress)
+		outcome := orderedCompleteObject{{"product", row.Product}, {"status", applied.Status}}
+		if err != nil {
+			interrupted = errors.Is(err, context.Canceled)
+			failure := applied.Error
+			var conflict *install.LocalExtensionSlotConflict
+			if errors.As(err, &conflict) && install.FrozenExtensionPredecessorChanged(prefix, row.Product, row.Version) {
+				failure = extensionUpgradeApplyError(row.Product, install.ErrExtensionUpgradePlanChanged, "")
+			}
+			if interrupted {
+				cancel()
+				if errors.Is(err, context.Canceled) {
+					failure.Message = "Extension update interrupted before activation. Inspect with: tmt extension ls"
+				}
+			}
+			outcome = append(outcome, orderedCompleteField{"error", failure}, orderedCompleteField{"interrupted", interrupted})
+		} else {
+			outcome = append(outcome, orderedCompleteField{"version", applied.Version},
+				orderedCompleteField{"details", orderedCompleteInstallDetails(applied.Details.(map[string]any))})
+		}
+		products = append(products, outcome)
+	}
+	missing, interrupted, err := app.applyCompleteProductOffers(ctx, root, userHome, prefix, plan, progress)
+	if err != nil {
+		return completeExtensionApplyResult{}, err
+	}
+	for _, row := range missing {
+		products = append(products, row)
+	}
+	return completeExtensionApplyResult{Products: products, Providers: providers, Interrupted: interrupted}, nil
+}
+
+func orderedCompleteInstallDetails(details map[string]any) orderedCompleteObject {
+	row := orderCompleteFields(details, "extension", "installed", "changed", "version", "skippedPinned", "executable",
+		"skills", "affects", "restartHint")
+	if skills, ok := details["skills"].(map[string]any); ok {
+		fields := orderCompleteFields(skills, "status", "available", "published", "removed", "warning", "hint")
+		if warning, ok := skills["warning"].(map[string]any); ok {
+			fields.set("warning", orderCompleteFields(warning, "code", "message"))
+		}
+		row.set("skills", fields)
+	}
+	return row
 }
