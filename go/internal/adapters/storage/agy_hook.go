@@ -83,9 +83,14 @@ func HasWaitingAgyToolSession(ctx context.Context, root home.Root, session strin
 func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool, error) {
 	target := event.Target
 	expected := &target.Binding
+	paneProcess := event.Runtime.PID == expected.PanePID
 	if expected.Server.Host != "tmux" ||
-		event.Runtime.PID == expected.PanePID || !safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
+		paneProcess && (!event.InitialAdoption || expected.PaneIncarnation == nil || *expected.PaneIncarnation != event.Runtime.StartIdentity) ||
+		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
 		!validStart(event.Session) || !safeTime(event.ObservedAtMs) || event.Model != nil && !validHookModel(*event.Model) {
+		return false, nil
+	}
+	if event.InitialAdoption && (event.Owner != nil || event.FirstPreInvocation || event.Model != nil) {
 		return false, nil
 	}
 	if event.Owner == nil && (event.FirstPreInvocation || expected.Session != (core.BindingSessionState{RuntimeState: "unknown"})) {
@@ -108,12 +113,12 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	}
 	var previous *decodedDriverState
 	if remembered := preferences.Selected; remembered != nil {
-		if remembered.Driver != agyDriver || remembered.Mode != "default" || remembered.ProviderSession != event.Session {
+		if event.InitialAdoption || remembered.Driver != agyDriver || remembered.Mode != "default" || remembered.ProviderSession != event.Session {
 			return false, nil
 		}
 		previous = readDriverState(remembered.State)
 	} else {
-		if preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver {
+		if !event.InitialAdoption && preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver {
 			return false, nil
 		}
 		var retained bool
@@ -131,6 +136,21 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		event.Runtime.PID, event.Runtime.StartIdentity, event.Session, expected.ID))
 	if err := requiredMutation(ok, err, "binding changed during Antigravity startup"); err != nil {
 		return false, err
+	}
+	if event.InitialAdoption {
+		// Native commit_initial_session remembers coordinates while keeping
+		// the preferred driver and nullable channel of the empty selection.
+		if err := r.closeBindingCapture(expected.ID, event.ObservedAtMs); err != nil {
+			return false, err
+		}
+		ok, err := affectedOne(r.exec(`INSERT INTO identity_session_preferences
+			(identity_id,remembered_harness,runtime_mode,provider_session_id)
+			VALUES (?,'agy','default',?)
+			ON CONFLICT(identity_id) DO UPDATE SET remembered_harness=excluded.remembered_harness,
+			runtime_mode=excluded.runtime_mode,provider_session_id=excluded.provider_session_id,
+			driver_state=NULL,driver_state_version=NULL,stale_at_ms=NULL,resume_pending_at_ms=NULL`,
+			expected.IdentityID, event.Session))
+		return ok, requiredMutation(ok, err, "Antigravity preferences changed during initial adoption")
 	}
 	err = r.rememberDriverSession(expected.IdentityID, agyDriver, "default", event.Session, state, version)
 	return err == nil, err
@@ -199,7 +219,8 @@ func (r bindingRows) readAgyActivity(target ports.AgyHookTarget, owner *core.Pro
 	if expected.Server.Host != "tmux" || session.RuntimeState != "running" || !sameOptionalIncarnation(session.LaunchOwner, owner) ||
 		session.PlainProgram != nil || session.Runtime == nil || *session.Runtime != runtime ||
 		session.ProviderSessionID == nil || *session.ProviderSessionID != providerSession ||
-		runtime.PID == expected.PanePID || !safeTime(runtime.PID) || !validStart(runtime.StartIdentity) ||
+		runtime.PID == expected.PanePID && (owner != nil || expected.PaneIncarnation == nil || *expected.PaneIncarnation != runtime.StartIdentity) ||
+		!safeTime(runtime.PID) || !validStart(runtime.StartIdentity) ||
 		!validStart(providerSession) || !safeTime(now) || model != nil && !validHookModel(*model) {
 		return nil, nil
 	}
@@ -289,7 +310,8 @@ func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObserva
 }
 
 func (r bindingRows) ObserveAgyToolActivity(event ports.AgyToolActivityObservation) (*uint64, error) {
-	if event.Kind != ports.AgyApprovalPrompt && event.Kind != ports.AgyToolFinished {
+	if event.Runtime.PID == event.Target.Binding.PanePID ||
+		event.Kind != ports.AgyApprovalPrompt && event.Kind != ports.AgyToolFinished {
 		return nil, nil
 	}
 	state, err := r.readAgyActivity(event.Target, event.Owner, event.Runtime, event.Session, event.Model, event.ObservedAtMs)

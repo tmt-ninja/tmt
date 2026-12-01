@@ -1781,7 +1781,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   capture path preserves Pi semantics. The private paired test covers
   first, promptless, later Waiting-to-Working, foreign session and later
   no-op callbacks. Binding/preferences drift and batch failure are pinned
-  in storage; first-session adoption and managed sampling remain open.
+  in storage. An unowned PreInvocation on an exact default binding with
+  no remembered or retained session now adopts the current Agy runtime as
+  Started while preserving the nullable preferred driver and channel. It
+  then rereads for the ordinary prompt writer. The paired child and exec-pane
+  fixture pins preference and observed-only model bytes, the pane-PID
+  SessionStart refusal, no activity on a later first-seen invocation, and
+  adoption surviving prompt rollback without emitting context. Independent
+  Stop adoption, remembered-session prompt fallback and sampling remain open.
   Ordinary Stop now queues bounded supplied text and model for an exact
   unowned running Agy tmux binding using the native selection fence.
   `TestPrivateAgyStartupMatchesNative` pairs the empty provider output,

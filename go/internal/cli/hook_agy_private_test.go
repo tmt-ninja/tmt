@@ -459,3 +459,251 @@ func TestAgyPromptContextKeepsNativeExtensionQuotesAndBounds(t *testing.T) {
 		t.Fatalf("bounded prompt context has %d bytes", len(contents))
 	}
 }
+
+func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
+	world := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	launcher, fake := filepath.Join(world, flavor.Binary), filepath.Join(world, "agy")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	for _, tc := range []agyAdoptionFixture{
+		{name: "child first"},
+		{name: "exec pane first", execPane: true, preferred: new("codex"), channel: new(false)},
+		{name: "promptless", preferred: new("codex"), channel: new(true)},
+		{name: "later"},
+		{name: "failed prompt", preferred: new("codex"), channel: new(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var goRows string
+			t.Run("Go", func(t *testing.T) {
+				goRows = tc.run(t, ctx, world, launcher, fake)
+			})
+			t.Run("Rust", func(t *testing.T) {
+				if !flavor.NativeCompatible || native == "" {
+					t.Skip("nativecompat and configured native oracle required")
+				}
+				if rustRows := tc.run(t, ctx, world, native, fake); rustRows != goRows {
+					t.Fatalf("unowned prompt state differs\nGo:   %s\nRust: %s", goRows, rustRows)
+				}
+			})
+		})
+	}
+}
+
+type agyAdoptionFixture struct {
+	name      string
+	execPane  bool
+	preferred *string
+	channel   *bool
+}
+
+func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, executable, fake string) string {
+	t.Helper()
+	private := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(private, "state"))
+	server := tmuxtest.Start(t)
+	host, err := newTmuxClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(private, "home"),
+		"XDG_CONFIG_HOME="+filepath.Join(private, "config"), flavor.EnvHome+"="+root.Dir,
+		"PATH="+world+":"+clitest.ToolPath)
+	status := filepath.Join(private, "status")
+	command := `/bin/stty -echo && agy; printf '%s\n' "$?" > ` + core.CommandWord(status) + "; IFS= read -r keep"
+	if f.execPane {
+		command = `/bin/stty -echo && exec agy`
+	}
+	script := "export " + core.CommandWord("TMT_EXECUTABLE="+executable) + " " +
+		core.CommandWord("TMT_GO_AGY_DIGEST_FIXTURE="+private) + " TMT_GO_AGY_RECORD_ARGV=1 " +
+		core.CommandWord("ANTIGRAVITY_APP_DATA_DIR="+filepath.Join(private, "agy-home")) + "; " + command
+	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "-c", private}, clitest.PaneEnvironment(t, env)...)
+	paneID := strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
+	pane := ports.PaneRef{Server: server.Socket, PaneID: paneID}
+	t.Cleanup(func() {
+		if t.Failed() && !f.execPane {
+			t.Logf("adoption pane: %s", strings.TrimSpace(server.Run("capture-pane", "-p", "-t", paneID)))
+		}
+	})
+	read := func(stage string) string {
+		t.Helper()
+		var out []byte
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			data, err := os.ReadFile(filepath.Join(private, stage))
+			if os.IsNotExist(err) {
+				if result, statusErr := os.ReadFile(status); statusErr == nil && len(result) != 0 {
+					t.Fatalf("fake Antigravity exited before %s: %q", stage, result)
+				}
+				return false, nil
+			}
+			out = data
+			return err == nil, err
+		})
+		return string(out)
+	}
+	send := func(stage string) {
+		t.Helper()
+		server.Run("send-keys", "-t", pane.PaneID, "-l", stage)
+		server.Run("send-keys", "-t", pane.PaneID, "Enter")
+	}
+	ready := read("provider-ready")
+	defer func() {
+		send("quit")
+		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		waitForPrivateFake(t, cleanup, func() (bool, error) {
+			if f.execPane {
+				panes := strings.Fields(server.Run("list-panes", "-a", "-F", "#{pane_id}"))
+				return !slices.Contains(panes, pane.PaneID), nil
+			}
+			data, err := os.ReadFile(status)
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			if err == nil && strings.TrimSpace(string(data)) != "0" {
+				t.Fatalf("private fake Antigravity exit = %q", data)
+			}
+			return err == nil, err
+		})
+	}()
+	var argv []string
+	if err := json.Unmarshal([]byte(read("argv")), &argv); err != nil || len(argv) != 1 {
+		t.Fatalf("fake provider argv = %q: %v", argv, err)
+	}
+	path, err := filepath.EvalSymlinks(argv[0])
+	want, wantErr := filepath.EvalSymlinks(fake)
+	if err != nil || wantErr != nil || path != want {
+		t.Fatalf("executed %q, expected private fake %q: %v / %v", path, want, err, wantErr)
+	}
+	if _, err := host.EnsureServerID(ctx, pane.Server); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := host.ProbeBinding(ctx, pane)
+	if err != nil || probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 || probe.Panes[0].Incarnation == nil {
+		t.Fatalf("private adoption pane = %+v: %v", probe, err)
+	}
+	process := probe.Panes[0]
+	if (fmt.Sprint(process.PID) == ready) != f.execPane {
+		t.Fatalf("fixture pane PID %d, provider %s, exec=%t", process.PID, ready, f.execPane)
+	}
+
+	const member core.IdentityID = "44444444-4444-4444-8444-444444444444"
+	identity := core.Identity{ID: member, Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
+	binding := core.Binding{ID: "77777777-7777-4777-8777-777777777777", IdentityID: member,
+		Server: probe.Server, PaneID: pane.PaneID, PanePID: process.PID, PaneIncarnation: process.Incarnation}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write(ctx, func(tx ports.StoreTx) error { return tx.Identities().Insert(identity, hookNowMs()) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	write := func(stmt string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, stmt, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("PRAGMA busy_timeout=1000")
+	write(`INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
+		pane_pid,pane_incarnation,bound_at,last_verified_at) VALUES (?,?,'tmux',?,?,?,?,?,?,?,'2100','2100')`,
+		binding.ID, member, pane.PaneID, binding.Server.ID, binding.Server.Socket, binding.Server.PID,
+		binding.Server.StartTime, binding.PanePID, *binding.PaneIncarnation)
+	if published, err := host.PublishBinding(ctx, binding, identity); err != nil || !published {
+		t.Fatalf("private named pane marker = %t: %v", published, err)
+	}
+	callback := func(stage string) string {
+		t.Helper()
+		send(stage)
+		return read(stage)
+	}
+	if f.execPane {
+		var runtimePID, session *string
+		if out := callback("adopt-session-start"); out != "{}" {
+			t.Fatalf("SessionStart admitted the pane process: %q", out)
+		}
+		if err := db.QueryRowContext(ctx, "SELECT runtime_pid,observed_provider_session_id FROM bindings").Scan(&runtimePID, &session); err != nil ||
+			runtimePID != nil || session != nil {
+			t.Fatalf("SessionStart wrote pane runtime %v, session %v: %v", runtimePID, session, err)
+		}
+		// Native can record a refusal diagnostic. Each adoption fixture starts
+		// from the default binding that adopt_initial_session requires.
+		write("UPDATE bindings SET runtime_start_refusal=NULL WHERE id=?", binding.ID)
+	}
+	if f.preferred != nil {
+		write("INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel) VALUES (?,?,?)", member, f.preferred, f.channel)
+	}
+
+	now := hookNowMs()
+	write(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
+		wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
+		message_text,message_bytes,message_expires_at_ms,wake_state,recipient_attention_revision)
+		VALUES ('33333333-3333-4333-8333-333333333333','req_22222222-2222-4222-8222-222222222222',
+		'inbox',?,0,'queued',0,0,?,?,?,?,?,?,'sent',1)`,
+		member, now, now+60_000, now+60_000, "hello agy", 9, now+60_000)
+	stage, hasTurn := "adopt-first", true
+	switch f.name {
+	case "promptless":
+		stage = "adopt-promptless"
+	case "later":
+		stage, hasTurn = "adopt-later", false
+	case "failed prompt":
+		hasTurn = false
+		write(`CREATE TRIGGER fail_adoption_prompt BEFORE INSERT ON capture_batches
+			BEGIN SELECT RAISE(ABORT,'fixture: prompt write failed'); END`)
+	}
+	response := callback(stage)
+	expected := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity '%s' --json\n"}]}`, flavor.Binary, member)
+	if f.name == "failed prompt" {
+		expected = "{}"
+	}
+	if response != expected {
+		t.Fatalf("adopted prompt output = %q, want %q", response, expected)
+	}
+	var rows string
+	if err := db.QueryRowContext(ctx, `SELECT json_array(
+		b.runtime_state,b.last_transition,b.observed_provider_session_id,CAST(b.runtime_pid AS TEXT)=?,
+		b.runtime_start_identity IS NOT NULL,b.launch_owner_pid,b.launch_owner_start_identity,
+		p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,
+		p.driver_state_version,json_remove(p.driver_state,'$.activity.pid','$.activity.start','$.activity.sinceMs',
+			'$.activity.lastActivityMs','$.observed.observedAtMs'),
+		COALESCE(json_extract(p.driver_state,'$.activity.pid')=b.runtime_pid AND
+			json_extract(p.driver_state,'$.activity.start')=b.runtime_start_identity,0),
+		(SELECT COUNT(*) FROM capture_batches),(SELECT COUNT(*) FROM capture_entries WHERE kind='input'))
+		FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, ready).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	pref, _ := json.Marshal(f.preferred)
+	channel := "null"
+	if f.channel != nil {
+		channel = "0"
+		if *f.channel {
+			channel = "1"
+		}
+	}
+	prefix := `["running","started","agy-fixture-session",1,1,null,null,` + string(pref) + "," + channel +
+		`,"agy","default","agy-fixture-session",`
+	suffix := "null,null,0,0,0]"
+	if hasTurn {
+		inputs := 1
+		if f.name == "promptless" {
+			inputs = 0
+		}
+		suffix = fmt.Sprintf(`5,{"activity":{"session":"agy-fixture-session","state":"working","turn":null},"observed":{"model":"gemini-2.5-pro-high"}},1,1,%d]`, inputs)
+	}
+	if rows != prefix+suffix {
+		t.Fatalf("adopted rows = %s, want %s", rows, prefix+suffix)
+	}
+	return response + "\n" + rows
+}

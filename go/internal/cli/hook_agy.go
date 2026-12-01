@@ -104,7 +104,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	if launch == nil && !isStop && !isPrompt && !isTool && binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 		return hookReport{}
 	}
-	proved := proveAgyStartup(ctx, observer, callerPID, *identity, binding, probe)
+	proved := proveAgyStartup(ctx, observer, callerPID, *identity, binding, probe, isPrompt && launch == nil)
 	if !proved.Valid() || original.Valid() && proved != original {
 		return hookReport{}
 	}
@@ -139,6 +139,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 				return hookReport{}
 			}
 			return startAgyPrompt(ctx, root, store, *target, probe, *owner, incarnation, prompt)
+		}
+		if owner == nil && binding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) {
+			return adoptAgyPrompt(ctx, root, store, *target, probe, incarnation, prompt)
 		}
 		return publishAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, prompt)
 	}
@@ -202,6 +205,27 @@ func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, targ
 		return hookReport{}
 	}
 	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
+}
+
+// Native adopt_initial_session learns coordinates before ordinary prompt
+// activity. Only the latter transaction can create a turn or publish context.
+func adoptAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
+	probe core.EndpointProbe, runtime core.ProcessIncarnation, event agy.PreInvocation,
+) hookReport {
+	if !commitAgyStartup(ctx, store, ports.AgyStartupObservation{
+		Target: target, Runtime: runtime, InitialAdoption: true,
+		Session: event.Session, ObservedAtMs: hookNowMs(),
+	}) {
+		return hookReport{}
+	}
+	binding := target.Binding
+	binding.Session = core.BindingSessionState{RuntimeState: "running", Runtime: &runtime,
+		ProviderSessionID: &event.Session, LastTransition: new(string(core.LaunchTransitionStarted))}
+	fresh, _, err := readAgyHookTarget(ctx, store, binding.EndpointKey())
+	if err != nil || fresh == nil || !reflect.DeepEqual(fresh.Binding, binding) {
+		return hookReport{}
+	}
+	return publishAgyPrompt(ctx, root, store, *fresh, probe, nil, runtime, event)
 }
 
 func (app application) captureAgyStop(ctx context.Context, root home.Root, store ports.Store,
@@ -307,7 +331,7 @@ func readAgyHookTarget(ctx context.Context, store ports.Store, endpoint core.End
 }
 
 func proveAgyStartup(ctx context.Context, observer runtime.Observer, caller int,
-	identity core.Identity, binding core.Binding, probe core.EndpointProbe,
+	identity core.Identity, binding core.Binding, probe core.EndpointProbe, allowPaneProcess bool,
 ) runtime.Incarnation {
 	state, pane := core.EvaluateBinding(identity, &binding, probe)
 	if state != core.BindingActive || pane == nil || pane.Incarnation == nil || binding.PaneIncarnation == nil ||
@@ -315,7 +339,7 @@ func proveAgyStartup(ctx context.Context, observer runtime.Observer, caller int,
 		return runtime.Incarnation{}
 	}
 	main, err := observer.MainInPane(ctx, caller, int(binding.PanePID), "agy")
-	if err != nil || !main.Valid() || uint64(main.PID) == binding.PanePID {
+	if err != nil || !main.Valid() || uint64(main.PID) == binding.PanePID && (!allowPaneProcess || main.Start != *binding.PaneIncarnation) {
 		return runtime.Incarnation{}
 	}
 	// Native Agy movable_process rechecks the already-selected process as

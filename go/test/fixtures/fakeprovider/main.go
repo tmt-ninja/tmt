@@ -107,7 +107,7 @@ func runAgyDigestFixture(dir, executable string) error {
 	if filepath.Base(os.Args[0]) != "agy" || !privateReplyExecutable(executable) || !filepath.IsAbs(dir) {
 		return errors.New("fake Antigravity requires a private fixture and explicit launcher")
 	}
-	if scope := os.Getenv("TMT_GO_AGY_MANAGED_SCOPE"); scope != "" {
+	if os.Getenv("TMT_GO_AGY_MANAGED_SCOPE") != "" || os.Getenv("TMT_GO_AGY_RECORD_ARGV") == "1" {
 		path, err := os.Executable()
 		if err != nil {
 			return err
@@ -151,6 +151,14 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
 		case "startup", "managed-forged":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart","modelName":"Gemini 2.5 Pro (High)"}`
+		case "adopt-session-start":
+			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
+		case "adopt-first", "adopt-repeat":
+			body = `{"conversationId":"` + session + `","invocationNum":1,"lastUserInput":"hello agy","modelName":"Gemini 2.5 Pro (High)"}`
+		case "adopt-promptless":
+			body = `{"conversationId":"` + session + `","invocationNum":1,"modelName":"Gemini 2.5 Pro (High)"}`
+		case "adopt-later":
+			body = `{"conversationId":"` + session + `","invocationNum":2,"modelName":"Gemini 2.5 Pro (High)","lastUserInput":"ignored"}`
 		case "managed-first", "managed-repeat", "managed-forged-prompt":
 			body = `{"conversationId":"` + session + `","invocationNum":1,"lastUserInput":"hello agy","modelName":"Gemini 2.5 Pro (High)"}`
 		case "managed-keep":
@@ -237,7 +245,7 @@ func runAgyDigestFixture(dir, executable string) error {
 		command.Stdin = strings.NewReader(body)
 		var output []byte
 		var err error
-		if strings.HasPrefix(kind, "bind-") || kind == "managed-forged" || os.Getenv("TMT_GO_AGY_MANAGED_SCOPE") != "" {
+		if strings.HasPrefix(kind, "bind-") || strings.HasPrefix(kind, "adopt-") || kind == "managed-forged" || os.Getenv("TMT_GO_AGY_MANAGED_SCOPE") != "" {
 			output, err = command.Output()
 		} else {
 			output, err = command.CombinedOutput()

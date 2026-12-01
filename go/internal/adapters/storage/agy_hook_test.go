@@ -417,3 +417,70 @@ func TestReadAgyRememberedStartSelectsOnlyOneCurrentSavedIdentity(t *testing.T) 
 	editResumeFixture(t, store, "UPDATE identity_session_preferences SET remembered_harness='codex',runtime_mode='embedded' WHERE identity_id=?", bindingOtherID)
 	check(session, "")
 }
+
+// Mirrors native initial_session_adoption_preserves_preferences_and_loses_to_concurrent_changes.
+func TestAgyInitialAdoptionRejectsOccupiedOrChangedSnapshots(t *testing.T) {
+	parallelStorageFixture(t)
+	const remembered = `INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+		SELECT identity_id,'codex','agy','default','same-session' FROM bindings`
+	const retained = `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
+		SELECT identity_id,'codex','embedded','earlier' FROM bindings`
+	const ended = `UPDATE bindings SET runtime_state='ended',last_transition='ended',runtime_pid=123,runtime_start_identity='earlier-runtime'`
+	for _, tc := range []struct {
+		name                  string
+		beforeRead, afterRead string
+		edit                  func(*ports.AgyStartupObservation)
+	}{
+		{name: "ended binding", beforeRead: ended},
+		{name: "observed binding", beforeRead: `UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=123,runtime_start_identity='earlier-runtime'`},
+		{name: "current remembered session", beforeRead: remembered},
+		{name: "retained session", beforeRead: retained},
+		{name: "concurrent binding change", afterRead: "UPDATE bindings SET pane_incarnation='replaced'"},
+		{name: "concurrent current selection", afterRead: `INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel)
+			SELECT identity_id,'codex',1 FROM bindings`},
+		{name: "concurrent retained selection", afterRead: retained},
+		{name: "owner", edit: func(p *ports.AgyStartupObservation) {
+			p.Owner = &core.ProcessIncarnation{PID: 121, StartIdentity: "owner"}
+		}},
+		{name: "owned first invocation mode", edit: func(p *ports.AgyStartupObservation) { p.FirstPreInvocation = true }},
+		{name: "startup model", edit: func(p *ports.AgyStartupObservation) { p.Model = new("gemini-model") }},
+		{name: "reused pane process", edit: func(p *ports.AgyStartupObservation) { p.Runtime.PID = p.Target.Binding.PanePID }},
+		{name: "pane process SessionStart", edit: func(p *ports.AgyStartupObservation) {
+			p.InitialAdoption = false
+			p.Runtime = core.ProcessIncarnation{PID: p.Target.Binding.PanePID, StartIdentity: *p.Target.Binding.PaneIncarnation}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, key := piHookFixture(t)
+			if tc.beforeRead != "" {
+				editResumeFixture(t, store, tc.beforeRead)
+			}
+			var target *ports.AgyHookTarget
+			if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				target, err = tx.Bindings().ReadAgyHookTarget(key)
+				return err
+			}); err != nil || target == nil {
+				t.Fatalf("adoption target = %+v: %v", target, err)
+			}
+			if tc.afterRead != "" {
+				editResumeFixture(t, store, tc.afterRead)
+			}
+			before, cursor := agyStartupRows(t, store), roomFixtureCursor(t, store)
+			input := ports.AgyStartupObservation{Target: *target, InitialAdoption: true,
+				Runtime: core.ProcessIncarnation{PID: 120, StartIdentity: "agy-runtime"},
+				Session: "same-session", ObservedAtMs: 10000}
+			if tc.edit != nil {
+				tc.edit(&input)
+			}
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				got, err := tx.Bindings().ObserveAgyStartup(input)
+				requireBindingChange(t, got, err, false)
+				return nil
+			})
+			if got := agyStartupRows(t, store); got != before || roomFixtureCursor(t, store) != cursor {
+				t.Fatalf("refused adoption changed durable rows: %s, prior %s", got, before)
+			}
+		})
+	}
+}
