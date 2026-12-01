@@ -1462,8 +1462,24 @@ test('a diagram report shows the recipient and waits for a trusted Send (#7025)'
         exact: true,
       });
       await expect(tell).toBeVisible({ timeout: 30_000 });
-      await expect(block.getByRole('alert')).toContainText('Line 3 cannot be read.');
-      if (authored) await block.screenshot({ path: capturePath('diagram-report-1440-light.png') });
+      const problem = block.getByRole('alert');
+      await expect(problem).toContainText('Line 2: the diagram ends before this is closed.');
+      await expect(problem.locator('.structured-diagram-message').first()).toContainText('^');
+      await expect(tell).toHaveAttribute('data-variant', 'secondary');
+      await expect(tell).toHaveAttribute('data-presentation', 'compact');
+      const leftDelta = await tell.evaluate((button) => {
+        const heading = button.closest('[role="alert"]')!.querySelector('strong')!;
+        return Math.abs(button.getBoundingClientRect().left - heading.getBoundingClientRect().left);
+      });
+      expect(leftDelta).toBeLessThanOrEqual(1);
+      if (authored && process.env.COLAB_CAPTURE_DIR) {
+        for (const theme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+          await page.reload();
+          await expect(problem).toContainText('Line 2: the diagram ends before this is closed.');
+          await block.screenshot({ path: capturePath(`diagram-report-1440-${theme}.png`) });
+        }
+      }
       const window = page.getByRole('dialog', { name: 'Annotate selection' });
       await tell.dispatchEvent('click');
       await expect(window).toHaveCount(0);

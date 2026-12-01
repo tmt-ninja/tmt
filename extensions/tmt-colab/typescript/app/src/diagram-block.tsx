@@ -118,6 +118,10 @@ export function DiagramBlock({
   const shown = view.key === key ? view : undefined;
   const drawn = shown?.drawn && 'svg' in shown.drawn ? shown.drawn.svg : undefined;
   const error = shown?.drawn && 'error' in shown.drawn ? shown.drawn.error : undefined;
+  // Mermaid can locate an unexpected EOF on the line after the authored source.
+  const lastLine = error?.line === undefined ? undefined : source.split('\n').length;
+  const endsEarly = error?.line !== undefined && lastLine !== undefined && error.line > lastLine;
+  const line = endsEarly ? lastLine : error?.line;
   const why = !admitted.ok
     ? admitted.reason === 'lines'
       ? strings.diagram.lines(admitted.limit)
@@ -155,7 +159,7 @@ export function DiagramBlock({
       ) : error || why ? (
         <>
           <div className="structured-diagram-problem" role={error ? 'alert' : 'status'}>
-            <strong>{error ? strings.diagram.unreadable(error.line) : why}</strong>
+            <strong>{error ? strings.diagram.unreadable(line, endsEarly) : why}</strong>
             {error && <pre className="structured-diagram-message">{error.excerpt}</pre>}
             {error?.detail && (
               // Mermaid's own list of what it expected: there for whoever wants it.
@@ -170,14 +174,15 @@ export function DiagramBlock({
             {tellLabel && onTell && !editing && (error || shown?.failed) && (
               <BrowserAction
                 type="button"
-                variant="text"
+                variant="secondary"
+                presentation="compact"
                 label={tellLabel}
                 onActivate={(event) => {
                   event.stopPropagation();
                   if (event.isTrusted && event.currentTarget instanceof HTMLElement)
                     onTell(
                       error
-                        ? strings.diagram.report(error.line, error.detail ?? error.excerpt)
+                        ? strings.diagram.report(line, error.detail ?? error.excerpt)
                         : strings.diagram.unavailable,
                       event.currentTarget,
                     );

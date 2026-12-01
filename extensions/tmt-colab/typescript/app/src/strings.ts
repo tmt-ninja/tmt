@@ -108,8 +108,12 @@ export const text = {
     lines: (limit: number) => `This diagram has over ${limit} lines, too many to draw.`,
     directive: 'The page draws every diagram in its own theme: remove the %%{…}%% directive.',
     unavailable: 'The diagram could not be drawn. Reload the page to try again.',
-    unreadable: (line?: number) =>
-      line === undefined ? 'The source cannot be read.' : `Line ${line} cannot be read.`,
+    unreadable: (line?: number, endsEarly = false) =>
+      line === undefined
+        ? 'The source cannot be read.'
+        : endsEarly
+          ? `Line ${line}: the diagram ends before this is closed.`
+          : `Line ${line} cannot be read.`,
     fix: 'The diagram is not drawn; fix the source and it draws.',
     tell: (name?: string) => (name ? `Tell ${name}` : 'Tell an agent'),
     chooseRecipient: 'Choose an agent to send this diagram report.',

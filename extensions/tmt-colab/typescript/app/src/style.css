@@ -2665,6 +2665,9 @@ p.question-history,
   border-inline-start: 3px solid var(--tmt-ui-color-blocked);
   background: var(--tmt-ui-surface-blocked-soft);
 }
+.structured-diagram-problem > .tmt-ui-action {
+  justify-self: start;
+}
 .structured-diagram-message {
   margin: 0;
   font: var(--tmt-ui-caption-size) / 1.45 var(--tmt-ui-font-mono);
