@@ -7,6 +7,7 @@
 //! attributes are `tmt_cli_style::foreign`'s, the program's own, painted at the terminal's depth by
 //! `foreign::style`; they are not TMT's design tokens.
 
+use std::num::NonZeroU16;
 use tmt_cli_style::foreign::{Attr, Shade};
 use vt100::Color as Paint;
 
@@ -118,11 +119,18 @@ pub struct Screen {
     parser: vt100::Parser,
 }
 
+fn dimensions(cols: u16, rows: u16) -> (NonZeroU16, NonZeroU16) {
+    let rows = NonZeroU16::new(rows).unwrap_or(NonZeroU16::MIN);
+    let cols = NonZeroU16::new(cols).unwrap_or(NonZeroU16::MIN);
+    (rows, cols)
+}
+
 impl Screen {
     /// An empty screen of `cols` by `rows`; each is at least one.
     pub fn new(cols: u16, rows: u16) -> Self {
+        let (rows, cols) = dimensions(cols, rows);
         Self {
-            parser: vt100::Parser::new(rows.max(1), cols.max(1), 0),
+            parser: vt100::Parser::new(rows, cols, 0),
         }
     }
 
@@ -141,13 +149,14 @@ impl Screen {
 
     /// The size in force changed: later output is laid out at this size.
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        self.parser.screen_mut().set_size(rows.max(1), cols.max(1));
+        let (rows, cols) = dimensions(cols, rows);
+        self.parser.screen_mut().set_size(rows, cols);
     }
 
     /// `(columns, rows)`.
     pub fn size(&self) -> (u16, u16) {
         let (rows, cols) = self.parser.screen().size();
-        (cols, rows)
+        (cols.get(), rows.get())
     }
 
     pub fn modes(&self) -> Modes {

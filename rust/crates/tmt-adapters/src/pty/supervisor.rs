@@ -26,6 +26,7 @@ use nix::{
     },
     unistd::{Pid, tcgetpgrp, ttyname},
 };
+use std::num::NonZeroU16;
 use std::{
     collections::VecDeque,
     ffi::OsString,
@@ -354,6 +355,7 @@ impl Supervisor {
             terminal: extra,
         } = launch;
         validate(&directory, &id)?;
+        let (rows, cols) = screen_dimensions(size)?;
         let Some((name, arguments)) = program.split_first() else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -446,7 +448,7 @@ impl Supervisor {
             active: None,
             input: VecDeque::new(),
             owner: nix::unistd::geteuid().as_raw(),
-            screen: vt100::Parser::new(size.rows, size.cols, 0),
+            screen: vt100::Parser::new(rows, cols, 0),
             marker: None,
             last_key: None,
             launch_ready: false,
@@ -1013,23 +1015,20 @@ impl Supervisor {
                 if self.active != Some(id)
                     && let Some(size) = self.clients[index].size
                 {
-                    self.active = Some(id);
-                    self.resize(size);
+                    self.resize(index, size);
                 }
                 self.input.extend(data);
             }
             ClientMessage::Resize(size) => {
                 self.clients[index].size = Some(size);
-                self.active = Some(id);
-                self.resize(size);
+                self.resize(index, size);
             }
             ClientMessage::TakeSole => {
                 for other in self.clients.iter_mut().filter(|c| c.id != id && c.live()) {
                     other.fate = Some(Fate::Evict(Eviction::TakenOver));
                 }
                 if let Some(size) = self.clients[index].size {
-                    self.active = Some(id);
-                    self.resize(size);
+                    self.resize(index, size);
                 }
             }
         }
@@ -1053,7 +1052,7 @@ impl Supervisor {
         if screen.alternate_screen() {
             state.extend_from_slice(b"\x1b[?1049h");
         }
-        state.extend_from_slice(&screen.state_formatted());
+        state.extend_from_slice(screen.state_formatted().as_bytes());
         let size = self.size;
         let client = &mut self.clients[index];
         client.queue(&ServerMessage::SnapshotStart);
@@ -1311,14 +1310,19 @@ impl Supervisor {
         self.clients[index].queue(&ServerMessage::Control(answer));
     }
 
-    fn resize(&mut self, size: Size) {
+    fn resize(&mut self, index: usize, size: Size) {
+        let Ok((rows, cols)) = screen_dimensions(size) else {
+            self.clients[index].fate = Some(Fate::Leave);
+            return;
+        };
+        self.active = Some(self.clients[index].id);
         if size == self.size {
             return;
         }
         // A terminal the program already closed cannot be resized; nothing to do.
         let _ = tmt_sys::set_window_size(self.master.as_fd(), size.cols, size.rows);
         self.size = size;
-        self.screen.screen_mut().set_size(size.rows, size.cols);
+        self.screen.screen_mut().set_size(rows, cols);
         self.broadcast(&ServerMessage::Resized(size));
     }
 
@@ -1401,6 +1405,14 @@ fn spawn(
         }
     }
     tmt_sys::spawn_on_terminal(command, slave)
+}
+
+fn screen_dimensions(size: Size) -> io::Result<(NonZeroU16, NonZeroU16)> {
+    let size = Size::new(size.cols, size.rows)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    NonZeroU16::new(size.rows)
+        .zip(NonZeroU16::new(size.cols))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a window dimension is zero"))
 }
 
 fn winsize(size: Size) -> Winsize {

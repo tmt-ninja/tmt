@@ -79,10 +79,39 @@ fn a_resize_lays_later_output_out_at_the_new_size() {
 }
 
 #[test]
+fn shrinking_and_growing_keeps_the_bottom_prompt_and_caret() {
+    let mut screen = Screen::from_snapshot(12, 5, b"one\r\ntwo\r\nthree\r\nfour\r\nask> ");
+    screen.resize(12, 3);
+    let frame = screen.frame();
+    assert_eq!((frame.cols, frame.rows), (12, 3));
+    assert_eq!(
+        (0..frame.rows)
+            .map(|row| frame.row_text(row))
+            .collect::<Vec<_>>(),
+        ["three", "four", "ask>"]
+    );
+    assert_eq!(frame.caret, Some((5, 2)));
+
+    screen.resize(12, 5);
+    let frame = screen.frame();
+    assert_eq!((frame.cols, frame.rows), (12, 5));
+    assert_eq!(
+        (0..frame.rows)
+            .map(|row| frame.row_text(row))
+            .collect::<Vec<_>>(),
+        ["", "", "three", "four", "ask>"]
+    );
+    assert_eq!(frame.caret, Some((5, 4)));
+}
+
+#[test]
 fn a_screen_never_has_a_zero_dimension() {
-    let screen = Screen::new(0, 0);
+    let mut screen = Screen::new(0, 0);
     assert_eq!(screen.size(), (1, 1));
     assert_eq!(screen.frame().cells.len(), 1);
+    screen.resize(10, 2);
+    screen.resize(0, 0);
+    assert_eq!(screen.size(), (1, 1));
 }
 
 #[test]
