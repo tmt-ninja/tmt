@@ -4,15 +4,19 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -193,6 +197,138 @@ func TestAgyStopCapturePreparationUsesExactProvedLaunch(t *testing.T) {
 			}
 			if err != nil || got != event || !reflect.DeepEqual(store.input, want) || store.commit != nil {
 				t.Fatalf("preparation = %+v, %v, input = %+v, want %+v", got, err, store.input, want)
+			}
+		})
+	}
+}
+
+type agyBeforeDigestStore struct {
+	hookCaptureFixture
+	prepareErr error
+	commitErr  error
+}
+
+func (f *agyBeforeDigestStore) PrepareHookCapture(ctx context.Context, input ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {
+	event, _ := f.hookCaptureFixture.PrepareHookCapture(ctx, input)
+	return event, f.prepareErr
+}
+
+func (f *agyBeforeDigestStore) CommitCapture(ctx context.Context, event core.HookCaptureEvent) (core.HookCaptureReceipt, error) {
+	receipt, _ := f.hookCaptureFixture.CommitCapture(ctx, event)
+	return receipt, f.commitErr
+}
+
+// Mirrors native capture_before_digest: no installed observer and no
+// applicable preparation are ordinary skips. Only failure to publish an
+// actual event prevents Digest.
+func TestAgyBeforeDigestCaptureRequiresSetupAndPreservesPreparedEvent(t *testing.T) {
+	const token = "ps-v1:Mon Jan 1 00:00:00 2024"
+	const session = "exact-session"
+	const ownedSetup = `{"tmt":{"Stop":[{"type":"command","command":"'/private/fixture/tmt' __hook agy","timeout":3}]}}`
+	const otherSetup = `{"tmt":{"Stop":[{"type":"command","command":"'/private/fixture/tmt' __hook agy","timeout":99}]}}`
+	for _, tc := range []struct {
+		name, setup                        string
+		queueMode                          string
+		admitted                           core.HookCaptureOutcome
+		prepareErr, commitErr              error
+		wantPrepare, wantDirect, wantQueue bool
+		wantErr                            hookDigestRefusal
+	}{
+		{name: "absent setup"},
+		{name: "unowned setup", setup: otherSetup},
+		{name: "no applicable preparation", setup: ownedSetup, wantPrepare: true},
+		{name: "preparation unavailable", setup: ownedSetup, wantPrepare: true, prepareErr: errors.New("private read error")},
+		{name: "queued committed event", setup: ownedSetup, queueMode: "present",
+			admitted: core.HookCaptureCommitted, wantPrepare: true, wantQueue: true},
+		{name: "queued non-capture outcome", setup: ownedSetup, queueMode: "present",
+			admitted: core.HookCaptureNotApplicable, wantPrepare: true, wantQueue: true},
+		{name: "missing queue uses the exact event directly", setup: ownedSetup,
+			admitted: core.HookCaptureCommitted, wantPrepare: true, wantDirect: true},
+		{name: "failed direct capture blocks Digest", setup: ownedSetup, commitErr: errors.New("private commit error"),
+			admitted: core.HookCaptureCommitted, wantPrepare: true, wantDirect: true, wantErr: "capture_failed"},
+		{name: "unknown append never falls back", setup: ownedSetup, queueMode: "unknown",
+			admitted: core.HookCaptureCommitted, wantPrepare: true, wantErr: "capture_failed"},
+		{name: "other publication refusal never falls back", setup: ownedSetup, queueMode: "invalid",
+			admitted: core.HookCaptureCommitted, wantPrepare: true, wantErr: "capture_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeHome := t.TempDir()
+			t.Setenv("HOME", fakeHome)
+			if tc.setup != "" {
+				path := filepath.Join(fakeHome, ".gemini", "config", "hooks.json")
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(tc.setup), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root := home.Root{Dir: filepath.Join(t.TempDir(), "state")}
+			if err := os.Mkdir(root.Dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			root.Database = filepath.Join(root.Dir, home.DatabaseName)
+			var queue *storage.HookQueue
+			switch tc.queueMode {
+			case "present", "unknown":
+				root, queue = hookFlushFixture(t)
+				if tc.queueMode == "unknown" {
+					db, err := sql.Open("sqlite", filepath.Join(root.Dir, "hook-writes.db"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer db.Close()
+					if _, err := db.ExecContext(t.Context(), `CREATE TRIGGER refuse_agy_capture BEFORE INSERT ON hook_writes
+						BEGIN SELECT RAISE(ABORT, 'private fixture refusal'); END`); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(root.Database, root.Database+".fixture-backup"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "invalid":
+				root.Database = filepath.Join(root.Dir, "wrong-database")
+			}
+			event := hookFlushTestEvent()
+			event.Capture.Provider, event.Capture.Session, event.Capture.Start, event.Capture.PID = "agy", session, token, 42
+			event.Capture.Admitted = tc.admitted
+			id, bindingID := event.Capture.Identity, event.Capture.Binding
+			owner := core.ProcessIncarnation{PID: 41, StartIdentity: token}
+			main := core.ProcessIncarnation{PID: 42, StartIdentity: token}
+			proof := &agyDigestLaunchEvidence{
+				launch: core.HookCaptureLaunch{IdentityID: id, BindingID: bindingID, OwnerPID: owner.PID, OwnerStart: token},
+				binding: core.Binding{ID: bindingID, IdentityID: id, Session: core.BindingSessionState{
+					RuntimeState: "running", Runtime: &main, LaunchOwner: &owner, ProviderSessionID: new(session),
+				}},
+				runtime: main,
+			}
+			fake := &agyBeforeDigestStore{prepareErr: tc.prepareErr, commitErr: tc.commitErr}
+			if tc.admitted != "" {
+				fake.event = &event
+			}
+			stop := agy.StopCapture{Session: session, Transcript: new("must-not-open.jsonl")}
+			err := (application{}).captureAgyBeforeDigest(t.Context(), root, fake, proof, stop, 77)
+			var wantErr error
+			if tc.wantErr != "" {
+				wantErr = tc.wantErr
+			}
+			if !errors.Is(err, wantErr) || (fake.input.Expected.ID != "") != tc.wantPrepare ||
+				(fake.commit != nil) != tc.wantDirect || fake.input.FollowUp != (core.HookCaptureFollowUp{}) {
+				t.Fatalf("capture = %v, preparation = %+v, direct = %+v", err, fake.input, fake.commit)
+			}
+			if tc.wantDirect && !reflect.DeepEqual(*fake.commit, event) {
+				t.Fatal("fallback changed the prepared event")
+			}
+			if tc.queueMode == "unknown" {
+				if entry, err := queue.Next(t.Context()); err != nil || entry != nil {
+					t.Fatalf("unknown append left event %+v, %v", entry, err)
+				}
+			}
+			if tc.wantQueue {
+				entry, err := queue.Next(t.Context())
+				if err != nil || entry == nil || entry.Committed || !reflect.DeepEqual(entry.Event, event) {
+					t.Fatalf("queued event = %+v, %v", entry, err)
+				}
 			}
 		})
 	}

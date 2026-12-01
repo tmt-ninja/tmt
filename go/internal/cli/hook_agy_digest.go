@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -96,4 +97,24 @@ func prepareAgyStopCapture(ctx context.Context, store ports.CaptureStore, eviden
 		Expected: binding, Owner: owner, Runtime: evidence.runtime, Driver: "agy", ProviderSession: stop.Session,
 		Continuation: stop.Continuation, Interrupted: stop.Interrupted, Final: final, ObservedAtMs: observedAtMs,
 	})
+}
+
+// captureAgyBeforeDigest follows native capture_before_digest. No setup
+// observer or no prepared event is ordinary non-capture. Publication failure
+// blocks Digest, and only the established incompatible-queue path can replay
+// the prepared event directly.
+func (app application) captureAgyBeforeDigest(ctx context.Context, root home.Root, store ports.CaptureStore,
+	evidence *agyDigestLaunchEvidence, stop agy.StopCapture, observedAtMs uint64,
+) error {
+	if evidence == nil || ctx.Err() != nil || !agy.HasSetupStopObserver() {
+		return nil
+	}
+	event, err := prepareAgyStopCapture(ctx, store, evidence, stop, observedAtMs)
+	if err != nil || event == nil {
+		return nil
+	}
+	if _, err := app.publishPreparedProviderCapture(ctx, root, store, *event); err != nil {
+		return hookDigestRefusal("capture_failed")
+	}
+	return nil
 }

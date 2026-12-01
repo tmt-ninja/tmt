@@ -2428,8 +2428,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   interruption and continuation, bounded final text and the transcript
   coordinate. Read-only preparation reuses the existing capture snapshot
   with the exact proved binding, owner, runtime and session, without
-  transcript follow-up. Capture publication, claim, delivery and notices
-  remain gated.
+  transcript follow-up. The BeforeDigest capture helper requires the
+  setup-owned Stop observer and uses the existing prepared-event queue.
+  Only an unavailable queue permits direct capture. Hidden dispatch,
+  optional follow-up, claim, delivery and notices remain gated.
 - [x] `CLI-49b`. Decode private Digest worker reports. Native
   `digest_hook_command.rs::empty_report` and `worker_refusal` map to one
   typed supervisor result. Only the 44 exact native failed-worker tokens
