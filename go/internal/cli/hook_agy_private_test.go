@@ -527,7 +527,10 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		"XDG_CONFIG_HOME="+filepath.Join(private, "config"), flavor.EnvHome+"="+root.Dir,
 		"PATH="+world+":"+clitest.ToolPath)
 	status := filepath.Join(private, "status")
-	command := `/bin/stty -echo && agy; printf '%s\n' "$?" > ` + core.CommandWord(status) + "; IFS= read -r keep"
+	statusTemp := core.CommandWord(status + ".tmp")
+	// Publish the exit status only after the child has exited and the status is complete.
+	command := `/bin/stty -echo && agy; printf '%s\n' "$?" > ` + statusTemp +
+		" && /bin/mv " + statusTemp + " " + core.CommandWord(status) + "; IFS= read -r keep"
 	if f.execPane {
 		command = `/bin/stty -echo && exec agy`
 	}
@@ -535,7 +538,9 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		core.CommandWord("TMT_GO_AGY_DIGEST_FIXTURE="+private) + " TMT_GO_AGY_RECORD_ARGV=1 " +
 		core.CommandWord("ANTIGRAVITY_APP_DATA_DIR="+filepath.Join(private, "agy-home")) + "; " + command
 	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "-c", private}, clitest.PaneEnvironment(t, env)...)
-	paneID := strings.TrimSpace(server.Run(append(options, "/bin/sh -c "+core.CommandWord(script))...))
+	// Multiple command arguments make tmux execute this shell directly. With
+	// one command string it adds a shell that may remain the pane PID on Linux.
+	paneID := strings.TrimSpace(server.Run(append(options, "/bin/sh", "-c", script)...))
 	pane := ports.PaneRef{Server: server.Socket, PaneID: paneID}
 	t.Cleanup(func() {
 		if t.Failed() && !f.execPane {
