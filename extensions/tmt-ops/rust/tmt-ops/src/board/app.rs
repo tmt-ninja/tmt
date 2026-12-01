@@ -232,6 +232,11 @@ pub enum Request {
         member_id: String,
         key: String,
     },
+    /// Keep an existing reply of this agent's conversation.
+    KeptAdd {
+        member_id: String,
+        key: String,
+    },
     Status(Box<super::status_update::Action>),
     /// Save this tab order to `[tabs] order` (tab keys, in order).
     WorkspacePreferences {
@@ -289,6 +294,7 @@ impl Request {
             },
             Self::KeptShow { .. } => "Loading kept reply…",
             Self::KeptRemove { .. } => "Removing kept reply…",
+            Self::KeptAdd { .. } => "Keeping reply…",
             Self::Status(_) => "Updating status…",
             Self::WorkspacePreferences { .. } => "Saving workspace preferences…",
             Self::MemberLabel { .. } => "Saving label…",
@@ -4688,8 +4694,12 @@ impl App {
         self.composer.unread_hover.set(false);
         self.unread_hover.set(None);
         self.idle_alert_hover = None;
+        self.kept_replies.hover = None;
         if key.kind == ratatui::crossterm::event::KeyEventKind::Release {
             return Effect::None;
+        }
+        if let Some(effect) = self.keep_picker_key(key) {
+            return effect;
         }
         if key.code == KeyCode::Esc && self.pane_resize.cancel_drag() {
             self.invalidate_frame_geometry();
@@ -5297,12 +5307,16 @@ impl App {
         if event.kind == MouseEventKind::Moved {
             self.member_link_mouse(event);
             self.kept_replies_mouse(event);
+            self.keep_hover(event);
             self.move_pointer(event);
             return Effect::None;
         }
         // Only the visible lift owns the pointer.
         if self.moving.as_ref().is_some_and(|moving| moving.lifted()) {
             return Effect::None;
+        }
+        if let Some(effect) = self.keep_click(event) {
+            return effect;
         }
         if let Some(effect) = self.frame_mouse(event) {
             return effect;

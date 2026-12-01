@@ -53,6 +53,8 @@ pub(super) struct Projection {
     bodies: Vec<(MessageKey, Result<String, String>)>,
     pane: Option<recent_responses::Observation>,
     kept_supported: Option<bool>,
+    /// Whether Core can keep an existing reply, read with `kept_supported`.
+    kept_add: Option<bool>,
     kept: Option<Result<Vec<super::kept_replies::KeptReplySummary>, String>>,
 }
 
@@ -118,6 +120,7 @@ impl Plan {
                 })
             }),
             kept_supported: None,
+            kept_add: None,
             kept: None,
         }
     }
@@ -144,6 +147,7 @@ impl Plan {
         // entries. Keep the one bounded metadata list, never its body.
         let finals = (self.finals && !cancellation.cancelled())
             .then(|| self.key.read(core).map_err(|error| error.to_string()));
+        let mut kept_add = None;
         let (kept_supported, kept) = if !cancellation.cancelled() && (self.finals || self.sent) {
             let known = match self.kept_supported {
                 Some(supported) => Some(supported),
@@ -151,9 +155,10 @@ impl Plan {
                     .api("capabilities", serde_json::json!({}))
                     .ok()
                     .map(|doc| {
-                        doc["operations"]
-                            .as_array()
-                            .is_some_and(|ops| super::kept_replies::capability_supported(ops))
+                        let operations =
+                            doc["operations"].as_array().map_or(&[][..], Vec::as_slice);
+                        kept_add = Some(super::kept_replies::add_supported(operations));
+                        super::kept_replies::capability_supported(operations)
                     }),
             };
             match known {
@@ -241,6 +246,7 @@ impl Plan {
                 bodies,
                 pane,
                 kept_supported,
+                kept_add,
                 kept,
             };
         }
@@ -312,6 +318,7 @@ impl Plan {
             bodies,
             pane,
             kept_supported,
+            kept_add,
             kept,
         }
     }
@@ -371,6 +378,9 @@ impl App {
         // used by compact details and readers.
         if let Some(supported) = projection.kept_supported {
             self.kept_replies.supported = Some(supported);
+        }
+        if let Some(add) = projection.kept_add {
+            self.kept_replies.add_supported = Some(add);
         }
         if let Some(Ok(items)) = projection.kept {
             self.kept_replies

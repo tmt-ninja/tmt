@@ -128,6 +128,222 @@ fn setup(document: Value, live: bool) -> App {
     app
 }
 
+/// Oracle scenes for keeping an existing reply (#7058).
+pub(in crate::board) const KEEP_SCENES: [&str; 4] = [
+    "kept-reply-keep-hover",
+    "kept-reply-keep-picker",
+    "kept-reply-keep-done",
+    "kept-reply-keep-refused",
+];
+
+/// A conversation where Core can keep existing replies; `kept` are already kept.
+fn keep_setup(document: Value, kept: &[&str]) -> App {
+    let mut app = setup(document, false);
+    app.kept_replies.supported = Some(true);
+    app.kept_replies.add_supported = Some(true);
+    app.kept_replies.clear_for_switch(Some(MEMBER.into()));
+    app.kept_replies.publish(
+        MEMBER,
+        kept.iter()
+            .map(|key| crate::board::kept_replies::KeptReplySummary {
+                key: (*key).into(),
+                member_id: MEMBER.into(),
+                source: crate::board::kept_replies::Source::Request,
+                at_ms: NOW - 120_000,
+                excerpt: "Answer 1: the checks passed.".into(),
+            })
+            .collect(),
+    );
+    app
+}
+
+fn keep_key(code: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(code), KeyModifiers::SHIFT)
+}
+
+pub(in crate::board) fn keep_capture(scene: &str, look: crate::look::Look) -> App {
+    assert!(KEEP_SCENES.contains(&scene));
+    crate::status::with_now_ms(NOW, || {
+        let mut app = if scene == "kept-reply-keep-picker" {
+            keep_setup(jump_document(4), &["ask-1"])
+        } else {
+            keep_setup(incident(), &[])
+        };
+        app.view.as_mut().unwrap().look = look;
+        draw(&app, 160);
+        match scene {
+            "kept-reply-keep-hover" => app.kept_replies.hover = Some("rsp_A".into()),
+            "kept-reply-keep-picker" => {
+                assert_eq!(app.key(keep_key('K')), Effect::None);
+                assert!(app.kept_replies.picker.is_some());
+            }
+            "kept-reply-keep-done" => app.finished_kept_add(
+                MEMBER,
+                Ok(crate::board::kept_replies::KeptReplySummary {
+                    key: "person".into(),
+                    member_id: MEMBER.into(),
+                    source: crate::board::kept_replies::Source::Passthrough,
+                    at_ms: NOW - 1000,
+                    excerpt: A.into(),
+                }),
+            ),
+            _ => app.finished_kept_add(
+                MEMBER,
+                Err(crate::core::SquadError::new(
+                    "KEEP_REPLY_LIMIT",
+                    "The person already keeps 64 replies.",
+                )),
+            ),
+        }
+        app
+    })
+}
+
+#[test]
+fn hovering_an_own_reply_offers_keep_and_a_click_keeps_it_by_its_key() {
+    crate::status::with_now_ms(NOW, || {
+        let mut app = keep_setup(incident(), &[]);
+        draw(&app, 160);
+        let hits = app.kept_replies.keep_hits.borrow().clone();
+        // The answer to someone else's message is muted and offers no keep.
+        assert_eq!(
+            hits.iter().map(|hit| hit.key.as_str()).collect::<Vec<_>>(),
+            ["rsp_A"]
+        );
+        let button = hits[0].button.expect("the header has room for the button");
+        let at = |kind| ratatui::crossterm::event::MouseEvent {
+            kind,
+            column: button.x,
+            row: button.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(!draw(&app, 160).contains("⚑ keep"), "shown only on hover");
+        app.mouse(
+            at(ratatui::crossterm::event::MouseEventKind::Moved),
+            std::time::Instant::now(),
+        );
+        assert!(draw(&app, 160).contains("⚑ keep"));
+        assert!(draw(&app, 160).contains("K keep"));
+        assert_eq!(
+            app.mouse(
+                at(ratatui::crossterm::event::MouseEventKind::Down(
+                    ratatui::crossterm::event::MouseButton::Left
+                )),
+                std::time::Instant::now()
+            ),
+            Effect::Act(crate::board::app::Request::KeptAdd {
+                member_id: MEMBER.into(),
+                key: "rsp_A".into(),
+            })
+        );
+
+        // A Core without keptReplies.add offers neither the button nor K.
+        app.kept_replies.add_supported = Some(false);
+        let frame = draw(&app, 160);
+        assert!(app.kept_replies.keep_hits.borrow().is_empty());
+        assert!(!frame.contains("⚑ keep") && !frame.contains("K keep"));
+    })
+}
+
+#[test]
+fn k_picks_a_recent_reply_skipping_kept_ones_and_stopping_at_the_ends() {
+    crate::status::with_now_ms(NOW, || {
+        let mut app = keep_setup(jump_document(4), &["ask-1"]);
+        draw(&app, 160);
+        app.key(keep_key('K'));
+        let keys = |app: &App| {
+            let picker = app.kept_replies.picker.as_ref().unwrap();
+            (
+                picker.rows[picker.selected].key.clone(),
+                picker.rows.iter().filter(|row| row.kept).count(),
+            )
+        };
+        // Newest first; the reply to ask-1 is already kept.
+        assert_eq!(keys(&app), ("rsp-3".into(), 1));
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(keys(&app).0, "rsp-3", "stops at the first row");
+        for _ in 0..5 {
+            app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        assert_eq!(
+            keys(&app).0,
+            "rsp-0",
+            "skips the kept rsp-1 and stops at the last row"
+        );
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(keys(&app).0, "rsp-2");
+        assert!(draw(&app, 160).contains("Keep a message · tmt-infra-lead"));
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Effect::Act(crate::board::app::Request::KeptAdd {
+                member_id: MEMBER.into(),
+                key: "rsp-2".into(),
+            })
+        );
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.kept_replies.picker.is_none());
+        assert_eq!(app.focused_pane(), Some(crate::config::Pane::Replies));
+    })
+}
+
+#[test]
+fn a_kept_reply_is_marked_and_counted_and_each_refusal_says_why() {
+    crate::status::with_now_ms(NOW, || {
+        let mut app = keep_setup(incident(), &[]);
+        draw(&app, 160);
+        app.finished_kept_add(
+            MEMBER,
+            Ok(crate::board::kept_replies::KeptReplySummary {
+                key: "person".into(),
+                member_id: MEMBER.into(),
+                source: crate::board::kept_replies::Source::Passthrough,
+                at_ms: NOW - 1000,
+                excerpt: A.into(),
+            }),
+        );
+        assert_eq!(app.kept_replies.items.len(), 1);
+        assert!(
+            app.shown_notice()
+                .unwrap()
+                .starts_with("✓ Kept tmt-infra-lead's ")
+        );
+        draw(&app, 160);
+        assert!(
+            app.kept_replies.keep_hits.borrow().is_empty(),
+            "the kept answer offers no keep"
+        );
+        for (code, notice) in [
+            (
+                "KEPT_REPLY_NOT_FOUND",
+                "Can't keep it: that message has expired.",
+            ),
+            (
+                "KEPT_REPLY_NOT_YOURS",
+                "Can't keep it: that reply answered someone else's message.",
+            ),
+            (
+                "KEPT_REPLY_NO_ANSWER",
+                "Nothing to keep yet: tmt-infra-lead hasn't answered that message.",
+            ),
+            (
+                "KEEP_REPLY_LIMIT",
+                "Kept replies is full (64). Unpin one to keep another.",
+            ),
+            (
+                "API_INPUT_INVALID",
+                "This Core can't keep earlier messages. Upgrade tmt.",
+            ),
+        ] {
+            app.finished_kept_add(MEMBER, Err(crate::core::SquadError::new(code, "core text")));
+            assert_eq!(app.shown_notice(), Some(notice), "{code}");
+        }
+        assert!(
+            !app.keep_message_capable(),
+            "an older Core stops offering keep"
+        );
+    })
+}
+
 /// Oracle scenes for Jump to latest (#5920).
 pub(in crate::board) const JUMP_SCENES: [&str; 2] = ["jump-latest-new", "jump-latest-short"];
 

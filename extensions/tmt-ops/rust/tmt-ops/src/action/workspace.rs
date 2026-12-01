@@ -22,6 +22,7 @@ pub enum OpsUiAction {
     MarkRead,
     Unread,
     KeepReply,
+    KeepMessage,
     MemberBack,
     TerminalNew,
     TerminalType,
@@ -640,6 +641,13 @@ const SPECS: &[OpsUiSpec] = &[
         "keep-reply",
         "keep reply",
         "toggle keeping the reply to this message in Talk",
+        7
+    ),
+    spec!(
+        KeepMessage,
+        "keep-message",
+        "keep",
+        "keep one of this conversation's recent replies",
         7
     ),
 ];
