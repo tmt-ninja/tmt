@@ -1391,9 +1391,9 @@ for (const width of [1440, 390])
       await expect(phoneBar.locator('.page-outline-count .tmt-ui-progress-bar')).toHaveCount(1);
       return;
     }
-    // The bar leads with the pill, then the way back; nothing is drawn beside the page (#7026).
+    // The bar leads with the pill; the crumb never repeats Work (#7113).
     await expect(page.locator('.tmt-ui-shell')).not.toHaveAttribute('data-nav-open');
-    await expect(page.locator('.tmt-ui-topbar').getByRole('link', { name: 'Work' })).toBeVisible();
+    await expect(page.locator('.tmt-ui-topbar').getByRole('link', { name: 'Work' })).toHaveCount(0);
     await expect(
       page.locator('.tmt-ui-topbar').getByRole('button', { name: /^tmt · / }),
     ).toBeVisible();

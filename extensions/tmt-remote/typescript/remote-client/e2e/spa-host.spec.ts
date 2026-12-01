@@ -396,7 +396,7 @@ test.describe('route identities in the shared top bar', () => {
         );
         await page.goto(`${origin}/`);
         const cases = [
-          ['/', 'Home'],
+          ['/', null],
           ['/remote/', 'My Remotes'],
           ['/remote/overview', 'Overview'],
           ['/remote/members', 'People'],
@@ -405,7 +405,7 @@ test.describe('route identities in the shared top bar', () => {
           ['/remote/settings', 'Settings'],
           ['/remote/create', 'Create a Remote'],
           ['/remote/join', 'Join a Remote'],
-          ['/digest', 'Digest'],
+          ['/digest', null],
           ['/settings#general', 'General'],
           ['/settings#identities', 'Identities'],
           ['/settings#modules', 'Modules'],
@@ -415,6 +415,15 @@ test.describe('route identities in the shared top bar', () => {
           await page.evaluate(() => {
             (window as unknown as { titleDocument: number }).titleDocument = 1;
           });
+          // The pill's tmt logo is a circle (#7113).
+          await expect(page.locator('.tmt-ui-shell-open-mark').first()).toHaveCSS(
+            'border-radius',
+            '50%',
+          );
+          await expect(page.locator('.tmt-ui-shell-open-mark > .tmt-brand-mark').first()).toHaveCSS(
+            'border-radius',
+            '50%',
+          );
           for (const [path, current] of cases) {
             await page.evaluate((path) => {
               history.pushState(null, '', path);
@@ -422,7 +431,6 @@ test.describe('route identities in the shared top bar', () => {
               window.dispatchEvent(new HashChangeEvent('hashchange'));
             }, path);
             const title = page.locator('.tmt-ui-topbar-navigation h1');
-            await expect(title.locator('.tmt-ui-topbar-title-current'), path).toHaveText(current);
             await expect(page.locator('h1'), path).toHaveCount(1);
             await expect(page.locator('.tmt-ui-shell-main h1,.root-title-row'), path).toHaveCount(
               0,
@@ -431,9 +439,21 @@ test.describe('route identities in the shared top bar', () => {
             if (path.startsWith('/remote')) await expect(main).toHaveAttribute('data-remote-view');
             else await expect(main).not.toHaveAttribute('data-remote-view');
             const prefix = title.locator('.tmt-ui-topbar-title-prefix');
-            if (await prefix.count()) {
-              if (width <= 900) await expect(prefix, path).toBeHidden();
-              else await expect(prefix, path).toBeVisible();
+            if (current === null) {
+              // Module top pages (Home, Digest) show no crumb in the top bar (#7113).
+              await expect(title.locator('.tmt-ui-topbar-title-current'), path).toHaveCount(0);
+              await expect(prefix, path).toHaveCount(0);
+              await expect(title, path).toHaveClass(/\btmt-ui-visually-hidden\b/);
+            } else {
+              await expect(title.locator('.tmt-ui-topbar-title-current'), path).toHaveText(current);
+              if (await prefix.count()) {
+                // Crumb prefix never repeats the module name the pill already shows (#7113).
+                await expect(prefix, path).not.toContainText(
+                  /^(?:Remote|Digest|TMT settings)\s*\//,
+                );
+                if (width <= 900) await expect(prefix, path).toBeHidden();
+                else await expect(prefix, path).toBeVisible();
+              }
             }
             const geometry = await title.evaluate((node) => {
               const bar = node.closest('.tmt-ui-topbar')!.getBoundingClientRect();
@@ -444,6 +464,14 @@ test.describe('route identities in the shared top bar', () => {
               };
             });
             expect(geometry, path).toEqual({ inside: true, overflow: false });
+            if (process.env.TMT_REMOTE_CAPTURE_DIR && path === '/digest') {
+              await page.screenshot({
+                path: join(
+                  process.env.TMT_REMOTE_CAPTURE_DIR,
+                  `digest-${width}-${colorScheme}.png`,
+                ),
+              });
+            }
             if (path === '/remote/') {
               await expect(page.locator('.tmt-ui-topbar-actions .remote-head-actions')).toHaveCount(
                 0,
@@ -1490,9 +1518,7 @@ test.describe('Settings General website presentation', () => {
         try {
           const general = page.locator('#tmt-settings-page');
           await expect(general).toHaveClass(/tmt-ui-page/);
-          await expect(
-            page.getByRole('heading', { name: 'TMT settings / General', exact: true }),
-          ).toBeVisible();
+          await expect(page.getByRole('heading', { name: 'General', exact: true })).toBeVisible();
           await expect(
             general.getByRole('heading', { name: 'Appearance', exact: true }),
           ).toBeVisible();
@@ -1555,16 +1581,14 @@ test.describe('Settings General website presentation', () => {
           await expect(page).toHaveURL(/#modules$/);
           // Modules has its own page and takes the inset like every settings section.
           await expect(general).toHaveClass(/tmt-ui-page/);
-          await expect(
-            page.getByRole('heading', { name: 'TMT settings / Modules', exact: true }),
-          ).toBeVisible();
+          await expect(page.getByRole('heading', { name: 'Modules', exact: true })).toBeVisible();
           await expect(general).not.toContainText('Make TMT feel like yours.');
           await openModulePages(page);
           await menu.getByRole('link', { name: 'Drivers & hooks', exact: true }).click();
           await expect(general).toHaveClass(/tmt-ui-page/);
           await expect(
             page.getByRole('heading', {
-              name: 'TMT settings / Drivers & hooks',
+              name: 'Drivers & hooks',
               exact: true,
               level: 1,
             }),
@@ -1625,7 +1649,7 @@ test.describe('Settings Identities website presentation', () => {
           const main = page.locator('#tmt-settings-page');
           await expect(main).toHaveClass(/tmt-ui-page/);
           await expect(
-            page.getByRole('heading', { name: 'TMT settings / Identities', exact: true }),
+            page.getByRole('heading', { level: 1, name: 'Identities', exact: true }),
           ).toBeVisible();
           await expect(main).toContainText('Identity inventory unavailable');
           await expect(main.locator('code')).toHaveText('tmt ls');

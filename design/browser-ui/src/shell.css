@@ -205,6 +205,12 @@
 }
 .tmt-ui-shell-open-mark {
   display: inline-grid;
+  border-radius: 50%;
+  overflow: hidden;
+}
+.tmt-ui-shell-open-mark > .tmt-brand-mark {
+  border-radius: 50%;
+  overflow: hidden;
 }
 .tmt-ui-shell-open-mark > .tmt-brand-mark,
 .tmt-ui-shell-brand > .tmt-brand-mark {

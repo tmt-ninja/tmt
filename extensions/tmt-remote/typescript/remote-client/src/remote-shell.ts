@@ -47,26 +47,38 @@ export function setRouteTitle(
   if (!slot.topBarReady()) return;
   slot.setTitle(documentTitle);
   const target = slot.setTopBar().title;
-  const label = [...ancestors, title].join(' / ');
+  const visible = Boolean(title || ancestors.length);
+  const label = visible ? [...ancestors, title].filter(Boolean).join(' / ') : documentTitle;
+  const existing = target.querySelector('h1');
   if (
-    target.querySelector('h1')?.getAttribute('aria-label') === label &&
+    existing?.getAttribute('aria-label') === label &&
+    existing.classList.contains('tmt-ui-visually-hidden') === !visible &&
     (target.querySelector('.tmt-ui-topbar-title-chips')?.textContent ?? '') === chips.join('')
   )
     return;
-  if (target.querySelector('h1')?.getAttribute('aria-label') !== label) {
+  if (
+    existing?.getAttribute('aria-label') !== label ||
+    existing.classList.contains('tmt-ui-visually-hidden') !== !visible
+  ) {
     const heading = document.createElement('h1');
     heading.setAttribute('aria-label', label);
     heading.tabIndex = -1;
-    if (ancestors.length) {
-      const prefix = document.createElement('span');
-      prefix.className = 'tmt-ui-topbar-title-prefix';
-      prefix.textContent = `${ancestors.join(' / ')} / `;
-      heading.append(prefix);
+    if (!visible) {
+      // A module's top page shows no crumb in the bar (#7113) while keeping its page heading.
+      heading.className = 'tmt-ui-visually-hidden';
+      heading.textContent = documentTitle;
+    } else {
+      if (ancestors.length) {
+        const prefix = document.createElement('span');
+        prefix.className = 'tmt-ui-topbar-title-prefix';
+        prefix.textContent = `${ancestors.join(' / ')} / `;
+        heading.append(prefix);
+      }
+      const current = document.createElement('span');
+      current.className = 'tmt-ui-topbar-title-current';
+      current.textContent = title;
+      heading.append(current);
     }
-    const current = document.createElement('span');
-    current.className = 'tmt-ui-topbar-title-current';
-    current.textContent = title;
-    heading.append(current);
     target.replaceChildren(heading);
   }
   const group = document.createElement('span');

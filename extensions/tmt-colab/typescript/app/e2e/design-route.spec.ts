@@ -179,6 +179,13 @@ test('Design loads the TUI frame model only when a TUI page opens', async ({ pag
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await open(page);
+  // The pill names Design; its logo is a circle and the crumb starts at the system (#7113).
+  await expect(page.locator('.tmt-ui-topbar-title-prefix')).toHaveCount(0);
+  await expect(page.locator('.tmt-ui-shell-open-mark').first()).toHaveCSS('border-radius', '50%');
+  await expect(page.locator('.tmt-ui-shell-open-mark > .tmt-brand-mark').first()).toHaveCSS(
+    'border-radius',
+    '50%',
+  );
   await openGuiButton(page);
   expect(modelRequests).toEqual([]);
 
@@ -955,6 +962,13 @@ test('a click on a design-system example in selection mode quotes the whole exam
 test('Design attachment confirmation is placed below the Design header', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await open(page);
+  // The pill names Design; its logo is a circle and the crumb starts at the system (#7113).
+  await expect(page.locator('.tmt-ui-topbar-title-prefix')).toHaveCount(0);
+  await expect(page.locator('.tmt-ui-shell-open-mark').first()).toHaveCSS('border-radius', '50%');
+  await expect(page.locator('.tmt-ui-shell-open-mark > .tmt-brand-mark').first()).toHaveCSS(
+    'border-radius',
+    '50%',
+  );
   await openGuiButton(page);
   // A built-in page holds files on its discussion page, made by the first Comment.
   await page.getByRole('button', { name: 'Selection mode', exact: true }).click();

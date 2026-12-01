@@ -376,7 +376,13 @@ for (const width of [1440, 390])
       await opener.evaluate((button) => (button as HTMLElement).blur());
       const bar = branch.locator('.tmt-ui-topbar:visible');
       await expect(bar.locator('.tmt-ui-topbar-title-current')).toHaveText('List');
-      await expect(bar.locator('.colab-work-view-prefix')).toHaveText('Work');
+      // The pill names the module; the crumb never repeats Work / (#7113).
+      await expect(bar.locator('.tmt-ui-topbar-title-prefix')).toHaveCount(0);
+      await expect(opener.locator('.tmt-ui-shell-open-mark')).toHaveCSS('border-radius', '50%');
+      await expect(opener.locator('.tmt-ui-shell-open-mark > .tmt-brand-mark')).toHaveCSS(
+        'border-radius',
+        '50%',
+      );
       const search = branch.locator('.page-list-search-box');
       await expect(search).toBeVisible();
       expect((await tabs.boundingBox())!.x).toBeCloseTo((await search.boundingBox())!.x, 0);
@@ -395,7 +401,9 @@ for (const width of [1440, 390])
       await expect(page).toHaveURL(/\/colab\/work(?:\?|$)/);
       const heading = branch.locator('[data-work-home] .work-home-title');
       await expect(heading).toBeVisible();
-      await expect(bar.locator('.tmt-ui-topbar-title-current')).toHaveText('Home');
+      // Work Home is the module's top page and shows no crumb in the bar (#7113).
+      await expect(bar.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
+      await expect(bar.locator('.tmt-ui-topbar-title-prefix')).toHaveCount(0);
       await expect(rail.locator('[data-id="home"]')).toHaveAttribute('aria-current', 'page');
       await expect(rail.locator('[aria-current="page"]')).toHaveCount(1);
       await expect(rail.locator('[data-id="all"]')).not.toBeVisible();

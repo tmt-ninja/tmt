@@ -824,7 +824,11 @@ test('the Work crumb returns to the last active tab and defaults to Home', async
     await page.reload();
 
     const preference = () => page.evaluate((name) => localStorage.getItem(name), key);
-    const crumb = page.getByRole('link', { name: 'Work', exact: true });
+    // The pill names the module; the crumb starts at the project (#7113) and follows the remembered
+    // Work tab.
+    await expect(
+      page.locator('.tmt-ui-topbar').getByRole('link', { name: 'Work', exact: true }),
+    ).toHaveCount(0);
     const project = page.locator('.colab-scope-crumb', { hasText: /^Launch$/ });
     const tabs = page.getByRole('tablist', { name: 'Work', exact: true });
     const tab = (name: string) => tabs.getByRole('tab', { name, exact: true });
@@ -832,9 +836,9 @@ test('the Work crumb returns to the last active tab and defaults to Home', async
       await expect(tab(name)).toHaveAttribute('aria-selected', 'true');
       await expect.poll(preference).toBe(name.toLowerCase());
     };
-    await expect(crumb).toHaveAttribute('href', '/colab/work');
+    await expect(project).toHaveAttribute('href', '/colab/work?project=Launch');
     expect(await preference()).toBeNull();
-    await crumb.click();
+    await project.click();
     await active('Home');
     await captureResponsive(page, 'work-crumb-first-target');
 
@@ -842,8 +846,8 @@ test('the Work crumb returns to the last active tab and defaults to Home', async
     await active('List');
     await page.goto(pageUrl);
     await page.reload();
-    await expect(crumb).toHaveAttribute('href', '/colab/work/list');
-    await crumb.click();
+    await expect(project).toHaveAttribute('href', '/colab/work/list?project=Launch');
+    await project.click();
     await active('List');
 
     await tab('Home').click();
@@ -857,11 +861,11 @@ test('the Work crumb returns to the last active tab and defaults to Home', async
     await page.goto(listUrl);
     await active('List');
     await page.goto(pageUrl);
-    await expect(crumb).toHaveAttribute('href', '/colab/work/list');
+    await expect(project).toHaveAttribute('href', '/colab/work/list?project=Launch');
     await page.goto(homeUrl);
     await active('Home');
     await page.goto(pageUrl);
-    await expect(crumb).toHaveAttribute('href', '/colab/work');
+    await expect(project).toHaveAttribute('href', '/colab/work?project=Launch');
 
     // Simulate storage that refuses this preference without disturbing device pairing.
     await page.goto(listUrl);
@@ -879,8 +883,8 @@ test('the Work crumb returns to the last active tab and defaults to Home', async
       };
     }, key);
     await page.goto(pageUrl);
-    await expect(crumb).toHaveAttribute('href', '/colab/work');
-    await crumb.click();
+    await expect(project).toHaveAttribute('href', '/colab/work?project=Launch');
+    await project.click();
     await expect(tab('Home')).toHaveAttribute('aria-selected', 'true');
   });
 });

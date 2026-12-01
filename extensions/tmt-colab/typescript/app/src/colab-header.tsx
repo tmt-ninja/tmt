@@ -276,6 +276,7 @@ export function ColabHeader({
   const TitleElement = accessibleTitle ? 'div' : 'h1';
   if (shared)
     // Routes with a content heading use a short bar label; other routes keep their heading here.
+    // A module's top page (`titleVisible === false`) shows no crumb at all (#7113).
     return (
       <BrowserTopBar
         surface={structuredPage ? (scrolled ? 'flat-backed' : 'flat') : undefined}
@@ -285,61 +286,65 @@ export function ColabHeader({
             : undefined
         }
         title={
-          // The connection identity names the title's group for assistive technology, as the
-          // module's own header names itself; nothing of it shows.
-          <div
-            className="colab-topbar-identity"
-            role="group"
-            aria-label={`${identity ?? text.product} · ${accessibleTitle ?? title}`}
-            data-title-away={titleAway ? '' : undefined}
-          >
-            <TitleElement
-              className={accessibleTitle ? 'colab-topbar-label' : undefined}
-              ref={(node) => assign(headerRef, node)}
-              aria-describedby={caption === undefined ? undefined : captionId}
+          titleVisible || headingSuffix !== undefined || caption !== undefined ? (
+            // The connection identity names the title's group for assistive technology, as the
+            // module's own header names itself; nothing of it shows.
+            <div
+              className="colab-topbar-identity"
+              role="group"
+              aria-label={`${identity ?? text.product} · ${accessibleTitle ?? title}`}
+              data-title-away={titleAway ? '' : undefined}
             >
-              {page && lead !== undefined ? (
-                <span className="tmt-ui-topbar-title-prefix">{lead}</span>
-              ) : (
-                (!page || crumb !== undefined) && (
-                  <span className="tmt-ui-topbar-title-prefix">
-                    <CrumbGroup>{page ? crumb : text.product}</CrumbGroup>
+              {titleVisible && (
+                <TitleElement
+                  className={accessibleTitle ? 'colab-topbar-label' : undefined}
+                  ref={(node) => assign(headerRef, node)}
+                  aria-describedby={caption === undefined ? undefined : captionId}
+                >
+                  {page && lead !== undefined ? (
+                    <span className="tmt-ui-topbar-title-prefix">{lead}</span>
+                  ) : (
+                    crumb !== undefined && (
+                      <span className="tmt-ui-topbar-title-prefix">
+                        <CrumbGroup>{crumb}</CrumbGroup>
+                      </span>
+                    )
+                  )}
+                  {onTitleIcon && (!structuredPage || !titleAway) && (
+                    <PageIconButton icon={titleIcon} onChange={onTitleIcon} placement="bar" />
+                  )}
+                  <span className="tmt-ui-topbar-title-current" title={title}>
+                    {!onTitleIcon && titleIcon && (
+                      <span className="colab-topbar-icon" aria-hidden="true">
+                        {titleIcon}
+                      </span>
+                    )}
+                    {workNumber && (
+                      <>
+                        <CopyWorkNumber number={workNumber} />{' '}
+                      </>
+                    )}
+                    {title}
                   </span>
-                )
+                  {phoneTitle !== undefined && (
+                    <span className="colab-topbar-phone-title" aria-hidden="true">
+                      {phoneTitle}
+                    </span>
+                  )}
+                </TitleElement>
               )}
-              {onTitleIcon && (!structuredPage || !titleAway) && (
-                <PageIconButton icon={titleIcon} onChange={onTitleIcon} placement="bar" />
+              {(headingSuffix !== undefined || caption !== undefined) && (
+                <div className="tmt-ui-topbar-title-chips">
+                  {headingSuffix}
+                  {caption !== undefined && (
+                    <span className="tmt-ui-caption" id={captionId} title={caption}>
+                      {caption}
+                    </span>
+                  )}
+                </div>
               )}
-              <span className="tmt-ui-topbar-title-current" title={title}>
-                {!onTitleIcon && titleIcon && (
-                  <span className="colab-topbar-icon" aria-hidden="true">
-                    {titleIcon}
-                  </span>
-                )}
-                {workNumber && (
-                  <>
-                    <CopyWorkNumber number={workNumber} />{' '}
-                  </>
-                )}
-                {title}
-              </span>
-              {phoneTitle !== undefined && (
-                <span className="colab-topbar-phone-title" aria-hidden="true">
-                  {phoneTitle}
-                </span>
-              )}
-            </TitleElement>
-            {(headingSuffix !== undefined || caption !== undefined) && (
-              <div className="tmt-ui-topbar-title-chips">
-                {headingSuffix}
-                {caption !== undefined && (
-                  <span className="tmt-ui-caption" id={captionId} title={caption}>
-                    {caption}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
+            </div>
+          ) : undefined
         }
         status={status}
         actions={actions}

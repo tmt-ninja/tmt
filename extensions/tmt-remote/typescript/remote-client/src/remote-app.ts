@@ -233,9 +233,8 @@ export async function remoteApp(
     shell.setTitle(
       shown.title,
       global
-        ? ['Remote']
+        ? []
         : [
-            'Remote',
             `${observed?.current.name ?? 'This machine'} · ${observed?.current.roleLabel ?? 'Role unknown'}`,
           ],
     );
