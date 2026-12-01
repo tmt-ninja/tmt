@@ -37,6 +37,7 @@ type extensionUpgradePlanRow struct {
 	Status  string                     `json:"status"`
 	Version string                     `json:"version,omitempty"`
 	Hint    string                     `json:"hint,omitempty"`
+	Reason  string                     `json:"reason,omitempty"`
 	Message string                     `json:"message,omitempty"`
 	Error   *extensionUpgradePlanError `json:"error,omitempty"`
 
@@ -105,25 +106,45 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 	return 0
 }
 
-func planInstalledExtensionUpgrades(ctx context.Context, prefix string, latest extensionLatestVersion) extensionUpgradePlan {
-	type entry struct {
-		product   string
-		installed install.ExtensionInstallation
-		selected  string
-		newer     bool
-		err       error
-	}
-	entries := make([]entry, 0, len(officialExtensions))
+type extensionUpgradeInventoryEntry struct {
+	product   string
+	installed install.ExtensionInstallation
+	selected  string
+	newer     bool
+	err       error
+}
+
+func readExtensionUpgradeInventory(prefix string) []extensionUpgradeInventoryEntry {
+	entries := make([]extensionUpgradeInventoryEntry, 0, len(officialExtensions))
 	for _, product := range officialExtensions {
-		entries = append(entries, entry{product: product.name,
+		entries = append(entries, extensionUpgradeInventoryEntry{product: product.name,
 			installed: install.ReadExtensionInstallation(prefix, product.name, Version)})
 	}
+	return entries
+}
+
+func planInstalledExtensionUpgrades(ctx context.Context, prefix string, latest extensionLatestVersion) extensionUpgradePlan {
+	entries := readExtensionUpgradeInventory(prefix)
+	discoverExtensionUpgradeEntries(ctx, entries, latest, nil)
+	return installedExtensionPlan(entries, true)
+}
+
+// Missing products have their own alpha selection source in the complete plan.
+// The installed-only path supplies none.
+func discoverExtensionUpgradeEntries(ctx context.Context, entries []extensionUpgradeInventoryEntry,
+	latest, missing extensionLatestVersion) {
 
 	// Native starts at most four per-product bounded index reads after the
 	// inventory snapshot. Their completion order cannot affect the document.
 	var discovery sync.WaitGroup
 	for i := range entries {
 		entry := &entries[i]
+		if entry.installed.Missing && missing != nil {
+			discovery.Go(func() {
+				entry.selected, entry.err = missing(ctx, entry.product, release.NativeAlpha)
+			})
+			continue
+		}
 		if entry.installed.Version == nil || entry.installed.Pinned != nil {
 			continue
 		}
@@ -136,7 +157,9 @@ func planInstalledExtensionUpgrades(ctx context.Context, prefix string, latest e
 		})
 	}
 	discovery.Wait()
+}
 
+func installedExtensionPlan(entries []extensionUpgradeInventoryEntry, checked bool) extensionUpgradePlan {
 	plan := extensionUpgradePlan{Products: []extensionUpgradePlanRow{}, Pending: []extensionUpgradePlanPending{}}
 	for _, entry := range entries {
 		if entry.installed.Missing {
@@ -152,6 +175,10 @@ func planInstalledExtensionUpgrades(ctx context.Context, prefix string, latest e
 			row.Version = *entry.installed.Version
 			row.Hint = "tmt extension upgrade " + entry.product + " --unpin"
 			row.Message = fmt.Sprintf("%s %s is pinned; nothing changed. Clear the pin with: %s", entry.product, row.Version, row.Hint)
+		case !checked:
+			row.Status, row.Reason = "notChecked", "cliPinned"
+			row.Version = *entry.installed.Version
+			row.Hint = "tmt extension upgrade " + entry.product
 		case entry.err != nil:
 			row.Status = "failed"
 			row.Error = &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_FAILED", Message: entry.err.Error() + " Inspect with: tmt extension ls"}
@@ -194,6 +221,10 @@ func decodeFrozenExtensionTargets(input []byte) frozenExtensionTargets {
 	if plan == nil {
 		return nil
 	}
+	return installedFrozenExtensionTargets(plan)
+}
+
+func installedFrozenExtensionTargets(plan *extensionUpgradePlan) frozenExtensionTargets {
 	targets := make(frozenExtensionTargets, len(plan.Products)+len(plan.Pending))
 	for _, row := range plan.Products {
 		if row.Status == "unchanged" {

@@ -2239,8 +2239,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   64 KiB input bound, product/provider row caps, exact versions, and the
   native comparison of ordered rows, nested JSON, and arbitrary-precision
   numbers. The probe compiles those Rust methods with the workspace serde_json
-  features to confirm the boundary and scope vectors. Negotiation, emission,
-  offer discovery, and apply are pending.
+  features to confirm the boundary and scope vectors. Product preparation
+  follows `Plan::read`, `read_from_approved`, and `offline` from one exact
+  prefix inventory. Only fresh planning discovers missing alpha versions.
+  For a verified unchanged release, the existing bounded no-follow readers
+  prove the owned bundle digest and required target links before omitting a
+  skill offer. Private tests pin prefix drift, frozen and pinned paths,
+  linked-path refusal, and equality with the native frozen product plan.
+  Provider offer preparation, negotiation, emission, and apply are pending.
   The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock

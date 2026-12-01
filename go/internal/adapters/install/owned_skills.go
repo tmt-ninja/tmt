@@ -163,35 +163,15 @@ func InstallOwnedSkills(root home.Root, owner string, input []OwnedSkill, force 
 	if err != nil {
 		return nil, err
 	}
-	providers, shared := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
-	path := filepath.SplitList(os.Getenv("PATH"))
-	roots := make(map[string]*string)
-	for _, provider := range providers {
-		if provider.detected(cwd, path) {
-			roots[provider.directory] = new(provider.agent)
-		}
-	}
-	if len(roots) == 0 {
-		roots[shared] = nil
-	}
+	roots := detectedOwnedSkillRoots(userHome, cwd)
 	published := make([]OwnedPublication, 0)
 	err = withSkillInstallLock(global, func(state *os.Root, stateDir *os.File) error {
 		registered, err := readGuideIntent(stateDir)
 		if err != nil {
 			return err
 		}
-		for _, target := range registered {
-			if !slices.Contains(skills.Names(), filepath.Base(target)) {
-				continue
-			}
-			if present, err := skillPathExists(target); err != nil {
-				return err
-			} else if present {
-				parent := filepath.Dir(target)
-				if _, exists := roots[parent]; !exists {
-					roots[parent] = nil
-				}
-			}
+		if err := addRegisteredOwnedSkillRoots(roots, registered, skillPathExists); err != nil {
+			return err
 		}
 		owners, err := skills.ReadOwners(global)
 		if err != nil {
@@ -239,6 +219,131 @@ func InstallOwnedSkills(root home.Root, owner string, input []OwnedSkill, force 
 		return nil
 	})
 	return published, err
+}
+
+func detectedOwnedSkillRoots(userHome, cwd string) map[string]*string {
+	providers, shared := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
+	path := filepath.SplitList(os.Getenv("PATH"))
+	roots := make(map[string]*string)
+	for _, provider := range providers {
+		if provider.detected(cwd, path) {
+			roots[provider.directory] = new(provider.agent)
+		}
+	}
+	if len(roots) == 0 {
+		roots[shared] = nil
+	}
+	return roots
+}
+
+func addRegisteredOwnedSkillRoots(roots map[string]*string, registered []string, exists func(string) (bool, error)) error {
+	for _, target := range registered {
+		if !slices.Contains(skills.Names(), filepath.Base(target)) {
+			continue
+		}
+		if present, err := exists(target); err != nil {
+			return err
+		} else if present {
+			parent := filepath.Dir(target)
+			if _, exists := roots[parent]; !exists {
+				roots[parent] = nil
+			}
+		}
+	}
+	return nil
+}
+
+// OwnedSkillsCurrent follows native owned.rs::owned_skills_current. It
+// checks the existing owner ledger, exact source bytes and enrolled links.
+func OwnedSkillsCurrent(root home.Root, owner string, input []OwnedSkill) (bool, error) {
+	if len(input) == 0 {
+		return true, nil
+	}
+	if err := validateOwnedSkills(owner, input); err != nil {
+		return false, err
+	}
+	userHome, err := invoke.UserHomeDir()
+	if err != nil {
+		return false, err
+	}
+	cwd, err := sys.PhysicalWorkingDirectory()
+	if err != nil {
+		return false, err
+	}
+	global, err := resolveExistingAncestors(root.Dir)
+	if err != nil {
+		return false, err
+	}
+	owners, err := skills.ReadOwners(global)
+	if err != nil {
+		return false, err
+	}
+	roots := detectedOwnedSkillRoots(userHome, cwd)
+	registered, err := readOwnedSkillRootIntent(global)
+	if err != nil {
+		return false, err
+	}
+	if err := addRegisteredOwnedSkillRoots(roots, registered, unlinkedSkillPathExists); err != nil {
+		return false, err
+	}
+	for _, skill := range input {
+		digest := ownedSkillDigest(skill.Name, skill.Files)
+		record := owners[skill.Name]
+		if record.Owner != owner || record.Digest != digest {
+			return false, nil
+		}
+		expected := ownedSkillPath(filepath.Join(global, skillAssetDir), owner, digest, skill.Name)
+		matches, err := currentOwnedSkillSource(expected, skill.Name, digest)
+		if err != nil || !matches {
+			return false, err
+		}
+		for directory := range roots {
+			if !slices.Contains(record.Targets, filepath.Join(directory, skill.Name)) ||
+				!currentOwnedSkillLink(directory, skill.Name, expected) {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
+func readOwnedSkillRootIntent(global string) ([]string, error) {
+	root, err := openUnlinkedSetupRoot(global)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return readGuideIntent(dir)
+}
+
+func unlinkedSkillPathExists(target string) (bool, error) {
+	root, err := openUnlinkedSetupRoot(filepath.Dir(target))
+	if err == nil {
+		defer root.Close()
+		_, err = root.Lstat(filepath.Base(target))
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func currentOwnedSkillLink(directory, name, expected string) bool {
+	root, err := openUnlinkedSetupRoot(directory)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	link, err := root.Readlink(name)
+	return err == nil && link == expected
 }
 
 type ownedTarget struct {

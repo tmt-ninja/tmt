@@ -52,6 +52,7 @@ type installedExtensionReceipt struct {
 	fileDigests                        map[string]string
 	publishedSource                    *nativeInstallSource
 	fingerprint                        [sha256.Size]byte
+	activeExecutable                   string
 }
 
 // ExtensionInstallation is the read-only local part of native setup.rs::Entry.
@@ -62,6 +63,7 @@ type ExtensionInstallation struct {
 	CLI                      *ExtensionCLICompatibility
 	Uses                     []ExtensionUseStatus
 	Repair                   *ExtensionRepair
+	managed                  LocalExtensionInstallation
 }
 
 type ExtensionRepair struct {
@@ -105,7 +107,10 @@ func ReadExtensionInstallation(prefix, product, running string) ExtensionInstall
 		}
 		return ExtensionInstallation{Status: "invalid", Detail: err.Error()}
 	}
-	result := ExtensionInstallation{Version: &receipt.versionText, Channel: &receipt.channel, Pinned: receipt.pinned}
+	result := ExtensionInstallation{
+		Version: &receipt.versionText, Channel: &receipt.channel, Pinned: receipt.pinned,
+		managed: LocalExtensionInstallation{activeExecutable: receipt.activeExecutable, activeReceipt: receipt.fingerprint},
+	}
 	if requirement := receipt.declaration.RequiresCLI; requirement != "" {
 		minimum, _ := parseExtensionMinimum(requirement)
 		version, valid := parseExtensionVersion(running)
@@ -116,6 +121,11 @@ func ReadExtensionInstallation(prefix, product, running string) ExtensionInstall
 		result.Uses = append(result.Uses, installedExtensionUse(prefix, use))
 	}
 	return result
+}
+
+// WithActiveSkills reads the exact release selected by the inventory entry.
+func (i ExtensionInstallation) WithActiveSkills(prefix, product string, use func([]OwnedSkill)) error {
+	return i.managed.WithActiveSkills(prefix, product, use)
 }
 
 func inspectExtensionReceipt(prefix, product string) (installedExtensionReceipt, error) {
@@ -178,6 +188,7 @@ func inspectExtensionReceipt(prefix, product string) (installedExtensionReceipt,
 	if !ownedLink && !errors.Is(linkErr, fs.ErrNotExist) {
 		return installedExtensionReceipt{}, errExtensionReceipt
 	}
+	result.activeExecutable = filepath.Join(canonical, "lib", binary, pointer, binary)
 	return result, nil
 }
 

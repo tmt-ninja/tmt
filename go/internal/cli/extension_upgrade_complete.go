@@ -2,15 +2,21 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 type completeExtensionUpgradePlan struct {
@@ -18,6 +24,72 @@ type completeExtensionUpgradePlan struct {
 	failedVersions map[string]any
 	missing        []map[string]any
 	providers      []map[string]any
+}
+
+// prepareCompleteExtensionProducts combines the installed and missing offers
+// from a single exact prefix inventory. Pinned and approved plans are offline.
+func prepareCompleteExtensionProducts(ctx context.Context, root home.Root, prefix string, pinned bool,
+	approved *completeExtensionUpgradePlan, latest extensionLatestVersion) *completeExtensionUpgradePlan {
+	entries := readExtensionUpgradeInventory(prefix)
+	result := &completeExtensionUpgradePlan{missing: []map[string]any{}, providers: []map[string]any{}}
+	if pinned {
+		installed := installedExtensionPlan(entries, false)
+		result.installed = &installed
+		return result
+	}
+	missing := latest
+	if approved != nil {
+		latest = installedFrozenExtensionTargets(approved.installed).discover
+		missing = approved.frozenMissingVersion
+	}
+	discoverExtensionUpgradeEntries(ctx, entries, latest, missing)
+	installed := installedExtensionPlan(entries, true)
+	result.installed = &installed
+	targets := extensionUpgradePlanTargets(result.installed)
+	for _, entry := range entries {
+		product := entry.product
+		row := map[string]any{
+			"product": product, "action": "install",
+			"hint": "tmt extension install " + product + " --yes --prefix " + core.CommandWord(prefix),
+		}
+		var err error
+		switch {
+		case entry.installed.Missing:
+			err = entry.err
+			row["channel"], row["version"] = "alpha", entry.selected
+		case targets[product].status == "unchanged":
+			var current bool
+			if releaseErr := entry.installed.WithActiveSkills(prefix, product, func(bundle []install.OwnedSkill) {
+				current, err = install.OwnedSkillsCurrent(root, product, bundle)
+			}); releaseErr != nil {
+				err = errors.New(invalidExtensionPlanEntry(product, install.ExtensionInstallation{Detail: releaseErr.Error()}))
+			}
+			if current {
+				continue
+			}
+			row["action"], row["version"] = "skills", *entry.installed.Version
+		default:
+			continue
+		}
+		if err != nil {
+			delete(row, "version")
+			delete(row, "channel")
+			row["action"], row["status"], row["selected"], row["message"] = "install", "failed", false, err.Error()
+		} else {
+			row["status"], row["selected"] = "pending", true
+		}
+		result.missing = append(result.missing, row)
+	}
+	return result
+}
+
+func (p *completeExtensionUpgradePlan) frozenMissingVersion(_ context.Context, product string, _ release.NativeChannel) (string, error) {
+	for _, row := range p.missing {
+		if row["product"] == product && row["action"] == "install" && row["status"] == "pending" {
+			return row["version"].(string), nil
+		}
+	}
+	return "", errors.New("Installation changed after approval; run tmt upgrade again.")
 }
 
 // decodeCompleteExtensionUpgradePlan follows upgrade_all/complete.rs::Plan::parse.
@@ -55,7 +127,7 @@ func decodeCompleteExtensionUpgradePlan(input []byte) *completeExtensionUpgradeP
 	// The installed decoder has already checked products and their rows.
 	for _, value := range doc["installed"].(map[string]any)["products"].([]any) {
 		row := value.(map[string]any)
-		if row["status"] == "failed" {
+		if row["status"] == "failed" && row["version"] != nil {
 			failedVersions[row["product"].(string)] = row["version"]
 		}
 	}
@@ -183,7 +255,7 @@ func (p *completeExtensionUpgradePlan) sameScope(other *completeExtensionUpgrade
 		func(a, b extensionUpgradeTarget) bool {
 			return a.status == b.status && a.selected == b.selected && (a.status == "failed" || a.version == b.version)
 		}) &&
-		reflect.DeepEqual(p.failedVersions, other.failedVersions) &&
+		maps.EqualFunc(p.failedVersions, other.failedVersions, reflect.DeepEqual) &&
 		slices.EqualFunc(p.missing, other.missing, func(a, b map[string]any) bool {
 			return equalCompleteScopeFields(a, b, "product", "action", "version", "status")
 		}) &&

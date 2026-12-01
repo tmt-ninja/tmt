@@ -183,20 +183,37 @@ func verifyOwnedSkill(root *os.Root, path, name, digest string) bool {
 		return false
 	}
 	defer tree.Close()
-	var files []SkillFile
-	budget := maxOwnedFiles * 256
-	if err := readOwnedTree(tree, ".", &files, &budget); err != nil {
-		return false
-	}
-	return ownedSkillDigest(name, files) == digest
+	matches, err := ownedSkillSourceMatches(tree, name, digest)
+	return err == nil && matches
 }
 
-func readOwnedTree(tree *os.Root, path string, files *[]SkillFile, budget *int) error {
-	directory, err := tree.Open(path)
+func currentOwnedSkillSource(path, name, digest string) (bool, error) {
+	tree, err := openUnlinkedSetupRoot(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
-		return err
+		return false, err
+	}
+	defer tree.Close()
+	return ownedSkillSourceMatches(tree, name, digest)
+}
+
+func ownedSkillSourceMatches(tree *os.Root, name, digest string) (bool, error) {
+	directory, err := tree.Open(".")
+	if err != nil {
+		return false, err
 	}
 	defer directory.Close()
+	var files []SkillFile
+	budget := maxOwnedFiles * 256
+	if err := readOwnedTree(directory, ".", &files, &budget); err != nil {
+		return false, err
+	}
+	return ownedSkillDigest(name, files) == digest, nil
+}
+
+func readOwnedTree(directory *os.File, path string, files *[]SkillFile, budget *int) error {
 	entries, err := directory.ReadDir(*budget + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
@@ -211,7 +228,13 @@ func readOwnedTree(tree *os.Root, path string, files *[]SkillFile, budget *int) 
 			return errors.New("invalid entry in owned skill")
 		}
 		if entry.IsDir() {
-			if err := readOwnedTree(tree, child, files, budget); err != nil {
+			dir, err := sys.OpenEntryNoFollow(directory, entry.Name(), os.O_RDONLY, 0)
+			if err != nil {
+				return err
+			}
+			err = readOwnedTree(dir, child, files, budget)
+			dir.Close()
+			if err != nil {
 				return err
 			}
 		} else {
