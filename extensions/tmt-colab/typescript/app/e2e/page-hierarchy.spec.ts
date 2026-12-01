@@ -244,6 +244,10 @@ for (const width of [390, 320])
     const countBounds = (await count.boundingBox())!;
     expect(countBounds.x + countBounds.width).toBeLessThanOrEqual(pillBounds.x + pillBounds.width);
     expect(await bar.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.screenshot({
+      path: capturePath(`7112-long-title-${width}.png`),
+      animations: 'disabled',
+    });
   });
 
 test('phone keeps the state and sub-page count, with parent navigation in More', async ({
@@ -646,6 +650,21 @@ for (const width of [1440, 390])
       await page.evaluate(() => window.scrollTo(0, 0));
       await expect(capsule).toHaveCount(0);
       if (width === 1440) await expect(path).toBeVisible();
+      if (width === 1440 && colorScheme === 'light') {
+        await page.evaluate(async () => {
+          const path = '/test/work-page-browser.tsx';
+          (await import(path)).mountWorkPage(true, 'work-fields', true, undefined, 'long');
+        });
+        await expect(h1).toBeVisible();
+        await page.evaluate(() => window.scrollTo(0, 600));
+        await expect(label).toBeVisible();
+        expect(await label.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+        await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+        await expect(state).toBeVisible();
+        await expect(count).toHaveText('2/4');
+        await expect(meter).toBeVisible();
+        await frame('long-title');
+      }
     });
 
 test('a reader has no page icon picker entry point', async ({ page }) => {
