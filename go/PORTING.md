@@ -1817,7 +1817,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `AgyObservation::propose` requires the exact incumbent to be Gone,
   including PID reuse, or Alive with an Ended transition. The binding and
   preference CAS clears the previous owner, start refusal and capture
-  boundary while preserving the launch and Digest rows. SessionStart can
+  boundary and preserves the launch row. Native `set_state` also confirms
+  the old run's open Digest continuation in the same write, keeping the
+  checklist row and stamping `confirmed_at_ms`. The paired private fixture
+  pins the retained row and confirmation on replacement, including when
+  the later prompt rolls back. SessionStart can
   name a new session. First PreInvocation must match the remembered
   session, and prompt rollback leaves the replacement admitted.
   The private Go/Rust fixture pins admitted rows, output and refusal

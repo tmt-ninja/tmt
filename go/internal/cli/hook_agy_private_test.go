@@ -971,6 +971,11 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 		VALUES (?,'agy',1,'agy','default',?,1,2)`, binding.IdentityID, remembered)
 	write(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
 		VALUES ('prior',?,?,'agy',?,?,?,?)`, binding.IdentityID, binding.ID, remembered, old.PID, start, hookNowMs())
+	seededAt := hookNowMs()
+	write(`INSERT INTO focus_checklists(id,identity_id,attempt_token,through_sequence,state,created_at_ms,
+		projection,opportunity,sealed_count,settled_at_ms)
+		VALUES ('prior-continuation',?,'prior-attempt',1,'delivered',?,'full','turn_boundary',1,?)`,
+		binding.IdentityID, seededAt, seededAt)
 	if f.failPrompt {
 		write(`CREATE TRIGGER fail_replacement_prompt BEFORE INSERT ON capture_batches
 			BEGIN SELECT RAISE(ABORT,'fixture: replacement prompt write failed'); END`)
@@ -984,7 +989,20 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 	if err != nil || candidate.State != runtime.Alive || !candidate.Incarnation.Valid() {
 		t.Fatalf("private Agy candidate = %+v: %v", candidate, err)
 	}
+	startedAt := hookNowMs()
 	out := callback(f.callback)
+	var continuation string
+	var confirmed *uint64
+	if err := db.QueryRowContext(ctx, `SELECT json_array(id,identity_id,attempt_token,through_sequence,state,
+		created_at_ms=?,projection,opportunity,sealed_count,settled_at_ms=?),confirmed_at_ms
+		FROM focus_checklists WHERE id='prior-continuation'`, seededAt, seededAt).Scan(&continuation, &confirmed); err != nil {
+		t.Fatal(err)
+	}
+	wantContinuation := fmt.Sprintf(`["prior-continuation","%s","prior-attempt",1,"delivered",1,"full","turn_boundary",1,1]`, binding.IdentityID)
+	if continuation != wantContinuation || f.want == "" && confirmed != nil ||
+		f.want != "" && (confirmed == nil || *confirmed < startedAt || *confirmed > hookNowMs()) {
+		t.Fatalf("replacement continuation = %s, confirmed at %v", continuation, confirmed)
+	}
 	if native && f.want == "" {
 		const refusal = "tmt: lifecycle context unavailable; continuing without context.\n{}"
 		if out != refusal {

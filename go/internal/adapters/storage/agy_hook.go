@@ -149,6 +149,13 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	if err := requiredMutation(ok, err, "binding changed during Antigravity startup"); err != nil {
 		return false, err
 	}
+	// Native set_state confirms the old run's open Digest continuation
+	// when run_replaced sees a different incarnation.
+	if replacement {
+		if err := endDigestContinuation(r.records, expected.IdentityID, event.ObservedAtMs); err != nil {
+			return false, err
+		}
+	}
 	if replacement || event.InitialAdoption || event.FirstPreInvocation {
 		if err := r.closeBindingCapture(expected.ID, event.ObservedAtMs); err != nil {
 			return false, err

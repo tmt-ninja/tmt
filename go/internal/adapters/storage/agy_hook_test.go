@@ -703,7 +703,14 @@ func TestAgyReplacementFencesExactIncumbentAndKeepsOtherAuthority(t *testing.T) 
 				observation != `[124,"old-owner","agy",100,20000,"admitted","`+strings.Repeat("1", 64)+`"]` {
 				t.Fatalf("old launch observation = %s, %v", observation, err)
 			}
-			assertDigestContinuation(t, store, true)
+			assertDigestContinuation(t, store, !tc.admitted)
+			if tc.admitted {
+				var confirmed uint64
+				err := store.db.QueryRowContext(t.Context(), "SELECT confirmed_at_ms FROM focus_checklists WHERE id=?", digestTestChecklist).Scan(&confirmed)
+				if err != nil || confirmed != event.ObservedAtMs {
+					t.Fatalf("replacement continuation confirmation = %d, %v", confirmed, err)
+				}
+			}
 		})
 	}
 }
