@@ -1812,7 +1812,34 @@ test('a 40+ section page self-scrolls the strip, popover, and pinned column to k
   await expect(outline.locator('.page-outline-bar')).toHaveCount(72);
   await expect(ticks).toHaveAttribute('data-more-bottom', 'true');
 
-  // Scroll to the last section; the active tick stays inside both the strip and viewport.
+  // Scroll deep (Section 48 of 72): the active tick stays at least a third from the strip bottom
+  // so upcoming sections remain visible below it, with both top and bottom edge fades (#7108).
+  await page.getByRole('heading', { name: 'Section 48', exact: true }).scrollIntoViewIfNeeded();
+  const deepTick = outline.locator('.page-outline-bar').nth(47);
+  await expect(deepTick).toHaveAttribute('data-current', '');
+  await expect(ticks).toHaveAttribute('data-more-top', 'true');
+  await expect(ticks).toHaveAttribute('data-more-bottom', 'true');
+  const deepMetrics = await deepTick.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const container = node.closest('.page-outline-strip-ticks')!.getBoundingClientRect();
+    return {
+      height: box.height,
+      inStrip: box.top >= container.top - 1 && box.bottom <= container.bottom + 1,
+      inViewport: box.top >= 0 && box.bottom <= innerHeight,
+      bottomShare: (container.bottom - box.bottom) / container.height,
+    };
+  });
+  expect(deepMetrics.height).toBeGreaterThanOrEqual(2);
+  expect(deepMetrics.inStrip).toBe(true);
+  expect(deepMetrics.inViewport).toBe(true);
+  expect(deepMetrics.bottomShare).toBeGreaterThanOrEqual(1 / 3);
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7108-long-strip-1440-light.png`,
+    });
+  }
+
+  // Scroll to the last section (Section 72); the active tick stays inside both strip and viewport.
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const lastTick = outline.locator('.page-outline-bar').last();
   await expect(lastTick).toHaveAttribute('data-current', '');
@@ -1829,11 +1856,6 @@ test('a 40+ section page self-scrolls the strip, popover, and pinned column to k
     );
   });
   expect(tickInView).toBe(true);
-  if (process.env.COLAB_CAPTURE_DIR) {
-    await page.screenshot({
-      path: `${process.env.COLAB_CAPTURE_DIR}/7108-long-strip-1440-light.png`,
-    });
-  }
 
   // Hovering the strip opens the popover scrolled to the current (last) section.
   await strip.hover();
