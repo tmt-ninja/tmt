@@ -9,11 +9,13 @@ use serde_json::{Map, Value, json};
 use std::{
     io::{Read, Write},
     path::Path,
+    sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tmt_cli_style::Example;
 use tmt_colab::{
     Result,
+    blocks::schema::{BLOCK_TYPES, TYPES},
     decoder::Decoder,
     keyring::{Keyring, Layout},
     limits,
@@ -21,23 +23,6 @@ use tmt_colab::{
     store::Store,
 };
 
-const TYPES: [&str; 15] = [
-    "paragraph",
-    "heading",
-    "list",
-    "todo",
-    "table",
-    "card",
-    "question",
-    "callout",
-    "code",
-    "image",
-    "mockup",
-    "work-bundle",
-    "page-view",
-    "chart",
-    "diagram",
-];
 const MARKS: [&str; 6] = ["bold", "italic", "code", "link", "agent", "block"];
 const TABLE_ACTIONS: [&str; 7] = [
     "add-row",
@@ -99,14 +84,33 @@ fn page() -> Arg {
     crate::cli_grammar::page()
 }
 
+fn block_details() -> &'static str {
+    static DETAILS: OnceLock<&'static str> = OnceLock::new();
+    DETAILS.get_or_init(|| {
+        let types = TYPES.join(", ");
+        Box::leak(
+            format!(
+                "A structured page (tmt colab page create --structured) is made of blocks, not HTML. Every command is a granular edit that merges with what others change at the same time, so none needs a revision; a batch refused because the page moved before its commit is prepared again, up to 3 more times. A whole-text replacement carries the text block get returned (--base-file) and keeps what others typed meanwhile; when your change overlaps theirs, theirs stays and the receipt lists your hunk under droppedHunks: run block get again and reapply it. Types: {types}. Run tmt colab block types for props and insert examples, and read tmt colab skill blocks first."
+            )
+            .into_boxed_str(),
+        )
+    })
+}
+
 pub fn command() -> Command {
     spec(
         "block",
         "Read and change the blocks of a structured page",
-        "A structured page (tmt colab page create --structured) is made of blocks, not HTML. Every command is a granular edit that merges with what others change at the same time, so none needs a revision; a batch refused because the page moved before its commit is prepared again, up to 3 more times. A whole-text replacement carries the text block get returned (--base-file) and keeps what others typed meanwhile; when your change overlaps theirs, theirs stays and the receipt lists your hunk under droppedHunks: run block get again and reapply it. Types: paragraph, heading, list, todo, table, card, question, callout, code, image, mockup, work-bundle, page-view. Read tmt colab skill blocks first.",
-        example!("tmt colab block ls 10000000-0000-4000-8000-000000000001 --json"),
+        block_details(),
+        example!("tmt colab block types"),
     )
     .subcommand_required(true)
+    .subcommand(spec(
+        "types",
+        "List every admitted block type, its props, and a minimal insert example",
+        "Read only, generated directly from the Rust block admission schema. Pass --json for machine-readable prop types, ranges, defaults and examples.",
+        example!("tmt colab block types --json"),
+    ))
     .subcommand(
         spec(
             "ls",
@@ -825,9 +829,47 @@ fn write_blocks_once(
     Ok((published, receipt))
 }
 
+fn block_types_json() -> Value {
+    json!({
+        "types": BLOCK_TYPES.iter().map(|spec| spec.to_json()).collect::<Vec<_>>()
+    })
+}
+
+pub fn run_types(args: &ArgMatches) -> Result<()> {
+    let json_output = args.get_flag("json");
+    let mut output = tmt_cli_style::stream::stdout(json_output);
+    if json_output {
+        writeln!(output, "{}", block_types_json())?;
+        return Ok(());
+    }
+    for (index, spec) in BLOCK_TYPES.iter().enumerate() {
+        if index > 0 {
+            writeln!(output)?;
+        }
+        let text_mode = match (spec.has_text, spec.rich) {
+            (true, true) => "rich text",
+            (true, false) => "plain text",
+            (false, _) => "no text",
+        };
+        writeln!(output, "{} ({text_mode}) — {}", spec.name, spec.purpose)?;
+        if !spec.props.is_empty() {
+            let props = spec
+                .props
+                .iter()
+                .map(|prop| prop.summary())
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(output, "  props: {props}")?;
+        }
+        writeln!(output, "  example: {}", spec.example_command())?;
+    }
+    Ok(())
+}
+
 pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
     let (verb, args) = args.subcommand().expect("required block command");
     match verb {
+        "types" => return run_types(args),
         "ls" => return list(root, args),
         "get" => return get(root, args),
         "link" => return link(root, args),
@@ -1044,5 +1086,24 @@ mod tests {
             crate::error_code(done.unwrap_err().as_ref()),
             "COLAB_OUTCOME_UNKNOWN"
         );
+    }
+
+    #[test]
+    fn block_help_and_types_command_cover_every_admitted_type() {
+        let mut cmd = super::command();
+        let help = cmd.render_long_help().to_string();
+        let expected_types = format!("Types: {}.", super::TYPES.join(", "));
+        assert!(
+            help.contains(&expected_types),
+            "block --help missing generated Types line:\n{help}"
+        );
+        let payload = super::block_types_json();
+        let listed: Vec<&str> = payload["types"]
+            .as_array()
+            .expect("types array")
+            .iter()
+            .map(|entry| entry["type"].as_str().expect("type name"))
+            .collect();
+        assert_eq!(listed, super::TYPES);
     }
 }

@@ -530,6 +530,11 @@ fn run(matches: &clap::ArgMatches) -> Result<()> {
     {
         return cli_page_check::run(None, check);
     }
+    if command == "block"
+        && let Some(("types", types)) = args.subcommand()
+    {
+        return cli_block::run_types(types);
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let launcher = command == "serve" && serve::is_launcher(args);
     let _signals = tmt_extension_serve::Signals::register(&stop, launcher)?;
