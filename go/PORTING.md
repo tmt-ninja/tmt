@@ -2448,8 +2448,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   records typed reports, checked attempt drift and complete delivery using
   the managed launch and the existing deadline, following
   `digest_hook_command.rs::record_outcome`. The private Claude Stop test
-  pins clearing a stored refusal after delivery. Next recover typed
-  launch refusals from the exact failed verification checks.
+  pins clearing a stored refusal after delivery. Claude names checked
+  unbound endpoints, exhausted caller probes and mismatched launch bindings
+  in the worker and parent recheck. Next recover later launch verification
+  refusals, Codex evidence and the distinct storage claim-fence failures.
 - [ ] `CLI-49e`. Legacy `__focus-hook` restart notice. Preserve the original
   alias through dispatch and claim native's one bounded notice for the
   proved session, including optional merge with a successful Digest.

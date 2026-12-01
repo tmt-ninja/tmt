@@ -108,18 +108,24 @@ type callerClaim struct {
 }
 
 func (s callerSelector) observe(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure) {
+	claim, probe, failure, _ := s.observeCaller(ctx)
+	return claim, probe, failure
+}
+
+// observeCaller preserves whether the one-shot endpoint probe actually ran.
+func (s callerSelector) observeCaller(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
 	if s.lookup == nil || s.probe == nil {
-		return callerClaim{}, core.EndpointProbe{}, identityRequired()
+		return callerClaim{}, core.EndpointProbe{}, identityRequired(), false
 	}
 	claim, failure := resolveCallerClaim(ctx, s.lookup, s.discover)
 	if failure != nil {
-		return callerClaim{}, core.EndpointProbe{}, failure
+		return callerClaim{}, core.EndpointProbe{}, failure, false
 	}
 	observed, err := s.probe(ctx, claim.pane)
 	if err != nil || observed.Server.ID == "" || observed.Server.StartTime == "" || !claim.matchesProbe(observed) {
-		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
+		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true
 	}
-	return claim, observed, nil
+	return claim, observed, nil, true
 }
 
 // hookSnapshotPollStep is native provider_hook_command.rs PANE_SNAPSHOT_POLL_STEP.

@@ -213,12 +213,35 @@ func readHookCapture(ctx context.Context, store ports.Store, launch *hookCoordin
 func loadHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,
 	probe core.EndpointProbe,
 ) (claude.StartupCapture, error) {
+	capture, _, err := selectHookCapture(ctx, store, launch, claim, probe)
+	return capture, err
+}
+
+type hookCaptureSelection uint8
+
+const (
+	hookCaptureNoBinding hookCaptureSelection = iota + 1
+	hookCaptureWrongBinding
+)
+
+// selectHookCapture keeps exact misses distinct from incomplete storage data.
+func selectHookCapture(ctx context.Context, store ports.Store, launch *hookCoordinates, claim callerClaim,
+	probe core.EndpointProbe,
+) (claude.StartupCapture, hookCaptureSelection, error) {
 	key := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	var capture claude.StartupCapture
+	var selection hookCaptureSelection
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
 		binding, err := tx.Bindings().FindByEndpoint(key)
-		if err != nil || binding == nil || binding.EndpointKey() != key {
+		if err != nil {
 			return err
+		}
+		if binding == nil {
+			selection = hookCaptureNoBinding
+			return nil
+		}
+		if binding.EndpointKey() != key {
+			return nil
 		}
 		identity, err := tx.Identities().FindByID(binding.IdentityID)
 		if err != nil || identity == nil || identity.ID != binding.IdentityID {
@@ -228,17 +251,19 @@ func loadHookCapture(ctx context.Context, store ports.Store, launch *hookCoordin
 		var startupInput bool
 		if launch != nil {
 			if binding.ID != launch.BindingID || binding.IdentityID != launch.IdentityID {
+				selection = hookCaptureWrongBinding
 				return nil
 			}
 			owner, startupInput = launch.Owner, launch.StartupInput
 		} else if binding.Session.LaunchOwner != nil {
 			owner = *binding.Session.LaunchOwner
 		} else {
+			selection = hookCaptureWrongBinding
 			return nil
 		}
 		capture = claude.StartupCapture{Identity: *identity, Binding: *binding, Probe: probe,
 			Owner: owner, StartupInput: startupInput, ObservedAtMs: uint64(time.Now().UnixMilli())}
 		return nil
 	})
-	return capture, err
+	return capture, selection, err
 }

@@ -111,11 +111,16 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	write := func(ctx context.Context, body []byte) (int, error) {
 		return process.WriteHandoff(ctx, out, body)
 	}
+	var proofRefusal hookDigestRefusal
 	recheck := func(ctx context.Context) bool {
 		_, main, err := app.proveClaudeStop(ctx, store, stop, &handoff.Launch, process.Runner{})
+		_ = errors.As(err, &proofRefusal)
 		return err == nil && main.PID != 0
 	}
 	learning, _ = publishStopDigest(ctx, store, claim, recheck, write, hookNowMs)
+	if proofRefusal != "" {
+		learning = core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(proofRefusal)}
+	}
 	return 0
 }
 
@@ -206,8 +211,13 @@ func (app application) observeClaudeStop(ctx context.Context, root home.Root, st
 func (app application) proveClaudeStop(ctx context.Context, store ports.Store, stop claude.Stop, scope *core.HookCaptureLaunch,
 	runner ports.Process,
 ) (claude.StartupCapture, core.ProcessIncarnation, error) {
-	claim, probe, failure := app.caller.observe(ctx)
+	claim, probe, failure, probed := app.caller.observeCaller(ctx)
 	if failure != nil {
+		// Native caller_failure_detail names an exhausted probe as a deadline.
+		// A collapsed selector failure gives no such proof.
+		if probed && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:deadline")
+		}
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 	}
 	var launch *hookCoordinates
@@ -215,8 +225,17 @@ func (app application) proveClaudeStop(ctx context.Context, store ports.Store, s
 		launch = &hookCoordinates{IdentityID: scope.IdentityID, BindingID: scope.BindingID, StartupInput: scope.StartupInput,
 			Owner: core.ProcessIncarnation{PID: scope.OwnerPID, StartIdentity: scope.OwnerStart}}
 	}
-	capture, ok := readHookCapture(ctx, store, launch, claim, probe)
-	if !ok {
+	capture, selection, err := selectHookCapture(ctx, store, launch, claim, probe)
+	if err != nil {
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
+	}
+	switch selection {
+	case hookCaptureNoBinding:
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:caller")
+	case hookCaptureWrongBinding:
+		return claude.StartupCapture{}, core.ProcessIncarnation{}, hookDigestRefusal("launch:binding")
+	}
+	if capture.Binding.ID == "" {
 		return claude.StartupCapture{}, core.ProcessIncarnation{}, nil
 	}
 	main, err := claude.ProveStop(ctx, stop, capture, runtime.Observer{Process: runner})
