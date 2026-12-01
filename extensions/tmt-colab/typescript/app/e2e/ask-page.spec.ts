@@ -925,11 +925,11 @@ for (const [width, theme, headings] of [
     await expect(discussion.getByText('Comment on paragraph 1.', { exact: true })).toBeVisible();
   });
 
-for (const width of [1440, 1024, 390]) {
+for (const width of [1440, 1280, 1024, 390]) {
   test(`structured rows share a stable comment measure at ${width}px`, async ({ page }) => {
     const quote = 'Measure the release quote.';
     await page.setViewportSize({ width, height: 900 });
-    if (width === 1024)
+    if (width === 1280 || width === 1024)
       await page.addInitScript(() => localStorage.setItem('tmt:colab:outline-pin', 'pinned'));
     await page.goto('/');
     await run(page, 'mount', {
@@ -941,11 +941,16 @@ for (const width of [1440, 1024, 390]) {
     const paragraph = stage.locator(`[data-block-id="${id(102)}"]`);
     await expect(paragraph).toContainText(quote);
     await expect(page.locator('.tmt-side-rail')).toBeVisible();
-    if (width === 1024) {
+    if (width === 1280) {
       const outline = page.getByRole('navigation', { name: 'Page outline' });
+      await expect(outline).toHaveAttribute('data-inline-pinned', '');
       await expect(
         outline.getByRole('button', { name: 'Unpin outline', exact: true }),
       ).toBeVisible();
+    } else if (width === 1024) {
+      // Below the 1080px workspace threshold a pinned outline falls back to the strip (#7108).
+      const outline = page.getByRole('navigation', { name: 'Page outline' });
+      await expect(outline).toHaveAttribute('data-strip', '');
     }
     const rows = stage.locator('.tmt-block-doc-body > .tmt-block[data-kind]');
     const measureRows = () =>
