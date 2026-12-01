@@ -304,9 +304,108 @@ func TestFreshPublishedExtensionInstallPinsOnlyExactAndFencesTheSlot(t *testing.
 			stdout.Reset()
 			stderr.Reset()
 			if code := app.run(t.Context(), args, &stdout, &stderr); code != 1 || calls != 1 ||
-				!strings.Contains(stdout.String(), "EXTENSION_INSTALLATION_INVALID") {
+				!strings.Contains(stdout.String(), "UNSUPPORTED") {
 				t.Fatalf("existing slot reached acquisition: %d %s %s, %d calls", code, &stdout, &stderr, calls)
+			}
+			if tc.exact != "" {
+				checkPinnedPublishedExtension(t, app, prefix, control, receipt, tc.exact)
+				if calls != 1 {
+					t.Fatalf("pinned or refused intent reached acquisition: %d calls", calls)
+				}
 			}
 		})
 	}
+}
+
+func checkPinnedPublishedExtension(t *testing.T, app application, prefix, control string, receipt []byte, version string) {
+	t.Helper()
+	current := filepath.Join(control, "current")
+	command := filepath.Join(prefix, "bin", "tmt-ops")
+	beforeCurrent, err := os.Lstat(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeCommand, err := os.Lstat(command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiptPath := filepath.Join(current, "receipt.json")
+	beforeReceipt, err := os.Stat(receiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(control, "install.lock")
+	if err := os.Rename(lock, filepath.Join(t.TempDir(), "held-install.lock")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		action    string
+		flags     []string
+		errorText string
+	}{
+		{action: "install"},
+		{action: "upgrade"},
+		{action: "upgrade", flags: []string{"--unpin"}, errorText: "UNSUPPORTED"},
+		{action: "upgrade", flags: []string{"--channel=alpha"}, errorText: "The installation is pinned"},
+		{action: "install", flags: []string{"--channel=alpha"}, errorText: "The installation is pinned"},
+		{action: "upgrade", flags: []string{"--to=1.2.2"}, errorText: "Native installation does not permit a version downgrade."},
+		{action: "upgrade", flags: []string{"--to=1.2.3", "--unpin"}, errorText: "Select a valid exact version or unpin, not both."},
+	} {
+		args := append([]string{"extension", tc.action, "ops", "--prefix", prefix, "--yes", "--json"}, tc.flags...)
+		var stdout, stderr bytes.Buffer
+		code := app.run(t.Context(), args, &stdout, &stderr)
+		if tc.errorText != "" {
+			if code != 1 || !strings.Contains(stdout.String(), tc.errorText) {
+				t.Fatalf("%v = %d %s %s", args, code, &stdout, &stderr)
+			}
+			continue
+		}
+		var report struct {
+			Installed, Changed, SkippedPinned bool
+			Version                           string
+		}
+		if code != 0 || stderr.Len() != 0 || json.Unmarshal(stdout.Bytes(), &report) != nil ||
+			!report.Installed || report.Changed || report.Version != version || report.SkippedPinned != (tc.action == "upgrade") {
+			t.Fatalf("%v returned unexpected report: %d %s %s", args, code, &stdout, &stderr)
+		}
+	}
+	for path, before := range map[string]os.FileInfo{current: beforeCurrent, command: beforeCommand} {
+		if live, err := os.Lstat(path); err != nil || !os.SameFile(live, before) {
+			t.Fatalf("pinned selection changed %s (%v)", path, err)
+		}
+	}
+	if live, err := os.Stat(receiptPath); err != nil || !os.SameFile(live, beforeReceipt) || !live.ModTime().Equal(beforeReceipt.ModTime()) {
+		t.Fatalf("pinned selection rewrote receipt (%v)", err)
+	}
+	if body, err := os.ReadFile(receiptPath); err != nil || !bytes.Equal(body, receipt) {
+		t.Fatalf("pinned selection changed receipt bytes (%v)", err)
+	}
+	if _, err := os.Lstat(lock); !os.IsNotExist(err) {
+		t.Fatalf("read-only selection opened or recreated the lock (%v)", err)
+	}
+	if releases, err := os.ReadDir(filepath.Join(control, "releases")); err != nil || len(releases) != 1 {
+		t.Fatalf("pinned selection staged a release: %v (%v)", releases, err)
+	}
+	assertInvalid := func() {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		args := []string{"extension", "upgrade", "ops", "--prefix", prefix, "--yes", "--json"}
+		if code := app.run(t.Context(), args, &stdout, &stderr); code != 1 ||
+			!strings.Contains(stdout.String(), "EXTENSION_INSTALLATION_INVALID") {
+			t.Fatalf("unverified current release was accepted: %d %s %s", code, &stdout, &stderr)
+		}
+	}
+	held := filepath.Join(t.TempDir(), "held-command")
+	if err := os.Rename(command, held); err != nil {
+		t.Fatal(err)
+	}
+	assertInvalid()
+	if err := os.Rename(held, command); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(receiptPath, []byte("private invalid receipt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertInvalid()
+
 }

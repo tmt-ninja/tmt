@@ -286,6 +286,9 @@ func init() {
 	extensionInstall := grammar.child("extension").child("install")
 	extensionInstall.operands = []operandSpec{required("name")}
 	extensionInstall.options = []string{"yes", "prefix", "channel", "to", "repair", "archive", "manifest", "skills"}
+	extensionUpgrade := grammar.child("extension").child("upgrade")
+	extensionUpgrade.operands = []operandSpec{required("name")}
+	extensionUpgrade.options = []string{"yes", "prefix", "channel", "to", "unpin"}
 	options = append(options,
 		optionSpec{name: "repair"},
 		optionSpec{name: "archive", value: true},

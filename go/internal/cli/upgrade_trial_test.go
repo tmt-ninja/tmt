@@ -67,6 +67,7 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 		args []string
 		code string
 	}{
+		{[]string{"extension", "upgrade", "ops", "--prefix", filepath.Join(world, "upgrade-absent"), "--unpin", "--yes", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"extension", "install", "ops", "--prefix", filepath.Join(world, "published-absent"), "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"extension", "install", "ops", "--prefix", prefix, "--to", "1.2.3", "--channel", "stable", "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},
 		{[]string{"extension", "install", "ops", "--prefix", prefix, "--yes", "--json"}, "NATIVE_INSTALL_TRIAL_REFUSED"},

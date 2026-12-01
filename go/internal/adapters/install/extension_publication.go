@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"maps"
 	"os"
 	"path/filepath"
@@ -116,7 +117,7 @@ func admitLocalExtensionCLI(product, running string, candidate localExtensionArc
 }
 
 // InstallPublishedExtension installs a published archive into an absent
-// official product slot. The caller owns consent. The acquisition function
+// slot or returns an existing pinned release unchanged. The caller owns consent. The acquisition function
 // is called only after the trial, identity and slot checks.
 func InstallPublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
 	running string, acquire release.ExtensionArchiveAcquirer) (LocalExtensionInstallation, error) {
@@ -133,6 +134,21 @@ func InstallPublishedExtension(ctx context.Context, product, prefix, exact strin
 	if prefix == "" {
 		return result, errors.New("Installation prefix must not be empty.")
 	}
+	binary := "tmt-" + product
+	command := filepath.Join(prefix, "bin", binary)
+	if link, err := os.Readlink(command); err == nil && link == localExtensionCommandTarget(binary) {
+		selection, err := SelectPublishedExtensionUpgrade(product, prefix, channel, exact, false)
+		if err != nil {
+			return result, err
+		}
+		if selection.SkippedPinned {
+			return selection.Current, nil
+		}
+		return result, ErrPublishedExtensionActivationPending
+	}
+	if err := requireFreshExtensionSlot(filepath.Join(prefix, "lib", binary, "current"), command); err != nil {
+		return result, err
+	}
 	if channel == "" {
 		channel = release.NativeAlpha
 	}
@@ -142,10 +158,6 @@ func InstallPublishedExtension(ctx context.Context, product, prefix, exact strin
 	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
 	if !ok {
 		return result, errors.New("No official extension artifact supports this platform.")
-	}
-	binary := "tmt-" + product
-	if err := requireFreshExtensionSlot(filepath.Join(prefix, "lib", binary, "current"), filepath.Join(prefix, "bin", binary)); err != nil {
-		return result, err
 	}
 	if acquire == nil {
 		return result, errors.New("Published extension acquisition is unavailable.")
@@ -517,17 +529,29 @@ func planLocalExtensionReplacement(receipt installedExtensionReceipt, candidate 
 	if receipt.pinned != nil && *receipt.pinned != candidate.version {
 		return false, errors.New("The installation is pinned; explicitly select a version or unpin it.")
 	}
-	version, _ := parseExtensionVersion(candidate.version)
-	order := version.compareMinimum(receipt.version)
-	switch {
-	case order < 0:
-		return false, errors.New("Native installation does not permit a version downgrade.")
-	case order == 0 && candidate.version != receipt.versionText:
-		return false, errors.New("Build metadata alone cannot select a different installed release.")
-	case receipt.target != candidate.target || order == 0 && !sameLocalExtensionArtifact(receipt, candidate):
+	order, err := compareExtensionUpgradeVersion(receipt, candidate.version)
+	if err != nil {
+		return false, err
+	}
+	if receipt.target != candidate.target || order == 0 && !sameLocalExtensionArtifact(receipt, candidate) {
 		return false, errors.New("Installed target or equal-version artifact integrity does not match.")
 	}
 	return order > 0, nil
+}
+
+func compareExtensionUpgradeVersion(receipt installedExtensionReceipt, text string) (int, error) {
+	version, ok := parseExtensionVersion(text)
+	if !ok {
+		return 0, errors.New("Select a valid exact version or unpin, not both.")
+	}
+	order := version.compareMinimum(receipt.version)
+	switch {
+	case order < 0:
+		return 0, errors.New("Native installation does not permit a version downgrade.")
+	case order == 0 && text != receipt.versionText:
+		return 0, errors.New("Build metadata alone cannot select a different installed release.")
+	}
+	return order, nil
 }
 
 func sameLocalExtensionArtifact(receipt installedExtensionReceipt, candidate localExtensionArchive) bool {
@@ -657,8 +681,12 @@ func writeLocalExtensionStage(ctx context.Context, stage *os.Root, prefix, binar
 }
 
 func localExtensionSkills(candidate localExtensionArchive) []string {
+	return extensionSkillNames(maps.Keys(candidate.files))
+}
+
+func extensionSkillNames(paths iter.Seq[string]) []string {
 	names := []string{}
-	for path := range candidate.files {
+	for path := range paths {
 		rest, ok := strings.CutPrefix(path, "skills/")
 		if name, file, found := strings.Cut(rest, "/"); ok && found && file == "SKILL.md" {
 			names = append(names, name)

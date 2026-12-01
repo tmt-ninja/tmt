@@ -1859,8 +1859,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   absence and locked staging boundaries as local installation. The injected
   CLI fixture pins latest alpha with a null pin, exact stable with a pin,
   GitHub source evidence, an incompatible CLI floor and a concurrent winner
-  left current. Trial refuses before source construction. Published replay,
-  replacement, online repair, upgrade, removal and global skills remain open.
+  left current. Trial refuses before source construction. Existing published
+  install and upgrade share native `select_upgrade` intent. The verified
+  pinned branch returns current without source construction or writes.
+  CLI fixtures pin the receipt, command and current inodes, with no lock
+  creation. `TestPublishedExtensionSelectionKeepsInstalledSemVerSeparate`
+  covers channel inheritance, pin decisions and exact-version refusals using
+  installed SemVer independent of the published index validator.
+  Existing-release acquisition and activation, online repair, removal and
+  global skills remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

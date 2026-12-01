@@ -56,23 +56,16 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 			return fail("USAGE_ERROR", "Local extension installation requires the stable or alpha channel.", 1)
 		}
 	}
-	if !inv.has("yes") {
-		question := "Install the verified " + name + " extension"
-		if repair {
-			question = "Repair the " + name + " extension; retain the damaged release"
-		}
-		diagnostic, _ := stderr.(*os.File)
-		if app.stdin == nil || diagnostic == nil ||
-			clistyle.DetectInteraction(inv.json, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
-			return fail("EXTENSION_CONSENT_REQUIRED", question+" requires explicit --yes; no changes were made.", 1)
-		}
-		accepted, err := askOrchWriteConsent(app.stdin, stderr, question, "No changes made.")
-		if err != nil {
-			return fail("EXTENSION_IO_ERROR", "Could not ask for consent.", 1)
-		}
-		if !accepted {
-			return 0
-		}
+	question := "Install the verified " + name + " extension"
+	if repair {
+		question = "Repair the " + name + " extension; retain the damaged release"
+	}
+	accepted, failure := app.extensionWriteConsent(inv, stderr, question)
+	if failure != nil {
+		return publish(stdout, stderr, failure, inv.json)
+	}
+	if !accepted {
+		return 0
 	}
 	prefix := inv.options["prefix"]
 	if !inv.has("prefix") {
@@ -101,6 +94,9 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 		result, err = install.InstallPublishedExtension(ctx, name, prefix, inv.options["to"], channel, Version, acquire)
 	}
 	if err != nil {
+		if errors.Is(err, install.ErrPublishedExtensionActivationPending) {
+			return fail("UNSUPPORTED", err.Error(), 1)
+		}
 		var required *install.LocalExtensionCLIRequired
 		if errors.As(err, &required) {
 			failure := bindingFailure(code, err.Error(), 1)
@@ -128,8 +124,81 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 	return publish(stdout, stderr, report, inv.json)
 }
 
+func (app application) extensionWriteConsent(inv invocation, stderr io.Writer, question string) (bool, *output.Failure) {
+	if inv.has("yes") {
+		return true, nil
+	}
+	diagnostic, _ := stderr.(*os.File)
+	if app.stdin == nil || diagnostic == nil ||
+		clistyle.DetectInteraction(inv.json, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
+		return false, bindingFailure("EXTENSION_CONSENT_REQUIRED", question+" requires explicit --yes; no changes were made.", 1)
+	}
+	accepted, err := askOrchWriteConsent(app.stdin, stderr, question, "No changes made.")
+	if err != nil {
+		return false, bindingFailure("EXTENSION_IO_ERROR", "Could not ask for consent.", 1)
+	}
+	return accepted, nil
+}
+
+func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
+	fail := func(code, message string, status int) int {
+		return publish(stdout, stderr, bindingFailure(code, message, status), inv.json)
+	}
+	if flavor.Trial {
+		return fail("NATIVE_UPGRADE_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1)
+	}
+	name := inv.operands[0]
+	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
+		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name), 1)
+	}
+	unpin := inv.has("unpin")
+	exact := inv.options["to"]
+	if inv.has("to") && (unpin || exact == "") {
+		return fail("USAGE_ERROR", "Select a valid exact version or unpin, not both.", 1)
+	}
+	accepted, failure := app.extensionWriteConsent(inv, stderr, "Update the "+name+" extension")
+	if failure != nil {
+		return publish(stdout, stderr, failure, inv.json)
+	}
+	if !accepted {
+		return 0
+	}
+	if err := ctx.Err(); err != nil {
+		return fail("EXTENSION_UPGRADE_FAILED", "Extension update interrupted before activation.", 130)
+	}
+	prefix := inv.options["prefix"]
+	if !inv.has("prefix") {
+		var err error
+		prefix, err = remoteInstallPrefix()
+		if err != nil {
+			return fail("EXTENSION_UPGRADE_FAILED", err.Error(), 1)
+		}
+	}
+	channel := release.NativeChannel(strings.ToLower(inv.options["channel"]))
+	if inv.has("channel") && channel != release.NativeAlpha && channel != release.NativeStable {
+		return fail("USAGE_ERROR", "Published release channel required.", 1)
+	}
+	selection, err := install.SelectPublishedExtensionUpgrade(name, prefix, channel, exact, unpin)
+	if err != nil {
+		if errors.Is(err, install.ErrExtensionNotInstalled) {
+			return fail("EXTENSION_NOT_INSTALLED", fmt.Sprintf("%s is not installed. Install it with: %s extension install %s", name, flavor.Binary, name), 1)
+		}
+		var occupied *install.LocalExtensionSlotConflict
+		code := "EXTENSION_UPGRADE_FAILED"
+		if errors.As(err, &occupied) {
+			code = "EXTENSION_INSTALLATION_INVALID"
+		}
+		return fail(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", 1)
+	}
+	if selection.SkippedPinned {
+		report := localExtensionInstallReport{product: name, executable: selection.Current.Executable, version: selection.Current.Version, pinnedUpgrade: true}
+		return publish(stdout, stderr, report, inv.json)
+	}
+	return fail("UNSUPPORTED", install.ErrPublishedExtensionActivationPending.Error(), 1)
+}
+
 type localExtensionInstallReport struct {
-	changed, repair                           bool
+	changed, repair, pinnedUpgrade            bool
 	retained                                  *string
 	product, executable, version, offer, hint string
 	skills                                    []string
@@ -138,6 +207,10 @@ type localExtensionInstallReport struct {
 func (r localExtensionInstallReport) ExitStatus() int            { return 0 }
 func (r localExtensionInstallReport) HumanStream() output.Stream { return output.Stdout }
 func (r localExtensionInstallReport) JSON() any {
+	if r.pinnedUpgrade {
+		return map[string]any{"extension": r.product, "installed": true, "changed": false,
+			"version": r.version, "executable": r.executable, "skippedPinned": true}
+	}
 	if r.repair {
 		return map[string]any{"extension": r.product, "installed": true, "changed": r.changed, "version": r.version,
 			"executable": r.executable, "retainedRelease": r.retained}
@@ -150,6 +223,11 @@ func (r localExtensionInstallReport) JSON() any {
 		"executable": r.executable, "skills": skills}
 }
 func (r localExtensionInstallReport) Human(w io.Writer) error {
+	if r.pinnedUpgrade {
+		_, err := fmt.Fprintf(w, "%s %s is pinned; nothing changed. Clear the pin with: %s extension upgrade %s --unpin\n",
+			r.product, r.version, flavor.Binary, r.product)
+		return err
+	}
 	if r.repair {
 		if !r.changed {
 			_, err := fmt.Fprintf(w, "%s %s is already verified.\n", r.product, r.version)
