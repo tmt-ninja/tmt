@@ -47,6 +47,7 @@ struct Paint<'a> {
     entries: Vec<String>,
     originals: std::collections::HashMap<String, Range<usize>>,
     feedback: Vec<(Range<usize>, u64)>,
+    keepable: Vec<super::Keepable>,
     pane_start: Option<usize>,
     next_mention: usize,
 }
@@ -73,6 +74,7 @@ impl<'a> Paint<'a> {
             entries: Vec::new(),
             originals: Default::default(),
             feedback: Vec::new(),
+            keepable: Vec::new(),
             pane_start: None,
             next_mention: 0,
         }
@@ -303,6 +305,7 @@ impl<'a> Paint<'a> {
             timeline_entries: self.entries,
             originals: self.originals,
             feedback: self.feedback,
+            keepable: self.keepable,
             copy: self.copy,
             note_sources: self.notes,
         }
@@ -676,13 +679,42 @@ impl Session {
                         _ => unreachable!(),
                     };
                     let start = paint.lines.len();
-                    paint.header(
+                    // The key Core keeps this reply by: its request, or a terminal final.
+                    let keep_key = match &entry.kind {
+                        model::Kind::Final { response_id, .. } => response_id.as_str(),
+                        _ => request.map_or("", String::as_str),
+                    };
+                    // Core keeps a final that answered the viewer's request by that request.
+                    let kept = self.kept_keys.iter().any(|kept| {
+                        kept == keep_key
+                            || entry.acknowledgements.iter().any(|ack| {
+                                &ack.request == kept
+                                    && Some(ack.identity.as_str()) == context.viewer.as_deref()
+                            })
+                    });
+                    paint.header_with_mark(
                         exchange_view::Sender::Agent(&context.name),
                         &context.reader,
                         &entry_stamp(&stamp, at_ms),
                         muted,
+                        kept.then_some(crate::board::kept_replies::KeepReplyMark::Kept),
                         format!("reply {}", entry.id),
                     );
+                    // Blank cells between the end of the names and the time span.
+                    let free = {
+                        let spans = &paint.lines[start].spans;
+                        let mut cells = 0;
+                        let mut names_end = 0;
+                        for span in spans.iter().take(spans.len().saturating_sub(1)) {
+                            let text = span.content.trim_end();
+                            if !text.is_empty() {
+                                names_end = cells + unicode_width::UnicodeWidthStr::width(text);
+                            }
+                            cells += span.width();
+                        }
+                        cells - names_end
+                    };
+                    let header_width = paint.lines[start].width();
                     if let Some(text) = text {
                         let source = request.filter(|_| !truncated).and_then(|request| {
                             self.finals
@@ -725,6 +757,21 @@ impl Session {
                         paint.truncated(truncated);
                         if let model::Kind::Final { response_id, .. } = &entry.kind {
                             paint.original(response_id, start);
+                        }
+                        // Only the viewer's own replies can be kept; one that answered
+                        // someone else is muted and Core would refuse it.
+                        if !muted && !keep_key.is_empty() {
+                            let stamp_cells =
+                                paint.lines[start].spans.last().map_or(0, Span::width);
+                            paint.keepable.push(super::Keepable {
+                                key: keep_key.to_owned(),
+                                rows: start..paint.lines.len(),
+                                button_end: header_width.saturating_sub(stamp_cells),
+                                free,
+                                at_ms,
+                                excerpt: super::Keepable::excerpt(text),
+                                kept,
+                            });
                         }
                     } else {
                         paint.caption("○ reply text unavailable");

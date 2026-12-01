@@ -598,11 +598,16 @@ impl App {
                 const SELECT: &str = "select text to copy · Shift+arrows select · Esc back";
                 const WITH_SCREEN: &str =
                     "select text to copy · Shift+arrows select · l live screen · Esc back";
-                if WITH_SCREEN.chars().count() <= width {
-                    WITH_SCREEN
-                } else {
-                    SELECT
-                }
+                // Keeping a recent reply joins before the live screen when Core can keep it.
+                const WITH_KEEP: &str =
+                    "select text to copy · Shift+arrows select · K keep · Esc back";
+                const WITH_BOTH: &str =
+                    "select text to copy · Shift+arrows select · l live screen · K keep · Esc back";
+                let keep = self.keep_message_capable();
+                [(keep, WITH_BOTH), (keep, WITH_KEEP), (true, WITH_SCREEN)]
+                    .into_iter()
+                    .find(|(offered, hint)| *offered && hint.chars().count() <= width)
+                    .map_or(SELECT, |(_, hint)| hint)
             },
         )
     }

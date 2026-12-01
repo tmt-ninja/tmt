@@ -58,6 +58,46 @@ pub struct SendNowDone {
 
 pub(super) type ConversationKey = (Option<String>, String);
 
+/// One of the agent's replies in the transcript that `keptReplies.add` can keep.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Keepable {
+    /// `req_` for a reply to a request, `rsp_` for a terminal final.
+    pub key: String,
+    /// Transcript lines of its header and body; the header is the first.
+    pub rows: std::ops::Range<usize>,
+    /// The header cell where the time begins; the keep button ends one cell before it.
+    pub button_end: usize,
+    /// Blank header cells between the names and the time.
+    pub free: usize,
+    pub at_ms: Option<u64>,
+    pub excerpt: String,
+    pub kept: bool,
+}
+
+impl State {
+    /// The active conversation's keepable replies as last painted, newest first.
+    pub(super) fn recent_keepable(&self) -> Vec<Keepable> {
+        self.active
+            .as_ref()
+            .and_then(|identity| self.sessions.get(identity))
+            .and_then(|session| session.rendered.as_ref())
+            .map_or_else(Vec::new, |rendered| {
+                rendered.keepable.iter().rev().cloned().collect()
+            })
+    }
+}
+
+impl Keepable {
+    pub(super) fn excerpt(text: &str) -> String {
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(160)
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Refresh {
     Current,
@@ -210,6 +250,8 @@ struct Rendered {
     timeline_entries: Vec<String>,
     originals: std::collections::HashMap<String, std::ops::Range<usize>>,
     feedback: Vec<(std::ops::Range<usize>, u64)>,
+    /// The agent's replies the viewer can keep, in transcript order.
+    keepable: Vec<Keepable>,
     /// What each displayed line was written as, for copying a selection as source.
     copy: copy::Map,
     note_sources: note_source::Map,
@@ -252,6 +294,9 @@ struct Session {
     pane_output_fresh: bool,
     older_demand: bool,
     kept_anchor: Option<(String, u64)>,
+    /// Keys of this agent's kept replies when the transcript was built; a reply among
+    /// them is painted with `⚑` and offers no keep.
+    kept_keys: Vec<String>,
     pane_rebuild: bool,
     pane_failure: Option<AnswerFailure>,
     transcript_context: transcript::Context,
@@ -291,6 +336,7 @@ impl Default for Session {
             pane_output_fresh: false,
             older_demand: false,
             kept_anchor: None,
+            kept_keys: Vec::new(),
             pane_rebuild: false,
             pane_failure: None,
             transcript_context: Default::default(),
@@ -520,6 +566,11 @@ impl Session {
     }
 
     fn prepare_app(&mut self, width: usize, look: Look, app: &App) -> bool {
+        let kept = app.kept_reply_keys(&self.transcript_context.member);
+        if kept != self.kept_keys {
+            self.kept_keys = kept;
+            self.stale = true;
+        }
         self.prepare_with_work(width, look, &app.references, app.work.references())
     }
 
@@ -571,6 +622,7 @@ impl Session {
                 timeline_entries: transcript.timeline_entries,
                 originals: transcript.originals,
                 feedback: transcript.feedback,
+                keepable: transcript.keepable,
                 copy: transcript.copy,
                 note_sources: transcript.note_sources,
             });
@@ -1587,7 +1639,12 @@ fn render_target(
                 .unwrap_or_default(),
         )]);
     }
-    let highlight = session.kept_highlight(app);
+    let keepable = &session.rendered.as_ref().unwrap().keepable;
+    // A kept-reply jump owns the highlight; otherwise the hovered reply lights up.
+    let hovered = hovered_keepable(app, keepable);
+    let highlight = session
+        .kept_highlight(app)
+        .or_else(|| hovered.map(|reply| reply.rows.clone()));
     let (offset, shown) = app.scrolls.show_with(
         frame,
         Pane::Replies,
@@ -1605,6 +1662,16 @@ fn render_target(
         },
     );
     if interactive {
+        let hits = keep_hits(
+            frame,
+            app,
+            keepable,
+            hovered.map(|reply| reply.key.as_str()),
+            body,
+            offset..offset.saturating_add(shown).min(mapped.lines.len()),
+            look,
+        );
+        *app.kept_replies.keep_hits.borrow_mut() = hits;
         super::member_links::paint_hits(
             frame,
             app,
@@ -1668,10 +1735,83 @@ fn render_target(
             offset,
         );
     }
+    if let Some(picker) = app.kept_replies.picker.as_ref()
+        && Some(picker.member_id.as_str()) == row["id"].as_str()
+    {
+        super::kept_replies::keep_picker::paint(frame, picker, body, look);
+    }
     state.painted_answers = painted_answers;
     state.response_area = Some(body);
     state.header_hits = painted_controls;
     state.send_now_hit = send_now_hit;
+}
+
+/// The reply under the pointer, while it can still be kept.
+fn hovered_keepable<'a>(app: &App, keepable: &'a [Keepable]) -> Option<&'a Keepable> {
+    let key = app.kept_replies.hover.as_deref()?;
+    keepable
+        .iter()
+        .find(|reply| reply.key == key && !reply.kept)
+}
+
+/// Where the pointer can keep a painted reply, and the hovered reply's `⚑ keep` button on its
+/// header, just left of the time. A narrow header shows `⚑`; one with no room shows none.
+fn keep_hits(
+    frame: &mut Frame,
+    app: &App,
+    keepable: &[Keepable],
+    hovered: Option<&str>,
+    body: Rect,
+    visible: std::ops::Range<usize>,
+    look: Look,
+) -> Vec<super::kept_replies::KeepHit> {
+    if !app.keep_message_capable() {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    for reply in keepable.iter().filter(|reply| !reply.kept) {
+        let start = reply.rows.start.max(visible.start);
+        let end = reply.rows.end.min(visible.end);
+        if start >= end {
+            continue;
+        }
+        let y = body.y + u16::try_from(start - visible.start).unwrap_or(u16::MAX);
+        let rows = Rect::new(
+            body.x,
+            y,
+            body.width,
+            u16::try_from(end - start).unwrap_or(u16::MAX),
+        );
+        // The label, a cell before the time, and a cell after the names.
+        let label = if reply.free >= 6 + 2 {
+            Some("⚑ keep")
+        } else if reply.free >= 3 {
+            Some("⚑")
+        } else {
+            None
+        };
+        let button = label
+            .filter(|_| visible.contains(&reply.rows.start))
+            .and_then(|label| {
+                let width = u16::try_from(unicode_width::UnicodeWidthStr::width(label)).ok()?;
+                let end = u16::try_from(reply.button_end).ok()?.checked_sub(1)?;
+                let x = body.x + end.checked_sub(width)?;
+                let area = Rect::new(x, y, width, 1).intersection(body);
+                (area.width == width).then_some((area, label))
+            });
+        if hovered == Some(reply.key.as_str())
+            && let Some((area, label)) = button
+        {
+            let style = look.role(Role::Selection).patch(look.role(Role::Keycap));
+            frame.buffer_mut().set_string(area.x, area.y, label, style);
+        }
+        hits.push(super::kept_replies::KeepHit {
+            rows,
+            button: button.map(|(area, _)| area),
+            key: reply.key.clone(),
+        });
+    }
+    hits
 }
 
 /// The Send now chip, right-aligned on a conversation's footer row. It names the agent it acts

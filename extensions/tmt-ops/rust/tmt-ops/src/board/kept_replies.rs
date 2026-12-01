@@ -1,5 +1,7 @@
 //! Kept replies in one-to-one Talk: Core API projection, selection by key, and clipped hits.
-use crate::core::Core;
+use crate::core::{Core, SquadError};
+
+pub(in crate::board) mod keep_picker;
 use ratatui::layout::Rect;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -55,7 +57,7 @@ impl KeepReplyMark {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::board) struct KeptReplySummary {
+pub(crate) struct KeptReplySummary {
     pub key: String,
     pub member_id: String,
     pub source: Source,
@@ -136,6 +138,21 @@ pub(in crate::board) struct KeptRepliesState {
     pub pressed_unpin: Option<UnpinPress>,
     pub expanded_projection: RefCell<Option<ExpandedProjection>>,
     pub hits: RefCell<Vec<RowHit>>,
+    /// Whether Core can keep an existing reply (`keptReplies.add`).
+    pub add_supported: Option<bool>,
+    /// The reply under the pointer, keyed as Core keeps it.
+    pub hover: Option<String>,
+    /// Painted replies that can be kept, with their keep button when it fits.
+    pub keep_hits: RefCell<Vec<KeepHit>>,
+    pub picker: Option<keep_picker::Picker>,
+}
+
+/// A painted reply the pointer can keep: its rows, and the `⚑ keep` button on its header.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::board) struct KeepHit {
+    pub rows: Rect,
+    pub button: Option<Rect>,
+    pub key: String,
 }
 
 impl KeptRepliesState {
@@ -157,8 +174,28 @@ impl KeptRepliesState {
             self.collapsed = false;
             self.pressed_unpin = None;
             *self.expanded_projection.borrow_mut() = None;
+            self.hover = None;
+            self.picker = None;
+            self.keep_hits.borrow_mut().clear();
             self.invalidate_hits();
         }
+    }
+
+    /// Merge the item Core just kept, newest first like `keptReplies.list`.
+    pub(in crate::board) fn add_confirmed(&mut self, item: KeptReplySummary) -> bool {
+        if self.member_id.as_deref() != Some(item.member_id.as_str()) {
+            return false;
+        }
+        self.items.retain(|kept| kept.key != item.key);
+        let at = self
+            .items
+            .iter()
+            .position(|kept| kept.at_ms < item.at_ms)
+            .unwrap_or(self.items.len());
+        self.items.insert(at, item);
+        self.hover = None;
+        self.reconcile_selection();
+        true
     }
 
     pub(in crate::board) fn publish(&mut self, member_id: &str, items: Vec<KeptReplySummary>) {
@@ -316,6 +353,37 @@ pub(in crate::board) fn capability_supported(operations: &[Value]) -> bool {
     has("keptReplies.list") && has("keptReplies.show") && has("keptReplies.remove")
 }
 
+/// Core can keep a reply that already arrived, not only the next one.
+pub(in crate::board) fn add_supported(operations: &[Value]) -> bool {
+    capability_supported(operations)
+        && operations
+            .iter()
+            .any(|op| op.as_str() == Some("keptReplies.add"))
+}
+
+pub(in crate::board) fn add(core: &Core, key: &str) -> Result<KeptReplySummary, SquadError> {
+    let document = core.api("keptReplies.add", json!({ "key": key }))?;
+    parse_list_items(&json!({ "items": [document] }))
+        .pop()
+        .ok_or_else(|| SquadError::new("KEPT_REPLY_INVALID", "Core did not return the kept reply."))
+}
+
+/// What a refused keep tells the person, by Core's error code.
+fn keep_refusal(error: &SquadError, agent: &str) -> String {
+    match error.code.as_str() {
+        "KEPT_REPLY_NOT_FOUND" => "Can't keep it: that message has expired.".into(),
+        "KEPT_REPLY_NOT_YOURS" => {
+            "Can't keep it: that reply answered someone else's message.".into()
+        }
+        "KEPT_REPLY_NO_ANSWER" => {
+            format!("Nothing to keep yet: {agent} hasn't answered that message.")
+        }
+        "KEEP_REPLY_LIMIT" => "Kept replies is full (64). Unpin one to keep another.".into(),
+        "API_INPUT_INVALID" => "This Core can't keep earlier messages. Upgrade tmt.".into(),
+        _ => error.message.clone(),
+    }
+}
+
 pub(in crate::board) fn parse_list_items(document: &Value) -> Vec<KeptReplySummary> {
     document["items"]
         .as_array()
@@ -422,6 +490,119 @@ impl super::app::App {
 
     pub(in crate::board) fn keep_reply_capable(&self) -> bool {
         self.kept_replies.supported.unwrap_or(false)
+    }
+
+    /// Hover keep, `K` and their hints exist only when Core can keep an existing reply.
+    pub(in crate::board) fn keep_message_capable(&self) -> bool {
+        self.keep_reply_capable() && self.kept_replies.add_supported == Some(true)
+    }
+
+    /// Keys of `member`'s kept replies, sorted; empty for another agent.
+    pub(in crate::board) fn kept_reply_keys(&self, member: &str) -> Vec<String> {
+        if self.kept_replies.member_id.as_deref() != Some(member) {
+            return Vec::new();
+        }
+        let mut keys: Vec<String> = self
+            .kept_replies
+            .items
+            .iter()
+            .map(|item| item.key.clone())
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    fn conversation_agent_name(&self) -> String {
+        self.conversation_target()
+            .and_then(|target| {
+                self.target_row(&target)?["name"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "the agent".into())
+    }
+
+    /// A press on the hovered reply's `⚑ keep` button keeps that reply.
+    pub(in crate::board) fn keep_click(
+        &mut self,
+        event: ratatui::crossterm::event::MouseEvent,
+    ) -> Option<super::app::Effect> {
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+        if event.kind != MouseEventKind::Down(MouseButton::Left) || !self.keep_message_capable() {
+            return None;
+        }
+        let point = ratatui::layout::Position::new(event.column, event.row);
+        let member_id = self.conversation_member_id()?;
+        let key = self
+            .kept_replies
+            .keep_hits
+            .borrow()
+            .iter()
+            .find(|hit| {
+                hit.button.is_some_and(|button| button.contains(point))
+                    && self.kept_replies.hover.as_deref() == Some(hit.key.as_str())
+            })
+            .map(|hit| hit.key.clone())?;
+        Some(super::app::Effect::Act(super::app::Request::KeptAdd {
+            member_id,
+            key,
+        }))
+    }
+
+    /// The reply under a pointer move becomes the hovered one; nothing else changes.
+    pub(in crate::board) fn keep_hover(&mut self, event: ratatui::crossterm::event::MouseEvent) {
+        let point = ratatui::layout::Position::new(event.column, event.row);
+        let hover = self
+            .keep_message_capable()
+            .then(|| {
+                self.kept_replies
+                    .keep_hits
+                    .borrow()
+                    .iter()
+                    .find(|hit| hit.rows.contains(point))
+                    .map(|hit| hit.key.clone())
+            })
+            .flatten();
+        self.kept_replies.hover = hover;
+    }
+
+    pub(in crate::board) fn finished_kept_add(
+        &mut self,
+        member_id: &str,
+        result: Result<KeptReplySummary, SquadError>,
+    ) {
+        self.kept_replies.picker = None;
+        let agent = self.conversation_agent_name();
+        match result {
+            Ok(item) => {
+                let at_ms = item.at_ms;
+                if item.member_id == member_id && self.kept_replies.add_confirmed(item) {
+                    let time = i64::try_from(at_ms).ok().and_then(|at| {
+                        super::local_time::time_in(
+                            at,
+                            i64::try_from(crate::status::now_ms()).unwrap_or(i64::MAX),
+                            self.local_zone.as_ref().unwrap_or(&jiff::tz::TimeZone::UTC),
+                        )
+                    });
+                    let notice = match time {
+                        Some(time) => format!(
+                            "✓ Kept {agent}'s {time} reply. It stays in Kept replies until you unpin it."
+                        ),
+                        None => format!(
+                            "✓ Kept {agent}'s reply. It stays in Kept replies until you unpin it."
+                        ),
+                    };
+                    self.set_notice(Some(notice), false);
+                }
+            }
+            Err(error) => {
+                if error.code == "API_INPUT_INVALID" {
+                    self.kept_replies.add_supported = Some(false);
+                    self.kept_replies.hover = None;
+                }
+                self.set_notice(Some(keep_refusal(&error, &agent)), true);
+            }
+        }
     }
 
     pub(in crate::board) fn conversation_member_id(&self) -> Option<String> {

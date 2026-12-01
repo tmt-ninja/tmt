@@ -33,7 +33,7 @@ fn a_rebound_checklist_key_shows_on_the_chip_and_help_without_a_redundant_footer
     std::fs::write(&path, "# mine\n").unwrap();
     let mut config = crate::config::Config::read(path.clone()).unwrap();
     config
-        .set_setting(None, "keys.member-checklist", "K")
+        .set_setting(None, "keys.member-checklist", "J")
         .unwrap();
     let saved = crate::config::Config::read(path).unwrap();
     app.view
@@ -47,18 +47,18 @@ fn a_rebound_checklist_key_shows_on_the_chip_and_help_without_a_redundant_footer
         .unwrap();
     let shown = text(&app);
     assert!(
-        shown.contains("K  Checklist"),
-        "the chip leads with K\n{shown}"
+        shown.contains("J  Checklist"),
+        "the chip leads with J\n{shown}"
     );
     assert!(
-        !shown.contains("K checklist"),
+        !shown.contains("J checklist"),
         "the chip owns the key hint, so the footer stays short\n{shown}"
     );
     assert!(
         !shown.contains("C  Checklist") && !shown.contains("C checklist"),
         "{shown}"
     );
-    assert!(app.bindings().contains_key("K") && !app.bindings().contains_key("C"));
+    assert!(app.bindings().contains_key("J") && !app.bindings().contains_key("C"));
     let help = crate::board::help::model(&app);
     let keys: Vec<_> = help
         .sections
@@ -66,6 +66,6 @@ fn a_rebound_checklist_key_shows_on_the_chip_and_help_without_a_redundant_footer
         .flat_map(|section| &section.entries)
         .map(|entry| entry.keys.as_str())
         .collect();
-    assert!(keys.contains(&"K") && !keys.contains(&"C"), "{keys:?}");
-    assert_eq!(app.bindings()["K"].text, "member-checklist");
+    assert!(keys.contains(&"J") && !keys.contains(&"C"), "{keys:?}");
+    assert_eq!(app.bindings()["J"].text, "member-checklist");
 }

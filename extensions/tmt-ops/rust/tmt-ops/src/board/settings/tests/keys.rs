@@ -48,22 +48,22 @@ fn the_group_lists_each_key_with_where_it_comes_from_and_whether_it_can_change()
 #[test]
 fn a_key_is_changed_saved_shown_and_restored_with_one_write_each() {
     let mut f = fixture("keys-round-trip", "");
-    edit(&mut f.app, ROW, "K");
+    edit(&mut f.app, ROW, "J");
     assert_eq!(std::fs::read_to_string(&f.path).unwrap(), f.original);
     assert_eq!(press(&mut f.app, KeyCode::Enter), Effect::SaveSetting);
     assert!(f.app.settings.as_mut().unwrap().save());
     let written = std::fs::read_to_string(&f.path).unwrap();
     assert!(written.starts_with(&f.original), "{written}");
-    assert!(written.contains("K = \"member-checklist\""), "{written}");
+    assert!(written.contains("J = \"member-checklist\""), "{written}");
     assert!(written.contains("C = \"unbound\""), "{written}");
-    assert_eq!(row(&f, ROW).value, json!("K"));
-    assert_eq!(row(&f, ROW).source, "bind.K");
+    assert_eq!(row(&f, ROW).value, json!("J"));
+    assert_eq!(row(&f, ROW).source, "bind.J");
     assert!(
         !overlay(&f).overrides.contains(ROW) && overlay(&f).rebound.contains(ROW),
         "a key is not a squad override"
     );
     let shown = text(&f);
-    assert!(shown.contains("bind.K · r reset"), "{shown}");
+    assert!(shown.contains("bind.J · r reset"), "{shown}");
     f.app
         .settings
         .as_mut()
@@ -100,7 +100,7 @@ fn a_taken_key_is_noticed_while_typing_and_nothing_is_written() {
 #[test]
 fn esc_leaves_the_editor_with_nothing_written() {
     let mut f = fixture("keys-esc", "");
-    edit(&mut f.app, ROW, "K");
+    edit(&mut f.app, ROW, "J");
     assert!(f.app.settings.as_ref().unwrap().draft.is_some());
     press(&mut f.app, KeyCode::Esc);
     let overlay = f.app.settings.as_ref().unwrap();
@@ -133,7 +133,7 @@ fn a_row_with_several_keys_says_it_is_read_only() {
 #[test]
 fn a_file_changed_underneath_refuses_the_save_and_stays_intact() {
     let mut f = fixture("keys-cas", "");
-    edit(&mut f.app, ROW, "K");
+    edit(&mut f.app, ROW, "J");
     assert_eq!(press(&mut f.app, KeyCode::Enter), Effect::SaveSetting);
     let elsewhere = format!("# edited elsewhere\n{}", f.original);
     std::fs::write(&f.path, &elsewhere).unwrap();

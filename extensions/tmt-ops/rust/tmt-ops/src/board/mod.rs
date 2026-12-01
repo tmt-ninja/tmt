@@ -521,6 +521,10 @@ pub(super) enum ActionOutcome {
         key: String,
         result: Result<String, String>,
     },
+    KeptAdd {
+        member_id: String,
+        result: Result<kept_replies::KeptReplySummary, crate::core::SquadError>,
+    },
     Status(Box<crate::membership::status_update::Outcome>),
     /// Core agreed that the person at the board may change a member's digest.
     Digest(Box<digest::Granted>),
@@ -775,6 +779,12 @@ fn execute(core: &Core, request: Request) -> Result<ActionOutcome, String> {
                 member_id,
                 result: kept_replies::remove(core, &key),
                 key,
+            });
+        }
+        Request::KeptAdd { member_id, key } => {
+            return Ok(ActionOutcome::KeptAdd {
+                member_id,
+                result: kept_replies::add(core, &key),
             });
         }
         Request::MemberPlacement(save) => {
@@ -1648,6 +1658,9 @@ fn session(
                                 result,
                             }) => {
                                 app.finished_kept_remove(&member_id, &key, result);
+                            }
+                            Ok(ActionOutcome::KeptAdd { member_id, result }) => {
+                                app.finished_kept_add(&member_id, result);
                             }
                             Ok(ActionOutcome::Digest(granted)) => app.open_digest(*granted),
                             Err(error) => app.finished(Err(error)),

@@ -1897,6 +1897,16 @@ fn jump_latest_frames(styles: &mut Styles) -> Vec<Value> {
     )
 }
 
+fn keep_message_frames(styles: &mut Styles) -> Vec<Value> {
+    scene_group(
+        styles,
+        &crate::board::conversation::timeline::tests::KEEP_SCENES,
+        |_| grid(&[160, 100], &[36]),
+        |scene, look, _, _| crate::board::conversation::timeline::tests::keep_capture(scene, look),
+        |_, _| {},
+    )
+}
+
 fn checklist_activity_frames(styles: &mut Styles) -> Vec<Value> {
     scene_group(
         styles,
@@ -2134,6 +2144,7 @@ macro_rules! oracle_groups {
         $group!(7, 12, agents_work_frames($styles));
         $group!(7, 12, opening_frames($styles));
         $group!(8, 52, kept_replies_frames($styles));
+        $group!(8, 32, keep_message_frames($styles));
         $group!(8, 64, held_frames($styles));
         $group!(7, 48, digest_owner_frames($styles));
         $group!(8, 360, terminal_key_frames($styles));

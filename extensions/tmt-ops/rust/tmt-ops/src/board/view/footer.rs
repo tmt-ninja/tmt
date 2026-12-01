@@ -762,6 +762,8 @@ fn workspace_pairs(app: &App, width: usize) -> Vec<Hint> {
                     )
                 )
                 && (action.verb != Verb::Ui(OpsUiAction::SavingsUnit) || app.savings_visible())
+                && (action.verb != Verb::Ui(OpsUiAction::KeepMessage)
+                    || app.keep_message_capable())
                 && row_allows(app, action)
         })
         .collect();

@@ -408,6 +408,7 @@ pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
             ("1", "agents"),
             ("2", "activity"),
             ("]", "digest-details"),
+            ("K", "keep-message"),
             ("up", "scroll-up"),
             ("k", "scroll-up"),
             ("down", "scroll-down"),

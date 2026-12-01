@@ -1185,6 +1185,7 @@ impl App {
             UsageControls => return super::super::overview::chart::host::focus(self),
             Unread => return self.workspace_unread(),
             KeepReply => return self.toggle_keep_reply(),
+            KeepMessage => return self.open_keep_picker(),
             Help => {
                 self.open_help(false);
                 return Effect::None;
@@ -1230,6 +1231,7 @@ impl App {
         }
         match action {
             KeepReply => return self.toggle_keep_reply(),
+            KeepMessage => return self.open_keep_picker(),
             TerminalNew | TerminalType | TerminalFullScreen | TerminalClose => {
                 return self.terminal_action(action);
             }
