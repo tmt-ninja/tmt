@@ -36,10 +36,8 @@ binding once on its own thread (`effects::tmux_root_binding`, `list-keys` only o
 the invoker socket; a slow or failed read stays silent) and, while no other notice
 holds the line, names the tmt-ops skill's "tmux wheel" fix. `terminal::Backend` is ratatui's crossterm backend plus one rule: a frame that
 writes cells hides a visible caret first and shows it again once placed, so
-the input caret never hops over the changed rows. The session loop applies a
-queued burst of wheel steps and pointer moves in order (at most 64, stopping at the
-first other event, which is handled next) and paints one frame for it. The reader's anchor
-cursor works on `notes::IndexedText` built with the rendered text, so a scroll
+the input caret never hops over the changed rows. The reader's anchor cursor
+works on `notes::IndexedText` built with the rendered text, so a scroll
 step costs one source line, not the history. Worker shutdown follows terminal restoration. Cold launch
 scope names resolve active rooms through the existing `rooms.roster` snapshot port
 before terminal admission; a valid ephemeral reload handoff
@@ -53,8 +51,12 @@ cells. CLI invocations retain their once-per-invocation warning stream.
 regions once. Current painted strip hits activate on either tab, behind the
 loading, search and overlay fences; there is no separate per-choice tab list.
 `view::panes` dispatches workspace snapshots to `workspace::render`
-before independent row/pane painters. `board/mod.rs` receives input, snapshots
-and deferred events on one channel; snapshots wake painting directly. Redraws
+before independent row/pane painters. `board/mod.rs` consumes input and worker
+publications on one FIFO channel. In the focused board editor or search field,
+it drains ready plain text key presses and Paste events before drawing, with a
+1,024-event cap per turn so a full queue still yields to paint. A wheel step
+can share its frame with up to 64 queued wheel steps and pointer moves in order.
+Other events wait behind a dirty frame and retain their place in the queue. Redraws
 follow state/input/resize changes and changed clock text/spinner frames. Each
 paint registers only visible dynamic label budgets and Usage-band quota rows;
 clock checks reuse those projections without roster traversal or source reads.

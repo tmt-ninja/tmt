@@ -126,10 +126,11 @@ use crate::{
 use app::{App, Effect, Request, Snapshot};
 use ratatui::{
     Terminal,
-    crossterm::event::{self, Event, KeyEventKind, MouseEventKind},
+    crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind},
 };
 use std::{
     io,
+    ops::ControlFlow,
     sync::{
         atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -883,6 +884,52 @@ fn coalesce_wheel(
     (effect, None)
 }
 
+/// Yield to paint and timers even while producers keep the queue full.
+const EVENT_BATCH_LIMIT: usize = 1024;
+
+fn is_plain_text(event: &BoardEvent) -> bool {
+    match event {
+        BoardEvent::Input(Event::Paste(_)) => true,
+        BoardEvent::Input(Event::Key(key)) => {
+            key.kind == KeyEventKind::Press
+                && matches!(key.code, KeyCode::Char(ch) if !ch.is_control())
+                && (key.modifiers - KeyModifiers::SHIFT).is_empty()
+        }
+        _ => false,
+    }
+}
+
+fn apply_ready_events(
+    app: &mut App,
+    stop: &AtomicUsize,
+    input: &Receiver<BoardEvent>,
+    wait: Duration,
+    deferred: &mut Option<BoardEvent>,
+    mut apply: impl FnMut(
+        &mut App,
+        Result<BoardEvent, RecvTimeoutError>,
+        &mut Option<BoardEvent>,
+    ) -> ControlFlow<Option<i32>, bool>,
+) -> ControlFlow<Option<i32>> {
+    let mut received = deferred.take().map_or_else(|| input.recv_timeout(wait), Ok);
+    for processed in 1..=EVENT_BATCH_LIMIT {
+        let batchable = observe_navigation(
+            app,
+            received,
+            |received| received.as_ref().ok().map(BoardEvent::trace_cause),
+            |app, received| apply(app, received, deferred),
+        )?;
+        if !batchable || processed == EVENT_BATCH_LIMIT || terminal::stop_signal(stop).is_some() {
+            break;
+        }
+        let Ok(next) = input.try_recv() else {
+            break;
+        };
+        received = Ok(next);
+    }
+    ControlFlow::Continue(())
+}
+
 fn reload_interval(app: &App) -> Option<Duration> {
     app.view
         .as_ref()
@@ -924,7 +971,7 @@ fn session(
     // The terminal may have dropped the mouse request; it is asked for again
     // before the next frame, or at the end of this turn when none is due.
     let mut capture_lost = false;
-    // The event that ended a wheel burst; it is the next turn's first event.
+    // Geometry-sensitive input waits for the pending frame without losing its place in the queue.
     let mut deferred: Option<BoardEvent> = None;
     let mut wanted: Option<usage_report::Request> = None;
     // The labels reader was started with the window the app opens with.
@@ -1207,18 +1254,29 @@ fn session(
         if let Some(interval) = interval {
             wait = wait.min(interval.saturating_sub(refreshed.elapsed()));
         }
-        let received = match deferred.take() {
-            Some(event) => Ok(event),
-            None => input.recv_timeout(wait),
-        };
-        if matches!(received, Ok(BoardEvent::Input(_))) {
-            last_input = Instant::now();
-        }
-        let outcome = observe_navigation(
+        let outcome = apply_ready_events(
             app,
-            received,
-            |received| received.as_ref().ok().map(BoardEvent::trace_cause),
-            |app, received| {
+            stop,
+            input,
+            wait,
+            &mut deferred,
+            // Apply each event and dispatch its effects before taking the next event.
+            |app, received, deferred| {
+                let batchable = received.as_ref().is_ok_and(is_plain_text)
+                    && !app.framed()
+                    && app.terminals.typing().is_none()
+                    && !app.modal_open()
+                    && (app.is_searching() || app.reference_editor().is_some());
+                let received = match received {
+                    Ok(event) if dirty && !batchable => {
+                        *deferred = Some(event);
+                        return ControlFlow::Continue(false);
+                    }
+                    other => other,
+                };
+                if matches!(received, Ok(BoardEvent::Input(_))) {
+                    last_input = Instant::now();
+                }
                 let effect = match received {
                     Ok(BoardEvent::Migration(notice)) => {
                         app.migration_notice = notice;
@@ -1666,7 +1724,7 @@ fn session(
                             Err(error) => app.finished(Err(error)),
                         }
                         if jumped && app.popup && app.unread.writer.failure().is_none() {
-                            return std::ops::ControlFlow::Break(None);
+                            return ControlFlow::Break(None);
                         }
                         if sends {
                             revision += 1;
@@ -1855,7 +1913,7 @@ fn session(
                                         app.mouse(event, Instant::now())
                                     })
                                 });
-                            deferred = next;
+                            *deferred = next;
                             effect
                         }
                     }
@@ -1881,7 +1939,7 @@ fn session(
                         Effect::None
                     }
                     Ok(BoardEvent::InputClosed) | Err(RecvTimeoutError::Disconnected) => {
-                        return std::ops::ControlFlow::Break(Some(
+                        return ControlFlow::Break(Some(
                             terminal::stop_signal(stop).unwrap_or(HANGUP),
                         ));
                     }
@@ -1890,9 +1948,9 @@ fn session(
                 match effect {
                     Effect::Foreground(command) => {
                         app.foreground = Some(command);
-                        return std::ops::ControlFlow::Break(None);
+                        return ControlFlow::Break(None);
                     }
-                    Effect::Quit => return std::ops::ControlFlow::Break(None),
+                    Effect::Quit => return ControlFlow::Break(None),
                     Effect::Load(squad) => {
                         revision += 1;
                         app.selected_request = refresh::SelectedRequest::AwaitingSnapshot;
@@ -2075,10 +2133,13 @@ fn session(
                     }
                     Effect::None => {}
                 }
-                std::ops::ControlFlow::Continue(())
+                let modal = app.modal_open();
+                capture_lost |= modal_was_open && !modal;
+                modal_was_open = modal;
+                ControlFlow::Continue(batchable)
             },
         );
-        if let std::ops::ControlFlow::Break(signal) = outcome {
+        if let ControlFlow::Break(signal) = outcome {
             return Ok(signal);
         }
         // A snapshot may change the interval, including turning reload off.
@@ -2100,11 +2161,6 @@ fn session(
             // request: the periodic refresh asks again (a few idempotent bytes, no frame).
             capture_lost = true;
         }
-        // A closed overlay or menu is the last moment the board can be sure the
-        // terminal still reports the mouse.
-        let modal = app.modal_open();
-        capture_lost |= modal_was_open && !modal;
-        modal_was_open = modal;
         if std::mem::take(&mut capture_lost) {
             reassert_mouse()?;
         }
@@ -3367,24 +3423,20 @@ mod tests {
                         board_pane: None,
                     })
                     .unwrap();
-                for code in [
-                    KeyCode::Down,
-                    KeyCode::Enter,
-                    KeyCode::Esc,
-                    KeyCode::Char('q'),
-                ] {
-                    events.send(key(code)).unwrap();
-                }
             },
             |app| {
                 if let Some(picker) = &app.theme_picker {
                     if !changed {
                         std::fs::write(&path, "# external edit\n").unwrap();
                         changed = true;
+                        events.send(key(KeyCode::Down)).unwrap();
+                        events.send(key(KeyCode::Enter)).unwrap();
                     }
                     if let Some(notice) = &picker.notice {
                         assert!(notice.contains("changed") && notice.contains("retry"));
                         failure_shown = true;
+                        events.send(key(KeyCode::Esc)).unwrap();
+                        events.send(key(KeyCode::Char('q'))).unwrap();
                     }
                 }
                 Ok(())
@@ -3493,7 +3545,7 @@ print(json.dumps(out))
     fn an_overlay_is_requested_once_while_its_config_is_still_loading() {
         let mut app = theme_board();
         let (events, input) = channel();
-        for code in [KeyCode::Char('T'), KeyCode::Char('T'), KeyCode::Char('q')] {
+        for code in [KeyCode::Char('T'), KeyCode::Char('T')] {
             events.send(key(code)).unwrap();
         }
         let jobs = std::cell::Cell::new(0);
@@ -3508,6 +3560,9 @@ print(json.dumps(out))
             |_| jobs.set(jobs.get() + 1),
             |app| {
                 notices.push(app.notice.clone());
+                if app.notice.as_deref() == Some("Still working on the previous request.") {
+                    events.send(key(KeyCode::Char('q'))).unwrap();
+                }
                 Ok(())
             },
         )
@@ -3666,6 +3721,9 @@ print(json.dumps(out))
                 |app| {
                     draws.set(draws.get() + 1);
                     paint(app, &mut terminal);
+                    if app.shell.tab == shell::OpsTab::Activity {
+                        events.send(key(KeyCode::Char('q'))).unwrap();
+                    }
                     Ok(())
                 },
                 |job| {
@@ -3681,7 +3739,6 @@ print(json.dumps(out))
                                 KeyCode::Down,
                                 KeyCode::Up,
                                 KeyCode::Char('2'),
-                                KeyCode::Char('q'),
                             ] {
                                 events.send(key(code)).unwrap();
                             }
@@ -3700,7 +3757,11 @@ print(json.dumps(out))
                     .collect::<Vec<_>>(),
                 [Some(expected)]
             );
-            assert!(draws.get() >= 3);
+            assert_eq!(
+                draws.get(),
+                5,
+                "opening draw and a frame per navigation key"
+            );
         });
     }
 
@@ -4713,6 +4774,276 @@ print(json.dumps(out))
         let (asked, frames, _) = run(vec![], Some(Duration::from_millis(20)));
         assert!(asked >= 3, "each refresh tick asks again, asked {asked}");
         assert_eq!(frames, 1, "ticks are not paint changes");
+    }
+
+    fn talk_batch_board() -> App {
+        let mut app = app::workspace::tests::board();
+        app.view.as_mut().unwrap().refresh = None;
+        app.skills.hold(app::workspace::tests::MEMBER, None);
+        app::workspace::tests::focus_talk_fixture(&mut app);
+        assert_eq!(app.focus_composer(), Effect::None);
+        assert!(app.input.is_some());
+        app
+    }
+
+    pub(in crate::board) fn run_input_batch(
+        app: &mut App,
+        events: impl IntoIterator<Item = BoardEvent>,
+        io: impl Fn(lane::Job),
+        draw: impl FnMut(&mut App) -> io::Result<()>,
+    ) {
+        let (sender, input) = channel();
+        for event in events {
+            sender.send(event).unwrap();
+        }
+        sender.send(BoardEvent::InputClosed).unwrap();
+        assert_eq!(
+            session(
+                app,
+                &AtomicUsize::new(0),
+                &input,
+                |_, _, _, _| {},
+                |_, _| {},
+                |_| {},
+                io,
+                draw,
+            )
+            .unwrap(),
+            Some(HANGUP)
+        );
+    }
+
+    #[test]
+    fn only_printable_key_presses_and_paste_qualify_as_text() {
+        let press = |code, modifiers| BoardEvent::Input(Event::Key(KeyEvent::new(code, modifiers)));
+        assert!(is_plain_text(&press(
+            KeyCode::Char('a'),
+            KeyModifiers::NONE
+        )));
+        assert!(is_plain_text(&press(
+            KeyCode::Char('A'),
+            KeyModifiers::SHIFT
+        )));
+        assert!(is_plain_text(&BoardEvent::Input(Event::Paste(
+            "a\nb".into()
+        ))));
+        for modifiers in [
+            KeyModifiers::CONTROL,
+            KeyModifiers::ALT,
+            KeyModifiers::SUPER,
+        ] {
+            assert!(!is_plain_text(&press(KeyCode::Char('a'), modifiers)));
+        }
+        for code in [
+            KeyCode::Char('\t'),
+            KeyCode::Enter,
+            KeyCode::Tab,
+            KeyCode::PageUp,
+        ] {
+            assert!(!is_plain_text(&press(code, KeyModifiers::NONE)));
+        }
+    }
+
+    #[test]
+    fn ready_keys_draw_once_per_batch_in_queue_order_even_over_the_budget() {
+        for (count, boundaries) in [
+            (611, vec![0, 611]),
+            (
+                EVENT_BATCH_LIMIT + 13,
+                vec![0, EVENT_BATCH_LIMIT, EVENT_BATCH_LIMIT + 13],
+            ),
+        ] {
+            let mut app = talk_batch_board();
+            let text: String = ('a'..='z').cycle().take(count).collect();
+            let mut frames = Vec::new();
+            run_input_batch(
+                &mut app,
+                text.chars().map(|ch| key(KeyCode::Char(ch))),
+                no_io,
+                |app| {
+                    frames.push(app.input.as_ref().unwrap().text.as_str().to_owned());
+                    Ok(())
+                },
+            );
+            let expected: Vec<_> = boundaries.iter().map(|&end| &text[..end]).collect();
+            assert_eq!(frames, expected);
+        }
+    }
+
+    #[test]
+    fn a_ready_paste_and_enter_keep_their_meaning_and_order() {
+        let mut app = talk_batch_board();
+        let paste = "test paste line\n".repeat(12);
+        let sent = std::cell::RefCell::new(Vec::new());
+        let frames = std::cell::RefCell::new(Vec::new());
+        run_input_batch(
+            &mut app,
+            [
+                key(KeyCode::Char('a')),
+                BoardEvent::Input(Event::Paste(paste.clone())),
+                key(KeyCode::Char('z')),
+                key(KeyCode::Enter),
+            ],
+            |job| {
+                let lane::Job::Send {
+                    request: Request::Chat { text, .. },
+                    ..
+                } = job
+                else {
+                    panic!("unexpected job {job:?}");
+                };
+                assert_eq!(frames.borrow().last(), Some(&format!("a{paste}z")));
+                sent.borrow_mut().push(text);
+            },
+            |app| {
+                frames.borrow_mut().push(
+                    app.input
+                        .as_ref()
+                        .map(|input| input.text.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                );
+                Ok(())
+            },
+        );
+        assert_eq!(*sent.borrow(), [format!("a{paste}z")]);
+        assert_eq!(frames.borrow().len(), 3, "opening, text batch, and Enter");
+    }
+
+    #[test]
+    fn queued_tab_and_page_keys_scroll_a_long_talk_message_to_both_ends() {
+        let mut app = talk_batch_board();
+        let body = (0..24)
+            .map(|line| format!("fold line {line:03}"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        assert_eq!(app.paste(&body), Effect::None);
+        let Effect::Act(request) = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        else {
+            panic!("Enter must submit the Talk draft");
+        };
+        let ticket = app.outgoing_ticket(&request).expect("queued Talk message");
+        app.finished_send(conversation::outgoing::Completed {
+            ticket: Some(ticket),
+            outcome: Ok(crate::send::Accepted {
+                request: "req-long-body".into(),
+                disposition: crate::send::Disposition::Sent,
+                passthrough: true,
+                message_state_label: Some("✓ delivered".into()),
+                can_send_now: false,
+                working: false,
+                fallback: None,
+                warning: None,
+            }),
+            what: "Message".into(),
+            to: "worker".into(),
+        });
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.focus = 0;
+        let events = [key(KeyCode::Tab)]
+            .into_iter()
+            .chain((0..8).map(|_| key(KeyCode::PageUp)))
+            .chain([key(KeyCode::End)]);
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(160, 36)).unwrap();
+        let mut frames = Vec::new();
+        run_input_batch(&mut app, events, no_io, |app| {
+            terminal
+                .draw(|frame| {
+                    view::prepare(app, frame.area());
+                    view::render(frame, app);
+                })
+                .unwrap();
+            let screen: String = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect();
+            frames.push((
+                screen.contains("fold line 000"),
+                screen.contains("fold line 023"),
+            ));
+            Ok(())
+        });
+        assert_eq!(
+            frames.first(),
+            Some(&(false, true)),
+            "the message starts at its end"
+        );
+        assert!(
+            frames.contains(&(true, false)),
+            "Page Up reaches its first line"
+        );
+        assert_eq!(
+            frames.last(),
+            Some(&(false, true)),
+            "End returns to the latest line"
+        );
+    }
+
+    #[test]
+    fn dirty_input_draws_before_resize_and_click_uses_the_rebuilt_hit_map() {
+        use ratatui::backend::TestBackend;
+        use ratatui::crossterm::event::{MouseButton, MouseEvent};
+
+        fn paint(board: &mut App, terminal: &mut Terminal<TestBackend>) {
+            terminal
+                .draw(|frame| {
+                    view::prepare(board, frame.area());
+                    view::render(frame, board);
+                })
+                .unwrap();
+        }
+
+        let paste = "line from the clipboard\n".repeat(12);
+        let mut expected = talk_batch_board();
+        assert_eq!(expected.paste(&paste), Effect::None);
+        paint(
+            &mut expected,
+            &mut Terminal::new(TestBackend::new(100, 30)).unwrap(),
+        );
+        let remove = expected.composer.paste_hits.borrow()[0].remove;
+
+        let mut app = talk_batch_board();
+        let mut terminal = Terminal::new(TestBackend::new(160, 36)).unwrap();
+        let mut folds = Vec::new();
+        run_input_batch(
+            &mut app,
+            [
+                BoardEvent::Input(Event::Paste(paste)),
+                BoardEvent::Input(Event::Resize(100, 30)),
+                BoardEvent::Input(Event::Mouse(MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column: remove.x,
+                    row: remove.y,
+                    modifiers: KeyModifiers::NONE,
+                })),
+            ],
+            no_io,
+            |app| {
+                let hit_count_before_draw = app.composer.paste_hits.borrow().len();
+                paint(app, &mut terminal);
+                folds.push(app.input.as_ref().unwrap().text.folds().len());
+                match folds.len() {
+                    2 => {
+                        assert_ne!(app.composer.paste_hits.borrow()[0].remove, remove);
+                        terminal.backend_mut().resize(100, 30);
+                    }
+                    3 => {
+                        assert_eq!(
+                            hit_count_before_draw, 0,
+                            "resize invalidated the old hit map"
+                        );
+                        assert_eq!(app.composer.paste_hits.borrow()[0].remove, remove);
+                    }
+                    _ => {}
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(folds, [0, 1, 1, 0]);
+        assert_eq!(app.input.as_ref().unwrap().text.as_str(), "");
     }
 
     fn wheel(kind: MouseEventKind, column: u16) -> ratatui::crossterm::event::MouseEvent {
