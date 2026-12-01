@@ -475,8 +475,7 @@ test('the collapsed desktop board uses one centered column for all block types a
           titleRow: edge('.page-mobile-title .page-title-row'),
           title: edge('.page-mobile-title h1'),
           tile: edge('.page-mobile-title .page-icon-tile'),
-          crumb: edge('.tmt-ui-topbar-title-current'),
-          pill: edge('.tmt-ui-topbar-navigation .tmt-ui-shell-open'),
+          crumbPrefixCount: document.querySelectorAll('.tmt-ui-topbar-title-prefix').length,
           image: edge('.structured-page-stage .tmt-block-images img'),
           blocks,
         };
@@ -490,7 +489,7 @@ test('the collapsed desktop board uses one centered column for all block types a
           contentType: 'application/json',
         });
       }
-      const { stage: track, strip, titleRow, title, tile, crumb, pill, image, blocks } = rects;
+      const { stage: track, strip, titleRow, title, tile, crumbPrefixCount, image, blocks } = rects;
       // The track starts 80px in, where it started beside the old pill (style.css, #7026).
       const lane = 80;
       const center = (lane + strip.left) / 2;
@@ -511,9 +510,9 @@ test('the collapsed desktop board uses one centered column for all block types a
       near(tile.right - tile.left, 64, 'icon tile width');
       near(title.left, tile.right + 16, 'H1 start after the icon tile');
       near(title.right, content.right, 'H1 end');
-      const crumbGap = crumb.left - pill.right;
-      expect.soft(crumbGap, `${width}px pill-to-crumb gap`).toBeGreaterThanOrEqual(0);
-      expect.soft(crumbGap, `${width}px pill-to-crumb gap`).toBeLessThanOrEqual(32);
+      // A projectless top-level page renders no crumb prefix (#7113); the exact pill-to-crumb gap
+      // (#7084) is asserted below on a page in a project.
+      expect.soft(crumbPrefixCount, `${width}px no crumb prefix`).toBe(0);
       near(image.left, content.left, 'image left');
       near(image.right, content.right, 'image right');
       near(frame.x, content.left, 'mockup frame left');
@@ -830,6 +829,22 @@ test('the Work crumb returns to the last active tab and defaults to Home', async
       page.locator('.tmt-ui-topbar').getByRole('link', { name: 'Work', exact: true }),
     ).toHaveCount(0);
     const project = page.locator('.colab-scope-crumb', { hasText: /^Launch$/ });
+    // Exact #7084 pill-to-crumb gap on a page that has a project crumb (#7113).
+    for (const width of [1440, 1280, 1512, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      const gap = await page.evaluate(() => {
+        const pill = document
+          .querySelector('.tmt-ui-topbar-navigation .tmt-ui-shell-open')!
+          .getBoundingClientRect();
+        const crumb = document
+          .querySelector('.tmt-ui-topbar-title-prefix .colab-crumb-group')!
+          .getBoundingClientRect();
+        return crumb.left - pill.right;
+      });
+      expect(gap, `${width}px pill-to-crumb gap`).toBeGreaterThanOrEqual(0);
+      expect(gap, `${width}px pill-to-crumb gap`).toBeLessThanOrEqual(32);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
     const tabs = page.getByRole('tablist', { name: 'Work', exact: true });
     const tab = (name: string) => tabs.getByRole('tab', { name, exact: true });
     const active = async (name: 'Home' | 'List') => {
