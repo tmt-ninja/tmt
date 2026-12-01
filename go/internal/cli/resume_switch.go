@@ -29,16 +29,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 	store ports.Store, selection identitySelection, claim callerClaim, closeStore func() error, stdout, stderr io.Writer,
 ) int {
 	name := inv.options["driver"]
-	request := switchRequest{retry: inv.has("retry"), channel: requestedChannelMode(inv)}
-	if len(inv.operands) > 0 {
-		request.name = inv.operands[0]
-	}
-	for option, value := range map[string]**string{"model": &request.model, "effort": &request.effort} {
-		if inv.has(option) {
-			text := inv.options[option]
-			*value = &text
-		}
-	}
+	request := switchRequestFrom(inv)
 	// run_command.rs launch_failure: every refusal of a switch says what
 	// happened to the old agent and keeps its own remedy, else suggests
 	// inspecting the panes and retrying the same switch.
@@ -113,8 +104,14 @@ func (app application) prepareRecordedSwitch(ctx context.Context, root home.Root
 		// run.rs:318, before the channel and the move.
 		_ = warn(stderr, flavor.Binary+": no launch preset is associated with this session; using its registered driver command.")
 	}
+	// run.rs:400-413: the channel preflight runs before the move; its failure
+	// keeps resumeChannelFailure's remedy, and only a channel that would be
+	// used is refused, since a handoff cannot travel through it.
+	plan, failure := prepareExactResume(ctx, root, inv, choice, selected)
+	if failure != nil {
+		return runPlan{}, failure
+	}
 	if selected.Channel != nil && *selected.Channel {
-		// run.rs:413: a handoff launch cannot carry its input through a channel.
 		return runPlan{}, switchChannelRefusal(request, &name)
 	}
 	// move_session.rs:131-140 (run.rs:425): a same-pane switch refuses while
@@ -125,20 +122,23 @@ func (app application) prepareRecordedSwitch(ctx context.Context, root home.Root
 	if app.launch == nil {
 		return runPlan{}, switchLaunchUnavailable()
 	}
-	return prepareExactResume(ctx, root, inv, choice, selected)
+	return plan, nil
 }
 
 // prepareSwitchRelaunch is select_command for a driver with no remembered
 // record (resume.rs:261-271): registry.relaunch(D) is D's bare registered
 // executable, resumed nothing, so no preset warning follows. D then applies
 // --model/--effort (run.rs:338-350), a channel stays off unless requested
-// (no channel is enabled by default; a requested one is refused at
-// run.rs:413), and the same check_process guards the old runtime.
+// (no channel is enabled by default; a requested one is preflighted, then
+// refused at run.rs:413), and the same check_process guards the old runtime.
 func (app application) prepareSwitchRelaunch(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
 	choice *core.ResumeSnapshot, request switchRequest, name string, _ io.Writer,
 ) (runPlan, *output.Failure) {
 	fresh := invocation{options: map[string]string{}, operands: []string{string(choice.Identity.Name), name}}
-	for _, option := range []string{"model", "effort", "host"} {
+	// A fresh launch keeps the requested channel mode (resume_mode with
+	// resuming false): --channel preflights through prepareRun, whose failure
+	// is native channel_preflight_failure unchanged.
+	for _, option := range []string{"model", "effort", "host", "channel"} {
 		if value, ok := inv.options[option]; ok {
 			fresh.options[option] = value
 		}

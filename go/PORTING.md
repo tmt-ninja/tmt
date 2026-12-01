@@ -320,10 +320,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     select_command resume.rs:261-271, registry.relaunch; no preset warning;
     `prepareSwitchRelaunch`), paired by the fresh case of
     `TestResumeDriverSwitchMatchesNative`. A requested channel there is
-    refused with channel_refusal without native's channel preflight (step 2). (2) The channel preflight variant: native run.rs:407
-    gives a flagless Required preflight failure the channel_retry
-    suggestion; Go refuses any required channel on a switch with
-    switchChannelRefusal before the preflight. (3) Ordinary `tmt resume`
+    refused with channel_refusal after prepareRun's channel preflight. (2)
+    Landed (go-2, 12-01 night): native run.rs:400-413 order on a switch. The
+    resume plan's channel preflight runs before check_process; a flagless
+    remembered Required failure suggests switch_driver::channel_retry
+    (`resumeChannelFailure` on `--driver`), an explicit `--channel` failure
+    stays unchanged, and channel_refusal follows only a successful preflight.
+    Paired by the channel case of `TestResumeDriverSwitchMatchesNative`.
+    (3) Ordinary `tmt resume`
     without a replay preset lacks native's "no launch preset is associated
     with this session" warning (run.rs:318); only the switch path prints it.
     (4) Failures after `app.launch` starts are not wrapped by launch_failure.

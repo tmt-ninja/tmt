@@ -189,12 +189,20 @@ func resolveResumePlan(root home.Root, snapshot *core.ResumeSnapshot, retry bool
 }
 
 // resumeChannelFailure is native run.rs channel_preflight_failure: only an
-// inherited (flagless) required channel suggests resuming without it.
+// inherited (flagless) required channel suggests resuming without it. A
+// driver switch hands off instead, so it suggests the same switch without the
+// channel (run.rs:403-406, switch_driver::channel_retry).
 func resumeChannelFailure(inv invocation, name core.Name, failure *output.Failure) *output.Failure {
-	if requestedChannelMode(inv) == channelDefault {
-		return inheritedResumeChannelFailure(name, failure)
+	if requestedChannelMode(inv) != channelDefault {
+		return failure
 	}
-	return failure
+	if driver, switching := inv.options["driver"]; switching {
+		request := switchRequestFrom(inv)
+		request.name = string(name)
+		failure.Suggestion = switchChannelRetry(request, &driver)
+		return failure
+	}
+	return inheritedResumeChannelFailure(name, failure)
 }
 
 // resumeChannelChoice is native run.rs remember_channel for a resume: only an

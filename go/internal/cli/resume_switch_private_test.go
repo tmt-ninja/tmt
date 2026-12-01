@@ -49,7 +49,7 @@ func TestResumeDriverSwitchMatchesNative(t *testing.T) {
 	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
 		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
 	}
-	modes := []string{"restore", "alive", "fresh"}
+	modes := []string{"restore", "alive", "fresh", "channel"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -74,6 +74,15 @@ func TestResumeDriverSwitchMatchesNative(t *testing.T) {
 	if got := results["go"]["fresh"]; got != "status=0 resumed=none handoff=true preferred=claude retained=codex options=--settings" {
 		t.Fatalf("Go fresh resume --driver claude = %s", got)
 	}
+	// run.rs:400-406: the restored Claude record remembers a channel, so the
+	// flagless switch preflights it; the fake refuses --version, and the
+	// failure suggests the same switch without the channel. Nothing launches
+	// and the rows stay as Codex left them.
+	if got := results["go"]["channel"]; !strings.HasPrefix(got, "status=1 "+presetWarning+"error: ") ||
+		!strings.Contains(got, "hint: Retry without the channel: <tmt> resume --driver claude --no-channel -- Worker resumed=none") ||
+		!strings.HasSuffix(got, " handoff=false preferred=codex retained=claude") {
+		t.Fatalf("Go resume --driver over a remembered channel = %s", got)
+	}
 	if native, ok := results["native"]; ok {
 		for _, mode := range modes {
 			if native[mode] != results["go"][mode] {
@@ -85,7 +94,9 @@ func TestResumeDriverSwitchMatchesNative(t *testing.T) {
 
 // mode "alive" points the binding's recorded runtime at the pane's own live
 // shell before the switch, so the old agent looks still attached; "fresh"
-// skips the first Claude run.
+// skips the first Claude run; "channel" makes the retained Claude record
+// remember a channel and enables experimental.channel through the runtime's
+// own config command in its private root.
 func resumeSwitchOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, claudeFake, codexFake, mode string) string {
 	t.Helper()
 	server := tmuxtest.Start(t)
@@ -201,15 +212,27 @@ IFS= read -r keep
 	send("quit")
 	poll("codex run exit", exists(steps+".codex"))
 	poll("codex remembered", remembered("codex"))
-	if mode == "alive" {
+	if update := map[string]string{
+		"alive":   `UPDATE bindings SET runtime_pid = pane_pid, runtime_start_identity = pane_incarnation`,
+		"channel": `UPDATE identity_resume_records SET channel = 1 WHERE harness = 'claude'`,
+	}[mode]; update != "" {
 		db, err := sql.Open("sqlite", "file:"+root.Database+"?_pragma=busy_timeout(5000)")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.ExecContext(ctx, `UPDATE bindings SET runtime_pid = pane_pid, runtime_start_identity = pane_incarnation`); err != nil {
+		if result, err := db.ExecContext(ctx, update); err != nil {
 			t.Fatal(err)
+		} else if changed, _ := result.RowsAffected(); changed != 1 {
+			t.Fatalf("%s fixture changed %d rows", mode, changed)
 		}
 		_ = db.Close()
+	}
+	if mode == "channel" {
+		cmd := exec.CommandContext(ctx, executable, "config", "set", "--global", "experimental.channel", "true")
+		cmd.Env = clitest.RequireEnvironment(t, env)
+		if out, err := clitest.Output(cmd); err != nil {
+			t.Fatalf("enable experimental.channel: %v %s", err, out)
+		}
 	}
 	// The switch back to Claude.
 	release("switch")

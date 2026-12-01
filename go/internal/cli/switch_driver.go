@@ -21,6 +21,21 @@ type switchRequest struct {
 	channel       channelMode
 }
 
+// switchRequestFrom is the RunRequest a resume --driver invocation carries.
+func switchRequestFrom(inv invocation) switchRequest {
+	request := switchRequest{retry: inv.has("retry"), channel: requestedChannelMode(inv)}
+	if len(inv.operands) > 0 {
+		request.name = inv.operands[0]
+	}
+	for option, value := range map[string]**string{"model": &request.model, "effort": &request.effort} {
+		if inv.has(option) {
+			text := inv.options[option]
+			*value = &text
+		}
+	}
+	return request
+}
+
 // switchRerun is native switch_driver::rerun: the same handoff launch once
 // more, a switch to driver, else --new.
 func switchRerun(request switchRequest, driver *string) string {
