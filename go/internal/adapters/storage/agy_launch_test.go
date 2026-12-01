@@ -161,9 +161,9 @@ func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 func testOwnedAgyPromptFence(t *testing.T, store *Storage, target ports.AgyHookTarget, startup ports.AgyStartupObservation) {
 	t.Helper()
 	valid := ports.AgyPreInvocationObservation{Target: target, Runtime: startup.Runtime, Owner: startup.Owner,
-		Session: startup.Session, Invocation: 1, ObservedAtMs: startup.ObservedAtMs + 1}
+		Session: startup.Session, Invocation: 2, ObservedAtMs: startup.ObservedAtMs + 1}
 	for _, edit := range []func(*ports.AgyPreInvocationObservation){
-		func(p *ports.AgyPreInvocationObservation) { p.Invocation = 2 },
+		func(p *ports.AgyPreInvocationObservation) { p.Prompt = new("must not be captured") },
 		func(p *ports.AgyPreInvocationObservation) { p.Runtime.StartIdentity = "reused-child" },
 		func(p *ports.AgyPreInvocationObservation) { p.Session = "foreign" },
 		func(p *ports.AgyPreInvocationObservation) { p.Target.PreferencesFingerprint = "stale" },

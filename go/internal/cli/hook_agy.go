@@ -47,7 +47,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			}
 		}
 	}
-	if launch != nil && (isStop || isTool || isPrompt && prompt.Invocation != 1) {
+	if launch != nil && (isStop || isTool) {
 		return hookReport{}
 	}
 	// Like native observe_activity_event, this shortcut only rules out
@@ -138,6 +138,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	if isPrompt {
 		if owner != nil && binding.Session.ProviderSessionID == nil {
+			if prompt.Invocation != 1 {
+				return hookReport{}
+			}
 			return startAgyPrompt(ctx, root, store, *target, probe, *owner, incarnation, prompt)
 		}
 		return publishAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, prompt)

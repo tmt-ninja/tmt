@@ -135,7 +135,7 @@ type AgyStartupObservation struct {
 }
 
 // AgyPreInvocationObservation carries a verified turn boundary. Owner is
-// present only for invocation 1 on the exact admitted managed session.
+// present only for the exact admitted managed owner, runtime and session.
 // True covers an exact no-op as well as a committed activity transition.
 type AgyPreInvocationObservation struct {
 	Owner        *core.ProcessIncarnation

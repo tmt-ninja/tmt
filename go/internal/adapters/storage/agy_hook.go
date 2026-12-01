@@ -256,7 +256,7 @@ func (r bindingRows) writeAgyActivity(identity core.IdentityID, state *agyActivi
 }
 
 func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObservation) (bool, error) {
-	if event.Invocation == 0 || event.Owner != nil && event.Invocation != 1 || event.Prompt != nil && (event.Invocation != 1 || *event.Prompt == "" ||
+	if event.Invocation == 0 || event.Prompt != nil && (event.Invocation != 1 || *event.Prompt == "" ||
 		len(*event.Prompt) > 64*1024 || !utf8.ValidString(*event.Prompt)) {
 		return false, nil
 	}

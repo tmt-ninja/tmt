@@ -1821,9 +1821,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   capture rows through exit, including a promptless batch, keep and repeated
   uncorrelated turns. Native's advisory `input/not_admitted` on a foreign
   prompt and `input/worker_error` after a failed turn write are pinned
-  separately. Port those diagnostics with hook supervision. Launch preset
-  association, resume, later managed prompt activity and managed Stop capture
-  remain open.
+  separately. Port those diagnostics with hook supervision. Later managed
+  PreInvocation uses the exact current owned session and native ToolFinished
+  transition. Only Waiting advances to Working and records its observed model.
+  The paired fixture pins unchanged Working, ephemeral context, absent prompt
+  capture, and the unchanged batch set. Launch preset association, resume,
+  managed tool activity and managed Stop capture remain open.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.

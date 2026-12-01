@@ -161,8 +161,10 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":"hello agy"}`
 		case "promptless":
 			body = `{"conversationId":"` + session + `","invocationNum":1,"lastUserInput":""}`
-		case "later-noop", "later-waiting":
+		case "later-noop", "later-context", "later-waiting", "managed-forged-later":
 			body = `{"conversationId":"` + session + `","invocationNum":2,"modelName":"claude-opus-4-6","lastUserInput":"ignored"}`
+		case "managed-foreign-later":
+			body = `{"conversationId":"other-session","invocationNum":2,"modelName":"claude-opus-4-6"}`
 		case "foreign":
 			body = `{"conversationId":"other-session","invocationNum":1,"lastUserInput":"other prompt"}`
 		case "stop-activity", "stop-activity-owned":
@@ -206,7 +208,7 @@ func runAgyDigestFixture(dir, executable string) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		command := exec.CommandContext(ctx, binary, args...)
-		if kind == "managed-forged" || kind == "managed-forged-prompt" {
+		if strings.HasPrefix(kind, "managed-forged") {
 			scope := os.Getenv("TMT_GO_AGY_MANAGED_SCOPE")
 			var data map[string]any
 			if err := json.Unmarshal([]byte(os.Getenv(scope)), &data); err != nil {

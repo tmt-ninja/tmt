@@ -280,13 +280,16 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	}
 	evidence := sessionless + "\n" + running + "\n" + response
 	if scenario == "startup" || scenario == "prompt" {
-		now := hookNowMs()
-		write(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
-			wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
-			message_text,message_bytes,message_expires_at_ms,wake_state,recipient_attention_revision)
-			VALUES ('33333333-3333-4333-8333-333333333333','req_22222222-2222-4222-8222-222222222222',
-			'inbox',?,0,'queued',0,0,?,?,?,?,?,?,'sent',1)`,
-			member, now, now+60_000, now+60_000, "hello agy", 9, now+60_000)
+		seedIncoming := func(attempt, request, message string, revision int) {
+			t.Helper()
+			now := hookNowMs()
+			write(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
+				wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
+				message_text,message_bytes,message_expires_at_ms,wake_state,recipient_attention_revision)
+				VALUES (?,?,'inbox',?,0,'queued',0,0,?,?,?,?,?,?,'sent',?)`,
+				attempt, request, member, now, now+60_000, now+60_000, message, len(message), now+60_000, revision)
+		}
+		seedIncoming("33333333-3333-4333-8333-333333333333", "req_22222222-2222-4222-8222-222222222222", "hello agy", 1)
 		before := snapshot()
 		if got := callback("foreign"); got != "{}" || snapshot() != before {
 			t.Fatalf("wrong session changed owned prompt: %q %s", got, snapshot())
@@ -311,6 +314,54 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			t.Fatalf("named first prompt must start one uncorrelated batch: %s", running)
 		}
 		evidence += "\n" + next + "\n" + running
+		if scenario == "prompt" {
+			rawState := func() string {
+				t.Helper()
+				var raw string
+				if err := db.QueryRowContext(ctx, "SELECT driver_state FROM identity_session_preferences").Scan(&raw); err != nil {
+					t.Fatal(err)
+				}
+				return raw
+			}
+			working := rawState()
+			if got := callback("later-noop"); got != "{}" || rawState() != working || snapshot() != running {
+				t.Fatalf("later Working callback without attention = %q %s", got, snapshot())
+			}
+			write(`UPDATE request_attempts SET recipient_attention_acknowledged_revision=recipient_attention_revision
+				WHERE request_id='req_22222222-2222-4222-8222-222222222222'`)
+			const laterRequest = "req_55555555-5555-4555-8555-555555555555"
+			seedIncoming("44444444-4444-4444-8444-444444444444", laterRequest, "ignored", 2)
+			noOp := normalize(callback("later-context"))
+			if noOp != next || rawState() != working || snapshot() != running {
+				t.Fatalf("later Working callback changed state or context: %q %s", noOp, snapshot())
+			}
+			write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting')`)
+			waiting, before := rawState(), snapshot()
+			if got := callback("managed-foreign-later"); got != "{}" || rawState() != waiting || snapshot() != before {
+				t.Fatalf("later foreign callback changed Waiting: %q %s", got, snapshot())
+			}
+			// Go's scoped path must verify the launcher even on a later event.
+			if !native {
+				if got := callback("managed-forged-later"); got != "{}" || rawState() != waiting || snapshot() != before {
+					t.Fatalf("later forged callback changed Waiting: %q %s", got, snapshot())
+				}
+			}
+			later := normalize(callback("later-waiting"))
+			running = snapshot()
+			if later != next || !strings.Contains(running, `"state":"working"`) ||
+				!strings.Contains(running, `"model":"gemini-2.5-pro-high"`) ||
+				!strings.Contains(running, `"observed":{"model":"claude-opus-4-6"}`) ||
+				!strings.HasSuffix(running, batches) {
+				t.Fatalf("later Waiting callback changed the wrong state or context: %q %s", later, running)
+			}
+			var inputs, turns int
+			err := db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM capture_entries WHERE request_id=?1),
+				(SELECT COUNT(*) FROM request_turns WHERE request_id=?1)`, laterRequest).Scan(&inputs, &turns)
+			if err != nil || inputs != 0 || turns != 0 {
+				t.Fatalf("later input became a prompt boundary: %d inputs, %d turns: %v", inputs, turns, err)
+			}
+			evidence += "\n" + noOp + "\n" + before + "\n" + later + "\n" + running
+		}
 	}
 	send("quit")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
