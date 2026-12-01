@@ -122,7 +122,8 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 		_ = errors.As(err, &proofRefusal)
 		return err == nil && main.PID != 0
 	}
-	learning, _ = publishStopDigest(ctx, store, claim, recheck, write, hookNowMs)
+	decorate := legacyDigestDecoration(inv.legacyDigest, root, core.DriverClaude, stop.Session)
+	learning, _ = publishStopDigest(ctx, store, claim, recheck, decorate, write, hookNowMs)
 	if proofRefusal != "" {
 		learning = core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(proofRefusal)}
 	}

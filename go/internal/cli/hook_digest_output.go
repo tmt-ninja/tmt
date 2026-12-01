@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"os"
 
@@ -16,7 +18,8 @@ import (
 // publishStopDigest spends the sealed checklist's one permission to write
 // the shared Stop block payload. A partial write settles uncertain.
 func publishStopDigest(ctx context.Context, store ports.DigestStore, claim digest.ClaimedChecklist,
-	recheck func(context.Context) bool, write func(context.Context, []byte) (int, error), now func() uint64,
+	recheck func(context.Context) bool, decorate func(context.Context, []byte) []byte,
+	write func(context.Context, []byte) (int, error), now func() uint64,
 ) (core.DigestLearningOutcome, error) {
 	var learning core.DigestLearningOutcome
 	batch := claim.Batch
@@ -45,6 +48,9 @@ func publishStopDigest(ctx context.Context, store ports.DigestStore, claim diges
 	}
 	outcome := core.DigestStateDefinitelyUnsent
 	if ctx.Err() == nil {
+		if decorate != nil {
+			payload = decorate(ctx, payload)
+		}
 		written, _ := write(ctx, payload)
 		switch {
 		case written == len(payload):
@@ -97,7 +103,42 @@ func sameStopDigestClaim(current *core.DigestChecklist, batch core.DigestCheckli
 }
 
 // Both Claude and Codex use the native systemMessage field.
-const legacyDigestNotice = `{"systemMessage":"tmt: This session was started by an older tmt. Restart it to use the current hooks."}`
+const legacyDigestMessage = "tmt: This session was started by an older tmt. Restart it to use the current hooks."
+const legacyDigestNotice = `{"systemMessage":"` + legacyDigestMessage + `"}`
+
+// legacyDigestDecoration is called only after publication proof and the active
+// attempt recheck. An optional notice cannot block the original Digest.
+func legacyDigestDecoration(legacy bool, root home.Root, driver core.DriverName, session string) func(context.Context, []byte) []byte {
+	if !legacy {
+		return nil
+	}
+	return func(ctx context.Context, payload []byte) []byte {
+		withNotice := encodeLegacyDigestNotice(payload)
+		if withNotice == nil {
+			return payload
+		}
+		if claimed, err := digest.ClaimLegacyNotice(ctx, root, driver, session); err == nil && claimed {
+			return withNotice
+		}
+		return payload
+	}
+}
+
+func encodeLegacyDigestNotice(payload []byte) []byte {
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(payload, &fields); err != nil || fields == nil {
+		return nil
+	}
+	if _, exists := fields["systemMessage"]; exists {
+		return nil
+	}
+	fields["systemMessage"] = jsontext.Value(`"` + legacyDigestMessage + `"`)
+	encoded, err := json.Marshal(fields, json.Deterministic(true))
+	if err != nil {
+		return nil
+	}
+	return encoded
+}
 
 func finishLegacyDigestNotice(ctx context.Context, root home.Root, out *os.File, driver core.DriverName,
 	session string, proved bool, proofErr error, prior core.DigestLearningOutcome,

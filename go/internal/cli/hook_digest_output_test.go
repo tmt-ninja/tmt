@@ -54,7 +54,7 @@ func TestClaudeDigestOnlyCompletePublicationIsDelivered(t *testing.T) {
 			}
 			writes := 0
 			learning, err := publishStopDigest(t.Context(), store, digest.ClaimedChecklist{Batch: batch, Text: "digest"},
-				func(context.Context) bool { return tc.proof },
+				func(context.Context) bool { return tc.proof }, nil,
 				func(_ context.Context, payload []byte) (int, error) {
 					writes++
 					if string(payload) != `{"decision":"block","reason":"digest"}` {
@@ -284,5 +284,105 @@ func TestLegacyDigestNoticeDoesNotRetryLostOutput(t *testing.T) {
 	info, err := out.Stat()
 	if err != nil || info.Size() != 0 {
 		t.Fatalf("retry wrote a notice: %v, %v", info, err)
+	}
+}
+
+func TestLegacyDigestNoticeSettlesAgainstTheChosenPayload(t *testing.T) {
+	const plain = `{"decision":"block","reason":"digest"}`
+	const merged = `{"decision":"block","reason":"digest","systemMessage":"tmt: This session was started by an older tmt. Restart it to use the current hooks."}`
+	for _, tc := range []struct {
+		name, before, payload          string
+		legacy, proved, active, marker bool
+		written                        int
+		state                          core.DigestState
+	}{
+		{name: "current spelling", proved: true, active: true, payload: plain, written: len(plain), state: core.DigestStateDelivered},
+		{name: "full merged", legacy: true, proved: true, active: true, marker: true, payload: merged, written: len(merged), state: core.DigestStateDelivered},
+		{name: "plain length is partial for merged", legacy: true, proved: true, active: true, marker: true, payload: merged, written: len(plain), state: core.DigestStateUncertain},
+		{name: "taken fallback", before: "taken", legacy: true, proved: true, active: true, marker: true, payload: plain, written: len(plain), state: core.DigestStateDelivered},
+		{name: "unavailable fallback", before: "obstructed", legacy: true, proved: true, active: true, payload: plain, written: len(plain), state: core.DigestStateDelivered},
+		{name: "failed proof", legacy: true, active: true, state: core.DigestStateDefinitelyUnsent},
+		{name: "changed attempt", legacy: true, proved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			root := home.Root{Dir: t.TempDir()}
+			dir := filepath.Join(root.Dir, "hook-notices")
+			const session = "abc"
+			switch tc.before {
+			case "taken":
+				if claimed, err := digest.ClaimLegacyNotice(ctx, root, core.DriverCodex, session); !claimed || err != nil {
+					t.Fatalf("seed notice: %t, %v", claimed, err)
+				}
+			case "obstructed":
+				if err := os.WriteFile(dir, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			batch := core.DigestChecklist{ID: "batch", IdentityID: "identity", AttemptToken: "attempt", State: core.DigestStateClaimed}
+			store := &claudeDigestFixture{policy: core.DigestPolicyView{IdentityID: batch.IdentityID}}
+			if tc.active {
+				store.policy.ActiveChecklist = &batch
+			}
+			marker := filepath.Join(dir, "codex-ba7816bf8f01cfea414140de5dae2223")
+			writes := 0
+			outcome, err := publishStopDigest(ctx, store, digest.ClaimedChecklist{Batch: batch, Text: "digest"},
+				func(context.Context) bool {
+					if tc.before == "" {
+						if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+							t.Fatalf("notice claimed before publication proof: %v", err)
+						}
+					}
+					return tc.proved
+				},
+				legacyDigestDecoration(tc.legacy, root, core.DriverCodex, session),
+				func(_ context.Context, payload []byte) (int, error) {
+					writes++
+					if string(payload) != tc.payload {
+						t.Fatalf("provider bytes = %q, want %q", payload, tc.payload)
+					}
+					if tc.marker {
+						if _, err := os.Lstat(marker); err != nil {
+							t.Fatalf("provider write preceded the marker: %v", err)
+						}
+					}
+					if tc.written != len(payload) {
+						return tc.written, io.ErrShortWrite
+					}
+					return tc.written, nil
+				}, func() uint64 { return 10 })
+			if err != nil || writes > 1 || (writes == 1) != (tc.payload != "") ||
+				(outcome.Kind == core.DigestLearningDelivered) != (tc.state == core.DigestStateDelivered) {
+				t.Fatalf("writes = %d, learning = %+v, error = %v", writes, outcome, err)
+			}
+			if tc.state == "" {
+				if len(store.settled) != 0 {
+					t.Fatalf("changed attempt settled: %+v", store.settled)
+				}
+			} else if len(store.settled) != 1 || store.settled[0].Outcome != tc.state {
+				t.Fatalf("settlement = %+v, want %s", store.settled, tc.state)
+			}
+			if !tc.marker && tc.before == "" {
+				if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+					t.Fatalf("notice directory was provisioned: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestLegacyDigestNoticeDoesNotClaimOnAnUnencodablePayload(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	root := home.Root{Dir: t.TempDir()}
+	decorate := legacyDigestDecoration(true, root, core.DriverClaude, "abc")
+	for _, raw := range []string{`null`, `[]`, `{"decision":`, `{"systemMessage":null}`, `{"systemMessage":"already occupied"}`} {
+		if got := string(decorate(ctx, []byte(raw))); got != raw {
+			t.Fatalf("fallback bytes = %q, want %q", got, raw)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root.Dir, "hook-notices")); !os.IsNotExist(err) {
+		t.Fatalf("invalid payload consumed a notice: %v", err)
 	}
 }

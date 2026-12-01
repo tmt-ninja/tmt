@@ -81,7 +81,8 @@ func (app application) runCodexDigest(ctx context.Context, root home.Root, out *
 	write := func(ctx context.Context, body []byte) (int, error) {
 		return process.WriteHandoff(ctx, out, body)
 	}
-	learning, _ = publishStopDigest(ctx, store, claim, recheck, write, hookNowMs)
+	decorate := legacyDigestDecoration(legacy, root, core.DriverCodex, session)
+	learning, _ = publishStopDigest(ctx, store, claim, recheck, decorate, write, hookNowMs)
 	if proofRefusal != "" {
 		learning = core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(proofRefusal)}
 	}

@@ -2463,8 +2463,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   preserve the exact legacy spelling through dispatch and claim one
   native-format private marker after a clean empty worker and exact launch
   proof. The private Claude Stop fixture pins current-hook silence and
-  one legacy advisory per session. Successful Digest merge, Agy admission
-  and native marker cleanup remain separate.
+  one legacy advisory per session. After publication proof and the exact
+  attempt recheck, a successful legacy Digest can include the notice in
+  the single provider write, settling against the chosen payload length.
+  Agy admission and native marker cleanup remain separate.
 
 - [x] `CLI-50` Fix intermittent parallel private-tmux deadlines via GO2-01 (8d7b740d72). `TestPrivateDiscoveryAndMarkedPaneWithoutMetadata` expired its 1 s process read in the old pane's exact Discover after re-marking. `TestDiscoverAndMarkedOnPrivateTmux` returned an empty, truncated initial inventory under load. `TestPrivateFocusAndSwapExactInvokingClient` reached the 12 s fixture limit in its last focus action. A separate adapter trace pinned the 4 s swap deadline in a post-swap batched `ps` read with 368 ms left, following reads up to 944 ms. `TestFocusSwapGeometryMatchesNative` reported generic reconciliation in left and right without identifying a stage. Native start observations and one ancestry snapshot per proof replace the repeated subprocess work. All original deadlines and exact pre/post checks remain, and all four fixtures passed uncached with package parallelism in both flavors. The separate `TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane` cleanup race was fixed in `3f7e4f7d09` by waiting for the exact private pane processes before temporary HOME cleanup, with ten race runs per flavor.
 
