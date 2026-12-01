@@ -68,8 +68,9 @@ def searchable(emoji, english, chinese, fallback):
     en = english.get(emoji_key(emoji), {})
     zh = chinese.get(emoji_key(emoji), {})
     name = en.get("tts", fallback)
-    terms = [*en.get("keywords", "").split(" | "), zh.get("tts", ""), *zh.get("keywords", "").split(" | ")]
-    return name, " | ".join(dict.fromkeys(term for term in terms if term and term != name))
+    localized = zh.get("tts", "")
+    terms = [*en.get("keywords", "").split(" | "), *zh.get("keywords", "").split(" | ")]
+    return name, localized, " | ".join(dict.fromkeys(term for term in terms if term and term not in (name, localized)))
 
 
 def pack(sources):
@@ -99,9 +100,9 @@ def pack(sources):
     for group, emoji, fallback, tones, base in variants:
         row = rows.get(base)
         if row and len(set(tones)) == 1:
-            if len(row) == 3:
+            if len(row) == 4:
                 row.append({})
-            row[3][str(tones[0])] = emoji
+            row[4][str(tones[0])] = emoji
         else:
             groups[group].append([emoji, *searchable(emoji, english, chinese, fallback)])
     return groups

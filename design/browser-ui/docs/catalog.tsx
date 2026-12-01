@@ -109,7 +109,7 @@ const emojiSample: EmojiEntry[][] = [
   [{ emoji: '🌱', name: 'seedling', terms: 'plant 幼苗' }],
   [{ emoji: '🍵', name: 'teacup', terms: 'tea 茶' }],
   [{ emoji: '🎯', name: 'direct hit', terms: 'target 飛鏢' }],
-  [{ emoji: '🚀', name: 'rocket', terms: 'launch 火箭' }],
+  [{ emoji: '🚀', name: 'rocket', localizedName: '火箭', terms: 'launch' }],
   [{ emoji: '📌', name: 'pushpin', terms: 'pin 圖釘' }],
   [{ emoji: '✅', name: 'check mark button', terms: 'done 勾選' }],
   [{ emoji: '🏁', name: 'chequered flag', terms: 'finish 方格旗' }],

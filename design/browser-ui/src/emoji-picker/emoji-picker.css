@@ -9,7 +9,8 @@
   gap: var(--tmt-ui-space-s);
 }
 
-.tmt-emoji-picker-search > input {
+.tmt-emoji-picker-field {
+  display: flex;
   flex: 1;
   min-width: 0;
   padding: 6px 8px;
@@ -20,10 +21,54 @@
   font: inherit;
 }
 
+.tmt-emoji-picker-field > input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.tmt-emoji-picker-field > input:focus-visible {
+  outline: none;
+}
+
+.tmt-emoji-picker-field:focus-within {
+  border-color: var(--tmt-ui-color-focus);
+}
+
+.tmt-emoji-picker-field > input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.tmt-emoji-picker-field > button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--tmt-ui-color-secondary);
+  cursor: pointer;
+}
+
+.tmt-emoji-picker-field > button > svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.tmt-emoji-picker-tone [data-slot='select-value'] {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+}
+
 .tmt-emoji-picker-categories {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--tmt-ui-space-xs);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .tmt-emoji-picker-categories > button,
@@ -37,27 +82,53 @@
 }
 
 .tmt-emoji-picker-categories > button {
-  padding: 4px 8px;
-  font: inherit;
+  display: grid;
+  place-items: center;
+  flex: 1 0 30px;
+  min-block-size: 32px;
+  padding: 0;
+  color: var(--tmt-ui-color-secondary);
 }
 
 .tmt-emoji-picker-categories > button:hover,
-.tmt-emoji-picker-categories > button[aria-pressed='true'],
 .tmt-emoji-picker-row button:hover,
 .tmt-emoji-picker-row [aria-selected='true'] > button {
   background: var(--tmt-ui-surface-hover);
 }
 
-.tmt-emoji-picker :is(button, input):not([data-slot='select-trigger']):focus-visible {
+.tmt-emoji-picker-categories > button > svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.tmt-emoji-picker-categories > button[aria-pressed='true'] {
+  background: var(--tmt-ui-color-text);
+  color: var(--tmt-ui-surface-field);
+}
+
+.tmt-emoji-picker button:not([data-slot='select-trigger']):focus-visible {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
   outline-offset: calc(-1 * var(--tmt-ui-focus-width));
 }
 
-.tmt-emoji-picker-grid {
-  max-block-size: min(240px, 38dvh);
+.tmt-emoji-picker-scroll {
+  block-size: min(284px, 44dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+}
+
+/* The last heading can still jump to the top when there are only a few results. */
+.tmt-emoji-picker-scroll > section:last-child {
+  min-block-size: 100%;
+}
+
+.tmt-emoji-picker-heading {
+  margin-block: var(--tmt-ui-space-xs);
+  padding-inline: var(--tmt-ui-space-xs);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+  font-weight: 600;
 }
 
 .tmt-emoji-picker-row {
@@ -77,4 +148,19 @@
 .tmt-emoji-picker-error {
   margin: 0;
   color: var(--tmt-ui-color-blocked);
+}
+
+@media (max-width: 640px) {
+  .tmt-emoji-picker-categories > button {
+    flex-basis: 36px;
+  }
+
+  .tmt-emoji-picker-tone-name,
+  .tmt-emoji-picker-tone > svg {
+    display: none;
+  }
+
+  .tmt-emoji-picker-tone {
+    padding-inline: var(--tmt-ui-space-s);
+  }
 }

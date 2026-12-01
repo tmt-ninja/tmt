@@ -1,7 +1,22 @@
-import { useEffect, useId, useMemo, useState, type KeyboardEvent, type Ref } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
+import {
+  Apple,
+  Smile,
+  Clock,
+  Flag,
+  Leaf,
+  Package,
+  Plane,
+  Shapes,
+  Star,
+  Trophy,
+  Users,
+  X,
+} from 'lucide-react';
 import { BrowserAction } from '../action.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select.js';
 import { EMOJI_CATEGORIES, searchEmoji, withEmojiTone, type EmojiEntry } from './model.js';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip.js';
 import './emoji-picker.css';
 
 const STORAGE_KEY = 'tmt-ui-emoji-picker-v1';
@@ -9,7 +24,22 @@ const RECENT_LIMIT = 24;
 const COLUMNS = 8;
 
 type Preferences = { recent: string[]; tone: number };
-type Group = 'Suggested' | 'Recent' | (typeof EMOJI_CATEGORIES)[number];
+const CATEGORY_ICON = {
+  Suggested: Star,
+  Recent: Clock,
+  Smileys: Smile,
+  People: Users,
+  Nature: Leaf,
+  Food: Apple,
+  Activity: Trophy,
+  Travel: Plane,
+  Objects: Package,
+  Symbols: Shapes,
+  Flags: Flag,
+};
+type Group = keyof typeof CATEGORY_ICON;
+type GridGroup = Group | 'Emoji results';
+const TONE_NAMES = ['Default', 'Light', 'Medium-light', 'Medium', 'Medium-dark', 'Dark'];
 
 function readPreferences(): Preferences {
   try {
@@ -62,6 +92,8 @@ export function BrowserEmojiPicker({
   onRemove,
 }: BrowserEmojiPickerProps) {
   const id = useId();
+  const scroll = useRef<HTMLDivElement>(null);
+  const queuedJump = useRef<Group | null>(null);
   const [groups, setGroups] = useState<EmojiEntry[][]>();
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -93,33 +125,74 @@ export function BrowserEmojiPicker({
     return result;
   }, [groups]);
   const searching = query.trim().length > 0;
-  const categoryEntries = groups?.[EMOJI_CATEGORIES.findIndex((group) => group === category)] ?? [];
-  const choices = searching
-    ? searchEmoji(groups?.flat() ?? [], query)
-    : category === 'Suggested' || category === 'Recent'
-      ? (category === 'Suggested' ? suggested : preferences.recent).map((emoji) => ({
-          ...entries.get(emoji),
-          emoji,
-          name: entries.get(emoji)?.name ?? emoji,
-          terms: '',
-        }))
-      : categoryEntries;
-  const visible = choices
-    .map((entry) => ({
-      emoji:
-        category === 'Recent' && !searching
-          ? entry.emoji
-          : withEmojiTone(entry, preferences.tone, accepts),
-      name: entry.name,
-    }))
-    .filter(({ emoji }) => accepts(emoji));
-  const current = Math.min(active, visible.length - 1);
-  const scrollToChoice = (index: number, owner: Document) => {
-    if (index < 0 || index >= visible.length || busy) return;
-    setActive(index);
-    owner.getElementById(`${id}-${index}`)?.focus();
+  const categories: Group[] = [
+    ...(suggested.length ? ['Suggested' as const] : []),
+    'Recent',
+    ...EMOJI_CATEGORIES,
+  ];
+  const collect = (group: GridGroup): EmojiEntry[] => {
+    if (group === 'Emoji results') return searchEmoji(groups?.flat() ?? [], query);
+    if (group === 'Suggested' || group === 'Recent') {
+      return (group === 'Suggested' ? suggested : preferences.recent).map((emoji) => ({
+        ...entries.get(emoji),
+        emoji,
+        name: entries.get(emoji)?.name ?? emoji,
+        terms: '',
+      }));
+    }
+    return groups?.[EMOJI_CATEGORIES.indexOf(group)] ?? [];
   };
-  const browse = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+  const sections = (searching ? ['Emoji results' as const] : categories).map((group) => ({
+    group,
+    visible: collect(group)
+      .map((entry) => ({
+        emoji: group === 'Recent' ? entry.emoji : withEmojiTone(entry, preferences.tone, accepts),
+        name: entry.name,
+      }))
+      .filter(({ emoji }) => accepts(emoji)),
+  }));
+  const activeGroup = searching ? 'Emoji results' : category;
+  const activeSize = sections.find(({ group }) => group === activeGroup)?.visible.length ?? 0;
+  const sectionId = (group: GridGroup) => `${id}-${group.replaceAll(' ', '-')}`;
+  const applyJump = (group: Group) => {
+    const viewport = scroll.current;
+    const section = viewport?.ownerDocument.getElementById(sectionId(group));
+    if (viewport && section) {
+      viewport.scrollTop +=
+        section.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    }
+  };
+  useEffect(() => {
+    const pending = queuedJump.current;
+    if (searching || pending === null) return;
+    queuedJump.current = null;
+    applyJump(pending);
+  });
+  const jump = (group: Group) => {
+    setCategory(group);
+    setActive(0);
+    if (searching) {
+      queuedJump.current = group;
+      setQuery('');
+    } else applyJump(group);
+  };
+  const updateQuery = (next: string) => {
+    setQuery(next);
+    setActive(0);
+    if (scroll.current) scroll.current.scrollTop = 0;
+    if (!next.trim()) setCategory(categories[0]!);
+  };
+  const scrollToChoice = (group: GridGroup, index: number, size: number, owner: Document) => {
+    if (index < 0 || index >= size || busy) return;
+    setActive(index);
+    owner.getElementById(`${sectionId(group)}-${index}`)?.focus();
+  };
+  const browse = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    group: GridGroup,
+    index: number,
+    size: number,
+  ) => {
     let next: number;
     switch (event.key) {
       case 'ArrowLeft':
@@ -132,19 +205,19 @@ export function BrowserEmojiPicker({
         next = index - COLUMNS;
         break;
       case 'ArrowDown':
-        next = Math.min(index + COLUMNS, visible.length - 1);
+        next = Math.min(index + COLUMNS, size - 1);
         break;
       case 'Home':
         next = index - (index % COLUMNS);
         break;
       case 'End':
-        next = Math.min(index - (index % COLUMNS) + COLUMNS - 1, visible.length - 1);
+        next = Math.min(index - (index % COLUMNS) + COLUMNS - 1, size - 1);
         break;
       default:
         return;
     }
     event.preventDefault();
-    scrollToChoice(next, event.currentTarget.ownerDocument);
+    scrollToChoice(group, next, size, event.currentTarget.ownerDocument);
   };
   const choose = async (emoji: string) => {
     if ((await onSelect(emoji)) === false) return;
@@ -156,32 +229,43 @@ export function BrowserEmojiPicker({
     writePreferences(next);
     setPreferences(next);
   };
-  const categories: Group[] = [
-    ...(suggested.length ? ['Suggested' as const] : []),
-    'Recent',
-    ...EMOJI_CATEGORIES,
-  ];
-
   return (
     <div className="tmt-emoji-picker" aria-busy={busy || undefined}>
       <div className="tmt-emoji-picker-search">
-        <input
-          ref={searchRef}
-          type="search"
-          aria-label="Search emoji"
-          placeholder="Search emoji"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.currentTarget.value);
-            setActive(0);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowDown' && visible.length) {
-              event.preventDefault();
-              scrollToChoice(current, event.currentTarget.ownerDocument);
-            }
-          }}
-        />
+        <div className="tmt-emoji-picker-field">
+          <input
+            ref={searchRef}
+            type="search"
+            aria-label="Search emoji"
+            placeholder="Search emoji"
+            value={query}
+            onChange={(event) => updateQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowDown' && activeSize) {
+                event.preventDefault();
+                scrollToChoice(
+                  activeGroup,
+                  Math.min(active, activeSize - 1),
+                  activeSize,
+                  event.currentTarget.ownerDocument,
+                );
+              }
+            }}
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={(event) => {
+                const input = event.currentTarget.previousElementSibling as HTMLInputElement;
+                updateQuery('');
+                input.focus();
+              }}
+            >
+              <X aria-hidden="true" />
+            </button>
+          )}
+        </div>
         <Select
           value={String(preferences.tone)}
           onValueChange={(value) => {
@@ -190,90 +274,112 @@ export function BrowserEmojiPicker({
             writePreferences(next);
           }}
         >
-          <SelectTrigger aria-label="Skin tone">
-            <SelectValue />
+          <SelectTrigger
+            aria-label={`Skin tone: ${TONE_NAMES[preferences.tone]}`}
+            className="tmt-emoji-picker-tone"
+          >
+            <SelectValue>
+              <span aria-hidden="true">{SWATCHES[preferences.tone]}</span>
+              <span className="tmt-emoji-picker-tone-name">{TONE_NAMES[preferences.tone]}</span>
+            </SelectValue>
           </SelectTrigger>
           <SelectContent aria-label="Skin tones">
             {SWATCHES.map((swatch, tone) => (
               <SelectItem key={swatch} value={String(tone)}>
-                {swatch}{' '}
-                {tone === 0
-                  ? 'Default'
-                  : ['Light', 'Medium-light', 'Medium', 'Medium-dark', 'Dark'][tone - 1]}
+                {swatch} {TONE_NAMES[tone]}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
       </div>
-      <div className="tmt-emoji-picker-categories" role="group" aria-label="Emoji categories">
-        {categories.map((group) => (
-          <button
-            key={group}
-            type="button"
-            aria-pressed={!searching && group === category}
-            onClick={() => {
-              setCategory(group);
-              setQuery('');
-              setActive(0);
-            }}
-          >
-            {group}
-          </button>
+      <TooltipProvider delayDuration={350}>
+        <div className="tmt-emoji-picker-categories" role="group" aria-label="Emoji categories">
+          {categories.map((group) => {
+            const Icon = CATEGORY_ICON[group];
+            return (
+              <Tooltip key={group}>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={group}
+                    aria-pressed={!searching && group === category}
+                    onClick={() => jump(group)}
+                  >
+                    <Icon aria-hidden="true" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>{group}</TooltipContent>
+              </Tooltip>
+            );
+          })}
+        </div>
+      </TooltipProvider>
+      <div className="tmt-emoji-picker-scroll" ref={scroll}>
+        {loadError && (
+          <div role="status">
+            Emoji catalogue couldn’t load.{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setLoadError(false);
+                setAttempt(attempt + 1);
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {!groups && !loadError && <p role="status">Loading emoji…</p>}
+        {sections.map(({ group, visible }) => (
+          <section id={sectionId(group)} aria-labelledby={`${sectionId(group)}-label`} key={group}>
+            <div className="tmt-emoji-picker-heading" id={`${sectionId(group)}-label`}>
+              {group}
+            </div>
+            {groups && !visible.length && group === 'Emoji results' && (
+              <p role="status">No emoji found.</p>
+            )}
+            {!visible.length && group === 'Recent' && <p>No recent emoji.</p>}
+            {visible.length > 0 && (
+              <div role="grid" aria-labelledby={`${sectionId(group)}-label`}>
+                {Array.from({ length: Math.ceil(visible.length / COLUMNS) }, (_, row) => (
+                  <div className="tmt-emoji-picker-row" role="row" key={row}>
+                    {visible
+                      .slice(row * COLUMNS, (row + 1) * COLUMNS)
+                      .map(({ emoji, name }, column) => {
+                        const index = row * COLUMNS + column;
+                        return (
+                          <div role="gridcell" key={emoji} aria-selected={emoji === value}>
+                            <button
+                              id={`${sectionId(group)}-${index}`}
+                              type="button"
+                              title={name}
+                              aria-label={name === emoji ? emoji : `${emoji} ${name}`}
+                              disabled={busy}
+                              tabIndex={
+                                group === activeGroup &&
+                                index === Math.min(active, visible.length - 1)
+                                  ? 0
+                                  : -1
+                              }
+                              onFocus={() => {
+                                if (group !== 'Emoji results') setCategory(group);
+                                setActive(index);
+                              }}
+                              onKeyDown={(event) => browse(event, group, index, visible.length)}
+                              onClick={() => void choose(emoji)}
+                            >
+                              {emoji}
+                            </button>
+                          </div>
+                        );
+                      })}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         ))}
       </div>
-      {loadError && (
-        <div role="status">
-          Emoji catalogue couldn’t load.{' '}
-          <button
-            type="button"
-            onClick={() => {
-              setLoadError(false);
-              setAttempt(attempt + 1);
-            }}
-          >
-            Retry
-          </button>
-        </div>
-      )}
-      {!groups && !loadError && (searching || category !== 'Suggested') && (
-        <p role="status">Loading emoji…</p>
-      )}
-      {groups && visible.length === 0 && (
-        <p role="status">{searching ? 'No emoji found.' : 'No recent emoji.'}</p>
-      )}
-      {visible.length > 0 && (
-        <div
-          className="tmt-emoji-picker-grid"
-          role="grid"
-          aria-label={searching ? 'Emoji results' : category}
-          key={searching ? 'search' : category}
-        >
-          {Array.from({ length: Math.ceil(visible.length / COLUMNS) }, (_, row) => (
-            <div className="tmt-emoji-picker-row" role="row" key={row}>
-              {visible.slice(row * COLUMNS, (row + 1) * COLUMNS).map(({ emoji, name }, column) => {
-                const index = row * COLUMNS + column;
-                return (
-                  <div role="gridcell" key={emoji} aria-selected={emoji === value}>
-                    <button
-                      id={`${id}-${index}`}
-                      type="button"
-                      title={name}
-                      aria-label={name === emoji ? emoji : `${emoji} ${name}`}
-                      disabled={busy}
-                      tabIndex={index === current ? 0 : -1}
-                      onFocus={() => setActive(index)}
-                      onKeyDown={(event) => browse(event, index)}
-                      onClick={() => void choose(emoji)}
-                    >
-                      {emoji}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      )}
       {error !== undefined && (
         <p className="tmt-emoji-picker-error" role="alert">
           {error}

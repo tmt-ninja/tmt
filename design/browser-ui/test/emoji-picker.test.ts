@@ -26,6 +26,16 @@ describe('emoji picker catalogue', () => {
     expect(emojiMatches(rocket, '火箭')).toBe(true);
     expect(emojiMatches(rocket, '火箭 noodle')).toBe(false);
     expect(searchEmoji(entries, 'rocket')[0]).toBe(rocket);
+    expect(searchEmoji(entries, '火箭')[0]).toBe(rocket);
+    const keyword = { emoji: '🧑‍🚀', name: 'astronaut', terms: 'rocket' };
+    const contains = { emoji: '📘', name: 'blue rocket book', terms: '' };
+    const prefix = { emoji: '🪑', name: 'rocket chair', terms: '' };
+    expect(searchEmoji([keyword, contains, prefix, rocket], 'rocket')).toEqual([
+      rocket,
+      prefix,
+      contains,
+      keyword,
+    ]);
     const tools = entries.find((entry) => entry.emoji === '🛠️')!;
     expect(emojiMatches(tools, '🛠')).toBe(true);
   });
