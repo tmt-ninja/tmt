@@ -39,6 +39,7 @@ import {
   type PartitionResult,
   type TestCase,
   compareInventories,
+  admitRemoteInventory,
   libtestCases,
   verifyExecution,
 } from '../../scripts/workspace-nextest.mjs';
@@ -99,6 +100,46 @@ describe('workspace nextest equivalence evidence', () => {
       expect(() => compareInventories(cargo(), input)).toThrow();
     }
   );
+
+  it('requires an active Remote target from the exact Cargo package', () => {
+    const manifestPath = '/work/extensions/tmt-remote/Cargo.toml';
+    const packageId = 'path+file:///work/extensions/tmt-remote#0.1.0-dev';
+    const remote = {
+      ...cargo()[0],
+      manifestPath,
+      packageId,
+      targetName: 'sessions',
+      targetKind: ['test'],
+    };
+    const suite = {
+      ...nextest()['rust-suites'].suite,
+      'package-name': 'tmt-remote',
+      'package-id': packageId,
+      'binary-name': 'sessions',
+      kind: 'test',
+    };
+    const input = { 'rust-suites': { suite } };
+
+    expect(compareInventories([remote], input)).toHaveLength(2);
+    expect(() => admitRemoteInventory([remote], input, manifestPath)).not.toThrow();
+    expect(() =>
+      admitRemoteInventory(
+        [{ ...remote, manifestPath: '/work/other/Cargo.toml' }],
+        input,
+        manifestPath
+      )
+    ).toThrow('expected exactly one Remote Cargo package');
+    expect(() =>
+      admitRemoteInventory([{ ...remote, ignored: remote.tests }], input, manifestPath)
+    ).toThrow('no active Remote cases');
+    expect(() =>
+      admitRemoteInventory([{ ...remote, targetName: 'another' }], input, manifestPath)
+    ).toThrow('Remote target name differs');
+    suite['package-id'] = 'path+file:///foreign/tmt-remote#0.1.0-dev';
+    expect(() => admitRemoteInventory([remote], input, manifestPath)).toThrow(
+      'Remote package ID differs'
+    );
+  });
 
   it('admits the default nextest ignored reason only for independently ignored cases', () => {
     const input = nextest();
@@ -475,6 +516,8 @@ it('keeps the workflow compile-once, VM-isolated and fail-closed under its origi
   );
   expect(workflow.match(/runs-on: ubuntu-latest/g)).toHaveLength(3);
   expect(workflow).toContain('contents: read');
+  expect(producer).toContain('remote-check cargo check --locked -p tmt-remote --tests');
+  expect(producer).not.toContain('remote-list');
   expect(producer).toContain('workspace-nextest.mjs inventory');
   expect(producer).toContain('cargo test --locked --workspace --doc');
   expect(producer).toContain('cargo build --locked --workspace');

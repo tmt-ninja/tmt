@@ -63,18 +63,31 @@ impl Harness {
     }
     /// A serving door with a shared monotonic session clock.
     pub fn with_clock(timing: Timing, idle: Duration, clock: IdleClock) -> Self {
-        Self::build(timing, idle, clock, Arc::new(NotConfigured), false)
+        Self::build(timing, idle, clock, Arc::new(NotConfigured), None)
     }
     /// A serving door whose control socket answers `status --layers` from `layers`.
     pub fn with_evidence(timing: Timing, layers: Arc<dyn FirestoreEvidenceSource>) -> Self {
-        Self::build(timing, session::IDLE, Arc::new(Instant::now), layers, true)
+        Self::with_evidence_and_core(timing, layers, core_fixture::Core::new())
+    }
+    pub fn with_evidence_and_core(
+        timing: Timing,
+        layers: Arc<dyn FirestoreEvidenceSource>,
+        core: core_fixture::Core,
+    ) -> Self {
+        Self::build(
+            timing,
+            session::IDLE,
+            Arc::new(Instant::now),
+            layers,
+            Some(core),
+        )
     }
     fn build(
         timing: Timing,
         idle: Duration,
         clock: IdleClock,
         layers: Arc<dyn FirestoreEvidenceSource>,
-        management: bool,
+        readiness_core: Option<core_fixture::Core>,
     ) -> Self {
         // Short absolute root: Unix socket paths are limited to about 100 bytes.
         let root = PathBuf::from(format!(
@@ -117,7 +130,6 @@ impl Harness {
             Arc::clone(&store),
             Some(Arc::clone(&sessions)),
         ));
-        let readiness_core = management.then(core_fixture::Core::new);
         let mut messages = MessageService::new(Arc::clone(&sessions), 1024);
         if let Some(core) = &readiness_core {
             let operations = Arc::new(
