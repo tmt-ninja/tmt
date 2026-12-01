@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -87,7 +86,7 @@ type Mark struct{}
 func (Mark) Measure(props MarkProps, constraints Constraints) Size {
 	text := props.State.glyph() + " " + props.Label
 	return constraints.Clamp(Size{
-		Width:  clampU16(uniseg.StringWidth(text)),
+		Width:  clampU16(clistyle.DisplayWidth(text)),
 		Height: 1,
 	})
 }

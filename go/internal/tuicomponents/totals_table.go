@@ -1,7 +1,6 @@
 package tuicomponents
 
 import (
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -50,10 +49,10 @@ func (TotalsTable) Render(props TotalsTableProps, area Rect, grid *CellGrid) []H
 	end := satAddU16(area.X, area.Width)
 	for index, column := range props.Columns {
 		header := SingleLine(column.Header)
-		fitsValues := uniseg.StringWidth(header) <= int(column.Width)
+		fitsValues := clistyle.DisplayWidth(header) <= int(column.Width)
 		if fitsValues {
 			for _, row := range props.Rows {
-				if index < len(row.Values) && uniseg.StringWidth(SingleLine(row.Values[index])) > int(column.Width) {
+				if index < len(row.Values) && clistyle.DisplayWidth(SingleLine(row.Values[index])) > int(column.Width) {
 					fitsValues = false
 					break
 				}
@@ -64,7 +63,7 @@ func (TotalsTable) Render(props TotalsTableProps, area Rect, grid *CellGrid) []H
 		}
 		var headerOffset uint16
 		if column.RightAligned {
-			headerOffset = satSubU16(column.Width, uint16(uniseg.StringWidth(header)))
+			headerOffset = satSubU16(column.Width, uint16(clistyle.DisplayWidth(header)))
 		}
 		grid.Text(Rect{
 			X:      x + headerOffset,
@@ -80,7 +79,7 @@ func (TotalsTable) Render(props TotalsTableProps, area Rect, grid *CellGrid) []H
 				value := SingleLine(row.Values[index])
 				var offset uint16
 				if column.RightAligned {
-					offset = satSubU16(column.Width, uint16(uniseg.StringWidth(value)))
+					offset = satSubU16(column.Width, uint16(clistyle.DisplayWidth(value)))
 				}
 				grid.Text(Rect{
 					X:      x + offset,

@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -375,7 +374,7 @@ func helpWidth(node *SceneNode, ids [][]string) int {
 	labels = func(n *SceneNode) int {
 		own := 0
 		if len(n.ID) > 0 && n.ID[len(n.ID)-1] == "keys" && n.Text != nil {
-			own = uniseg.StringWidth(clistyle.Escape(*n.Text))
+			own = clistyle.DisplayWidth(clistyle.Escape(*n.Text))
 		}
 		for i := range n.Children {
 			own = max(own, labels(&n.Children[i]))

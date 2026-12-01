@@ -3,7 +3,6 @@ package tui
 import (
 	"math"
 
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -137,7 +136,7 @@ func PaintWith(
 			for rest, state := visual, -1; rest != ""; {
 				var g string
 				var gw int
-				g, rest, gw, state = uniseg.FirstGraphemeClusterInString(rest, state)
+				g, rest, gw, state = clistyle.NextDisplayGrapheme(rest, state)
 				size := int64(gw)
 				if size > 0 && x >= int64(clip.X) && x+size <= int64(clip.X)+int64(clip.Width) {
 					buffer.At(uint16(x), uint16(y)).SetSymbol(g)

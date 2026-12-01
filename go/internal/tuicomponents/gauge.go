@@ -4,7 +4,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -32,7 +31,7 @@ type Gauge struct{}
 func (Gauge) Measure(props GaugeProps, constraints Constraints) Size {
 	totalWidth := 0
 	if props.Total != nil {
-		totalWidth = 3 + uniseg.StringWidth(*props.Total)
+		totalWidth = 3 + clistyle.DisplayWidth(*props.Total)
 	}
 	// Label, separator, the spec's 24-cell bar, two spaces and a 4-cell percent.
 	width := int(props.LabelWidth) + 1 + specBarCells + 2 + 4 + totalWidth
@@ -63,9 +62,9 @@ func (Gauge) Render(props GaugeProps, area Rect, grid *CellGrid) []Hit {
 
 	totalWidth := 0
 	if props.Total != nil {
-		totalWidth = 3 + uniseg.StringWidth(*props.Total)
+		totalWidth = 3 + clistyle.DisplayWidth(*props.Total)
 	}
-	percentWidth := uniseg.StringWidth(percent)
+	percentWidth := clistyle.DisplayWidth(percent)
 	fixed := int(labelWidth) + 1 + 2 + percentWidth + totalWidth
 	if fixed > int(area.Width) {
 		return nil
@@ -96,7 +95,7 @@ func (Gauge) Render(props GaugeProps, area Rect, grid *CellGrid) []Hit {
 	if props.Total != nil {
 		totArea := area
 		totArea.X = satAddU16(satAddU16(valueX, uint16(percentWidth)), 3)
-		totArea.Width = clampU16(uniseg.StringWidth(*props.Total))
+		totArea.Width = clampU16(clistyle.DisplayWidth(*props.Total))
 		grid.Text(totArea, *props.Total, clistyle.RoleText, nil)
 	}
 	return nil

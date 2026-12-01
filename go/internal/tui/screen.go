@@ -3,7 +3,6 @@ package tui
 import (
 	"math"
 
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -15,7 +14,7 @@ type Span struct {
 
 func RawSpan(content string) Span             { return Span{Content: content} }
 func StyledSpan(content string, s Style) Span { return Span{Content: content, Style: s} }
-func (s Span) Width() int                     { return uniseg.StringWidth(s.Content) }
+func (s Span) Width() int                     { return clistyle.DisplayWidth(s.Content) }
 
 // Line is a single horizontal line of styled Spans.
 type Line struct {

@@ -4,7 +4,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -257,7 +256,7 @@ func (b *Buffer) SetString(x, y uint16, s string, style Style) {
 	for rest, state := s, -1; rest != ""; {
 		var g string
 		var gw int
-		g, rest, gw, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		g, rest, gw, state = clistyle.NextDisplayGrapheme(rest, state)
 		if gw == 0 {
 			continue
 		}

@@ -3,7 +3,6 @@ package tuicomponents
 import (
 	"strings"
 
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -23,7 +22,7 @@ type SectionRuleProps struct {
 type SectionRule struct{}
 
 func fit(text string, width int) string {
-	if uniseg.StringWidth(text) <= width {
+	if clistyle.DisplayWidth(text) <= width {
 		return text
 	}
 	if width == 0 {
@@ -34,7 +33,7 @@ func fit(text string, width int) string {
 	for rest, state := text, -1; rest != ""; {
 		var grapheme string
 		var gw int
-		grapheme, rest, gw, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		grapheme, rest, gw, state = clistyle.NextDisplayGrapheme(rest, state)
 		if used+gw >= width {
 			break
 		}
@@ -47,9 +46,9 @@ func fit(text string, width int) string {
 
 func (SectionRule) Measure(props SectionRuleProps, constraints Constraints) Size {
 	title := SingleLine(props.Title)
-	width := 4 + uniseg.StringWidth(title)
+	width := 4 + clistyle.DisplayWidth(title)
 	if props.Note != nil {
-		width += uniseg.StringWidth(*props.Note) + 5
+		width += clistyle.DisplayWidth(*props.Note) + 5
 	}
 	return constraints.Clamp(Size{
 		Width:  clampU16(width),
@@ -67,17 +66,17 @@ func (SectionRule) Render(props SectionRuleProps, area Rect, grid *CellGrid) []H
 		grid.Text(area, strings.Repeat("─", width), clistyle.RoleDim, nil)
 		return nil
 	}
-	titleWidth := uniseg.StringWidth(title)
+	titleWidth := clistyle.DisplayWidth(title)
 	headingWidth := titleWidth + 4
 	var note string
 	hasNote := false
-	if props.Note != nil && *props.Note != "" && headingWidth+uniseg.StringWidth(*props.Note)+5 <= width {
+	if props.Note != nil && *props.Note != "" && headingWidth+clistyle.DisplayWidth(*props.Note)+5 <= width {
 		note = *props.Note
 		hasNote = true
 	}
 	prefixRunes := []rune("── ")
 	prefix := string(prefixRunes[:min(width, 3)])
-	prefixWidth := uniseg.StringWidth(prefix)
+	prefixWidth := clistyle.DisplayWidth(prefix)
 	grid.Text(area, prefix, clistyle.RoleDim, nil)
 
 	var shown string
@@ -87,9 +86,9 @@ func (SectionRule) Render(props SectionRuleProps, area Rect, grid *CellGrid) []H
 		available := min(satSubInt(width, prefixWidth), titleWidth+1)
 		value := title + " "
 		fitted := fit(value, available)
-		shown = fitted + strings.Repeat(" ", satSubInt(available, uniseg.StringWidth(fitted)))
+		shown = fitted + strings.Repeat(" ", satSubInt(available, clistyle.DisplayWidth(fitted)))
 	}
-	shownWidth := uniseg.StringWidth(shown)
+	shownWidth := clistyle.DisplayWidth(shown)
 	titleArea := area
 	titleArea.X = satAddU16(area.X, uint16(prefixWidth))
 	titleArea.Width = uint16(shownWidth)
@@ -101,7 +100,7 @@ func (SectionRule) Render(props SectionRuleProps, area Rect, grid *CellGrid) []H
 
 	after := prefixWidth + shownWidth
 	if hasNote {
-		noteWidth := uniseg.StringWidth(note)
+		noteWidth := clistyle.DisplayWidth(note)
 		fill := width - after - noteWidth - 4
 		fillArea := area
 		fillArea.X = satAddU16(area.X, uint16(after))

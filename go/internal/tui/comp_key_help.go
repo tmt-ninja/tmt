@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -20,7 +19,7 @@ func Footer(hints []KeyHint, width uint16, separator string) string {
 		if result != "" {
 			candidate = result + separator + pair
 		}
-		if uniseg.StringWidth(candidate) <= int(width) {
+		if clistyle.DisplayWidth(candidate) <= int(width) {
 			result = candidate
 		}
 	}

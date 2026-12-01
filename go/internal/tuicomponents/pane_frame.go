@@ -3,7 +3,6 @@ package tuicomponents
 import (
 	"strings"
 
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -32,7 +31,7 @@ func (PaneFrame) Measure(props PaneFrameProps, constraints Constraints) Size {
 		hint = 11
 	}
 	return constraints.Clamp(Size{
-		Width:  clampU16(5 + marker + hint + uniseg.StringWidth(props.Title)),
+		Width:  clampU16(5 + marker + hint + clistyle.DisplayWidth(props.Title)),
 		Height: 6,
 	})
 }
@@ -67,13 +66,13 @@ func (PaneFrame) Render(props PaneFrameProps, area Rect, grid *CellGrid) []Hit {
 	title := clistyle.Escape(Sanitize(props.Title))
 	width := int(area.Width)
 	titleBudget := min(
-		uniseg.StringWidth(title),
-		satSubInt(width, 5+uniseg.StringWidth(marker)+uniseg.StringWidth(hint)),
+		clistyle.DisplayWidth(title),
+		satSubInt(width, 5+clistyle.DisplayWidth(marker)+clistyle.DisplayWidth(hint)),
 	)
 	title = fit(title, titleBudget)
-	padding := satSubInt(titleBudget, uniseg.StringWidth(title))
+	padding := satSubInt(titleBudget, clistyle.DisplayWidth(title))
 	head := " " + marker + title + strings.Repeat(" ", padding) + hint + " "
-	headWidth := uniseg.StringWidth(head)
+	headWidth := clistyle.DisplayWidth(head)
 	boxed := area.Height >= 6
 	openGlyph, closeGlyph := line, line
 	if boxed {
@@ -98,7 +97,7 @@ func (PaneFrame) Render(props PaneFrameProps, area Rect, grid *CellGrid) []Hit {
 	tail := strings.Repeat(line, fill) + closeGlyph
 	tailArea := area
 	tailArea.X = satAddU16(area.X, uint16(2+headWidth))
-	tailArea.Width = clampU16(uniseg.StringWidth(tail))
+	tailArea.Width = clampU16(clistyle.DisplayWidth(tail))
 	grid.Text(tailArea, tail, ruleRole, nil)
 
 	if boxed {

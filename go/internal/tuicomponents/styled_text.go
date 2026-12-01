@@ -1,6 +1,6 @@
 package tuicomponents
 
-import "github.com/rivo/uniseg"
+import "github.com/tmt-ninja/tmt/go/internal/clistyle"
 
 // TextSpan is a single role-styled span inside Text.
 type TextSpan struct {
@@ -21,7 +21,7 @@ type Text struct{}
 func (Text) Measure(props TextProps, constraints Constraints) Size {
 	width := 0
 	for _, span := range props.Spans {
-		width += uniseg.StringWidth(SingleLine(span.Text))
+		width += clistyle.DisplayWidth(SingleLine(span.Text))
 	}
 	return constraints.Clamp(Size{
 		Width:  clampU16(width),
@@ -40,7 +40,7 @@ func (Text) Render(props TextProps, area Rect, grid *CellGrid) []Hit {
 		spanArea.X = x
 		spanArea.Width = available
 		grid.TextBold(spanArea, text, span.Role.Role(), nil, span.Bold)
-		x = satAddU16(x, uint16(min(uniseg.StringWidth(text), int(available))))
+		x = satAddU16(x, uint16(min(clistyle.DisplayWidth(text), int(available))))
 	}
 	return nil
 }

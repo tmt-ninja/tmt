@@ -122,7 +122,7 @@ func (p *Picker) QueryVisible(width uint16) (string, bool) {
 	}
 	start := c
 	for i := len(before) - 1; i >= 0; i-- {
-		cells := uniseg.StringWidth(clistyle.Escape(before[i].part))
+		cells := clistyle.DisplayWidth(clistyle.Escape(before[i].part))
 		if cells > budget {
 			break
 		}
@@ -133,7 +133,7 @@ func (p *Picker) QueryVisible(width uint16) (string, bool) {
 	for rest, state := s[c:], -1; rest != ""; {
 		var part string
 		part, rest, _, state = uniseg.FirstGraphemeClusterInString(rest, state)
-		cells := uniseg.StringWidth(clistyle.Escape(part))
+		cells := clistyle.DisplayWidth(clistyle.Escape(part))
 		if cells > budget {
 			break
 		}

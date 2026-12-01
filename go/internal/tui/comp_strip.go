@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -112,7 +111,7 @@ func paintSpan(buffer *Buffer, slot Rect, text string, style Style) {
 	for rest, state := fitted, -1; rest != ""; {
 		var g string
 		var gw int
-		g, rest, gw, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		g, rest, gw, state = clistyle.NextDisplayGrapheme(rest, state)
 		if gw > 0 && x >= int(visible.X) && x+gw <= int(visible.Right()) {
 			buffer.At(uint16(x), slot.Y).SetSymbol(g)
 		}

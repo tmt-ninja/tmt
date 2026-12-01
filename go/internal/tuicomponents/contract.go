@@ -7,7 +7,6 @@ import (
 	"math/big"
 	"math/bits"
 
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -287,7 +286,7 @@ func (g *CellGrid) TextWith(area Rect, text string, fg *clistyle.Role, bg *clist
 	for rest, state := text, -1; rest != ""; {
 		var grapheme string
 		var width int
-		grapheme, rest, width, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		grapheme, rest, width, state = clistyle.NextDisplayGrapheme(rest, state)
 		if width == 0 {
 			continue
 		}

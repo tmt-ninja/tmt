@@ -524,13 +524,13 @@ func (e *Editor) buildLines(width uint16) []EditorLine {
 			rawText = fold.Label
 		}
 		text := safeGrapheme(rawText)
-		if fold != nil && uniseg.StringWidth(text) > w {
+		if fold != nil && clistyle.DisplayWidth(text) > w {
 			var b strings.Builder
 			used := 0
 			for rest, state := text, -1; rest != ""; {
 				var g string
 				var gw int
-				g, rest, gw, state = uniseg.FirstGraphemeClusterInString(rest, state)
+				g, rest, gw, state = clistyle.NextDisplayGrapheme(rest, state)
 				used += gw
 				if used >= w {
 					break
@@ -540,10 +540,10 @@ func (e *Editor) buildLines(width uint16) []EditorLine {
 			b.WriteRune('…')
 			text = b.String()
 		}
-		cells := uniseg.StringWidth(text)
+		cells := clistyle.DisplayWidth(text)
 		if cells == 0 {
 			text = "◌" + text
-			cells = uniseg.StringWidth(text)
+			cells = clistyle.DisplayWidth(text)
 		}
 		if cells > w {
 			text = ""

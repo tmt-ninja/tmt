@@ -1,7 +1,6 @@
 package tuicomponents
 
 import (
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -30,9 +29,9 @@ type ChipRowProps struct {
 type ChipRow struct{}
 
 func (ChipRow) Measure(props ChipRowProps, constraints Constraints) Size {
-	width := uniseg.StringWidth(props.Label)
+	width := clistyle.DisplayWidth(props.Label)
 	for _, chip := range props.Chips {
-		width += uniseg.StringWidth(chip.Label) + 2 + uniseg.StringWidth(chip.Gap)
+		width += clistyle.DisplayWidth(chip.Label) + 2 + clistyle.DisplayWidth(chip.Gap)
 	}
 	return constraints.Clamp(Size{
 		Width:  clampU16(width),
@@ -46,7 +45,7 @@ func (ChipRow) Render(props ChipRowProps, area Rect, grid *CellGrid) []Hit {
 		return nil
 	}
 	end := min(satAddU16(area.X, area.Width), size.Width)
-	captionWidth := uint16(min(uniseg.StringWidth(props.Label), int(satSubU16(end, area.X))))
+	captionWidth := uint16(min(clistyle.DisplayWidth(props.Label), int(satSubU16(end, area.X))))
 	captionArea := area
 	captionArea.Width = captionWidth
 	captionArea.Height = 1
@@ -56,7 +55,7 @@ func (ChipRow) Render(props ChipRowProps, area Rect, grid *CellGrid) []Hit {
 	var hits []Hit
 	for index, chip := range props.Chips {
 		label := " " + chip.Label + " "
-		naturalWidth := uniseg.StringWidth(label)
+		naturalWidth := clistyle.DisplayWidth(label)
 		if naturalWidth > int(satSubU16(end, x)) {
 			break
 		}
@@ -80,7 +79,7 @@ func (ChipRow) Render(props ChipRowProps, area Rect, grid *CellGrid) []Hit {
 			hits = append(hits, Hit{Rect: rect, ID: chip.ID})
 		}
 		x = satAddU16(x, width)
-		gapWidth := uint16(min(uniseg.StringWidth(chip.Gap), int(satSubU16(end, x))))
+		gapWidth := uint16(min(clistyle.DisplayWidth(chip.Gap), int(satSubU16(end, x))))
 		grid.Text(Rect{X: x, Y: area.Y, Width: gapWidth, Height: 1}, chip.Gap, clistyle.RoleMuted, nil)
 		x = satAddU16(x, gapWidth)
 	}

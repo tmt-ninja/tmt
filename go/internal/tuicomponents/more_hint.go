@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -86,7 +85,7 @@ func (MoreHint) Label(count uint64, direction MoreDirection, ascii bool) string 
 func (h MoreHint) Measure(props MoreHintProps, constraints Constraints) Size {
 	text := h.Label(props.Count, props.Direction, props.ASCII)
 	return constraints.Clamp(Size{
-		Width:  clampU16(uniseg.StringWidth(text)),
+		Width:  clampU16(clistyle.DisplayWidth(text)),
 		Height: 1,
 	})
 }
@@ -97,7 +96,7 @@ func (h MoreHint) Render(props MoreHintProps, area Rect, grid *CellGrid) []Hit {
 	}
 	label := h.Label(props.Count, props.Direction, props.ASCII)
 	text := fit(label, int(area.Width))
-	padding := satSubInt(int(area.Width), uniseg.StringWidth(text))
+	padding := satSubInt(int(area.Width), clistyle.DisplayWidth(text))
 	grid.Text(area, text+strings.Repeat(" ", padding), clistyle.RoleDim, nil)
 	return nil
 }

@@ -15,7 +15,7 @@ func IsSingleCellOrWideGrapheme(text string) bool {
 	if text == "" {
 		return false
 	}
-	_, rest, w, _ := uniseg.FirstGraphemeClusterInString(text, -1)
+	_, rest, w, _ := clistyle.NextDisplayGrapheme(text, -1)
 	if rest != "" {
 		return false
 	}
@@ -32,7 +32,7 @@ func graphemePrefix(text string, width int) string {
 	for rest, state := text, -1; rest != ""; {
 		at := len(text) - len(rest)
 		var gw int
-		_, rest, gw, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		_, rest, gw, state = clistyle.NextDisplayGrapheme(rest, state)
 		used += gw
 		if used > width {
 			return text[:at]
@@ -52,7 +52,7 @@ func graphemeSuffix(text string, width int) string {
 		at := len(text) - len(rest)
 		var g string
 		var gw int
-		g, rest, gw, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		g, rest, gw, state = clistyle.NextDisplayGrapheme(rest, state)
 		clusters = append(clusters, cluster{start: at, end: at + len(g), w: gw})
 	}
 	used := 0
@@ -66,7 +66,7 @@ func graphemeSuffix(text string, width int) string {
 }
 
 func fitEscaped(text string, width int, middle, ellipsis bool, align clistyle.Align) string {
-	tw := uniseg.StringWidth(text)
+	tw := clistyle.DisplayWidth(text)
 	if tw <= width {
 		padding := width - tw
 		before := 0
@@ -85,7 +85,7 @@ func fitEscaped(text string, width int, middle, ellipsis bool, align clistyle.Al
 		room := width - 1
 		front := graphemePrefix(text, room-room/2)
 		back := graphemeSuffix(text, room/2)
-		gap := room - uniseg.StringWidth(front) - uniseg.StringWidth(back)
+		gap := room - clistyle.DisplayWidth(front) - clistyle.DisplayWidth(back)
 		if gap < 0 {
 			gap = 0
 		}
@@ -93,7 +93,7 @@ func fitEscaped(text string, width int, middle, ellipsis bool, align clistyle.Al
 	} else {
 		fitted = graphemePrefix(text, width-1) + "…"
 	}
-	pad := width - uniseg.StringWidth(fitted)
+	pad := width - clistyle.DisplayWidth(fitted)
 	if pad < 0 {
 		pad = 0
 	}
@@ -188,7 +188,7 @@ func isAllWhitespace(s string) bool {
 // MeasureText returns [width, height] using the same escaping, widths, and bounded wrapping as TextLines.
 func MeasureText(text string, flow TextFlow, space Space) [2]uint16 {
 	escaped := clistyle.Escape(text)
-	nat := uniseg.StringWidth(escaped)
+	nat := clistyle.DisplayWidth(escaped)
 	if nat > math.MaxUint16 {
 		nat = math.MaxUint16
 	}
@@ -202,7 +202,7 @@ func MeasureText(text string, flow TextFlow, space Space) [2]uint16 {
 	case SpaceMinContent:
 		maxWord := 0
 		for _, word := range strings.Fields(escaped) {
-			if ww := uniseg.StringWidth(word); ww > maxWord {
+			if ww := clistyle.DisplayWidth(word); ww > maxWord {
 				maxWord = ww
 			}
 		}

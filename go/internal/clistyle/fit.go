@@ -1,10 +1,11 @@
 package clistyle
 
 import (
-	"github.com/rivo/uniseg"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/rivo/uniseg"
 )
 
 // Align places padding around text that fits within a cell.
@@ -59,7 +60,46 @@ func needsEscape(char rune) bool {
 // DisplayWidth measures literal text in terminal cells, including grapheme
 // sequences. Escape untrusted text before measuring a displayed cell.
 func DisplayWidth(text string) int {
-	return uniseg.StringWidth(text)
+	width := 0
+	for rest, state := text, -1; rest != ""; {
+		var cells int
+		_, rest, cells, state = NextDisplayGrapheme(rest, state)
+		width += cells
+	}
+	return width
+}
+
+// NextDisplayGrapheme preserves uniseg's cluster boundaries and iterator state
+// and reports the cluster's display width. Pass -1 for the first cluster.
+func NextDisplayGrapheme(text string, state int) (cluster, rest string, width, next int) {
+	cluster, rest, width, next = uniseg.FirstGraphemeClusterInString(text, state)
+	if len(cluster) >= 4 {
+		width = unicode16EmojiWidth(cluster, width)
+	}
+	return
+}
+
+// uniseg 0.4.7 segments these three Unicode 16 emoji as pictographs but
+// lacks their wide presentation. Rust also counts skin tones separately
+// when they follow one of these non-modifier bases.
+func unicode16EmojiWidth(cluster string, width int) int {
+	wide := false
+	newBase := false
+	var toneWidth int
+	for _, r := range cluster {
+		switch {
+		case r == '\U0001fae9' || r == '\U0001fac6' || r == '\U0001fa89':
+			wide, newBase = true, true
+		case r == '\u200d':
+			newBase = false
+		case newBase && r >= '\U0001f3fb' && r <= '\U0001f3ff':
+			toneWidth += 2
+		}
+	}
+	if wide {
+		return max(2, width) + toneWidth
+	}
+	return width
 }
 
 // Fit escapes, pads or cuts text to exactly cells display cells.
@@ -88,7 +128,7 @@ func Fit(text string, cells int, align Align, truncate Truncate) string {
 		state := -1
 		for backCells > room/2 && back != "" {
 			var width int
-			_, back, width, state = uniseg.FirstGraphemeClusterInString(back, state)
+			_, back, width, state = NextDisplayGrapheme(back, state)
 			backCells -= width
 		}
 		return front + strings.Repeat(" ", room-frontCells-backCells) + "…" + back
@@ -145,7 +185,7 @@ func textHead(text string, cells int) (string, int) {
 	for rest, state := text, -1; rest != ""; {
 		i := len(text) - len(rest)
 		var width int
-		_, rest, width, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		_, rest, width, state = NextDisplayGrapheme(rest, state)
 		if used+width > cells {
 			return text[:i], used
 		}

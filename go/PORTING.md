@@ -12,8 +12,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   migrate), `sqlite .backup` before the first write, the same busy timeout and
   IMMEDIATE writes as native, `@tmt.` option namespace, restore step on the
   Ben page; binary renamed `tmt` only at merge.
-- [ ] Unicode: three Unicode 16 emoji widths (uniseg 1, Rust 2). Name folding
-  (stream-safe CGJ, final sigma) is GO1-01 and GO1-02.
+- [x] Unicode: Go width measurement and painting match Rust for the three Unicode 16
+  emoji (U+1FAE9, U+1FAC6, U+1FA89). Name folding (stream-safe CGJ, final sigma)
+  is GO1-01 and GO1-02.
 
 ## go-1 (core, storage)
 
