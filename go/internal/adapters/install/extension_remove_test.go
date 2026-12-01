@@ -36,7 +36,7 @@ func TestDeactivateExtensionPreservesVerifiedRelease(t *testing.T) {
 		return
 	}
 	world := t.TempDir()
-	archive, manifest := writeExtensionRemovalInputs(t, world, binary)
+	archive, manifest := writeExtensionInstallInputs(t, world, binary)
 	absent := filepath.Join(world, "absent")
 	if changed, err := DeactivateExtension(t.Context(), product, absent); changed || err != nil {
 		t.Fatalf("absent prefix = %v (%v)", changed, err)
@@ -195,7 +195,7 @@ func TestDeactivateExtensionMatchesNative(t *testing.T) {
 	}
 	const product, binary = "ops", "tmt-ops"
 	world := t.TempDir()
-	archive, manifest := writeExtensionRemovalInputs(t, world, binary)
+	archive, manifest := writeExtensionInstallInputs(t, world, binary)
 	prefix := filepath.Join(world, "native-prefix")
 	spec := ports.ProcessSpec{
 		Path: native, Dir: world, Timeout: 8 * time.Second, MaxOut: 32 << 10,
@@ -241,7 +241,7 @@ func assertOnlyExtensionActivationRemoved(t *testing.T, prefix, binary string, b
 	}
 }
 
-func writeExtensionRemovalInputs(t *testing.T, world, binary string) (string, string) {
+func writeExtensionInstallInputs(t *testing.T, world, binary string, skillFiles ...extensionArchiveTestEntry) (string, string) {
 	t.Helper()
 	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
 	if !ok {
@@ -257,6 +257,10 @@ func writeExtensionRemovalInputs(t *testing.T, world, binary string) (string, st
 		}
 		entries = append(entries, entry)
 		assets = append(assets, map[string]string{"path": leaf})
+	}
+	if len(skillFiles) != 0 {
+		entries = append(entries, skillFiles...)
+		assets = append(assets, map[string]string{"path": "skills"})
 	}
 	payload := writeExtensionArchiveFixture(t, root, entries)
 	name := root + ".tar.gz"

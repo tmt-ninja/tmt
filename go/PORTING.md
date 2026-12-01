@@ -1901,8 +1901,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   writer also used by the skills API. The guarded private Go/native fixture
   pins exact owned removal, edited and foreign retention, retained releases
   and hook consent, replay, and the skill-failure report after deactivation.
-  Trial refuses before prefix or ledger access. Extension skill publication
-  and refresh, and post-upgrade notices remain open.
+  Trial refuses before prefix or ledger access. The read-only skill loader
+  follows native `managed.rs::release_skills` under the existing product
+  lock. It reads only receipt-listed skills through bounded no-follow opens,
+  rehashes their bytes, and refuses the whole result on receipt or activation
+  drift. `TestReadExtensionReleaseSkillsReadsExactActiveTree` pins sorted exact
+  and empty output, changed, linked and oversized files, and lock refusal.
+  Extension skill publication and refresh, and post-upgrade notices remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

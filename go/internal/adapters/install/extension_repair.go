@@ -135,6 +135,16 @@ var errExtensionRepairDrift = errors.New("The installed release or receipt chang
 
 func withExtensionRepairLock(prefix, product, binary string,
 	run func(*os.Root, *os.File, *localExtensionSelection) error) error {
+	err := withLockedExtensionSlot(prefix, product, binary, os.O_RDWR,
+		extensionSlotOptions{repair: true, missingCommandOK: true}, run)
+	if errors.Is(err, errNativeReleaseChanged) {
+		return errExtensionRepairDrift
+	}
+	return err
+}
+
+func withLockedExtensionSlot(prefix, product, binary string, lockFlags int, options extensionSlotOptions,
+	run func(*os.Root, *os.File, *localExtensionSelection) error) error {
 	prefix, err := filepath.Abs(prefix)
 	if err != nil {
 		return err
@@ -149,7 +159,7 @@ func withExtensionRepairLock(prefix, product, binary string,
 	}
 	defer root.Close()
 	if pinned, err := root.Stat("."); err != nil || !os.SameFile(pinned, original) {
-		return errExtensionRepairDrift
+		return errNativeReleaseChanged
 	}
 	lib, err := openNativeChildDirectory(root, "lib", 0)
 	if err != nil {
@@ -166,21 +176,21 @@ func withExtensionRepairLock(prefix, product, binary string,
 		return err
 	}
 	defer directory.Close()
-	lock, err := lockNativeInstallation(directory, os.O_RDWR)
+	lock, err := lockNativeInstallation(directory, lockFlags)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	selected, err := observeLocalExtension(prefix, product, binary, true)
+	selected, err := observeExtensionSlot(prefix, product, binary, options)
 	if err != nil {
 		return err
 	}
 	namespace := filepath.Join(selected.prefix, "lib", binary)
 	if pinned, err := directory.Stat(); err != nil || !os.SameFile(pinned, selected.entries[namespace]) {
-		return errExtensionRepairDrift
+		return errNativeReleaseChanged
 	}
 	if pinned, err := lock.Stat(); err != nil || !os.SameFile(pinned, selected.entries[filepath.Join(namespace, "install.lock")]) {
-		return errExtensionRepairDrift
+		return errNativeReleaseChanged
 	}
 	return run(control, directory, selected)
 }

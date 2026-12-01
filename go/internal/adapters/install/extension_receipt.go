@@ -181,6 +181,114 @@ func inspectExtensionReceipt(prefix, product string) (installedExtensionReceipt,
 	return result, nil
 }
 
+// ReadExtensionReleaseSkills reads the exact active release skill tree under
+// the product lock, following native managed.rs::release_skills.
+func ReadExtensionReleaseSkills(prefix, product string) ([]OwnedSkill, error) {
+	if !officialExtension(product) {
+		return nil, errors.New("Unknown official extension.")
+	}
+	if prefix == "" {
+		return nil, errors.New("Installation prefix must not be empty.")
+	}
+	binary := "tmt-" + product
+	var result []OwnedSkill
+	err := withLockedExtensionSlot(prefix, product, binary, os.O_RDONLY, extensionSlotOptions{},
+		func(control *os.Root, _ *os.File, selected *localExtensionSelection) error {
+			var err error
+			result, err = readSelectedExtensionSkills(control, product, binary, selected)
+			return err
+		})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+var errExtensionSkillDigest = errors.New("An installed agent skill file has changed; TMT will not use or replace this release.")
+
+func readSelectedExtensionSkills(control *os.Root, product, binary string, selected *localExtensionSelection) ([]OwnedSkill, error) {
+	releases, err := openNativeChildDirectory(control, "releases", 0)
+	if err != nil {
+		return nil, err
+	}
+	defer releases.Close()
+	releasesDir, err := releases.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer releasesDir.Close()
+	active, err := sys.OpenEntryNoFollow(releasesDir, selected.releaseID, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer active.Close()
+	path := filepath.Join(selected.prefix, "lib", binary, "releases", selected.releaseID)
+	if held, err := active.Stat(); err != nil || !os.SameFile(held, selected.entries[path]) {
+		return nil, errNativeReleaseChanged
+	}
+
+	files := make(map[string][]SkillFile)
+	for _, path := range slices.Sorted(maps.Keys(selected.receipt.fileDigests)) {
+		relative, ok := strings.CutPrefix(path, "skills/")
+		if !ok {
+			continue
+		}
+		name, file, _ := strings.Cut(relative, "/")
+		content, err := readReleaseSkillFile(active, path, selected.receipt.fileDigests[path])
+		if err != nil {
+			return nil, err
+		}
+		files[name] = append(files[name], SkillFile{Path: file, Content: string(content)})
+	}
+
+	live, err := observeLocalExtensionSelection(selected.prefix, product, binary)
+	if err != nil {
+		return nil, err
+	}
+	if !selected.matches(live) {
+		return nil, errNativeReleaseChanged
+	}
+	result := make([]OwnedSkill, 0, len(files))
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		result = append(result, OwnedSkill{Name: name, Files: files[name]})
+	}
+	return result, nil
+}
+
+func readReleaseSkillFile(active *os.File, path, expected string) ([]byte, error) {
+	parent := active
+	defer func() {
+		if parent != active {
+			parent.Close()
+		}
+	}()
+	parts := strings.Split(path, "/")
+	for _, component := range parts[:len(parts)-1] {
+		child, err := sys.OpenEntryNoFollow(parent, component, os.O_RDONLY, 0)
+		if err != nil {
+			return nil, err
+		}
+		if parent != active {
+			parent.Close()
+		}
+		parent = child
+	}
+	file, err := sys.OpenEntryNoFollow(parent, parts[len(parts)-1], os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	body, err := readExtensionInput(file, maxOwnedFileBytes)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(body)
+	if hex.EncodeToString(digest[:]) != expected {
+		return nil, errExtensionSkillDigest
+	}
+	return body, nil
+}
+
 func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (installedExtensionReceipt, error) {
 	var result installedExtensionReceipt
 	limit := extensionReceiptLimit

@@ -1001,3 +1001,128 @@ func checkStaleLocalRepair(t *testing.T, prefix, product, binary, archive, manif
 		t.Fatalf("stale repair = %+v (%v)", result, err)
 	}
 }
+
+func TestReadExtensionReleaseSkillsReadsExactActiveTree(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("creating the private fixture requires ordinary installation")
+	}
+	const product, binary = "ops", "tmt-ops"
+	for _, tc := range []string{"exact", "empty", "damaged", "oversize", "new link", "receipt drift", "activation drift", "lock held", "lock absent"} {
+		t.Run(tc, func(t *testing.T) {
+			world := t.TempDir()
+			prefix := filepath.Join(world, "prefix")
+			var files []extensionArchiveTestEntry
+			if tc != "empty" {
+				files = []extensionArchiveTestEntry{
+					{name: "skills/demo-more/SKILL.md", body: "More\n", mode: 0644},
+					{name: "skills/demo/references/usage.md", body: "Usage\n", mode: 0644},
+					{name: "skills/demo/SKILL.md", body: "Demo\n", mode: 0644},
+				}
+			}
+			archive, manifest := writeExtensionInstallInputs(t, world, binary, files...)
+			if _, err := InstallLocalExtension(t.Context(), product, prefix, archive, manifest, release.NativeAlpha, "1.2.3"); err != nil {
+				t.Fatal(err)
+			}
+			control := filepath.Join(prefix, "lib", binary)
+			pointer := filepath.Join(control, "current")
+			switch tc {
+			case "exact", "empty":
+				before := snapshotExtensionPrefix(t, prefix)
+				var want []OwnedSkill
+				if len(files) != 0 {
+					want = []OwnedSkill{
+						{Name: "demo", Files: []SkillFile{{Path: "SKILL.md", Content: "Demo\n"}, {Path: "references/usage.md", Content: "Usage\n"}}},
+						{Name: "demo-more", Files: []SkillFile{{Path: "SKILL.md", Content: "More\n"}}},
+					}
+				}
+				got, err := ReadExtensionReleaseSkills(prefix, product)
+				if err != nil || !slices.EqualFunc(got, want, func(a, b OwnedSkill) bool {
+					return a.Name == b.Name && slices.Equal(a.Files, b.Files)
+				}) || !reflect.DeepEqual(before, snapshotExtensionPrefix(t, prefix)) {
+					t.Fatalf("verified release skills = %+v (%v), want %+v and unchanged prefix", got, err, want)
+				}
+			case "lock held", "lock absent":
+				if tc == "lock held" {
+					dir, err := os.Open(control)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer dir.Close()
+					lock, err := lockNativeInstallation(dir, os.O_RDWR)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer lock.Close()
+				} else if err := os.Remove(filepath.Join(control, "install.lock")); err != nil {
+					t.Fatal(err)
+				}
+				before := snapshotExtensionPrefix(t, prefix)
+				if got, err := ReadExtensionReleaseSkills(prefix, product); got != nil || err == nil ||
+					!reflect.DeepEqual(before, snapshotExtensionPrefix(t, prefix)) {
+					t.Fatalf("lock refusal = %+v (%v)", got, err)
+				}
+			default:
+				err := withLockedExtensionSlot(prefix, product, binary, os.O_RDONLY, extensionSlotOptions{},
+					func(root *os.Root, _ *os.File, expected *localExtensionSelection) error {
+						file := filepath.Join(pointer, "skills", "demo-more", "SKILL.md")
+						switch tc {
+						case "damaged":
+							if err := os.WriteFile(file, []byte("tampered"), 0600); err != nil {
+								t.Fatal(err)
+							}
+						case "oversize":
+							if err := os.WriteFile(file, bytes.Repeat([]byte{'x'}, maxOwnedFileBytes+1), 0600); err != nil {
+								t.Fatal(err)
+							}
+						case "new link":
+							if err := os.Remove(file); err != nil {
+								t.Fatal(err)
+							}
+							// The target bytes match exactly. Even this link must refuse.
+							target := filepath.Join(world, "outside")
+							if err := os.WriteFile(target, []byte("More\n"), 0600); err != nil {
+								t.Fatal(err)
+							}
+							if err := os.Symlink(target, file); err != nil {
+								t.Fatal(err)
+							}
+						case "receipt drift":
+							receipt := filepath.Join(pointer, nativeReceiptName)
+							data, err := os.ReadFile(receipt)
+							if err != nil {
+								t.Fatal(err)
+							}
+							if err := os.WriteFile(receipt, append(data, '\n'), 0600); err != nil {
+								t.Fatal(err)
+							}
+						case "activation drift":
+							target, err := os.Readlink(pointer)
+							if err != nil {
+								t.Fatal(err)
+							}
+							if err := os.Rename(pointer, filepath.Join(world, "held")); err != nil {
+								t.Fatal(err)
+							}
+							if err := os.Symlink(target, pointer); err != nil {
+								t.Fatal(err)
+							}
+						}
+						before := snapshotExtensionPrefix(t, prefix)
+						got, err := readSelectedExtensionSkills(root, product, binary, expected)
+						if err == nil || got != nil || !reflect.DeepEqual(before, snapshotExtensionPrefix(t, prefix)) {
+							t.Fatalf("changed release returned a partial skill tree: %+v (%v)", got, err)
+						}
+						if tc == "damaged" && !errors.Is(err, errExtensionSkillDigest) ||
+							tc == "oversize" && err.Error() != "File exceeds the input bound." ||
+							(tc == "receipt drift" || tc == "activation drift") && !errors.Is(err, errNativeReleaseChanged) {
+							t.Fatalf("wrong verification failure: %v", err)
+						}
+						return nil
+					})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
