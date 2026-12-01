@@ -2279,10 +2279,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   capability on stderr, then provider, installed and missing apply order
   with native refusal and interruption exits. Guarded private CLI
   fixtures cover both v1 and v2, exact input bounds, and no effects in
-  trial. Public parent negotiation is pending. If a command link is
-  removed after preview, an exact retained receipt still maps stale
-  predecessor or pin drift to the native refusal. Recovery of a missing
-  link for a matching predecessor remains outside the shared updater.
+  trial. The read-only parent revalidates through the exact activated
+  executable, checks the v2 capability and `Plan::same_scope`, and keeps
+  the original approved selections. Only clean exit 2 allows v1 planning
+  with the installed portion of the approved plan. Public consent and
+  apply composition are pending.
   The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock
@@ -2326,6 +2327,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Handoff. Legacy protocol 1/2 and PR handoffs, Pi and Herdr refresh
   follow-ups and former-skill retirement remain. Review legacy name and global
   root resolution with the home owner before adding ordinary-open fallback.
+- [ ] `CLI-48a` Recover a missing extension command link for a matching
+  installed-upgrade predecessor. The current shared updater refuses the
+  partial install. Native `native_install/publication.rs::check_links`
+  admits an absent command link and `ensure_links` restores it during
+  activation. The hidden v2 worker already maps stale or pinned retained
+  receipts to the native refusal. Next, review exact link publication
+  under the existing product lock, with a private native comparison.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.
   Claude `__allowance` follows native `allowance_command.rs` and
   `drivers/claude/allowance.rs::push`. The owned Stop and setup opt-out

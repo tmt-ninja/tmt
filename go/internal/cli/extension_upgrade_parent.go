@@ -80,6 +80,78 @@ func readExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, ac
 	return extensionUpgradeChildPlan{active: active, plan: plan, document: bytes.Clone(out.Stdout), progress: progress}, nil
 }
 
+var errCompleteUpgradeScopeChanged = errors.New("The installed components, provider scopes or selected targets changed after approval. Run tmt upgrade again.")
+var errCompleteUpgradeUnconfirmed = errors.New("The activated CLI did not confirm whole-upgrade planning; inspect the installation before retrying.")
+
+type completeExtensionChildPlan struct {
+	active   install.NativeInstallation
+	document []byte // The caller's exact approved v2 document, including selections.
+	legacy   *extensionUpgradeChildPlan
+}
+
+// revalidateCompleteExtensionChildPlan only probes. A finished parser exit 2
+// permits installed-only planning on the same receipt-bound executable.
+func revalidateCompleteExtensionChildPlan(ctx context.Context, runner ports.Process, active install.NativeInstallation,
+	env []string, approved *completeExtensionUpgradePlan) (completeExtensionChildPlan, error) {
+	if flavor.Trial {
+		return completeExtensionChildPlan{}, install.ErrTrialInstallation
+	}
+	if approved == nil || approved.installed == nil {
+		return completeExtensionChildPlan{}, errInvalidExtensionUpgradeReport
+	}
+	input, err := encodeCompleteExtensionUpgradePlan(approved)
+	if err != nil {
+		return completeExtensionChildPlan{}, err
+	}
+	// Compare the encoded scope and carry its original selections forward,
+	// even when the worker returns different presentation defaults.
+	frozen := decodeCompleteExtensionUpgradePlan(input)
+	out, err := runExtensionUpgradeChild(ctx, runner, active, ports.ProcessSpec{
+		Args: []string{"__native-upgrade-extensions", "--json", "--plan", "--progress", "--complete"},
+		Env:  env, Stdin: input, Timeout: extensionUpgradeBudget(frozen.installed.Pending),
+	})
+	if err != nil {
+		return completeExtensionChildPlan{}, err
+	}
+	result := completeExtensionChildPlan{active: active, document: input}
+	switch {
+	case out.ExitCode == 2:
+		installed, err := jsonv2.Marshal(frozen.installedDocument())
+		if err != nil {
+			return completeExtensionChildPlan{}, err
+		}
+		legacy, err := readExtensionUpgradeChildPlan(ctx, runner, active, env, installed)
+		if err != nil {
+			return completeExtensionChildPlan{}, err
+		}
+		approvedTargets := extensionUpgradePlanTargets(frozen.installed)
+		if !maps.Equal(approvedTargets, extensionUpgradePlanTargets(legacy.plan)) {
+			return completeExtensionChildPlan{}, errExtensionUpgradeTargetsChanged
+		}
+		result.legacy = &legacy
+	case out.ExitCode != 0 || string(out.Stderr) != completeExtensionUpgradeCapability:
+		return completeExtensionChildPlan{}, errCompleteUpgradeUnconfirmed
+	default:
+		current := decodeCompleteExtensionUpgradePlan(out.Stdout)
+		if current == nil || !frozen.sameScope(current) {
+			return completeExtensionChildPlan{}, errCompleteUpgradeScopeChanged
+		}
+	}
+	if err := active.ConfirmActive(); err != nil {
+		return completeExtensionChildPlan{}, err
+	}
+	return result, nil
+}
+
+func extensionUpgradeBudget(pending []extensionUpgradePlanPending) time.Duration {
+	for _, row := range pending {
+		if row.Product == "remote" {
+			return extensionUpgradeChildBudget + install.RemoteUpgradeRestartBound
+		}
+	}
+	return extensionUpgradeChildBudget
+}
+
 // applyExtensionUpgradeChildPlan takes an already-consented plan. The
 // revalidation result supplies the exact executable and the pending order.
 // A failed or uncertain worker invocation is returned without replay.
@@ -104,15 +176,9 @@ func applyExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, e
 	if err != nil {
 		return nil, err
 	}
-	budget := extensionUpgradeChildBudget
-	for _, row := range pending {
-		if row.Product == "remote" {
-			budget += install.RemoteUpgradeRestartBound
-			break
-		}
-	}
 	spec := ports.ProcessSpec{
-		Args: []string{"__native-upgrade-extensions", "--json", "--yes"}, Env: env, Stdin: input, Timeout: budget,
+		Args: []string{"__native-upgrade-extensions", "--json", "--yes"}, Env: env, Stdin: input,
+		Timeout: extensionUpgradeBudget(pending),
 	}
 	var progress extensionProgressDecoder
 	if revalidated.progress {

@@ -13,19 +13,15 @@ import (
 // encodeCompleteExtensionUpgradePlan implements complete.rs::Plan::document.
 // The caller owns framing. An oversized or invalid plan cannot carry approval.
 func encodeCompleteExtensionUpgradePlan(plan *completeExtensionUpgradePlan) ([]byte, error) {
-	products, missing, providers := plan.orderedRows()
+	missing, providers := plan.orderedOffers()
 	doc := struct {
-		Version   int `json:"version"`
-		Installed struct {
-			Products []any                         `json:"products"`
-			Pending  []extensionUpgradePlanPending `json:"pending"`
-		} `json:"installed"`
-		Missing   []orderedCompleteObject `json:"missing"`
-		Providers []orderedCompleteObject `json:"providers"`
+		Version   int                                `json:"version"`
+		Installed completeExtensionInstalledDocument `json:"installed"`
+		Missing   []orderedCompleteObject            `json:"missing"`
+		Providers []orderedCompleteObject            `json:"providers"`
 	}{
-		Version: 2, Missing: missing, Providers: providers,
+		Version: 2, Installed: plan.installedDocument(), Missing: missing, Providers: providers,
 	}
-	doc.Installed.Products, doc.Installed.Pending = products, plan.installed.Pending
 	wire, err := jsonv2.Marshal(doc)
 	if err != nil {
 		return nil, err
@@ -157,12 +153,26 @@ func (plan *completeExtensionUpgradePlan) orderedInstalledRows() []any {
 	return products
 }
 
+type completeExtensionInstalledDocument struct {
+	Products []any                         `json:"products"`
+	Pending  []extensionUpgradePlanPending `json:"pending"`
+}
+
+func (plan *completeExtensionUpgradePlan) installedDocument() completeExtensionInstalledDocument {
+	return completeExtensionInstalledDocument{Products: plan.orderedInstalledRows(), Pending: plan.installed.Pending}
+}
+
 func (plan *completeExtensionUpgradePlan) orderedRows() ([]any, []orderedCompleteObject, []orderedCompleteObject) {
+	missing, providers := plan.orderedOffers()
+	return plan.orderedInstalledRows(), missing, providers
+}
+
+func (plan *completeExtensionUpgradePlan) orderedOffers() ([]orderedCompleteObject, []orderedCompleteObject) {
 	missing := orderedCompleteOffers(plan.missing, plan.wire["missing"], "product",
 		"product", "action", "version", "channel", "status", "selected", "message", "hint")
 	providers := orderedCompleteOffers(plan.providers, plan.wire["providers"], "provider",
 		"provider", "status", "selected", "skills", "hooks", "message", "hint")
-	return plan.orderedInstalledRows(), missing, providers
+	return missing, providers
 }
 
 func orderedCompleteOffers(rows []map[string]any, raw jsontext.Value, identity string, keys ...string) []orderedCompleteObject {

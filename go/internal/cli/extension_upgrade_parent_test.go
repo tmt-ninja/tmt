@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -475,4 +476,197 @@ func TestExtensionUpgradeChildResultCorrelatesPendingProducts(t *testing.T) {
 			t.Errorf("legacy apply accepted stderr: %s", out.Stdout)
 		}
 	}
+}
+
+func TestRevalidateCompleteExtensionChildPlan(t *testing.T) {
+	checked := []string{"__native-upgrade-extensions", "--json", "--plan", "--progress", "--complete"}
+	old := checked[:4]
+	if flavor.Trial {
+		runner := extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			t.Fatal("trial started a child")
+			return ports.Bounded{}, nil
+		})
+		if _, err := revalidateCompleteExtensionChildPlan(t.Context(), runner, install.NativeInstallation{}, nil, nil); !errors.Is(err, install.ErrTrialInstallation) {
+			t.Fatalf("trial probe: %v", err)
+		}
+		return
+	}
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := installProviderFixture(t, world)
+	if !flavor.NativeCompatible {
+		values[flavor.EnvHome] = filepath.Join(world, "go-state")
+	}
+	prefix := values["PREFIX"]
+	launcher := writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", buildExtensionPlanCore(t))
+	writeExtensionPlanRelease(t, prefix, "ops", "tmt-ops", "1.2.3-alpha.4", []byte("private pinned fixture"))
+	active, err := install.InspectNativeInstallation(launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := tmuxtest.GuardEnv()
+	for key, value := range values {
+		env = append(env, key+"="+value)
+	}
+	env = append(env, "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "ALL_PROXY=http://127.0.0.1:1")
+	root := home.Root{Dir: values[flavor.EnvHome]}
+	approved := decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(emptyExtensionPlan,
+		strings.Replace(completePlanMissingOps, "ops", "digest", 1), "")))
+	frozen := prepareCompleteExtensionProducts(t.Context(), root, prefix, false, approved, nil).withDefaults(false)
+	wire, err := encodeCompleteExtensionUpgradePlan(frozen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotInstallFixture(t, world)
+	assertPrivate := func(t *testing.T, spec ports.ProcessSpec) {
+		t.Helper()
+		relative, err := filepath.Rel(prefix, spec.Path)
+		resolved, resolveErr := filepath.EvalSymlinks(spec.Path)
+		if err != nil || resolveErr != nil || relative == "." || !filepath.IsLocal(relative) ||
+			resolved != spec.Path || spec.Path != active.Executable() || spec.Path == launcher ||
+			!slices.Equal(spec.Env, env) || spec.Timeout != extensionUpgradeChildBudget || spec.MaxOut != extensionUpgradePlanLimit {
+			t.Fatalf("probe escaped the exact private executable or process contract: %q, %v", spec.Path, spec.Args)
+		}
+	}
+	for _, legacy := range []bool{false, true} {
+		var args [][]string
+		runner := extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			assertPrivate(t, spec)
+			args = append(args, spec.Args)
+			if len(args) == 1 {
+				if !slices.Equal(spec.Args, checked) || !bytes.Equal(spec.Stdin, wire) {
+					t.Fatalf("v2 probe changed the frozen input or argv: %v, %s", spec.Args, spec.Stdin)
+				}
+				if legacy {
+					// A clean old parser rejection may carry diagnostic output.
+					return ports.Bounded{ExitCode: 2, Stderr: []byte("unknown option --complete\n")}, nil
+				}
+			} else if len(args) != 2 || !legacy || !slices.Equal(spec.Args, old) {
+				t.Fatalf("unexpected call %d: %v", len(args), spec.Args)
+			} else if legacy := decodeExtensionUpgradePlan(spec.Stdin); legacy == nil || len(legacy.Products) != 1 ||
+				legacy.Products[0].Product != "ops" {
+				t.Fatalf("fallback did not send just the frozen installed plan: %s", spec.Stdin)
+			} else if !bytes.Contains(spec.Stdin, []byte("tmt extension upgrade ops --unpin")) {
+				t.Fatalf("fallback lost the installed report fields: %s", spec.Stdin)
+			}
+			spec.Dir = world
+			out, err := clitest.RunSpec(ctx, spec)
+			if !legacy && err == nil && !bytes.Contains(out.Stdout, []byte(`"status":"pending","selected":true`)) {
+				t.Fatalf("fixture did not return differing presentation selections: %s", out.Stdout)
+			}
+			return out, err
+		})
+		got, err := revalidateCompleteExtensionChildPlan(t.Context(), runner, active, env, frozen)
+		if err != nil || got.active.Executable() != active.Executable() || !bytes.Equal(got.document, wire) ||
+			(got.legacy != nil) != legacy || !bytes.Contains(got.document, []byte(`"status":"pending","selected":false`)) {
+			t.Fatalf("legacy=%t probe=%+v (%v)", legacy, got, err)
+		}
+		if legacy && (len(args) != 2 || got.legacy.plan == nil || got.legacy.plan.Products[0].Status != "skippedPinned") ||
+			!legacy && len(args) != 1 {
+			t.Fatalf("legacy=%t calls=%v probe=%+v", legacy, args, got)
+		}
+	}
+	if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+		t.Fatal("read-only probes changed the private fixture")
+	}
+
+	capability := []byte(completeExtensionUpgradeCapability)
+	for _, tc := range []struct {
+		name      string
+		out       ports.Bounded
+		err, want error
+	}{
+		{name: "missing capability", out: ports.Bounded{Stdout: wire}, want: errCompleteUpgradeUnconfirmed},
+		{name: "extra diagnostics", out: ports.Bounded{Stdout: wire, Stderr: append(bytes.Clone(capability), '\n')}, want: errCompleteUpgradeUnconfirmed},
+		{name: "ordinary failure", out: ports.Bounded{ExitCode: 1, Stdout: wire, Stderr: capability}, want: errCompleteUpgradeUnconfirmed},
+		{name: "signaled", out: ports.Bounded{ExitCode: -1}, want: errCompleteUpgradeUnconfirmed},
+		{name: "invalid v2", out: ports.Bounded{Stdout: []byte(emptyExtensionPlan), Stderr: capability}, want: errCompleteUpgradeScopeChanged},
+		{name: "target drift", out: ports.Bounded{Stdout: bytes.ReplaceAll(wire, []byte("1.2.3-alpha.4"), []byte("1.2.3-alpha.5")), Stderr: capability}, want: errCompleteUpgradeScopeChanged},
+		{name: "provider drift", out: ports.Bounded{Stdout: bytes.Replace(wire, []byte(`"providers":[]`), []byte(`"providers":[`+completePlanClaude+`]`), 1), Stderr: capability}, want: errCompleteUpgradeScopeChanged},
+		{name: "unsupported but truncated", out: ports.Bounded{ExitCode: 2, Truncated: true}, want: errInvalidExtensionUpgradeReport},
+		{name: "unsupported but oversized", out: ports.Bounded{ExitCode: 2, Stderr: make([]byte, extensionUpgradePlanLimit+1)}, want: errInvalidExtensionUpgradeReport},
+		{name: "unsupported but cleanup failed", out: ports.Bounded{ExitCode: 2}, err: process.ErrChildCleanupUnconfirmed, want: process.ErrChildCleanupUnconfirmed},
+		{name: "timeout", err: context.DeadlineExceeded, want: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			runner := extensionTestRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				assertPrivate(t, spec)
+				calls++
+				return tc.out, tc.err
+			})
+			result, err := revalidateCompleteExtensionChildPlan(t.Context(), runner, active, env, frozen)
+			if !errors.Is(err, tc.want) || calls != 1 || result.document != nil || result.legacy != nil {
+				t.Fatalf("result=%+v err=%v calls=%d", result, err, calls)
+			}
+		})
+	}
+	t.Run("remote restart budget", func(t *testing.T) {
+		remote := decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(
+			`{"products":[],"pending":[{"product":"remote","version":"1.2.3","selected":"1.2.4"}]}`, "", "")))
+		runner := extensionTestRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			if spec.Timeout != extensionUpgradeChildBudget+install.RemoteUpgradeRestartBound {
+				t.Fatalf("unexpected Remote probe timeout: %v", spec.Timeout)
+			}
+			spec.Timeout = extensionUpgradeChildBudget
+			assertPrivate(t, spec)
+			return ports.Bounded{Stdout: spec.Stdin, Stderr: capability}, nil
+		})
+		if _, err := revalidateCompleteExtensionChildPlan(t.Context(), runner, active, env, remote); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("refused before launch", func(t *testing.T) {
+		runner := extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			t.Fatal("a canceled or malformed approval launched a child")
+			return ports.Bounded{}, nil
+		})
+		if _, err := revalidateCompleteExtensionChildPlan(t.Context(), runner, active, env, nil); !errors.Is(err, errInvalidExtensionUpgradeReport) {
+			t.Fatalf("invalid approval: %v", err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := revalidateCompleteExtensionChildPlan(ctx, runner, active, env, frozen); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled approval: %v", err)
+		}
+	})
+
+	t.Run("legacy target drift", func(t *testing.T) {
+		calls := 0
+		runner := extensionTestRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			assertPrivate(t, spec)
+			calls++
+			if calls == 1 {
+				return ports.Bounded{ExitCode: 2}, nil
+			}
+			if !slices.Equal(spec.Args, old) {
+				t.Fatalf("unexpected fallback command: %v", spec.Args)
+			}
+			return ports.Bounded{Stdout: []byte(emptyExtensionPlan), Stderr: []byte(extensionProgressCapability)}, nil
+		})
+		if _, err := revalidateCompleteExtensionChildPlan(t.Context(), runner, active, env, frozen); !errors.Is(err, errExtensionUpgradeTargetsChanged) || calls != 2 {
+			t.Fatalf("fallback changed scope: err=%v calls=%d", err, calls)
+		}
+	})
+	t.Run("receipt drift before fallback", func(t *testing.T) {
+		calls := 0
+		runner := extensionTestRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			assertPrivate(t, spec)
+			calls++
+			path := filepath.Join(filepath.Dir(active.Executable()), "receipt.json")
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, bytes.Replace(raw, []byte("1.2.3-alpha.4"), []byte("1.2.3-alpha.5"), 1), 0600); err != nil {
+				t.Fatal(err)
+			}
+			return ports.Bounded{ExitCode: 2}, nil
+		})
+		if _, err := revalidateCompleteExtensionChildPlan(t.Context(), runner, active, env, frozen); err == nil || calls != 1 {
+			t.Fatalf("drift admitted another child: %v calls=%d", err, calls)
+		}
+	})
 }
