@@ -48,17 +48,14 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	if err != nil {
 		return false, err
 	}
-	defer func() { err = errors.Join(err, lease.Close()) }()
+	var closeStore func() error
+	defer func() { err = finishClock(err, closeStore, lease.Close) }()
 
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		return false, errors.Join(errClockStorage, err)
 	}
-	defer func() {
-		if closeErr := store.Close(); closeErr != nil {
-			err = errors.Join(err, errClockStorage, closeErr)
-		}
-	}()
+	closeStore = store.Close
 	digest, err := extcmd.Resolve("digest", os.Getenv("PATH"))
 	if err != nil {
 		return false, err
@@ -79,6 +76,24 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 		},
 	}
 	return work.run(ctx, options.Foreground, emit)
+}
+
+// Native tick/clock.rs closes storage before releasing the lease and
+// gives release errors precedence. A failed open retains its own error,
+// matching native Lease::Drop.
+func finishClock(workErr error, closeStore, releaseLease func() error) error {
+	if closeStore == nil {
+		_ = releaseLease()
+		return workErr
+	}
+	closeErr := closeStore()
+	if err := releaseLease(); err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return errors.Join(errClockStorage, closeErr)
+	}
+	return workErr
 }
 
 // Failure maps the clock's stable native errors for its CLI entry points.

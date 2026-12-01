@@ -1966,8 +1966,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [x] `CLI-35a`. Apply the native 8192-byte clock component stderr cap.
   `TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents` pins that cap for
   both the Digest and workspace child, with a separate 1 MiB stdout limit.
-- [ ] `CLI-35b`. Verify remaining clock cleanup and error rendering against
-  native `tick::clock::run` and `tick_command::tick_failure`.
+- [x] `CLI-35b`. Match native clock cleanup and output errors.
+  `TestFinishClockMatchesNativeCleanupOrder` pins storage close followed by
+  lease release, their error precedence over work, and the failed-open error
+  per `tick::clock::run` and `Lease::Drop`. The shared clock report writer
+  preserves write and flush errors as `TICK_IO` per `tick_command.rs`;
+  `TestTickReportPreservesRenderAndFlushErrors` pins human and JSON output.
 - [x] `CLI-36` Compose explicit native provider `setup` and read-only status.
   Claude, Codex and Agy publish consented hook settings and Pi records
   per-launch consent. Native `driver/descriptor.rs::GEMINI` has no hooks.

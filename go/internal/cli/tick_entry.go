@@ -14,16 +14,23 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
-var errTickOutput = errors.New("Could not write clock output.")
+type clockOutputError struct{ error }
+
+func (e clockOutputError) Unwrap() error { return e.error }
+
+func publishTickFailure(stdout, stderr io.Writer, asJSON bool, err error) int {
+	var outputErr clockOutputError
+	if errors.As(err, &outputErr) {
+		return publish(stdout, stderr, bindingFailure("TICK_IO", "Tick I/O failed: "+outputErr.Error(), 1), asJSON)
+	}
+	code, message, status := tick.Failure(err)
+	return publish(stdout, stderr, bindingFailure(code, message, status), asJSON)
+}
 
 func runTick(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
-	fail := func(err error) int {
-		code, message, status := tick.Failure(err)
-		return publish(stdout, stderr, bindingFailure(code, message, status), inv.json)
-	}
 	executable, err := os.Executable()
 	if err != nil {
-		return fail(err)
+		return publishTickFailure(stdout, stderr, inv.json, err)
 	}
 	ctx, stop := interrupt.NotifyTermination(ctx)
 	defer stop()
@@ -38,16 +45,10 @@ func runTick(ctx context.Context, root home.Root, inv invocation, stdout, stderr
 			{Label: "complete", Value: strconv.FormatBool(report.Complete)},
 			{Label: "Digest", Value: report.Digest.State},
 		}
-		if publish(stdout, stderr, clockReport{value: report, fields: fields}, inv.json) != 0 {
-			return errTickOutput
-		}
-		return nil
+		return (clockReport{value: report, fields: fields}).write(stdout, inv.json)
 	})
-	if errors.Is(err, errTickOutput) {
-		return 1
-	}
 	if err != nil {
-		return fail(err)
+		return publishTickFailure(stdout, stderr, inv.json, err)
 	}
 	if !complete {
 		return 1

@@ -61,6 +61,50 @@ func (f clockProcessFunc) Run(ctx context.Context, spec ports.ProcessSpec) (port
 	return f(ctx, spec)
 }
 
+func TestFinishClockMatchesNativeCleanupOrder(t *testing.T) {
+	workFailure := errors.New("clock work failed")
+	closeFailure := errors.New("storage close failed")
+	for _, test := range []struct {
+		name                 string
+		opened               bool
+		work, close, release error
+		want                 error
+		code                 string
+		status               int
+	}{
+		{name: "success", opened: true},
+		{name: "work failure", opened: true, work: workFailure, want: workFailure, code: "TICK_IO", status: 1},
+		{name: "close beats work", opened: true, work: ErrLeaseLost, close: closeFailure, want: closeFailure, code: "TICK_STORAGE_UNAVAILABLE", status: 1},
+		{name: "release beats close and work", opened: true, work: errClockChildCleanup, close: closeFailure, release: ErrLeaseLost, want: ErrLeaseLost, code: "TICK_LEASE_LOST", status: 5},
+		{name: "failed open keeps its error", work: errClockStorage, release: ErrLeaseLost, want: errClockStorage, code: "TICK_STORAGE_UNAVAILABLE", status: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var calls []string
+			var closeStore func() error
+			wantCalls := []string{"release"}
+			if test.opened {
+				closeStore = func() error {
+					calls = append(calls, "close")
+					return test.close
+				}
+				wantCalls = []string{"close", "release"}
+			}
+			err := finishClock(test.work, closeStore, func() error {
+				calls = append(calls, "release")
+				return test.release
+			})
+			if !errors.Is(err, test.want) || !slices.Equal(calls, wantCalls) {
+				t.Fatalf("cleanup = %v, calls %v, want %v and %v", err, calls, test.want, wantCalls)
+			}
+			if err != nil {
+				if code, _, status := Failure(err); code != test.code || status != test.status {
+					t.Fatalf("cleanup mapped to %s exit %d, want %s exit %d", code, status, test.code, test.status)
+				}
+			}
+		})
+	}
+}
+
 func TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents(t *testing.T) {
 	clock := &scriptedClock{at: clockReading{wallMs: 59_000}}
 	lease := &recordedClockLease{}

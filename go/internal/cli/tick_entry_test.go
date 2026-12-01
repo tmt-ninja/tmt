@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -25,6 +26,89 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
+
+type clockTestOutput struct {
+	bytes.Buffer
+	writeErr error
+	flushErr error
+	flushes  int
+}
+
+func (w *clockTestOutput) Write(p []byte) (int, error) {
+	if err := w.writeErr; err != nil {
+		w.writeErr = nil
+		return 0, err
+	}
+	return w.Buffer.Write(p)
+}
+
+func (w *clockTestOutput) WriteString(s string) (int, error) {
+	return w.Write([]byte(s))
+}
+
+func (w *clockTestOutput) Flush() error {
+	w.flushes++
+	return w.flushErr
+}
+
+func TestTickReportPreservesRenderAndFlushErrors(t *testing.T) {
+	// Even an output error that happens to match a tick domain error is I/O.
+	cause := tick.ErrInvalid
+	for _, format := range []string{"human", "json"} {
+		for _, failure := range []string{"write", "flush"} {
+			t.Run(format+"/"+failure, func(t *testing.T) {
+				newOutput := func() *clockTestOutput {
+					if failure == "write" {
+						return &clockTestOutput{writeErr: cause}
+					}
+					return &clockTestOutput{flushErr: cause}
+				}
+				wantFlushes := 0
+				if failure == "flush" {
+					wantFlushes = 1
+				}
+				asJSON := format == "json"
+				stdout := newOutput()
+				err := (clockReport{value: tick.MinuteReport{}}).write(stdout, asJSON)
+				if !errors.Is(err, cause) || stdout.flushes != wantFlushes {
+					t.Fatalf("minute report error %v, %d flushes", err, stdout.flushes)
+				}
+
+				root := home.Root{Dir: t.TempDir()}
+				stdout = newOutput()
+				var stderr bytes.Buffer
+				status := runTickStatus(root, invocation{json: asJSON}, stdout, &stderr)
+				message := "Tick I/O failed: " + cause.Error()
+				if status != 1 || stdout.flushes != wantFlushes {
+					t.Fatalf("status exit %d, %d flushes, stdout %q stderr %q", status, stdout.flushes, stdout.String(), stderr.String())
+				}
+				if !asJSON {
+					want := "error: " + strings.TrimSuffix(message, ".") + "\n"
+					if stderr.String() != want {
+						t.Fatalf("status diagnostic = %q, want %q", stderr.String(), want)
+					}
+					return
+				}
+				decoder := json.NewDecoder(stdout)
+				if failure == "flush" {
+					var report tick.ClockStatus
+					if err := decoder.Decode(&report); err != nil || report.State != "stopped" {
+						t.Fatalf("status before flush failure = %+v, %v", report, err)
+					}
+				}
+				var fault struct {
+					Error struct{ Code, Message string }
+				}
+				if err := decoder.Decode(&fault); err != nil || fault.Error.Code != "TICK_IO" || fault.Error.Message != message || stderr.Len() != 0 {
+					t.Fatalf("status fault = %+v, %v, stderr %q", fault, err, stderr.String())
+				}
+				if err := decoder.Decode(&fault); err != io.EOF {
+					t.Fatalf("unexpected output after status fault: %v", err)
+				}
+			})
+		}
+	}
+}
 
 func TestTickCompetingClockLeavesHolderAndCoreDatabaseUntouched(t *testing.T) {
 	world := t.TempDir()
