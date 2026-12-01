@@ -1,6 +1,7 @@
 package tmuxtest
 
 import (
+	"os"
 	"slices"
 	"testing"
 )
@@ -24,6 +25,16 @@ func TestEnvDropsOnlyHostInheritedSeatVariables(t *testing.T) {
 	for _, kept := range []string{"TMT_HOME=/private/root", "CODEX_HOME=/private/codex", "TMT_GO_PARITY_NATIVE=/native/tmt"} {
 		if !slices.Contains(env, kept) {
 			t.Fatalf("Env dropped test-set variable %s", kept)
+		}
+	}
+}
+
+func TestBeginGuardDropsInheritedHostTmuxFromTheTestProcess(t *testing.T) {
+	// TestMain ran BeginGuard; the agent's TMUX and TMUX_PANE must be gone
+	// even when the suite was started without env -u.
+	for _, name := range []string{"TMUX", "TMUX_PANE"} {
+		if value, ok := os.LookupEnv(name); ok {
+			t.Fatalf("%s survived the guard: %q", name, value)
 		}
 	}
 }

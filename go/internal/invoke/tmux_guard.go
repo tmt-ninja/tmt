@@ -84,23 +84,12 @@ func CheckTmuxTestObservedSocket(socket string, env []string) error {
 	if marker == "" {
 		return nil
 	}
-	file, _, roots, err := readTmuxGuard(marker)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	resolved, err := resolveTmuxPath(socket)
-	if err == nil {
-		for _, root := range roots {
-			rel, relErr := filepath.Rel(root, resolved)
-			if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-				err = ErrTestHostTmux
-				break
-			}
-		}
-	}
-	if err == nil {
+	host, err := IsTmuxTestHostSocket(marker, socket)
+	if err == nil && !host {
 		return nil
+	}
+	if err == nil {
+		err = ErrTestHostTmux
 	}
 	log, openErr := os.OpenFile(marker, os.O_WRONLY|os.O_APPEND, 0)
 	if openErr != nil {
@@ -108,6 +97,28 @@ func CheckTmuxTestObservedSocket(socket string, env []string) error {
 	}
 	_, writeErr := io.WriteString(log, "tmux socket refused\n")
 	return errors.Join(err, writeErr, log.Close())
+}
+
+// IsTmuxTestHostSocket reports, without logging a refusal, whether socket
+// resolves inside a host directory recorded in the marker. A socket that
+// cannot be resolved counts as host.
+func IsTmuxTestHostSocket(marker, socket string) (bool, error) {
+	file, _, roots, err := readTmuxGuard(marker)
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	resolved, err := resolveTmuxPath(socket)
+	if err != nil {
+		return true, nil
+	}
+	for _, root := range roots {
+		rel, relErr := filepath.Rel(root, resolved)
+		if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // CheckTmuxGuardMarker reports refused invocations even if a caller handled
