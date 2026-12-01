@@ -283,7 +283,12 @@ export async function mountRenderer(
     /** An admitted `data:` image download request; the parent still confirms before saving. */
     onImageDownload?(image: ImageDownload): void;
     taskCheckboxes?: boolean;
-    onTaskCheckbox?(source: string, ordinal: number, anchor: () => SelectionRect): void;
+    onTaskCheckbox?(
+      source: string,
+      ordinal: number,
+      anchor: () => SelectionRect,
+      precedingOutline: readonly OutlineEntry[],
+    ): void;
     onSelection?(text: string, selector?: QuoteSelector | null, rect?: SelectionRect | null): void;
     onAnnotate?(): void;
     onToggleSelectionMode?(): void;
@@ -726,10 +731,16 @@ export async function mountRenderer(
       };
       let last = inParent();
       // A refusal can arrive as a concurrent source edit remounts the frame.
-      options.onTaskCheckbox(appliedSource, value.input, () => {
-        if (frame.isConnected) last = inParent();
-        return last;
-      });
+      options.onTaskCheckbox(
+        appliedSource,
+        value.input,
+        () => {
+          if (frame.isConnected) last = inParent();
+          return last;
+        },
+        // The admitted outline and nomination both use frame coordinates. This is cosmetic.
+        outline.entries.filter((entry) => entry.top < rect.y),
+      );
       return;
     }
     if (
