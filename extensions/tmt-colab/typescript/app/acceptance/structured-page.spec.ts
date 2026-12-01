@@ -475,7 +475,7 @@ test('the collapsed desktop board uses one centered column for all block types a
           titleRow: edge('.page-mobile-title .page-title-row'),
           title: edge('.page-mobile-title h1'),
           tile: edge('.page-mobile-title .page-icon-tile'),
-          crumb: edge('.tmt-ui-topbar-title-prefix .colab-crumb-group'),
+          crumb: edge('.tmt-ui-topbar-title-current'),
           pill: edge('.tmt-ui-topbar-navigation .tmt-ui-shell-open'),
           image: edge('.structured-page-stage .tmt-block-images img'),
           blocks,
@@ -846,7 +846,7 @@ test('the Work crumb returns to the last active tab and defaults to Home', async
     await active('List');
     await page.goto(pageUrl);
     await page.reload();
-    await expect(project).toHaveAttribute('href', '/colab/work/list?project=Launch');
+    await expect(project).toHaveAttribute('href', '/colab/work/list?project=%5B%22Launch%22%5D');
     await project.click();
     await active('List');
 
@@ -861,7 +861,7 @@ test('the Work crumb returns to the last active tab and defaults to Home', async
     await page.goto(listUrl);
     await active('List');
     await page.goto(pageUrl);
-    await expect(project).toHaveAttribute('href', '/colab/work/list?project=Launch');
+    await expect(project).toHaveAttribute('href', '/colab/work/list?project=%5B%22Launch%22%5D');
     await page.goto(homeUrl);
     await active('Home');
     await page.goto(pageUrl);
