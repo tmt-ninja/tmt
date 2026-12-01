@@ -486,9 +486,11 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
   await expect(status).toHaveAccessibleDescription('2 of 4 to-dos done');
   await expect(bar.locator('.page-bar-status, .page-bar-edge, .page-bar-labels')).toHaveCount(0);
   const current = bar.locator('.tmt-ui-topbar-title-current');
-  // The path leads at rest and gives way to the one backed identity when it scrolls away.
+  // The pill names the module; the path leads with the project at rest (#7113) and gives way to the
+  // joined capsule identity when scrolled (#7121).
   const path = bar.locator('.colab-path-project');
   const mark = path.locator('.colab-project-mark');
+  await expect(bar.getByRole('link', { name: 'Work', exact: true })).toHaveCount(0);
   await expect(path).toBeVisible();
   await expect(path).toHaveText('CColab');
   await expect(mark).toHaveAttribute('data-project-tone', /.+/);

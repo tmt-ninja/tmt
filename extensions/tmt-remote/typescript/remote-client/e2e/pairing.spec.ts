@@ -5115,7 +5115,7 @@ test('Create guide keeps prerequisites and completion unchecked and copies only 
     await page.goto(`${origin}/remote/create`);
     const guide = page.locator('#remote-create');
     await expect(guide).toBeVisible();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Remote / Create a Remote');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Create a Remote');
     await expect(page.locator('#remote-context')).toBeHidden();
     await expect(guide.getByRole('radio', { name: /Cloudflare/ })).toBeDisabled();
     await guide.getByRole('button', { name: 'Continue', exact: true }).click();
@@ -6144,7 +6144,7 @@ test('Home and TMT settings render in the shell and fit both sizes and themes', 
       .click();
     // The settings page is sectioned: the module menu lists the sections and the title names
     // the current one.
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('TMT settings / General');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('General');
     await expect(page.locator('.root-title-row')).toHaveCount(0);
     await expect(page).toHaveTitle('TMT settings · TMT');
     await openMenu();

@@ -5020,22 +5020,29 @@ function setRouteTitle(slot, title, ancestors = [], documentTitle = title, chips
 	if (!slot.topBarReady()) return;
 	slot.setTitle(documentTitle);
 	const target = slot.setTopBar().title;
-	const label = [...ancestors, title].join(" / ");
-	if (target.querySelector("h1")?.getAttribute("aria-label") === label && (target.querySelector(".tmt-ui-topbar-title-chips")?.textContent ?? "") === chips.join("")) return;
-	if (target.querySelector("h1")?.getAttribute("aria-label") !== label) {
+	const visible = Boolean(title || ancestors.length);
+	const label = visible ? [...ancestors, title].filter(Boolean).join(" / ") : documentTitle;
+	const existing = target.querySelector("h1");
+	if (existing?.getAttribute("aria-label") === label && existing.classList.contains("tmt-ui-visually-hidden") === !visible && (target.querySelector(".tmt-ui-topbar-title-chips")?.textContent ?? "") === chips.join("")) return;
+	if (existing?.getAttribute("aria-label") !== label || existing.classList.contains("tmt-ui-visually-hidden") !== !visible) {
 		const heading = document.createElement("h1");
 		heading.setAttribute("aria-label", label);
 		heading.tabIndex = -1;
-		if (ancestors.length) {
-			const prefix = document.createElement("span");
-			prefix.className = "tmt-ui-topbar-title-prefix";
-			prefix.textContent = `${ancestors.join(" / ")} / `;
-			heading.append(prefix);
+		if (!visible) {
+			heading.className = "tmt-ui-visually-hidden";
+			heading.textContent = documentTitle;
+		} else {
+			if (ancestors.length) {
+				const prefix = document.createElement("span");
+				prefix.className = "tmt-ui-topbar-title-prefix";
+				prefix.textContent = `${ancestors.join(" / ")} / `;
+				heading.append(prefix);
+			}
+			const current = document.createElement("span");
+			current.className = "tmt-ui-topbar-title-current";
+			current.textContent = title;
+			heading.append(current);
 		}
-		const current = document.createElement("span");
-		current.className = "tmt-ui-topbar-title-current";
-		current.textContent = title;
-		heading.append(current);
 		target.replaceChildren(heading);
 	}
 	const group = document.createElement("span");
@@ -10726,7 +10733,7 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 			"join"
 		].includes(shown.id);
 		frame.hidden = global;
-		shell.setTitle(shown.title, global ? ["Remote"] : ["Remote", `${observed?.current.name ?? "This machine"} · ${observed?.current.roleLabel ?? "Role unknown"}`]);
+		shell.setTitle(shown.title, global ? [] : [`${observed?.current.name ?? "This machine"} · ${observed?.current.roleLabel ?? "Role unknown"}`]);
 		designation.textContent = role === "owner" ? "This browser manages this Remote." : role === "user" ? "Read-only in this browser. Ask the admin to make changes." : "Access is not confirmed. Check again before making changes.";
 		for (const item of tabs) {
 			const button = buttons.get(item.id);
@@ -11476,7 +11483,7 @@ function tmtSettingsPage(shell, source = settingsSource) {
 	const paint = () => {
 		if (!live()) return;
 		const section = current();
-		shell.setTitle(SECTIONS.find((item) => item.id === section).label, ["TMT settings"], "TMT settings");
+		shell.setTitle(SECTIONS.find((item) => item.id === section).label, [], "TMT settings");
 		if (settings) {
 			note.replaceChildren();
 			note.hidden = !settings.sample || section !== "general";
@@ -11805,8 +11812,10 @@ async function adopt(slot, html) {
 	const main = page.querySelector(".tmt-ui-shell-main");
 	slot.main.replaceChildren(...main ? [...main.childNodes].map((node) => document.adoptNode(node)) : []);
 	adoptBar(slot, bar);
-	document.documentElement.dataset.tmtPage = page.documentElement.dataset.tmtPage ?? "";
-	setRouteTitle(slot, page.title.replace(/ · TMT$/, ""));
+	const pageId = page.documentElement.dataset.tmtPage ?? "";
+	document.documentElement.dataset.tmtPage = pageId;
+	const pageTitle = page.title.replace(/ · TMT$/, "");
+	setRouteTitle(slot, pageId === "home" || pageId === "digest" ? "" : pageTitle, [], pageTitle);
 	return release;
 }
 /** Page actions remain in the content sub-header; route identity belongs to the left bar. */
@@ -11872,7 +11881,7 @@ async function adoptRemote(slot, status, forms, settingsStyles) {
 		return document.adoptNode(node);
 	})));
 	adoptBar(slot, bar);
-	setRouteTitle(slot, remoteItem(location.pathname)?.title ?? "Remote", ["Remote"]);
+	setRouteTitle(slot, remoteItem(location.pathname)?.title ?? "", [], "Remote");
 	document.documentElement.dataset.tmtPage = "landing";
 	return () => {
 		releaseLanding();

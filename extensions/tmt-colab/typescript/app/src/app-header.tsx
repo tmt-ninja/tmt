@@ -66,13 +66,8 @@ export function AppHeader({
       title={
         workView === undefined ? title : text.workHome[workView === 'home' ? 'homeTab' : 'listTab']
       }
-      titleVisible={titleVisible}
+      titleVisible={workView === 'home' ? false : titleVisible}
       page={page || workView !== undefined}
-      crumb={
-        workView === undefined ? undefined : (
-          <span className="colab-work-view-prefix">{text.workHome.title}</span>
-        )
-      }
       headerRef={headerRef}
       remote={remote}
       headingSuffix={headingSuffix}

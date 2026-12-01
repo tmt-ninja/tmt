@@ -88,7 +88,9 @@ test('Search opens on Colab settings too, a route the old header never searched 
   )
     .getByRole('link', { name: 'Colab settings', exact: true })
     .click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Colab settings' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Settings', exact: true }),
+  ).toBeVisible();
   await (await menuSearch(page)).click();
   await expect(dialog(page)).toBeVisible();
   await expect(page.locator('nav.tmt-ui-rail')).toBeHidden();

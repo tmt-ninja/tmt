@@ -192,7 +192,7 @@ it('lists modules as records and links an installed one to the page the shell de
   tmtSettingsPage(shell(), { read: async () => sample });
   await settle();
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
-  expect(titles.at(-1)).toEqual(['TMT settings', 'Modules']);
+  expect(titles.at(-1)).toEqual(['Modules']);
   expect(records().map(recordText)).toEqual(['Colab', 'Office']);
   const [colab, office] = records();
   // Product copy for a module the product ships; another name has none.
@@ -297,7 +297,7 @@ it('lists drivers and hooks as records, naming a driver that no longer runs as a
   tmtSettingsPage(shell(), { read: async () => read });
   await settle();
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
-  expect(titles.at(-1)).toEqual(['TMT settings', 'Drivers & hooks']);
+  expect(titles.at(-1)).toEqual(['Drivers & hooks']);
   expect(records().map(recordText)).toEqual(['Herdr', 'Custom', 'Claude', 'Codex', 'Other']);
   const [herdr, custom, claude, codex, other] = records();
   // The reason replaces Approved, beside the version, and the product's line is for its own driver.
@@ -351,7 +351,7 @@ it('renders General with the theme choice, stores a pick and applies it to the r
   tmtSettingsPage(shell(), { read: async () => sample });
   await settle();
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
-  expect(titles.at(-1)).toEqual(['TMT settings', 'General']);
+  expect(titles.at(-1)).toEqual(['General']);
   const tabs = section().all((node) => node.attributes.get('role') === 'tab');
   expect(tabs.map((tab) => tab.textContent)).toEqual(['System', 'Light', 'Dark']);
   // `data-theme` scopes the design tokens, so a tab must not carry one.
@@ -415,7 +415,7 @@ it('offers the four sections as the module menu and follows the hash', async () 
     ['Identities', '/settings#identities', 'page'],
   ]);
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
-  expect(titles.at(-1)).toEqual(['TMT settings', 'Identities']);
+  expect(titles.at(-1)).toEqual(['Identities']);
   expect(rowTitles()).toEqual(['alpha', 'beta', 'zed']);
   // The composed shell answers later: the module rows then link.
   hash = '#modules';
@@ -467,7 +467,7 @@ it('reports a failed read and stops painting once cleaned up', async () => {
     'tmt-page-loading',
   ]);
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
-  expect(titles.at(-1)).toEqual(['TMT settings', 'General']);
+  expect(titles.at(-1)).toEqual(['General']);
   // Leaving the route ends the page on its signal.
   route.abort();
   expect(removed).toBe(1);
@@ -484,7 +484,7 @@ it('reports a failed read and stops painting once cleaned up', async () => {
   // A failed read ends the wait; the shell retains the identifying route title.
   expect(section().children.map((child) => child.className)).toEqual([]);
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
-  expect(titles.at(-1)).toEqual(['TMT settings', 'General']);
+  expect(titles.at(-1)).toEqual(['General']);
 });
 
 it('leaves a page without its markup alone', () => {
@@ -551,7 +551,7 @@ it('renders Identities with the approved inventory and local selected detail', a
   const read = vi.fn(async () => sample);
   tmtSettingsPage(shell(), { read });
   await settle();
-  expect(titles.at(-1)).toEqual(['TMT settings', 'Identities']);
+  expect(titles.at(-1)).toEqual(['Identities']);
   expect(section().textContent).toContain('Lifetime');
   expect(section().textContent).toContain('Presence');
   const names = section().all((node) =>

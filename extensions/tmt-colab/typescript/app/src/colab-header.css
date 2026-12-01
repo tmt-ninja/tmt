@@ -421,8 +421,3 @@ button.colab-work-number:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-@media (max-width: 900px) {
-  .tmt-ui-topbar-title-prefix:has(.colab-work-view-prefix) {
-    display: inline;
-  }
-}

@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { BrowserMenu, BrowserTopBar } from '@tmt/browser-ui/react';
 
-/** Design is a peer module. Its heading is the shell's crumb, `Design / <system>`, whose system
- * opens the DS menu; it never inherits Colab page chrome. */
+/** Design is a peer module. The pill names Design, so the bar's crumb starts at the selected
+ * `<system>`, which opens the DS menu (#7113); it never inherits Colab page chrome. */
 export function DesignHeader({
   system,
   systems,
@@ -22,12 +22,6 @@ export function DesignHeader({
     <BrowserTopBar
       title={
         <h1 className="design-header-title">
-          <span className="tmt-ui-topbar-title-prefix">
-            Design{' '}
-            <span className="colab-title-divider" aria-hidden="true">
-              /
-            </span>
-          </span>
           <span className="tmt-ui-topbar-title-current">
             <BrowserMenu
               label="Design system"

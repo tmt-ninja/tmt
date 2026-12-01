@@ -1333,32 +1333,21 @@ function Page() {
   );
 }
 
-/** The bar's way back while the side menu is collapsed (#6833): Work, then the page's project, each a
- * link where this page has a route; a hosted page shows them as text. */
-function PagePath({ routing, project }: { routing: PageRouting; project?: string }) {
-  const work = <span className="colab-path-work">{text.workHome.title}</span>;
+/** The bar's project crumb (#7113): the pill already names the module, so the crumb starts at the
+ * page's project (a link where this page has a route; a hosted page shows it as text). */
+function PagePath({ routing, project }: { routing: PageRouting; project: string }) {
   return (
-    <>
-      {routing.home(work, text.workHome.title)}
-      {project !== undefined && (
-        <>
-          <span className="colab-title-divider" aria-hidden="true">
-            /
-          </span>
-          <span className="colab-path-project">
-            {/* The project's mark (#6997, Ben's D3), on the tone its tags use. */}
-            <span
-              className="colab-project-mark"
-              data-project-tone={projectTone(project)}
-              aria-hidden="true"
-            >
-              {[...project][0]}
-            </span>
-            {routing.scopeCrumb(project) ?? <span>{project}</span>}
-          </span>
-        </>
-      )}
-    </>
+    <span className="colab-path-project">
+      {/* The project's mark (#6997, Ben's D3), on the tone its tags use. */}
+      <span
+        className="colab-project-mark"
+        data-project-tone={projectTone(project)}
+        aria-hidden="true"
+      >
+        {[...project][0]}
+      </span>
+      {routing.scopeCrumb(project) ?? <span>{project}</span>}
+    </span>
   );
 }
 
@@ -3302,9 +3291,10 @@ function OpenPage({
             </>
           }
           crumb={
-            // The bar leads with the way back: Work, then the page's project (#6833), beside the side
-            // menu too (#6997, Ben's D3).
-            <PagePath routing={routing} project={scope ?? barLabels[0]} />
+            // The pill names the module; the crumb starts at the page's project (#7113).
+            (scope ?? barLabels[0]) !== undefined ? (
+              <PagePath routing={routing} project={(scope ?? barLabels[0])!} />
+            ) : undefined
           }
           barRef={toolbar}
           page
