@@ -42,6 +42,12 @@ func run() error {
 	if err := report(fixture, "argv", []byte(strings.Join(os.Args[1:], "\x00"))); err != nil {
 		return err
 	}
+	if other := os.Getenv("TMT_FAKE_CLAUDE_SESSION"); other != "" {
+		// The override is reported so a test can prove it reached the fake.
+		if err := report(fixture, "session", []byte(other)); err != nil {
+			return err
+		}
+	}
 	if err := report(fixture, "ready", nil); err != nil {
 		return err
 	}
@@ -173,6 +179,10 @@ func turn(binary, fixture, launch, step string) error {
 
 func invoke(binary string, args []string, body map[string]any) ([]byte, error) {
 	body["session_id"] = session
+	// Opt in with TMT_FAKE_CLAUDE_SESSION to report another session id.
+	if other := os.Getenv("TMT_FAKE_CLAUDE_SESSION"); other != "" {
+		body["session_id"] = other
+	}
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
