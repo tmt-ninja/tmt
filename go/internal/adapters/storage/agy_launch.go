@@ -1,0 +1,133 @@
+package storage
+
+import (
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+// Native session_learning::defer stages only the proved owned child. Native
+// Agy has no initial readiness signal, so the document contains no Idle claim.
+func (r bindingRows) observeManagedAgyStartup(event ports.AgyStartupObservation, digest string) (bool, error) {
+	binding, owner := event.Target.Binding, *event.Owner
+	if !safeTime(owner.PID) || !validStart(owner.StartIdentity) || owner.PID == event.Runtime.PID {
+		return false, nil
+	}
+	intent, err := r.findLaunchIntent(ports.LaunchIntent{Expected: binding, Owner: owner})
+	if err != nil || intent == nil || intent.driver != agyDriver || intent.digest != digest ||
+		event.ObservedAtMs < intent.starts || event.ObservedAtMs >= intent.expires {
+		return false, err
+	}
+	session := binding.Session
+	early := session.RuntimeState != "running" && (session.Runtime == nil || *session.Runtime != event.Runtime)
+	if early && intent.status == "pending" {
+		if matchesAgyPending(*intent, event.Runtime) && *intent.session == event.Session {
+			return true, nil
+		}
+		ok, err := r.settleProviderLaunchIntent(binding.ID, owner, "settled", new("storage"), new("conflict"))
+		return false, requiredMutation(ok, err, "Antigravity intent changed during startup conflict")
+	}
+	if intent.status != "intent" {
+		return false, nil
+	}
+	if !early && (session.RuntimeState != "running" || session.LaunchOwner == nil || *session.LaunchOwner != owner ||
+		session.Runtime == nil || *session.Runtime != event.Runtime || session.ProviderSessionID != nil || session.PlainProgram != nil ||
+		session.LastTransition == nil || *session.LastTransition != string(core.LaunchTransitionStarted)) {
+		return false, nil
+	}
+	prefs, err := r.readResumeSelection(core.Identity{ID: binding.IdentityID})
+	if err != nil {
+		return false, err
+	}
+	var previous *decodedDriverState
+	if prior := prefs.Selected; prior != nil && prior.Driver == agyDriver {
+		previous = readDriverState(prior.State)
+	}
+	state, version, err := agyStartDocument(event, previous)
+	if err != nil {
+		return false, err
+	}
+	if early {
+		return affectedOne(r.exec(`UPDATE launch_observations SET status='pending',provider_pid=?,provider_start=?,
+			provider_session=?,runtime_mode='default',observed_at_ms=?,provider_transition='started',
+			driver_state=?,driver_state_version=?,step='storage',reason='not_admitted',detail=NULL
+			WHERE binding_id=? AND owner_pid=? AND owner_start=?`, event.Runtime.PID,
+			event.Runtime.StartIdentity, event.Session, event.ObservedAtMs, state, version, binding.ID, owner.PID, owner.StartIdentity))
+	}
+	ok, err := affectedOne(r.exec(`UPDATE bindings SET observed_provider_session_id=?,runtime_start_refusal=NULL WHERE id=?`, event.Session, binding.ID))
+	if err := requiredMutation(ok, err, "Antigravity foreground changed during session learning"); err != nil {
+		return false, err
+	}
+	if err := r.rememberDriverSession(binding.IdentityID, agyDriver, "default", event.Session, state, version); err != nil {
+		return false, err
+	}
+	return r.settleProviderLaunchIntent(binding.ID, owner, "admitted", nil, nil)
+}
+
+func matchesAgyPending(intent storedLaunchIntent, child core.ProcessIncarnation) bool {
+	return intent.mode != nil && *intent.mode == "default" &&
+		intent.runtimePID != nil && *intent.runtimePID == child.PID &&
+		intent.runtimeKey != nil && *intent.runtimeKey == child.StartIdentity &&
+		intent.session != nil && validStart(*intent.session) &&
+		intent.transition != nil && *intent.transition == core.LaunchTransitionStarted &&
+		intent.observedAt != nil && *intent.observedAt >= intent.starts && *intent.observedAt < intent.expires
+}
+
+// Native admit_foreground keeps an intent live when the running child has
+// not reported a session yet. An already reaped launch cannot learn pending data.
+func (r bindingRows) admitPlainAgy(admission ports.LaunchAdmission, binding core.Binding, stored storedLaunchIntent) (*core.Binding, error) {
+	child, owner := admission.Runtime, admission.Intent.Owner
+	if child.PID == owner.PID || child.PID == binding.PanePID {
+		return nil, nil
+	}
+	if stored.status == "pending" && (!matchesAgyPending(stored, child) || *stored.observedAt > admission.ObservedAtMs) {
+		ok, err := r.settleProviderLaunchIntent(binding.ID, owner, "settled", new("storage"), new("conflict"))
+		return nil, requiredMutation(ok, err, "Antigravity intent changed during foreground conflict")
+	}
+	state, transition, session := "running", "started", stored.session
+	if admission.AlreadyExited {
+		state, transition, session = "ended", "ended", nil
+	}
+	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,
+		runtime_start_identity=?,observed_provider_session_id=?,launch_owner_pid=?,launch_owner_start_identity=?,
+		runtime_start_refusal=CASE WHEN ? THEN runtime_start_refusal END,plain_program=NULL WHERE id=?`,
+		state, transition, child.PID, child.StartIdentity, session, owner.PID, owner.StartIdentity, admission.AlreadyExited, binding.ID))
+	if err := requiredMutation(ok, err, "Antigravity binding changed during foreground admission"); err != nil {
+		return nil, err
+	}
+	if binding.Session.Runtime != nil || admission.AlreadyExited {
+		if err := endDigestContinuation(r.records, binding.IdentityID, admission.ObservedAtMs); err != nil {
+			return nil, err
+		}
+	}
+	if !admission.AlreadyExited {
+		if err := r.closeBindingCapture(binding.ID, admission.ObservedAtMs); err != nil {
+			return nil, err
+		}
+	}
+	switch {
+	case admission.AlreadyExited:
+		if err := r.selectRememberedDriver(binding.IdentityID, agyDriver, admission.Channel); err != nil {
+			return nil, err
+		}
+		ok, err := r.settleProviderLaunchIntent(binding.ID, owner, "settled", new("storage"), new("launch_ended"))
+		if err := requiredMutation(ok, err, "Antigravity intent changed during reaped admission"); err != nil {
+			return nil, err
+		}
+	case session != nil:
+		if err := r.rememberLaunch(binding.IdentityID, agyDriver, stored); err != nil {
+			return nil, err
+		}
+		if err := r.selectRememberedDriver(binding.IdentityID, agyDriver, admission.Channel); err != nil {
+			return nil, err
+		}
+		ok, err := r.settleProviderLaunchIntent(binding.ID, owner, "admitted", nil, nil)
+		if err := requiredMutation(ok, err, "Antigravity intent changed during foreground learning"); err != nil {
+			return nil, err
+		}
+	default:
+		if err := r.keepLateLaunchIntent(admission, binding, admission.Channel); err != nil {
+			return nil, err
+		}
+	}
+	return r.FindByIdentity(binding.IdentityID)
+}

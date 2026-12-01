@@ -82,6 +82,9 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 	raw, _ := app.caller.lookup(hookLaunchEnv)
 	launch, ok := decodeHookCoordinates(raw)
 	if raw != "" && !ok {
+		if provider == "agy" {
+			return hookReport{context: "{}"}
+		}
 		if provider == "pi" {
 			return piHookReport{unavailable: true}
 		}
@@ -118,7 +121,11 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return hookReport{}
 	}
 	if provider == "agy" {
-		return app.runAgyHook(ctx, root, body, ok, inv.has("activity-only"))
+		var scope *hookCoordinates
+		if ok {
+			scope = &launch
+		}
+		return app.runAgyHook(ctx, root, body, scope, inv.has("activity-only"))
 	}
 	if provider == "pi" {
 		var scope *hookCoordinates

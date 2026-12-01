@@ -10,7 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-const agyDriver core.DriverName = "agy"
+const agyDriver = core.DriverAgy
 
 func (r bindingRows) ReadAgyHookTarget(endpoint core.EndpointKey) (*ports.AgyHookTarget, error) {
 	if endpoint.Host != "tmux" {
@@ -83,9 +83,12 @@ func HasWaitingAgyToolSession(ctx context.Context, root home.Root, session strin
 func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool, error) {
 	target := event.Target
 	expected := &target.Binding
-	if expected.Server.Host != "tmux" || expected.Session != (core.BindingSessionState{RuntimeState: "unknown"}) ||
+	if expected.Server.Host != "tmux" ||
 		event.Runtime.PID == expected.PanePID || !safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
 		!validStart(event.Session) || !safeTime(event.ObservedAtMs) || event.Model != nil && !validHookModel(*event.Model) {
+		return false, nil
+	}
+	if event.Owner == nil && expected.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 		return false, nil
 	}
 	current, err := r.FindByIdentity(expected.IdentityID)
@@ -96,18 +99,19 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	if err != nil || fingerprint != target.PreferencesFingerprint {
 		return false, err
 	}
+	if event.Owner != nil {
+		return r.observeManagedAgyStartup(event, fingerprint)
+	}
 	preferences, err := r.readResumeSelection(core.Identity{ID: expected.IdentityID})
 	if err != nil {
 		return false, err
 	}
-	var model *string
+	var previous *decodedDriverState
 	if remembered := preferences.Selected; remembered != nil {
 		if remembered.Driver != agyDriver || remembered.Mode != "default" || remembered.ProviderSession != event.Session {
 			return false, nil
 		}
-		if prior := readDriverState(remembered.State); prior != nil {
-			model = prior.model
-		}
+		previous = readDriverState(remembered.State)
 	} else {
 		if preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver {
 			return false, nil
@@ -118,34 +122,9 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 			return false, err
 		}
 	}
-	// Native after_start keeps a readable launch model on an unreported
-	// start. Old observed model, activity and usage do not cross the start.
-	var state *string
-	var version *uint16
-	if event.Model != nil {
-		model = event.Model
-	}
-	if model != nil {
-		document := map[string]json.RawMessage{}
-		if event.Model != nil {
-			if err := recordHookModel(document, *event.Model, event.ObservedAtMs); err != nil {
-				return false, err
-			}
-		}
-		value, err := json.Marshal(*model)
-		if err != nil {
-			return false, err
-		}
-		document["model"] = value
-		raw, err := json.Marshal(document)
-		if err != nil {
-			return false, err
-		}
-		text, v := string(raw), uint16(1)
-		if event.Model != nil {
-			v = 5
-		}
-		state, version = &text, &v
+	state, version, err := agyStartDocument(event, previous)
+	if err != nil {
+		return false, err
 	}
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running',last_transition='started',
 		runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=? WHERE id=?`,
@@ -155,6 +134,52 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	}
 	err = r.rememberDriverSession(expected.IdentityID, agyDriver, "default", event.Session, state, version)
 	return err == nil, err
+}
+
+func agyStartDocument(event ports.AgyStartupObservation, previous *decodedDriverState) (*string, *uint16, error) {
+	// Native after_start keeps a readable launch model on an unreported
+	// start. Observed model and usage do not cross the start.
+	var model *string
+	if previous != nil {
+		model = previous.model
+	}
+	document := map[string]json.RawMessage{}
+	version := uint16(1)
+	if event.Model != nil {
+		model = event.Model
+		if err := recordHookModel(document, *model, event.ObservedAtMs); err != nil {
+			return nil, nil, err
+		}
+		version = 5
+	}
+	if model != nil {
+		value, err := json.Marshal(*model)
+		if err != nil {
+			return nil, nil, err
+		}
+		document["model"] = value
+	}
+	var state string
+	var err error
+	switch {
+	case event.Owner != nil:
+		// Native after_launch_start retains only this runtime's newer
+		// activity. Otherwise Agy's false startup_ready fences Idle.
+		if previous != nil && previous.activity != nil && previous.activity.PID == event.Runtime.PID &&
+			previous.activity.Start == event.Runtime.StartIdentity {
+			state, version, err = activityDocument(document, *previous.activity)
+		} else {
+			state, version, err = suppressStartupIdle(document, event.Session, event.Runtime)
+		}
+	case len(document) == 0:
+		return nil, nil, nil
+	default:
+		state, err = encodeDriverState(document)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return &state, &version, nil
 }
 
 type agyActivityState struct {

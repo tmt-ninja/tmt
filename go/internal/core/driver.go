@@ -9,6 +9,7 @@ const (
 	DriverClaude DriverName = "claude"
 	DriverCodex  DriverName = "codex"
 	DriverGemini DriverName = "gemini"
+	DriverAgy    DriverName = "agy"
 )
 
 func (d DriverName) Valid() bool {

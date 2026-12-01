@@ -99,7 +99,7 @@ func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) 
 		}
 	}
 	if late {
-		ok, err := r.settlePiIntent(event.Expected.ID, *event.Owner, "admitted", nil, nil)
+		ok, err := r.settleProviderLaunchIntent(event.Expected.ID, *event.Owner, "admitted", nil, nil)
 		return ok, requiredMutation(ok, err, "Pi intent changed during late startup")
 	}
 	return true, nil

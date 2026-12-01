@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/pi"
@@ -143,6 +144,16 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		}
 		hooksInstalled = true
 		overlay = append(overlay, hookLaunchEnv+"="+string(data))
+	case core.DriverAgy:
+		if binding.Server.Host != "tmux" || expectation != nil {
+			return ports.ProcessSpec{}, nil, false, errors.New("unsupported Antigravity launch coordinates")
+		}
+		data, err := json.Marshal(hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner})
+		if err != nil {
+			return ports.ProcessSpec{}, nil, false, err
+		}
+		overlay = append(overlay, hookLaunchEnv+"="+string(data))
+		command.Args = agy.WithWritableStateDirectory(command.Args, root.Dir)
 	case core.DriverGemini:
 		// Plain launch only, with no initial Idle claim.
 	default:

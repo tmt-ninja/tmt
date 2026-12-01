@@ -60,7 +60,8 @@ type storedLaunchIntent struct {
 func validLaunchIntent(in ports.LaunchIntent) bool {
 	// Native run_command/run.rs marks the exact resume pending for every
 	// resumed harness, Pi included (mark_resume_pending before the spawn).
-	validDriver := in.Driver.Valid() || in.Driver == piDriver
+	validDriver := in.Driver.Valid() || in.Driver == piDriver ||
+		in.Driver == agyDriver && in.Resume == nil && in.Expected.Server.Host == "tmux"
 	return validDriver && safeTime(in.Owner.PID) && validStart(in.Owner.StartIdentity) &&
 		safeTime(in.CreatedAtMs) && safeTime(in.ExpiresAtMs) && in.ExpiresAtMs > in.CreatedAtMs &&
 		in.ExpiresAtMs-in.CreatedAtMs <= launchMaximumLeaseMs
@@ -158,6 +159,9 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 
 	if intent.Driver == piDriver {
 		return r.admitPlainPi(admission, *binding, *stored)
+	}
+	if intent.Driver == agyDriver {
+		return r.admitPlainAgy(admission, *binding, *stored)
 	}
 
 	transition := core.LaunchTransitionStarted
@@ -287,6 +291,9 @@ func (r bindingRows) reselectResumeDriver(intent ports.LaunchIntent, original st
 
 func validLaunchChannel(admission ports.LaunchAdmission) bool {
 	lease := admission.LeaseSession
+	if admission.Intent.Driver == agyDriver {
+		return lease == "" && admission.Channel != nil && !*admission.Channel
+	}
 	if admission.Intent.Driver == piDriver {
 		// A Pi channel enrolls through its extension; it never holds a lease session.
 		return !admission.AlreadyExited && lease == ""
@@ -362,6 +369,27 @@ func (r bindingRows) selectRememberedDriver(id core.IdentityID, driver core.Driv
 	}
 	_, err := r.exec("DELETE FROM identity_resume_records WHERE identity_id=? AND harness=?", id, driver)
 	return err
+}
+
+func (r bindingRows) keepLateLaunchIntent(admission ports.LaunchAdmission, binding core.Binding, channel *bool) error {
+	if err := r.selectRememberedDriver(binding.IdentityID, admission.Intent.Driver, channel); err != nil {
+		return err
+	}
+	digest, err := launchPreferencesFingerprint(r.records, binding.ID)
+	if err != nil {
+		return err
+	}
+	owner := admission.Intent.Owner
+	ok, err := affectedOne(r.exec(`UPDATE launch_observations SET preferences_fingerprint=?
+		WHERE binding_id=? AND owner_pid=? AND owner_start=? AND status='intent'`, digest, binding.ID, owner.PID, owner.StartIdentity))
+	return requiredMutation(ok, err, "provider intent changed during foreground preference selection")
+}
+
+func (r bindingRows) settleProviderLaunchIntent(binding core.BindingID, owner core.ProcessIncarnation, status string, step, reason *string) (bool, error) {
+	return affectedOne(r.exec(`UPDATE launch_observations SET status=?,step=?,reason=?,detail=NULL,
+		provider_pid=NULL,provider_start=NULL,provider_session=NULL,runtime_mode=NULL,provider_transition=NULL,
+		observed_at_ms=NULL,driver_state=NULL,driver_state_version=NULL
+		WHERE binding_id=? AND owner_pid=? AND owner_start=?`, status, step, reason, binding, owner.PID, owner.StartIdentity))
 }
 
 func matchesPendingLaunch(stored storedLaunchIntent, runtime core.ProcessIncarnation) bool {

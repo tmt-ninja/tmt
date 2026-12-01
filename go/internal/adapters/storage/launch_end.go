@@ -36,8 +36,21 @@ func (r bindingRows) EndLaunch(end ports.LaunchEnd) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	err = endDigestContinuation(r.records, current.IdentityID, end.ObservedAtMs)
-	return err == nil, err
+	if err := endDigestContinuation(r.records, current.IdentityID, end.ObservedAtMs); err != nil {
+		return false, err
+	}
+	// Native finish_records settles the exact managed Agy observation even
+	// when the foreground never reported a provider session.
+	intent, err := r.findLaunchIntent(ports.LaunchIntent{Expected: *current, Owner: end.Owner})
+	if err != nil || intent == nil || intent.driver != agyDriver || intent.status == "settled" {
+		return err == nil, err
+	}
+	var step, reason *string
+	if intent.status != "admitted" {
+		step, reason = new("storage"), new("launch_ended")
+	}
+	changed, err = r.settleProviderLaunchIntent(current.ID, end.Owner, "settled", step, reason)
+	return changed, requiredMutation(changed, err, "Antigravity intent changed while ending foreground")
 }
 
 func (r bindingRows) CanClosePane(expected core.Binding, observedAtMs uint64) (bool, error) {

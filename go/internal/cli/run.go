@@ -11,6 +11,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/gemini"
@@ -74,9 +75,8 @@ func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *
 		driver = codex.Driver{Executable: executable}
 	case "gemini":
 		driver = gemini.Driver{Executable: executable}
-	case "pi":
-		// Pi's explicit command is composed below. Its managed hook
-		// preparation owns version qualification and startup input.
+	case "pi", "agy":
+		// These explicit commands are composed below.
 	default:
 		// NOT PORTED (CLI-27): Arbitrary foreground programs and other managed drivers.
 		return runPlan{}, bindingUnavailable("run with an unported agent or plain program")
@@ -88,6 +88,20 @@ func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *
 	launch := ports.AgentLaunch{
 		Name: name.DisplayName(), Dir: dir, HomeDir: root.Dir,
 		Model: inv.options["model"], Effort: inv.options["effort"], Extra: inv.operands[2:],
+	}
+	if provider == "agy" {
+		if inv.has("channel") {
+			return runPlan{}, bindingFailure("CHANNEL_UNSUPPORTED", "This command has no message channel support.", 1)
+		}
+		if inv.options["host"] == "pty" || launch.Effort != "" {
+			return runPlan{}, bindingUnavailable("this Antigravity launch")
+		}
+		command, err := drivers.Command(provider, executable, launch, agy.WithLaunchModel(launch.Extra, launch.Model))
+		if err != nil {
+			return runPlan{}, bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the requested agent launch. No agent was launched.", 1)
+		}
+		return runPlan{binding: bindingSelection{name: name, save: inv.has("save")}, provider: provider,
+			command: command, channelChoice: new(false)}, nil
 	}
 	if provider == "pi" {
 		plan := runPlan{binding: bindingSelection{name: name, save: inv.has("save")}, provider: provider}
@@ -143,6 +157,9 @@ func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *
 func (app application) runProvider(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	if inv.has("resume") {
 		return app.runResume(ctx, root, inv, stdout, stderr)
+	}
+	if inv.options["host"] == "pty" && len(inv.operands) >= 2 && filepath.Base(inv.operands[1]) == "agy" {
+		return publish(stdout, stderr, bindingUnavailable("Antigravity on the built-in host"), false)
 	}
 	var member *pty.MemberCallerEvidence
 	if inv.options["host"] == "pty" && len(inv.operands) >= 2 {

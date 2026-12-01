@@ -177,11 +177,11 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// resume exit uses this evidence for pending settlement, not delivery.
 	directChannel := (lease != nil || claudeLease != nil) && npmLauncher == nil && inspectionErr == nil
 	freshPlain := intent.Resume == nil && lease == nil && claudeLease == nil &&
-		(intent.Driver == core.DriverClaude || intent.Driver == core.DriverCodex)
+		(intent.Driver == core.DriverClaude || intent.Driver == core.DriverCodex || intent.Driver == core.DriverAgy)
 	plainDirect := freshPlain && npmLauncher == nil && inspectionErr == nil
-	// Native's default lifecycle retains the directly owned Claude child,
-	// including an exec-style launcher whose process name is not Claude.
-	claudePlain := plainDirect && intent.Driver == core.DriverClaude
+	// Native's default lifecycle retains the directly owned Claude or Agy
+	// child, including an exec-style launcher with a different process name.
+	plainOwned := plainDirect && (intent.Driver == core.DriverClaude || intent.Driver == core.DriverAgy)
 	// Native Pi retains the incarnation of its directly owned foreground, fresh
 	// or resumed (admission.rs admit_foreground is the same for both).
 	// The hook adapter verifies startup separately, including the scope and version.
@@ -226,7 +226,7 @@ observeLaunch:
 				break
 			}
 			main = foreground
-		} else if piDirect || claudePlain {
+		} else if piDirect || plainOwned {
 			if owned.State != runtime.Alive || ownedForeground.PID == 0 {
 				break
 			}

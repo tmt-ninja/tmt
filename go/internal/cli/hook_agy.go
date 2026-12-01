@@ -22,16 +22,13 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-func (app application) runAgyHook(ctx context.Context, root home.Root, body []byte, scoped, activityOnly bool) (report hookReport) {
+func (app application) runAgyHook(ctx context.Context, root home.Root, body []byte, launch *hookCoordinates, activityOnly bool) (report hookReport) {
 	// Native Agy always returns a provider object when no context was produced.
 	defer func() {
 		if report.context == "" {
 			report.context = "{}"
 		}
 	}()
-	if scoped {
-		return hookReport{}
-	}
 	stop, isStop := agy.DecodeStopCapture(body)
 	var prompt agy.PreInvocation
 	var tool agy.ToolActivity
@@ -49,6 +46,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 				}
 			}
 		}
+	}
+	if launch != nil && (isStop || isPrompt || isTool) {
+		return hookReport{}
 	}
 	// Like native observe_activity_event, this shortcut only rules out
 	// completion when there is no sole matching Waiting provider session.
@@ -83,7 +83,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	observer := runtime.Observer{Process: process.Runner{}}
 	callerPID := os.Getpid()
 	var original runtime.Incarnation
-	if target == nil && !isStop && !isPrompt && !isTool {
+	if target == nil && launch == nil && !isStop && !isPrompt && !isTool {
 		pane := bindingPane(probe, claim.pane)
 		if pane == nil || pane.Marker != nil {
 			return hookReport{}
@@ -104,7 +104,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	binding := target.Binding
-	if !isStop && !isPrompt && !isTool && binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
+	if launch == nil && !isStop && !isPrompt && !isTool && binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 		return hookReport{}
 	}
 	proved := proveAgyStartup(ctx, observer, callerPID, *identity, binding, probe)
@@ -112,6 +112,26 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(proved.PID), StartIdentity: proved.Start}
+	var owner *core.ProcessIncarnation
+	if launch != nil {
+		if launch.IdentityID != binding.IdentityID || launch.BindingID != binding.ID ||
+			!validHookIncarnation(launch.Owner) || launch.Owner.PID == incarnation.PID {
+			return hookReport{}
+		}
+		owner = &launch.Owner
+		inTree, err := observer.InProcessTree(ctx, proved.PID, int(owner.PID), int(binding.PanePID))
+		if err != nil || !inTree {
+			return hookReport{}
+		}
+		liveOwner, err := observer.Observe(ctx, int(owner.PID))
+		if err != nil || liveOwner.Match(runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}) != runtime.Alive {
+			return hookReport{}
+		}
+		fresh, err := observer.Observe(ctx, proved.PID)
+		if err != nil || fresh.Match(proved) != runtime.Alive {
+			return hookReport{}
+		}
+	}
 	if isStop {
 		app.captureAgyStop(ctx, root, store, *target, incarnation, stop, activityOnly)
 		return hookReport{}
@@ -127,12 +147,12 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
 		admitted, err = tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{
-			Target: *target, Runtime: incarnation,
+			Target: *target, Owner: owner, Runtime: incarnation,
 			Session: startup.Session, Model: startup.Model, ObservedAtMs: hookNowMs(),
 		})
 		return err
 	})
-	if err != nil || !admitted {
+	if err != nil || !admitted || owner != nil && binding.Session.RuntimeState != "running" {
 		return hookReport{}
 	}
 	text, ok := hookStartContextText(ctx, root, binding, startup.Session, probe, false)

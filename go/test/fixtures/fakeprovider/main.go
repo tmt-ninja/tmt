@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -106,6 +107,19 @@ func runAgyDigestFixture(dir, executable string) error {
 	if filepath.Base(os.Args[0]) != "agy" || !privateReplyExecutable(executable) || !filepath.IsAbs(dir) {
 		return errors.New("fake Antigravity requires a private fixture and explicit launcher")
 	}
+	if scope := os.Getenv("TMT_GO_AGY_MANAGED_SCOPE"); scope != "" {
+		path, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		argv, err := json.Marshal(append([]string{path}, os.Args[1:]...))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "argv"), argv, 0600); err != nil {
+			return err
+		}
+	}
 	ready := filepath.Join(dir, "provider-ready")
 	if err := os.WriteFile(ready+".tmp", []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
 		return err
@@ -135,7 +149,7 @@ func runAgyDigestFixture(dir, executable string) error {
 		case "bind-unregistered", "bind-missing", "bind-retained", "bind-temporary", "bind-retired",
 			"bind-duplicate", "bind-legacy", "bind-marked", "bind-active", "bind-admitted":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
-		case "startup":
+		case "startup", "managed-forged":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart","modelName":"Gemini 2.5 Pro (High)"}`
 		case "first":
 			body = `{"conversationId":"` + session + `","hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":"hello agy"}`
@@ -186,10 +200,29 @@ func runAgyDigestFixture(dir, executable string) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		command := exec.CommandContext(ctx, binary, args...)
+		if kind == "managed-forged" {
+			scope := os.Getenv("TMT_GO_AGY_MANAGED_SCOPE")
+			var data map[string]any
+			if err := json.Unmarshal([]byte(os.Getenv(scope)), &data); err != nil {
+				cancel()
+				return err
+			}
+			if owner, ok := data["owner"].(map[string]any); ok {
+				owner["StartIdentity"] = "ps-v1:Mon Jan  1 00:00:00 2024"
+			} else {
+				data["owner_start"] = "ps-v1:Mon Jan  1 00:00:00 2024"
+			}
+			encoded, err := json.Marshal(data)
+			if err != nil {
+				cancel()
+				return err
+			}
+			command.Env = append(os.Environ(), scope+"="+string(encoded))
+		}
 		command.Stdin = strings.NewReader(body)
 		var output []byte
 		var err error
-		if strings.HasPrefix(kind, "bind-") {
+		if strings.HasPrefix(kind, "bind-") || kind == "managed-forged" || os.Getenv("TMT_GO_AGY_MANAGED_SCOPE") != "" {
 			output, err = command.Output()
 		} else {
 			output, err = command.CombinedOutput()

@@ -121,10 +121,12 @@ type AgyHookTarget struct {
 	CaptureSelectionFingerprint string
 }
 
-// AgyStartupObservation is an independently proved first bound SessionStart.
+// AgyStartupObservation carries a proved Antigravity SessionStart.
+// Owner is present only for a verified managed launch.
 // The caller submits it in Store.Write and false leaves storage unchanged.
 type AgyStartupObservation struct {
 	Target       AgyHookTarget
+	Owner        *core.ProcessIncarnation
 	Runtime      core.ProcessIncarnation
 	Session      string
 	Model        *string

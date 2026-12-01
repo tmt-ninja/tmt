@@ -1772,7 +1772,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pairs the native `injectSteps` context and stored binding and preference
   bytes on the same private pane, normalizing only the observed timestamp.
   Forged ancestry and stale binding/current/retained fences grant no write.
-  Managed and replacement startup and PTY remain open. The pure PreInvocation
+  Independent replacement and PTY startup remain open. The pure PreInvocation
   decoder pins first versus later invocation and first-only prompt text
   in `TestAgyPreInvocationMatchesNativePromptShape`. An exact unowned
   running tmux session now renders native incoming-only ephemeral context,
@@ -1804,6 +1804,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   fixed naming hints, active and lost prior attachments, excluded
   identities, marker preservation, stale-candidate compensation, and
   native startup model/channel bytes.
+  Explicit fresh plain tmux launches stage the early exact SessionStart
+  and consume it only on exact owned foreground admission. A sessionless
+  foreground keeps the intent and may learn from its exact late SessionStart.
+  Native `session_learning.rs::defer`/`finish_records`,
+  `run_command/admission.rs::admit_foreground` and
+  `drivers/agy.rs::AgyLifecycle::prepare_launch` are pinned by
+  `TestManagedAgyStartupStagesAndFencesExactForeground` and
+  `TestManagedAgyLaunchMatchesNative`, including the native v6
+  `noStartupIdle` document and launch-row settlement on exit.
+  First-PreInvocation learning without SessionStart, launch preset
+  association, resume and managed prompt/Stop capture remain open.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
