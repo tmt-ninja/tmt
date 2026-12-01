@@ -57,10 +57,12 @@ function checkAgentsByteNeutrality(
   let base: string;
   let revisions: string[];
   if (eventName === 'pull_request') {
-    base = verifiedSha(event.pull_request?.base?.sha, 'PR base');
     const author = verifiedSha(event.pull_request?.head?.sha, 'PR head');
-    if (git(['rev-list', '--parents', '-n', '1', head]) !== `${head} ${base} ${author}`)
+    // A rerun can merge against a newer base than the one in the original PR event.
+    const parents = git(['rev-list', '--parents', '-n', '1', head]).split(' ');
+    if (parents.length !== 3 || parents[0] !== head || parents[2] !== author)
       throw new Error('AGENTS.md check could not verify the tested PR merge parents.');
+    base = verifiedSha(parents[1], 'tested PR first parent');
     revisions = [head];
   } else if (eventName === 'merge_group') {
     if (event.merge_group?.head_sha !== head) throw new Error('Missing verified merge-group head.');
@@ -168,6 +170,7 @@ describe('shared guide budgets', () => {
   const author = 'b'.repeat(40);
   const head = 'c'.repeat(40);
   const first = 'd'.repeat(40);
+  const eventBase = 'e'.repeat(40);
   const tree = (text: string) => `100644 blob ${author} ${Buffer.byteLength(text)}\tAGENTS.md`;
   const fixtureGit = (extra: Record<string, string>): Git => {
     const values: Record<string, string> = {
@@ -185,11 +188,11 @@ describe('shared guide budgets', () => {
   it.each([
     ['éx\n', false],
     ['éé\n', true],
-  ] as const)('compares the tested PR merge with its base using bytes (%j)', (text, grows) => {
+  ] as const)('checks bytes against the rerun’s newer first parent (%j)', (text, grows) => {
     const check = () =>
       checkAgentsByteNeutrality(
         'pull_request',
-        { pull_request: { base: { sha: base }, head: { sha: author } } },
+        { pull_request: { base: { sha: eventBase }, head: { sha: author } } },
         head,
         fixtureGit({
           [`rev-list --parents -n 1 ${head}`]: `${head} ${base} ${author}`,
@@ -217,13 +220,17 @@ describe('shared guide budgets', () => {
     ).toThrow(`AGENTS.md grew by 1 B (4 → 5 B) at ${first}`);
   });
 
-  it('fails closed when the tested PR does not contain the recorded base and head', () => {
+  it.each([
+    ['a wrong second parent', `${head} ${base} ${first}`],
+    ['a single parent', `${head} ${base}`],
+    ['three parents', `${head} ${base} ${author} ${first}`],
+  ])('fails closed when the tested PR has %s', (_label, parents) => {
     expect(() =>
       checkAgentsByteNeutrality(
         'pull_request',
         { pull_request: { base: { sha: base }, head: { sha: author } } },
         head,
-        fixtureGit({ [`rev-list --parents -n 1 ${head}`]: `${head} ${first} ${author}` })
+        fixtureGit({ [`rev-list --parents -n 1 ${head}`]: parents })
       )
     ).toThrow('could not verify the tested PR merge parents');
   });
