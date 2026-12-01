@@ -800,16 +800,9 @@ describe('native dependency notices selection', () => {
     }
 
     expect(helper).toContain('using: composite');
-    expect(helper.match(/uses: /g)).toHaveLength(1);
-    const packages = [
-      ...(
-        helper.match(
-          /uses: \.\/\.github\/actions\/apt-install\n {6}with:\n {8}packages: >-\n((?: {10}.+\n)+)/
-        )?.[1] ?? ''
-      )
-        .split(/\s+/)
-        .filter(Boolean),
-    ];
+    const packages = (helper.match(/\n {8}PACKAGES: >-\n((?: {10}.+\n)+)/)?.[1] ?? '')
+      .trim()
+      .split(/\s+/);
     expect(packages).toEqual([
       ...['xvfb', 'fonts-noto-color-emoji', 'fonts-unifont', 'libfontconfig1', 'libfreetype6'],
       ...['xfonts-cyrillic', 'xfonts-scalable', 'fonts-liberation', 'fonts-ipafont-gothic'],
@@ -819,6 +812,12 @@ describe('native dependency notices selection', () => {
       ...['libnspr4', 'libnss3', 'libpango-1.0-0', 'libx11-6', 'libxcb1', 'libxcomposite1'],
       ...['libxdamage1', 'libxext6', 'libxfixes3', 'libxkbcommon0', 'libxrandr2'],
     ]);
+    expect(helper.match(/uses: \.\/\.github\/actions\/apt-install/g)).toHaveLength(1);
+    expect(helper).toContain('packages: ${{ steps.debs.outputs.packages }}');
+    expect(helper).toContain("CACHE_WRITER: ${{ github.ref == 'refs/heads/main' }}");
+    expect(helper).toContain('uses: actions/cache/restore@v4');
+    expect(helper).toContain('uses: actions/cache/save@v4');
+    expect(helper).not.toContain('restore-keys:');
   });
   it('bounds Chromium-only installs while retaining the three-engine safety net', () => {
     const workflows = fileURLToPath(new URL('../../../.github/workflows/', import.meta.url));

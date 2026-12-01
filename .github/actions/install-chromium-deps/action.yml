@@ -1,18 +1,131 @@
 name: Install Chromium system dependencies
 description: >-
   Installs the pinned Playwright Ubuntu 24.04 Chromium and tools dependencies
-  through the shared bounded apt action. Browser binaries remain caller-owned.
+  from a trusted main archive cache or through the shared bounded apt action.
+  Browser binaries remain caller-owned.
 runs:
   using: composite
   steps:
     # Playwright 1.63.0 ubuntu24.04-x64 tools + Chromium, shared by Chromium CI consumers.
     # Refresh this list and its pinning test together when the Playwright pin changes.
-    - uses: ./.github/actions/apt-install
-      with:
-        packages: >-
+    - name: Identify the Chromium apt cache
+      id: debs
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        CACHE_WRITER: ${{ github.ref == 'refs/heads/main' }}
+        PACKAGES: >-
           xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic
           xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf
           fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64
           libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3
           libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3
           libxkbcommon0 libxrandr2
+      run: |
+        read -r -a packages <<< "$PACKAGES"
+        printf 'packages=%s\n' "${packages[*]}" >> "$GITHUB_OUTPUT"
+        source /etc/os-release
+        arch=$(dpkg --print-architecture)
+        if [[ "$ID" != ubuntu || "$VERSION_ID" != 24.04 || "$arch" != amd64 ||
+              ! "${ImageVersion:-}" =~ ^[0-9]+([.][0-9]+)+$ ]]; then
+          exit 0
+        fi
+        hash=$(printf '%s\n' "${packages[@]}" | sha256sum)
+        printf 'key=chromium-debs-v1-%s-%s-%s\n' "$ImageVersion" "$arch" "${hash%% *}" >> "$GITHUB_OUTPUT"
+        if [[ "$CACHE_WRITER" == true ]]; then
+          printf 'capture=%s/tmt-chromium-debs-capture\n' "$RUNNER_TEMP" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Restore the Chromium apt archives
+      id: cache
+      if: steps.debs.outputs.key != ''
+      uses: actions/cache/restore@v4
+      continue-on-error: true
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+      with:
+        path: ${{ runner.temp }}/tmt-chromium-debs
+        key: ${{ steps.debs.outputs.key }}
+    - name: Install Chromium dependencies from local archives
+      id: offline
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        CACHE_KEY: ${{ steps.debs.outputs.key }}
+        RESTORE_OUTCOME: ${{ steps.cache.outcome }}
+        EXACT_HIT: ${{ steps.cache.outputs.cache-hit }}
+        PACKAGES: ${{ steps.debs.outputs.packages }}
+        LC_ALL: C
+      run: |
+        fallback() { printf 'chromium-debs: %s\n' "$1"; exit 0; }
+        [[ -n "$CACHE_KEY" ]] || fallback 'miss (unsupported runner image)'
+        [[ "$RESTORE_OUTCOME" != failure ]] || fallback 'miss (archive restore failed)'
+        [[ "$EXACT_HIT" == true ]] || fallback 'miss (no exact archive cache)'
+        cache="$RUNNER_TEMP/tmt-chromium-debs"
+        manifest=manifest.sha256
+        [[ -d "$cache" && ! -L "$cache" ]] || fallback 'fallback (invalid cache directory)'
+        shopt -s nullglob dotglob
+        debs=("$cache"/*.deb)
+        files=("$cache"/*)
+        [[ -f "$cache/$manifest" && ! -L "$cache/$manifest" ]] &&
+          (( ${#debs[@]} > 0 && ${#debs[@]} <= 128 && ${#files[@]} == ${#debs[@]} + 1 )) ||
+          fallback 'fallback (invalid archive inventory)'
+        names=()
+        bytes=0
+        for deb in "${debs[@]}"; do
+          name=${deb##*/}
+          [[ -f "$deb" && ! -L "$deb" && "$name" =~ ^[[:alnum:]][[:alnum:].+_%:~=-]*[.]deb$ ]] ||
+            fallback 'fallback (invalid archive file)'
+          size=$(stat -c %s -- "$deb")
+          (( size > 0 && size <= 32 * 1024 * 1024 )) || fallback 'fallback (archive size limit)'
+          bytes=$((bytes + size))
+          (( bytes <= 32 * 1024 * 1024 )) || fallback 'fallback (archive size limit)'
+          names+=("$name")
+        done
+        (( $(stat -c %s -- "$cache/$manifest") <= 32 * 1024 )) &&
+          (cd "$cache" && sha256sum -- "${names[@]}" | cmp -s - "$manifest") ||
+          fallback 'fallback (archive checksum mismatch)'
+        lists=$(mktemp -d "$RUNNER_TEMP/tmt-chromium-lists.XXXXXXXX")
+        trap 'rmdir "$lists" || true' EXIT
+        read -r -a packages <<< "$PACKAGES"
+        apt=(apt-get -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=-
+             -o "Dir::State::lists=$lists" -o "Dir::Cache::archives=$cache"
+             --no-download --no-remove --no-install-recommends -y)
+        sudo timeout --kill-after=10s 30s "${apt[@]}" --simulate install "${packages[@]}" "${debs[@]}" >/dev/null 2>&1 ||
+          fallback 'fallback (local package set does not resolve)'
+        printf 'chromium-debs: hit (%s archives, %s bytes; offline)\n' "${#debs[@]}" "$bytes"
+        sudo timeout --kill-after=10s 240s "${apt[@]}" install "${packages[@]}" "${debs[@]}"
+        printf 'installed=true\n' >> "$GITHUB_OUTPUT"
+    - uses: ./.github/actions/apt-install
+      if: runner.os == 'Linux' && steps.offline.outputs.installed != 'true'
+      with:
+        packages: ${{ steps.debs.outputs.packages }}
+        archive-output: ${{ steps.cache.outputs.cache-hit != 'true' && steps.debs.outputs.capture || '' }}
+    - name: Pack the trusted Chromium apt inventory
+      id: pack
+      if: steps.debs.outputs.capture != '' && steps.cache.outputs.cache-hit != 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        CAPTURE: ${{ steps.debs.outputs.capture }}
+        LC_ALL: C
+      run: |
+        [[ -f "$CAPTURE/.complete" ]] || exit 0
+        cd "$CAPTURE" || exit 0
+        shopt -s nullglob
+        debs=(*.deb)
+        (( ${#debs[@]} > 0 && ${#debs[@]} <= 128 )) || exit 0
+        bytes=$(stat -c %s -- "${debs[@]}" | awk '{ n += $1 } END { print n }')
+        (( bytes <= 32 * 1024 * 1024 )) || exit 0
+        sha256sum -- "${debs[@]}" > manifest.sha256
+        cache="$RUNNER_TEMP/tmt-chromium-debs"
+        rm -rf -- "$cache"
+        mkdir -- "$cache"
+        mv -- "${debs[@]}" manifest.sha256 "$cache/"
+        printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+    - name: Save the Chromium apt archives on main only
+      if: steps.pack.outputs.ready == 'true'
+      uses: actions/cache/save@v4
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/tmt-chromium-debs
+        key: ${{ steps.debs.outputs.key }}
