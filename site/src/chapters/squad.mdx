@@ -2,8 +2,8 @@ import { Cmd, Code } from "../components/Cmd";
 import { Caption, Lede } from "../components/marks";
 
 <Lede>
-  A squad gives a lead and its members one place to coordinate. Ops shows their conversations, work
-  and checklists; the lead decides who does what.
+  A squad gives a lead and its members one place to coordinate. Ops shows their conversations,
+  checklists and usage; the lead decides who does what.
 </Lede>
 
 ### Start a squad
@@ -24,7 +24,7 @@ Ops uses your configured user identity for the board. `tmt ops squad me` shows i
 
 ### The workspace
 
-**Agents** shows a full-width Usage band above a squad/member tree and the selected conversation. Select a squad to inspect its members, or a member for **Talk**, **Measure** and **Checklist**. The Common pool contains identities with no Ops squad membership; a pool member has no squad conversation checklist. **Work** shows Colab's work list. **Digest** opens a separate view of batching and usage. **Orchestration** shows Core's plans and effective policies; see [Orchestration](/working/orchestration).
+**Agents** shows a full-width Usage band above a squad/member tree and the selected conversation. Select a squad to inspect its members, or a member for **Talk**, **Measure** and **Checklist**. The Common pool contains identities with no Ops squad membership; a pool member has no squad conversation checklist. **Activity**, the second tab, holds usage, Digest, Core's routing rules and squad jobs; see [Orchestration](/working/orchestration) for the policy model.
 
 <Code>{`
 OPS / UI · Agents
@@ -40,26 +40,28 @@ Common pool            │ Message to builder
   Illustrative Agents view. Wide terminals use columns; narrower terminals stack or focus one pane.
 </Caption>
 
-The board refreshes information in the background. Missing readings mean unknown, not idle or zero. The attention summary stays visible across views.
+The board refreshes information in the background. Missing readings mean unknown, not idle or zero. The header shows how many agents are online; partial evidence is marked as a lower bound or unknown.
 
-| Default key           | In the workspace                                                                 |
-| --------------------- | -------------------------------------------------------------------------------- |
-| `1` / `2` / `3` / `4` | Agents / Work / Digest / Orchestration, while an editor is not consuming the key |
-| `T` / `M` / `C`       | Talk / Measure / the selected member's Checklist                                 |
-| Enter                 | Focus the selected conversation's composer                                       |
-| Tab / Shift+Tab       | Move pane focus; an active editor or dialog handles its own keys first           |
-| `r`                   | Rename the selected member or squad                                              |
-| `l`                   | Choose a private board label for a member                                        |
-| `,` / `?`             | Settings / effective help                                                        |
-| Ctrl+R                | Refresh                                                                          |
+| Default key     | In the workspace                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------ |
+| `1` / `2`       | Agents / Activity, while an editor is not consuming the key                                            |
+| `T` / `M` / `C` | In Agents: Talk / Measure / the selected member's Checklist                                            |
+| Enter           | In Agents, focus the selected conversation's composer; in Activity, act on the focused section         |
+| Tab / Shift+Tab | Move pane focus, or between Activity's sections; an active editor or dialog handles its own keys first |
+| `r`             | Rename the selected member or squad                                                                    |
+| `l`             | Choose a private board label for a member                                                              |
+| `,` / `?`       | Settings / effective help                                                                              |
+| Ctrl+R          | Refresh                                                                                                |
 
 Read the footer and `?` for the keys available on the selected target. Your configured bindings take precedence. Click a pane to focus it; the focused control is marked with `▸`.
 
-### Colab work on the board
+### Activity: usage, rules and jobs
 
-In **Work**, press `p` to select a project, `d` to choose the Done period and `c` to show recent completions. Enter opens the selected page when its link is available. In a selected project, `m` lets you move eligible numbered work after confirmation. If the order changed elsewhere, the board shows the current order without retrying your move. Work requires Colab 0.1.0-alpha.478 or later; ordering requires alpha.481 or later.
+Activity has no conversation pane. It stacks usage and allowance, the agent usage table, **Rules** with effective settings, the route matrix and the **Jobs** feed. Narrow terminals may show some sections only when focused. Tab and Shift+Tab move between sections, and the footer lists the focused section's actions.
 
-Press `t` on a work item whose owner resolves to a squad member to open Talk over Work. Esc returns to Work; Tab opens the full conversation.
+**Rules** and **Traffic** are two views of the route matrix, scoped to a squad or to the leads. Rules shows ordered sender → recipient decisions, and **Why** (`w`) explains where a receiving decision comes from; Traffic counts messages for each pair. New, Edit and Toggle plans show Core's preview before you confirm, and a preview that changed in the meantime is rejected without saving. Jobs offers pause, run and edit for the focused job when you are allowed to change it.
+
+The Digest line shows the global switch as `● on` or `○ off`, with a warning when no tick has run recently. Its `all` row is read-only: change the global switch with `tmt digest global`, or select an agent to set its Digest mode.
 
 ### Talk without losing your place
 
@@ -116,20 +118,18 @@ For more checklist actions, run `tmt ops squad checklist --help`.
 
 The Agents tree has one **TOK** column. Its **Range** cycles through 5m, 10m, 1h, 3h, 6h, 1d and 7d; **TOK range** in Settings selects the same interval. A recent observed increase makes the figure bold. Input plus output counts cached input once. Missing readings are not zero, and token totals are not prices. Click the **TOK** heading or a figure to switch between tokens and an uncached-input list-price estimate, not a bill.
 
-Digest's **Est. ctx avoided** is an estimate of context input avoided by batching, not measured billed tokens, turns or money saved. Its range is separate from the Agents token window. Read coverage alongside any total.
+Activity's **Est. ctx avoided** is an estimate of context input avoided by batching, not measured billed tokens, turns or money saved. Its Day, Week and Month ranges use whole hourly or daily buckets and are separate from the Agents token window. The chart shows used and saved tokens, never dollars. Read coverage alongside any total; `]` shows the list prices behind a dollar estimate.
 
-The Digest **Saved** detail also shows settled message and batch counts for its selected range. Partial or stale coverage is marked alongside those counts.
-
-Digest's browser page adds allowance runway, **Usage share** by model and seat, and usage trends. Runway projects recent readings toward the reset; it is not a guarantee. API-equivalent costs use dated list prices for uncached input, cache reads, cache writes and output. Missing prices stay unavailable and incomplete estimates are labeled as lower bounds. These figures are separate from subscription allowance and your bill. `tmt digest usage report --since 7d --json` reads the report from the command line.
+The browser Digest page adds allowance runway, **Usage share** by model and seat, and usage trends. Runway projects recent readings toward the reset; it is not a guarantee. API-equivalent costs use dated list prices for uncached input, cache reads, cache writes and output. Missing prices stay unavailable and incomplete estimates are labeled as lower bounds. These figures are separate from subscription allowance and your bill. `tmt digest usage report --since 7d --json` reads the report from the command line.
 
 ### Make it yours
 
-Press `,` for Settings. **New member** and **Edit** let you review the proposed commands or changes before applying them.
+Press `,` for Settings. **New member** and the member and squad edit forms let you review the proposed commands or changes before applying them.
 
 <Cmd>{`
 $ tmt ops ui --squad product --squad infra
 $ tmt ops ui --view popup --popup
-$ tmt ops ui --tab digest
+$ tmt ops ui --tab activity
 $ tmt ops squad config show --squad product
 `}</Cmd>
 
