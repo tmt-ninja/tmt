@@ -7,6 +7,7 @@ use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
 };
+use std::num::NonZeroU16;
 use std::{
     ffi::OsString,
     fs,
@@ -433,7 +434,11 @@ fn snapshot(connection: &mut Connection) -> Snapshot {
             }
             ServerMessage::SnapshotEnd(at) => {
                 assert!(started, "an end before a start");
-                let mut screen = vt100::Parser::new(at.rows, at.cols, 0);
+                let mut screen = vt100::Parser::new(
+                    NonZeroU16::new(at.rows).unwrap(),
+                    NonZeroU16::new(at.cols).unwrap(),
+                    0,
+                );
                 screen.process(&data);
                 return Snapshot {
                     before,
@@ -491,7 +496,7 @@ fn a_snapshot_rebuilds_the_screen_with_its_colors_cursor_and_input_modes() {
 
     let rebuilt = snapshot(&mut client);
     let screen = rebuilt.screen.screen();
-    assert_eq!(screen.size(), (30, 100));
+    assert_eq!((screen.size().0.get(), screen.size().1.get()), (30, 100));
     assert_eq!(screen.contents(), "red plain\nnext");
     assert_eq!(screen.cell(0, 0).unwrap().fgcolor(), vt100::Color::Idx(1));
     assert_eq!(screen.cell(0, 4).unwrap().fgcolor(), vt100::Color::Default);
@@ -1982,6 +1987,52 @@ fn terminal_exec_input_fixture() {
 }
 
 #[test]
+fn a_snapshot_keeps_the_bottom_prompt_when_the_member_shrinks_and_grows() {
+    let (member, gate) = Gate::member(r"printf 'one\ntwo\nthree\nfour\nask> '; read l");
+    let mut client = member.connect();
+    client.send(&ClientMessage::Resize(size(12, 5))).unwrap();
+    gate.open();
+    collect(&mut client, says("ask> "));
+
+    for (height, expected) in [
+        (5, "one\ntwo\nthree\nfour\nask> "),
+        (3, "three\nfour\nask> "),
+        (5, "\n\nthree\nfour\nask> "),
+    ] {
+        client
+            .send(&ClientMessage::Resize(size(12, height)))
+            .unwrap();
+        let rebuilt = snapshot(&mut client);
+        let screen = rebuilt.screen.screen();
+        assert_eq!(screen.size().0.get(), height);
+        assert_eq!(screen.contents(), expected);
+        assert_eq!(screen.cursor_position(), (height - 1, 5));
+    }
+}
+
+#[test]
+fn invalid_launch_sizes_are_refused_before_opening_a_terminal() {
+    let root = TestDirectory::short();
+    let directory = root.path.join("pty");
+    for invalid in [
+        Size { cols: 0, rows: 24 },
+        Size { cols: 80, rows: 0 },
+        Size {
+            cols: 80,
+            rows: tmt_pty_protocol::MAX_DIMENSION + 1,
+        },
+    ] {
+        let mut launch = launch(&directory, "pty_test", &["/bin/sh", "-c", "exit 1"]);
+        launch.size = invalid;
+        let Err(error) = Supervisor::start(launch) else {
+            panic!("accepted an invalid size: {invalid:?}");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(!directory.exists(), "launch opened a terminal directory");
+    }
+}
+
+#[test]
 fn a_resize_that_clips_a_wide_cell_survives_a_write_over_its_remaining_half() {
     // #6984: a wide character in the last two columns, a resize one column narrower, then a
     // write at the column that kept its first half. vt100 0.16.2 panicked on that write.
@@ -1997,6 +2048,7 @@ fn a_resize_that_clips_a_wide_cell_survives_a_write_over_its_remaining_half() {
     collect(&mut client, says("fresh"));
 
     let rebuilt = snapshot(&mut client);
-    assert_eq!(rebuilt.screen.screen().size(), (2, 7));
+    let (rows, cols) = rebuilt.screen.screen().size();
+    assert_eq!((rows.get(), cols.get()), (2, 7));
     assert_eq!(rebuilt.screen.screen().contents(), "      x\nfresh");
 }

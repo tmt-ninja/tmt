@@ -350,6 +350,7 @@ pub(crate) const PRINTED_HINTS: &[crate::cli_style_tests::HintSpec] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::num::NonZeroU16;
     #[test]
     fn restoration_turns_off_every_input_mode_a_member_can_turn_on() {
         let mut terminal = Terminal {
@@ -358,7 +359,11 @@ mod tests {
             alternate: true,
         };
         terminal.restore().unwrap();
-        let mut outer = vt100::Parser::new(24, 80, 0);
+        let mut outer = vt100::Parser::new(
+            NonZeroU16::new(24).unwrap(),
+            NonZeroU16::new(80).unwrap(),
+            0,
+        );
         // The CLI's own screen, then everything a member's snapshot can enable.
         outer.process(b"\x1b[?1049h\x1b[?1h\x1b=\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[?25l");
         let before = outer.screen().clone();

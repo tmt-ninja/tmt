@@ -1,4 +1,5 @@
 use super::*;
+use std::num::NonZeroU16;
 use std::{cell::RefCell, collections::VecDeque};
 use tmt_adapters::process::{CommandError, CommandOutput};
 
@@ -384,7 +385,7 @@ impl Decawm {
         stream: &str,
         mut after_line: impl FnMut(&vt100::Parser, usize),
     ) {
-        let cols = parser.screen().size().1;
+        let cols = parser.screen().size().1.get();
         let mut chars = stream.char_indices().peekable();
         while let Some((index, ch)) = chars.next() {
             if ch == '\x1b' {
@@ -527,7 +528,11 @@ fn real_upgrade_blocks_stay_on_their_own_rows_on_a_pty() {
             .replace('·', "··")
             .replace('…', "……");
         for (glyphs, stream) in [("narrow", &text), ("ambiguous-wide", &wide)] {
-            let mut parser = vt100::Parser::new(48, cols, 0);
+            let mut parser = vt100::Parser::new(
+                NonZeroU16::new(48).unwrap(),
+                NonZeroU16::new(cols).unwrap(),
+                0,
+            );
             // Every intermediate screen keeps each block on its own rows, too.
             Decawm::default().process(&mut parser, stream, |parser, index| {
                 if let Err(error) = blocks_in_place(parser.screen(), false) {

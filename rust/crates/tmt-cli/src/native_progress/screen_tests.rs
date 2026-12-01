@@ -1,5 +1,6 @@
 //! The live region replayed through a terminal model: a concurrent upgrade on a
 //! short screen leaves no stale rows and keeps the plan's order (#7066).
+use std::num::NonZeroU16;
 use tmt_cli_style::{
     Terminal,
     progress::{Live, State, Step, StepProgress, Transfer},
@@ -16,7 +17,7 @@ const PLAN: [&str; 5] = [
 
 /// Every line the terminal holds, scrollback first.
 fn lines(parser: &mut vt100::Parser) -> Vec<String> {
-    let rows = usize::from(parser.screen().size().0);
+    let rows = usize::from(parser.screen().size().0.get());
     parser.screen_mut().set_scrollback(usize::MAX);
     let mut offset = parser.screen().scrollback();
     let mut lines = Vec::new();
@@ -46,7 +47,11 @@ fn step(live: &mut Live, block: usize, step: Step, state: State, received: u64) 
 /// The CLI finishes alone, then four extensions download together, started out
 /// of plan order, and finish in another order. Each frame goes to the model.
 fn upgrade(rows: u16) -> (vt100::Parser, Vec<Vec<String>>) {
-    let mut parser = vt100::Parser::new(rows, COLUMNS, 1_000);
+    let mut parser = vt100::Parser::new(
+        NonZeroU16::new(rows).unwrap(),
+        NonZeroU16::new(COLUMNS).unwrap(),
+        1_000,
+    );
     let mut live = Live::new(true);
     live.height(Some(rows));
     let terminal = Terminal {

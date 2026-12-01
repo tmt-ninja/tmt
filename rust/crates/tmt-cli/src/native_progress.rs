@@ -1160,7 +1160,12 @@ mod presentation_tests {
     }
 
     fn screen_rows(bytes: &[u8]) -> Vec<String> {
-        let mut parser = vt100::Parser::new(PTY_ROWS, PTY_COLS, 0);
+        use std::num::NonZeroU16;
+        let mut parser = vt100::Parser::new(
+            NonZeroU16::new(PTY_ROWS).unwrap(),
+            NonZeroU16::new(PTY_COLS).unwrap(),
+            0,
+        );
         parser.process(bytes);
         assert!(!parser.screen().hide_cursor(), "the caret is shown again");
         parser
