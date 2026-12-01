@@ -1554,6 +1554,68 @@ for (const width of [1440, 390]) {
   });
 }
 
+for (const width of [1440, 390]) {
+  test(`three bullet levels, aligned to-dos and numbering restart at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const host = await mountFixture(page, 'lists');
+    await expect(host.locator('.tmt-block-list-marker')).toHaveText([
+      '•',
+      '◦',
+      '▪',
+      '1.',
+      'a.',
+      'i.',
+      'b.',
+      '2.',
+      'a.',
+    ]);
+
+    const checkboxStart = async (name: string) =>
+      (await host.getByRole('checkbox', { name, exact: true }).boundingBox())!.x;
+    const root = await checkboxStart('Prepare the release');
+    const one = await checkboxStart('Verify the example');
+    const two = await checkboxStart('Check the phone layout');
+    const step = width === 390 ? 16 : 24;
+    expect(one - root).toBeCloseTo(step);
+    expect(two - one).toBeCloseTo(step);
+    const captures = process.env.COLAB_LIST_CAPTURE_DIR;
+    if (captures) await page.screenshot({ path: `${captures}/lists-and-todos-${width}.png` });
+
+    const row = host.locator('[data-block-id="compare"]');
+    const column = host.locator('.tmt-block-doc-body');
+    await row.click();
+    await page.keyboard.press('Escape');
+    await expect(row).toBeFocused();
+    const ring = await row.evaluate((block) => {
+      const rect = block.getBoundingClientRect();
+      const parent = block.closest('.tmt-block-doc-body')!;
+      const measure = parent.getBoundingClientRect();
+      const style = getComputedStyle(block);
+      const parentStyle = getComputedStyle(parent);
+      const offset = parseFloat(style.outlineOffset);
+      const stroke = parseFloat(style.outlineWidth);
+      const columnLeft = measure.left + parseFloat(parentStyle.paddingLeft);
+      const columnRight = measure.right - parseFloat(parentStyle.paddingRight);
+      return {
+        style: style.outlineStyle,
+        offset,
+        stroke,
+        columnLeft,
+        columnRight,
+        ringLeft: rect.left - offset - stroke,
+        ringRight: rect.right + offset + stroke,
+      };
+    });
+    await expect(column).toBeVisible();
+    expect(ring.style).toBe('solid');
+    expect(ring.stroke).toBeGreaterThan(0);
+    console.log(`list focus ring ${width}px ${JSON.stringify(ring)}`);
+    if (captures) await page.screenshot({ path: `${captures}/list-focus-${width}.png` });
+  });
+}
+
 for (const [marker, style] of [
   ['-', 'bullet'],
   ['*', 'bullet'],

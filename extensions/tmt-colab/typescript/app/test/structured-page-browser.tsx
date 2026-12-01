@@ -236,6 +236,55 @@ const SPEC_PAGE: BlockRecord[] = (() => {
 
 /** Every chart kind with the data of the design mock (Colab 97e24647, #6746): no markup, only
  * props, and a meter written as its percent. */
+const LISTS_PAGE = [
+  { id: 'bullets', type: 'heading', text: 'Bulleted list', props: { level: 2 } },
+  { id: 'scope', type: 'list', text: 'Plan the release', props: { style: 'bullet' } },
+  {
+    id: 'links',
+    type: 'list',
+    text: 'Collect review links',
+    props: { style: 'bullet', indent: 1 },
+  },
+  {
+    id: 'notes',
+    type: 'list',
+    text: 'Attach the release notes',
+    props: { style: 'bullet', indent: 2 },
+  },
+  { id: 'todos', type: 'heading', text: 'Nested to-dos', props: { level: 2 } },
+  { id: 'prepare', type: 'todo', text: 'Prepare the release', props: { checked: true } },
+  { id: 'proof', type: 'todo', text: 'Verify the example', props: { indent: 1 } },
+  {
+    id: 'phone',
+    type: 'todo',
+    text: 'Check the phone layout',
+    props: { checked: true, indent: 2 },
+  },
+  { id: 'numbered', type: 'heading', text: 'Numbered list', props: { level: 2 } },
+  { id: 'draft', type: 'list', text: 'Draft the plan', props: { style: 'number' } },
+  {
+    id: 'review',
+    type: 'list',
+    text: 'Review the requirements',
+    props: { style: 'number', indent: 1 },
+  },
+  {
+    id: 'compare',
+    type: 'list',
+    text: 'Compare the captures',
+    props: { style: 'number', indent: 2 },
+  },
+  { id: 'result', type: 'list', text: 'Record the result', props: { style: 'number', indent: 1 } },
+  { id: 'publish', type: 'list', text: 'Publish the change', props: { style: 'number' } },
+  { id: 'share', type: 'list', text: 'Share the link', props: { style: 'number', indent: 1 } },
+].map((block, index): BlockRecord => ({
+  ...block,
+  type: block.type as BlockRecord['type'],
+  parent: 'root',
+  pos: String.fromCharCode(66 + index),
+  deleted: false,
+}));
+
 const CHARTS_PAGE: BlockRecord[] = (() => {
   let at = 0;
   const chart = (id: string, props: Record<string, unknown>): BlockRecord => ({
@@ -548,6 +597,7 @@ export function mount(
     | 'plan'
     | 'spec'
     | 'layout'
+    | 'lists'
     | 'charts'
     | 'diagrams'
     | 'empty'
@@ -575,13 +625,15 @@ export function mount(
       ? SPEC_PAGE
       : content === 'layout'
         ? LAYOUT_PAGE
-        : content === 'charts'
-          ? CHARTS_PAGE
-          : content === 'diagrams'
-            ? DIAGRAMS_PAGE
-            : content.startsWith('empty')
-              ? []
-              : start;
+        : content === 'lists'
+          ? LISTS_PAGE
+          : content === 'charts'
+            ? CHARTS_PAGE
+            : content === 'diagrams'
+              ? DIAGRAMS_PAGE
+              : content.startsWith('empty')
+                ? []
+                : start;
   if (options.questionKind) {
     const kind = options.questionKind;
     blocks = blocks.map((b) =>
