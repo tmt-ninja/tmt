@@ -250,14 +250,15 @@ func TestResumeFenceSurvivesActivationAndAdmissionRequiresIt(t *testing.T) {
 			Expected: *binding, Owner: intent.Owner, Runtime: child, ProviderSession: "unrelated-session",
 			Transition: core.LaunchTransitionResumed, ObservedAtMs: 2600,
 		}
+		// GO2-23: native stages any starting session under preferences_match
+		// (launch_observations.rs:283-306) and admission learns it
+		// (provider_hook_command.rs:2545-2590); a keyed resume refusing
+		// another session is held by TestClaudeResumeStartupForAnotherSessionMatchesNative.
 		ok, err := repo.ObserveLaunchActivity(observation)
-		requireBindingChange(t, ok, err, false)
-		observation.ProviderSession = savedResumeSession
-		ok, err = repo.ObserveLaunchActivity(observation)
 		requireBindingChange(t, ok, err, true)
 		got, err := repo.AdmitLaunch(ports.LaunchAdmission{Intent: intent, Runtime: child, ObservedAtMs: 2601})
 		if err != nil || got == nil || got.Session.Runtime == nil || *got.Session.Runtime != child ||
-			got.Session.ProviderSessionID == nil || *got.Session.ProviderSessionID != savedResumeSession {
+			got.Session.ProviderSessionID == nil || *got.Session.ProviderSessionID != "unrelated-session" {
 			t.Fatalf("exact resume admission = %+v, %v", got, err)
 		}
 		return nil

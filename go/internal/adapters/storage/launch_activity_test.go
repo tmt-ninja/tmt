@@ -127,8 +127,17 @@ func TestAdmittedLaunchActivityPreservesAnyExistingExactTurn(t *testing.T) {
 
 func TestLateClaudeStartupAdoptsOnlyExactAdmittedSession(t *testing.T) {
 	parallelStorageFixture(t)
-	for _, exactResume := range []bool{false, true} {
-		t.Run(fmt.Sprintf("resume=%t", exactResume), func(t *testing.T) {
+	// GO2-23: a sessionless (launch-owned, unnamed) resume binding adopts the
+	// first starting session it observes, even another one, as native's
+	// unnamed_managed branch does (provider_hook_command.rs:2545-2590,
+	// launch_observations.rs:283-306); a keyed resume refuses another session
+	// (TestClaudeResumeStartupForAnotherSessionMatchesNative holds that).
+	for _, tc := range []struct {
+		exactResume bool
+		observed    string
+	}{{false, ""}, {true, ""}, {true, "unrelated"}} {
+		exactResume := tc.exactResume
+		t.Run(fmt.Sprintf("resume=%t/%s", exactResume, tc.observed), func(t *testing.T) {
 			store := bindingFixture(t)
 			binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
 			intent := ports.LaunchIntent{
@@ -153,6 +162,9 @@ func TestLateClaudeStartupAdoptsOnlyExactAdmittedSession(t *testing.T) {
 				intent.Resume = &core.ResumeExpectation{IdentityID: bindingOwnerID, Driver: core.DriverClaude,
 					ProviderSession: savedResumeSession, Fence: snapshot.Fence}
 				session, transition = savedResumeSession, core.LaunchTransitionResumed
+				if tc.observed != "" {
+					session = tc.observed
+				}
 			}
 			var admitted *core.Binding
 			writeBindingTest(t, store, func(tx ports.StoreTx) error {
@@ -189,9 +201,6 @@ func TestLateClaudeStartupAdoptsOnlyExactAdmittedSession(t *testing.T) {
 				observe(wrong, false)
 			}
 			if exactResume {
-				wrong := observation
-				wrong.ProviderSession = "unrelated"
-				observe(wrong, false)
 				editResumeFixture(t, store, "UPDATE identity_session_preferences SET driver_state=? WHERE identity_id=?",
 					`{"model":"drifted-model"}`, bindingOwnerID)
 				observe(observation, false)
