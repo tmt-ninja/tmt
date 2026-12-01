@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"io"
+	"os"
 	"strconv"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -93,6 +97,87 @@ func digestRefusalFromWorker(stderr []byte) hookDigestRefusal {
 	}
 }
 
+func (r hookDigestRefusal) Error() string { return string(r) }
+
+func reportDigestWorkerFailure(stderr io.Writer, err error) int {
+	var refusal hookDigestRefusal
+	if errors.As(err, &refusal) && digestRefusalFromWorker([]byte(refusal)) != "" {
+		_, _ = io.WriteString(stderr, string(refusal))
+	}
+	return 1
+}
+
+func digestWorkerStageFailure(stage string, err error) hookDigestRefusal {
+	var busy *storage.BusyError
+	if errors.As(err, &busy) {
+		return hookDigestRefusal("worker:" + stage + ":busy")
+	}
+	return hookDigestRefusal("worker:" + stage + ":error")
+}
+
+type digestEmptyReport struct {
+	Empty hookDigestEmpty `json:"digest_empty"`
+}
+
+func claimDigestWorkerChecklist(ctx context.Context, out *os.File, store ports.DigestStore,
+	input digest.ClaimInput,
+) (*digest.ClaimedChecklist, error) {
+	claim, stage, err := digest.ClaimChecklistWithStage(ctx, store, input)
+	if err != nil {
+		// The current storage error merges launch refusal and claim conflicts.
+		// It does not prove any one native launch refusal.
+		var failure *core.RequestFailure
+		if stage == digest.ChecklistClaim && errors.As(err, &failure) && failure.Code == "DIGEST_ATTEMPT_MISMATCH" {
+			return nil, err
+		}
+		return nil, digestWorkerStageFailure(string(stage), err)
+	}
+	if claim == nil {
+		// Native digest.rs::empty_boundary uses advisory reads after the
+		// existing attempt. Failure here holds silently and spends no claim.
+		if empty := digestWorkerEmptyBoundary(ctx, store, input.IdentityID, stage); empty != "" {
+			data, err := json.Marshal(digestEmptyReport{Empty: empty})
+			if err == nil {
+				_, _ = process.WriteHandoff(ctx, out, data)
+			}
+		}
+	}
+	return claim, nil
+}
+
+func digestWorkerEmptyBoundary(ctx context.Context, store ports.DigestStore, id core.IdentityID,
+	stage digest.ChecklistStage,
+) hookDigestEmpty {
+	query := core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{id}, NowMs: hookNowMs()}
+	views, err := store.ReadPolicies(ctx, query)
+	if err != nil || len(views) != 1 || views[0].IdentityID != id || views[0].HeldCount == 0 {
+		return ""
+	}
+	if views[0].ActiveChecklist != nil {
+		return digestActiveClaim
+	}
+	query.NowMs = hookNowMs()
+	stats, err := store.ReadStats(ctx, query)
+	if err != nil || len(stats) != 1 || stats[0].IdentityID != id || stats[0].DueCount == 0 {
+		return ""
+	}
+	if stage == digest.ChecklistClaim {
+		return digestClaimNothing
+	}
+	return digestDueUnclaimable
+}
+
+func writeDigestWorkerHandoff(ctx context.Context, out *os.File, handoff hookDigestHandoff) error {
+	data, err := json.Marshal(handoff)
+	if err != nil {
+		return hookDigestRefusal("worker:serialize")
+	}
+	if _, err := process.WriteHandoff(ctx, out, data); err != nil {
+		return hookDigestRefusal("worker:output")
+	}
+	return nil
+}
+
 func digestWorkerRefusal(result ports.Bounded, runErr error) hookDigestRefusal {
 	switch {
 	case errors.Is(runErr, process.ErrChildNotStarted):
@@ -124,9 +209,7 @@ func decodeDigestWorkerOutput(stdout []byte, launch *core.HookCaptureLaunch) hoo
 	if len(stdout) == 0 {
 		return hookDigestWorkerResult{}
 	}
-	var report struct {
-		Empty hookDigestEmpty `json:"digest_empty"`
-	}
+	var report digestEmptyReport
 	strict := json.RejectUnknownMembers(true)
 	if json.Unmarshal(stdout, &report, strict) == nil {
 		switch report.Empty {

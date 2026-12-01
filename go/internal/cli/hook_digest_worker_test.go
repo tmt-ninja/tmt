@@ -1,15 +1,20 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -124,5 +129,133 @@ func TestDigestWorkerClassifiesPrivateReportsWithoutReplay(t *testing.T) {
 				t.Fatalf("worker report = %+v, calls = %d; want %+v and one call", got, calls, tc.want)
 			}
 		})
+	}
+}
+
+type digestWorkerBoundaryStore struct {
+	ports.DigestStore
+	items           []core.DigestItem
+	policy          core.DigestPolicyView
+	stats           core.DigestStats
+	statisticsError error
+	claimError      error
+	claims          int
+	statsReads      int
+}
+
+func (s *digestWorkerBoundaryStore) ClaimableItems(context.Context, core.DigestClaimableQuery) (core.DigestChecklistPage, error) {
+	return core.DigestChecklistPage{Items: s.items}, nil
+}
+
+func (s *digestWorkerBoundaryStore) Claim(_ context.Context, q core.DigestClaim) (*core.DigestChecklist, error) {
+	s.claims++
+	if q.ThroughLimit == nil || *q.ThroughLimit != 7 {
+		return nil, errors.New("unexpected measured frontier")
+	}
+	return nil, s.claimError
+}
+
+func (s *digestWorkerBoundaryStore) ReadPolicies(context.Context, core.DigestIdentityQuery) ([]core.DigestPolicyView, error) {
+	return []core.DigestPolicyView{s.policy}, nil
+}
+
+func (s *digestWorkerBoundaryStore) ReadStats(context.Context, core.DigestIdentityQuery) ([]core.DigestStats, error) {
+	s.statsReads++
+	return []core.DigestStats{s.stats}, s.statisticsError
+}
+
+// Mirrors native digest.rs::empty_boundary and digest_hook_command.rs::report_empty.
+func TestDigestWorkerReportsProvedEmptyBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		fitted, held, active, due bool
+		statsErr                  error
+		empty                     hookDigestEmpty
+		wantReads                 int
+	}{
+		{name: "nothing held"},
+		{name: "not due", held: true, wantReads: 1},
+		{name: "active before due", held: true, active: true, empty: digestActiveClaim},
+		{name: "unfitted due", held: true, due: true, empty: digestDueUnclaimable, wantReads: 1},
+		{name: "fitted claim found nothing", fitted: true, held: true, due: true, empty: digestClaimNothing, wantReads: 1},
+		{name: "read failure", held: true, due: true, statsErr: errors.New("private backend detail"), wantReads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), hookBudget)
+			defer cancel()
+			const id core.IdentityID = "11111111-1111-4111-8111-111111111111"
+			store := &digestWorkerBoundaryStore{
+				policy:          core.DigestPolicyView{IdentityID: id},
+				stats:           core.DigestStats{IdentityID: id},
+				statisticsError: tc.statsErr,
+			}
+			wantClaims := 0
+			if tc.fitted {
+				store.items = []core.DigestItem{{DigestItemEvidence: core.DigestItemEvidence{Sequence: 7}}}
+				wantClaims = 1
+			}
+			if tc.held {
+				store.policy.HeldCount = 1
+			}
+			if tc.active {
+				store.policy.ActiveChecklist = &core.DigestChecklist{}
+			}
+			if tc.due {
+				store.stats.DueCount = 1
+			}
+			path := filepath.Join(t.TempDir(), "worker-stdout")
+			out, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			claim, err := claimDigestWorkerChecklist(ctx, out, store, digest.ClaimInput{IdentityID: id, RequireFirstFit: true})
+			if err != nil || claim != nil || store.claims != wantClaims || store.statsReads != tc.wantReads {
+				t.Fatalf("claim = %v, error = %v, claims = %d, stats reads = %d", claim, err, store.claims, store.statsReads)
+			}
+			got, err := os.ReadFile(path)
+			want := ""
+			if tc.empty != "" {
+				want = `{"digest_empty":"` + string(tc.empty) + `"}`
+			}
+			if err != nil || string(got) != want || decodeDigestWorkerOutput(got, nil) != (hookDigestWorkerResult{empty: tc.empty}) {
+				t.Fatalf("worker stdout = %q, error = %v, want %q", got, err, want)
+			}
+		})
+	}
+}
+
+func TestDigestWorkerDoesNotNameAmbiguousClaimRefusal(t *testing.T) {
+	failure := &core.RequestFailure{Code: "DIGEST_ATTEMPT_MISMATCH", Status: 5}
+	store := &digestWorkerBoundaryStore{
+		items:      []core.DigestItem{{DigestItemEvidence: core.DigestItemEvidence{Sequence: 7}}},
+		claimError: failure,
+	}
+	claim, err := claimDigestWorkerChecklist(t.Context(), nil, store, digest.ClaimInput{RequireFirstFit: true})
+	var stderr bytes.Buffer
+	if claim != nil || err != failure || reportDigestWorkerFailure(&stderr, err) != 1 ||
+		stderr.Len() != 0 || store.claims != 1 || store.statsReads != 0 {
+		t.Fatalf("conflict output = %q, claim = %v, error = %v, claims = %d, stats reads = %d",
+			stderr.String(), claim, err, store.claims, store.statsReads)
+	}
+}
+
+func TestDigestWorkerEmitsOnlyFixedRefusalTokens(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{err: digestWorkerStageFailure("ingest", errors.New("private backend detail")), want: "worker:ingest:error"},
+		{err: digestWorkerStageFailure("open", &storage.BusyError{}), want: "worker:open:busy"},
+		{err: hookDigestRefusal("capture_failed"), want: "capture_failed"},
+		{err: writeDigestWorkerHandoff(t.Context(), nil, hookDigestHandoff{}), want: "worker:output"},
+		{err: errors.New("worker:claim:error")},
+		{err: hookDigestRefusal("worker:claim:error\n")},
+		{err: digestWorkerTimeout},
+	} {
+		var stderr bytes.Buffer
+		if status := reportDigestWorkerFailure(&stderr, tc.err); status != 1 || stderr.String() != tc.want {
+			t.Fatalf("worker failure %q: status = %d, stderr = %q, want %q", tc.err, status, stderr.String(), tc.want)
+		}
 	}
 }

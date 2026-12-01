@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"io"
 	"os"
@@ -38,7 +37,7 @@ func (app application) openDigestStore(ctx context.Context, root home.Root) (hoo
 
 // runDigestHook is the hidden provider callback. Only a supervised worker
 // reads and claims the checklist. Only its parent can publish to the provider.
-func (app application) runDigestHook(ctx context.Context, root home.Root, inv invocation, stdout io.Writer) int {
+func (app application) runDigestHook(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	if len(inv.operands) != 1 {
 		return 0
 	}
@@ -74,7 +73,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 		return 0
 	}
 	if inv.operands[0] == "codex" {
-		return app.runCodexDigest(ctx, root, out, body, launch, inv.has("worker"))
+		return app.runCodexDigest(ctx, root, out, stderr, body, launch, inv.has("worker"))
 	}
 	stop, ok := claude.DecodeStop(body)
 	if !ok || !stop.CanOfferDigest {
@@ -82,7 +81,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	}
 	if inv.has("worker") {
 		if err := app.prepareClaudeDigestHandoff(ctx, root, out, stop, launch); err != nil {
-			return 1
+			return reportDigestWorkerFailure(stderr, err)
 		}
 		return 0
 	}
@@ -133,8 +132,11 @@ func (app application) prepareClaudeDigestHandoff(ctx context.Context, root home
 	client.Process = runner
 	app.caller.probe = client.ProbeBinding
 	store, closeStore, err := app.openDigestStore(ctx, root)
-	if err != nil || store == nil {
-		return err
+	if err != nil {
+		return digestWorkerStageFailure("open", err)
+	}
+	if store == nil {
+		return nil
 	}
 	defer closeStore()
 	capture, main, err := app.proveClaudeStop(ctx, store, stop, launch, runner)
@@ -143,14 +145,17 @@ func (app application) prepareClaudeDigestHandoff(ctx context.Context, root home
 	}
 	if claude.HasSetupStopObserver() {
 		committed, err := app.recordClaudeStop(ctx, root, store, capture, stop, main)
-		if err != nil || !committed {
-			return err
+		if err != nil {
+			return hookDigestRefusal("capture_failed")
+		}
+		if !committed {
+			return nil
 		}
 	}
 	if err := app.drainHookCapturesForDigest(ctx, root, store, capture.Identity.ID); err != nil {
-		return err
+		return digestWorkerStageFailure("ingest", err)
 	}
-	claim, err := digest.ClaimChecklist(ctx, store, digest.ClaimInput{
+	claim, err := claimDigestWorkerChecklist(ctx, out, store, digest.ClaimInput{
 		IdentityID: capture.Identity.ID, Opportunity: core.DigestOpportunityTurnBoundary,
 		Launch:          &core.DigestLaunchFence{Expected: capture.Binding, ProviderSession: stop.Session, Driver: core.DriverClaude},
 		RequireFirstFit: true, NowMs: hookNowMs(),
@@ -163,12 +168,7 @@ func (app application) prepareClaudeDigestHandoff(ctx context.Context, root home
 			OwnerPID: capture.Owner.PID, OwnerStart: capture.Owner.StartIdentity, StartupInput: capture.StartupInput},
 		ChecklistID: claim.Batch.ID, AttemptToken: claim.Batch.AttemptToken, Digest: claim.Text,
 	}
-	bytes, err := json.Marshal(handoff)
-	if err != nil {
-		return err
-	}
-	_, err = process.WriteHandoff(ctx, out, bytes)
-	return err
+	return writeDigestWorkerHandoff(ctx, out, handoff)
 }
 
 // observeClaudeStop completes an ordinary or continuation Stop without

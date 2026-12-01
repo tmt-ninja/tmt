@@ -346,7 +346,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "__flush":
 		return app.runHookFlush(ctx, root, invocation, stdout, stderr)
 	case "__digest-hook":
-		return app.runDigestHook(ctx, root, invocation, stdout)
+		return app.runDigestHook(ctx, root, invocation, stdout, stderr)
 	}
 	// NOT PORTED (CLI-24,
 	// CLI-30, CLI-31, CLI-32, CLI-33, CLI-34, CLI-35, CLI-36, CLI-37, CLI-38,

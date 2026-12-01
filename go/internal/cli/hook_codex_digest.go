@@ -2,8 +2,8 @@ package cli
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
+	"io"
 	"os"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
@@ -15,7 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-func (app application) runCodexDigest(ctx context.Context, root home.Root, out *os.File, body []byte,
+func (app application) runCodexDigest(ctx context.Context, root home.Root, out *os.File, stderr io.Writer, body []byte,
 	scope *core.HookCaptureLaunch, worker bool,
 ) int {
 	session := codex.DigestHookSession(body)
@@ -28,7 +28,7 @@ func (app application) runCodexDigest(ctx context.Context, root home.Root, out *
 	}
 	if worker {
 		if err := app.prepareCodexDigestHandoff(ctx, root, out, event, scope); err != nil {
-			return 1
+			return reportDigestWorkerFailure(stderr, err)
 		}
 		return 0
 	}
@@ -86,22 +86,29 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 	client.Process = runner
 	app.caller.probe = client.ProbeBinding
 	store, closeStore, err := app.openDigestStore(ctx, root)
-	if err != nil || store == nil {
-		return err
+	if err != nil {
+		return digestWorkerStageFailure("open", err)
+	}
+	if store == nil {
+		return nil
 	}
 	defer closeStore()
 	app.store = store
 	return app.withCodexDigestLaunch(ctx, root, event.Session, scope, runner,
 		func(launch core.HookCaptureLaunch, evidence codexHookEvidence) error {
 			if codex.HasSetupStopObserver() {
-				if accepted, err := app.commitCodexActivity(ctx, root, store, evidence, event, false); err != nil || !accepted {
-					return err
+				accepted, err := app.commitCodexActivity(ctx, root, store, evidence, event, false)
+				if err != nil {
+					return hookDigestRefusal("capture_failed")
+				}
+				if !accepted {
+					return nil
 				}
 			}
 			if err := app.drainHookCapturesForDigest(ctx, root, store, launch.IdentityID); err != nil {
-				return err
+				return digestWorkerStageFailure("ingest", err)
 			}
-			claim, err := digest.ClaimChecklist(ctx, store, digest.ClaimInput{
+			claim, err := claimDigestWorkerChecklist(ctx, out, store, digest.ClaimInput{
 				IdentityID: launch.IdentityID, Opportunity: core.DigestOpportunityTurnBoundary,
 				Launch: &core.DigestLaunchFence{
 					Expected: evidence.expected, ProviderSession: event.Session, Driver: core.DriverCodex,
@@ -111,15 +118,10 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 			if err != nil || claim == nil {
 				return err
 			}
-			payload, err := json.Marshal(hookDigestHandoff{
+			return writeDigestWorkerHandoff(ctx, out, hookDigestHandoff{
 				Launch: launch, Runtime: &evidence.main, Session: event.Session,
 				ChecklistID: claim.Batch.ID, AttemptToken: claim.Batch.AttemptToken, Digest: claim.Text,
 			})
-			if err != nil {
-				return err
-			}
-			_, err = process.WriteHandoff(ctx, out, payload)
-			return err
 		})
 }
 

@@ -2435,9 +2435,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   receipt, other observation and acknowledgement. Unsupported follow-ups
   still stay queued and unacknowledged per GO1-42.
 - [ ] `CLI-49d`. Digest outcome evidence and exact launch-learning
-  persistence. Port native worker refusal and empty-report production,
-  then `digest_hook_command.rs::record_outcome` for verified launch
-  coordinates, using the existing no-replay and advisory Stop boundaries.
+  persistence. Claude and Codex workers emit fixed tokens for observed
+  capture, open, ingest, fitting, claim, render and handoff failures, and
+  native `digest.rs::empty_boundary` evidence after the existing claim path.
+  `TestDigestWorkerReportsProvedEmptyBoundary` pins exact stdout and claim
+  counts. Next recover typed launch and SQLite contention evidence at
+  their source, cover native's close refusal, and port
+  `digest_hook_command.rs::record_outcome` for verified launch coordinates.
 - [ ] `CLI-49e`. Legacy `__focus-hook` restart notice. Preserve the original
   alias through dispatch and claim native's one bounded notice for the
   proved session, including optional merge with a successful Digest.

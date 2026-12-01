@@ -39,6 +39,21 @@ type ClaimedChecklist struct {
 // ClaimChecklist measures the eligible prefix before asking storage to seal it.
 // A new claim is the only result that grants transport permission.
 func ClaimChecklist(ctx context.Context, store ports.DigestStore, input ClaimInput) (*ClaimedChecklist, error) {
+	claim, _, err := ClaimChecklistWithStage(ctx, store, input)
+	return claim, err
+}
+
+type ChecklistStage string
+
+const (
+	ChecklistFitting ChecklistStage = "fitting"
+	ChecklistClaim   ChecklistStage = "claim"
+	ChecklistRender  ChecklistStage = "render"
+)
+
+// ClaimChecklistWithStage identifies the operation that produced the result.
+// An empty result at ChecklistClaim means a claim was attempted.
+func ClaimChecklistWithStage(ctx context.Context, store ports.DigestStore, input ClaimInput) (*ClaimedChecklist, ChecklistStage, error) {
 	request := core.DigestClaim{
 		IdentityID: input.IdentityID, Opportunity: input.Opportunity, Launch: input.Launch, NowMs: input.NowMs,
 		ChecklistID: core.DigestChecklistID(wakeUUID()), AttemptToken: core.DigestAttemptToken(wakeUUID()),
@@ -47,14 +62,14 @@ func ClaimChecklist(ctx context.Context, store ports.DigestStore, input ClaimInp
 		request.Kind = core.DigestProjectionIncomingSummary
 		batch, err := store.Claim(ctx, request)
 		if batch != nil || err != nil {
-			return renderClaim(ctx, store, batch, err, input.NowMs, input.RequireFirstFit)
+			return finishChecklistClaim(ctx, store, batch, err, input)
 		}
 	}
 	page, err := store.ClaimableItems(ctx, core.DigestClaimableQuery{
 		IdentityID: input.IdentityID, Opportunity: input.Opportunity, Limit: checklistItems, NowMs: input.NowMs,
 	})
 	if err != nil || len(page.Items) == 0 {
-		return nil, err
+		return nil, ChecklistFitting, err
 	}
 	var through uint64
 	size := len(checklistHeader)
@@ -70,21 +85,26 @@ func ClaimChecklist(ctx context.Context, store ports.DigestStore, input ClaimInp
 		through = item.Sequence
 	}
 	if through == 0 {
-		return nil, nil
+		return nil, ChecklistFitting, nil
 	}
 	request.Kind, request.ThroughLimit = core.DigestProjectionFull, &through
 	batch, err := store.Claim(ctx, request)
-	return renderClaim(ctx, store, batch, err, input.NowMs, input.RequireFirstFit)
+	return finishChecklistClaim(ctx, store, batch, err, input)
 }
 
-func renderClaim(ctx context.Context, store ports.DigestStore, batch *core.DigestChecklist, err error, now uint64, requireFirstFit bool) (*ClaimedChecklist, error) {
+func finishChecklistClaim(ctx context.Context, store ports.DigestStore, batch *core.DigestChecklist, err error, input ClaimInput) (*ClaimedChecklist, ChecklistStage, error) {
 	if err != nil || batch == nil {
-		return nil, err
+		return nil, ChecklistClaim, err
 	}
+	claim, err := renderClaim(ctx, store, *batch, input.NowMs, input.RequireFirstFit)
+	return claim, ChecklistRender, err
+}
+
+func renderClaim(ctx context.Context, store ports.DigestStore, batch core.DigestChecklist, now uint64, requireFirstFit bool) (*ClaimedChecklist, error) {
 	page, err := store.ReadChecklist(ctx, core.DigestChecklistQuery{IdentityID: batch.IdentityID, ChecklistID: &batch.ID, Limit: checklistItems, NowMs: now})
 	if err == nil {
 		if batch.Projection == core.DigestProjectionIncomingSummary && batch.Summary != nil {
-			return &ClaimedChecklist{Batch: *batch, Page: page, Text: summaryText(*batch.Summary)}, nil
+			return &ClaimedChecklist{Batch: batch, Page: page, Text: summaryText(*batch.Summary)}, nil
 		}
 		if batch.Projection == core.DigestProjectionFull && len(page.Items) > 0 && page.Total == uint64(len(page.Items)) {
 			var text strings.Builder
@@ -96,12 +116,12 @@ func renderClaim(ctx context.Context, store ports.DigestStore, batch *core.Diges
 				text.WriteString(checklistBlock(item))
 			}
 			if text.Len() <= checklistLimit || len(page.Items) == 1 && !requireFirstFit {
-				return &ClaimedChecklist{Batch: *batch, Page: page, Text: text.String()}, nil
+				return &ClaimedChecklist{Batch: batch, Page: page, Text: text.String()}, nil
 			}
 		}
 		err = errors.New("could not render an exact bounded Digest checklist")
 	}
-	return nil, errors.Join(err, SettleClaim(ctx, store, *batch, ports.DeliveryNotStarted, false, now))
+	return nil, errors.Join(err, SettleClaim(ctx, store, batch, ports.DeliveryNotStarted, false, now))
 }
 
 // DeliverChecklist spends a fresh checklist claim once and settles from the
