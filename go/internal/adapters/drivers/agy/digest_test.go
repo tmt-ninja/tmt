@@ -214,3 +214,46 @@ func TestAgyStartupMatchesNativeShapeAndModel(t *testing.T) {
 		t.Fatal("oversized startup accepted")
 	}
 }
+
+func TestAgyPreInvocationMatchesNativePromptShape(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields  string
+		invocation    uint64
+		model, prompt string
+	}{
+		{"named first", `"hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":"hello world","modelName":"auto"`, 1, "", "hello world"},
+		{"unnamed first", `"invocationNum":1,"modelName":"Gemini 2.5 Pro (High)"`, 1, "gemini-2.5-pro-high", ""},
+		{"empty prompt", `"invocationNum":1,"lastUserInput":""`, 1, "", ""},
+		{"whitespace retained", `"invocationNum":1,"lastUserInput":" "`, 1, "", " "},
+		{"later tool completion", `"invocationNum":2,"lastUserInput":"ignored","modelName":"gemini-2.5-pro"`, 2, "gemini-2.5-pro", ""},
+		{"null optional fields", `"invocationNum":1,"fullyIdle":null,"terminationReason":null,"lastUserInput":null`, 1, "", ""},
+		{"zero", `"invocationNum":0`, 0, "", ""},
+		{"session start", `"hookEventName":"SessionStart","invocationNum":1`, 0, "", ""},
+		{"subagent", `"invocationNum":1,"parentConversationId":"parent"`, 0, "", ""},
+		{"battle", `"invocationNum":1,"isBattleMode":true`, 0, "", ""},
+		{"tool present", `"invocationNum":1,"toolCall":null`, 0, "", ""},
+		{"model output present", `"invocationNum":1,"modelOutput":null`, 0, "", ""},
+		{"thinking present", `"invocationNum":1,"modelThinking":null`, 0, "", ""},
+		{"execution present", `"invocationNum":1,"executionNum":null`, 0, "", ""},
+		{"termination", `"invocationNum":1,"terminationReason":"done"`, 0, "", ""},
+		{"idle present", `"invocationNum":1,"fullyIdle":false`, 0, "", ""},
+		{"malformed prompt", `"invocationNum":1,"lastUserInput":42`, 0, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := DecodePreInvocation([]byte(`{"conversationId":"agy-session",` + tc.fields + `}`))
+			var want PreInvocation
+			if tc.invocation > 0 {
+				want.Session, want.Invocation = "agy-session", tc.invocation
+			}
+			if tc.model != "" {
+				want.Model = &tc.model
+			}
+			if tc.prompt != "" {
+				want.Prompt = &tc.prompt
+			}
+			if ok != (tc.invocation > 0) || !reflect.DeepEqual(got, want) {
+				t.Fatalf("PreInvocation = %+v, %t, want %+v", got, ok, want)
+			}
+		})
+	}
+}

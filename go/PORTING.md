@@ -1775,7 +1775,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   bytes on the same private pane, normalizing only the observed timestamp.
   Forged ancestry and stale binding/current/retained fences grant no write.
   Managed and replacement startup, unbound remembered rebinding and hint,
-  PreInvocation, ordinary Stop, tools/forms and PTY remain open.
+  ordinary Stop, tools/forms and PTY remain open. The pure PreInvocation
+  decoder pins first versus later invocation and first-only prompt text
+  in `TestAgyPreInvocationMatchesNativePromptShape`. The verified prompt
+  callback integration is next.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.

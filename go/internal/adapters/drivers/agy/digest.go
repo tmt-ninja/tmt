@@ -19,6 +19,7 @@ const finalTextLimit = 16 * 1024
 type mainHookPayload struct {
 	conversationID                   string
 	parent, termination, event       *string
+	userInput                        *string
 	transcript, legacyTranscript     *string
 	invocation                       *uint64
 	idle                             *bool
@@ -33,7 +34,6 @@ type digestFieldPresent bool
 // fields. Unknown object fields are ignored, but each known field occurs at
 // most once. Presence-only values are recorded even when explicitly null.
 func parseMainHookPayload(input []byte, event *mainHookPayload) bool {
-	var userInput *string
 	fields := [...]struct {
 		name   string
 		target any
@@ -42,7 +42,7 @@ func parseMainHookPayload(input []byte, event *mainHookPayload) bool {
 		{"modelName", &event.modelName},
 		{"transcriptPath", &event.transcript},
 		{"transcript_path", &event.legacyTranscript},
-		{"lastUserInput", &userInput},
+		{"lastUserInput", &event.userInput},
 		{"parentConversationId", &event.parent},
 		{"isBattleMode", &event.battle},
 		{"invocationNum", &event.invocation},
@@ -217,23 +217,55 @@ type Startup struct {
 // execution, tool, output and thinking fields exclude either startup shape.
 func DecodeStartup(input []byte) (Startup, bool) {
 	event := decodeMainPayload(input)
-	if event == nil || event.tool || event.model || event.thinking || event.execution ||
-		event.termination != nil || event.idle != nil {
+	if event == nil || !event.isStartupShape() {
 		return Startup{}, false
 	}
 	var transition StartupTransition
 	switch {
 	case event.invocation == nil && (event.event == nil || *event.event == "SessionStart"):
 		transition = StartupStarted
-	case event.invocation != nil && *event.invocation == 1 && (event.event == nil || *event.event == "PreInvocation"):
+	case event.isPreInvocation() && *event.invocation == 1:
 		transition = StartupResumed
 	default:
 		return Startup{}, false
 	}
-	return Startup{Session: event.conversationID, Model: startupModel(event.modelName), Transition: transition}, true
+	return Startup{Session: event.conversationID, Model: concreteModel(event.modelName), Transition: transition}, true
 }
 
-func startupModel(value jsontext.Value) *string {
+// PreInvocation identifies a first turn start or a later tool completion.
+type PreInvocation struct {
+	Session    string
+	Invocation uint64
+	Model      *string
+	Prompt     *string
+}
+
+// DecodePreInvocation follows native decode_prompt and decode_prompt_text.
+// Only the first invocation carries a nonempty prompt.
+func DecodePreInvocation(input []byte) (PreInvocation, bool) {
+	event := decodeMainPayload(input)
+	if event == nil || !event.isPreInvocation() {
+		return PreInvocation{}, false
+	}
+	invocation := PreInvocation{Session: event.conversationID, Invocation: *event.invocation, Model: concreteModel(event.modelName)}
+	if invocation.Invocation == 1 && event.userInput != nil && *event.userInput != "" {
+		invocation.Prompt = event.userInput
+	}
+	return invocation, true
+}
+
+func (p *mainHookPayload) isPreInvocation() bool {
+	return p.isStartupShape() && (p.event == nil || *p.event == "PreInvocation") && p.invocation != nil && *p.invocation >= 1
+}
+
+func (p *mainHookPayload) isStartupShape() bool {
+	if p.tool || p.model || p.thinking || p.execution {
+		return false
+	}
+	return p.termination == nil && p.idle == nil
+}
+
+func concreteModel(value jsontext.Value) *string {
 	if value.Kind() != '"' {
 		return nil
 	}
@@ -245,7 +277,7 @@ func startupModel(value jsontext.Value) *string {
 	if raw == "" || strings.EqualFold(raw, "auto") {
 		return nil
 	}
-	if validStartupModel(raw) {
+	if validConcreteModel(raw) {
 		return &raw
 	}
 	family, _, hasSpace := strings.Cut(raw, " ")
@@ -255,13 +287,13 @@ func startupModel(value jsontext.Value) *string {
 	}
 	words := strings.FieldsFunc(raw, func(c rune) bool { return c == ' ' || c == '(' || c == ')' })
 	slug := strings.ToLower(strings.Join(words, "-"))
-	if validStartupModel(slug) {
+	if validConcreteModel(slug) {
 		return &slug
 	}
 	return nil
 }
 
-func validStartupModel(model string) bool {
+func validConcreteModel(model string) bool {
 	return len(model) > 0 && len(model) <= 128 && model[0] != '-' &&
 		!strings.ContainsFunc(model, func(c rune) bool {
 			return !asciiAlphanumeric(c) && !strings.ContainsRune("-._:/[]@", c)
