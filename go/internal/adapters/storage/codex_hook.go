@@ -64,13 +64,6 @@ func (r bindingRows) ObserveCodexHook(event ports.CodexHookObservation) (bool, e
 		if err != nil || !ok {
 			return false, err
 		}
-	} else if launch.status == "admitted" && session.LastTransition != nil && *session.LastTransition == "resumed" {
-		// A reselection writes the native digest. Until the startup confirms
-		// the pending resume, its hook can only observe that exact session.
-		pending, err := r.hasPendingResumeAt(binding.IdentityID, *launch)
-		if err != nil || pending && (turnStart || session.ProviderSessionID == nil || *session.ProviderSessionID != event.Session) {
-			return false, err
-		}
 	}
 	if launch.status != "admitted" {
 		return r.observePendingCodexHook(event, *launch)
