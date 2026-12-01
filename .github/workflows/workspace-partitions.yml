@@ -73,8 +73,7 @@ jobs:
           K: ${{ inputs.partitions }}
         run: |
           mkdir -p "$RUNNER_TEMP/workspace-proof"
-          node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" remote-list cargo test --locked -p tmt-remote -- --list
-          grep -q ': test$' "$RUNNER_TEMP/workspace-proof/remote-list.log"
+          node ../typescript/scripts/workspace-nextest.mjs phase "$RUNNER_TEMP/workspace-proof" remote-check cargo check --locked -p tmt-remote --tests
           node ../typescript/scripts/private-world.mjs -- node ../typescript/scripts/workspace-nextest.mjs inventory "$RUNNER_TEMP/workspace-proof" "$K"
       - name: Archive the verified compilation inventory
         id: archive

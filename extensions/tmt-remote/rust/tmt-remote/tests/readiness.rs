@@ -976,8 +976,14 @@ fn settings_device(h: &Harness) -> (String, ed25519_dalek::SigningKey, String) {
 }
 #[test]
 fn every_fixture_prerequisite_matches_control_and_signed_settings_on_real_sockets() {
+    let template = door::core_fixture::Core::new();
+    let executable = template.root.join("tmt");
     for (label, evidence) in scenarios() {
-        let h = Harness::with_evidence(Timing::CONTRACT, FixtureEvidence::shared(evidence));
+        let h = Harness::with_evidence_and_core(
+            Timing::CONTRACT,
+            FixtureEvidence::shared(evidence),
+            door::core_fixture::Core::with_executable(Some(&executable)),
+        );
         let (client, key, session) = settings_device(&h);
         let view = settings_http(
             &h,

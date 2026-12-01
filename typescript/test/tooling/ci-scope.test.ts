@@ -2098,15 +2098,10 @@ describe('remote Rust retains full CI coverage', () => {
   });
 
   it.each([
-    {
-      discovery: 'door_lifecycle: test\n1 test, 0 benchmarks',
-      listStatus: 0,
-      testStatus: 0,
-      status: 0,
-    },
-    { discovery: '0 tests, 0 benchmarks', listStatus: 0, testStatus: 0, status: 1 },
-    { discovery: 'door_lifecycle: test', listStatus: 7, testStatus: 0, status: 7 },
-    { discovery: 'door_lifecycle: test', listStatus: 0, testStatus: 8, status: 8 },
+    { remote: true, checkStatus: 0, testStatus: 0, status: 0 },
+    { remote: false, checkStatus: 0, testStatus: 0, status: 1 },
+    { remote: true, checkStatus: 7, testStatus: 0, status: 7 },
+    { remote: true, checkStatus: 0, testStatus: 8, status: 8 },
   ])('executes producer discovery/compilation with status $status', (fixture) => {
     const workflow = readFileSync(
       new URL('../../../.github/workflows/workspace-partitions.yml', import.meta.url),
@@ -2130,9 +2125,15 @@ describe('remote Rust retains full CI coverage', () => {
         '#!/bin/sh\ncase "$*" in *--ignored*) echo "ignored: test";; *) printf "a: test\\nb: test\\nignored: test\\n";; esac\n',
         0o755
       );
+      const packageName = fixture.remote ? 'tmt-remote' : 'unrelated';
+      const packageRoot = path.join(root, 'extensions', packageName, 'rust', packageName);
+      const packageId = `path+file://${packageRoot}#0.1.0`;
       const build = JSON.stringify({
         reason: 'compiler-artifact',
         profile: { test: true },
+        package_id: packageId,
+        manifest_path: path.join(packageRoot, 'Cargo.toml'),
+        target: { name: 'fixture', kind: ['test'] },
         executable,
       });
       const example = path.join(root, 'rust/target/debug/examples/fixture-example');
@@ -2148,6 +2149,10 @@ describe('remote Rust retains full CI coverage', () => {
         'rust-suites': {
           fixture: {
             'binary-id': 'fixture',
+            'package-name': packageName,
+            'package-id': packageId,
+            'binary-name': 'fixture',
+            kind: 'test',
             'binary-path': executable,
             testcases: { a: { ignored: false }, b: { ignored: false }, ignored: { ignored: true } },
           },
@@ -2174,7 +2179,7 @@ console.log(JSON.stringify(inventory));
         `#!/bin/sh
 printf '%s\\n' "$*" >> "$CALLS"
 case "$*" in
-  'test --locked -p tmt-remote -- --list') printf '%s\\n' "$DISCOVERY"; exit "$LIST_STATUS" ;;
+  'check --locked -p tmt-remote --tests') exit "$CHECK_STATUS" ;;
   'test --locked --workspace --no-run --message-format=json') printf '%s\\n' "$BUILD"; exit "$TEST_STATUS" ;;
   'build --locked --workspace --examples --message-format=json') printf '%s\\n' "$EXAMPLES" ;;
 esac
@@ -2194,19 +2199,19 @@ esac
             EXAMPLES: examples,
             RUNNER_TEMP: path.join(root, 'temp'),
             K: '2',
-            DISCOVERY: fixture.discovery,
-            LIST_STATUS: String(fixture.listStatus),
+            CHECK_STATUS: String(fixture.checkStatus),
             TEST_STATUS: String(fixture.testStatus),
           },
           expectedStatus: fixture.status === 0 ? 0 : 1,
         }
       );
       const calls = readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n');
-      const expected = ['test --locked -p tmt-remote -- --list'];
-      if (fixture.status === 0 || fixture.testStatus !== 0)
+      const expected = ['check --locked -p tmt-remote --tests'];
+      if (fixture.checkStatus === 0)
         expected.push('test --locked --workspace --no-run --message-format=json');
-      if (fixture.status === 0) {
+      if (fixture.checkStatus === 0 && fixture.testStatus === 0)
         expected.push('build --locked --workspace --examples --message-format=json');
+      if (fixture.status === 0) {
         expect(
           JSON.parse(
             readFileSync(path.join(root, 'temp/workspace-proof/runtime-files.json'), 'utf8')
@@ -2217,7 +2222,7 @@ esac
       const phases = JSON.parse(
         readFileSync(path.join(root, 'temp/workspace-proof/phases.json'), 'utf8')
       );
-      if (fixture.listStatus !== 0) expect(phases[0].exit).toBe(fixture.listStatus);
+      if (fixture.checkStatus !== 0) expect(phases[0].exit).toBe(fixture.checkStatus);
       if (fixture.testStatus !== 0) expect(phases[1].exit).toBe(fixture.testStatus);
     } finally {
       rmSync(root, { recursive: true, force: true });

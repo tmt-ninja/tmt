@@ -70,6 +70,33 @@ export function compareInventories(cargo, nextest) {
   return cases;
 }
 
+/** Require active Remote coverage in the independently compared workspace inventories. */
+export function admitRemoteInventory(cargo, nextest, manifestPath) {
+  const remote = cargo.filter((suite) => suite.manifestPath === manifestPath);
+  const packageIds = new Set(remote.map((suite) => suite.packageId));
+  assert.equal(packageIds.size, 1, 'expected exactly one Remote Cargo package');
+  const [packageId] = packageIds;
+  assert.ok(typeof packageId === 'string' && packageId.length > 0, 'missing Remote package ID');
+  const listed = Object.values(nextest['rust-suites']).filter(
+    (suite) => suite['package-name'] === 'tmt-remote' || suite['package-id'] === packageId
+  );
+  const byPath = new Map(listed.map((suite) => [suite['binary-path'], suite]));
+  assert.equal(byPath.size, listed.length, 'duplicate Remote nextest executable');
+  assert.equal(listed.length, remote.length, 'Remote target count differs');
+  for (const original of remote) {
+    const suite = byPath.get(original.executable);
+    assert.ok(suite, `Remote target missing from nextest: ${original.targetName}`);
+    assert.equal(suite['package-name'], 'tmt-remote', 'Remote package name differs');
+    assert.equal(suite['package-id'], packageId, 'Remote package ID differs');
+    assert.equal(suite['binary-name'], original.targetName, 'Remote target name differs');
+    assert.deepEqual([suite.kind], original.targetKind, 'Remote target kind differs');
+  }
+  assert.ok(
+    remote.some((suite) => suite.tests.some((name) => !suite.ignored.includes(name))),
+    'no active Remote cases'
+  );
+}
+
 /** A green summary alone cannot hide a filtered, missing or repeated case. */
 export function verifyExecution(cases, log, partition = 'unspecified') {
   const records = clean(log)
@@ -816,14 +843,19 @@ async function inventory(directory, total) {
   const runtimeFiles = exampleExecutables(artifacts, path.resolve('target'));
   verifyRuntimeExecutables(runtimeFiles, path.resolve('target'));
   writeJSON(path.join(directory, 'runtime-files.json'), runtimeFiles);
-  const executables = artifacts
-    .filter((item) => item.reason === 'compiler-artifact' && item.profile.test && item.executable)
-    .map((item) => item.executable);
+  const executables = artifacts.filter(
+    (item) => item.reason === 'compiler-artifact' && item.profile.test && item.executable
+  );
   assert.ok(executables.length > 0 && executables.length <= 1000, 'Cargo executable bound');
   const cargo = [];
-  for (const [index, executable] of executables.entries()) {
+  for (const [index, artifact] of executables.entries()) {
+    const { executable } = artifact;
     cargo.push({
       executable,
+      packageId: artifact.package_id,
+      manifestPath: artifact.manifest_path,
+      targetName: artifact.target.name,
+      targetKind: artifact.target.kind,
       tests: libtestCases(
         await run(`libtest-${index}`, executable, ['--list', '--format', 'terse'])
       ),
@@ -850,6 +882,11 @@ async function inventory(directory, total) {
   );
   writeJSON(path.join(directory, 'nextest-inventory.json'), nextest);
   const cases = compareInventories(cargo, nextest);
+  admitRemoteInventory(
+    cargo,
+    nextest,
+    path.resolve('../extensions/tmt-remote/rust/tmt-remote/Cargo.toml')
+  );
   admittedCases(cases);
   writeJSON(path.join(directory, 'cases.json'), cases);
   for (let index = 1; index <= total; index++) {

@@ -342,7 +342,9 @@ print the bounded private-JSON summary; acceptance never cancels active runs.
 
 Full scope calls `workspace-partitions.yml` under the workspace worker ID; Ops
 keeps Cargo/architecture verification. The producer retains independent Cargo/libtest
-discovery, separate doctests, dev build and selected native sync. Required `partitions`
+discovery with a nonempty active Remote inventory, separate doctests, dev build and selected
+native sync. A package-only `cargo check --locked -p tmt-remote --tests` type-checks Remote
+without workspace feature unification. Required `partitions`
 (K) admits 2 or 3. Each Ubuntu consumer admits producer source/run/toolchain/archive digest
 separately from execution attempt, proves its slice and records actual PASS identities.
 The always-run collector rejects missing/skipped/failed/overlapping/foreign results
