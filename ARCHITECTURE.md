@@ -236,7 +236,7 @@ and styles are self-hosted. The frame's policy denies network access, but author
 self-navigation can still leak a request. Only the isolated native decoder child
 parses Yjs. No browser route serves plaintext except owner-only local page titles;
 the browser Worker provides resource containment, not a security sandbox.
-Mermaid draw observations are owner-local, fenced to a live block and exact source.
+Owner-local Mermaid draw observations can trigger a source-fenced notice through the Ask ledger.
 
 The [Colab contract](extensions/tmt-colab/contracts/colab-v1.md) owns behavior and
 hosted packaging. The [Colab skill](.agents/skills/tmt-colab/SKILL.md) routes module,

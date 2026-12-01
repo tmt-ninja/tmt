@@ -1422,6 +1422,89 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
   });
 });
 
+test('an owner draw failure reaches the CLI diagram writer once for the same source', async () => {
+  await withWorld(async (world) => {
+    await startDoor(world, await freePort());
+    const writer = await world.startAgent('diagram-writer');
+    const creator = await world.startAgent('diagram-page-creator');
+    const cli = (args: string[], input?: string, pane = writer.pane) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input, pane));
+    const { pageId } = cli(
+      ['page', 'create', '--title', 'Diagram diagnostics', '--no-open'],
+      '',
+      creator.pane,
+    );
+    const rows = () => cli(['block', 'ls', pageId]).blocks;
+    const insert = (source: string) =>
+      cli(['block', 'insert', pageId, '--type', 'diagram', '--text', source]);
+    const batch = (operations: object[]) =>
+      cli(['block', 'batch', pageId, '--file', '-'], JSON.stringify(operations));
+
+    expect(() => insert('%% a comment\npie')).toThrow(/diagram line 2/);
+    expect(() =>
+      batch([
+        { op: 'insert', id: crypto.randomUUID(), type: 'paragraph', text: 'Must not be saved' },
+        { op: 'insert', id: crypto.randomUUID(), type: 'diagram', text: '%% a comment\npie' },
+      ]),
+    ).toThrow(/Operation 2, diagram line 2/);
+    expect(rows()).toEqual([]);
+
+    const broken = 'flowchart LR\n  A[';
+    const {
+      blockIds: [blockId],
+    } = insert(broken);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).not.toHaveProperty('diagramStatus');
+    expect(writer.received()).toHaveLength(0);
+
+    const browser = await pairBrowser(world, 'diagram-notice-owner', { talk: true });
+    const page = await browser.context.newPage();
+    const { link } = cli(['open', pageId]);
+    const block = page.locator(`[data-block-id="${blockId}"]`);
+    const draw = (status: string) =>
+      page.waitForResponse((response) => {
+        if (!new URL(response.url()).pathname.endsWith('/api/diagram-draws') || !response.ok())
+          return false;
+        const body = response.request().postDataJSON();
+        return (
+          body?.observations?.some(
+            (item: { blockId: string; draw: { status: string } }) =>
+              item.blockId === blockId && item.draw.status === status,
+          ) === true
+        );
+      });
+    const first = draw('failed');
+    await page.goto(link);
+    await expect(block.getByRole('alert')).toBeVisible({ timeout: 30_000 });
+    const firstDraw = await (await first).json();
+    expect(firstDraw.notices).toEqual([
+      expect.objectContaining({ blockId, agent: writer.id, line: 2, reason: expect.any(String) }),
+    ]);
+    await until(
+      () => writer.received().length === 1,
+      'one diagram failure delivered to the writer',
+    );
+    expect(writer.received()[0]).toMatchObject({
+      identityId: writer.id,
+      message: expect.stringContaining(`Diagram block ${blockId} could not be drawn at line 2.`),
+    });
+    expect(writer.received()[0]!.message).toContain(firstDraw.notices[0].reason);
+
+    await page.emulateMedia({ colorScheme: 'dark' });
+    const repeated = draw('failed');
+    await page.reload();
+    await expect(block.getByRole('alert')).toBeVisible();
+    expect(await (await repeated).json()).toMatchObject({ accepted: 1, notices: [] });
+
+    const corrected = draw('drawn');
+    batch([{ op: 'text', id: blockId, base: broken, set: 'flowchart LR\n  A[Ready] --> B[Done]' }]);
+    await expect(block.locator('.structured-diagram-drawing svg')).toContainText('Done');
+    expect(await (await corrected).json()).toMatchObject({ accepted: 1, notices: [] });
+    expect(writer.received()).toHaveLength(1);
+    expect(creator.received()).toHaveLength(0);
+  });
+});
+
 test('a replacement owner pairing offers the old device’s kept typing without sending it', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {

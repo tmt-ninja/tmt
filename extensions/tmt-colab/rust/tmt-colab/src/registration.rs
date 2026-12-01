@@ -2782,10 +2782,14 @@ mod describe_tests {
              "draw":{"status":"failed","reason":"Unexpected end","line":2}}
         ]});
         let report = diagram_draws::Report::parse(&serde_json::to_vec(&payload).unwrap()).unwrap();
-        assert_eq!(
-            diagram_draws::statuses(store, key, &view).unwrap()[block_id]["status"],
-            "not-checked"
-        );
+        let read_draws = |store: &Store, epoch: &str| {
+            store
+                .owner_read(&key.space_id, &key.owner_public(), |tx| {
+                    tx.diagram_draws(page_id, epoch)
+                })
+                .unwrap()
+        };
+        assert!(read_draws(store, &view.epoch).is_empty());
         view.revision = "an obsolete revision".into();
         let refusal = diagram_draws::record(store, key, &view, &report).unwrap_err();
         assert_eq!(
@@ -2805,8 +2809,13 @@ mod describe_tests {
                 .accepted,
             1
         );
+        let saved = read_draws(store, &view.epoch);
         assert_eq!(
-            diagram_draws::statuses(store, key, &view).unwrap()[block_id],
+            saved[block_id].0.as_slice(),
+            crypto::digest(source.as_bytes())
+        );
+        assert_eq!(
+            json!(saved[block_id].1),
             json!({"status":"failed","reason":"Unexpected end","line":2})
         );
         let writer = "10000000-0000-4000-8000-000000000003";
@@ -2878,10 +2887,7 @@ mod describe_tests {
                 .accepted,
             0
         );
-        assert_eq!(
-            diagram_draws::statuses(store, key, &view).unwrap()[block_id]["status"],
-            "not-checked"
-        );
+        assert!(read_draws(store, &view.epoch).is_empty());
         service.close().unwrap();
     }
 

@@ -2,7 +2,7 @@
 use super::{BlocksPage, Fault, current_token, hex};
 use crate::{Result, keyring::Keyring, store::Store};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use tmt_colab_model::{crypto, values};
 
@@ -398,54 +398,10 @@ pub(crate) fn claim(
     })
 }
 
-/// Only live diagram IDs appear. A report for an older epoch or source reads as unobserved.
-pub fn statuses(
-    store: &Store,
-    key: &Keyring,
-    page: &BlocksPage,
-) -> Result<BTreeMap<String, Value>> {
-    let current = sources(&page.blocks);
-    if current.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let saved = store.owner_read(&key.space_id, &key.owner_public(), |tx| {
-        tx.diagram_draws(&page.page_id, &page.epoch)
-    })?;
-    Ok(current
-        .into_iter()
-        .map(|(id, digest)| {
-            let status = saved
-                .get(id)
-                .filter(|(saved_digest, _)| saved_digest.as_slice() == digest)
-                .map_or_else(|| json!({"status":"not-checked"}), |(_, draw)| json!(draw));
-            (id.to_owned(), status)
-        })
-        .collect())
-}
-
-/// Human rendering keeps reason text on its own line only in the JSON report.
-pub fn status_label(status: &Value) -> String {
-    match status["status"].as_str() {
-        Some("drawn") => "drawn".into(),
-        Some("failed") => {
-            let line = status["line"]
-                .as_u64()
-                .map_or_else(String::new, |n| format!(" at line {n}"));
-            let reason = status["reason"]
-                .as_str()
-                .unwrap_or_default()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            format!("draw failed{line}: {reason}")
-        }
-        _ => "not checked yet".into(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     const PAGE: &str = "00000000-0000-4000-8000-000000000001";
     const BLOCK: &str = "00000000-0000-4000-8000-000000000002";

@@ -3334,7 +3334,7 @@ Native `block insert` and `block batch` pre-check each diagram insert against th
 source admission. A refusal reports `COLAB_INPUT_INVALID` with a `findings` array, one finding per
 refused insert, with its one-based `operation` and diagram `line`, optional block `id`,
 reason `code`, `message`, and optional `limit` (null if absent). The entire batch is refused
-before writing. `page check` reports the same reason codes for exported diagram figures in HTML.
+before writing. `page check` warns with the same reason codes and the line of the diagram’s HTML code element.
 These findings mean “Not drawable by Colab”; actual Mermaid syntax is checked only when a browser
 draws the source. Existing content and live browser drafts remain editable.
 
@@ -3342,17 +3342,8 @@ The mounted owner browser can report a real Mermaid draw as `drawn` or `failed`.
 accepts bounded reports only from an admitted browser with that page open. Each observation
 names a live diagram block and the SHA-256 of its exact UTF-8 source. The native owner compares
 the digest and fences the observation by the current page revision. Source and content writes
-are outside this endpoint. Results stay owner-local, disappear from reads when the diagram is
-removed or its source changes, and are never synchronized or exported.
-`block ls --json` adds `blocks[].diagramStatus` only to live diagram rows. `show --json` adds
-`page.diagramStatuses` to a live structured page that the owner can read. The map is keyed by block
-ID and is empty when the page has no live diagrams. HTML, archived and unreadable pages omit it.
-Each status is `{status:"not-checked"}`, `{status:"drawn"}`, or `{status:"failed",reason,line?}`.
-“Not checked yet” means the current source has no owner draw result. It makes no claim about
-validity. Scripts should accept either additive field and keep missing data distinct from an explicit
-status. Human `block ls` and `show` give equivalent labels. `block get`, Work and List summaries,
-standalone exports and reader projections do not carry these owner-local observations.
-
+are outside this endpoint. Only the live source can match an observation. Draw status stays
+owner-local and is never synchronized or exported. With no browser open there is no draw result.
 Native content publication records the canonical CLI writer, when available, for each diagram
 whose admitted source actually changed. A signed stamp binds that writer and source digest to the
 specific content publication. Moving or retitling unchanged source leaves its writer association
@@ -3364,7 +3355,11 @@ offer a notice containing the block ID, source digest, writer ID, bounded reason
 and a stable operation ID. A notice is eligible only while the current revision, source, failure
 and writer still match. The first claim reserves that page, block and digest for one admitted device
 and nonce. A retry using the same device and nonce can recover its result. Another claim cannot
-start a second send. A reservation does not report dispatch or delivery.
+start a second send. The trusted browser resolves the canonical writer in the admitted agent
+directory, prepares through the existing LiveAsk ledger, and claims only while the source and
+recipient still match. The notice carries the block ID and Mermaid's reason and known line.
+No eligible writer or active browser means no notice. A claim does not report delivery, and
+uncertainty never triggers another Send. CLI read shapes and Ask record shapes are unchanged.
 
 The design system draws every diagram alike. Anything else shows why, or Mermaid's line and message,
 above the numbered source, and is never a blank. The browser draws a diagram with Mermaid 11.17.2,

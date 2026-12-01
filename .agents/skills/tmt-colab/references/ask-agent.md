@@ -121,8 +121,9 @@ modules in `extensions/tmt-colab/typescript/app/src` and `rust/tmt-colab/src/ask
   unavailable and source usable. On reconnect it coalesces re-registration, owner and
   same-device verification and a new client into one shared replacement.
 - **`live-ask.ts` (`LiveAsk`) and `live.ts`.** `LiveAsk` composes the controller and store for
-  a page: constructing or reconnecting it sends nothing, every effect starts from an explicit
-  trusted action. `Live#replaceAsk` closes the old facade and builds the new one, binding the
+  a page: constructing or reconnecting it sends nothing. Discussion sends start with an
+  explicit trusted action. A Mermaid draw failure can send a diagnostic only after the
+  owner claims the exact live source and its canonical writer. `Live#replaceAsk` closes the old facade and builds the new one, binding the
   store to the registration keys, the admitted own state and `Writer.submitOwn`. The
   observer runs only while the page is visible and has subscribers, and a Session end fails
   the Live connection.
@@ -161,8 +162,9 @@ modules in `extensions/tmt-colab/typescript/app/src` and `rust/tmt-colab/src/ask
 
 ## Invariants and gotchas
 
-- Reload, reconnect, a timer or an observer never dispatches. A resend, even with the same
-  operation ID, is not offered: an `uncertain` ask can only be re-checked or abandoned.
+- Reload, reconnect and observation never redispatch an adopted intent. A first diagram
+  draw after opening may report a new failure and obtain one owner claim. A resend, even
+  with the same operation ID, is not offered: an `uncertain` ask can only be re-checked or abandoned.
 - Preview and signed bytes differ by exactly the `[remote: <device name>]` line; the
   recipient sees the prefixed text, so acceptance asserts that text verbatim.
 - `agents.list` presence never proves delivery. Optional activity uses only owner-clock observations and the pre-Send anchor; missing telemetry stays `Sent`.

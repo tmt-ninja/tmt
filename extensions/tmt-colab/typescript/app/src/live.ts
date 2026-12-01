@@ -8,7 +8,7 @@ import {
   type WorkFactView,
 } from './reading-details.js';
 import { readEditLocks } from './edit-locks.js';
-import { canonical } from './closed.js';
+import { canonical, coreIdentity, id, keys, object } from './closed.js';
 import type { CompactReport, PageUsage } from './page-usage.js';
 import { disclosureScope } from './attachment-service.js';
 import { LiveDocumentFiles, type DocumentFiles } from './document-files.js';
@@ -103,6 +103,8 @@ export interface LiveSessionOwner {
   reconnect(previous: Registration): Promise<LiveSession>;
 }
 
+type DrawReport = { blockId: string; sourceSha256: string; draw: DiagramObservation };
+
 interface LiveOpen {
   replaceSession: boolean;
   pending: boolean;
@@ -134,10 +136,7 @@ export class Live implements PageBinding {
   readonly files: DocumentFiles;
   readonly blockDrafts?: BlockDraftStore;
   #progressReads: ProgressReads;
-  #diagramPending = new Map<
-    string,
-    { blockId: string; sourceSha256: string; draw: DiagramObservation }
-  >();
+  #diagramPending = new Map<string, DrawReport>();
   #diagramObserved = new Map<string, string>();
   #diagramTimer?: ReturnType<typeof setTimeout>;
   #diagramSending = false;
@@ -1530,19 +1529,21 @@ export class Live implements PageBinding {
     for (const { blockId } of observations) this.#diagramPending.delete(blockId);
     this.#diagramSending = true;
     try {
-      const response = await fetch(new URL('api/diagram-draws', this.mount), {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: { 'content-type': 'application/json' },
-        signal: AbortSignal.any([this.#diagramAbort.signal, AbortSignal.timeout(10_000)]),
-        body: JSON.stringify({ pageId: this.page.pageId, observations }),
-      });
+      const response = await this.#diagramRequest({ observations });
       if (!response.ok) return;
+      const body = object(await response.json());
+      if (!Array.isArray(body.notices) || body.notices.length > observations.length) return;
       for (const { blockId, sourceSha256, draw } of observations)
         this.#diagramObserved.set(blockId, JSON.stringify([sourceSha256, draw]));
       for (const blockId of this.#diagramObserved.keys())
         if (this.#diagramSource(blockId) === undefined) this.#diagramObserved.delete(blockId);
+      for (const notice of body.notices) {
+        try {
+          await this.#notifyDiagramWriter(notice, observations);
+        } catch {
+          // A refused or uncertain notice is never sent again by this draw.
+        }
+      }
     } catch {
       // Draw reports are diagnostic only and never delay drawing or editing.
     } finally {
@@ -1550,6 +1551,72 @@ export class Live implements PageBinding {
       if (!this.#closed) this.#queueDiagramBatch();
     }
   }
+  #diagramRequest(
+    body:
+      | { observations: DrawReport[] }
+      | {
+          blockId: string;
+          sourceSha256: string;
+          agent: string;
+          nonce: string;
+        },
+  ) {
+    return fetch(new URL('api/diagram-draws', this.mount), {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'content-type': 'application/json' },
+      signal: AbortSignal.any([this.#diagramAbort.signal, AbortSignal.timeout(10_000)]),
+      body: JSON.stringify({ pageId: this.page.pageId, ...body }),
+    });
+  }
+
+  async #notifyDiagramWriter(value: unknown, reports: DrawReport[]) {
+    const { blockId, sourceSha256, agent, operationId, reason, line } = keys(
+      value,
+      ['blockId', 'sourceSha256', 'agent', 'operationId', 'reason'],
+      ['line'],
+    );
+    id(blockId);
+    id(operationId);
+    coreIdentity(agent);
+    const report = reports.find((item) => item.blockId === blockId);
+    if (
+      !report ||
+      typeof sourceSha256 !== 'string' ||
+      report.sourceSha256 !== sourceSha256 ||
+      report.draw.status !== 'failed' ||
+      report.draw.reason !== reason ||
+      report.draw.line !== line
+    )
+      return;
+    const ask = this.ask;
+    const source = this.#diagramSource(blockId);
+    if (!ask || source === undefined || hex(await digest(bytesOf(source))) !== sourceSha256) return;
+    const current = () =>
+      this.canWork() && this.ask === ask && this.#diagramSource(blockId) === source;
+    if (!current()) return;
+    await ask.notifyDiagram(
+      agent,
+      this.#admitted.title,
+      this.mount.href,
+      text.diagram.writerNotice(blockId, report.draw.reason, report.draw.line),
+      {
+        operationId,
+        claim: async () => {
+          if (!current()) return false;
+          const response = await this.#diagramRequest({
+            blockId,
+            sourceSha256,
+            agent,
+            nonce: crypto.randomUUID(),
+          });
+          return response.ok && object(await response.json()).claimed === true && current();
+        },
+      },
+    );
+  }
+
   canMetadata(): boolean {
     return this.canWork();
   }
