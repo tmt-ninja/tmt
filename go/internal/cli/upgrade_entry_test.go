@@ -21,12 +21,90 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
+
+func TestUpgradeHumanTerminalEligibility(t *testing.T) {
+	terminal := clistyle.Interaction{Stdin: true, Stdout: true, Stderr: true}
+	const human = "101 71 /opt/tmt\n71 1 /bin/zsh\n"
+	assertEligibility := func(t *testing.T, streams clistyle.Interaction, env map[string]string, result ports.Bounded, processErr error, want bool, wantScans int) {
+		t.Helper()
+		scans := 0
+		caller := callerSelector{
+			lookup: func(key string) (string, bool) {
+				value, found := env[key]
+				return value, found
+			},
+			ancestry: extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				scans++
+				if spec.Path != "/bin/ps" || !slices.Equal(spec.Args, []string{"-A", "-o", "pid=,ppid=,comm="}) ||
+					spec.Timeout <= 0 || spec.Timeout > 3*time.Second || spec.MaxOut != 4<<20 {
+					t.Fatalf("process spec = %+v", spec)
+				}
+				if _, bounded := ctx.Deadline(); !bounded {
+					t.Fatal("process query has no deadline")
+				}
+				return result, processErr
+			}),
+		}
+		if got := caller.mayPromptUpgrade(context.Background(), streams, 101); got != want || scans != wantScans {
+			t.Fatalf("may prompt = %t with %d process scans, want %t with %d", got, scans, want, wantScans)
+		}
+	}
+
+	t.Run("human", func(t *testing.T) {
+		// A configuration override is not session evidence. PID 1 is outside the chain.
+		assertEligibility(t, terminal, map[string]string{"CODEX_HOME": "/fixture"},
+			ports.Bounded{Stdout: []byte(human + "1 0 /opt/codex\n")}, nil, true, 1)
+	})
+	for _, name := range []string{"claude", "codex", "gemini", "agy", "pi", "opencode", "muse", "cursor-agent", "Codex", "codex-helper"} {
+		t.Run("ancestor/"+name, func(t *testing.T) {
+			want := name == "Codex" || name == "codex-helper"
+			table := "101 71 /opt/tmt\n71 31 /bin/sh\n31 1 /opt/" + name + "\n"
+			assertEligibility(t, terminal, nil, ports.Bounded{Stdout: []byte(table)}, nil, want, 1)
+		})
+	}
+	for _, key := range []string{"TMT_AGENT", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_THREAD_ID", "CODEX_SANDBOX",
+		"ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID", "PI_CODING_AGENT", "PI_SESSION_ID"} {
+		t.Run("environment/"+key, func(t *testing.T) {
+			assertEligibility(t, terminal, map[string]string{key: ""}, ports.Bounded{}, nil, false, 0)
+		})
+	}
+	for name, streams := range map[string]clistyle.Interaction{
+		"json":   {JSON: true, Stdin: true, Stdout: true, Stderr: true},
+		"stdin":  {Stdout: true, Stderr: true},
+		"stdout": {Stdin: true, Stderr: true},
+		"stderr": {Stdin: true, Stdout: true},
+	} {
+		t.Run("streams/"+name, func(t *testing.T) {
+			assertEligibility(t, streams, nil, ports.Bounded{}, nil, false, 0)
+		})
+	}
+	for name, table := range map[string]string{
+		"missing":   "101 71 /opt/tmt\n",
+		"malformed": "101 71 /opt/tmt\n71 invalid /bin/sh\n",
+		"duplicate": human + "71 1 /other/sh\n",
+		"cycle":     "101 71 /opt/tmt\n71 101 /bin/sh\n",
+	} {
+		t.Run("process/"+name, func(t *testing.T) {
+			assertEligibility(t, terminal, nil, ports.Bounded{Stdout: []byte(table)}, nil, false, 1)
+		})
+	}
+	t.Run("process/truncated", func(t *testing.T) {
+		assertEligibility(t, terminal, nil, ports.Bounded{Stdout: []byte(human), Truncated: true}, nil, false, 1)
+	})
+	t.Run("process/nonzero", func(t *testing.T) {
+		assertEligibility(t, terminal, nil, ports.Bounded{Stdout: []byte(human), ExitCode: 1}, nil, false, 1)
+	})
+	t.Run("process/unavailable", func(t *testing.T) {
+		assertEligibility(t, terminal, nil, ports.Bounded{}, errors.New("process table unavailable"), false, 1)
+	})
+}
 
 func TestUpgradeAliasAndSelectionMatchNativeParser(t *testing.T) {
 	for _, alias := range []string{"upgrade", "update"} {

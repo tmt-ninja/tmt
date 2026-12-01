@@ -41,14 +41,41 @@ func (o Observer) CallerAncestry(ctx context.Context, processID int) ([]int, err
 }
 
 func (table CallerProcessTable) Ancestry(processID int) ([]int, error) {
+	return table.chain(processID, false)
+}
+
+// Commands returns the basename at each hop of the complete native command
+// chain. PID 1 is the boundary, not runtime evidence.
+func (table CallerProcessTable) Commands(processID int) ([]string, error) {
+	chain, err := table.chain(processID, true)
+	if err != nil {
+		return nil, err
+	}
+	commands := make([]string, 0, len(chain))
+	for _, pid := range chain {
+		commands = append(commands, table.rows[pid].command)
+	}
+	return commands, nil
+}
+
+func (table CallerProcessTable) chain(processID int, beforeInit bool) ([]int, error) {
+	if !validPID(processID) {
+		return nil, errCallerAncestry
+	}
 	chain := make([]int, 0, 16)
-	for pid := processID; len(chain) < 64 && validPID(pid); {
+	for pid := processID; len(chain) < 64; {
+		if beforeInit && pid <= 1 {
+			return chain, nil
+		}
+		if !validPID(pid) {
+			return nil, errCallerAncestry
+		}
 		row := table.rows[pid]
 		if row.command == "" || slices.Contains(chain, pid) {
 			return nil, errCallerAncestry
 		}
 		chain = append(chain, pid)
-		if row.parent == 0 {
+		if !beforeInit && row.parent == 0 {
 			return chain, nil
 		}
 		pid = row.parent

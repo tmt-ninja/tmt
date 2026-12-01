@@ -11,8 +11,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -24,6 +27,7 @@ type callerDiscovery func(context.Context, string, uint64, string, int) (tmux.Pa
 // callerSelector resolves the caller before verifying a binding. Host I/O is kept outside
 // the storage transaction, and explicit identity selectors never call it.
 type callerSelector struct {
+	ancestry ports.Process
 	discover callerDiscovery
 	lookup   func(string) (string, bool)
 	probe    func(context.Context, ports.PaneRef) (core.EndpointProbe, error)
@@ -39,7 +43,8 @@ func newTmuxClient() (tmux.Client, error) {
 
 func systemCaller(client func() (tmux.Client, error)) callerSelector {
 	return callerSelector{
-		lookup: invoke.LookupEnv,
+		lookup:   invoke.LookupEnv,
+		ancestry: process.Runner{},
 		discover: func(ctx context.Context, socket string, serverPID uint64, pane string, processID int) (tmux.PaneSnapshot, error) {
 			tmuxClient, err := client()
 			if err != nil {
@@ -55,6 +60,30 @@ func systemCaller(client func() (tmux.Client, error)) callerSelector {
 			return tmuxClient.ProbeBinding(ctx, pane)
 		},
 	}
+}
+
+// mayPromptUpgrade mirrors native preview::can_prompt_upgrade and
+// Registry::caller_is_human. It reads no pane, binding, or provider settings.
+func (s callerSelector) mayPromptUpgrade(ctx context.Context, interaction clistyle.Interaction, pid int) bool {
+	if interaction.Prompt() != clistyle.Interactive || !interaction.Stdout || s.lookup == nil || s.ancestry == nil {
+		return false
+	}
+	if _, marked := s.lookup("TMT_AGENT"); marked || drivers.HasSessionEnvironment(s.lookup) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	observer := runtime.Observer{Process: s.ancestry}
+	table, err := observer.ReadCallerProcessTable(ctx)
+	if err != nil {
+		return false
+	}
+	chain, err := table.Commands(pid)
+	if err != nil || ctx.Err() != nil {
+		return false
+	}
+	providers := drivers.NativeExecutables()
+	return !slices.ContainsFunc(chain, func(command string) bool { return slices.Contains(providers[:], command) })
 }
 
 type identitySelection struct {

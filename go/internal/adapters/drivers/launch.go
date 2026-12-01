@@ -22,6 +22,22 @@ func NativeExecutables() [8]string {
 	return [8]string{"claude", "codex", "gemini", "agy", "pi", "opencode", "muse", "cursor-agent"}
 }
 
+// HasSessionEnvironment follows the native runtime registry's session_env
+// declarations. A present marker, including an empty one, is agent evidence.
+func HasSessionEnvironment(lookup func(string) (string, bool)) bool {
+	for _, name := range [...]string{
+		"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID",
+		"CODEX_THREAD_ID", "CODEX_SANDBOX",
+		"ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID",
+		"PI_CODING_AGENT", "PI_SESSION_ID",
+	} {
+		if _, present := lookup(name); present {
+			return true
+		}
+	}
+	return false
+}
+
 // Command prepares a plain foreground command without starting the provider.
 func Command(provider, executable string, launch ports.AgentLaunch, args []string) (ports.ProcessSpec, error) {
 	if executable == "" {

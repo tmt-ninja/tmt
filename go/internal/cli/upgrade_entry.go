@@ -70,7 +70,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	if err != nil {
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 	}
-	noninteractive := app.upgradeInteraction(invocation, stdout, stderr).Prompt() != clistyle.Interactive
+	noninteractive := !app.caller.mayPromptUpgrade(ctx, app.upgradeInteraction(invocation, stdout, stderr), os.Getpid())
 	report := upgradeReport{launcher: current.Launcher(), state: current.State(), before: current.State().Version, skippedPinned: selection.SkippedPinned}
 	if selection.SkippedPinned {
 		if noninteractive {

@@ -2294,7 +2294,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   an unselected failed offer does not change the exit status. Clean
   exit 2 runs only the installed v1 portion. Private injected Core
   fixtures pin successful and refused phases, both protocols, provider
-  drift and pinned offline behavior. The interactive chooser is pending.
+  drift and pinned offline behavior. Prompt eligibility follows
+  `preview.rs::can_prompt_upgrade` and `Registry::caller_is_human`:
+  require all three terminal streams outside JSON and rule out
+  `TMT_AGENT`, native session markers and exact executable ancestors.
+  Incomplete process evidence follows the noninteractive path. Tests
+  inject the environment and bounded process table. The interactive
+  chooser is pending.
   The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock
