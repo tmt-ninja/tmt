@@ -230,6 +230,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	if !admitted || owner != nil && binding.Session.RuntimeState != "running" {
 		return hookReport{}
 	}
+	if owner == nil && binding.MatchesSessionlessPlainRuntime(incarnation) {
+		owner = binding.Session.LaunchOwner
+	}
 	expected := core.BindingSessionState{RuntimeState: "running", Runtime: &incarnation, LaunchOwner: owner,
 		ProviderSessionID: &startup.Session, LastTransition: new(string(core.LaunchTransitionStarted))}
 	text, ok := hookStartContextTextWithSession(ctx, root, binding, startup.Session, probe, false, &expected)
@@ -297,7 +300,8 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 	binding := target.Binding
 	old := binding.Session
 	plain := old.PlainProgram != nil
-	if plain && (firstPrompt || old.Runtime == nil || *old.Runtime == candidate) {
+	samePlain := !firstPrompt && binding.MatchesSessionlessPlainRuntime(candidate)
+	if plain && (firstPrompt || old.Runtime == nil || *old.Runtime == candidate && !samePlain) {
 		return
 	}
 	var preferences *core.ResumeSnapshot
@@ -342,9 +346,15 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 	if !plain && recorded != nil && *recorded != core.DriverAgy {
 		return false, evidence, ports.AgyStartDriverMismatch
 	}
+	if candidate.PID == binding.PanePID && !samePlain && (!firstPrompt || !sameProcess) {
+		return false, evidence, ports.AgyStartPaneProcess
+	}
 	if sameProcess {
 		if old.RuntimeState == "ended" {
 			return false, evidence, ports.AgyStartAdmissionRefused
+		}
+		if samePlain {
+			return true, evidence, ""
 		}
 		if old.LaunchOwner != nil || old.ProviderSessionID == nil || remembered == nil || remembered.Mode != "default" {
 			return
@@ -359,9 +369,6 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 			return false, evidence, ports.AgyStartAdmissionRefused
 		}
 		return true, evidence, ""
-	}
-	if candidate.PID == binding.PanePID {
-		return false, evidence, ports.AgyStartPaneProcess
 	}
 	ended := old.LastTransition != nil && *old.LastTransition == "ended"
 	if !plain && old.Runtime != nil {

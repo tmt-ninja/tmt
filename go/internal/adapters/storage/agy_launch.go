@@ -65,7 +65,7 @@ func (r bindingRows) observeManagedAgyStartup(event ports.AgyStartupObservation,
 			previous = readDriverState(selection.Selected.State)
 		}
 	}
-	state, version, err := agyStartDocument(event, previous)
+	state, version, err := agyStartDocument(event, previous, true)
 	if err != nil {
 		return false, err
 	}

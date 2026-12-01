@@ -778,12 +778,18 @@ func TestAgySameIncarnationTurnoverFencesAndRollsBack(t *testing.T) {
 func TestAgyPlainStartupFencesSelectionAndRollsBack(t *testing.T) {
 	parallelStorageFixture(t)
 	for _, tc := range []struct {
-		name, mutation string
-		writeFailure   bool
+		name, mutation     string
+		writeFailure, same bool
 	}{
 		{name: "plain binding drift", mutation: "UPDATE bindings SET plain_program='changed'"},
 		{name: "retained choice drift", mutation: "UPDATE identity_resume_records SET channel=1"},
 		{name: "selection failure", writeFailure: true, mutation: `CREATE TRIGGER fail_agy_selection
+			BEFORE DELETE ON identity_resume_records WHEN OLD.harness='agy'
+			BEGIN SELECT RAISE(ABORT,'fixture: selection failed'); END`},
+		{name: "same runtime binding drift", same: true, mutation: "UPDATE bindings SET pane_incarnation='changed'"},
+		{name: "same runtime current choice drift", same: true, mutation: "UPDATE identity_session_preferences SET channel=0"},
+		{name: "same runtime retained choice drift", same: true, mutation: "UPDATE identity_resume_records SET channel=1"},
+		{name: "same runtime selection failure", same: true, writeFailure: true, mutation: `CREATE TRIGGER fail_agy_selection
 			BEFORE DELETE ON identity_resume_records WHEN OLD.harness='agy'
 			BEGIN SELECT RAISE(ABORT,'fixture: selection failed'); END`},
 	} {
@@ -808,13 +814,18 @@ func TestAgyPlainStartupFencesSelectionAndRollsBack(t *testing.T) {
 			}); err != nil || target == nil {
 				t.Fatalf("plain startup target = %+v: %v", target, err)
 			}
+			event := ports.AgyStartupObservation{
+				Target: *target, Runtime: core.ProcessIncarnation{PID: 125, StartIdentity: "agy-runtime"},
+				IncumbentEvidence: ports.RuntimeIncumbentGone, Session: "next-session", ObservedAtMs: 10_000,
+			}
+			if tc.same {
+				event.Runtime = *target.Binding.Session.Runtime
+				event.IncumbentEvidence = ports.RuntimeIncumbentUnproved
+			}
 			editResumeFixture(t, store, tc.mutation)
 			before, cursor := agyStartupRows(t, store), roomFixtureCursor(t, store)
 			err := store.Write(t.Context(), func(tx ports.StoreTx) error {
-				ok, err := tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{
-					Target: *target, Runtime: core.ProcessIncarnation{PID: 125, StartIdentity: "agy-runtime"},
-					IncumbentEvidence: ports.RuntimeIncumbentGone, Session: "next-session", ObservedAtMs: 10_000,
-				})
+				ok, err := tx.Bindings().ObserveAgyStartup(event)
 				if ok {
 					t.Error("plain startup admitted despite drift or failure")
 				}
@@ -835,6 +846,59 @@ func TestAgyPlainStartupFencesSelectionAndRollsBack(t *testing.T) {
 				t.Fatal("refused or rolled-back plain startup changed durable state")
 			}
 			assertDigestContinuation(t, store, true)
+		})
+	}
+}
+
+func TestAgySessionStartPaneProcessRequiresExactSessionlessPlainRuntime(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name, state        string
+		plain, key, reused bool
+	}{
+		{name: "known provider on the exact pane", state: "running", key: true},
+		{name: "plain with a provider key", state: "running", plain: true, key: true},
+		{name: "reused pane PID", state: "running", plain: true, reused: true},
+		{name: "ended plain runtime", state: "ended", plain: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, key := piHookFixture(t)
+			var plain, session *string
+			if tc.plain {
+				plain = new("sh")
+			}
+			if tc.key {
+				session = new("same-session")
+			}
+			editResumeFixture(t, store, `UPDATE bindings SET runtime_state=?,last_transition='started',
+				runtime_pid=pane_pid,runtime_start_identity=pane_incarnation,plain_program=?,observed_provider_session_id=?`,
+				tc.state, plain, session)
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences
+				(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+				SELECT identity_id,'agy','agy','default','same-session' FROM bindings`)
+			var target *ports.AgyHookTarget
+			if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				target, err = tx.Bindings().ReadAgyHookTarget(key)
+				return err
+			}); err != nil || target == nil || target.Binding.Session.Runtime == nil {
+				t.Fatalf("plain pane target = %+v: %v", target, err)
+			}
+			candidate := *target.Binding.Session.Runtime
+			if tc.reused {
+				candidate.StartIdentity = "reused"
+			}
+			before, cursor := agyStartupRows(t, store), roomFixtureCursor(t, store)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{
+					Target: *target, Runtime: candidate, Session: "same-session", ObservedAtMs: 10_000,
+				})
+				requireBindingChange(t, ok, err, false)
+				return err
+			})
+			if agyStartupRows(t, store) != before || roomFixtureCursor(t, store) != cursor {
+				t.Fatal("refused pane SessionStart changed durable state")
+			}
 		})
 	}
 }

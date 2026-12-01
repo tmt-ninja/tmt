@@ -88,9 +88,12 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	sameStart := event.Owner == nil && !event.InitialAdoption &&
 		old.LaunchOwner == nil && old.PlainProgram == nil && old.Runtime != nil && *old.Runtime == event.Runtime &&
 		old.ProviderSessionID != nil
-	paneProcess := event.Runtime.PID == expected.PanePID
+	samePlain := event.Owner == nil && !event.InitialAdoption && !event.FirstPreInvocation &&
+		event.IncumbentEvidence == ports.RuntimeIncumbentUnproved && expected.MatchesSessionlessPlainRuntime(event.Runtime)
+	allowPaneProcess := samePlain || event.InitialAdoption || event.FirstPreInvocation && sameStart
 	if expected.Server.Host != "tmux" || !event.IncumbentEvidence.Valid() ||
-		paneProcess && ((!event.InitialAdoption && !sameStart) || expected.PaneIncarnation == nil || *expected.PaneIncarnation != event.Runtime.StartIdentity) ||
+		event.Runtime.PID == expected.PanePID && (!allowPaneProcess || expected.PaneIncarnation == nil ||
+			*expected.PaneIncarnation != event.Runtime.StartIdentity) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
 		!validStart(event.Session) || !safeTime(event.ObservedAtMs) || event.Model != nil && !validHookModel(*event.Model) {
 		return false, nil
@@ -102,11 +105,14 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	if replacement && !validAgyReplacement(event) {
 		return false, nil
 	}
+	if samePlain && old.RuntimeState == "ended" {
+		return false, nil
+	}
 	session := old
 	if !event.InitialAdoption {
 		session.StartRefusal = nil
 	}
-	if event.Owner == nil && !replacement && !sameStart && session != (core.BindingSessionState{RuntimeState: "unknown"}) {
+	if event.Owner == nil && !replacement && !sameStart && !samePlain && session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 		return false, nil
 	}
 	current, err := r.FindByIdentity(expected.IdentityID)
@@ -139,7 +145,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		if err != nil || retained {
 			return false, err
 		}
-	case remembered != nil && remembered.Driver == agyDriver:
+	case !samePlain && remembered != nil && remembered.Driver == agyDriver:
 		if remembered.Mode != "default" {
 			return false, nil
 		}
@@ -168,8 +174,8 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		}
 		previous = readDriverState(remembered.State)
 	default:
-		if sameStart || event.FirstPreInvocation || !plain &&
-			(remembered != nil || preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver) {
+		if !samePlain && (sameStart || event.FirstPreInvocation || !plain &&
+			(remembered != nil || preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver)) {
 			return false, nil
 		}
 		// Native launched(Agy) restores any retained Agy state and channel
@@ -182,7 +188,13 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 			previous = readDriverState(selection.Selected.State)
 		}
 	}
-	state, version, err := agyStartDocument(event, previous)
+	var retainedOwner *core.ProcessIncarnation
+	var ownerPID, ownerStart any
+	if samePlain && old.LaunchOwner != nil {
+		retainedOwner = old.LaunchOwner
+		ownerPID, ownerStart = retainedOwner.PID, retainedOwner.StartIdentity
+	}
+	state, version, err := agyStartDocument(event, previous, retainedOwner != nil)
 	if err != nil {
 		return false, err
 	}
@@ -192,8 +204,8 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	}
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running',last_transition=?,
 		runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=?,runtime_start_refusal=NULL,
-		launch_owner_pid=NULL,launch_owner_start_identity=NULL,plain_program=NULL WHERE id=?`,
-		transition, event.Runtime.PID, event.Runtime.StartIdentity, event.Session, expected.ID))
+		launch_owner_pid=?,launch_owner_start_identity=?,plain_program=NULL WHERE id=?`,
+		transition, event.Runtime.PID, event.Runtime.StartIdentity, event.Session, ownerPID, ownerStart, expected.ID))
 	if err := requiredMutation(ok, err, "binding changed during Antigravity startup"); err != nil {
 		return false, err
 	}
@@ -204,7 +216,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 			return false, err
 		}
 	}
-	if replacement || sessionChanged || event.InitialAdoption || event.FirstPreInvocation && !sameStart {
+	if replacement || sessionChanged || samePlain || event.InitialAdoption || event.FirstPreInvocation && !sameStart {
 		if err := r.closeBindingCapture(expected.ID, event.ObservedAtMs); err != nil {
 			return false, err
 		}
@@ -226,8 +238,22 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 			return false, err
 		}
 	}
-	err = r.rememberDriverSession(expected.IdentityID, agyDriver, "default", event.Session, state, version)
-	return err == nil, err
+	if err := r.rememberDriverSession(expected.IdentityID, agyDriver, "default", event.Session, state, version); err != nil {
+		return false, err
+	}
+	if retainedOwner == nil {
+		return true, nil
+	}
+	owner := *retainedOwner
+	if err := r.AssociateLaunchPreset(expected.IdentityID, expected.ID, owner, nil); err != nil {
+		return false, err
+	}
+	intent, err := r.findLaunchIntent(ports.LaunchIntent{Expected: *expected, Owner: owner})
+	if err != nil || intent == nil {
+		return err == nil, err
+	}
+	settled, err := r.settleProviderLaunchIntent(expected.ID, owner, "admitted", nil, nil)
+	return settled, requiredMutation(settled, err, "Antigravity intent changed during plain startup")
 }
 
 // RecordAgyStartRefusal mirrors native record_start_refusal and set_session_state.
@@ -282,7 +308,7 @@ func validAgyReplacement(event ports.AgyStartupObservation) bool {
 			old.LastTransition != nil && *old.LastTransition == "ended"
 }
 
-func agyStartDocument(event ports.AgyStartupObservation, previous *decodedDriverState) (*string, *uint16, error) {
+func agyStartDocument(event ports.AgyStartupObservation, previous *decodedDriverState, owned bool) (*string, *uint16, error) {
 	// Native after_start keeps a readable launch model on an unreported
 	// start. Observed model and usage do not cross the start.
 	var model *string
@@ -308,12 +334,12 @@ func agyStartDocument(event ports.AgyStartupObservation, previous *decodedDriver
 	var state string
 	var err error
 	switch {
-	case event.Owner != nil:
+	case owned:
 		// Native after_launch_start retains only this runtime's newer
 		// activity. Otherwise Agy's false startup_ready fences Idle.
 		if previous != nil && previous.activity != nil && previous.activity.PID == event.Runtime.PID &&
 			previous.activity.Start == event.Runtime.StartIdentity {
-			state, version, err = activityDocument(document, *previous.activity)
+			state, version, err = runtimeActivityDocument(document, previous.activity)
 		} else {
 			state, version, err = suppressStartupIdle(document, event.Session, event.Runtime)
 		}

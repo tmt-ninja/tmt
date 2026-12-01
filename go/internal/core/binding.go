@@ -40,6 +40,15 @@ type Binding struct {
 	Session         BindingSessionState
 }
 
+// MatchesSessionlessPlainRuntime matches a recorded plain program that execed
+// in place. A pane process also has to match the recorded pane incarnation.
+func (b Binding) MatchesSessionlessPlainRuntime(runtime ProcessIncarnation) bool {
+	s := b.Session
+	return s.PlainProgram != nil && s.ProviderSessionID == nil &&
+		s.Runtime != nil && *s.Runtime == runtime &&
+		(runtime.PID != b.PanePID || b.PaneIncarnation != nil && *b.PaneIncarnation == runtime.StartIdentity)
+}
+
 func (b Binding) EndpointKey() EndpointKey {
 	return EndpointKey{Host: b.Server.Host, ServerID: b.Server.ID, PaneID: b.PaneID}
 }

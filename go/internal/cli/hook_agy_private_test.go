@@ -529,6 +529,14 @@ func TestPrivateAgyStartupSelectionsMatchNative(t *testing.T) {
 	})
 }
 
+func TestPrivateAgySameProcessPlainExecMatchesNative(t *testing.T) {
+	checkPrivateAgyAdoptionFixtures(t, []agyAdoptionFixture{
+		{name: "owned child", replacement: &agyReplacementFixture{old: "same-plain", plain: true, selection: "foreign", ownedPlain: true}},
+		{name: "owned child with activity", replacement: &agyReplacementFixture{old: "same-plain", plain: true, selection: "foreign", ownedPlain: true, plainActivity: true}},
+		{name: "exec pane", execPane: true, replacement: &agyReplacementFixture{old: "same-plain", plain: true, selection: "foreign"}},
+	})
+}
+
 func TestPrivateAgySameChildFirstPromptMatchesNative(t *testing.T) {
 	var fixtures []agyAdoptionFixture
 	for _, tc := range []agyFirstPromptFixture{
@@ -957,10 +965,10 @@ func (f agyAdoptionFixture) stopRows(t *testing.T, ctx context.Context, db *sql.
 }
 
 type agyReplacementFixture struct {
-	old, callback, want string
-	failPrompt          bool
-	plain               bool
-	selection, refusal  string
+	old, callback, want              string
+	failPrompt                       bool
+	plain, ownedPlain, plainActivity bool
+	selection, refusal               string
 }
 
 func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tmuxtest.Server,
@@ -1195,6 +1203,14 @@ func (f agyReplacementFixture) checkSelectionStart(t *testing.T, ctx context.Con
 ) string {
 	t.Helper()
 	const session = "agy-fixture-session"
+	samePlain := f.old == "same-plain"
+	var ownerPID, ownerStart any = binding.PanePID, *binding.PaneIncarnation
+	if samePlain {
+		old = candidate
+		if !f.ownedPlain {
+			ownerPID, ownerStart = nil, nil
+		}
+	}
 	if f.old != "none" {
 		var plain, previous any = nil, "old-session"
 		if f.plain {
@@ -1202,13 +1218,25 @@ func (f agyReplacementFixture) checkSelectionStart(t *testing.T, ctx context.Con
 		}
 		write(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,runtime_start_identity=?,
 			observed_provider_session_id=?,launch_owner_pid=?,launch_owner_start_identity=?,plain_program=? WHERE id=?`,
-			state, transition, old.PID, old.Start, previous, binding.PanePID, *binding.PaneIncarnation, plain, binding.ID)
+			state, transition, old.PID, old.Start, previous, ownerPID, ownerStart, plain, binding.ID)
 		write(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
 			VALUES ('previous',?,?,'agy','old-session',?,?,?)`, binding.IdentityID, binding.ID, old.PID, old.Start, hookNowMs())
 		now := hookNowMs()
 		write(`INSERT INTO focus_checklists(id,identity_id,attempt_token,through_sequence,state,created_at_ms,
 			projection,opportunity,sealed_count,settled_at_ms)
 			VALUES ('previous',?,'previous',1,'delivered',?,'full','turn_boundary',1,?)`, binding.IdentityID, now, now)
+	}
+	if samePlain {
+		write(`UPDATE bindings SET runtime_start_refusal=? WHERE id=?`,
+			`{"driver":"agy","session":"old-session","reason":"admission_refused","atMs":10}`, binding.ID)
+	}
+	if f.ownedPlain {
+		write(`INSERT INTO launch_observations(binding_id,preferences_fingerprint,owner_pid,owner_start,
+			driver,created_at_ms,expires_at_ms,status) VALUES (?,?,?,?,'agy',100,200,'intent')`,
+			binding.ID, strings.Repeat("1", 64), ownerPID, ownerStart)
+		preset := fmt.Sprintf(`{"executable":"agy","model":null,"effort":null,"env":{},"binding":%q,"owner_pid":%d,"owner_start":%q,"harness":null,"session":null}`,
+			binding.ID, binding.PanePID, *binding.PaneIncarnation)
+		write(`INSERT INTO identity_metadata(identity_id,key,value) VALUES (?,'resume.launch',?)`, binding.IdentityID, preset)
 	}
 	if f.selection == "foreign" {
 		write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel,remembered_harness,
@@ -1224,6 +1252,11 @@ func (f agyReplacementFixture) checkSelectionStart(t *testing.T, ctx context.Con
 			driver_state_version,driver_state,stale_at_ms,resume_pending_at_ms,channel)
 			VALUES (?,'agy','default','agy-retained',1,'{"model":"gemini-retained"}',13,14,0)`, binding.IdentityID)
 	}
+	if f.plainActivity {
+		document := fmt.Sprintf(`{"model":"gemini-retained","activity":{"session":"agy-retained","pid":%d,"start":%q,"state":"working","turn":null,"sinceMs":101,"lastActivityMs":102}}`,
+			candidate.PID, candidate.Start)
+		write("UPDATE identity_resume_records SET driver_state_version=3,driver_state=? WHERE harness='agy'", document)
+	}
 	write(`INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id,
 		driver_state_version,driver_state,stale_at_ms,resume_pending_at_ms,channel)
 		VALUES (?,'pi','default','pi-retained',1,'{"model":"pi-old"}',15,16,1)`, binding.IdentityID)
@@ -1232,16 +1265,22 @@ func (f agyReplacementFixture) checkSelectionStart(t *testing.T, ctx context.Con
 		var rows string
 		err := db.QueryRowContext(ctx, `SELECT json_array(b.runtime_state,b.last_transition,
 			COALESCE(b.runtime_pid=? AND b.runtime_start_identity=?,0),b.observed_provider_session_id,
-			b.launch_owner_pid IS NULL,b.plain_program,
+			CASE WHEN b.launch_owner_pid IS NULL THEN 1
+				WHEN b.launch_owner_pid=? AND b.launch_owner_start_identity=? THEN 0 ELSE -1 END,b.plain_program,
 			p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,
-			p.driver_state_version,p.driver_state,p.stale_at_ms,p.resume_pending_at_ms,
+			p.driver_state_version,CASE
+				WHEN json_type(p.driver_state,'$.noStartupIdle') IS NOT NULL
+					THEN json_remove(p.driver_state,'$.noStartupIdle.pid','$.noStartupIdle.start') || ''
+				WHEN json_type(p.driver_state,'$.activity') IS NOT NULL
+					THEN json_remove(p.driver_state,'$.activity.pid','$.activity.start') || ''
+				ELSE p.driver_state END,p.stale_at_ms,p.resume_pending_at_ms,
 			json((SELECT json_group_array(json_array(harness,runtime_mode,provider_session_id,
 				driver_state_version,driver_state,stale_at_ms,resume_pending_at_ms,channel))
 				FROM (SELECT * FROM identity_resume_records ORDER BY harness))),
 			(SELECT closed_ms IS NOT NULL FROM capture_batches WHERE id='previous'),
 			(SELECT confirmed_at_ms IS NOT NULL FROM focus_checklists WHERE id='previous'))
 			FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`,
-			candidate.PID, candidate.Start).Scan(&rows)
+			candidate.PID, candidate.Start, binding.PanePID, *binding.PaneIncarnation).Scan(&rows)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1273,8 +1312,47 @@ func (f agyReplacementFixture) checkSelectionStart(t *testing.T, ctx context.Con
 	if f.old == "none" {
 		closed = "null,null"
 	}
-	want := fmt.Sprintf(`["running","started",1,%q,1,null,"agy",%s,"agy","default",%q,%s,null,null,[%s],%s]`,
-		session, channel, session, document, history, closed)
+	owner := 1
+	if samePlain {
+		closed = "1,0"
+		var cleared bool
+		if err := db.QueryRowContext(ctx, "SELECT runtime_start_refusal IS NULL FROM bindings").Scan(&cleared); err != nil || !cleared {
+			t.Fatalf("same-process plain start cleared refusal = %t: %v", cleared, err)
+		}
+	}
+	if f.ownedPlain {
+		owner = 0
+		document = fmt.Sprintf("6,%q", `{"model":"gemini-retained","noStartupIdle":{"session":"agy-fixture-session"}}`)
+		proof := "$.noStartupIdle"
+		if f.plainActivity {
+			document = fmt.Sprintf("3,%q", `{"model":"gemini-retained","activity":{"session":"agy-retained","state":"working","turn":null,"sinceMs":101,"lastActivityMs":102}}`)
+			proof = "$.activity"
+		}
+		var exact bool
+		err := db.QueryRowContext(ctx, `SELECT json_extract(driver_state,?)=?
+			AND json_extract(driver_state,?)=? FROM identity_session_preferences`,
+			proof+".pid", candidate.PID, proof+".start", candidate.Start).Scan(&exact)
+		if err != nil || !exact {
+			t.Fatalf("startup document matches exact runtime = %t: %v", exact, err)
+		}
+		var launch, preset string
+		err = db.QueryRowContext(ctx, `SELECT json_array(status,driver,created_at_ms,expires_at_ms,preferences_fingerprint,
+			step,reason,detail,provider_pid,provider_session) FROM launch_observations
+			WHERE binding_id=? AND owner_pid=? AND owner_start=?`, binding.ID, ownerPID, ownerStart).Scan(&launch)
+		if err != nil || launch != fmt.Sprintf(`["admitted","agy",100,200,%q,null,null,null,null,null]`, strings.Repeat("1", 64)) {
+			t.Fatalf("exact settled launch = %s: %v", launch, err)
+		}
+		err = db.QueryRowContext(ctx, `SELECT json_set(value,'$.binding','binding','$.owner_pid',0,'$.owner_start','owner')
+			FROM identity_metadata WHERE identity_id=? AND key='resume.launch'
+			AND json_extract(value,'$.binding')=?
+			AND json_extract(value,'$.owner_pid')=? AND json_extract(value,'$.owner_start')=?`,
+			binding.IdentityID, binding.ID, ownerPID, ownerStart).Scan(&preset)
+		if err != nil || preset != `{"executable":"agy","model":"gemini-retained","effort":null,"env":{},"binding":"binding","owner_pid":0,"owner_start":"owner","harness":"agy","session":"agy-fixture-session"}` {
+			t.Fatalf("exact associated preset = %s: %v", preset, err)
+		}
+	}
+	want := fmt.Sprintf(`["running","started",1,%q,%d,null,"agy",%s,"agy","default",%q,%s,null,null,[%s],%s]`,
+		session, owner, channel, session, document, history, closed)
 	if after != want {
 		t.Fatalf("Agy selection rows = %s, want %s", after, want)
 	}

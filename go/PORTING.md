@@ -1937,7 +1937,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   activity-only Stop and interrupt. Native's learning-only receipt when an
   installed observer owns Stop is pinned separately with the deferred
   hook-supervision diagnostics.
-- [ ] `CLI-29a`. Agy same-process turnover and remaining independent admission.
+- [x] `CLI-29a`. Agy same-process turnover and independent SessionStart admission.
   Independent tmux SessionStart refreshes the exact Agy/default session of
   an unowned process and can change the key only after a provider Ended
   boundary in Unknown. `TestPrivateAgyInitialPromptAdoptionMatchesNative`
@@ -1988,7 +1988,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestManagedAgyAwaitingDigestMatchesNative` compares scoped and discovered
   continuation, claim settlement, Running capture and capture before a
   later scope refusal. A drifted claimed runtime settles unsent.
-  Remaining: same-process plain exec.
+  Independent SessionStart also admits a recorded sessionless plain runtime
+  that execs Agy in place. Native `refused_start` and
+  `AgyObservation::propose` admit the pane process only for this exact
+  PID/start match. Admission keeps the recorded owner, if any, and closes the
+  old capture on the first provider key while leaving the continuation open.
+  `TestPrivateAgySameProcessPlainExecMatchesNative` compares context, retained
+  preferences, exact launch and preset, and the owner's activity or startup
+  Idle fence. `TestAgySessionStartPaneProcessRequiresExactSessionlessPlainRuntime`
+  pins the pane exception, and `TestAgyPlainStartupFencesSelectionAndRollsBack`
+  pins drift and rollback.
 - [ ] `CLI-29b`. Agy built-in PTY and remaining host callbacks.
   Match the native caller and owner proofs for startup, prompts, tools and
   Stop. Keep Digest handoff admission in CLI-49f.
@@ -2006,6 +2015,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   independent adoption.
 - [ ] `CLI-29f`. Review the recorded native/Go stale pane-start divergence
   in independent Agy Stop adoption. The paired test already pins both sides.
+- [ ] `CLI-29g`. Agy plain-exec prompts and unscoped owned activity.
+  Trace the first PreInvocation from a recorded plain runtime and later
+  independent callbacks that match a retained owner after SessionStart.
+  Reuse the exact current binding and runtime proof without inferring scope.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.
