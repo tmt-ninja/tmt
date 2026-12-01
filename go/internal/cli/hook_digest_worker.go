@@ -50,6 +50,17 @@ type hookDigestWorkerResult struct {
 	refusal hookDigestRefusal
 }
 
+func (r hookDigestWorkerResult) learningOutcome() core.DigestLearningOutcome {
+	switch {
+	case r.refusal != "":
+		return core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(r.refusal)}
+	case r.empty != "":
+		return core.DigestLearningOutcome{Kind: core.DigestLearningEmpty, Name: string(r.empty)}
+	default:
+		return core.DigestLearningOutcome{}
+	}
+}
+
 type hookDigestEmpty string
 
 const (

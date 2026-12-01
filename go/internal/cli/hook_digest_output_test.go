@@ -2,11 +2,15 @@ package cli
 
 import (
 	"context"
+	"encoding/json/v2"
+	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -33,12 +37,13 @@ func TestClaudeDigestOnlyCompletePublicationIsDelivered(t *testing.T) {
 		size          int
 		write         bool
 		want          core.DigestState
+		learning      core.DigestLearningOutcome
 	}{
-		{"complete", true, true, -1, true, core.DigestStateDelivered},
-		{"zero bytes", true, true, 0, true, core.DigestStateDefinitelyUnsent},
-		{"partial", true, true, 1, true, core.DigestStateUncertain},
-		{"launch replaced", false, true, 0, false, core.DigestStateDefinitelyUnsent},
-		{"attempt replaced", true, false, 0, false, ""},
+		{"complete", true, true, -1, true, core.DigestStateDelivered, core.DigestLearningOutcome{Kind: core.DigestLearningDelivered}},
+		{"zero bytes", true, true, 0, true, core.DigestStateDefinitelyUnsent, core.DigestLearningOutcome{}},
+		{"partial", true, true, 1, true, core.DigestStateUncertain, core.DigestLearningOutcome{}},
+		{"launch replaced", false, true, 0, false, core.DigestStateDefinitelyUnsent, core.DigestLearningOutcome{}},
+		{"attempt replaced", true, false, 0, false, "", core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: "checklist_changed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &claudeDigestFixture{policy: core.DigestPolicyView{IdentityID: batch.IdentityID}}
@@ -46,7 +51,7 @@ func TestClaudeDigestOnlyCompletePublicationIsDelivered(t *testing.T) {
 				store.policy.ActiveChecklist = &batch
 			}
 			writes := 0
-			err := publishStopDigest(t.Context(), store, digest.ClaimedChecklist{Batch: batch, Text: "digest"},
+			learning, err := publishStopDigest(t.Context(), store, digest.ClaimedChecklist{Batch: batch, Text: "digest"},
 				func(context.Context) bool { return tc.proof },
 				func(_ context.Context, payload []byte) (int, error) {
 					writes++
@@ -58,8 +63,8 @@ func TestClaudeDigestOnlyCompletePublicationIsDelivered(t *testing.T) {
 					}
 					return tc.size, io.ErrShortWrite
 				}, func() uint64 { return 10 })
-			if err != nil || (writes == 1) != tc.write || writes > 1 {
-				t.Fatalf("publication writes = %d, %v", writes, err)
+			if err != nil || (writes == 1) != tc.write || writes > 1 || learning != tc.learning {
+				t.Fatalf("publication writes = %d, error = %v, learning = %+v, want %+v", writes, err, learning, tc.learning)
 			}
 			if tc.want == "" {
 				if len(store.settled) != 0 {
@@ -71,5 +76,96 @@ func TestClaudeDigestOnlyCompletePublicationIsDelivered(t *testing.T) {
 				t.Fatalf("settlements = %+v, want exact %s", store.settled, tc.want)
 			}
 		})
+	}
+}
+
+type digestLearningRecorder struct {
+	hookDigestStore
+	deadline time.Time
+	launch   core.HookCaptureLaunch
+	driver   core.DriverName
+	outcome  core.DigestLearningOutcome
+	calls    int
+}
+
+func (r *digestLearningRecorder) RecordDigestOutcome(ctx context.Context, launch core.HookCaptureLaunch,
+	driver core.DriverName, outcome core.DigestLearningOutcome,
+) (bool, error) {
+	r.deadline, _ = ctx.Deadline()
+	r.launch, r.driver, r.outcome = launch, driver, outcome
+	r.calls++
+	return false, errors.New("advisory write failed")
+}
+
+func TestDigestParentLearningRequiresManagedLaunchAndExactScope(t *testing.T) {
+	coordinates := hookCoordinates{
+		IdentityID:   "11111111-1111-4111-8111-111111111111",
+		BindingID:    "22222222-2222-4222-8222-222222222222",
+		Owner:        core.ProcessIncarnation{PID: 42, StartIdentity: hookStart},
+		StartupInput: true,
+	}
+	raw, err := json.Marshal(coordinates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exact := core.HookCaptureLaunch{
+		IdentityID: coordinates.IdentityID, BindingID: coordinates.BindingID,
+		OwnerPID: coordinates.Owner.PID, OwnerStart: coordinates.Owner.StartIdentity, StartupInput: true,
+	}
+	wrong := exact
+	wrong.StartupInput = false
+	refusal := core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: "worker_timeout"}
+	for _, tc := range []struct {
+		name, env    string
+		scope        *core.HookCaptureLaunch
+		outcome      core.DigestLearningOutcome
+		cancel, want bool
+	}{
+		{name: "explicit exact", env: string(raw), scope: &exact, outcome: refusal, want: true},
+		{name: "discovery uses injected launch", env: string(raw), outcome: refusal, want: true},
+		{name: "scope differs", env: string(raw), scope: &wrong, outcome: refusal},
+		{name: "scope alone", scope: &exact, outcome: refusal},
+		{name: "malformed environment", env: "{}", scope: &exact, outcome: refusal},
+		{name: "expired", env: string(raw), outcome: refusal, cancel: true},
+		{name: "no outcome", env: string(raw)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := &digestLearningRecorder{}
+			app := application{store: recorder, caller: callerSelector{lookup: func(key string) (string, bool) {
+				if key != hookLaunchEnv {
+					t.Fatalf("unexpected environment key %q", key)
+				}
+				return tc.env, tc.env != ""
+			}}}
+			deadline := time.Now().Add(time.Second)
+			ctx, cancel := context.WithDeadline(t.Context(), deadline)
+			defer cancel()
+			if tc.cancel {
+				cancel()
+			}
+			app.recordDigestOutcome(ctx, home.Root{}, core.DriverCodex, tc.scope, tc.outcome)
+			if tc.want {
+				if recorder.calls != 1 || recorder.launch != exact || recorder.outcome != tc.outcome ||
+					recorder.driver != core.DriverCodex || !recorder.deadline.Equal(deadline) {
+					t.Fatalf("recorded %+v", recorder)
+				}
+			} else if recorder.calls != 0 {
+				t.Fatalf("unexpected learning write %+v", recorder)
+			}
+		})
+	}
+}
+
+func TestDigestWorkerLearningPreservesRefusalPrecedence(t *testing.T) {
+	report := hookDigestWorkerResult{empty: digestActiveClaim}
+	if got := report.learningOutcome(); got != (core.DigestLearningOutcome{Kind: core.DigestLearningEmpty, Name: "active_claim"}) {
+		t.Fatalf("empty report = %+v", got)
+	}
+	report.refusal = digestWorkerTimeout
+	if got := report.learningOutcome(); got != (core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: "worker_timeout"}) {
+		t.Fatalf("refusal and empty report = %+v", got)
+	}
+	if got := (hookDigestWorkerResult{handoff: &hookDigestHandoff{}}).learningOutcome(); got != (core.DigestLearningOutcome{}) {
+		t.Fatalf("private handoff alone granted learning evidence: %+v", got)
 	}
 }

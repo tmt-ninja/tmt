@@ -159,6 +159,15 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 	}
 	defer db.Close()
 	seedPrivateDigestItem(t, ctx, store, db, worker)
+	result, err := db.ExecContext(ctx, `UPDATE launch_observations
+		SET step='context',reason='budget_timeout',detail='digest_stop:worker_timeout'
+		WHERE status='admitted' AND binding_id=(SELECT id FROM bindings WHERE identity_id=?)`, worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if affected, err := result.RowsAffected(); err != nil || affected != 1 {
+		t.Fatalf("seed managed launch refusal: %d rows, %v", affected, err)
+	}
 
 	raw := readStage("digest")
 	var output struct{ Decision, Reason string }
@@ -170,6 +179,12 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 	var confirmed *uint64
 	if err := db.QueryRowContext(ctx, "SELECT id,state,confirmed_at_ms FROM focus_checklists WHERE identity_id=?", worker).Scan(&checklistID, &state, &confirmed); err != nil || state != "delivered" || confirmed != nil {
 		t.Fatalf("settlement = %q, confirmed = %v, %v", state, confirmed, err)
+	}
+	var diagnostic string
+	if err := db.QueryRowContext(ctx, `SELECT json_array(step,reason,detail) FROM launch_observations
+		WHERE status='admitted' AND binding_id=(SELECT id FROM bindings WHERE identity_id=?)`, worker).
+		Scan(&diagnostic); err != nil || diagnostic != "[null,null,null]" {
+		t.Fatalf("complete provider delivery left diagnostic %s: %v", diagnostic, err)
 	}
 	if raw := readStage("continued"); raw != "" {
 		t.Fatalf("continued Stop produced recursive output %q", raw)

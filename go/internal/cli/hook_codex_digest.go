@@ -38,6 +38,8 @@ func (app application) runCodexDigest(ctx context.Context, root home.Root, out *
 	}
 	env := invoke.OverlayEnv(os.Environ(), []string{home.EnvHome + "=" + root.Dir})
 	report := runProviderDigestWorker(ctx, process.Runner{}, executable, "codex", env, body, scope)
+	learning := report.learningOutcome()
+	defer func() { app.recordDigestOutcome(ctx, root, core.DriverCodex, scope, learning) }()
 	handoff := report.handoff
 	if handoff == nil || handoff.Runtime == nil || !validHookIncarnation(*handoff.Runtime) ||
 		handoff.Session != session {
@@ -48,14 +50,15 @@ func (app application) runCodexDigest(ctx context.Context, root home.Root, out *
 		return 0
 	}
 	defer closeStore()
-	app.store = store
+	proofApp := app
+	proofApp.store = store
 	claim := digest.ClaimedChecklist{
 		Batch: core.DigestChecklist{IdentityID: handoff.Launch.IdentityID, ID: handoff.ChecklistID, AttemptToken: handoff.AttemptToken},
 		Text:  handoff.Digest,
 	}
 	recheck := func(ctx context.Context) bool {
 		proved := false
-		err := app.withCodexDigestLaunch(ctx, root, session, &handoff.Launch, process.Runner{},
+		err := proofApp.withCodexDigestLaunch(ctx, root, session, &handoff.Launch, process.Runner{},
 			func(_ core.HookCaptureLaunch, evidence codexHookEvidence) error {
 				proved = evidence.main == *handoff.Runtime
 				return nil
@@ -65,7 +68,7 @@ func (app application) runCodexDigest(ctx context.Context, root home.Root, out *
 	write := func(ctx context.Context, body []byte) (int, error) {
 		return process.WriteHandoff(ctx, out, body)
 	}
-	_ = publishStopDigest(ctx, store, claim, recheck, write, hookNowMs)
+	learning, _ = publishStopDigest(ctx, store, claim, recheck, write, hookNowMs)
 	return 0
 }
 

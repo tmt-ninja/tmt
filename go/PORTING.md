@@ -2444,9 +2444,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pins native BUSY and LOCKED classification. The storage-only
   `DigestLearningStore.RecordDigestOutcome` now records fixed evidence on
   the exact admitted launch row. `TestDigestOutcomeMatchesNativeDiagnosticBytes`
-  pins the native diagnostic mappings and precedence. Next wire
-  `digest_hook_command.rs::record_outcome` in the parent and recover typed
-  launch refusals.
+  pins the native diagnostic mappings and precedence. The parent now
+  records typed reports, checked attempt drift and complete delivery using
+  the managed launch and the existing deadline, following
+  `digest_hook_command.rs::record_outcome`. The private Claude Stop test
+  pins clearing a stored refusal after delivery. Next recover typed
+  launch refusals from the exact failed verification checks.
 - [ ] `CLI-49e`. Legacy `__focus-hook` restart notice. Preserve the original
   alias through dispatch and claim native's one bounded notice for the
   proved session, including optional merge with a successful Digest.

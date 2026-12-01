@@ -93,6 +93,8 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	}
 	env := invoke.OverlayEnv(os.Environ(), []string{home.EnvHome + "=" + root.Dir})
 	report := runProviderDigestWorker(ctx, process.Runner{}, executable, "claude", env, body, launch)
+	learning := report.learningOutcome()
+	defer func() { app.recordDigestOutcome(ctx, root, core.DriverClaude, launch, learning) }()
 	handoff := report.handoff
 	if handoff == nil {
 		return 0
@@ -113,7 +115,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 		_, main, err := app.proveClaudeStop(ctx, store, stop, &handoff.Launch, process.Runner{})
 		return err == nil && main.PID != 0
 	}
-	_ = publishStopDigest(ctx, store, claim, recheck, write, hookNowMs)
+	learning, _ = publishStopDigest(ctx, store, claim, recheck, write, hookNowMs)
 	return 0
 }
 
