@@ -5,15 +5,23 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"regexp"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-// ClaimLegacyNotice implements the exclusive claim in native
-// runtime/hook_notices.rs. Age-based marker cleanup is a separate slice.
+const legacyNoticeDirectory = "hook-notices"
+const legacyNoticeRetention = 30 * 24 * time.Hour
+
+// Match native HarnessId::new and the 32 lowercase hexadecimal digest bytes.
+var legacyNoticeMarkerName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}-[a-f0-9]{32}$`)
+
+// ClaimLegacyNotice implements the exclusive claim in native runtime/hook_notices.rs.
 func ClaimLegacyNotice(ctx context.Context, root home.Root, driver core.DriverName, session string) (bool, error) {
 	if _, bounded := ctx.Deadline(); !bounded || session == "" || (driver != core.DriverClaude && driver != core.DriverCodex) {
 		return false, errors.New("invalid legacy Digest notice")
@@ -26,8 +34,7 @@ func ClaimLegacyNotice(ctx context.Context, root home.Root, driver core.DriverNa
 		return false, err
 	}
 	defer base.Close()
-	const directory = "hook-notices"
-	if err := base.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := base.Mkdir(legacyNoticeDirectory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return false, err
 	}
 	parent, err := base.Open(".")
@@ -35,7 +42,7 @@ func ClaimLegacyNotice(ctx context.Context, root home.Root, driver core.DriverNa
 		return false, err
 	}
 	defer parent.Close()
-	dir, err := sys.OpenEntryNoFollow(parent, directory, os.O_RDONLY, 0)
+	dir, err := sys.OpenEntryNoFollow(parent, legacyNoticeDirectory, os.O_RDONLY, 0)
 	if err != nil {
 		return false, err
 	}
@@ -44,7 +51,7 @@ func ClaimLegacyNotice(ctx context.Context, root home.Root, driver core.DriverNa
 	if err != nil {
 		return false, err
 	}
-	if !info.IsDir() || !sys.FileOwnedByEffectiveUser(info) || info.Mode().Perm()&0077 != 0 {
+	if !info.IsDir() || !privateLegacyNoticeEntry(info) {
 		return false, errors.New("unavailable private hook notice directory")
 	}
 	if err := ctx.Err(); err != nil {
@@ -59,5 +66,68 @@ func ClaimLegacyNotice(ctx context.Context, root home.Root, driver core.DriverNa
 		return false, err
 	}
 	_ = marker.Close()
+	removeOldLegacyNoticeMarkers(ctx, base, dir, time.Now())
 	return true, nil
+}
+
+func removeOldLegacyNoticeMarkers(ctx context.Context, base *os.Root, dir *os.File, now time.Time) {
+	if ctx.Err() != nil {
+		return
+	}
+	// Use an anchored Lstat and unlink only in the directory opened without
+	// following its final component. A substituted directory fails this fence.
+	root, err := base.OpenRoot(legacyNoticeDirectory)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	opened, err := dir.Stat()
+	if err != nil {
+		return
+	}
+	info, err := root.Stat(".")
+	if err != nil || !os.SameFile(opened, info) || !privateLegacyNoticeEntry(info) {
+		return
+	}
+	entry, err := base.Lstat(legacyNoticeDirectory)
+	if err != nil || !os.SameFile(info, entry) {
+		return
+	}
+	for ctx.Err() == nil {
+		entries, err := dir.ReadDir(64)
+		for _, entry := range entries {
+			if ctx.Err() != nil {
+				return
+			}
+			if legacyNoticeMarkerName.MatchString(entry.Name()) {
+				removeOldLegacyNoticeMarker(ctx, root, dir, entry.Name(), now)
+			}
+		}
+		if err != nil || len(entries) == 0 {
+			return
+		}
+	}
+}
+
+func removeOldLegacyNoticeMarker(ctx context.Context, root *os.Root, dir *os.File, name string, now time.Time) {
+	before, err := root.Lstat(name)
+	if err != nil || !expiredLegacyNotice(before, now) {
+		return
+	}
+	current, err := root.Lstat(name)
+	deadline, bounded := ctx.Deadline()
+	if err != nil || !os.SameFile(before, current) || !expiredLegacyNotice(current, now) ||
+		ctx.Err() != nil || !bounded || !time.Now().Before(deadline) {
+		return
+	}
+	_ = sys.UnlinkEntry(dir, name, false)
+}
+
+func expiredLegacyNotice(info fs.FileInfo, now time.Time) bool {
+	return info.Mode().IsRegular() && privateLegacyNoticeEntry(info) && info.Size() == 0 &&
+		now.Sub(info.ModTime()) > legacyNoticeRetention
+}
+
+func privateLegacyNoticeEntry(info fs.FileInfo) bool {
+	return sys.FileOwnedByEffectiveUser(info) && info.Mode().Perm()&0077 == 0
 }
