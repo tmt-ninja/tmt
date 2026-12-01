@@ -53,18 +53,51 @@ function oneLine(text, limit = 300) {
   return line.length > limit ? `${line.slice(0, limit - 3)}...` : line;
 }
 
-async function fetchText(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000), redirect: 'follow' });
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
-  return response.text();
+const PUBLIC_READ_ATTEMPT_MS = 60_000;
+const PUBLIC_READ_ATTEMPTS = 3;
+// Preserve the full body-read allowance for each attempt, plus the 1 s and 2 s backoff.
+const PUBLIC_READ_DEADLINE_MS = PUBLIC_READ_ATTEMPTS * PUBLIC_READ_ATTEMPT_MS + 3000;
+
+async function fetchPublic(url, readBody, { request, wait, now }) {
+  const deadline = now() + PUBLIC_READ_DEADLINE_MS;
+  let remaining = PUBLIC_READ_DEADLINE_MS;
+  for (let attempt = 1; ; attempt += 1) {
+    const signal = AbortSignal.timeout(Math.min(PUBLIC_READ_ATTEMPT_MS, remaining));
+    let failure;
+    let status;
+    try {
+      const response = await request(url, { signal, redirect: 'follow' });
+      if (response.ok) return await readBody(response);
+      status = response.status;
+      failure = new Error(`HTTP ${status} for ${url}`);
+      // Release the unsuccessful response without replacing the HTTP diagnostic.
+      void response.body?.cancel().catch(() => {});
+    } catch (error) {
+      const timedOut = signal.aborted && (error === signal.reason || error?.name === 'AbortError');
+      if (!(error instanceof TypeError) && !timedOut) throw error;
+      failure = error;
+    }
+    const delay = 1000 * attempt;
+    if (
+      (status !== undefined && status < 500) ||
+      attempt === PUBLIC_READ_ATTEMPTS ||
+      Math.floor(deadline - now()) <= delay
+    )
+      throw failure;
+    process.stderr.write(
+      `Public fetch attempt ${attempt}/${PUBLIC_READ_ATTEMPTS} failed: ${oneLine(failure.message)}. Retrying in ${delay} ms.\n`
+    );
+    await wait(delay);
+    remaining = Math.floor(deadline - now());
+    if (remaining < 1) throw failure;
+  }
 }
 
 /** Public assets are bounded and unauthenticated, including redirects. */
-async function fetchBytes(url, maximum) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000), redirect: 'follow' });
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+async function readBytes(response, maximum) {
   const chunks = [];
   let size = 0;
+  if (!response.body) throw new Error('Public artifact has no response body');
   const reader = response.body.getReader();
   try {
     for (;;) {
@@ -76,7 +109,7 @@ async function fetchBytes(url, maximum) {
     }
     return Buffer.concat(chunks);
   } finally {
-    await reader.cancel();
+    await reader.cancel().catch(() => {});
   }
 }
 
@@ -118,8 +151,8 @@ function skillsOf(directory) {
 /**
  * Installs and checks `tag` of `product` from the public release, under `root`, and returns the
  * results, one per check, stopping at the first that fails (the later ones depend on it).
- * `source` is a checkout of the tag, `fetch` the one network read of this script, `wait` the pause
- * for latest-installer lag, `now` the clock that bounds it and `systemPath` the directories after the prefix on the isolated PATH.
+ * `source` is a checkout of the tag, `request` is the unauthenticated fetch transport, and
+ * `wait` and `now` control retry backoff and latest-installer lag.
  */
 export async function smokeRelease({
   product,
@@ -129,10 +162,12 @@ export async function smokeRelease({
   root,
   target = nativeHostTarget(),
   inspectArchitecture = assertMacOsArchitecture,
-  fetch: read = fetchText,
-  download = fetchBytes,
+  request = fetch,
+  fetch: read = (url) => fetchPublic(url, (response) => response.text(), { request, wait, now }),
+  download = (url, maximum) =>
+    fetchPublic(url, (response) => readBytes(response, maximum), { request, wait, now }),
   wait = sleep,
-  now = Date.now,
+  now = () => performance.now(),
   githubToken,
   systemPath = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'],
   verifyColab = verifyColabApp,
@@ -240,8 +275,8 @@ export async function smokeRelease({
       }
       const mismatch = `the latest installer is for ${embedded}, not ${version}`;
       // The published latest pointer can lag publication by minutes (#813, #1745). Only an older
-      // alpha is that condition; download errors, malformed data and an unexpected newer version
-      // fail immediately. One deadline bounds the wait, not a read count.
+      // alpha is that condition. An exhausted download, malformed data or an unexpected newer
+      // version fails without a lag poll. One deadline bounds the lag wait, not a read count.
       const lagging = isAlphaVersion(embedded) && compareVersions(embedded, version) < 0;
       if (!lagging || now() - startedAt + LATEST_LAG_POLL_MS > LATEST_LAG_DEADLINE_MS)
         throw new Error(mismatch);

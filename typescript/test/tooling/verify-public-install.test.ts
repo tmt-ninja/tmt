@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { colabFixtureBinary } from '../support/colab-runtime-fixture.js';
 import { verifyColabApp } from '../../scripts/colab-runtime-proof.mjs';
 import {
@@ -186,6 +186,8 @@ function run(
     systemPath?: string[];
     installerVersions?: string[];
     fetchError?: string;
+    request?: typeof globalThis.fetch;
+    requestElapsedMs?: number[];
     githubToken?: string;
     download?: (url: string, maximum: number) => Promise<Uint8Array>;
     target?: string;
@@ -205,8 +207,10 @@ function run(
   writeFileSync(path.join(source, 'skills', 'index.txt'), 'not a skill\n');
   const fetched: string[] = options.fetches ?? [];
   const waits: number[] = [];
-  // A virtual clock that only `wait` advances, so the lag deadline is exact and instant.
+  // Backoff and simulated request time advance the clock without real sleeps.
   let clock = 0;
+  let requestIndex = 0;
+  const request = options.request;
   const inspected: string[] = [];
   return {
     root,
@@ -240,21 +244,31 @@ function run(
           })),
       ...(options.download ? { download: options.download } : {}),
       ...(options.systemPath ? { systemPath: options.systemPath } : {}),
-      fetch: async (url: string) => {
-        fetched.push(url);
-        if (options.fetchError) throw new Error(options.fetchError);
-        return installerText({
-          ...fake,
-          ...(options.installerVersions
-            ? {
-                version:
-                  options.installerVersions[
-                    Math.min(fetched.length - 1, options.installerVersions.length - 1)
-                  ],
-              }
-            : {}),
-        });
-      },
+      ...(request
+        ? {
+            request: (...args: Parameters<typeof fetch>) => {
+              clock += options.requestElapsedMs?.[requestIndex] ?? 0;
+              requestIndex += 1;
+              return request(...args);
+            },
+          }
+        : {
+            fetch: async (url: string) => {
+              fetched.push(url);
+              if (options.fetchError) throw new Error(options.fetchError);
+              return installerText({
+                ...fake,
+                ...(options.installerVersions
+                  ? {
+                      version:
+                        options.installerVersions[
+                          Math.min(fetched.length - 1, options.installerVersions.length - 1)
+                        ],
+                    }
+                  : {}),
+              });
+            },
+          }),
       wait: async (milliseconds: number) => {
         waits.push(milliseconds);
         clock += milliseconds;
@@ -265,6 +279,69 @@ function run(
 }
 
 const failed = (results: SmokeResult[]) => results.filter(({ ok }) => !ok);
+
+const response618 = () =>
+  Object.defineProperty(new Response(null, { status: 503 }), 'status', { value: 618 });
+
+describe('public installer fetch retry', () => {
+  it.each([
+    ['HTTP 618', response618],
+    ['HTTP 503', () => new Response(null, { status: 503 })],
+    [
+      'transport failure',
+      () => {
+        throw new TypeError('fetch failed');
+      },
+    ],
+  ])('completes the smoke after %s followed by success', async (_label, firstFailure) => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () => firstFailure())
+      .mockResolvedValueOnce(new Response(installerText()));
+    const attempt = run({}, { request });
+    expect(failed(await attempt.results)).toEqual([]);
+    expect(request).toHaveBeenCalledTimes(2);
+    for (const [url, options] of request.mock.calls) {
+      expect(url).toBe(installerUrl('wkh237/tmt'));
+      expect(options).toEqual({ signal: expect.any(AbortSignal), redirect: 'follow' });
+    }
+    expect(attempt.waits).toEqual([1000]);
+  });
+
+  it('fails immediately on HTTP 404 without executing the installer', async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 404 }));
+    const attempt = run({}, { request });
+    expect(await attempt.results).toEqual([
+      {
+        check: 'public installer',
+        ok: false,
+        reason: `HTTP 404 for ${installerUrl('wkh237/tmt')}`,
+      },
+    ]);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(attempt.waits).toEqual([]);
+  });
+
+  it('bounds repeated HTTP 618 to three attempts within one request deadline', async () => {
+    const timeouts = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const request = vi.fn<typeof fetch>().mockImplementation(async () => response618());
+      const attempt = run({}, { request, requestElapsedMs: [60_000, 60_000, 60_000] });
+      expect(await attempt.results).toEqual([
+        {
+          check: 'public installer',
+          ok: false,
+          reason: `HTTP 618 for ${installerUrl('wkh237/tmt')}`,
+        },
+      ]);
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(attempt.waits).toEqual([1000, 2000]);
+      expect(timeouts.mock.calls).toEqual([[60_000], [60_000], [60_000]]);
+    } finally {
+      timeouts.mockRestore();
+    }
+  });
+});
 
 describe('the public installer smoke of a CLI release', () => {
   it('stops an arm64 install before running it and rejects an upgrade that switches architecture', async () => {
@@ -966,30 +1043,35 @@ describe('public standalone driver smoke', () => {
       {},
       archiveName
     );
-    const urls: string[] = [];
     const fake = {
       driverExecutable: path.resolve('../rust/target/debug/tmt'),
     };
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(installerText(fake)))
+      .mockResolvedValueOnce(response618())
+      .mockImplementation(
+        async (url) =>
+          new Response(
+            readFileSync(
+              String(url).endsWith('/dist-manifest.json') ? artifact.manifest : artifact.archive
+            )
+          )
+      );
     const attempt = run(fake, {
       product: 'driver-herdr',
       tag: 'tmt-driver-herdr-v0.1.0-alpha.0',
-      download: async (url, maximum) => {
-        urls.push(url);
-        const bytes = readFileSync(
-          url.endsWith('/dist-manifest.json') ? artifact.manifest : artifact.archive
-        );
-        expect(bytes.length).toBeLessThan(maximum);
-        return bytes;
-      },
+      request,
     });
     expect(failed(await attempt.results)).toEqual([]);
-    expect(attempt.waits).toEqual([]);
-    expect(urls).toEqual(
-      ['dist-manifest.json', archiveName].map(
+    expect(attempt.waits).toEqual([1000]);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      installerUrl('wkh237/tmt'),
+      ...['dist-manifest.json', 'dist-manifest.json', archiveName].map(
         (name) =>
           `https://github.com/wkh237/tmt/releases/download/tmt-driver-herdr-v0.1.0-alpha.0/${name}`
-      )
-    );
+      ),
+    ]);
     const registry = JSON.parse(
       readFileSync(path.join(attempt.root, 'work/state/drivers.json'), 'utf8')
     );
