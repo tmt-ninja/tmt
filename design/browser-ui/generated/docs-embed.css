@@ -5466,4 +5466,10 @@ tmt-tui-frame,
   }
 }
 
+@media (max-width: 360px) {
+  .tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open-module {
+    display: none;
+  }
+}
+
 }

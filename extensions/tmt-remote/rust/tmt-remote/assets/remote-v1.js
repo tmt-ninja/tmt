@@ -3866,7 +3866,7 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 		const openerLabel = navigation.getAttribute("aria-label");
 		const setPillTitle = (identity) => {
 			if (header.parentNode !== bar) return;
-			const restoreFocus = !!identity && title.contains(document.activeElement);
+			if (identity && title.contains(document.activeElement)) navigation.focus({ preventScroll: true });
 			header.toggleAttribute("data-pill-title", !!identity);
 			title.hidden = !!identity;
 			if (identity) {
@@ -3896,7 +3896,6 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 					state?.label,
 					count.textContent
 				].filter(Boolean).join(" · "));
-				if (restoreFocus) navigation.focus({ preventScroll: true });
 			} else {
 				pill.remove();
 				if (openerLabel === null) navigation.removeAttribute("aria-label");

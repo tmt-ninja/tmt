@@ -580,10 +580,12 @@ for (const width of [1440, 390])
       await frame('top');
 
       const mid = await h1.evaluate((node) => {
-        const bar = document.querySelector('.tmt-ui-topbar')!;
+        const bar = node.closest('.tmt-ui-shell')?.querySelector('.tmt-ui-shell-bar');
         return Math.max(
           1,
-          Math.floor(node.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom - 4),
+          Math.floor(
+            (node.getBoundingClientRect().bottom - (bar?.getBoundingClientRect().bottom ?? 0)) / 2,
+          ),
         );
       });
       await page.evaluate((y) => window.scrollTo(0, y), mid);
@@ -591,13 +593,16 @@ for (const width of [1440, 390])
       await frame('mid');
 
       if (width === 1440) {
-        await path.evaluate((node) => {
+        const focused = await path.evaluate((node) => {
           const focusable = node.querySelector<HTMLElement>('a, button') ?? (node as HTMLElement);
           focusable.tabIndex = -1;
           focusable.focus({ preventScroll: true });
+          const focused = document.activeElement === focusable;
+          window.scrollTo(0, 600);
+          return focused;
         });
-      }
-      await page.evaluate(() => window.scrollTo(0, 600));
+        expect(focused).toBe(true);
+      } else await page.evaluate(() => window.scrollTo(0, 600));
       const label = capsule.locator('.tmt-ui-shell-pill-title');
       await expect(label).toHaveText('Release plan');
       await expect(capsule.locator('.tmt-ui-shell-pill-ticket')).toHaveText('COLAB-128');
@@ -640,8 +645,8 @@ for (const width of [1440, 390])
       expect(text.x + text.width).toBeLessThanOrEqual(bounds.x + bounds.width);
       expect(text.y).toBeGreaterThan(bounds.y);
       expect(text.y + text.height).toBeLessThanOrEqual(bounds.y + bounds.height);
-      if (width === 1440) await expect(pill).toBeFocused();
       await frame('scrolled');
+      if (width === 1440) await expect(pill).toBeFocused();
 
       await pill.press('Enter');
       await expect(pill).toHaveAttribute('aria-expanded', 'true');

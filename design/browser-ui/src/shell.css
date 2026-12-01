@@ -974,4 +974,11 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
     display: none;
   }
 }
+/* Below a phone’s usual width, the mark and chevron already name the menu.
+   Its module word yields before the route identity or task count. */
+@media (max-width: 360px) {
+  .tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open-module {
+    display: none;
+  }
+}
 /* END app shell */
