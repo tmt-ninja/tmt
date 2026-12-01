@@ -331,7 +331,7 @@ for (const width of [1440, 390])
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
-    test(`work number copies from the bar and page title at ${width} ${theme}`, async ({
+    test(`the page work number copies and the joined ticket opens the menu at ${width} ${theme}`, async ({
       page,
       context,
     }) => {
@@ -346,26 +346,34 @@ for (const width of [1440, 390])
       // The structured stage gives the title its desktop inset before any Copy action.
       await expect(page.locator('#work-page-fixture .structured-page-stage')).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
-      // A wide bar shows the number once the page's heading has scrolled under it (#6997, D3).
-      if (width !== 390) {
-        await expect(topNumber).toBeHidden();
-        await page.evaluate(() => window.scrollTo(0, 600));
-        await expect(topNumber).toBeVisible();
-      }
+      await expect(topNumber).toHaveCount(0);
+      await page.evaluate(() => navigator.clipboard.writeText('before menu'));
+      await page.evaluate(() => window.scrollTo(0, 600));
+      const capsule = bar.getByRole('button', {
+        name: 'TMT menu · COLAB-128 · Release plan · Blocked · 2/4',
+        exact: true,
+      });
+      const ticket = capsule.locator('.tmt-ui-shell-pill-ticket');
+      await expect(ticket).toHaveText('COLAB-128');
+      await expect(ticket).toBeVisible();
+      await ticket.click();
+      await expect(capsule).toHaveAttribute('aria-expanded', 'true');
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('before menu');
+      await page.keyboard.press('Escape');
+      await expect(capsule).toHaveAttribute('aria-expanded', 'false');
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(capsule).toHaveCount(0);
+
       const before = await title.boundingBox();
-      const pointerTarget = width === 390 ? pageNumber : topNumber;
-      await pointerTarget.click();
-      const pointerScope = width === 390 ? title : bar;
-      await expect(pointerScope.getByRole('status').filter({ hasText: /^Copied$/ })).toHaveText(
-        'Copied',
-      );
+      await pageNumber.click();
+      await expect(title.getByRole('status')).toHaveText('Copied');
       await expect(feedback).toHaveText('Copied');
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('COLAB-128');
       expect(await title.boundingBox()).toEqual(before);
       await expect(feedback).toHaveCount(0, { timeout: 2000 });
 
       await page.evaluate(() => navigator.clipboard.writeText('reset'));
-      if (width === 390) await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Shift+Tab');
       for (let step = 0; step < 30; step++) {
         await page.keyboard.press('Tab');
         if (await pageNumber.evaluate((button) => button === document.activeElement)) break;

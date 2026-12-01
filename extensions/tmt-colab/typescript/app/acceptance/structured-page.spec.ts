@@ -157,10 +157,21 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     await expect(stage.locator(`[data-block-id="${waiting}"]`)).toBeFocused();
     await expect(list).toBeHidden();
 
-    await page.setViewportSize({ width: 1000, height: 900 });
-    await expect(bar.getByRole('button', { name: /^tmt · / })).toBeVisible();
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(bar.getByRole('button', { name: /^tmt · / })).toBeVisible();
+    const ticket = await page.locator('.page-mobile-title .colab-work-number').allTextContents();
+    const sectionState = await status.getAttribute('title');
+    const joinedName = ['TMT menu', ...ticket, 'Shell polish', sectionState, '4/8']
+      .filter(Boolean)
+      .join(' · ');
+    for (const [width, height] of [
+      [1000, 900],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const joined = bar.getByRole('button', { name: joinedName, exact: true });
+      await expect(joined).toBeVisible();
+      await expect(joined).toHaveAttribute('aria-expanded', 'false');
+    }
     await expect(bars).toHaveCount(0);
   });
 });
@@ -216,7 +227,11 @@ test('Structured page chrome keeps the live count and title readable at desktop 
     await expect(meta.locator('.page-meta-count')).toHaveText('2/18');
     await expect(meta.locator('.page-meta-state')).toBeVisible();
     await expect(meta.locator('.page-meta-label.tmt-ui-chip')).toHaveText('#spec');
-    await expect(shellBar).toHaveAttribute('data-flat-topbar', '');
+    await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat');
+    const ticket = await titleRow.locator('.colab-work-number').allTextContents();
+    const state = await meta.locator('.page-meta-state').getAttribute('title');
+    const joinedName = ['TMT menu', ...ticket, title, state, '2/18'].filter(Boolean).join(' · ');
+    const shell = page.locator('.tmt-ui-shell').filter({ has: shellBar });
     await expect(stage.locator('.structured-section-count')).toHaveText(['2/6', '0/6', '0/6']);
     await expect(stage.locator('.structured-section-heading .tmt-ui-progress-bar')).toHaveCount(0);
     await expect(
@@ -274,10 +289,22 @@ test('Structured page chrome keeps the live count and title readable at desktop 
         if (process.env.COLAB_CAPTURE_DIR)
           await page.screenshot({ path: capturePath(`structured-n1-${width}-${colorScheme}.png`) });
         await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-        const pill = shellBar.locator('.tmt-ui-shell-open');
+        const pill = shellBar.getByRole('button', { name: joinedName, exact: true });
         await expect(pill.locator('.tmt-ui-shell-pill-title')).toHaveText(title);
+        await expect(pill.locator('.tmt-ui-shell-pill-count')).toHaveText('2/18');
         await expect(shellBar.locator('.tmt-ui-topbar-title')).toBeHidden();
-        await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat-backed');
+        const paper = await shell.evaluate((node) => getComputedStyle(node).backgroundColor);
+        expect(paper).toMatch(/^rgb\(/u);
+        await expect(shellBar).toHaveCSS('background-color', paper);
+        if (width === 390)
+          await expect(page.locator('.structured-layout > .page-outline')).toHaveCSS(
+            'background-color',
+            paper,
+          );
+        expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+          'none',
+        );
         if (process.env.COLAB_CAPTURE_DIR)
           await page.screenshot({
             path: capturePath(`structured-n1-scrolled-${width}-${colorScheme}.png`),
@@ -298,8 +325,9 @@ test('Structured page chrome keeps the live count and title readable at desktop 
 
     await page.goBack();
     await expect(titleRow).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 0));
     await expect(shellBar).toHaveAttribute('data-surface-test', 'same-shell');
-    await expect(shellBar).toHaveAttribute('data-flat-topbar', '');
+    await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat');
   });
 });
 
