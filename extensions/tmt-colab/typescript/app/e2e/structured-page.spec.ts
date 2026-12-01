@@ -1517,15 +1517,15 @@ for (const width of [1440, 390]) {
       ),
     );
     expect(insets).toEqual(['0px', width === 390 ? '32px' : '48px']);
-    const captures = process.env.COLAB_LIST_CAPTURE_DIR;
-    if (captures) await page.screenshot({ path: `${captures}/list-levels-${width}.png` });
-
     await page.keyboard.press('Shift+Tab');
     await expect(child!).toHaveAttribute('aria-level', '2');
     await expect(next!).toHaveAttribute('aria-level', '2');
     await next!.click();
     const editor = next!.locator('[contenteditable="true"]');
-    await editor.fill('');
+    await editor.press('ControlOrMeta+a');
+    await editor.press('Backspace');
+    await expect(editor).toHaveText('');
+    await expect.poll(() => page.evaluate(() => window.serveText('n3'))).toBe('');
     await editor.press('Tab');
     await expect(next!).toHaveAttribute('aria-level', '3');
     await editor.press('Enter');
@@ -1534,6 +1534,23 @@ for (const width of [1440, 390]) {
     await expect(next!).toHaveAttribute('aria-level', '1');
     await expect(editor).toBeFocused();
     await expect(editor).toHaveText('');
+
+    const captures = process.env.COLAB_LIST_CAPTURE_DIR;
+    if (captures) {
+      await mountFixture(page, 'spec');
+      await next!.click();
+      await editor.press('Tab');
+      await expect(next!.locator('.tmt-block-list-marker')).toHaveText('i.');
+      await editor.press('Escape');
+      await page.keyboard.press('Escape');
+      await expect(host.locator('[data-selected]')).toHaveCount(0);
+      await parent!.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+      await page.mouse.move(0, 0);
+      await page.screenshot({
+        path: `${captures}/list-levels-${width}.png`,
+        animations: 'disabled',
+      });
+    }
   });
 }
 
