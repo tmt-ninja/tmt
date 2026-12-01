@@ -70,6 +70,7 @@ type BindingRepo interface {
 	ObserveLaunchActivity(LaunchActivityObservation) (bool, error)
 	ObserveCodexHook(CodexHookObservation) (bool, error)
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
+	ReadAgyRememberedStart(session string) (*core.ResumeSnapshot, error)
 	ObserveAgyStartup(AgyStartupObservation) (bool, error)
 	ObserveAgyPreInvocation(AgyPreInvocationObservation) (bool, error)
 	ObserveAgyToolActivity(AgyToolActivityObservation) (*uint64, error)

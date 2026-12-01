@@ -31,6 +31,27 @@ func (r bindingRows) ReadAgyHookTarget(endpoint core.EndpointKey) (*ports.AgyHoo
 	return &ports.AgyHookTarget{Binding: *binding, PreferencesFingerprint: fingerprint, CaptureSelectionFingerprint: selection}, nil
 }
 
+// ReadAgyRememberedStart returns a snapshot only for the sole active saved
+// owner of the current remembered session. A retained session grants no bind.
+func (r bindingRows) ReadAgyRememberedStart(session string) (*core.ResumeSnapshot, error) {
+	if !validStart(session) {
+		return nil, nil
+	}
+	ids, err := scanRows(r.records, `SELECT p.identity_id FROM identity_session_preferences p
+		JOIN identities i ON i.id=p.identity_id
+		WHERE i.retired_at_ms IS NULL AND i.lifetime='saved'
+		  AND p.provider_session_id=? AND p.remembered_harness='agy' LIMIT 2`,
+		func(row scanner) (core.IdentityID, error) {
+			var id core.IdentityID
+			err := row.Scan(&id)
+			return id, err
+		}, session)
+	if err != nil || len(ids) != 1 {
+		return nil, err
+	}
+	return r.ReadResume(ids[0])
+}
+
 // HasWaitingAgyToolSession implements native's sole-session read-only
 // shortcut. A positive result never supplies callback or write authority.
 func HasWaitingAgyToolSession(ctx context.Context, root home.Root, session string) bool {

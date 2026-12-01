@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"reflect"
+
 	"strings"
 	"testing"
 
@@ -338,4 +340,51 @@ func TestAgyToolActivityReturnsOnlyExactWaitingPeriod(t *testing.T) {
 	before = noticeChanges(t, store)
 	observe(event, 0)
 	requireNoNoticeWrites(t, store, before)
+}
+
+func TestReadAgyRememberedStartSelectsOnlyOneCurrentSavedIdentity(t *testing.T) {
+	store := bindingFixture(t)
+	const session = "remembered-thread"
+	check := func(thread string, want core.IdentityID) {
+		t.Helper()
+		before := noticeChanges(t, store)
+		err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			got, err := tx.Bindings().ReadAgyRememberedStart(thread)
+			if err != nil {
+				return err
+			}
+			if want == "" {
+				if got != nil {
+					t.Fatalf("lookup %q selected %+v", thread, got)
+				}
+				return nil
+			}
+			current, err := tx.Bindings().ReadResume(want)
+			if err != nil || got == nil || got.Identity.ID != want || got.Selected == nil ||
+				got.Selected.ProviderSession != thread || got.Selected.Driver != "agy" || !reflect.DeepEqual(got, current) {
+				t.Fatalf("lookup %q = %+v, want %+v: %v", thread, got, current, err)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireNoNoticeWrites(t, store, before)
+	}
+	check(session, "")
+	editResumeFixture(t, store, `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
+		VALUES (?,'agy','default',?)`, bindingOwnerID, session)
+	check(session, "")
+	for _, id := range []core.IdentityID{bindingOwnerID, bindingOtherID} {
+		editResumeFixture(t, store, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id)
+			VALUES (?,'agy','agy','default',?)`, id, session)
+	}
+	check("remembered", "")
+	check(session, bindingOwnerID)
+	editResumeFixture(t, store, "UPDATE identities SET lifetime='saved' WHERE id=?", bindingOtherID)
+	check(session, "")
+	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=2000 WHERE id=?", bindingOwnerID)
+	check(session, bindingOtherID)
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET remembered_harness='codex',runtime_mode='embedded' WHERE identity_id=?", bindingOtherID)
+	check(session, "")
 }
