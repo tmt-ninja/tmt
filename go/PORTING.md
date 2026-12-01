@@ -2196,8 +2196,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   matches native's byte bounds and download coalescing; delivery failure
   leaves the final stdout report intact. Guarded native fixtures pin the
   capability and failed event bytes; the injected activation pins the full
-  success sequence. Prefetch, worker skill publication, parent wiring and
-  completion protocol remain separate.
+  success sequence. The read-only parent planning client follows
+  `native_upgrade_command/extensions.rs::plan_child`. It reverifies the
+  same activated receipt for each 180-second, 64 KiB child, preserves the
+  approved input and decoded report, and permits one legacy planning call
+  only after a clean exit 2. Private guarded binaries pin capability and
+  report validation, and injected failures pin fallback and receipt drift.
+  Public parent wiring, parent apply, prefetch, worker skill publication
+  and completion protocol remain separate.
   Native extension superseded-generation cleanup is pending Ben authorization (release pruning).
   `retention.rs::prune` keeps the active and exact previous verified generations,
   deletes older verified generations, and preserves damaged, foreign and linked

@@ -90,6 +90,16 @@ func InspectNativeInstallation(path string) (NativeInstallation, error) {
 	return readNativeInstallation(path, nativeActiveInstallation)
 }
 
+// ConfirmActive verifies that the elected executable still has the receipt
+// previously inspected, including in the eligible former native layout.
+func (i NativeInstallation) ConfirmActive() error {
+	observed, err := InspectNativeInstallation(i.Executable())
+	if err != nil {
+		return err
+	}
+	return confirmNativeReceipt(i, observed)
+}
+
 type nativeInstallationRead uint8
 
 const (
