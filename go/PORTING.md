@@ -2226,7 +2226,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   acquisition order, explicit consent, target drift and uncertain apply with
   no replay. The trial fixture refuses even when both execution and acquisition
   are injected. New offers, prefetch, worker skill publication, completion
-  protocol and progress presentation remain separate.
+  protocol remain separate. The human parent renders bounded worker events
+  through the existing progress blocks in one ordered region, and closes
+  it before the report. JSON still emits only its final document. The
+  success and failure text in `TestApplyExtensionUpgradeChildPlanUsesExactPrivateWorker`
+  comes from native `native_progress.rs::InstallProgress` on a plain stream
+  with `NO_COLOR=1 TERM=dumb`, using the same event sequences as the Go
+  fixture. The live test pins repaint, cursor restoration and late-output
+  suppression when an interrupted worker leaves a product running.
   Native extension superseded-generation cleanup is pending Ben authorization (release pruning).
   `retention.rs::prune` keeps the active and exact previous verified generations,
   deletes older verified generations, and preserves damaged, foreign and linked

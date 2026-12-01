@@ -8,10 +8,14 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"os"
+	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -80,7 +84,8 @@ func readExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, ac
 // revalidation result supplies the exact executable and the pending order.
 // A failed or uncertain worker invocation is returned without replay.
 func applyExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, env []string, approved []byte,
-	revalidated extensionUpgradeChildPlan) ([]byte, error) {
+	revalidated extensionUpgradeChildPlan, display *upgradeProgress) ([]byte, error) {
+	defer display.close()
 	if flavor.Trial {
 		return nil, install.ErrTrialInstallation
 	}
@@ -114,7 +119,7 @@ func applyExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, e
 		spec.Args = append(spec.Args, "--progress")
 		spec.MaxStderr = extensionProgressLimit
 		spec.ObserveStderr = func(chunk []byte) {
-			progress.feed(chunk, func(extensionProgressRecord) {})
+			progress.feed(chunk, display.observeExtension)
 		}
 	}
 	out, err := runExtensionUpgradeChild(ctx, runner, revalidated.active, spec)
@@ -208,7 +213,7 @@ func runExtensionUpgradeChild(ctx context.Context, runner ports.Process, active 
 // finishInstalledExtensionUpgrade keeps installed products advisory. Revalidation
 // and the single apply run only through the newly elected Core.
 func finishInstalledExtensionUpgrade(ctx context.Context, runner ports.Process, env []string, executable string,
-	frozen extensionUpgradeChildPlan, previewErr error, consent bool) []json.RawMessage {
+	frozen extensionUpgradeChildPlan, previewErr error, consent bool, stdout, stderr io.Writer, asJSON bool) []json.RawMessage {
 	phaseFailure := func(err error) []json.RawMessage {
 		return []json.RawMessage{extensionUpgradePhaseFailure("extensions", err)}
 	}
@@ -241,7 +246,16 @@ func finishInstalledExtensionUpgrade(ctx context.Context, runner ports.Process, 
 		return phaseFailure(errExtensionUpgradeTargetsChanged)
 	}
 	rows := extensionUpgradeProductRows(revalidated.document)
-	body, err := applyExtensionUpgradeChildPlan(ctx, runner, env, frozen.document, revalidated)
+	if !revalidated.progress && !asJSON {
+		diagnostic, _ := stderr.(*os.File)
+		interaction := clistyle.DetectInteraction(false, nil, nil, diagnostic)
+		if interaction.Stderr && slices.ContainsFunc(revalidated.plan.Pending, func(row extensionUpgradePlanPending) bool {
+			return row.Product == "remote"
+		}) {
+			_, _ = fmt.Fprintln(stderr, "Upgrading Remote…")
+		}
+	}
+	body, err := applyExtensionUpgradeChildPlan(ctx, runner, env, frozen.document, revalidated, newExtensionUpgradeProgress(stdout, asJSON))
 	if err != nil {
 		for _, row := range revalidated.plan.Pending {
 			rows = append(rows, extensionUpgradePhaseFailure(row.Product, err))

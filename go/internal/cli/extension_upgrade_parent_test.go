@@ -15,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
@@ -176,7 +177,7 @@ func TestApplyExtensionUpgradeChildPlanUsesExactPrivateWorker(t *testing.T) {
 			t.Fatal("trial ran an apply worker")
 			return ports.Bounded{}, nil
 		})
-		if _, err := applyExtensionUpgradeChildPlan(t.Context(), never, nil, nil, extensionUpgradeChildPlan{}); !errors.Is(err, install.ErrTrialInstallation) {
+		if _, err := applyExtensionUpgradeChildPlan(t.Context(), never, nil, nil, extensionUpgradeChildPlan{}, nil); !errors.Is(err, install.ErrTrialInstallation) {
 			t.Fatalf("trial apply = %v", err)
 		}
 		return
@@ -234,12 +235,115 @@ func TestApplyExtensionUpgradeChildPlanUsesExactPrivateWorker(t *testing.T) {
 			}
 			return out, err
 		})
-		result, err := applyExtensionUpgradeChildPlan(t.Context(), guarded, env, approved, plan)
+		result, err := applyExtensionUpgradeChildPlan(t.Context(), guarded, env, approved, plan, nil)
 		if err != nil || calls != 1 || !bytes.Contains(result, []byte("EXTENSION_UPGRADE_PLAN_INVALID")) ||
 			!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
 			t.Fatalf("progress=%v: verified stale apply = %s, %v, calls %d", progress, result, err, calls)
 		}
 	}
+
+	t.Run("native-rendered-success-and-failure", func(t *testing.T) {
+		// The snapshots come from native_progress.rs InstallProgress on a
+		// plain stream, rendering the same events with its native Live view.
+		const success = `  Upgrading ops 1.2.3
+  ⠹ Download     ────────────────────────  0 B of 4 B
+  · Verify
+  · Activate
+  Upgrading ops 1.2.3
+  ✓ Download     ━━━━━━━━━━━━━━━━━━━━━━━━  4 B of 4 B
+  · Verify
+  · Activate
+  Upgrading ops 1.2.3
+  ✓ Download     ━━━━━━━━━━━━━━━━━━━━━━━━  4 B of 4 B
+  ⠹ Verify       checking release record and archive
+  · Activate
+  Upgrading ops 1.2.3
+  ✓ Download     ━━━━━━━━━━━━━━━━━━━━━━━━  4 B of 4 B
+  ✓ Verify       checksum matches the release record; archive checked
+  · Activate
+  Upgrading ops 1.2.3
+  ✓ Download     ━━━━━━━━━━━━━━━━━━━━━━━━  4 B of 4 B
+  ✓ Verify       checksum matches the release record; archive checked
+  ⠹ Activate     publishing verified release
+  Upgrading ops 1.2.3
+  ✓ Download     ━━━━━━━━━━━━━━━━━━━━━━━━  4 B of 4 B
+  ✓ Verify       checksum matches the release record; archive checked
+  ⠹ Activate     settling bundled agent skills
+  Upgrading ops 1.2.3
+  ✓ Download     ━━━━━━━━━━━━━━━━━━━━━━━━  4 B of 4 B
+  ✓ Verify       checksum matches the release record; archive checked
+  ✓ Activate     release and bundled skills ready
+`
+		const failure = `  Upgrading ops 1.2.3
+  ⠹ Download     ────────────────────────  0 B of 4 B
+  · Verify
+  · Activate
+  Upgrading ops 1.2.3
+  ✓ Download     ━━━━━━━━━━━━━━━━━━━━━━━━  4 B of 4 B
+  · Verify
+  · Activate
+  Upgrading ops 1.2.3
+  ✓ Download     ━━━━━━━━━━━━━━━━━━━━━━━━  4 B of 4 B
+  ⠹ Verify       checking release record and archive
+  · Activate
+  Upgrading ops 1.2.3
+  ✓ Download     ━━━━━━━━━━━━━━━━━━━━━━━━  4 B of 4 B
+  ✗ Verify       stopped; inspect the reported installation outcome
+  · Activate
+`
+		const beginning = `{"version":1,"product":"ops","event":{"kind":"selected","version":"1.2.3","archive_bytes":4}}
+{"version":1,"product":"ops","event":{"kind":"download","received_bytes":4,"total_bytes":4}}
+{"version":1,"product":"ops","event":{"kind":"downloaded"}}
+{"version":1,"product":"ops","event":{"kind":"verifying"}}
+`
+		const settled = `{"version":1,"product":"ops","event":{"kind":"verified"}}
+{"version":1,"product":"ops","event":{"kind":"activating"}}
+{"version":1,"product":"ops","event":{"kind":"activated"}}
+{"version":1,"product":"ops","event":{"kind":"settled","warning":false}}
+`
+		const failed = `{"version":1,"product":"ops","event":{"kind":"failed"}}` + "\n"
+		for _, tc := range []struct {
+			name, frames, result, want string
+			exit                       int
+		}{
+			{"success", beginning + settled, `{"products":[{"product":"ops","status":"changed","version":"1.2.3-alpha.9"}]}`, success, 0},
+			{"failure", beginning + failed, `{"products":[{"product":"ops","status":"failed","error":{"code":"PRIVATE","message":"private failure"}}]}`, failure, 1},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				for _, asJSON := range []bool{false, true} {
+					var out bytes.Buffer
+					display := newExtensionUpgradeProgress(&out, asJSON)
+					want := tc.want
+					if asJSON {
+						want = ""
+					} else {
+						display.terminal = clistyle.Terminal{}
+						display.now = func() time.Time { return time.Unix(0, 0) }
+					}
+					var observe func([]byte)
+					injected := extensionTestRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+						observe = spec.ObserveStderr
+						for _, b := range []byte(tc.frames) {
+							observe([]byte{b})
+						}
+						if out.String() != want {
+							t.Fatalf("rendered before worker completion (JSON=%t):\n%s\nwant:\n%s", asJSON, &out, want)
+						}
+						return ports.Bounded{Stdout: []byte(tc.result), Stderr: []byte(tc.frames), ExitCode: tc.exit}, nil
+					})
+					plan.progress = true
+					got, err := applyExtensionUpgradeChildPlan(t.Context(), injected, env, approved, plan, display)
+					if err != nil || string(got) != tc.result {
+						t.Fatalf("result %s: %v", got, err)
+					}
+					observe([]byte(strings.ReplaceAll(failed, "ops", "digest")))
+					if out.String() != want {
+						t.Fatalf("late worker observation redrew the closed view: %s", &out)
+					}
+				}
+			})
+		}
+	})
 
 	t.Run("observed-result-validation", func(t *testing.T) {
 		plan.progress = true
@@ -271,7 +375,7 @@ func TestApplyExtensionUpgradeChildPlanUsesExactPrivateWorker(t *testing.T) {
 					}
 					return ports.Bounded{Stdout: []byte(result), Stderr: []byte(tc.stderr), Truncated: tc.truncated}, tc.err
 				})
-				body, err := applyExtensionUpgradeChildPlan(t.Context(), runner, env, approved, plan)
+				body, err := applyExtensionUpgradeChildPlan(t.Context(), runner, env, approved, plan, nil)
 				if calls != 1 || (err == nil) != tc.valid || tc.valid && string(body) != result ||
 					!tc.valid && body != nil || tc.err != nil && !errors.Is(err, tc.err) {
 					t.Fatalf("observed result = %s, %v, calls %d", body, err, calls)
@@ -308,7 +412,7 @@ func TestApplyExtensionUpgradeChildPlanUsesExactPrivateWorker(t *testing.T) {
 					}
 					return tc.out, tc.err
 				})
-				got, err := applyExtensionUpgradeChildPlan(t.Context(), runner, env, decision, revalidated)
+				got, err := applyExtensionUpgradeChildPlan(t.Context(), runner, env, decision, revalidated, nil)
 				if attempts != 1 || (err == nil) != tc.valid || tc.valid && string(got) != partial ||
 					tc.err != nil && !errors.Is(err, tc.err) {
 					t.Fatalf("apply = %s, %v, attempts %d", got, err, attempts)
@@ -336,12 +440,12 @@ func TestApplyExtensionUpgradeChildPlanRejectsChangedTargetsBeforeLaunch(t *test
 		emptyExtensionPlan,
 	} {
 		plan := extensionUpgradeChildPlan{plan: decodeExtensionUpgradePlan([]byte(changed))}
-		if _, err := applyExtensionUpgradeChildPlan(t.Context(), never, nil, []byte(approved), plan); !errors.Is(err, errExtensionUpgradeTargetsChanged) {
+		if _, err := applyExtensionUpgradeChildPlan(t.Context(), never, nil, []byte(approved), plan, nil); !errors.Is(err, errExtensionUpgradeTargetsChanged) {
 			t.Fatalf("changed approval %s: %v", changed, err)
 		}
 	}
 	empty := extensionUpgradeChildPlan{plan: decodeExtensionUpgradePlan([]byte(emptyExtensionPlan))}
-	if result, err := applyExtensionUpgradeChildPlan(t.Context(), never, nil, []byte(emptyExtensionPlan), empty); err != nil || string(result) != `{"products":[]}`+"\n" {
+	if result, err := applyExtensionUpgradeChildPlan(t.Context(), never, nil, []byte(emptyExtensionPlan), empty, nil); err != nil || string(result) != `{"products":[]}`+"\n" {
 		t.Fatalf("no pending targets = %s, %v", result, err)
 	}
 }

@@ -114,7 +114,7 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	finish := func(progress *upgradeProgress, active string) int {
 		report.finishActivatedUpgrade(ctx, runner, progress, current.Executable(), active)
 		if report.failure == nil && ctx.Err() == nil {
-			report.extensions = finishInstalledExtensionUpgrade(ctx, runner, env, active, frozen, planErr, extensionConsent)
+			report.extensions = finishInstalledExtensionUpgrade(ctx, runner, env, active, frozen, planErr, extensionConsent, stdout, stderr, invocation.json)
 		}
 		return publish(stdout, stderr, report, invocation.json)
 	}

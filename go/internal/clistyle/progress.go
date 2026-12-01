@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"math/bits"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -101,19 +102,94 @@ func (p *Progress) Write(out io.Writer, terminal Terminal) error {
 	if p.live && p.drawn {
 		b.WriteString("\x1b[4A")
 	}
-	p.writeLine(&b, terminal, p.title, TokenTitle)
+	p.render(&b, terminal, p.live)
+	if err := writeProgress(out, b.String()); err != nil {
+		return err
+	}
+	p.drawn = true
+	return flushProgress(out)
+}
+
+func (p *Progress) render(b *strings.Builder, terminal Terminal, live bool) {
+	p.writeLine(b, terminal, live, p.title, TokenTitle)
 	for i, row := range p.rows {
 		mark, token := p.mark(row.state)
 		detail := row.detail
 		if row.hasTransfer {
 			detail = transferText(row.transfer, row.state == ProgressRunning)
 		}
-		p.writeLine(&b, terminal, fmt.Sprintf("%s %-12s %s", mark, progressLabels[i], detail), token)
+		p.writeLine(b, terminal, live, fmt.Sprintf("%s %-12s %s", mark, progressLabels[i], detail), token)
 	}
-	if err := writeProgress(out, b.String()); err != nil {
-		return err
+}
+
+func (p *Progress) finished() bool {
+	return p.rows[StepActivate].state == ProgressDone || p.rows[StepActivate].state == ProgressWarning ||
+		slices.ContainsFunc(p.rows[:], func(row progressRow) bool { return row.state == ProgressFailed })
+}
+
+// ProgressRegion owns ordered progress blocks that share one output region.
+type ProgressRegion struct {
+	Live    bool
+	blocks  []*Progress
+	written []string
+	settled int
+}
+
+func (r *ProgressRegion) Add(title string) *Progress {
+	block := NewProgress(title, false)
+	r.blocks = append(r.blocks, block)
+	return block
+}
+
+func (r *ProgressRegion) Running() bool {
+	return slices.ContainsFunc(r.blocks[r.settled:], func(block *Progress) bool {
+		return !block.finished() && block.Running()
+	})
+}
+
+func (r *ProgressRegion) SetFrame(frame uint) {
+	for _, block := range r.blocks[r.settled:] {
+		block.SetFrame(frame)
 	}
-	p.drawn = true
+}
+
+func (r *ProgressRegion) Write(out io.Writer, terminal Terminal) error {
+	frames := make([]string, 0, len(r.blocks)-r.settled)
+	for _, block := range r.blocks[r.settled:] {
+		var b strings.Builder
+		block.render(&b, terminal, r.Live)
+		frames = append(frames, b.String())
+	}
+	var output strings.Builder
+	if r.Live {
+		if !slices.Equal(frames, r.written) {
+			output.WriteString("\x1b[?2026h")
+			if len(r.written) > 0 {
+				fmt.Fprintf(&output, "\x1b[%dA", len(r.written)*4)
+			}
+			output.WriteString("\x1b[?7l")
+			for _, frame := range frames {
+				output.WriteString(frame)
+			}
+			output.WriteString("\x1b[?7h\x1b[?2026l")
+		}
+	} else {
+		for i, frame := range frames {
+			if i >= len(r.written) || r.written[i] != frame {
+				output.WriteString(frame)
+			}
+		}
+	}
+	if output.Len() > 0 {
+		if err := writeProgress(out, output.String()); err != nil {
+			return err
+		}
+	}
+	r.written = frames
+	for r.settled < len(r.blocks) && r.blocks[r.settled].finished() {
+		r.settled++
+		r.written = r.written[1:]
+	}
 	return flushProgress(out)
 }
 
@@ -154,8 +230,8 @@ func transferText(transfer Transfer, running bool) string {
 	return text
 }
 
-func (p *Progress) writeLine(b *strings.Builder, terminal Terminal, text string, token Token) {
-	if p.live {
+func (p *Progress) writeLine(b *strings.Builder, terminal Terminal, live bool, text string, token Token) {
+	if live {
 		b.WriteString("\r\x1b[2K")
 	}
 	if terminal.Width != nil {

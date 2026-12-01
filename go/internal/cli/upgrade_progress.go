@@ -12,25 +12,40 @@ import (
 )
 
 type upgradeProgress struct {
-	mu       sync.Mutex
-	writer   io.Writer
-	terminal clistyle.Terminal
-	view     *clistyle.Progress
-	now      func() time.Time
-	animate  bool
-	stop     chan struct{}
-	stopped  chan struct{}
-	hidden   bool
-	failed   bool
-
-	step      clistyle.Step
-	transfer  clistyle.Transfer
-	started   time.Time
+	mu        sync.Mutex
+	writer    io.Writer
+	terminal  clistyle.Terminal
+	view      *clistyle.Progress
+	region    *clistyle.ProgressRegion
+	products  map[string]*upgradeProgressBlock
+	now       func() time.Time
+	animate   bool
+	stop      chan struct{}
+	stopped   chan struct{}
+	hidden    bool
+	failed    bool
+	closed    bool
+	block     upgradeProgressBlock
 	lastDraw  time.Time
 	lastFrame uint
 }
 
+type upgradeProgressBlock struct {
+	view     *clistyle.Progress
+	step     clistyle.Step
+	transfer clistyle.Transfer
+	started  time.Time
+}
+
 func newUpgradeProgress(writer io.Writer, json bool) *upgradeProgress {
+	return newUpgradeProgressScreen(writer, json, false)
+}
+
+func newExtensionUpgradeProgress(writer io.Writer, json bool) *upgradeProgress {
+	return newUpgradeProgressScreen(writer, json, true)
+}
+
+func newUpgradeProgressScreen(writer io.Writer, json, extensions bool) *upgradeProgress {
 	if json {
 		return nil
 	}
@@ -38,11 +53,54 @@ func newUpgradeProgress(writer io.Writer, json bool) *upgradeProgress {
 	interaction := clistyle.DetectInteraction(false, nil, stream, nil)
 	live := interaction.Stdout && !interaction.Dumb
 	terminal := outputTerminal(writer)
-	return &upgradeProgress{
+	p := &upgradeProgress{
 		writer: writer, terminal: terminal, now: time.Now,
 		animate: live && terminal.Depth != clistyle.NoColor,
-		view:    clistyle.NewProgress("Upgrading "+flavor.Binary, live),
 	}
+	if extensions {
+		p.region = &clistyle.ProgressRegion{Live: live}
+		p.products = make(map[string]*upgradeProgressBlock)
+	} else {
+		p.view = clistyle.NewProgress("Upgrading "+flavor.Binary, live)
+	}
+	return p
+}
+
+func (p *upgradeProgress) observeExtension(record extensionProgressRecord) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	title := "Upgrading " + record.Product
+	block := p.products[record.Product]
+	if block == nil {
+		block = &upgradeProgressBlock{view: p.region.Add(title), started: p.now()}
+		p.products[record.Product] = block
+	}
+	event := record.Event
+	if event.Kind == "settled" || event.Kind == "failed" {
+		block.settle(event.Kind == "failed", event.Warning != nil && *event.Warning)
+		p.draw(p.now())
+		if p.hidden && !p.running() {
+			p.restoreCursor()
+		}
+		return
+	}
+	progress := release.NativeProgress{Kind: event.Kind, Version: event.Version}
+	if event.ArchiveBytes != nil {
+		progress.ArchiveBytes = *event.ArchiveBytes
+	}
+	if event.ReceivedBytes != nil {
+		progress.ReceivedBytes = *event.ReceivedBytes
+	}
+	if event.TotalBytes != nil {
+		progress.TotalBytes = *event.TotalBytes
+	}
+	p.observeBlock(block, title, progress)
 }
 
 func (p *upgradeProgress) observe(event release.NativeProgress) {
@@ -51,23 +109,40 @@ func (p *upgradeProgress) observe(event release.NativeProgress) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.block.view = p.view
+	p.observeBlock(&p.block, "Upgrading "+flavor.Binary, event)
+}
+
+func (p *upgradeProgress) observeBlock(block *upgradeProgressBlock, title string, event release.NativeProgress) {
 	now := p.now()
+	if !block.observe(title, event, now) {
+		return
+	}
+	if event.Kind != "download" || now.Sub(p.lastDraw) >= extensionProgressInterval {
+		p.draw(now)
+	}
+	if p.animate && p.running() && p.stop == nil {
+		p.startTicker(now)
+	}
+}
+
+func (b *upgradeProgressBlock) observe(title string, event release.NativeProgress, now time.Time) bool {
 	var update clistyle.StepProgress
 	switch event.Kind {
 	case "selected":
-		p.view.SetTitle("Upgrading " + flavor.Binary + " " + event.Version)
-		p.started = now
-		p.transfer = clistyle.Transfer{TotalBytes: event.ArchiveBytes}
-		update = clistyle.StepProgress{Step: clistyle.StepDownload, State: clistyle.ProgressRunning, Transfer: &p.transfer}
+		b.view.SetTitle(title + " " + event.Version)
+		b.started = now
+		b.transfer = clistyle.Transfer{TotalBytes: event.ArchiveBytes}
+		update = clistyle.StepProgress{Step: clistyle.StepDownload, State: clistyle.ProgressRunning, Transfer: &b.transfer}
 	case "download":
-		p.transfer.ReceivedBytes = event.ReceivedBytes
-		p.transfer.Elapsed = now.Sub(p.started)
+		b.transfer.ReceivedBytes = event.ReceivedBytes
+		b.transfer.Elapsed = now.Sub(b.started)
 		if event.TotalBytes != nil {
-			p.transfer.TotalBytes = *event.TotalBytes
+			b.transfer.TotalBytes = *event.TotalBytes
 		}
-		update = clistyle.StepProgress{Step: clistyle.StepDownload, State: clistyle.ProgressRunning, Transfer: &p.transfer}
+		update = clistyle.StepProgress{Step: clistyle.StepDownload, State: clistyle.ProgressRunning, Transfer: &b.transfer}
 	case "downloaded":
-		update = clistyle.StepProgress{Step: clistyle.StepDownload, State: clistyle.ProgressDone, Transfer: &p.transfer}
+		update = clistyle.StepProgress{Step: clistyle.StepDownload, State: clistyle.ProgressDone, Transfer: &b.transfer}
 	case "verifying":
 		update = clistyle.StepProgress{Step: clistyle.StepVerify, State: clistyle.ProgressRunning, Detail: "checking release record and archive"}
 	case "verified":
@@ -77,32 +152,37 @@ func (p *upgradeProgress) observe(event release.NativeProgress) {
 	case "activated":
 		update = clistyle.StepProgress{Step: clistyle.StepActivate, State: clistyle.ProgressRunning, Detail: "settling bundled agent skills"}
 	default:
-		return
+		return false
 	}
-	p.step = update.Step
-	p.view.Update(update)
-	if event.Kind != "download" || now.Sub(p.lastDraw) >= 100*time.Millisecond {
-		p.draw(now)
-	}
-	if p.animate && p.view.Running() && p.stop == nil {
-		p.startTicker(now)
-	}
+	b.step = update.Step
+	b.view.Update(update)
+	return true
 }
 
 func (p *upgradeProgress) draw(now time.Time) {
 	if p.failed {
 		return
 	}
-	if p.animate && p.view.Running() && !p.hidden {
-		_, err := io.WriteString(p.writer, "\x1b[?25l")
-		if err != nil {
+	if p.animate && p.running() && !p.hidden {
+		if err := clistyle.HideCursor(p.writer); err != nil {
 			p.failed = true
 			return
 		}
 		p.hidden = true
 	}
-	p.failed = p.view.Write(p.writer, p.terminal) != nil
+	if p.region != nil {
+		p.failed = p.region.Write(p.writer, p.terminal) != nil
+	} else {
+		p.failed = p.view.Write(p.writer, p.terminal) != nil
+	}
 	p.lastDraw = now
+}
+
+func (p *upgradeProgress) running() bool {
+	if p.region != nil {
+		return p.region.Running()
+	}
+	return p.view.Running()
 }
 
 func (p *upgradeProgress) startTicker(start time.Time) {
@@ -116,9 +196,13 @@ func (p *upgradeProgress) startTicker(start time.Time) {
 			case now := <-ticker.C:
 				p.mu.Lock()
 				frame := uint(now.Sub(start) / clistyle.SpinnerTick)
-				if p.view.Running() && frame != p.lastFrame {
+				if !p.closed && p.running() && frame != p.lastFrame {
 					p.lastFrame = frame
-					p.view.SetFrame(frame)
+					if p.region != nil {
+						p.region.SetFrame(frame)
+					} else {
+						p.view.SetFrame(frame)
+					}
 					p.draw(now)
 				}
 				p.mu.Unlock()
@@ -134,34 +218,47 @@ func (p *upgradeProgress) settle(failed, warning bool) {
 		return
 	}
 	p.mu.Lock()
-	if failed {
-		p.view.Update(clistyle.StepProgress{Step: p.step, State: clistyle.ProgressFailed, Detail: "stopped; inspect the reported installation outcome"})
-	} else if warning {
-		p.view.Update(clistyle.StepProgress{Step: clistyle.StepActivate, State: clistyle.ProgressWarning, Detail: "installed; skills need attention"})
-	} else {
-		p.view.Update(clistyle.StepProgress{Step: clistyle.StepActivate, State: clistyle.ProgressDone, Detail: "release and bundled skills ready"})
-	}
+	p.block.view = p.view
+	p.block.settle(failed, warning)
 	p.draw(p.now())
 	p.mu.Unlock()
 	p.close()
+}
+
+func (b *upgradeProgressBlock) settle(failed, warning bool) {
+	if failed {
+		b.view.Update(clistyle.StepProgress{Step: b.step, State: clistyle.ProgressFailed, Detail: "stopped; inspect the reported installation outcome"})
+	} else if warning {
+		b.view.Update(clistyle.StepProgress{Step: clistyle.StepActivate, State: clistyle.ProgressWarning, Detail: "installed; skills need attention"})
+	} else {
+		b.view.Update(clistyle.StepProgress{Step: clistyle.StepActivate, State: clistyle.ProgressDone, Detail: "release and bundled skills ready"})
+	}
 }
 
 func (p *upgradeProgress) close() {
 	if p == nil {
 		return
 	}
+	p.mu.Lock()
+	p.closed = true
 	if p.stop != nil {
 		select {
 		case <-p.stop:
 		default:
 			close(p.stop)
 		}
-		<-p.stopped
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.restoreCursor()
+	stopped := p.stopped
+	p.mu.Unlock()
+	if stopped != nil {
+		<-stopped
+	}
+}
+
+func (p *upgradeProgress) restoreCursor() {
 	if p.hidden {
-		_, _ = io.WriteString(p.writer, "\x1b[?25h")
+		_ = clistyle.ShowCursor(p.writer)
 		p.hidden = false
 	}
 }

@@ -94,3 +94,28 @@ func TestUpgradeProgressJoinsLiveRendererAndRestoresCursor(t *testing.T) {
 		}
 	}
 }
+
+func TestExtensionUpgradeProgressClosesSharedLiveRegion(t *testing.T) {
+	var out bytes.Buffer
+	p := newExtensionUpgradeProgress(&out, false)
+	p.region.Live, p.animate = true, true
+	for _, product := range []string{"ops", "digest"} {
+		p.observeExtension(extensionProgressRecord{Product: product, Event: extensionProgressEvent{Kind: "verifying"}})
+	}
+	p.observeExtension(extensionProgressRecord{Product: "ops", Event: extensionProgressEvent{Kind: "failed"}})
+	// End with one product still running, as on an interrupted worker.
+	p.close()
+	p.observeExtension(extensionProgressRecord{Product: "digest", Event: extensionProgressEvent{Kind: "verified"}})
+	text := out.String()
+	if !strings.Contains(text, "\x1b[8A") || !strings.HasSuffix(text, "\x1b[?25h") ||
+		strings.Count(text, "\x1b[?25l") != 1 || strings.Count(text, "\x1b[?25h") != 1 ||
+		strings.Count(text, "\x1b[?7l") != strings.Count(text, "\x1b[?7h") ||
+		strings.Contains(text, "checksum matches") {
+		t.Fatalf("shared region did not repaint or close cleanly: %q", text)
+	}
+	select {
+	case <-p.stopped:
+	default:
+		t.Fatal("spinner still running after worker completion")
+	}
+}
