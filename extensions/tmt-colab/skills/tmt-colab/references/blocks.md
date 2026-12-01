@@ -1,7 +1,34 @@
 # Structured pages (blocks)
 
+Run `tmt colab block types` first (or `tmt colab block types --json` for machine-readable prop
+schemas, defaults and minimal insert examples). That output is generated directly from the Rust
+admission schema and is the single source of truth for block types and props.
+
 Create a block page with `page create`. Edit it with `tmt colab block`; HTML write and patch
 refuse it (`COLAB_STRUCTURED_PAGE`). Block commands refuse HTML (`COLAB_NOT_STRUCTURED`).
+
+## Choosing a block type
+
+Pick the native block type for the content; never fake lists, headings, tables or callouts inside
+`paragraph` text. Run `tmt colab block types` for each type's props and insert example.
+
+| Content | Block type |
+| --- | --- |
+| Body prose | `paragraph` |
+| Section or inline ticket heading (levels 2-3) | `heading` |
+| Bulleted or numbered items (nested up to 2 levels) | `list` |
+| Checkable task or acceptance item | `todo` |
+| Tabular data (add rows with `block table`) | `table` |
+| Grouped region or collapsible section | `card` |
+| Decision or question awaiting a reader's answer | `question` |
+| Status banner, warning, or highlighted notice | `callout` |
+| Shell command, config, or source snippet | `code` |
+| Screenshot, gallery, or downloadable file list | `image` |
+| Design-system UI mockup (`tmt-gui` components) | `mockup` |
+| Linked work item summary card | `work-bundle` |
+| Embedded filtered page or row table | `page-view` |
+| Numeric comparison, breakdown, or progress meter | `chart` |
+| Flowchart, sequence, state, Gantt, or class diagram | `diagram` |
 
 Read frozen HTML with `page read PAGE --legacy`. `page convert PAGE --revert`
 restores the HTML and removes every block added since conversion; it names the count and requires
@@ -10,6 +37,7 @@ Pass `--expected-revision REV` from a page read when the confirmation is based o
 the operation refuses if the page has changed since that revision.
 
 ```sh
+tmt colab block types --json                                           # every admitted type, props and example
 tmt colab page create --title 'Release notes' --json                   # prints pageId
 tmt colab block ls PAGE --json                                         # the tree; --all adds deleted blocks
 tmt colab block get PAGE BLOCK --json                                  # one block, with its text as base
