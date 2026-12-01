@@ -22,3 +22,8 @@ type DigestStore interface {
 	Settle(context.Context, core.DigestSettlement) (bool, error)
 	SyncReceiving(context.Context, core.DigestReceivingWrite) (uint64, error)
 }
+
+// DigestLearningStore records advisory evidence on an exact admitted launch.
+type DigestLearningStore interface {
+	RecordDigestOutcome(context.Context, core.HookCaptureLaunch, core.DriverName, core.DigestLearningOutcome) (changed bool, err error)
+}

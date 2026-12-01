@@ -153,3 +153,84 @@ func TestQueuedHookLearningKeepsNativeTokenAndReceiptPrecedence(t *testing.T) {
 		t.Fatalf("no-admitted-start receipt lost precedence: %s", row)
 	}
 }
+
+// These serialized rows pin native binding/session/launch.rs::diagnostic and
+// session_learning/tests.rs::empty_boundary_evidence_is_stored_unshown_and_never_replaces_a_refusal.
+func TestDigestOutcomeMatchesNativeDiagnosticBytes(t *testing.T) {
+	store, learning, _ := hookLearningFixture(t)
+	editResumeFixture(t, store, `UPDATE launch_observations SET step='storage',reason='not_admitted',detail=?`, core.HookLearningNoAdmittedStart)
+	for _, tc := range []struct {
+		kind   core.DigestLearningOutcomeKind
+		token  string
+		change bool
+		row    string
+	}{
+		{core.DigestLearningDelivered, "", false, `["admitted","storage","not_admitted","stopped:turn:Stop:no_admitted_start"]`},
+		{core.DigestLearningEmpty, "due_unclaimable", true, `["admitted","context","in_progress","digest_empty:due_unclaimable"]`},
+		{core.DigestLearningRefused, "launch:owner", true, `["admitted","provider_verification","worker_error","digest_stop:launch:owner"]`},
+		{core.DigestLearningRefused, "worker_timeout", true, `["admitted","context","budget_timeout","digest_stop:worker_timeout"]`},
+		{core.DigestLearningEmpty, "active_claim", false, `["admitted","context","budget_timeout","digest_stop:worker_timeout"]`},
+		{core.DigestLearningDelivered, "", true, `["admitted",null,null,null]`},
+		{core.DigestLearningEmpty, "claim_nothing", true, `["admitted","context","in_progress","digest_empty:claim_nothing"]`},
+		{core.DigestLearningEmpty, "active_claim", true, `["admitted","context","in_progress","digest_empty:active_claim"]`},
+		{core.DigestLearningDelivered, "", true, `["admitted",null,null,null]`},
+		{core.DigestLearningRefused, "capture_failed", true, `["admitted","storage","worker_error","digest_stop:capture_failed"]`},
+		{core.DigestLearningRefused, "worker_spawn", true, `["admitted","context","spawn_failed","digest_stop:worker_spawn"]`},
+		{core.DigestLearningRefused, "launch:deadline", true, `["admitted","provider_verification","budget_timeout","digest_stop:launch:deadline"]`},
+		{core.DigestLearningRefused, "checklist_changed", true, `["admitted","context","conflict","digest_stop:checklist_changed"]`},
+	} {
+		outcome := core.DigestLearningOutcome{Kind: tc.kind, Name: tc.token}
+		changed, err := store.RecordDigestOutcome(t.Context(), learning.Launch, core.DriverClaude, outcome)
+		if err != nil || changed != tc.change || hookLearningRow(t, store) != tc.row {
+			t.Fatalf("%+v: changed = %v, error = %v, row = %s; want changed = %v, row = %s",
+				outcome, changed, err, hookLearningRow(t, store), tc.change, tc.row)
+		}
+		if changed, err := store.RecordDigestOutcome(t.Context(), learning.Launch, core.DriverClaude, outcome); changed || err != nil {
+			t.Fatalf("repeat %+v: changed = %v, error = %v", outcome, changed, err)
+		}
+	}
+}
+
+func TestDigestOutcomeRejectsInexactLaunchAndUnknownTokenBeforeUpdate(t *testing.T) {
+	store, learning, _ := hookLearningFixture(t)
+	editResumeFixture(t, store, `CREATE TRIGGER forbid_digest_update BEFORE UPDATE ON launch_observations
+		BEGIN SELECT RAISE(ABORT, 'unexpected diagnostic update'); END`)
+	launch := learning.Launch
+	refused := core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: "capture_failed"}
+	badBinding, badPID, badStart := launch, launch, launch
+	badBinding.BindingID = "31000000-0000-4000-8000-000000000001"
+	badPID.OwnerPID++
+	badStart.OwnerStart = "reused"
+	before := hookLearningRow(t, store)
+	for _, tc := range []struct {
+		launch  core.HookCaptureLaunch
+		driver  core.DriverName
+		outcome core.DigestLearningOutcome
+	}{
+		{badBinding, core.DriverClaude, refused},
+		{badPID, core.DriverClaude, refused},
+		{badStart, core.DriverClaude, refused},
+		{launch, core.DriverCodex, refused},
+		{launch, core.DriverClaude, core.DigestLearningOutcome{}},
+		{launch, core.DriverClaude, core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: "unrecognized"}},
+		{launch, core.DriverClaude, core.DigestLearningOutcome{Kind: core.DigestLearningEmpty, Name: "worker_timeout"}},
+		{launch, core.DriverClaude, core.DigestLearningOutcome{Kind: core.DigestLearningDelivered, Name: "active_claim"}},
+	} {
+		if changed, err := store.RecordDigestOutcome(t.Context(), tc.launch, tc.driver, tc.outcome); changed || err != nil {
+			t.Fatalf("invalid target or token %+v: changed = %v, error = %v", tc, changed, err)
+		}
+	}
+	if got := hookLearningRow(t, store); got != before {
+		t.Fatalf("wrong target or token changed row: %s", got)
+	}
+
+	editResumeFixture(t, store, `DROP TRIGGER forbid_digest_update; UPDATE launch_observations SET status='settled'`)
+	editResumeFixture(t, store, `CREATE TRIGGER forbid_digest_update BEFORE UPDATE ON launch_observations
+		BEGIN SELECT RAISE(ABORT, 'unexpected diagnostic update'); END`)
+	if changed, err := store.RecordDigestOutcome(t.Context(), launch, core.DriverClaude, refused); changed || err != nil {
+		t.Fatalf("settled target: changed = %v, error = %v", changed, err)
+	}
+	if got := hookLearningRow(t, store); got != `["settled",null,null,null]` {
+		t.Fatalf("settled target changed row: %s", got)
+	}
+}

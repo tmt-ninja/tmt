@@ -1,5 +1,7 @@
 package core
 
+import "strings"
+
 // HookLearningUpdate is the native observer's content-free queued diagnostic.
 type HookLearningUpdate struct {
 	Kind                  HookLearningUpdateKind
@@ -14,6 +16,57 @@ const (
 	HookLearningNote
 	HookLearningFail
 )
+
+type DigestLearningOutcomeKind uint8
+
+const (
+	DigestLearningRefused DigestLearningOutcomeKind = iota + 1
+	DigestLearningEmpty
+	DigestLearningDelivered
+)
+
+// DigestLearningOutcome carries only a closed native refusal or empty token.
+// A delivered outcome has no token.
+type DigestLearningOutcome struct {
+	Kind DigestLearningOutcomeKind
+	Name string
+}
+
+// Diagnostic matches SessionLearningDigestStop and SessionLearningDigestEmpty
+// in native binding/session/launch.rs.
+func (o DigestLearningOutcome) Diagnostic() (step, reason, detail string, valid bool) {
+	switch o.Kind {
+	case DigestLearningRefused:
+		detail = "digest_stop:" + o.Name
+		if !validHookLearningDetail(detail) {
+			return "", "", "", false
+		}
+		step, reason = "context", "worker_error"
+		switch {
+		case o.Name == "capture_failed":
+			step = "storage"
+		case strings.HasPrefix(o.Name, "launch:"):
+			step = "provider_verification"
+		}
+		switch o.Name {
+		case "worker_spawn":
+			reason = "spawn_failed"
+		case "worker_timeout", "launch:deadline":
+			reason = "budget_timeout"
+		case "notice_unavailable", "checklist_changed":
+			reason = "conflict"
+		}
+		return step, reason, detail, true
+	case DigestLearningEmpty:
+		detail = "digest_empty:" + o.Name
+		if validHookLearningDetail(detail) {
+			return "context", "in_progress", detail, true
+		}
+	case DigestLearningDelivered:
+		return "", "", "", o.Name == ""
+	}
+	return "", "", "", false
+}
 
 const HookLearningNoAdmittedStart = "stopped:turn:Stop:no_admitted_start"
 

@@ -9,9 +9,56 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-var _ ports.HookLearningStore = (*Storage)(nil)
+var (
+	_ ports.HookLearningStore   = (*Storage)(nil)
+	_ ports.DigestLearningStore = (*Storage)(nil)
+)
 
 var errHookLearningEvidence = errors.New("invalid queued hook learning evidence")
+
+// RecordDigestOutcome follows native session_learning.rs::digest_outcome.
+// A pre-existing launch row is the only authority for this diagnostic write.
+func (s *Storage) RecordDigestOutcome(ctx context.Context, launch core.HookCaptureLaunch, driver core.DriverName,
+	outcome core.DigestLearningOutcome,
+) (bool, error) {
+	step, reason, detail, valid := outcome.Diagnostic()
+	if !valid || !core.ValidUUID(string(launch.IdentityID)) || !core.ValidUUID(string(launch.BindingID)) ||
+		launch.OwnerPID == 0 || !safeTime(launch.OwnerPID) || !validStart(launch.OwnerStart) {
+		return false, nil
+	}
+	var changed bool
+	err := s.transact(ctx, false, func(r records) error {
+		const exactLaunch = "binding_id=?1 AND owner_pid=?2 AND owner_start=?3 AND driver=?4 AND status='admitted'"
+		var old *string
+		err := r.one("SELECT detail FROM launch_observations WHERE "+exactLaunch,
+			launch.BindingID, launch.OwnerPID, launch.OwnerStart, driver).Scan(&old)
+		if isNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var previous string
+		if old != nil {
+			previous = *old
+		}
+		if outcome.Kind == core.DigestLearningEmpty && strings.HasPrefix(previous, "digest_stop:") {
+			return nil
+		}
+		next := storedHookDiagnostic{step: &step, reason: &reason, detail: &detail}
+		if outcome.Kind == core.DigestLearningDelivered {
+			if !strings.HasPrefix(previous, "digest_stop:") && !strings.HasPrefix(previous, "digest_empty:") {
+				return nil
+			}
+			next = storedHookDiagnostic{}
+		}
+		changed, err = affectedOne(r.exec("UPDATE launch_observations SET step=?5,reason=?6,detail=?7 WHERE "+exactLaunch+
+			" AND (step IS NOT ?5 OR reason IS NOT ?6 OR detail IS NOT ?7)",
+			launch.BindingID, launch.OwnerPID, launch.OwnerStart, driver, next.step, next.reason, next.detail))
+		return err
+	})
+	return changed && err == nil, err
+}
 
 func hookLearningOwner(event core.HookCaptureEvent) (*core.ProcessIncarnation, error) {
 	if event.FollowUp.Learning == nil {
