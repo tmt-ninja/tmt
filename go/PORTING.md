@@ -1896,8 +1896,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   projection powers the exact-upgrade consent warning and is ready for CLI rm.
   `TestExtensionAffectsNamesOnlyCurrentlyWorkingFeatures` ports the missing,
   removal and exact-minimum cases and compares ordered affects with native rm
-  on a private prefix. CLI rm and owned skill removal, and post-upgrade notices
-  remain open.
+  on a private prefix. CLI rm and its uninstall alias use the consented
+  preview, then the deactivation adapter and the existing `RemoveOwnedSkills`
+  writer also used by the skills API. The guarded private Go/native fixture
+  pins exact owned removal, edited and foreign retention, retained releases
+  and hook consent, replay, and the skill-failure report after deactivation.
+  Trial refuses before prefix or ledger access. Extension skill publication
+  and refresh, and post-upgrade notices remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

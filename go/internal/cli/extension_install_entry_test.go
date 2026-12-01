@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -20,7 +21,9 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
@@ -927,4 +930,262 @@ func TestExtensionAffectsNamesOnlyCurrentlyWorkingFeatures(t *testing.T) {
 			t.Fatalf("removed Remote affects = %+v", got)
 		}
 	})
+}
+
+func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial removal refusal is covered separately")
+	}
+	for _, tc := range []struct {
+		name, failure string
+		native        bool
+	}{
+		{name: "go"},
+		{name: "native", native: true},
+		{name: "skill writer failed", failure: "EXTENSION_SKILLS_FAILED"},
+		{name: "foreign command", failure: "EXTENSION_UNINSTALL_FAILED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			native := os.Getenv("TMT_GO_PARITY_NATIVE")
+			if tc.native && native == "" {
+				t.Skip("no explicit native tmt parity executable")
+			}
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			prefix, global := filepath.Join(world, "prefix"), filepath.Join(world, "state")
+			env := installProviderFixture(t, world)
+			env["PATH"] = world
+			env["TMT_HOME"] = filepath.Join(world, "native-state")
+			env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
+			if tc.native {
+				env["TMT_HOME"] = global
+			} else {
+				env[flavor.EnvHome] = global
+			}
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+			if !ok {
+				t.Fatal("unsupported fixture target")
+			}
+			name := "tmt-ops-" + target + ".tar.gz"
+			manifest, archive := privateOpsExtensionArchive(t, name, target, "1.2.3-alpha.4", "")
+			manifestPath, archivePath := filepath.Join(world, "manifest.json"), filepath.Join(world, name)
+			for path, data := range map[string][]byte{manifestPath: manifest, archivePath: archive} {
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := install.InstallLocalExtension(t.Context(), "ops", prefix, archivePath, manifestPath, release.NativeAlpha, Version); err != nil {
+				t.Fatal(err)
+			}
+			run := func(command string, yes bool) (int, []byte) {
+				t.Helper()
+				args := []string{"extension", command, "ops", "--prefix", prefix, "--json"}
+				if yes {
+					args = append(args, "--yes")
+				}
+				if tc.native {
+					var processEnv []string
+					for key, value := range env {
+						processEnv = append(processEnv, key+"="+value)
+					}
+					out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+						Path: native, Dir: world, Args: args, Env: processEnv, Timeout: 8 * time.Second, MaxOut: 32 << 10,
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					return out.ExitCode, out.Stdout
+				}
+				var out, stderr bytes.Buffer
+				app := application{}
+				status := app.run(t.Context(), args, &out, &stderr)
+				if stderr.Len() != 0 {
+					t.Fatalf("unexpected stderr: %s", &stderr)
+				}
+				return status, out.Bytes()
+			}
+			if !tc.native {
+				code, body := run("rm", false)
+				if code != 1 || !bytes.Contains(body, []byte("EXTENSION_CONSENT_REQUIRED")) {
+					t.Fatalf("noninteractive removal = %d %s", code, body)
+				}
+				if _, err := os.Lstat(global); !os.IsNotExist(err) {
+					t.Fatalf("no-consent removal touched the global root (%v)", err)
+				}
+			}
+			owned := func(owner string, names ...string) map[string]string {
+				t.Helper()
+				var input []install.OwnedSkill
+				for _, name := range names {
+					input = append(input, install.OwnedSkill{Name: name, Files: []install.SkillFile{{Path: "SKILL.md", Content: "private " + name}}})
+				}
+				result, err := install.InstallOwnedSkills(home.Root{Dir: global}, owner, input, false)
+				if err != nil || len(result) != len(names) {
+					t.Fatalf("fixture skills = %+v (%v)", result, err)
+				}
+				targets := make(map[string]string)
+				for _, item := range result {
+					targets[item.Name] = item.Target
+				}
+				return targets
+			}
+			targets := owned("ops", "ops-exact", "ops-edited", "ops-foreign")
+			other := owned("colab", "colab-private")["colab-private"]
+			for _, file := range []string{"extension-hooks.json", "private-extension-data"} {
+				if err := os.WriteFile(filepath.Join(global, file), []byte(file), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			owners, err := skills.ReadOwners(global)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := owners["ops-exact"]
+			record.Targets = append(record.Targets, record.Targets...)
+			owners["ops-exact"] = record
+			wantPaths := []string{targets["ops-edited"], targets["ops-exact"], targets["ops-foreign"]}
+			slices.Sort(wantPaths)
+			wantWarning := " and its agent skills ops-edited, ops-exact, ops-foreign from " + strings.Join(wantPaths, ", ")
+			if warning := extensionOwnedSkillsWarning(owners, "ops"); warning != wantWarning {
+				t.Fatalf("owned preview = %q, want %q", warning, wantWarning)
+			}
+
+			editedFile := filepath.Join(targets["ops-edited"], "SKILL.md")
+			if err := os.WriteFile(editedFile, []byte("locally edited"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			foreign := targets["ops-foreign"]
+			if err := os.Remove(foreign); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(foreign, []byte("foreign"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			command := filepath.Join(prefix, "bin", "tmt-ops")
+			control := filepath.Join(prefix, "lib", "tmt-ops")
+			current := filepath.Join(control, "current")
+			releaseLink, err := os.Readlink(current)
+			if err != nil {
+				t.Fatal(err)
+			}
+			retained := filepath.Join(control, releaseLink)
+			beforeRelease := snapshotInstallFixture(t, retained)
+			if tc.failure == "EXTENSION_SKILLS_FAILED" {
+				lock := filepath.Join(global, "skill-install.lock")
+				if err := os.Rename(lock, lock+".held"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(lock, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.failure == "EXTENSION_UNINSTALL_FAILED" {
+				if err := os.Remove(command); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(command, []byte("foreign command"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code, body := run("rm", true)
+			if tc.failure != "" {
+				if code != 1 || !bytes.Contains(body, []byte(tc.failure)) {
+					t.Fatalf("removal failure = %d %s", code, body)
+				}
+				if tc.failure == "EXTENSION_SKILLS_FAILED" {
+					if !bytes.Contains(body, []byte("Removed the ops extension's commands, but not all of its agent skills:")) {
+						t.Fatalf("missing partial failure context: %s", body)
+					}
+					if _, err := os.Lstat(current); !os.IsNotExist(err) {
+						t.Fatalf("partial failure did not deactivate (%v)", err)
+					}
+				} else if live, err := os.Readlink(current); err != nil || live != releaseLink {
+					t.Fatalf("failed command removal changed activation (%v)", err)
+				}
+				if _, err := os.Readlink(targets["ops-exact"]); err != nil {
+					t.Fatalf("first failure changed a skill (%v)", err)
+				}
+				return
+			}
+			var report struct {
+				Extension                       string
+				Installed, Changed              *bool
+				Kept, SkillsRemoved, SkillsKept []string
+			}
+			if code != 0 || json.Unmarshal(body, &report) != nil || report.Extension != "ops" ||
+				report.Installed == nil || *report.Installed || report.Changed == nil || !*report.Changed ||
+				!slices.Equal(report.Kept, []string{"releases", "hookConsent"}) ||
+				!slices.Equal(report.SkillsRemoved, []string{targets["ops-exact"]}) ||
+				!slices.Equal(report.SkillsKept, []string{targets["ops-edited"], foreign}) {
+				t.Fatalf("removal = %d %s, targets %+v", code, body, targets)
+			}
+			for _, path := range []string{command, current, targets["ops-exact"]} {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					t.Fatalf("entry still present %s (%v)", path, err)
+				}
+			}
+			for path, want := range map[string]string{editedFile: "locally edited", foreign: "foreign", filepath.Join(other, "SKILL.md"): "private colab-private"} {
+				if body, err := os.ReadFile(path); err != nil || string(body) != want {
+					t.Fatalf("retained target %s = %q (%v)", path, body, err)
+				}
+			}
+			for _, file := range []string{"extension-hooks.json", "private-extension-data"} {
+				if body, err := os.ReadFile(filepath.Join(global, file)); err != nil || string(body) != file {
+					t.Fatalf("removal changed %s (%v)", file, err)
+				}
+			}
+			owners, err = skills.ReadOwners(global)
+			if err != nil || len(owners) != 1 || owners["colab-private"].Owner != "colab" {
+				t.Fatalf("retained owners = %+v (%v)", owners, err)
+			}
+			if !maps.Equal(beforeRelease, snapshotInstallFixture(t, retained)) {
+				t.Fatal("remove changed the retained release")
+			}
+			report.Changed = nil
+			code, body = run("uninstall", true)
+			if code != 0 || json.Unmarshal(body, &report) != nil || report.Changed == nil || *report.Changed ||
+				report.SkillsRemoved == nil || len(report.SkillsRemoved) != 0 || report.SkillsKept == nil || len(report.SkillsKept) != 0 {
+				t.Fatalf("removal replay = %d %s", code, body)
+			}
+		})
+	}
+}
+
+type installFixtureEntry struct {
+	mode fs.FileMode
+	body string
+}
+
+func snapshotInstallFixture(t *testing.T, world string) map[string]installFixtureEntry {
+	t.Helper()
+	entries := make(map[string]installFixtureEntry)
+	err := filepath.WalkDir(world, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		snapshot := installFixtureEntry{mode: info.Mode()}
+		switch {
+		case entry.Type()&os.ModeSymlink != 0:
+			snapshot.body, err = os.Readlink(path)
+		case info.Mode().IsRegular():
+			var body []byte
+			body, err = os.ReadFile(path)
+			snapshot.body = string(body)
+		}
+		entries[path] = snapshot
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
 }

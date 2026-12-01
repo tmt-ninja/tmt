@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -132,9 +135,7 @@ func (app application) extensionWriteConsent(inv invocation, stderr io.Writer, q
 	if inv.has("yes") {
 		return true, nil
 	}
-	diagnostic, _ := stderr.(*os.File)
-	if app.stdin == nil || diagnostic == nil ||
-		clistyle.DetectInteraction(inv.json, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
+	if !app.extensionConsentInteractive(inv, stderr) {
 		return false, bindingFailure("EXTENSION_CONSENT_REQUIRED", question+" requires explicit --yes; no changes were made.", 1)
 	}
 	accepted, err := askOrchWriteConsent(app.stdin, stderr, question, "No changes made.")
@@ -142,6 +143,123 @@ func (app application) extensionWriteConsent(inv invocation, stderr io.Writer, q
 		return false, bindingFailure("EXTENSION_IO_ERROR", "Could not ask for consent.", 1)
 	}
 	return accepted, nil
+}
+
+func (app application) extensionConsentInteractive(inv invocation, stderr io.Writer) bool {
+	diagnostic, _ := stderr.(*os.File)
+	return app.stdin != nil && diagnostic != nil &&
+		clistyle.DetectInteraction(inv.json, app.stdin, nil, diagnostic).Prompt() == clistyle.Interactive
+}
+
+func (app application) runExtensionRemove(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
+	fail := func(code, message string) int {
+		return publish(stdout, stderr, bindingFailure(code, message, 1), inv.json)
+	}
+	if flavor.Trial {
+		return fail("NATIVE_INSTALL_TRIAL_REFUSED", install.ErrTrialInstallation.Error())
+	}
+	name := inv.operands[0]
+	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
+		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name))
+	}
+	question := "Remove the " + name + " extension's commands (releases and data are kept)"
+	if !inv.has("yes") && !app.extensionConsentInteractive(inv, stderr) {
+		return fail("EXTENSION_CONSENT_REQUIRED", question+" requires explicit --yes; no changes were made.")
+	}
+	prefix := inv.options["prefix"]
+	if !inv.has("prefix") {
+		var err error
+		prefix, err = remoteInstallPrefix()
+		if err != nil {
+			return fail("EXTENSION_UNINSTALL_FAILED", err.Error())
+		}
+	}
+	root, failure := adapterRoot()
+	if failure != nil {
+		return publish(stdout, stderr, failure, inv.json)
+	}
+	owners, err := skills.ReadOwners(root.Dir)
+	if err != nil {
+		return fail("EXTENSION_SKILLS_FAILED", err.Error())
+	}
+	affects := extensionAffects(prefix, name, "")
+	question += extensionAffectsWarning(affects) + extensionOwnedSkillsWarning(owners, name)
+	accepted, failure := app.extensionWriteConsent(inv, stderr, question)
+	if failure != nil {
+		return publish(stdout, stderr, failure, inv.json)
+	}
+	if !accepted {
+		return 0
+	}
+	changed, err := install.DeactivateExtension(ctx, name, prefix)
+	if err != nil {
+		return fail("EXTENSION_UNINSTALL_FAILED", err.Error())
+	}
+	removed, err := install.RemoveOwnedSkills(root, name, nil)
+	if err != nil {
+		return fail("EXTENSION_SKILLS_FAILED", fmt.Sprintf("Removed the %s extension's commands, but not all of its agent skills: %s", name, err))
+	}
+	report := extensionRemoveReport{name: name, prefix: prefix, changed: changed || len(removed.Removed) != 0,
+		skills: removed, affects: affects}
+	return publish(stdout, stderr, report, inv.json)
+}
+
+func extensionOwnedSkillsWarning(owners map[string]skills.OwnerRecord, owner string) string {
+	var names, targets []string
+	for _, name := range slices.Sorted(maps.Keys(owners)) {
+		record := owners[name]
+		if record.Owner == owner {
+			names = append(names, name)
+			targets = append(targets, record.Targets...)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	slices.Sort(targets)
+	return " and its agent skills " + strings.Join(names, ", ") + " from " + strings.Join(slices.Compact(targets), ", ")
+}
+
+type extensionRemoveReport struct {
+	name, prefix string
+	changed      bool
+	skills       install.OwnedRemoval
+	affects      []install.ExtensionAffectedUse
+}
+
+func (r extensionRemoveReport) ExitStatus() int            { return 0 }
+func (r extensionRemoveReport) HumanStream() output.Stream { return output.Stdout }
+func (r extensionRemoveReport) JSON() any {
+	document := map[string]any{"extension": r.name, "installed": false, "changed": r.changed,
+		"skillsRemoved": r.skills.Removed, "skillsKept": r.skills.Kept, "kept": []string{"releases", "hookConsent"}}
+	if len(r.affects) != 0 {
+		document["affects"] = r.affects
+	}
+	return document
+}
+
+func (r extensionRemoveReport) Human(w io.Writer) error {
+	if r.changed {
+		if err := clistyle.WriteSuccess(w, outputTerminal(w), fmt.Sprintf("Removed the %s extension's commands.", r.name)); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintf(w, "%s was not installed; its commands were already gone.\n", r.name); err != nil {
+		return err
+	}
+	for _, target := range r.skills.Removed {
+		if _, err := fmt.Fprintf(w, "Removed agent skill %s\n", target); err != nil {
+			return err
+		}
+	}
+	for _, target := range r.skills.Kept {
+		if _, err := fmt.Fprintf(w, "Left %s alone: it no longer points at the %s skill\n", target, r.name); err != nil {
+			return err
+		}
+	}
+	releases := filepath.Join(r.prefix, "lib", "tmt-"+r.name, "releases")
+	_, err := fmt.Fprintf(w, "Kept:\n  - releases in %s; delete that folder to reclaim space\n  - lifecycle hook consent; withdraw it with: %s extension hooks disable %s\n",
+		releases, flavor.Binary, r.name)
+	return err
 }
 
 func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {

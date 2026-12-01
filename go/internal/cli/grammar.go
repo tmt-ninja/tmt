@@ -289,6 +289,10 @@ func init() {
 	extensionUpgrade := grammar.child("extension").child("upgrade")
 	extensionUpgrade.operands = []operandSpec{required("name")}
 	extensionUpgrade.options = []string{"yes", "prefix", "channel", "to", "unpin"}
+	extensionRemove := grammar.child("extension").child("rm")
+	extensionRemove.aliases = []string{"uninstall"}
+	extensionRemove.operands = []operandSpec{required("name")}
+	extensionRemove.options = []string{"yes", "prefix"}
 	options = append(options,
 		optionSpec{name: "repair"},
 		optionSpec{name: "archive", value: true},

@@ -158,6 +158,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			return app.runExtensionInstall(ctx, invocation, stdout, stderr)
 		case "upgrade":
 			return app.runExtensionUpgrade(ctx, invocation, stdout, stderr)
+		case "rm":
+			return app.runExtensionRemove(ctx, invocation, stdout, stderr)
 		}
 	}
 
