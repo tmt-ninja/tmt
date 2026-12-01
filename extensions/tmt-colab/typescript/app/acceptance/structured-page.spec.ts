@@ -2815,8 +2815,9 @@ for (const width of [1440, 1280]) {
       await expect(commentsRegion(page)).toHaveCount(0);
       await page.mouse.move(origin.x, origin.y);
       await expect(slot).toHaveCSS('opacity', '1');
+      // The panel can leave the DOM before the lane finishes measuring the restored column.
+      await expect.poll(async () => (await marker.boundingBox())?.x).toBeCloseTo(target.x, 0);
       const markerBox = (await marker.boundingBox())!;
-      expect(markerBox.x).toBeCloseTo(target.x, 0);
       await expect
         .poll(async () => (await action.boundingBox())?.y)
         .toBeCloseTo(markerBox.y + markerBox.height, 0);
