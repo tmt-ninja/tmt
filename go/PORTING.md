@@ -2172,13 +2172,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Private snapshots pin the size boundary, provider scope and unchanged files.
   The hidden `__native-upgrade-extensions --plan` worker follows native
   `upgrade_all.rs::execute/plan_entries` and `upgrade_all/protocol.rs` for
-  fresh empty input. It verifies the active Core release before reading the
+  fresh and prior-plan input. It verifies the active Core release before reading the
   exact prefix, omits absent products and discovers updates only for verified
   unpinned products. The bounded release-index reads preserve native product
   order in the JSON result. Private fixtures pair the empty, pinned, partial
   and invalid rows byte for byte with native and pin discovery, no writes
-  and trial refusal. Prior-plan revalidation, progress, apply and completion
-  protocol remain separate.
+  and trial refusal. Revalidation rereads the exact inventory, uses valid
+  frozen targets without discovery, and falls back to fresh discovery on
+  malformed input. Paired fixtures cover missing prior selections, version
+  drift, invalid frozen versions and build metadata ordering. Progress,
+  apply, parent wiring and completion protocol remain separate.
   Native extension superseded-generation cleanup is pending Ben authorization (release pruning).
   `retention.rs::prune` keeps the active and exact previous verified generations,
   deletes older verified generations, and preserves damaged, foreign and linked

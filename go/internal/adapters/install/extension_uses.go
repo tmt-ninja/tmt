@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -206,6 +207,7 @@ func AffectedExtensionUses(prefix, owner, target, replacement string) []Extensio
 type extensionVersion struct {
 	numbers [3]uint64
 	pre     []string
+	build   []string
 }
 
 func parseExtensionMinimum(s string) (extensionVersion, bool) {
@@ -217,30 +219,98 @@ func parseExtensionMinimum(s string) (extensionVersion, bool) {
 }
 
 func parseExtensionVersion(s string) (extensionVersion, bool) {
+	version, err := parseExtensionReleaseVersion(s)
+	return version, err == nil
+}
+
+func parseExtensionReleaseVersion(s string) (extensionVersion, error) {
 	var version extensionVersion
-	base, build, hasBuild := strings.Cut(s, "+")
-	if hasBuild && !validSemverIdentifiers(build, false) {
-		return version, false
+	if s == "" {
+		return version, errors.New("empty string, expected a semver version")
 	}
-	main, pre, hasPre := strings.Cut(base, "-")
-	parts := strings.Split(main, ".")
-	if len(parts) != len(version.numbers) || hasPre && !validSemverIdentifiers(pre, true) {
-		return version, false
-	}
-	for i, part := range parts {
-		if !decimalIdentifier(part) || len(part) > 1 && part[0] == '0' {
-			return version, false
+	position := ""
+	for i, field := range [...]string{"major version number", "minor version number", "patch version number"} {
+		position = field
+		n := strings.IndexFunc(s, func(r rune) bool { return r < '0' || r > '9' })
+		if n < 0 {
+			n = len(s)
 		}
-		value, err := strconv.ParseUint(part, 10, 64)
+		if n == 0 {
+			if s == "" {
+				return version, fmt.Errorf("unexpected end of input while parsing %s", position)
+			}
+			bad, _ := utf8.DecodeRuneInString(s)
+			return version, fmt.Errorf("unexpected character %q while parsing %s", bad, position)
+		}
+		if n > 1 && s[0] == '0' {
+			return version, fmt.Errorf("invalid leading zero in %s", position)
+		}
+		number, err := strconv.ParseUint(s[:n], 10, 64)
 		if err != nil {
-			return version, false
+			return version, fmt.Errorf("value of %s exceeds u64::MAX", position)
 		}
-		version.numbers[i] = value
+		version.numbers[i] = number
+		s = s[n:]
+		if i == 2 {
+			break
+		}
+		rest, hasDot := strings.CutPrefix(s, ".")
+		if !hasDot {
+			if s == "" {
+				return version, fmt.Errorf("unexpected end of input while parsing %s", position)
+			}
+			bad, _ := utf8.DecodeRuneInString(s)
+			return version, fmt.Errorf("unexpected character %q after %s", bad, position)
+		}
+		s = rest
 	}
-	if hasPre {
-		version.pre = strings.Split(pre, ".")
+	if rest, ok := strings.CutPrefix(s, "-"); ok {
+		position = "pre-release identifier"
+		var err error
+		version.pre, s, err = extensionVersionIdentifiers(rest, position, true)
+		if err != nil {
+			return version, err
+		}
 	}
-	return version, true
+	if rest, ok := strings.CutPrefix(s, "+"); ok {
+		position = "build metadata"
+		var err error
+		version.build, s, err = extensionVersionIdentifiers(rest, position, false)
+		if err != nil {
+			return version, err
+		}
+	}
+	if s != "" {
+		bad, _ := utf8.DecodeRuneInString(s)
+		return version, fmt.Errorf("unexpected character %q after %s", bad, position)
+	}
+	return version, nil
+}
+
+func extensionVersionIdentifiers(s, position string, prerelease bool) ([]string, string, error) {
+	var identifiers []string
+	for {
+		n := strings.IndexFunc(s, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-')
+		})
+		if n < 0 {
+			n = len(s)
+		}
+		if n == 0 {
+			return nil, "", fmt.Errorf("empty identifier segment in %s", position)
+		}
+		identifier := s[:n]
+		if prerelease && len(identifier) > 1 && identifier[0] == '0' && decimalIdentifier(identifier) {
+			return nil, "", fmt.Errorf("invalid leading zero in %s", position)
+		}
+		identifiers = append(identifiers, identifier)
+		s = s[n:]
+		if rest, hasDot := strings.CutPrefix(s, "."); hasDot {
+			s = rest
+		} else {
+			return identifiers, s, nil
+		}
+	}
 }
 
 // ExtensionVersionNewer compares verified extension receipt and release versions.
@@ -250,15 +320,41 @@ func ExtensionVersionNewer(latest, installed string) bool {
 	return ok && valid && candidate.compareMinimum(current) > 0
 }
 
-func validSemverIdentifiers(value string, pre bool) bool {
-	for part := range strings.SplitSeq(value, ".") {
-		if part == "" || strings.ContainsFunc(part, func(r rune) bool {
-			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-')
-		}) || pre && len(part) > 1 && part[0] == '0' && decimalIdentifier(part) {
-			return false
-		}
+// ExtensionUpgradeVersionNewer matches native upgrade_all's full semver
+// ordering, including build metadata when the precedence is equal.
+func ExtensionUpgradeVersionNewer(latest, installed string) (bool, error) {
+	candidate, err := parseExtensionReleaseVersion(latest)
+	if err != nil {
+		return false, err
 	}
-	return true
+	current, err := parseExtensionReleaseVersion(installed)
+	if err != nil {
+		return false, err
+	}
+	if order := candidate.compareMinimum(current); order != 0 {
+		return order > 0, nil
+	}
+	return slices.CompareFunc(candidate.build, current.build, compareExtensionBuildIdentifier) > 0, nil
+}
+
+func compareExtensionBuildIdentifier(a, b string) int {
+	switch {
+	case decimalIdentifier(a) && decimalIdentifier(b):
+		aValue, bValue := strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
+		if order := cmp.Compare(len(aValue), len(bValue)); order != 0 {
+			return order
+		}
+		if order := strings.Compare(aValue, bValue); order != 0 {
+			return order
+		}
+		return cmp.Compare(len(a), len(b))
+	case decimalIdentifier(a):
+		return -1
+	case decimalIdentifier(b):
+		return 1
+	default:
+		return strings.Compare(a, b)
+	}
 }
 
 func decimalIdentifier(s string) bool {

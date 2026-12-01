@@ -3,8 +3,12 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
@@ -40,7 +44,7 @@ type extensionUpgradePlanError struct {
 	Message string `json:"message"`
 }
 
-// runExtensionUpgradePlan implements the empty-input planning arm of native
+// runExtensionUpgradePlan implements the planning arm of native
 // upgrade_all.rs::execute. The command always emits a JSON plan on success.
 func (app application) runExtensionUpgradePlan(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
 	fail := func(code, message string) int {
@@ -53,14 +57,16 @@ func (app application) runExtensionUpgradePlan(ctx context.Context, inv invocati
 	if err != nil {
 		return fail("EXTENSION_INSTALLATION_INVALID", err.Error()+" Inspect with: tmt extension ls")
 	}
+	var input []byte
 	if app.stdin != nil {
-		input, err := io.ReadAll(io.LimitReader(app.stdin, extensionUpgradePlanLimit+1))
-		if err != nil || len(input) != 0 {
-			return fail("EXTENSION_UPGRADE_PLAN_INVALID", "Invalid extension upgrade plan; run tmt upgrade again.")
-		}
+		// Native keeps the bytes read before an input error and treats an
+		// unreadable or invalid prior document as a fresh planning request.
+		input, _ = io.ReadAll(io.LimitReader(app.stdin, extensionUpgradePlanLimit+1))
 	}
 	latest := app.extensionLatest
-	if latest == nil {
+	if targets := decodeFrozenExtensionTargets(input); targets != nil {
+		latest = targets.discover
+	} else if latest == nil {
 		latest = release.NewNativeSource().LatestExtensionVersion
 	}
 	plan := planInstalledExtensionUpgrades(ctx, current.Prefix(), latest)
@@ -77,6 +83,7 @@ func planInstalledExtensionUpgrades(ctx context.Context, prefix string, latest e
 		product   string
 		installed install.ExtensionInstallation
 		selected  string
+		newer     bool
 		err       error
 	}
 	entries := make([]entry, 0, len(officialExtensions))
@@ -96,6 +103,9 @@ func planInstalledExtensionUpgrades(ctx context.Context, prefix string, latest e
 		discovery.Go(func() {
 			channel := release.NativeChannel(*entry.installed.Channel)
 			entry.selected, entry.err = latest(ctx, entry.product, channel)
+			if entry.err == nil {
+				entry.newer, entry.err = install.ExtensionUpgradeVersionNewer(entry.selected, *entry.installed.Version)
+			}
 		})
 	}
 	discovery.Wait()
@@ -118,7 +128,7 @@ func planInstalledExtensionUpgrades(ctx context.Context, prefix string, latest e
 		case entry.err != nil:
 			row.Status = "failed"
 			row.Error = &extensionUpgradePlanError{"EXTENSION_UPGRADE_FAILED", entry.err.Error() + " Inspect with: tmt extension ls"}
-		case install.ExtensionVersionNewer(entry.selected, *entry.installed.Version):
+		case entry.newer:
 			plan.Pending = append(plan.Pending, extensionUpgradePlanPending{Product: entry.product, Version: *entry.installed.Version, Selected: entry.selected})
 			continue
 		default:
@@ -139,4 +149,112 @@ func invalidExtensionPlanEntry(product string, installed install.ExtensionInstal
 		detail = "No such file or directory (os error 2)"
 	}
 	return fmt.Sprintf("%s could not be verified: %s. Inspect with: tmt extension ls; repair with: tmt extension install %s --repair --yes", product, detail, product)
+}
+
+// Frozen targets are the only selection evidence used by plan_from_approved.
+// The planner still observes every installed product at the exact prefix.
+type frozenExtensionTargets map[string]string
+
+func (targets frozenExtensionTargets) discover(_ context.Context, product string, _ release.NativeChannel) (string, error) {
+	if version, ok := targets[product]; ok {
+		return version, nil
+	}
+	return "", errors.New("Installation changed after approval.")
+}
+
+func decodeFrozenExtensionTargets(input []byte) frozenExtensionTargets {
+	var doc map[string]jsontext.Value
+	var products, pending []map[string]jsontext.Value
+	// Native decodes into serde_json::Value, which keeps the last member
+	// with a given key. Product IDs still must be unique across both arrays.
+	duplicateKeys := jsontext.AllowDuplicateNames(true)
+	if len(input) == 0 || len(input) > extensionUpgradePlanLimit ||
+		jsonv2.Unmarshal(input, &doc, duplicateKeys) != nil || len(doc) != 2 ||
+		doc["products"].Kind() != '[' || doc["pending"].Kind() != '[' ||
+		jsonv2.Unmarshal(doc["products"], &products, duplicateKeys) != nil ||
+		jsonv2.Unmarshal(doc["pending"], &pending, duplicateKeys) != nil ||
+		len(products)+len(pending) > len(officialExtensions) {
+		return nil
+	}
+	targets := make(frozenExtensionTargets)
+	seen := make(map[string]bool)
+	admit := func(name string) bool {
+		if seen[name] || !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
+			return false
+		}
+		seen[name] = true
+		return true
+	}
+	for _, row := range products {
+		name := extensionPlanString(row["product"])
+		status := extensionPlanString(row["status"])
+		version, valid := validateFrozenExtensionRow(row, status)
+		if !admit(name) || !valid {
+			return nil
+		}
+		if status == "unchanged" {
+			targets[name] = version
+		}
+	}
+	for _, row := range pending {
+		name := extensionPlanString(row["product"])
+		selected := extensionPlanString(row["selected"])
+		if len(row) != 3 || !admit(name) || !validExtensionProtocolVersion(extensionPlanString(row["version"])) ||
+			!validExtensionProtocolVersion(selected) {
+			return nil
+		}
+		targets[name] = selected
+	}
+	return targets
+}
+
+func validateFrozenExtensionRow(row map[string]jsontext.Value, status string) (string, bool) {
+	for key, value := range row {
+		switch key {
+		case "product", "status", "version", "error", "details", "reason":
+		case "hint", "message":
+			if value.Kind() != '"' {
+				return "", false
+			}
+		default:
+			return "", false
+		}
+	}
+	reason, hasReason := row["reason"]
+	if hasReason != (status == "notChecked") || hasReason && extensionPlanString(reason) != "cliPinned" {
+		return "", false
+	}
+	switch status {
+	case "failed":
+		var failure map[string]jsontext.Value
+		return "", jsonv2.Unmarshal(row["error"], &failure, jsontext.AllowDuplicateNames(true)) == nil &&
+			failure["code"].Kind() == '"' && failure["message"].Kind() == '"'
+	case "unchanged", "skippedPinned", "notChecked":
+		version := extensionPlanString(row["version"])
+		return version, validExtensionProtocolVersion(version)
+	default:
+		return "", false
+	}
+}
+
+func extensionPlanString(value jsontext.Value) string {
+	var decoded string
+	if value.Kind() != '"' || jsonv2.Unmarshal(value, &decoded) != nil {
+		return ""
+	}
+	return decoded
+}
+
+func validExtensionProtocolVersion(value string) bool {
+	if len(value) == 0 || len(value) > 128 {
+		return false
+	}
+	for _, r := range value {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '+':
+		default:
+			return false
+		}
+	}
+	return true
 }

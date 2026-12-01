@@ -14,9 +14,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func writeExtensionPlanRelease(t *testing.T, prefix, product, binary, pin string, executable []byte) string {
@@ -173,20 +177,29 @@ func TestExtensionUpgradePlanUsesVerifiedPrefixAndBoundedDiscovery(t *testing.T)
 	}
 	setCurrent(pointer)
 	app.hookFlusherExecutable = core
-	input := filepath.Join(t.TempDir(), "prior-plan")
-	if err := os.WriteFile(input, []byte(got), 0600); err != nil {
-		t.Fatal(err)
+	planInput := func(body string) string {
+		t.Helper()
+		input := filepath.Join(t.TempDir(), "prior-plan")
+		if err := os.WriteFile(input, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.Open(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		app.stdin = file
+		return run(app, 0, args...)
 	}
-	app.stdin, err = os.Open(input)
-	if err != nil {
-		t.Fatal(err)
+	frozen := planInput(`{"products":[{"product":"remote","status":"unchanged","version":"1.2.3-alpha.4"}],"pending":[{"product":"ops","version":"1.0.0","selected":"1.2.3-alpha.9"}]}`)
+	wantFrozen := strings.Replace(want, "fixture discovery failed Inspect", "Installation changed after approval. Inspect", 1)
+	wantFrozen = strings.Replace(wantFrozen, "1.2.3-alpha.11", "1.2.3-alpha.9", 1)
+	if frozen != wantFrozen || !reflect.DeepEqual(calls, map[string]int{"ops": 1, "remote": 1, "colab": 1}) {
+		t.Fatalf("frozen plan = %s, discovery = %v, want %s", frozen, calls, wantFrozen)
 	}
-	defer app.stdin.Close()
-	if got := run(app, 1, args...); !strings.Contains(got, "EXTENSION_UPGRADE_PLAN_INVALID") {
-		t.Fatalf("nonempty input = %s", got)
-	}
-	if !reflect.DeepEqual(calls, map[string]int{"ops": 1, "remote": 1, "colab": 1}) {
-		t.Fatalf("refused invocations discovered releases: %v", calls)
+	if fallback := planInput(`{"products":[],"pending":[{"product":"ops"}]}`); fallback != got ||
+		!reflect.DeepEqual(calls, map[string]int{"ops": 2, "remote": 2, "colab": 2}) {
+		t.Fatalf("malformed-plan fallback = %s, discovery = %v, want %s", fallback, calls, got)
 	}
 	if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
 		t.Fatal("read-only plan changed the install, provider or Core state")
@@ -255,6 +268,84 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 		if !reflect.DeepEqual(beforeGo, snapshotInstallFixture(t, goWorld)) ||
 			!reflect.DeepEqual(beforeNative, snapshotInstallFixture(t, nativeWorld)) {
 			t.Fatal("plan changed private state")
+		}
+	}
+
+	t.Run("frozen-drift", func(t *testing.T) {
+		goPrefix := filepath.Dir(filepath.Dir(goCore))
+		nativePrefix := filepath.Dir(filepath.Dir(nativeCore))
+		writeExtensionPlanRelease(t, goPrefix, "digest", "tmt-digest", "", []byte("private fixture"))
+		writeExtensionPlanRelease(t, nativePrefix, "digest", "tmt-digest", "", []byte("private fixture"))
+		run := func(world, core string, env map[string]string, input string) []byte {
+			t.Helper()
+			environment := tmuxtest.GuardEnv()
+			for key, value := range env {
+				environment = append(environment, key+"="+value)
+			}
+			before := snapshotInstallFixture(t, world)
+			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+				Path: core, Dir: world, Env: environment, Args: []string{"__native-upgrade-extensions", "--plan", "--json"},
+				Stdin: []byte(input), Timeout: 8 * time.Second, MaxOut: 64 << 10,
+			})
+			if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
+				t.Fatalf("private frozen plan: %s %s (%v, status %d)", result.Stdout, result.Stderr, err, result.ExitCode)
+			}
+			if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+				t.Fatal("frozen plan changed the private world")
+			}
+			return result.Stdout
+		}
+		for _, input := range []string{
+			emptyExtensionPlan,
+			`{"products":[],"pending":[{"product":"digest","version":"1.0.0","selected":"1.2.3-alpha.4+01"}]}`,
+			`{"products":[],"pending":[{"product":"digest","version":"1.0.0","selected":"v1.2.3-alpha.4"}]}`,
+			`{"products":[{"product":"digest","status":"unchanged","version":"1.2.3-alpha.4"}],"pending":[]}`,
+		} {
+			want := run(nativeWorld, nativeCore, nativeEnv, input)
+			got := run(goWorld, goCore, goEnv, input)
+			if !bytes.Equal(want, got) {
+				t.Fatalf("prior input %s: Go %s\nRust %s", input, got, want)
+			}
+		}
+	})
+}
+
+const emptyExtensionPlan = `{"products":[],"pending":[]}`
+
+func TestDecodeFrozenExtensionTargetsMatchesProtocolShape(t *testing.T) {
+	const empty = emptyExtensionPlan
+	ok := map[string]frozenExtensionTargets{
+		empty: {},
+		empty + strings.Repeat(" ", extensionUpgradePlanLimit-len(empty)): {},
+		`{"products":[{"product":"ops","status":"notChecked","version":"v","reason":"cliPinned"},{"product":"digest","status":"failed","error":{"code":"x","message":"m","extra":true}}],"pending":[]}`: {},
+		`{"products":[{"product":"ops","status":"unchanged","version":"1.2.3+ci","details":null}],"pending":[{"product":"remote","version":"1.2.3","selected":"1.2.4"}]}`:                               {"ops": "1.2.3+ci", "remote": "1.2.4"},
+		`{"products":null,"products":[],"pending":[]}`: {},
+	}
+	for body, want := range ok {
+		if got := decodeFrozenExtensionTargets([]byte(body)); !reflect.DeepEqual(got, want) {
+			t.Errorf("decode %.256q = %v, want %v", body, got, want)
+		}
+	}
+	for _, body := range []string{
+		"", "{}",
+		empty + strings.Repeat(" ", extensionUpgradePlanLimit+1-len(empty)),
+		empty + "{}",
+		`{"products":[],"pending":null}`,
+		`{"products":[],"pending":[],"extra":0}`,
+		`{"products":[{"product":"ops","status":"changed","version":"1.2.3"}],"pending":[]}`,
+		`{"products":[{"product":"ops","status":"unchanged","version":"1.2.3","hint":null}],"pending":[]}`,
+		`{"products":[{"product":"ops","status":"notChecked","version":"1.2.3"}],"pending":[]}`,
+		`{"products":[{"product":"ops","status":"unchanged","version":"1.2.3","reason":"cliPinned"}],"pending":[]}`,
+		`{"products":[{"product":"ops","status":"failed","error":{"code":1,"message":"m"}}],"pending":[]}`,
+		`{"products":[{"product":"ops","status":"unchanged","version":"1.2.3","extra":false}],"pending":[]}`,
+		`{"products":[{"product":"ops","status":"unchanged","version":"1.2.3"}],"pending":[{"product":"ops","version":"1.2.3","selected":"1.2.4"}]}`,
+		`{"products":[],"pending":[{"product":"cli","version":"1.2.3","selected":"1.2.4"}]}`,
+		`{"products":[],"pending":[{"product":"ops","version":"1.2.3","selected":"1.2.4?"}]}`,
+		`{"products":[],"pending":[{"product":"ops","version":"1.2.3","selected":"` + strings.Repeat("1", 129) + `"}]}`,
+		`{"products":[],"pending":[{"product":"ops","version":"1.2.3","selected":"1.2.4","extra":false}]}`,
+	} {
+		if got := decodeFrozenExtensionTargets([]byte(body)); got != nil {
+			t.Errorf("invalid plan %.256q decoded to %v", body, got)
 		}
 	}
 }
