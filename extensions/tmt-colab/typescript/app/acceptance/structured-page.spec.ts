@@ -190,7 +190,10 @@ test('Structured page chrome keeps the live count and title readable at desktop 
       { op: 'insert', type: 'heading', text: '補充說明', props: { level: 2 } },
       { op: 'insert', type: 'paragraph', text: 'Keep each team’s work on its own page.' },
     ];
-    cli(['block', 'batch', created.pageId, '--file', '-'], JSON.stringify(blocks));
+    cli(
+      ['block', 'batch', created.pageId, '--file', '-'],
+      JSON.stringify(blocks.map((block) => ({ ...block, id: crypto.randomUUID() }))),
+    );
 
     const page = await browser.context.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });

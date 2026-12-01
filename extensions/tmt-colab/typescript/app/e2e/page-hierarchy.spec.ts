@@ -29,7 +29,9 @@ async function mount(
 
 /** The bar's status chip opens the page's details: a popover, or a sheet up to 900px (#6652). */
 async function openDetails(page: Page) {
-  await page.locator('.page-mobile-title:visible .page-meta-state').click();
+  await page
+    .locator('.tmt-ui-topbar:visible .page-bar-status, .page-mobile-title:visible .page-meta-state')
+    .click();
   const details = page.locator('.page-status-details:visible');
   await expect(details).toBeVisible();
   return details;
@@ -235,13 +237,11 @@ for (const width of [1440, 390])
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await mount(page, 'work-fields');
       const details = await openDetails(page);
-      // The projects: the bar's labels beside the chip, or a line in the phone sheet.
+      await expect(page.locator('.page-mobile-title:visible .page-meta-label')).toHaveText(
+        '#Colab',
+      );
       if (width === 390)
         await expect(details.locator('.page-status-projects')).toContainText('Colab');
-      else
-        await expect(
-          page.getByRole('button', { name: 'Projects: Colab. Edit projects' }),
-        ).toBeVisible();
       await page.screenshot({ path: capturePath(`work-fields-${width}-${theme}.png`) });
     });
 

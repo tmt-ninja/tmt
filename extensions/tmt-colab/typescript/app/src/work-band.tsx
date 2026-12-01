@@ -224,7 +224,7 @@ function PageMetaLine({ author, updatedAtMs, nowMs, status }: PageMeta) {
   // The line keeps its row while the author and the time load, so the page below never moves (a
   // restored scroll position stays where it was).
   return (
-    <p className="page-meta-line">
+    <div className="page-meta-line">
       {author && (
         <span className="page-meta-author">
           <BrowserAvatar name={author} size="s" decorative />
@@ -243,7 +243,7 @@ function PageMetaLine({ author, updatedAtMs, nowMs, status }: PageMeta) {
         </span>
       )}
       {status}
-    </p>
+    </div>
   );
 }
 

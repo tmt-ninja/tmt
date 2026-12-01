@@ -2932,6 +2932,7 @@ p.question-history,
   font-size: var(--tmt-ui-ref-size-5);
 }
 .canvas-structured .tmt-block-todo .tmt-ui-checkbox {
+  line-height: inherit;
   margin-block-start: max(0px, calc((1lh - 1em) / 2));
 }
 .canvas-structured .tmt-block-todo[data-checked] .tmt-block-todo-text {
