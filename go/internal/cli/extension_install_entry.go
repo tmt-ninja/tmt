@@ -490,13 +490,18 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 }
 
 func retainRemoteRestartHint(failure *output.Failure, hint string) *output.Failure {
-	if hint != "" {
-		if failure.Suggestion != "" {
-			failure.Suggestion += " "
-		}
-		failure.Suggestion += hint
-	}
+	failure.Suggestion = appendRemoteRestartHint(failure.Suggestion, hint)
 	return failure
+}
+
+func appendRemoteRestartHint(suggestion, hint string) string {
+	if hint == "" {
+		return suggestion
+	}
+	if suggestion == "" {
+		return hint
+	}
+	return suggestion + " " + hint
 }
 
 func extensionAffects(prefix, target, replacement string) []install.ExtensionAffectedUse {

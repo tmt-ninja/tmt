@@ -2186,8 +2186,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   against the same unpinned predecessor receipt, preserving its pin policy
   and retaining every prior generation. Private fixtures pin replays,
   wrong artifacts and same-byte receipt replacement during acquisition.
-  Progress, prefetch, worker skill publication and Remote lifecycle effects,
-  parent wiring and completion protocol remain separate.
+  Frozen Remote applies share the bounded status probe after predecessor
+  admission and restart only after exact replacement. The worker retains the
+  native notice on the success row or in the activated failure's suggestion.
+  Guarded private binaries pin process order and stale, pinned and drift
+  refusals. Progress, prefetch, worker skill publication, parent wiring and
+  completion protocol remain separate.
   Native extension superseded-generation cleanup is pending Ben authorization (release pruning).
   `retention.rs::prune` keeps the active and exact previous verified generations,
   deletes older verified generations, and preserves damaged, foreign and linked

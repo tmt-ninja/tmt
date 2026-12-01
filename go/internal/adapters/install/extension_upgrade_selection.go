@@ -52,8 +52,8 @@ type frozenExtensionUpgrade struct {
 // the pin policy. Its exact predecessor is checked before acquisition and the
 // same selection is carried through the publication CAS.
 func UpgradeSelectedPublishedExtension(ctx context.Context, product, prefix, previous, selected, running string,
-	acquire release.ExtensionArchiveAcquirer) (PublishedExtensionUpgrade, error) {
-	return upgradePublishedExtension(ctx, product, prefix, "", "", false, running, acquire, nil,
+	acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks) (PublishedExtensionUpgrade, error) {
+	return upgradePublishedExtension(ctx, product, prefix, "", "", false, running, acquire, remote,
 		&frozenExtensionUpgrade{previous: previous, selected: selected})
 }
 
@@ -121,6 +121,9 @@ func upgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 	}
 	if acquire == nil {
 		return result, errors.New("Published extension acquisition is unavailable.")
+	}
+	if frozen != nil && frozen.previous == frozen.selected {
+		remote = nil
 	}
 	finishRemote := remote.observe(ctx, product, expected)
 	candidate, err := acquirePublishedExtension(ctx, acquire, product, selection.Channel, selection.Exact, target,

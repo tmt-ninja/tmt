@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -1643,13 +1644,22 @@ printf '%s\n' '{"running":true,"origin":"http://127.0.0.1","path":"/fixture"}'
 printf '%s\n' '{"outcome":"restarted","reason":null}'
 `
 	const restartHint = "Remote upgraded and restarted in the background."
-	for _, tc := range []string{"published upgrade", "published install", "local replacement", "fresh", "pinned", "repair", "drift", "non-remote"} {
+	for _, tc := range []string{"published upgrade", "published install", "local replacement", "fresh", "pinned", "repair", "drift", "non-remote",
+		"frozen", "frozen stale", "frozen pinned", "frozen drift", "frozen unchanged"} {
 		t.Run(tc, func(t *testing.T) {
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
+			frozen := strings.HasPrefix(tc, "frozen")
+			drift := tc == "drift" || tc == "frozen drift"
+			stale, pinned := tc == "frozen stale", tc == "frozen pinned"
 			env := installProviderFixture(t, world)
+			var coreExecutable string
+			if frozen {
+				coreExecutable = writeExtensionPlanRelease(t, env["PREFIX"],
+					"cli", flavor.Binary, "", buildExtensionPlanCore(t))
+			}
 			env["TMT_HOME"] = filepath.Join(world, "native-state")
 			env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
 			env["TMUX_TMPDIR"] = filepath.Join(world, "tmux")
@@ -1692,7 +1702,7 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 					t.Fatal(err)
 				}
 				predecessor = filepath.Join(control, link, binary)
-				if tc == "pinned" {
+				if tc == "pinned" || pinned {
 					receipt := filepath.Join(filepath.Dir(predecessor), "receipt.json")
 					data, err := os.ReadFile(receipt)
 					var fields map[string]json.RawMessage
@@ -1709,10 +1719,15 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 					}
 				}
 			}
-			manifestPath, archivePath, manifest, archive := writeArchive(newVersion, afterScript)
-			wantReplacement := tc == "published upgrade" || tc == "published install" || tc == "local replacement"
+			selected, script := newVersion, afterScript
+			if tc == "frozen unchanged" {
+				selected, script = oldVersion, beforeScript
+			}
+			manifestPath, archivePath, manifest, archive := writeArchive(selected, script)
+			wantReplacement := tc == "published upgrade" || tc == "published install" || tc == "local replacement" || tc == "frozen"
 			var commands []string
 			app := application{
+				hookFlusherExecutable: coreExecutable,
 				extensionRemoteRunner: extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 					relative, err := filepath.Rel(prefix, spec.Path)
 					if err != nil || !filepath.IsLocal(relative) || filepath.Base(spec.Path) != binary || len(spec.Args) == 0 {
@@ -1720,7 +1735,7 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 					}
 					switch spec.Args[0] {
 					case "status":
-						if (!wantReplacement && tc != "drift") || spec.Path != predecessor ||
+						if (!wantReplacement && !drift) || spec.Path != predecessor ||
 							!slices.Equal(spec.Args, []string{"status", "--json"}) {
 							t.Fatalf("wrong status executable or arguments: %s %q", spec.Path, spec.Args)
 						}
@@ -1740,13 +1755,17 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 				}),
 				extensionAcquire: func(_ context.Context, gotProduct string, channel release.NativeChannel, exact, gotTarget string,
 					_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
-					if gotProduct != product || tc == "pinned" || gotTarget != target || channel != release.NativeAlpha || exact != "" {
+					expected := ""
+					if frozen {
+						expected = selected
+					}
+					if gotProduct != product || tc == "pinned" || pinned || stale || gotTarget != target || channel != release.NativeAlpha || exact != expected {
 						t.Fatalf("unexpected acquisition %s %s %q %s", gotProduct, channel, exact, gotTarget)
 					}
-					if (wantReplacement || tc == "drift") && !slices.Equal(commands, []string{"status"}) {
+					if (wantReplacement || drift) && !slices.Equal(commands, []string{"status"}) {
 						t.Fatalf("status did not precede acquisition: %v", commands)
 					}
-					if tc == "drift" {
+					if drift {
 						receipt := filepath.Join(filepath.Dir(predecessor), "receipt.json")
 						body, err := os.ReadFile(receipt)
 						if err != nil {
@@ -1756,7 +1775,7 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 							t.Fatal(err)
 						}
 					}
-					evidence := release.NativeReleaseEvidence{Channel: channel, Version: newVersion, Target: target, ArchiveName: archiveName, ReleaseID: 42,
+					evidence := release.NativeReleaseEvidence{Channel: channel, Version: selected, Target: target, ArchiveName: archiveName, ReleaseID: 42,
 						ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
 					if checks.SkipVerification != nil {
 						if skip, err := checks.SkipVerification(evidence); skip || err != nil {
@@ -1777,8 +1796,66 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 				args[1] = "install"
 				args = append(args, "--repair", "--archive", oldArchive, "--manifest", oldManifest)
 			}
+			if frozen {
+				previous := oldVersion
+				if stale {
+					previous = "1.2.3-alpha.3"
+				}
+				input := fmt.Sprintf(`{"products":[],"pending":[{"product":%q,"version":%q,"selected":%q}]}`, product, previous, selected)
+				path := filepath.Join(t.TempDir(), "frozen-plan")
+				if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+					t.Fatal(err)
+				}
+				app.stdin, err = os.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer app.stdin.Close()
+				args = []string{"__native-upgrade-extensions", "--yes", "--json"}
+			}
 			var stdout, stderr bytes.Buffer
 			code := app.run(t.Context(), args, &stdout, &stderr)
+			if frozen {
+				if drift || stale || pinned {
+					wantCommands := []string(nil)
+					if drift {
+						wantCommands = []string{"status"}
+					}
+					if code != 1 || stderr.Len() != 0 || strings.Contains(stdout.String(), restartHint) || !slices.Equal(commands, wantCommands) {
+						t.Fatalf("frozen refusal = %d %s %s, commands %v", code, &stdout, &stderr, commands)
+					}
+					return
+				}
+				var frozenReport struct {
+					Products []struct {
+						Status  string
+						Details struct{ RestartHint string }
+					}
+				}
+				if code != 0 || stderr.Len() != 0 || json.Unmarshal(stdout.Bytes(), &frozenReport) != nil || len(frozenReport.Products) != 1 {
+					t.Fatalf("frozen result = %d %s %s", code, &stdout, &stderr)
+				}
+				row := frozenReport.Products[0]
+				if tc == "frozen unchanged" {
+					if row.Status != "unchanged" || row.Details.RestartHint != "" || len(commands) != 0 {
+						t.Fatalf("unchanged apply = %+v, commands %v", row, commands)
+					}
+					return
+				}
+				if row.Status != "changed" || row.Details.RestartHint != restartHint || !slices.Equal(commands, []string{"status", "restart"}) {
+					t.Fatalf("frozen notice = %+v, commands %v", row, commands)
+				}
+				if _, err := app.stdin.Seek(0, io.SeekStart); err != nil {
+					t.Fatal(err)
+				}
+				stdout.Reset()
+				if code := app.run(t.Context(), args, &stdout, &stderr); code != 1 || stderr.Len() != 0 ||
+					!strings.Contains(stdout.String(), "EXTENSION_UPGRADE_PLAN_INVALID") ||
+					!slices.Equal(commands, []string{"status", "restart"}) {
+					t.Fatalf("frozen replay = %d %s %s, commands %v", code, &stdout, &stderr, commands)
+				}
+				return
+			}
 			if tc == "drift" {
 				if code != 1 || strings.Contains(stdout.String(), "restartHint") || !slices.Equal(commands, []string{"status"}) {
 					t.Fatalf("drifted replacement = %d %s %s, commands %v", code, &stdout, &stderr, commands)
@@ -1812,5 +1889,11 @@ func TestRemoteRestartHintPreservesActivatedFailure(t *testing.T) {
 	if got.Code != "EXTENSION_UPGRADE_FAILED" || got.Status != 1 || got.Message != "installation finalization failed" ||
 		got.Suggestion != "Existing recovery. Remote restart notice." {
 		t.Fatalf("failure projection = %+v", got)
+	}
+	worker := extensionUpgradeApplyError("remote", errors.New("installation finalization failed"), "Remote restart notice.")
+	if worker.Code != "EXTENSION_UPGRADE_FAILED" ||
+		worker.Message != "installation finalization failed Inspect with: tmt extension ls" ||
+		worker.Suggestion != "Remote restart notice." {
+		t.Fatalf("worker failure projection = %+v", worker)
 	}
 }

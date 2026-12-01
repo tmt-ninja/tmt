@@ -313,12 +313,12 @@ func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix str
 	status := 0
 	for _, row := range pending {
 		result, err := install.UpgradeSelectedPublishedExtension(ctx, row.Product, prefix, row.Version, row.Selected,
-			Version, app.publishedExtensionAcquirer())
+			Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
 		applied := extensionUpgradeApplyRow{Product: row.Product, Status: "unchanged"}
 		if err != nil {
 			status = 1
 			applied.Status = "failed"
-			applied.Error = extensionUpgradeApplyError(row.Product, err)
+			applied.Error = extensionUpgradeApplyError(row.Product, err, result.RestartHint)
 		} else {
 			applied.Version = result.Version
 			if result.Changed {
@@ -326,10 +326,9 @@ func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix str
 			}
 			details := localExtensionInstallReport{
 				product: row.Product, executable: result.Executable, version: result.Version, upgrade: true, changed: result.Changed,
-				publication: newExtensionSkillPublication(result.Skills),
+				publication: newExtensionSkillPublication(result.Skills), restartHint: result.RestartHint,
 			}
-			// Skill publication and Remote lifecycle effects belong to later
-			// slices. This worker preserves the verified binary activation.
+			// Worker skill publication remains pending separate authorization.
 			details.publication.skipped = true
 			if result.Changed {
 				switch row.Product {
@@ -346,7 +345,13 @@ func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix str
 	return report, status
 }
 
-func extensionUpgradeApplyError(product string, err error) *extensionUpgradePlanError {
+func extensionUpgradeApplyError(product string, err error, restartHint string) *extensionUpgradePlanError {
+	failure := describeExtensionUpgradeApplyError(product, err)
+	failure.Suggestion = appendRemoteRestartHint(failure.Suggestion, restartHint)
+	return failure
+}
+
+func describeExtensionUpgradeApplyError(product string, err error) *extensionUpgradePlanError {
 	const inspect = " Inspect with: tmt extension ls"
 	var conflict *install.LocalExtensionSlotConflict
 	var required *install.LocalExtensionCLIRequired
