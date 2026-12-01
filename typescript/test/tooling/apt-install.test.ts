@@ -25,6 +25,12 @@ const chromium = readFileSync(
   path.join(repository, '.github/actions/install-chromium-deps/action.yml'),
   'utf8'
 );
+const keyScript = chromium
+  .split('      id: debs\n')[1]
+  .split('      run: |\n')[1]
+  .split('\n    - ')[0]
+  .replace(/^        /gm, '')
+  .replace('source /etc/os-release', 'source "$OS_RELEASE"');
 const offlineScript = chromium
   .split('      id: offline\n')[1]
   .split('      run: |\n')[1]
@@ -269,9 +275,48 @@ const interrupted = 'E: dpkg was interrupted';
 
 describe('Chromium archive restore', () => {
   it.each([
+    ['24.04', 'amd64', true],
+    ['26.04', 'amd64', true],
+    ['22.04', 'amd64', false],
+    ['26.04', 'arm64', false],
+  ] as const)('keys Ubuntu %s %s only when supported', (version, arch, supported) => {
+    const temp = mkdtempSync(path.join(root, 'chromium-key-'));
+    const tools = path.join(temp, 'bin');
+    const release = path.join(temp, 'os-release');
+    const output = path.join(temp, 'outputs');
+    mkdirSync(tools);
+    writeExecutable(path.join(tools, 'dpkg'), '#!/bin/sh\nprintf "%s\\n" "$ARCH"\n', 0o755);
+    writeFileSync(release, `ID=ubuntu\nVERSION_ID=${version}\n`);
+    const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', keyScript], {
+      env: {
+        PATH: `${tools}:/usr/bin:/bin:/sbin`,
+        ARCH: arch,
+        OS_RELEASE: release,
+        GITHUB_OUTPUT: output,
+        CACHE_WRITER: 'true',
+        RUNNER_TEMP: temp,
+        PACKAGES: 'zsh  xvfb',
+        ImageVersion: '20261122.9.1',
+      },
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    const digest = createHash('sha256').update('zsh\nxvfb\n').digest('hex');
+    const expected = ['packages=zsh xvfb'];
+    if (supported) {
+      expected.push(`key=chromium-debs-v1-${version}-20261122.9.1-${arch}-${digest}`);
+      expected.push(`capture=${temp}/tmt-chromium-debs-capture`);
+    }
+    expect(readFileSync(output, 'utf8').trim().split('\n')).toEqual(expected);
+  });
+
+  it.each([
     ['hit', 'hit (1 archives, 9 bytes; offline)', 2],
     ['miss', 'miss (no exact archive cache)', 0],
     ['restore-failed', 'miss (archive restore failed)', 0],
+    ['unsupported', 'miss (unsupported runner image)', 0],
     ['checksum', 'fallback (archive checksum mismatch)', 0],
     ['oversize', 'fallback (archive size limit)', 0],
     ['unresolved', 'fallback (local package set does not resolve)', 1],
@@ -314,7 +359,7 @@ esac
         RUNNER_TEMP: temp,
         GITHUB_OUTPUT: output,
         APT_LOG: log,
-        CACHE_KEY: 'test-key',
+        CACHE_KEY: scenario === 'unsupported' ? '' : 'test-key',
         RESTORE_OUTCOME: scenario === 'restore-failed' ? 'failure' : 'success',
         EXACT_HIT: scenario === 'miss' ? 'false' : 'true',
         PACKAGES: 'zsh',

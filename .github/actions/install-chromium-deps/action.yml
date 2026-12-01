@@ -26,12 +26,13 @@ runs:
         printf 'packages=%s\n' "${packages[*]}" >> "$GITHUB_OUTPUT"
         source /etc/os-release
         arch=$(dpkg --print-architecture)
-        if [[ "$ID" != ubuntu || "$VERSION_ID" != 24.04 || "$arch" != amd64 ||
+        if [[ "$ID" != ubuntu || ( "$VERSION_ID" != 24.04 && "$VERSION_ID" != 26.04 ) ||
+              "$arch" != amd64 ||
               ! "${ImageVersion:-}" =~ ^[0-9]+([.][0-9]+)+$ ]]; then
           exit 0
         fi
         hash=$(printf '%s\n' "${packages[@]}" | sha256sum)
-        printf 'key=chromium-debs-v1-%s-%s-%s\n' "$ImageVersion" "$arch" "${hash%% *}" >> "$GITHUB_OUTPUT"
+        printf 'key=chromium-debs-v1-%s-%s-%s-%s\n' "$VERSION_ID" "$ImageVersion" "$arch" "${hash%% *}" >> "$GITHUB_OUTPUT"
         if [[ "$CACHE_WRITER" == true ]]; then
           printf 'capture=%s/tmt-chromium-debs-capture\n' "$RUNNER_TEMP" >> "$GITHUB_OUTPUT"
         fi
