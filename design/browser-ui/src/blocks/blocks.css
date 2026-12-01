@@ -331,12 +331,22 @@
 .tmt-block-heading[data-empty] {
   min-height: 1lh;
 }
+:is(.tmt-block-list, .tmt-block-todo) {
+  --tmt-block-indent: 0;
+  --tmt-block-indent-step: 24px;
+  padding-inline-start: calc(var(--tmt-block-indent) * var(--tmt-block-indent-step));
+}
+:is(.tmt-block-list, .tmt-block-todo)[data-indent='1'] {
+  --tmt-block-indent: 1;
+}
+:is(.tmt-block-list, .tmt-block-todo)[data-indent='2'] {
+  --tmt-block-indent: 2;
+}
 .tmt-block-list {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
   gap: 4px;
   margin: 0;
-  padding-inline-start: calc(var(--tmt-block-indent, 0) * 24px);
 }
 .tmt-block-list-text {
   min-width: 0;
@@ -348,12 +358,38 @@
   text-align: end;
   padding-inline-end: 4px;
 }
+.tmt-block-list[data-marker='bullet'] .tmt-block-list-marker {
+  display: flex;
+  justify-content: flex-end;
+}
+.tmt-block-list[data-marker='bullet'] .tmt-block-list-marker::before {
+  content: '';
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-block-start: calc((1lh - 6px) / 2);
+  border-radius: 50%;
+  background-color: currentColor;
+}
+.tmt-block-list[data-marker='bullet'][data-indent='1'] .tmt-block-list-marker::before {
+  inline-size: 7px;
+  block-size: 7px;
+  margin-block-start: calc((1lh - 7px) / 2);
+  border: 1.25px solid currentColor;
+  background-color: transparent;
+}
+.tmt-block-list[data-marker='bullet'][data-indent='2'] .tmt-block-list-marker::before {
+  inline-size: 5px;
+  block-size: 5px;
+  margin-block-start: calc((1lh - 5px) / 2);
+  border-radius: 0;
+}
 .tmt-block-todo {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;
   gap: 4px 10px;
   align-items: start;
-  padding-inline-start: calc(var(--tmt-block-indent, 0) * 24px);
 }
 .tmt-block-todo .tmt-ui-checkbox {
   margin: 4px 0 0;
@@ -692,8 +728,8 @@ a.tmt-block-mention:focus-visible {
   .tmt-block-card {
     padding: 12px;
   }
-  .tmt-block-list {
-    padding-inline-start: calc(var(--tmt-block-indent, 0) * 16px);
+  :is(.tmt-block-list, .tmt-block-todo) {
+    --tmt-block-indent-step: var(--tmt-ui-space-l);
   }
 }
 @container tmt-block-table (max-width: 480px) {

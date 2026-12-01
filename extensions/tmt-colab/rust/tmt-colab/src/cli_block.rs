@@ -886,6 +886,7 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
         .filter(|op| matches!(op["op"].as_str(), Some("insert" | "table.add-row")))
         .filter_map(|op| op["id"].as_str())
         .collect();
+    let hints = crate::cli_page_check::block_batch_hints(&ops);
     let json_output = args.get_flag("json");
     let mut output = tmt_cli_style::stream::stdout(json_output);
     if json_output {
@@ -898,6 +899,9 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
         }
         if blocks.get("attachments").is_some() {
             value["attachments"] = blocks["attachments"].clone();
+        }
+        if !hints.is_empty() {
+            value["hints"] = crate::cli_page_check::hints_json(&hints);
         }
         writeln!(output, "{value}")?;
         return Ok(());
@@ -960,6 +964,7 @@ pub fn run(root: &Path, args: &ArgMatches) -> Result<()> {
         },
         &rows,
     )?;
+    crate::cli_page_check::print_hints(&hints)?;
     Ok(())
 }
 

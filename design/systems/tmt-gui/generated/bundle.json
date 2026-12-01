@@ -877,11 +877,11 @@
    "examples": [
     {
      "title": "Bullets, nested",
-     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item>Post the plan on the issue first, then build each part with its catalog entry</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item indent=\"1\">Every pull request carries captures at 390 and 1440</tmt-ui-list-item></tmt-ui-block></tmt-ui-block-document>"
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item>Post the plan on the issue first, then build each part with its catalog entry</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item indent=\"1\">Every pull request carries captures at 390 and 1440</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item indent=\"2\">Review the browser proof</tmt-ui-list-item></tmt-ui-block></tmt-ui-block-document>"
     },
     {
      "title": "Numbered",
-     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item marker=\"number\" number=\"1\">Plan on the issue</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item marker=\"number\" number=\"2\">Captures on every pull request</tmt-ui-list-item></tmt-ui-block></tmt-ui-block-document>"
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item marker=\"number\" number=\"1\">Plan on the issue</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item marker=\"number\" indent=\"1\">Show the first nested step</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item marker=\"number\" indent=\"2\">Check the deepest step</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item marker=\"number\" number=\"2\">Captures on every pull request</tmt-ui-list-item></tmt-ui-block></tmt-ui-block-document>"
     }
    ],
    "css": "",
@@ -901,6 +901,14 @@
     },
     "overdue": {
      "type": "boolean"
+    },
+    "indent": {
+     "enum": [
+      "0",
+      "1",
+      "2"
+     ],
+     "default": "0"
     }
    },
    "slots": [
@@ -912,11 +920,11 @@
    "examples": [
     {
      "title": "Done, open and overdue",
-     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo checked assignee=\"gui-3\" due=\"11-03\">Move the question card into the design system</tmt-ui-todo></tmt-ui-block><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo assignee=\"gui-2\" due=\"11-04\">Page-list view: filters, grouping and sub-page progress</tmt-ui-todo></tmt-ui-block><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo due=\"✗ Overdue 11-02\" overdue>Captures at 390 and 1440, light and dark</tmt-ui-todo></tmt-ui-block></tmt-ui-block-document>"
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo checked assignee=\"gui-3\" due=\"11-03\">Move the question card into the design system</tmt-ui-todo></tmt-ui-block><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo indent=\"1\" assignee=\"gui-2\" due=\"11-04\">Page-list view: filters, grouping and sub-page progress</tmt-ui-todo></tmt-ui-block><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo indent=\"2\" due=\"✗ Overdue 11-02\" overdue>Captures at 390 and 1440, light and dark</tmt-ui-todo></tmt-ui-block></tmt-ui-block-document>"
     }
    ],
    "css": "",
-   "code": "return ({ React, ui }) => function Todo({ checked, children, ...props }) {\n  const [value, setValue] = React.useState(checked);\n  React.useEffect(() => setValue(checked), [checked]);\n  return React.createElement(ui.TodoBlock, { ...props, checked: value, label: 'To-do', onCheckedChange: setValue }, children);\n};\n"
+   "code": "return ({ React, ui }) => function Todo({ checked, children, indent, ...props }) {\n  const [value, setValue] = React.useState(checked);\n  React.useEffect(() => setValue(checked), [checked]);\n  return React.createElement(ui.TodoBlock, { ...props, indent: indent === undefined ? undefined : Number(indent), checked: value, label: 'To-do', onCheckedChange: setValue }, children);\n};\n"
   },
   {
    "tag": "tmt-ui-table-block",
@@ -3267,5 +3275,5 @@
    "code": "return ({ React, ui }) => function StatusLine({ items = '[]' }) {\n  let parsed;\n  try { parsed = JSON.parse(items); } catch { parsed = []; }\n  const safe = Array.isArray(parsed) ? parsed.filter((item) => item && ['working', 'waiting', 'review', 'blocked'].includes(item.tone) && typeof item.label === 'string').slice(0, 20) : [];\n  return React.createElement(ui.BrowserStatusLine, { items: safe });\n};\n"
   }
  ],
- "hash": "sha256-b42d09397600e65bdecc58541373644ed1dc4718b33fc819d7c846946c50c777"
+ "hash": "sha256-6b6103f97a59322302afea39aadff6048ee3ca6ffa390d09b205643db0f5f85f"
 }

@@ -2939,6 +2939,13 @@ p.question-history,
   text-decoration-thickness: from-font;
 }
 
+[data-list-owner] {
+  position: absolute;
+}
+.tmt-block + [data-list-owner] + .tmt-block {
+  margin-top: var(--tmt-block-gap);
+}
+
 .structured-section-heading {
   display: flex;
   align-items: baseline;

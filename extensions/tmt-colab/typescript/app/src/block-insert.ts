@@ -23,7 +23,8 @@ export function filterInsert(entries: readonly InsertEntry[], query: string): In
     const label = entry.label.toLowerCase();
     const labelWords = label.split(/[\s-]+/);
     return (
-      words.every((word) => labelWords.some((part) => part.startsWith(word))) ||
+      (words.length > 0 &&
+        words.every((word) => labelWords.some((part) => part.startsWith(word)))) ||
       entry.id.toLowerCase().startsWith(typed) ||
       entry.shortcut.toLowerCase().replace(/^\//, '').startsWith(typed)
     );

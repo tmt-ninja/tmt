@@ -10707,6 +10707,67 @@ fn page_check_explains_block_batch_input() {
 }
 
 #[test]
+fn paragraph_list_marker_hints_match_block_writes_and_page_check() {
+    let pilot = Pilot::new(None);
+    let created = pilot.call(&["page", "create", "--title", "Lists", "--json"]);
+    let page = created["pageId"].as_str().unwrap();
+    let inserted = pilot.call(&[
+        "block",
+        "insert",
+        page,
+        "--type",
+        "paragraph",
+        "--text=- first",
+        "--json",
+    ]);
+    let warning = &inserted["hints"][0];
+    assert_eq!(warning["code"], "list-marker-paragraph");
+    assert!(warning["message"].as_str().unwrap().contains("list block"));
+    let block = inserted["blockIds"][0].as_str().unwrap();
+    assert_eq!(
+        pilot.call(&["block", "get", page, block, "--json"])["block"]["base"],
+        "- first"
+    );
+
+    let file = pilot.root.join("ops.json");
+    let path = file.to_str().unwrap();
+    for (index, (kind, text, warned)) in [
+        ("paragraph", "* one", true),
+        ("paragraph", "• one", true),
+        ("paragraph", "1. one", true),
+        ("paragraph", "a) one", true),
+        ("paragraph", "3.14 is a number", false),
+        ("paragraph", "A sentence. - an aside", false),
+        ("list", "- literal", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ops = json!([{
+            "op": "insert",
+            "type": kind,
+            "id": format!("71030000-0000-4000-8000-{:012}", index + 1),
+            "text": text,
+        }]);
+        fs::write(&file, ops.to_string()).unwrap();
+        let report = pilot.call(&["page", "check", path, "--json"]);
+        assert_eq!(report["ok"], true);
+        assert_eq!(report["findings"], json!([]));
+        assert_eq!(
+            report["hints"].as_array().unwrap().len(),
+            if warned { 2 } else { 1 }
+        );
+        let result = pilot.call(&["block", "batch", page, "--file", path, "--json"]);
+        if warned {
+            assert_eq!(&report["hints"][1], warning);
+            assert_eq!(&result["hints"][0], warning);
+        } else {
+            assert!(result.get("hints").is_none(), "{result}");
+        }
+    }
+}
+
+#[test]
 fn page_check_hints_at_a_self_styled_page_without_failing_it_and_stays_quiet_otherwise() {
     let pilot = Pilot::new(None);
     let file = pilot.root.join("styled.html");
@@ -16076,7 +16137,7 @@ fn a_page_of_blocks_exports_blocks_json_and_rendered_html_offline_and_serving() 
         let directory = PathBuf::from(exported["directory"].as_str().unwrap());
         assert_eq!(
             fs::read_to_string(directory.join("page.html")).unwrap(),
-            "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n<h2>Roadmap</h2>\n<p>Ship &lt;it&gt; &amp; go</p>\n"
+            "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.list-indent-gap{list-style:none}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n<h2>Roadmap</h2>\n<p>Ship &lt;it&gt; &amp; go</p>\n"
         );
         let blocks: Value =
             serde_json::from_slice(&fs::read(directory.join("blocks.json")).unwrap()).unwrap();

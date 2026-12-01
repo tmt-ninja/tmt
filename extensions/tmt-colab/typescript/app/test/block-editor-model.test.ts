@@ -572,6 +572,23 @@ describe('paste (#6742)', () => {
       'blocks',
     );
   });
+  it('keeps nested Markdown list styles, depths, sibling order and scalar marks', () => {
+    expect(
+      pasted('paragraph', '', '- Plan\n  1. **📎 links**\n     - Check draft\n- Publish'),
+    ).toEqual({
+      blocks: [
+        { type: 'list', text: 'Plan', marks: [], props: { style: 'bullet' } },
+        {
+          type: 'list',
+          text: '📎 links',
+          marks: [{ from: 0, to: 7, mark: 'bold' }],
+          props: { style: 'number', indent: 1 },
+        },
+        { type: 'list', text: 'Check draft', marks: [], props: { style: 'bullet', indent: 2 } },
+        { type: 'list', text: 'Publish', marks: [], props: { style: 'bullet' } },
+      ],
+    });
+  });
   it('makes one gesture: the first part joins the text before the caret, the last takes the rest', () => {
     const tree = new BlockTree([
       block('one', 'F', PAGE_PARENT, {
