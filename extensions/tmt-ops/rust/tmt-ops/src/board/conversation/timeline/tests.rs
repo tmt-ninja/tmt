@@ -280,6 +280,8 @@ fn k_picks_a_recent_reply_skipping_kept_ones_and_stopping_at_the_ends() {
                 key: "rsp-2".into(),
             })
         );
+        app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert!(app.kept_replies.picker.is_some(), "Tab stays in the picker");
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.kept_replies.picker.is_none());
         assert_eq!(app.focused_pane(), Some(crate::config::Pane::Replies));

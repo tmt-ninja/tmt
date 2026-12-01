@@ -199,20 +199,20 @@ mod tests {
         let (path, mut config) = file("default", "# mine\n[board]\nrefresh = '1m'\n");
         assert!(config.can_edit_setting("keys.member-checklist", None));
         config
-            .set_setting(None, "keys.member-checklist", "K")
+            .set_setting(None, "keys.member-checklist", "J")
             .unwrap();
         let written = fs::read_to_string(&path).unwrap();
         assert!(
             written.starts_with("# mine\n[board]\nrefresh = '1m'\n"),
             "{written}"
         );
-        assert!(written.contains("K = \"member-checklist\""), "{written}");
+        assert!(written.contains("J = \"member-checklist\""), "{written}");
         assert!(written.contains("C = \"unbound\""), "{written}");
         let reread = Config::read(path.clone()).unwrap();
         for scope in [OpsKeyScope::Member, OpsKeyScope::Reader] {
             let keys = reread.workspace_keys(scope, None, None).unwrap();
-            assert_eq!(keys.bindings["K"].text, "member-checklist", "{scope:?}");
-            assert_eq!(keys.sources["K"], "bind.K");
+            assert_eq!(keys.bindings["J"].text, "member-checklist", "{scope:?}");
+            assert_eq!(keys.sources["J"], "bind.J");
             assert!(!keys.bindings.contains_key("C"), "{scope:?}");
         }
         let row = reread
@@ -221,7 +221,7 @@ mod tests {
             .into_iter()
             .find(|row| row.action == "member-checklist")
             .unwrap();
-        assert_eq!((row.keys.as_str(), row.source.as_str()), ("K", "bind.K"));
+        assert_eq!((row.keys.as_str(), row.source.as_str()), ("J", "bind.J"));
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -229,7 +229,7 @@ mod tests {
     fn moving_an_authored_key_replaces_its_entry() {
         let (path, mut config) = file(
             "authored",
-            "[bind]\nK = 'member-checklist'\nC = 'unbound'\n",
+            "[bind]\nJ = 'member-checklist'\nC = 'unbound'\n",
         );
         config
             .set_setting(None, "keys.member-checklist", "L")
@@ -243,7 +243,7 @@ mod tests {
         );
         let keys = member_keys(&Config::read(path.clone()).unwrap());
         assert_eq!(keys.bindings["L"].text, "member-checklist");
-        assert!(!keys.bindings.contains_key("K") && !keys.bindings.contains_key("C"));
+        assert!(!keys.bindings.contains_key("J") && !keys.bindings.contains_key("C"));
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -290,7 +290,7 @@ mod tests {
     fn reset_brings_the_default_back_and_drops_every_trace() {
         let (path, mut config) = file("reset", "# mine\n");
         config
-            .set_setting(None, "keys.member-checklist", "K")
+            .set_setting(None, "keys.member-checklist", "J")
             .unwrap();
         assert!(config.reset_rebind("member-checklist").unwrap());
         let written = fs::read_to_string(&path).unwrap();
@@ -312,7 +312,7 @@ mod tests {
         let changed = fs::read(&path).unwrap();
         let document = config.document.to_string();
         for attempt in [
-            config.set_setting(None, "keys.member-checklist", "K"),
+            config.set_setting(None, "keys.member-checklist", "J"),
             config.reset_rebind("refresh").map(|_| true),
         ] {
             assert_eq!(attempt.unwrap_err().code, "SQUAD_CONFIG_CHANGED");

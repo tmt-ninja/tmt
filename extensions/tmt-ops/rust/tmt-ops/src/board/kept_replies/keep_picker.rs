@@ -211,6 +211,15 @@ pub(in crate::board) fn paint(
         kept.push(lines[lines.len() - 1].clone());
         kept
     };
-    frame.render_widget(ratatui::widgets::Clear, area);
-    frame.render_widget(ratatui::widgets::Paragraph::new(lines), area);
+    for (row, line) in (area.y..area.bottom()).zip(lines) {
+        tmt_tui::components::strip::paint_left(
+            frame.buffer_mut(),
+            Rect {
+                y: row,
+                height: 1,
+                ..area
+            },
+            line,
+        );
+    }
 }
