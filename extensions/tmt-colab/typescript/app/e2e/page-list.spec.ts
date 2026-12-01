@@ -2210,8 +2210,10 @@ for (const width of [390, 1440])
         const title = node.querySelector('h2')!.getBoundingClientRect();
         const actions = node.querySelector('.page-list-actions')!.getBoundingClientRect();
         return {
+          titleCenter: (title.top + title.bottom) / 2,
           titleRight: title.right,
           titleBottom: title.bottom,
+          actionCenter: (actions.top + actions.bottom) / 2,
           actionLeft: actions.left,
           actionTop: actions.top,
           actionRight: actions.right,
@@ -2230,6 +2232,8 @@ for (const width of [390, 1440])
       expect(geometry.actionTop).toBeGreaterThanOrEqual(geometry.top);
       expect(geometry.actionRight).toBeLessThanOrEqual(geometry.right);
       expect(geometry.actionBottom).toBeLessThanOrEqual(geometry.bottom);
+      expect(Math.abs(geometry.titleCenter - geometry.actionCenter)).toBeLessThanOrEqual(1);
+      expect(Math.abs(geometry.right - geometry.actionRight)).toBeLessThanOrEqual(1);
       const stageBox = (await stage.boundingBox())!;
       expect(stageBox.y).toBeGreaterThan(geometry.bottom);
       expect(stageBox.x).toBeGreaterThanOrEqual(geometry.left);
