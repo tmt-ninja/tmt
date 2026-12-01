@@ -33,7 +33,7 @@ type CaptureStore interface {
 // HookCapturePreparation holds callback and process evidence verified outside SQLite.
 type HookCapturePreparation struct {
 	Expected        core.Binding
-	Owner           core.ProcessIncarnation // Zero denotes an independently verified unowned Pi binding.
+	Owner           core.ProcessIncarnation // Zero denotes an independently verified unowned Pi or Agy binding.
 	Runtime         core.ProcessIncarnation
 	Driver          core.DriverName
 	ProviderSession string
@@ -43,7 +43,7 @@ type HookCapturePreparation struct {
 	Final           *core.HookFinalText
 	FollowUp        core.HookCaptureFollowUp
 	ObservedAtMs    uint64
-	// CaptureSelectionFingerprint is required for Pi and excludes the current activity document.
+	// CaptureSelectionFingerprint is required for Pi and unowned Agy and excludes the current driver-state document.
 	CaptureSelectionFingerprint string
 }
 

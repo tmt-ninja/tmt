@@ -22,7 +22,11 @@ func (r bindingRows) ReadAgyHookTarget(endpoint core.EndpointKey) (*ports.AgyHoo
 	if err != nil {
 		return nil, err
 	}
-	return &ports.AgyHookTarget{Binding: *binding, PreferencesFingerprint: fingerprint}, nil
+	selection, err := captureSelectionFingerprint(r.records, binding.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &ports.AgyHookTarget{Binding: *binding, PreferencesFingerprint: fingerprint, CaptureSelectionFingerprint: selection}, nil
 }
 
 func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool, error) {

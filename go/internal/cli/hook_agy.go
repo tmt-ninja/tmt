@@ -21,15 +21,20 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-func (app application) runAgyHook(ctx context.Context, root home.Root, body []byte, scoped bool) (report hookReport) {
+func (app application) runAgyHook(ctx context.Context, root home.Root, body []byte, scoped, activityOnly bool) (report hookReport) {
 	if scoped {
 		return hookReport{}
 	}
-	prompt, isPrompt := agy.DecodePreInvocation(body)
+	stop, isStop := agy.DecodeStopCapture(body)
+	var prompt agy.PreInvocation
+	var isPrompt bool
+	if !isStop {
+		prompt, isPrompt = agy.DecodePreInvocation(body)
+	}
 	var startup agy.Startup
-	if isPrompt {
-		// Native Agy requires an empty provider object for a recognized
-		// prompt that has no context, including an unmatched session.
+	if isStop || isPrompt {
+		// Native Agy requires an empty provider object when the callback
+		// has no context, including an unmatched session.
 		defer func() {
 			if report.context == "" {
 				report.context = "{}"
@@ -41,6 +46,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		if !ok || startup.Transition != agy.StartupStarted {
 			return hookReport{}
 		}
+	}
+	if isStop && activityOnly && agy.HasSetupStopObserver() {
+		return hookReport{}
 	}
 	claim, probe, failure := app.caller.observeHook(ctx)
 	if failure != nil || probe.Server.Host != "tmux" {
@@ -55,7 +63,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		defer current.Close()
 		store = current
 	}
-	app.drainProviderSnapshot(ctx, root, store)
+	if !isStop {
+		app.drainProviderSnapshot(ctx, root, store)
+	}
 
 	endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
 	target, identity, err := readAgyHookTarget(ctx, store, endpoint)
@@ -63,7 +73,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	binding := target.Binding
-	if !isPrompt && binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
+	if !isStop && !isPrompt && binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 		return hookReport{}
 	}
 	proved := proveAgyStartup(ctx, runtime.Observer{Process: process.Runner{}}, os.Getpid(), *identity, binding, probe)
@@ -71,6 +81,10 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(proved.PID), StartIdentity: proved.Start}
+	if isStop {
+		app.captureAgyStop(ctx, root, store, *target, incarnation, stop, activityOnly)
+		return hookReport{}
+	}
 	if isPrompt {
 		return publishAgyPrompt(ctx, root, store, *target, probe, incarnation, prompt)
 	}
@@ -91,6 +105,28 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
+}
+
+func (app application) captureAgyStop(ctx context.Context, root home.Root, store ports.Store,
+	target ports.AgyHookTarget, incarnation core.ProcessIncarnation, stop agy.StopCapture, activityOnly bool,
+) {
+	capture, ok := store.(ports.CaptureStore)
+	if !ok {
+		return
+	}
+	input := ports.HookCapturePreparation{
+		Expected: target.Binding, CaptureSelectionFingerprint: target.CaptureSelectionFingerprint,
+		Driver: "agy", Runtime: incarnation, ProviderSession: stop.Session, Model: stop.Model,
+		Continuation: stop.Continuation, Interrupted: stop.Interrupted, ObservedAtMs: hookNowMs(),
+	}
+	if !stop.Interrupted && !activityOnly {
+		input.Final = stop.Final
+	}
+	prepared, err := capture.PrepareHookCapture(ctx, input)
+	if err != nil || prepared == nil || !hookCommitAllowed(ctx) {
+		return
+	}
+	_, _ = app.publishPreparedProviderCapture(ctx, root, capture, *prepared)
 }
 
 func readAgyHookTarget(ctx context.Context, store ports.Store, endpoint core.EndpointKey) (*ports.AgyHookTarget, *core.Identity, error) {

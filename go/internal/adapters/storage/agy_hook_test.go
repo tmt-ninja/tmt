@@ -147,3 +147,132 @@ func TestAgyPreInvocationFencesNoOpsAndBatchRollback(t *testing.T) {
 	}
 	countBatches(1)
 }
+
+func agyActiveCaptureFixture(t *testing.T) (*Storage, core.EndpointKey, ports.HookCapturePreparation) {
+	t.Helper()
+	store, key := piHookFixture(t)
+	runtime := core.ProcessIncarnation{PID: 120, StartIdentity: "agy-runtime"}
+	read := func() ports.AgyHookTarget {
+		t.Helper()
+		var target *ports.AgyHookTarget
+		err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			var err error
+			target, err = tx.Bindings().ReadAgyHookTarget(key)
+			return err
+		})
+		if err != nil || target == nil {
+			t.Fatalf("target = %+v, %v", target, err)
+		}
+		return *target
+	}
+	target := read()
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{
+			Target: target, Runtime: runtime, Session: "fixture-session", ObservedAtMs: 10_000,
+		})
+		requireBindingChange(t, got, err, true)
+		return nil
+	})
+	target = read()
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ObserveAgyPreInvocation(ports.AgyPreInvocationObservation{
+			Target: target, Runtime: runtime, Session: "fixture-session", Invocation: 1, ObservedAtMs: 12_000,
+		})
+		requireBindingChange(t, got, err, true)
+		return nil
+	})
+	return store, key, ports.HookCapturePreparation{
+		Expected: target.Binding, Driver: "agy", Runtime: runtime, ProviderSession: "fixture-session",
+		CaptureSelectionFingerprint: target.CaptureSelectionFingerprint, ObservedAtMs: 13_000,
+		Final: &core.HookFinalText{Text: "first answer", OriginalBytes: 12},
+	}
+}
+
+func TestUnownedAgyStopCaptureRequiresExactSelection(t *testing.T) {
+	store, _, valid := agyActiveCaptureFixture(t)
+	ctx := t.Context()
+	event, err := store.PrepareHookCapture(ctx, valid)
+	if err != nil || event == nil || event.Capture == nil || event.Capture.Admitted != core.HookCaptureCommitted {
+		t.Fatalf("exact selection after activity advanced: %+v, %v", event, err)
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*ports.HookCapturePreparation)
+	}{
+		{"Pi cannot use Agy authority", func(p *ports.HookCapturePreparation) { p.Driver = "pi" }},
+		{"Claude has no zero-owner path", func(p *ports.HookCapturePreparation) { p.Driver = core.DriverClaude }},
+		{"Codex has no zero-owner path", func(p *ports.HookCapturePreparation) { p.Driver = core.DriverCodex }},
+		{"fingerprint", func(p *ports.HookCapturePreparation) { p.CaptureSelectionFingerprint = "" }},
+		{"binding", func(p *ports.HookCapturePreparation) { p.Expected.PanePID++ }},
+		{"runtime", func(p *ports.HookCapturePreparation) { p.Runtime.StartIdentity = "other-start" }},
+		{"session", func(p *ports.HookCapturePreparation) { p.ProviderSession = "other-session" }},
+		{"turn", func(p *ports.HookCapturePreparation) { p.Turn = new("synthetic") }},
+		{"usage", func(p *ports.HookCapturePreparation) { p.FollowUp.Usage = true }},
+		{"transcript", func(p *ports.HookCapturePreparation) { p.FollowUp.Transcript = new("sentinel.jsonl") }},
+		{"learning", func(p *ports.HookCapturePreparation) { p.FollowUp.Learning = &core.HookCaptureLearning{} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := valid
+			tc.edit(&input)
+			event, err := store.PrepareHookCapture(t.Context(), input)
+			if err != nil || event != nil {
+				t.Fatalf("refused preparation = %+v, %v", event, err)
+			}
+		})
+	}
+	editResumeFixture(t, store, `UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='agy-owner' WHERE id=?`, valid.Expected.ID)
+	valid.Expected.Session.LaunchOwner = &core.ProcessIncarnation{PID: 99, StartIdentity: "agy-owner"}
+	if event, err := store.PrepareHookCapture(ctx, valid); err != nil || event != nil {
+		t.Fatalf("zero owner used an owned Agy binding: %+v, %v", event, err)
+	}
+	editResumeFixture(t, store, `UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?`, valid.Expected.ID)
+	valid.Expected.Session.LaunchOwner = nil
+	editResumeFixture(t, store, `UPDATE bindings SET plain_program='sh' WHERE id=?`, valid.Expected.ID)
+	valid.Expected.Session.PlainProgram = new("sh")
+	if event, err := store.PrepareHookCapture(ctx, valid); err != nil || event != nil {
+		t.Fatalf("zero owner used a plain program binding: %+v, %v", event, err)
+	}
+	editResumeFixture(t, store, `UPDATE bindings SET plain_program=NULL WHERE id=?`, valid.Expected.ID)
+	valid.Expected.Session.PlainProgram = nil
+	editResumeFixture(t, store, `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
+		VALUES (?,'codex','embedded','earlier')`, valid.Expected.IdentityID)
+	if event, err := store.PrepareHookCapture(ctx, valid); err != nil || event != nil {
+		t.Fatalf("stale retained selection: %+v, %v", event, err)
+	}
+}
+
+func TestAgyQueuedStopRetainsHistoricalFinalWithoutIdlingNewerBatch(t *testing.T) {
+	store, key, input := agyActiveCaptureFixture(t)
+	ctx := t.Context()
+	event, err := store.PrepareHookCapture(ctx, input)
+	if err != nil || event == nil || event.Capture == nil || event.Capture.Batch == nil {
+		t.Fatalf("prepared capture = %+v, %v", event, err)
+	}
+	var target *ports.AgyHookTarget
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		target, err = tx.Bindings().ReadAgyHookTarget(key)
+		return err
+	}); err != nil || target == nil {
+		t.Fatalf("newer target = %+v, %v", target, err)
+	}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ObserveAgyPreInvocation(ports.AgyPreInvocationObservation{
+			Target: *target, Runtime: input.Runtime, Session: input.ProviderSession, Invocation: 1, ObservedAtMs: 14_000,
+		})
+		requireBindingChange(t, got, err, true)
+		return nil
+	})
+	before := agyStartupRows(t, store)
+	receipt, err := store.CommitCapture(ctx, *event)
+	if err != nil || receipt.Outcome != core.HookCaptureCommitted || agyStartupRows(t, store) != before {
+		t.Fatalf("historical receipt = %+v, error = %v, bindings/preferences changed = %t", receipt, err, agyStartupRows(t, store) != before)
+	}
+	var text, batch, open string
+	if err := store.db.QueryRowContext(ctx, `SELECT f.text,e.batch_id,
+		(SELECT id FROM capture_batches WHERE closed_ms IS NULL)
+		FROM recent_responses f JOIN capture_entries e ON e.response_sequence=f.sequence`).Scan(&text, &batch, &open); err != nil ||
+		text != "first answer" || batch != *event.Capture.Batch || open == batch {
+		t.Fatalf("historical final = %q, batch = %q, live batch = %q: %v", text, batch, open, err)
+	}
+}

@@ -1775,7 +1775,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   bytes on the same private pane, normalizing only the observed timestamp.
   Forged ancestry and stale binding/current/retained fences grant no write.
   Managed and replacement startup, unbound remembered rebinding and hint,
-  ordinary Stop, tools/forms and PTY remain open. The pure PreInvocation
+  tools/forms and PTY remain open. The pure PreInvocation
   decoder pins first versus later invocation and first-only prompt text
   in `TestAgyPreInvocationMatchesNativePromptShape`. An exact unowned
   running tmux session now renders native incoming-only ephemeral context,
@@ -1785,6 +1785,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   first, promptless, later Waiting-to-Working, foreign session and later
   no-op callbacks. Binding/preferences drift and batch failure are pinned
   in storage; first-session adoption and managed sampling remain open.
+  Ordinary Stop now queues bounded supplied text and model for an exact
+  unowned running Agy tmux binding using the native selection fence.
+  `TestPrivateAgyStartupMatchesNative` pairs the empty provider output,
+  activity-only observer arbitration, supplied final, duplicate, successive
+  continuation ends, and interrupt with no final or usage. The storage
+  pins keep a historical final with its original batch and leave newer
+  activity untouched. Managed Stop, transcript fallback and usage
+  follow-up remain open.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.

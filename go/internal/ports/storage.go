@@ -114,8 +114,9 @@ type CodexHookObservation struct {
 // AgyHookTarget freezes the full binding and current and retained preferences
 // before the caller verifies the independent tmux provider process.
 type AgyHookTarget struct {
-	Binding                core.Binding
-	PreferencesFingerprint string
+	Binding                     core.Binding
+	PreferencesFingerprint      string
+	CaptureSelectionFingerprint string
 }
 
 // AgyStartupObservation is an independently proved first bound SessionStart.

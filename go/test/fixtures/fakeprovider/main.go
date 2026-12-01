@@ -140,6 +140,19 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","invocationNum":2,"modelName":"claude-opus-4-6","lastUserInput":"ignored"}`
 		case "foreign":
 			body = `{"conversationId":"other-session","invocationNum":1,"lastUserInput":"other prompt"}`
+		case "stop-activity", "stop-activity-owned":
+			args = append(args, "--activity-only")
+			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"finalModelOutput":"activity only"}`
+		case "stop-final", "stop-repeat":
+			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"finalModelOutput":"ordinary final"}`
+		case "stop-continued":
+			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"continuationActive":true,"modelName":"gemini-next","finalModelOutput":"continued final"}`
+		case "stop-continued-again":
+			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"continuationActive":true,"finalModelOutput":"later continuation"}`
+		case "before-interrupt":
+			body = `{"conversationId":"` + session + `","invocationNum":1}`
+		case "stop-interrupt", "stop-interrupt-repeat":
+			body = `{"conversationId":"` + session + `","terminationReason":"USER_CANCELED","finalModelOutput":"never keep this","transcriptPath":"never-read.jsonl"}`
 		case "digest", "repeat":
 			args = []string{"__digest-hook", "agy", "--discover-launch"}
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true}`

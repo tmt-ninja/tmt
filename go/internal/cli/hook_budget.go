@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/pi"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -106,6 +107,9 @@ func hookCommit(ctx context.Context, store ports.Store, fn func(ports.StoreTx) e
 // silent (Claude Stop, Codex Stop or Interrupt, Pi agent_settled).
 func hookTurnEnd(provider string, body []byte) bool {
 	switch provider {
+	case "agy":
+		_, ok := agy.DecodeStopCapture(body)
+		return ok
 	case "claude":
 		_, ok := claude.DecodeStop(body)
 		return ok
@@ -158,7 +162,7 @@ func (hookBudgetReport) HumanStream() output.Stream { return output.Stdout }
 // debug line (Reason::BudgetTimeout, the work deadline passed).
 func (app application) hookFailed(provider string, body []byte, spent bool) output.Report {
 	report := hookBudgetReport{turnEnd: hookTurnEnd(provider, body)}
-	if provider == "pi" {
+	if provider == "pi" || provider == "agy" {
 		report.empty = "{}"
 	}
 	if value, ok := app.caller.lookup("TMT_HOOK_DEBUG"); ok && value == "1" && spent {

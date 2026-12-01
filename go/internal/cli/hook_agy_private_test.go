@@ -243,11 +243,103 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 		return results
 	}
 	prompts := promptRun("")
+	type stopSnapshot struct {
+		Phase, Model, Finals, Turns, Wakes string
+		OpenBatches, Receipts              int
+	}
+	stopsRun := func(prefix, binary string) []stopSnapshot {
+		t.Helper()
+		config := filepath.Join(world, ".gemini", "config", "hooks.json")
+		if err := os.MkdirAll(filepath.Dir(config), 0700); err != nil {
+			t.Fatal(err)
+		}
+		command := "'" + strings.ReplaceAll(binary, "'", "'\\''") + "' __hook agy"
+		hooks := fmt.Sprintf(`{"tmt":{"Stop":[{"type":"command","command":%q,"timeout":3}]}}`, command)
+		if err := os.WriteFile(config, []byte(hooks), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var results []stopSnapshot
+		for _, stage := range []string{"stop-activity-owned", "stop-activity", "stop-final", "stop-repeat",
+			"stop-continued", "stop-continued-again", "before-interrupt", "stop-interrupt", "stop-interrupt-repeat"} {
+			name := prefix + stage
+			send(name)
+			got := readStage(name)
+			if stage != "before-interrupt" && got != "{}" {
+				t.Fatalf("%s output = %q, want empty provider object", name, got)
+			}
+			if stage == "stop-activity-owned" {
+				if err := os.Remove(config); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				waitPrivateHookCaptures(t, ctx, root)
+				waitForPrivateFake(t, ctx, func() (bool, error) {
+					logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+					return len(logs) == 0, err
+				})
+			}
+			var snap stopSnapshot
+			for _, row := range []struct {
+				query string
+				out   any
+			}{
+				{"SELECT json_extract(driver_state,'$.activity.state') FROM identity_session_preferences", &snap.Phase},
+				{"SELECT json_extract(driver_state,'$.observed.model') FROM identity_session_preferences", &snap.Model},
+				{"SELECT json_group_array(text) FROM (SELECT text FROM recent_responses ORDER BY sequence)", &snap.Finals},
+				{"SELECT json_group_array(ended_ms IS NOT NULL) FROM request_turns", &snap.Turns},
+				{"SELECT json_group_array(ended_ms IS NOT NULL) FROM wake_turns", &snap.Wakes},
+				{"SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL", &snap.OpenBatches},
+				{"SELECT count(*) FROM hook_capture_receipts", &snap.Receipts},
+			} {
+				if err := db.QueryRowContext(ctx, row.query).Scan(row.out); err != nil {
+					t.Fatalf("%s trace: %v", name, err)
+				}
+			}
+			results = append(results, snap)
+			if stage == "stop-activity" {
+				// A same-batch late final still settles the exact current turn
+				// even when the earlier activity-only observer already idled it.
+				execSQL("UPDATE request_turns SET ended_ms=NULL WHERE request_id=?", request)
+				execSQL("UPDATE wake_turns SET ended_ms=NULL WHERE identity_id=?", identity.ID)
+			}
+		}
+		for i, want := range []struct {
+			phase, finals, turns  string
+			openBatches, receipts int
+		}{
+			{"working", `[]`, "[0]", 1, 0},
+			{"idle", `[]`, "[1]", 1, 1},
+			{"idle", `["ordinary final"]`, "[1]", 1, 2},
+			{"idle", `["ordinary final"]`, "[1]", 1, 3},
+			{"idle", `["ordinary final","continued final"]`, "[1]", 1, 4},
+			{"idle", `["ordinary final","continued final","later continuation"]`, "[1]", 1, 5},
+			{"working", `["ordinary final","continued final","later continuation"]`, "[1]", 1, 5},
+			{"idle", `["ordinary final","continued final","later continuation"]`, "[1]", 0, 6},
+			{"idle", `["ordinary final","continued final","later continuation"]`, "[1]", 0, 6},
+		} {
+			snap := results[i]
+			if snap.Phase != want.phase || snap.Finals != want.finals || snap.Turns != want.turns ||
+				snap.Wakes != want.turns || snap.OpenBatches != want.openBatches || snap.Receipts != want.receipts {
+				t.Fatalf("%s Stop step %d = %+v, want %+v", prefix, i, snap, want)
+			}
+		}
+		var claims int
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM focus_checklists").Scan(&claims); err != nil || claims != 0 {
+			t.Fatalf("ordinary Stop produced %d Digest claims: %v", claims, err)
+		}
+		if results[4].Model != "gemini-next" {
+			t.Fatalf("continuation did not retain concrete model: %+v", results[4])
+		}
+		return results
+	}
+	stops := stopsRun("", launcher)
 	if native != "" {
 		execSQL(`UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,runtime_start_identity=NULL,
 			observed_provider_session_id=NULL WHERE id=?`, binding.ID)
 		execSQL("DELETE FROM identity_session_preferences WHERE identity_id=?", identity.ID)
+		execSQL("DELETE FROM hook_capture_receipts WHERE identity_id=?", identity.ID)
 		execSQL("DELETE FROM capture_entries WHERE identity_id=?", identity.ID)
+		execSQL("DELETE FROM recent_responses WHERE identity_id=?", identity.ID)
 		execSQL("DELETE FROM capture_batches WHERE identity_id=?", identity.ID)
 		execSQL("DELETE FROM request_turns WHERE request_id=?", request)
 		execSQL("DELETE FROM wake_turns WHERE identity_id=?", identity.ID)
@@ -260,7 +352,10 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 		if nativePrompts := promptRun("native-"); !slices.Equal(nativePrompts, prompts) {
 			t.Fatalf("Go PreInvocation = %+v\nnative = %+v", prompts, nativePrompts)
 		}
-		t.Log("native startup and PreInvocation output and rows matched")
+		if nativeStops := stopsRun("native-", native); !slices.Equal(nativeStops, stops) {
+			t.Fatalf("Go Stop = %+v\nnative = %+v", stops, nativeStops)
+		}
+		t.Log("native startup, PreInvocation and Stop output and rows matched")
 	} else {
 		t.Log("native pair not run: nativecompat and configured native oracle required")
 	}

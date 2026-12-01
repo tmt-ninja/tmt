@@ -133,6 +133,7 @@ func DigestHookSession(input []byte) string {
 // Transcript is an opaque payload value and does not authorize a file read.
 type StopCapture struct {
 	Session      string
+	Model        *string
 	Interrupted  bool
 	Continuation bool
 	Final        *core.HookFinalText
@@ -147,7 +148,8 @@ func DecodeStopCapture(input []byte) (StopCapture, bool) {
 		return StopCapture{}, false
 	}
 	capture := StopCapture{
-		Session: event.conversationID, Interrupted: event.isInterrupted(), Continuation: event.isContinuation(),
+		Session: event.conversationID, Model: concreteModel(event.modelName),
+		Interrupted: event.isInterrupted(), Continuation: event.isContinuation(),
 	}
 	if capture.Interrupted {
 		return capture, true
