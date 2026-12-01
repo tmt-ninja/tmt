@@ -1645,13 +1645,13 @@ for (const width of [1440, 390])
     });
     expect(centred.x).toBeLessThanOrEqual(0.5);
     expect(centred.y).toBeLessThanOrEqual(0.5);
-    // Pinned reads as on at a glance (W3): the button fills, an inverted tile with a solid pin.
+    // Pinned reads as on at a glance (#7108): the DS toggle's pressed style (ink icon on soft fill).
     const paint = (button: typeof pinButton) =>
       button.evaluate((node) => {
         const probe = document.createElement('span');
-        probe.style.color = 'var(--tmt-ui-color-text)';
+        probe.style.backgroundColor = 'var(--tmt-ui-surface-selection)';
         node.append(probe);
-        const fill = getComputedStyle(probe).color;
+        const fill = getComputedStyle(probe).backgroundColor;
         probe.remove();
         const css = getComputedStyle(node);
         const glyph = getComputedStyle(node.querySelector('svg')!).fill;
@@ -1853,6 +1853,13 @@ test('a 40+ section page self-scrolls the strip, popover, and pinned column to k
   await expect(outline).toHaveAttribute('data-inline-pinned', '');
   const pinnedList = outline.locator('.page-outline-list');
   await expect(pinnedList).toHaveAttribute('data-more-top', 'true');
+  // Every one of the 72 headings keeps its progress bar and count; rows past 64 use plain counts
+  // with no computed-state colour, while page-level progress keeps main's exact value (#7108).
+  await expect(pinnedList.locator('.page-outline-section-count')).toHaveCount(72);
+  const lastCount = pinnedList.locator('.page-outline-section-count').last();
+  await expect(lastCount).toHaveText('1/1');
+  await expect(lastCount).not.toHaveAttribute('data-tone');
+  await expect(page.locator('.page-mobile-title .page-meta-count')).toHaveText('72/74');
   const pinnedCurrent = pinnedList.locator('button[aria-current]');
   const pinnedRowInView = await pinnedCurrent.evaluate((node) => {
     const box = node.getBoundingClientRect();

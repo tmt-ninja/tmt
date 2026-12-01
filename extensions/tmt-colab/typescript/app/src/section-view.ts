@@ -187,33 +187,31 @@ export function pageTodoCount(blocks: readonly BlockRecord[]): { done: number; t
   return { done, total };
 }
 
-export function liveSections(
+interface ScannedSection {
+  id: string;
+  title: string;
+  level: number;
+  done: number;
+  total: number;
+  questions: number;
+  blocked: boolean;
+  pulls: Set<string>;
+  /** `progress: off` (#6619): not counted. A retired hand-marked `done` (#6997) is automatic. */
+  excluded: boolean;
+}
+
+function scanSections(
   blocks: readonly BlockRecord[],
-  served: readonly SectionSummary[] | undefined,
-  /** The question blocks still waiting for an answer (#6997): the answer is in the page's
-   * discussion, never in the block's props. */
-  waiting: ReadonlySet<string> = new Set(),
-): SectionSummary[] {
-  interface Open {
-    id: string;
-    title: string;
-    level: number;
-    done: number;
-    total: number;
-    questions: number;
-    blocked: boolean;
-    pulls: Set<string>;
-    /** `progress: off` (#6619): not counted. A retired hand-marked `done` (#6997) is automatic. */
-    excluded: boolean;
-  }
-  const found: Open[] = [];
-  const open: Open[] = [];
+  waiting: ReadonlySet<string>,
+): ScannedSection[] {
+  const found: ScannedSection[] = [];
+  const open: ScannedSection[] = [];
   for (const block of blocks) {
     if (block.type === 'heading') {
       const level = typeof block.props.level === 'number' ? block.props.level : 2;
       while (open.length && open.at(-1)!.level >= level) open.pop();
       const progress = block.props.progress;
-      const section: Open = {
+      const section: ScannedSection = {
         id: block.id,
         title: cutTitle(block.text ?? ''),
         level,
@@ -241,6 +239,32 @@ export function liveSections(
       for (const link of links) section.pulls.add(link);
     }
   }
+  return found;
+}
+
+/** Display-only per-heading to-do counts for an open page's outline (#7108): uncapped so headings
+ * past the 64-section contract limit still show their plain `done/total` and bar without computed
+ * states or altering page-level totals. */
+export interface OutlineSectionCount {
+  readonly id: string;
+  readonly done: number;
+  readonly total: number;
+}
+
+export function outlineSectionCounts(blocks: readonly BlockRecord[]): OutlineSectionCount[] {
+  return scanSections(blocks, new Set())
+    .filter((section) => !section.excluded && section.total > 0)
+    .map(({ id, done, total }) => ({ id, done, total }));
+}
+
+export function liveSections(
+  blocks: readonly BlockRecord[],
+  served: readonly SectionSummary[] | undefined,
+  /** The question blocks still waiting for an answer (#6997): the answer is in the page's
+   * discussion, never in the block's props. */
+  waiting: ReadonlySet<string> = new Set(),
+): SectionSummary[] {
+  const found = scanSections(blocks, waiting);
   const byId = new Map((served ?? []).map((section) => [section.id, section]));
   return found
     .filter(

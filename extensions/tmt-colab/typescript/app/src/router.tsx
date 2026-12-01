@@ -5,7 +5,13 @@ import { PageMenu as BrowserMenu } from './page-menu.js';
 import { useEditLockLayer } from './edit-lock-layer.js';
 import { ShellPage } from './shell-page.js';
 import { PageStateMenu, PageWorkBand, showsComputedStatus } from './work-band-live.js';
-import { htmlOutlineSections, liveSections, pageTodoCount, sectionTotals } from './section-view.js';
+import {
+  htmlOutlineSections,
+  liveSections,
+  outlineSectionCounts,
+  pageTodoCount,
+  sectionTotals,
+} from './section-view.js';
 import { MobileWorkTitle, renameOnOpen } from './work-band.js';
 import { useMedia } from './use-media.js';
 import { Sheet, SheetContent, SheetTitle, UiTheme } from '@tmt/browser-ui/ui';
@@ -3965,6 +3971,7 @@ function OpenPage({
                   headings={outlineHeadings}
                   locate={locateStructuredHeading}
                   sections={pageSections}
+                  sectionCounts={outlineSectionCounts(drawnBlocks ?? structuredBlocks)}
                   collapsedRail={railCollapsed}
                   inlinePinFits={structuredPinFits}
                   waiting={waitingQuestions.size}

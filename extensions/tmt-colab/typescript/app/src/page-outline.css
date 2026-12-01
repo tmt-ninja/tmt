@@ -261,11 +261,6 @@
   padding-inline-start: var(--page-outline-row-inset);
   font-weight: 600;
 }
-.page-outline-inline-head .tmt-ui-icon-action-control[aria-pressed='true']:not(:disabled) {
-  border-color: var(--tmt-ui-color-text);
-  background: var(--tmt-ui-color-text);
-  color: var(--tmt-ui-surface-sheet);
-}
 .page-outline-inline-head .tmt-ui-icon-action-control[aria-pressed='true']:not(:disabled) svg {
   fill: currentColor;
 }
@@ -353,13 +348,7 @@
   background: var(--tmt-ui-surface-sheet);
   box-shadow: var(--tmt-ui-shadow-overlay);
 }
-/* A pinned panel's pin is filled, an inverted tile with a solid pin (W3, #6997), so pinned reads
-   as on at a glance; its pressed state stays aria-pressed. */
-.page-outline-float-head .tmt-ui-icon-action-control[aria-pressed='true']:not(:disabled) {
-  border-color: var(--tmt-ui-color-text);
-  background: var(--tmt-ui-color-text);
-  color: var(--tmt-ui-surface-sheet);
-}
+/* A pinned panel's pin uses the DS IconAction pressed style (ink icon on soft fill, #7108). */
 .page-outline-float-head .tmt-ui-icon-action-control[aria-pressed='true']:not(:disabled) svg {
   fill: currentColor;
 }

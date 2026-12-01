@@ -15,6 +15,7 @@ import {
 import {
   htmlOutlineSections,
   liveSections,
+  outlineSectionCounts,
   sectionMark,
   sectionProgress,
   sectionTotals,
@@ -323,4 +324,17 @@ it('the open page counts the shared section vectors as the serve does (#6687)', 
     const waiting = new Set((vector as { waiting?: string[] }).waiting ?? []);
     expect(liveSections(blocks, undefined, waiting), vector.name).toEqual(vector.sections);
   }
+});
+
+it('outlineSectionCounts counts past 64 headings while liveSections keeps the 64-section contract cap (#7108)', () => {
+  const blocks = Array.from({ length: 72 }, (_, index) => [
+    { id: `h${index}`, type: 'heading', props: { level: 2 }, text: `Section ${index + 1}` },
+    { id: `t${index}`, type: 'todo', props: { checked: true }, text: `Done ${index + 1}` },
+  ]).flat() as unknown as Parameters<typeof liveSections>[0];
+  const sections = liveSections(blocks, undefined);
+  expect(sections).toHaveLength(64);
+  expect(sectionTotals(sections)).toEqual({ done: 64, total: 64 });
+  const counts = outlineSectionCounts(blocks);
+  expect(counts).toHaveLength(72);
+  expect(counts[71]).toEqual({ id: 'h71', done: 1, total: 1 });
 });

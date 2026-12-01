@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { text } from './strings.js';
 import { useMedia } from './use-media.js';
 import type { SectionSummary } from './bootstrap.js';
-import { sectionProgress } from './section-view.js';
+import { sectionProgress, type OutlineSectionCount } from './section-view.js';
 import {
   OUTLINE_DEFAULT_BAR_HEIGHT,
   centeredScrollTop,
@@ -20,6 +20,7 @@ export function PageOutline({
   locate,
   compact = false,
   sections,
+  sectionCounts,
   collapsedRail = false,
   inlinePinFits = false,
   waiting = 0,
@@ -30,6 +31,9 @@ export function PageOutline({
   /** The page's counted sections by heading ID (#6619): a mark and count beside each. A heading
    * without one is an explanatory heading and gets no mark. */
   sections?: readonly SectionSummary[];
+  /** Display-only per-heading to-do counts (#7108): lets headings past the 64-section contract
+   * cap still draw a plain bar and `done/total` without computed-state colour. */
+  sectionCounts?: readonly OutlineSectionCount[];
   /** The shell around the page has its side menu collapsed (#6833): on a wide screen the outline is
    * a strip of bars at the right edge that floats the whole list while a pointer is over it. */
   collapsedRail?: boolean;
@@ -40,7 +44,8 @@ export function PageOutline({
   waiting?: number;
 }) {
   const bySection = new Map((sections ?? []).map((section) => [section.id, section]));
-  const hasSections = Boolean(sections?.length);
+  const byCount = new Map((sectionCounts ?? []).map((entry) => [entry.id, entry]));
+  const hasSections = Boolean(sections?.length || sectionCounts?.length);
   const phone = useMedia('(max-width: 640px)');
   const wide = useMedia('(min-width: 901px)');
   const strip = collapsedRail && wide;
@@ -381,7 +386,11 @@ export function PageOutline({
                 } else scrollToHeading();
               }}
             >
-              <OutlineRow title={heading.title} section={bySection.get(heading.id)} />
+              <OutlineRow
+                title={heading.title}
+                section={bySection.get(heading.id)}
+                count={byCount.get(heading.id)}
+              />
             </button>
           </li>
         ))}
@@ -471,6 +480,7 @@ export function PageOutline({
                 key={heading.id}
                 level={heading.level}
                 section={bySection.get(heading.id)}
+                count={byCount.get(heading.id)}
                 current={index === current}
               />
             ))}
@@ -531,7 +541,10 @@ export function PageOutline({
             section's progress (#6953); on any other page, the heading's place in the list. */}
         <span className="page-outline-count">
           {hasSections ? (
-            <PhoneProgress section={bySection.get(headings[current]?.id ?? '')} />
+            <PhoneProgress
+              section={bySection.get(headings[current]?.id ?? '')}
+              count={byCount.get(headings[current]?.id ?? '')}
+            />
           ) : (
             <>
               {current + 1} / {headings.length}
@@ -560,9 +573,26 @@ function WaitingLine({ count }: { count: number }) {
 }
 
 /** The current section's bar and count in the phone bar (#6953, continuous since #6997); a plain
- * heading has neither. */
-function PhoneProgress({ section }: { section?: SectionSummary }) {
-  if (!section) return null;
+ * heading has neither. Past the 64-section contract cap, a heading still shows its plain count
+ * without computed-state colour (#7108). */
+function PhoneProgress({
+  section,
+  count,
+}: {
+  section?: SectionSummary;
+  count?: OutlineSectionCount;
+}) {
+  if (!section) {
+    if (!count || count.total === 0) return null;
+    return (
+      <>
+        <BrowserProgressBar size="s" share={count.done / count.total} />
+        <span>
+          {count.done}/{count.total}
+        </span>
+      </>
+    );
+  }
   const view = sectionProgress(section);
   return (
     <>
@@ -585,9 +615,29 @@ function QuestionChip({ count }: { count: number }) {
 }
 
 /** One outline row: the title, the section's bar and its count; a plain heading has only its title
- * (#6953, continuous since #6997). */
-function OutlineRow({ title, section }: { title: string; section?: SectionSummary }) {
-  if (!section) return <span className="page-outline-title">{title}</span>;
+ * (#6953, continuous since #6997). Rows past the 64-section contract cap show their plain bar and
+ * `done/total` count with no computed-state colour (#7108). */
+function OutlineRow({
+  title,
+  section,
+  count,
+}: {
+  title: string;
+  section?: SectionSummary;
+  count?: OutlineSectionCount;
+}) {
+  if (!section) {
+    if (!count || count.total === 0) return <span className="page-outline-title">{title}</span>;
+    return (
+      <>
+        <span className="page-outline-title">{title}</span>
+        <BrowserProgressBar size="s" share={count.done / count.total} />
+        <span className="page-outline-section-count">
+          {count.done}/{count.total}
+        </span>
+      </>
+    );
+  }
   const view = sectionProgress(section);
   return (
     <>
@@ -611,22 +661,27 @@ function OutlineRow({ title, section }: { title: string; section?: SectionSummar
 function OutlineBar({
   level,
   section,
+  count,
   current,
 }: {
   level: number;
   section?: SectionSummary;
+  count?: OutlineSectionCount;
   current: boolean;
 }) {
   const view = section && sectionProgress(section);
+  const share = view ? view.share : count && count.total > 0 ? count.done / count.total : undefined;
   return (
     <span
       className="page-outline-bar"
       data-level={level}
-      data-plain={section ? undefined : ''}
+      data-plain={share === undefined ? '' : undefined}
       data-tone={view?.tone}
       data-current={current ? '' : undefined}
       style={
-        view ? ({ '--page-outline-share': `${view.share * 100}%` } as CSSProperties) : undefined
+        share !== undefined
+          ? ({ '--page-outline-share': `${share * 100}%` } as CSSProperties)
+          : undefined
       }
       aria-hidden="true"
     >
