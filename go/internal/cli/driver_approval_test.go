@@ -32,8 +32,9 @@ func TestFixedPathDriverInstallUsesPrivateConsentAndNativeProbe(t *testing.T) {
 	script := `#!/bin/sh
 [ "$1/$2/$3" = '__tmt-driver/1/capabilities' ] || exit 92
 [ "$TMT_DRIVER_CALL" = 1 ] && [ "$APPROVAL_FIXTURE" = only-private ] || exit 93
-printf '%s\n' "$PWD" "$HOME" > "$APPROVAL_TRACE"
-cat >> "$APPROVAL_TRACE"
+# The request is JSON without a newline. POSIX read assigns it before EOF.
+IFS= read -r request || [ -n "$request" ] || exit 94
+printf '%s\n%s\n%s' "$PWD" "$HOME" "$request" > "$APPROVAL_TRACE"
 printf '%s\n' '{"ok":{"protocols":[1],"kind":"host","name":"fixture","version":"0.1","ops":["snapshot"],"paneId":{"prefix":"fixture-"},"launch":["fixture-open","{session}","{command}"]}}'
 `
 	if err := os.WriteFile(candidate, []byte(script), 0700); err != nil {
@@ -47,7 +48,9 @@ capabilities)
   printf '%s\n' '{"ok":{"protocols":[1],"kind":"runtime","name":"fixture-runtime","version":"0.1","ops":["locations"],"executables":["fixture-exec"],"env":["APPROVAL_FIXTURE"]}}'
   ;;
 locations)
-  cat > "$APPROVAL_TRACE.locations"
+  # Keep the one-second locations probe in this process through EOF.
+  IFS= read -r request || [ -n "$request" ] || exit 94
+  printf '%s' "$request" > "$APPROVAL_TRACE.locations"
   skills="$HOME/allowed/skills"
   if [ -f "$APPROVAL_TRACE.bad" ]; then skills="$HOME/unrelated/skills"; fi
   printf '{"ok":{"configDirs":["%s/allowed"],"skills":"%s","hookSettings":null,"transcriptRoot":null}}\n' "$HOME" "$skills"
@@ -73,7 +76,7 @@ esac
 					t.Fatal(err)
 				}
 			}
-			runCore := func(executable string, status int, args ...string) []byte {
+			runCore := func(t *testing.T, executable string, status int, args ...string) []byte {
 				t.Helper()
 				var stderr bytes.Buffer
 				cmd := exec.CommandContext(t.Context(), executable, args...)
@@ -95,9 +98,12 @@ esac
 				}
 				return output
 			}
-			run := func(status int, args ...string) []byte { return runCore(tc.executable, status, args...) }
+			run := func(t *testing.T, status int, args ...string) []byte {
+				t.Helper()
+				return runCore(t, tc.executable, status, args...)
+			}
 			registry := filepath.Join(root, "drivers.json")
-			withoutYes := run(1, "driver", "install", candidate, "--json")
+			withoutYes := run(t, 1, "driver", "install", candidate, "--json")
 			if string(withoutYes) != `{"error":{"code":"DRIVER_CONSENT_REQUIRED","message":"Approving host driver fixture requires explicit --yes; nothing changed."}}`+"\n" {
 				t.Fatalf("consent refusal: %s", withoutYes)
 			}
@@ -123,17 +129,17 @@ esac
 					Launch       []string
 				}
 			}
-			data := run(0, "driver", "install", candidate, "--yes", "--json")
+			data := run(t, 0, "driver", "install", candidate, "--yes", "--json")
 			if err := json.Unmarshal(data, &output); err != nil || output.Approved.Name != "fixture" ||
 				output.Approved.ApprovedAtMs == 0 || output.Approved.CallerEnv == nil || len(output.Approved.Launch) != 3 {
 				t.Fatalf("approved declaration: %s (%v)", data, err)
 			}
-			listed := run(0, "driver", "ls", "--json")
+			listed := run(t, 0, "driver", "ls", "--json")
 			if !bytes.Contains(listed, []byte(`"state":"ok"`)) {
 				t.Fatalf("committed approval not current: %s", listed)
 			}
 			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); tc.flavor == "go" && flavor.NativeCompatible && native != "" {
-				expected := runCore(native, 0, "driver", "ls", "--json")
+				expected := runCore(t, native, 0, "driver", "ls", "--json")
 				var ours, theirs any
 				goErr := json.Unmarshal(listed, &ours)
 				nativeErr := json.Unmarshal(expected, &theirs)
@@ -153,7 +159,7 @@ esac
 				if err := os.WriteFile(trace+".bad", nil, 0600); err != nil {
 					t.Fatal(err)
 				}
-				bad := run(1, "driver", "install", runtimeCandidate, "--yes", "--json")
+				bad := run(t, 1, "driver", "install", runtimeCandidate, "--yes", "--json")
 				if !bytes.Contains(bad, []byte(`"code":"DRIVER_REFUSED"`)) ||
 					!bytes.Contains(bad, []byte("skills must lie inside configDirs")) {
 					t.Fatalf("runtime location refusal: %s", bad)
@@ -165,7 +171,7 @@ esac
 				if err := os.Remove(trace + ".bad"); err != nil {
 					t.Fatal(err)
 				}
-				data := run(0, "driver", "install", runtimeCandidate, "--yes", "--json")
+				data := run(t, 0, "driver", "install", runtimeCandidate, "--yes", "--json")
 				var installed struct {
 					Approved struct {
 						Name      string
