@@ -90,15 +90,21 @@ func (r bindingRows) launchObservationMatchesPreferences(observation ports.Launc
 // exact launch-owned process and the same preferences under the writer.
 func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObservation) (bool, error) {
 	binding, owner, now := observation.Expected, observation.Owner, observation.ObservedAtMs
-	stored, err := r.findLaunchIntent(ports.LaunchIntent{Expected: binding, Owner: owner})
-	if err != nil || stored == nil || stored.driver != core.DriverClaude || stored.status != "admitted" ||
-		now < stored.starts || now >= stored.expires {
-		return false, err
-	}
-	var matches bool
-	if binding.Session.ProviderSessionID == nil {
-		matches, err = r.launchObservationMatchesPreferences(observation, stored.digest, stored.starts)
-	} else {
+	var err error
+	matches := binding.Session.ProviderSessionID == nil
+	// Native continue_awaiting_session (provider_hook_command.rs:2175-2246):
+	// a running, sessionless, launch-owned binding learns its first starting
+	// session from the hook alone. The caller matched the exact binding,
+	// runtime and launch owner; this transaction is the binding and
+	// preferences CAS. The launch row is not consulted, so a native launch's
+	// row, still at intent, is continued like Go's own (GO2-23).
+	if !matches {
+		var stored *storedLaunchIntent
+		stored, err = r.findLaunchIntent(ports.LaunchIntent{Expected: binding, Owner: owner})
+		if err != nil || stored == nil || stored.driver != core.DriverClaude || stored.status != "admitted" ||
+			now < stored.starts || now >= stored.expires {
+			return false, err
+		}
 		matches, err = r.matchingResumeObservation(binding.IdentityID, core.DriverClaude, "default",
 			observation.ProviderSession, stored.digest, stored.starts, true)
 		if err == nil && !matches && *binding.Session.ProviderSessionID == observation.ProviderSession {
@@ -135,9 +141,7 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 	if err != nil || !changed {
 		return false, err
 	}
-	mode := "default"
-	stored.mode, stored.session, stored.driverState, stored.version = &mode, &observation.ProviderSession, &encoded, &next
-	if err = r.rememberLaunch(binding.IdentityID, core.DriverClaude, *stored); err != nil {
+	if err = r.rememberDriverSession(binding.IdentityID, core.DriverClaude, "default", observation.ProviderSession, &encoded, &next); err != nil {
 		return false, err
 	}
 	// provider_hook_command.rs:1789-1806: a starting commit associates the preset.
