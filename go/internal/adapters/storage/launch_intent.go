@@ -197,9 +197,9 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		transition, runtimeState, session = launchTransitionEnded, "ended", nil
 		status, step, reason = "settled", new("storage"), new("launch_ended")
 	} else if stored.status == "pending" {
-		if intent.Resume != nil && *stored.session != intent.Resume.ProviderSession {
-			return nil, resumeDrift()
-		}
+		// Native admission learns the staged session whatever it is
+		// (preferences_match only); a resumed hook may name another thread.
+		session = stored.session
 		if err := r.rememberLaunch(binding.IdentityID, intent.Driver, *stored); err != nil {
 			return nil, err
 		}
