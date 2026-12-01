@@ -191,7 +191,7 @@ pub(in crate::board) enum BoardEvent {
     Input(Event),
     ReadyKeys {
         keys: Vec<KeyEvent>,
-        continues: bool,
+        split: bool,
     },
     InputClosed,
     Snapshot {
@@ -445,12 +445,13 @@ fn spawn_input(
     std::thread::spawn(move || {
         let mut used = Instant::now();
         let mut keys = Vec::new();
-        let flush = |keys: &mut Vec<KeyEvent>, continues| {
+        let mut continued = false;
+        let flush = |keys: &mut Vec<KeyEvent>, split| {
             keys.is_empty()
                 || sender
                     .send(BoardEvent::ReadyKeys {
                         keys: std::mem::take(keys),
-                        continues,
+                        split,
                     })
                     .is_ok()
         };
@@ -494,13 +495,16 @@ fn spawn_input(
                             && queued_text_char(key)
                                 .is_some_and(|ch| ch != '\n' || !keys.is_empty())
                         {
-                            if keys.len() == EVENT_BATCH_LIMIT && !flush(&mut keys, true) {
-                                return;
+                            if keys.len() == EVENT_BATCH_LIMIT {
+                                if !flush(&mut keys, true) {
+                                    return;
+                                }
+                                continued = true;
                             }
                             keys.push(key);
                             continue;
                         }
-                        if !flush(&mut keys, false)
+                        if !flush(&mut keys, std::mem::take(&mut continued))
                             || sender.send(BoardEvent::Input(event)).is_err()
                         {
                             return;
@@ -508,7 +512,7 @@ fn spawn_input(
                     }
                 }
                 Ok(false) => {
-                    if !flush(&mut keys, false) {
+                    if !flush(&mut keys, std::mem::take(&mut continued)) {
                         return;
                     }
                     if let Some(filter) = &mut filter {
@@ -522,7 +526,7 @@ fn spawn_input(
                 Err(_) => break,
             }
         }
-        if flush(&mut keys, false) {
+        if flush(&mut keys, continued) {
             let _ = sender.send(BoardEvent::InputClosed);
         }
     });
@@ -959,10 +963,32 @@ fn queued_text_char(key: KeyEvent) -> Option<char> {
     }
 }
 
+fn queued_paste(keys: &[KeyEvent], split: bool) -> Option<String> {
+    let mut text = String::new();
+    let mut text_end = 0;
+    let mut after_enter = false;
+    for &key in keys {
+        if let Some(ch) = queued_text_char(key)
+            && !(after_enter && key.code == KeyCode::Char('j') && ch == '\n')
+        {
+            text.push(ch);
+            if ch != '\n' {
+                text_end = text.len();
+            }
+        }
+        // CR followed by raw LF represents one break.
+        after_enter = key.code == KeyCode::Enter;
+    }
+    // Use the body to distinguish a typed line plus Enter from a paste. Once
+    // classified, the whole paste, including any final line breaks, is data.
+    let body = &text[..text_end];
+    (split || body.contains('\n') || composer::paste::should_fold(body)).then_some(text)
+}
+
 fn expand_ready_keys(
     app: &App,
-    mut keys: Vec<KeyEvent>,
-    continues: bool,
+    keys: Vec<KeyEvent>,
+    split: bool,
     pending: &mut VecDeque<BoardEvent>,
 ) -> usize {
     let talk = app
@@ -972,39 +998,15 @@ fn expand_ready_keys(
         && !app.framed()
         && app.terminals.typing().is_none()
         && !app.modal_open();
-    let mut consumed = 1;
-    if talk {
-        // A budget boundary inside a ready run is not a Send boundary.
-        let end = if continues {
-            keys.len()
-        } else {
-            let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-            keys.iter()
-                .rposition(|key| *key != enter)
-                .map_or(0, |i| i + 1)
-        };
-        let mut text = String::new();
-        let mut after_enter = false;
-        for &key in &keys[..end] {
-            if let Some(ch) = queued_text_char(key)
-                && !(after_enter && key.code == KeyCode::Char('j') && ch == '\n')
-            {
-                text.push(ch);
-            }
-            // CR followed by raw LF represents one break.
-            after_enter = key.code == KeyCode::Enter;
-        }
-        if text.contains('\n') || composer::paste::should_fold(&text) {
-            pending.push_back(BoardEvent::Input(Event::Paste(text)));
-            keys.drain(..end);
-            consumed = end;
-        }
+    if talk && let Some(text) = queued_paste(&keys, split) {
+        pending.push_back(BoardEvent::Input(Event::Paste(text)));
+        return keys.len();
     }
     pending.extend(
         keys.into_iter()
             .map(|key| BoardEvent::Input(Event::Key(key))),
     );
-    consumed
+    1
 }
 
 fn apply_ready_events(
@@ -1024,8 +1026,8 @@ fn apply_ready_events(
         .map_or_else(|| input.recv_timeout(wait), Ok);
     let mut remaining = EVENT_BATCH_LIMIT;
     loop {
-        let consumed = if let Ok(BoardEvent::ReadyKeys { keys, continues }) = received {
-            let consumed = expand_ready_keys(app, keys, continues, deferred);
+        let consumed = if let Ok(BoardEvent::ReadyKeys { keys, split }) = received {
+            let consumed = expand_ready_keys(app, keys, split, deferred);
             received = Ok(deferred.pop_front().expect("ready keys are nonempty"));
             consumed
         } else {
@@ -4989,7 +4991,7 @@ print(json.dumps(out))
         }
     }
 
-    fn ready_keys(text: &str, continues: bool) -> BoardEvent {
+    fn ready_keys(text: &str, split: bool) -> BoardEvent {
         BoardEvent::ReadyKeys {
             keys: text
                 .chars()
@@ -4999,7 +5001,7 @@ print(json.dumps(out))
                     _ => KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
                 })
                 .collect(),
-            continues,
+            split,
         }
     }
 
@@ -5028,11 +5030,10 @@ print(json.dumps(out))
     }
 
     #[test]
-    fn lone_and_trailing_enter_send_once_with_all_interior_breaks() {
+    fn lone_enter_and_short_single_line_with_enter_send_once() {
         for (queued, draft, expected) in [
             (None, "existing draft", "existing draft"),
             (Some("short\r"), "", "short"),
-            (Some("first\r\rsecond\r"), "", "first\n\nsecond"),
         ] {
             let mut app = talk_batch_board();
             assert_eq!(app.paste(draft), Effect::None);
@@ -5060,14 +5061,29 @@ print(json.dumps(out))
     }
 
     #[test]
+    fn ready_talk_paste_keeps_trailing_newlines_without_sending() {
+        for (keys, folds) in [
+            ("line\r".repeat(24), 1),
+            ("short\r\rnext\r\r".to_owned(), 0),
+            ("x".repeat(501) + "\r\r", 1),
+        ] {
+            let mut app = talk_batch_board();
+            run_input_batch(&mut app, [ready_keys(&keys, false)], no_io, |_| Ok(()));
+            let editor = &app.input.as_ref().unwrap().text;
+            assert_eq!(editor.as_str(), keys.replace('\r', "\n"));
+            assert_eq!(editor.folds().len(), folds);
+        }
+    }
+
+    #[test]
     fn ready_talk_paste_yields_at_the_budget_and_keeps_the_break_before_the_next_chunk() {
         let first = "a".repeat(EVENT_BATCH_LIMIT - 1) + "\r";
-        let last = "second chunk";
+        let last = "second chunk\r";
         let mut app = talk_batch_board();
         let mut frames = Vec::new();
         run_input_batch(
             &mut app,
-            [ready_keys(&first, true), ready_keys(last, false)],
+            [ready_keys(&first, true), ready_keys(last, true)],
             no_io,
             |app| {
                 frames.push(app.input.as_ref().unwrap().text.as_str().to_owned());
@@ -5075,7 +5091,14 @@ print(json.dumps(out))
             },
         );
         let first = first.replace('\r', "\n");
-        assert_eq!(frames, [String::new(), first.clone(), first + last]);
+        assert_eq!(
+            frames,
+            [
+                String::new(),
+                first.clone(),
+                first + &last.replace('\r', "\n")
+            ]
+        );
     }
 
     #[test]
