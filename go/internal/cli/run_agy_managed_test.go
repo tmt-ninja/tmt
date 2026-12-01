@@ -46,6 +46,11 @@ func TestManagedAgyPTYPromptAndToolsMatchNative(t *testing.T) {
 		"await cleared same", "await resumed next", "await tool form"})
 }
 
+func TestManagedAgyPTYStopMatchesNative(t *testing.T) {
+	checkManagedAgyPTYCallbacks(t, []string{"stop", "await stop same", "await stop next",
+		"await stop interrupt", "await stop capture failure", "await stop observer owns capture"})
+}
+
 func checkManagedAgyPTYCallbacks(t *testing.T, scenarios []string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -58,14 +63,14 @@ func checkManagedAgyPTYCallbacks(t *testing.T, scenarios []string) {
 		t.Run(scenario, func(t *testing.T) {
 			var goRows string
 			t.Run("Go", func(t *testing.T) {
-				goRows = managedAgyPTYCallbacks(t, ctx, goBinary, hookLaunchEnv, fake, scenario)
+				goRows = managedAgyPTYCallbacks(t, ctx, goBinary, hookLaunchEnv, fake, scenario, false)
 			})
 			t.Run("Rust", func(t *testing.T) {
 				native := os.Getenv("TMT_GO_PARITY_NATIVE")
 				if !flavor.NativeCompatible || native == "" {
 					t.Skip("nativecompat and configured native oracle required")
 				}
-				if rustRows := managedAgyPTYCallbacks(t, ctx, native, "TMT_LAUNCH_OBSERVATION", fake, scenario); rustRows != goRows {
+				if rustRows := managedAgyPTYCallbacks(t, ctx, native, "TMT_LAUNCH_OBSERVATION", fake, scenario, true); rustRows != goRows {
 					t.Fatalf("built-in Antigravity rows differ\nGo:   %s\nRust: %s", goRows, rustRows)
 				}
 			})
@@ -73,7 +78,7 @@ func checkManagedAgyPTYCallbacks(t *testing.T, scenarios []string) {
 	}
 }
 
-func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope, fake, scenario string) string {
+func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope, fake, scenario string, native bool) string {
 	t.Helper()
 	// Keep Unix socket paths within the native limit on macOS as well.
 	t.Setenv("TMPDIR", "/tmp")
@@ -196,7 +201,7 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 			(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM provider_forms),
 			CASE WHEN ? THEN l.step END,CASE WHEN ? THEN l.reason END)
 			FROM bindings b JOIN launch_observations l ON l.binding_id=b.id
-			LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, scope == hookLaunchEnv, scope == hookLaunchEnv)
+			LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, !native, !native)
 	}
 	callback := func(stage string) string {
 		t.Helper()
@@ -227,7 +232,7 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 			refused(stage)
 		}
 		columns := []string{"server_start_time", "pane_incarnation"}
-		if scope == hookLaunchEnv {
+		if !native {
 			// Native resolves nested host claims. This slice refuses them.
 			refused("pty-mixed")
 			columns = append(columns, "runtime_start_identity")
@@ -283,7 +288,7 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 		}
 		evidence = early + "\n" + out + "\n" + admitted
 	} else {
-		evidence = managedAgyPTYActivityEvidence(t, ctx, db, *entry.identity, *binding, scenario, scope != hookLaunchEnv,
+		evidence = managedAgyPTYActivityEvidence(t, ctx, db, root, executable, *entry.identity, *binding, scenario, native,
 			callback, refused, rawState, row, write)
 	}
 	send("quit")
@@ -316,7 +321,7 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 }
 
 func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB,
-	identity core.Identity, binding core.Binding, scenario string, native bool,
+	root home.Root, executable string, identity core.Identity, binding core.Binding, scenario string, native bool,
 	callback func(string) string, refused func(string), rawState func() string,
 	row func(string, ...any) string, write func(string, ...any),
 ) string {
@@ -371,9 +376,39 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 	if got := captures(); got != `[["agy","agy-fixture-session",1,1,null,1]]` {
 		t.Fatalf("first prompt did not open an exact capture batch: %s", got)
 	}
-	if strings.HasPrefix(scenario, "await ") {
-		preset := func() string { return row("SELECT value FROM identity_metadata WHERE key='resume.launch'") }
-		return first + "\n" + start + "\n" + managedAgyAwaitingEvidence(t, ctx, db, scenario, callback, preset, write)
+	preset := func() string { return row("SELECT value FROM identity_metadata WHERE key='resume.launch'") }
+	evidence := first + "\n" + start + "\n"
+	private := filepath.Dir(root.Dir)
+	switch {
+	case scenario == "stop":
+		// The same held child may not publish a Stop through a drifted
+		// endpoint, absent launch scope, or mixed host claim.
+		if !native {
+			before := row("SELECT count(*) FROM hook_capture_receipts")
+			refused("pty-mixed-stop")
+			refused("pty-unscoped-stop")
+			write("UPDATE bindings SET pane_incarnation='fixture-drift'")
+			refused("stop-final")
+			write("UPDATE bindings SET pane_incarnation=?", *binding.PaneIncarnation)
+			waitPrivateHookCaptures(t, ctx, root)
+			if got := row("SELECT count(*) FROM hook_capture_receipts"); got != before {
+				t.Fatalf("refused PTY Stop published receipts: %s -> %s", before, got)
+			}
+		}
+		return evidence + managedAgyStopEvidence(t, ctx, db, root, private, executable, native, callback)
+	case strings.HasPrefix(scenario, "await stop "):
+		result := managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, native, callback, preset, write)
+		if scenario == "await stop observer owns capture" {
+			// The guarded Stop leaves the session awaiting. Continue using
+			// a proved prompt before the common running-child exit check.
+			callback("later-noop")
+			if got := row("SELECT runtime_state FROM bindings"); got != "running" {
+				t.Fatalf("owned PTY prompt failed to continue after Stop refusal: %s", got)
+			}
+		}
+		return evidence + result
+	case strings.HasPrefix(scenario, "await "):
+		return evidence + managedAgyAwaitingEvidence(t, ctx, db, scenario, callback, preset, write)
 	}
 	refused("foreign")
 	now := hookNowMs()

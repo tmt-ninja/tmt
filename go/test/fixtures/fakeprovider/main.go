@@ -199,7 +199,7 @@ func runAgyDigestFixture(dir, executable string) error {
 		case "managed-stop-bounded":
 			body = fmt.Sprintf(`{"conversationId":%q,"executionNum":1,"fullyIdle":true,"finalModelOutput":%q}`,
 				session, strings.Repeat("x", 16383)+"界TAIL")
-		case "stop-final", "stop-repeat", "managed-forged-stop":
+		case "stop-final", "stop-repeat", "managed-forged-stop", "pty-mixed-stop", "pty-unscoped-stop":
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"finalModelOutput":"ordinary final"}`
 		case "stop-continued":
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"continuationActive":true,"modelName":"gemini-next","finalModelOutput":"continued final"}`
@@ -271,8 +271,10 @@ func runAgyDigestFixture(dir, executable string) error {
 			command.Env = append(os.Environ(), "TMT_PTY_SOCKET=")
 		case "pty-wrong-socket":
 			command.Env = append(os.Environ(), "TMT_PTY_SOCKET="+filepath.Join(dir, "wrong.sock"))
-		case "pty-mixed":
+		case "pty-mixed", "pty-mixed-stop":
 			command.Env = append(os.Environ(), "TMUX_PANE=%91")
+		case "pty-unscoped-stop":
+			command.Env = append(os.Environ(), os.Getenv("TMT_GO_AGY_MANAGED_SCOPE")+"=")
 		}
 		command.Stdin = strings.NewReader(body)
 		var output []byte

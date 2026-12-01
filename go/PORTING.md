@@ -2018,8 +2018,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   test refuses pre-admission managed prompts. Initial independent adoption
   on an empty PTY binding remains open, even when native receives a launch
   locator. Native refusal diagnostics remain in CLI-29e.
-  Next: managed PTY Stop, then independent PTY and other or nested hosts.
-  Keep Digest handoff admission in CLI-49f.
+  Ordinary managed PTY Stop now follows native `observe_turn`: the
+  same scoped owner and child are proved before continuation and exact
+  capture preparation. `TestManagedAgyPTYStopMatchesNative` compares
+  supplied, duplicate and continued finals, activity-only and interrupt,
+  setup observer authority, and awaiting continuation through a failed
+  queue write. `TestAgyPTYStopCaptureRequiresExactOwnedScope` pins an
+  ownerless or changed binding, owner, runtime, session or selection
+  and refuses other drivers using the Agy scope.
+  Next: independent PTY, then other and nested hosts. Keep Digest handoff
+  admission in CLI-49f and consented transcript/usage in CLI-29c.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.

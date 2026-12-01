@@ -58,8 +58,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	if isStop && activityOnly && agy.HasSetupStopObserver() {
 		return hookReport{}
 	}
-	managedPTY := launch != nil && !isStop
-	claim, probe, failure := app.observeAgyCaller(ctx, root, managedPTY)
+	claim, probe, failure := app.observeAgyCaller(ctx, root, launch != nil)
 	if failure != nil {
 		return hookReport{}
 	}
@@ -246,8 +245,8 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 }
 
 // observeAgyCaller mirrors native observed_hook_pane for a scoped PTY
-// SessionStart, PreInvocation, or tool event. Other PTY events and mixed
-// claims cannot select tmux here.
+// lifecycle, activity or Stop callback. Unscoped PTY and mixed claims
+// cannot select tmux here.
 func (app application) observeAgyCaller(ctx context.Context, root home.Root, managedPTY bool) (callerClaim, core.EndpointProbe, *output.Failure) {
 	if app.caller.lookup == nil {
 		return callerClaim{}, core.EndpointProbe{}, identityRequired()

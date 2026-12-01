@@ -190,6 +190,83 @@ func agyActiveCaptureFixture(t *testing.T) (*Storage, core.EndpointKey, ports.Ho
 	}
 }
 
+func TestAgyPTYStopCaptureRequiresExactOwnedScope(t *testing.T) {
+	store, key, input := agyActiveCaptureFixture(t)
+	ctx := t.Context()
+	key.Host = "pty"
+	refresh := func() {
+		t.Helper()
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			target, err := tx.Bindings().ReadAgyHookTarget(key)
+			if err != nil {
+				return err
+			}
+			if target == nil {
+				t.Fatal("missing private Agy PTY capture target")
+			}
+			input.Expected, input.CaptureSelectionFingerprint = target.Binding, target.CaptureSelectionFingerprint
+			input.Owner = core.ProcessIncarnation{}
+			if target.Binding.Session.LaunchOwner != nil {
+				input.Owner = *target.Binding.Session.LaunchOwner
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := func(input ports.HookCapturePreparation) {
+		t.Helper()
+		before := noticeChanges(t, store)
+		if event, err := store.PrepareHookCapture(ctx, input); err != nil || event != nil {
+			t.Fatalf("refused PTY Stop prepared capture: %+v, %v", event, err)
+		}
+		requireNoNoticeWrites(t, store, before)
+	}
+	editResumeFixture(t, store, "UPDATE bindings SET transport='pty'")
+	refresh()
+	refused(input)
+	editResumeFixture(t, store, "UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='pty-owner'")
+	refresh()
+	before := noticeChanges(t, store)
+	event, err := store.PrepareHookCapture(ctx, input)
+	if err != nil || event == nil || event.Capture == nil || event.Capture.Admitted != core.HookCaptureCommitted ||
+		event.Capture.Response == nil || event.Capture.Turn != nil {
+		t.Fatalf("exact PTY Stop did not prepare capture: %+v, %v", event, err)
+	}
+	requireNoNoticeWrites(t, store, before)
+
+	for _, driver := range []core.DriverName{piDriver, core.DriverClaude, core.DriverCodex, core.DriverGemini} {
+		wrong := input
+		wrong.Driver = driver
+		refused(wrong)
+	}
+	for _, mutate := range []func(*ports.HookCapturePreparation){
+		func(p *ports.HookCapturePreparation) { p.Owner = core.ProcessIncarnation{} },
+		func(p *ports.HookCapturePreparation) { p.Owner.StartIdentity = "wrong-owner" },
+		func(p *ports.HookCapturePreparation) { p.Runtime.StartIdentity = "wrong-child" },
+		func(p *ports.HookCapturePreparation) { p.ProviderSession = "wrong-session" },
+		func(p *ports.HookCapturePreparation) { p.CaptureSelectionFingerprint = "" },
+		func(p *ports.HookCapturePreparation) { p.Expected.Server.StartTime = "changed-supervisor" },
+		func(p *ports.HookCapturePreparation) { p.Turn = new("synthetic") },
+		func(p *ports.HookCapturePreparation) { p.FollowUp.Usage = true },
+		func(p *ports.HookCapturePreparation) { p.FollowUp.Transcript = new("unused.jsonl") },
+	} {
+		wrong := input
+		mutate(&wrong)
+		refused(wrong)
+	}
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=1")
+	refused(input)
+	editResumeFixture(t, store, "UPDATE bindings SET plain_program='sh'")
+	refresh()
+	refused(input)
+	editResumeFixture(t, store, `UPDATE bindings SET plain_program=NULL,
+		launch_owner_pid=runtime_pid,launch_owner_start_identity=runtime_start_identity`)
+	refresh()
+	refused(input)
+}
+
 func TestAgyStopCaptureRequiresExactSelection(t *testing.T) {
 	store, _, valid := agyActiveCaptureFixture(t)
 	ctx := t.Context()
