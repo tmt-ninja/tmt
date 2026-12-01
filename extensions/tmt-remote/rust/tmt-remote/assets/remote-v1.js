@@ -4439,6 +4439,14 @@ function mountShell(root, view, select, layerHost) {
 		attributeFilter: ["data-topbar"]
 	});
 	reserve();
+	const publishBarHeight = () => {
+		const height = bar.offsetHeight;
+		if (height > 0) root.style.setProperty("--tmt-ui-shell-bar-height", `${height}px`);
+		else root.style.removeProperty("--tmt-ui-shell-bar-height");
+	};
+	const watchBarHeight = typeof ResizeObserver === "function" ? new ResizeObserver(publishBarHeight) : void 0;
+	watchBarHeight?.observe(bar, { box: "border-box" });
+	publishBarHeight();
 	const isOpen = () => root.hasAttribute("data-nav-open");
 	function setOpen(shown) {
 		if (shown === isOpen()) return;
@@ -4880,6 +4888,8 @@ function mountShell(root, view, select, layerHost) {
 			topBar.dispose();
 			watchOpen?.disconnect();
 			watchBar.disconnect();
+			watchBarHeight?.disconnect();
+			root.style.removeProperty("--tmt-ui-shell-bar-height");
 			root.style.removeProperty("--tmt-ui-shell-open-width");
 			document.removeEventListener("keydown", close);
 			document.removeEventListener("pointerdown", outside);

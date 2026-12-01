@@ -4,17 +4,10 @@ import {
   FRAME_AUTHOR_COLUMN,
   FRAME_MARKER_FOOTPRINT,
   FRAME_MARKER_LANE,
-  OUTLINE_DEFAULT_BAR_HEIGHT,
   OUTLINE_GAP,
   OUTLINE_PINNED_COLUMN,
   OUTLINE_STRIP_WIDTH,
-  OUTLINE_TITLE_GAP,
-  SIDE_PANEL_WIDTH,
-  SIDE_RAIL_WIDTH,
   centeredScrollTop,
-  outlineBarTop,
-  outlineContentTop,
-  outlineMaxHeight,
   pinnedOutlineFits,
   pinnedOutlineMinWidth,
   scrollEdgeFade,
@@ -22,6 +15,9 @@ import {
 
 // The page reads the frame's geometry from one module (#7064); the frame owns the numbers.
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+// The expected shell occupancy in the viewport cases below.
+const SIDE_RAIL_WIDTH = 56;
+const SIDE_PANEL_WIDTH = 384;
 
 it('the frame geometry matches the frame style and runtime that own it', () => {
   const frame = read('../src/page-frame.css');
@@ -38,22 +34,14 @@ it('derives the outline offset and height from the shell live bar height (#7108)
   expect(read('../src/work-band.css')).toContain(
     'padding: var(--tmt-ui-space-l) var(--tmt-ui-header-padding-inline);',
   );
-  expect(read('../src/page-outline.css')).toContain(
-    'top: var(--colab-outline-bar-top, var(--page-bar-size));',
+  const outline = read('../src/page-outline.css');
+  expect(outline).toContain(
+    '--colab-outline-bar-top: var(--tmt-ui-shell-bar-height, var(--page-bar-size));',
   );
-  expect(OUTLINE_TITLE_GAP).toBe(24);
-  expect(OUTLINE_DEFAULT_BAR_HEIGHT).toBe(56);
-  expect(outlineBarTop(56)).toBe(56);
-  expect(outlineBarTop(48.4)).toBe(48);
-  expect(outlineBarTop(0)).toBe(0);
-  expect(outlineBarTop(-12)).toBe(0);
-  expect(outlineBarTop(Number.NaN)).toBe(0);
-  expect(outlineContentTop(56)).toBe(80);
-  expect(outlineContentTop(48)).toBe(72);
-  expect(outlineContentTop(56, 16)).toBe(72);
-  expect(outlineMaxHeight(900, 56, 48)).toBe(796);
-  expect(outlineMaxHeight(860, 48, 0)).toBe(812);
-  expect(outlineMaxHeight(40, 56, 0)).toBe(0);
+  expect(outline).toContain('top: var(--colab-outline-bar-top);');
+  expect(outline).toContain(
+    '100dvh - var(--colab-outline-bar-top) - var(--colab-outline-rest, 0px)',
+  );
 });
 
 it('derives the pinned inline outline room rule and self-scroll math from named constants (#7108)', () => {
