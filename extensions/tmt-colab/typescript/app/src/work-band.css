@@ -326,8 +326,8 @@ a.work-row-title:hover {
   letter-spacing: inherit;
 }
 .workspace:has(> .canvas-structured) > .page-mobile-title .page-meta-line {
-  column-gap: var(--tmt-ui-space-s);
-  row-gap: var(--tmt-ui-space-xs);
+  gap: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
+  align-items: baseline;
   font-size: var(--tmt-ui-ref-size-3);
   overflow-wrap: anywhere;
 }
@@ -402,6 +402,47 @@ a.work-row-title:hover {
   gap: 6px;
   color: var(--tmt-ui-color-text);
   font-weight: 500;
+}
+.page-meta-summary {
+  display: inline-flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  gap: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
+  align-items: baseline;
+}
+.page-meta-labels {
+  display: inline-flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  gap: var(--tmt-ui-space-xs);
+}
+.page-meta-label {
+  min-inline-size: 0;
+  padding-inline: var(--tmt-ui-space-s);
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-hover);
+  font-size: var(--tmt-ui-ref-size-2);
+}
+button.page-meta-state {
+  padding: 0;
+  border: 0;
+  border-radius: var(--tmt-ui-radius-field);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+button.page-meta-state:hover {
+  text-decoration: underline;
+}
+.page-meta-state[data-state='blocked'] {
+  color: var(--tmt-ui-color-blocked);
+}
+.page-meta-state[data-state='needs-you'] {
+  color: var(--tmt-ui-color-waiting);
+}
+.page-meta-count {
+  font-variant-numeric: tabular-nums;
 }
 .page-history-recovery-notice {
   width: fit-content;

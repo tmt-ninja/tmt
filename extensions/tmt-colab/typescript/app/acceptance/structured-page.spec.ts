@@ -138,7 +138,7 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     await expect(bars.nth(4)).toBeVisible();
     // The page's own status no longer says Needs you for a waiting question (#6997): the outline
     // carries it, and the status names the rest of the page's work.
-    const status = page.locator('.tmt-ui-topbar:visible .page-bar-status');
+    const status = page.locator('.page-mobile-title:visible .page-meta-state');
     await expect(status).toHaveAttribute('data-state', /^(?!needs-you$|unknown$|unchecked$).+/);
     await expect(status).not.toContainText('Needs you');
     await strip.hover();
@@ -162,6 +162,99 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(bar.getByRole('button', { name: /^tmt · / })).toBeVisible();
     await expect(bars).toHaveCount(0);
+  });
+});
+
+test('Structured page chrome keeps the live count and title readable at desktop and phone widths', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'structured-chrome-owner');
+    const cli = (args: string[], input?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
+    const title = 'GUI 工作討論板：版面、手機與發佈驗收 Structured page release checklist';
+    const created = cli(['page', 'create', '--title', title, '--project', 'spec', '--no-open']);
+    cli(['page', 'icon', created.pageId, '🎨']);
+    const blocks = [
+      ...['新設計（合併規格）', '預設工作頁', '發佈驗收'].flatMap((heading, section) => [
+        { op: 'insert', type: 'heading', text: heading, props: { level: 2 } },
+        ...Array.from({ length: 6 }, (_, index) => ({
+          op: 'insert',
+          type: 'todo',
+          text:
+            section === 0 && index === 0
+              ? 'Review the section heading and to-do alignment on a narrow screen, with the completed text continuing over more than one line.'
+              : `確認設計與驗收項目 ${section * 6 + index + 1}`,
+          props: { checked: section === 0 && index < 2 },
+        })),
+      ]),
+      { op: 'insert', type: 'heading', text: '補充說明', props: { level: 2 } },
+      { op: 'insert', type: 'paragraph', text: 'Keep each team’s work on its own page.' },
+    ];
+    cli(['block', 'batch', created.pageId, '--file', '-'], JSON.stringify(blocks));
+
+    const page = await browser.context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await page.goto(new URL(created.path, door.origin).href);
+    const titleRow = page.locator('.page-mobile-title:visible .page-title-row');
+    const meta = page.locator('.page-mobile-title:visible .page-meta-line');
+    const stage = page.locator('.structured-page-stage');
+    const shellBar = page.locator('.tmt-ui-shell-bar');
+    await expect(meta.locator('.page-meta-count')).toHaveText('2/18');
+    await expect(meta.locator('.page-meta-state')).toBeVisible();
+    await expect(meta.locator('.page-meta-label')).toHaveText('#spec');
+    await expect(stage.locator('.structured-section-count')).toHaveText(['2/6', '0/6', '0/6']);
+    await expect(stage.locator('.structured-section-heading .tmt-ui-progress-bar')).toHaveCount(0);
+    await expect(
+      shellBar.locator('.page-bar-edge, .page-bar-status, .page-bar-labels'),
+    ).toHaveCount(0);
+
+    for (const width of [1440, 390]) {
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme });
+        await page.evaluate(() => window.scrollTo(0, 0));
+        const heading = titleRow.locator('h1');
+        const titleBox = (await heading.boundingBox())!;
+        const metaBox = (await meta.boundingBox())!;
+        const tile = (await titleRow.locator('.page-icon-tile').boundingBox())!;
+        expect(Math.abs(tile.x - metaBox.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(titleBox.x - tile.x - tile.width - 16)).toBeLessThanOrEqual(1);
+        expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(width);
+        expect(tile.width).toBe(width === 390 ? 48 : 64);
+        await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+          'none',
+        );
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        const checked = stage.locator('.tmt-block-todo[data-checked]').first();
+        const checkedText = checked.locator('.tmt-block-todo-text');
+        await expect(checkedText).toHaveCSS('text-decoration-line', 'line-through');
+        const line = await checkedText.evaluate((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const rows = [...range.getClientRects()];
+          const first = rows[0]!;
+          const control = node.parentElement!.querySelector('.tmt-ui-checkbox')!;
+          const box = control.getBoundingClientRect();
+          return {
+            lines: new Set(rows.map((row) => row.top)).size,
+            centerGap: Math.abs(first.top + first.height / 2 - box.top - box.height / 2),
+          };
+        });
+        expect(line.centerGap).toBeLessThanOrEqual(3);
+        if (width === 390) expect(line.lines).toBeGreaterThan(1);
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({ path: capturePath(`structured-n1-${width}-${colorScheme}.png`) });
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await expect(shellBar.locator('.tmt-ui-topbar-title-current')).toBeVisible();
+        await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        if (process.env.COLAB_CAPTURE_DIR)
+          await page.screenshot({
+            path: capturePath(`structured-n1-scrolled-${width}-${colorScheme}.png`),
+          });
+      }
+    }
   });
 });
 
@@ -310,6 +403,7 @@ test('the collapsed desktop board uses one centered column for all block types a
           title: edge('.page-mobile-title h1'),
           tile: edge('.page-mobile-title .page-icon-tile'),
           crumb: edge('.tmt-ui-topbar-title-prefix .colab-crumb-group'),
+          pill: edge('.tmt-ui-topbar-navigation .tmt-ui-shell-open'),
           image: edge('.structured-page-stage .tmt-block-images img'),
           blocks,
         };
@@ -323,7 +417,7 @@ test('the collapsed desktop board uses one centered column for all block types a
           contentType: 'application/json',
         });
       }
-      const { stage: track, strip, titleRow, title, tile, crumb, image, blocks } = rects;
+      const { stage: track, strip, titleRow, title, tile, crumb, pill, image, blocks } = rects;
       // The track starts 80px in, where it started beside the old pill (style.css, #7026).
       const lane = 80;
       const center = (lane + strip.left) / 2;
@@ -344,7 +438,9 @@ test('the collapsed desktop board uses one centered column for all block types a
       near(tile.right - tile.left, 64, 'icon tile width');
       near(title.left, tile.right + 16, 'H1 start after the icon tile');
       near(title.right, content.right, 'H1 end');
-      near(crumb.left, content.left, 'crumb start');
+      const crumbGap = crumb.left - pill.right;
+      expect.soft(crumbGap, `${width}px pill-to-crumb gap`).toBeGreaterThanOrEqual(0);
+      expect.soft(crumbGap, `${width}px pill-to-crumb gap`).toBeLessThanOrEqual(32);
       near(image.left, content.left, 'image left');
       near(image.right, content.right, 'image right');
       near(frame.x, content.left, 'mockup frame left');
@@ -4747,7 +4843,7 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
     await page.goto(new URL(created.path, door.origin).href);
     const tile = page.locator('.page-mobile-title .page-icon-tile');
     await expect(tile).toHaveText('🚀');
-    await expect(page.locator('.tmt-ui-topbar .page-bar-status-count')).toHaveText('1/2');
+    await expect(page.locator('.page-mobile-title:visible .page-meta-count')).toHaveText('1/2');
     const mark = page.locator('.tmt-ui-topbar').getByRole('button', { name: 'Change page icon' });
     await expect(mark).toHaveText('🚀');
     await mark.click();

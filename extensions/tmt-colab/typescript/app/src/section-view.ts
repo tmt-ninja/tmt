@@ -70,7 +70,7 @@ export interface SectionProgressView {
   /** The outline's count: "3/5", "2/2" when every to-do is checked, "Done" for one finished
    * otherwise (a released pull request), "Blocked", or empty when its questions are all it has. */
   short: string;
-  /** Under the heading: "3/5", "2/2", "Done", or the count with its word ("0/2 · Needs you"). */
+  /** Beside the heading: "3/5", "2/2", "Done", or the count with its word ("0/2 · Needs you"). */
   count: string;
 }
 

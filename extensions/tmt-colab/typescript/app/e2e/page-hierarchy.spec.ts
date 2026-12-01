@@ -29,7 +29,7 @@ async function mount(
 
 /** The bar's status chip opens the page's details: a popover, or a sheet up to 900px (#6652). */
 async function openDetails(page: Page) {
-  await page.locator('.tmt-ui-topbar:visible .page-bar-status').click();
+  await page.locator('.page-mobile-title:visible .page-meta-state').click();
   const details = page.locator('.page-status-details:visible');
   await expect(details).toBeVisible();
   return details;
@@ -47,19 +47,19 @@ for (const width of [1440, 1100, 800, 390])
     // The number shows in the page's title and again in the top bar (#6611).
     await expect(page.locator('.page-mobile-title h1 .colab-work-number')).toHaveText('COLAB-128');
     await expect(page.locator('.tmt-ui-topbar:visible .colab-work-number')).toHaveText('COLAB-128');
-    // No row under the title any more (#6652): the bar's status chip holds what it showed.
+    // The metadata state opens details without adding a separate work section.
     await expect(page.getByRole('region', { name: 'Work on this page' })).toHaveCount(0);
     await expect(page.locator('.page-section-totals')).toHaveCount(0);
-    const barStatus = page.locator('.tmt-ui-topbar:visible .page-bar-status');
-    await expect(barStatus).toHaveAccessibleName('Blocked, show status details');
-    await expect(barStatus.locator('.page-bar-status-label')).toHaveText('Blocked');
+    const status = page.locator('.page-mobile-title:visible .page-meta-state');
+    await expect(status).toHaveAccessibleName('Blocked, show status details');
+    await expect(status).toHaveText('Blocked');
     if (width === 1440) {
       // Not computed yet: the bar uses the page's own word for it, never the list's.
       await page.evaluate(async () => {
         const path = '/test/work-page-browser.tsx';
         (await import(path)).mountWorkPage(true, 'work-fields', false, 'unknown');
       });
-      await expect(barStatus.locator('.page-bar-status-label')).toHaveText('Status unknown');
+      await expect(status).toHaveText('Status unknown');
       // An activity never observed has no observed age beside it (#6675).
       await expect(field(await openDetails(page), 'Owner activity')).toHaveText('Unknown');
       await page.keyboard.press('Escape');
@@ -67,8 +67,8 @@ for (const width of [1440, 1100, 800, 390])
         const path = '/test/work-page-browser.tsx';
         (await import(path)).mountWorkPage(true, 'work-fields', false, 'waiting-ci');
       });
-      await expect(barStatus).toHaveAccessibleName('Waiting to merge, show status details');
-      await expect(barStatus).toHaveAttribute('data-state', 'waiting-ci');
+      await expect(status).toHaveAccessibleName('Waiting to merge, show status details');
+      await expect(status).toHaveAttribute('data-state', 'waiting-ci');
       await expect((await openDetails(page)).locator('.page-status-headline')).toContainText(
         'PR #42 is open and its checks passed.',
       );
@@ -79,40 +79,29 @@ for (const width of [1440, 1100, 800, 390])
         const path = '/test/work-page-browser.tsx';
         (await import(path)).mountWorkPage(true, 'work-fields', false, 'needs-you');
       });
-      await expect(barStatus).toHaveAttribute('data-state', 'working');
-      await expect(barStatus.locator('.page-bar-status-label')).not.toHaveText(/Needs you/);
+      await expect(status).toHaveAttribute('data-state', 'working');
+      await expect(status).not.toHaveText(/Needs you/);
       await expect((await openDetails(page)).locator('.page-status-headline')).not.toContainText(
         'needs your attention',
       );
       await page.keyboard.press('Escape');
       await mount(page, 'work-fields');
     }
-    // Sections are progress (#6619), one line under each counted heading (#6953): one continuous bar
-    // of its checked to-dos (#6997) and the count, the state word added when the count does not say
-    // it. A section waiting on its question keeps its real share.
+    // The real count follows the heading on one line, outside the editor.
     const sections = page.locator('.structured-section-heading');
-    await expect(sections.locator('.structured-section-count')).toHaveText([
-      '2/3',
-      '0/1 · Needs you',
-    ]);
-    const share = (at: number) =>
-      sections
-        .nth(at)
-        .locator('.tmt-ui-progress-bar > span')
-        .evaluate((node) => node.style.width);
-    expect(await share(0)).toBe('66.7%');
-    expect(await share(1)).toBe('0%');
-    await expect(sections.locator('.tmt-ui-segments')).toHaveCount(0);
-    await expect(sections.last().locator('.structured-section-count')).not.toHaveAttribute(
-      'data-tone',
-    );
-    // The line sits under the heading, never beside it, so a heading that wraps keeps its width.
-    const under = await sections.first().evaluate((node) => {
+    const counts = sections.locator('.structured-section-count');
+    await expect(counts).toHaveText(['2/3', '0/1 · Needs you']);
+    await expect(counts.first()).toHaveCSS('font-size', '12px');
+    await expect(counts.last()).not.toHaveAttribute('data-tone');
+    await expect(sections.locator('.tmt-ui-progress-bar, .tmt-ui-segments')).toHaveCount(0);
+    const beside = await sections.first().evaluate((node) => {
       const heading = node.querySelector('h2, h3')!.getBoundingClientRect();
-      const line = node.querySelector('.structured-section-progress')!.getBoundingClientRect();
-      return line.top >= heading.bottom - 1 && Math.abs(line.left - heading.left) <= 1;
+      const count = node.querySelector('.structured-section-count')!.getBoundingClientRect();
+      return (
+        count.left > heading.right && count.top >= heading.top && count.bottom <= heading.bottom
+      );
     });
-    expect(under).toBe(true);
+    expect(beside).toBe(true);
     const title = page.locator('.page-mobile-title:visible h1');
     expect((await title.boundingBox())!.width).toBeGreaterThan(40);
     const details = await openDetails(page);
@@ -191,10 +180,9 @@ test('parts that do not apply are absent', async ({ page }) => {
   await expect(details.locator('.page-hierarchy-parent')).toHaveCount(1);
 });
 
-// The status dot is the last thing to leave the bar (#6675): it is the only way into the details,
-// so a shared page with a long title keeps it at phone widths, and the Shared mark leaves first.
+// A long title leaves the metadata state and its details available on phones.
 for (const width of [390, 320])
-  test(`a shared page with a long title keeps its status dot at ${width}`, async ({ page }) => {
+  test(`a shared page with a long title keeps its metadata state at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/');
     await page.evaluate(async () => {
@@ -202,15 +190,14 @@ for (const width of [390, 320])
       (await import(path)).mountWorkPage(true, 'work-fields', false, undefined, 'long');
     });
     const bar = page.locator('.tmt-ui-topbar:visible');
-    const status = bar.locator('.page-bar-status');
+    const status = page.locator('.page-mobile-title:visible .page-meta-state');
     await expect(status).toBeVisible();
-    await expect(bar.locator('.page-attention[data-attention="shared"]')).toBeHidden();
-    // The title gives way: it ends in an ellipsis, and the dot stays inside the bar.
+    // The sticky title ellipsizes and the metadata state stays inside the viewport.
     const title = bar.locator('.tmt-ui-topbar-title-current');
     expect(await title.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
-    const dot = (await status.boundingBox())!;
-    expect(dot.width).toBeGreaterThan(0);
-    expect(dot.x + dot.width).toBeLessThanOrEqual(width);
+    const state = (await status.boundingBox())!;
+    expect(state.width).toBeGreaterThan(0);
+    expect(state.x + state.width).toBeLessThanOrEqual(width);
     expect(await bar.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     const sheet = await openDetails(page);
     await expect(sheet.locator('.page-status-projects')).toContainText('Colab');
@@ -447,23 +434,13 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
   await expect(markOpener).toBeFocused();
   await expect(markOpener).toHaveAccessibleName('Change page icon');
 
-  // D3: the status chip carries the page's to-dos (two of four checked) and the bar's bottom edge
-  // their share; at rest the bar leaves the title to the heading.
+  // The in-page metadata carries state and completion; D3 still joins the title on scroll.
   const bar = page.locator('.tmt-ui-topbar:visible');
-  const status = bar.locator('.page-bar-status');
-  await expect(status.locator('.page-bar-status-count')).toHaveText('2/4');
-  await expect(status.locator('.tmt-ui-progress-bar')).toHaveCount(1);
+  const status = page.locator('.page-mobile-title:visible .page-meta-state');
+  await expect(page.locator('.page-mobile-title:visible .page-meta-count')).toHaveText('2/4');
   await expect(status).toHaveAccessibleName('Blocked, show status details');
   await expect(status).toHaveAccessibleDescription('2 of 4 to-dos done');
-  const edge = page.locator('.page-bar-edge');
-  await expect(edge).toHaveCount(1);
-  expect(await edge.evaluate((node) => node.style.getPropertyValue('--page-bar-edge'))).toBe('50%');
-  const barBox = (await page
-    .locator('.tmt-ui-shell-bar')
-    .filter({ has: page.locator('.page-bar-edge') })
-    .boundingBox())!;
-  const edgeBox = (await edge.boundingBox())!;
-  expect([edgeBox.x, edgeBox.width, edgeBox.height]).toEqual([barBox.x, barBox.width, 2]);
+  await expect(bar.locator('.page-bar-status, .page-bar-edge, .page-bar-labels')).toHaveCount(0);
   const current = bar.locator('.tmt-ui-topbar-title-current');
   // The path leads at rest and when scrolled: Work, then the project with its mark in its tone.
   const path = bar.locator('.colab-path-project');
@@ -472,13 +449,6 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
   await expect(path).toHaveText('CColab');
   await expect(mark).toHaveAttribute('data-project-tone', /.+/);
   await expect(mark).toHaveAttribute('aria-hidden', 'true');
-  // Tags read as tags.
-  expect(
-    await bar
-      .locator('.page-bar-label > span')
-      .first()
-      .evaluate((node) => getComputedStyle(node, '::before').content),
-  ).toMatch(/^"#"/);
   await expect(current).toBeHidden();
   await page.evaluate(() => window.scrollTo(0, 600));
   await expect(current).toBeVisible();
@@ -561,24 +531,22 @@ test('a reader has no page icon picker entry point', async ({ page }) => {
   await expect(page.getByRole('button', { name: /^(Add|Change) page icon$/ })).toHaveCount(0);
 });
 
-test('a phone keeps the status and the labels on a second bar row', async ({ page }) => {
+test('a phone keeps the status under the title and projects in More', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await mount(page, 'work-fields');
-  const subrow = page.locator('.page-bar-subrow');
-  await expect(subrow).toBeVisible();
-  await expect(subrow.locator('.page-bar-status-label')).toBeVisible();
-  await expect(subrow.locator('.page-bar-status-count')).toHaveText('2/4');
-  await expect(subrow.locator('.page-bar-labels')).toBeVisible();
-  // The row hangs under the bar, and the page's title starts below it.
-  const shellBar = (await page.locator('.tmt-ui-shell-bar').filter({ has: subrow }).boundingBox())!;
-  const rowBox = (await subrow.boundingBox())!;
-  expect(Math.abs(rowBox.y - (shellBar.y + shellBar.height))).toBeLessThanOrEqual(1);
-  const title = (await page
-    .locator('.page-mobile-title')
-    .filter({ hasText: 'Release plan' })
-    .boundingBox())!;
-  expect(title.y).toBeGreaterThanOrEqual(rowBox.y + rowBox.height - 1);
-  // The edge meter runs under the second row.
-  const edge = (await page.locator('.page-bar-edge').boundingBox())!;
-  expect(Math.abs(edge.y - (rowBox.y + rowBox.height - 1))).toBeLessThanOrEqual(1.5);
+  const bar = await mount(page, 'work-fields');
+  const meta = page.locator('.page-mobile-title:visible .page-meta-line');
+  await expect(meta.locator('.page-meta-state')).toHaveText('Blocked');
+  await expect(meta.locator('.page-meta-count')).toHaveText('2/4');
+  await expect(meta.locator('.page-meta-label')).toHaveText('#Colab');
+  await expect(page.locator('.page-bar-subrow, .page-bar-edge, .page-bar-labels')).toHaveCount(0);
+  await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const shellBar = page.locator('.tmt-ui-shell-bar').filter({ has: bar });
+  await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe('none');
+  await bar.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Projects…' }).click();
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Colab' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
 });

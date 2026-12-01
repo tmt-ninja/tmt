@@ -2924,27 +2924,12 @@ p.question-history,
   user-select: none;
 }
 
-/* On a block page the reading action is a quiet sheet; its mark still carries attention. */
-.canvas-structured .reading-inline .needs-you-bar[data-tone='needs'] {
-  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-card);
-  background: var(--tmt-ui-surface-sheet);
-}
-.canvas-structured .reading-inline .needs-you-bar[data-tone='needs'] .needs-you-mark {
-  display: inline-block;
-  padding-inline: var(--tmt-ui-space-xs);
-  border-radius: var(--tmt-ui-radius-pill);
-  background: var(--tmt-ui-surface-waiting-soft);
-}
-.canvas-structured .structured-section-heading .tmt-block-heading {
+.canvas-structured .tmt-block-heading {
   font-size: var(--tmt-ui-type-h3-size);
   font-weight: var(--tmt-ui-type-h3-weight);
 }
-.canvas-structured .structured-section-heading[data-level='3'] .tmt-block-heading {
+.canvas-structured .tmt-block-heading[data-level='3'] {
   font-size: var(--tmt-ui-ref-size-5);
-}
-.canvas-structured .structured-section-count {
-  font-weight: 600;
 }
 .canvas-structured .tmt-block-todo .tmt-ui-checkbox {
   margin-block-start: max(0px, calc((1lh - 1em) / 2));
@@ -2953,15 +2938,18 @@ p.question-history,
   text-decoration-thickness: from-font;
 }
 
-/* Sections are progress (#6619): under a counted heading, one line of its continuous bar and its
-   count (#6997), in the blocked tone when the section is blocked. */
-.structured-section-progress {
+.structured-section-heading {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--tmt-ui-space-s);
-  margin-block-start: var(--tmt-ui-space-xs);
+}
+.structured-section-heading > .tmt-block-heading {
+  min-inline-size: 0;
+}
+.structured-section-count {
+  flex: none;
   color: var(--tmt-ui-color-secondary);
-  font-size: var(--tmt-ui-caption-size);
+  font-size: var(--tmt-ui-ref-size-2);
   font-variant-numeric: tabular-nums;
   user-select: none;
 }

@@ -137,6 +137,7 @@ export function ColabHeader({
   titleIcon,
   onTitleIcon,
   titleAway = false,
+  structuredPage = false,
 }: {
   title: string;
   /** Shown in the title's place in a phone's shared bar while a passing state lasts (Reconnecting…,
@@ -177,6 +178,8 @@ export function ColabHeader({
   /** The page's own heading is in view (#6997, Ben's D3): a wide bar leaves the title to it and
    * names the page only once the heading scrolls under the bar. */
   titleAway?: boolean;
+  /** Mounted block pages let content scroll beneath their transparent shared bar. */
+  structuredPage?: boolean;
 }) {
   const remoteAvailable = useRemoteHeaderAvailable();
   const deviceName = remote?.deviceName?.trim();
@@ -278,6 +281,7 @@ export function ColabHeader({
             role="group"
             aria-label={`${identity ?? text.product} · ${accessibleTitle ?? title}`}
             data-title-away={titleAway ? '' : undefined}
+            data-structured-page={structuredPage ? '' : undefined}
           >
             <TitleElement
               className={accessibleTitle ? 'colab-topbar-label' : undefined}

@@ -209,9 +209,10 @@ export interface PageMeta {
   author?: string;
   updatedAtMs?: number | null;
   nowMs: number;
+  status?: ReactNode;
 }
 
-function PageMetaLine({ author, updatedAtMs, nowMs }: PageMeta) {
+function PageMetaLine({ author, updatedAtMs, nowMs, status }: PageMeta) {
   const updated =
     updatedAtMs === undefined || updatedAtMs === null
       ? undefined
@@ -236,6 +237,12 @@ function PageMetaLine({ author, updatedAtMs, nowMs }: PageMeta) {
         </span>
       )}
       {updated && <span>{updated}</span>}
+      {(author || updated) && status && (
+        <span className="page-meta-separator" aria-hidden="true">
+          ·
+        </span>
+      )}
+      {status}
     </p>
   );
 }
