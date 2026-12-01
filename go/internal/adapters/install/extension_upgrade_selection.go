@@ -130,6 +130,7 @@ func UpgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 			return receipt.versionText != candidate.version || receipt.channel != string(selection.Channel) || !samePin, nil
 		})
 	installed.PreviousSkills = currentResult.PreviousSkills
+	installed.previousVersion = receipt.versionText
 	return PublishedExtensionUpgrade{LocalExtensionInstallation: installed}, err
 }
 

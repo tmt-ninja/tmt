@@ -248,6 +248,11 @@ func writeExtensionInstallInputs(t *testing.T, world, binary string, skillFiles 
 
 func writeExtensionArchiveInputs(t *testing.T, world, binary, executable string, skillFiles ...extensionArchiveTestEntry) (string, string) {
 	t.Helper()
+	return writeVersionedExtensionInputs(t, world, binary, "1.2.3-alpha.4", executable, skillFiles...)
+}
+
+func writeVersionedExtensionInputs(t *testing.T, world, binary, version, executable string, skillFiles ...extensionArchiveTestEntry) (string, string) {
+	t.Helper()
 	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
 	if !ok {
 		t.Fatal("unsupported removal fixture target")
@@ -272,7 +277,7 @@ func writeExtensionArchiveInputs(t *testing.T, world, binary, executable string,
 	body, err := json.Marshal(map[string]any{
 		"artifacts": map[string]any{name: map[string]any{"kind": "executable-zip", "name": name, "target_triples": []string{target},
 			"checksums": map[string]string{"sha256": fmt.Sprintf("%x", sha256.Sum256(payload))}, "assets": assets}},
-		"releases": []map[string]any{{"app_name": binary, "app_version": "1.2.3-alpha.4", "artifacts": []string{name}}},
+		"releases": []map[string]any{{"app_name": binary, "app_version": version, "artifacts": []string{name}}},
 	})
 	if err != nil {
 		t.Fatal(err)

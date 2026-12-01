@@ -1927,8 +1927,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   only the captured, verified release path with `status --json`, a 2-second
   deadline and 64 KiB streams, filtering both GitHub token variables from
   the Core callback environment. The guarded private fixture proves the
-  exact path and malformed/uncertain classification. CLI notice wiring and
-  restart remain open.
+  exact path and malformed/uncertain classification. The standalone Remote
+  restart adapter follows native `post_upgrade.rs::observe`: an actual version
+  change and prior Running allow one restart only after the activated UUID
+  path and receipt digest are reproved. Its deadline is 155 seconds, with the
+  same token filter and stream cap. Unknown permits one status probe of the
+  same executable. The guarded private restart fixture pins exact argv, native
+  outcomes, same-version refusal and superseded activation. CLI notice wiring
+  remains open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

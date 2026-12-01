@@ -28,6 +28,9 @@ type LocalExtensionInstallation struct {
 	Skills              []string
 	PreviousSkills      []string
 	Changed, Fresh      bool
+	previousVersion     string
+	activeExecutable    string
+	activeReceipt       [sha256.Size]byte
 }
 
 type LocalExtensionCLIRequired struct {
@@ -93,6 +96,7 @@ func InstallLocalExtension(ctx context.Context, product, prefix, archive, manife
 	if selected != nil {
 		result, err := updateLocalExtension(ctx, selected, product, binary, channel, candidate)
 		result.PreviousSkills = extensionSkillNames(maps.Keys(selected.receipt.fileDigests))
+		result.previousVersion = selected.receipt.versionText
 		return result, err
 	}
 	return publishFreshExtension(ctx, product, prefix, channel, nil, candidate)
@@ -308,13 +312,15 @@ func publishLocalExtensionCandidate(ctx context.Context, root *os.Root, control 
 	write := func(stage *os.Root, id string) error {
 		return writeLocalExtensionStage(ctx, stage, prefix, binary, id, channel, pin, candidate)
 	}
+	var fingerprint [sha256.Size]byte
 	verify := func(stage *os.Root) error {
 		directory, err := stage.Open(".")
 		if err != nil {
 			return err
 		}
 		defer directory.Close()
-		_, err = readExtensionReceipt(directory, prefix, filepath.Base(stage.Name()), product, binary)
+		receipt, err := readExtensionReceipt(directory, prefix, filepath.Base(stage.Name()), product, binary)
+		fingerprint = receipt.fingerprint
 		return err
 	}
 	relative, err := publishNativeStage(ctx, root, control, write, verify, confirm, finalize, nil)
@@ -324,6 +330,7 @@ func publishLocalExtensionCandidate(ctx context.Context, root *os.Root, control 
 	return LocalExtensionInstallation{
 		Executable: filepath.Join(prefix, "bin", binary), Version: candidate.version,
 		Skills: localExtensionSkills(candidate), Changed: true,
+		activeExecutable: filepath.Join(prefix, "lib", binary, relative, binary), activeReceipt: fingerprint,
 	}, err
 }
 
