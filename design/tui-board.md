@@ -7,7 +7,7 @@ marks. Keep state and keyboard actions understandable without color.
 
 The [full-screen interaction rules](cli-style.md#full-screen-interaction),
 [Ops board reference](../.agents/skills/tmt-ops-dev/references/board.md) and
-[shipped controls](../extensions/tmt-ops/skills/tmt-ops/SKILL.md#board-appearance)
+[shipped controls](../extensions/tmt-ops/skills/tmt-ops/references/appearance.md#board-appearance)
 own behavior. This spec describes their presentation; it adds no renderer,
 configuration key, action, permission or persistence contract. Effective bindings
 supply shortcut hints; user bindings and host-specific actions take precedence
@@ -71,7 +71,7 @@ readable state words. Conversation selection follows its own source owner. Secti
 and composer/read reservations are not selected content. Repeated UUIDs retain
 occurrence identity; only the selected occurrence expands or composes.
 
-Focus is drawn on the pane, not the row. A framed pane (the Digest tab's Digest and Details, the
+Focus is drawn on the pane, not the row. A framed pane (the Activity tab's panes, the
 narrow conversation, the squad and Common pool pane) has all four sides heavy in the bright
 neutral with a bold `▸` title when it has focus, and light dim lines with a secondary title
 otherwise; content keeps full contrast. Where the layout has no boxes (the two Agents columns),
@@ -323,7 +323,7 @@ new default board section or assigned shortcut. Its list distinguishes completio
 assignment and archive filters; selection does not assign or complete an item.
 Use its existing details, preview/Confirm, initially focused Cancel for Delete,
 retained drafts and explicit conflict review. Completion changes neither agent
-state nor request attention. The [shipped Checklist controls](../extensions/tmt-ops/skills/tmt-ops/SKILL.md#use-the-board-checklist)
+state nor request attention. The [shipped Checklist controls](../extensions/tmt-ops/skills/tmt-ops/references/checklists.md#use-the-board-checklist)
 own exact actions and authority.
 
 Cron remains separate from member focus. Use the selected room UUID for the job list and owner prefill; keep

@@ -1,7 +1,7 @@
 # Ops workspace surface
 
 [board.md](board.md) owns frame routing, the WP1 composer and shared scroll integration.
-The shipped Squad skill owns [workspace controls](../../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md#home-dashboard).
+The shipped Squad skill owns [workspace controls](../../../../extensions/tmt-ops/skills/tmt-ops/references/activity.md#home-dashboard).
 Acquisition fences and usage evidence belong to [refresh-and-meter.md](refresh-and-meter.md);
 validated send effects belong to [config-and-effects.md](config-and-effects.md).
 
@@ -249,7 +249,7 @@ a cached TOK used/saved chart with window totals and one-line allowance, a TOK-r
 fixed-column table, Exchanges and one selected-agent panel. `App::digest_window` selects
 1d/7d/30d independently of Agents, with local TOK/$ totals presentation and whole-source
 bucket coalescing. The chart never fabricates dollar or hourly savings buckets.
-`usage_report::Request::window_series` adds the selected daily series only for Digest;
+`usage_report::Request::window_series` adds the selected daily series only for Activity;
 1d reuses the existing hourly read. The same bounded acquisition owner and deadline apply.
 Model totals/remainder and bucket coverage are validated before publication; paint only
 joins matching held clocks. The chart cache keys the held report, supplier generation,
@@ -272,10 +272,10 @@ Delivery/Saved/Models/Timers panel; Enter opens the selected member in Agents Ta
 actor. `o` requests authorization on the action lane; ↑↓ selects fields, ←→ changes values,
 Enter uses the public Digest writer (or existing interval/cap menu), and Esc discards.
 Only an entirely painted focused field grants submission. Late authorization after close
-cannot reopen it. The all row is read-only; workspace policy uses existing settings.
+cannot reopen it. The all row is read-only; the global policy changes only through `tmt digest global`.
 No new worker, paint I/O or local policy writer is introduced.
 
-Agents and Digest use the selected squad's appearance and contextual detail. Auto/Side/Stack is an Ops preference,
+Agents and Activity use the selected squad's appearance and contextual detail. Auto/Side/Stack is an Ops preference,
 not a second editor or a revival of factory board views. An explicit message
 focuses the selected agent's conversation: a compact Agents tab shows the conversation
 pane alone, while a wide one retains both columns. A retained Reader moves to the

@@ -81,6 +81,57 @@ use tmt_cli_style::{
 };
 
 const SKILL: &str = include_str!("../../../skills/tmt-ops/SKILL.md");
+/// The skill's on-demand references, printed by name; the entry point indexes each one.
+const SKILL_REFERENCES: &[(&str, &str)] = &[
+    (
+        "views",
+        include_str!("../../../skills/tmt-ops/references/views.md"),
+    ),
+    (
+        "layout",
+        include_str!("../../../skills/tmt-ops/references/layout.md"),
+    ),
+    (
+        "appearance",
+        include_str!("../../../skills/tmt-ops/references/appearance.md"),
+    ),
+    (
+        "snapshots",
+        include_str!("../../../skills/tmt-ops/references/snapshots.md"),
+    ),
+    (
+        "activity",
+        include_str!("../../../skills/tmt-ops/references/activity.md"),
+    ),
+    (
+        "cron",
+        include_str!("../../../skills/tmt-ops/references/cron.md"),
+    ),
+    (
+        "checklists",
+        include_str!("../../../skills/tmt-ops/references/checklists.md"),
+    ),
+    (
+        "conversations",
+        include_str!("../../../skills/tmt-ops/references/conversations.md"),
+    ),
+    (
+        "keys",
+        include_str!("../../../skills/tmt-ops/references/keys.md"),
+    ),
+    (
+        "idle-alerts",
+        include_str!("../../../skills/tmt-ops/references/idle-alerts.md"),
+    ),
+    (
+        "configuration",
+        include_str!("../../../skills/tmt-ops/references/configuration.md"),
+    ),
+    (
+        "markup",
+        include_str!("../../../skills/tmt-ops/references/markup.md"),
+    ),
+];
 
 fn squad_option() -> Arg {
     Arg::new("squad")
@@ -291,7 +342,16 @@ fn grammar() -> Command {
         .subcommand(
             build(specs::SKILL)
                 .subcommand_required(true)
-                .subcommand(build(specs::SKILL_SHOW)),
+                .subcommand(
+                    build(specs::SKILL_SHOW).arg(
+                        Arg::new("reference")
+                            .value_name("name")
+                            .value_parser(clap::builder::PossibleValuesParser::new(
+                                SKILL_REFERENCES.iter().map(|(name, _)| *name),
+                            ))
+                            .help("Print one reference instead of the entry point"),
+                    ),
+                ),
         )
         .subcommand(
             Command::new("__complete").hide(true).arg(
@@ -1245,7 +1305,19 @@ fn main() -> ExitCode {
     // Decided once: whether a person can see the board or answer a question.
     let interaction = Interaction::detect(json);
     if command == "skill" {
-        return print_embedded(SKILL);
+        let reference = sub
+            .subcommand_matches("show")
+            .and_then(|show| show.get_one::<String>("reference"));
+        return print_embedded(match reference {
+            None => SKILL,
+            Some(name) => {
+                SKILL_REFERENCES
+                    .iter()
+                    .find(|(key, _)| key == name)
+                    .expect("reference admitted by the command grammar")
+                    .1
+            }
+        });
     }
     if command == "ui" && sub.get_flag("reload-all") {
         return reload_all(&output);
@@ -1560,6 +1632,54 @@ mod cli_style_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The entry point indexes exactly the shipped references, each one by the
+    /// `skill show` name that prints it, and stays small enough to load every turn.
+    #[test]
+    fn skill_show_prints_every_indexed_reference_and_the_entry_stays_small() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../skills/tmt-ops/references");
+        let mut files: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                name.strip_suffix(".md")
+                    .expect("a Markdown reference")
+                    .to_owned()
+            })
+            .collect();
+        files.sort();
+        let mut indexed: Vec<String> = SKILL
+            .split("`tmt ops skill show ")
+            .skip(1)
+            .filter_map(|rest| rest.split_once('`').map(|(name, _)| name.to_owned()))
+            .filter(|name| name != "<name>")
+            .collect();
+        indexed.sort();
+        let mut table: Vec<String> = SKILL_REFERENCES
+            .iter()
+            .map(|(name, _)| (*name).to_owned())
+            .collect();
+        table.sort();
+        assert_eq!(indexed, files);
+        assert_eq!(table, files);
+        for (name, text) in SKILL_REFERENCES {
+            let when = text.lines().nth(2).unwrap();
+            assert!(when.starts_with("Read when "), "{name}: {when}");
+            assert!(SKILL.contains(&format!("(`tmt ops skill show {name}`): {when}")));
+            assert!(
+                grammar()
+                    .try_get_matches_from(["tmt-ops", "skill", "show", name])
+                    .is_ok()
+            );
+        }
+        assert!(
+            grammar()
+                .try_get_matches_from(["tmt-ops", "skill", "show", "missing"])
+                .is_err()
+        );
+        assert!(SKILL.len() <= 18_000, "{} bytes", SKILL.len());
+    }
 
     #[test]
     fn every_command_leaf_has_an_output_boundary() {

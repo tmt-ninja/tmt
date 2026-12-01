@@ -393,6 +393,7 @@ pub const SKILL_SHOW: &CommandSpec = spec!(
     "Print the skill",
     [
         "Print the skill; redirect it into an agent's skill directory" => "tmt ops skill show",
+        "Print one of its references" => "tmt ops skill show views",
     ]
 );
 
