@@ -243,6 +243,11 @@ func assertOnlyExtensionActivationRemoved(t *testing.T, prefix, binary string, b
 
 func writeExtensionInstallInputs(t *testing.T, world, binary string, skillFiles ...extensionArchiveTestEntry) (string, string) {
 	t.Helper()
+	return writeExtensionArchiveInputs(t, world, binary, "#!/bin/sh\nexit 42\n", skillFiles...)
+}
+
+func writeExtensionArchiveInputs(t *testing.T, world, binary, executable string, skillFiles ...extensionArchiveTestEntry) (string, string) {
+	t.Helper()
 	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
 	if !ok {
 		t.Fatal("unsupported removal fixture target")
@@ -253,7 +258,7 @@ func writeExtensionInstallInputs(t *testing.T, world, binary string, skillFiles 
 	for _, leaf := range extensionRequiredFiles(binary) {
 		entry := extensionArchiveTestEntry{name: leaf, body: "private fixture bytes", mode: 0644}
 		if leaf == binary {
-			entry.body, entry.mode = "#!/bin/sh\nexit 42\n", 0755
+			entry.body, entry.mode = executable, 0755
 		}
 		entries = append(entries, entry)
 		assets = append(assets, map[string]string{"path": leaf})

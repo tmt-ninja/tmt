@@ -1922,8 +1922,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   previous names still owned and absent from the verified new tree.
   `TestExtensionUpgradeRefreshesOnlyOwnedSkills` pins unchanged refresh,
   native explicit replacement, unrelated/edited/transferred retention and
-  partial warnings with activated bytes preserved. Post-upgrade notices
-  remain open.
+  partial warnings with activated bytes preserved. The read-only Remote
+  predecessor observer follows native `post_upgrade.rs::capture`. It invokes
+  only the captured, verified release path with `status --json`, a 2-second
+  deadline and 64 KiB streams, filtering both GitHub token variables from
+  the Core callback environment. The guarded private fixture proves the
+  exact path and malformed/uncertain classification. CLI notice wiring and
+  restart remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`
