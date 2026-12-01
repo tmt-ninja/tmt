@@ -1939,8 +1939,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   history. `TestPrivateAgyStartupSelectionsMatchNative` compares the native
   admissions and refusals, and `TestAgyPlainStartupFencesSelectionAndRollsBack`
   pins the binding and retained-selection CAS and rollback.
-  Remaining: first PreInvocation, managed same-incarnation paths and
-  same-process plain exec.
+  The unowned first PreInvocation fallback admits the exact same child
+  with matching remembered Agy coordinates. It follows native
+  `observe_bound_main_event_with` and `AgyObservation::propose`: a current
+  Running key is ordinary activity, and Unknown allows a key change only
+  after Ended or Resumed. The separate prompt write follows an exact
+  successor reread. `TestPrivateAgySameChildFirstPromptMatchesNative`
+  compares ordinary prompts, recovery, refused starts and prompt rollback,
+  including the capture and continuation before the prompt transaction.
+  Remaining: managed Running SessionStart replay, managed Unknown awaiting
+  continuation and same-process plain exec.
 - [ ] `CLI-29b`. Agy built-in PTY and remaining host callbacks.
   Match the native caller and owner proofs for startup, prompts, tools and
   Stop. Keep Digest handoff admission in CLI-49f.

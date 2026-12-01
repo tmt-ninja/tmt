@@ -285,11 +285,15 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 		if old.RuntimeState == "ended" {
 			return false, evidence, ports.AgyStartAdmissionRefused
 		}
-		if firstPrompt || old.LaunchOwner != nil || old.ProviderSessionID == nil ||
-			remembered == nil || remembered.Mode != "default" || remembered.ProviderSession != *old.ProviderSessionID {
+		if old.LaunchOwner != nil || old.ProviderSessionID == nil || remembered == nil || remembered.Mode != "default" {
 			return
 		}
-		turnover := old.RuntimeState == "unknown" && old.LastTransition != nil && *old.LastTransition == "ended"
+		if !firstPrompt && remembered.ProviderSession != *old.ProviderSessionID {
+			return
+		}
+		unknown := old.RuntimeState == "unknown"
+		turnover := unknown && old.LastTransition != nil && (*old.LastTransition == "ended" ||
+			firstPrompt && *old.LastTransition == "resumed")
 		if *old.ProviderSessionID != session && !turnover {
 			return false, evidence, ports.AgyStartAdmissionRefused
 		}

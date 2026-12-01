@@ -85,7 +85,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	target := event.Target
 	expected := &target.Binding
 	old := expected.Session
-	sameStart := event.Owner == nil && !event.InitialAdoption && !event.FirstPreInvocation &&
+	sameStart := event.Owner == nil && !event.InitialAdoption &&
 		old.LaunchOwner == nil && old.PlainProgram == nil && old.Runtime != nil && *old.Runtime == event.Runtime &&
 		old.ProviderSessionID != nil
 	paneProcess := event.Runtime.PID == expected.PanePID
@@ -147,9 +147,20 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 			sessionChanged = *old.ProviderSessionID != event.Session
 			// Native AgyObservation::propose can replace the key of the
 			// same process only at an observed conversation boundary.
-			turnover := old.RuntimeState == "unknown" && old.LastTransition != nil && *old.LastTransition == "ended"
+			unknown := old.RuntimeState == "unknown"
+			turnover := unknown && old.LastTransition != nil && (*old.LastTransition == "ended" ||
+				event.FirstPreInvocation && *old.LastTransition == "resumed")
+			requiredSession := *old.ProviderSessionID
+			if event.FirstPreInvocation {
+				// Running with the exact key is ordinary activity. The
+				// lifecycle fallback is only for the remembered prompt.
+				if !unknown {
+					return false, nil
+				}
+				requiredSession = event.Session
+			}
 			if old.RuntimeState == "ended" || sessionChanged && !turnover ||
-				remembered.ProviderSession != *old.ProviderSessionID {
+				remembered.ProviderSession != requiredSession {
 				return false, nil
 			}
 		} else if remembered.ProviderSession != event.Session && (!replacement || event.FirstPreInvocation) {
@@ -193,7 +204,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 			return false, err
 		}
 	}
-	if replacement || sessionChanged || event.InitialAdoption || event.FirstPreInvocation {
+	if replacement || sessionChanged || event.InitialAdoption || event.FirstPreInvocation && !sameStart {
 		if err := r.closeBindingCapture(expected.ID, event.ObservedAtMs); err != nil {
 			return false, err
 		}

@@ -529,6 +529,27 @@ func TestPrivateAgyStartupSelectionsMatchNative(t *testing.T) {
 	})
 }
 
+func TestPrivateAgySameChildFirstPromptMatchesNative(t *testing.T) {
+	var fixtures []agyAdoptionFixture
+	for _, tc := range []agyFirstPromptFixture{
+		{name: "ordinary", state: "running", transition: "started", ordinary: true},
+		{name: "same key", state: "unknown", transition: "ended"},
+		{name: "ended boundary turnover", state: "unknown", transition: "ended", different: true},
+		{name: "resumed boundary turnover", state: "unknown", transition: "resumed", different: true},
+		{name: "wrong boundary", state: "unknown", transition: "cleared", different: true, refusal: "admission_refused"},
+		{name: "ended runtime", state: "ended", transition: "ended", refusal: "admission_refused"},
+		{name: "wrong remembered key", state: "unknown", transition: "ended", foreignSession: true},
+		{name: "wrong remembered driver", state: "unknown", transition: "ended", foreignDriver: true},
+		{name: "later invocation", state: "unknown", transition: "ended", later: true},
+		{name: "same key failed prompt", state: "unknown", transition: "ended", failPrompt: true},
+		{name: "failed prompt after turnover", state: "unknown", transition: "ended", different: true, failPrompt: true},
+	} {
+		// Keep each case distinct while sharing the private binaries.
+		fixtures = append(fixtures, agyAdoptionFixture{name: tc.name, firstPrompt: &tc})
+	}
+	checkPrivateAgyAdoptionFixtures(t, fixtures)
+}
+
 func checkPrivateAgyAdoptionFixtures(t *testing.T, fixtures []agyAdoptionFixture) {
 	t.Helper()
 	world := t.TempDir()
@@ -567,6 +588,7 @@ type agyAdoptionFixture struct {
 	preferred                                                      *string
 	channel                                                        *bool
 	stop, refusal                                                  string
+	firstPrompt                                                    *agyFirstPromptFixture
 	replacement                                                    *agyReplacementFixture
 	skipStop, installStop, seedTurn, missingMarker, stalePaneStart bool
 }
@@ -661,15 +683,15 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 	if err != nil || probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 || probe.Panes[0].Incarnation == nil {
 		t.Fatalf("private adoption pane = %+v: %v", probe, err)
 	}
-	process := probe.Panes[0]
-	if (fmt.Sprint(process.PID) == ready) != f.execPane {
-		t.Fatalf("fixture pane PID %d, provider %s, exec=%t", process.PID, ready, f.execPane)
+	paneProcess := probe.Panes[0]
+	if (fmt.Sprint(paneProcess.PID) == ready) != f.execPane {
+		t.Fatalf("fixture pane PID %d, provider %s, exec=%t", paneProcess.PID, ready, f.execPane)
 	}
 
 	const member core.IdentityID = "44444444-4444-4444-8444-444444444444"
 	identity := core.Identity{ID: member, Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
 	binding := core.Binding{ID: "77777777-7777-4777-8777-777777777777", IdentityID: member,
-		Server: probe.Server, PaneID: pane.PaneID, PanePID: process.PID, PaneIncarnation: process.Incarnation}
+		Server: probe.Server, PaneID: pane.PaneID, PanePID: paneProcess.PID, PaneIncarnation: paneProcess.Incarnation}
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)
@@ -719,6 +741,17 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		// Native can record a refusal diagnostic. Each adoption fixture starts
 		// from the default binding that adopt_initial_session requires.
 		write("UPDATE bindings SET runtime_start_refusal=NULL WHERE id=?", binding.ID)
+	}
+	if f.firstPrompt != nil {
+		var pid int
+		if _, err := fmt.Sscan(ready, &pid); err != nil {
+			t.Fatal(err)
+		}
+		observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
+		if err != nil || observed.State != runtime.Alive || !observed.Incarnation.Valid() {
+			t.Fatalf("private Agy child = %+v, %v", observed, err)
+		}
+		return f.firstPrompt.run(t, ctx, binding, db, observed.Incarnation, callback, read, write)
 	}
 	if f.replacement != nil {
 		return f.replacement.run(t, ctx, server, host.ProbeBinding, binding, db, ready, callback, read, write)
@@ -1246,6 +1279,94 @@ func (f agyReplacementFixture) checkSelectionStart(t *testing.T, ctx context.Con
 		t.Fatalf("Agy selection rows = %s, want %s", after, want)
 	}
 	return out + "\n" + after
+}
+
+type agyFirstPromptFixture struct {
+	name, state, transition, refusal                   string
+	different, ordinary, foreignSession, foreignDriver bool
+	later, failPrompt                                  bool
+}
+
+func (f agyFirstPromptFixture) run(t *testing.T, ctx context.Context, binding core.Binding, db *sql.DB,
+	child runtime.Incarnation, callback, read func(string) string, write func(string, ...any),
+) string {
+	t.Helper()
+	const session = "agy-fixture-session"
+	old, remembered, driver, mode := session, session, "agy", "default"
+	if f.different {
+		old = "old-session"
+	}
+	if f.foreignSession {
+		remembered = "other-session"
+	}
+	if f.foreignDriver {
+		driver, mode = "codex", "embedded"
+	}
+	write(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,runtime_start_identity=?,
+		observed_provider_session_id=? WHERE id=?`, f.state, f.transition, child.PID, child.Start, old, binding.ID)
+	write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel,
+		remembered_harness,runtime_mode,provider_session_id,stale_at_ms,resume_pending_at_ms)
+		VALUES (?,?,1,?,?,?,1,2)`, binding.IdentityID, driver, driver, mode, remembered)
+	write(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+		VALUES ('before-prompt',?,?,'agy',?,?,?,?)`, binding.IdentityID, binding.ID, old, child.PID, child.Start, hookNowMs())
+	now := hookNowMs()
+	write(`INSERT INTO focus_checklists(id,identity_id,attempt_token,through_sequence,state,created_at_ms,
+		projection,opportunity,sealed_count,settled_at_ms)
+		VALUES ('before-prompt',?,'before-prompt',1,'delivered',?,'full','turn_boundary',1,?)`, binding.IdentityID, now, now)
+	if f.failPrompt {
+		write(`CREATE TRIGGER fail_same_child_prompt BEFORE INSERT ON capture_batches
+			BEGIN SELECT RAISE(ABORT,'fixture: prompt failed'); END`)
+	}
+	stage := "adopt-first"
+	if f.later {
+		stage = "adopt-later"
+	}
+	since := hookNowMs()
+	out := callback(stage)
+	if f.refusal != "" {
+		assertAgyStartRefusal(t, ctx, db, read(stage+"-stderr"), f.refusal, since)
+	}
+	admitted := f.refusal == "" && !f.foreignSession && !f.foreignDriver && !f.later
+	var rows string
+	err := db.QueryRowContext(ctx, `SELECT json_array(b.runtime_state,b.last_transition,
+		COALESCE(b.runtime_pid=? AND b.runtime_start_identity=?,0),b.launch_owner_pid IS NULL,
+		b.observed_provider_session_id,p.remembered_harness,p.provider_session_id,p.stale_at_ms,p.resume_pending_at_ms,
+		json_extract(p.driver_state,'$.model'),json_extract(p.driver_state,'$.activity.state'),
+		(SELECT closed_ms IS NOT NULL FROM capture_batches WHERE id='before-prompt'),
+		(SELECT count(*) FROM capture_batches WHERE id<>'before-prompt' AND closed_ms IS NULL),
+		(SELECT confirmed_at_ms IS NOT NULL FROM focus_checklists WHERE id='before-prompt'))
+		FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, child.PID, child.Start).Scan(&rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, transition, model, activity, stale, pending := f.state, f.transition, "null", "null", "1", "2"
+	closed, newBatch, confirmed := 0, 0, 0
+	if f.refusal != "" && f.state != "running" {
+		closed, confirmed = 1, 1
+	}
+	if admitted {
+		if !f.ordinary {
+			state, transition, old, stale, pending = "running", "resumed", session, "null", "null"
+			model = `"gemini-2.5-pro-high"`
+		}
+		if f.different {
+			closed, confirmed = 1, 1
+		}
+		if !f.failPrompt {
+			closed, newBatch, activity, confirmed = 1, 1, `"working"`, 1
+		}
+	}
+	wantContext := admitted && !f.ordinary && !f.failPrompt
+	if wantContext && !strings.HasPrefix(out, `{"injectSteps":[{"systemMessage":{"systemMessage":`) ||
+		!wantContext && out != "{}" {
+		t.Fatalf("Agy first prompt output = %q, want lifecycle context=%t", out, wantContext)
+	}
+	want := fmt.Sprintf(`[%q,%q,1,1,%q,%q,%q,%s,%s,%s,%s,%d,%d,%d]`,
+		state, transition, old, driver, remembered, stale, pending, model, activity, closed, newBatch, confirmed)
+	if rows != want {
+		t.Fatalf("Agy first prompt rows = %s, want %s", rows, want)
+	}
+	return out + "\n" + rows
 }
 
 func assertAgyStartRefusal(t *testing.T, ctx context.Context, db *sql.DB, stderr, reason string, since uint64) string {
