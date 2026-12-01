@@ -483,15 +483,15 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .structured-page-stage [data-block-id] {
   scroll-margin-top: calc(var(--page-bar-size) + var(--colab-anchor-gap));
 }
-/* HTML owns the full frame width: the outline is the compact menu over the page or the strip at its
-   right edge, never a grid column. */
+/* HTML owns the full frame width: the outline is the compact menu or the strip at its right edge,
+   never a grid column, starting under the bar (#7023, #7026). */
 .html-outline {
   /* The shared button hover resolves this alias against the overlay, not the app root. */
   --c-accent: var(--tmt-ui-color-link);
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0 0 0 auto;
   z-index: 2;
-  width: 188px;
+  width: auto;
   pointer-events: none;
 }
 /* An HTML page's outline rests below the title band, which it would cover in the gutter, so its
@@ -551,18 +551,11 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
       opacity: 0;
     }
   }
-  .html-outline {
-    z-index: 52;
-  }
-  body:has(.tmt-side-panel:not([hidden])) .html-outline {
-    z-index: 2;
-  }
   .html-outline[data-compact] .page-outline {
-    top: calc((var(--page-bar-size) - 34px) / 2);
-    margin-block-start: calc(
-      -1 * ((var(--page-bar-size) + 34px) / 2 + var(--colab-work-band-size, 0px))
-    );
-    padding: 0;
+    align-items: flex-end;
+    width: auto;
+    max-width: none;
+    padding: var(--tmt-ui-space-l) 6px 0 0;
     background: transparent;
     pointer-events: none;
   }
@@ -575,9 +568,13 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   }
   .html-outline[data-compact] .page-outline-list {
     position: absolute;
-    top: calc(34px + (var(--page-bar-size) - 34px) / 2 + var(--tmt-ui-space-xs));
+    top: calc(var(--tmt-ui-space-l) + 34px + var(--tmt-ui-space-xs));
+    inset-inline-end: 6px;
     width: 188px;
-    max-height: calc(100dvh - var(--page-bar-size) - 2 * var(--tmt-ui-space-l));
+    max-height: calc(
+      100dvh - var(--colab-outline-bar-top, var(--page-bar-size)) - 34px - 2 *
+        var(--tmt-ui-space-l) - var(--tmt-ui-space-xs)
+    );
     box-sizing: border-box;
     overflow-y: auto;
     margin: 0;
@@ -2746,11 +2743,16 @@ p.question-history,
 .structured-layout:has(> .page-outline[data-strip]) {
   grid-template-columns: minmax(0, 1fr) 40px;
 }
-.structured-layout > .page-outline[data-strip] {
+.structured-layout:has(> .page-outline[data-inline-pinned]) {
+  grid-template-columns: minmax(0, 1fr) var(--colab-outline-pinned-width, 240px);
+}
+.structured-layout > .page-outline[data-strip],
+.structured-layout > .page-outline[data-inline-pinned] {
   grid-column: 2;
   grid-row: 1;
 }
-.structured-layout:has(> .page-outline[data-strip]) > .structured-page-stage {
+.structured-layout:has(> .page-outline[data-strip]) > .structured-page-stage,
+.structured-layout:has(> .page-outline[data-inline-pinned]) > .structured-page-stage {
   grid-column: 1;
   grid-row: 1;
   justify-self: center;
@@ -2807,10 +2809,23 @@ p.question-history,
       var(--colab-layout-end) + var(--colab-outline-strip-width) + var(--colab-outline-gap)
     );
   }
+  .tmt-ui-shell:has(.structured-layout > .page-outline[data-inline-pinned]) {
+    --colab-outline-pinned-width: 240px;
+    --colab-track-start: calc(80px + var(--colab-outline-gap));
+    --colab-track-end: calc(
+      var(--colab-layout-end) + var(--colab-outline-pinned-width) + var(--colab-outline-gap)
+    );
+  }
   .structured-layout:has(> .page-outline[data-strip]):has(
       > .structured-page-stage[data-shell-content-column]
     ) {
     grid-template-columns: minmax(0, 1fr) var(--colab-outline-strip-width, 40px);
+    margin-inline-start: var(--colab-track-start, var(--tmt-ui-header-padding-inline));
+  }
+  .structured-layout:has(> .page-outline[data-inline-pinned]):has(
+      > .structured-page-stage[data-shell-content-column]
+    ) {
+    grid-template-columns: minmax(0, 1fr) var(--colab-outline-pinned-width, 240px);
     margin-inline-start: var(--colab-track-start, var(--tmt-ui-header-padding-inline));
   }
   .tmt-ui-shell
@@ -2874,9 +2889,6 @@ p.question-history,
   width: var(--colab-outline-strip);
   padding-inline-end: 6px;
   background: var(--tmt-ui-surface-sheet);
-}
-.html-outline .page-outline-strip-total {
-  margin-inline-end: -6px;
 }
 /* Plain headings still need a visible tick on the page-themed sheet. */
 .html-outline .page-outline-bar[data-plain] {

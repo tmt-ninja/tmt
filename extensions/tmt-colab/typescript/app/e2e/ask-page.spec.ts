@@ -925,11 +925,11 @@ for (const [width, theme, headings] of [
     await expect(discussion.getByText('Comment on paragraph 1.', { exact: true })).toBeVisible();
   });
 
-for (const width of [1440, 1024, 390]) {
+for (const width of [1440, 1280, 1024, 390]) {
   test(`structured rows share a stable comment measure at ${width}px`, async ({ page }) => {
     const quote = 'Measure the release quote.';
     await page.setViewportSize({ width, height: 900 });
-    if (width === 1024)
+    if (width === 1280 || width === 1024)
       await page.addInitScript(() => localStorage.setItem('tmt:colab:outline-pin', 'pinned'));
     await page.goto('/');
     await run(page, 'mount', {
@@ -941,11 +941,16 @@ for (const width of [1440, 1024, 390]) {
     const paragraph = stage.locator(`[data-block-id="${id(102)}"]`);
     await expect(paragraph).toContainText(quote);
     await expect(page.locator('.tmt-side-rail')).toBeVisible();
-    if (width === 1024) {
+    if (width === 1280) {
       const outline = page.getByRole('navigation', { name: 'Page outline' });
+      await expect(outline).toHaveAttribute('data-inline-pinned', '');
       await expect(
         outline.getByRole('button', { name: 'Unpin outline', exact: true }),
       ).toBeVisible();
+    } else if (width === 1024) {
+      // Below the 1080px workspace threshold a pinned outline falls back to the strip (#7108).
+      const outline = page.getByRole('navigation', { name: 'Page outline' });
+      await expect(outline).toHaveAttribute('data-strip', '');
     }
     const rows = stage.locator('.tmt-block-doc-body > .tmt-block[data-kind]');
     const measureRows = () =>
@@ -1061,9 +1066,10 @@ for (const width of [900, 390])
       const control = (await toggle.boundingBox())!;
       // The outline starts level with the page title row, not with the first block (#6470).
       const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
-      // Sections are progress (#6619): each counted heading has its mark and count, and the title
-      // row counts done sections.
-      await expect(toggle).toContainText('Outline · 1/3 done');
+      // Sections are progress (#6619): each counted heading keeps its mark and count; total count
+      // and page meter are removed (#7108).
+      await expect(toggle.locator('.page-outline-progress')).toHaveCount(0);
+      await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
       // Each counted row has one continuous bar and its count (#6997), the word for a screen reader
       // when it says more; the waiting section keeps its real count beside its "? 1".
       await expect(outline.locator('.page-outline-section-count')).toHaveText([
@@ -1073,7 +1079,8 @@ for (const width of [900, 390])
       ]);
       await expect(outline.locator('.page-outline-list .tmt-ui-progress-bar')).toHaveCount(3);
       await expect(outline.locator('.page-outline-list .page-outline-questions')).toHaveCount(1);
-      await expect(outline.locator('.page-outline-meter')).toBeVisible();
+      await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
+      await expect(outline.locator('.page-outline-progress')).toHaveCount(0);
       expect(Math.abs(control.y - title.y)).toBeLessThanOrEqual(4);
       expect(control.x + control.width).toBeLessThanOrEqual(title.x);
       // The page counts its sections from its own blocks (#6687): a to-do checked and a heading
@@ -1083,16 +1090,16 @@ for (const width of [900, 390])
       await change(901, { checked: true });
       // Progress is mechanical (#6997): every to-do checked says 4/4 and names Done in words.
       await expect(outline.locator('.page-outline-section-count').first()).toHaveText('4/4, Done');
-      await expect(toggle).toContainText('Outline · 2/3 done');
       // A heading an older page marked done by hand counts nothing (#6997): progress is counted.
       await change(105, { progress: 'done' });
       await expect(outline.locator('.page-outline-section-count').last()).toHaveText(
         '0/1, Needs you',
       );
-      await expect(toggle).toContainText('Outline · 2/3 done');
       await change(901, { checked: false });
       await change(105, { progress: null });
-      await expect(toggle).toContainText('Outline · 1/3 done');
+      await expect(outline.locator('.page-outline-section-count').first()).toHaveText(
+        '3/4, In progress',
+      );
       // A long section title keeps two lines in the outline, then an ellipsis; the row names it whole.
       const long = 'Decisions on the hosted reader, the pairing door and every rollout step';
       await run(page, 'setStructuredProps', { block: 105, props: {}, text: long });
@@ -1358,9 +1365,10 @@ for (const width of [1440, 390])
     const toggle = outline.locator('.page-outline-toggle');
     if (width === 1440) {
       const bar = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
+      const frameBox = (await frame.boundingBox())!;
       const control = (await toggle.boundingBox())!;
-      expect(control.y).toBeGreaterThanOrEqual(bar.y);
-      expect(control.y + control.height).toBeLessThanOrEqual(bar.y + bar.height);
+      expect(control.y).toBeGreaterThanOrEqual(bar.y + bar.height - 0.5);
+      expect(control.x + control.width).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
     }
     if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
     if (width === 1440) {
@@ -1486,7 +1494,7 @@ for (const width of [1440, 390])
     await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
     const outline = page.getByRole('navigation', { name: 'Page outline' });
     await expect(outline).toBeVisible();
-    const strip = outline.getByRole('button', { name: 'Outline, 1/3 done', exact: true });
+    const strip = outline.getByRole('button', { name: 'Outline', exact: true });
     if (width === 390) {
       await expect(strip).toHaveCount(0);
       const phoneBar = outline.locator('.page-outline-toggle');
@@ -1513,11 +1521,15 @@ for (const width of [1440, 390])
     ).toBeVisible();
     await expect(strip).toHaveAttribute('aria-expanded', 'false');
     // Overview has three of four complete, Details is complete, and Decisions waits for a person:
-    // each bar fills to its share under the page's done sections, and the waiting one keeps its real
-    // progress with a "?" beside it (#6997).
-    await expect(strip.locator('.page-outline-strip-total')).toHaveText('1/3');
+    // each bar fills to its share, the waiting one keeps its real progress with a "?" beside it,
+    // and the top total count is removed (#7108).
+    await expect(strip.locator('.page-outline-strip-total')).toHaveCount(0);
     const bars = strip.locator('.page-outline-bar');
     await expect(bars).toHaveCount(3);
+    // The strip's first tick aligns with the page title row within 4px (#7108).
+    const titleRowTop = (await page.locator('.page-mobile-title .page-title-row').boundingBox())!.y;
+    const firstTickTop = (await bars.first().boundingBox())!.y;
+    expect(Math.abs(firstTickTop - titleRowTop)).toBeLessThanOrEqual(4);
     const share = (at: number) =>
       bars.nth(at).evaluate((node) => node.style.getPropertyValue('--page-outline-share'));
     await expect(bars.nth(0)).toHaveAttribute('data-current', '');
@@ -1564,7 +1576,12 @@ for (const width of [1440, 390])
     await expect(decisionsRow.locator('.page-outline-questions')).toContainText('? 1');
     await expect(decisionsRow.locator('.tmt-ui-progress-bar')).toHaveCount(1);
     await expect(float.locator('.tmt-ui-segments')).toHaveCount(0);
-    // One inset: the head, the meter and the rows' text start at one x, the current row's marker
+    // Popover top aligns with the page title row within 4px, with no total count or meter (#7108).
+    const floatTop = (await float.boundingBox())!.y;
+    expect(Math.abs(floatTop - titleRowTop)).toBeLessThanOrEqual(4);
+    await expect(float.locator('.page-outline-progress')).toHaveCount(0);
+    await expect(float.locator('.page-outline-meter')).toHaveCount(0);
+    // One inset: the head and the rows' text start at one x, the current row's marker
     // sits inside the panel, and the last row ends above a bottom pad.
     const inset = await float.evaluate((panel) => {
       const box = panel.getBoundingClientRect();
@@ -1574,14 +1591,12 @@ for (const width of [1440, 390])
       const rows = [...panel.querySelectorAll('.page-outline-list li')];
       return {
         head: x('.page-outline-float-title'),
-        meter: x('.page-outline-meter'),
         row: x('.page-outline-list .page-outline-title'),
         marker: current.getBoundingClientRect().left + parseFloat(marker.left) - box.left,
         bottom: box.bottom - rows.at(-1)!.getBoundingClientRect().bottom,
       };
     });
     expect(Math.abs(inset.head - inset.row)).toBeLessThanOrEqual(1);
-    expect(Math.abs(inset.meter - inset.row)).toBeLessThanOrEqual(1);
     expect(inset.marker).toBeGreaterThanOrEqual(8);
     expect(inset.bottom).toBeGreaterThanOrEqual(8);
     // Details, not the last heading: the page cannot scroll the last section up to the bar, so the
@@ -1636,13 +1651,13 @@ for (const width of [1440, 390])
     });
     expect(centred.x).toBeLessThanOrEqual(0.5);
     expect(centred.y).toBeLessThanOrEqual(0.5);
-    // Pinned reads as on at a glance (W3): the button fills, an inverted tile with a solid pin.
+    // Pinned reads as on at a glance (#7108): the DS toggle's pressed style (ink icon on soft fill).
     const paint = (button: typeof pinButton) =>
       button.evaluate((node) => {
         const probe = document.createElement('span');
-        probe.style.color = 'var(--tmt-ui-color-text)';
+        probe.style.backgroundColor = 'var(--tmt-ui-surface-selection)';
         node.append(probe);
-        const fill = getComputedStyle(probe).color;
+        const fill = getComputedStyle(probe).backgroundColor;
         probe.remove();
         const css = getComputedStyle(node);
         const glyph = getComputedStyle(node.querySelector('svg')!).fill;
@@ -1650,25 +1665,33 @@ for (const width of [1440, 390])
       });
     expect(await paint(pinButton)).toEqual({ filled: false, solid: false });
     await pinButton.click();
-    const unpin = float.getByRole('button', { name: 'Unpin outline', exact: true });
-    await expect(unpin).toHaveAttribute('aria-pressed', 'true');
+    // Pinning on a wide viewport with room turns the outline into a plain 240px inline column (#7108).
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
     await expect(outline).toHaveAttribute('data-pinned', '');
-    await page.mouse.move(700, 450);
-    await expect(float).toBeVisible();
+    await expect(outline.locator('.page-outline-float')).toHaveCount(0);
+    const unpin = outline.getByRole('button', { name: 'Unpin outline', exact: true });
+    await expect(unpin).toHaveAttribute('aria-pressed', 'true');
     expect(await paint(unpin)).toEqual({ filled: true, solid: true });
-    await float.getByRole('button', { name: /^Overview/ }).click();
+    await expect(outline).toHaveCSS('box-shadow', 'none');
+    await expect(outline).toHaveCSS('border-top-width', '0px');
+    await page.mouse.move(700, 450);
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+    await outline.getByRole('button', { name: /^Overview/ }).click();
     await expect(
       page.locator('.structured-page-stage').getByRole('heading', { name: 'Overview' }),
     ).toBeInViewport();
-    await expect(bars.nth(0)).toHaveAttribute('data-current', '');
-    await expect(float).toBeVisible();
-    await expect(strip).toHaveAttribute('aria-expanded', 'true');
-    // The pin is remembered for the next page.
+    await expect(outline.locator('.page-outline-list button').nth(0)).toHaveAttribute(
+      'aria-current',
+      'location',
+    );
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+    // The pin is remembered for the next page and renders inline again when room fits.
     await page.reload();
     await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
-    await expect(outline.locator('.page-outline-float')).toBeVisible();
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
     await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
     await expect(outline).not.toHaveAttribute('data-pinned');
+    await expect(outline).not.toHaveAttribute('data-inline-pinned');
     await page.mouse.move(700, 450);
     await expect(float).toBeHidden();
     // Leaving closes the list, and keyboard focus opens it again. Escape returns to the strip.
@@ -1684,20 +1707,207 @@ for (const width of [1440, 390])
     await page.keyboard.press('Escape');
     await expect(float).toBeHidden();
     await expect(strip).toBeFocused();
-    // Two-digit totals fit the 40px lane unclipped: 12 of 14 sections done.
+    // No total-count element appears on a long 14-section strip (#7108).
     await run(page, 'mount', { structuredOutline: true, outlineSections: 14, outlineTodos: true });
-    const total = page.locator('.page-outline-strip-total');
-    await expect(total).toHaveText('12/14');
-    const fits = await total.evaluate((node) => {
-      const lane = node.closest('.page-outline-strip')!.getBoundingClientRect();
-      const box = node.getBoundingClientRect();
-      return {
-        inside: box.left >= lane.left && box.right <= lane.right,
-        unclipped: node.scrollWidth <= node.clientWidth,
-      };
-    });
-    expect(fits).toEqual({ inside: true, unclipped: true });
+    await expect(page.locator('.page-outline-strip-total')).toHaveCount(0);
+    await expect(page.locator('.page-outline-bar')).toHaveCount(14);
   });
+
+for (const width of [1440, 1280] as const)
+  test(`pinned outline becomes an inline column at ${width} and falls back to strip when room shrinks (#7108)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 860 });
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await page.goto('/');
+    await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
+    const outline = page.getByRole('navigation', { name: 'Page outline' });
+    const strip = outline.locator('.page-outline-strip');
+    await expect(strip).toBeVisible();
+    if (process.env.COLAB_CAPTURE_DIR && width === 1440) {
+      await page.screenshot({
+        path: `${process.env.COLAB_CAPTURE_DIR}/7108-strip-top-1440-light.png`,
+      });
+    }
+    // Strip first tick and popover top align with the title row within 4px; no total-count element.
+    const titleRowTop = (await page.locator('.page-mobile-title .page-title-row').boundingBox())!.y;
+    const firstTickTop = (await strip.locator('.page-outline-bar').first().boundingBox())!.y;
+    expect(Math.abs(firstTickTop - titleRowTop)).toBeLessThanOrEqual(4);
+    await strip.hover();
+    const float = outline.locator('.page-outline-float');
+    await expect(float).toBeVisible();
+    expect(Math.abs((await float.boundingBox())!.y - titleRowTop)).toBeLessThanOrEqual(4);
+    if (process.env.COLAB_CAPTURE_DIR && width === 1440) {
+      await page.screenshot({
+        path: `${process.env.COLAB_CAPTURE_DIR}/7108-popover-1440-light.png`,
+      });
+    }
+    await expect(outline.locator('.page-outline-strip-total')).toHaveCount(0);
+    await expect(outline.locator('.page-outline-progress')).toHaveCount(0);
+    await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
+
+    // Pin -> plain 240px inline column beside content, no card border or shadow, zero overlap.
+    await float.getByRole('button', { name: 'Pin outline', exact: true }).click();
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+    await expect(outline.locator('.page-outline-float')).toHaveCount(0);
+    const columnBox = (await outline.boundingBox())!;
+    const stageBox = (await page.locator('.structured-page-stage').boundingBox())!;
+    expect(Math.round(columnBox.width)).toBe(240);
+    expect(stageBox.x + stageBox.width).toBeLessThanOrEqual(columnBox.x + 1);
+    await expect(outline).toHaveCSS('box-shadow', 'none');
+    await expect(outline).toHaveCSS('border-top-width', '0px');
+    if (process.env.COLAB_CAPTURE_DIR) {
+      await page.screenshot({
+        path: `${process.env.COLAB_CAPTURE_DIR}/7108-pinned-${width}-light.png`,
+      });
+      await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+      await page.evaluate(() => {
+        document.documentElement.dataset.theme = 'dark';
+      });
+      await page.screenshot({
+        path: `${process.env.COLAB_CAPTURE_DIR}/7108-pinned-${width}-dark.png`,
+      });
+      await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+      await page.evaluate(() => {
+        document.documentElement.dataset.theme = 'light';
+      });
+    }
+
+    // Opening Chat at 1440 or 1280 drops the pinned outline to the strip without losing the pin;
+    // closing Chat restores the inline column.
+    const chatButton = page.locator('.tmt-side-rail').getByRole('button', { name: /^Chat/ });
+    await chatButton.click();
+    await expect(outline).toHaveAttribute('data-strip', '');
+    await expect(outline).not.toHaveAttribute('data-inline-pinned');
+    expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBe('pinned');
+    await chatButton.click();
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+
+    // Narrowing to 1024 drops to strip; widening back restores inline.
+    await page.setViewportSize({ width: 1024, height: 860 });
+    await expect(outline).toHaveAttribute('data-strip', '');
+    await expect(outline).not.toHaveAttribute('data-inline-pinned');
+    await page.setViewportSize({ width, height: 860 });
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+
+    // Phone offers no pin and no inline column, preserving desktop pin preference.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(outline).not.toHaveAttribute('data-inline-pinned');
+    await expect(outline.getByRole('button', { name: /Pin outline|Unpin outline/ })).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBe('pinned');
+    await page.setViewportSize({ width, height: 860 });
+    await expect(outline).toHaveAttribute('data-inline-pinned', '');
+
+    // Unpin returns to strip and clears preference.
+    await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
+    await expect(outline).toHaveAttribute('data-strip', '');
+    expect(await page.evaluate(() => localStorage.getItem('tmt:colab:outline-pin'))).toBeNull();
+  });
+
+test('a 40+ section page self-scrolls the strip, popover, and pinned column to keep current in view (#7108)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.goto('/');
+  await run(page, 'mount', { structuredOutline: true, outlineSections: 72, outlineTodos: true });
+  const outline = page.getByRole('navigation', { name: 'Page outline' });
+  const strip = outline.locator('.page-outline-strip');
+  const ticks = outline.locator('.page-outline-strip-ticks');
+  await expect(strip).toBeVisible();
+  await expect(outline.locator('.page-outline-bar')).toHaveCount(72);
+  await expect(ticks).toHaveAttribute('data-more-bottom', 'true');
+
+  // Scroll deep (Section 48 of 72): the active tick stays at least a third from the strip bottom
+  // so upcoming sections remain visible below it, with both top and bottom edge fades (#7108).
+  await page
+    .getByRole('heading', { name: 'Section 48', exact: true })
+    .evaluate((node) => node.scrollIntoView({ block: 'start' }));
+  const deepTick = outline.locator('.page-outline-bar').nth(47);
+  await expect(deepTick).toHaveAttribute('data-current', '');
+  await expect(ticks).toHaveAttribute('data-more-top', 'true');
+  await expect(ticks).toHaveAttribute('data-more-bottom', 'true');
+  const deepMetrics = await deepTick.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const container = node.closest('.page-outline-strip-ticks')!.getBoundingClientRect();
+    return {
+      height: box.height,
+      inStrip: box.top >= container.top - 1 && box.bottom <= container.bottom + 1,
+      inViewport: box.top >= 0 && box.bottom <= innerHeight,
+      bottomShare: (container.bottom - box.bottom) / container.height,
+    };
+  });
+  expect(deepMetrics.height).toBeGreaterThanOrEqual(2);
+  expect(deepMetrics.inStrip).toBe(true);
+  expect(deepMetrics.inViewport).toBe(true);
+  expect(deepMetrics.bottomShare).toBeGreaterThanOrEqual(1 / 3);
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7108-long-strip-1440-light.png`,
+    });
+  }
+
+  // Scroll to the last section (Section 72); the active tick stays inside both strip and viewport.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const lastTick = outline.locator('.page-outline-bar').last();
+  await expect(lastTick).toHaveAttribute('data-current', '');
+  await expect(ticks).toHaveAttribute('data-more-top', 'true');
+  const tickInView = await lastTick.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const container = node.closest('.page-outline-strip-ticks')!.getBoundingClientRect();
+    return (
+      box.height >= 2 &&
+      box.top >= container.top - 1 &&
+      box.bottom <= container.bottom + 1 &&
+      box.top >= 0 &&
+      box.bottom <= innerHeight
+    );
+  });
+  expect(tickInView).toBe(true);
+
+  // Hovering the strip opens the popover scrolled to the current (last) section.
+  await strip.hover();
+  const float = outline.locator('.page-outline-float');
+  await expect(float).toBeVisible();
+  const floatCurrent = float.locator('.page-outline-list button[aria-current]');
+  await expect(floatCurrent).toBeVisible();
+  const floatRowInView = await floatCurrent.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const listBox = node.closest('.page-outline-list')!.getBoundingClientRect();
+    return box.top >= listBox.top - 1 && box.bottom <= listBox.bottom + 1;
+  });
+  expect(floatRowInView).toBe(true);
+
+  // Pinning keeps the current (last) row in view inside the inline column with top fade.
+  await float.getByRole('button', { name: 'Pin outline', exact: true }).click();
+  await expect(outline).toHaveAttribute('data-inline-pinned', '');
+  const pinnedList = outline.locator('.page-outline-list');
+  await expect(pinnedList).toHaveAttribute('data-more-top', 'true');
+  // Every one of the 72 headings keeps its progress bar and count; rows past 64 use plain counts
+  // with no computed-state colour, while page-level progress keeps main's exact value (#7108).
+  await expect(pinnedList.locator('.page-outline-section-count')).toHaveCount(72);
+  const lastCount = pinnedList.locator('.page-outline-section-count').last();
+  await expect(lastCount).toHaveText('1/1');
+  await expect(lastCount).not.toHaveAttribute('data-tone');
+  const pinnedCurrent = pinnedList.locator('button[aria-current]');
+  const pinnedRowInView = await pinnedCurrent.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const listBox = node.closest('.page-outline-list')!.getBoundingClientRect();
+    return (
+      box.top >= listBox.top - 1 &&
+      box.bottom <= listBox.bottom + 1 &&
+      box.top >= 0 &&
+      box.bottom <= innerHeight
+    );
+  });
+  expect(pinnedRowInView).toBe(true);
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7108-long-pinned-1440-light.png`,
+    });
+  }
+  await outline.getByRole('button', { name: 'Unpin outline', exact: true }).click();
+});
 
 test('a collapsed HTML page uses the outline strip when the right gutter fits', async ({
   page,
@@ -1773,6 +1983,122 @@ test('HTML outline uses the strip beside a column page and takes no width from a
   const main = page.locator('.tmt-ui-shell-main');
   await expect.poll(async () => (await frame.boundingBox())!.width).toBe(2200 - 56);
   expect((await main.boundingBox())!.width).toBe(2200 - 56);
+});
+
+test('HTML compact outline sits at the right edge below the bar and never covers the pill or crumb (#7023)', async ({
+  page,
+}) => {
+  const intersects = (
+    a: { x: number; y: number; width: number; height: number },
+    b: { x: number; y: number; width: number; height: number },
+  ) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+  const assertBelowBarAndClear = async (
+    control: ReturnType<typeof page.locator>,
+    frame: ReturnType<typeof page.locator>,
+  ) => {
+    await expect(control).toBeVisible();
+    const controlBox = (await control.boundingBox())!;
+    const barBox = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
+    const frameBox = (await frame.boundingBox())!;
+    expect(controlBox.y).toBeGreaterThanOrEqual(barBox.y + barBox.height - 0.5);
+    expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
+    const pill = page.locator('.tmt-ui-shell-open:visible');
+    if ((await pill.count()) > 0) {
+      const pillBox = (await pill.first().boundingBox())!;
+      expect(intersects(controlBox, pillBox)).toBe(false);
+    }
+    const title = page.locator('.tmt-ui-topbar-title:visible');
+    if ((await title.count()) > 0) {
+      const titleBox = (await title.first().boundingBox())!;
+      expect(intersects(controlBox, titleBox)).toBe(false);
+    }
+    return { controlBox, frameBox };
+  };
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.mouse.move(720, 450);
+  await run(page, 'mount');
+  await run(page, 'setLayout', { layout: 'column' });
+  await run(
+    page,
+    'authored',
+    '<h2>Overview</h2><p style="min-height:240px">Review the release checklist.</p><h2>Decisions</h2><p style="min-height:240px">Pick the launch layout.</p><h2>Next steps</h2><p style="min-height:240px">Publish the release notes.</p>',
+  );
+  const frame = page.locator('#ask-page-fixture iframe');
+  const outline = page.getByRole('navigation', { name: 'Page outline' });
+  const toggle = outline.locator('.page-outline-toggle');
+  const list = outline.locator('.page-outline-list');
+
+  // 1440px with side panel (Chat) open: compact trigger sits at the right edge below the bar.
+  await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
+  await expect(page.locator('.tmt-side-panel:not([hidden])')).toBeVisible();
+  await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
+  const panelAt1440 = await assertBelowBarAndClear(toggle, frame);
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1440-panel-light.png`,
+    });
+  }
+  await toggle.click();
+  await expect(list).toBeVisible();
+  const list1440 = (await list.boundingBox())!;
+  expect(list1440.y).toBeGreaterThanOrEqual(
+    panelAt1440.controlBox.y + panelAt1440.controlBox.height,
+  );
+  expect(list1440.x).toBeGreaterThanOrEqual(0);
+  expect(list1440.x + list1440.width).toBeLessThanOrEqual(
+    panelAt1440.frameBox.x + panelAt1440.frameBox.width + 1,
+  );
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1440-panel-open-light.png`,
+    });
+  }
+  await toggle.click();
+  await expect(list).toBeHidden();
+
+  // 1440px with the left shell rail expanded and the side panel open: still below the bar and clear.
+  const pill = page.locator('.tmt-ui-shell-open').first();
+  await pill.click();
+  await expect(page.locator('.tmt-ui-rail')).toBeVisible();
+  await assertBelowBarAndClear(toggle, frame);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.tmt-ui-rail')).toBeHidden();
+
+  // Close side panel and shrink to 1024px with rail collapsed: compact trigger stays below the bar.
+  if ((await page.locator('.tmt-side-panel:not([hidden])').count()) > 0) {
+    await page.locator('.tmt-side-rail').getByRole('button', { name: /^Chat/ }).click();
+  }
+  await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
+  const at1024 = await assertBelowBarAndClear(toggle, frame);
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1024-collapsed-light.png`,
+    });
+  }
+  await toggle.click();
+  await expect(list).toBeVisible();
+  const list1024 = (await list.boundingBox())!;
+  expect(list1024.y).toBeGreaterThanOrEqual(at1024.controlBox.y + at1024.controlBox.height);
+  expect(list1024.x).toBeGreaterThanOrEqual(0);
+  expect(list1024.x + list1024.width).toBeLessThanOrEqual(
+    at1024.frameBox.x + at1024.frameBox.width + 1,
+  );
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1024-collapsed-open-light.png`,
+    });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1024-collapsed-open-dark.png`,
+    });
+    await page.emulateMedia({ colorScheme: 'light' });
+  }
+  await toggle.click();
+  await expect(list).toBeHidden();
 });
 
 test('a structured block opens the normal annotation and sends its quoted comment', async ({

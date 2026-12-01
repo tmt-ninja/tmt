@@ -5,7 +5,13 @@ import { PageMenu as BrowserMenu } from './page-menu.js';
 import { useEditLockLayer } from './edit-lock-layer.js';
 import { ShellPage } from './shell-page.js';
 import { PageStateMenu, PageWorkBand, showsComputedStatus } from './work-band-live.js';
-import { htmlOutlineSections, liveSections, pageTodoCount, sectionTotals } from './section-view.js';
+import {
+  htmlOutlineSections,
+  liveSections,
+  outlineSectionCounts,
+  pageTodoCount,
+  sectionTotals,
+} from './section-view.js';
 import { MobileWorkTitle, renameOnOpen } from './work-band.js';
 import { useMedia } from './use-media.js';
 import { Sheet, SheetContent, SheetTitle, UiTheme } from '@tmt/browser-ui/ui';
@@ -191,6 +197,7 @@ import {
   FRAME_AUTHOR_COLUMN,
   FRAME_MARKER_FOOTPRINT,
   FRAME_MARKER_LANE,
+  pinnedOutlineFits,
   type StructuredAnnotation,
 } from './frame-geometry.js';
 import type { ConnectionState, EndedAction } from './connection-model.js';
@@ -2725,6 +2732,17 @@ function OpenPage({
   // never reached since #7026: a wide full page always has the strip's room first, Design pages
   // draw no HTML outline, and the shell panel and phones are too narrow for the column.
   const [htmlStripGutter, setHtmlStripGutter] = useState(false);
+  const [structuredPinFits, setStructuredPinFits] = useState(false);
+  useEffect(() => {
+    const node = workspace.current;
+    if (!node) return;
+    const kind = embedded ? 'structured-embedded' : 'structured-shell';
+    const measure = () => setStructuredPinFits(pinnedOutlineFits(node.clientWidth, kind));
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => observer.disconnect();
+  }, [embedded]);
   useEffect(() => {
     const node = host.current;
     if (!node) return;
@@ -2852,6 +2870,14 @@ function OpenPage({
           : [],
       ),
     [structuredBlocks],
+  );
+  // Display-only counts for headings past liveSections's 64-section contract cap (#7108).
+  const outlineExtraCounts = useMemo(
+    () =>
+      view.pageType === 'blocks'
+        ? outlineSectionCounts(drawnBlocks ?? structuredBlocks)
+        : undefined,
+    [view.pageType, drawnBlocks, structuredBlocks],
   );
   const locateBlockQuote = (quote: QuoteSelector) => {
     const candidates = structuredBlocks.filter((block) => {
@@ -3953,7 +3979,9 @@ function OpenPage({
                   headings={outlineHeadings}
                   locate={locateStructuredHeading}
                   sections={pageSections}
+                  sectionCounts={outlineExtraCounts}
                   collapsedRail={railCollapsed}
+                  inlinePinFits={structuredPinFits}
                   waiting={waitingQuestions.size}
                 />
                 <div

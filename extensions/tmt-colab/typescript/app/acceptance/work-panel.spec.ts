@@ -162,29 +162,28 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     const checkbox = page.frameLocator('iframe').getByRole('checkbox', { name: 'Review notes' });
     await expect(checkbox).not.toBeChecked();
     const outline = page.getByRole('navigation', { name: 'Page outline' });
-    const assertCompactProgress = async (count: string, pageShare: string) => {
+    const assertCompactProgress = async (count: string) => {
       await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
       const toggle = outline.getByRole('button', { name: 'Outline', exact: true });
       await toggle.click();
       await expect(
         outline.getByRole('button', { name: /^Prepare/ }).locator('.page-outline-section-count'),
       ).toContainText(count);
-      const meter = outline.locator('.page-outline-meter');
-      await expect(meter).toBeVisible();
-      await expect(meter).toHaveCSS('--tmt-ui-meter-fill', pageShare);
+      // Total count and meter bar are removed (#7108); per-section progress stays.
+      await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
+      await expect(outline.locator('.page-outline-progress')).toHaveCount(0);
       await toggle.click();
     };
-    await assertCompactProgress('1/2', '50');
+    await assertCompactProgress('1/2');
 
     // The strip needs room beside the author column for its markers and its own 36px (#7064).
     await page.setViewportSize({ width: 1920, height: 900 });
     const progress = outline.locator('.page-outline-strip');
-    const total = progress.locator('.page-outline-strip-total');
     const prepareBar = progress.locator('.page-outline-bar').first();
     await expect(progress).toBeVisible();
-    await expect(total).toHaveText('1/2');
+    await expect(progress.locator('.page-outline-strip-total')).toHaveCount(0);
     await expect(prepareBar).toHaveCSS('--page-outline-share', '50%');
-    await expect(progress).toHaveAccessibleName('Outline, 1/2 done');
+    await expect(progress).toHaveAccessibleName('Outline');
     assertWorkCounts(1, 1);
 
     // The authored frame can send a valid nomination for a different task. The trusted
@@ -234,14 +233,14 @@ test('HTML checklists supply saved section progress to Work and the outline', as
 
     await expect(page.frameLocator('iframe').getByText('[x] Latest markup')).toBeVisible();
     await expect(checkbox).not.toBeChecked();
-    await expect(progress).toHaveAccessibleName('Outline, 1/2 done');
+    await expect(progress).toHaveAccessibleName('Outline');
     await checkbox.click();
     dropReply = true;
     await confirm.click();
     await expect(dialog).toBeHidden();
     await expect(checkbox).toBeChecked();
-    await expect(progress).toHaveAccessibleName('Outline, 2/2 done');
-    await expect(total).toHaveText('2/2');
+    await expect(progress).toHaveAccessibleName('Outline');
+    await expect(progress.locator('.page-outline-strip-total')).toHaveCount(0);
     await expect(prepareBar).toHaveCSS('--page-outline-share', '100%');
     expect(sent.map(({ type }) => type)).toEqual(['metadata', 'metadata', 'savestatus']);
     expect(sent[2]?.operationId).toBe(sent[1]?.operationId);
@@ -249,10 +248,10 @@ test('HTML checklists supply saved section progress to Work and the outline', as
     expect(read()).toBe(latest.replace(unchecked, checked));
     await page.reload();
     await expect(checkbox).toBeChecked();
-    await expect(progress).toHaveAccessibleName('Outline, 2/2 done');
+    await expect(progress).toHaveAccessibleName('Outline');
     assertWorkCounts(2, 0);
     await page.setViewportSize(defaultViewport);
-    await assertCompactProgress('Done', '100');
+    await assertCompactProgress('Done');
     await page.goto(new URL('/colab/work', door.origin).href);
     await expect(
       page

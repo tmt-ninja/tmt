@@ -2,7 +2,7 @@
    and its height ends at the window's bottom edge: a long list scrolls inside it (#6470). */
 .page-outline {
   position: sticky;
-  top: var(--page-bar-size);
+  top: var(--colab-outline-bar-top, var(--page-bar-size));
   z-index: 2;
   display: flex;
   flex-direction: column;
@@ -10,7 +10,7 @@
   min-width: 0;
   /* On a phone the page tools' bar holds the bottom edge (#7026). */
   max-height: calc(
-    100dvh - var(--page-bar-size) - var(--colab-outline-rest, 0px) -
+    100dvh - var(--colab-outline-bar-top, var(--page-bar-size)) - var(--colab-outline-rest, 0px) -
       var(--tmt-ui-side-rail-bottom, 0px)
   );
   padding-block: var(--tmt-ui-space-l);
@@ -92,9 +92,21 @@
 .page-outline-toggle[data-pointer]:focus-visible {
   outline: none;
 }
-/* More headings below the visible part fade out at the bottom edge. */
-.page-outline-list[data-more] {
+/* More headings above/below the visible part fade out at the top/bottom edges (#7108). */
+.page-outline-list[data-more-bottom] {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+.page-outline-list[data-more-top] {
+  mask-image: linear-gradient(to bottom, transparent, #000 32px);
+}
+.page-outline-list[data-more-top][data-more-bottom] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 32px,
+    #000 calc(100% - 40px),
+    transparent
+  );
 }
 /* The phone bar: these follow the base rules above, so they win at the same specificity. */
 @media (max-width: 640px) {
@@ -176,27 +188,12 @@
 .page-outline-section-count[data-tone='blocked'] {
   color: var(--tmt-ui-color-blocked);
 }
-/* The page's share of done sections, a thin meter under the title row. */
-.page-outline-meter {
-  flex: none;
-  height: 6px;
-  margin: 0 0 var(--tmt-ui-space-s);
-  border: 0;
-  background: color-mix(in srgb, var(--tmt-ui-color-secondary) 30%, transparent);
-}
-.page-outline-meter > .tmt-ui-meter-fill {
-  background: var(--tmt-ui-color-text);
-}
-.page-outline-progress {
-  color: var(--tmt-ui-color-secondary);
-  font-weight: 400;
-}
 
-/* With the wide screen's side menu collapsed (#6833), the outline is a strip at the right edge: the
-   page's done sections over a short bar per heading (#6953), filled to its section's share in ink, in
-   the blocked tone when it is blocked, with a "?" beside it while it waits on the reader (#6997), a
-   thin rule for a plain heading, the section being read marked beside it. A pointer over it floats
-   the whole list; the panel's pin keeps it open (#6997). */
+/* With the wide screen's side menu collapsed (#6833), the outline is a strip at the right edge:
+   a short bar per heading (#6953), filled to its section's share in ink, in the blocked tone when
+   it is blocked, with a "?" beside it while it waits on the reader (#6997), a thin rule for a plain
+   heading, the section being read marked beside it. A pointer over it floats the whole list; the
+   panel's pin keeps it open (#6997). */
 .page-outline[data-strip] {
   align-items: flex-end;
   overflow: visible;
@@ -205,28 +202,98 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
   box-sizing: border-box;
   width: 40px;
-  padding: var(--tmt-ui-space-s) 10px var(--tmt-ui-space-s) 4px;
+  max-height: calc(
+    100dvh - var(--colab-outline-bar-top, var(--page-bar-size)) - 2 * var(--tmt-ui-space-l)
+  );
+  padding: 0;
   border: 0;
   border-radius: var(--tmt-ui-radius-field);
   background: none;
   cursor: pointer;
 }
-/* Two digits a side ("12/14") take the lane's end padding too, so they never cross its start. */
-.page-outline-strip-total {
-  margin-block-end: 6px;
-  margin-inline-end: -8px;
-  white-space: nowrap;
-  color: var(--tmt-ui-color-secondary);
-  font: 500 var(--tmt-ui-caption-size) / 1 var(--tmt-ui-font-body);
-  font-variant-numeric: tabular-nums;
+.page-outline-strip-ticks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0 10px var(--tmt-ui-space-s) 12px;
+}
+.page-outline-strip-ticks::-webkit-scrollbar {
+  display: none;
+}
+.page-outline-strip-ticks[data-more-bottom] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
+}
+.page-outline-strip-ticks[data-more-top] {
+  mask-image: linear-gradient(to bottom, transparent, #000 32px);
+}
+.page-outline-strip-ticks[data-more-top][data-more-bottom] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 32px,
+    #000 calc(100% - 32px),
+    transparent
+  );
+}
+/* Pinned inline column (#7108): plain list beside the content, no card, border or shadow. */
+.page-outline[data-inline-pinned] {
+  --page-outline-row-inset: 10px;
+  width: var(--colab-outline-pinned-width, 240px);
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.page-outline-inline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tmt-ui-space-s);
+  margin: 0 0 var(--tmt-ui-space-xs);
+  padding-inline-start: var(--page-outline-row-inset);
+  font-weight: 600;
+}
+.page-outline-inline-head .tmt-ui-icon-action-control[aria-pressed='true']:not(:disabled) svg {
+  fill: currentColor;
+}
+.page-outline[data-inline-pinned] .page-outline-list {
+  margin: 0;
+  border-inline-start: 0;
+}
+.page-outline[data-inline-pinned] .page-outline-list button {
+  position: relative;
+  padding: 6px var(--tmt-ui-space-xs) 6px var(--page-outline-row-inset);
+  border-inline-start: 0;
+  border-radius: var(--tmt-ui-radius-field);
+}
+.page-outline[data-inline-pinned] .page-outline-list [data-level='3'] button {
+  padding-inline-start: calc(var(--page-outline-row-inset) + 14px);
+}
+.page-outline[data-inline-pinned] .page-outline-list button[aria-current] {
+  background: var(--tmt-ui-surface-hover);
+}
+.page-outline[data-inline-pinned] .page-outline-list button[aria-current]::before {
+  position: absolute;
+  inset-block: 7px;
+  inset-inline-start: 2px;
+  width: 3px;
+  border-radius: 0;
+  background: var(--tmt-ui-color-text);
+  content: '';
 }
 .page-outline-bar {
   --page-outline-share: 0%;
   position: relative;
   display: block;
+  flex: none;
   width: 20px;
   height: 4px;
   margin-block: 6px;
@@ -236,6 +303,9 @@
     var(--tmt-ui-color-text) var(--page-outline-share),
     color-mix(in srgb, var(--tmt-ui-color-secondary) 30%, transparent) 0
   );
+}
+.page-outline-bar:first-child {
+  margin-block-start: 0;
 }
 .page-outline-bar[data-level='3'] {
   width: 14px;
@@ -265,7 +335,9 @@
   flex-direction: column;
   box-sizing: border-box;
   width: 288px;
-  max-height: calc(100dvh - var(--page-bar-size) - 2 * var(--tmt-ui-space-l));
+  max-height: calc(
+    100dvh - var(--colab-outline-bar-top, var(--page-bar-size)) - 2 * var(--tmt-ui-space-l)
+  );
   /* One inset (#6997): the head, the meter, the waiting line and the rows start at the same x, the
      current row's marker sits inside it, and the list scrolls inside the panel above a bottom pad. */
   --page-outline-inset: var(--tmt-ui-space-s);
@@ -276,13 +348,7 @@
   background: var(--tmt-ui-surface-sheet);
   box-shadow: var(--tmt-ui-shadow-overlay);
 }
-/* A pinned panel's pin is filled, an inverted tile with a solid pin (W3, #6997), so pinned reads
-   as on at a glance; its pressed state stays aria-pressed. */
-.page-outline-float-head .tmt-ui-icon-action-control[aria-pressed='true']:not(:disabled) {
-  border-color: var(--tmt-ui-color-text);
-  background: var(--tmt-ui-color-text);
-  color: var(--tmt-ui-surface-sheet);
-}
+/* A pinned panel's pin uses the DS IconAction pressed style (ink icon on soft fill, #7108). */
 .page-outline-float-head .tmt-ui-icon-action-control[aria-pressed='true']:not(:disabled) svg {
   fill: currentColor;
 }
@@ -308,11 +374,6 @@
 }
 .page-outline-float {
   --page-outline-row-inset: 10px;
-}
-.page-outline-float .page-outline-meter {
-  height: 4px;
-  margin: 0 0 var(--tmt-ui-space-s) var(--page-outline-row-inset);
-  border-radius: var(--tmt-ui-radius-pill);
 }
 .page-outline-float .page-outline-list {
   margin: 0;
