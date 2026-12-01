@@ -753,6 +753,7 @@ fn preflight_is_read_only_for_cold_off_fresh_claimed_and_foreign_observations() 
             lead,
             now,
             Instant::now() + Duration::from_secs(1),
+            Default::default(),
         )
     };
     assert!(due(LEAD, 61_000).is_empty());
@@ -804,6 +805,7 @@ fn preflight_requires_activity_for_rows_and_rejects_invalid_scope_time_and_budge
             LEAD,
             now,
             Instant::now() + Duration::from_secs(1),
+            Default::default(),
         )
     };
     let mut rows = members();
@@ -816,7 +818,14 @@ fn preflight_requires_activity_for_rows_and_rejects_invalid_scope_time_and_budge
     assert_eq!(due(62_000).len(), 1);
     assert!(due(60_000).is_empty(), "rollback is not evidence");
     assert!(
-        preflight::candidates_at(Some(directory.clone()), LEAD, 62_000, Instant::now()).is_empty()
+        preflight::candidates_at(
+            Some(directory.clone()),
+            LEAD,
+            62_000,
+            Instant::now(),
+            Default::default(),
+        )
+        .is_empty()
     );
     let owner = fixture.observer();
     let path = owner.path.clone().unwrap();

@@ -13,12 +13,40 @@ use nix::{
     unistd::{getpgrp, getpid},
 };
 use std::{
+    io::Write,
     sync::{Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 const BUDGET: Duration = Duration::from_millis(300);
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Trace(bool);
+
+impl Trace {
+    pub fn from_env() -> Self {
+        Self(std::env::var_os("TMT_OPS_REMINDER_DEBUG").is_some_and(|value| value == "1"))
+    }
+
+    pub fn enabled(self) -> bool {
+        self.0
+    }
+
+    pub fn gate(self, gate: &str, cache_age_ms: Option<u64>, claim: &str) {
+        if self.enabled() {
+            let age = cache_age_ms.map_or_else(|| "unknown".into(), |age| age.to_string());
+            let _ = writeln!(
+                tmt_cli_style::stream::stderr(),
+                "ops reminder gate={gate} cache_age_ms={age} claim={claim}"
+            );
+        }
+    }
+
+    fn checked<T, E>(self, result: Result<T, E>, gate: &str, age: Option<u64>) -> Option<T> {
+        result.inspect_err(|_| self.gate(gate, age, "unknown")).ok()
+    }
+}
 
 /// Core starts this hook in its own process group. Keep every nested call in
 /// it, so core's earlier deadline also kills descendants. The local deadline
@@ -30,9 +58,10 @@ pub struct Budget {
 }
 
 impl Budget {
-    pub fn start() -> Option<Self> {
+    pub fn start(trace: Trace) -> Option<Self> {
         let owner = getpid();
         if getpgrp() != owner {
+            trace.gate("process-group", None, "not-attempted");
             return None; // Never signal a direct caller's interactive group.
         }
         let deadline = Instant::now() + BUDGET;
@@ -55,6 +84,7 @@ impl Budget {
                     let _ = killpg(owner, Signal::SIGKILL);
                 }
             })
+            .inspect_err(|_| trace.gate("budget-thread", None, "not-attempted"))
             .ok()?;
         Some(Self {
             deadline,
@@ -75,44 +105,70 @@ impl Drop for Budget {
     }
 }
 
-pub fn summary(lead: &str, deadline: Instant) -> Option<String> {
-    let candidates = staleness::candidates(lead, status::now_ms(), deadline);
-    if candidates.is_empty() || Instant::now() >= deadline {
+pub fn summary(lead: &str, deadline: Instant, trace: Trace) -> Option<String> {
+    let candidates = staleness::candidates(lead, status::now_ms(), deadline, trace);
+    if Instant::now() >= deadline {
+        trace.gate("after-cache-deadline", None, "not-attempted");
         return None;
     }
-    let core = Core::discover().ok()?.until(deadline);
-    let config = Config::load(&core).ok()?;
+    let Some(first) = candidates.first() else {
+        trace.gate("no-cache-candidate", None, "not-attempted");
+        return None;
+    };
+    let age = Some(first.cache_age_ms);
+    let core = trace
+        .checked(Core::discover(), "core-discovery", age)?
+        .until(deadline);
+    let config = trace.checked(Config::load(&core), "config-load", age)?;
     for candidate in candidates {
+        let age = Some(candidate.cache_age_ms);
         if Instant::now() >= deadline {
+            trace.gate("candidate-deadline", age, "not-attempted");
             return None;
         }
         if candidate.config != config.path() {
+            trace.gate("config-changed", age, "not-attempted");
             continue;
         }
-        let settings = config.reminders(&candidate.squad.name).ok()?;
+        let settings = trace.checked(config.reminders(&candidate.squad.name), "settings", age)?;
         if !settings.enabled {
+            trace.gate("disabled", age, "not-attempted");
             continue;
         }
-        let squad = Squad::resolve(&core, Some(&candidate.squad.name)).ok()?;
+        let squad = trace.checked(
+            Squad::resolve(&core, Some(&candidate.squad.name)),
+            "squad-resolve",
+            age,
+        )?;
         if squad.room_id != candidate.squad.room_id {
+            trace.gate("room-changed", age, "not-attempted");
             continue;
         }
-        let providers = config.providers(&squad.name).ok()?;
-        let observed = observe::observe(
-            &core,
-            config.path(),
-            &squad,
-            settings,
-            &providers,
-            observe::Mode::Reminder { lead },
-        )
-        .ok()?;
+        let providers = trace.checked(config.providers(&squad.name), "providers", age)?;
+        trace.gate("observation-start", age, "not-attempted");
+        let observed = trace.checked(
+            observe::observe(
+                &core,
+                config.path(),
+                &squad,
+                settings,
+                &providers,
+                observe::Mode::Reminder { lead },
+            ),
+            "observation",
+            age,
+        )?;
         if let Some(claim) = observed.reminder {
             // Every claimed item is represented by a name or the remainder
             // count. Never truncate a line after committing its claims.
-            return (Instant::now() < deadline)
-                .then(|| line(&squad.name, &claim, &observed.members));
+            if Instant::now() >= deadline {
+                trace.gate("after-claim-deadline", age, "committed");
+                return None;
+            }
+            trace.gate("summary-ready", age, "committed");
+            return Some(line(&squad.name, &claim, &observed.members));
         }
+        trace.gate("no-claim", age, "none");
     }
     None
 }
