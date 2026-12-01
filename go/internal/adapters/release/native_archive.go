@@ -126,6 +126,79 @@ func (s *NativeSource) Acquire(ctx context.Context, metadata NativeUpgradeMetada
 	return candidate, nil
 }
 
+// AcquireExtension follows the native published-extension acquisition sequence.
+// The verifier owns the strict product inventory and manifest checksum checks.
+func (s *NativeSource) AcquireExtension(ctx context.Context, product string, channel NativeChannel, exact, target string,
+	observe func(NativeProgress), verify func(NativeReleaseEvidence, []byte, []byte) error) (NativeReleaseEvidence, error) {
+	var evidence NativeReleaseEvidence
+	if !nativeExtensionProduct(product) {
+		return evidence, errors.New("Unknown official extension product.")
+	}
+	if !channel.valid() {
+		return evidence, errors.New("Published release channel required.")
+	}
+	if exact != "" {
+		version, err := parseNativeVersion(exact)
+		if err != nil {
+			return evidence, err
+		}
+		if version.channel() != channel {
+			return evidence, errors.New("The selected version does not belong to the selected channel.")
+		}
+	}
+	if verify == nil {
+		return evidence, errors.New("Published extension acquisition requires an archive verifier.")
+	}
+	if observe == nil {
+		observe = func(NativeProgress) {}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return evidence, err
+	}
+	record, err := s.productRecord(ctx, product, channel, exact)
+	if err != nil {
+		return evidence, err
+	}
+	archive, available := record.Archives[target]
+	if !available {
+		return evidence, errors.New("Unsupported release-index target.")
+	}
+	observe(NativeProgress{Kind: "selected", Version: record.Version, ArchiveBytes: uint64(archive.Size)})
+	manifest, err := s.fetchAsset(ctx, record.Manifest, nil)
+	if err != nil {
+		return evidence, err
+	}
+	if err := checkNativeProductManifest(manifest, "tmt-"+product, target, record.Version, archive); err != nil {
+		return evidence, err
+	}
+	compressed, err := s.fetchAsset(ctx, archive, func(received uint64, total *uint64) {
+		observe(NativeProgress{Kind: "download", ReceivedBytes: received, TotalBytes: total})
+	})
+	if err != nil {
+		return evidence, err
+	}
+	observe(NativeProgress{Kind: "downloaded"})
+	if err := ctx.Err(); err != nil {
+		return evidence, err
+	}
+	evidence = NativeReleaseEvidence{
+		Channel: channel, Version: record.Version, ArchiveName: archive.Name,
+		ArchiveSHA256: archive.SHA256, ManifestSHA256: record.Manifest.SHA256,
+		ReleaseID: record.ReleaseID, Target: target,
+	}
+	observe(NativeProgress{Kind: "verifying"})
+	if err := verify(evidence, manifest, compressed); err != nil {
+		return NativeReleaseEvidence{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return NativeReleaseEvidence{}, err
+	}
+	observe(NativeProgress{Kind: "verified"})
+	return evidence, nil
+}
+
 // VerifyNativeTransfer revalidates staged local release bytes before an
 // installer can take the publication lock. It never runs the archive or
 // treats the filesystem paths as release provenance.

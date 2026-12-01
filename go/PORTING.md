@@ -1849,7 +1849,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   The paired fixture compares normalized repaired receipts and pins refusals
   for a wrong archive, repository provenance, a linked entry and stale receipt.
   The CLI fixture verifies consent and the JSON retained path or null.
-  Online repair, network installation, upgrade, removal and global skills remain open.
+  Published acquisition mirrors native `release.rs::download_product_observed`
+  over one 60-second deadline. `TestAcquireExtensionUsesOnlyFixtureTransport`
+  pins product-tag exact selection, latest pointer/record binding, four
+  targets, manifest selection, archive verification order and release ID plus
+  manifest SHA provenance. The release package test guard refuses construction
+  of the default transport. Extension payload tests reuse the strict local
+  archive verifier. Published activation, online repair, upgrade, removal and
+  global skills remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

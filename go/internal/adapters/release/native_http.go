@@ -13,7 +13,7 @@ import (
 
 var errNativeReleaseNotFound = errors.New("release not found")
 
-func newNativeHTTPSClient() *http.Client {
+var newNativeHTTPSClient = func() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy:                  http.ProxyFromEnvironment,

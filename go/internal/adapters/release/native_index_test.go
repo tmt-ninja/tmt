@@ -1,21 +1,33 @@
 package release
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestMain(m *testing.M) {
+	// A test that accidentally selects production acquisition fails before
+	// it can construct an HTTP transport. Fixtures inject their own get.
+	newNativeHTTPSClient = func() *http.Client {
+		panic("default native release transport constructed in a test")
+	}
+	os.Exit(m.Run())
+}
 
 type nativeLoopbackTransport struct {
 	server *url.URL
@@ -277,6 +289,162 @@ func TestLatestExtensionVersionUsesOnlyFixtureMetadata(t *testing.T) {
 			}
 			if !reflect.DeepEqual(calls, want) {
 				t.Fatalf("requests=%q, want %q", calls, want)
+			}
+		})
+	}
+}
+
+func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
+	const product = "colab"
+	const target = "aarch64-apple-darwin"
+	const name = "tmt-colab-" + target + ".tar.gz"
+	for _, tc := range []struct {
+		name          string
+		channel       NativeChannel
+		exact, defect string
+		wantRequests  int
+		wantEvents    string
+	}{
+		{name: "latest alpha", channel: NativeAlpha, wantRequests: 4, wantEvents: "selected download downloaded verifying verified"},
+		{name: "exact stable", channel: NativeStable, exact: "1.2.3", wantRequests: 3, wantEvents: "selected download downloaded verifying verified"},
+		{name: "missing pointer", channel: NativeAlpha, defect: "pointer not found", wantRequests: 1},
+		{name: "missing exact", channel: NativeStable, exact: "1.2.3", defect: "record not found", wantRequests: 1},
+		{name: "wrong exact channel", channel: NativeStable, exact: "1.2.3-alpha.4"},
+		{name: "record size and digest", channel: NativeAlpha, defect: "record changed", wantRequests: 2},
+		{name: "four targets required", channel: NativeAlpha, defect: "four targets", wantRequests: 2},
+		{name: "manifest bytes", channel: NativeAlpha, defect: "manifest changed", wantRequests: 3, wantEvents: "selected"},
+		{name: "manifest identity", channel: NativeAlpha, defect: "manifest version", wantRequests: 3, wantEvents: "selected"},
+		{name: "manifest ambiguity", channel: NativeAlpha, defect: "manifest ambiguous", wantRequests: 3, wantEvents: "selected"},
+		{name: "archive bytes", channel: NativeAlpha, defect: "archive changed", wantRequests: 4, wantEvents: "selected download"},
+		{name: "archive checksum differs from manifest", channel: NativeAlpha, defect: "manifest checksum", wantRequests: 4, wantEvents: "selected download downloaded verifying"},
+		{name: "invalid inventory", channel: NativeAlpha, defect: "inventory", wantRequests: 4, wantEvents: "selected download downloaded verifying"},
+		{name: "PR channel", channel: NativeChannel("pr19")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			version := "1.2.3-alpha.4"
+			if tc.channel == NativeStable {
+				version = "1.2.3"
+			}
+			tag := nativeProductTag(product, version)
+			pointerURL := nativeIndexURL(repository, "channels/"+product+"/"+string(tc.channel)+".json")
+			exactURL := nativeReleaseURL(repository, tag+"/"+nativeRecordName)
+			recordURL := nativeIndexURL(repository, "records/"+tag+".json")
+			marshal := func(value any) []byte {
+				t.Helper()
+				body, err := json.Marshal(value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return body
+			}
+			digest := func(body []byte) string { return fmt.Sprintf("%x", sha256.Sum256(body)) }
+			asset := func(name string, body []byte) nativeAsset {
+				return nativeAsset{Name: name, URL: nativeReleaseURL(repository, tag+"/"+name), Size: len(body), SHA256: digest(body)}
+			}
+			compressed := []byte("private archive bytes")
+			checksum := digest(compressed)
+			if tc.defect == "manifest checksum" {
+				checksum = strings.Repeat("0", 64)
+			}
+			publishedVersion := version
+			if tc.defect == "manifest version" {
+				publishedVersion = "2.0.0"
+			}
+			manifestEntry := map[string]any{"kind": "executable-zip", "name": name, "target_triples": []string{target},
+				"checksums": map[string]string{"sha256": checksum}}
+			artifacts := map[string]any{name: manifestEntry}
+			archiveNames := []string{name}
+			if tc.defect == "manifest ambiguous" {
+				artifacts["alternate.tar.gz"] = manifestEntry
+				archiveNames = append(archiveNames, "alternate.tar.gz")
+			}
+			manifest := marshal(map[string]any{"artifacts": artifacts,
+				"releases": []map[string]any{{"app_name": "tmt-colab", "app_version": publishedVersion, "artifacts": archiveNames}}})
+			identity := nativeIdentity{SchemaVersion: 1, Product: product, Tag: tag, Version: version}
+			record := nativeRecord{nativeIdentity: identity, ReleaseID: 19, SourceSHA: strings.Repeat("a", 40),
+				Manifest: asset(nativeManifestName, manifest), Archives: make(map[string]nativeAsset)}
+			for _, nativeTarget := range nativeTargets {
+				record.Archives[nativeTarget] = asset("tmt-colab-"+nativeTarget+".tar.gz", compressed)
+			}
+			if tc.defect == "four targets" {
+				delete(record.Archives, nativeTargets[1])
+			}
+			recordBody := marshal(record)
+			pointer := marshal(nativePointer{nativeIdentity: identity, Channel: tc.channel,
+				Record: nativeAsset{URL: nativeIndexURL(previousNativeRepository, "records/"+tag+".json"), Size: len(recordBody), SHA256: digest(recordBody)}})
+			archive := record.Archives[target]
+			type read struct {
+				url, accept string
+				limit       int
+				body        []byte
+			}
+			want := []read{{pointerURL, "application/json", nativePointerLimit, pointer},
+				{recordURL, "application/octet-stream", len(recordBody), recordBody},
+				{record.Manifest.URL, "application/octet-stream", len(manifest), manifest},
+				{archive.URL, "application/octet-stream", len(compressed), compressed}}
+			if tc.exact != "" {
+				want = append([]read{{exactURL, "application/json", nativeRecordLimit, recordBody}}, want[2:]...)
+			}
+			want = want[:tc.wantRequests]
+			calls := 0
+			var events []string
+			var deadline time.Time
+			source := &NativeSource{get: func(ctx context.Context, address, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
+				if calls >= len(want) {
+					t.Fatalf("unexpected read %s", address)
+				}
+				expected := want[calls]
+				calls++
+				end, ok := ctx.Deadline()
+				if !ok || time.Until(end) > 60*time.Second || !deadline.IsZero() && end != deadline ||
+					address != expected.url || accept != expected.accept || limit != expected.limit ||
+					(observe != nil) != (address == archive.URL) {
+					t.Fatalf("unexpected request: %s %s %d, deadline=%v", address, accept, limit, end)
+				}
+				deadline = end
+				if observe != nil {
+					observe(uint64(len(compressed)), nil)
+				}
+				switch {
+				case (tc.defect == "pointer not found" && address == pointerURL) ||
+					(tc.defect == "record not found" && address == exactURL):
+					return nil, errNativeReleaseNotFound
+				case (tc.defect == "record changed" && address == recordURL) ||
+					(tc.defect == "manifest changed" && address == record.Manifest.URL) ||
+					(tc.defect == "archive changed" && address == archive.URL):
+					body := bytes.Clone(expected.body)
+					body[0] ^= 1
+					return body, nil
+				}
+				return expected.body, nil
+			}}
+			verified := false
+			evidence, err := source.AcquireExtension(t.Context(), product, tc.channel, tc.exact, target, func(progress NativeProgress) {
+				events = append(events, progress.Kind)
+				if progress.Kind == "selected" && (progress.Version != version || progress.ArchiveBytes != uint64(len(compressed))) {
+					t.Fatalf("selected event = %+v", progress)
+				}
+			}, func(candidate NativeReleaseEvidence, metadata, payload []byte) error {
+				if !bytes.Equal(metadata, manifest) || !bytes.Equal(payload, compressed) ||
+					candidate.ReleaseID != record.ReleaseID || candidate.ArchiveName != name ||
+					candidate.ManifestSHA256 != digest(manifest) || candidate.ArchiveSHA256 != digest(compressed) ||
+					candidate.Target != target || candidate.Channel != tc.channel || candidate.Version != version {
+					t.Fatalf("candidate lost authenticated coordinates: %+v", candidate)
+				}
+				if digest(payload) != checksum {
+					return errors.New("Native archive checksum mismatch.")
+				}
+				if tc.defect == "inventory" {
+					return errors.New("Unexpected native archive asset inventory.")
+				}
+				verified = true
+				return nil
+			})
+			success := tc.defect == "" && tc.wantRequests > 0
+			if (err == nil) != success || verified != success ||
+				(success && evidence.ReleaseID != record.ReleaseID) || (!success && evidence != (NativeReleaseEvidence{})) ||
+				calls != len(want) || strings.Join(events, " ") != tc.wantEvents {
+				t.Fatalf("evidence=%+v err=%v verified=%v calls=%d events=%v", evidence, err, verified, calls, events)
 			}
 		})
 	}

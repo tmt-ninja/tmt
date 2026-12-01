@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -203,6 +204,10 @@ func (s *NativeSource) fetchAsset(ctx context.Context, asset nativeAsset, observ
 }
 
 func (s *NativeSource) record(ctx context.Context, channel NativeChannel, exact string) (nativeRecord, error) {
+	return s.productRecord(ctx, "cli", channel, exact)
+}
+
+func (s *NativeSource) productRecord(ctx context.Context, product string, channel NativeChannel, exact string) (nativeRecord, error) {
 	if !channel.valid() {
 		return nativeRecord{}, errors.New("Published release channel required.")
 	}
@@ -210,7 +215,7 @@ func (s *NativeSource) record(ctx context.Context, channel NativeChannel, exact 
 		if _, err := parseNativeVersion(exact); err != nil {
 			return nativeRecord{}, err
 		}
-		tag := "v" + exact
+		tag := nativeProductTag(product, exact)
 		record, err := s.get(ctx, nativeReleaseURL(repository, tag+"/"+nativeRecordName), "application/json", nativeRecordLimit, nil)
 		if errors.Is(err, errNativeReleaseNotFound) {
 			return nativeRecord{}, fmt.Errorf("%s cannot be installed directly. Omit --to to get the latest release. Nothing was changed.", tag)
@@ -218,14 +223,14 @@ func (s *NativeSource) record(ctx context.Context, channel NativeChannel, exact 
 		if err != nil {
 			return nativeRecord{}, fmt.Errorf("Could not read %s on github.com: %w. Nothing was changed.", tag, err)
 		}
-		return parseNativeRecord(record, "cli", channel, exact)
+		return parseNativeRecord(record, product, channel, exact)
 	}
-	record, err := s.latestRecord(ctx, "cli", channel)
+	record, err := s.latestRecord(ctx, product, channel)
 	if errors.Is(err, errNativePointerMissing) {
-		return nativeRecord{}, fmt.Errorf("No published cli release in the %s channel yet. Nothing was changed.", channel)
+		return nativeRecord{}, fmt.Errorf("No published %s release in the %s channel yet. Nothing was changed.", product, channel)
 	}
 	if err != nil {
-		return nativeRecord{}, fmt.Errorf("Could not check for cli updates on raw.githubusercontent.com: %w. Nothing was changed.", err)
+		return nativeRecord{}, fmt.Errorf("Could not check for %s updates on raw.githubusercontent.com: %w. Nothing was changed.", product, err)
 	}
 	return record, nil
 }
@@ -233,9 +238,7 @@ func (s *NativeSource) record(ctx context.Context, channel NativeChannel, exact 
 // LatestExtensionVersion follows native latest_release_version: one
 // bounded channel pointer and its authenticated record, without asset reads.
 func (s *NativeSource) LatestExtensionVersion(ctx context.Context, product string, channel NativeChannel) (string, error) {
-	switch product {
-	case "ops", "remote", "colab", "digest":
-	default:
+	if !nativeExtensionProduct(product) {
 		return "", errors.New("Unknown official extension product.")
 	}
 	if !channel.valid() {
@@ -248,6 +251,14 @@ func (s *NativeSource) LatestExtensionVersion(ctx context.Context, product strin
 		return "", err
 	}
 	return record.Version, nil
+}
+
+func nativeExtensionProduct(product string) bool {
+	switch product {
+	case "ops", "remote", "colab", "digest":
+		return true
+	}
+	return false
 }
 
 func nativeProductTag(product, version string) string {
@@ -373,6 +384,12 @@ func (s *NativeSource) Metadata(ctx context.Context, channel NativeChannel, exac
 }
 
 func checkNativeManifest(body []byte, target, version string, archive nativeAsset) error {
+	return checkNativeProductManifest(body, "tmt-cli", target, version, archive)
+}
+
+// Published extensions verify the syntactically valid manifest checksum
+// against acquired bytes at artifact verification time, as native does.
+func checkNativeProductManifest(body []byte, app, target, version string, archive nativeAsset) error {
 	var manifest struct {
 		Artifacts map[string]struct {
 			Kind          string            `json:"kind"`
@@ -386,7 +403,16 @@ func checkNativeManifest(body []byte, target, version string, archive nativeAsse
 			Artifacts  []string `json:"artifacts"`
 		} `json:"releases"`
 	}
-	if len(body) > nativeManifestLimit || json.Unmarshal(body, &manifest) != nil {
+	if len(body) > nativeManifestLimit {
+		return errors.New("Invalid native manifest JSON.")
+	}
+	var err error
+	if app == "tmt-cli" {
+		err = json.Unmarshal(body, &manifest)
+	} else {
+		err = jsonv2.Unmarshal(body, &manifest, jsontext.AllowDuplicateNames(true))
+	}
+	if err != nil {
 		return errors.New("Invalid native manifest JSON.")
 	}
 	if manifest.Releases == nil || manifest.Artifacts == nil {
@@ -398,7 +424,7 @@ func checkNativeManifest(body []byte, target, version string, archive nativeAsse
 			continue
 		}
 		for _, item := range manifest.Releases {
-			if item.AppName == "tmt-cli" && slices.Contains(item.Artifacts, name) {
+			if item.AppName == app && slices.Contains(item.Artifacts, name) {
 				if match != "" && match != name {
 					return errors.New("Native manifest must select exactly one target archive.")
 				}
@@ -411,14 +437,18 @@ func checkNativeManifest(body []byte, target, version string, archive nativeAsse
 		return errors.New("Native manifest must select exactly one target archive.")
 	}
 	entry := manifest.Artifacts[match]
-	if match != archive.Name || entry.Name != match || entry.Checksums["sha256"] != archive.SHA256 {
+	if match != archive.Name || entry.Name != match || app == "tmt-cli" && entry.Checksums["sha256"] != archive.SHA256 {
 		return errors.New("Release index and cargo-dist manifest disagree.")
 	}
+	if app != "tmt-cli" && !lowerHex(entry.Checksums["sha256"], 64) {
+		return errors.New("Native archive requires a SHA-256 checksum.")
+	}
+
 	matches := 0
 	for _, item := range manifest.Releases {
 		if slices.Contains(item.Artifacts, match) {
 			matches++
-			if item.AppName != "tmt-cli" || item.AppVersion != version {
+			if item.AppName != app || item.AppVersion != version {
 				return errors.New("Release index and cargo-dist manifest disagree.")
 			}
 		}

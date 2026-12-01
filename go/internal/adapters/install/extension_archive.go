@@ -4,6 +4,7 @@ package install
 
 import (
 	"archive/tar"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
@@ -51,11 +52,7 @@ func verifyLocalExtensionArchive(product, manifest, archive, target string) (loc
 		return result, err
 	}
 	name := filepath.Base(archive)
-	root, ok := strings.CutSuffix(name, ".tar.gz")
-	if !ok || root == "" || !archiveAlphanumeric(root[0]) ||
-		strings.ContainsFunc(root, func(r rune) bool {
-			return r > 127 || !(archiveAlphanumeric(byte(r)) || strings.ContainsRune("._-", r))
-		}) {
+	if !validExtensionArchiveName(name) {
 		return result, errors.New("Invalid native archive filename.")
 	}
 	binary := "tmt-" + product
@@ -67,19 +64,64 @@ func verifyLocalExtensionArchive(product, manifest, archive, target string) (loc
 	if err != nil {
 		return result, err
 	}
+	return verifyExtensionArchivePayload(product, binary, name, target, version, digest, assets, compressed)
+}
+
+func validExtensionArchiveName(name string) bool {
+	root, ok := strings.CutSuffix(name, ".tar.gz")
+	return ok && root != "" && archiveAlphanumeric(root[0]) &&
+		!strings.ContainsFunc(root, func(r rune) bool {
+			return r > 127 || !(archiveAlphanumeric(byte(r)) || strings.ContainsRune("._-", r))
+		})
+}
+
+func verifyExtensionArchivePayload(product, binary, name, target, version, digest string, assets jsontext.Value, compressed []byte) (localExtensionArchive, error) {
 	inventory, err := localExtensionArchiveInventory(assets, product, binary)
 	if err != nil {
-		return result, err
+		return localExtensionArchive{}, err
 	}
 	sum := sha256.Sum256(compressed)
 	if hex.EncodeToString(sum[:]) != digest {
-		return result, errors.New("Native archive checksum mismatch.")
+		return localExtensionArchive{}, errors.New("Native archive checksum mismatch.")
 	}
-	files, requirement, err := decodeLocalExtensionArchive(compressed, root, product, binary, inventory)
+	files, requirement, err := decodeLocalExtensionArchive(compressed, strings.TrimSuffix(name, ".tar.gz"), product, binary, inventory)
 	if err != nil {
-		return result, err
+		return localExtensionArchive{}, err
 	}
 	return localExtensionArchive{name: name, target: target, version: version, digest: digest, files: files, requiresCLI: requirement}, nil
+}
+
+// acquirePublishedExtension preserves the acquisition provenance alongside the
+// same verified payload shape used by the local archive entry point.
+func acquirePublishedExtension(ctx context.Context,
+	acquire func(context.Context, string, release.NativeChannel, string, string, func(release.NativeProgress),
+		func(release.NativeReleaseEvidence, []byte, []byte) error) (release.NativeReleaseEvidence, error),
+	product string, channel release.NativeChannel, exact, target string, observe func(release.NativeProgress)) (localExtensionArchive, release.NativeReleaseEvidence, error) {
+	var candidate localExtensionArchive
+	evidence, err := acquire(ctx, product, channel, exact, target, observe, func(evidence release.NativeReleaseEvidence, manifest, archive []byte) error {
+		var err error
+		candidate, err = verifyPublishedExtensionArchive(product, evidence, manifest, archive)
+		return err
+	})
+	if err != nil {
+		return localExtensionArchive{}, release.NativeReleaseEvidence{}, err
+	}
+	return candidate, evidence, nil
+}
+
+func verifyPublishedExtensionArchive(product string, evidence release.NativeReleaseEvidence, manifest, archive []byte) (localExtensionArchive, error) {
+	binary := "tmt-" + product
+	if !validExtensionArchiveName(evidence.ArchiveName) {
+		return localExtensionArchive{}, errors.New("Invalid native archive filename.")
+	}
+	version, digest, assets, err := localExtensionArchiveMetadata(manifest, binary, evidence.ArchiveName, evidence.Target)
+	if err != nil {
+		return localExtensionArchive{}, err
+	}
+	if version != evidence.Version {
+		return localExtensionArchive{}, errors.New("Release index and cargo-dist manifest disagree.")
+	}
+	return verifyExtensionArchivePayload(product, binary, evidence.ArchiveName, evidence.Target, version, digest, assets, archive)
 }
 
 func readLocalExtensionInput(path string, limit int64) ([]byte, error) {
