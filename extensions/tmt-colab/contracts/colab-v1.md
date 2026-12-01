@@ -5071,8 +5071,12 @@ the root-local operation record by (page, root-local stream, `operationId`). A r
 `operationId` with different bytes is `COLAB_OPERATION_CONFLICT`, and so is one whose recorded
 outcome exists when the new save would change nothing (an operation ID answers only for the
 save that used it, never `unchanged` for another, including a different attachment change). The browser never resends a
-save: an unanswered status names the original ID, and a later Save is a new operation. The
-browser refuses a source over 2 MiB before sending, naming its size and the limit.
+save: an unanswered status names the original ID, and a later Save is a new operation.
+The browser queues concurrent save, work, blocks, metadata and status requests in admission order
+on one connection. Each retains its operation ID, base and deadline. Closing the connection or
+expiring a request before it sends leaves that request unsent. A sent request keeps the status
+recovery described above. The browser refuses a source over 2 MiB before sending, naming its
+size and the limit.
 Measured with incompressible fixtures through the real door: a fully different 1.5 MiB source
 replaces a 1.5 MiB page repeatedly, exactly 2 MiB saves onto a small page, and 80 consecutive
 8 KiB-growth saves each land. Replacement of a page by a fully different 2 MiB source is bounded

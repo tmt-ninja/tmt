@@ -166,6 +166,15 @@ export interface RetainedFold {
   readonly projection: Projection;
 }
 
+interface SaveRequest {
+  readonly operationId: string;
+  readonly batch: boolean;
+  readonly send: () => Promise<void>;
+  readonly timer: ReturnType<typeof setTimeout>;
+  resolve(value: SaveResult): void;
+  reject(error: Error): void;
+}
+
 export class Connection {
   get ownerOnlyContent(): boolean {
     return (
@@ -225,14 +234,9 @@ export class Connection {
     reject(error: Error): void;
     timer: ReturnType<typeof setTimeout>;
   }>();
-  /** At most one save or status request is in flight per connection. */
-  #reply: {
-    operationId: string;
-    batch: boolean;
-    resolve(value: SaveResult): void;
-    reject(error: Error): void;
-    timer: ReturnType<typeof setTimeout>;
-  } | null = null;
+  /** Save-family frames and chunks share one wire slot, separate from the inbound executor. */
+  #reply: SaveRequest | null = null;
+  #waitingReplies = new Set<SaveRequest>();
   /** At most one usage or compact request is in flight per connection. */
   #pageReply: {
     kind: 'usage' | 'compact';
@@ -748,6 +752,7 @@ export class Connection {
       this.#reply = null;
       clearTimeout(pending.timer);
       pending.resolve(result);
+      this.#sendNextRequest();
     } else if (frame.type === 'usageresult' || frame.type === 'compactresult') {
       const pending = this.#pageReply;
       requireValue(pending !== null && frame.type === `${pending.kind}result`);
@@ -952,13 +957,26 @@ export class Connection {
     timeoutMs = SAVE_REPLY_MS,
     batch = false,
   ): Promise<SaveResult> {
-    requireValue(!this.#stopped && this.#reply === null);
+    if (this.#stopped) return Promise.reject(new SaveNotApplied(operationId));
     return new Promise<SaveResult>((resolve, reject) => {
-      const timer = setTimeout(() => this.close(new Error('Save reply timed out')), timeoutMs);
-      this.#reply = { operationId, batch, resolve, reject, timer };
-      send().catch((error) =>
-        this.close(error instanceof Error ? error : new Error('Save unavailable')),
-      );
+      const timer = setTimeout(() => {
+        if (this.#waitingReplies.delete(request)) reject(new SaveNotApplied(operationId));
+        else if (this.#reply === request) this.close(new Error('Save reply timed out'));
+      }, timeoutMs);
+      const request = { operationId, batch, send, timer, resolve, reject };
+      this.#waitingReplies.add(request);
+      this.#sendNextRequest();
+    });
+  }
+  #sendNextRequest() {
+    if (this.#reply || this.#stopped) return;
+    const request = this.#waitingReplies.values().next().value;
+    if (!request) return;
+    this.#waitingReplies.delete(request);
+    this.#reply = request;
+    request.send().catch((error) => {
+      if (this.#reply === request)
+        this.close(error instanceof Error ? error : new Error('Save unavailable'));
     });
   }
   async append(entry: ObjectEntry): Promise<void> {
@@ -1115,6 +1133,11 @@ export class Connection {
       this.#reply.reject(error);
       this.#reply = null;
     }
+    for (const request of this.#waitingReplies) {
+      clearTimeout(request.timer);
+      request.reject(new SaveNotApplied(request.operationId));
+    }
+    this.#waitingReplies.clear();
     if (this.#pageReply) {
       clearTimeout(this.#pageReply.timer);
       this.#pageReply.reject(error);
