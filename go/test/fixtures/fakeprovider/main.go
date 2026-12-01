@@ -151,6 +151,13 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
 		case "startup", "managed-forged":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart","modelName":"Gemini 2.5 Pro (High)"}`
+		case "adopt-stop", "adopt-stop-only":
+			if kind == "adopt-stop-only" {
+				args = append(args, "--activity-only")
+			}
+			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"modelName":"gemini-next","finalModelOutput":"unbatched final","transcriptPath":"never-open.jsonl"}`
+		case "adopt-stop-interrupt":
+			body = `{"conversationId":"` + session + `","terminationReason":"USER_CANCELED","finalModelOutput":"never retain this"}`
 		case "adopt-session-start":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
 		case "adopt-first", "adopt-repeat":

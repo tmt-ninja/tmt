@@ -484,3 +484,69 @@ func TestAgyInitialAdoptionRejectsOccupiedOrChangedSnapshots(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyPaneStopCaptureRequiresIndependentExactSelection(t *testing.T) {
+	store, key := piHookFixture(t)
+	ctx := t.Context()
+	target := func() ports.AgyHookTarget {
+		t.Helper()
+		var got *ports.AgyHookTarget
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			got, err = tx.Bindings().ReadAgyHookTarget(key)
+			return err
+		})
+		if err != nil || got == nil {
+			t.Fatalf("Agy Stop target = %+v, %v", got, err)
+		}
+		return *got
+	}
+	initial := target()
+	runtime := core.ProcessIncarnation{PID: initial.Binding.PanePID, StartIdentity: *initial.Binding.PaneIncarnation}
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		ok, err := tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{
+			Target: initial, InitialAdoption: true, Runtime: runtime, Session: "pane-session", ObservedAtMs: 10_000,
+		})
+		requireBindingChange(t, ok, err, true)
+		return nil
+	})
+	current := target()
+	valid := ports.HookCapturePreparation{
+		Expected: current.Binding, CaptureSelectionFingerprint: current.CaptureSelectionFingerprint,
+		Driver: agyDriver, Runtime: runtime, ProviderSession: "pane-session", ObservedAtMs: 11_000,
+		Final: &core.HookFinalText{Text: "unbatched final", OriginalBytes: 15},
+	}
+	event, err := store.PrepareHookCapture(ctx, valid)
+	if err != nil || event == nil || event.Capture == nil || event.Capture.Admitted != core.HookCaptureNoAdmittedStart || event.Capture.Batch != nil {
+		t.Fatalf("exact pane Stop preparation = %+v, %v", event, err)
+	}
+	refused := func(input ports.HookCapturePreparation) {
+		t.Helper()
+		before := noticeChanges(t, store)
+		if event, err := store.PrepareHookCapture(ctx, input); err != nil || event != nil {
+			t.Fatalf("pane Stop unexpectedly prepared: %+v, %v", event, err)
+		}
+		requireNoNoticeWrites(t, store, before)
+	}
+	for _, driver := range []core.DriverName{piDriver, core.DriverClaude, core.DriverCodex} {
+		input := valid
+		input.Driver = driver
+		refused(input)
+	}
+	editResumeFixture(t, store, "UPDATE identity_session_preferences SET preferred_harness='agy',channel=1")
+	refused(valid)
+	current = target()
+	valid.CaptureSelectionFingerprint = current.CaptureSelectionFingerprint
+
+	editResumeFixture(t, store, "UPDATE bindings SET runtime_start_identity='another-pane-incarnation'")
+	changed := valid
+	changed.Expected = target().Binding
+	changed.Runtime = *changed.Expected.Session.Runtime
+	refused(changed)
+
+	editResumeFixture(t, store, "UPDATE bindings SET runtime_start_identity=?,launch_owner_pid=99,launch_owner_start_identity='owner'", runtime.StartIdentity)
+	owned := valid
+	owned.Expected = target().Binding
+	owned.Owner = *owned.Expected.Session.LaunchOwner
+	refused(owned)
+}

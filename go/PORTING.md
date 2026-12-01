@@ -1787,8 +1787,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   then rereads for the ordinary prompt writer. The paired child and exec-pane
   fixture pins preference and observed-only model bytes, the pane-PID
   SessionStart refusal, no activity on a later first-seen invocation, and
-  adoption surviving prompt rollback without emitting context. Independent
-  Stop adoption, remembered-session prompt fallback and sampling remain open.
+  adoption surviving prompt rollback without emitting context. An
+  independent non-interrupted Stop also adopts an empty session after
+  installed-observer arbitration. The paired child and exec-pane fixture
+  pins NoAdmittedStart with an unbatched failure only for a supplied final,
+  activity-only disposition, empty interrupt refusal and exact pane
+  interruption. **Parity divergence — Agy independent Stop adoption: native
+  accepts stored pane-start drift with an intact marker; Go refuses.**
+  `TestPrivateAgyInitialPromptAdoptionMatchesNative` pins both stored outcomes
+  with the same private child fixture and unchanged marker.
+  Remembered-session prompt fallback and sampling remain open.
   Ordinary Stop now queues bounded supplied text and model for an exact
   unowned running Agy tmux binding using the native selection fence.
   `TestPrivateAgyStartupMatchesNative` pairs the empty provider output,

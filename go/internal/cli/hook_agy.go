@@ -104,7 +104,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	if launch == nil && !isStop && !isPrompt && !isTool && binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 		return hookReport{}
 	}
-	proved := proveAgyStartup(ctx, observer, callerPID, *identity, binding, probe, isPrompt && launch == nil)
+	proved := proveAgyStartup(ctx, observer, callerPID, *identity, binding, probe, (isPrompt || isStop) && launch == nil)
 	if !proved.Valid() || original.Valid() && proved != original {
 		return hookReport{}
 	}
@@ -130,6 +130,12 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		}
 	}
 	if isStop {
+		if owner == nil && !stop.Interrupted && binding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) {
+			target = adoptAgySession(ctx, store, *target, incarnation, stop.Session)
+			if target == nil {
+				return hookReport{}
+			}
+		}
 		app.captureAgyStop(ctx, root, store, *target, owner, incarnation, stop, activityOnly)
 		return hookReport{}
 	}
@@ -141,7 +147,10 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			return startAgyPrompt(ctx, root, store, *target, probe, *owner, incarnation, prompt)
 		}
 		if owner == nil && binding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) {
-			return adoptAgyPrompt(ctx, root, store, *target, probe, incarnation, prompt)
+			target = adoptAgySession(ctx, store, *target, incarnation, prompt.Session)
+			if target == nil {
+				return hookReport{}
+			}
 		}
 		return publishAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, prompt)
 	}
@@ -207,25 +216,25 @@ func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, targ
 	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
 }
 
-// Native adopt_initial_session learns coordinates before ordinary prompt
-// activity. Only the latter transaction can create a turn or publish context.
-func adoptAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
-	probe core.EndpointProbe, runtime core.ProcessIncarnation, event agy.PreInvocation,
-) hookReport {
+// Native adopt_initial_session learns coordinates before processing the
+// event. A fresh snapshot fences the separate prompt or capture path.
+func adoptAgySession(ctx context.Context, store ports.Store, target ports.AgyHookTarget,
+	runtime core.ProcessIncarnation, session string,
+) *ports.AgyHookTarget {
 	if !commitAgyStartup(ctx, store, ports.AgyStartupObservation{
 		Target: target, Runtime: runtime, InitialAdoption: true,
-		Session: event.Session, ObservedAtMs: hookNowMs(),
+		Session: session, ObservedAtMs: hookNowMs(),
 	}) {
-		return hookReport{}
+		return nil
 	}
 	binding := target.Binding
 	binding.Session = core.BindingSessionState{RuntimeState: "running", Runtime: &runtime,
-		ProviderSessionID: &event.Session, LastTransition: new(string(core.LaunchTransitionStarted))}
+		ProviderSessionID: &session, LastTransition: new(string(core.LaunchTransitionStarted))}
 	fresh, _, err := readAgyHookTarget(ctx, store, binding.EndpointKey())
 	if err != nil || fresh == nil || !reflect.DeepEqual(fresh.Binding, binding) {
-		return hookReport{}
+		return nil
 	}
-	return publishAgyPrompt(ctx, root, store, *fresh, probe, nil, runtime, event)
+	return fresh
 }
 
 func (app application) captureAgyStop(ctx context.Context, root home.Root, store ports.Store,

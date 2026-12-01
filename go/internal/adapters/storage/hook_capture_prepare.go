@@ -182,7 +182,9 @@ func prepareCaptureEvent(r records, p ports.HookCapturePreparation) (*core.HookC
 		session.ProviderSessionID == nil || *session.ProviderSessionID != p.ProviderSession {
 		return nil, nil
 	}
-	if agy && (binding.Server.Host != "tmux" || session.PlainProgram != nil || p.Runtime.PID == binding.PanePID) {
+	if agy && (binding.Server.Host != "tmux" || session.PlainProgram != nil ||
+		p.Runtime.PID == binding.PanePID && (p.Owner != (core.ProcessIncarnation{}) ||
+			binding.PaneIncarnation == nil || *binding.PaneIncarnation != p.Runtime.StartIdentity)) {
 		return nil, nil
 	}
 	if pi || agy {

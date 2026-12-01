@@ -124,7 +124,8 @@ type AgyHookTarget struct {
 // AgyStartupObservation carries a proved Antigravity session start.
 // Owner is present only for a verified managed launch.
 // FirstPreInvocation can name only an already-admitted, sessionless owned runtime.
-// InitialAdoption learns an independent prompt session without a launch model.
+// InitialAdoption learns an independent session from a prompt or a
+// non-interrupted Stop, without a launch model.
 type AgyStartupObservation struct {
 	Target             AgyHookTarget
 	Owner              *core.ProcessIncarnation

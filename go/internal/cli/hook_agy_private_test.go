@@ -474,18 +474,31 @@ func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
 		{name: "promptless", preferred: new("codex"), channel: new(true)},
 		{name: "later"},
 		{name: "failed prompt", preferred: new("codex"), channel: new(false)},
+		{name: "child Stop", stop: "adopt-stop", preferred: new("codex"), channel: new(false)},
+		{name: "exec pane Stop", stop: "adopt-stop", execPane: true},
+		{name: "activity-only Stop", stop: "adopt-stop-only"},
+		{name: "installed observer", stop: "adopt-stop-only", skipStop: true, installStop: true},
+		{name: "empty interrupt", stop: "adopt-stop-interrupt", skipStop: true},
+		{name: "exec pane interrupt", stop: "adopt-stop-interrupt", execPane: true, seedTurn: true},
+		{name: "missing pane marker", stop: "adopt-stop", skipStop: true, missingMarker: true},
+		{name: "stored pane-start drift with intact marker", stop: "adopt-stop", stalePaneStart: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var goRows string
 			t.Run("Go", func(t *testing.T) {
-				goRows = tc.run(t, ctx, world, launcher, fake)
+				goFixture := tc
+				goFixture.skipStop = tc.skipStop || tc.stalePaneStart
+				goRows = goFixture.run(t, ctx, world, launcher, fake)
 			})
 			t.Run("Rust", func(t *testing.T) {
 				if !flavor.NativeCompatible || native == "" {
 					t.Skip("nativecompat and configured native oracle required")
 				}
-				if rustRows := tc.run(t, ctx, world, native, fake); rustRows != goRows {
-					t.Fatalf("unowned prompt state differs\nGo:   %s\nRust: %s", goRows, rustRows)
+				rustRows := tc.run(t, ctx, world, native, fake)
+				// Each run already pins its exact stored outcome, including
+				// the intentional difference for a stale stored pane start.
+				if !tc.stalePaneStart && rustRows != goRows {
+					t.Fatalf("unowned callback state differs\nGo:   %s\nRust: %s", goRows, rustRows)
 				}
 			})
 		})
@@ -493,10 +506,12 @@ func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
 }
 
 type agyAdoptionFixture struct {
-	name      string
-	execPane  bool
-	preferred *string
-	channel   *bool
+	name                                                           string
+	execPane                                                       bool
+	preferred                                                      *string
+	channel                                                        *bool
+	stop                                                           string
+	skipStop, installStop, seedTurn, missingMarker, stalePaneStart bool
 }
 
 func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, executable, fake string) string {
@@ -645,6 +660,41 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		write("INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel) VALUES (?,?,?)", member, f.preferred, f.channel)
 	}
 
+	if f.stop != "" {
+		if f.stalePaneStart {
+			write("UPDATE bindings SET pane_incarnation=? WHERE id=?", *binding.PaneIncarnation+"-fixture-drift", binding.ID)
+		}
+		if f.missingMarker {
+			if cleared, err := host.ClearBinding(ctx, binding, identity); err != nil || !cleared {
+				t.Fatalf("clear fixture marker = %t: %v", cleared, err)
+			}
+		}
+		if f.installStop {
+			config := filepath.Join(private, "home", ".gemini", "config", "hooks.json")
+			if err := os.MkdirAll(filepath.Dir(config), 0700); err != nil {
+				t.Fatal(err)
+			}
+			command := "'" + strings.ReplaceAll(executable, "'", "'\\''") + "' __hook agy"
+			hooks := fmt.Sprintf(`{"tmt":{"Stop":[{"type":"command","command":%q,"timeout":3}]}}`, command)
+			if err := os.WriteFile(config, []byte(hooks), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if f.seedTurn {
+			if out := callback("adopt-first"); out != "{}" {
+				t.Fatalf("initial turn returned unexpected context: %q", out)
+			}
+		}
+		if out := callback(f.stop); out != "{}" {
+			t.Fatalf("independent Stop returned context: %q", out)
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+			return len(logs) == 0, err
+		})
+		return f.stopRows(t, ctx, db, ready)
+	}
 	now := hookNowMs()
 	write(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
 		wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
@@ -706,4 +756,48 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		t.Fatalf("adopted rows = %s, want %s", rows, prefix+suffix)
 	}
 	return response + "\n" + rows
+}
+
+func (f agyAdoptionFixture) stopRows(t *testing.T, ctx context.Context, db *sql.DB, ready string) string {
+	t.Helper()
+	var rows string
+	if err := db.QueryRowContext(ctx, `SELECT json_array(b.runtime_state,b.last_transition,
+		b.observed_provider_session_id,COALESCE(CAST(b.runtime_pid AS TEXT)=?,0),
+		b.runtime_start_identity IS NOT NULL,b.launch_owner_pid,p.preferred_harness,p.channel,
+		p.remembered_harness,p.runtime_mode,p.provider_session_id,p.driver_state_version,
+		json_extract(p.driver_state,'$.activity.state'),json_extract(p.driver_state,'$.model'),
+		(SELECT COUNT(*) FROM capture_batches),(SELECT COUNT(*) FROM capture_batches WHERE closed_ms IS NULL),
+		(SELECT COUNT(*) FROM recent_responses),
+		json((SELECT json_group_array(json_array(outcome,batch_id IS NULL)) FROM hook_capture_receipts)),
+		json((SELECT json_group_array(json_array(failure,batch_id IS NULL)) FROM capture_entries WHERE kind='failure')))
+		FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, ready).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	pref, _ := json.Marshal(f.preferred)
+	channel := "null"
+	if f.channel != nil {
+		channel = "0"
+		if *f.channel {
+			channel = "1"
+		}
+	}
+	preferences := string(pref) + "," + channel
+	want := `["running","started","agy-fixture-session",1,1,null,` + preferences +
+		`,"agy","default","agy-fixture-session",null,null,null,0,0,0,[["no_admitted_start",1]],`
+	if f.stop == "adopt-stop" {
+		want += `[["worker_error",1]]]`
+	} else {
+		want += `[]]`
+	}
+	switch {
+	case f.skipStop:
+		want = `["unknown",null,null,0,0,null,` + preferences + `,null,null,null,null,null,null,0,0,0,[],[]]`
+	case f.seedTurn:
+		want = `["running","started","agy-fixture-session",1,1,null,` + preferences +
+			`,"agy","default","agy-fixture-session",5,"idle",null,1,0,0,[["committed",0]],[]]`
+	}
+	if rows != want {
+		t.Fatalf("independent Stop rows = %s, want %s", rows, want)
+	}
+	return rows
 }
