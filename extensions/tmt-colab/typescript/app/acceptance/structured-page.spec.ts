@@ -824,11 +824,12 @@ test('the Work crumb returns to the last active tab and defaults to Home', async
 
     const preference = () => page.evaluate((name) => localStorage.getItem(name), key);
     // The pill names the module; the crumb starts at the project (#7113) and follows the remembered
-    // Work tab.
+    // Work tab. Wait for the hydrated project crumb before checking the topbar geometry.
+    const project = page.locator('.colab-scope-crumb', { hasText: /^Launch$/ });
+    await expect(project).toBeVisible();
     await expect(
       page.locator('.tmt-ui-topbar').getByRole('link', { name: 'Work', exact: true }),
     ).toHaveCount(0);
-    const project = page.locator('.colab-scope-crumb', { hasText: /^Launch$/ });
     // Exact #7084 pill-to-crumb gap on a page that has a project crumb (#7113).
     for (const width of [1440, 1280, 1512, 1920]) {
       await page.setViewportSize({ width, height: 900 });
