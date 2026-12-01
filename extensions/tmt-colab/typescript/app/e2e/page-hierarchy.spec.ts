@@ -498,7 +498,10 @@ for (const width of [1440, 390])
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme });
       await mount(page, 'work-fields');
-      const tile = page.locator('.page-title-row').getByRole('button', { name: 'Add page icon' });
+      const row = page.locator('.page-title-row').filter({
+        has: page.getByRole('button', { name: /^(Add|Change) page icon$/ }),
+      });
+      const tile = row.getByRole('button', { name: 'Add page icon' });
       await expect(tile).toBeVisible();
       await expect(tile).toHaveCSS('opacity', '1');
       await expect(tile).toHaveCSS('border-top-style', 'dashed');
@@ -511,8 +514,16 @@ for (const width of [1440, 390])
         return color;
       });
       await expect(tile).toHaveCSS('border-top-color', edge);
-      await expect(tile).toHaveCSS('width', '64px');
-      await expect(tile).toHaveCSS('height', '64px');
+      const size = width === 390 ? '48px' : '64px';
+      await expect(tile).toHaveCSS('width', size);
+      await expect(tile).toHaveCSS('height', size);
+      const title = row.locator('h1');
+      const gap = () =>
+        title.evaluate((node) => {
+          const icon = node.parentElement!.querySelector('.page-icon-tile')!;
+          return node.getBoundingClientRect().left - icon.getBoundingClientRect().right;
+        });
+      await expect.poll(gap).toBeCloseTo(16, 0);
       await expect(tile.locator('svg')).toBeVisible();
       await expect(
         page.getByText('Review the release and confirm the remaining work.', { exact: true }),
@@ -520,6 +531,22 @@ for (const width of [1440, 390])
       await page.screenshot({
         path: await capturePath(`7065-page-icon-${width}-${colorScheme}.png`),
       });
+      if (width === 390) {
+        await tile.click();
+        await page
+          .getByRole('dialog', { name: 'Page icon', exact: true })
+          .getByRole('button', { name: '🚀', exact: true })
+          .click();
+        const changedTile = row.getByRole('button', { name: 'Change page icon', exact: true });
+        await expect(changedTile).toHaveText('🚀');
+        await expect(changedTile).toHaveCSS('width', size);
+        await expect(changedTile).toHaveCSS('height', size);
+        await expect(changedTile).toHaveCSS('font-size', '28px');
+        await expect.poll(gap).toBeCloseTo(16, 0);
+        await page.screenshot({
+          path: await capturePath(`7065-page-icon-filled-${width}-${colorScheme}.png`),
+        });
+      }
     });
 
 test('a reader has no page icon picker entry point', async ({ page }) => {
