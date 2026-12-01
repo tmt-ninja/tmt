@@ -87,12 +87,12 @@ pub(crate) struct Claim {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DrawResult {
     pub accepted: usize,
-    notices: Vec<Notice>,
+    notices: Vec<DiagramDrawNotice>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Notice {
+struct DiagramDrawNotice {
     block_id: String,
     source_sha256: String,
     agent: String,
@@ -309,7 +309,7 @@ pub(crate) fn record(
                     &item.source_sha256,
                 )?
             {
-                result.notices.push(Notice {
+                result.notices.push(DiagramDrawNotice {
                     block_id: item.block_id.clone(),
                     source_sha256: item.source_sha256.clone(),
                     operation_id: operation_id(

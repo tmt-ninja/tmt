@@ -36,16 +36,15 @@ impl Drop for Fixture {
     }
 }
 
-/// A store left at the schema before the current one, as an older Colab saved it: the current
-/// step adds the recovery ledger and per-page audit timestamp.
-fn previous_schema(layout: &Layout) -> (PathBuf, u32) {
+/// The schema before the recovery ledger and per-page audit, including none of the later tables.
+fn schema_before_recovery(layout: &Layout) -> (PathBuf, u32) {
     let store = layout.directory.join("space.db");
     Store::open(layout).unwrap().close().unwrap();
-    let previous = SCHEMA_VERSION - 1;
+    let previous = 29;
     Connection::open(&store)
         .unwrap()
         .execute_batch(&format!(
-            "DROP TABLE recovery_operations; ALTER TABLE pages DROP COLUMN history_reclaimed_at_ms; PRAGMA user_version={previous}"
+            "DROP TABLE diagram_notices; DROP TABLE diagram_writers; DROP TABLE diagram_draws; DROP TABLE recovery_operations; ALTER TABLE pages DROP COLUMN history_reclaimed_at_ms; PRAGMA user_version={previous}"
         ))
         .unwrap();
     (store, previous)
@@ -65,7 +64,7 @@ fn names(layout: &Layout) -> Vec<String> {
 fn schema_30_commit_failure_rolls_back_ledger_audit_and_version_before_reopen() {
     let fixture = Fixture::new();
     let layout = fixture.layout();
-    let (store, previous) = previous_schema(&layout);
+    let (store, previous) = schema_before_recovery(&layout);
     assert_eq!(previous, 29);
     let reader = Connection::open(&store).unwrap();
     // With a rollback journal a reader permits BEGIN IMMEDIATE and schema writes,
@@ -79,10 +78,16 @@ fn schema_30_commit_failure_rolls_back_ledger_audit_and_version_before_reopen() 
         if error.code == rusqlite::ErrorCode::DatabaseBusy)
     );
     drop(reader);
-    let has_table = || {
+    let tables = [
+        "recovery_operations",
+        "diagram_draws",
+        "diagram_writers",
+        "diagram_notices",
+    ];
+    let has_table = |table| {
         Connection::open(&store)
             .unwrap()
-            .table_exists(None, "recovery_operations")
+            .table_exists(None, table)
             .unwrap()
     };
     let has_audit = || {
@@ -92,11 +97,11 @@ fn schema_30_commit_failure_rolls_back_ledger_audit_and_version_before_reopen() 
             .is_ok()
     };
     assert_eq!(version(&store), 29);
-    assert!(!has_table());
+    assert!(tables.iter().all(|table| !has_table(*table)));
     assert!(!has_audit());
     Store::open(&layout).unwrap().close().unwrap();
-    assert_eq!(version(&store), 30);
-    assert!(has_table());
+    assert_eq!(version(&store), SCHEMA_VERSION);
+    assert!(tables.iter().all(|table| has_table(*table)));
     assert!(has_audit());
 }
 
@@ -210,7 +215,7 @@ fn busy_physical_conversion_keeps_the_store_usable_and_retries_on_next_open() {
 fn an_upgrade_snapshots_the_store_first_and_owner_only() {
     let fixture = Fixture::new();
     let layout = fixture.layout();
-    let (store, previous) = previous_schema(&layout);
+    let (store, previous) = schema_before_recovery(&layout);
     let before = fs::read(&store).unwrap();
     Store::open(&layout).unwrap().close().unwrap();
     assert_eq!(version(&store), SCHEMA_VERSION);
@@ -240,7 +245,7 @@ fn a_new_store_and_a_current_store_make_no_copy() {
 fn a_copy_that_cannot_be_written_stops_the_migration_and_leaves_the_store_untouched() {
     let fixture = Fixture::new();
     let layout = fixture.layout();
-    let (store, previous) = previous_schema(&layout);
+    let (store, previous) = schema_before_recovery(&layout);
     // A directory where the partial file goes cannot be removed or created over.
     let blocker = layout
         .directory
@@ -269,13 +274,13 @@ fn a_copy_that_cannot_be_written_stops_the_migration_and_leaves_the_store_untouc
 fn a_second_upgrade_from_the_same_schema_replaces_the_copy() {
     let fixture = Fixture::new();
     let layout = fixture.layout();
-    let (store, previous) = previous_schema(&layout);
+    let (store, previous) = schema_before_recovery(&layout);
     Store::open(&layout).unwrap().close().unwrap();
     // The same schema again, now with different content.
     Connection::open(&store)
         .unwrap()
         .execute_batch(&format!(
-            "DROP TABLE recovery_operations; ALTER TABLE pages DROP COLUMN history_reclaimed_at_ms; PRAGMA user_version={previous}; CREATE TABLE marker(x); VACUUM"
+            "DROP TABLE diagram_notices; DROP TABLE diagram_writers; DROP TABLE diagram_draws; DROP TABLE recovery_operations; ALTER TABLE pages DROP COLUMN history_reclaimed_at_ms; PRAGMA user_version={previous}; CREATE TABLE marker(x); VACUUM"
         ))
         .unwrap();
     let second = fs::read(&store).unwrap();
@@ -288,7 +293,7 @@ fn a_second_upgrade_from_the_same_schema_replaces_the_copy() {
 fn only_the_two_newest_copies_stay_and_other_names_are_left_alone() {
     let fixture = Fixture::new();
     let layout = fixture.layout();
-    let (store, previous) = previous_schema(&layout);
+    let (store, previous) = schema_before_recovery(&layout);
     for old in [3, 7] {
         fs::write(backup_path(&store, old), format!("v{old}")).unwrap();
     }
@@ -319,7 +324,7 @@ fn only_the_two_newest_copies_stay_and_other_names_are_left_alone() {
 fn a_migration_that_fails_partway_keeps_its_copy_and_every_older_one() {
     let fixture = Fixture::new();
     let layout = fixture.layout();
-    let (store, _) = previous_schema(&layout);
+    let (store, _) = schema_before_recovery(&layout);
     // Keep exercising the two-statement migration 18, even while the newest schema is later. Its second statement fails after its first one has executed.
     let previous = 17;
     Connection::open(&store)
@@ -365,7 +370,7 @@ fn a_migration_that_fails_partway_keeps_its_copy_and_every_older_one() {
 fn the_copy_just_taken_stays_even_when_copies_at_newer_schemas_exist() {
     let fixture = Fixture::new();
     let layout = fixture.layout();
-    let (store, previous) = previous_schema(&layout);
+    let (store, previous) = schema_before_recovery(&layout);
     // Copies from a newer Colab outrank the one this open takes by schema number.
     for newer in [SCHEMA_VERSION + 10, SCHEMA_VERSION + 11] {
         fs::write(backup_path(&store, newer), format!("v{newer}")).unwrap();

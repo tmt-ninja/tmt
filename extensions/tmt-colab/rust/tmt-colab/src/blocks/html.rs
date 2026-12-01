@@ -1051,12 +1051,21 @@ mod tests {
         for (name, blocks) in cases() {
             let html = render(&blocks);
             let report = crate::page_check::check(&html).unwrap();
-            // The registry is not read offline; an unregistered question is the only finding allowed.
-            assert!(
-                report.findings.iter().all(|f| f.element == "tmt-question"),
-                "{name}: {:?}",
-                report.findings
-            );
+            // Registry findings are independent of the exported markup. The empty diagram
+            // deliberately preserves unfinished source and should produce the offline warning.
+            let findings: Vec<_> = report
+                .findings
+                .iter()
+                .filter(|finding| finding.element != "tmt-question")
+                .map(|finding| (finding.element.as_str(), finding.ordinal, finding.code))
+                .collect();
+            let expected: &[(&str, usize, &str)] =
+                if name == "diagrams as their source, with and without a title" {
+                    &[("code", 2, "diagram-empty")]
+                } else {
+                    &[]
+                };
+            assert_eq!(findings, expected, "{name}: {:?}", report.findings);
         }
     }
 }
