@@ -226,6 +226,16 @@ func runAgyDigestFixture(dir, executable string) error {
 				id, question = "tool-two", "Next question?"
 			}
 			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"PreToolUse","toolCall":{"name":"ask_question","id":%q,"args":{"questions":[{"question":%q,"options":["one"]}]}}}`, thread, id, question)
+		case "digest-continue-discovered", "digest-continue-scoped", "digest-continue-wrong-owner":
+			args = []string{"__digest-hook", "agy", "--discover-launch"}
+			if kind != "digest-continue-discovered" {
+				scope, err := os.ReadFile(filepath.Join(dir, kind+"-scope"))
+				if err != nil {
+					return err
+				}
+				args = []string{"__digest-hook", "agy", "--launch", string(scope)}
+			}
+			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"finalModelOutput":"digest final evidence"}`
 		case "digest", "repeat":
 			args = []string{"__digest-hook", "agy", "--discover-launch"}
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true}`

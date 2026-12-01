@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -57,15 +59,23 @@ func (app application) runAgyDigest(ctx context.Context, root home.Root, out *os
 		Batch: core.DigestChecklist{IdentityID: handoff.Launch.IdentityID, ID: handoff.ChecklistID, AttemptToken: handoff.AttemptToken},
 		Text:  handoff.Digest,
 	}
+	var recheckRefusal hookDigestRefusal
 	recheck := func(ctx context.Context) bool {
-		evidence, err := app.observeAgyDigestLaunch(ctx, store, session, &handoff.Launch, runner)
-		return err == nil && evidence != nil && evidence.runtime == *handoff.Runtime
+		evidence, err := app.observeAgyDigestLaunch(ctx, store, session, &handoff.Launch, handoff.Runtime, true, runner)
+		if err != nil {
+			_ = errors.As(err, &recheckRefusal)
+			return false
+		}
+		return evidence != nil && evidence.runtime == *handoff.Runtime
 	}
 	write := func(ctx context.Context, payload []byte) (int, error) {
 		attempted = true
 		return process.WriteHandoff(ctx, out, payload)
 	}
 	learning, _ = publishProviderStopDigest(ctx, store, claim, agy.EncodeDigestTurn, recheck, nil, write, hookNowMs)
+	if recheckRefusal != "" {
+		learning = core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(recheckRefusal)}
+	}
 	return 0, attempted
 }
 
@@ -93,11 +103,16 @@ func (app application) prepareAgyDigestHandoff(ctx context.Context, root home.Ro
 		return nil
 	}
 	defer closeStore()
-	evidence, err := app.observeAgyDigestLaunch(ctx, store, stop.Session, scope, runner)
-	if err != nil || evidence == nil {
-		return err
+	// Native capture_before_digest runs without launch learning or a supplied
+	// scope. Only its publication failure blocks subsequent launch admission.
+	if agy.HasSetupStopObserver() {
+		capture, _ := app.observeAgyDigestLaunch(ctx, store, stop.Session, nil, nil, false, runner)
+		if err := app.captureAgyBeforeDigest(ctx, root, store, capture, stop, hookNowMs()); err != nil {
+			return err
+		}
 	}
-	if err := app.captureAgyBeforeDigest(ctx, root, store, evidence, stop, hookNowMs()); err != nil {
+	evidence, err := app.observeAgyDigestLaunch(ctx, store, stop.Session, scope, nil, true, runner)
+	if err != nil || evidence == nil {
 		return err
 	}
 	if err := app.drainHookCapturesForDigest(ctx, root, store, evidence.launch.IdentityID); err != nil {
@@ -118,7 +133,7 @@ func (app application) prepareAgyDigestHandoff(ctx context.Context, root home.Ro
 }
 
 func (app application) observeAgyDigestLaunch(ctx context.Context, store ports.Store, session string,
-	scope *core.HookCaptureLaunch, runner ports.Process,
+	scope *core.HookCaptureLaunch, runtimeFence *core.ProcessIncarnation, allowContinuation bool, runner ports.Process,
 ) (*agyDigestLaunchEvidence, error) {
 	claim, probe, failure, probed := app.caller.observeCaller(ctx)
 	if failure != nil {
@@ -131,7 +146,7 @@ func (app application) observeAgyDigestLaunch(ctx context.Context, store ports.S
 		return nil, nil
 	}
 	endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
-	return proveAgyDigestLaunch(ctx, store, endpoint, probe, session, scope, runner)
+	return proveAgyDigestLaunch(ctx, store, endpoint, probe, session, scope, runtimeFence, allowContinuation, runner)
 }
 
 type agyDigestLaunchEvidence struct {
@@ -141,38 +156,48 @@ type agyDigestLaunchEvidence struct {
 	selection string
 }
 
-// proveAgyDigestLaunch freezes the endpoint binding and remembered pair in
-// one read, then proves the independent callback against that exact snapshot.
-// The result grants no capture or delivery authority.
+// readAgyDigestTarget freezes the endpoint, binding and remembered selection
+// in one read before the callback checks live process evidence.
+func readAgyDigestTarget(ctx context.Context, store ports.Store, endpoint core.EndpointKey) (*ports.AgyHookTarget, *core.ResumeSnapshot, error) {
+	var target *ports.AgyHookTarget
+	var selected *core.ResumeSnapshot
+	err := store.Read(ctx, func(tx ports.StoreTx) error {
+		repo := tx.Bindings()
+		candidate, err := repo.ReadAgyHookTarget(endpoint)
+		if err != nil || candidate == nil || candidate.Binding.EndpointKey() != endpoint || candidate.CaptureSelectionFingerprint == "" {
+			return err
+		}
+		binding := &candidate.Binding
+		remembered, err := repo.ReadResume(binding.IdentityID)
+		if err != nil || remembered == nil || remembered.Identity.ID != binding.IdentityID ||
+			!reflect.DeepEqual(remembered.PriorBinding, binding) {
+			return err
+		}
+		target, selected = candidate, remembered
+		return nil
+	})
+	return target, selected, err
+}
+
+func agyDigestRemembered(selected *core.ResumeSnapshot, session string) bool {
+	return selected.Selected != nil && selected.Selected.Driver == core.DriverAgy && selected.Selected.ProviderSession == session
+}
+
+// proveAgyDigestLaunch mirrors native verified_digest_launch for both the
+// worker and parent. The result alone grants no capture or delivery authority.
 func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.EndpointKey, probe core.EndpointProbe,
-	session string, scope *core.HookCaptureLaunch, runner ports.Process,
+	session string, scope *core.HookCaptureLaunch, runtimeFence *core.ProcessIncarnation, allowContinuation bool, runner ports.Process,
 ) (*agyDigestLaunchEvidence, error) {
 	if session == "" || runner == nil {
 		return nil, nil
 	}
-	var selected *core.ResumeSnapshot
-	var selection string
-	err := store.Read(ctx, func(tx ports.StoreTx) error {
-		repo := tx.Bindings()
-		target, err := repo.ReadAgyHookTarget(endpoint)
-		if err != nil || target == nil || target.Binding.EndpointKey() != endpoint || target.CaptureSelectionFingerprint == "" {
-			return err
-		}
-		binding := &target.Binding
-		remembered, err := repo.ReadResume(binding.IdentityID)
-		if err != nil || remembered == nil || remembered.Identity.ID != binding.IdentityID ||
-			!reflect.DeepEqual(remembered.PriorBinding, binding) || remembered.Selected == nil ||
-			remembered.Selected.Driver != "agy" || remembered.Selected.ProviderSession != session {
-			return err
-		}
-		selected, selection = remembered, target.CaptureSelectionFingerprint
-		return nil
-	})
-	if err != nil || selected == nil {
+	target, selected, err := readAgyDigestTarget(ctx, store, endpoint)
+	if err != nil || target == nil {
 		return nil, err
 	}
-	binding := *selected.PriorBinding
-	if binding.Session.LaunchOwner == nil {
+	binding := target.Binding
+	if binding.Session.LaunchOwner == nil ||
+		runtimeFence != nil && (binding.Session.Runtime == nil || *binding.Session.Runtime != *runtimeFence) {
 		return nil, nil
 	}
 	owner := *binding.Session.LaunchOwner
@@ -186,12 +211,53 @@ func proveAgyDigestLaunch(ctx context.Context, store ports.Store, endpoint core.
 			return nil, nil
 		}
 	}
-	main, err := agy.ProveDigestStop(ctx, runtime.Observer{Process: runner}, os.Getpid(),
-		selected.Identity, binding, probe, session, owner)
+	observer := runtime.Observer{Process: runner}
+	if !agyAwaitingSession(binding.Session) {
+		if !agyDigestRemembered(selected, session) {
+			return nil, nil
+		}
+		main, err := agy.ProveDigestStop(ctx, observer, os.Getpid(), selected.Identity, binding, probe, session, owner)
+		if err != nil || main.PID == 0 {
+			return nil, err
+		}
+		return &agyDigestLaunchEvidence{launch: launch, binding: binding, runtime: main, selection: target.CaptureSelectionFingerprint}, nil
+	}
+	if !allowContinuation || binding.Session.Runtime.PID == binding.PanePID {
+		return nil, nil
+	}
+	main, err := agy.ProveDigestOwner(ctx, observer, os.Getpid(), selected.Identity, binding, probe, owner)
 	if err != nil || main.PID == 0 {
 		return nil, err
 	}
-	return &agyDigestLaunchEvidence{launch: launch, binding: binding, runtime: main, selection: selection}, nil
+	expected, changed, err := commitAgyHookContinuation(ctx, store, *target, owner, main, session)
+	if err != nil {
+		return nil, agyDigestContinuationFailure(ctx, "write", err)
+	}
+	if !changed {
+		return nil, nil
+	}
+	fresh, remembered, err := readAgyDigestTarget(ctx, store, endpoint)
+	if err != nil {
+		return nil, agyDigestContinuationFailure(ctx, "read", err)
+	}
+	if fresh == nil || !reflect.DeepEqual(fresh.Binding, expected) || !agyDigestRemembered(remembered, session) {
+		return nil, nil
+	}
+	if state, _ := core.EvaluateBinding(remembered.Identity, &fresh.Binding, probe); state != core.BindingActive {
+		return nil, nil
+	}
+	return &agyDigestLaunchEvidence{launch: launch, binding: fresh.Binding, runtime: main,
+		selection: fresh.CaptureSelectionFingerprint}, nil
+}
+
+func agyDigestContinuationFailure(ctx context.Context, stage string, err error) hookDigestRefusal {
+	if ctx.Err() == context.DeadlineExceeded || errors.Is(err, errHookCommitBudget) {
+		return hookDigestRefusal("launch:deadline")
+	}
+	if storage.IsBusy(err) {
+		return hookDigestRefusal("launch:continuation:" + stage + ":busy")
+	}
+	return hookDigestRefusal("launch:continuation:" + stage + ":error")
 }
 
 // prepareAgyStopCapture follows native CaptureEvent::prepare for the proved

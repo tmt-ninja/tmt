@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -42,6 +43,10 @@ func TestManagedAgyAwaitingStopMatchesNative(t *testing.T) {
 		"await stop same", "await stop next", "await stop interrupt",
 		"await stop capture failure", "await stop observer owns capture",
 	})
+}
+
+func TestManagedAgyAwaitingDigestMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"digest awaiting discovered", "digest awaiting scoped", "digest running", "digest running refused"})
 }
 
 func checkManagedAgyLaunches(t *testing.T, scenarios []string) {
@@ -329,6 +334,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	}
 	if replay {
 		return managedAgyReplayEvidence(t, ctx, db, scenario, normalize, callback, preset, write)
+	}
+	if strings.HasPrefix(scenario, "digest ") {
+		return managedAgyAwaitingDigestEvidence(t, ctx, db, root, private, executable, scenario, member, callback, write)
 	}
 	if strings.HasPrefix(scenario, "await stop ") {
 		return managedAgyAwaitingStopEvidence(t, ctx, db, root, private, executable, scenario, native, callback, preset, write)
@@ -722,6 +730,118 @@ func managedAgyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, nativ
 		evidence.WriteString(state.phase + "\n" + state.rows + "\n")
 	}
 	return evidence.String()
+}
+
+func managedAgyAwaitingDigestEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
+	private, executable, scenario, member string, callback func(string) string, write func(string, ...any),
+) string {
+	t.Helper()
+	installManagedAgyStopObserver(t, private, executable)
+	const session = "agy-fixture-session"
+	old, stage := session, "digest-continue-discovered"
+	if scenario == "digest awaiting scoped" {
+		old, stage = "prior-session", "digest-continue-scoped"
+	}
+	awaiting := strings.HasPrefix(scenario, "digest awaiting ")
+	if awaiting {
+		write(`UPDATE bindings SET runtime_state='unknown',last_transition='ended',observed_provider_session_id=?`, old)
+		write("UPDATE identity_session_preferences SET provider_session_id=?", old)
+		write("UPDATE capture_batches SET session_id=?", old)
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	seedPrivateDigestItem(t, ctx, store, db, core.IdentityID(member))
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var launch core.HookCaptureLaunch
+	if err := db.QueryRowContext(ctx, "SELECT identity_id,id,launch_owner_pid,launch_owner_start_identity FROM bindings").
+		Scan(&launch.IdentityID, &launch.BindingID, &launch.OwnerPID, &launch.OwnerStart); err != nil {
+		t.Fatal(err)
+	}
+	saveScope := func(stage string, scope core.HookCaptureLaunch) {
+		t.Helper()
+		data, err := json.Marshal(scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(private, "fixture", stage+"-scope"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveScope("digest-continue-scoped", launch)
+	launch.OwnerStart = "ps-v1:Mon Jan 1 00:00:00 2024"
+	saveScope("digest-continue-wrong-owner", launch)
+	row := func(query string) string {
+		t.Helper()
+		var result string
+		if err := db.QueryRowContext(ctx, query).Scan(&result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	sessionState := func() string {
+		return row(`SELECT json_array(b.runtime_state,b.last_transition,b.observed_provider_session_id,p.provider_session_id)
+			FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`)
+	}
+	if awaiting {
+		before := sessionState()
+		if out := callback("digest-continue-wrong-owner"); out != "{}" || sessionState() != before ||
+			row("SELECT count(*) FROM focus_checklists") != "0" || row("SELECT count(*) FROM recent_responses") != "0" {
+			t.Fatalf("wrong supplied owner changed awaiting Digest state: %q %s", out, sessionState())
+		}
+	}
+	if scenario == "digest running refused" {
+		before := sessionState()
+		if got := callback("digest-continue-wrong-owner"); got != "{}" || sessionState() != before {
+			t.Fatalf("wrong supplied owner changed the Running launch: %q %s", got, sessionState())
+		}
+		waitPrivateHookCaptures(t, ctx, root)
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+			return len(logs) == 0, err
+		})
+		finals := row(`SELECT json_group_array(text) FROM recent_responses`)
+		if finals != `["digest final evidence"]` || row("SELECT count(*) FROM focus_checklists") != "0" {
+			t.Fatalf("capture did not precede scoped refusal: finals = %s", finals)
+		}
+		return before + "\n" + finals
+	}
+	raw := callback(stage)
+	var handoff struct {
+		Decision string
+		Reason   string
+	}
+	if err := json.Unmarshal([]byte(raw), &handoff); err != nil || handoff.Decision != "continue" ||
+		!strings.Contains(handoff.Reason, "Private pending Digest item") {
+		t.Fatalf("continued Digest output = %q: %v", raw, err)
+	}
+	waitPrivateHookCaptures(t, ctx, root)
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+		return len(logs) == 0, err
+	})
+	transition, finals, open, captures := "ended", "[]", "1", "0"
+	switch scenario {
+	case "digest awaiting scoped":
+		open = "0"
+	case "digest running":
+		transition, finals, captures = "resumed", `["digest final evidence"]`, "1"
+	}
+	wantSession := fmt.Sprintf(`["running",%q,%q,%q]`, transition, session, session)
+	finalState := row(`SELECT json_group_array(text) FROM recent_responses`)
+	claim := row(`SELECT json_group_array(state) FROM focus_checklists`)
+	openBatches := row("SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL")
+	captureReceipts := row("SELECT count(*) FROM hook_capture_receipts WHERE outcome='committed'")
+	if sessionState() != wantSession || finalState != finals || claim != `["delivered"]` ||
+		openBatches != open || captureReceipts != captures {
+		t.Fatalf("BeforeDigest state %s, finals %s, claims %s, open %s, receipts %s",
+			sessionState(), finalState, claim, openBatches, captureReceipts)
+	}
+	return sessionState() + "\n" + finalState + "\n" + claim + "\n" + captureReceipts
 }
 
 func installManagedAgyStopObserver(t *testing.T, private, executable string) string {

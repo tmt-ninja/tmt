@@ -13,6 +13,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -80,10 +81,11 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: panePID, Incarnation: new(token), Marker: &marker}}}
 	launch := core.HookCaptureLaunch{IdentityID: identity.ID, BindingID: binding.ID, OwnerPID: ownerPID, OwnerStart: token}
 	for _, tc := range []struct {
-		name        string
-		mutate      func(*agyDigestSnapshotFixture, *core.HookCaptureLaunch)
-		wantQueries []string
-		wantProof   bool
+		name         string
+		mutate       func(*agyDigestSnapshotFixture, *core.HookCaptureLaunch)
+		runtimeFence *core.ProcessIncarnation
+		wantQueries  []string
+		wantProof    bool
 	}{
 		{name: "exact", wantQueries: []string{"endpoint", "resume"}, wantProof: true},
 		{name: "missing endpoint", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) { f.binding = nil },
@@ -105,6 +107,12 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 		{name: "different supplied owner", mutate: func(_ *agyDigestSnapshotFixture, scope *core.HookCaptureLaunch) {
 			scope.OwnerStart = "old"
 		}, wantQueries: []string{"endpoint", "resume"}},
+		{name: "claimed runtime drift", runtimeFence: &core.ProcessIncarnation{PID: runtimePID, StartIdentity: "claimed-start"},
+			mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
+				for _, b := range []*core.Binding{f.binding, f.resume.PriorBinding} {
+					b.Session.RuntimeState, b.Session.LastTransition = "unknown", new("ended")
+				}
+			}, wantQueries: []string{"endpoint", "resume"}},
 		{name: "failed snapshot close", mutate: func(f *agyDigestSnapshotFixture, _ *core.HookCaptureLaunch) {
 			f.closeErr = errors.New("fixture snapshot close failed")
 		}, wantQueries: []string{"endpoint", "resume"}},
@@ -136,15 +144,48 @@ func TestAgyDigestAdmissionUsesOneExactReadBeforeProcessProof(t *testing.T) {
 				t.Fatalf("unexpected process probe %v", spec.Args)
 				return ports.Bounded{}, nil
 			})
-			got, err := proveAgyDigestLaunch(t.Context(), f, f.endpoint, probe, session, &scope, runner)
+			got, err := proveAgyDigestLaunch(t.Context(), f, f.endpoint, probe, session, &scope, tc.runtimeFence, true, runner)
 			if !errors.Is(err, f.closeErr) || f.reads != 1 || !slices.Equal(f.queries, tc.wantQueries) ||
 				(got != nil) != tc.wantProof {
 				t.Fatalf("admission = %+v, %v, snapshots = %d, queries = %v", got, err, f.reads, f.queries)
+			}
+			if tc.runtimeFence != nil {
+				batch := core.DigestChecklist{IdentityID: identity.ID, ID: "claimed", AttemptToken: "exact", State: core.DigestStateClaimed}
+				claims := &claudeDigestFixture{policy: core.DigestPolicyView{IdentityID: identity.ID, ActiveChecklist: &batch}}
+				_, err := publishProviderStopDigest(t.Context(), claims, digest.ClaimedChecklist{Batch: batch, Text: "held"},
+					agy.EncodeDigestTurn, func(context.Context) bool { return got != nil }, nil,
+					func(context.Context, []byte) (int, error) {
+						t.Fatal("drifted runtime wrote the handoff")
+						return 0, nil
+					},
+					func() uint64 { return 10 })
+				want := core.DigestSettlement{IdentityID: identity.ID, ChecklistID: batch.ID,
+					AttemptToken: batch.AttemptToken, Outcome: core.DigestStateDefinitelyUnsent, NowMs: 10}
+				if err != nil || !slices.Equal(claims.settled, []core.DigestSettlement{want}) {
+					t.Fatalf("unverified Agy handoff settlement = %+v, %v", claims.settled, err)
+				}
 			}
 			if tc.wantProof && (queries != 3 || got.launch != launch || got.runtime != main || got.selection != "exact-selection" || !reflect.DeepEqual(got.binding, binding)) {
 				t.Fatalf("proved evidence = %+v after %d queries", got, queries)
 			}
 		})
+	}
+}
+
+func TestAgyDigestContinuationFailureTokens(t *testing.T) {
+	for _, tc := range []struct {
+		stage string
+		err   error
+		want  hookDigestRefusal
+	}{
+		{"write", errors.New("private failure"), "launch:continuation:write:error"},
+		{"read", &storage.BusyError{}, "launch:continuation:read:busy"},
+		{"write", errHookCommitBudget, "launch:deadline"},
+	} {
+		if got := agyDigestContinuationFailure(t.Context(), tc.stage, tc.err); got != tc.want ||
+			digestRefusalFromWorker([]byte(got)) != tc.want {
+			t.Fatalf("continuation %s refusal = %q, want %q", tc.stage, got, tc.want)
+		}
 	}
 }
 

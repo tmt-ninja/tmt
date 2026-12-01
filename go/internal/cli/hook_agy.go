@@ -254,6 +254,23 @@ func agyAwaitingSession(state core.BindingSessionState) bool {
 func continueAgyHookSession(ctx context.Context, store ports.Store, target ports.AgyHookTarget, probe core.EndpointProbe,
 	owner, runtime core.ProcessIncarnation, session string,
 ) *ports.AgyHookTarget {
+	expected, changed, err := commitAgyHookContinuation(ctx, store, target, owner, runtime, session)
+	if err != nil || !changed {
+		return nil
+	}
+	fresh, identity, err := readAgyHookTarget(ctx, store, expected.EndpointKey())
+	if err != nil || fresh == nil || identity == nil || !reflect.DeepEqual(fresh.Binding, expected) {
+		return nil
+	}
+	if state, _ := core.EvaluateBinding(*identity, &fresh.Binding, probe); state != core.BindingActive {
+		return nil
+	}
+	return fresh
+}
+
+func commitAgyHookContinuation(ctx context.Context, store ports.Store, target ports.AgyHookTarget,
+	owner, runtime core.ProcessIncarnation, session string,
+) (core.Binding, bool, error) {
 	var changed bool
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
@@ -263,20 +280,13 @@ func continueAgyHookSession(ctx context.Context, store ports.Store, target ports
 		return err
 	})
 	if err != nil || !changed {
-		return nil
+		return core.Binding{}, changed, err
 	}
 	expected := target.Binding
 	expected.Session.RuntimeState = "running"
 	expected.Session.ProviderSessionID = &session
 	expected.Session.PlainProgram, expected.Session.StartRefusal = nil, nil
-	fresh, identity, err := readAgyHookTarget(ctx, store, expected.EndpointKey())
-	if err != nil || fresh == nil || identity == nil || !reflect.DeepEqual(fresh.Binding, expected) {
-		return nil
-	}
-	if state, _ := core.EvaluateBinding(*identity, &fresh.Binding, probe); state != core.BindingActive {
-		return nil
-	}
-	return fresh
+	return expected, true, nil
 }
 
 // classifyAgyStart mirrors refused_start for the supported independent

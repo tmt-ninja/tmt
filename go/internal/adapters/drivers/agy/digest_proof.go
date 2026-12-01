@@ -25,12 +25,27 @@ func ProveDigestStop(ctx context.Context, observer digestProcessObserver, caller
 		return core.ProcessIncarnation{}, err
 	}
 	session := binding.Session
-	if observer == nil || callerPID <= 0 || callerPID > math.MaxInt32 || sessionID == "" ||
+	if sessionID == "" || session.RuntimeState != "running" || session.PlainProgram != nil ||
+		session.ProviderSessionID == nil || *session.ProviderSessionID != sessionID {
+		return core.ProcessIncarnation{}, nil
+	}
+	return ProveDigestOwner(ctx, observer, callerPID, identity, binding, probe, owner)
+}
+
+// ProveDigestOwner verifies the processes and endpoint before the Digest
+// caller checks or continues its bound session.
+func ProveDigestOwner(ctx context.Context, observer digestProcessObserver, callerPID int, identity core.Identity,
+	binding core.Binding, probe core.EndpointProbe, owner core.ProcessIncarnation,
+) (core.ProcessIncarnation, error) {
+	if err := ctx.Err(); err != nil {
+		return core.ProcessIncarnation{}, err
+	}
+	session := binding.Session
+	if observer == nil || callerPID <= 0 || callerPID > math.MaxInt32 ||
 		binding.ID == "" || binding.PaneID == "" || binding.PanePID == 0 || binding.PanePID > math.MaxInt32 ||
 		identity.ID == "" || binding.IdentityID != identity.ID || binding.Server.ID == "" ||
 		binding.Server.PID == 0 || binding.Server.StartTime == "" || binding.Server.Host == "" || binding.Server.Socket == "" ||
-		session.RuntimeState != "running" || session.PlainProgram != nil || session.ProviderSessionID == nil ||
-		*session.ProviderSessionID != sessionID || session.Runtime == nil || session.LaunchOwner == nil || *session.LaunchOwner != owner {
+		session.Runtime == nil || session.LaunchOwner == nil || *session.LaunchOwner != owner {
 		return core.ProcessIncarnation{}, nil
 	}
 	expected := digestIncarnation(*session.Runtime)

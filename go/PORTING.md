@@ -1982,7 +1982,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   and changed keys, interrupt, installed-observer refusal and publication
   failure after continuation. Native's definite-unpublished diagnostic
   receipt remains in CLI-29e.
-  Remaining: BeforeDigest continuation and same-process plain exec.
+  BeforeDigest capture runs before launch continuation and never captures a
+  Stop retroactively. The worker and parent require the exact proved owner,
+  child and reread session, including the handed-off runtime in the parent.
+  `TestManagedAgyAwaitingDigestMatchesNative` compares scoped and discovered
+  continuation, claim settlement, Running capture and capture before a
+  later scope refusal. A drifted claimed runtime settles unsent.
+  Remaining: same-process plain exec.
 - [ ] `CLI-29b`. Agy built-in PTY and remaining host callbacks.
   Match the native caller and owner proofs for startup, prompts, tools and
   Stop. Keep Digest handoff admission in CLI-49f.
