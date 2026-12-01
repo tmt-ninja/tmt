@@ -686,7 +686,8 @@ for (const width of [1440, 390])
       await page.locator('.page-mobile-title .page-icon-tile').click();
       await page
         .getByRole('dialog', { name: 'Page icon', exact: true })
-        .getByRole('button', { name: /^🚀(?: |$)/ })
+        .getByRole('grid', { name: 'Suggested', exact: true })
+        .getByRole('button', { name: '🚀 rocket', exact: true })
         .click();
       await expect(page.locator('.page-mobile-title .page-icon-tile')).toHaveText('🚀');
       const frame = (state: string) =>
