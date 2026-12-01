@@ -136,6 +136,8 @@ type AgyStartupObservation struct {
 	ObservedAtMs       uint64
 	FirstPreInvocation bool
 	InitialAdoption    bool
+	// IncumbentEvidence applies only to Target.Binding.Session.Runtime.
+	IncumbentEvidence RuntimeIncumbentEvidence
 }
 
 // AgyPreInvocationObservation carries a verified turn boundary. Owner is
@@ -181,18 +183,26 @@ type PiHookTarget struct {
 	CaptureSelectionFingerprint string
 }
 
-// PiIncumbentEvidence classifies the exact recorded runtime before replacement.
-type PiIncumbentEvidence string
+// RuntimeIncumbentEvidence classifies the exact recorded runtime before replacement.
+type RuntimeIncumbentEvidence string
 
 const (
-	PiIncumbentUnproved PiIncumbentEvidence = ""
-	PiIncumbentGone     PiIncumbentEvidence = "gone"
-	PiIncumbentAlive    PiIncumbentEvidence = "alive"
+	RuntimeIncumbentUnproved RuntimeIncumbentEvidence = ""
+	RuntimeIncumbentGone     RuntimeIncumbentEvidence = "gone"
+	RuntimeIncumbentAlive    RuntimeIncumbentEvidence = "alive"
 )
 
-func (e PiIncumbentEvidence) Valid() bool {
-	return e == PiIncumbentUnproved || e == PiIncumbentGone || e == PiIncumbentAlive
+func (e RuntimeIncumbentEvidence) Valid() bool {
+	return e == RuntimeIncumbentUnproved || e == RuntimeIncumbentGone || e == RuntimeIncumbentAlive
 }
+
+type PiIncumbentEvidence = RuntimeIncumbentEvidence
+
+const (
+	PiIncumbentUnproved = RuntimeIncumbentUnproved
+	PiIncumbentGone     = RuntimeIncumbentGone
+	PiIncumbentAlive    = RuntimeIncumbentAlive
+)
 
 // PiHookObservation carries verified external process evidence. A nil Owner
 // describes an independent callback. Before admission, Owner names the exact proved

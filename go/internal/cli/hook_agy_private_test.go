@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -478,6 +480,12 @@ func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
 		{name: "remembered resume with failed prompt", remembered: true, preferred: new("agy"), channel: new(false)},
 		{name: "remembered later invocation", remembered: true, preferred: new("agy"), channel: new(false)},
 		{name: "remembered pane process", remembered: true, execPane: true, preferred: new("agy")},
+		{name: "replace gone with SessionStart", replacement: &agyReplacementFixture{old: "gone", callback: "startup", want: "started"}},
+		{name: "replace reused PID with first prompt", replacement: &agyReplacementFixture{old: "reused", callback: "adopt-first", want: "resumed"}},
+		{name: "replace live Ended with SessionStart", replacement: &agyReplacementFixture{old: "ended", callback: "startup", want: "started"}},
+		{name: "refuse live Running replacement", replacement: &agyReplacementFixture{old: "live", callback: "startup"}},
+		{name: "refuse suspended replacement", replacement: &agyReplacementFixture{old: "suspended", callback: "startup"}},
+		{name: "replacement survives failed prompt", replacement: &agyReplacementFixture{old: "gone", callback: "adopt-first", want: "resumed", failPrompt: true}},
 		{name: "child Stop", stop: "adopt-stop", preferred: new("codex"), channel: new(false)},
 		{name: "exec pane Stop", stop: "adopt-stop", execPane: true},
 		{name: "activity-only Stop", stop: "adopt-stop-only"},
@@ -492,13 +500,13 @@ func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
 			t.Run("Go", func(t *testing.T) {
 				goFixture := tc
 				goFixture.skipStop = tc.skipStop || tc.stalePaneStart
-				goRows = goFixture.run(t, ctx, world, launcher, fake)
+				goRows = goFixture.run(t, ctx, world, launcher, fake, false)
 			})
 			t.Run("Rust", func(t *testing.T) {
 				if !flavor.NativeCompatible || native == "" {
 					t.Skip("nativecompat and configured native oracle required")
 				}
-				rustRows := tc.run(t, ctx, world, native, fake)
+				rustRows := tc.run(t, ctx, world, native, fake, true)
 				// Each run already pins its exact stored outcome, including
 				// the intentional difference for a stale stored pane start.
 				if !tc.stalePaneStart && rustRows != goRows {
@@ -515,10 +523,11 @@ type agyAdoptionFixture struct {
 	preferred                                                      *string
 	channel                                                        *bool
 	stop                                                           string
+	replacement                                                    *agyReplacementFixture
 	skipStop, installStop, seedTurn, missingMarker, stalePaneStart bool
 }
 
-func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, executable, fake string) string {
+func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, executable, fake string, native bool) string {
 	t.Helper()
 	private := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(private, "state"))
@@ -664,6 +673,9 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		// Native can record a refusal diagnostic. Each adoption fixture starts
 		// from the default binding that adopt_initial_session requires.
 		write("UPDATE bindings SET runtime_start_refusal=NULL WHERE id=?", binding.ID)
+	}
+	if f.replacement != nil {
+		return f.replacement.run(t, ctx, server, host.ProbeBinding, binding, db, ready, callback, write, native)
 	}
 	if f.remembered {
 		write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel,remembered_harness,
@@ -851,4 +863,171 @@ func (f agyAdoptionFixture) stopRows(t *testing.T, ctx context.Context, db *sql.
 		t.Fatalf("independent Stop rows = %s, want %s", rows, want)
 	}
 	return rows
+}
+
+type agyReplacementFixture struct {
+	old, callback, want string
+	failPrompt          bool
+}
+
+func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tmuxtest.Server,
+	probe func(context.Context, ports.PaneRef) (core.EndpointProbe, error),
+	binding core.Binding, db *sql.DB, ready string, callback func(string) string, write func(string, ...any), native bool,
+) string {
+	t.Helper()
+	command := "exec /bin/cat"
+	if f.old == "suspended" {
+		command = "exec /bin/sh -i"
+	}
+	oldPane := ports.PaneRef{Server: server.Socket, PaneID: strings.TrimSpace(server.Run(
+		"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", command))}
+	oldProbe, err := probe(ctx, oldPane)
+	if err != nil || len(oldProbe.Panes) != 1 || oldProbe.Panes[0].Incarnation == nil {
+		t.Fatalf("private incumbent pane = %+v: %v", oldProbe, err)
+	}
+	old := runtime.Incarnation{PID: int(oldProbe.Panes[0].PID), Start: *oldProbe.Panes[0].Incarnation}
+	observer := runtime.Observer{Process: process.Runner{}}
+	expectIncumbent := func(ctx context.Context, state runtime.State) {
+		t.Helper()
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			got, err := observer.Observe(ctx, old.PID)
+			return got.State == state && (state == runtime.Gone || got.Incarnation == old), err
+		})
+	}
+	expectIncumbent(ctx, runtime.Alive)
+	start, state, transition := old.Start, "running", "started"
+	switch f.old {
+	case "gone":
+		server.Run("kill-pane", "-t", oldPane.PaneID)
+		expectIncumbent(ctx, runtime.Gone)
+	case "reused":
+		start = "ps-v1:Mon Jan 1 00:00:00 2001"
+	case "ended":
+		state, transition = "unknown", "ended"
+	case "suspended":
+		// Stop the foreground job using the private pane's terminal. The
+		// same interactive shell owns the stopped job and reaps it.
+		pidPath := filepath.Join(t.TempDir(), "incumbent")
+		job := `printf '%s\n' "$$" > ` + core.CommandWord(pidPath) + "; exec /bin/cat"
+		server.Run("send-keys", "-t", oldPane.PaneID, "-l", "/bin/sh -c "+core.CommandWord(job))
+		server.Run("send-keys", "-t", oldPane.PaneID, "Enter")
+		var child runtime.Incarnation
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			value, err := os.ReadFile(pidPath)
+			if os.IsNotExist(err) || err == nil && len(value) == 0 {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			var pid int
+			if _, err := fmt.Sscan(string(value), &pid); err != nil {
+				return false, err
+			}
+			got, err := observer.Observe(ctx, pid)
+			if err == nil && got.State == runtime.Alive && got.Incarnation.Valid() {
+				child = got.Incarnation
+			}
+			return child.Valid(), err
+		})
+		if child.PID == old.PID {
+			t.Fatal("private suspended fixture requires a separate shell and foreground job")
+		}
+		old = child
+		start = old.Start
+		t.Cleanup(func() {
+			if t.Failed() {
+				t.Logf("private incumbent pane: %s", server.Run("capture-pane", "-p", "-t", oldPane.PaneID))
+			}
+		})
+		server.Run("send-keys", "-t", oldPane.PaneID, "C-z")
+		expectIncumbent(ctx, runtime.Suspended)
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			got, err := observer.Observe(cleanup, old.PID)
+			if err == nil && got.Match(old) == runtime.Gone {
+				return
+			}
+			if err != nil || got.State != runtime.Suspended || got.Incarnation != old {
+				t.Errorf("private suspended incumbent changed before cleanup: %+v, %v", got, err)
+				return
+			}
+			job := fmt.Sprintf("kill -KILL %d; wait %d", old.PID, old.PID)
+			server.Run("send-keys", "-t", oldPane.PaneID, "-l", job)
+			server.Run("send-keys", "-t", oldPane.PaneID, "Enter")
+			expectIncumbent(cleanup, runtime.Gone)
+		}()
+	}
+	remembered := "agy-fixture-session"
+	if f.callback == "startup" {
+		remembered = "older-agy-session"
+	}
+	write(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,runtime_start_identity=?,
+		observed_provider_session_id=?,launch_owner_pid=?,launch_owner_start_identity=? WHERE id=?`,
+		state, transition, old.PID, start, remembered, binding.PanePID, *binding.PaneIncarnation, binding.ID)
+	write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel,remembered_harness,
+		runtime_mode,provider_session_id,stale_at_ms,resume_pending_at_ms)
+		VALUES (?,'agy',1,'agy','default',?,1,2)`, binding.IdentityID, remembered)
+	write(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+		VALUES ('prior',?,?,'agy',?,?,?,?)`, binding.IdentityID, binding.ID, remembered, old.PID, start, hookNowMs())
+	if f.failPrompt {
+		write(`CREATE TRIGGER fail_replacement_prompt BEFORE INSERT ON capture_batches
+			BEGIN SELECT RAISE(ABORT,'fixture: replacement prompt write failed'); END`)
+	}
+
+	var candidatePID int
+	if _, err := fmt.Sscan(ready, &candidatePID); err != nil {
+		t.Fatalf("candidate PID = %q: %v", ready, err)
+	}
+	candidate, err := observer.Observe(ctx, candidatePID)
+	if err != nil || candidate.State != runtime.Alive || !candidate.Incarnation.Valid() {
+		t.Fatalf("private Agy candidate = %+v: %v", candidate, err)
+	}
+	out := callback(f.callback)
+	if native && f.want == "" {
+		const refusal = "tmt: lifecycle context unavailable; continuing without context.\n{}"
+		if out != refusal {
+			t.Fatalf("native replacement refusal = %q, want %q", out, refusal)
+		}
+		out = "{}" // Native refusal diagnostics are a separate slice.
+	}
+	wantContext := f.want != "" && !f.failPrompt
+	if wantContext && !strings.HasPrefix(out, `{"injectSteps":[{"systemMessage":{"systemMessage":`) || !wantContext && out != "{}" {
+		t.Fatalf("replacement context = %q, want lifecycle context=%t", out, wantContext)
+	}
+	var rows string
+	if err := db.QueryRowContext(ctx, `SELECT json_array(b.runtime_state,b.last_transition,
+		COALESCE(b.runtime_pid=? AND b.runtime_start_identity=?,0),
+		b.runtime_pid=? AND b.runtime_start_identity=?,b.observed_provider_session_id,
+		b.launch_owner_pid=?,b.launch_owner_start_identity=?,p.preferred_harness,p.channel,p.remembered_harness,
+		p.runtime_mode,p.provider_session_id,p.stale_at_ms,p.resume_pending_at_ms,p.driver_state_version,
+		json_remove(p.driver_state,'$.observed.observedAtMs','$.activity.pid','$.activity.start',
+			'$.activity.sinceMs','$.activity.lastActivityMs'),
+		(SELECT COUNT(*) FROM capture_batches WHERE closed_ms IS NULL),
+		(SELECT COUNT(*) FROM capture_batches WHERE id='prior' AND closed_ms IS NOT NULL))
+		FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`,
+		candidatePID, candidate.Incarnation.Start, old.PID, start, binding.PanePID, *binding.PaneIncarnation).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if f.want == "" {
+		want := fmt.Sprintf(`["%s","%s",0,1,"%s",1,1,"agy",1,"agy","default","%s",1,2,null,null,1,0]`,
+			state, transition, remembered, remembered)
+		if rows != want {
+			t.Fatalf("refused replacement rows = %s, want %s", rows, want)
+		}
+		return out + "\n" + rows
+	}
+	document := `{"model":"gemini-2.5-pro-high","observed":{"model":"gemini-2.5-pro-high"}}`
+	open := 0
+	if f.want == "resumed" && !f.failPrompt {
+		document = `{"model":"gemini-2.5-pro-high","activity":{"session":"agy-fixture-session","state":"working","turn":null},"observed":{"model":"gemini-2.5-pro-high"}}`
+		open = 1
+	}
+	want := fmt.Sprintf(`["running","%s",1,0,"agy-fixture-session",null,null,"agy",1,"agy","default","agy-fixture-session",null,null,5,%s,%d,1]`,
+		f.want, document, open)
+	if rows != want {
+		t.Fatalf("replacement rows = %s, want %s", rows, want)
+	}
+	return out + "\n" + rows
 }

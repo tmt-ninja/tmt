@@ -84,7 +84,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	target := event.Target
 	expected := &target.Binding
 	paneProcess := event.Runtime.PID == expected.PanePID
-	if expected.Server.Host != "tmux" ||
+	if expected.Server.Host != "tmux" || !event.IncumbentEvidence.Valid() ||
 		paneProcess && (!event.InitialAdoption || expected.PaneIncarnation == nil || *expected.PaneIncarnation != event.Runtime.StartIdentity) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
 		!validStart(event.Session) || !safeTime(event.ObservedAtMs) || event.Model != nil && !validHookModel(*event.Model) {
@@ -93,7 +93,11 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	if event.InitialAdoption && (event.Owner != nil || event.FirstPreInvocation || event.Model != nil) {
 		return false, nil
 	}
-	if event.Owner == nil && expected.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
+	replacement := event.IncumbentEvidence != ports.RuntimeIncumbentUnproved
+	if replacement && !validAgyReplacement(event) {
+		return false, nil
+	}
+	if event.Owner == nil && !replacement && expected.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 		return false, nil
 	}
 	current, err := r.FindByIdentity(expected.IdentityID)
@@ -113,12 +117,15 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	}
 	var previous *decodedDriverState
 	if remembered := preferences.Selected; remembered != nil {
-		if event.InitialAdoption || remembered.Driver != agyDriver || remembered.Mode != "default" || remembered.ProviderSession != event.Session {
+		exactSession := remembered.ProviderSession == event.Session
+		if event.InitialAdoption || remembered.Driver != agyDriver || remembered.Mode != "default" ||
+			!exactSession && (!replacement || event.FirstPreInvocation) {
 			return false, nil
 		}
 		previous = readDriverState(remembered.State)
 	} else {
-		if event.FirstPreInvocation || !event.InitialAdoption && preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver {
+		if replacement || event.FirstPreInvocation ||
+			!event.InitialAdoption && preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver {
 			return false, nil
 		}
 		var retained bool
@@ -136,12 +143,13 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		transition = core.LaunchTransitionResumed
 	}
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running',last_transition=?,
-		runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=? WHERE id=?`,
+		runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=?,runtime_start_refusal=NULL,
+		launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?`,
 		transition, event.Runtime.PID, event.Runtime.StartIdentity, event.Session, expected.ID))
 	if err := requiredMutation(ok, err, "binding changed during Antigravity startup"); err != nil {
 		return false, err
 	}
-	if event.InitialAdoption || event.FirstPreInvocation {
+	if replacement || event.InitialAdoption || event.FirstPreInvocation {
 		if err := r.closeBindingCapture(expected.ID, event.ObservedAtMs); err != nil {
 			return false, err
 		}
@@ -160,6 +168,20 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	}
 	err = r.rememberDriverSession(expected.IdentityID, agyDriver, "default", event.Session, state, version)
 	return err == nil, err
+}
+
+// AgyObservation::propose only accepts a different incarnation after exact
+// loss or when a live incumbent has recorded its Ended transition.
+func validAgyReplacement(event ports.AgyStartupObservation) bool {
+	binding := event.Target.Binding
+	old := binding.Session
+	if event.Owner != nil || event.InitialAdoption || old.PlainProgram != nil ||
+		old.Runtime == nil || *old.Runtime == event.Runtime || event.Runtime.PID == binding.PanePID {
+		return false
+	}
+	return event.IncumbentEvidence == ports.RuntimeIncumbentGone ||
+		event.IncumbentEvidence == ports.RuntimeIncumbentAlive &&
+			old.LastTransition != nil && *old.LastTransition == "ended"
 }
 
 func agyStartDocument(event ports.AgyStartupObservation, previous *decodedDriverState) (*string, *uint16, error) {

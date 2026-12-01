@@ -1778,7 +1778,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pairs the native `injectSteps` context and stored binding and preference
   bytes on the same private pane, normalizing only the observed timestamp.
   Forged ancestry and stale binding/current/retained fences grant no write.
-  Independent replacement and PTY startup remain open. The pure PreInvocation
+  PTY startup remains open. The pure PreInvocation
   decoder pins first versus later invocation and first-only prompt text
   in `TestAgyPreInvocationMatchesNativePromptShape`. An exact unowned
   running tmux session now renders native incoming-only ephemeral context,
@@ -1811,8 +1811,21 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   reselection, stale and pending clearing, closure of a previous batch,
   rollback of the prompt alone, and ordinary context on replay. A later
   invocation or pane process cannot admit the session. Native refusal
-  diagnostics and their housekeeping, incumbent replacement, other hosts
-  and sampling remain open.
+  diagnostics and their housekeeping, other hosts and sampling remain open.
+  Independently proved movable tmux children can replace a different
+  incumbent with a current Agy/default selection. Native
+  `AgyObservation::propose` requires the exact incumbent to be Gone,
+  including PID reuse, or Alive with an Ended transition. The binding and
+  preference CAS clears the previous owner, start refusal and capture
+  boundary while preserving the launch and Digest rows. SessionStart can
+  name a new session. First PreInvocation must match the remembered
+  session, and prompt rollback leaves the replacement admitted.
+  The private Go/Rust fixture pins admitted rows, output and refusal
+  boundaries. Native emits the lifecycle-unavailable diagnostic on
+  live-Running and suspended refusals; Go emits the empty provider object.
+  The Go storage test pins no-write evidence drift and
+  unrelated authority. Same-process turnover, plain program and
+  unremembered or retained-only replacement remain open.
   Ordinary Stop now queues bounded supplied text and model for an exact
   unowned running Agy tmux binding using the native selection fence.
   `TestPrivateAgyStartupMatchesNative` pairs the empty provider output,

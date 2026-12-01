@@ -101,9 +101,6 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	binding := target.Binding
-	if launch == nil && !isStop && !isPrompt && !isTool && binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
-		return hookReport{}
-	}
 	proved := proveAgyStartup(ctx, observer, callerPID, *identity, binding, probe, (isPrompt || isStop) && launch == nil)
 	if !proved.Valid() || original.Valid() && proved != original {
 		return hookReport{}
@@ -144,17 +141,22 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			if prompt.Invocation != 1 {
 				return hookReport{}
 			}
-			return startAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, prompt)
+			return startAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, ports.RuntimeIncumbentUnproved, prompt)
 		}
 		if owner == nil && binding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) {
 			adopted := adoptAgySession(ctx, store, *target, incarnation, prompt.Session)
 			if adopted == nil {
 				if prompt.Invocation == 1 && incarnation.PID != binding.PanePID {
-					return startAgyPrompt(ctx, root, store, *target, probe, nil, incarnation, prompt)
+					return startAgyPrompt(ctx, root, store, *target, probe, nil, incarnation, ports.RuntimeIncumbentUnproved, prompt)
 				}
 				return hookReport{}
 			}
 			target = adopted
+		} else if owner == nil && prompt.Invocation == 1 {
+			evidence := observeAgyIncumbent(ctx, observer, binding, incarnation)
+			if evidence != ports.RuntimeIncumbentUnproved {
+				return startAgyPrompt(ctx, root, store, *target, probe, nil, incarnation, evidence, prompt)
+			}
 		}
 		return publishAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, prompt)
 	}
@@ -162,18 +164,56 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		recordAgyToolActivity(ctx, store, *target, owner, incarnation, tool)
 		return hookReport{}
 	}
+	evidence := ports.RuntimeIncumbentUnproved
+	if owner == nil && binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
+		evidence = observeAgyIncumbent(ctx, observer, binding, incarnation)
+		if evidence == ports.RuntimeIncumbentUnproved {
+			return hookReport{}
+		}
+	}
 	admitted := commitAgyStartup(ctx, store, ports.AgyStartupObservation{
-		Target: *target, Owner: owner, Runtime: incarnation,
+		Target: *target, Owner: owner, Runtime: incarnation, IncumbentEvidence: evidence,
 		Session: startup.Session, Model: startup.Model, ObservedAtMs: hookNowMs(),
 	})
 	if !admitted || owner != nil && binding.Session.RuntimeState != "running" {
 		return hookReport{}
 	}
-	text, ok := hookStartContextText(ctx, root, binding, startup.Session, probe, false)
+	var expected *core.BindingSessionState
+	if evidence != ports.RuntimeIncumbentUnproved {
+		expected = &core.BindingSessionState{RuntimeState: "running", Runtime: &incarnation,
+			ProviderSessionID: &startup.Session, LastTransition: new(string(core.LaunchTransitionStarted))}
+	}
+	text, ok := hookStartContextTextWithSession(ctx, root, binding, startup.Session, probe, false, expected)
 	if !ok {
 		return hookReport{}
 	}
 	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
+}
+
+func observeAgyIncumbent(ctx context.Context, observer runtime.Observer, binding core.Binding, candidate core.ProcessIncarnation) ports.RuntimeIncumbentEvidence {
+	old := binding.Session.Runtime
+	if old == nil || *old == candidate || candidate.PID == binding.PanePID || !validHookIncarnation(*old) {
+		return ports.RuntimeIncumbentUnproved
+	}
+	expected := runtime.Incarnation{PID: int(old.PID), Start: old.StartIdentity}
+	observation, err := observer.Observe(ctx, expected.PID)
+	if err != nil {
+		return ports.RuntimeIncumbentUnproved
+	}
+	classification := observation.Match(expected)
+	if classification != runtime.Gone && classification != runtime.Alive {
+		return ports.RuntimeIncumbentUnproved
+	}
+	// Native refused_start rechecks the movable candidate after observing the
+	// incumbent. The old liveness observation cannot verify the new process.
+	current, err := observer.MainInPane(ctx, int(candidate.PID), int(binding.PanePID), "agy")
+	if err != nil || (core.ProcessIncarnation{PID: uint64(current.PID), StartIdentity: current.Start}) != candidate {
+		return ports.RuntimeIncumbentUnproved
+	}
+	if classification == runtime.Gone {
+		return ports.RuntimeIncumbentGone
+	}
+	return ports.RuntimeIncumbentAlive
 }
 
 func commitAgyStartup(ctx context.Context, store ports.Store, event ports.AgyStartupObservation) bool {
@@ -189,10 +229,11 @@ func commitAgyStartup(ctx context.Context, store ports.Store, event ports.AgySta
 // Native observe_bound_main_event_with admits the session as Resumed, then
 // commits the prompt against the new snapshot in a separate transaction.
 func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
-	probe core.EndpointProbe, owner *core.ProcessIncarnation, runtime core.ProcessIncarnation, event agy.PreInvocation,
+	probe core.EndpointProbe, owner *core.ProcessIncarnation, runtime core.ProcessIncarnation,
+	evidence ports.RuntimeIncumbentEvidence, event agy.PreInvocation,
 ) hookReport {
 	if !commitAgyStartup(ctx, store, ports.AgyStartupObservation{
-		Target: target, Owner: owner, Runtime: runtime, FirstPreInvocation: true,
+		Target: target, Owner: owner, Runtime: runtime, FirstPreInvocation: true, IncumbentEvidence: evidence,
 		Session: event.Session, Model: event.Model, ObservedAtMs: hookNowMs(),
 	}) {
 		return hookReport{}
@@ -202,6 +243,7 @@ func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, targ
 	if owner == nil {
 		expected.RuntimeState = "running"
 		expected.Runtime = &runtime
+		expected.LaunchOwner = nil
 	}
 	expected.ProviderSessionID = &event.Session
 	expected.LastTransition = new(string(core.LaunchTransitionResumed))

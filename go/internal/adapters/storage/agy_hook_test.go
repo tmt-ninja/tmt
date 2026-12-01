@@ -603,3 +603,107 @@ func TestAgyRememberedPromptRefusesDriftWithoutWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyReplacementFencesExactIncumbentAndKeepsOtherAuthority(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name     string
+		driver   string
+		drift    string
+		edit     func(*ports.AgyStartupObservation)
+		admitted bool
+	}{
+		{name: "gone replacement", admitted: true},
+		{name: "unproved", edit: func(event *ports.AgyStartupObservation) {
+			event.IncumbentEvidence = ports.RuntimeIncumbentUnproved
+		}},
+		{name: "invalid", edit: func(event *ports.AgyStartupObservation) {
+			event.IncumbentEvidence = "invalid"
+		}},
+		{name: "alive running", edit: func(event *ports.AgyStartupObservation) {
+			event.IncumbentEvidence = ports.RuntimeIncumbentAlive
+		}},
+		{name: "same incarnation", edit: func(event *ports.AgyStartupObservation) {
+			event.Runtime = *event.Target.Binding.Session.Runtime
+		}},
+		{name: "pane PID", edit: func(event *ports.AgyStartupObservation) {
+			event.Runtime = core.ProcessIncarnation{
+				PID: event.Target.Binding.PanePID, StartIdentity: *event.Target.Binding.PaneIncarnation,
+			}
+		}},
+		{name: "managed incoming", edit: func(event *ports.AgyStartupObservation) {
+			event.Owner = event.Target.Binding.Session.LaunchOwner
+		}},
+		{name: "foreign driver", driver: "codex"},
+		{name: "foreign prompt session", edit: func(event *ports.AgyStartupObservation) {
+			event.FirstPreInvocation = true
+		}},
+		{name: "binding drift", drift: "UPDATE bindings SET pane_incarnation='replaced'"},
+		{name: "preference drift", drift: "UPDATE identity_session_preferences SET channel=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, key := piHookFixture(t)
+			driver := tc.driver
+			if driver == "" {
+				driver = "agy"
+			}
+			editResumeFixture(t, store, `UPDATE bindings SET runtime_state='running',last_transition='started',
+				runtime_pid=123,runtime_start_identity='old-runtime',observed_provider_session_id='older-session',
+				launch_owner_pid=124,launch_owner_start_identity='old-owner',runtime_start_refusal='{}'`)
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,
+				remembered_harness,runtime_mode,provider_session_id)
+				SELECT identity_id,?,?,'default','older-session' FROM bindings`, driver, driver)
+			editResumeFixture(t, store, `INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,
+				runtime_pid,runtime_start,created_ms) SELECT 'prior',identity_id,id,'agy','older-session',123,'old-runtime',100 FROM bindings`)
+			editResumeFixture(t, store, `INSERT INTO launch_observations(binding_id,preferences_fingerprint,
+				owner_pid,owner_start,driver,created_at_ms,expires_at_ms,status)
+				SELECT id,?,124,'old-owner','agy',100,20000,'admitted' FROM bindings`, strings.Repeat("1", 64))
+			handOverDigestContinuation(t, store, digestTestChecklist, digestTestToken, core.DigestStateDelivered)
+			var target *ports.AgyHookTarget
+			err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				target, err = tx.Bindings().ReadAgyHookTarget(key)
+				return err
+			})
+			if err != nil || target == nil {
+				t.Fatalf("replacement target = %+v: %v", target, err)
+			}
+			if tc.drift != "" {
+				editResumeFixture(t, store, tc.drift)
+			}
+			event := ports.AgyStartupObservation{Target: *target, IncumbentEvidence: ports.RuntimeIncumbentGone,
+				Runtime: core.ProcessIncarnation{PID: 120, StartIdentity: "new-runtime"},
+				Session: "new-session", ObservedAtMs: 10000}
+			if tc.edit != nil {
+				tc.edit(&event)
+			}
+			before, cursor := agyStartupRows(t, store), roomFixtureCursor(t, store)
+			writeBindingTest(t, store, func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().ObserveAgyStartup(event)
+				requireBindingChange(t, ok, err, tc.admitted)
+				return nil
+			})
+			var closed *uint64
+			if err := store.db.QueryRowContext(t.Context(), "SELECT closed_ms FROM capture_batches WHERE id='prior'").Scan(&closed); err != nil {
+				t.Fatal(err)
+			}
+			if tc.admitted {
+				got := currentDigestBinding(t, store).Session
+				if got.Runtime == nil || *got.Runtime != event.Runtime ||
+					got.ProviderSessionID == nil || *got.ProviderSessionID != event.Session ||
+					got.LaunchOwner != nil || got.StartRefusal != nil || closed == nil || *closed != event.ObservedAtMs {
+					t.Fatalf("replacement state = %+v, prior batch closed at %v", got, closed)
+				}
+			} else if closed != nil || agyStartupRows(t, store) != before || roomFixtureCursor(t, store) != cursor {
+				t.Fatal("refused Agy replacement changed storage")
+			}
+			var observation string
+			if err := store.db.QueryRowContext(t.Context(), `SELECT json_array(owner_pid,owner_start,driver,
+				created_at_ms,expires_at_ms,status,preferences_fingerprint) FROM launch_observations`).Scan(&observation); err != nil ||
+				observation != `[124,"old-owner","agy",100,20000,"admitted","`+strings.Repeat("1", 64)+`"]` {
+				t.Fatalf("old launch observation = %s, %v", observation, err)
+			}
+			assertDigestContinuation(t, store, true)
+		})
+	}
+}
