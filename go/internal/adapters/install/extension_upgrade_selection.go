@@ -15,6 +15,7 @@ import (
 )
 
 var ErrExtensionNotInstalled = errors.New("Extension is not installed.")
+var ErrExtensionUpgradePlanChanged = errors.New("Extension installation changed after approval.")
 
 type ExtensionPinAction uint8
 
@@ -40,6 +41,25 @@ type publishedExtensionSelection struct {
 // The caller owns consent and prefix resolution.
 func UpgradePublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
 	unpin bool, running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks) (PublishedExtensionUpgrade, error) {
+	return upgradePublishedExtension(ctx, product, prefix, exact, channel, unpin, running, acquire, remote, nil)
+}
+
+type frozenExtensionUpgrade struct {
+	previous, selected string
+}
+
+// UpgradeSelectedPublishedExtension applies a frozen update without changing
+// the pin policy. Its exact predecessor is checked before acquisition and the
+// same selection is carried through the publication CAS.
+func UpgradeSelectedPublishedExtension(ctx context.Context, product, prefix, previous, selected, running string,
+	acquire release.ExtensionArchiveAcquirer) (PublishedExtensionUpgrade, error) {
+	return upgradePublishedExtension(ctx, product, prefix, "", "", false, running, acquire, nil,
+		&frozenExtensionUpgrade{previous: previous, selected: selected})
+}
+
+func upgradePublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
+	unpin bool, running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks,
+	frozen *frozenExtensionUpgrade) (PublishedExtensionUpgrade, error) {
 	var result PublishedExtensionUpgrade
 	if flavor.Trial {
 		return result, ErrTrialInstallation
@@ -68,9 +88,18 @@ func UpgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 		return result, &LocalExtensionSlotConflict{err.Error()}
 	}
 	receipt := expected.receipt
+	if frozen != nil && (receipt.versionText != frozen.previous || receipt.pinned != nil) {
+		return result, ErrExtensionUpgradePlanChanged
+	}
 	selection, err := selectPublishedExtensionVersion(receipt, channel, exact, unpin)
 	if err != nil {
 		return result, err
+	}
+	if frozen != nil {
+		if _, err := parseExtensionReleaseVersion(frozen.selected); err != nil {
+			return result, err
+		}
+		selection.Exact = frozen.selected
 	}
 	currentResult := PublishedExtensionUpgrade{
 		LocalExtensionInstallation: LocalExtensionInstallation{
@@ -87,6 +116,9 @@ func UpgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 	if !ok {
 		return result, errors.New("No official extension artifact supports this platform.")
 	}
+	if frozen != nil && receipt.target != target {
+		return result, errors.New("Installed target does not match the supported platform.")
+	}
 	if acquire == nil {
 		return result, errors.New("Published extension acquisition is unavailable.")
 	}
@@ -96,7 +128,7 @@ func UpgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 			// native_install/upgrade.rs treats an implicit same-channel
 			// pointer as advisory after download, before strict verification.
 			version, _ := parseExtensionVersion(evidence.Version)
-			if selection.Pin == ExtensionPinPreserve && string(selection.Channel) == receipt.channel &&
+			if selection.Exact == "" && selection.Pin == ExtensionPinPreserve && string(selection.Channel) == receipt.channel &&
 				version.compareMinimum(receipt.version) < 0 {
 				return true, nil
 			}

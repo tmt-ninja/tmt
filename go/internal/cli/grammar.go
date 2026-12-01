@@ -310,7 +310,7 @@ func init() {
 		grammar.children = append(grammar.children, commandSpec{name: name, hidden: true})
 	}
 	grammar.children = append(grammar.children,
-		commandSpec{name: "__native-upgrade-extensions", summary: "Internal extension upgrade plan", hidden: true, options: []string{"plan"}},
+		commandSpec{name: "__native-upgrade-extensions", summary: "Internal extension upgrade plan/apply", hidden: true, options: []string{"plan", "yes"}},
 		commandSpec{name: "__allowance", summary: "Internal bounded intake of provider allowance observations", hidden: true, operands: []operandSpec{required("provider")}},
 		commandSpec{name: "__flush", summary: "Internal finite hook queue flusher", hidden: true, operands: []operandSpec{required("log-id")}},
 		commandSpec{name: "__pty-serve", summary: "Internal built-in host member supervisor", hidden: true, trailing: true,

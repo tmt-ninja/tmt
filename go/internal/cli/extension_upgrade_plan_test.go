@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -271,43 +272,62 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 		}
 	}
 
+	run := func(world, core string, env map[string]string, input, mode string, status int) []byte {
+		t.Helper()
+		environment := tmuxtest.GuardEnv()
+		for key, value := range env {
+			environment = append(environment, key+"="+value)
+		}
+		before := snapshotInstallFixture(t, world)
+		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+			Path: core, Dir: world, Env: environment, Args: []string{"__native-upgrade-extensions", mode, "--json"},
+			Stdin: []byte(input), Timeout: 8 * time.Second, MaxOut: 64 << 10,
+		})
+		if err != nil || result.ExitCode != status || result.Truncated || len(result.Stderr) != 0 {
+			t.Fatalf("private frozen plan: %s %s (%v, status %d)", result.Stdout, result.Stderr, err, result.ExitCode)
+		}
+		if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+			t.Fatal("frozen plan changed the private world")
+		}
+		return result.Stdout
+	}
 	t.Run("frozen-drift", func(t *testing.T) {
 		goPrefix := filepath.Dir(filepath.Dir(goCore))
 		nativePrefix := filepath.Dir(filepath.Dir(nativeCore))
 		writeExtensionPlanRelease(t, goPrefix, "digest", "tmt-digest", "", []byte("private fixture"))
 		writeExtensionPlanRelease(t, nativePrefix, "digest", "tmt-digest", "", []byte("private fixture"))
-		run := func(world, core string, env map[string]string, input string) []byte {
-			t.Helper()
-			environment := tmuxtest.GuardEnv()
-			for key, value := range env {
-				environment = append(environment, key+"="+value)
-			}
-			before := snapshotInstallFixture(t, world)
-			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-				Path: core, Dir: world, Env: environment, Args: []string{"__native-upgrade-extensions", "--plan", "--json"},
-				Stdin: []byte(input), Timeout: 8 * time.Second, MaxOut: 64 << 10,
-			})
-			if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
-				t.Fatalf("private frozen plan: %s %s (%v, status %d)", result.Stdout, result.Stderr, err, result.ExitCode)
-			}
-			if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
-				t.Fatal("frozen plan changed the private world")
-			}
-			return result.Stdout
-		}
+
 		for _, input := range []string{
 			emptyExtensionPlan,
 			`{"products":[],"pending":[{"product":"digest","version":"1.0.0","selected":"1.2.3-alpha.4+01"}]}`,
 			`{"products":[],"pending":[{"product":"digest","version":"1.0.0","selected":"v1.2.3-alpha.4"}]}`,
 			`{"products":[{"product":"digest","status":"unchanged","version":"1.2.3-alpha.4"}],"pending":[]}`,
 		} {
-			want := run(nativeWorld, nativeCore, nativeEnv, input)
-			got := run(goWorld, goCore, goEnv, input)
+			want := run(nativeWorld, nativeCore, nativeEnv, input, "--plan", 0)
+			got := run(goWorld, goCore, goEnv, input, "--plan", 0)
 			if !bytes.Equal(want, got) {
 				t.Fatalf("prior input %s: Go %s\nRust %s", input, got, want)
 			}
 		}
 	})
+	t.Run("apply-refusal", func(t *testing.T) {
+		for _, tc := range []struct {
+			input  string
+			status int
+		}{
+			{emptyExtensionPlan, 0},
+			{"", 1},
+			{`{"products":[{"product":"ops","status":"unchanged","version":"1.2.3-alpha.4"}],"pending":[]}`, 1},
+			{`{"products":[],"pending":[{"product":"digest","version":"1.2.3-alpha.3","selected":"1.2.3-alpha.9"},{"product":"ops","version":"1.2.3-alpha.4","selected":"1.2.3-alpha.9"}]}`, 1},
+		} {
+			want := run(nativeWorld, nativeCore, nativeEnv, tc.input, "--yes", tc.status)
+			got := run(goWorld, goCore, goEnv, tc.input, "--yes", tc.status)
+			if !bytes.Equal(want, got) {
+				t.Fatalf("apply input %q: Go %s\nRust %s", tc.input, got, want)
+			}
+		}
+	})
+
 }
 
 const emptyExtensionPlan = `{"products":[],"pending":[]}`
@@ -347,5 +367,160 @@ func TestDecodeFrozenExtensionTargetsMatchesProtocolShape(t *testing.T) {
 		if got := decodeFrozenExtensionTargets([]byte(body)); got != nil {
 			t.Errorf("invalid plan %.256q decoded to %v", body, got)
 		}
+	}
+}
+
+func TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial refuses the worker")
+	}
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := filepath.Join(world, "managed")
+	core := writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", buildExtensionPlanCore(t))
+	command := writeExtensionPlanRelease(t, prefix, "ops", "tmt-ops", "", []byte("private predecessor"))
+	writeExtensionPlanRelease(t, prefix, "colab", "tmt-colab", "1.2.3-alpha.4", []byte("private pinned predecessor"))
+	oldPath, err := filepath.EvalSymlinks(command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRelease := filepath.Dir(oldPath)
+	beforeOld := snapshotInstallFixture(t, oldRelease)
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	const previous, selected = "1.2.3-alpha.4", "1.2.3-alpha.11"
+	archiveName := "tmt-ops-" + target + ".tar.gz"
+	manifest, archive := privateOpsExtensionArchive(t, archiveName, target, selected, "")
+	calls := 0
+	offered := selected
+	var drift func()
+	app := application{hookFlusherExecutable: core}
+	app.extensionLatest = func(context.Context, string, release.NativeChannel) (string, error) {
+		t.Fatal("apply invoked discovery")
+		return "", errors.New("unexpected discovery")
+	}
+	app.extensionAcquire = func(_ context.Context, product string, channel release.NativeChannel, exact, requestedTarget string,
+		_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+		calls++
+		if product != "ops" || channel != release.NativeAlpha || exact != selected || requestedTarget != target {
+			t.Fatalf("acquisition selection = %s %s %s %s", product, channel, exact, requestedTarget)
+		}
+		evidence := release.NativeReleaseEvidence{
+			Version: offered, Channel: channel, Target: target, ArchiveName: archiveName, ReleaseID: 11,
+			ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest)),
+		}
+		if err := checks.Verify(evidence, manifest, archive); err != nil {
+			return evidence, err
+		}
+		if drift != nil {
+			drift()
+		}
+		return evidence, nil
+	}
+	run := func(input string, want int) []byte {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "approved")
+		if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		stdin, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stdin.Close()
+		app.stdin = stdin
+		var out, stderr bytes.Buffer
+		if status := app.run(t.Context(), []string{"__native-upgrade-extensions", "--yes", "--json"}, &out, &stderr); status != want || stderr.Len() != 0 {
+			t.Fatalf("apply status %d (want %d), out %s, stderr %s", status, want, &out, &stderr)
+		}
+		return out.Bytes()
+	}
+	tuple := func(product, old, next string) string {
+		return fmt.Sprintf(`{"products":[],"pending":[{"product":%q,"version":%q,"selected":%q}]}`, product, old, next)
+	}
+	before := snapshotInstallFixture(t, world)
+	for _, tc := range []struct{ input, errorCode string }{
+		{"", "EXTENSION_UPGRADE_PLAN_INVALID"},
+		{`{"products":[{"product":"ops","status":"unchanged","version":"1"}],"pending":[]}`, "EXTENSION_UPGRADE_PLAN_INVALID"},
+		{tuple("ops", "1.2.3-alpha.3", selected), "EXTENSION_UPGRADE_PLAN_INVALID"},
+		{tuple("colab", previous, selected), "EXTENSION_UPGRADE_PLAN_INVALID"},
+		{tuple("digest", previous, selected), "EXTENSION_INSTALLATION_INVALID"},
+		{tuple("ops", previous, "x"), "EXTENSION_UPGRADE_FAILED"},
+	} {
+		if got := run(tc.input, 1); !bytes.Contains(got, []byte(tc.errorCode)) {
+			t.Fatalf("refusal %s = %s", tc.input, got)
+		}
+	}
+	if got := run(emptyExtensionPlan, 0); string(got) != `{"products":[]}`+"\n" {
+		t.Fatalf("empty apply = %s", got)
+	}
+	if calls != 0 || !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+		t.Fatal("a refused or empty plan acquired or changed private files")
+	}
+
+	approved := tuple("ops", previous, selected)
+	offered = "1.2.3-alpha.12"
+	if got := run(approved, 1); !bytes.Contains(got, []byte("candidate does not match the selected release")) ||
+		!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+		t.Fatalf("wrong selected candidate = %s", got)
+	}
+	offered = selected
+	receipt := filepath.Join(oldRelease, "receipt.json")
+	drift = func() {
+		t.Helper()
+		raw, err := os.ReadFile(receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		newReceipt := receipt + ".fixture"
+		if err := os.WriteFile(newReceipt, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(newReceipt, receipt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := run(approved, 1); !bytes.Contains(got, []byte("changed")) ||
+		!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+		t.Fatalf("same-byte receipt replacement did not fence publication: %s", got)
+	}
+	drift = nil
+	got := run(approved, 0)
+	var report struct {
+		Products []struct {
+			Product, Status, Version string
+			Details                  struct {
+				Changed, Installed, SkippedPinned bool
+				Version, RestartHint              string
+			}
+		}
+	}
+	if err := json.Unmarshal(got, &report); err != nil || len(report.Products) != 1 {
+		t.Fatalf("apply report = %s, %v", got, err)
+	}
+	row := report.Products[0]
+	if row.Product != "ops" || row.Status != "changed" || row.Version != selected || !row.Details.Changed ||
+		!row.Details.Installed || row.Details.SkippedPinned || row.Details.Version != selected ||
+		row.Details.RestartHint != "If an Ops board is open, restart it to use ops "+selected+"." {
+		t.Fatalf("changed apply report = %s", got)
+	}
+	active, err := filepath.EvalSymlinks(command)
+	if err != nil || active == oldPath || !reflect.DeepEqual(beforeOld, snapshotInstallFixture(t, oldRelease)) {
+		t.Fatalf("publication changed or reused the former release: path %q, %v", active, err)
+	}
+	activeReceipt, err := os.ReadFile(filepath.Join(filepath.Dir(active), "receipt.json"))
+	var receiptFields map[string]json.RawMessage
+	if err != nil || json.Unmarshal(activeReceipt, &receiptFields) != nil ||
+		string(receiptFields["version"]) != strconv.Quote(selected) || string(receiptFields["pinned_version"]) != "null" {
+		t.Fatalf("frozen apply changed the pin or selected the wrong release: %s, %v", activeReceipt, err)
+	}
+	after := snapshotInstallFixture(t, world)
+	if got := run(approved, 1); !bytes.Contains(got, []byte("EXTENSION_UPGRADE_PLAN_INVALID")) ||
+		calls != 3 || !reflect.DeepEqual(after, snapshotInstallFixture(t, world)) {
+		t.Fatalf("replay reached acquisition or modified the install: %s, calls=%d", got, calls)
 	}
 }

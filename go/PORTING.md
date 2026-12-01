@@ -2180,8 +2180,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   and trial refusal. Revalidation rereads the exact inventory, uses valid
   frozen targets without discovery, and falls back to fresh discovery on
   malformed input. Paired fixtures cover missing prior selections, version
-  drift, invalid frozen versions and build metadata ordering. Progress,
-  apply, parent wiring and completion protocol remain separate.
+  drift, invalid frozen versions and build metadata ordering. Hidden
+  `--yes` accepts only an empty products array and exact installed pending
+  tuples. The existing verifier requests the frozen target and publishes
+  against the same unpinned predecessor receipt, preserving its pin policy
+  and retaining every prior generation. Private fixtures pin replays,
+  wrong artifacts and same-byte receipt replacement during acquisition.
+  Progress, prefetch, worker skill publication and Remote lifecycle effects,
+  parent wiring and completion protocol remain separate.
   Native extension superseded-generation cleanup is pending Ben authorization (release pruning).
   `retention.rs::prune` keeps the active and exact previous verified generations,
   deletes older verified generations, and preserves damaged, foreign and linked

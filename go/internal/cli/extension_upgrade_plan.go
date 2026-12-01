@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 )
 
@@ -40,18 +41,18 @@ type extensionUpgradePlanRow struct {
 }
 
 type extensionUpgradePlanError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	Suggestion string `json:"suggestion,omitempty"`
 }
 
-// runExtensionUpgradePlan implements the planning arm of native
-// upgrade_all.rs::execute. The command always emits a JSON plan on success.
-func (app application) runExtensionUpgradePlan(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
+// runExtensionUpgradeWorker implements native upgrade_all.rs::execute.
+func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
 	fail := func(code, message string) int {
 		return publish(stdout, stderr, bindingFailure(code, message, 1), inv.json)
 	}
-	if !inv.has("plan") {
-		return fail("USAGE_ERROR", "Missing required option '--plan'.")
+	if !inv.has("plan") && !inv.has("yes") {
+		return fail("USAGE_ERROR", "Expected --plan or --yes.")
 	}
 	current, err := install.InspectNativeInstallation(app.hookFlusherExecutable)
 	if err != nil {
@@ -59,9 +60,27 @@ func (app application) runExtensionUpgradePlan(ctx context.Context, inv invocati
 	}
 	var input []byte
 	if app.stdin != nil {
-		// Native keeps the bytes read before an input error and treats an
-		// unreadable or invalid prior document as a fresh planning request.
-		input, _ = io.ReadAll(io.LimitReader(app.stdin, extensionUpgradePlanLimit+1))
+		input, err = io.ReadAll(io.LimitReader(app.stdin, extensionUpgradePlanLimit+1))
+	}
+	encoder := json.NewEncoder(stdout)
+	encoder.SetEscapeHTML(false)
+	// Native planning can reuse bytes read before an input error. Apply
+	// refuses a read failure before interpreting even a complete document.
+	if inv.has("yes") {
+		if err != nil {
+			return fail("EXTENSION_UPGRADE_FAILED", err.Error()+" Inspect with: tmt extension ls")
+		}
+		plan := decodeExtensionUpgradePlan(input)
+		if plan == nil || len(plan.Products) != 0 {
+			return fail("EXTENSION_UPGRADE_PLAN_INVALID", "Invalid extension upgrade plan; run tmt upgrade again.")
+		}
+		ctx, stop := interrupt.NotifyTermination(ctx)
+		defer stop()
+		report, status := app.applyExtensionUpgradePlan(ctx, current.Prefix(), plan.Pending)
+		if err := encoder.Encode(report); err != nil {
+			return fail("EXTENSION_UPGRADE_FAILED", err.Error())
+		}
+		return status
 	}
 	latest := app.extensionLatest
 	if targets := decodeFrozenExtensionTargets(input); targets != nil {
@@ -70,8 +89,6 @@ func (app application) runExtensionUpgradePlan(ctx context.Context, inv invocati
 		latest = release.NewNativeSource().LatestExtensionVersion
 	}
 	plan := planInstalledExtensionUpgrades(ctx, current.Prefix(), latest)
-	encoder := json.NewEncoder(stdout)
-	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(plan); err != nil {
 		return publish(stdout, stderr, bindingFailure("EXTENSION_UPGRADE_FAILED", err.Error(), 1), false)
 	}
@@ -119,7 +136,7 @@ func planInstalledExtensionUpgrades(ctx context.Context, prefix string, latest e
 		switch {
 		case entry.installed.Version == nil:
 			row.Status = "failed"
-			row.Error = &extensionUpgradePlanError{"EXTENSION_INSTALLATION_INVALID", invalidExtensionPlanEntry(entry.product, entry.installed)}
+			row.Error = &extensionUpgradePlanError{Code: "EXTENSION_INSTALLATION_INVALID", Message: invalidExtensionPlanEntry(entry.product, entry.installed)}
 		case entry.installed.Pinned != nil:
 			row.Status = "skippedPinned"
 			row.Version = *entry.installed.Version
@@ -127,7 +144,7 @@ func planInstalledExtensionUpgrades(ctx context.Context, prefix string, latest e
 			row.Message = fmt.Sprintf("%s %s is pinned; nothing changed. Clear the pin with: %s", entry.product, row.Version, row.Hint)
 		case entry.err != nil:
 			row.Status = "failed"
-			row.Error = &extensionUpgradePlanError{"EXTENSION_UPGRADE_FAILED", entry.err.Error() + " Inspect with: tmt extension ls"}
+			row.Error = &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_FAILED", Message: entry.err.Error() + " Inspect with: tmt extension ls"}
 		case entry.newer:
 			plan.Pending = append(plan.Pending, extensionUpgradePlanPending{Product: entry.product, Version: *entry.installed.Version, Selected: entry.selected})
 			continue
@@ -163,6 +180,23 @@ func (targets frozenExtensionTargets) discover(_ context.Context, product string
 }
 
 func decodeFrozenExtensionTargets(input []byte) frozenExtensionTargets {
+	plan := decodeExtensionUpgradePlan(input)
+	if plan == nil {
+		return nil
+	}
+	targets := make(frozenExtensionTargets, len(plan.Products)+len(plan.Pending))
+	for _, row := range plan.Products {
+		if row.Status == "unchanged" {
+			targets[row.Product] = row.Version
+		}
+	}
+	for _, pending := range plan.Pending {
+		targets[pending.Product] = pending.Selected
+	}
+	return targets
+}
+
+func decodeExtensionUpgradePlan(input []byte) *extensionUpgradePlan {
 	var doc map[string]jsontext.Value
 	var products, pending []map[string]jsontext.Value
 	// Native decodes into serde_json::Value, which keeps the last member
@@ -176,7 +210,10 @@ func decodeFrozenExtensionTargets(input []byte) frozenExtensionTargets {
 		len(products)+len(pending) > len(officialExtensions) {
 		return nil
 	}
-	targets := make(frozenExtensionTargets)
+	plan := extensionUpgradePlan{
+		Products: make([]extensionUpgradePlanRow, 0, len(products)),
+		Pending:  make([]extensionUpgradePlanPending, 0, len(pending)),
+	}
 	seen := make(map[string]bool)
 	admit := func(name string) bool {
 		if seen[name] || !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
@@ -192,20 +229,20 @@ func decodeFrozenExtensionTargets(input []byte) frozenExtensionTargets {
 		if !admit(name) || !valid {
 			return nil
 		}
-		if status == "unchanged" {
-			targets[name] = version
-		}
+		plan.Products = append(plan.Products, extensionUpgradePlanRow{Product: name, Status: status, Version: version})
 	}
 	for _, row := range pending {
-		name := extensionPlanString(row["product"])
-		selected := extensionPlanString(row["selected"])
-		if len(row) != 3 || !admit(name) || !validExtensionProtocolVersion(extensionPlanString(row["version"])) ||
-			!validExtensionProtocolVersion(selected) {
+		entry := extensionUpgradePlanPending{
+			Product: extensionPlanString(row["product"]), Version: extensionPlanString(row["version"]),
+			Selected: extensionPlanString(row["selected"]),
+		}
+		if len(row) != 3 || !admit(entry.Product) || !validExtensionProtocolVersion(entry.Version) ||
+			!validExtensionProtocolVersion(entry.Selected) {
 			return nil
 		}
-		targets[name] = selected
+		plan.Pending = append(plan.Pending, entry)
 	}
-	return targets
+	return &plan
 }
 
 func validateFrozenExtensionRow(row map[string]jsontext.Value, status string) (string, bool) {
@@ -257,4 +294,73 @@ func validExtensionProtocolVersion(value string) bool {
 		}
 	}
 	return true
+}
+
+type extensionUpgradeApplyReport struct {
+	Products []extensionUpgradeApplyRow `json:"products"`
+}
+
+type extensionUpgradeApplyRow struct {
+	Product string                     `json:"product"`
+	Status  string                     `json:"status"`
+	Version string                     `json:"version,omitempty"`
+	Details any                        `json:"details,omitempty"`
+	Error   *extensionUpgradePlanError `json:"error,omitempty"`
+}
+
+func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix string, pending []extensionUpgradePlanPending) (extensionUpgradeApplyReport, int) {
+	report := extensionUpgradeApplyReport{Products: make([]extensionUpgradeApplyRow, 0, len(pending))}
+	status := 0
+	for _, row := range pending {
+		result, err := install.UpgradeSelectedPublishedExtension(ctx, row.Product, prefix, row.Version, row.Selected,
+			Version, app.publishedExtensionAcquirer())
+		applied := extensionUpgradeApplyRow{Product: row.Product, Status: "unchanged"}
+		if err != nil {
+			status = 1
+			applied.Status = "failed"
+			applied.Error = extensionUpgradeApplyError(row.Product, err)
+		} else {
+			applied.Version = result.Version
+			if result.Changed {
+				applied.Status = "changed"
+			}
+			details := localExtensionInstallReport{
+				product: row.Product, executable: result.Executable, version: result.Version, upgrade: true, changed: result.Changed,
+				publication: newExtensionSkillPublication(result.Skills),
+			}
+			// Skill publication and Remote lifecycle effects belong to later
+			// slices. This worker preserves the verified binary activation.
+			details.publication.skipped = true
+			if result.Changed {
+				switch row.Product {
+				case "ops":
+					details.restartHint = fmt.Sprintf("If an Ops board is open, restart it to use ops %s.", result.Version)
+				case "colab":
+					details.restartHint = fmt.Sprintf("If Colab serve is running, restart it to use colab %s.", result.Version)
+				}
+			}
+			applied.Details = details.JSON()
+		}
+		report.Products = append(report.Products, applied)
+	}
+	return report, status
+}
+
+func extensionUpgradeApplyError(product string, err error) *extensionUpgradePlanError {
+	const inspect = " Inspect with: tmt extension ls"
+	var conflict *install.LocalExtensionSlotConflict
+	var required *install.LocalExtensionCLIRequired
+	switch {
+	case errors.Is(err, install.ErrExtensionUpgradePlanChanged):
+		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_PLAN_INVALID", Message: fmt.Sprintf(
+			"The %s installation changed after the upgrade preview. No new release was activated; run tmt upgrade again.", product)}
+	case errors.Is(err, install.ErrExtensionNotInstalled):
+		return &extensionUpgradePlanError{Code: "EXTENSION_INSTALLATION_INVALID", Message: "No such file or directory (os error 2)" + inspect}
+	case errors.As(err, &conflict):
+		return &extensionUpgradePlanError{Code: "EXTENSION_INSTALLATION_INVALID", Message: err.Error() + inspect}
+	case errors.As(err, &required):
+		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_FAILED", Message: err.Error(), Suggestion: "tmt upgrade"}
+	default:
+		return &extensionUpgradePlanError{Code: "EXTENSION_UPGRADE_FAILED", Message: err.Error() + inspect}
+	}
 }
