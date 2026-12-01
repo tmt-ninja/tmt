@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -158,7 +159,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true,"modelName":"gemini-next","finalModelOutput":"unbatched final","transcriptPath":"never-open.jsonl"}`
 		case "adopt-stop-interrupt":
 			body = `{"conversationId":"` + session + `","terminationReason":"USER_CANCELED","finalModelOutput":"never retain this"}`
-		case "adopt-session-start":
+		case "adopt-session-start", "refuse-start":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
 		case "adopt-first", "adopt-repeat":
 			body = `{"conversationId":"` + session + `","invocationNum":1,"lastUserInput":"hello agy","modelName":"Gemini 2.5 Pro (High)"}`
@@ -252,7 +253,12 @@ func runAgyDigestFixture(dir, executable string) error {
 		command.Stdin = strings.NewReader(body)
 		var output []byte
 		var err error
-		if strings.HasPrefix(kind, "bind-") || strings.HasPrefix(kind, "adopt-") || kind == "managed-forged" || os.Getenv("TMT_GO_AGY_MANAGED_SCOPE") != "" {
+		var diagnostic bytes.Buffer
+		splitOutput := os.Getenv("TMT_GO_AGY_SPLIT_HOOK_OUTPUT") == "1"
+		if splitOutput {
+			command.Stderr = &diagnostic
+			output, err = command.Output()
+		} else if strings.HasPrefix(kind, "bind-") || strings.HasPrefix(kind, "adopt-") || kind == "managed-forged" || os.Getenv("TMT_GO_AGY_MANAGED_SCOPE") != "" {
 			output, err = command.Output()
 		} else {
 			output, err = command.CombinedOutput()
@@ -262,6 +268,11 @@ func runAgyDigestFixture(dir, executable string) error {
 			return fmt.Errorf("fake Antigravity callback: %w: %s", err, output)
 		}
 		path := filepath.Join(dir, stage)
+		if splitOutput {
+			if err := os.WriteFile(path+"-stderr", diagnostic.Bytes(), 0600); err != nil {
+				return err
+			}
+		}
 		if err := os.WriteFile(path+".tmp", output, 0600); err != nil {
 			return err
 		}

@@ -1810,8 +1810,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   emitting lifecycle system context. The same paired fixture pins preference
   reselection, stale and pending clearing, closure of a previous batch,
   rollback of the prompt alone, and ordinary context on replay. A later
-  invocation or pane process cannot admit the session. Native refusal
-  diagnostics and their housekeeping, other hosts and sampling remain open.
+  invocation or pane process cannot admit the session. Other hosts and
+  sampling remain open.
   Independently proved movable tmux children can replace a different
   incumbent with a current Agy/default selection. Native
   `AgyObservation::propose` requires the exact incumbent to be Gone,
@@ -1825,11 +1825,20 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   name a new session. First PreInvocation must match the remembered
   session, and prompt rollback leaves the replacement admitted.
   The private Go/Rust fixture pins admitted rows, output and refusal
-  boundaries. Native emits the lifecycle-unavailable diagnostic on
-  live-Running and suspended refusals; Go emits the empty provider object.
-  The Go storage test pins no-write evidence drift and
+  boundaries. The Go storage test pins no-write evidence drift and
   unrelated authority. Same-process turnover, plain program and
   unremembered or retained-only replacement remain open.
+  Independent bound Agy SessionStart and exact remembered first-prompt
+  fallback now use native `refused_start` precedence and write the
+  `encode_refusal` bytes under the full binding and preference CAS.
+  The private pair pins provider stdout and diagnostic stderr separately,
+  pane process and driver precedence, current live and suspended incumbents,
+  unverified caller ancestry and same-incarnation native proposal rejection.
+  A forged ordinary prompt does not write a refusal. The non-Running writer
+  closes capture and confirms the open Digest continuation atomically, with
+  no change to runtime, owner, preferences or launch rows. Storage tests pin
+  rollback and unchanged rows on binding or preference drift.
+  Managed, unbound and other-host refusal diagnostics remain open.
   Ordinary Stop now queues bounded supplied text and model for an exact
   unowned running Agy tmux binding using the native selection fence.
   `TestPrivateAgyStartupMatchesNative` pairs the empty provider output,

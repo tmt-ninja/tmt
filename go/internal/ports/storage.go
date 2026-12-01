@@ -72,6 +72,7 @@ type BindingRepo interface {
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
 	ReadAgyRememberedStart(session string) (*core.ResumeSnapshot, error)
 	ObserveAgyStartup(AgyStartupObservation) (bool, error)
+	RecordAgyStartRefusal(AgyStartRefusalObservation) (bool, error)
 	ObserveAgyPreInvocation(AgyPreInvocationObservation) (bool, error)
 	ObserveAgyToolActivity(AgyToolActivityObservation) (*uint64, error)
 	ReadPiHookTarget(core.EndpointKey) (*PiHookTarget, error)
@@ -138,6 +139,37 @@ type AgyStartupObservation struct {
 	InitialAdoption    bool
 	// IncumbentEvidence applies only to Target.Binding.Session.Runtime.
 	IncumbentEvidence RuntimeIncumbentEvidence
+}
+
+// AgyStartRefusalReason is the bounded native diagnostic for an independent start.
+type AgyStartRefusalReason string
+
+const (
+	AgyStartDriverMismatch    AgyStartRefusalReason = "driver_mismatch"
+	AgyStartPaneProcess       AgyStartRefusalReason = "pane_process"
+	AgyStartPreviousUnknown   AgyStartRefusalReason = "previous_session_unknown"
+	AgyStartPreviousLive      AgyStartRefusalReason = "previous_session_live"
+	AgyStartProcessUnverified AgyStartRefusalReason = "private_process_unverified"
+	AgyStartAdmissionRefused  AgyStartRefusalReason = "admission_refused"
+)
+
+func (r AgyStartRefusalReason) Valid() bool {
+	switch r {
+	case AgyStartDriverMismatch, AgyStartPaneProcess, AgyStartPreviousUnknown,
+		AgyStartPreviousLive, AgyStartProcessUnverified, AgyStartAdmissionRefused:
+		return true
+	default:
+		return false
+	}
+}
+
+// AgyStartRefusalObservation records diagnostics for an exact verified binding.
+// It supplies no process admission authority.
+type AgyStartRefusalObservation struct {
+	Target       AgyHookTarget
+	Session      string
+	Reason       AgyStartRefusalReason
+	ObservedAtMs uint64
 }
 
 // AgyPreInvocationObservation carries a verified turn boundary. Owner is

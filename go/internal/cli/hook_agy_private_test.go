@@ -111,13 +111,32 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 	if published, err := host.PublishBinding(ctx, binding, identity); err != nil || !published {
 		t.Fatalf("private binding marker = %t, %v", published, err)
 	}
-	forged, err := clitest.RunSpec(ctx, ports.ProcessSpec{
-		Path: launcher, Args: []string{"__hook", "agy"}, Dir: world,
-		Env:   append(env, fmt.Sprintf("TMUX=%s,%d,0", server.Socket, binding.Server.PID), "TMUX_PANE="+pane.PaneID),
-		Stdin: []byte(`{"conversationId":"agy-fixture-session","hookEventName":"SessionStart"}`), Timeout: 3 * time.Second, MaxOut: 4096,
-	})
-	if err != nil || forged.ExitCode != 0 || string(forged.Stdout) != "{}" {
-		t.Fatalf("forged callback: %+v, %v", forged, err)
+	forged := ports.ProcessSpec{
+		Args: []string{"__hook", "agy"}, Dir: world,
+		Env:     append(env, fmt.Sprintf("TMUX=%s,%d,0", server.Socket, binding.Server.PID), "TMUX_PANE="+pane.PaneID),
+		Timeout: 3 * time.Second, MaxOut: 4096,
+	}
+	for _, binary := range []string{launcher, native} {
+		if binary == "" {
+			continue
+		}
+		forged.Path = binary
+		forged.Stdin = []byte(`{"conversationId":"agy-fixture-session","hookEventName":"SessionStart"}`)
+		forgedAt := hookNowMs()
+		run, err := clitest.RunSpec(ctx, forged)
+		if err != nil || run.ExitCode != 0 || string(run.Stdout) != "{}" {
+			t.Fatalf("forged callback: %+v, %v", run, err)
+		}
+		before := assertAgyStartRefusal(t, ctx, db, string(run.Stderr), "private_process_unverified", forgedAt)
+		forged.Stdin = []byte(`{"conversationId":"another-session","invocationNum":1}`)
+		run, err = clitest.RunSpec(ctx, forged)
+		if err != nil || run.ExitCode != 0 || string(run.Stdout) != "{}" {
+			t.Fatalf("forged prompt: %+v, %v", run, err)
+		}
+		after := assertAgyStartRefusal(t, ctx, db, string(run.Stderr), "private_process_unverified", forgedAt)
+		if after != before {
+			t.Fatalf("forged prompt changed the existing refusal: %s to %s", before, after)
+		}
 	}
 	var count int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM identity_session_preferences").Scan(&count); err != nil || count != 0 {
@@ -480,11 +499,14 @@ func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
 		{name: "remembered resume with failed prompt", remembered: true, preferred: new("agy"), channel: new(false)},
 		{name: "remembered later invocation", remembered: true, preferred: new("agy"), channel: new(false)},
 		{name: "remembered pane process", remembered: true, execPane: true, preferred: new("agy")},
+		{name: "driver mismatch before pane process", execPane: true, preferred: new("codex"), refusal: "driver_mismatch"},
 		{name: "replace gone with SessionStart", replacement: &agyReplacementFixture{old: "gone", callback: "startup", want: "started"}},
 		{name: "replace reused PID with first prompt", replacement: &agyReplacementFixture{old: "reused", callback: "adopt-first", want: "resumed"}},
 		{name: "replace live Ended with SessionStart", replacement: &agyReplacementFixture{old: "ended", callback: "startup", want: "started"}},
 		{name: "refuse live Running replacement", replacement: &agyReplacementFixture{old: "live", callback: "startup"}},
 		{name: "refuse suspended replacement", replacement: &agyReplacementFixture{old: "suspended", callback: "startup"}},
+		{name: "refuse live incumbent at remembered prompt", replacement: &agyReplacementFixture{old: "live", callback: "adopt-first"}},
+		{name: "refuse ended incarnation at SessionStart", replacement: &agyReplacementFixture{old: "same-ended", callback: "startup"}},
 		{name: "replacement survives failed prompt", replacement: &agyReplacementFixture{old: "gone", callback: "adopt-first", want: "resumed", failPrompt: true}},
 		{name: "child Stop", stop: "adopt-stop", preferred: new("codex"), channel: new(false)},
 		{name: "exec pane Stop", stop: "adopt-stop", execPane: true},
@@ -500,13 +522,13 @@ func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
 			t.Run("Go", func(t *testing.T) {
 				goFixture := tc
 				goFixture.skipStop = tc.skipStop || tc.stalePaneStart
-				goRows = goFixture.run(t, ctx, world, launcher, fake, false)
+				goRows = goFixture.run(t, ctx, world, launcher, fake)
 			})
 			t.Run("Rust", func(t *testing.T) {
 				if !flavor.NativeCompatible || native == "" {
 					t.Skip("nativecompat and configured native oracle required")
 				}
-				rustRows := tc.run(t, ctx, world, native, fake, true)
+				rustRows := tc.run(t, ctx, world, native, fake)
 				// Each run already pins its exact stored outcome, including
 				// the intentional difference for a stale stored pane start.
 				if !tc.stalePaneStart && rustRows != goRows {
@@ -522,12 +544,12 @@ type agyAdoptionFixture struct {
 	execPane, remembered                                           bool
 	preferred                                                      *string
 	channel                                                        *bool
-	stop                                                           string
+	stop, refusal                                                  string
 	replacement                                                    *agyReplacementFixture
 	skipStop, installStop, seedTurn, missingMarker, stalePaneStart bool
 }
 
-func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, executable, fake string, native bool) string {
+func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, executable, fake string) string {
 	t.Helper()
 	private := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(private, "state"))
@@ -548,7 +570,7 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		command = `/bin/stty -echo && exec agy`
 	}
 	script := "export " + core.CommandWord("TMT_EXECUTABLE="+executable) + " " +
-		core.CommandWord("TMT_GO_AGY_DIGEST_FIXTURE="+private) + " TMT_GO_AGY_RECORD_ARGV=1 " +
+		core.CommandWord("TMT_GO_AGY_DIGEST_FIXTURE="+private) + " TMT_GO_AGY_RECORD_ARGV=1 TMT_GO_AGY_SPLIT_HOOK_OUTPUT=1 " +
 		core.CommandWord("ANTIGRAVITY_APP_DATA_DIR="+filepath.Join(private, "agy-home")) + "; " + command
 	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "-c", private}, clitest.PaneEnvironment(t, env)...)
 	// Multiple command arguments make tmux execute this shell directly. With
@@ -663,9 +685,11 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 	}
 	if f.execPane {
 		var runtimePID, session *string
+		since := hookNowMs()
 		if out := callback("adopt-session-start"); out != "{}" {
 			t.Fatalf("SessionStart admitted the pane process: %q", out)
 		}
+		assertAgyStartRefusal(t, ctx, db, read("adopt-session-start-stderr"), "pane_process", since)
 		if err := db.QueryRowContext(ctx, "SELECT runtime_pid,observed_provider_session_id FROM bindings").Scan(&runtimePID, &session); err != nil ||
 			runtimePID != nil || session != nil {
 			t.Fatalf("SessionStart wrote pane runtime %v, session %v: %v", runtimePID, session, err)
@@ -675,7 +699,7 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		write("UPDATE bindings SET runtime_start_refusal=NULL WHERE id=?", binding.ID)
 	}
 	if f.replacement != nil {
-		return f.replacement.run(t, ctx, server, host.ProbeBinding, binding, db, ready, callback, write, native)
+		return f.replacement.run(t, ctx, server, host.ProbeBinding, binding, db, ready, callback, read, write)
 	}
 	if f.remembered {
 		write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel,remembered_harness,
@@ -689,6 +713,14 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		write("INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel) VALUES (?,?,?)", member, f.preferred, f.channel)
 	}
 
+	if f.refusal != "" {
+		since := hookNowMs()
+		if out := callback("refuse-start"); out != "{}" {
+			t.Fatalf("wrong-driver startup returned %q", out)
+		}
+		assertAgyStartRefusal(t, ctx, db, read("refuse-start-stderr"), f.refusal, since)
+		return f.refusal
+	}
 	if f.stop != "" {
 		if f.stalePaneStart {
 			write("UPDATE bindings SET pane_incarnation=? WHERE id=?", *binding.PaneIncarnation+"-fixture-drift", binding.ID)
@@ -742,7 +774,11 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		write(`CREATE TRIGGER fail_adoption_prompt BEFORE INSERT ON capture_batches
 			BEGIN SELECT RAISE(ABORT,'fixture: prompt write failed'); END`)
 	}
+	since := hookNowMs()
 	response := callback(stage)
+	if f.name == "remembered pane process" {
+		assertAgyStartRefusal(t, ctx, db, read(stage+"-stderr"), "pane_process", since)
+	}
 	expected := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity '%s' --json\n"}]}`, flavor.Binary, member)
 	refused := f.name == "remembered later invocation" || f.name == "remembered pane process"
 	if f.remembered && hasTurn && !refused {
@@ -872,7 +908,7 @@ type agyReplacementFixture struct {
 
 func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tmuxtest.Server,
 	probe func(context.Context, ports.PaneRef) (core.EndpointProbe, error),
-	binding core.Binding, db *sql.DB, ready string, callback func(string) string, write func(string, ...any), native bool,
+	binding core.Binding, db *sql.DB, ready string, callback, read func(string) string, write func(string, ...any),
 ) string {
 	t.Helper()
 	command := "exec /bin/cat"
@@ -959,6 +995,18 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 			expectIncumbent(cleanup, runtime.Gone)
 		}()
 	}
+	var candidatePID int
+	if _, err := fmt.Sscan(ready, &candidatePID); err != nil {
+		t.Fatalf("candidate PID = %q: %v", ready, err)
+	}
+	candidate, err := observer.Observe(ctx, candidatePID)
+	if err != nil || candidate.State != runtime.Alive || !candidate.Incarnation.Valid() {
+		t.Fatalf("private Agy candidate = %+v: %v", candidate, err)
+	}
+	if f.old == "same-ended" {
+		old = candidate.Incarnation
+		start, state, transition = old.Start, "ended", "ended"
+	}
 	remembered := "agy-fixture-session"
 	if f.callback == "startup" {
 		remembered = "older-agy-session"
@@ -981,14 +1029,6 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 			BEGIN SELECT RAISE(ABORT,'fixture: replacement prompt write failed'); END`)
 	}
 
-	var candidatePID int
-	if _, err := fmt.Sscan(ready, &candidatePID); err != nil {
-		t.Fatalf("candidate PID = %q: %v", ready, err)
-	}
-	candidate, err := observer.Observe(ctx, candidatePID)
-	if err != nil || candidate.State != runtime.Alive || !candidate.Incarnation.Valid() {
-		t.Fatalf("private Agy candidate = %+v: %v", candidate, err)
-	}
 	startedAt := hookNowMs()
 	out := callback(f.callback)
 	var continuation string
@@ -999,16 +1039,28 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 		t.Fatal(err)
 	}
 	wantContinuation := fmt.Sprintf(`["prior-continuation","%s","prior-attempt",1,"delivered",1,"full","turn_boundary",1,1]`, binding.IdentityID)
-	if continuation != wantContinuation || f.want == "" && confirmed != nil ||
-		f.want != "" && (confirmed == nil || *confirmed < startedAt || *confirmed > hookNowMs()) {
+	wantConfirmed := f.want != "" || state != "running"
+	if continuation != wantContinuation || !wantConfirmed && confirmed != nil ||
+		wantConfirmed && (confirmed == nil || *confirmed < startedAt || *confirmed > hookNowMs()) {
 		t.Fatalf("replacement continuation = %s, confirmed at %v", continuation, confirmed)
 	}
-	if native && f.want == "" {
-		const refusal = "tmt: lifecycle context unavailable; continuing without context.\n{}"
-		if out != refusal {
-			t.Fatalf("native replacement refusal = %q, want %q", out, refusal)
+	if f.want == "" {
+		reason := "previous_session_live"
+		switch f.old {
+		case "suspended":
+			reason = "previous_session_unknown"
+		case "same-ended":
+			reason = "admission_refused"
 		}
-		out = "{}" // Native refusal diagnostics are a separate slice.
+		assertAgyStartRefusal(t, ctx, db, read(f.callback+"-stderr"), reason, startedAt)
+	} else {
+		var wantDiagnostic string
+		if f.failPrompt {
+			wantDiagnostic = flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
+		}
+		if diagnostic := read(f.callback + "-stderr"); diagnostic != wantDiagnostic {
+			t.Fatalf("replacement diagnostic = %q, want %q", diagnostic, wantDiagnostic)
+		}
 	}
 	wantContext := f.want != "" && !f.failPrompt
 	if wantContext && !strings.HasPrefix(out, `{"injectSteps":[{"systemMessage":{"systemMessage":`) || !wantContext && out != "{}" {
@@ -1029,8 +1081,12 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 		t.Fatal(err)
 	}
 	if f.want == "" {
-		want := fmt.Sprintf(`["%s","%s",0,1,"%s",1,1,"agy",1,"agy","default","%s",1,2,null,null,1,0]`,
-			state, transition, remembered, remembered)
+		var sameCandidate, closedBatch int
+		if f.old == "same-ended" {
+			sameCandidate, closedBatch = 1, 1
+		}
+		want := fmt.Sprintf(`["%s","%s",%d,1,"%s",1,1,"agy",1,"agy","default","%s",1,2,null,null,%d,%d]`,
+			state, transition, sameCandidate, remembered, remembered, 1-closedBatch, closedBatch)
 		if rows != want {
 			t.Fatalf("refused replacement rows = %s, want %s", rows, want)
 		}
@@ -1048,4 +1104,19 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 		t.Fatalf("replacement rows = %s, want %s", rows, want)
 	}
 	return out + "\n" + rows
+}
+
+func assertAgyStartRefusal(t *testing.T, ctx context.Context, db *sql.DB, stderr, reason string, since uint64) string {
+	t.Helper()
+	if want := flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"; stderr != want {
+		t.Fatalf("Agy refusal stderr = %q, want %q", stderr, want)
+	}
+	var raw string
+	var at uint64
+	err := db.QueryRowContext(ctx, `SELECT runtime_start_refusal,json_extract(runtime_start_refusal,'$.atMs') FROM bindings`).Scan(&raw, &at)
+	want := fmt.Sprintf(`{"driver":"agy","session":"agy-fixture-session","reason":%q,"atMs":%d}`, reason, at)
+	if err != nil || raw != want || at < since || at > hookNowMs() {
+		t.Fatalf("Agy refusal row = %q, %v, want %q and a current timestamp", raw, err, want)
+	}
+	return raw
 }

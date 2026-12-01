@@ -19,14 +19,15 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-func (app application) runAgyHook(ctx context.Context, root home.Root, body []byte, launch *hookCoordinates, activityOnly bool) (report hookReport) {
+func (app application) runAgyHook(ctx context.Context, root home.Root, body []byte, launch *hookCoordinates, activityOnly bool) (report output.Report) {
 	// Native Agy always returns a provider object when no context was produced.
 	defer func() {
-		if report.context == "" {
-			report.context = "{}"
+		if plain, ok := report.(hookReport); ok && plain.context == "" {
+			report = hookReport{context: "{}"}
 		}
 	}()
 	stop, isStop := agy.DecodeStopCapture(body)
@@ -101,9 +102,42 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	binding := target.Binding
-	proved := proveAgyStartup(ctx, observer, callerPID, *identity, binding, probe, (isPrompt || isStop) && launch == nil)
-	if !proved.Valid() || original.Valid() && proved != original {
+	state, pane := core.EvaluateBinding(*identity, &binding, probe)
+	if state != core.BindingActive || pane == nil || pane.Incarnation == nil || binding.PaneIncarnation == nil ||
+		*pane.Incarnation != *binding.PaneIncarnation {
 		return hookReport{}
+	}
+	refuse := func(session string, reason ports.AgyStartRefusalReason) output.Report {
+		recordAgyStartRefusal(ctx, store, *target, session, reason)
+		return app.hookFailed("agy", body, false)
+	}
+	independentStart := launch == nil && !isPrompt && !isStop && !isTool
+	proved, err := observer.MainInPane(ctx, callerPID, int(binding.PanePID), "agy")
+	if err != nil || !proved.Valid() {
+		if independentStart && binding.Session.PlainProgram == nil {
+			return refuse(startup.Session, ports.AgyStartProcessUnverified)
+		}
+		if launch == nil && isPrompt {
+			return app.hookFailed("agy", body, false)
+		}
+		return hookReport{}
+	}
+	if original.Valid() && proved != original {
+		return hookReport{}
+	}
+	allowPaneProcess := independentStart || launch == nil && (isPrompt || isStop)
+	if uint64(proved.PID) == binding.PanePID &&
+		(!allowPaneProcess || proved.Start != *binding.PaneIncarnation) {
+		return hookReport{}
+	}
+	if !independentStart {
+		current, err := observer.MainInPane(ctx, proved.PID, int(binding.PanePID), "agy")
+		if err != nil || current != proved {
+			if launch == nil && isPrompt {
+				return app.hookFailed("agy", body, false)
+			}
+			return hookReport{}
+		}
 	}
 	incarnation := core.ProcessIncarnation{PID: uint64(proved.PID), StartIdentity: proved.Start}
 	var owner *core.ProcessIncarnation
@@ -144,17 +178,16 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 			return startAgyPrompt(ctx, root, store, *target, probe, owner, incarnation, ports.RuntimeIncumbentUnproved, prompt)
 		}
 		if owner == nil && binding.Session == (core.BindingSessionState{RuntimeState: "unknown"}) {
-			adopted := adoptAgySession(ctx, store, *target, incarnation, prompt.Session)
-			if adopted == nil {
-				if prompt.Invocation == 1 && incarnation.PID != binding.PanePID {
-					return startAgyPrompt(ctx, root, store, *target, probe, nil, incarnation, ports.RuntimeIncumbentUnproved, prompt)
-				}
-				return hookReport{}
+			if adopted := adoptAgySession(ctx, store, *target, incarnation, prompt.Session); adopted != nil {
+				return publishAgyPrompt(ctx, root, store, *adopted, probe, nil, incarnation, prompt)
 			}
-			target = adopted
-		} else if owner == nil && prompt.Invocation == 1 {
-			evidence := observeAgyIncumbent(ctx, observer, binding, incarnation)
-			if evidence != ports.RuntimeIncumbentUnproved {
+		}
+		if owner == nil && prompt.Invocation == 1 {
+			attempt, evidence, reason := classifyAgyStart(ctx, store, observer, *target, incarnation, prompt.Session, true)
+			if reason.Valid() {
+				return refuse(prompt.Session, reason)
+			}
+			if attempt {
 				return startAgyPrompt(ctx, root, store, *target, probe, nil, incarnation, evidence, prompt)
 			}
 		}
@@ -165,9 +198,14 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	evidence := ports.RuntimeIncumbentUnproved
-	if owner == nil && binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
-		evidence = observeAgyIncumbent(ctx, observer, binding, incarnation)
-		if evidence == ports.RuntimeIncumbentUnproved {
+	if owner == nil {
+		var attempt bool
+		var reason ports.AgyStartRefusalReason
+		attempt, evidence, reason = classifyAgyStart(ctx, store, observer, *target, incarnation, startup.Session, false)
+		if reason.Valid() {
+			return refuse(startup.Session, reason)
+		}
+		if !attempt {
 			return hookReport{}
 		}
 	}
@@ -190,30 +228,97 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
 }
 
-func observeAgyIncumbent(ctx context.Context, observer runtime.Observer, binding core.Binding, candidate core.ProcessIncarnation) ports.RuntimeIncumbentEvidence {
-	old := binding.Session.Runtime
-	if old == nil || *old == candidate || candidate.PID == binding.PanePID || !validHookIncarnation(*old) {
-		return ports.RuntimeIncumbentUnproved
+// classifyAgyStart mirrors refused_start for the supported independent
+// lifecycle paths. A failed or out-of-scope attempt is not a native refusal.
+func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.Observer, target ports.AgyHookTarget,
+	candidate core.ProcessIncarnation, session string, firstPrompt bool,
+) (attempt bool, evidence ports.RuntimeIncumbentEvidence, reason ports.AgyStartRefusalReason) {
+	binding := target.Binding
+	old := binding.Session
+	if old.PlainProgram != nil {
+		return
 	}
-	expected := runtime.Incarnation{PID: int(old.PID), Start: old.StartIdentity}
-	observation, err := observer.Observe(ctx, expected.PID)
-	if err != nil {
-		return ports.RuntimeIncumbentUnproved
+	var preferences *core.ResumeSnapshot
+	err := store.Read(ctx, func(tx ports.StoreTx) error {
+		repo := tx.Bindings()
+		current, err := repo.ReadAgyHookTarget(binding.EndpointKey())
+		if err != nil || current == nil || !reflect.DeepEqual(*current, target) {
+			return err
+		}
+		preferences, err = repo.ReadResume(binding.IdentityID)
+		return err
+	})
+	if err != nil || preferences == nil {
+		return
 	}
-	classification := observation.Match(expected)
-	if classification != runtime.Gone && classification != runtime.Alive {
-		return ports.RuntimeIncumbentUnproved
+	remembered := preferences.Selected
+	if firstPrompt && (remembered == nil || remembered.Driver != core.DriverAgy || remembered.ProviderSession != session) {
+		return
 	}
-	// Native refused_start rechecks the movable candidate after observing the
-	// incumbent. The old liveness observation cannot verify the new process.
+	sameProcess := old.Runtime != nil && *old.Runtime == candidate
+	if firstPrompt && sameProcess && old.RuntimeState == "running" &&
+		old.ProviderSessionID != nil && *old.ProviderSessionID == session {
+		return // This prompt goes through ordinary activity, not lifecycle.
+	}
+	if old.Runtime != nil && !sameProcess && validHookIncarnation(*old.Runtime) {
+		expected := runtime.Incarnation{PID: int(old.Runtime.PID), Start: old.Runtime.StartIdentity}
+		observed, err := observer.Observe(ctx, expected.PID)
+		if err != nil {
+			return
+		}
+		switch observed.Match(expected) {
+		case runtime.Gone:
+			evidence = ports.RuntimeIncumbentGone
+		case runtime.Alive:
+			evidence = ports.RuntimeIncumbentAlive
+		}
+	}
+	recorded := preferences.PreferredDriver
+	if remembered != nil {
+		recorded = &remembered.Driver
+	}
+	if recorded != nil && *recorded != core.DriverAgy {
+		return false, evidence, ports.AgyStartDriverMismatch
+	}
+	if sameProcess {
+		if old.RuntimeState == "ended" {
+			return false, evidence, ports.AgyStartAdmissionRefused
+		}
+		return // Other same-process lifecycle transitions remain separate.
+	}
+	if candidate.PID == binding.PanePID {
+		return false, evidence, ports.AgyStartPaneProcess
+	}
+	ended := old.LastTransition != nil && *old.LastTransition == "ended"
+	if old.Runtime != nil {
+		if evidence == ports.RuntimeIncumbentUnproved {
+			return false, evidence, ports.AgyStartPreviousUnknown
+		}
+		if evidence == ports.RuntimeIncumbentAlive && !ended && old.RuntimeState != "ended" {
+			return false, evidence, ports.AgyStartPreviousLive
+		}
+	}
+	// Native rechecks the movable candidate after inspecting the incumbent.
 	current, err := observer.MainInPane(ctx, int(candidate.PID), int(binding.PanePID), "agy")
 	if err != nil || (core.ProcessIncarnation{PID: uint64(current.PID), StartIdentity: current.Start}) != candidate {
-		return ports.RuntimeIncumbentUnproved
+		return false, evidence, ports.AgyStartProcessUnverified
 	}
-	if classification == runtime.Gone {
-		return ports.RuntimeIncumbentGone
+	if evidence == ports.RuntimeIncumbentAlive && !ended {
+		return false, evidence, ports.AgyStartAdmissionRefused
 	}
-	return ports.RuntimeIncumbentAlive
+	if remembered != nil && remembered.Mode != "default" || old.Runtime != nil && remembered == nil {
+		return // These otherwise admissible native cases are outside this port.
+	}
+	return true, evidence, ""
+}
+
+func recordAgyStartRefusal(ctx context.Context, store ports.Store, target ports.AgyHookTarget, session string, reason ports.AgyStartRefusalReason) {
+	_ = hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		_, err := tx.Bindings().RecordAgyStartRefusal(ports.AgyStartRefusalObservation{
+			Target: target, Session: session, Reason: reason, ObservedAtMs: hookNowMs(),
+		})
+		return err
+	})
 }
 
 func commitAgyStartup(ctx context.Context, store ports.Store, event ports.AgyStartupObservation) bool {
@@ -231,7 +336,7 @@ func commitAgyStartup(ctx context.Context, store ports.Store, event ports.AgySta
 func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
 	probe core.EndpointProbe, owner *core.ProcessIncarnation, runtime core.ProcessIncarnation,
 	evidence ports.RuntimeIncumbentEvidence, event agy.PreInvocation,
-) hookReport {
+) output.Report {
 	if !commitAgyStartup(ctx, store, ports.AgyStartupObservation{
 		Target: target, Owner: owner, Runtime: runtime, FirstPreInvocation: true, IncumbentEvidence: evidence,
 		Session: event.Session, Model: event.Model, ObservedAtMs: hookNowMs(),
@@ -257,6 +362,9 @@ func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, targ
 		return hookReport{}
 	}
 	if !commitAgyPrompt(ctx, root, store, *fresh, owner, runtime, event) {
+		if owner == nil {
+			return hookBudgetReport{empty: "{}"}
+		}
 		return hookReport{}
 	}
 	text, ok := hookStartContextTextWithSession(ctx, root, fresh.Binding, event.Session, probe, false, &expected)
@@ -387,27 +495,6 @@ func readAgyHookTarget(ctx context.Context, store ports.Store, endpoint core.End
 		return err
 	})
 	return target, identity, err
-}
-
-func proveAgyStartup(ctx context.Context, observer runtime.Observer, caller int,
-	identity core.Identity, binding core.Binding, probe core.EndpointProbe, allowPaneProcess bool,
-) runtime.Incarnation {
-	state, pane := core.EvaluateBinding(identity, &binding, probe)
-	if state != core.BindingActive || pane == nil || pane.Incarnation == nil || binding.PaneIncarnation == nil ||
-		*pane.Incarnation != *binding.PaneIncarnation {
-		return runtime.Incarnation{}
-	}
-	main, err := observer.MainInPane(ctx, caller, int(binding.PanePID), "agy")
-	if err != nil || !main.Valid() || uint64(main.PID) == binding.PanePID && (!allowPaneProcess || main.Start != *binding.PaneIncarnation) {
-		return runtime.Incarnation{}
-	}
-	// Native Agy movable_process rechecks the already-selected process as
-	// the pane's main provider and re-observes its exact start incarnation.
-	current, err := observer.MainInPane(ctx, main.PID, int(binding.PanePID), "agy")
-	if err != nil || current != main {
-		return runtime.Incarnation{}
-	}
-	return main
 }
 
 func encodeAgyContext(kind string, value any, text string) string {

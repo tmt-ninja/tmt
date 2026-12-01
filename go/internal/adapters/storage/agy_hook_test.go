@@ -714,3 +714,95 @@ func TestAgyReplacementFencesExactIncumbentAndKeepsOtherAuthority(t *testing.T) 
 		})
 	}
 }
+
+func TestAgyStartRefusalFencesDiagnosticAndNativeHousekeeping(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name, state, drift string
+		reason             ports.AgyStartRefusalReason
+		written, rollback  bool
+	}{
+		{name: "running changes only diagnostic", state: "running", reason: ports.AgyStartPreviousLive, written: true},
+		{name: "non-running closes capture and continuation", state: "unknown", reason: ports.AgyStartPreviousUnknown, written: true},
+		{name: "capture failure rolls back everything", state: "unknown", reason: ports.AgyStartPaneProcess, rollback: true},
+		{name: "binding drift", state: "running", reason: ports.AgyStartPreviousLive, drift: "UPDATE bindings SET pane_incarnation='replacement'"},
+		{name: "current preferences drift", state: "running", reason: ports.AgyStartPreviousLive, drift: "UPDATE identity_session_preferences SET channel=1"},
+		{name: "retained preferences drift", state: "running", reason: ports.AgyStartPreviousLive,
+			drift: `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id)
+				SELECT identity_id,'codex','embedded','retained' FROM bindings`},
+		{name: "invalid reason", state: "running", reason: "invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, key := piHookFixture(t)
+			editResumeFixture(t, store, `UPDATE bindings SET runtime_state=?,last_transition='started',
+				runtime_pid=123,runtime_start_identity='incumbent',observed_provider_session_id='remembered',
+				launch_owner_pid=124,launch_owner_start_identity='owner'`, tc.state)
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,
+				remembered_harness,runtime_mode,provider_session_id)
+				SELECT identity_id,'agy','agy','default','remembered' FROM bindings`)
+			editResumeFixture(t, store, `INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,
+				runtime_pid,runtime_start,created_ms) SELECT 'prior',identity_id,id,'agy','remembered',123,'incumbent',100 FROM bindings`)
+			editResumeFixture(t, store, `INSERT INTO launch_observations(binding_id,preferences_fingerprint,
+				owner_pid,owner_start,driver,created_at_ms,expires_at_ms,status)
+				SELECT id,?,124,'owner','agy',100,20000,'admitted' FROM bindings`, strings.Repeat("1", 64))
+			handOverDigestContinuation(t, store, digestTestChecklist, digestTestToken, core.DigestStateDelivered)
+			var target *ports.AgyHookTarget
+			err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				target, err = tx.Bindings().ReadAgyHookTarget(key)
+				return err
+			})
+			if err != nil || target == nil {
+				t.Fatalf("diagnostic target = %+v: %v", target, err)
+			}
+			if tc.drift != "" {
+				editResumeFixture(t, store, tc.drift)
+			}
+			if tc.rollback {
+				editResumeFixture(t, store, `CREATE TRIGGER fail_refusal_capture BEFORE UPDATE ON capture_batches
+					BEGIN SELECT RAISE(ABORT,'fixture refusal rollback'); END`)
+			}
+			before, cursor := agyStartupRows(t, store), roomFixtureCursor(t, store)
+			at := uint64(10000)
+			var written bool
+			err = store.Write(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				written, err = tx.Bindings().RecordAgyStartRefusal(ports.AgyStartRefusalObservation{
+					Target: *target, Reason: tc.reason, Session: "attempted <&> 世界", ObservedAtMs: at,
+				})
+				return err
+			})
+			if written != tc.written || (err != nil) != tc.rollback {
+				t.Fatalf("diagnostic write = %t, %v", written, err)
+			}
+			if tc.written {
+				want := target.Binding
+				want.Session.StartRefusal = new(`{"driver":"agy","session":"attempted <&> 世界","reason":"` + string(tc.reason) + `","atMs":10000}`)
+				if got := currentDigestBinding(t, store); !reflect.DeepEqual(got, want) {
+					t.Fatalf("diagnostic binding = %+v, want %+v", got, want)
+				}
+				var remembered, launch string
+				err := store.db.QueryRowContext(t.Context(), `SELECT p.provider_session_id,l.status
+					FROM identity_session_preferences p JOIN bindings b ON b.identity_id=p.identity_id
+					JOIN launch_observations l ON l.binding_id=b.id`).Scan(&remembered, &launch)
+				if err != nil || remembered != "remembered" || launch != "admitted" {
+					t.Fatalf("remembered and launch = %q, %q, %v", remembered, launch, err)
+				}
+			} else if before != agyStartupRows(t, store) || cursor != roomFixtureCursor(t, store) {
+				t.Fatal("refused or rolled-back diagnostic changed durable state")
+			}
+			closePrior := tc.written && tc.state != "running"
+			assertDigestContinuation(t, store, !closePrior)
+			for _, query := range []string{
+				"SELECT closed_ms FROM capture_batches WHERE id='prior'",
+				"SELECT confirmed_at_ms FROM focus_checklists WHERE id='" + string(digestTestChecklist) + "'",
+			} {
+				var stamp *uint64
+				err := store.db.QueryRowContext(t.Context(), query).Scan(&stamp)
+				if err != nil || closePrior && (stamp == nil || *stamp != at) || !closePrior && stamp != nil {
+					t.Fatalf("%s timestamp = %v, %v", query, stamp, err)
+				}
+			}
+		})
+	}
+}

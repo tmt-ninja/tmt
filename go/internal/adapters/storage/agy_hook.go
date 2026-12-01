@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -97,7 +98,11 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	if replacement && !validAgyReplacement(event) {
 		return false, nil
 	}
-	if event.Owner == nil && !replacement && expected.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
+	session := expected.Session
+	if !event.InitialAdoption {
+		session.StartRefusal = nil
+	}
+	if event.Owner == nil && !replacement && session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 		return false, nil
 	}
 	current, err := r.FindByIdentity(expected.IdentityID)
@@ -174,6 +179,44 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		return ok, requiredMutation(ok, err, "Antigravity preferences changed during initial adoption")
 	}
 	err = r.rememberDriverSession(expected.IdentityID, agyDriver, "default", event.Session, state, version)
+	return err == nil, err
+}
+
+// RecordAgyStartRefusal mirrors native record_start_refusal and set_session_state.
+func (r bindingRows) RecordAgyStartRefusal(event ports.AgyStartRefusalObservation) (bool, error) {
+	expected := &event.Target.Binding
+	if expected.Server.Host != "tmux" || expected.PaneIncarnation == nil ||
+		!event.Reason.Valid() || !validStart(event.Session) || !safeTime(event.ObservedAtMs) {
+		return false, nil
+	}
+	current, err := r.FindByIdentity(expected.IdentityID)
+	if err != nil || !matchBinding(current, expected, false) {
+		return false, err
+	}
+	fingerprint, err := launchPreferencesFingerprint(r.records, expected.ID)
+	if err != nil || fingerprint != event.Target.PreferencesFingerprint {
+		return false, err
+	}
+	// Native bindings/session.rs uses serde_json's preserved insertion order.
+	document, err := jsonv2.Marshal(struct {
+		Driver  core.DriverName             `json:"driver"`
+		Session string                      `json:"session"`
+		Reason  ports.AgyStartRefusalReason `json:"reason"`
+		AtMs    uint64                      `json:"atMs"`
+	}{agyDriver, event.Session, event.Reason, event.ObservedAtMs})
+	if err != nil {
+		return false, err
+	}
+	ok, err := affectedOne(r.exec("UPDATE bindings SET runtime_start_refusal=? WHERE id=?",
+		string(document), expected.ID))
+	if err != nil || !ok || expected.Session.RuntimeState == "running" {
+		return ok, err
+	}
+	if err := endDigestContinuation(r.records, expected.IdentityID, event.ObservedAtMs); err != nil {
+		return false, err
+	}
+	_, err = r.exec("UPDATE capture_batches SET closed_ms=? WHERE binding_id=? AND closed_ms IS NULL",
+		event.ObservedAtMs, expected.ID)
 	return err == nil, err
 }
 
