@@ -63,7 +63,12 @@ import {
 import { byteLength } from './closed.js';
 import { BlockTree } from './block-tree.js';
 import { attachment } from '@tmt/colab-client';
-import type { StoredAttachment } from './attachment-service.js';
+import {
+  AttachmentStaleError,
+  AttachmentUploadError,
+  type StoredAttachment,
+} from './attachment-service.js';
+import { AttachmentReadError } from './attachments.js';
 import { type BlockFiles, fileBlock, fitsAttachments, readBlockFile } from './block-uploads.js';
 import {
   SaveHeld,
@@ -265,7 +270,38 @@ export interface DeleteToast {
 
 /** A file block this tab is adding (#6202): its tile while the file uploads, or once the upload
  * or its batch failed, with Retry. */
-export type BlockUpload = { state: 'loading' } | { state: 'failed'; retry(): void };
+export type BlockUpload =
+  | { state: 'loading'; diagnostic?: never }
+  | {
+      state: 'failed';
+      diagnostic: { phase: 'upload' | 'publication'; code: string; elapsedMs: number };
+      retry(): void;
+    };
+
+// A failed tile exposes typed causes only. Error messages and attachment metadata stay private.
+function blockUploadCode(error: unknown): string {
+  if (error instanceof AttachmentUploadError) {
+    const { failure } = error;
+    return failure.kind === 'refused' ? failure.reason : failure.kind;
+  }
+  if (error instanceof AttachmentReadError) return error.reason;
+  if (error instanceof AttachmentStaleError) return 'stale';
+  if (error instanceof SaveHeld) return 'held';
+  if (error instanceof SaveOutcomeUnknown) return 'unknown';
+  if (error instanceof SaveNotApplied) return 'not-applied';
+  if (error instanceof SaveRefused) {
+    switch (error.code) {
+      case 'COLAB_STALE_BASE':
+      case 'COLAB_UNAVAILABLE':
+      case 'COLAB_CAPACITY':
+      case 'COLAB_DENIED':
+      case 'COLAB_CONFLICT':
+      case 'COLAB_INVALID':
+        return error.code;
+    }
+  }
+  return 'other';
+}
 
 /** What the focused block, or table cell, shows while it is edited. */
 export interface Editing {
@@ -641,7 +677,7 @@ export function useBlockEditing(
       current: BlockTextSync | undefined,
       ops: BlockOp[],
       stored?: readonly StoredAttachment[],
-      report = stored === undefined,
+      report: boolean | ((error: unknown) => void) = stored === undefined,
     ): Promise<boolean> => {
       // Text leaving for the serve is the draft a reload restores until it lands (#6769), whoever
       // sends it (typing, undo, a paste, a picked mention): it is remembered here, and its landing
@@ -701,7 +737,8 @@ export function useBlockEditing(
       const settled = sent.then(
         () => true,
         (error: unknown) => {
-          if (report) {
+          if (typeof report === 'function') report(error);
+          else if (report) {
             const refusal = refusalOf(key, ops, error);
             if (refusal.retryable) {
               // A timed line (a delete's Undo) no longer tells the truth: the batch did not land.
@@ -1757,18 +1794,33 @@ export function useBlockEditing(
               : now.filter((batch) => batch.key !== tile),
           );
         };
+        const failed = (
+          phase: 'upload' | 'publication',
+          error: unknown,
+          started: number,
+          retry: () => void,
+        ) => {
+          draw({
+            state: 'failed',
+            diagnostic: {
+              phase,
+              code: blockUploadCode(error),
+              elapsedMs: Math.round(performance.now() - started),
+            },
+            retry,
+          });
+        };
         const commit = (stored: StoredAttachment) => {
+          const started = performance.now();
           anchor = after;
           const ops = [place(stored)];
           anchor = id;
           history.current.record(treeRef.current, ops);
           // The tile gives way to the batch in one render: the page draws the block either way.
           draw();
-          void out(undefined, ops, [stored])
-            .then((sent) => {
-              if (!sent) draw({ state: 'failed', retry: () => commit(stored) });
-            })
-            .finally(release);
+          void out(undefined, ops, [stored], (error) =>
+            failed('publication', error, started, () => commit(stored)),
+          ).finally(release);
         };
         let counted = true;
         function release() {
@@ -1777,13 +1829,14 @@ export function useBlockEditing(
           adding.current--;
         }
         const upload = async () => {
+          const started = performance.now();
           draw({ state: 'loading' });
           let stored: StoredAttachment;
           try {
             stored = await files.upload(read.input);
-          } catch {
+          } catch (error) {
             release();
-            draw({ state: 'failed', retry: () => void upload() });
+            failed('upload', error, started, () => void upload());
             return;
           }
           commit(stored);
