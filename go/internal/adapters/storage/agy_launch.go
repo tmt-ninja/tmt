@@ -71,6 +71,9 @@ func (r bindingRows) observeManagedAgyStartup(event ports.AgyStartupObservation,
 	if err := r.rememberDriverSession(binding.IdentityID, agyDriver, "default", event.Session, state, version); err != nil {
 		return false, err
 	}
+	if err := r.AssociateLaunchPreset(binding.IdentityID, binding.ID, owner, nil); err != nil {
+		return false, err
+	}
 	return r.settleProviderLaunchIntent(binding.ID, owner, "admitted", nil, nil)
 }
 

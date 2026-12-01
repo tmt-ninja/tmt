@@ -1934,9 +1934,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.
-- [ ] `CLI-29d`. Agy remembered managed launch and preset association.
-  Port explicit managed resume separately. Add the exact owned-start
-  association after go-2's GO1-15 preset helper lands.
+- [ ] `CLI-29d`. Agy remembered managed launch.
+  Port explicit managed resume. The exact owned startup associates the preset
+  in the remembering transaction (native `provider_hook_command.rs:1798`).
+  `TestManagedAgyLaunchMatchesNative/startup` compares the `resume.launch`
+  row for `run --save` after verifying the exact binding and launch owner.
 - [ ] `CLI-29e`. Agy managed, unbound and other-host hook diagnostics.
   Port native hook supervision and exact learning-only receipts, including
   observer-owned Stop and prompt failures, without applying them to

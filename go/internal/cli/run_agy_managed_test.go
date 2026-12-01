@@ -228,6 +228,28 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			t.Fatal(err)
 		}
 	}
+	// Compare the stored preset after proving its per-run coordinates
+	// against the exact binding. Only those coordinates differ across runs.
+	preset := func() string {
+		t.Helper()
+		var row string
+		err := db.QueryRowContext(ctx, `SELECT json_set(m.value,'$.binding','binding','$.owner_pid',0,'$.owner_start','owner')
+			FROM identity_metadata m JOIN bindings b ON b.identity_id=m.identity_id
+			WHERE m.identity_id=? AND m.key='resume.launch'
+			AND json_extract(m.value,'$.binding')=b.id
+			AND json_extract(m.value,'$.owner_pid')=b.launch_owner_pid
+			AND json_extract(m.value,'$.owner_start')=b.launch_owner_start_identity`, member).Scan(&row)
+		if err != nil {
+			t.Fatalf("read exact Antigravity launch preset: %v", err)
+		}
+		return row
+	}
+	const pendingPreset = `{"executable":"agy","model":null,"effort":null,"env":{},"binding":"binding","owner_pid":0,"owner_start":"owner","harness":null,"session":null}`
+	if scenario == "startup" {
+		if got := preset(); got != pendingPreset {
+			t.Fatalf("sessionless Antigravity launch preset = %s", got)
+		}
+	}
 	stage := "managed-first"
 	switch scenario {
 	case "startup":
@@ -281,6 +303,14 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 	}
 	evidence := sessionless + "\n" + running + "\n" + response
+	if scenario == "startup" {
+		const want = `{"executable":"agy","model":"gemini-2.5-pro-high","effort":null,"env":{},"binding":"binding","owner_pid":0,"owner_start":"owner","harness":"agy","session":"agy-fixture-session"}`
+		got := preset()
+		if got != want {
+			t.Fatalf("learned Antigravity launch preset = %s, want %s", got, want)
+		}
+		evidence += "\n" + got
+	}
 	if scenario == "startup" || scenario == "prompt" {
 		seedIncoming := func(attempt, request, message string, revision int) {
 			t.Helper()
