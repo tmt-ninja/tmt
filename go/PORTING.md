@@ -1804,8 +1804,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   ownership, installed version/channel/pin, provenance, CLI requirement and
   file inventory. Both outputs stay invalid with unchanged receipt bytes and
   no repair authority. Detailed Actions provenance validation remains part of
-  the PR receipt work under CLI-48.
-- [ ] `CLI-41` Compose consented `extension install`, `upgrade`, `rm` and hook management.
+  the PR receipt work under CLI-48c.
+- [x] `CLI-41` Compose stable/alpha extension install, repair, upgrade, rm and hook management.
   Extension inventory, command execution and hook consent are wired. Local
   archive validation maps native `native_install/artifact.rs::acquire_product`
   and `decode` to `verifyLocalExtensionArchive`, sharing the bounded tar reader
@@ -1893,7 +1893,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   native fixture confirms matched deactivation and replay. Native
   `uses.rs::affected` maps to the shared verified declaration and availability
   readers, iterated in CLI product and declaration order. The read-only
-  projection powers the exact-upgrade consent warning and is ready for CLI rm.
+  projection powers the exact-upgrade and removal consent warnings.
   `TestExtensionAffectsNamesOnlyCurrentlyWorkingFeatures` ports the missing,
   removal and exact-minimum cases and compares ordered affects with native rm
   on a private prefix. CLI rm and its uninstall alias use the consented
@@ -1911,8 +1911,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   before activation, and reads the verified release before passing its skills
   to the existing owned-skill publisher without force. A publication warning
   preserves successful activation. Native release publication can recursively
-  replace an unmanaged skill directory. Go refuses that target using the
-  approved writer, pending Ben authorization (release skill replacement).
+  replace an unmanaged skill directory. That difference is tracked in CLI-41d.
   Private tests pin same-root and alias admission, outside-root no-write refusal,
   guarded native publication, unmanaged retention and repair replay. Upgrades
   refresh only when the extension already holds a skill claim, with no ledger
@@ -1938,8 +1937,28 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Actual replacement can finish once, with native `restartHint` on success or
   a suggestion on an activated failure. The guarded CLI fixture pins
   predecessor/replacement paths, ordering, and no process on pinned, fresh,
-  repair and other products. Bulk and hidden updater composition remain
-  separate.
+  repair and other products. Hook enable, disable and list are covered by
+  `TestExtensionHooksConsentMatchesNativeWithPrivateExecutable`. Bulk and
+  hidden updater composition is covered by CLI-48 and CLI-48a.
+- [ ] `CLI-41a`. Explicit PR-channel extension install and upgrade.
+  Reuse CLI-48c's authenticated candidate and receipt verification. Native
+  `repair.rs::repair_with` refuses fallback for a PR receipt; preserve it.
+- [ ] `CLI-41b`. Standalone extension admission and presentation. Match native
+  upgrade's installed/partial-slot refusal before consent, install's prefix
+  resolution before consent, and the first-install tmux offer and published
+  install progress in extension_install_command. Use private prefixes and
+  fixture-only acquisition.
+- [ ] `CLI-41c`. NOT PORTED, pending Ben authorization (release pruning).
+  Match native `retention.rs::prune` after activation: keep the active and
+  exact previous verified generations, and preserve foreign, damaged and
+  linked entries. Current fixtures keep all generations.
+- [ ] `CLI-41d`. NOT PORTED, pending Ben authorization (release skill
+  replacement). Native `extension install --skills` may replace an unmanaged
+  skill directory after consent. Go's approved publisher preserves it.
+- [ ] `CLI-41e`. Retired Squad extension inventory and command removal.
+  Match native `require_installable`'s frozen refusal for install/upgrade,
+  `listing_with_guidance` for retained installs, and explicit `extension rm`
+  for verified commands and owned skills. Keep releases and data.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`
@@ -2069,7 +2088,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   ownership operands remain open. Channel, reply notice and bounded request
   observer entry points are wired.
   Handoff. Ordinary hidden PTY supervisor is wired. Add extra-terminal owner operands only with the exact member ownership and lifecycle seam.
-- [ ] `CLI-48` Compose internal managed-installation setup, refresh, upgrade and database maintenance commands.
+- [x] `CLI-48` Compose stable/alpha managed upgrade, recorded hook and guidance refresh, and database maintenance.
   The nativecompat `__native-rename-database` worker follows
   `storage/database_rename.rs`. It holds one zero-wait SQLite connection
   through the exclusive fence, checkpoint, DELETE journal mode, sidecar
@@ -2145,8 +2164,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   on PR-capable protocols 2 and 4. `native_install/mod.rs::activate_with_local_schema`
   also checks local data when the current receipt has PR provenance. The
   published-to-published protocol 3 path has neither gate. Go supports only
-  that published path. The PR slice still needs reviewed preparation tooling,
-  latest-alpha evidence and admission wiring.
+  that published path. PR preparation and admission are tracked in CLI-48c.
   Read-only former-layout admission follows `native_install/managed.rs::installed_layout`.
   It selects the former release only when the replacement namespace is absent
   or has real directories, no current pointer and exact known command links.
@@ -2216,16 +2234,9 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   stdout remains bounded at 64 KiB and stderr at 1 MiB. Legacy calls retain
   their previous caps. A slow observer cannot delay the runner's deadline
   or child cleanup, and uncertain or refused applies never replay.
-  Public upgrade freezes the installed-only plan before consent and Core
-  acquisition. Noninteractive Core upgrade needs `--yes` to apply extensions.
-  A successful Core step revalidates the frozen targets through the exact
-  active executable and invokes apply at most once. Drift or a refused worker
-  is advisory. Core failure never reaches extension apply. Trial refuses
-  before inspection. `TestPublicUpgradeComposesOnlyConsentedInstalledExtensions`
-  uses private managed releases and injected acquisition to pin worker and
-  acquisition order, explicit consent, target drift and uncertain apply with
-  no replay. The trial fixture refuses even when both execution and acquisition
-  are injected. Installed prefetch follows `upgrade_all.rs::prefetch_pending`
+  The legacy installed-only protocol remains a fallback for a clean v2
+  negotiation refusal; it never applies missing products or provider scopes.
+  Installed prefetch follows `upgrade_all.rs::prefetch_pending`
   and `native_install/online.rs::prefetch_releases`. Two eligible frozen
   products are required. Up to four downloads share a transport, with a
   60-second deadline per product. Acquisition buffers bounded bytes only
@@ -2324,19 +2335,6 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   with `NO_COLOR=1 TERM=dumb`, using the same event sequences as the Go
   fixture. The live test pins repaint, cursor restoration and late-output
   suppression when an interrupted worker leaves a product running.
-  Native extension superseded-generation cleanup is pending Ben authorization (release pruning).
-  `retention.rs::prune` keeps the active and exact previous verified generations,
-  deletes older verified generations, and preserves damaged, foreign and linked
-  entries. The CLI-41 replacement fixture currently expects Go to retain them all.
-  Former prefix retirement is pending Ben authorization (recursive former-prefix removal).
-  Native `native_install/mod.rs:464–474` attempts it only after a later
-  successful changed current-layout activation. The scoped plan keeps the
-  verified current lock and then reacquires the former lock, verifies the
-  exact real former directory beside current, checks installation-owned
-  entries, and rechecks references immediately before removal. A late
-  blocker, inconclusive audit or lock/identity drift preserves the former
-  layout. Errors are advisory. Trial refuses, and fixtures must use private
-  prefixes and fake settings. The read-only audit remains available.
   The PR handoff's local-schema observer maps `Storage::application_schema`.
   It uses the existing non-provisioning snapshot with a 100 ms busy timeout,
   checks the recorded table and known migration names, and can observe a
@@ -2347,21 +2345,54 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `TestCompiledSchemaCoversGoMigrationSources` checks digests and coverage
   of schema SQL and embeds. `TestNativeSchemaExport` pairs the native wire
   and usage errors on private roots and pins the trial refusal.
-  Go preparation path in native-application-schema.mjs, needs Release and tmt-lead review at merge prep.
-  PR handoff admission stays closed until the preparation proof is reviewed.
-  Handoff. Legacy protocol 1/2 and PR handoffs, Pi and Herdr refresh
-  follow-ups and former-skill retirement remain. Review legacy name and global
-  root resolution with the home owner before adding ordinary-open fallback.
+  Go schema preparation in `native-application-schema.mjs` still needs Release
+  and tmt-lead review before CLI-48c opens PR admission.
+  Explicit provider setup is covered by CLI-36, compaction by CLI-46,
+  and extension generation pruning by CLI-41c.
 - [x] `CLI-48a`. The frozen installed-upgrade worker verifies the exact
   unpinned predecessor even when its command leaf is absent. It rechecks
   the predecessor and leaf under the product lock, then inserts only the
   managed relative symlink and syncs the bin directory in activation
-  finalization. Native publication.rs check_links and ensure_links supply
-  the model. TestFrozenExtensionUpgradeRestoresOnlyExactMissingCommand
+  finalization. Native `publication.rs::check_links` and `ensure_links` supply
+  the model. `TestFrozenExtensionUpgradeRestoresOnlyExactMissingCommand`
   pins equal and newer versions, a foreign leaf, and lock-time drift.
-  A private Rust install_product probe with the same synthetic Ops
+  A private Rust `install_product` probe with the same synthetic Ops
   versions checked link target, generation count, and retained bytes.
   The ordinary inventory still identifies partial installs as such.
+- [ ] `CLI-48b`. Legacy published installer protocol 1. Add the native
+  same-layout handoff while retaining protocol 3's layout and receipt fences.
+- [ ] `CLI-48c`. PR acquisition, receipt and installer handoffs 2 and 4.
+  Complete the preparation proof, authenticated target and latest-alpha
+  evidence, compiled/manifest schema agreement, local schema fencing and
+  published transition from a PR receipt. This also unblocks CLI-41a.
+- [ ] `CLI-48d`. Native offline `__native-install` arguments and dispatch.
+  Port the archive/manifest/prefix/channel/product and pin/unpin path over
+  the verified offline adapters. Preserve trial refusal and private fixtures.
+- [ ] `CLI-48e`. Guided setup without a provider operand. Port native
+  `setup_command/guided.rs` provider and official extension selection and
+  the single consented application. Explicit setup and `--status` are shipped.
+- [ ] `CLI-48f`. Managed Pi and Herdr refresh. Port skill_refresh_command's
+  existing-owned-only Pi bridge and Herdr managed back-key refreshes into
+  the worker report. Use the existing explicit installation owners and fake
+  homes; coordinate Pi ownership with go-2.
+- [ ] `CLI-48g`. Retired tmux-team skill conversion during managed refresh.
+  Reuse the explicit install's verified former-name retirement; native
+  `skill_installation/refresh.rs` calls `retired::replace` and preserves
+  foreign or changed entries.
+- [ ] `CLI-48h`. Post-upgrade compatibility reporting. Port the verified
+  legacy pane-option cutover from `native_upgrade_command/rename.rs` and
+  the native picker, retained former prefix and retired Squad notices.
+  Reuse the retired Squad reader from CLI-41e. Use private sockets and
+  fake prefixes, and preserve the upgrade result.
+- [ ] `CLI-48i`. Managed global-root cutover from `ConfigPaths`.
+  Coordinate native `discover_with_move_report` and ordinary fallback with
+  the home owner before admitting former data roots. Existing SQLite
+  filename rename is covered by CLI-48.
+- [ ] `CLI-48j`. NOT PORTED, pending Ben authorization (recursive
+  former-prefix removal). The read-only audit ships. Native
+  `native_install/mod.rs` attempts retirement only after a later changed
+  current-layout activation. Keep the exact current-then-former locks,
+  recheck reference blockers, and preserve the old layout on uncertainty.
 - [ ] `CLI-49` Compose internal allowance, consumption, flush and Digest callbacks.
   Claude `__allowance` follows native `allowance_command.rs` and
   `drivers/claude/allowance.rs::push`. The owned Stop and setup opt-out
@@ -2373,8 +2404,35 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   early stops and refused links with fake Claude homes.
   `TestAllowanceIntakePublishesNativeBytes` compares private native bytes
   with Go at the same observation time.
-  Handoff. Notice, Digest and finite flush workers are wired where approved.
-  Inventory the remaining internal consumption callbacks with their owners.
+  The live `__consumption-sample` maps `consumption_sample_command.rs`'s
+  bounded input, exact owner and admitted runtime, and fenced commit.
+  `TestUsageSampleWorkerAdmitsExactPrivateCodexSource` passed for Go and
+  Rust with private tmux and provider sources. The finite `__flush` reuses
+  GO1-42/43/44; focused tests passed for pre-SQLite readiness, durable
+  receipt replay, supported usage and learning, and leaving unsupported
+  follow-ups queued. The Claude/Codex Digest worker shares a 600 ms
+  publication reserve and an exact claim/supervisor handoff. The private
+  Claude continuation, publication classification and budget tests passed.
+- [ ] `CLI-49a`. Antigravity Digest Stop callback. Native
+  `drivers/agy.rs::decode_digest_turn` and `encode_digest_turn` support an
+  eligible, idle main Stop; Go parses `agy` but dispatches only Claude and
+  Codex. Repro: send `{}` to `__digest-hook agy --discover-launch` and
+  `__focus-hook agy --discover-launch` through `clitest` with both private
+  roots absent. Both exit 0 with empty stderr. Rust prints `{}` and Go
+  prints zero bytes; neither provisions a root. Port activity and capture
+  proof through the approved provider owner before enabling delivery.
+- [ ] `CLI-49b`. Digest supervisor outcomes and legacy restart notice.
+  Native `digest_hook_command.rs` distinguishes typed refusal and empty
+  worker reports, records the exact launch's learning outcome and can
+  merge a restart notice for `__focus-hook`. Go handles the successful
+  handoff but does not carry those outcomes or distinguish the alias at
+  dispatch. Keep native's advisory Stop and the existing no-replay rules.
+- [ ] `CLI-49c`. Flusher settlement on a supported follow-up failure.
+  Native `flush_capture_follow_up` treats supported usage/learning failures
+  as best effort and still acknowledges the already-retained capture.
+  Go's `flushClaimedHookQueue` returns before acknowledgement on a follow-up
+  error. Verify and pin the distinction for supported failures while
+  keeping unsupported follow-ups queued per GO1-42.
 
 - [x] `CLI-50` Fix intermittent parallel private-tmux deadlines via GO2-01 (8d7b740d72). `TestPrivateDiscoveryAndMarkedPaneWithoutMetadata` expired its 1 s process read in the old pane's exact Discover after re-marking. `TestDiscoverAndMarkedOnPrivateTmux` returned an empty, truncated initial inventory under load. `TestPrivateFocusAndSwapExactInvokingClient` reached the 12 s fixture limit in its last focus action. A separate adapter trace pinned the 4 s swap deadline in a post-swap batched `ps` read with 368 ms left, following reads up to 944 ms. `TestFocusSwapGeometryMatchesNative` reported generic reconciliation in left and right without identifying a stage. Native start observations and one ancestry snapshot per proof replace the repeated subprocess work. All original deadlines and exact pre/post checks remain, and all four fixtures passed uncached with package parallelism in both flavors. The separate `TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane` cleanup race was fixed in `3f7e4f7d09` by waiting for the exact private pane processes before temporary HOME cleanup, with ten race runs per flavor.
 
