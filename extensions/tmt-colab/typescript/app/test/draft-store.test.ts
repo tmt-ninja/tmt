@@ -150,7 +150,7 @@ it('closes owner recovery on lost admission and keeps other spaces and owners se
   const beforeDenied = storageAccesses.length;
   session = undefined;
   expect(recovery.recoveryOwner?.()).toBe(admitted.root);
-  expect(recovery.canOpenOwnerDrafts?.()).toBe(false);
+  expect(recovery.ownerDraftSession?.()).toBeUndefined();
   expect(await recovery.recover!('page')).toEqual({ drafts: [], issues: [] });
   expect(await recovery.clear('page', block())).toBe(true);
   expect(storageAccesses.slice(beforeDenied)).toEqual([

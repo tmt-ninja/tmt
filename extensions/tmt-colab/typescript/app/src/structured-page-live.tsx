@@ -151,7 +151,8 @@ export function LiveStructuredPage({
   }>();
   const currentOffer =
     !!offerScope && offerScope.recovery === recovery && offerScope.ownerRoot === ownerRoot;
-  const ownerRecoveryHeld = !!ownerRoot && !recovery?.store.canOpenOwnerDrafts?.();
+  const ownerSession = recovery?.store.ownerDraftSession?.();
+  const ownerRecoveryHeld = !!ownerRoot && !ownerSession;
   const offeredGenerations = useRef<{ recovery: BlockDraftSession; key: string } | undefined>(
     undefined,
   );
@@ -164,19 +165,23 @@ export function LiveStructuredPage({
   const offer = useCallback(
     (active: () => boolean = () => true) => {
       if (!recovery) return;
+      const stillCurrent = () =>
+        active() &&
+        recovery.store.recoveryOwner?.() === ownerRoot &&
+        recovery.store.ownerDraftSession?.() === ownerSession &&
+        (!ownerRoot || !!ownerSession);
       void settled
         .current()
         .catch(() => {})
         .then(async () => {
-          if (!active() || (ownerRoot && !recovery.store.canOpenOwnerDrafts?.())) return undefined;
+          if (!stillCurrent()) return undefined;
           return recovery.store.recover
             ? recovery.store.recover(recovery.page)
             : { drafts: await recovery.store.load(recovery.page), issues: [] };
         })
         .then(
           (result) => {
-            if (!active() || !result || recovery.store.recoveryOwner?.() !== ownerRoot) return;
-            if (ownerRoot && !recovery.store.canOpenOwnerDrafts?.()) return;
+            if (!result || !stillCurrent()) return;
             const offered = restorable(recovery.page, result.drafts);
             setOfferScope((previous) => {
               if (previous?.recovery !== recovery || previous.ownerRoot !== ownerRoot)
@@ -203,7 +208,7 @@ export function LiveStructuredPage({
           () => {},
         );
     },
-    [ownerRoot, recovery],
+    [ownerRoot, ownerSession, recovery],
   );
   useEffect(() => {
     let active = true;
@@ -357,7 +362,7 @@ export function LiveStructuredPage({
       if (
         !currentOffer ||
         recovery?.store.recoveryOwner?.() !== ownerRoot ||
-        (ownerRoot && !recovery?.store.canOpenOwnerDrafts?.())
+        (ownerRoot && !recovery?.store.ownerDraftSession?.())
       )
         return;
       if (await recovery?.store.clear(recovery.page, draft)) {
@@ -385,7 +390,7 @@ export function LiveStructuredPage({
       !editable ||
       !currentOffer ||
       recovery?.store.recoveryOwner?.() !== ownerRoot ||
-      (ownerRoot && !recovery?.store.canOpenOwnerDrafts?.()) ||
+      (ownerRoot && !recovery?.store.ownerDraftSession?.()) ||
       busy.current.has(draft.target)
     )
       return;

@@ -1894,7 +1894,7 @@ function OpenPage({
     view.pageType === 'blocks' && (endedError ? endedAction !== 'pages' : archived);
   const ownerDraftStore = draftEligible ? snapshot.binding?.blockDrafts : undefined;
   const wasOwner = !!ownerDraftStore?.recoveryOwner?.();
-  const ownerReadable = !endedError && ownerDraftStore?.canOpenOwnerDrafts?.();
+  const ownerReadable = !endedError && ownerDraftStore?.ownerDraftSession?.();
   const draftStore = draftEligible
     ? ((ownerReadable ? ownerDraftStore : undefined) ?? transport.blockDrafts)
     : undefined;
