@@ -117,8 +117,8 @@ func admitLocalExtensionCLI(product, running string, candidate localExtensionArc
 }
 
 // InstallPublishedExtension installs a published archive into an absent
-// slot or returns an existing pinned release unchanged. The caller owns consent. The acquisition function
-// is called only after the trial, identity and slot checks.
+// slot or updates an existing installation through the published upgrade
+// policy. The caller owns consent.
 func InstallPublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
 	running string, acquire release.ExtensionArchiveAcquirer) (LocalExtensionInstallation, error) {
 	var result LocalExtensionInstallation
@@ -137,14 +137,8 @@ func InstallPublishedExtension(ctx context.Context, product, prefix, exact strin
 	binary := "tmt-" + product
 	command := filepath.Join(prefix, "bin", binary)
 	if link, err := os.Readlink(command); err == nil && link == localExtensionCommandTarget(binary) {
-		selection, err := SelectPublishedExtensionUpgrade(product, prefix, channel, exact, false)
-		if err != nil {
-			return result, err
-		}
-		if selection.SkippedPinned {
-			return selection.Current, nil
-		}
-		return result, ErrPublishedExtensionActivationPending
+		upgrade, err := UpgradePublishedExtension(ctx, product, prefix, exact, channel, false, running, acquire)
+		return upgrade.LocalExtensionInstallation, err
 	}
 	if err := requireFreshExtensionSlot(filepath.Join(prefix, "lib", binary, "current"), command); err != nil {
 		return result, err
@@ -163,17 +157,8 @@ func InstallPublishedExtension(ctx context.Context, product, prefix, exact strin
 		return result, errors.New("Published extension acquisition is unavailable.")
 	}
 
-	candidate, evidence, err := acquirePublishedExtension(ctx, acquire, product, channel, exact, target, nil)
+	candidate, err := acquirePublishedExtension(ctx, acquire, product, channel, exact, target, nil)
 	if err != nil {
-		return result, err
-	}
-	if evidence.Channel != channel || evidence.Target != target || candidate.target != target ||
-		evidence.ArchiveName != binary+"-"+target+".tar.gz" || evidence.ArchiveSHA256 != candidate.digest ||
-		evidence.ReleaseID == 0 || !nativeInstallDigest(evidence.ManifestSHA256) ||
-		exact != "" && candidate.version != exact {
-		return result, errors.New("Published extension candidate does not match the selected release.")
-	}
-	if err := admitExtensionChannel(candidate.version, channel); err != nil {
 		return result, err
 	}
 	if err := admitLocalExtensionCLI(product, running, candidate); err != nil {
@@ -183,7 +168,6 @@ func InstallPublishedExtension(ctx context.Context, product, prefix, exact strin
 	if exact != "" {
 		pin = &exact
 	}
-	candidate.provenance = &evidence
 	return publishFreshExtension(ctx, product, prefix, channel, pin, candidate)
 }
 
@@ -359,6 +343,10 @@ func observeLocalExtensionSelection(prefix, product, binary string) (*localExten
 }
 
 func observeLocalExtension(prefix, product, binary string, repair bool) (*localExtensionSelection, error) {
+	return observeExtensionSlot(prefix, product, binary, repair, false)
+}
+
+func observeExtensionSlot(prefix, product, binary string, repair, missingLockOK bool) (*localExtensionSelection, error) {
 	prefix, err := filepath.Abs(prefix)
 	if err != nil {
 		return nil, err
@@ -382,13 +370,14 @@ func observeLocalExtension(prefix, product, binary string, repair bool) (*localE
 		return nil, errors.New("Repair refused: an installation entry has unsafe ownership, type or permissions.")
 	}
 	command := filepath.Join(canonical, "bin", binary)
+	lock := filepath.Join(namespace, "install.lock")
 	paths := []string{canonical, filepath.Dir(namespace), namespace, filepath.Dir(command),
 		filepath.Join(namespace, "releases"), filepath.Join(namespace, target),
-		filepath.Join(namespace, target, nativeReceiptName), filepath.Join(namespace, "install.lock"), pointer, command}
+		filepath.Join(namespace, target, nativeReceiptName), lock, pointer, command}
 	entries := make(map[string]fs.FileInfo, len(paths))
 	for _, path := range paths {
 		info, err := os.Lstat(path)
-		if repair && path == command && errors.Is(err, fs.ErrNotExist) {
+		if (repair && path == command || missingLockOK && path == lock) && errors.Is(err, fs.ErrNotExist) {
 			entries[path] = nil
 			continue
 		}
@@ -441,6 +430,13 @@ func (selection *localExtensionSelection) matches(live *localExtensionSelection)
 
 func updateLocalExtension(ctx context.Context, expected *localExtensionSelection, product, binary string,
 	channel release.NativeChannel, candidate localExtensionArchive) (LocalExtensionInstallation, error) {
+	return activateExtensionReplacement(ctx, expected, product, binary, channel, nil, candidate, func() (bool, error) {
+		return planLocalExtensionReplacement(expected.receipt, candidate)
+	})
+}
+
+func activateExtensionReplacement(ctx context.Context, expected *localExtensionSelection, product, binary string,
+	channel release.NativeChannel, pin *string, candidate localExtensionArchive, plan func() (bool, error)) (LocalExtensionInstallation, error) {
 	var result LocalExtensionInstallation
 	namespace := filepath.Join(expected.prefix, "lib", binary)
 	path := filepath.Join(expected.prefix, "bin", binary)
@@ -467,12 +463,30 @@ func updateLocalExtension(ctx context.Context, expected *localExtensionSelection
 	if held, err := directory.Stat(); err != nil || !os.SameFile(held, expected.entries[namespace]) {
 		return result, errNativeReleaseChanged
 	}
-	lock, err := lockNativeInstallation(directory, os.O_RDWR)
+	lockPath := filepath.Join(namespace, "install.lock")
+	flags := os.O_RDWR
+	if expected.entries[lockPath] == nil {
+		live, err := observeExtensionSlot(expected.prefix, product, binary, false, true)
+		if err != nil || !expected.matches(live) {
+			return result, errNativeReleaseChanged
+		}
+		flags |= os.O_CREATE | os.O_EXCL
+	}
+	lock, err := lockNativeInstallation(directory, flags)
 	if err != nil {
 		return result, err
 	}
 	defer lock.Close()
-	if held, err := lock.Stat(); err != nil || !os.SameFile(held, expected.entries[filepath.Join(namespace, "install.lock")]) {
+	held, err := lock.Stat()
+	if err != nil {
+		return result, err
+	}
+	if flags&os.O_EXCL != 0 {
+		observed := *expected
+		observed.entries = maps.Clone(expected.entries)
+		observed.entries[lockPath] = held
+		expected = &observed
+	} else if !os.SameFile(held, expected.entries[lockPath]) {
 		return result, errNativeReleaseChanged
 	}
 	confirm := func() error {
@@ -488,8 +502,7 @@ func updateLocalExtension(ctx context.Context, expected *localExtensionSelection
 	if err := confirm(); err != nil {
 		return result, err
 	}
-	receipt := expected.receipt
-	changed, err := planLocalExtensionReplacement(receipt, candidate)
+	changed, err := plan()
 	if err != nil {
 		return result, err
 	}
@@ -513,9 +526,7 @@ func updateLocalExtension(ctx context.Context, expected *localExtensionSelection
 		return syncNativeDirectory(bin, ".")
 	}
 	if changed {
-		// A different pinned version is refused by the plan. Every admitted
-		// replacement is therefore unpinned. All prior generations are kept.
-		return publishLocalExtensionCandidate(ctx, control, directory, expected.prefix, product, binary, channel, nil, candidate, confirm, finalize)
+		return publishLocalExtensionCandidate(ctx, control, directory, expected.prefix, product, binary, channel, pin, candidate, confirm, finalize)
 	}
 	if err := finalize(); err != nil {
 		return result, err

@@ -147,19 +147,20 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 					ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(compressed)), Target: target, ReleaseID: 42,
 					ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(body))}
 				acquire := func(_ context.Context, name string, channel release.NativeChannel, exact, requestedTarget string,
-					_ func(release.NativeProgress), verify func(release.NativeReleaseEvidence, []byte, []byte) error) (release.NativeReleaseEvidence, error) {
+					_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
 					if name != product || channel != provenance.Channel || exact != version || requestedTarget != target {
 						t.Fatal("acquisition did not preserve the selected identity")
 					}
-					return provenance, verify(provenance, body, compressed)
+					return provenance, checks.Verify(provenance, body, compressed)
 				}
-				published, evidence, err := acquirePublishedExtension(t.Context(), acquire, product, release.NativeAlpha, version, target, nil)
+				published, err := acquirePublishedExtension(t.Context(), acquire, product, release.NativeAlpha, version, target, nil)
 				if tc.detail == "" {
-					if err != nil || evidence != provenance || !reflect.DeepEqual(published, got) {
-						t.Fatalf("published payload = %+v, evidence = %+v (%v)", published, evidence, err)
+					got.provenance = &provenance
+					if err != nil || !reflect.DeepEqual(published, got) {
+						t.Fatalf("published payload = %+v (%v)", published, err)
 					}
-				} else if err == nil || err.Error() != tc.detail || published.files != nil || evidence != (release.NativeReleaseEvidence{}) {
-					t.Fatalf("published refusal returned evidence or payload: %+v, %+v (%v)", published, evidence, err)
+				} else if err == nil || err.Error() != tc.detail || published.files != nil || published.provenance != nil {
+					t.Fatalf("published refusal returned evidence or payload: %+v (%v)", published, err)
 				}
 			}
 

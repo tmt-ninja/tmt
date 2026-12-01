@@ -129,12 +129,19 @@ func (s *NativeSource) Acquire(ctx context.Context, metadata NativeUpgradeMetada
 // ExtensionArchiveAcquirer is the verified published acquisition entry point
 // consumed by extension installation.
 type ExtensionArchiveAcquirer func(ctx context.Context, product string, channel NativeChannel, exact, target string,
-	observe func(NativeProgress), verify func(NativeReleaseEvidence, []byte, []byte) error) (NativeReleaseEvidence, error)
+	observe func(NativeProgress), checks ExtensionArchiveChecks) (NativeReleaseEvidence, error)
+
+// ExtensionArchiveChecks can decline strict archive verification after an
+// authenticated download when the selected release will not be installed.
+type ExtensionArchiveChecks struct {
+	SkipVerification func(NativeReleaseEvidence) (bool, error)
+	Verify           func(NativeReleaseEvidence, []byte, []byte) error
+}
 
 // AcquireExtension follows the native published-extension acquisition sequence.
 // The verifier owns the strict product inventory and manifest checksum checks.
 func (s *NativeSource) AcquireExtension(ctx context.Context, product string, channel NativeChannel, exact, target string,
-	observe func(NativeProgress), verify func(NativeReleaseEvidence, []byte, []byte) error) (NativeReleaseEvidence, error) {
+	observe func(NativeProgress), checks ExtensionArchiveChecks) (NativeReleaseEvidence, error) {
 	var evidence NativeReleaseEvidence
 	if !nativeExtensionProduct(product) {
 		return evidence, errors.New("Unknown official extension product.")
@@ -151,7 +158,7 @@ func (s *NativeSource) AcquireExtension(ctx context.Context, product string, cha
 			return evidence, errors.New("The selected version does not belong to the selected channel.")
 		}
 	}
-	if verify == nil {
+	if checks.Verify == nil {
 		return evidence, errors.New("Published extension acquisition requires an archive verifier.")
 	}
 	if observe == nil {
@@ -193,8 +200,17 @@ func (s *NativeSource) AcquireExtension(ctx context.Context, product string, cha
 		ArchiveSHA256: archive.SHA256, ManifestSHA256: record.Manifest.SHA256,
 		ReleaseID: record.ReleaseID, Target: target,
 	}
+	if checks.SkipVerification != nil {
+		skip, err := checks.SkipVerification(evidence)
+		if err != nil {
+			return NativeReleaseEvidence{}, err
+		}
+		if skip {
+			return evidence, nil
+		}
+	}
 	observe(NativeProgress{Kind: "verifying"})
-	if err := verify(evidence, manifest, compressed); err != nil {
+	if err := checks.Verify(evidence, manifest, compressed); err != nil {
 		return NativeReleaseEvidence{}, err
 	}
 	if err := ctx.Err(); err != nil {

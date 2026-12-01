@@ -1866,8 +1866,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   creation. `TestPublishedExtensionSelectionKeepsInstalledSemVerSeparate`
   covers channel inheritance, pin decisions and exact-version refusals using
   installed SemVer independent of the published index validator.
-  Existing-release acquisition and activation, online repair, removal and
-  global skills remain open.
+  Existing published install and upgrade now activate through the same
+  locked replacement writer as local archives. As in native
+  `native_install/upgrade.rs::upgrade_product_with_options`, an implicit
+  same-channel lagging pointer returns current after authenticated download
+  and before strict archive verification. The transport fixture proves the
+  download and progress order. `TestPublishedExtensionUpgradeActivationAndLaggingPointer`
+  pins no stage creation, no lock on the lagging return, equal-version
+  integrity and receipt preservation, exact pin and unpin, and refusal when
+  the command link changes during acquisition. All earlier generations stay
+  in place. Online repair, removal, post-upgrade notices and global skills
+  remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

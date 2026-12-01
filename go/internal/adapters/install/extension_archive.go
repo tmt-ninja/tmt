@@ -96,25 +96,57 @@ func verifyExtensionArchivePayload(product, binary, name, target, version, diges
 // same verified payload shape used by the local archive entry point.
 func acquirePublishedExtension(ctx context.Context,
 	acquire release.ExtensionArchiveAcquirer,
-	product string, channel release.NativeChannel, exact, target string, observe func(release.NativeProgress)) (localExtensionArchive, release.NativeReleaseEvidence, error) {
+	product string, channel release.NativeChannel, exact, target string,
+	skipVerification func(release.NativeReleaseEvidence) (bool, error)) (localExtensionArchive, error) {
 	var candidate localExtensionArchive
-	var verified release.NativeReleaseEvidence
-	evidence, err := acquire(ctx, product, channel, exact, target, observe, func(evidence release.NativeReleaseEvidence, manifest, archive []byte) error {
-		var err error
-		candidate, err = verifyPublishedExtensionArchive(product, evidence, manifest, archive)
-		if err == nil {
-			verified = evidence
+	var accepted release.NativeReleaseEvidence
+	checks := release.ExtensionArchiveChecks{
+		Verify: func(evidence release.NativeReleaseEvidence, manifest, archive []byte) error {
+			if err := checkPublishedExtensionSelection(product, channel, exact, target, evidence); err != nil {
+				return err
+			}
+			var err error
+			candidate, err = verifyPublishedExtensionArchive(product, evidence, manifest, archive)
+			if err == nil && evidence.ArchiveSHA256 != candidate.digest {
+				return errors.New("Published extension candidate does not match the selected release.")
+			}
+			if err == nil {
+				accepted = evidence
+				candidate.provenance = &accepted
+			}
+			return err
+		},
+	}
+	if skipVerification != nil {
+		checks.SkipVerification = func(evidence release.NativeReleaseEvidence) (bool, error) {
+			if err := checkPublishedExtensionSelection(product, channel, exact, target, evidence); err != nil {
+				return false, err
+			}
+			skip, err := skipVerification(evidence)
+			if skip && err == nil {
+				accepted = evidence
+			}
+			return skip, err
 		}
-		return err
-	})
+	}
+	evidence, err := acquire(ctx, product, channel, exact, target, nil, checks)
 	if err != nil {
-		return localExtensionArchive{}, release.NativeReleaseEvidence{}, err
+		return localExtensionArchive{}, err
 	}
-	if candidate.files == nil || evidence != verified {
-		return localExtensionArchive{}, release.NativeReleaseEvidence{}, errors.New("Published extension acquisition did not return the verified release.")
+	if accepted.ReleaseID == 0 || evidence != accepted {
+		return localExtensionArchive{}, errors.New("Published extension acquisition did not return the verified release.")
 	}
+	return candidate, nil
+}
 
-	return candidate, evidence, nil
+func checkPublishedExtensionSelection(product string, channel release.NativeChannel, exact, target string, evidence release.NativeReleaseEvidence) error {
+	if evidence.Channel != channel || evidence.Target != target ||
+		evidence.ArchiveName != "tmt-"+product+"-"+target+".tar.gz" ||
+		!nativeInstallDigest(evidence.ArchiveSHA256) || !nativeInstallDigest(evidence.ManifestSHA256) ||
+		evidence.ReleaseID == 0 || exact != "" && evidence.Version != exact {
+		return errors.New("Published extension candidate does not match the selected release.")
+	}
+	return admitExtensionChannel(evidence.Version, channel)
 }
 
 func verifyPublishedExtensionArchive(product string, evidence release.NativeReleaseEvidence, manifest, archive []byte) (localExtensionArchive, error) {

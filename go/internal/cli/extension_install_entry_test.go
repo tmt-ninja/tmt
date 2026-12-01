@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -214,13 +215,21 @@ func TestFreshPublishedExtensionInstallPinsOnlyExactAndFencesTheSlot(t *testing.
 			calls := 0
 			var winner string
 			app := application{extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
-				_ func(release.NativeProgress), verify func(release.NativeReleaseEvidence, []byte, []byte) error) (release.NativeReleaseEvidence, error) {
+				_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
 				calls++
 				if product != "ops" || channel != tc.channel || exact != tc.exact || gotTarget != target {
 					t.Fatalf("acquisition selection = %q %q %q %q", product, channel, exact, gotTarget)
 				}
-				if _, err := os.Lstat(prefix); !os.IsNotExist(err) {
-					t.Fatalf("prefix already exists before acquisition (%v)", err)
+				if calls == 1 {
+					if _, err := os.Lstat(prefix); !os.IsNotExist(err) {
+						t.Fatalf("prefix already exists before acquisition (%v)", err)
+					}
+				}
+				if checks.SkipVerification != nil {
+					skip, err := checks.SkipVerification(evidence)
+					if err != nil || skip {
+						t.Fatalf("equal version selection = %v (%v)", skip, err)
+					}
 				}
 				switch tc.name {
 				case "bad evidence":
@@ -247,7 +256,7 @@ func TestFreshPublishedExtensionInstallPinsOnlyExactAndFencesTheSlot(t *testing.
 						t.Fatal(err)
 					}
 				}
-				return evidence, verify(evidence, manifest, archive)
+				return evidence, checks.Verify(evidence, manifest, archive)
 			}}
 			var stdout, stderr bytes.Buffer
 			code := app.run(t.Context(), args, &stdout, &stderr)
@@ -303,13 +312,13 @@ func TestFreshPublishedExtensionInstallPinsOnlyExactAndFencesTheSlot(t *testing.
 			}
 			stdout.Reset()
 			stderr.Reset()
-			if code := app.run(t.Context(), args, &stdout, &stderr); code != 1 || calls != 1 ||
-				!strings.Contains(stdout.String(), "UNSUPPORTED") {
-				t.Fatalf("existing slot reached acquisition: %d %s %s, %d calls", code, &stdout, &stderr, calls)
+			if code := app.run(t.Context(), args, &stdout, &stderr); code != 0 || calls != 2 ||
+				json.Unmarshal(stdout.Bytes(), &result) != nil || result.Changed || result.Version != tc.version {
+				t.Fatalf("exact replay = %d %s %s, %d calls", code, &stdout, &stderr, calls)
 			}
 			if tc.exact != "" {
 				checkPinnedPublishedExtension(t, app, prefix, control, receipt, tc.exact)
-				if calls != 1 {
+				if calls != 2 {
 					t.Fatalf("pinned or refused intent reached acquisition: %d calls", calls)
 				}
 			}
@@ -345,7 +354,6 @@ func checkPinnedPublishedExtension(t *testing.T, app application, prefix, contro
 	}{
 		{action: "install"},
 		{action: "upgrade"},
-		{action: "upgrade", flags: []string{"--unpin"}, errorText: "UNSUPPORTED"},
 		{action: "upgrade", flags: []string{"--channel=alpha"}, errorText: "The installation is pinned"},
 		{action: "install", flags: []string{"--channel=alpha"}, errorText: "The installation is pinned"},
 		{action: "upgrade", flags: []string{"--to=1.2.2"}, errorText: "Native installation does not permit a version downgrade."},
@@ -408,4 +416,196 @@ func checkPinnedPublishedExtension(t *testing.T, app application, prefix, contro
 	}
 	assertInvalid()
 
+}
+
+func TestPublishedExtensionUpgradeActivationAndLaggingPointer(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("the trial has an unconditional published installation refusal test")
+	}
+	const installed = "1.2.3-alpha.4"
+	prefix := filepath.Join(t.TempDir(), "prefix")
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	archiveName := "tmt-ops-" + target + ".tar.gz"
+	control := filepath.Join(prefix, "lib", "tmt-ops")
+	releases := filepath.Join(control, "releases")
+	pointer := filepath.Join(control, "current")
+	command := filepath.Join(prefix, "bin", "tmt-ops")
+	var candidate, requirement string
+	var releaseID uint64
+	var afterDownload func()
+	var verified, skipped bool
+	app := application{extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, requestedTarget string,
+		_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+		if product != "ops" || channel != release.NativeAlpha || requestedTarget != target || exact != "" && exact != candidate {
+			t.Fatalf("unexpected acquisition = %s %s %s %s", product, channel, exact, requestedTarget)
+		}
+		manifest, archive := privateOpsExtensionArchive(t, archiveName, target, candidate, requirement)
+		if candidate == "1.2.3-alpha.3" {
+			archive = []byte("authenticated but not a valid archive")
+		}
+		evidence := release.NativeReleaseEvidence{Version: candidate, Channel: channel, Target: target, ArchiveName: archiveName,
+			ReleaseID: releaseID, ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
+		if afterDownload != nil {
+			afterDownload()
+		}
+		if checks.SkipVerification != nil {
+			var err error
+			skipped, err = checks.SkipVerification(evidence)
+			if skipped || err != nil {
+				return evidence, err
+			}
+		}
+		verified = true
+		return evidence, checks.Verify(evidence, manifest, archive)
+	}}
+	run := func(action, version string, flags ...string) (int, string) {
+		t.Helper()
+		candidate = version
+		releaseID++
+		verified, skipped = false, false
+		var stdout, stderr bytes.Buffer
+		args := append([]string{"extension", action, "ops", "--prefix", prefix, "--yes", "--json"}, flags...)
+		code := app.run(t.Context(), args, &stdout, &stderr)
+		if stderr.Len() != 0 {
+			t.Fatalf("unexpected diagnostic for %v: %s", args, &stderr)
+		}
+		return code, stdout.String()
+	}
+	check := func(action, version, reported string, changed bool, flags ...string) {
+		t.Helper()
+		code, body := run(action, version, flags...)
+		var report struct {
+			Installed, Changed, SkippedPinned bool
+			Version                           string
+		}
+		if code != 0 || json.Unmarshal([]byte(body), &report) != nil || !report.Installed ||
+			report.Changed != changed || report.Version != reported || report.SkippedPinned {
+			t.Fatalf("%s %s %v = %d %s", action, version, flags, code, body)
+		}
+	}
+	active := func() string {
+		t.Helper()
+		relative, err := os.Readlink(pointer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(control, relative, "receipt.json")
+	}
+	read := func(path string) []byte {
+		t.Helper()
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	checkReceipt := func(version string, wantPin bool, id uint64) string {
+		t.Helper()
+		path := active()
+		var result struct {
+			Version, Channel string
+			Pin              *string `json:"pinned_version"`
+			Source           struct {
+				Kind      string
+				ReleaseID uint64 `json:"release_id"`
+			}
+		}
+		body := read(path)
+		if json.Unmarshal(body, &result) != nil || result.Version != version || result.Channel != "alpha" ||
+			result.Source.Kind != "github-release" || result.Source.ReleaseID != id ||
+			(result.Pin != nil) != wantPin || wantPin && *result.Pin != version {
+			t.Fatalf("unexpected active receipt: %s", body)
+		}
+		return path
+	}
+	check("install", installed, installed, true)
+	original := checkReceipt(installed, false, releaseID)
+	originalBytes := read(original)
+	commandInfo, err := os.Lstat(command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(control, "install.lock")
+	if err := os.Rename(lock, filepath.Join(t.TempDir(), "held-install.lock")); err != nil {
+		t.Fatal(err)
+	}
+	// A create-and-remove staging attempt also changes this directory's time.
+	stamp := time.Unix(1_000, 0)
+	if err := os.Chtimes(releases, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	check("upgrade", "1.2.3-alpha.3", installed, false)
+	releaseDir, err := os.Stat(releases)
+	if err != nil || !releaseDir.ModTime().Equal(stamp) || verified || !skipped || active() != original ||
+		!bytes.Equal(read(original), originalBytes) {
+		t.Fatalf("lagging pointer verified or staged an update: verified=%v skipped=%v (%v)", verified, skipped, err)
+	}
+	if _, err := os.Lstat(lock); !os.IsNotExist(err) {
+		t.Fatalf("lagging pointer created a lock (%v)", err)
+	}
+	code, body := run("upgrade", "1.2.3-alpha.3", "--unpin")
+	if code != 1 || !strings.Contains(body, "does not permit a version downgrade") || verified || skipped {
+		t.Fatalf("explicit unpin bypassed downgrade policy: %d %s", code, body)
+	}
+	check("upgrade", installed, installed, false)
+	if !verified || checkReceipt(installed, false, 1) != original || !bytes.Equal(read(original), originalBytes) {
+		t.Fatal("equal unchanged update rewrote original provenance")
+	}
+	requirement = ">=0.0.0-0"
+	code, body = run("upgrade", installed, "--to="+installed)
+	if code != 1 || !verified || !strings.Contains(body, "equal-version artifact integrity does not match") || active() != original {
+		t.Fatalf("different equal-version bytes accepted: %d %s", code, body)
+	}
+	requirement = ""
+	check("upgrade", installed, installed, true, "--to="+installed)
+	pinned := checkReceipt(installed, true, releaseID)
+	pinnedBytes := read(pinned)
+	check("upgrade", installed, installed, true, "--unpin")
+	clear := checkReceipt(installed, false, releaseID)
+	clearBytes := read(clear)
+	const next = "1.2.4-alpha.1"
+	check("install", next, next, true)
+	winner := checkReceipt(next, false, releaseID)
+
+	// Change valid receipt bytes without changing the active UUID or link.
+	afterDownload = func() {
+		if err := os.WriteFile(winner, append(read(winner), '\n'), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, body = run("upgrade", "1.2.5-alpha.1")
+	if code != 1 || !verified || !strings.Contains(body, "changed") || active() != winner {
+		t.Fatalf("changed receipt admitted: %d %s", code, body)
+	}
+
+	// Replacing the command link with the same target during acquisition
+	// still invalidates the snapshot. Hold the old link to prevent inode reuse.
+	held := filepath.Join(t.TempDir(), "held-command")
+	afterDownload = func() {
+		relative, err := os.Readlink(command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(command, held); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(relative, command); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, body = run("upgrade", "1.2.5-alpha.1")
+	if code != 1 || !verified || !strings.Contains(body, "changed") || active() != winner {
+		t.Fatalf("changed command link admitted: %d %s", code, body)
+	}
+	entries, err := os.ReadDir(releases)
+	if err != nil || len(entries) != 4 || !bytes.Equal(read(original), originalBytes) ||
+		!bytes.Equal(read(pinned), pinnedBytes) || !bytes.Equal(read(clear), clearBytes) {
+		t.Fatalf("previous generations changed or a refused update staged: %v (%v)", entries, err)
+	}
+	if live, err := os.Lstat(held); err != nil || !os.SameFile(live, commandInfo) {
+		t.Fatalf("a successful replacement changed the command link (%v)", err)
+	}
 }

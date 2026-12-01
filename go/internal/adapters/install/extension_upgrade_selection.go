@@ -3,16 +3,18 @@
 package install
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
 var ErrExtensionNotInstalled = errors.New("Extension is not installed.")
-var ErrPublishedExtensionActivationPending = errors.New("Published upgrades for existing extensions are not available yet.")
 
 type ExtensionPinAction uint8
 
@@ -22,28 +24,34 @@ const (
 	ExtensionPinClear
 )
 
-type PublishedExtensionSelection struct {
-	Current       LocalExtensionInstallation
+type PublishedExtensionUpgrade struct {
+	LocalExtensionInstallation
+	SkippedPinned bool
+}
+
+type publishedExtensionSelection struct {
 	Channel       release.NativeChannel
 	Exact         string
 	Pin           ExtensionPinAction
 	SkippedPinned bool
 }
 
-// SelectPublishedExtensionUpgrade checks an existing managed release and
-// resolves stable/alpha update intent before release discovery. Selection
-// does not create or change the installation or acquire an archive.
-func SelectPublishedExtensionUpgrade(product, prefix string, channel release.NativeChannel, exact string, unpin bool) (PublishedExtensionSelection, error) {
-	var result PublishedExtensionSelection
+// UpgradePublishedExtension updates a verified managed stable/alpha release.
+// The caller owns consent and prefix resolution.
+func UpgradePublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
+	unpin bool, running string, acquire release.ExtensionArchiveAcquirer) (PublishedExtensionUpgrade, error) {
+	var result PublishedExtensionUpgrade
+	if flavor.Trial {
+		return result, ErrTrialInstallation
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	if !officialExtension(product) {
 		return result, errors.New("Unknown official extension.")
 	}
 	if prefix == "" {
 		return result, errors.New("Installation prefix must not be empty.")
-	}
-	prefix, err := filepath.Abs(prefix)
-	if err != nil {
-		return result, err
 	}
 	binary := "tmt-" + product
 	command := filepath.Join(prefix, "bin", binary)
@@ -54,52 +62,80 @@ func SelectPublishedExtensionUpgrade(product, prefix string, channel release.Nat
 		}
 		return result, ErrExtensionNotInstalled
 	}
-	// The pinned branch needs no writer lock, even when an otherwise
-	// verified installation has no lock file yet.
-	commandInfo, err := os.Lstat(command)
+	// Verified pinned or lagging releases do not need a writer lock.
+	expected, err := observeExtensionSlot(prefix, product, binary, false, true)
 	if err != nil {
 		return result, &LocalExtensionSlotConflict{err.Error()}
 	}
-	currentInfo, err := os.Lstat(current)
+	receipt := expected.receipt
+	selection, err := selectPublishedExtensionVersion(receipt, channel, exact, unpin)
 	if err != nil {
-		return result, &LocalExtensionSlotConflict{err.Error()}
+		return result, err
 	}
-	receipt, err := inspectExtensionReceipt(prefix, product)
+	currentResult := PublishedExtensionUpgrade{
+		LocalExtensionInstallation: LocalExtensionInstallation{
+			Executable: filepath.Join(expected.prefix, "bin", binary), Version: receipt.versionText,
+			Skills: extensionSkillNames(maps.Keys(receipt.fileDigests)),
+		},
+		SkippedPinned: selection.SkippedPinned,
+	}
+	if selection.SkippedPinned {
+		return currentResult, nil
+	}
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		return result, errors.New("No official extension artifact supports this platform.")
+	}
+	if acquire == nil {
+		return result, errors.New("Published extension acquisition is unavailable.")
+	}
+	candidate, err := acquirePublishedExtension(ctx, acquire, product, selection.Channel, selection.Exact, target,
+		func(evidence release.NativeReleaseEvidence) (bool, error) {
+			// native_install/upgrade.rs treats an implicit same-channel
+			// pointer as advisory after download, before strict verification.
+			version, _ := parseExtensionVersion(evidence.Version)
+			if selection.Pin == ExtensionPinPreserve && string(selection.Channel) == receipt.channel &&
+				version.compareMinimum(receipt.version) < 0 {
+				return true, nil
+			}
+			_, err := compareExtensionUpgradeVersion(receipt, evidence.Version)
+			return false, err
+		})
 	if err != nil {
-		return result, &LocalExtensionSlotConflict{err.Error()}
+		return result, err
 	}
-	for path, before := range map[string]os.FileInfo{command: commandInfo, current: currentInfo} {
-		if live, err := os.Lstat(path); err != nil || !os.SameFile(live, before) {
-			return result, &LocalExtensionSlotConflict{errNativeReleaseChanged.Error()}
-		}
+	if err := ctx.Err(); err != nil {
+		return result, err
 	}
-	if link, err := os.Readlink(command); err != nil || link != localExtensionCommandTarget(binary) {
-		return result, &LocalExtensionSlotConflict{errNativeReleaseChanged.Error()}
+	if candidate.files == nil {
+		return currentResult, nil
 	}
-	canonical, err := filepath.EvalSymlinks(prefix)
-	if err != nil {
-		return result, &LocalExtensionSlotConflict{err.Error()}
+	if err := admitLocalExtensionCLI(product, running, candidate); err != nil {
+		return result, err
 	}
-	canonical, err = filepath.Abs(canonical)
-	if err != nil {
-		return result, &LocalExtensionSlotConflict{err.Error()}
+	pin := receipt.pinned
+	switch selection.Pin {
+	case ExtensionPinCandidate:
+		pin = &candidate.version
+	case ExtensionPinClear:
+		pin = nil
 	}
-	result, err = selectPublishedExtensionVersion(receipt, channel, exact, unpin)
-	if err != nil {
-		return PublishedExtensionSelection{}, err
-	}
-	result.Current = LocalExtensionInstallation{
-		Executable: filepath.Join(canonical, "bin", binary), Version: receipt.versionText,
-		Skills: extensionSkillNames(maps.Keys(receipt.fileDigests)),
-	}
-	return result, nil
+	installed, err := activateExtensionReplacement(ctx, expected, product, binary, selection.Channel, pin, candidate,
+		func() (bool, error) {
+			if receipt.target != candidate.target || receipt.versionText == candidate.version && !sameLocalExtensionArtifact(receipt, candidate) {
+				return false, errors.New("Installed target or equal-version artifact integrity does not match.")
+			}
+			samePin := receipt.pinned == nil && pin == nil || receipt.pinned != nil && pin != nil && *receipt.pinned == *pin
+			return receipt.versionText != candidate.version || receipt.channel != string(selection.Channel) || !samePin, nil
+		})
+	return PublishedExtensionUpgrade{LocalExtensionInstallation: installed}, err
 }
 
 // selectPublishedExtensionVersion mirrors native_install.rs::select_upgrade
 // for already-verified stable/alpha receipts. Installed SemVer admission is
 // independent of the published index's canonical version grammar.
-func selectPublishedExtensionVersion(receipt installedExtensionReceipt, channel release.NativeChannel, exact string, unpin bool) (PublishedExtensionSelection, error) {
-	var result PublishedExtensionSelection
+func selectPublishedExtensionVersion(receipt installedExtensionReceipt, channel release.NativeChannel, exact string, unpin bool) (publishedExtensionSelection, error) {
+	var result publishedExtensionSelection
 	if exact != "" && unpin {
 		return result, errors.New("Select a valid exact version or unpin, not both.")
 	}
@@ -112,20 +148,20 @@ func selectPublishedExtensionVersion(receipt installedExtensionReceipt, channel 
 	result.Channel, result.Exact = channel, exact
 	if receipt.pinned != nil && exact == "" && !unpin {
 		if string(channel) != receipt.channel {
-			return PublishedExtensionSelection{}, errors.New("The installation is pinned; explicitly select a version or unpin it.")
+			return publishedExtensionSelection{}, errors.New("The installation is pinned; explicitly select a version or unpin it.")
 		}
 		result.SkippedPinned = true
 		return result, nil
 	}
 	if exact != "" {
 		if _, valid := parseExtensionVersion(exact); !valid {
-			return PublishedExtensionSelection{}, errors.New("Select a valid exact version or unpin, not both.")
+			return publishedExtensionSelection{}, errors.New("Select a valid exact version or unpin, not both.")
 		}
 		if err := admitExtensionChannel(exact, channel); err != nil {
-			return PublishedExtensionSelection{}, err
+			return publishedExtensionSelection{}, err
 		}
 		if _, err := compareExtensionUpgradeVersion(receipt, exact); err != nil {
-			return PublishedExtensionSelection{}, err
+			return publishedExtensionSelection{}, err
 		}
 		result.Pin = ExtensionPinCandidate
 	} else if unpin {

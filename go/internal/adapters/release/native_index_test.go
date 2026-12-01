@@ -304,8 +304,11 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 		exact, defect string
 		wantRequests  int
 		wantEvents    string
+		skip          bool
 	}{
 		{name: "latest alpha", channel: NativeAlpha, wantRequests: 4, wantEvents: "selected download downloaded verifying verified"},
+		{name: "lagging pointer skips strict verification", channel: NativeAlpha, defect: "manifest checksum", skip: true, wantRequests: 4, wantEvents: "selected download downloaded"},
+		{name: "lagging decision requires intact download", channel: NativeAlpha, defect: "archive changed", skip: true, wantRequests: 4, wantEvents: "selected download"},
 		{name: "exact stable", channel: NativeStable, exact: "1.2.3", wantRequests: 3, wantEvents: "selected download downloaded verifying verified"},
 		{name: "missing pointer", channel: NativeAlpha, defect: "pointer not found", wantRequests: 1},
 		{name: "missing exact", channel: NativeStable, exact: "1.2.3", defect: "record not found", wantRequests: 1},
@@ -418,30 +421,39 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 				}
 				return expected.body, nil
 			}}
-			verified := false
+			verified, considered := false, false
 			evidence, err := source.AcquireExtension(t.Context(), product, tc.channel, tc.exact, target, func(progress NativeProgress) {
 				events = append(events, progress.Kind)
 				if progress.Kind == "selected" && (progress.Version != version || progress.ArchiveBytes != uint64(len(compressed))) {
 					t.Fatalf("selected event = %+v", progress)
 				}
-			}, func(candidate NativeReleaseEvidence, metadata, payload []byte) error {
-				if !bytes.Equal(metadata, manifest) || !bytes.Equal(payload, compressed) ||
-					candidate.ReleaseID != record.ReleaseID || candidate.ArchiveName != name ||
-					candidate.ManifestSHA256 != digest(manifest) || candidate.ArchiveSHA256 != digest(compressed) ||
-					candidate.Target != target || candidate.Channel != tc.channel || candidate.Version != version {
-					t.Fatalf("candidate lost authenticated coordinates: %+v", candidate)
-				}
-				if digest(payload) != checksum {
-					return errors.New("Native archive checksum mismatch.")
-				}
-				if tc.defect == "inventory" {
-					return errors.New("Unexpected native archive asset inventory.")
-				}
-				verified = true
-				return nil
-			})
-			success := tc.defect == "" && tc.wantRequests > 0
-			if (err == nil) != success || verified != success ||
+			}, ExtensionArchiveChecks{
+				SkipVerification: func(candidate NativeReleaseEvidence) (bool, error) {
+					considered = true
+					if events[len(events)-1] != "downloaded" || candidate.Version != version {
+						t.Fatalf("early or mismatched decision: %+v %v", candidate, events)
+					}
+					return tc.skip, nil
+				},
+				Verify: func(candidate NativeReleaseEvidence, metadata, payload []byte) error {
+					if !bytes.Equal(metadata, manifest) || !bytes.Equal(payload, compressed) ||
+						candidate.ReleaseID != record.ReleaseID || candidate.ArchiveName != name ||
+						candidate.ManifestSHA256 != digest(manifest) || candidate.ArchiveSHA256 != digest(compressed) ||
+						candidate.Target != target || candidate.Channel != tc.channel || candidate.Version != version {
+						t.Fatalf("candidate lost authenticated coordinates: %+v", candidate)
+					}
+					if digest(payload) != checksum {
+						return errors.New("Native archive checksum mismatch.")
+					}
+					if tc.defect == "inventory" {
+						return errors.New("Unexpected native archive asset inventory.")
+					}
+					verified = true
+					return nil
+				}})
+			success := (tc.defect == "" || tc.skip && tc.defect == "manifest checksum") && tc.wantRequests > 0
+			if (err == nil) != success || verified != (success && !tc.skip) ||
+				considered != strings.Contains(tc.wantEvents, "downloaded") ||
 				(success && evidence.ReleaseID != record.ReleaseID) || (!success && evidence != (NativeReleaseEvidence{})) ||
 				calls != len(want) || strings.Join(events, " ") != tc.wantEvents {
 				t.Fatalf("evidence=%+v err=%v verified=%v calls=%d events=%v", evidence, err, verified, calls, events)
