@@ -153,16 +153,39 @@ fn oracle_leads_follow_production_exchange_order() {
     );
 }
 
-/// Style identities are interned: a frame lists style ids, not repeated debug text.
+/// Style identities are interned: a frame lists style ids, not repeated debug text. The table
+/// maps each cell's Debug text without its symbol to `s<N>` in first-seen order.
 #[derive(Default)]
-struct Styles(BTreeMap<String, String>);
+struct Styles(BTreeMap<String, String>, StyleIds);
+
+/// Every field the Debug text carries except the symbol (`style()` holds the colours and
+/// modifier, with the underline colour when that feature is on), so equal keys mean equal text.
+type StyleKey = (ratatui::style::Style, ratatui::buffer::CellDiffOption, bool);
+type StyleIds = std::collections::HashMap<StyleKey, usize>;
+
 impl Styles {
-    fn id(&mut self, cell: &ratatui::buffer::Cell) -> String {
+    #[allow(deprecated)]
+    fn key(cell: &ratatui::buffer::Cell) -> StyleKey {
+        (cell.style(), cell.diff_option, cell.skip)
+    }
+
+    /// The `N` of the cell's `s<N>` id, adding its Debug text to the table on first sight.
+    fn id(&mut self, cell: &ratatui::buffer::Cell) -> usize {
+        let key = Self::key(cell);
+        if let Some(id) = self.1.get(&key) {
+            return *id;
+        }
         let mut metadata = cell.clone();
         metadata.set_symbol("");
-        let text = format!("{metadata:?}");
-        let next = format!("s{}", self.0.len());
-        self.0.entry(text).or_insert(next).clone()
+        let next = self.0.len();
+        let id = self
+            .0
+            .entry(format!("{metadata:?}"))
+            .or_insert_with(|| format!("s{next}"))[1..]
+            .parse()
+            .expect("interned style id");
+        self.1.insert(key, id);
+        id
     }
 }
 
@@ -182,10 +205,21 @@ fn buffer_json(buffer: &Buffer, styles: &mut Styles) -> Value {
         );
         let mut row: Vec<String> = Vec::new();
         let mut from = 0;
-        let ids = cells.iter().map(|cell| styles.id(cell)).collect::<Vec<_>>();
+        // Neighbouring cells usually share a style: compare keys before looking one up.
+        let mut ids = Vec::with_capacity(cells.len());
+        let mut last: Option<(StyleKey, usize)> = None;
+        for cell in cells {
+            let key = Styles::key(cell);
+            let id = match last {
+                Some((previous, id)) if previous == key => id,
+                _ => styles.id(cell),
+            };
+            last = Some((key, id));
+            ids.push(id);
+        }
         for index in 1..=ids.len() {
             if index == ids.len() || ids[index] != ids[from] {
-                row.push(format!("{from}:{}={}", index - from, ids[from]));
+                row.push(format!("{from}:{}=s{}", index - from, ids[from]));
                 from = index;
             }
         }
