@@ -38,7 +38,7 @@ import { usePageLayers } from './page-layers.js';
 import { blockDraftClipboardText, restorable, type BlockDraftStore } from './block-drafts.js';
 import { blockTree } from './block-projection.js';
 import type { BlockRecord } from './block-model.js';
-import { ReplyBlockReferenceContext } from './reply-block-references.js';
+import { blockLabel, ReplyBlockReferenceContext } from './reply-block-references.js';
 import { AgentActivityProvider } from './components/agent-activity.js';
 import { RemoteAttention, RemotePresenceProvider } from './remote-header.js';
 import { PagePinNotice, PageProjects } from './page-projects.js';
@@ -71,6 +71,7 @@ import {
 import {
   ArrowUpRight,
   Archive,
+  ArrowLeft,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
@@ -170,7 +171,7 @@ import { AnchorGoneContext, ThreadPanel, ThreadWindow } from './thread-panel.js'
 import { ResolveAllThreads } from './resolve-all-threads.js';
 import { presentationOf } from './thread-status-presentation.js';
 import { isOpenThread, isStatusThread, openThreadCount } from './thread-status-view.js';
-import { firstThread, listedThreads, threadKey, type ThreadFilter } from './comments-listing.js';
+import { cardOrder, listedThreads, threadKey, type ThreadFilter } from './comments-listing.js';
 import { useThreadFilter } from './use-thread-filter.js';
 import {
   anchorQuote,
@@ -1627,12 +1628,14 @@ function OpenPage({
     chatOpened,
     chatActivation,
     activeThread,
+    listing,
     toggle,
     show,
     close,
     closeIf,
     showNewThread,
     showThread,
+    showList,
     openChat,
     settleChatActivation,
     setActiveThread,
@@ -2088,6 +2091,7 @@ function OpenPage({
   const discussedThread =
     panel === 'comments' &&
     !annotation &&
+    !listing &&
     activeThread !== null &&
     (view.threads ?? []).some(
       (thread) =>
@@ -2123,7 +2127,14 @@ function OpenPage({
   useEffect(() => {
     setAgentResolutionNotice(undefined);
   }, [panel, threadFilter]);
+  // A thread that leaves the list returns Comments to it without clearing a Resolve-all report: the
+  // report is about that change (#7089). Any other move between threads clears it.
+  const returnedToList = useRef(false);
   useEffect(() => {
+    if (returnedToList.current) {
+      returnedToList.current = false;
+      return;
+    }
     setBatchStatus(null);
     setBatchGeneration((generation) => generation + 1);
   }, [panel, activeThread, threadFilter]);
@@ -2133,37 +2144,58 @@ function OpenPage({
         view.threads ?? [],
         numbers,
         threadFilter,
-        activeThread,
+        // Needs you keeps the thread whose view shows; on the cards nothing shows (#7089).
+        listing ? null : activeThread,
         view.threadPresentations,
       ),
-    [view.threads, numbers, threadFilter, activeThread, view.threadPresentations],
+    [view.threads, numbers, threadFilter, listing, activeThread, view.threadPresentations],
   );
+  /** Opens the thread a direct reference names (a marker, a notification, a block's annotation or
+   * the address): one the filter does not list, such as a resolved thread under Open, widens it to
+   * All first, so its view shows and is acknowledged instead of Comments returning to its cards. */
+  const openReferenced = useRef(openThread);
+  openReferenced.current = (ref, options) => {
+    const key = `${ref.writer}:${ref.id}`;
+    if (!listed.some((item) => threadKey(item) === key)) setThreadFilter('all');
+    openThread(ref, options);
+  };
   useEffect(() => {
-    if (panel !== 'comments' || discussionPending || changingStatus) return;
-    // A new thread at the top of Comments keeps the list under it and its own field's focus (#7026,
-    // m3); the first thread is selected once that window goes.
-    if (annotation) return;
-    if (activeThread && listed.some((thread) => threadKey(thread) === activeThread)) return;
-    const first = firstThread(listed, view.threadPresentations);
-    // Passive projection changes select cosmetically; only a trusted open acknowledges status.
-    if (first) setActiveThread(threadKey(first));
-    else if (activeThread) setActiveThread(null);
-  }, [
-    panel,
-    annotation,
-    discussionPending,
-    changingStatus,
-    activeThread,
-    listed,
-    view.threadPresentations,
-    setActiveThread,
-  ]);
+    // Comments opens to its list (m3, #7089); a thread that leaves the list (deleted, or filtered
+    // out) returns the panel to it. Nothing selects a thread passively.
+    if (panel !== 'comments' || discussionPending || changingStatus || annotation) return;
+    if (activeThread && !listed.some((thread) => threadKey(thread) === activeThread)) {
+      returnedToList.current = true;
+      setActiveThread(null);
+    }
+  }, [panel, annotation, discussionPending, changingStatus, activeThread, listed, setActiveThread]);
   const position =
     activeThread === null ? -1 : listed.findIndex((t) => threadKey(t) === activeThread);
   const neighbour = (offset: -1 | 1) => (position < 0 ? undefined : listed[position + offset]);
+  // The thread a card opened (#7089), followed by the caption's arrows: Escape takes that view back
+  // to the list. A view a marker, a notification or a kept draft opened closes Comments on Escape and
+  // returns focus to its opener, as before; Back always shows the list.
+  const cardThread = useRef<string | null>(null);
+  useEffect(() => {
+    if (panel !== 'comments') cardThread.current = null;
+  }, [panel]);
+  const fromCard = !listing && activeThread !== null && activeThread === cardThread.current;
+  /** Leaves a thread's view for the list, on that thread's card (#7089). */
+  const backToList = () => {
+    const card = activeThread;
+    // The view is left: a later marker opening the same thread is not a card's.
+    cardThread.current = null;
+    showList();
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLElement>(`.tmt-thread-card[data-thread-id="${CSS.escape(card ?? '')}"]`)
+        ?.focus({ preventScroll: true }),
+    );
+  };
   const openNeighbour = (offset: -1 | 1) => {
     const thread = neighbour(offset);
-    if (thread) openThread(thread.ref);
+    if (!thread) return;
+    if (fromCard) cardThread.current = threadKey(thread);
+    openThread(thread.ref);
   };
   const openThreads = discussionPending ? undefined : openThreadCount(view.threads ?? []);
   const fileCount = view.attachments?.length ?? 0;
@@ -2245,9 +2277,8 @@ function OpenPage({
     );
     if (!thread) return;
     deepThread.current = null;
-    showThread(`${thread.ref.writer}:${thread.ref.id}`);
-    renderer.current?.scrollAnchor(`${thread.ref.writer}:${thread.ref.id}`);
-  }, [showThread, state, snapshot.id, view.threads]);
+    openReferenced.current(thread.ref);
+  }, [state, snapshot.id, view.threads]);
 
   const tidyCreator = creatorTarget(view);
   // Legacy page creation records the recipient ID and its display byline separately.
@@ -2302,7 +2333,10 @@ function OpenPage({
     // the page first; the next one closes the panel.
     else if (annotationRef.current) closeRef.current(true);
     else if (panel === 'comments') {
-      if (!statusBusy.current) closeComments();
+      // A thread's view goes back to the list first (#7089); the list's Escape closes the panel.
+      if (statusBusy.current) return;
+      if (fromCard) backToList();
+      else closeComments();
     } else if (selectionRequested) setSelectionMode(false);
   };
   toggleSelectionMode.current = () => {
@@ -2650,16 +2684,14 @@ function OpenPage({
           (value) => `${value.ref.writer}:${value.threadId}` === id && !value.deleted,
         );
         if (thread) {
-          // A direct reference can name a resolved thread or one outside the current filter.
-          if (!listed.some((item) => threadKey(item) === id)) setThreadFilter('all');
           if (panelsRef.current.panel !== 'comments') discussionMarkerOpener.current = id;
-          openThread(thread.ref);
+          openReferenced.current(thread.ref);
         }
       },
       onOpenList: (id) => {
         if (panelsRef.current.panel !== 'comments') discussionMarkerOpener.current = id;
         if (annotationRef.current) closeRef.current(false);
-        showComments(false);
+        panelsRef.current.showList();
       },
       onAttachmentDownload: (id) => attachmentDownload.request(id),
       onImageDownload: (image) => attachmentDownload.requestImage(image),
@@ -3091,7 +3123,7 @@ function OpenPage({
         openChat();
       } else if (event.destination === 'Answer') {
         return questionLayer.activateNotification(event);
-      } else if (event.thread) openThread(event.thread);
+      } else if (event.thread) openReferenced.current(event.thread);
       else return false;
       return true;
     },
@@ -3117,14 +3149,17 @@ function OpenPage({
         role: 'menuitemradio' as const,
         checked: key === threadFilter,
       }))}
+      // A thread's view stays while the new filter lists it on its own merits; otherwise Comments
+      // shows the list (#7089). Needs you keeps a viewed thread only once it is there.
       onSelect={(filter) => {
         setThreadFilter(filter);
-        const first = firstThread(
-          listedThreads(view.threads ?? [], numbers, filter, null, view.threadPresentations),
-          view.threadPresentations,
-        );
-        if (first) openThread(first.ref, { revealInPage: false });
-        else setActiveThread(null);
+        if (
+          activeThread !== null &&
+          !listedThreads(view.threads ?? [], numbers, filter, null, view.threadPresentations).some(
+            (thread) => threadKey(thread) === activeThread,
+          )
+        )
+          setActiveThread(null);
       }}
     />
   );
@@ -3269,30 +3304,24 @@ function OpenPage({
   };
   /** Comments again as it was (#7064). A thread's view that shows again is seen: like opening it,
    * this acknowledges its new status, so its New and the rail's dot clear. A selection's window
-   * leads Comments instead when `windowLeads`. */
+   * (`windowLeads`) or the cards (#7089) lead Comments instead, and acknowledge nothing; so does a
+   * thread that left the filter meanwhile (resolved under Open), since Comments returns to its
+   * cards rather than showing it. */
   function showComments(windowLeads: boolean) {
     panelsRef.current.show('comments');
-    if (windowLeads) return;
-    const thread = latest.current.threads?.find(
-      (value) =>
-        !value.deleted &&
-        !isChatThread(value) &&
-        threadKey(value) === panelsRef.current.activeThread,
-    );
+    if (windowLeads || panelsRef.current.listing) return;
+    const thread = listed.find((value) => threadKey(value) === panelsRef.current.activeThread);
     if (thread) snapshot.binding?.markThreadStatusSeen?.(thread.ref);
   }
   const toggleComments = () => {
     if (selectionRequested) setSelectionMode(false);
     discussionMarkerOpener.current = null;
-    const selected = (view.threads ?? []).find(
-      (thread) => !thread.deleted && !isChatThread(thread) && threadKey(thread) === activeThread,
-    );
-    const target = selected ?? firstThread(listed, view.threadPresentations);
     // Switching from Chat, or back to a new thread's window, keeps what Comments holds: every tab
-    // stays mounted, and opening a thread would put the unsent window away (#7064).
+    // stays mounted (#7064). Otherwise the rail opens Comments on its list (m3, #7089); a marker, a
+    // notification or a kept draft's Open goes to a thread instead.
     if (panel === 'chat' || (panel !== 'comments' && annotation)) showComments(!!annotation);
-    else if (panel !== 'comments' && target) openThread(target.ref, { revealInPage: false });
-    else toggle('comments');
+    else if (panel === 'comments') toggle('comments');
+    else showList();
   };
   const content = (
     <section
@@ -4054,7 +4083,7 @@ function OpenPage({
                       const thread = latest.current.threads?.find(
                         (value) => `${value.ref.writer}:${value.threadId}` === id && !value.deleted,
                       );
-                      if (thread) openThread(thread.ref, { revealInPage: false });
+                      if (thread) openReferenced.current(thread.ref, { revealInPage: false });
                     }}
                     diagramTellLabel={text.diagram.tell(diagramCreator?.label)}
                     onTellDiagram={
@@ -4346,6 +4375,7 @@ function OpenPage({
                       onBusy={(busy) => annotationSending(item.key, busy)}
                       onRecorded={() => annotationRecorded(item.key)}
                       cancel={() => closeAnnotation(true)}
+                      card={!itemThread}
                       committed={(ref, nextDraft) => continueAnnotation(item.key, ref, nextDraft)}
                     />
                   </>
@@ -4541,6 +4571,18 @@ function OpenPage({
             : {
                 caption: (
                   <div className="discussion-caption">
+                    {/* A thread's view goes back to the list (m3, #7089). */}
+                    {discussedThread && (
+                      <BrowserIconAction
+                        type="button"
+                        variant="text"
+                        label={text.discussionBack}
+                        icon={<ArrowLeft />}
+                        onActivate={(event) => {
+                          if (event.isTrusted) backToList();
+                        }}
+                      />
+                    )}
                     {discussedThread && position >= 0 && (
                       <span className="discussion-position">
                         {text.discussionPosition(position + 1, listed.length)}
@@ -4573,7 +4615,12 @@ function OpenPage({
                         <span className="discussion-header-slot" ref={setResolveSlot} />
                         <span className="discussion-header-slot" ref={setResolveAllSlot} />
                       </span>
-                    ) : undefined}
+                    ) : (
+                      // The list resolves every open thread from the same caption (#7089).
+                      <span className="discussion-caption-actions">
+                        <span className="discussion-header-slot" ref={setResolveAllSlot} />
+                      </span>
+                    )}
                   </div>
                 ),
                 body: (
@@ -4646,8 +4693,18 @@ function OpenPage({
                             title={view.title || snapshot.title}
                             asks={view.asks ?? []}
                             active={activeThread}
-                            concealed={!!annotation}
-                            close={closeComments}
+                            concealed={!!annotation || listing}
+                            listed={cardOrder(listed, view.asks)}
+                            onOpen={(thread) => {
+                              cardThread.current = threadKey(thread);
+                              openThread(thread.ref, { revealInPage: false });
+                            }}
+                            blockText={(id) => {
+                              const block = replyBlockScope?.blocks.get(id);
+                              return block && blockLabel(block);
+                            }}
+                            // Escape in a card's thread goes back to the list (#7089).
+                            close={fromCard ? backToList : closeComments}
                             headerSlot={resolveSlot}
                             batchStatus={
                               batchStatus?.generation === batchGeneration

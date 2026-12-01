@@ -1,4 +1,5 @@
 import { pageAction, commentsAction, showResolvedOn } from '../test/page-actions.js';
+import { commentsRegion, openCard } from '../test/comments-region.js';
 import { capturePath } from './captures.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -18,6 +19,8 @@ async function open(page: Page) {
   const host = page.locator('#ask-page-fixture');
   const toggle = await pageAction(host, 'Comments');
   await toggle.click();
+  // Comments opens to its cards (#7089); the thread's card opens its view.
+  await openCard(page);
   return {
     toggle: commentsAction(host),
     markers: page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]'),
@@ -71,6 +74,7 @@ test('an agent resolution stays unseen until the person reopens the selected dis
   expect(await run(page, 'seenProof')).toBe(1);
   await page.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
   await toggle.click();
+  await openCard(page);
   await expect(state).toHaveText('Resolved by Atlas · just now');
   await expect(toggle).not.toHaveAccessibleName(/New/);
   expect(await run(page, 'seenProof')).toBe(2);
@@ -90,6 +94,24 @@ test('Chat and back to Comments acknowledges the thread its view shows again', a
   await expect(state).toHaveText('Resolved by Atlas · just now');
   await expect(toggle).not.toHaveAccessibleName(/New/);
   expect(await run(page, 'seenProof')).toBe(2);
+});
+
+test('a thread that left Open while Chat showed stays unseen, and Comments shows its cards', async ({
+  page,
+}) => {
+  // The default filter, Open: the agent's resolution takes the selected thread out of the list.
+  const { toggle } = await open(page);
+  const tabs = page.locator('.tmt-side-panel:not([hidden])').getByRole('tablist');
+  await tabs.getByRole('tab', { name: /^Chat/ }).click();
+  await run(page, 'agentResolves');
+  await expect(toggle).toHaveAccessibleName(/New/);
+  expect(await run(page, 'seenProof')).toBe(1);
+  // Comments returns to its cards rather than the thread's view, so nothing acknowledges it.
+  await tabs.getByRole('tab', { name: /^Comments/ }).click();
+  await expect(commentsRegion(page).getByTestId('comments-list')).toBeVisible();
+  await expect(page.getByTestId('comment-thread')).toBeHidden();
+  await expect(toggle).toHaveAccessibleName(/New/);
+  expect(await run(page, 'seenProof')).toBe(1);
 });
 
 test('a device without owner-member provenance sees disabled status controls with an explanation', async ({
@@ -242,6 +264,7 @@ test('a page with 500 threads can immediately Reopen while Resolve notifications
   await run(page, 'mount', { statusAgents: true, holdStatusNotice: true });
   await run(page, 'seedManyThreads');
   await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
+  await openCard(page, 'Opening note');
   await expect(page.locator('.discussion-position')).toHaveText('1 / 500');
   await expect(page.getByTestId('annotation-row')).toHaveCount(0);
   await expect(page.getByTestId('comment-thread')).toContainText('@Agent 1 Opening note');

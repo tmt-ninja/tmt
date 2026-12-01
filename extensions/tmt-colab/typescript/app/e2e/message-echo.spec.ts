@@ -1,5 +1,5 @@
 import { pageAction } from '../test/page-actions.js';
-import { commentsClose, commentsRegion } from '../test/comments-region.js';
+import { commentsClose, commentsRegion, openCard } from '../test/comments-region.js';
 import { expect, test, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { destination } from '../test/ask-fixtures.js';
@@ -34,7 +34,7 @@ async function mount(page: Page, surface: string, mode = 'accepted') {
   return input;
 }
 const echo = (page: Page) => page.getByTestId('comment-echo');
-const send = (page: Page) => page.getByRole('button', { name: /^Send(?: · to .+)?$/ });
+const send = (page: Page) => page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ });
 
 for (const surface of ['reply', 'chat'])
   for (const width of [390, 1440])
@@ -632,8 +632,10 @@ test('anchored dialog: a failed reply keeps its row while Comments restores its 
   await expect(input).toHaveText('', { useInnerText: true });
   await page.getByRole('button', { name: 'Close thread', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  // The window lived in Comments, which stays open once it goes (#7026).
+  // The window lived in Comments, which stays open once it goes (#7026), on the cards the window
+  // was opened over (#7089); the thread's card opens its view.
   await expect(commentsRegion(page)).toBeVisible();
+  await openCard(page, 'The first comment.');
 
   // #5850: Comments restores the text draft, while the original keyed composer retains the
   // failed row (and any files). The row is hidden here, not destroyed or copied into Comments.
@@ -664,6 +666,8 @@ test('comments: a reply that fails after Comments closed mid-send still holds it
   await page.getByRole('button', { name: 'Close thread', exact: true }).click();
   const fixtureRoot = page.locator('#ask-page-fixture');
   await (await pageAction(fixtureRoot, 'Comments')).click();
+  // Comments opens to its cards (#7089); the thread's card opens its view.
+  await openCard(page);
 
   const panel = commentsRegion(page);
   const input = panel.getByRole('combobox', { name: 'Message', exact: true });
@@ -676,8 +680,13 @@ test('comments: a reply that fails after Comments closed mid-send still holds it
   await commentsClose(page, 'discussion').click();
   await expect(panel).toHaveCount(0);
   await page_('releaseReply');
+  // Comments reopens to its cards (#7089), over the thread's view, which stayed mounted: its card
+  // brings back the failed row with its draft and Retry.
   await (await pageAction(fixtureRoot, 'Comments')).click();
+  await expect(commentsRegion(page).getByTestId('comments-list')).toBeVisible();
+  await openCard(page, 'The first comment.');
   await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
+  await expect(echo(page).getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
   await expect(echo(page)).toContainText('Closed while sending.');
   await echo(page).getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(input).toHaveText('Closed while sending.', { useInnerText: true });

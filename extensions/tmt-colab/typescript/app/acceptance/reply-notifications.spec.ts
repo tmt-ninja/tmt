@@ -23,7 +23,9 @@ test('an authenticated participant comment notifies the thread author and opens 
     await page.getByTestId('selection-ask').click();
     const compose = page.getByRole('dialog', { name: 'Annotate selection' });
     await compose.getByRole('combobox', { name: 'Message', exact: true }).fill('My own thread.');
-    await compose.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await compose
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     const original = page.getByTestId('comment-thread');
     await expect(original.getByTestId('comment-entry')).toHaveCount(1);
     const id = await original.getAttribute('data-thread-id');
@@ -38,7 +40,9 @@ test('an authenticated participant comment notifies the thread author and opens 
     await thread
       .getByRole('combobox', { name: 'Message', exact: true })
       .fill('A signed participant reply.');
-    await thread.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await thread
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     const card = page.locator('.tmt-ui-notification');
     await expect(card).toHaveCount(1);
     await expect(card).toContainText('A signed participant reply.');

@@ -20,7 +20,8 @@ export const ReplyBlockReferenceContext = createContext<ReplyBlockScope | undefi
 const MAX_REFERENCES = 16;
 const TOKEN = /(?<!\S)colab:\/\/block\/([a-f0-9-]{36})\/([a-f0-9-]{36})(?=$|\s|[.,;!?](?=$|\s))/gu;
 
-function blockLabel(block: BlockRecord): string {
+/** A block's short name: a heading's text, else its first 40 characters, else its type. */
+export function blockLabel(block: BlockRecord): string {
   const line = block.text?.trim().split(/\s+/u).join(' ');
   if (!line) return block.type;
   if (block.type === 'heading') return line;

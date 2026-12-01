@@ -101,9 +101,13 @@ for (const width of [1440, 390])
           await expect(composer).toBeVisible();
           if (state === 'checking') {
             await input.fill('@Agent 1 Explain.');
-            await expect(composer.getByRole('status')).toHaveText('Checking for agents…');
+            await expect(composer.getByRole('status')).toHaveText(/^.+ · Checking for agents…$/);
             await expect(
-              composer.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+              // A new thread's card sends with Comment (m3, #7089).
+              composer.getByRole('button', {
+                name: /^(?:Send(?: · to .+)?|Comment)$/,
+                exact: true,
+              }),
             ).toBeDisabled();
           } else {
             await expect(input).toHaveText('@Agent 1 ', { useInnerText: true });
@@ -116,15 +120,16 @@ for (const width of [1440, 390])
             await expect(status).toHaveAttribute('role', 'status');
             await expect(status).toHaveText(
               state === 'default'
-                ? 'Asks Agent 1 · Enter to send'
+                ? 'Send to Agent 1 · Enter to send'
                 : state === 'multi'
-                  ? 'Asks Agent 1, Agent 2 · Enter to send'
-                  : 'No agent named @missing. This posts as a comment.',
+                  ? 'Send to Agent 1, Agent 2 · Enter to send'
+                  : 'Comment only · No agent named @missing. This posts as a comment.',
             );
             await expect(status).toBeVisible();
           }
           await expect(
-            composer.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+            // A new thread's card sends with Comment (m3, #7089).
+            composer.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
           ).toBeInViewport();
           await expect(composer.locator('.tmt-ui-field-label')).toHaveCSS('width', '1px');
           await expect(input).toHaveCSS('border-radius', tokens.browser.metric['radius-field']);

@@ -27,3 +27,14 @@ export function commentsClose(page: Page, _view: 'empty' | 'discussion'): Locato
 export function openPanel(page: Page): Locator {
   return page.locator(`.tmt-ui-drawer[open], ${tab('chat')}, ${commentsSelector}`);
 }
+
+/** Comments opens to its thread cards (m3, #7089); this opens the card that quotes `quote`, or the
+ * first card, and returns once the thread's view shows. */
+export async function openCard(page: Page, quote?: string | RegExp): Promise<Locator> {
+  const region = commentsRegion(page);
+  const cards = region.getByTestId('comments-list').locator('.tmt-thread-card');
+  await (quote === undefined ? cards.first() : cards.filter({ hasText: quote }).first()).click();
+  const view = region.getByTestId('comments-panel');
+  await view.waitFor();
+  return view;
+}

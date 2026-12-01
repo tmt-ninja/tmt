@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { openCard } from '../test/comments-region.js';
 import { pageAction } from '../test/page-actions.js';
 import { rgb, tokens } from './tokens.js';
 import { expectAnswered, openAnsweredQuestion } from './question-line.js';
@@ -532,6 +533,8 @@ test('removed markup leaves a normal annotation accessible in Comments', async (
   await run(page, 'change', '<p>The question was removed.</p>');
   await expect(page.locator('.question-group-card')).toHaveCount(0);
   await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
+  // Comments opens to its cards (#7089); the annotation's card opens it.
+  await openCard(page);
   await expect(page.getByTestId('comment-thread')).toContainText('Which heading should we use?');
   expect((await run(page, 'proof')).sends).toHaveLength(1);
 });

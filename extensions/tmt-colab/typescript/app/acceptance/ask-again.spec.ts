@@ -56,7 +56,7 @@ for (const surface of ['chat', 'thread'])
       const shown = body.replace(`@${alpha.name} @${beta.name}`, `${alpha.name} ${beta.name}`);
       await input.fill(body);
       await expect(panel.locator('.annotation-hint[role="status"]')).toContainText(
-        `Asks ${alpha.name}, ${beta.name} · Enter to send`,
+        `Send to ${alpha.name}, ${beta.name} · Enter to send`,
       );
       // Lose one ordinary context GET before adoption; no signed Remote outcome,
       // object append, directory response or dispatch is fabricated.

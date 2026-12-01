@@ -63,7 +63,9 @@ async function annotate(page: Page, body: string, selector: string, held = false
   await expect(input).toBeEnabled();
   await input.fill(body);
   if (await page.getByRole('listbox').isVisible()) await input.press('Escape');
-  await compose.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+  await compose
+    .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+    .click();
   if (held) return;
   const window = compose.getByTestId('comment-thread');
   await expect(window).toBeVisible();

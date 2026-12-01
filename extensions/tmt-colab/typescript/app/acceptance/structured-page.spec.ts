@@ -22,6 +22,14 @@ import { backToPageList, showAllPages } from '../test/home-list.js';
 
 test.afterEach(disposeActiveWorlds);
 
+/** A new thread's window (m3's card, #7089) shows, and its history region carries the name that
+ * assistive technology reads. That region is still empty, so it has no box of its own to be
+ * visible: the window is what shows. */
+async function expectNewWindow(window: Locator, name: string) {
+  await expect(window).toBeVisible();
+  await expect(window.getByRole('region', { name, exact: true })).toHaveCount(1);
+}
+
 /** The platform's key to the end of a block's text, past every line: a click puts the caret where
  * it lands (#6742), so a case that types at the end goes there first. */
 const textEnd = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
@@ -1490,7 +1498,9 @@ test('a diagram report shows the recipient and waits for a trusted Send (#7025)'
       await expect(window).toBeVisible();
       const input = window.getByRole('combobox', { name: 'Message' });
       await expect(input).toContainText('This diagram could not be drawn');
-      const send = window.getByRole('button', { name: 'Send', exact: true });
+      // A new thread's window is m3's card: its primary is Comment, with or without a recipient
+      // (#7089); the recipient line says who is asked.
+      const send = window.getByRole('button', { name: 'Comment', exact: true });
       if (authored) {
         await expect(input).toContainText('@diagram-creator');
         await expect(send).toBeEnabled();
@@ -2695,7 +2705,7 @@ test('a comment on a structured block survives reopening', async () => {
     await expect(page.locator('[contenteditable="true"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Annotate', exact: true }).click();
     const dragged = page.getByRole('dialog', { name: 'Annotate selection' });
-    await expect(dragged.getByText('Annotate the selection', { exact: true })).toBeVisible();
+    await expectNewWindow(dragged, 'Annotate the selection');
     expect(
       await page.evaluate(() =>
         [...(CSS.highlights.get('colab-annotating') ?? [])].map((range) => range.toString()),
@@ -2712,7 +2722,7 @@ test('a comment on a structured block survives reopening', async () => {
     await page.getByRole('button', { name: 'Annotate', exact: true }).click();
     const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
     // Titled and marked as an HTML page's selection: the quoted text stays marked while it is open.
-    await expect(annotation.getByText('Annotate the selection', { exact: true })).toBeVisible();
+    await expectNewWindow(annotation, 'Annotate the selection');
     expect(
       await page.evaluate(() => {
         const marked = [...(CSS.highlights.get('colab-annotating') ?? [])];
@@ -2722,7 +2732,9 @@ test('a comment on a structured block survives reopening', async () => {
     const message = 'Please check this block.';
     const composer = annotation.getByRole('combobox', { name: 'Message' });
     await composer.fill(message);
-    await annotation.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await annotation
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     // The sent text can still be a saved draft until retention resolves. Assert that it
     // appears in the conversation itself and that it leaves the composer before reload.
     const sent = annotation.locator('[data-testid="comment-echo"], [data-testid="comment-entry"]');
@@ -2748,7 +2760,7 @@ test('a comment on a structured block survives reopening', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await dragAcross('release before');
     const narrow = page.getByRole('dialog', { name: 'Annotate selection' });
-    await expect(narrow.getByText('Annotate the selection', { exact: true })).toBeVisible();
+    await expectNewWindow(narrow, 'Annotate the selection');
     await expect(narrow.locator('.annotation-quote')).toHaveText('release before');
     await page.keyboard.press('Escape');
     await expect(narrow).toHaveCount(0);
@@ -2759,9 +2771,11 @@ test('a comment on a structured block survives reopening', async () => {
     const preview = page.locator(`[data-block-id="${mockup}"]`);
     await preview.locator('.tmt-block-mockup-viewport').click();
     const mockupComment = page.getByRole('dialog', { name: 'Annotate selection' });
-    await expect(mockupComment.getByText('Annotate the block', { exact: true })).toBeVisible();
+    await expectNewWindow(mockupComment, 'Annotate the block');
     await mockupComment.getByRole('combobox', { name: 'Message' }).fill('Review this mockup.');
-    await mockupComment.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await mockupComment
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect(preview.getByRole('button', { name: 'Open comment 2' })).toBeAttached();
     await page.reload();
     // The preview keeps to the text column, so its marker sits at the column's edge, where the
@@ -2894,15 +2908,16 @@ for (const width of [1440, 1280]) {
       await page.mouse.move(destination.x, destination.y, { steps: 55 });
       await page.mouse.down();
       await page.mouse.up();
-      await expect(
-        page
-          .getByRole('dialog', { name: 'Annotate selection' })
-          .getByText('Annotate the block', { exact: true }),
-      ).toBeVisible();
+      await expectNewWindow(
+        page.getByRole('dialog', { name: 'Annotate selection' }),
+        'Annotate the block',
+      );
       // Publishing a marker keeps the text measure and moves the next action below the marker.
       const composer = page.getByRole('dialog', { name: 'Annotate selection' });
       await composer.getByRole('combobox', { name: 'Message' }).fill('Gutter check');
-      await composer.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await composer
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       const marker = block.getByRole('button', { name: 'Open comment 1' });
       await expect(marker).toBeAttached();
       await page.keyboard.press('Escape');
@@ -3101,14 +3116,16 @@ test('whole-block comments open from the gutter and grip without selecting text'
     await page.mouse.move(crossingX, crossingY, { steps: 42 });
     await page.mouse.down();
     await page.mouse.up();
-    await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
+    await expectNewWindow(composer, 'Annotate the block');
     // A new thread's window closes by its own label (#7026).
-    await composer.getByRole('button', { name: text.annotationClose, exact: true }).click();
+    await composer.getByRole('button', { name: text.commentCancel, exact: true }).click();
     await expect(composer).toHaveCount(0);
     async function send(body: string, id: string, ordinal: number) {
-      await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
+      await expectNewWindow(composer, 'Annotate the block');
       await composer.getByRole('combobox', { name: 'Message' }).fill(body);
-      await composer.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await composer
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       await expect(
         block(id).getByRole('button', { name: `Open comment ${ordinal}` }),
       ).toBeAttached();
@@ -3134,9 +3151,9 @@ test('whole-block comments open from the gutter and grip without selecting text'
     await page.keyboard.press('Tab');
     await expect(action(image)).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
+    await expectNewWindow(composer, 'Annotate the block');
     // A new thread's window closes by its own label (#7026).
-    await composer.getByRole('button', { name: text.annotationClose, exact: true }).click();
+    await composer.getByRole('button', { name: text.commentCancel, exact: true }).click();
     await expect(composer).toHaveCount(0);
     // Comments stays open once the window goes (#7026); a phone's sheet would lie over the page.
     await commentsClose(page, 'discussion').click();
@@ -3151,11 +3168,11 @@ test('whole-block comments open from the gutter and grip without selecting text'
       await expect(comment).toBeVisible();
       await shot(`6917-menu-390-${colorScheme}.png`);
       await comment.click();
-      await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
+      await expectNewWindow(composer, 'Annotate the block');
       await shot(`6917-composer-390-${colorScheme}.png`);
       if (colorScheme === 'dark') await send('Image review', image, 3);
       else {
-        await composer.getByRole('button', { name: text.annotationClose, exact: true }).click();
+        await composer.getByRole('button', { name: text.commentCancel, exact: true }).click();
         await expect(composer).toHaveCount(0);
         await commentsClose(page, 'discussion').click();
         await expect(commentsRegion(page)).toHaveCount(0);
@@ -3193,9 +3210,9 @@ test('whole-block comments open from the gutter and grip without selecting text'
     const dotComment = action(smallImage);
     await expect(dotComment.locator('xpath=../..')).toHaveCSS('opacity', '1');
     await dotComment.click();
-    await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
+    await expectNewWindow(composer, 'Annotate the block');
     // A new thread's window closes by its own label (#7026).
-    await composer.getByRole('button', { name: text.annotationClose, exact: true }).click();
+    await composer.getByRole('button', { name: text.commentCancel, exact: true }).click();
     await expect(composer).toHaveCount(0);
   });
 });
@@ -4377,6 +4394,14 @@ test('the agent picked in the question editor receives the answer, and the creat
     expect(recipient()).toBeUndefined();
 
     const page = await browser.context.newPage();
+    const sockets: import('@playwright/test').WebSocket[] = [];
+    page.on('websocket', (socket) => sockets.push(socket));
+    // Diagnostics for #7118, reported only if the creator's write does not land.
+    const pageErrors: string[] = [];
+    page.on('console', (message) => {
+      if (message.type() === 'error') pageErrors.push(message.text());
+    });
+    page.on('pageerror', (error) => pageErrors.push(error.stack ?? error.message));
     await page.goto(new URL(pagePath, `${door.address}/`).href);
     const block = page.locator(`[data-block-id="${question}"]`);
     await expect(block).toBeVisible({ timeout: 30_000 });
@@ -4398,9 +4423,9 @@ test('the agent picked in the question editor receives the answer, and the creat
     await expect(menu).toHaveAttribute('aria-activedescendant', 'block-action-comment');
     await page.keyboard.press('Enter');
     const composer = page.getByRole('dialog', { name: 'Annotate selection' });
-    await expect(composer.getByText('Annotate the block', { exact: true })).toBeVisible();
+    await expectNewWindow(composer, 'Annotate the block');
     // A new thread's window closes by its own label (#7026).
-    await composer.getByRole('button', { name: text.annotationClose, exact: true }).click();
+    await composer.getByRole('button', { name: text.commentCancel, exact: true }).click();
     await expect(composer).toHaveCount(0);
 
     await selectBlockByFocus(block);
@@ -4451,12 +4476,77 @@ test('the agent picked in the question editor receives the answer, and the creat
     await block.getByRole('button', { name: 'Block actions' }).click();
     await page.getByRole('menuitem', { name: 'Edit question', exact: true }).click();
     await expect(pick).toHaveText(chosen.name);
+    // #7118: on CI the agent directory's refresh (#7087's change signal) lands between this pick
+    // and its write. Make that certain: a new agent makes the answer's active observation signal a
+    // refresh, whose agents.list is held until the write has gone out, as on CI.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let arrived!: () => void;
+    const refresh = new Promise<void>((resolve) => (arrived = resolve));
+    await page.route('**/append', async (route) => {
+      const request = route.request();
+      const operation = (request.headers()['content-type'] ?? '').includes('application/json')
+        ? (request.postDataJSON() as { operation?: unknown }).operation
+        : undefined;
+      if (operation === 'agents.list') {
+        arrived();
+        await held;
+      }
+      await route.continue();
+    });
+    await world.startAgent('question-late', { gated: true });
+    await refresh;
     await pick.click();
+    // A thrown 'Invalid colab-v1 value or proof' is caught and shown as a sentence; record where it
+    // was thrown, so a failure names it.
+    const thrown: string[] = [];
+    const debug = await page.context().newCDPSession(page);
+    debug.on('Debugger.paused', (event) => {
+      const data = event.data as { description?: string } | undefined;
+      if (event.reason === 'exception' && /Invalid colab-v1/.test(data?.description ?? ''))
+        thrown.push(
+          event.callFrames
+            .map(
+              (frame) =>
+                `${frame.functionName || '(anonymous)'} ${frame.url}:${frame.location.lineNumber + 1}:${(frame.location.columnNumber ?? 0) + 1}`,
+            )
+            .join('\n'),
+        );
+      void debug.send('Debugger.resume');
+    });
+    await debug.send('Debugger.enable');
+    await debug.send('Debugger.setPauseOnExceptions', { state: 'all' });
+    // The write's frame is the first one after the click that is not the connection's steady
+    // 425-byte frame.
+    const written = Promise.race(
+      sockets.map((socket) =>
+        socket.waitForEvent('framesent', {
+          predicate: (frame) => String(frame.payload).length !== 425,
+        }),
+      ),
+    );
     await page
       .getByRole('listbox')
       .getByRole('option', { name: `The page creator (${creator.name})`, exact: true })
       .click();
-    await expect.poll(() => recipient(), { timeout: 30_000 }).toBeUndefined();
+    await written;
+    release();
+    await expect
+      .poll(() => recipient(), { timeout: 30_000 })
+      .toBeUndefined()
+      .catch(async (error: unknown) => {
+        const shown = (await edit.innerText().catch(() => '')).replace(/\s+/g, ' ');
+        throw new Error(
+          [
+            error instanceof Error ? error.message : String(error),
+            `Editor: ${shown}`,
+            `Thrown at:\n${thrown.join('\n---\n') || '(none)'}`,
+            `Page console errors:\n${pageErrors.join('\n') || '(none)'}`,
+          ].join('\n'),
+        );
+      });
+    await debug.send('Debugger.setPauseOnExceptions', { state: 'none' });
+    await debug.detach();
     await expect(pick).toHaveText(`The page creator (${creator.name})`);
     await page.close();
   });
@@ -4737,7 +4827,7 @@ for (const task of ['heading actions', 'annotation'] as const)
         await expect(block).toBeFocused();
         await page.keyboard.press('Enter');
         const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
-        await expect(dialog.getByText('Annotate the block', { exact: true })).toBeVisible();
+        await expectNewWindow(dialog, 'Annotate the block');
         await expect(dialog.locator('.annotation-quote')).toContainText('Review the checklist.');
         await page.keyboard.press('Escape');
         await expect(block).toBeFocused();

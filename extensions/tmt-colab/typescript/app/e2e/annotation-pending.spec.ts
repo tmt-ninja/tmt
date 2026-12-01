@@ -65,7 +65,8 @@ async function captureUnsent(page: Page, state: string) {
       });
     }
 }
-const send = (page: Page) => dialog(page).getByRole('button', { name: /^Send(?: · to .+)?$/ });
+const send = (page: Page) =>
+  dialog(page).getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ });
 
 for (const close of ['×', 'Escape', 'outside'] as const)
   test(`a pending annotation closes by ${close}; a second one opens, keeps its text and sends`, async ({

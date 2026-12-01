@@ -119,6 +119,9 @@ export const threadFilterItem = (page: Page, name: string) =>
 async function walkDiscussion(page: Page, matches: () => Promise<boolean>) {
   await chooseThreadFilter(page, 'All');
   const panel = commentsRegion(page);
+  // Comments opens to its cards (#7089): open the first, then walk with the caption's arrows.
+  const list = panel.getByTestId('comments-list');
+  if (await list.isVisible()) await list.locator('.tmt-thread-card').first().click();
   const position = panel.locator('.discussion-position');
   await expect(position).toBeVisible();
   const count = Number((await position.innerText()).split('/')[1].trim());
@@ -139,12 +142,13 @@ export async function selectThread(page: Page, id: string | null) {
   await walkDiscussion(
     page,
     async () =>
-      (await commentsRegion(page).locator('.comments-panel').getAttribute('data-thread-id')) === id,
+      (await commentsRegion(page).getByTestId('comments-panel').getAttribute('data-thread-id')) ===
+      id,
   );
 }
 export async function selectDiscussion(page: Page, content: string | RegExp) {
   await walkDiscussion(page, async () => {
-    const body = await commentsRegion(page).locator('.comments-panel').innerText();
+    const body = await commentsRegion(page).getByTestId('comments-panel').innerText();
     return typeof content === 'string' ? body.includes(content) : content.test(body);
   });
 }

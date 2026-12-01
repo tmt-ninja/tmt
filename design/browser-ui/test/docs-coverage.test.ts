@@ -14,6 +14,7 @@ const catalog =
   read('docs/catalog-more.tsx') +
   read('docs/catalog-chat.tsx') +
   read('docs/catalog-side-rail.tsx') +
+  read('docs/catalog-thread-list.tsx') +
   read('docs/catalog-blocks.tsx') +
   read('docs/blocks-catalog.tsx');
 const browserCatalog = read('docs/browser-catalog.tsx');
@@ -77,6 +78,7 @@ const entries: Record<string, string> = {
   './side-rail': 'Components entry side-rail',
   './emoji-picker': 'Components entry emoji-picker',
   './emoji-picker/catalogue': 'Lazy Unicode and CLDR data for emoji-picker',
+  './thread-list': 'Components entry thread-list',
   './rich-input': 'Components entry rich-input',
   './rich-input-control': 'Components entry rich-input (Core for host inputs)',
   './rich-input.css': 'Styles for the rich-input entry',
@@ -108,6 +110,7 @@ it('names every ui export in a component entry', () => {
       ...names('src/rich-input/index.ts'),
       ...names('src/chat/index.ts'),
       ...names('src/side-rail/index.ts'),
+      ...names('src/thread-list/index.ts'),
       ...names('src/data-table/index.ts'),
       ...names('src/blocks/index.ts'),
     ]),

@@ -20,6 +20,7 @@ const sources = [
   '../src/chat/chat.css',
   '../src/side-rail/side-rail.css',
   '../src/emoji-picker/emoji-picker.css',
+  '../src/thread-list/thread-list.css',
   '../docs/docs.css',
   '../docs/mock-colab.css',
   '../docs/mock-reader.css',

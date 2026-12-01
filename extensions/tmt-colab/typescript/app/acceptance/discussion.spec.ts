@@ -1,4 +1,4 @@
-import { chatRegion, commentsClose, commentsRegion } from '../test/comments-region.js';
+import { chatRegion, commentsClose, commentsRegion, openCard } from '../test/comments-region.js';
 import {
   pageAction,
   selectThread,
@@ -38,12 +38,14 @@ async function edit(found: Locator, body: string) {
   await comment.getByRole('button', { name: 'Save comment', exact: true }).click();
   await expect(comment.locator('.comment-body')).toHaveText(body);
 }
+const cards = (page: Page) =>
+  commentsRegion(page).getByTestId('comments-list').locator('.tmt-thread-card');
 async function comments(page: Page) {
-  // An open anchored window replaces the dock; collapse it to reach the Comments action.
+  // An open anchored window is put away first, so Comments shows its cards.
   const anchored = page.getByRole('dialog', { name: 'Annotate selection' });
   if (await anchored.isVisible())
     await anchored.getByRole('button', { name: 'Close thread', exact: true }).click();
-  // The dock's Comments action precedes verified threads after reload. Its count is absent until
+  // The rail's Comments action precedes verified threads after reload. Its count is absent until
   // that projection is ready; do not toggle before it and lose the action.
   await expect(
     page.locator('.tmt-side-rail').getByRole('button', { name: /^Comments \(\d+\)/ }),
@@ -122,7 +124,9 @@ test('a same-request annotation reply recovers from a visible transient read fai
       await route.abort('failed');
     };
     await page.route('**/append', failedResult);
-    await page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await page
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await until(() => agent.received().length === 1, 'annotation delivery');
     await expect(page.getByTestId('ask-state')).toHaveAttribute('data-state', 'accepted');
     const requestId = agent.received()[0].requestId as string;
@@ -332,7 +336,8 @@ test('paired writers retain anchored annotation conversations, direct exact send
     const opening = `@${agent.name} <script>plain discussion</script>\nPlease explain this.`;
     await input.fill(opening);
     await expect(compose.locator('details')).toHaveCount(0);
-    const quote = await compose.locator('.thread-state').getAttribute('title');
+    // The unsent card quotes its passage, titled with it (m3, #7089).
+    const quote = await compose.locator('.annotation-quote').getAttribute('title');
     const offset = await first.evaluate(() => window.scrollY);
     const replaceSource = async (source: string) => {
       const read = JSON.parse(
@@ -359,11 +364,13 @@ test('paired writers retain anchored annotation conversations, direct exact send
       html.replace('An &amp; <em>🌍 exact quote</em> for review.', 'The source was updated.'),
     );
     await expect(input).toHaveText(opening, { useInnerText: true });
-    await expect(compose.locator('.thread-state')).toHaveAttribute('title', quote!);
+    await expect(compose.locator('.annotation-quote')).toHaveAttribute('title', quote!);
     await expect(compose.getByText(text.commentQuoteChanged)).toBeVisible();
     expect(Math.abs((await first.evaluate(() => window.scrollY)) - offset)).toBeLessThan(2);
     await input.evaluate((node) => Object.assign(window, { retainedAnnotationInput: node }));
-    await compose.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await compose
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await until(() => agent.received().length === 1, 'opening annotation delivered');
     expect(agent.received()[0].message).toContain('[remote: discussion-author]\n');
     expect(agent.received()[0].message).toContain(opening);
@@ -584,6 +591,8 @@ test('paired writers retain anchored annotation conversations, direct exact send
     await first.getByRole('button', { name: 'Close Source', exact: true }).click();
     await selectInRenderer(first, '#next');
     await comments(first);
+    // Comments opens to its cards (#7089); the detached thread's card opens it, selection kept.
+    await selectThread(first, threadId);
     await t1.getByRole('button', { name: 'Reattach to selection', exact: true }).click();
     await t1.getByRole('button', { name: 'Confirm reattach', exact: true }).click();
     await expect(t2).toHaveAttribute('data-anchor', 'attached');
@@ -604,11 +613,14 @@ test('paired writers retain anchored annotation conversations, direct exact send
     const secondCompose = first.getByRole('dialog', { name: 'Annotate selection' });
     const secondInput = await inputFor(secondCompose, agent.name);
     await secondInput.fill('A second discussion.');
-    await secondCompose.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await secondCompose
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect(secondCompose.getByTestId('comment-thread')).toContainText('A second discussion.');
     await secondCompose.getByRole('button', { name: 'Close thread', exact: true }).click();
     await comments(first);
-    await expect(commentsRegion(first).locator('.discussion-position')).toContainText('/ 2');
+    // Comments opens to its cards (#7089): one per thread.
+    await expect(cards(first)).toHaveCount(2);
     await first.reload();
     await comments(first);
     await selectThread(first, threadId);
@@ -616,7 +628,10 @@ test('paired writers retain anchored annotation conversations, direct exact send
     await expect(first.getByTestId('comment-thread')).toContainText('Comment deleted');
     await restartColab(world, door);
     await second.reload();
-    await comments(second);
+    // The reload keeps that tab's thread address (`#t=`): once the restarted Colab lists the
+    // thread, Comments opens on it by itself, and its caption counts both threads. Nothing is
+    // clicked here: a rail click (Comments opens to its cards, #7089) landing as the address
+    // restores would show the cards instead.
     await expect(commentsRegion(second).locator('.discussion-position')).toContainText('/ 2');
     await selectThread(second, threadId);
     await expect(second.getByTestId('comment-thread')).toContainText('Comment deleted');
@@ -684,9 +699,11 @@ test('composer records plain annotations and replies without a recipient, then s
     await expect(input).toBeEnabled();
     await input.fill(plain);
     await expect(
-      compose.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      compose.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeEnabled();
-    await compose.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await compose
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     // A plain turn becomes the same window in Comments, without opening Chat or requesting an agent.
     const thread = compose.getByTestId('comment-thread');
     await expect(thread).toBeVisible();
@@ -711,7 +728,9 @@ test('composer records plain annotations and replies without a recipient, then s
     const reply = thread.getByRole('combobox', { name: 'Message', exact: true });
     const plainReply = 'Plain reply without a recipient.\n  Retained bytes.  ';
     await reply.fill(plainReply);
-    await thread.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await thread
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect(thread.getByTestId('comment-entry')).toHaveCount(2);
     const replyEntry = thread
       .getByTestId('comment-entry')
@@ -729,15 +748,16 @@ test('composer records plain annotations and replies without a recipient, then s
     );
     await expect(thread.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled();
     await page.unroute('**/api/session', unavailableDirectoryContext);
-    // The failed read says so in place; Try again recovers without closing the thread.
-    await expect(
-      thread.getByText('Agents are unavailable. You can still post a comment.', { exact: true }),
-    ).toBeVisible();
+    // The failed read says so in place, after the recipient control (#7089); Try again recovers
+    // without closing the thread.
+    await expect(thread.locator('.annotation-hint[role="status"]')).toContainText(
+      'Agents are unavailable. You can still post a comment.',
+    );
     await thread.getByRole('button', { name: 'Try again', exact: true }).click();
     // The fresh reply composer keeps the page creator mentioned, so the hint names it once the
     // directory is read again.
     await expect(thread.locator('.annotation-hint[role="status"]')).toContainText(
-      text.messageAsksSend.replace('{agents}', agent.name),
+      `${text.messageSendTo} ${agent.name} ${text.messageEnterSend}`,
     );
     await expect(thread.getByTestId('comment-entry')).toHaveCount(2);
     const question = `@${agent.name} Explain this exact quote.\n  Keep these spaces and this line.  `;
@@ -769,7 +789,9 @@ test('composer records plain annotations and replies without a recipient, then s
     }
     expect(operations.filter((operation) => operation === 'session.open')).toHaveLength(opened);
     world.armNextBarrier('after');
-    await thread.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await thread
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     const parked = await world.barrierEntered();
     // #5815 reserves the pending echo until this explicit send returns from the held core call.
     const entry = thread.getByTestId('ask-entry');
@@ -1013,7 +1035,9 @@ test('paired comment-only selection creates one durable comment without any Ask 
       0,
     );
     await input.fill('A durable selected comment');
-    await window.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await window
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect(window.getByTestId('comment-entry').locator('.comment-body')).toHaveText(
       'A durable selected comment',
     );
@@ -1383,7 +1407,10 @@ test('interrupted Chat send remains visible after reload', async () => {
     const body = 'A pending chat that must remain recoverable';
     await input.fill(body);
     armed = true;
-    const send = panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true });
+    const send = panel.getByRole('button', {
+      name: /^(?:Send(?: · to .+)?|Comment)$/,
+      exact: true,
+    });
     await send.click();
     await expect(page.locator('html')).toHaveAttribute('data-draft-write-held', 'true');
     await expect(input, 'the draft stays in the composer while retention is held').toContainText(
@@ -1451,7 +1478,9 @@ test('interrupted anchored comment remains visible after reload', async () => {
     const body = 'A pending comment that must remain recoverable';
     await input.fill(body);
     armed = true;
-    await dialog.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await dialog
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect.poll(() => held, { timeout: 15_000 }).toBeGreaterThan(0);
     await expect(dialog).toContainText(body);
     await page.reload();
@@ -1498,16 +1527,21 @@ test('an interrupted reply returns to its original thread without sending', asyn
     const input = await inputFor(dialog);
     const first = 'The existing comment on this quote';
     await input.fill(first);
-    await dialog.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await dialog
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect(dialog.getByTestId('comment-entry').filter({ hasText: first })).toHaveCount(1);
     await page.keyboard.press('Escape');
     await (await pageAction(page, 'Comments')).click();
-    const panel = page.getByTestId('comments-panel');
+    // Comments opens to its cards (#7089); the thread's card opens it.
+    const panel = await openCard(page);
     const body = 'An interrupted reply for this thread only';
     const reply = await inputFor(panel);
     await reply.fill(body);
     armed = true;
-    await panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await panel
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect.poll(() => held, { timeout: 15_000 }).toBeGreaterThan(0);
     await page.reload();
     const recovery = page.getByRole('region', { name: text.unconfirmedMessages });
@@ -1556,7 +1590,9 @@ test('a lost receipt does not publish another Chat copy after reload', async () 
     const body = 'One committed chat with a lost receipt';
     await input.fill(body);
     armed = true;
-    await panel.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await panel
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect.poll(() => heldReceipts, { timeout: 15_000 }).toBeGreaterThan(0);
     const sentBeforeReload = appends;
     await page.reload();

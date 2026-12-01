@@ -472,6 +472,28 @@
     "usage": "import { Textarea } from '@tmt/browser-ui/ui';\n\n<Textarea aria-label=\"Message\" placeholder=\"Message #sample-squad\" />"
    },
    {
+    "slug": "thread-list",
+    "title": "Thread list",
+    "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/thread-list\"></tmt-ui-component-docs></div>",
+    "path": "components/thread-list",
+    "description": "The Comments panel’s threads as cards: each names its quote, the latest message and a quiet line with replies or its state; a card opens its thread. One tab stop, arrow keys between cards.",
+    "usage": "import { BrowserThreadList } from '@tmt/browser-ui/thread-list';",
+    "dos": [
+     [
+      "do",
+      "Order open threads first by newest activity, then resolved ones."
+     ],
+     [
+      "do",
+      "Name the quote as the reader saw it: the selected words, or the block."
+     ],
+     [
+      "dont",
+      "Put actions on a card: Resolve and Reply live in the thread it opens."
+     ]
+    ]
+   },
+   {
     "slug": "todo",
     "title": "To-do block",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/todo\"></tmt-ui-component-docs></div>",

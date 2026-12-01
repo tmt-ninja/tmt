@@ -253,6 +253,8 @@ for (const width of [1440, 390]) {
                   ? parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth)
                   : 6,
                 padding: parseFloat(getComputedStyle(send).paddingLeft),
+                // A new thread's card sends with the text action Comment (m3, #7089).
+                card: send.textContent?.trim() === 'Comment',
                 chat,
               };
             }),
@@ -265,7 +267,7 @@ for (const width of [1440, 390]) {
           expect(Math.abs(field.inset - field.expectedInset)).toBeLessThan(1);
           // The annotation composer's round icon Send has no padding; Chat's is the shared chat
           // composer's own (#7026).
-          if (!field.chat) expect(field.padding).toBe(0);
+          if (!field.chat && !field.card) expect(field.padding).toBe(0);
         }
         const state = await page.evaluate(() =>
           [...document.querySelectorAll<HTMLButtonElement>('.tmt-ui-action')].map((button) => {
@@ -302,7 +304,7 @@ for (const width of [1440, 390]) {
           )
             expect(button.background).toBe('rgba(0, 0, 0, 0)');
           if (button.disabled && button.variant === 'text')
-            expect(button.color).toBe(button.disabledColor);
+            expect(button.color, `${button.label} reads as disabled`).toBe(button.disabledColor);
         }
         writeFileSync(
           `${directory}/${width}-${theme}-${name}.json`,
@@ -323,7 +325,9 @@ for (const width of [1440, 390]) {
       await page.getByRole('option').filter({ hasText: '@Agent 1 ·' }).click();
       await capture('reply-agent');
       await run('pausePrepare');
-      await dialog.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await dialog
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       // The pending reply shows as the sent message; the composer is cleared and stays editable.
       await expect(
         dialog.locator('[data-testid="comment-echo"], [data-testid="comment-entry"]').last(),
@@ -343,7 +347,9 @@ for (const width of [1440, 390]) {
       await chatInput.pressSequentially('Ask about the complete page.');
       await capture('chat-ready');
       await run('pausePrepare');
-      await chat.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+      await chat
+        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+        .click();
       // The pending Chat message shows in place; the composer is cleared and stays editable.
       await expect(
         chat.locator('[data-testid="comment-echo"], [data-testid="comment-entry"]').last(),

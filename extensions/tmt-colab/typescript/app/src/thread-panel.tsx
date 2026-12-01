@@ -1,5 +1,6 @@
 import { AskTodoLine } from './ask-todo-line.js';
-import { threadNeedsYou } from './comments-listing.js';
+import { BrowserThreadList } from '@tmt/browser-ui/thread-list';
+import { threadCard, threadNeedsYou } from './comments-listing.js';
 import { compactRelativeTime } from './display-time.js';
 import type { ComposerConnectionPresentation } from './router.js';
 import { AttachmentDropPanel } from './attachment-drop.js';
@@ -645,12 +646,21 @@ export function ThreadWindow({
           headerSlot,
         )
       : null;
+  // A new thread's window names what it is about; in Comments that name labels its history, as the
+  // card has no title row (m3, #7089).
+  // Unsent, a new thread's window in Comments is m3's card; from its first send (its echo) it is a
+  // thread with its title row, so the echo and its record sit in one place (#7089).
+  const card = !thread && !echoes.length && layout === 'panel';
+  const newThreadTitle =
+    anchor && 'block' in anchor && (wholeBlock || !anchor.quote)
+      ? text.annotateBlock
+      : text.annotateSelection;
   return (
     <AttachmentDropPanel target="thread" active={!collapsed}>
       <ConversationWindow
         collapsed={collapsed}
-        hideHeader={discussion}
-        historyLabel={discussion ? text.discussion : undefined}
+        hideHeader={discussion || card}
+        historyLabel={discussion ? text.discussion : card ? newThreadTitle : undefined}
         summary={
           <div className="resolved-summary">
             <p>
@@ -677,6 +687,7 @@ export function ThreadWindow({
         className="comment-thread"
         data-layout={layout}
         data-testid={thread ? 'comment-thread' : 'annotation-window'}
+        data-card={card || undefined}
         data-thread-id={thread?.threadId}
         data-writer={thread?.ref.writer}
         data-anchor={
@@ -695,9 +706,7 @@ export function ThreadWindow({
             {thread && (shownResolved ? <CircleCheck aria-hidden /> : <CircleDot aria-hidden />)}
             <span>
               {!thread
-                ? anchor && 'block' in anchor && (wholeBlock || !anchor.quote)
-                  ? text.annotateBlock
-                  : text.annotateSelection
+                ? newThreadTitle
                 : thread.deleted
                   ? text.threadDeleted
                   : shownResolved
@@ -953,6 +962,9 @@ export function ThreadPanel({
   showInPage,
   headerSlot,
   batchStatus,
+  listed,
+  onOpen,
+  blockText,
 }: {
   creationRecipient?: CreatorTarget;
   hideHeader?: boolean;
@@ -982,11 +994,60 @@ export function ThreadPanel({
   /** Where the Discussion view puts its Resolve control: the Comments panel's header. */
   headerSlot?: HTMLElement | null;
   batchStatus?: ReactNode;
+  /** The threads the list shows as cards, in order (m3, #7089); absent, no list is drawn. */
+  listed?: readonly ThreadView[];
+  /** A card opens its thread's view. */
+  onOpen?(thread: ThreadView): void;
+  /** A block's text, for a card whose thread names a whole block. */
+  blockText?(id: string): string | undefined;
 }) {
   const numbers = suppliedNumbers ?? threadNumbers(threads);
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const discussed = threads.find(
     (thread) => !thread.deleted && `${thread.ref.writer}:${thread.threadId}` === active,
+  );
+  const empty = (
+    <div className="comments-empty" data-testid="comments-empty">
+      {/* The check means caught up; a page with no thread yet shows the comments mark (#6731). */}
+      {threads.length ? <Check aria-hidden /> : <MessagesSquare aria-hidden data-none />}
+      <h3>{threads.length ? text.commentsEmptyTitle : text.commentsEmptyNone}</h3>
+      <p>
+        {!threads.length
+          ? text.commentsEmptyNoneHint
+          : threads.some((thread) => !thread.deleted && !isOpenThread(thread))
+            ? text.commentsResolvedHint
+            : text.commentsEmptyCaughtUp}
+      </p>
+    </div>
+  );
+  // Comments' list (m3, #7089): cards in the host's order; a new thread's window sits above it.
+  const list = listed && (
+    <aside
+      className="comments-panel"
+      aria-label={text.comments}
+      data-testid="comments-list"
+      data-view="list"
+    >
+      {!hideHeader && <h2>{text.comments}</h2>}
+      {/* Resolve all reports here when it runs from the list (#7089). */}
+      {batchStatus && (
+        <div className="discussion-status">
+          <span role="status">{batchStatus}</span>
+        </div>
+      )}
+      <BrowserThreadList
+        label={text.threadList}
+        items={listed.map((thread) =>
+          threadCard(thread, { asks, presentations, ownDevice: binding?.deviceId, blockText }),
+        )}
+        unseenLabel={text.threadCardNew}
+        onOpen={(id) => {
+          const thread = listed.find((value) => `${value.ref.writer}:${value.threadId}` === id);
+          if (thread) onOpen?.(thread);
+        }}
+        empty={empty}
+      />
+    </aside>
   );
   if (discussed) {
     const thread = discussed;
@@ -995,7 +1056,7 @@ export function ThreadPanel({
     const pendingResolved = pending[id];
     const shownResolved = pendingResolved ?? thread.resolved;
     const needsYou = threadNeedsYou({ ...thread, resolved: shownResolved }, presentations);
-    return (
+    const view = (
       <aside
         className="comments-panel"
         aria-label={text.discussion}
@@ -1058,27 +1119,28 @@ export function ThreadPanel({
         </ConversationPresentation>
       </aside>
     );
+    // Under a new thread's window, or while the cards show, the list shows and the selected thread
+    // stays mounted, hidden, so its composer is not mounted again (#7064). The tree keeps one shape
+    // either way: a view that moved in and out of a fragment would remount and read the agent
+    // directory again on every window, and the door refuses appends after about 110 (#7087).
+    return (
+      <>
+        {view}
+        {concealed && list}
+      </>
+    );
   }
   return (
-    <aside
-      className="comments-panel"
-      aria-label={text.comments}
-      data-testid="comments-panel"
-      hidden={concealed}
-    >
-      {!hideHeader && <h2>{text.comments}</h2>}
-      <div className="comments-empty" data-testid="comments-empty">
-        {/* The check means caught up; a page with no thread yet shows the comments mark (#6731). */}
-        {threads.length ? <Check aria-hidden /> : <MessagesSquare aria-hidden data-none />}
-        <h3>{threads.length ? text.commentsEmptyTitle : text.commentsEmptyNone}</h3>
-        <p>
-          {!threads.length
-            ? text.commentsEmptyNoneHint
-            : threads.some((thread) => !thread.deleted && !isOpenThread(thread))
-              ? text.commentsResolvedHint
-              : text.commentsEmptyCaughtUp}
-        </p>
-      </div>
-    </aside>
+    list ?? (
+      <aside
+        className="comments-panel"
+        aria-label={text.comments}
+        data-testid="comments-panel"
+        hidden={concealed}
+      >
+        {!hideHeader && <h2>{text.comments}</h2>}
+        {empty}
+      </aside>
+    )
   );
 }

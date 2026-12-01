@@ -84,12 +84,38 @@
 .tmt-side-panel-body > .discussion-region[data-panel='comments'] {
   overflow: auto;
 }
-/* Comments' list and a selected thread keep Chat's inset from the panel's edges; their turns and
-   composer run the full width inside it. */
 /* A selected thread waits under a selection's window, mounted and hidden. */
 .discussion-region[data-panel='comments'] > .comments-panel[hidden] {
   display: none;
 }
+/* Comments' list and a selected thread keep Chat's inset from the panel's edges; their turns and
+   composer run the full width inside it. The list's cards also keep that inset from its ends (m3). */
 .discussion-region[data-panel='comments'] > .comments-panel {
   padding-inline: var(--tmt-ui-space-l);
+}
+.discussion-region[data-panel='comments'] > .comments-panel[data-view='list'] {
+  padding-block: var(--tmt-ui-space-l);
+}
+
+/* A new thread's window is a card at the top of Comments, above the list (m3, #7089): the sheet
+   surface inside an ink rule at the card radius, its quote under the annotation rule, then the field,
+   which draws no box of its own, and Cancel and Comment ending its row. From its first send (its
+   echo) it is a thread that takes the region, so the echo and its record sit in one place. */
+.discussion-annotation:has(> .annotation-new:not([hidden]) [data-card]) {
+  padding: var(--tmt-ui-space-l) var(--tmt-ui-space-l) 0;
+  border-bottom: 0;
+}
+.discussion-annotation [data-card] {
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-text);
+  border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
+  overflow: clip;
+}
+.discussion-annotation [data-card] .annotation-quote {
+  border-inline-start-color: var(--tmt-ui-color-annotation-rule);
+}
+.discussion-annotation [data-card] .rich-input-surface {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }

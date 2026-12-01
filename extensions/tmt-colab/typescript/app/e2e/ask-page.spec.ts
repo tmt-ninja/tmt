@@ -1,5 +1,5 @@
 import { headerHeight } from './tokens.js';
-import { commentsClose, commentsRegion, openPanel } from '../test/comments-region.js';
+import { commentsClose, commentsRegion, openCard, openPanel } from '../test/comments-region.js';
 import { pageAction, chatAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
@@ -438,7 +438,7 @@ for (const theme of ['light', 'dark'] as const)
     const input = page.getByRole('combobox', { name: 'Message', exact: true });
     await expect(input).toBeFocused();
     await expect(
-      page.getByRole('dialog', { name: 'Annotate selection' }).locator('.thread-state'),
+      page.getByRole('dialog', { name: 'Annotate selection' }).locator('.annotation-quote'),
     ).toHaveAttribute('title', 'Exact selected text');
     await expect(input).toHaveText('', { useInnerText: true });
     expect((await run(page, 'proof')).sends).toEqual([]);
@@ -667,7 +667,7 @@ for (const width of [1440, 390])
       // The mode stays on while the comment is written (#6725).
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       await expect(
-        page.getByRole('dialog', { name: 'Annotate selection' }).locator('.thread-state'),
+        page.getByRole('dialog', { name: 'Annotate selection' }).locator('.annotation-quote'),
       ).toHaveAttribute('title', 'Exact selected text');
       await expect(page.getByText(text.selectionModeHint, { exact: true })).toHaveCount(0);
       await input.fill('Retain this selection draft');
@@ -688,12 +688,18 @@ for (const width of [1440, 390])
       ).toBe(true);
       await page.screenshot({ path: capturePath(`1923-discussion-${width}-${theme}.png`) });
       const originalDraft = await input.textContent();
-      await page.getByRole('button', { name: 'Close annotation', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: 'Annotate selection' })
+        .getByRole('button', { name: 'Cancel', exact: true })
+        .click();
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       await frame.locator('#selected').click();
       await expect(input).toHaveText(originalDraft!);
       expect((await run(page, 'proof')).sends).toEqual([]);
-      await page.getByRole('button', { name: 'Close annotation', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: 'Annotate selection' })
+        .getByRole('button', { name: 'Cancel', exact: true })
+        .click();
       // A phone's Comments sheet stays over the page until the reader closes it too (#7026).
       if (width === 390) await commentsClose(page, 'discussion').click();
       // Still in the mode: the next click annotates without turning it on again.
@@ -2114,12 +2120,18 @@ test('a structured block opens the normal annotation and sends its quoted commen
   const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
   const input = annotation.getByRole('combobox', { name: 'Message' });
   await expect(input).toBeFocused();
-  await expect(annotation.locator('.thread-state')).toHaveAttribute('title', 'Exact selected text');
+  // The card quotes its passage, titled with it (m3, #7089).
+  await expect(annotation.locator('.annotation-quote')).toHaveAttribute(
+    'title',
+    'Exact selected text',
+  );
   await expect(annotation.getByText('This text changed on the page', { exact: false })).toHaveCount(
     0,
   );
   await input.fill('Review this block');
-  await annotation.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+  await annotation
+    .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+    .click();
   await expect.poll(async () => (await run(page, 'discussionProof'))?.length).toBe(1);
   expect((await run(page, 'discussionProof'))[0].anchor).toEqual({
     block: id(98),
@@ -2175,7 +2187,9 @@ for (const kind of ['duplicate', 'image', 'mockup'] as const)
     await chosen.click({ position: { x: 4, y: 4 } });
     const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
     await annotation.getByRole('combobox', { name: 'Message' }).fill('Review this block');
-    await annotation.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await annotation
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await expect.poll(async () => (await run(page, 'discussionProof'))?.length).toBe(1);
     const thread = (await run(page, 'discussionProof'))[0];
     expect(thread.anchor.block).toBe(id(99));
@@ -2219,6 +2233,8 @@ for (const kind of ['duplicate', 'image', 'mockup'] as const)
         page.getByRole('button', { name: 'Selection mode', exact: true }),
       ).toHaveAttribute('aria-pressed', 'false');
       await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
+      // Comments opens to its cards (#7089); the comment's card opens it.
+      await openCard(page);
       await expect(page.getByText('Review this block', { exact: true })).toBeVisible();
     }
   });
@@ -2240,7 +2256,7 @@ test('selection uses admitted comment authority without Ask; a read-only page ha
   await expect(input).toBeFocused();
   await input.fill('A comment without Ask authority');
   expect((await run(page, 'proof')).sends).toEqual([]);
-  await page.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+  await page.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }).click();
   await expect.poll(async () => (await run(page, 'discussionProof'))?.length).toBe(1);
   expect((await run(page, 'proof')).sends).toEqual([]);
   await page.evaluate(() => {
@@ -2341,9 +2357,9 @@ test('a live archive preserves Chat text for Copy and removes publication contro
   await expect(chat.getByText(text.unsentDraft, { exact: true })).toBeVisible();
   await expect(chat.locator('.archive-unsent-draft pre')).toHaveText(draft);
   await expect(chat.getByRole('combobox')).toHaveCount(0);
-  await expect(chat.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true })).toHaveCount(
-    0,
-  );
+  await expect(
+    chat.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
+  ).toHaveCount(0);
   await expect(chat.getByRole('button', { name: /Attach/ })).toHaveCount(0);
   await chat.getByRole('button', { name: text.copyDraft, exact: true }).click();
   expect(await page.evaluate(() => (window as any).copiedArchiveDraft)).toBe(draft);
@@ -2396,7 +2412,7 @@ test('archive keeps an open anchored draft mounted as read-only Copy text', asyn
   await expect(annotation.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
   await expect(annotation.getByRole('combobox')).toHaveCount(0);
   await expect(
-    annotation.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+    annotation.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toHaveCount(0);
   expect((await run(page, 'proof')).sends).toEqual([]);
   expect((await run(page, 'proof')).actions).toEqual([]);
@@ -2472,7 +2488,10 @@ for (const [width, height, theme] of [
         expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
         expect(box.y + box.height).toBeLessThanOrEqual(height);
       }
-      const send = window.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true });
+      const send = window.getByRole('button', {
+        name: /^(?:Send(?: · to .+)?|Comment)$/,
+        exact: true,
+      });
       await send.scrollIntoViewIfNeeded();
       await expect
         .poll(async () => {
@@ -2544,7 +2563,7 @@ for (const width of [1440, 390]) {
     await run(page, 'pausePrepare');
     await input.press('Enter');
     await expect(
-      chat.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      chat.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
     await page
       .locator('.tmt-side-panel')
@@ -2578,7 +2597,7 @@ test('Escape does not close the Discussion view during its explicit send', async
   await run(page, 'pausePrepare');
   await input.press('Enter');
   await expect(
-    window.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+    window.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
   ).toBeDisabled();
   await commentsClose(page, 'discussion').focus();
   await page.keyboard.press('Escape');
@@ -2667,16 +2686,15 @@ for (const [width, theme] of [
     });
     await page.getByTestId('selection-ask').click();
     const thread = page.getByRole('dialog', { name: 'Annotate selection' });
-    // The new thread's window in Comments closes with an X named for it (#7026, m3).
-    const dismiss = thread.getByRole('button', { name: 'Close annotation', exact: true });
-    await expect(dismiss.locator('svg')).toHaveClass(/lucide-x/);
+    // The new thread's window in Comments is a card with no title row: Cancel and Comment end its
+    // field's row (#7089, m3).
+    await expect(thread.getByRole('button', { name: 'Close annotation' })).toHaveCount(0);
+    const dismiss = thread.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(thread.getByRole('button', { name: 'Comment', exact: true })).toBeVisible();
     await dismiss.focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
     await expect(dismiss).toBeFocused();
-    await expect(thread.locator('.tmt-ui-icon-action-tooltip:popover-open')).toHaveText(
-      'Close annotation',
-    );
     await page.screenshot({ path: capturePath(`2722-thread-${width}-${theme}.png`) });
     await page.keyboard.press('Shift+@');
     await expect(input).toBeFocused();

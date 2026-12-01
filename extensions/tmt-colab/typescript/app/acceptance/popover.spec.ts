@@ -43,7 +43,7 @@ test('the annotation window closes by its × , Escape anywhere in it, an outside
     const page = await openPage(door, browser, createPage(world, 'Popover page', html, agent.pane));
     const popover = page.getByRole('dialog', { name: 'Annotate selection' });
     // The window is the Comments tab's new thread (#7026); it is a thread once its send is recorded.
-    const close = popover.getByRole('button', { name: 'Close annotation', exact: true });
+    const close = popover.getByRole('button', { name: 'Cancel', exact: true });
     const input = popover.getByRole('combobox', { name: 'Message' });
     // Closing the window leaves Comments open; the reader closes it before the next selection, as
     // a phone's sheet lies over the page.
@@ -151,7 +151,14 @@ test('the annotation window closes by its × , Escape anywhere in it, an outside
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     await page.route('**/append', async (route) => {
-      await held;
+      // The send's own appends are held; the agent directory read is not. Since #7087 the send
+      // first renews the directory (`agents.list`), a separate control call: holding that too
+      // stalls the session, not the send.
+      const request = route.request();
+      const operation = request.headers()['content-type']?.includes('application/json')
+        ? (request.postDataJSON() as { operation?: unknown }).operation
+        : undefined;
+      if (operation !== 'agents.list') await held;
       await route.continue();
     });
     await input.fill(`@${agent.name} Hold this send.`);
@@ -160,15 +167,22 @@ test('the annotation window closes by its × , Escape anywhere in it, an outside
     await expect(popover.getByTestId('comment-echo')).toContainText('Hold this send.');
     await expect(input).toHaveAttribute('contenteditable', 'true');
     await expect(
-      popover.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      popover.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
-    await close.click();
+    // From its echo the window shows its title row (#7089); until the send is recorded its Close is
+    // the annotation's, and it puts the window away with the send still running. Comments stays
+    // open beside the page at 1440, and the next selection still offers Annotate.
+    const putAway = popover.getByRole('button', { name: 'Close annotation', exact: true });
+    await expect(putAway).toBeVisible();
+    await expect(popover.getByRole('button', { name: 'Close thread', exact: true })).toHaveCount(0);
+    await putAway.click({ timeout: 2_000 });
     await expect(popover).toHaveCount(0);
+    await expect(commentsRegion(page)).toBeVisible();
     await selectInRenderer(page, '#quote');
     await page.getByTestId('selection-ask').click();
     await expect(popover.getByTestId('comment-echo')).toContainText('Hold this send.');
     await expect(
-      popover.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }),
+      popover.getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true }),
     ).toBeDisabled();
     expect(agent.received()).toHaveLength(0);
     release();
@@ -186,9 +200,8 @@ test('the annotation window closes by its × , Escape anywhere in it, an outside
     await expect(input).toHaveText(`@${agent.name} `, { useInnerText: true });
     await expect(input.locator('.agent-chip[data-variant="chip"]')).toHaveCount(1);
     await expect(input.locator('.agent-chip-name')).toHaveText(`@${agent.name}`);
-    await expect(popover.getByRole('button', { name: /^Who is asked/ })).toHaveText(
-      `Ask ${agent.name}`,
-    );
+    // The recipient line's control names who is asked (m11, #7089).
+    await expect(popover.getByRole('button', { name: /^Who is asked/ })).toHaveText(agent.name);
     await expect(input).not.toContainText('Hold this send.');
     expect(agent.received()).toHaveLength(1);
     expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(

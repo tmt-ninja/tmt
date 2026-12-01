@@ -219,7 +219,12 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
         await menu.press('Escape');
         await expect(first.getByRole('menuitem')).toHaveCount(0);
         await input.fill('@');
-        const option = first.getByRole('option');
+        // The agent's own option. The list also offers the person's own identity once it has been
+        // read again after the first send; that row is tracked in #7122.
+        const option = first.getByRole('option', {
+          name: `@${agent.name} · This machine`,
+          exact: true,
+        });
         await expect(option).toBeInViewport();
         await expect
           .poll(() =>
@@ -487,7 +492,9 @@ ${foreign}`;
     const popover = page.getByRole('dialog', { name: 'Annotate selection' });
     const input = await annotationInput(popover, agent.name);
     await input.fill(`@${agent.name} Which block has the criteria?`);
-    await popover.getByRole('button', { name: /^Send(?: · to .+)?$/, exact: true }).click();
+    await popover
+      .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
+      .click();
     await release(1, popover);
     const replies = () => agent.rows().filter((entry) => entry.event === 'replied');
     await until(() => replies().length === 2, 'both signed replies recorded');

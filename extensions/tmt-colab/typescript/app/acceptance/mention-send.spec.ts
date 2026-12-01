@@ -53,7 +53,7 @@ test('visible mentions fan out one recorded Chat turn to live and offline saved 
       `@${alpha.name} @${beta.name} @${alpha.name} @${offline.name} <script>Keep exact bytes.</script>`,
     );
     await expect(panel.locator('.annotation-hint[role=status]')).toHaveText(
-      `Asks ${alpha.name}, ${beta.name}, ${offline.name} (offline) · Enter to send`,
+      `Send to ${alpha.name}, ${beta.name}, ${offline.name} (offline) · Enter to send`,
     );
     await input.press('Enter');
     await until(
@@ -106,7 +106,7 @@ test('visible mentions fan out one recorded Chat turn to live and offline saved 
     }
     await plain.fill('@missing This is a comment.');
     await expect(panel.locator('.annotation-hint[role=status]')).toHaveText(
-      'No agent named @missing. This posts as a comment.',
+      'Comment only · No agent named @missing. This posts as a comment.',
     );
     await plain.press('Enter');
     await expect(page.getByTestId('comment-entry')).toHaveCount(2);
