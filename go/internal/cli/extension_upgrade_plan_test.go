@@ -704,3 +704,154 @@ func TestExtensionUpgradeWorkerRefreshesExactOwnedSkills(t *testing.T) {
 		})
 	}
 }
+
+func TestExtensionUpgradePrefetchRechecksAndActivatesInPlanOrder(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial refuses the worker")
+	}
+	const previous, selected = "1.2.3-alpha.4", "1.2.3-alpha.5"
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	for _, scenario := range []string{"ordered", "refusal and drift", "cancel", "one eligible"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := installProviderFixture(t, world)
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			prefix := env["PREFIX"]
+			products := []string{"digest", "ops", "colab"}
+			pending := make([]extensionUpgradePlanPending, 0, len(products))
+			current := make(map[string]string)
+			pointers := make(map[string]string)
+			for _, product := range products {
+				pin := ""
+				if scenario == "one eligible" && product != "digest" {
+					pin = previous
+				}
+				command := writeExtensionPlanRelease(t, prefix, product, "tmt-"+product, pin, []byte("private predecessor"))
+				active, err := filepath.EvalSymlinks(command)
+				if err != nil {
+					t.Fatal(err)
+				}
+				current[product] = active
+				pointers[product] = filepath.Join(prefix, "lib", "tmt-"+product, "current")
+				pending = append(pending, extensionUpgradePlanPending{Product: product, Version: previous, Selected: selected})
+			}
+			before := snapshotInstallFixture(t, world)
+			var lock sync.Mutex
+			calls := make(map[string]int)
+			buffered := make(chan struct{})
+			app := application{extensionAcquire: func(ctx context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
+				observe func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+				lock.Lock()
+				calls[product]++
+				lock.Unlock()
+				if exact != selected || gotTarget != target || channel != release.NativeAlpha ||
+					(observe != nil) != (scenario == "one eligible") {
+					return release.NativeReleaseEvidence{}, fmt.Errorf("unexpected acquisition %s %s %s %s", product, exact, gotTarget, channel)
+				}
+				if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+					return release.NativeReleaseEvidence{}, errors.New("prefetch mutated the private installation before ordered activation")
+				}
+				if scenario == "refusal and drift" && product == "ops" {
+					return release.NativeReleaseEvidence{}, errors.New("fixture archive refused")
+				}
+				if scenario == "cancel" && product != "digest" {
+					select {
+					case <-buffered:
+						cancel()
+					case <-ctx.Done():
+					}
+					return release.NativeReleaseEvidence{}, ctx.Err()
+				}
+				name := "tmt-" + product + "-" + target + ".tar.gz"
+				manifest, archive := privateExtensionArchive(t, product, name, target, selected, "")
+				evidence := release.NativeReleaseEvidence{Version: exact, Channel: channel, Target: target, ReleaseID: 51, ArchiveName: name,
+					ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
+				err := checks.Verify(evidence, manifest, archive)
+				if scenario == "cancel" {
+					close(buffered)
+				}
+				return evidence, err
+			}}
+			var applied []string
+			progress := extensionProgressWriter(func(data []byte) (int, error) {
+				record, valid := decodeExtensionProgressRecord(bytes.TrimSuffix(data, []byte("\n")))
+				if !valid {
+					t.Fatalf("invalid worker progress: %s", data)
+				}
+				if record.Event.Kind == "verifying" {
+					applied = append(applied, record.Product)
+				}
+				if scenario == "refusal and drift" && record.Product == "digest" && record.Event.Kind == "activated" {
+					// Replace the next product's same-version receipt only
+					// after its payload has been downloaded and before apply.
+					receipt := filepath.Join(filepath.Dir(current["colab"]), "receipt.json")
+					body, err := os.ReadFile(receipt)
+					if err == nil {
+						err = os.WriteFile(receipt+".fixture", body, 0600)
+					}
+					if err == nil {
+						err = os.Rename(receipt+".fixture", receipt)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				return len(data), nil
+			})
+			report, status := app.applyExtensionUpgradePlan(ctx, prefix, pending, progress)
+			if len(report.Products) != len(products) {
+				t.Fatalf("incomplete apply result: %+v", report)
+			}
+			var wantApplied []string
+			switch scenario {
+			case "ordered":
+				wantApplied = products
+			case "refusal and drift":
+				wantApplied = []string{"digest"}
+				if report.Products[1].Error == nil || !strings.Contains(report.Products[1].Error.Message, "fixture archive refused") ||
+					report.Products[2].Error == nil || report.Products[2].Error.Code != "EXTENSION_UPGRADE_PLAN_INVALID" {
+					t.Fatalf("prefetch refusal or drift lost its error: %+v", report)
+				}
+			case "one eligible":
+				if !reflect.DeepEqual(calls, map[string]int{"digest": 1}) {
+					t.Fatalf("ineligible products reached acquisition: %v", calls)
+				}
+			case "cancel":
+				if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+					t.Fatal("cancelled in-memory prefetch left a filesystem change")
+				}
+			}
+			for i, row := range report.Products {
+				product := products[i]
+				if row.Product != product || calls[product] > 1 {
+					t.Fatalf("report or acquisition order changed: %+v calls=%v", report, calls)
+				}
+				if scenario != "one eligible" && scenario != "cancel" && calls[product] != 1 {
+					t.Fatalf("eligible product %s was not prefetched exactly once", product)
+				}
+				changed := (scenario == "one eligible" || scenario == "refusal and drift") && product == "digest" || scenario == "ordered"
+				wantStatus := "failed"
+				if changed {
+					wantStatus = "changed"
+				}
+				path, err := filepath.EvalSymlinks(pointers[product])
+				if err != nil || row.Status != wantStatus || (path != filepath.Dir(current[product])) != changed {
+					t.Fatalf("%s activation = %+v, active %q (%v)", product, row, path, err)
+				}
+			}
+			if (status == 0) != (scenario == "ordered") || !reflect.DeepEqual(applied, wantApplied) {
+				t.Fatalf("ordered verification %v, exit %d, report %+v", applied, status, report)
+			}
+		})
+	}
+}

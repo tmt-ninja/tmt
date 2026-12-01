@@ -461,3 +461,112 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 		})
 	}
 }
+
+func TestPrefetchExtensionArchivesBoundsWorkersAndConsumesOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	const target = "fixture-target"
+	const version = "1.2.3"
+	requests := make([]ExtensionArchiveRequest, 5)
+	for i := range requests {
+		requests[i] = ExtensionArchiveRequest{Product: fmt.Sprintf("fixture-%d", i), Version: version, Target: target, Channel: NativeStable}
+	}
+	started := make(chan struct{}, len(requests))
+	continueDownload := make(chan struct{})
+	var lock sync.Mutex
+	var active, peak int
+	calls := make(map[string]int)
+	acquire := func(ctx context.Context, product string, channel NativeChannel, exact, target string,
+		observe func(NativeProgress), checks ExtensionArchiveChecks) (NativeReleaseEvidence, error) {
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) <= 0 || time.Until(deadline) > 60*time.Second || observe != nil {
+			return NativeReleaseEvidence{}, errors.New("prefetch missed its deadline or emitted progress")
+		}
+		lock.Lock()
+		active++
+		peak = max(peak, active)
+		calls[product]++
+		lock.Unlock()
+		defer func() {
+			lock.Lock()
+			active--
+			lock.Unlock()
+		}()
+		started <- struct{}{}
+		select {
+		case <-ctx.Done():
+			return NativeReleaseEvidence{}, ctx.Err()
+		case <-continueDownload:
+		}
+		evidence := NativeReleaseEvidence{Version: exact, Channel: channel, Target: target, ReleaseID: 17}
+		return evidence, checks.Verify(evidence, []byte(product), []byte("archive"))
+	}
+	done := make(chan []PrefetchedExtensionArchive, 1)
+	go func() { done <- PrefetchExtensionArchives(ctx, acquire, requests) }()
+	for range 4 {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("fewer than four downloads entered the shared transport")
+		}
+	}
+	close(continueDownload)
+	results := <-done
+	if peak != 4 || active != 0 || len(results) != len(requests) {
+		t.Fatalf("prefetch peak=%d remaining=%d results=%d", peak, active, len(results))
+	}
+	for i, request := range requests {
+		result := results[i]
+		if result.Err != nil || result.Acquire == nil || calls[request.Product] != 1 {
+			t.Fatalf("prefetch %s: %+v, calls=%d", request.Product, result, calls[request.Product])
+		}
+		var progress []string
+		checks := ExtensionArchiveChecks{Verify: func(_ NativeReleaseEvidence, manifest, archive []byte) error {
+			if string(manifest) != request.Product || string(archive) != "archive" {
+				t.Fatalf("buffered bytes crossed product boundaries: %s %s", manifest, archive)
+			}
+			return nil
+		}}
+		_, err := result.Acquire(ctx, request.Product, request.Channel, request.Version, request.Target,
+			func(event NativeProgress) { progress = append(progress, event.Kind) }, checks)
+		if err != nil || !reflect.DeepEqual(progress, []string{"selected", "download", "downloaded", "verifying", "verified"}) {
+			t.Fatalf("ordered verification = %v (%v)", progress, err)
+		}
+		if _, err := result.Acquire(ctx, request.Product, request.Channel, request.Version, request.Target, nil, checks); err == nil {
+			t.Fatal("prefetched bytes could be consumed twice")
+		}
+	}
+}
+
+func TestPrefetchExtensionArchivesDiscardsBufferedBytesOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	buffered := make(chan struct{})
+	requests := []ExtensionArchiveRequest{
+		{Product: "ops", Version: "1.2.3", Target: "fixture", Channel: NativeStable},
+		{Product: "digest", Version: "1.2.3", Target: "fixture", Channel: NativeStable},
+	}
+	acquire := func(ctx context.Context, product string, channel NativeChannel, exact, target string,
+		_ func(NativeProgress), checks ExtensionArchiveChecks) (NativeReleaseEvidence, error) {
+		if product == "ops" {
+			evidence := NativeReleaseEvidence{Version: exact, Channel: channel, Target: target, ReleaseID: 17}
+			err := checks.Verify(evidence, []byte("manifest"), []byte("archive"))
+			close(buffered)
+			return evidence, err
+		}
+		select {
+		case <-buffered:
+			cancel()
+		case <-ctx.Done():
+		}
+		return NativeReleaseEvidence{}, ctx.Err()
+	}
+	results := PrefetchExtensionArchives(ctx, acquire, requests)
+	if len(results) != len(requests) {
+		t.Fatalf("cancellation returned %d results", len(results))
+	}
+	for _, result := range results {
+		if result.Acquire != nil || !errors.Is(result.Err, context.Canceled) {
+			t.Fatalf("cancellation retained downloadable bytes: %+v", result)
+		}
+	}
+}

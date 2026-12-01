@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -200,6 +201,11 @@ func (s *NativeSource) AcquireExtension(ctx context.Context, product string, cha
 		ArchiveSHA256: archive.SHA256, ManifestSHA256: record.Manifest.SHA256,
 		ReleaseID: record.ReleaseID, Target: target,
 	}
+	return verifyExtensionDownload(ctx, evidence, manifest, compressed, observe, checks)
+}
+
+func verifyExtensionDownload(ctx context.Context, evidence NativeReleaseEvidence, manifest, archive []byte,
+	observe func(NativeProgress), checks ExtensionArchiveChecks) (NativeReleaseEvidence, error) {
 	if checks.SkipVerification != nil {
 		skip, err := checks.SkipVerification(evidence)
 		if err != nil {
@@ -210,7 +216,7 @@ func (s *NativeSource) AcquireExtension(ctx context.Context, product string, cha
 		}
 	}
 	observe(NativeProgress{Kind: "verifying"})
-	if err := checks.Verify(evidence, manifest, compressed); err != nil {
+	if err := checks.Verify(evidence, manifest, archive); err != nil {
 		return NativeReleaseEvidence{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -218,6 +224,98 @@ func (s *NativeSource) AcquireExtension(ctx context.Context, product string, cha
 	}
 	observe(NativeProgress{Kind: "verified"})
 	return evidence, nil
+}
+
+// ExtensionArchiveRequest identifies one frozen published selection.
+type ExtensionArchiveRequest struct {
+	Product, Version, Target string
+	Channel                  NativeChannel
+}
+
+type PrefetchedExtensionArchive struct {
+	Acquire ExtensionArchiveAcquirer
+	Err     error
+}
+
+// PrefetchExtensionArchives downloads with one shared transport and at most
+// four workers. Buffered results contain only memory and strict verification
+// remains with the ordered caller.
+func PrefetchExtensionArchives(ctx context.Context, acquire ExtensionArchiveAcquirer, requests []ExtensionArchiveRequest) []PrefetchedExtensionArchive {
+	if len(requests) < 2 {
+		return nil
+	}
+	results := make([]PrefetchedExtensionArchive, len(requests))
+	var workers sync.WaitGroup
+	count := min(len(requests), 4)
+	for worker := range count {
+		workers.Go(func() {
+			for i := worker; i < len(requests); i += count {
+				results[i] = prefetchExtensionArchive(ctx, acquire, requests[i])
+			}
+		})
+	}
+	workers.Wait()
+	if err := ctx.Err(); err != nil {
+		for i := range results {
+			results[i] = PrefetchedExtensionArchive{Err: err}
+		}
+	}
+	return results
+}
+
+func prefetchExtensionArchive(ctx context.Context, acquire ExtensionArchiveAcquirer, request ExtensionArchiveRequest) PrefetchedExtensionArchive {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return PrefetchedExtensionArchive{Err: err}
+	}
+	var manifest, archive []byte
+	var accepted NativeReleaseEvidence
+	evidence, err := acquire(ctx, request.Product, request.Channel, request.Version, request.Target, nil, ExtensionArchiveChecks{
+		Verify: func(evidence NativeReleaseEvidence, descriptor, payload []byte) error {
+			if accepted.ReleaseID != 0 || evidence.ReleaseID == 0 ||
+				len(descriptor) == 0 || len(descriptor) > nativeManifestLimit ||
+				len(payload) == 0 || len(payload) > nativeArchiveLimit {
+				return errors.New("Invalid prefetched extension release bytes.")
+			}
+			accepted, manifest, archive = evidence, descriptor, payload
+			return nil
+		},
+	})
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return PrefetchedExtensionArchive{Err: err}
+	}
+	if evidence != accepted || evidence.ReleaseID == 0 || evidence.Version != request.Version ||
+		evidence.Channel != request.Channel || evidence.Target != request.Target {
+		return PrefetchedExtensionArchive{Err: errors.New("Prefetched release does not match the approved upgrade target.")}
+	}
+	var take sync.Mutex
+	return PrefetchedExtensionArchive{Acquire: func(ctx context.Context, product string, channel NativeChannel, exact, target string,
+		observe func(NativeProgress), checks ExtensionArchiveChecks) (NativeReleaseEvidence, error) {
+		take.Lock()
+		descriptor, payload := manifest, archive
+		manifest, archive = nil, nil // Consume once, including on refusal.
+		take.Unlock()
+		if err := ctx.Err(); err != nil {
+			return NativeReleaseEvidence{}, err
+		}
+		if descriptor == nil || product != request.Product || channel != request.Channel ||
+			exact != request.Version || target != request.Target || checks.Verify == nil {
+			return NativeReleaseEvidence{}, errors.New("Prefetched release does not match the approved upgrade target.")
+		}
+		if observe != nil {
+			size := uint64(len(payload))
+			observe(NativeProgress{Kind: "selected", Version: evidence.Version, ArchiveBytes: size})
+			observe(NativeProgress{Kind: "download", ReceivedBytes: size, TotalBytes: &size})
+			observe(NativeProgress{Kind: "downloaded"})
+		} else {
+			observe = func(NativeProgress) {}
+		}
+		return verifyExtensionDownload(ctx, evidence, descriptor, payload, observe, checks)
+	}}
 }
 
 // VerifyNativeTransfer revalidates staged local release bytes before an

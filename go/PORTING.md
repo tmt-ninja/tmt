@@ -2225,8 +2225,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   uses private managed releases and injected acquisition to pin worker and
   acquisition order, explicit consent, target drift and uncertain apply with
   no replay. The trial fixture refuses even when both execution and acquisition
-  are injected. New offers, prefetch, and the completion protocol remain
-  separate. The installed worker shares explicit upgrade's owned-skill
+  are injected. Installed prefetch follows `upgrade_all.rs::prefetch_pending`
+  and `native_install/online.rs::prefetch_releases`. Two eligible frozen
+  products are required. Up to four downloads share a transport, with a
+  60-second deadline per product. Acquisition buffers bounded bytes only
+  in memory. Ordered apply rechecks the exact predecessor, verifies and
+  consumes each payload once, and never retries a refused download.
+  Private fixtures pin plan order, receipt drift, the one-eligible fallback,
+  and cancellation with no buffered result or filesystem change.
+  New offers and the completion protocol remain separate. The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock
   through bounded bundle reads and the existing no-force publication and

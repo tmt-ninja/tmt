@@ -45,15 +45,41 @@ func UpgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 
 type frozenExtensionUpgrade struct {
 	previous, selected string
+	predecessor        *ExtensionUpgradePredecessor
+}
+
+// ExtensionUpgradePredecessor is the exact installed release observed
+// before prefetching one frozen update.
+type ExtensionUpgradePredecessor struct {
+	selection *localExtensionSelection
+}
+
+// InspectExtensionUpgradePrefetch admits a bounded read of an exact installed
+// predecessor, without opening a writer lock or acquiring a release.
+func InspectExtensionUpgradePrefetch(prefix, product, previous, selected string) (release.ExtensionArchiveRequest, *ExtensionUpgradePredecessor) {
+	if flavor.Trial || !officialExtension(product) || prefix == "" {
+		return release.ExtensionArchiveRequest{}, nil
+	}
+	current, err := observeExtensionSlot(prefix, product, "tmt-"+product, extensionSlotOptions{missingLockOK: true})
+	if err != nil || current.receipt.versionText != previous || current.receipt.pinned != nil {
+		return release.ExtensionArchiveRequest{}, nil
+	}
+	channel := release.NativeChannel(current.receipt.channel)
+	if _, err := parseExtensionReleaseVersion(selected); err != nil || channel != release.NativeStable && channel != release.NativeAlpha {
+		return release.ExtensionArchiveRequest{}, nil
+	}
+	return release.ExtensionArchiveRequest{Product: product, Version: selected, Target: current.receipt.target, Channel: channel},
+		&ExtensionUpgradePredecessor{selection: current}
 }
 
 // UpgradeSelectedPublishedExtension applies a frozen update without changing
 // the pin policy. Its exact predecessor is checked before acquisition and the
 // same selection is carried through the publication CAS.
 func UpgradeSelectedPublishedExtension(ctx context.Context, product, prefix, previous, selected, running string,
-	acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks, observe func(release.NativeProgress)) (PublishedExtensionUpgrade, error) {
+	acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks, observe func(release.NativeProgress),
+	predecessor *ExtensionUpgradePredecessor) (PublishedExtensionUpgrade, error) {
 	return upgradePublishedExtension(ctx, product, prefix, "", "", false, running, acquire, remote, observe,
-		&frozenExtensionUpgrade{previous: previous, selected: selected})
+		&frozenExtensionUpgrade{previous: previous, selected: selected, predecessor: predecessor})
 }
 
 func upgradePublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
@@ -87,7 +113,8 @@ func upgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 		return result, &LocalExtensionSlotConflict{err.Error()}
 	}
 	receipt := expected.receipt
-	if frozen != nil && (receipt.versionText != frozen.previous || receipt.pinned != nil) {
+	if frozen != nil && (receipt.versionText != frozen.previous || receipt.pinned != nil ||
+		frozen.predecessor != nil && !frozen.predecessor.selection.matches(expected)) {
 		return result, ErrExtensionUpgradePlanChanged
 	}
 	selection, err := selectPublishedExtensionVersion(receipt, channel, exact, unpin)

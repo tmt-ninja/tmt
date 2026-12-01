@@ -326,17 +326,61 @@ type extensionUpgradeApplyRow struct {
 	Error   *extensionUpgradePlanError `json:"error,omitempty"`
 }
 
+type prefetchedExtensionUpgrade struct {
+	archive     release.PrefetchedExtensionArchive
+	predecessor *install.ExtensionUpgradePredecessor
+}
+
+func (app application) prefetchExtensionUpgrades(ctx context.Context, prefix string, pending []extensionUpgradePlanPending) map[string]prefetchedExtensionUpgrade {
+	if len(pending) < 2 || ctx.Err() != nil {
+		return nil
+	}
+	var requests []release.ExtensionArchiveRequest
+	var predecessors []*install.ExtensionUpgradePredecessor
+	for _, row := range pending {
+		request, predecessor := install.InspectExtensionUpgradePrefetch(prefix, row.Product, row.Version, row.Selected)
+		if predecessor != nil {
+			requests = append(requests, request)
+			predecessors = append(predecessors, predecessor)
+		}
+	}
+	if len(requests) < 2 || ctx.Err() != nil {
+		return nil
+	}
+	acquire := app.extensionAcquire
+	if acquire == nil {
+		acquire = defaultPublishedExtensionSource().AcquireExtension
+	}
+	archives := release.PrefetchExtensionArchives(ctx, acquire, requests)
+	results := make(map[string]prefetchedExtensionUpgrade, len(archives))
+	for i, archive := range archives {
+		results[requests[i].Product] = prefetchedExtensionUpgrade{archive: archive, predecessor: predecessors[i]}
+	}
+	return results
+}
+
 func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix string, pending []extensionUpgradePlanPending, progress io.Writer) (extensionUpgradeApplyReport, int) {
 	report := extensionUpgradeApplyReport{Products: make([]extensionUpgradeApplyRow, 0, len(pending))}
 	status := 0
+	prefetched := app.prefetchExtensionUpgrades(ctx, prefix, pending)
 	for _, row := range pending {
 		sender := extensionProgressSender{output: progress, product: row.Product}
 		var observe func(release.NativeProgress)
 		if progress != nil {
 			observe = sender.observe
 		}
-		result, err := install.UpgradeSelectedPublishedExtension(ctx, row.Product, prefix, row.Version, row.Selected,
-			Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks(), observe)
+		acquire := app.publishedExtensionAcquirer()
+		cached, buffered := prefetched[row.Product]
+		delete(prefetched, row.Product)
+		if buffered {
+			acquire = cached.archive.Acquire
+		}
+		var result install.PublishedExtensionUpgrade
+		err := cached.archive.Err
+		if err == nil {
+			result, err = install.UpgradeSelectedPublishedExtension(ctx, row.Product, prefix, row.Version, row.Selected,
+				Version, acquire, app.remoteUpgradeHooks(), observe, cached.predecessor)
+		}
 		applied := extensionUpgradeApplyRow{Product: row.Product, Status: "unchanged"}
 		var warning bool
 		if err != nil {
