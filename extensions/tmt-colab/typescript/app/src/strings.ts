@@ -110,9 +110,11 @@ export const text = {
     unavailable: 'The diagram could not be drawn. Reload the page to try again.',
     unreadable: (line?: number) =>
       line === undefined ? 'The source cannot be read.' : `Line ${line} cannot be read.`,
-    writerNotice: (block: string, reason: string, line?: number) =>
-      `Diagram block ${block} could not be drawn${line === undefined ? '' : ` at line ${line}`}.\n${reason}`,
     fix: 'The diagram is not drawn; fix the source and it draws.',
+    tell: (name?: string) => (name ? `Tell ${name}` : 'Tell an agent'),
+    chooseRecipient: 'Choose an agent to send this diagram report.',
+    report: (line: number | undefined, reason: string) =>
+      `This diagram could not be drawn${line === undefined ? '' : ` at line ${line}`}.${reason ? `\n\n${reason}` : ''}`,
   },
   blockText: {
     paragraph: 'Type / for blocks',

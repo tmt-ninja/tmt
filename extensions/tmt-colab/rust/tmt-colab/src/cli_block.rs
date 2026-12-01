@@ -723,51 +723,6 @@ fn get(root: &Path, args: &ArgMatches) -> Result<()> {
     Ok(())
 }
 
-/// Explicit CLI inserts are complete diagram sources. Live browser typing remains editable.
-fn check_diagram_inserts(ops: &Value) -> Result<()> {
-    let problems = ops
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .filter_map(|(i, op)| {
-            if op["op"] != "insert" || op["type"] != "diagram" {
-                return None;
-            }
-            let source = match op.get("text") {
-                Some(text) => text.as_str()?,
-                None => "",
-            };
-            let finding = tmt_colab::blocks::diagram::check(source)?;
-            let message = tmt_colab::blocks::diagram::message(finding.code, finding.limit)?;
-            Some((i + 1, op["id"].as_str(), finding, message))
-        })
-        .collect::<Vec<_>>();
-    if problems.is_empty() {
-        return Ok(());
-    }
-    let message = problems
-        .iter()
-        .map(|(op, _, finding, message)| {
-            format!("Operation {op}, diagram line {}: {message}", finding.line)
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let findings: Vec<Value> = problems
-        .into_iter()
-        .map(|(op, id, finding, message)| {
-            json!({ "operation": op, "id": id, "line": finding.line, "code": finding.code,
-                "message": message, "limit": finding.limit })
-        })
-        .collect();
-    Err(Box::new(crate::cli_management::ManagementFault {
-        code: "COLAB_INPUT_INVALID",
-        message,
-        correlation: json!({ "findings": findings }),
-        source: None,
-    }))
-}
-
 /// One batch of ops through the shared entry point, as the owner device. The batch carries no
 /// revision and its ops address blocks by ID, so a page that moved between the snapshot and the
 /// commit (the commit then refuses `COLAB_STALE_BASE`, writing nothing) is no reason to fail: the
@@ -781,7 +736,6 @@ pub(crate) fn write_blocks(
     attachments: Option<&tmt_colab_model::attachment::DocumentChange>,
 ) -> Result<(page::Receipt, Value)> {
     page::blocks::validate(ops, attachments)?;
-    check_diagram_inserts(ops)?;
     retry_stale(|| write_blocks_once(root, page_arg, ops, attachments))
 }
 
@@ -815,13 +769,9 @@ fn write_blocks_once(
     store.require_current_schema()?;
     let page_id = resolve_page(&store, &key, page_arg)?;
     let mut decoder = Decoder::new(std::env::current_exe()?)?;
-    let caller = crate::core::caller_snapshot();
-    let diagram_writer = caller
-        .as_ref()
-        .and_then(|caller| caller.agent_id.as_deref());
-    let display_agent = caller.as_ref().map(|caller| {
+    let display_agent = crate::core::caller_snapshot().map(|caller| {
         let mut value = json!({"name": caller.name});
-        if let Some(id) = &caller.agent_id {
+        if let Some(id) = caller.agent_id {
             value["id"] = json!(id);
         }
         value
@@ -834,15 +784,8 @@ fn write_blocks_once(
     let body = page::blocks::body(ops, attachments);
     let mut action = page::blocks::action(&body, display_agent.clone(), None);
     action.expected_revision = recovery_revision.as_deref();
-    let prepared = page::prepare_blocks_publication(
-        &store,
-        &key,
-        &page_id,
-        action,
-        &mut decoder,
-        &now,
-        diagram_writer,
-    );
+    let prepared =
+        page::prepare_blocks_publication(&store, &key, &page_id, action, &mut decoder, &now);
     let closed = store.close();
     let (prepared, receipt) = match prepared {
         Err(original)
@@ -858,7 +801,6 @@ fn write_blocks_once(
                 edit: page::compact::RecoveryEdit::Blocks {
                     ops: ops.clone(),
                     agent: display_agent,
-                    diagram_writer: diagram_writer.map(str::to_owned),
                 },
             };
             let saved = crate::recover_content_owned(
@@ -1075,30 +1017,6 @@ mod tests {
         Result,
         page::{Fault, OutcomeUnknown},
     };
-
-    #[test]
-    fn a_refused_diagram_batch_reports_every_insert_before_opening_the_store() {
-        let batch = serde_json::json!([
-            {"op": "insert", "type": "diagram", "text": "graph LR\nA --> B"},
-            {"op": "insert", "type": "diagram", "text": "pie"},
-            {"op": "insert", "type": "diagram", "text": "%% only a comment"}
-        ]);
-        let root = std::env::temp_dir().join(tmt_colab::page::fresh_id().unwrap());
-        let Err(error) = super::write_blocks(&root, "unused", &batch, None) else {
-            panic!("refused diagrams must stop the batch");
-        };
-        let refusal = error
-            .downcast_ref::<crate::cli_management::ManagementFault>()
-            .unwrap();
-        assert_eq!(refusal.code, "COLAB_INPUT_INVALID");
-        let findings = refusal.correlation["findings"].as_array().unwrap();
-        assert_eq!(findings.len(), 2);
-        assert_eq!(findings[0]["operation"], 2);
-        assert_eq!(findings[0]["code"], "diagram-kind");
-        assert_eq!(findings[1]["operation"], 3);
-        assert_eq!(findings[1]["code"], "diagram-empty");
-        assert!(!root.exists());
-    }
 
     /// An attempt that refuses as `fault` for its first `refusals` calls and then succeeds.
     fn attempts(fault: impl Fn() -> Fault, refusals: usize) -> (usize, Result<usize>) {

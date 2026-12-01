@@ -803,8 +803,6 @@ pub enum RecoveryEdit {
     Blocks {
         ops: serde_json::Value,
         agent: Option<serde_json::Value>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        diagram_writer: Option<String>,
     },
 }
 
@@ -829,17 +827,9 @@ impl RecoveryIntent {
                     return Err(Fault::Invalid.into());
                 }
             }
-            RecoveryEdit::Blocks {
-                ops,
-                agent,
-                diagram_writer,
-            } => {
+            RecoveryEdit::Blocks { ops, agent } => {
                 super::blocks::validate(ops, None)?;
-                if agent.as_ref().is_some_and(|v| v.to_string().len() > 1024)
-                    || diagram_writer
-                        .as_deref()
-                        .is_some_and(|id| values::core_id(id).is_err())
-                {
+                if agent.as_ref().is_some_and(|v| v.to_string().len() > 1024) {
                     return Err(Fault::Invalid.into());
                 }
             }
@@ -918,9 +908,10 @@ fn prepare_recovery_edit(
                     page,
                     &action,
                     (&r.candidate, &r.input),
+                    true,
                     decoder,
                 ),
-                None => snap.prepare_structured_batch(key, page, &action, decoder),
+                None => snap.prepare_structured_batch(key, page, &action, true, decoder),
             }
         }
     }
@@ -1094,14 +1085,6 @@ pub fn recover_edit(
         }
         if let Some(blocks) = prepared.projection.get("blocks") {
             tx.allocate_todo_numbers(page, &super::todo_ids(Some(blocks)))?;
-        }
-        if let RecoveryEdit::Blocks { diagram_writer, .. } = &request.edit {
-            tx.put_diagram_writers(
-                page,
-                &snap.epoch.to_string(),
-                diagram_writer.as_deref(),
-                &prepared.diagram_changes,
-            )?;
         }
         let mut receipt = super::Receipt::unchanged(
             key,

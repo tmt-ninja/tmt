@@ -1353,8 +1353,7 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
     await expect(drawing(state)).toContainText('自動切到 Chat 看回覆');
     await expect(drawing(gantt)).toContainText('Design');
     await expect(drawing(classes)).toContainText('Duck');
-    // Labels are SVG text, so a math label shows as typed and never needs the KaTeX the build leaves
-    // out; another diagram type is refused before Mermaid is asked.
+    // The math label stays literal SVG text in the served bundle without KaTeX.
     await expect(drawing(math)).toContainText('$$x^2$$');
 
     for (const theme of ['light', 'dark'] as const) {
@@ -1422,87 +1421,86 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
   });
 });
 
-test('an owner draw failure reaches the CLI diagram writer once for the same source', async () => {
+test('a diagram report shows the recipient and waits for a trusted Send (#7025)', async () => {
   await withWorld(async (world) => {
-    await startDoor(world, await freePort());
-    const writer = await world.startAgent('diagram-writer');
-    const creator = await world.startAgent('diagram-page-creator');
-    const cli = (args: string[], input?: string, pane = writer.pane) =>
-      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input, pane));
-    const { pageId } = cli(
-      ['page', 'create', '--title', 'Diagram diagnostics', '--no-open'],
-      '',
-      creator.pane,
-    );
-    const rows = () => cli(['block', 'ls', pageId]).blocks;
-    const insert = (source: string) =>
-      cli(['block', 'insert', pageId, '--type', 'diagram', '--text', source]);
-    const batch = (operations: object[]) =>
-      cli(['block', 'batch', pageId, '--file', '-'], JSON.stringify(operations));
+    const door = await startDoor(world, await freePort());
+    const creator = await world.startAgent('diagram-creator');
+    const other = await world.startAgent('diagram-other');
+    const browser = await pairBrowser(world, 'diagram-report-owner', { talk: true });
+    const cli = (args: string[], pane?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], '', pane));
 
-    expect(() => insert('%% a comment\npie')).toThrow(/diagram line 2/);
-    expect(() =>
-      batch([
-        { op: 'insert', id: crypto.randomUUID(), type: 'paragraph', text: 'Must not be saved' },
-        { op: 'insert', id: crypto.randomUUID(), type: 'diagram', text: '%% a comment\npie' },
-      ]),
-    ).toThrow(/Operation 2, diagram line 2/);
-    expect(rows()).toEqual([]);
-
-    const broken = 'flowchart LR\n  A[';
-    const {
-      blockIds: [blockId],
-    } = insert(broken);
-    expect(rows()).toHaveLength(1);
-    expect(rows()[0]).not.toHaveProperty('diagramStatus');
-    expect(writer.received()).toHaveLength(0);
-
-    const browser = await pairBrowser(world, 'diagram-notice-owner', { talk: true });
-    const page = await browser.context.newPage();
-    const { link } = cli(['open', pageId]);
-    const block = page.locator(`[data-block-id="${blockId}"]`);
-    const draw = (status: string) =>
-      page.waitForResponse((response) => {
-        if (!new URL(response.url()).pathname.endsWith('/api/diagram-draws') || !response.ok())
-          return false;
-        const body = response.request().postDataJSON();
-        return (
-          body?.observations?.some(
-            (item: { blockId: string; draw: { status: string } }) =>
-              item.blockId === blockId && item.draw.status === status,
-          ) === true
-        );
+    for (const authored of [true, false]) {
+      const created = cli(
+        [
+          'page',
+          'create',
+          '--title',
+          authored ? 'Creator report' : 'Unassigned report',
+          '--no-open',
+        ],
+        authored ? creator.pane : undefined,
+      );
+      const {
+        blockIds: [id],
+      } = cli([
+        'block',
+        'insert',
+        created.pageId,
+        '--type',
+        'diagram',
+        '--text',
+        'flowchart LR\n  A[',
+      ]);
+      const page = await browser.context.newPage();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.goto(new URL(created.path, `${door.address}/`).href);
+      const block = page.locator(`[data-block-id="${id}"]`);
+      const tell = block.getByRole('button', {
+        name: authored ? 'Tell diagram-creator' : 'Tell an agent',
+        exact: true,
       });
-    const first = draw('failed');
-    await page.goto(link);
-    await expect(block.getByRole('alert')).toBeVisible({ timeout: 30_000 });
-    const firstDraw = await (await first).json();
-    // Mermaid reports the unterminated node at EOF, on the following line.
-    expect(firstDraw.notices).toEqual([
-      expect.objectContaining({ blockId, agent: writer.id, line: 3, reason: expect.any(String) }),
-    ]);
-    await until(
-      () => writer.received().length === 1,
-      'one diagram failure delivered to the writer',
-    );
-    expect(writer.received()[0]).toMatchObject({
-      identityId: writer.id,
-      message: expect.stringContaining(`Diagram block ${blockId} could not be drawn at line 3.`),
-    });
-    expect(writer.received()[0]!.message).toContain(firstDraw.notices[0].reason);
+      await expect(tell).toBeVisible({ timeout: 30_000 });
+      await expect(block.getByRole('alert')).toContainText('Line 3 cannot be read.');
+      if (authored) await block.screenshot({ path: capturePath('diagram-report-1440-light.png') });
+      const window = page.getByRole('dialog', { name: 'Annotate selection' });
+      await tell.dispatchEvent('click');
+      await expect(window).toHaveCount(0);
+      expect(creator.received()).toHaveLength(authored ? 0 : 1);
+      expect(other.received()).toHaveLength(0);
 
-    await page.emulateMedia({ colorScheme: 'dark' });
-    const repeated = draw('failed');
-    await page.reload();
-    await expect(block.getByRole('alert')).toBeVisible();
-    expect(await (await repeated).json()).toMatchObject({ accepted: 1, notices: [] });
-
-    const corrected = draw('drawn');
-    batch([{ op: 'text', id: blockId, base: broken, set: 'flowchart LR\n  A[Ready] --> B[Done]' }]);
-    await expect(block.locator('.structured-diagram-drawing svg')).toContainText('Done');
-    expect(await (await corrected).json()).toMatchObject({ accepted: 1, notices: [] });
-    expect(writer.received()).toHaveLength(1);
-    expect(creator.received()).toHaveLength(0);
+      await tell.click();
+      await expect(window).toBeVisible();
+      const input = window.getByRole('combobox', { name: 'Message' });
+      await expect(input).toContainText('This diagram could not be drawn');
+      const send = window.getByRole('button', { name: 'Send', exact: true });
+      if (authored) {
+        await expect(input).toContainText('@diagram-creator');
+        await expect(send).toBeEnabled();
+      } else {
+        await expect(send).toBeDisabled();
+        await expect(input).not.toContainText('@diagram-creator');
+        await page
+          .getByRole('option', { name: /diagram-other/ })
+          .first()
+          .click();
+        await expect(input).toContainText('@diagram-other');
+        await expect(send).toBeEnabled();
+      }
+      expect(creator.received()).toHaveLength(authored ? 0 : 1);
+      expect(other.received()).toHaveLength(0);
+      await send.click();
+      const recipient = authored ? creator : other;
+      await until(() => recipient.received().length === 1, 'the report reached the chosen agent');
+      expect(recipient.received()[0]).toMatchObject({
+        identityId: recipient.id,
+        message: expect.stringContaining('This diagram could not be drawn'),
+      });
+      await page.close();
+    }
+    expect(creator.received()).toHaveLength(1);
+    expect(other.received()).toHaveLength(1);
   });
 });
 

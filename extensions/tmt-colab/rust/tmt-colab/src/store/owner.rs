@@ -1,7 +1,6 @@
 //! Owner authority persistence, not session or transition-policy admission.
 //! All mutations use one writer transaction; exact results survive lost replies.
 mod bootstrap;
-mod diagram_draws;
 pub(crate) mod epoch;
 pub(crate) use bootstrap::{PriorContentCut, display_title};
 pub(crate) use epoch::ReadCache;

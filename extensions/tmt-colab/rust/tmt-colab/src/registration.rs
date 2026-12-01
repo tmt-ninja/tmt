@@ -72,7 +72,6 @@ struct Context {
     grant_revision: u64,
 }
 pub(crate) const WORK_NUMBERS_PATH: &str = "/api/work-numbers";
-pub(crate) const DIAGRAM_DRAWS_PATH: &str = "/api/diagram-draws";
 /// What the describing Remote admits (`tmt-describe-features`); an older Remote names none and
 /// gets the primary-only answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1049,46 +1048,6 @@ impl Registration {
         Ok(token)
     }
     /// Owner-local labels for only the named blocks; never allocates on a read.
-    pub(crate) fn diagram_report_device(
-        &mut self,
-        context: Option<&str>,
-    ) -> std::result::Result<String, Code> {
-        let device = Context::parse(context)?;
-        if device.kind != "browser" {
-            return Err(Code::Denied);
-        }
-        self.active_device(context, now_ms()?)?;
-        Ok(device.device_id)
-    }
-
-    pub(crate) fn record_diagram_request(
-        &mut self,
-        context: Option<&str>,
-        stop: &std::sync::atomic::AtomicBool,
-        page: &crate::page::BlocksPage,
-        request: &crate::page::diagram_draws::Request,
-    ) -> std::result::Result<serde_json::Value, Code> {
-        use crate::page::diagram_draws::{self, Request};
-        let device = self.diagram_report_device(context)?;
-        if stop.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(Code::Denied);
-        }
-        let result = match request {
-            Request::Draw(report) => {
-                diagram_draws::record(&mut self.store, &self.keyring, page, report)
-                    .map(|result| serde_json::json!(result))
-            }
-            Request::Claim(claim) => {
-                diagram_draws::claim(&mut self.store, &self.keyring, page, &device, claim)
-                    .map(|claimed| serde_json::json!({"claimed": claimed}))
-            }
-        };
-        result.map_err(|error| match error.downcast_ref::<crate::page::Fault>() {
-            Some(crate::page::Fault::StaleBase) => Code::Conflict,
-            _ => Code::Unavailable,
-        })
-    }
-
     pub fn work_numbers(
         &self,
         context: Option<&str>,
@@ -1519,16 +1478,14 @@ impl Registration {
         chain: &[u8],
         now: u64,
         combine_until: std::time::Instant,
-        diagram_writer: Option<&crate::page::diagram_draws::WriterStamp>,
     ) -> crate::Result<crate::sync::Commit> {
-        let committed = crate::page::commit_publication_with_writer(
+        let committed = crate::page::commit_publication(
             &mut self.store,
             &self.keyring,
             job,
             packet,
             chain,
             now,
-            diagram_writer,
         )?;
         let mut combined = None;
         if committed.accepted == crate::store::Accepted::New
@@ -2266,7 +2223,7 @@ impl crate::sync::Admission for OwnerAdmission {
         self.0
             .lock()
             .map_err(|_| crate::page::Fault::Unavailable)?
-            .publish(job, packet, chain, now, combine_until, None)
+            .publish(job, packet, chain, now, combine_until)
     }
     fn save_status(
         &self,
@@ -2733,162 +2690,6 @@ mod describe_tests {
             DescribeFeatures::parse(Some("homepage")),
             DescribeFeatures::default()
         );
-    }
-
-    #[test]
-    fn diagram_draw_status_is_local_and_fenced_to_the_current_source() {
-        use crate::page::{self, BlocksPage, diagram_draws};
-        use serde_json::json;
-
-        let root = std::env::temp_dir().join(page::fresh_id().unwrap());
-        struct Cleanup(std::path::PathBuf);
-        impl Drop for Cleanup {
-            fn drop(&mut self) {
-                std::fs::remove_dir_all(&self.0).unwrap();
-            }
-        }
-        let _cleanup = Cleanup(root.clone());
-        let layout = crate::keyring::Layout::open(&root).unwrap();
-        let key = Keyring::open(&layout).unwrap();
-        let store = Store::open(&layout).unwrap();
-        let page_id = "10000000-0000-4000-8000-000000000001";
-        let block_id = "10000000-0000-4000-8000-000000000002";
-        store.create_page(page_id).unwrap();
-        let mut service = Registration::new(store, key, "/unused-decoder".into()).unwrap();
-        service.genesis().unwrap();
-        let key = &service.keyring;
-        let store = &mut service.store;
-        store
-            .device_transaction(&key.space_id, &key.owner_public(), |tx| {
-                tx.put_epoch_secret(page_id, 1, &[1; 32])?;
-                Ok(Vec::new())
-            })
-            .unwrap();
-        let revision = page::revision(store, key, page_id).unwrap();
-        let source = "flowchart LR\n  A[";
-        let mut view = BlocksPage {
-            page_id: page_id.into(),
-            title: "Local diagram".into(),
-            revision: revision.clone(),
-            epoch: "1".into(),
-            blocks: json!({block_id: {"type":"diagram","text":{"s":source}}}),
-        };
-        let hash: String = crypto::digest(source.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        let payload = json!({"pageId": page_id, "observations":[
-            {"blockId":block_id,"sourceSha256":hash,
-             "draw":{"status":"failed","reason":"Unexpected end","line":2}}
-        ]});
-        let report = diagram_draws::Report::parse(&serde_json::to_vec(&payload).unwrap()).unwrap();
-        let read_draws = |store: &Store, epoch: &str| {
-            store
-                .owner_read(&key.space_id, &key.owner_public(), |tx| {
-                    tx.diagram_draws(page_id, epoch)
-                })
-                .unwrap()
-        };
-        assert!(read_draws(store, &view.epoch).is_empty());
-        view.revision = "an obsolete revision".into();
-        let refusal = diagram_draws::record(store, key, &view, &report).unwrap_err();
-        assert_eq!(
-            refusal.downcast_ref::<page::Fault>(),
-            Some(&page::Fault::StaleBase)
-        );
-        view.revision = revision;
-        assert_eq!(
-            diagram_draws::record(store, key, &view, &report)
-                .unwrap()
-                .accepted,
-            1
-        );
-        assert_eq!(
-            diagram_draws::record(store, key, &view, &report)
-                .unwrap()
-                .accepted,
-            1
-        );
-        let saved = read_draws(store, &view.epoch);
-        assert_eq!(
-            saved[block_id].0.as_slice(),
-            crypto::digest(source.as_bytes())
-        );
-        assert_eq!(
-            json!(saved[block_id].1),
-            json!({"status":"failed","reason":"Unexpected end","line":2})
-        );
-        let writer = "10000000-0000-4000-8000-000000000003";
-        let device = "10000000-0000-4000-8000-000000000004";
-        let other_device = "10000000-0000-4000-8000-000000000005";
-        let nonce = "10000000-0000-4000-8000-000000000006";
-        assert!(
-            json!(diagram_draws::record(store, key, &view, &report).unwrap())["notices"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
-        store
-            .project_transaction(&key.space_id, &key.owner_public(), |tx| {
-                tx.put_diagram_writers(
-                    page_id,
-                    &view.epoch,
-                    Some(writer),
-                    &std::collections::BTreeMap::from([(block_id.to_owned(), hash.clone())]),
-                )
-            })
-            .unwrap();
-        let first = json!(diagram_draws::record(store, key, &view, &report).unwrap());
-        let replay = json!(diagram_draws::record(store, key, &view, &report).unwrap());
-        assert_eq!(
-            first, replay,
-            "all duplicate reports offer the same operation until claimed"
-        );
-        assert_eq!(first["notices"].as_array().unwrap().len(), 1);
-        assert_eq!(first["notices"][0]["agent"], writer);
-        assert!(values::generated_id(first["notices"][0]["operationId"].as_str().unwrap()).is_ok());
-        let request = |agent: &str, nonce: &str| {
-            let body = serde_json::to_vec(&json!({
-                "pageId": page_id, "blockId": block_id, "sourceSha256": hash, "agent": agent, "nonce": nonce,
-            })).unwrap();
-            let diagram_draws::Request::Claim(claim) =
-                diagram_draws::Request::parse(&body).unwrap()
-            else {
-                panic!("expected claim")
-            };
-            claim
-        };
-        assert!(
-            !diagram_draws::claim(store, key, &view, device, &request(other_device, nonce))
-                .unwrap()
-        );
-        let original = request(writer, nonce);
-        assert!(diagram_draws::claim(store, key, &view, device, &original).unwrap());
-        assert!(
-            diagram_draws::claim(store, key, &view, device, &original).unwrap(),
-            "same nonce can recover its claim"
-        );
-        assert!(!diagram_draws::claim(store, key, &view, other_device, &original).unwrap());
-        assert!(
-            !diagram_draws::claim(store, key, &view, device, &request(writer, other_device))
-                .unwrap()
-        );
-        assert!(
-            json!(diagram_draws::record(store, key, &view, &report).unwrap())["notices"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
-        view.blocks[block_id]["text"]["s"] = json!("flowchart LR\n  A[Fixed]");
-        assert!(!diagram_draws::claim(store, key, &view, device, &original).unwrap());
-        assert_eq!(
-            diagram_draws::record(store, key, &view, &report)
-                .unwrap()
-                .accepted,
-            0
-        );
-        assert!(read_draws(store, &view.epoch).is_empty());
-        service.close().unwrap();
     }
 
     #[test]

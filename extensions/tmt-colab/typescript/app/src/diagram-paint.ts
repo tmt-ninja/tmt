@@ -14,16 +14,11 @@ export function adoptDiagramRules(drawing: SVGElement, css: string): () => void 
   // Restrict each selector's subject to this SVG without requiring CSS @scope.
   const inside = `:where(${id}, ${id} *)`;
   for (const rule of parsed.cssRules) {
-    if (!(rule instanceof CSSStyleRule)) continue;
-    try {
+    if (rule instanceof CSSStyleRule)
       sheet.insertRule(
         `:is(${rule.selectorText})${inside} { ${rule.style.cssText} }`,
         sheet.cssRules.length,
       );
-    } catch (error) {
-      // Selectors such as pseudo-elements cannot be used inside :is().
-      if (!(error instanceof DOMException && error.name === 'SyntaxError')) throw error;
-    }
   }
   doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
   return () => {

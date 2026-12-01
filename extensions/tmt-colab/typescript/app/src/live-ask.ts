@@ -54,11 +54,6 @@ function agentDestinations(snapshot: AskDestinations): AgentDestination[] {
     })),
   );
 }
-type DiagramNotice = {
-  operationId: string;
-  claim(): Promise<boolean>;
-};
-
 export interface LiveAskOptions {
   space: string;
   page: string;
@@ -95,7 +90,7 @@ export interface LiveAskOptions {
 
 /** Page composition only. The controller owns operation policy and the Writer
  * owns encrypted publication. Constructing or reconnecting this facade sends
- * nothing. A send starts with a trusted user action or a claimed owner draw failure. */
+ * nothing; all effects start from a trusted parent's explicit action. */
 export class LiveAsk implements AskBinding {
   #controller: AskController;
   #store: AskRecordStore;
@@ -185,12 +180,10 @@ export class LiveAsk implements AskBinding {
   }
   async #prepare(
     input: Parameters<AskBinding['prepare']>[0],
-    notification?: { status: StatusNotificationContext } | { diagram: DiagramNotice },
+    notification?: StatusNotificationContext,
   ): Promise<PreviewAttempt> {
     const captured = structuredClone(input);
-    const statusContext =
-      notification && 'status' in notification ? structuredClone(notification.status) : undefined;
-    const diagram = notification && 'diagram' in notification ? notification.diagram : undefined;
+    const statusContext = notification ? structuredClone(notification) : undefined;
     requireValue(!this.#closed);
     const controller = this.#controller;
     const c = await this.#admit();
@@ -231,7 +224,7 @@ export class LiveAsk implements AskBinding {
         );
         requireValue(!this.#closed && c.active);
       }
-      const thread = origin?.thread ?? diagram?.operationId ?? crypto.randomUUID();
+      const thread = origin?.thread ?? crypto.randomUUID();
       // Only a person's comment in a thread becomes a to-do: never the page Chat, an answer batch or
       // a status notification. Its text is the comment as written, as the page reads it back.
       const todo =
@@ -259,8 +252,10 @@ export class LiveAsk implements AskBinding {
         shortId: this.options.shortId,
         ...(todo?.text ? { todo } : {}),
       };
-      const operationId = notificationOrigin?.operationId ?? diagram?.operationId;
-      return controller.prepare(captured.destination, operationId ? { operationId } : {});
+      return controller.prepare(
+        captured.destination,
+        notificationOrigin ? { operationId: notificationOrigin.operationId } : {},
+      );
     });
     let state: Awaited<ReturnType<PreviewAttempt['send']>> = { state: 'preview' };
     let pending: ReturnType<PreviewAttempt['send']> | undefined;
@@ -278,7 +273,6 @@ export class LiveAsk implements AskBinding {
             try {
               await this.#admit();
               if (statusContext) await this.options.statusContext?.(statusContext);
-              if (diagram) requireValue(await diagram.claim());
               if (captured.retryOf !== undefined) {
                 requireValue(captured.context?.message.writer === this.options.deviceId);
                 if (captured.batch) await this.options.answerContext?.(captured.batch);
@@ -336,7 +330,7 @@ export class LiveAsk implements AskBinding {
     try {
       attempt = await this.#prepare(
         { title, url, quote: '', comment: '', destination: matches[0] },
-        { status: captured },
+        captured,
       );
     } catch {
       return { adopted: false, reason: 'PREPARATION_FAILED' };
@@ -349,29 +343,6 @@ export class LiveAsk implements AskBinding {
     );
     return adopted ? { adopted: true } : { adopted: false, reason: 'PREPARATION_FAILED' };
   }
-  /** A native owner claim authorizes exactly one draw notice through the usual Ask ledger. */
-  async notifyDiagram(
-    agent: string,
-    title: string,
-    url: string,
-    comment: string,
-    diagram: DiagramNotice,
-  ): Promise<void> {
-    const matches = (await this.destinations()).filter((entry) => entry.agent === agent);
-    const destination = matches[0];
-    if (
-      matches.length !== 1 ||
-      destination.online !== 'online' ||
-      destination.presence === 'offline'
-    )
-      return;
-    const attempt = await this.#prepare(
-      { title, url, quote: '', comment, destination },
-      { diagram },
-    );
-    await attempt.send();
-  }
-
   async recheck(operationId: string): Promise<void> {
     requireValue(!this.#closed);
     const controller = this.#controller;

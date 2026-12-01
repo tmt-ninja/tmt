@@ -57,16 +57,12 @@ pub fn http_body_bytes(path: &str) -> usize {
         crate::publication::LOCAL_WRITE_BYTES
     } else if path == crate::registration::WORK_NUMBERS_PATH {
         192 * 1024
-    } else if path == crate::registration::DIAGRAM_DRAWS_PATH {
-        crate::page::diagram_draws::REPORT_BYTES
     } else if path == crate::management::LOCAL_PATH {
         LOCAL_MANAGEMENT_BODY_BYTES
     } else {
         HTTP_BODY_BYTES
     }
 }
-/// Local at-most-once notification ledger. At capacity, draw status still records independently.
-pub const DIAGRAM_NOTICES_PER_PAGE: i64 = 4096;
 pub const WS_FRAME_BYTES: usize = 64 * 1024;
 pub const SEND_QUEUE_FRAMES: usize = 8;
 /// Header-declared raster pixels admitted for type detection and browser previews.

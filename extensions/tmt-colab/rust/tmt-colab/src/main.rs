@@ -1255,7 +1255,13 @@ fn recover_content_owned(
         let mut store = Store::write_existing(layout)?;
         let effect = page::compact::recover_edit(&mut store, key, intent, decoder, now);
         let closed = store.close();
-        let effect = effect.map_err(|_| original)?;
+        let effect = effect.map_err(|error| {
+            if error.is::<tmt_colab::blocks::diagram::Refused>() {
+                error
+            } else {
+                original
+            }
+        })?;
         closed?;
         effect
     } else {
@@ -1263,7 +1269,18 @@ fn recover_content_owned(
             Ok(Some(saved)) => saved,
             // A definite refusal preserves the ordinary capacity error. An uncertain reply
             // never retries the intent, including on the offline path.
-            Err(_) => return Err(original),
+            Err(error) => {
+                return Err(
+                    if error
+                        .downcast_ref::<page::ipc::WriteError>()
+                        .is_some_and(|error| !error.findings().is_empty())
+                    {
+                        error
+                    } else {
+                        original
+                    },
+                );
+            }
             Ok(None) => Store::read(layout)
                 .ok()
                 .and_then(|store| {
@@ -1296,14 +1313,13 @@ fn publish_write_owned(
     match write_lock {
         Some(_lock) => {
             let mut store = Store::write_existing(layout)?;
-            let committed = page::commit_publication_with_writer(
+            let committed = page::commit_publication(
                 &mut store,
                 key,
                 frozen.job(),
                 frozen.packet(),
                 frozen.chain(),
                 now,
-                frozen.diagram_writer(),
             );
             if matches!(
                 frozen.job().manifest.kind,
@@ -1496,6 +1512,9 @@ fn spaces(root: &std::path::Path, json_output: bool) -> Result<()> {
     Ok(())
 }
 fn error_code(error: &(dyn std::error::Error + Send + Sync + 'static)) -> &'static str {
+    if error.is::<tmt_colab::blocks::diagram::Refused>() {
+        return "COLAB_INPUT_INVALID";
+    }
     if let Some(refused) = error.downcast_ref::<tmt_colab::question_registry::Refused>() {
         return refused.code();
     }
@@ -1681,6 +1700,17 @@ fn main() -> ExitCode {
                 if let Some(refused) = error.downcast_ref::<tmt_colab::question_registry::Refused>()
                 {
                     value["findings"] = cli_page_check::findings_json(&refused.findings);
+                }
+                let diagram_findings = error
+                    .downcast_ref::<tmt_colab::blocks::diagram::Refused>()
+                    .map(|refused| refused.0.as_slice())
+                    .or_else(|| {
+                        error
+                            .downcast_ref::<tmt_colab::page::ipc::WriteError>()
+                            .map(|error| error.findings())
+                    });
+                if let Some(findings) = diagram_findings.filter(|findings| !findings.is_empty()) {
+                    value["findings"] = json!(findings);
                 }
                 if let Some(usage) = error
                     .downcast_ref::<tmt_colab::page::ipc::WriteError>()

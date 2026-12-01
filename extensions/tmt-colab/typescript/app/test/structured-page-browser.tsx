@@ -600,6 +600,7 @@ export function mount(
     | 'lists'
     | 'charts'
     | 'diagrams'
+    | 'unsupported-diagram'
     | 'empty'
     | 'empty-reader'
     | 'empty-failure' = 'plan',
@@ -631,9 +632,11 @@ export function mount(
             ? CHARTS_PAGE
             : content === 'diagrams'
               ? DIAGRAMS_PAGE
-              : content.startsWith('empty')
-                ? []
-                : start;
+              : content === 'unsupported-diagram'
+                ? DIAGRAMS_PAGE.filter((block) => block.id === 'other')
+                : content.startsWith('empty')
+                  ? []
+                  : start;
   if (options.questionKind) {
     const kind = options.questionKind;
     blocks = blocks.map((b) =>

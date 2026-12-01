@@ -1081,12 +1081,13 @@ impl Snapshot {
         key: &Keyring,
         page: &str,
         edit: &crate::decoder::StructuredEdit,
+        complete_diagrams: bool,
         decoder: &mut Decoder,
     ) -> Result<crate::decoder::PreparedContent> {
         let input =
             self.materialization_input(key, page, decoder, &BTreeMap::new(), None, Opening::Fresh)?;
         let base = input.materialize(page, decoder, None)?;
-        self.prepare_structured_from(key, page, edit, (&base, &input), decoder)
+        self.prepare_structured_from(key, page, edit, (&base, &input), complete_diagrams, decoder)
     }
     pub(crate) fn prepare_structured_from(
         &self,
@@ -1094,6 +1095,7 @@ impl Snapshot {
         page: &str,
         edit: &crate::decoder::StructuredEdit,
         (base, input): (&View, &MaterializationInput),
+        complete_diagrams: bool,
         decoder: &mut Decoder,
     ) -> Result<crate::decoder::PreparedContent> {
         use crate::decoder::StructuredKind;
@@ -1102,7 +1104,6 @@ impl Snapshot {
         // Validate the action before crossing the child boundary so callers retain the typed
         // input refusal, rather than an opaque decoder failure.
         let mut receipt = None;
-        let mut diagram_changes = Default::default();
         if edit.kind == StructuredKind::Blocks {
             if base.meta["pageType"] != "blocks" {
                 return Err(crate::page::Fault::Invalid.into());
@@ -1114,6 +1115,10 @@ impl Snapshot {
             // The mockups it adds or changes must pass the page check.
             crate::blocks::mockups::check(before, &applied.next)
                 .map_err(crate::page::Fault::from)?;
+            // CLI batches supply complete sources. A browser editor can save partial drafts.
+            if complete_diagrams {
+                crate::blocks::diagram::check_changes(before, &applied)?;
+            }
             // A question block registers in the same publication, within the registry's bound.
             crate::blocks::questions::register(
                 &base.meta,
@@ -1152,7 +1157,6 @@ impl Snapshot {
                     crate::attachments::creation_proof(base, descriptor)?;
                 }
             }
-            diagram_changes = crate::page::diagram_draws::changed_sources(before, &applied.next);
             let mut receipt_value = applied.receipt;
             if let Some(change) = change.as_ref().filter(|change| !change.is_empty()) {
                 receipt_value["attachments"] = serde_json::json!({
@@ -1260,7 +1264,6 @@ impl Snapshot {
             None,
         )?;
         prepared.receipt = receipt;
-        prepared.diagram_changes = diagram_changes;
         if let crate::decoder::ContentBatch::Updates(updates) = &prepared.batch {
             input.admit_deltas(
                 page,

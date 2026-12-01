@@ -116,13 +116,6 @@ export interface DiagramError {
   detail?: string;
 }
 
-/** The actual browser draw outcome; source-admission or loading refusals are not draw results. */
-export type DiagramObservation =
-  | { status: 'drawn' }
-  | { status: 'failed'; reason: string; line?: number };
-
-export type ObserveDiagram = (blockId: string, source: string, draw: DiagramObservation) => void;
-
 const clip = (text: string) => (text.length > 600 ? `${text.slice(0, 600)}…` : text);
 
 /** Mermaid's line, excerpt and detail for a source it cannot read. */

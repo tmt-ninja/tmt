@@ -51,7 +51,8 @@ export function LiveStructuredPage({
   questionPage,
   mountMockup,
   fillMockupPreview,
-  onDiagramDraw,
+  diagramTellLabel,
+  onTellDiagram,
   imageSource,
   onDownloadFile,
   onSettle,
@@ -86,7 +87,8 @@ export function LiveStructuredPage({
   /** The router's sandboxed renderer for mockup blocks. */
   mountMockup?: MountMockup;
   fillMockupPreview?: boolean;
-  onDiagramDraw?: StructuredPageProps['onDiagramDraw'];
+  diagramTellLabel?: StructuredPageProps['diagramTellLabel'];
+  onTellDiagram?: StructuredPageProps['onTellDiagram'];
   /** The page's attachment list and authorized read, for image blocks. */
   imageSource?: BlockImageSource;
   /** A file card's Download: the page's confirmed download path. */
@@ -512,7 +514,8 @@ export function LiveStructuredPage({
       imageSource={imageSource}
       mountMockup={mountMockup}
       fillMockupPreview={fillMockupPreview}
-      onDiagramDraw={onDiagramDraw}
+      diagramTellLabel={diagramTellLabel}
+      onTellDiagram={onTellDiagram}
       menu={menu}
       onPick={(entry) => void pick(entry)}
       onHover={hover}

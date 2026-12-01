@@ -167,3 +167,78 @@ pub fn message(code: &str, limit: Option<usize>) -> Option<String> {
         _ => return None,
     })
 }
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+pub struct ChangeFinding {
+    operation: usize,
+    id: String,
+    line: usize,
+    code: String,
+    message: String,
+    limit: Option<usize>,
+}
+
+#[derive(Debug)]
+pub struct Refused(pub Vec<ChangeFinding>);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, finding) in self.0.iter().enumerate() {
+            if index > 0 {
+                writeln!(out)?;
+            }
+            write!(
+                out,
+                "Operation {}, diagram line {}: {}",
+                finding.operation, finding.line, finding.message
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Judge the final projection, so a batch can repair its own intermediate text edits.
+pub(crate) fn check_changes(
+    before: &serde_json::Value,
+    applied: &super::ops::Applied,
+) -> Result<(), Refused> {
+    let Some(ops) = applied.receipt["ops"].as_array() else {
+        return Ok(());
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut findings = Vec::new();
+    for (index, operation) in ops.iter().enumerate().rev() {
+        if !matches!(operation["op"].as_str(), Some("insert" | "text" | "retype")) {
+            continue;
+        }
+        let Some(id) = operation["id"].as_str() else {
+            continue;
+        };
+        let old = &before[id];
+        let next = &applied.next[id];
+        if !seen.insert(id)
+            || next["type"] != "diagram"
+            || next.get("deleted").is_some()
+            || (old["type"] == "diagram" && old["text"]["s"] == next["text"]["s"])
+        {
+            continue;
+        }
+        if let Some(finding) = next["text"]["s"].as_str().and_then(check) {
+            findings.push(ChangeFinding {
+                operation: index + 1,
+                id: id.to_owned(),
+                line: finding.line,
+                code: finding.code.to_owned(),
+                message: message(finding.code, finding.limit).expect("known diagram finding"),
+                limit: finding.limit,
+            });
+        }
+    }
+    if findings.is_empty() {
+        return Ok(());
+    }
+    findings.reverse();
+    Err(Refused(findings))
+}

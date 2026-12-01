@@ -1,3 +1,4 @@
+import { BrowserAction } from '@tmt/browser-ui/react';
 import { CodeTextBlock } from '@tmt/browser-ui/blocks';
 import {
   useEffect,
@@ -8,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { mountDiagram } from './diagram-paint.js';
-import { admitDiagram, type ObserveDiagram } from './diagram-source.js';
+import { admitDiagram } from './diagram-source.js';
 import type { DiagramTheme, Drawn } from './diagram-draw.js';
 import { text as strings } from './strings.js';
 import { getTheme, subscribeTheme } from './theme.js';
@@ -67,7 +68,8 @@ export interface DiagramBlockProps {
   /** The source is open in the editor (`children`): the drawing of what the page holds sits under it. */
   editing?: boolean;
   children?: ReactNode;
-  onDraw?: ObserveDiagram;
+  tellLabel?: string;
+  onTell?(message: string, trigger: HTMLElement): void;
 }
 
 type View = { key: string; drawn?: Drawn; failed?: true };
@@ -83,7 +85,8 @@ export function DiagramBlock({
   source,
   editing,
   children,
-  onDraw,
+  tellLabel,
+  onTell,
 }: DiagramBlockProps): ReactNode {
   const dark = useSyncExternalStore(subscribeTheme, getTheme) === 'dark';
   const admitted = admitDiagram(source);
@@ -115,25 +118,6 @@ export function DiagramBlock({
   const shown = view.key === key ? view : undefined;
   const drawn = shown?.drawn && 'svg' in shown.drawn ? shown.drawn.svg : undefined;
   const error = shown?.drawn && 'error' in shown.drawn ? shown.drawn.error : undefined;
-  useEffect(() => {
-    if (!onDraw || editing) return;
-    if (drawn) {
-      onDraw(id, source, { status: 'drawn' });
-    } else if (error) {
-      // Only bounded display diagnostics leave the browser, never the diagram source.
-      const reason = (error.detail || error.excerpt)
-        .replace(/\p{Cc}/gu, (character) =>
-          character === '\t' || character === '\n' ? character : ' ',
-        )
-        .trim();
-      const line = error.line;
-      onDraw(id, source, {
-        status: 'failed',
-        reason: reason || strings.diagram.unreadable(line),
-        ...(line && line <= 16_384 ? { line } : {}),
-      });
-    }
-  }, [onDraw, editing, drawn, error, id, source]);
   const why = !admitted.ok
     ? admitted.reason === 'lines'
       ? strings.diagram.lines(admitted.limit)
@@ -183,6 +167,23 @@ export function DiagramBlock({
               </details>
             )}
             {error && <span>{strings.diagram.fix}</span>}
+            {tellLabel && onTell && !editing && (error || shown?.failed) && (
+              <BrowserAction
+                type="button"
+                variant="text"
+                label={tellLabel}
+                onActivate={(event) => {
+                  event.stopPropagation();
+                  if (event.isTrusted && event.currentTarget instanceof HTMLElement)
+                    onTell(
+                      error
+                        ? strings.diagram.report(error.line, error.detail ?? error.excerpt)
+                        : strings.diagram.unavailable,
+                      event.currentTarget,
+                    );
+                }}
+              />
+            )}
           </div>
           {source && !editing && <DiagramSourceLines source={source} />}
         </>

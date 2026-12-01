@@ -96,7 +96,6 @@ import { BlockTextEditor, type TextRange } from './block-text-editor.js';
 import type { BlockTree } from './block-tree.js';
 import { text as strings } from './strings.js';
 import { DiagramBlock } from './diagram-block.js';
-import type { ObserveDiagram } from './diagram-source.js';
 import { type Drag, useBlockDrag } from './use-block-drag.js';
 import {
   BLOCK_MENU_ACTIONS,
@@ -237,7 +236,8 @@ export interface StructuredPageProps {
    * renderer, with HTML pages' admission); absent draws the mockup unavailable. */
   mountMockup?: MountMockup;
   fillMockupPreview?: boolean;
-  onDiagramDraw?: ObserveDiagram;
+  diagramTellLabel?: string;
+  onTellDiagram?(id: string, message: string, trigger: HTMLElement): void;
   /** The page's question registry and discussion, for question blocks to answer through. */
   questionPage?: QuestionPage;
   /** The page's attachment list and authorized read, for image blocks; absent draws each image in
@@ -1991,8 +1991,13 @@ function Content({
           id={block.id}
           title={typeof block.props.title === 'string' ? block.props.title : undefined}
           source={block.text ?? ''}
-          onDraw={rest.onDiagramDraw}
           editing={typing}
+          tellLabel={rest.diagramTellLabel}
+          onTell={
+            rest.onTellDiagram
+              ? (message, trigger) => rest.onTellDiagram?.(block.id, message, trigger)
+              : undefined
+          }
         >
           {text}
         </DiagramBlock>

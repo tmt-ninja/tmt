@@ -17,6 +17,7 @@ export interface Annotation {
   thread?: DiscussionRef;
   /** Text kept from an earlier close of this selection or thread. */
   restored?: ComposerEdit;
+  diagramReport?: string;
 }
 
 /** What the annotation window needs from the page's panels: Comments, where every window opens. */
@@ -150,7 +151,7 @@ export function useAnnotations({
   }, [snapshot.id, transport.drafts]);
   const annotationsRef = useRef(annotations);
   annotationsRef.current = annotations;
-  const annotate = useCallback(() => {
+  const annotate = useCallback((diagramReport?: string) => {
     if (statusBusy.current || !currentSelector.current || !currentRectangle.current) return;
     const quote = JSON.stringify(currentSelector.current);
     closeRef.current(false);
@@ -175,6 +176,7 @@ export function useAnnotations({
           selector: structuredClone(currentSelector.current),
           rectangle,
           restored: drafts.current.get(quote),
+          diagramReport,
         },
       ]);
       setVisibleKey(key);
@@ -324,7 +326,11 @@ export function useAnnotations({
       renderer.current.clearSelection();
     }
     setAnnotations((all) =>
-      all.map((item) => (item.key === key ? { ...item, thread: ref, restored: undefined } : item)),
+      all.map((item) =>
+        item.key === key
+          ? { ...item, thread: ref, restored: undefined, diagramReport: undefined }
+          : item,
+      ),
     );
   }
   /** The renderer reports the selection (or that it cleared). */

@@ -3330,36 +3330,15 @@ case), since `excludes` makes Mermaid walk every task day by day. A node's `:::c
 kind but sequence. A left-out line stays as a blank one, and a Gantt chart gets `todayMarker off` after
 its last line, so Mermaid's line numbers are the source's and a drawing never depends on today. A
 sequence's `rect` and `box` keep their grouping in the design system's sheet, whatever colour they name.
-Native `block insert` and `block batch` pre-check each diagram insert against the browser's
-source admission. A refusal reports `COLAB_INPUT_INVALID` with a `findings` array, one finding per
-refused insert, with its one-based `operation` and diagram `line`, optional block `id`,
-reason `code`, `message`, and optional `limit` (null if absent). The entire batch is refused
-before writing. `page check` warns with the same reason codes and the line of the diagram’s HTML code element.
-These findings mean “Not drawable by Colab”; actual Mermaid syntax is checked only when a browser
-draws the source. Existing content and live browser drafts remain editable.
-
-The mounted owner browser can report a real Mermaid draw as `drawn` or `failed`. The owner
-accepts bounded reports only from an admitted browser with that page open. Each observation
-names a live diagram block and the SHA-256 of its exact UTF-8 source. The native owner compares
-the digest and fences the observation by the current page revision. Source and content writes
-are outside this endpoint. Only the live source can match an observation. Draw status stays
-owner-local and is never synchronized or exported. With no browser open there is no draw result.
-Native content publication records the canonical CLI writer, when available, for each diagram
-whose admitted source actually changed. A signed stamp binds that writer and source digest to the
-specific content publication. Moving or retitling unchanged source leaves its writer association
-alone. A browser edit, unresolved CLI identity or missing provenance supplies no notification
-address. Draw status is still available without an address.
-
-When an admitted failure matches the current source and a recorded writer, the native owner may
-offer a notice containing the block ID, source digest, writer ID, bounded reason, optional line
-and a stable operation ID. A notice is eligible only while the current revision, source, failure
-and writer still match. The first claim reserves that page, block and digest for one admitted device
-and nonce. A retry using the same device and nonce can recover its result. Another claim cannot
-start a second send. The trusted browser resolves the canonical writer in the admitted agent
-directory, prepares through the existing LiveAsk ledger, and claims only while the source and
-recipient still match. The notice carries the block ID and Mermaid's reason and known line.
-No eligible writer or active browser means no notice. A claim does not report delivery, and
-uncertainty never triggers another Send. CLI read shapes and Ask record shapes are unchanged.
+Native block writes check each diagram source added or changed by the batch's final projection.
+A refusal reports `COLAB_INPUT_INVALID` with a `findings` array. Each finding has the one-based
+`operation` and source `line`, block `id`, reason `code`, `message`, and `limit` (null if absent).
+The entire batch is refused before writing. `page check` warns with the same reason codes and the
+line of the diagram's HTML code element. These checks cover whether Colab can attempt a draw.
+Mermaid checks actual syntax when the browser draws. Existing unsupported content stays editable.
+On a failed draw, a person can open a diagnostic draft anchored to the block. It defaults to the
+page's agent creator when known, otherwise opens the agent picker with no recipient. The usual
+trusted Send requires a visible, admitted recipient. A draw itself never creates or sends an Ask.
 
 The design system draws every diagram alike. Anything else shows why, or Mermaid's line and message,
 above the numbered source, and is never a blank. The browser draws a diagram with Mermaid 11.17.2,
