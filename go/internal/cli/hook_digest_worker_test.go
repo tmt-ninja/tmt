@@ -5,9 +5,11 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -51,14 +53,14 @@ func TestClaudeDigestWorkerUsesReservedBudgetAndExactScope(t *testing.T) {
 		data, err := json.Marshal(result)
 		return ports.Bounded{Stdout: data}, err
 	})
-	got, err := runProviderDigestWorker(ctx, run, "/private/tmt", "claude", nil, []byte(input), &launch)
-	if err != nil || got == nil || *got != result {
-		t.Fatalf("handoff = %+v, %v", got, err)
+	got := runProviderDigestWorker(ctx, run, "/private/tmt", "claude", nil, []byte(input), &launch)
+	if got.handoff == nil || *got.handoff != result || got.empty != "" || got.refusal != "" {
+		t.Fatalf("handoff = %+v", got)
 	}
 	result.Launch.OwnerPID++
-	got, err = runProviderDigestWorker(ctx, run, "/private/tmt", "claude", nil, []byte(input), &launch)
-	if err == nil || got != nil {
-		t.Fatalf("mismatched handoff = %+v, %v", got, err)
+	got = runProviderDigestWorker(ctx, run, "/private/tmt", "claude", nil, []byte(input), &launch)
+	if got != (hookDigestWorkerResult{refusal: digestHandoffInvalid}) {
+		t.Fatalf("mismatched handoff = %+v", got)
 	}
 }
 
@@ -69,7 +71,58 @@ func TestClaudeDigestWorkerDoesNotRunAfterReserve(t *testing.T) {
 		t.Fatal("worker started without a publication reserve")
 		return ports.Bounded{}, nil
 	})
-	if got, err := runProviderDigestWorker(ctx, run, "/private/tmt", "claude", nil, nil, nil); got != nil || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expired handoff = %+v, %v", got, err)
+	if got := runProviderDigestWorker(ctx, run, "/private/tmt", "claude", nil, nil, nil); got != (hookDigestWorkerResult{refusal: digestWorkerTimeout}) {
+		t.Fatalf("expired handoff = %+v", got)
+	}
+}
+
+// Matches native digest_hook_command.rs::empty_report, worker_refusal and
+// SessionLearningDigestStop::from_worker. Only a verified handoff can publish.
+func TestDigestWorkerClassifiesPrivateReportsWithoutReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name, stdout, stderr string
+		exit                 int
+		truncated            bool
+		runErr               error
+		want                 hookDigestWorkerResult
+	}{
+		{name: "nothing due"},
+		{name: "active claim", stdout: `{"digest_empty":"active_claim"}`, want: hookDigestWorkerResult{empty: digestActiveClaim}},
+		{name: "due unclaimable", stdout: `{"digest_empty":"due_unclaimable"}`, want: hookDigestWorkerResult{empty: digestDueUnclaimable}},
+		{name: "claim sealed nothing", stdout: `{"digest_empty":"claim_nothing"}`, want: hookDigestWorkerResult{empty: digestClaimNothing}},
+		{name: "unknown empty token", stdout: `{"digest_empty":"private note"}`, want: hookDigestWorkerResult{refusal: digestHandoffInvalid}},
+		{name: "foreign empty field", stdout: `{"digest_empty":"active_claim","extra":0}`, want: hookDigestWorkerResult{refusal: digestHandoffInvalid}},
+		{name: "duplicate empty field", stdout: `{"digest_empty":"active_claim","digest_empty":"claim_nothing"}`, want: hookDigestWorkerResult{refusal: digestHandoffInvalid}},
+		{name: "mixed empty and handoff", stdout: `{"digest_empty":"active_claim","digest":"private text"}`, want: hookDigestWorkerResult{refusal: digestHandoffInvalid}},
+		{name: "arbitrary JSON", stdout: `{"ok":true}`, want: hookDigestWorkerResult{refusal: digestHandoffInvalid}},
+		{name: "clean exit with stderr", stdout: `{"digest_empty":"active_claim"}`, stderr: "launch:binding", want: hookDigestWorkerResult{refusal: digestWorkerStderr}},
+		{name: "named capture refusal", stderr: "capture_failed", exit: 1, want: hookDigestWorkerResult{refusal: "capture_failed"}},
+		{name: "named storage refusal", stderr: "worker:open:busy", exit: 1, want: hookDigestWorkerResult{refusal: "worker:open:busy"}},
+		{name: "named launch refusal", stderr: "launch:continuation:read:busy", exit: 1, want: hookDigestWorkerResult{refusal: "launch:continuation:read:busy"}},
+		{name: "named before signal", stderr: "launch:binding", exit: -1, want: hookDigestWorkerResult{refusal: "launch:binding"}},
+		{name: "unknown lookalike name", stderr: "worker:open:unknown", exit: 1, want: hookDigestWorkerResult{refusal: digestWorkerExit}},
+		{name: "supervisor only name", stderr: "worker_timeout", exit: 1, want: hookDigestWorkerResult{refusal: digestWorkerExit}},
+		{name: "name with newline", stderr: "launch:binding\n", exit: 1, want: hookDigestWorkerResult{refusal: digestWorkerExit}},
+		{name: "invalid stderr bytes", stderr: "\xff", exit: -1, want: hookDigestWorkerResult{refusal: digestWorkerSignal}},
+		{name: "numeric exit is not a signal", exit: 137, want: hookDigestWorkerResult{refusal: digestWorkerExit}},
+		{name: "reported spawn failure", runErr: process.ErrChildNotStarted, want: hookDigestWorkerResult{refusal: digestWorkerSpawn}},
+		{name: "reported deadline", runErr: context.DeadlineExceeded, want: hookDigestWorkerResult{refusal: digestWorkerTimeout}},
+		{name: "reported I/O failure", runErr: errors.New("private failure detail"), want: hookDigestWorkerResult{refusal: digestWorkerIO}},
+		{name: "reported output overflow", runErr: process.ErrOutputLimit, want: hookDigestWorkerResult{refusal: digestWorkerOutputLimit}},
+		{name: "truncated stdout", truncated: true, want: hookDigestWorkerResult{refusal: digestWorkerOutputLimit}},
+		{name: "oversized result", stdout: strings.Repeat("x", hookDigestHandoffLimit+1), want: hookDigestWorkerResult{refusal: digestWorkerOutputLimit}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), hookBudget)
+			defer cancel()
+			calls := 0
+			runner := digestWorkerRun(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+				calls++
+				return ports.Bounded{Stdout: []byte(tc.stdout), Stderr: []byte(tc.stderr), ExitCode: tc.exit, Truncated: tc.truncated}, tc.runErr
+			})
+			if got := runProviderDigestWorker(ctx, runner, "/private/tmt", "codex", nil, nil, nil); got != tc.want || calls != 1 {
+				t.Fatalf("worker report = %+v, calls = %d; want %+v and one call", got, calls, tc.want)
+			}
+		})
 	}
 }

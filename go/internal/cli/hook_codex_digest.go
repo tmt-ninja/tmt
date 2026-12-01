@@ -37,8 +37,9 @@ func (app application) runCodexDigest(ctx context.Context, root home.Root, out *
 		return 0
 	}
 	env := invoke.OverlayEnv(os.Environ(), []string{home.EnvHome + "=" + root.Dir})
-	handoff, err := runProviderDigestWorker(ctx, process.Runner{}, executable, "codex", env, body, scope)
-	if err != nil || handoff == nil || handoff.Runtime == nil || !validHookIncarnation(*handoff.Runtime) ||
+	report := runProviderDigestWorker(ctx, process.Runner{}, executable, "codex", env, body, scope)
+	handoff := report.handoff
+	if handoff == nil || handoff.Runtime == nil || !validHookIncarnation(*handoff.Runtime) ||
 		handoff.Session != session {
 		return 0
 	}

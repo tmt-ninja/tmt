@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -37,17 +38,120 @@ func (h hookDigestHandoff) valid(launch *core.HookCaptureLaunch) bool {
 		len(h.Digest) > 0 && len(h.Digest) <= claude.StopDigestLimit
 }
 
+// The private report has at most one outcome. An empty report is evidence of
+// a boundary with due references and does not grant any delivery authority.
+type hookDigestWorkerResult struct {
+	handoff *hookDigestHandoff
+	empty   hookDigestEmpty
+	refusal hookDigestRefusal
+}
+
+type hookDigestEmpty string
+
+const (
+	digestActiveClaim    hookDigestEmpty = "active_claim"
+	digestDueUnclaimable hookDigestEmpty = "due_unclaimable"
+	digestClaimNothing   hookDigestEmpty = "claim_nothing"
+)
+
+type hookDigestRefusal string
+
+const (
+	digestWorkerSpawn       hookDigestRefusal = "worker_spawn"
+	digestWorkerTimeout     hookDigestRefusal = "worker_timeout"
+	digestWorkerStderr      hookDigestRefusal = "worker_stderr"
+	digestWorkerExit        hookDigestRefusal = "worker_exit"
+	digestWorkerSignal      hookDigestRefusal = "worker_signal"
+	digestWorkerIO          hookDigestRefusal = "worker_io"
+	digestWorkerOutputLimit hookDigestRefusal = "worker_output_limit"
+	digestLaunchArgument    hookDigestRefusal = "launch:argument"
+	digestHandoffInvalid    hookDigestRefusal = "handoff_invalid"
+)
+
+// Only the fixed tokens admitted by SessionLearningDigestStop::from_worker
+// may cross from failed-child stderr. Supervisor-only tokens are excluded.
+func digestRefusalFromWorker(stderr []byte) hookDigestRefusal {
+	name := hookDigestRefusal(stderr)
+	switch name {
+	case "capture_failed",
+		digestLaunchArgument, "launch:host", "launch:caller", "launch:caller_probe",
+		"launch:binding", "launch:process", "launch:session", "launch:remembered",
+		"launch:endpoint", "launch:owner", "launch:owner_probe", "launch:owner_not_live", "launch:deadline",
+		"launch:caller:config", "launch:caller:host", "launch:caller:pane",
+		"launch:caller:storage", "launch:caller:storage_busy", "launch:caller:process",
+		"launch:continuation:owner_probe", "launch:continuation:open:error", "launch:continuation:open:busy",
+		"launch:continuation:write:error", "launch:continuation:write:busy",
+		"launch:continuation:close:error", "launch:continuation:close:busy",
+		"launch:continuation:read:error", "launch:continuation:read:busy",
+		"worker:config", "worker:serialize", "worker:output",
+		"worker:open:error", "worker:open:busy", "worker:ingest:error", "worker:ingest:busy",
+		"worker:fitting:error", "worker:fitting:busy", "worker:claim:error", "worker:claim:busy",
+		"worker:render:error", "worker:render:busy", "worker:close:error", "worker:close:busy":
+		return name
+	default:
+		return ""
+	}
+}
+
+func digestWorkerRefusal(result ports.Bounded, runErr error) hookDigestRefusal {
+	switch {
+	case errors.Is(runErr, process.ErrChildNotStarted):
+		return digestWorkerSpawn
+	case errors.Is(runErr, context.DeadlineExceeded), errors.Is(runErr, context.Canceled):
+		return digestWorkerTimeout
+	case errors.Is(runErr, process.ErrOutputLimit), result.Truncated,
+		len(result.Stdout) > hookDigestHandoffLimit, len(result.Stderr) > hookDigestHandoffLimit:
+		return digestWorkerOutputLimit
+	case runErr != nil:
+		return digestWorkerIO
+	case result.ExitCode != 0:
+		if refusal := digestRefusalFromWorker(result.Stderr); refusal != "" {
+			return refusal
+		}
+		// The bounded runner's WaitChild returns -1 for a signaled child.
+		if result.ExitCode < 0 {
+			return digestWorkerSignal
+		}
+		return digestWorkerExit
+	case len(result.Stderr) != 0:
+		return digestWorkerStderr
+	default:
+		return ""
+	}
+}
+
+func decodeDigestWorkerOutput(stdout []byte, launch *core.HookCaptureLaunch) hookDigestWorkerResult {
+	if len(stdout) == 0 {
+		return hookDigestWorkerResult{}
+	}
+	var report struct {
+		Empty hookDigestEmpty `json:"digest_empty"`
+	}
+	strict := json.RejectUnknownMembers(true)
+	if json.Unmarshal(stdout, &report, strict) == nil {
+		switch report.Empty {
+		case digestActiveClaim, digestDueUnclaimable, digestClaimNothing:
+			return hookDigestWorkerResult{empty: report.Empty}
+		}
+	}
+	var handoff hookDigestHandoff
+	if json.Unmarshal(stdout, &handoff, strict) != nil || !handoff.valid(launch) {
+		return hookDigestWorkerResult{refusal: digestHandoffInvalid}
+	}
+	return hookDigestWorkerResult{handoff: &handoff}
+}
+
 func runProviderDigestWorker(ctx context.Context, runner ports.Process, executable, provider string,
 	env []string, payload []byte, launch *core.HookCaptureLaunch,
-) (*hookDigestHandoff, error) {
+) hookDigestWorkerResult {
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		return nil, errors.New("Digest worker requires an absolute deadline")
+		return hookDigestWorkerResult{refusal: digestWorkerTimeout}
 	}
 	workerDeadline := deadline.Add(-hookPublicationReserve)
 	remaining := time.Until(workerDeadline).Milliseconds()
 	if remaining <= 0 || ctx.Err() != nil {
-		return nil, context.DeadlineExceeded
+		return hookDigestWorkerResult{refusal: digestWorkerTimeout}
 	}
 	args := []string{"__digest-hook", provider, "--worker", "--work-budget-ms", strconv.FormatInt(remaining, 10)}
 	if launch == nil {
@@ -55,7 +159,7 @@ func runProviderDigestWorker(ctx context.Context, runner ports.Process, executab
 	} else {
 		data, err := json.Marshal(launch)
 		if err != nil {
-			return nil, err
+			return hookDigestWorkerResult{refusal: digestLaunchArgument}
 		}
 		args = append(args, "--launch", string(data))
 	}
@@ -65,24 +169,13 @@ func runProviderDigestWorker(ctx context.Context, runner ports.Process, executab
 		Path: executable, Args: args, Env: env, Stdin: payload,
 		Timeout: time.Duration(remaining) * time.Millisecond, MaxOut: hookDigestHandoffLimit,
 	})
-	if err != nil {
-		return nil, err
+	if refusal := digestWorkerRefusal(result, err); refusal != "" {
+		return hookDigestWorkerResult{refusal: refusal}
 	}
-	if result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
-		return nil, errors.New("Digest worker refused the handoff")
+	if worker.Err() != nil {
+		return hookDigestWorkerResult{refusal: digestWorkerTimeout}
 	}
-	if err := worker.Err(); err != nil {
-		return nil, err
-	}
-	if len(result.Stdout) == 0 {
-		return nil, nil
-	}
-	var handoff hookDigestHandoff
-	if len(result.Stdout) > hookDigestHandoffLimit ||
-		json.Unmarshal(result.Stdout, &handoff, json.RejectUnknownMembers(true)) != nil || !handoff.valid(launch) {
-		return nil, errors.New("invalid Digest worker handoff")
-	}
-	return &handoff, nil
+	return decodeDigestWorkerOutput(result.Stdout, launch)
 }
 
 func decodeDigestHookLaunch(inv invocation) (*core.HookCaptureLaunch, bool) {

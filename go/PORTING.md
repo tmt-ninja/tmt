@@ -2420,12 +2420,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pins `{}` on the provider stream, no private worker output and no root
   provisioning on either binary. Port activity and capture proof through
   the approved provider owner before enabling delivery.
-- [ ] `CLI-49b`. Digest supervisor outcomes and legacy restart notice.
-  Native `digest_hook_command.rs` distinguishes typed refusal and empty
-  worker reports, records the exact launch's learning outcome and can
-  merge a restart notice for `__focus-hook`. Go handles the successful
-  handoff but does not carry those outcomes or distinguish the alias at
-  dispatch. Keep native's advisory Stop and the existing no-replay rules.
+- [x] `CLI-49b`. Decode private Digest worker reports. Native
+  `digest_hook_command.rs::empty_report` and `worker_refusal` map to one
+  typed supervisor result. Only the 44 exact native failed-worker tokens
+  and three empty-boundary names are recognized. Clean stderr, the existing
+  bound and exact launch coordinates still gate a handoff. The report test
+  pins strict decoding, native failure classes and a single worker call.
 - [x] `CLI-49c`. Flusher settlement on a supported follow-up failure.
   Native `flush_capture_follow_up` treats supported usage and learning as
   independent best-effort observations after capture commit. The flusher
@@ -2434,6 +2434,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   each writer to fail on a private root and verifies the exact final,
   receipt, other observation and acknowledgement. Unsupported follow-ups
   still stay queued and unacknowledged per GO1-42.
+- [ ] `CLI-49d`. Digest outcome evidence and exact launch-learning
+  persistence. Port native worker refusal and empty-report production,
+  then `digest_hook_command.rs::record_outcome` for verified launch
+  coordinates, using the existing no-replay and advisory Stop boundaries.
+- [ ] `CLI-49e`. Legacy `__focus-hook` restart notice. Preserve the original
+  alias through dispatch and claim native's one bounded notice for the
+  proved session, including optional merge with a successful Digest.
 
 - [x] `CLI-50` Fix intermittent parallel private-tmux deadlines via GO2-01 (8d7b740d72). `TestPrivateDiscoveryAndMarkedPaneWithoutMetadata` expired its 1 s process read in the old pane's exact Discover after re-marking. `TestDiscoverAndMarkedOnPrivateTmux` returned an empty, truncated initial inventory under load. `TestPrivateFocusAndSwapExactInvokingClient` reached the 12 s fixture limit in its last focus action. A separate adapter trace pinned the 4 s swap deadline in a post-swap batched `ps` read with 368 ms left, following reads up to 944 ms. `TestFocusSwapGeometryMatchesNative` reported generic reconciliation in left and right without identifying a stage. Native start observations and one ancestry snapshot per proof replace the repeated subprocess work. All original deadlines and exact pre/post checks remain, and all four fixtures passed uncached with package parallelism in both flavors. The separate `TestMarkedKeepsFrozenPaneAcrossMarkMoveAndRefusesVanishedPane` cleanup race was fixed in `3f7e4f7d09` by waiting for the exact private pane processes before temporary HOME cleanup, with ten race runs per flavor.
 

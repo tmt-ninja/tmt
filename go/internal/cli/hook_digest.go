@@ -91,8 +91,9 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 		return 0
 	}
 	env := invoke.OverlayEnv(os.Environ(), []string{home.EnvHome + "=" + root.Dir})
-	handoff, err := runProviderDigestWorker(ctx, process.Runner{}, executable, "claude", env, body, launch)
-	if err != nil || handoff == nil {
+	report := runProviderDigestWorker(ctx, process.Runner{}, executable, "claude", env, body, launch)
+	handoff := report.handoff
+	if handoff == nil {
 		return 0
 	}
 	store, closeStore, err := app.openDigestStore(ctx, root)
