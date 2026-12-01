@@ -4585,8 +4585,12 @@ for (const task of ['heading actions', 'annotation'] as const)
           await showOutline(view);
           await expect(row(view, 'Details')).toBeVisible();
           await expect(row(view, 'Details').locator('.page-outline-section-count')).toHaveCount(0);
-          // The strip names the page's summary, as the column's head did.
-          await expect(view.locator('.page-outline-strip')).toHaveAccessibleName(/, 0\/1 done$/);
+          // The strip drops the top total count (#7108); per-section progress stays on the row.
+          await expect(view.locator('.page-outline-strip')).toHaveAccessibleName('Outline');
+          await expect(view.locator('.page-outline-strip-total')).toHaveCount(0);
+          await expect(row(view, 'Decisions').locator('.page-outline-section-count')).toContainText(
+            '0/1',
+          );
         }
         await page.getByRole('checkbox', { name: 'Send the summary' }).check();
         for (const view of [page, other]) {
@@ -4595,7 +4599,7 @@ for (const task of ['heading actions', 'annotation'] as const)
           await expect(row(view, 'Decisions').locator('.page-outline-section-count')).toHaveText(
             '1/1, Done',
           );
-          await expect(view.locator('.page-outline-strip')).toHaveAccessibleName(/, 1\/1 done$/);
+          await expect(view.locator('.page-outline-strip')).toHaveAccessibleName('Outline');
           await expect(
             view
               .locator('.structured-section-heading')
