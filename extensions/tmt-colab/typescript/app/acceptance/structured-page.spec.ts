@@ -167,12 +167,21 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
 
 test('Structured page chrome keeps the live count and title readable at desktop and phone widths', async () => {
   await withWorld(async (world) => {
+    const author = await world.startAgent('release-board-author');
     const door = await startDoor(world, await freePort());
     const browser = await pairBrowser(world, 'structured-chrome-owner');
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
     const title = 'GUI 工作討論板：版面、手機與發佈驗收 Structured page release checklist';
-    const created = cli(['page', 'create', '--title', title, '--project', 'spec', '--no-open']);
+    const created = JSON.parse(
+      run(
+        world,
+        world.binaries.colab,
+        ['page', 'create', '--title', title, '--project', 'spec', '--no-open', '--json'],
+        undefined,
+        author.pane,
+      ),
+    );
     cli(['page', 'icon', created.pageId, '🎨']);
     const blocks = [
       ...['新設計（合併規格）', '預設工作頁', '發佈驗收'].flatMap((heading, section) => [
@@ -203,6 +212,7 @@ test('Structured page chrome keeps the live count and title readable at desktop 
     const meta = page.locator('.page-mobile-title:visible .page-meta-line');
     const stage = page.locator('.structured-page-stage');
     const shellBar = page.locator('.tmt-ui-shell-bar');
+    await expect(meta.locator('.page-meta-author')).toContainText(author.name);
     await expect(meta.locator('.page-meta-count')).toHaveText('2/18');
     await expect(meta.locator('.page-meta-state')).toBeVisible();
     await expect(meta.locator('.page-meta-label')).toHaveText('#spec');
@@ -217,6 +227,19 @@ test('Structured page chrome keeps the live count and title readable at desktop 
         await page.setViewportSize({ width, height: 900 });
         await page.emulateMedia({ colorScheme });
         await page.evaluate(() => window.scrollTo(0, 0));
+        await expect(shellBar.locator('.page-icon-bar')).toHaveCount(0);
+        await expect(
+          shellBar.locator('.colab-crumb-group > .colab-title-divider:last-child'),
+        ).toBeHidden();
+        if (width === 390) {
+          const outline = page.locator('.structured-layout > .page-outline');
+          await expect(outline).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await expect(outline).toHaveCSS('border-top-width', '0px');
+          await expect(outline).toHaveCSS('border-bottom-width', '0px');
+          await expect(outline.locator('.page-outline-phone')).toBeVisible();
+          await expect(outline.locator('.page-outline-count .tmt-ui-progress-bar')).toBeVisible();
+          await expect(outline.locator('.page-outline-chevron')).toBeVisible();
+        }
         const heading = titleRow.locator('h1');
         const titleBox = (await heading.boundingBox())!;
         const metaBox = (await meta.boundingBox())!;
@@ -4835,6 +4858,15 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
         '--props',
         JSON.stringify(props),
       ]);
+    cli([
+      'block',
+      'insert',
+      created.pageId,
+      '--type',
+      'paragraph',
+      '--text',
+      Array.from({ length: 40 }, (_, index) => `Release note ${index + 1}`).join('\n'),
+    ]);
     cli(['page', 'icon', created.pageId, '🚀']);
     const summary = () =>
       cli(['ls', '--work']).pages.find((row: { pageId: string }) => row.pageId === created.pageId)
@@ -4848,6 +4880,8 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
     await expect(tile).toHaveText('🚀');
     await expect(page.locator('.page-mobile-title:visible .page-meta-count')).toHaveText('1/2');
     const mark = page.locator('.tmt-ui-topbar').getByRole('button', { name: 'Change page icon' });
+    await expect(mark).toHaveCount(0);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await expect(mark).toHaveText('🚀');
     await mark.click();
     await page

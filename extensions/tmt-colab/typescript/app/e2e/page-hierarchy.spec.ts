@@ -426,13 +426,22 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
     body: { icon: null },
   });
   const markOpener = page.locator('.tmt-ui-topbar .page-icon-bar');
+  const trailingDivider = page.locator(
+    '.tmt-ui-topbar .colab-crumb-group > .colab-title-divider:last-child',
+  );
+  await expect(markOpener).toHaveCount(0);
+  await expect(trailingDivider).toBeHidden();
+  await page.evaluate(() => window.scrollTo(0, 600));
   await expect(markOpener).toHaveAccessibleName('Add page icon');
+  await expect(trailingDivider).toBeVisible();
   await markOpener.click();
   await expect(picker).toBeVisible();
   await picker.getByRole('button', { name: '🧭', exact: true }).click();
   await expect(changedTile).toHaveText('🧭');
   await expect(markOpener).toBeFocused();
   await expect(markOpener).toHaveAccessibleName('Change page icon');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(markOpener).toHaveCount(0);
 
   // The in-page metadata carries state and completion; D3 still joins the title on scroll.
   const bar = page.locator('.tmt-ui-topbar:visible');

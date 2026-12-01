@@ -297,7 +297,7 @@ export function ColabHeader({
                   </span>
                 )
               )}
-              {onTitleIcon && (
+              {onTitleIcon && (!structuredPage || !titleAway) && (
                 <PageIconButton icon={titleIcon} onChange={onTitleIcon} placement="bar" />
               )}
               <span className="tmt-ui-topbar-title-current" title={title}>
