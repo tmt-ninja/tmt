@@ -63,6 +63,9 @@ func (i NativeInstallation) Launcher() string {
 	return filepath.Join(i.receipt.Prefix, "bin", flavor.Binary)
 }
 
+// Prefix returns the exact prefix verified by installation inspection.
+func (i NativeInstallation) Prefix() string { return i.receipt.Prefix }
+
 func (i NativeInstallation) Target() string     { return i.receipt.Target }
 func (i NativeInstallation) Executable() string { return i.executable }
 

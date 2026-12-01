@@ -48,6 +48,9 @@ func findOption(chain []*commandSpec, name string, short rune) *optionSpec {
 		}
 		leaf := chain[len(chain)-1]
 		if slices.Contains(rootOptions, opt.name) || leaf.accepts(opt.name) {
+			if opt.name == "plan" && leaf.name == "__native-upgrade-extensions" {
+				return &extensionUpgradePlanOption
+			}
 			extensionInstall := len(chain) == 3 && chain[1].name == "extension" && leaf.name == "install"
 			if opt.name == "channel" && (leaf.name == "upgrade" || extensionInstall) {
 				return &upgradeChannelOption

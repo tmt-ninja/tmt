@@ -171,6 +171,10 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		}
 	}
 
+	if invocation.path[0] == "__native-upgrade-extensions" {
+		return app.runExtensionUpgradePlan(ctx, invocation, stdout, stderr)
+	}
+
 	if invocation.path[0] == "__native-refresh-integrations" {
 		return app.runIntegrationRefresh(stdout)
 	}

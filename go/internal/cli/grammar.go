@@ -305,11 +305,12 @@ func init() {
 		"team",
 		"__consumption-sample", "__native-compact-database",
 		"__native-install", "__native-refresh-integrations", "__native-refresh-skills",
-		"__native-rename-database", "__native-schema", "__native-upgrade-extensions",
+		"__native-rename-database", "__native-schema",
 	} {
 		grammar.children = append(grammar.children, commandSpec{name: name, hidden: true})
 	}
 	grammar.children = append(grammar.children,
+		commandSpec{name: "__native-upgrade-extensions", summary: "Internal extension upgrade plan", hidden: true, options: []string{"plan"}},
 		commandSpec{name: "__allowance", summary: "Internal bounded intake of provider allowance observations", hidden: true, operands: []operandSpec{required("provider")}},
 		commandSpec{name: "__flush", summary: "Internal finite hook queue flusher", hidden: true, operands: []operandSpec{required("log-id")}},
 		commandSpec{name: "__pty-serve", summary: "Internal built-in host member supervisor", hidden: true, trailing: true,
