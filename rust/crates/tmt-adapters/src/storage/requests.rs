@@ -38,6 +38,17 @@ pub struct PassthroughFacts {
 }
 
 impl Storage {
+    /// The recipient's verified driver when it captures replies (#7126): a request typed to it
+    /// carries no reply command, and the final of the turn its text starts is the reply.
+    pub fn reply_capturing_driver(&self, identity: &str) -> Result<Option<String>, StorageError> {
+        let db = self.connection()?;
+        Ok(delivery::verified_activity(db, identity)?
+            .map(|(driver, _)| driver)
+            .filter(|driver| {
+                tmt_core::driver::descriptor::named(driver).is_some_and(|d| d.captures_replies)
+            }))
+    }
+
     /// `None` when the identity is unknown or retired.
     pub fn passthrough_facts(
         &self,
@@ -295,6 +306,9 @@ impl RequestRecords for RequestRows<'_> {
     }
     fn start_passthrough_capture(&mut self, id: &str, at: u64) -> Result<(), Self::Error> {
         passthrough::start_capture(self.0, id, at)
+    }
+    fn start_reply_capture(&mut self, id: &str, prompt: &str, at: u64) -> Result<(), Self::Error> {
+        passthrough::start_reply_capture(self.0, id, prompt, at)
     }
     fn fold_passthrough_capture(
         &mut self,

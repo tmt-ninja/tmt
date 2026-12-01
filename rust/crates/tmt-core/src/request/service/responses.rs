@@ -357,6 +357,30 @@ fn validate_proof<E>(
 
 /// Record the first final of an open request and give its originator the attention
 /// revision. The caller has already decided that the request accepts a final.
+/// A capture-only reply (#7126): the final of the turn a request's exact typed text started is
+/// that request's reply, stored as an ordinary final in the capture's own transaction. The first
+/// final wins: a reply already submitted (by `tmt reply`, or an earlier capture) is kept and this
+/// one is dropped, and a request that can no longer be answered records nothing.
+pub fn record_captured_final<E>(
+    records: &mut dyn RequestRecords<Error = E>,
+    request_id: &str,
+    body: &str,
+    now: u64,
+) -> Result<Option<FinalResponse>, RequestError<E>> {
+    if records.find_response(request_id)?.is_some() {
+        return Ok(None);
+    }
+    let Some(attempt) = records.find_request(request_id)? else {
+        return Ok(None);
+    };
+    if validate_exact_text(body.as_bytes()).is_err()
+        || answer_refusal(records, &attempt, now)?.is_some()
+    {
+        return Ok(None);
+    }
+    store_final(records, &attempt, body.to_owned(), now).map(Some)
+}
+
 pub(super) fn store_final<E>(
     records: &mut dyn RequestRecords<Error = E>,
     attempt: &RequestAttempt,

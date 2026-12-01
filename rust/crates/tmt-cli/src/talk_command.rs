@@ -65,6 +65,8 @@ struct Prepared {
     attempt_id: String,
     endpoint: Option<RequestEndpoint>,
     payload: String,
+    /// The payload carries no reply command: its turn's final is the reply (#7126).
+    captured: bool,
     previous_request_id: Option<String>,
     notify_originator: bool,
     wake: bool,
@@ -403,6 +405,13 @@ fn deliver(
                 .map_err(|error| correlation.state_error(error, false))?;
             // An offline acceptance is queue-only for this request, even if
             // the endpoint comes back during publication. Never re-wake it.
+            // The reply capture starts before the exact text is typed; a request that is no
+            // longer a claimed, unanswered one is not typed at all.
+            let eligible = eligible
+                && (!prepared.captured
+                    || RequestService::new(&mut *storage, wall_time_ms)
+                        .start_reply_capture(&correlation.request_id, &prepared.payload)
+                        .map_err(|error| correlation.state_error(error, false))?);
             let outcome = if correlation.offline {
                 crate::delivery::Delivery::Offline
             } else if eligible {

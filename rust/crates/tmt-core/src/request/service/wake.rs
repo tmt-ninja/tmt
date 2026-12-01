@@ -105,6 +105,35 @@ impl<R: RequestRepository, C: Fn() -> u64> RequestService<'_, R, C> {
         })
     }
 
+    /// A claimed wake to a driver that captures replies (#7126): starts the request's reply
+    /// capture before `prompt`, the exact text, is typed. `false` when the request is no longer
+    /// a claimed, unanswered ordinary request; nothing is typed then.
+    pub fn start_reply_capture(
+        &mut self,
+        request_id: &str,
+        prompt: &str,
+    ) -> Result<bool, RequestError<R::Error>> {
+        nonempty(request_id)?;
+        nonempty(prompt)?;
+        let clock = &self.clock;
+        self.repository.with_request_transaction(|records| {
+            let now = positive(clock())?;
+            let Some(attempt) = records.find_request(request_id)? else {
+                return Ok(false);
+            };
+            if attempt.kind != RequestKind::Request
+                || attempt.response_submitted_at_ms.is_some()
+                || records.wake_state(request_id, now)? != Some(WakeState::Claimed)
+                || records.delivery_policy(request_id)?.mode
+                    != super::super::digest::DeliveryMode::Request
+            {
+                return Ok(false);
+            }
+            records.start_reply_capture(request_id, prompt, now)?;
+            Ok(true)
+        })
+    }
+
     /// Recheck the accepted UUID and room after endpoint work, before pane input.
     pub fn wake_recipient_is_eligible(
         &mut self,
