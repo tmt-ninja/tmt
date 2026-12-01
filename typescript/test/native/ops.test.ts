@@ -1346,18 +1346,20 @@ o = "run touch ${marker}"
         completions.push(await runCli(direct, ['__complete', '--', 's']));
       }
       expect(completions[0].stdout).toBe('skill\nsquad\n');
-      const skill = await runCli(sandbox, ['ops', 'skill', 'show']);
-      expect(skill.stdout).toContain('`ctrl-r` refreshes without discarding entered text');
-      expect(skill.stdout).toContain('an explicit `f5 = "refresh"` binding');
-      expect(skill.stdout).not.toContain('Ctrl-R');
-      expect(skill.stdout).toBe(
+      const shipped = (file: string) =>
         readFileSync(
           fileURLToPath(
-            new URL('../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md', import.meta.url)
+            new URL(`../../../extensions/tmt-ops/skills/tmt-ops/${file}`, import.meta.url)
           ),
           'utf8'
-        )
-      );
+        );
+      const skill = await runCli(sandbox, ['ops', 'skill', 'show']);
+      expect(skill.stdout).toBe(shipped('SKILL.md'));
+      const appearance = await runCli(sandbox, ['ops', 'skill', 'show', 'appearance']);
+      expect(appearance.stdout).toContain('`ctrl-r` refreshes without discarding entered text');
+      expect(appearance.stdout).toContain('an explicit `f5 = "refresh"` binding');
+      expect(appearance.stdout).not.toContain('Ctrl-R');
+      expect(appearance.stdout).toBe(shipped('references/appearance.md'));
     });
   });
 

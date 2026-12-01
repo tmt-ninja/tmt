@@ -1,7 +1,8 @@
 # Ops development
 
-The shipped lead skill is `extensions/tmt-ops/skills/tmt-ops/SKILL.md`; this skill
-is for developing the extension. Shared gates are in
+The shipped lead skill is `extensions/tmt-ops/skills/tmt-ops/SKILL.md`, a short entry point
+whose `references/` files `tmt ops skill show <name>` prints; a new reference also needs its
+`include_str!` entry in `tmt-ops/src/main.rs`. This skill is for developing the extension. Shared gates are in
 [development procedures](../../tmt-dev/references/development.md). Board rendering uses the internal TUI
 markup: see [tmt-tui](../../tmt-tui/SKILL.md).
 

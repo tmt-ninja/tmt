@@ -1,7 +1,7 @@
 # Ops workspace surface
 
 [board.md](board.md) owns frame routing, the WP1 composer and shared scroll integration.
-The shipped Squad skill owns [workspace controls](../../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md#home-dashboard).
+The shipped Squad skill owns [workspace controls](../../../../extensions/tmt-ops/skills/tmt-ops/references/activity.md#home-dashboard).
 Acquisition fences and usage evidence belong to [refresh-and-meter.md](refresh-and-meter.md);
 validated send effects belong to [config-and-effects.md](config-and-effects.md).
 

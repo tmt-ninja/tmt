@@ -4,8 +4,8 @@ The [developer SKILL](../SKILL.md#board-surface-ownership) owns the surface map 
 extension invariants. [Full-screen interaction](../../../../design/cli-style.md#full-screen-interaction)
 owns interaction and appearance rules; the [TUI reference](../../tmt-tui/references/pipeline-and-components.md)
 owns admission, geometry, painting and shared components. The shipped Squad skill owns
-[board controls](../../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md#board-appearance)
-and [row configuration](../../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md#columns-and-row-lines).
+[board controls](../../../../extensions/tmt-ops/skills/tmt-ops/references/appearance.md#board-appearance)
+and [row configuration](../../../../extensions/tmt-ops/skills/tmt-ops/references/layout.md#columns-and-row-lines).
 
 Surface references: [HOME](board-home.md), [notebooks/detail/replies](board-notebooks.md)
 and [cron](board-cron.md). Acquisition belongs to [refresh-and-meter.md](refresh-and-meter.md);
@@ -70,7 +70,7 @@ Workspace tree/detail and conversation chrome use shared Strip/Scrolls.
 `pane_chrome` projects App focus into a frame on all four sides: the focused pane has heavy lines
 (`┏━┓ ┃ ┗━┛`; ASCII `+=+ # +=+`) in the bright `text` role and a bold `▸ ` title (`> ` with the
 board's ASCII glyph switch); other panes have light dim lines (`┌─┐ │ └─┘`) and a `muted` title.
-Content keeps full contrast. Panes under six rows keep only the top rule, and the Digest tab
+Content keeps full contrast. Panes under six rows keep only the top rule, and the Activity tab
 leaves the divider column between two framed panes blank (the drag handle stays). The Agents tab
 has no boxes: `pane_chrome::mark_focused_rule` makes the focused column's control rule heavy and
 bright with a leading bold `▸`, and its `▸` counts as part of the rule for the resize hit.
@@ -397,7 +397,7 @@ no raw key interception or default binding is added.
 
 ## Workspace and retained identity
 
-`board::shell` selects Agents/Digest without loading a second roster.
+`board::shell` selects Agents/Activity without loading a second roster.
 `board::keycap` projects effective configured keys through the shared style
 keycap painter; tab, filter, search and Snapshots hosts retain their activation
 and geometry owners. Snapshots uses the existing recovery controller on every tab,
@@ -659,7 +659,7 @@ TUI admission and eager `squad-projected-v1` binding. Field/source validity reus
 `rows::field_name`, `OWN_FIELDS`, `ColumnSource` and `Format`; provider names are
 checked syntactically, without configuration/data. It materializes nothing and the
 board never loads the file. The shipped skill owns the
-[schema and examples](../../../../extensions/tmt-ops/skills/tmt-ops/SKILL.md#offline-markup-authoring).
+[schema and examples](../../../../extensions/tmt-ops/skills/tmt-ops/references/markup.md#offline-markup-authoring).
 
 ## Verification
 
