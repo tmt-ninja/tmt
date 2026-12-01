@@ -346,7 +346,9 @@ for (const width of [1440, 390])
       // The structured stage gives the title its desktop inset before any Copy action.
       await expect(page.locator('#work-page-fixture .structured-page-stage')).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
-      await expect(topNumber).toHaveCount(0);
+      // The phone keeps its copy control in the resting bar. Desktop names only the project.
+      if (width === 390) await expect(topNumber).toBeVisible();
+      else await expect(topNumber).toHaveCount(0);
       await page.evaluate(() => navigator.clipboard.writeText('before menu'));
       await page.evaluate(() => window.scrollTo(0, 600));
       const capsule = bar.getByRole('button', {
@@ -356,6 +358,7 @@ for (const width of [1440, 390])
       const ticket = capsule.locator('.tmt-ui-shell-pill-ticket');
       await expect(ticket).toHaveText('COLAB-128');
       await expect(ticket).toBeVisible();
+      await expect(topNumber).toHaveCount(0);
       await ticket.click();
       await expect(capsule).toHaveAttribute('aria-expanded', 'true');
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('before menu');
@@ -363,6 +366,8 @@ for (const width of [1440, 390])
       await expect(capsule).toHaveAttribute('aria-expanded', 'false');
       await page.evaluate(() => window.scrollTo(0, 0));
       await expect(capsule).toHaveCount(0);
+      if (width === 390) await expect(topNumber).toBeVisible();
+      else await expect(topNumber).toHaveCount(0);
 
       const before = await title.boundingBox();
       await pageNumber.click();
