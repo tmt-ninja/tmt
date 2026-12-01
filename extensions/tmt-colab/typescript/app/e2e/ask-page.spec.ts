@@ -1360,9 +1360,10 @@ for (const width of [1440, 390])
     const toggle = outline.locator('.page-outline-toggle');
     if (width === 1440) {
       const bar = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
+      const frameBox = (await frame.boundingBox())!;
       const control = (await toggle.boundingBox())!;
-      expect(control.y).toBeGreaterThanOrEqual(bar.y);
-      expect(control.y + control.height).toBeLessThanOrEqual(bar.y + bar.height);
+      expect(control.y).toBeGreaterThanOrEqual(bar.y + bar.height - 0.5);
+      expect(control.x + control.width).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
     }
     if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
     if (width === 1440) {
