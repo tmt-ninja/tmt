@@ -36,8 +36,8 @@ type extensionUpgradePlanRow struct {
 	Product string                     `json:"product"`
 	Status  string                     `json:"status"`
 	Version string                     `json:"version,omitempty"`
-	Hint    string                     `json:"hint,omitempty"`
 	Reason  string                     `json:"reason,omitempty"`
+	Hint    string                     `json:"hint,omitempty"`
 	Message string                     `json:"message,omitempty"`
 	Error   *extensionUpgradePlanError `json:"error,omitempty"`
 

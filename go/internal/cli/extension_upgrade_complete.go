@@ -24,6 +24,7 @@ type completeExtensionUpgradePlan struct {
 	failedVersions map[string]any
 	missing        []map[string]any
 	providers      []map[string]any
+	wire           map[string]jsontext.Value // Original order and opaque diagnostics from an approved plan.
 }
 
 // prepareCompleteExtensionProducts combines the installed and missing offers
@@ -166,7 +167,9 @@ func decodeCompleteExtensionUpgradePlan(input []byte) *completeExtensionUpgradeP
 			failedVersions[row["product"].(string)] = row["version"]
 		}
 	}
-	return &completeExtensionUpgradePlan{installed, failedVersions, missing, providers}
+	return &completeExtensionUpgradePlan{
+		installed: installed, failedVersions: failedVersions, missing: missing, providers: providers, wire: raw,
+	}
 }
 
 func completePlanRows(value any, limit int, key string, valid func(map[string]any) bool) ([]map[string]any, bool) {

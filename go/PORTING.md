@@ -2254,7 +2254,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   is inspected only when its destination is another `hooks.json`; other
   leaves need manual review before any input is read. Private fake homes
   pin scope order, shared roots, recorded targets, and matching native
-  hook digests. Negotiation, emission, and apply are pending.
+  hook digests. Bounded v2 encoding follows `complete.rs::Plan::document`.
+  Private frozen product and provider fixtures compare the whole document
+  bytes with native. The pure chooser follows `Plan::defaults` and
+  `Plan::select`, leaving all provider scopes unselected under `--yes` and
+  preserving the Remote dependency for Colab. `Plan::without_consent`
+  projects pending offers without changing the approved plan.
+  Negotiation, worker emission, and apply are pending.
   The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -277,8 +278,11 @@ func TestPrepareCompleteExtensionProductsUsesInventoryAndNativeSkillDecisions(t 
 		if nativePlan == nil {
 			t.Fatalf("invalid native offer document: %s", result.Stdout)
 		}
-		// Provider preparation belongs to a separate slice.
-		nativePlan.providers = nil
+		goPlan.providers = prepareCompleteExtensionProviders(root, prefix)
+		encoded, err := encodeCompleteExtensionUpgradePlan(goPlan)
+		if err != nil || string(encoded)+"\n" != string(result.Stdout) {
+			t.Fatalf("Go complete plan = %s (%v)\nNative complete plan = %s", encoded, err, result.Stdout)
+		}
 		if !goPlan.sameScope(nativePlan) || !reflect.DeepEqual(goPlan.missing, nativePlan.missing) ||
 			!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
 			t.Fatalf("native %s; Go installed=%+v missing=%+v", result.Stdout, goPlan.installed, goPlan.missing)
@@ -487,6 +491,13 @@ func TestPrepareCompleteExtensionProvidersPrivateScope(t *testing.T) {
 				t.Fatalf("native provider plan = %s %s (%v, exit %d)", got.Stdout, got.Stderr, err, got.ExitCode)
 			}
 			plan := decodeCompleteExtensionUpgradePlan(got.Stdout)
+			frozen := decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(emptyExtensionPlan, "", "")))
+			goPlan := prepareCompleteExtensionProducts(t.Context(), root, prefix, false, frozen, nil)
+			goPlan.providers = want
+			encoded, encodeErr := encodeCompleteExtensionUpgradePlan(goPlan)
+			if encodeErr != nil || string(encoded)+"\n" != string(got.Stdout) {
+				t.Fatalf("Go complete plan = %s (%v)\nNative complete plan = %s", encoded, encodeErr, got.Stdout)
+			}
 			if plan == nil || !reflect.DeepEqual(plan.providers, want) || !reflect.DeepEqual(state, snapshotInstallFixture(t, world)) {
 				t.Fatalf("Go provider scope = %+v\nNative provider scope = %s", want, got.Stdout)
 			}
@@ -545,5 +556,111 @@ func TestPrepareCompleteExtensionProvidersPrivateScope(t *testing.T) {
 	if len(rows) != 6 || rows[3]["provider"] != "agy" || rows[3]["status"] != "needsApproval" ||
 		rows[3]["message"] != "The linked settings target is outside the upgrade preview scope; review setup manually." {
 		t.Fatalf("unexpected output for off-scope linked input: %+v", rows)
+	}
+}
+
+func TestEncodeCompleteExtensionUpgradePlanBoundAndNativeOrder(t *testing.T) {
+	wire := completePlanFixture(completePlanInstalled, completePlanMissingOps, completePlanClaude)
+	// Native serde_json keeps an overwritten key in its original position
+	// and normalizes numeric exponents without rounding large integers.
+	duplicate := strings.Replace(wire, `"b":true,"a":2`, `"b":null,"a":-0,"b":1E2`, 1)
+	want := strings.Replace(wire, `"b":true,"a":2`, `"b":1e+2,"a":0`, 1)
+	plan := decodeCompleteExtensionUpgradePlan([]byte(duplicate))
+	if plan == nil {
+		t.Fatal("fixture refused")
+	}
+	encoded, err := encodeCompleteExtensionUpgradePlan(plan)
+	if err != nil || string(encoded) != want {
+		t.Fatalf("encoded = %s (%v), want %s", encoded, err, want)
+	}
+
+	plan = decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(emptyExtensionPlan, completePlanMissingOps, "")))
+	plan.wire = nil // Exercise a generated plan at the encoder's boundary.
+	encoded, err = encodeCompleteExtensionUpgradePlan(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.missing[0]["hint"] = "fixture" + strings.Repeat("a", extensionUpgradePlanLimit-len(encoded))
+	if encoded, err = encodeCompleteExtensionUpgradePlan(plan); err != nil || len(encoded) != extensionUpgradePlanLimit {
+		t.Fatalf("64 KiB plan: size=%d err=%v", len(encoded), err)
+	}
+	plan.missing[0]["hint"] = plan.missing[0]["hint"].(string) + "a"
+	if encoded, err = encodeCompleteExtensionUpgradePlan(plan); err == nil || encoded != nil {
+		t.Fatalf("oversized plan: size=%d err=%v", len(encoded), err)
+	}
+}
+
+func TestCompleteExtensionUpgradePlanDefaultsAndConsentProjection(t *testing.T) {
+	installed := strings.Replace(completePlanInstalled, `"products":[`,
+		`"products":[{"product":"digest","status":"unchanged","version":"1.2.3-alpha.4"},`, 1)
+	wire := completePlanFixture(installed, completePlanMissingDigest+","+completePlanMissingOps,
+		completePlanClaude+","+completePlanNext)
+	plan := decodeCompleteExtensionUpgradePlan([]byte(wire))
+	if plan == nil {
+		t.Fatal("fixture refused")
+	}
+	for _, consent := range []bool{false, true} {
+		selected := plan.withDefaults(consent)
+		for _, row := range selected.missing {
+			if row["selected"] != consent {
+				t.Fatalf("extension selection with consent %t = %v", consent, row)
+			}
+		}
+		for _, row := range selected.providers {
+			if row["selected"] != false {
+				t.Fatalf("provider selected by default with consent %t = %v", consent, row)
+			}
+		}
+		if !plan.sameScope(selected) {
+			t.Fatal("defaults changed frozen scope")
+		}
+	}
+	encoded, err := jsonv2.Marshal(plan.withoutConsent())
+	want := `{"products":[{"product":"colab","status":"failed","version":{"a":1.0,"b":2},"error":{"code":"fixture","message":"failed"}},{"product":"remote","status":"consentRequired","version":"1.2.3","availableVersion":"1.2.4","hint":"tmt upgrade --yes"},` +
+		strings.Replace(completePlanMissingDigest, "pending", "consentRequired", 1) + "," +
+		strings.Replace(completePlanMissingOps, "pending", "consentRequired", 1) + `],"providers":[` +
+		strings.Replace(completePlanClaude, "pending", "consentRequired", 1) + "," + completePlanNext + "]}"
+	if err != nil || string(encoded) != want {
+		t.Fatalf("no consent = %s (%v), want %s", encoded, err, want)
+	}
+	unchanged, err := encodeCompleteExtensionUpgradePlan(plan)
+	if err != nil || string(unchanged) != wire {
+		t.Fatalf("defaults or no-consent projection mutated source: %s (%v)", unchanged, err)
+	}
+}
+
+func TestCompleteExtensionUpgradePlanSelectionDependencies(t *testing.T) {
+	remote := strings.Replace(completePlanMissingOps, "ops", "remote", 1)
+	colab := strings.Replace(completePlanMissingOps, "ops", "colab", 1)
+	plan := decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(emptyExtensionPlan, remote+","+colab, completePlanClaude)))
+	if plan == nil {
+		t.Fatal("fixture refused")
+	}
+	selected := plan.withDefaults(false)
+	if hint := selected.toggleSelection(1); hint != "Remote was checked because Colab needs it." ||
+		selected.missing[0]["selected"] != true || selected.missing[1]["selected"] != true {
+		t.Fatalf("Colab selection: %s %+v", hint, selected.missing)
+	}
+	if hint := selected.toggleSelection(0); hint != "Colab was unchecked because it needs Remote." ||
+		selected.missing[0]["selected"] != false || selected.missing[1]["selected"] != false {
+		t.Fatalf("Remote deselection: %s %+v", hint, selected.missing)
+	}
+	if hint := selected.toggleSelection(2); hint != "" || selected.providers[0]["selected"] != true {
+		t.Fatalf("explicit provider selection: %s %+v", hint, selected.providers)
+	}
+	if !plan.sameScope(selected) {
+		t.Fatal("chooser changed frozen scope")
+	}
+
+	failedRemote := `{"product":"remote","action":"install","status":"failed","selected":false,"message":"failure","hint":"recovery"}`
+	plan = decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(emptyExtensionPlan, failedRemote+","+colab, "")))
+	selected = plan.withDefaults(false)
+	if hint := selected.toggleSelection(0); hint != "This item needs the displayed recovery command." ||
+		selected.missing[0]["selected"] != false {
+		t.Fatalf("failed Remote selection: %s %+v", hint, selected.missing)
+	}
+	if hint := selected.toggleSelection(1); hint != "Remote needs attention before Colab can be installed." ||
+		selected.missing[1]["selected"] != false {
+		t.Fatalf("Colab without eligible Remote: %s %+v", hint, selected.missing)
 	}
 }
