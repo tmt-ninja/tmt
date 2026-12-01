@@ -556,7 +556,9 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   names `backtab`. `App::newline_key` is the one source of the new-line key: the footer
   caption and the info line under the input say `Shift+Enter`/`Shift+⏎` only with confirmed
   keyboard enhancement or that request, otherwise `Alt+Enter`/`Alt+⏎`. Terminals own IME preedit; committed Unicode enters the same
-  editor. `composer::paste` owns the shared message-field classification and label
+  editor. In Talk, a ready run of unbracketed text keys with a newline or enough
+  content to fold goes through the paste handler. A lone or trailing Enter still
+  submits. `composer::paste` owns the shared message-field classification and label
   body: a paste folds when it exceeds 500 Unicode characters or 10 content lines.
   CRLF is one break; one terminal LF, CRLF or CR does not add a content line,
   while further blank lines count. Counting never normalizes source bytes.

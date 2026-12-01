@@ -126,9 +126,12 @@ use crate::{
 use app::{App, Effect, Request, Snapshot};
 use ratatui::{
     Terminal,
-    crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind},
+    crossterm::event::{
+        self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
+    },
 };
 use std::{
+    collections::VecDeque,
     io,
     ops::ControlFlow,
     sync::{
@@ -186,6 +189,10 @@ pub(in crate::board) enum BoardEvent {
     IdleAlert(idle_alert_editor::Completed),
     Orchestration(orchestration::write::Completed),
     Input(Event),
+    ReadyKeys {
+        keys: Vec<KeyEvent>,
+        continues: bool,
+    },
     InputClosed,
     Snapshot {
         cancellation: crate::runner::Cancellation,
@@ -388,6 +395,7 @@ impl BoardEvent {
             Self::DriverKeySaved(_) => "DriverKeySaved",
             Self::WheelUpEscapes => "WheelUpEscapes",
             Self::Input(Event::Key(_)) => "Input::Key",
+            Self::ReadyKeys { .. } => "ReadyKeys",
             Self::Input(Event::Mouse(_)) => "Input::Mouse",
             Self::Input(Event::Paste(_)) => "Input::Paste",
             Self::Input(Event::FocusGained) => "Input::FocusGained",
@@ -436,8 +444,25 @@ fn spawn_input(
 ) {
     std::thread::spawn(move || {
         let mut used = Instant::now();
+        let mut keys = Vec::new();
+        let flush = |keys: &mut Vec<KeyEvent>, continues| {
+            keys.is_empty()
+                || sender
+                    .send(BoardEvent::ReadyKeys {
+                        keys: std::mem::take(keys),
+                        continues,
+                    })
+                    .is_ok()
+        };
         loop {
-            match event::poll(INPUT_WAIT) {
+            // Keep a ready text run together before publishing it to the UI
+            // thread. A receiver draining one key at a time could outrun us.
+            let wait = if keys.is_empty() {
+                INPUT_WAIT
+            } else {
+                Duration::ZERO
+            };
+            match event::poll(wait) {
                 Ok(true) => {
                     let Ok(event) = event::read() else {
                         break;
@@ -465,12 +490,27 @@ fn spawn_input(
                             board.touch();
                             used = Instant::now();
                         }
-                        if sender.send(BoardEvent::Input(event)).is_err() {
+                        if let Event::Key(key) = event
+                            && queued_text_char(key)
+                                .is_some_and(|ch| ch != '\n' || !keys.is_empty())
+                        {
+                            if keys.len() == EVENT_BATCH_LIMIT && !flush(&mut keys, true) {
+                                return;
+                            }
+                            keys.push(key);
+                            continue;
+                        }
+                        if !flush(&mut keys, false)
+                            || sender.send(BoardEvent::Input(event)).is_err()
+                        {
                             return;
                         }
                     }
                 }
                 Ok(false) => {
+                    if !flush(&mut keys, false) {
+                        return;
+                    }
                     if let Some(filter) = &mut filter {
                         for event in filter.expire(Instant::now()) {
                             if sender.send(BoardEvent::Input(event)).is_err() {
@@ -482,7 +522,9 @@ fn spawn_input(
                 Err(_) => break,
             }
         }
-        let _ = sender.send(BoardEvent::InputClosed);
+        if flush(&mut keys, false) {
+            let _ = sender.send(BoardEvent::InputClosed);
+        }
     });
 }
 
@@ -890,13 +932,79 @@ const EVENT_BATCH_LIMIT: usize = 1024;
 fn is_plain_text(event: &BoardEvent) -> bool {
     match event {
         BoardEvent::Input(Event::Paste(_)) => true,
-        BoardEvent::Input(Event::Key(key)) => {
-            key.kind == KeyEventKind::Press
-                && matches!(key.code, KeyCode::Char(ch) if !ch.is_control())
-                && (key.modifiers - KeyModifiers::SHIFT).is_empty()
-        }
+        BoardEvent::Input(Event::Key(key)) => printable(*key).is_some(),
         _ => false,
     }
+}
+
+fn printable(key: KeyEvent) -> Option<char> {
+    match key.code {
+        KeyCode::Char(ch)
+            if key.kind == KeyEventKind::Press
+                && !ch.is_control()
+                && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+        {
+            Some(ch)
+        }
+        _ => None,
+    }
+}
+
+fn queued_text_char(key: KeyEvent) -> Option<char> {
+    match (key.kind, key.code, key.modifiers) {
+        (KeyEventKind::Press, KeyCode::Enter, KeyModifiers::NONE)
+        // Crossterm decodes raw LF as Ctrl+J.
+        | (KeyEventKind::Press, KeyCode::Char('j'), KeyModifiers::CONTROL) => Some('\n'),
+        _ => printable(key),
+    }
+}
+
+fn expand_ready_keys(
+    app: &App,
+    mut keys: Vec<KeyEvent>,
+    continues: bool,
+    pending: &mut VecDeque<BoardEvent>,
+) -> usize {
+    let talk = app
+        .input
+        .as_ref()
+        .is_some_and(|input| matches!(input.compose, app::Compose::Talk { .. }))
+        && !app.framed()
+        && app.terminals.typing().is_none()
+        && !app.modal_open();
+    let mut consumed = 1;
+    if talk {
+        // A budget boundary inside a ready run is not a Send boundary.
+        let end = if continues {
+            keys.len()
+        } else {
+            let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+            keys.iter()
+                .rposition(|key| *key != enter)
+                .map_or(0, |i| i + 1)
+        };
+        let mut text = String::new();
+        let mut after_enter = false;
+        for &key in &keys[..end] {
+            if let Some(ch) = queued_text_char(key)
+                && !(after_enter && key.code == KeyCode::Char('j') && ch == '\n')
+            {
+                text.push(ch);
+            }
+            // CR followed by raw LF represents one break.
+            after_enter = key.code == KeyCode::Enter;
+        }
+        if text.contains('\n') || composer::paste::should_fold(&text) {
+            pending.push_back(BoardEvent::Input(Event::Paste(text)));
+            keys.drain(..end);
+            consumed = end;
+        }
+    }
+    pending.extend(
+        keys.into_iter()
+            .map(|key| BoardEvent::Input(Event::Key(key))),
+    );
+    consumed
 }
 
 fn apply_ready_events(
@@ -904,25 +1012,36 @@ fn apply_ready_events(
     stop: &AtomicUsize,
     input: &Receiver<BoardEvent>,
     wait: Duration,
-    deferred: &mut Option<BoardEvent>,
+    deferred: &mut VecDeque<BoardEvent>,
     mut apply: impl FnMut(
         &mut App,
         Result<BoardEvent, RecvTimeoutError>,
-        &mut Option<BoardEvent>,
+        &mut VecDeque<BoardEvent>,
     ) -> ControlFlow<Option<i32>, bool>,
 ) -> ControlFlow<Option<i32>> {
-    let mut received = deferred.take().map_or_else(|| input.recv_timeout(wait), Ok);
-    for processed in 1..=EVENT_BATCH_LIMIT {
+    let mut received = deferred
+        .pop_front()
+        .map_or_else(|| input.recv_timeout(wait), Ok);
+    let mut remaining = EVENT_BATCH_LIMIT;
+    loop {
+        let consumed = if let Ok(BoardEvent::ReadyKeys { keys, continues }) = received {
+            let consumed = expand_ready_keys(app, keys, continues, deferred);
+            received = Ok(deferred.pop_front().expect("ready keys are nonempty"));
+            consumed
+        } else {
+            1
+        };
         let batchable = observe_navigation(
             app,
             received,
             |received| received.as_ref().ok().map(BoardEvent::trace_cause),
             |app, received| apply(app, received, deferred),
         )?;
-        if !batchable || processed == EVENT_BATCH_LIMIT || terminal::stop_signal(stop).is_some() {
+        remaining = remaining.saturating_sub(consumed);
+        if !batchable || remaining == 0 || terminal::stop_signal(stop).is_some() {
             break;
         }
-        let Ok(next) = input.try_recv() else {
+        let Some(next) = deferred.pop_front().or_else(|| input.try_recv().ok()) else {
             break;
         };
         received = Ok(next);
@@ -972,7 +1091,7 @@ fn session(
     // before the next frame, or at the end of this turn when none is due.
     let mut capture_lost = false;
     // Geometry-sensitive input waits for the pending frame without losing its place in the queue.
-    let mut deferred: Option<BoardEvent> = None;
+    let mut deferred = VecDeque::new();
     let mut wanted: Option<usage_report::Request> = None;
     // The labels reader was started with the window the app opens with.
     let mut labels_published = crate::labels::ReadDemand {
@@ -1269,7 +1388,7 @@ fn session(
                     && (app.is_searching() || app.reference_editor().is_some());
                 let received = match received {
                     Ok(event) if dirty && !batchable => {
-                        *deferred = Some(event);
+                        deferred.push_front(event);
                         return ControlFlow::Continue(false);
                     }
                     other => other,
@@ -1913,7 +2032,7 @@ fn session(
                                         app.mouse(event, Instant::now())
                                     })
                                 });
-                            *deferred = next;
+                            deferred.extend(next);
                             effect
                         }
                     }
@@ -4868,6 +4987,118 @@ print(json.dumps(out))
             let expected: Vec<_> = boundaries.iter().map(|&end| &text[..end]).collect();
             assert_eq!(frames, expected);
         }
+    }
+
+    fn ready_keys(text: &str, continues: bool) -> BoardEvent {
+        BoardEvent::ReadyKeys {
+            keys: text
+                .chars()
+                .map(|ch| match ch {
+                    '\r' => KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                    '\n' => KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
+                    _ => KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+                })
+                .collect(),
+            continues,
+        }
+    }
+
+    #[test]
+    fn ready_talk_paste_preserves_text_without_sending_and_matches_direct_paste() {
+        for (keys, text, folds) in [
+            (
+                "one\rtwo\nthree\r\nfour".into(),
+                "one\ntwo\nthree\nfour".into(),
+                0,
+            ),
+            ("x".repeat(500), "x".repeat(500), 0),
+            ("漢".repeat(501), "漢".repeat(501), 1),
+            (["line"; 10].join("\r"), ["line"; 10].join("\n"), 0),
+            (["line"; 11].join("\r"), ["line"; 11].join("\n"), 1),
+        ] {
+            let mut app = talk_batch_board();
+            let mut direct = talk_batch_board();
+            assert_eq!(direct.paste(&text), Effect::None);
+            run_input_batch(&mut app, [ready_keys(&keys, false)], no_io, |_| Ok(()));
+            let editor = &app.input.as_ref().unwrap().text;
+            assert_eq!(editor.as_str(), text);
+            assert_eq!(editor.folds().len(), folds);
+            assert_eq!(editor, &direct.input.as_ref().unwrap().text);
+        }
+    }
+
+    #[test]
+    fn lone_and_trailing_enter_send_once_with_all_interior_breaks() {
+        for (queued, draft, expected) in [
+            (None, "existing draft", "existing draft"),
+            (Some("short\r"), "", "short"),
+            (Some("first\r\rsecond\r"), "", "first\n\nsecond"),
+        ] {
+            let mut app = talk_batch_board();
+            assert_eq!(app.paste(draft), Effect::None);
+            let events = [queued
+                .map(|text| ready_keys(text, false))
+                .unwrap_or_else(|| key(KeyCode::Enter))];
+            let sent = std::cell::RefCell::new(Vec::new());
+            run_input_batch(
+                &mut app,
+                events,
+                |job| {
+                    let lane::Job::Send {
+                        request: Request::Chat { text, .. },
+                        ..
+                    } = job
+                    else {
+                        panic!("unexpected job {job:?}");
+                    };
+                    sent.borrow_mut().push(text);
+                },
+                |_| Ok(()),
+            );
+            assert_eq!(*sent.borrow(), [expected]);
+        }
+    }
+
+    #[test]
+    fn ready_talk_paste_yields_at_the_budget_and_keeps_the_break_before_the_next_chunk() {
+        let first = "a".repeat(EVENT_BATCH_LIMIT - 1) + "\r";
+        let last = "second chunk";
+        let mut app = talk_batch_board();
+        let mut frames = Vec::new();
+        run_input_batch(
+            &mut app,
+            [ready_keys(&first, true), ready_keys(last, false)],
+            no_io,
+            |app| {
+                frames.push(app.input.as_ref().unwrap().text.as_str().to_owned());
+                Ok(())
+            },
+        );
+        let first = first.replace('\r', "\n");
+        assert_eq!(frames, [String::new(), first.clone(), first + last]);
+    }
+
+    #[test]
+    fn another_editor_replays_ready_keys_as_keys_and_keeps_the_resize_barrier() {
+        let mut app = talk_batch_board();
+        app.ask("Status".into(), app::Compose::Workspace, "product".into());
+        let mut frames = Vec::new();
+        run_input_batch(
+            &mut app,
+            [
+                ready_keys(&"x".repeat(501), false),
+                BoardEvent::Input(Event::Resize(100, 30)),
+                ready_keys("y", false),
+            ],
+            no_io,
+            |app| {
+                let text = &app.input.as_ref().unwrap().text;
+                assert!(text.folds().is_empty());
+                frames.push(text.as_str().len());
+                Ok(())
+            },
+        );
+        assert_eq!(frames, [0, 501, 501, 502]);
     }
 
     #[test]

@@ -112,8 +112,10 @@ draft and leaves the composer ready, even if delivery is uncertain; do not resen
 that request. Refusal without a retained request keeps the draft. Sent turns and
 exactly correlated replies are bounded session feedback, not durable history.
 
-Bracketed paste never submits. Message text is limited to 1 MiB, with exact text and
-newlines preserved. Paste over 500 Unicode characters or 10 content lines becomes
+Bracketed paste never submits. If your terminal passes a paste as a group of keys,
+Talk keeps line breaks within that group in the draft and applies the same chip
+rule. Enter by itself or at the end of the group still submits. Message text is
+limited to 1 MiB. Paste over 500 Unicode characters or 10 content lines becomes
 an inline fold; exactly 500 characters or 10 lines stays ordinary text. CRLF is one
 break, and one terminal LF, CRLF or CR does not add a content line; further blank
 lines count. Direct-message folds show a chip: click its body or press Ctrl-P at
