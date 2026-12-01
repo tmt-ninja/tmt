@@ -127,48 +127,73 @@ impl Progress {
     ) -> io::Result<()> {
         line(out, terminal, live, &self.title, Token::Title)?;
         for step in [Step::Download, Step::Verify, Step::Activate] {
-            let row = &self.rows[step.index()];
-            let (mark, token) = match row.state {
-                State::Waiting => ("·", Token::Dim),
-                State::Running => (frame.map_or("⠹", |f| SPINNER[f]), Token::Accent),
-                State::Done => (Mark::Done.symbol(), Mark::Done.token()),
-                State::Failed => (Mark::Failed.symbol(), Mark::Failed.token()),
-                State::Warning => (Mark::Warning.symbol(), Mark::Warning.token()),
-            };
-            let detail = if let Some(transfer) = row.transfer {
-                let received = bytes(transfer.received_bytes);
-                let size = match transfer.total_bytes {
-                    Some(total) if total > 0 => {
-                        let filled = ((u128::from(transfer.received_bytes.min(total)) * 24)
-                            / u128::from(total)) as usize;
-                        format!(
-                            "{}{}  {received} of {}",
-                            "━".repeat(filled),
-                            "─".repeat(24 - filled),
-                            bytes(total)
-                        )
-                    }
-                    _ => format!("{received} downloaded"),
-                };
-                let rate = if row.state == State::Running && !transfer.elapsed.is_zero() {
-                    format!(
-                        " · {}/s",
-                        bytes(
-                            (transfer.received_bytes as f64 / transfer.elapsed.as_secs_f64())
-                                as u64
-                        )
-                    )
-                } else {
-                    String::new()
-                };
-                format!("{size}{rate}")
-            } else {
-                row.detail.clone()
-            };
+            let (mark, token, detail) = self.rows[step.index()].show(frame);
             let text = format!("{mark} {:12} {detail}", step.label());
             line(out, terminal, live, &text, token)?;
         }
         Ok(())
+    }
+
+    /// The step a one-line row shows: the furthest one that has started.
+    fn current(&self) -> Step {
+        [Step::Activate, Step::Verify, Step::Download]
+            .into_iter()
+            .find(|step| self.rows[step.index()].state != State::Waiting)
+            .unwrap_or(Step::Download)
+    }
+
+    /// The block as one line: its title, then the step it has reached.
+    fn render_row(
+        &self,
+        out: &mut Vec<u8>,
+        terminal: Terminal,
+        frame: Option<usize>,
+        live: bool,
+    ) -> io::Result<()> {
+        let step = self.current();
+        let (mark, token, detail) = self.rows[step.index()].show(frame);
+        let text = format!("{mark} {}  {} {detail}", self.title, step.label());
+        line(out, terminal, live, &text, token)
+    }
+}
+
+impl Row {
+    fn show(&self, frame: Option<usize>) -> (&'static str, Token, String) {
+        let (mark, token) = match self.state {
+            State::Waiting => ("·", Token::Dim),
+            State::Running => (frame.map_or("⠹", |f| SPINNER[f]), Token::Accent),
+            State::Done => (Mark::Done.symbol(), Mark::Done.token()),
+            State::Failed => (Mark::Failed.symbol(), Mark::Failed.token()),
+            State::Warning => (Mark::Warning.symbol(), Mark::Warning.token()),
+        };
+        let detail = if let Some(transfer) = self.transfer {
+            let received = bytes(transfer.received_bytes);
+            let size = match transfer.total_bytes {
+                Some(total) if total > 0 => {
+                    let filled = ((u128::from(transfer.received_bytes.min(total)) * 24)
+                        / u128::from(total)) as usize;
+                    format!(
+                        "{}{}  {received} of {}",
+                        "━".repeat(filled),
+                        "─".repeat(24 - filled),
+                        bytes(total)
+                    )
+                }
+                _ => format!("{received} downloaded"),
+            };
+            let rate = if self.state == State::Running && !transfer.elapsed.is_zero() {
+                format!(
+                    " · {}/s",
+                    bytes((transfer.received_bytes as f64 / transfer.elapsed.as_secs_f64()) as u64)
+                )
+            } else {
+                String::new()
+            };
+            format!("{size}{rate}")
+        } else {
+            self.detail.clone()
+        };
+        (mark, token, detail)
     }
 }
 
@@ -225,7 +250,7 @@ fn line(
     writeln!(out)
 }
 
-/// The rows of a live frame are one line each.
+/// A block's lines: its title and one row per step.
 const BLOCK_LINES: usize = 4;
 /// Synchronized output: a terminal that supports it shows each frame at once;
 /// others ignore it.
@@ -235,27 +260,50 @@ const SYNC_END: &[u8] = b"\x1b[?2026l";
 const WRAP_OFF: &[u8] = b"\x1b[?7l";
 const WRAP_ON: &[u8] = b"\x1b[?7h";
 
-/// The one owner of a screen's progress blocks, drawn in the order they were added.
+/// The one owner of a screen's progress blocks.
 ///
-/// A live frame moves up exactly the lines this screen last drew and replaces
-/// every block still in progress. Autowrap is off inside a frame, so a row the
-/// terminal draws wider than measured (East Asian ambiguous-width glyphs, for
-/// example) is clipped at the margin instead of wrapping onto another block's row.
-/// A frame that would look the same is not written. Once the leading blocks are
-/// final they leave the live region: they stay printed as they are and are never
-/// redrawn.
+/// Blocks draw in rank order; blocks with the same rank keep the order they were
+/// added. A live frame moves up exactly the lines this screen last drew and
+/// replaces every block still in progress. Autowrap is off inside a frame, so a
+/// row the terminal draws wider than measured (East Asian ambiguous-width
+/// glyphs, for example) is clipped at the margin instead of wrapping onto
+/// another block's row. A frame that would look the same is not written. Once
+/// the leading blocks are final they leave the live region: they stay printed as
+/// they are and are never redrawn.
+///
+/// The region never moves above the top of the screen, because the terminal
+/// stops the cursor there and the next frame would scroll a stale copy away.
+/// When the blocks do not fit in the [`height`](Self::height), each block is
+/// drawn as one row; when even those rows do not fit, or the height is unknown,
+/// the screen stops redrawing and appends one line whenever a block reaches
+/// another step.
 ///
 /// Without `live` (pipes, dumb terminals, captures) each block is written whole,
 /// with no escapes, whenever it changed.
 pub struct Live {
     blocks: Vec<Progress>,
+    ranks: Vec<usize>,
+    /// Block indices in drawing order.
+    order: Vec<usize>,
     live: bool,
-    /// Blocks before this index are printed in their final form.
+    height: Option<u16>,
+    /// The screen gave up redrawing; it only appends from now on.
+    appending: bool,
+    /// Entries of `order` before this index are printed in their final form.
     settled: usize,
-    /// Each live block's bytes as last written.
+    /// Each live entry's bytes as last written, and the lines they took.
     written: Vec<Vec<u8>>,
+    lines: Vec<usize>,
+    /// The step and state each block last appended.
+    appended: Vec<Option<(usize, State)>>,
     /// The caller's spinner frame; without one the running mark stays still.
     frame: Option<usize>,
+}
+
+enum Layout {
+    Blocks,
+    Rows,
+    Append,
 }
 
 impl Live {
@@ -264,21 +312,55 @@ impl Live {
     pub fn new(live: bool) -> Self {
         Self {
             blocks: Vec::new(),
+            ranks: Vec::new(),
+            order: Vec::new(),
             live,
+            height: None,
+            appending: false,
             settled: 0,
             written: Vec::new(),
+            lines: Vec::new(),
+            appended: Vec::new(),
             frame: None,
         }
     }
 
     /// Adds a block below the others and returns its index.
     pub fn add(&mut self, title: &str) -> usize {
+        self.add_ranked(title, usize::MAX)
+    }
+
+    /// Adds a block before every block still in progress with a higher rank, so
+    /// the blocks keep a planned order whatever order they start in. A block
+    /// never moves above one already printed in its final form.
+    pub fn add_ranked(&mut self, title: &str, rank: usize) -> usize {
+        let index = self.blocks.len();
         self.blocks.push(Progress::new(title));
-        self.blocks.len() - 1
+        self.ranks.push(rank);
+        self.appended.push(None);
+        let position = self.order[self.settled..]
+            .iter()
+            .position(|other| self.ranks[*other] > rank)
+            .map_or(self.order.len(), |offset| self.settled + offset);
+        self.order.insert(position, index);
+        // A new entry takes no lines until it is drawn.
+        // The position is never above the settled entries.
+        let entry = position - self.settled;
+        if !self.appending && entry <= self.written.len() {
+            self.written.insert(entry, Vec::new());
+            self.lines.insert(entry, 0);
+        }
+        index
     }
 
     pub fn block(&mut self, index: usize) -> &mut Progress {
         &mut self.blocks[index]
+    }
+
+    /// The terminal's rows, read by the caller before each frame. A live screen
+    /// with no known height appends instead of redrawing.
+    pub fn height(&mut self, rows: Option<u16>) {
+        self.height = rows.filter(|rows| *rows > 0);
     }
 
     /// Selects the running mark's spinner frame. The caller owns the clock and decides
@@ -308,11 +390,6 @@ impl Live {
         out.flush()
     }
 
-    /// The lines the live region now holds on screen.
-    fn drawn(&self) -> usize {
-        self.written.len() * BLOCK_LINES
-    }
-
     pub fn write(&mut self, out: &mut impl Write, terminal: Terminal) -> io::Result<()> {
         self.repaint(out, terminal, None)
     }
@@ -324,55 +401,144 @@ impl Live {
         self.repaint(out, terminal, Some(&escape(text)))
     }
 
+    fn layout(&self) -> Layout {
+        let entries = self.order.len() - self.settled;
+        let drawn: usize = self.lines.iter().sum();
+        // The cursor rests on the line below the region, so the region gets one row less.
+        // A terminal made shorter than what is drawn can no longer reach its top.
+        match self.height.map(|rows| usize::from(rows) - 1) {
+            _ if self.appending => Layout::Append,
+            Some(room) if drawn > room => Layout::Append,
+            Some(room) if entries * BLOCK_LINES <= room => Layout::Blocks,
+            Some(room) if entries <= room => Layout::Rows,
+            _ => Layout::Append,
+        }
+    }
+
     fn repaint(
         &mut self,
         out: &mut impl Write,
         terminal: Terminal,
         note: Option<&str>,
     ) -> io::Result<()> {
-        let mut frames = Vec::with_capacity(self.blocks.len() - self.settled);
-        for block in &self.blocks[self.settled..] {
-            let mut rows = Vec::new();
-            block.render(&mut rows, terminal, self.frame, self.live)?;
-            frames.push(rows);
-        }
-        if self.live {
-            if note.is_some() || frames != self.written {
-                let mut bytes = SYNC_START.to_vec();
-                if self.drawn() > 0 {
-                    write!(bytes, "\x1b[{}A", self.drawn())?;
-                }
-                if let Some(note) = note {
-                    // Clear the old region first: a wrapped note leaves no stale cells.
-                    write!(bytes, "\r\x1b[J{note}\n")?;
-                }
-                bytes.extend_from_slice(WRAP_OFF);
-                bytes.extend(frames.concat());
-                bytes.extend_from_slice(WRAP_ON);
-                bytes.extend_from_slice(SYNC_END);
-                out.write_all(&bytes)?;
-                self.written = frames;
-            }
+        if !self.live {
+            self.plain(out, terminal, note)?;
         } else {
-            if let Some(note) = note {
-                writeln!(out, "{note}")?;
+            match self.layout() {
+                Layout::Blocks => self.redraw(out, terminal, note, false)?,
+                Layout::Rows => self.redraw(out, terminal, note, true)?,
+                Layout::Append => self.append(out, terminal, note)?,
             }
-            for (index, rows) in frames.iter().enumerate() {
-                if self.written.get(index) != Some(rows) {
-                    out.write_all(rows)?;
-                }
-            }
-            self.written = frames;
         }
         while self
-            .blocks
+            .order
             .get(self.settled)
-            .is_some_and(Progress::finished)
+            .is_some_and(|index| self.blocks[*index].finished())
         {
             self.settled += 1;
-            self.written.remove(0);
+            if !self.written.is_empty() {
+                self.written.remove(0);
+                self.lines.remove(0);
+            }
         }
         out.flush()
+    }
+
+    fn redraw(
+        &mut self,
+        out: &mut impl Write,
+        terminal: Terminal,
+        note: Option<&str>,
+        rows: bool,
+    ) -> io::Result<()> {
+        let mut frames = Vec::with_capacity(self.order.len() - self.settled);
+        for index in &self.order[self.settled..] {
+            let block = &self.blocks[*index];
+            let mut bytes = Vec::new();
+            if rows {
+                block.render_row(&mut bytes, terminal, self.frame, true)?;
+            } else {
+                block.render(&mut bytes, terminal, self.frame, true)?;
+            }
+            frames.push(bytes);
+        }
+        if note.is_none() && frames == self.written {
+            return Ok(());
+        }
+        let drawn: usize = self.lines.iter().sum();
+        let mut bytes = SYNC_START.to_vec();
+        if drawn > 0 {
+            write!(bytes, "\x1b[{drawn}A")?;
+        }
+        if let Some(note) = note {
+            // Clear the old region first: a wrapped note leaves no stale cells.
+            write!(bytes, "\r\x1b[J{note}\n")?;
+        }
+        bytes.extend_from_slice(WRAP_OFF);
+        bytes.extend(frames.concat());
+        let lines = if rows { 1 } else { BLOCK_LINES };
+        if note.is_none() && frames.len() * lines < drawn {
+            // A shorter frame clears what the taller one left below it.
+            bytes.extend_from_slice(b"\x1b[J");
+        }
+        bytes.extend_from_slice(WRAP_ON);
+        bytes.extend_from_slice(SYNC_END);
+        out.write_all(&bytes)?;
+        self.lines = vec![lines; frames.len()];
+        self.written = frames;
+        Ok(())
+    }
+
+    /// Leaves whatever is on screen and adds one plain row per step a block reaches.
+    fn append(
+        &mut self,
+        out: &mut impl Write,
+        terminal: Terminal,
+        note: Option<&str>,
+    ) -> io::Result<()> {
+        self.appending = true;
+        self.written.clear();
+        self.lines.clear();
+        if let Some(note) = note {
+            writeln!(out, "{note}")?;
+        }
+        for index in &self.order[self.settled..] {
+            let block = &self.blocks[*index];
+            let step = block.current();
+            let reached = Some((step.index(), block.rows[step.index()].state));
+            if self.appended[*index] != reached {
+                let mut bytes = Vec::new();
+                block.render_row(&mut bytes, terminal, None, false)?;
+                out.write_all(&bytes)?;
+                self.appended[*index] = reached;
+            }
+        }
+        Ok(())
+    }
+
+    fn plain(
+        &mut self,
+        out: &mut impl Write,
+        terminal: Terminal,
+        note: Option<&str>,
+    ) -> io::Result<()> {
+        if let Some(note) = note {
+            writeln!(out, "{note}")?;
+        }
+        let mut frames = Vec::with_capacity(self.order.len() - self.settled);
+        for index in &self.order[self.settled..] {
+            let mut rows = Vec::new();
+            self.blocks[*index].render(&mut rows, terminal, self.frame, false)?;
+            frames.push(rows);
+        }
+        for (entry, rows) in frames.iter().enumerate() {
+            if self.written.get(entry) != Some(rows) {
+                out.write_all(rows)?;
+            }
+        }
+        self.lines = vec![BLOCK_LINES; frames.len()];
+        self.written = frames;
+        Ok(())
     }
 }
 
@@ -531,6 +697,7 @@ mod tests {
     #[test]
     fn live_repaint_moves_up_exactly_the_lines_it_drew_even_without_color() {
         let mut live = Live::new(true);
+        live.height(Some(40));
         let first = live.add("Upgrading ops");
         running(&mut live, first);
         let mut output = Vec::new();
@@ -569,6 +736,7 @@ mod tests {
     #[test]
     fn an_unchanged_frame_writes_nothing_and_plain_output_writes_each_change_once() {
         let mut live = Live::new(true);
+        live.height(Some(40));
         let index = live.add("Upgrading ops");
         running(&mut live, index);
         let mut output = Vec::new();
@@ -595,6 +763,7 @@ mod tests {
     #[test]
     fn a_note_prints_above_the_region_and_redraws_it_in_one_frame() {
         let mut live = Live::new(true);
+        live.height(Some(40));
         let first = live.add("Upgrading ops");
         let second = live.add("Upgrading digest");
         running(&mut live, first);

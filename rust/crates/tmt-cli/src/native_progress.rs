@@ -75,6 +75,9 @@ impl View {
             self.cursor_hidden = true;
         }
         let terminal = output.terminal();
+        // Read each frame: the terminal may be resized while progress shows.
+        self.live
+            .height(crossterm::terminal::size().ok().map(|(_, rows)| rows));
         self.output_failed = match note {
             Some(note) => self.live.note(&mut output, terminal, note),
             None => self.live.write(&mut output, terminal),
@@ -197,9 +200,20 @@ impl Screen {
 
     /// Adds `product`'s block below every block already on this screen.
     pub(crate) fn product(&self, action: &'static str, product: Product) -> InstallProgress {
+        self.ranked(action, product, usize::MAX)
+    }
+
+    /// Adds `product`'s block at its place in the plan (`rank`), whatever order the
+    /// products start in.
+    pub(crate) fn ranked(
+        &self,
+        action: &'static str,
+        product: Product,
+        rank: usize,
+    ) -> InstallProgress {
         let block = lock(&self.0.view)
             .live
-            .add(&format!("{action} {}", product_label(product)));
+            .add_ranked(&format!("{action} {}", product_label(product)), rank);
         InstallProgress {
             shared: Rc::clone(&self.0),
             block,
@@ -793,6 +807,9 @@ pub(crate) mod child {
         }
     }
 }
+
+#[cfg(test)]
+mod screen_tests;
 
 #[cfg(test)]
 mod presentation_tests {
