@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,5 +167,155 @@ func TestReadExtensionUpgradeChildPlanRefusesBeforeLaunch(t *testing.T) {
 	cancel()
 	if _, err := readExtensionUpgradeChildPlan(ctx, runner, unverified, nil, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled plan error = %v", err)
+	}
+}
+
+func TestApplyExtensionUpgradeChildPlanUsesExactPrivateWorker(t *testing.T) {
+	if flavor.Trial {
+		never := extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			t.Fatal("trial ran an apply worker")
+			return ports.Bounded{}, nil
+		})
+		if _, err := applyExtensionUpgradeChildPlan(t.Context(), never, nil, nil, extensionUpgradeChildPlan{}); !errors.Is(err, install.ErrTrialInstallation) {
+			t.Fatalf("trial apply = %v", err)
+		}
+		return
+	}
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := installProviderFixture(t, world)
+	prefix := values["PREFIX"]
+	launcher := writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", buildExtensionPlanCore(t))
+	writeExtensionPlanRelease(t, prefix, "ops", "tmt-ops", "", []byte("private predecessor"))
+	active, err := install.InspectNativeInstallation(launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := tmuxtest.GuardEnv()
+	for key, value := range values {
+		env = append(env, key+"="+value)
+	}
+	env = append(env, "HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1", "ALL_PROXY=http://127.0.0.1:1")
+
+	const ops = `{"product":"ops","version":"1.2.3-alpha.3","selected":"1.2.3-alpha.9"}`
+	const remote = `{"product":"remote","version":"1.2.3-alpha.4","selected":"1.2.3-alpha.9"}`
+	approved := []byte(`{"products":[{"product":"digest","status":"skippedPinned","version":"1.0.0","hint":"old wording"}],"pending":[` + ops + `]}`)
+	revalidation := []byte(`{"products":[{"product":"digest","status":"skippedPinned","version":"1.0.0","hint":"new wording"}],"pending":[` + ops + `]}`)
+	expectedInput := `{"products":[],"pending":[` + ops + `]}`
+	plan := extensionUpgradeChildPlan{active: active, plan: decodeExtensionUpgradePlan(revalidation)}
+	before := snapshotInstallFixture(t, world)
+	calls := 0
+	guarded := extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+		calls++
+		relative, err := filepath.Rel(prefix, spec.Path)
+		resolved, resolveErr := filepath.EvalSymlinks(spec.Path)
+		if err != nil || resolveErr != nil || relative == "." || !filepath.IsLocal(relative) ||
+			spec.Path != resolved || spec.Path != active.Executable() || spec.Path == launcher ||
+			!slices.Equal(spec.Args, []string{"__native-upgrade-extensions", "--json", "--yes"}) ||
+			string(spec.Stdin) != expectedInput || !slices.Equal(spec.Env, env) ||
+			spec.Timeout != 180*time.Second || spec.MaxOut != 64<<10 {
+			t.Fatalf("apply fixture escaped its exact path or request: %q %v", spec.Path, spec.Args)
+		}
+		spec.Dir = world
+		return clitest.RunSpec(ctx, spec)
+	})
+	result, err := applyExtensionUpgradeChildPlan(t.Context(), guarded, env, approved, plan)
+	if err != nil || calls != 1 || !bytes.Contains(result, []byte("EXTENSION_UPGRADE_PLAN_INVALID")) ||
+		!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+		t.Fatalf("verified stale apply = %s, %v, calls %d", result, err, calls)
+	}
+
+	t.Run("remote-budget-and-no-replay", func(t *testing.T) {
+		const pendingOnly = `{"products":[],"pending":[` + remote + "," + ops + `]}`
+		decision := []byte(`{"products":[],"pending":[` + ops + "," + remote + `]}`)
+		revalidated := extensionUpgradeChildPlan{active: active, plan: decodeExtensionUpgradePlan([]byte(pendingOnly))}
+		const partial = `{"products":[{"product":"ops","status":"changed","version":"1.2.3-alpha.9"},{"product":"remote","status":"failed","error":{"code":"REFUSED","message":"private failure"}}]}`
+		for _, tc := range []struct {
+			name  string
+			out   ports.Bounded
+			err   error
+			valid bool
+		}{
+			{"partial", ports.Bounded{ExitCode: 1, Stdout: []byte(partial)}, nil, true},
+			{"timeout", ports.Bounded{Stdout: []byte(partial)}, context.DeadlineExceeded, false},
+			{"cleanup", ports.Bounded{ExitCode: 1, Stdout: []byte(partial)}, process.ErrChildCleanupUnconfirmed, false},
+			{"exit mismatch", ports.Bounded{Stdout: []byte(partial)}, nil, false},
+			{"apply does not negotiate", ports.Bounded{ExitCode: 2}, nil, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				attempts := 0
+				runner := extensionTestRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					attempts++
+					if spec.Timeout != 335*time.Second || spec.Path != active.Executable() ||
+						!slices.Equal(spec.Args, []string{"__native-upgrade-extensions", "--json", "--yes"}) ||
+						string(spec.Stdin) != pendingOnly {
+						t.Fatalf("frozen Remote apply spec %q %v %s", spec.Path, spec.Args, spec.Stdin)
+					}
+					return tc.out, tc.err
+				})
+				got, err := applyExtensionUpgradeChildPlan(t.Context(), runner, env, decision, revalidated)
+				if attempts != 1 || (err == nil) != tc.valid || tc.valid && string(got) != partial ||
+					tc.err != nil && !errors.Is(err, tc.err) {
+					t.Fatalf("apply = %s, %v, attempts %d", got, err, attempts)
+				}
+			})
+		}
+	})
+}
+
+func TestApplyExtensionUpgradeChildPlanRejectsChangedTargetsBeforeLaunch(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial refusal is covered separately")
+	}
+	const approved = `{"products":[{"product":"digest","status":"unchanged","version":"1.0.0"}],"pending":[{"product":"ops","version":"1.0.0","selected":"1.1.0"}]}`
+	never := extensionTestRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		t.Fatal("apply ran before matching frozen targets")
+		return ports.Bounded{}, nil
+	})
+	for _, changed := range []string{
+		strings.Replace(approved, `"selected":"1.1.0"`, `"selected":"1.2.0"`, 1),
+		strings.Replace(approved, `"unchanged"`, `"skippedPinned"`, 1),
+		strings.Replace(approved, `"version":"1.0.0"`, `"version":"1.0.1"`, 1),
+		strings.Replace(approved, `"ops","version":"1.0.0"`, `"ops","version":"1.0.1"`, 1),
+		strings.TrimSuffix(approved, "]}") + `,{"product":"colab","version":"1.0.0","selected":"1.1.0"}]}`,
+		emptyExtensionPlan,
+	} {
+		plan := extensionUpgradeChildPlan{plan: decodeExtensionUpgradePlan([]byte(changed))}
+		if _, err := applyExtensionUpgradeChildPlan(t.Context(), never, nil, []byte(approved), plan); !errors.Is(err, errExtensionUpgradeTargetsChanged) {
+			t.Fatalf("changed approval %s: %v", changed, err)
+		}
+	}
+	empty := extensionUpgradeChildPlan{plan: decodeExtensionUpgradePlan([]byte(emptyExtensionPlan))}
+	if result, err := applyExtensionUpgradeChildPlan(t.Context(), never, nil, []byte(emptyExtensionPlan), empty); err != nil || string(result) != `{"products":[]}`+"\n" {
+		t.Fatalf("no pending targets = %s, %v", result, err)
+	}
+}
+
+func TestExtensionUpgradeChildResultCorrelatesPendingProducts(t *testing.T) {
+	pending := []extensionUpgradePlanPending{{Product: "ops", Selected: "1.1.0"}, {Product: "digest", Selected: "1.2.0"}}
+	for _, tc := range []struct {
+		products string
+		status   int
+		valid    bool
+	}{
+		{`{"product":"digest","status":"changed","version":"1.2.0"},{"product":"ops","status":"unchanged","version":"1.1.0"}`, 0, true},
+		{`{"product":"ops","status":"skippedPinned","version":"1.0.0"},{"product":"digest","status":"failed","error":{"code":"REFUSED","message":"failed"}}`, 1, true},
+		{`{"product":"digest","status":"changed","version":"1.2.0"},{"product":"ops","status":"unchanged","version":"1.1.0"}`, 1, false},
+		{`{"product":"digest","status":"changed","version":"1.2.0"}`, 0, false},
+		{`{"product":"digest","status":"changed","version":"1.1.0"},{"product":"ops","status":"changed","version":"1.1.0"}`, 0, false},
+		{`{"product":"digest","status":"changed","version":"1.2.0"},{"product":"digest","status":"changed","version":"1.2.0"}`, 0, false},
+		{`{"product":"remote","status":"changed","version":"1.2.0"},{"product":"ops","status":"changed","version":"1.1.0"}`, 0, false},
+		{`{"product":"ops","status":"skippedPinned","version":"1.0.0"},{"product":"digest","status":"failed","error":{"code":"REFUSED"}}`, 1, false},
+	} {
+		out := ports.Bounded{ExitCode: tc.status, Stdout: []byte(`{"products":[` + tc.products + `]}`)}
+		if got := validExtensionUpgradeChildResult(out, pending); got != tc.valid {
+			t.Errorf("result %s (exit %d) accepted=%v, want %v", out.Stdout, tc.status, got, tc.valid)
+		}
+		out.Stderr = []byte(extensionProgressCapability)
+		if validExtensionUpgradeChildResult(out, pending) {
+			t.Errorf("legacy apply accepted stderr: %s", out.Stdout)
+		}
 	}
 }

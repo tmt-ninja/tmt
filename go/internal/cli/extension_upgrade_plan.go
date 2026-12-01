@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"sync"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
@@ -38,6 +39,8 @@ type extensionUpgradePlanRow struct {
 	Hint    string                     `json:"hint,omitempty"`
 	Message string                     `json:"message,omitempty"`
 	Error   *extensionUpgradePlanError `json:"error,omitempty"`
+
+	targetVersion string // Raw optional version on a failed plan row.
 }
 
 type extensionUpgradePlanError struct {
@@ -232,11 +235,19 @@ func decodeExtensionUpgradePlan(input []byte) *extensionUpgradePlan {
 	for _, row := range products {
 		name := extensionPlanString(row["product"])
 		status := extensionPlanString(row["status"])
-		version, valid := validateFrozenExtensionRow(row, status)
-		if !admit(name) || !valid {
+		version, valid := validateExtensionUpgradeRow(row, status)
+		if !admit(name) || !valid || status == "changed" {
 			return nil
 		}
-		plan.Products = append(plan.Products, extensionUpgradePlanRow{Product: name, Status: status, Version: version})
+		entry := extensionUpgradePlanRow{Product: name, Status: status, Version: version}
+		if raw := row["version"]; status == "failed" && len(raw) != 0 && raw.Kind() != 'n' {
+			if raw.Kind() == '"' {
+				entry.targetVersion = strconv.Quote(extensionPlanString(raw))
+			} else {
+				entry.targetVersion = string(raw)
+			}
+		}
+		plan.Products = append(plan.Products, entry)
 	}
 	for _, row := range pending {
 		entry := extensionUpgradePlanPending{
@@ -252,7 +263,7 @@ func decodeExtensionUpgradePlan(input []byte) *extensionUpgradePlan {
 	return &plan
 }
 
-func validateFrozenExtensionRow(row map[string]jsontext.Value, status string) (string, bool) {
+func validateExtensionUpgradeRow(row map[string]jsontext.Value, status string) (string, bool) {
 	for key, value := range row {
 		switch key {
 		case "product", "status", "version", "error", "details", "reason":
@@ -273,7 +284,7 @@ func validateFrozenExtensionRow(row map[string]jsontext.Value, status string) (s
 		var failure map[string]jsontext.Value
 		return "", jsonv2.Unmarshal(row["error"], &failure, jsontext.AllowDuplicateNames(true)) == nil &&
 			failure["code"].Kind() == '"' && failure["message"].Kind() == '"'
-	case "unchanged", "skippedPinned", "notChecked":
+	case "changed", "unchanged", "skippedPinned", "notChecked":
 		version := extensionPlanString(row["version"])
 		return version, validExtensionProtocolVersion(version)
 	default:

@@ -29,9 +29,10 @@ const (
 )
 
 const (
-	remoteStatusTimeout  = 2 * time.Second
-	remoteRestartTimeout = 155 * time.Second
-	remoteUpgradeOutput  = 64 << 10
+	remoteStatusTimeout = 2 * time.Second
+	// RemoteUpgradeRestartBound is the native post-upgrade restart budget.
+	RemoteUpgradeRestartBound = 155 * time.Second
+	remoteUpgradeOutput       = 64 << 10
 
 	remoteUpgradeRestartedHint = "Remote upgraded and restarted in the background."
 	remoteUpgradeRunningHint   = "Remote was upgraded while its door is running. Finish active pairing and held approvals, then restart: tmt remote stop && tmt remote serve."
@@ -129,7 +130,7 @@ func CompleteRemoteUpgrade(ctx context.Context, prefix string, root home.Root, r
 		return remoteUpgradeUnknownHint
 	}
 	hint := remoteUpgradeUnknownHint
-	result, ok := executable.run(ctx, runner, environment, remoteRestartTimeout, "restart", "--json", "--no-open")
+	result, ok := executable.run(ctx, runner, environment, RemoteUpgradeRestartBound, "restart", "--json", "--no-open")
 	if ok && result.ExitCode == 0 {
 		hint = decodeRemoteUpgradeRestart(result.Stdout)
 	}

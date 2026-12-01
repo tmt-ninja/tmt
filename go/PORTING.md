@@ -2202,8 +2202,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   approved input and decoded report, and permits one legacy planning call
   only after a clean exit 2. Private guarded binaries pin capability and
   report validation, and injected failures pin fallback and receipt drift.
-  Public parent wiring, parent apply, prefetch, worker skill publication
-  and completion protocol remain separate.
+  The one-shot legacy apply client compares frozen and revalidated targets
+  and sends only pending tuples to the same reverified executable. It uses
+  180 seconds plus the native Remote restart bound when needed, and accepts
+  a bounded result only when every pending product, result version and
+  failure exit are correlated. Private and injected fixtures pin target
+  drift, partial failure, no replay and exact worker path. Observed parent
+  apply, public wiring, prefetch, worker skill publication and completion
+  protocol remain separate.
   Native extension superseded-generation cleanup is pending Ben authorization (release pruning).
   `retention.rs::prune` keeps the active and exact previous verified generations,
   deletes older verified generations, and preserves damaged, foreign and linked
