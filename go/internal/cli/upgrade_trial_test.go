@@ -83,6 +83,8 @@ func TestTrialUpgradePreservesEveryPrivateInstallEntry(t *testing.T) {
 		{[]string{"__native-upgrade-extensions", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"__native-upgrade-extensions", "--plan", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 		{[]string{"__native-upgrade-extensions", "--yes", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
+		{[]string{"__native-upgrade-extensions", "--plan", "--progress", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
+		{[]string{"__native-upgrade-extensions", "--yes", "--progress", "--json"}, "NATIVE_UPGRADE_TRIAL_REFUSED"},
 	} {
 		var stdout, stderr bytes.Buffer
 		status := app.run(t.Context(), tc.args, &stdout, &stderr)

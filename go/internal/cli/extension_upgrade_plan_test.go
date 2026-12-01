@@ -272,7 +272,7 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 		}
 	}
 
-	run := func(world, core string, env map[string]string, input, mode string, status int) []byte {
+	run := func(world, core string, env map[string]string, input, mode string, status int, extra ...string) ports.Bounded {
 		t.Helper()
 		environment := tmuxtest.GuardEnv()
 		for key, value := range env {
@@ -280,16 +280,16 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 		}
 		before := snapshotInstallFixture(t, world)
 		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-			Path: core, Dir: world, Env: environment, Args: []string{"__native-upgrade-extensions", mode, "--json"},
+			Path: core, Dir: world, Env: environment, Args: append([]string{"__native-upgrade-extensions", mode, "--json"}, extra...),
 			Stdin: []byte(input), Timeout: 8 * time.Second, MaxOut: 64 << 10,
 		})
-		if err != nil || result.ExitCode != status || result.Truncated || len(result.Stderr) != 0 {
+		if err != nil || result.ExitCode != status || result.Truncated || len(extra) == 0 && len(result.Stderr) != 0 {
 			t.Fatalf("private frozen plan: %s %s (%v, status %d)", result.Stdout, result.Stderr, err, result.ExitCode)
 		}
 		if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
 			t.Fatal("frozen plan changed the private world")
 		}
-		return result.Stdout
+		return result
 	}
 	t.Run("frozen-drift", func(t *testing.T) {
 		goPrefix := filepath.Dir(filepath.Dir(goCore))
@@ -303,8 +303,8 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 			`{"products":[],"pending":[{"product":"digest","version":"1.0.0","selected":"v1.2.3-alpha.4"}]}`,
 			`{"products":[{"product":"digest","status":"unchanged","version":"1.2.3-alpha.4"}],"pending":[]}`,
 		} {
-			want := run(nativeWorld, nativeCore, nativeEnv, input, "--plan", 0)
-			got := run(goWorld, goCore, goEnv, input, "--plan", 0)
+			want := run(nativeWorld, nativeCore, nativeEnv, input, "--plan", 0).Stdout
+			got := run(goWorld, goCore, goEnv, input, "--plan", 0).Stdout
 			if !bytes.Equal(want, got) {
 				t.Fatalf("prior input %s: Go %s\nRust %s", input, got, want)
 			}
@@ -320,14 +320,34 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 			{`{"products":[{"product":"ops","status":"unchanged","version":"1.2.3-alpha.4"}],"pending":[]}`, 1},
 			{`{"products":[],"pending":[{"product":"digest","version":"1.2.3-alpha.3","selected":"1.2.3-alpha.9"},{"product":"ops","version":"1.2.3-alpha.4","selected":"1.2.3-alpha.9"}]}`, 1},
 		} {
-			want := run(nativeWorld, nativeCore, nativeEnv, tc.input, "--yes", tc.status)
-			got := run(goWorld, goCore, goEnv, tc.input, "--yes", tc.status)
+			want := run(nativeWorld, nativeCore, nativeEnv, tc.input, "--yes", tc.status).Stdout
+			got := run(goWorld, goCore, goEnv, tc.input, "--yes", tc.status).Stdout
 			if !bytes.Equal(want, got) {
 				t.Fatalf("apply input %q: Go %s\nRust %s", tc.input, got, want)
 			}
 		}
 	})
-
+	t.Run("progress", func(t *testing.T) {
+		for _, tc := range []struct {
+			input, mode, stderr string
+			status              int
+		}{
+			{emptyExtensionPlan, "--plan", "{\"upgradeProgress\":1}\n", 0},
+			{emptyExtensionPlan, "--yes", "", 0},
+			{"", "--yes", "", 1},
+			{`{"products":[],"pending":[{"product":"digest","version":"1.2.3-alpha.3","selected":"1.2.3-alpha.9"},{"product":"ops","version":"1.2.3-alpha.4","selected":"1.2.3-alpha.9"}]}`,
+				"--yes", "{\"version\":1,\"product\":\"digest\",\"event\":{\"kind\":\"failed\"}}\n{\"version\":1,\"product\":\"ops\",\"event\":{\"kind\":\"failed\"}}\n", 1},
+		} {
+			native := run(nativeWorld, nativeCore, nativeEnv, tc.input, tc.mode, tc.status, "--progress")
+			goResult := run(goWorld, goCore, goEnv, tc.input, tc.mode, tc.status, "--progress")
+			plain := run(goWorld, goCore, goEnv, tc.input, tc.mode, tc.status)
+			if string(native.Stderr) != tc.stderr || !bytes.Equal(native.Stderr, goResult.Stderr) ||
+				!bytes.Equal(native.Stdout, goResult.Stdout) || !bytes.Equal(plain.Stdout, goResult.Stdout) {
+				t.Fatalf("%s progress: native %s %q, Go %s %q, Go plain %s", tc.mode, native.Stdout, native.Stderr,
+					goResult.Stdout, goResult.Stderr, plain.Stdout)
+			}
+		}
+	})
 }
 
 const emptyExtensionPlan = `{"products":[],"pending":[]}`
@@ -404,7 +424,7 @@ func TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget(t *testing.T) {
 		return "", errors.New("unexpected discovery")
 	}
 	app.extensionAcquire = func(_ context.Context, product string, channel release.NativeChannel, exact, requestedTarget string,
-		_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+		observe func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
 		calls++
 		if product != "ops" || channel != release.NativeAlpha || exact != selected || requestedTarget != target {
 			t.Fatalf("acquisition selection = %s %s %s %s", product, channel, exact, requestedTarget)
@@ -413,15 +433,26 @@ func TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget(t *testing.T) {
 			Version: offered, Channel: channel, Target: target, ArchiveName: archiveName, ReleaseID: 11,
 			ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest)),
 		}
+		if observe != nil {
+			size := uint64(len(archive))
+			observe(release.NativeProgress{Kind: "selected", Version: offered, ArchiveBytes: size})
+			observe(release.NativeProgress{Kind: "download", ReceivedBytes: size, TotalBytes: &size})
+			observe(release.NativeProgress{Kind: "downloaded"})
+			observe(release.NativeProgress{Kind: "verifying"})
+		}
 		if err := checks.Verify(evidence, manifest, archive); err != nil {
 			return evidence, err
+		}
+		if observe != nil {
+			observe(release.NativeProgress{Kind: "verified"})
 		}
 		if drift != nil {
 			drift()
 		}
 		return evidence, nil
 	}
-	run := func(input string, want int) []byte {
+	var progress string
+	run := func(input string, want int, extra ...string) []byte {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), "approved")
 		if err := os.WriteFile(path, []byte(input), 0600); err != nil {
@@ -434,9 +465,11 @@ func TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget(t *testing.T) {
 		defer stdin.Close()
 		app.stdin = stdin
 		var out, stderr bytes.Buffer
-		if status := app.run(t.Context(), []string{"__native-upgrade-extensions", "--yes", "--json"}, &out, &stderr); status != want || stderr.Len() != 0 {
+		args := append([]string{"__native-upgrade-extensions", "--yes", "--json"}, extra...)
+		if status := app.run(t.Context(), args, &out, &stderr); status != want || len(extra) == 0 && stderr.Len() != 0 {
 			t.Fatalf("apply status %d (want %d), out %s, stderr %s", status, want, &out, &stderr)
 		}
+		progress = stderr.String()
 		return out.Bytes()
 	}
 	tuple := func(product, old, next string) string {
@@ -489,7 +522,21 @@ func TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget(t *testing.T) {
 		t.Fatalf("same-byte receipt replacement did not fence publication: %s", got)
 	}
 	drift = nil
-	got := run(approved, 0)
+	got := run(approved, 0, "--progress")
+	// Native native_progress.rs::child serializes this complete apply sequence.
+	size := len(archive)
+	wantProgress := fmt.Sprintf(`{"version":1,"product":"ops","event":{"kind":"selected","version":"%s","archive_bytes":%d}}
+{"version":1,"product":"ops","event":{"kind":"download","received_bytes":%d,"total_bytes":%d}}
+{"version":1,"product":"ops","event":{"kind":"downloaded"}}
+{"version":1,"product":"ops","event":{"kind":"verifying"}}
+{"version":1,"product":"ops","event":{"kind":"verified"}}
+{"version":1,"product":"ops","event":{"kind":"activating"}}
+{"version":1,"product":"ops","event":{"kind":"activated"}}
+{"version":1,"product":"ops","event":{"kind":"settled","warning":false}}
+`, selected, size, size, size)
+	if progress != wantProgress {
+		t.Fatalf("activation progress = %s, want %s", progress, wantProgress)
+	}
 	var report struct {
 		Products []struct {
 			Product, Status, Version string

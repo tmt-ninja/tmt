@@ -58,6 +58,13 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 	if err != nil {
 		return fail("EXTENSION_INSTALLATION_INVALID", err.Error()+" Inspect with: tmt extension ls")
 	}
+	var progress io.Writer
+	if inv.has("progress") {
+		progress = stderr
+		if inv.has("plan") {
+			_, _ = io.WriteString(stderr, extensionProgressCapability)
+		}
+	}
 	var input []byte
 	if app.stdin != nil {
 		input, err = io.ReadAll(io.LimitReader(app.stdin, extensionUpgradePlanLimit+1))
@@ -76,7 +83,7 @@ func (app application) runExtensionUpgradeWorker(ctx context.Context, inv invoca
 		}
 		ctx, stop := interrupt.NotifyTermination(ctx)
 		defer stop()
-		report, status := app.applyExtensionUpgradePlan(ctx, current.Prefix(), plan.Pending)
+		report, status := app.applyExtensionUpgradePlan(ctx, current.Prefix(), plan.Pending, progress)
 		if err := encoder.Encode(report); err != nil {
 			return fail("EXTENSION_UPGRADE_FAILED", err.Error())
 		}
@@ -308,12 +315,17 @@ type extensionUpgradeApplyRow struct {
 	Error   *extensionUpgradePlanError `json:"error,omitempty"`
 }
 
-func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix string, pending []extensionUpgradePlanPending) (extensionUpgradeApplyReport, int) {
+func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix string, pending []extensionUpgradePlanPending, progress io.Writer) (extensionUpgradeApplyReport, int) {
 	report := extensionUpgradeApplyReport{Products: make([]extensionUpgradeApplyRow, 0, len(pending))}
 	status := 0
 	for _, row := range pending {
+		sender := extensionProgressSender{output: progress, product: row.Product}
+		var observe func(release.NativeProgress)
+		if progress != nil {
+			observe = sender.observe
+		}
 		result, err := install.UpgradeSelectedPublishedExtension(ctx, row.Product, prefix, row.Version, row.Selected,
-			Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
+			Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks(), observe)
 		applied := extensionUpgradeApplyRow{Product: row.Product, Status: "unchanged"}
 		if err != nil {
 			status = 1
@@ -340,6 +352,7 @@ func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix str
 			}
 			applied.Details = details.JSON()
 		}
+		sender.settle(err != nil)
 		report.Products = append(report.Products, applied)
 	}
 	return report, status

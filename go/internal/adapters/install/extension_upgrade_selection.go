@@ -41,7 +41,7 @@ type publishedExtensionSelection struct {
 // The caller owns consent and prefix resolution.
 func UpgradePublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
 	unpin bool, running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks) (PublishedExtensionUpgrade, error) {
-	return upgradePublishedExtension(ctx, product, prefix, exact, channel, unpin, running, acquire, remote, nil)
+	return upgradePublishedExtension(ctx, product, prefix, exact, channel, unpin, running, acquire, remote, nil, nil)
 }
 
 type frozenExtensionUpgrade struct {
@@ -52,14 +52,14 @@ type frozenExtensionUpgrade struct {
 // the pin policy. Its exact predecessor is checked before acquisition and the
 // same selection is carried through the publication CAS.
 func UpgradeSelectedPublishedExtension(ctx context.Context, product, prefix, previous, selected, running string,
-	acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks) (PublishedExtensionUpgrade, error) {
-	return upgradePublishedExtension(ctx, product, prefix, "", "", false, running, acquire, remote,
+	acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks, observe func(release.NativeProgress)) (PublishedExtensionUpgrade, error) {
+	return upgradePublishedExtension(ctx, product, prefix, "", "", false, running, acquire, remote, observe,
 		&frozenExtensionUpgrade{previous: previous, selected: selected})
 }
 
 func upgradePublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
 	unpin bool, running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks,
-	frozen *frozenExtensionUpgrade) (PublishedExtensionUpgrade, error) {
+	observe func(release.NativeProgress), frozen *frozenExtensionUpgrade) (PublishedExtensionUpgrade, error) {
 	var result PublishedExtensionUpgrade
 	if flavor.Trial {
 		return result, ErrTrialInstallation
@@ -126,7 +126,7 @@ func upgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 		remote = nil
 	}
 	finishRemote := remote.observe(ctx, product, expected)
-	candidate, err := acquirePublishedExtension(ctx, acquire, product, selection.Channel, selection.Exact, target,
+	candidate, err := acquirePublishedExtension(ctx, acquire, product, selection.Channel, selection.Exact, target, observe,
 		func(evidence release.NativeReleaseEvidence) (bool, error) {
 			// native_install/upgrade.rs treats an implicit same-channel
 			// pointer as advisory after download, before strict verification.
@@ -157,6 +157,9 @@ func upgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 	case ExtensionPinClear:
 		pin = nil
 	}
+	if observe != nil {
+		observe(release.NativeProgress{Kind: "activating"})
+	}
 	installed, err := activateExtensionReplacement(ctx, expected, product, binary, selection.Channel, pin, candidate,
 		func() (bool, error) {
 			if receipt.target != candidate.target || receipt.versionText == candidate.version && !sameLocalExtensionArtifact(receipt, candidate) {
@@ -165,6 +168,9 @@ func upgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 			samePin := receipt.pinned == nil && pin == nil || receipt.pinned != nil && pin != nil && *receipt.pinned == *pin
 			return receipt.versionText != candidate.version || receipt.channel != string(selection.Channel) || !samePin, nil
 		})
+	if observe != nil && err == nil {
+		observe(release.NativeProgress{Kind: "activated"})
+	}
 	installed.PreviousSkills = currentResult.PreviousSkills
 	installed.previousVersion = receipt.versionText
 	if finishRemote != nil {

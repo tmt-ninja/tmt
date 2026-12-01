@@ -2190,7 +2190,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   admission and restart only after exact replacement. The worker retains the
   native notice on the success row or in the activated failure's suggestion.
   Guarded private binaries pin process order and stale, pinned and drift
-  refusals. Progress, prefetch, worker skill publication, parent wiring and
+  refusals. The optional `--progress` emits the native plan capability
+  before stdin and version-1 apply frames on stderr. Acquisition and
+  activation supply the existing observations. The per-product sender
+  matches native's byte bounds and download coalescing; delivery failure
+  leaves the final stdout report intact. Guarded native fixtures pin the
+  capability and failed event bytes; the injected activation pins the full
+  success sequence. Prefetch, worker skill publication, parent wiring and
   completion protocol remain separate.
   Native extension superseded-generation cleanup is pending Ben authorization (release pruning).
   `retention.rs::prune` keeps the active and exact previous verified generations,

@@ -169,7 +169,7 @@ func InstallPublishedExtension(ctx context.Context, product, prefix, exact strin
 		return result, errors.New("Published extension acquisition is unavailable.")
 	}
 
-	candidate, err := acquirePublishedExtension(ctx, acquire, product, channel, exact, target, nil)
+	candidate, err := acquirePublishedExtension(ctx, acquire, product, channel, exact, target, nil, nil)
 	if err != nil {
 		return result, err
 	}

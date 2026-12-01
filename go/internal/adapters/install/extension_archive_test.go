@@ -153,7 +153,7 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 					}
 					return provenance, checks.Verify(provenance, body, compressed)
 				}
-				published, err := acquirePublishedExtension(t.Context(), acquire, product, release.NativeAlpha, version, target, nil)
+				published, err := acquirePublishedExtension(t.Context(), acquire, product, release.NativeAlpha, version, target, nil, nil)
 				if tc.detail == "" {
 					got.provenance = &provenance
 					if err != nil || !reflect.DeepEqual(published, got) {

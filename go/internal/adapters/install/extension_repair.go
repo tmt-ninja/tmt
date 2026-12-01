@@ -42,7 +42,7 @@ func RepairPublishedExtension(ctx context.Context, product, prefix, running stri
 		}
 		// Native repair_with checks immutable publication evidence before
 		// decoding or verifying the downloaded archive.
-		return acquirePublishedExtension(ctx, acquire, product, release.NativeChannel(old.channel), old.versionText, old.target,
+		return acquirePublishedExtension(ctx, acquire, product, release.NativeChannel(old.channel), old.versionText, old.target, nil,
 			func(evidence release.NativeReleaseEvidence) (bool, error) {
 				if evidence.ReleaseID != source.ReleaseID || evidence.ManifestSHA256 != source.ManifestSHA256 {
 					return false, errors.New("The original release provenance does not match its receipt; repair was refused.")

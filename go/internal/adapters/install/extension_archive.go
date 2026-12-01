@@ -97,7 +97,7 @@ func verifyExtensionArchivePayload(product, binary, name, target, version, diges
 func acquirePublishedExtension(ctx context.Context,
 	acquire release.ExtensionArchiveAcquirer,
 	product string, channel release.NativeChannel, exact, target string,
-	skipVerification func(release.NativeReleaseEvidence) (bool, error)) (localExtensionArchive, error) {
+	observe func(release.NativeProgress), skipVerification func(release.NativeReleaseEvidence) (bool, error)) (localExtensionArchive, error) {
 	var candidate localExtensionArchive
 	var accepted release.NativeReleaseEvidence
 	checks := release.ExtensionArchiveChecks{
@@ -129,7 +129,7 @@ func acquirePublishedExtension(ctx context.Context,
 			return skip, err
 		}
 	}
-	evidence, err := acquire(ctx, product, channel, exact, target, nil, checks)
+	evidence, err := acquire(ctx, product, channel, exact, target, observe, checks)
 	if err != nil {
 		return localExtensionArchive{}, err
 	}
