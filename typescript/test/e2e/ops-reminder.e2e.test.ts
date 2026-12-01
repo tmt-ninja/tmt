@@ -12,10 +12,19 @@ it.each(['claude', 'codex'] as const)(
         const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
         const executable = path.join(fixture.wrapperDir, 'tmt-ops');
         const cache = path.join(fixture.root, 'cache');
+        const opsTrace = path.join(fixture.root, 'reminder-ops-stderr.log');
+        const ops = quote(path.join(path.dirname(fixture.executables.cli.executable), 'tmt-ops'));
         fs.chmodSync(fixture.wrapperDir, 0o755);
         writeExecutable(
           executable,
-          `#!/bin/sh\nexec env XDG_CACHE_HOME=${quote(cache)} ${quote(path.join(path.dirname(fixture.executables.cli.executable), 'tmt-ops'))} "$@"\n`,
+          `#!/bin/sh
+export XDG_CACHE_HOME=${quote(cache)}
+if [ "$1" = __tmt-hooks ] && [ "$2" = 1 ] && [ "$3" = context ]; then
+  export TMT_OPS_REMINDER_DEBUG=1
+  exec ${ops} "$@" 2>>${quote(opsTrace)}
+fi
+exec ${ops} "$@"
+`,
           0o755
         );
         expect((await fixture.runJsonCli(['name', 'Fixture Owner', '-s'])).code).toBe(0);
@@ -121,6 +130,8 @@ it.each(['claude', 'codex'] as const)(
           for (const index of [2, 5, 6]) expect(results[index].stdout).toBe('');
           expect(JSON.parse(fs.readFileSync(file, 'utf8')).notes.claimed).toBe(true);
           expect(fs.readFileSync(notes.json!.path, 'utf8')).toBe('Observed lead plan');
+          const diagnostics = fs.readFileSync(opsTrace, 'utf8');
+          expect(diagnostics).toMatch(/gate=summary-ready cache_age_ms=\d+ claim=committed/);
         } catch (error) {
           // The sandbox is removed during teardown, so retain synthetic hook evidence
           // in the failure output without accepting a missing reminder as success.
@@ -135,6 +146,7 @@ it.each(['claude', 'codex'] as const)(
             `Reminder evidence (${provider}): ${JSON.stringify({
               report: read(report),
               trace: read(trace),
+              opsStderr: read(opsTrace),
               cache: read(file),
             })}`,
             { cause: error }
