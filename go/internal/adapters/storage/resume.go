@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -545,7 +544,13 @@ func (r bindingRows) BeginResumeLaunch(intent ports.LaunchIntent) (*ports.Launch
 		expected.AdmissionFence = &fence
 	}
 	intent.Resume = &expected
-	changed, err = r.insertLaunchIntent(intent, pendingResumeDigest(next.Fence, expected.ResumePlan))
+	// Native launch_observations begin + advance_preferences: the row carries
+	// the preferences fingerprint after the pending-resume preference write.
+	digest, err := launchPreferencesFingerprint(r.records, binding.ID)
+	if err != nil {
+		return nil, err
+	}
+	changed, err = r.insertLaunchIntent(intent, digest)
 	if err := requiredMutation(changed, err, "resume intent was not created"); err != nil {
 		return nil, err
 	}
@@ -606,21 +611,14 @@ func (r bindingRows) SettleResumeLaunch(exit ports.ResumeLaunchExit) (bool, erro
 		confirmed && !matchesResumeObservationMode(resume.Driver, selected.Mode, core.ResumeRuntimeMode(*stored.mode), resume.ResumePlan) {
 		return false, nil
 	}
-	original := current.Fence == resume.Fence && stored.matches(intent, pendingResumeDigest(resume.Fence, resume.ResumePlan))
-	successor := false
-	if !exit.BeforeAdmission && resume.AdmissionFence != nil &&
-		*resume.AdmissionFence == resumeAdmissionFence(*resume, current.Fence) {
-		digest, err := launchPreferencesFingerprint(r.records, binding.ID)
-		if err != nil {
-			return false, err
-		}
-		successor = stored.matches(intent, digest)
+	// Native preferences_match (launch_observations.rs:283-306): the row's
+	// stored fingerprint is the current preferences fingerprint, whichever
+	// admission or channel choice last advanced it.
+	digest, err := launchPreferencesFingerprint(r.records, binding.ID)
+	if err != nil {
+		return false, err
 	}
-	// An explicit --channel/--no-channel recorded at admission advanced the
-	// fence; that admission stored the successor (selectLaunchChannel), as
-	// native settle_resume matches the admitted runtime, not a fence.
-	recorded := !exit.BeforeAdmission && stored.matches(intent, encodeResumeFence(current.Fence))
-	if !original && !successor && !recorded {
+	if !stored.matches(intent, digest) {
 		return false, nil
 	}
 	// Native failure_is_trustworthy uses the actual Wait status and launch hook evidence.
@@ -682,28 +680,15 @@ func (r bindingRows) recordResumeExit(exit ports.ResumeLaunchExit, binding core.
 	return requiredMutation(changed, err, "launch intent changed during resume exit")
 }
 
-func pendingResumeDigest(fence core.ResumeFence, plan core.ResumePlan) string {
-	prefix := "tmt-pending-resume:"
-	if plan.Retry {
-		prefix = "tmt-pending-resume-retry:"
-	}
-	if plan.Channel != nil {
-		if *plan.Channel {
-			prefix += "channel:"
-		} else {
-			prefix += "plain:"
-		}
-	}
-	digest := sha256.Sum256(append([]byte(prefix), fence.Digest[:]...))
-	return hex.EncodeToString(digest[:])
-}
-
 // Bind the projected preferences to the original intent and plan. This is
 // caller-carried evidence. The database stores the native preference digest.
 func resumeAdmissionFence(expected core.ResumeExpectation, successor core.ResumeFence) core.ResumeFence {
-	original := pendingResumeDigest(expected.Fence, expected.ResumePlan)
-	next := pendingResumeDigest(successor, expected.ResumePlan)
-	sum := sha256.Sum256([]byte("tmt-resume-admission:" + original + next))
+	plan := expected.ResumePlan
+	prefix := fmt.Sprintf("tmt-resume-admission:%t:", plan.Retry)
+	if plan.Channel != nil {
+		prefix += fmt.Sprintf("%t:", *plan.Channel)
+	}
+	sum := sha256.Sum256(append(append([]byte(prefix), expected.Fence.Digest[:]...), successor.Digest[:]...))
 	return core.ResumeFence{Version: resumeFenceVersion, Digest: sum}
 }
 
@@ -739,16 +724,9 @@ func (r bindingRows) launchIntentFingerprint(intent ports.LaunchIntent, binding 
 	if err := r.verifyResumeLaunch(intent); err != nil {
 		return "", err
 	}
-	// A resume intent has a distinct persisted digest. Replaying it as a
-	// fresh intent cannot bypass the saved session and preset checks.
-	if intent.Resume.PendingAtMs != nil {
-		return pendingResumeDigest(intent.Resume.Fence, intent.Resume.ResumePlan), nil
-	}
-	return encodeResumeFence(intent.Resume.Fence), nil
-}
-
-func encodeResumeFence(fence core.ResumeFence) string {
-	return hex.EncodeToString(fence.Digest[:])
+	// Native stores one preferences fingerprint for every launch row; the
+	// resume checks above run in process before it is used.
+	return launchPreferencesFingerprint(r.records, binding.ID)
 }
 
 func (r bindingRows) matchingResumeObservation(id core.IdentityID, driver core.DriverName, mode core.ResumeRuntimeMode, session, storedDigest string, starts uint64, allowPending bool) (bool, error) {
@@ -764,23 +742,22 @@ func (r bindingRows) matchingResumeObservation(id core.IdentityID, driver core.D
 	if selected == nil || selected.Driver != driver || selected.ProviderSession != session {
 		return false, nil
 	}
-	if selected.PendingAtMs == nil {
-		return encodeResumeFence(snapshot.Fence) == storedDigest && resumeRefusal(snapshot, false, core.ResumePlan{}) == nil, nil
-	}
-	if !allowPending || *selected.PendingAtMs != starts {
+	// Native ties a resume to its launch row by resume_pending_at_ms: only the
+	// row whose launch wrote the pending mark confirms the remembered session.
+	if selected.PendingAtMs == nil || !allowPending || *selected.PendingAtMs != starts {
 		return false, nil
 	}
-	plain, channel := false, true
-	for _, choice := range []*bool{nil, &plain, &channel} {
-		for _, retry := range []bool{false, true} {
-			plan := core.ResumePlan{Retry: retry, Channel: choice}
-			if pendingResumeDigest(snapshot.Fence, plan) == storedDigest {
-				return matchesResumeObservationMode(driver, selected.Mode, mode, plan) &&
-					resumeRefusal(snapshot, true, plan) == nil, nil
-			}
-		}
+	binding, err := r.FindByIdentity(id)
+	if err != nil || binding == nil {
+		return false, err
 	}
-	return false, nil
+	// Native preferences_match: the stored fingerprint is the current one.
+	digest, err := launchPreferencesFingerprint(r.records, binding.ID)
+	if err != nil || digest != storedDigest {
+		return false, err
+	}
+	// The launch's channel policy is the preference row's channel.
+	return matchesResumeObservationMode(driver, selected.Mode, mode, core.ResumePlan{Channel: snapshot.PreferredChannel}), nil
 }
 
 func matchesResumeObservationMode(driver core.DriverName, remembered, observed core.ResumeRuntimeMode, plan core.ResumePlan) bool {

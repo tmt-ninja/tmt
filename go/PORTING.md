@@ -381,6 +381,41 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     presence and the recorded runtime; the reply fixture draws Claude's idle
     prompt meanwhile.
     (5) CLI-01 host effects still open: `--new` (5c).
+
+GO2-23 resume launch fingerprint (trial blocker; go-2 WIP 12-02 on
+`origin/go-2/go2-23-wip`). Go pendingResumeDigest/fence vs native's single
+preferences_fingerprint (tmt-adapters storage/launch_observations.rs:251,
+written by begin :100-131 and advance_preferences :133-146, matched by
+preferences_match :283-306 and the CAS at :142-144); Go's encoders are
+storage launch_activity.go fingerprintPreferenceRows (fresh rows, same
+shape as native) and resume.go pendingResumeDigest/encodeResumeFence
+(resume rows). Must match native before trial: provider hooks call native
+tmt, so a resume launched by one runtime is confirmed by the other's hook.
+Handoff: the WIP (lead grant: resume.go BeginResumeLaunch,
+launchIntentFingerprint, matchingResumeObservation, SettleResumeLaunch,
+delete pendingResumeDigest/encodeResumeFence; launch_intent.go
+selectLaunchChannel only) stores launchPreferencesFingerprint on every row
+and matches by it; the in-process admission fence stays unpersisted.
+Replaced as Go-only discriminators (lead option A): the fresh-replay
+admission, the opposite-channel-plan admission and the wrong-retry-plan
+settlement asserts in storage resume_test.go. Still failing, by lead
+ruling not to be rewritten from reasoning: TestCodexHookExactResumeRefuses
+DifferentSavedThread, TestLateClaudeStartupAdoptsOnlyExactAdmittedSession,
+the "unrelated-session" observation in TestResumeFenceSurvivesActivation
+AndAdmissionRequiresIt and the wrong-mode Codex hook in
+TestResumeChannelPlanFencesLeaseAndLifecycleMode: a hook observation of a
+different session or mode on a resume launch row is now accepted through
+the fresh-launch path. Next: run each as a paired private native case; if
+native refuses, make Go refuse through native's own mechanism (session
+learning and the remembered-session compare, likely keyed on
+resume_pending_at_ms == the row's created_at) in launch_activity.go /
+codex_hook.go (needs a grant); only if native accepts change the
+expectation. Then pin byte identity both directions (native writes a
+fresh row in a private root, Go recomputes the same bytes, and the
+reverse) and cross-runtime resume confirmation both ways.
+
+orch_job_wake advisory wake has no native counterpart; decide whether to
+remove or keep (lead final gap review).
     (6) Found by `TestInboxLimitBoundsMatchNative` (which pins `inbox
     --limit 0` and `201`: both runtimes refuse with the same text, and Go's
     parser keeps unset and 0 apart): an option value that starts with `-`,

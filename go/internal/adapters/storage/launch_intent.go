@@ -340,14 +340,8 @@ func (r bindingRows) selectLaunchChannel(binding core.Binding, intent ports.Laun
 	if err := r.selectRememberedDriver(id, intent.Driver, &channel); err != nil {
 		return "", err
 	}
-	if intent.Resume == nil {
-		return launchPreferencesFingerprint(r.records, binding.ID)
-	}
-	snapshot, err := r.readResumePreferences(core.Identity{ID: id})
-	if err != nil {
-		return "", err
-	}
-	return encodeResumeFence(snapshot.Fence), nil
+	// Native advance_preferences: one fingerprint, fresh or resume.
+	return launchPreferencesFingerprint(r.records, binding.ID)
 }
 
 func (r bindingRows) selectRememberedDriver(id core.IdentityID, driver core.DriverName, channel *bool) error {

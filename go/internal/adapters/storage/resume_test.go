@@ -217,12 +217,20 @@ func TestResumeFenceSurvivesActivationAndAdmissionRequiresIt(t *testing.T) {
 	// The launcher records its preset after the spawn (run.rs:747-813), so
 	// admission may follow a preset write; it is not drift.
 	replacePreset(preset)
+	// Native stores one preferences fingerprint for every launch row
+	// (launch_observations.rs:100-131), so the row does not tell a resume from
+	// a fresh launch: the plan lives in the launcher (GO2-23).
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
 		replayedFresh := intent
 		replayedFresh.Resume = nil
-		got, err := tx.Bindings().AdmitLaunch(ports.LaunchAdmission{Intent: replayedFresh, Runtime: child, ObservedAtMs: 2600})
-		if got != nil || err != nil {
-			t.Fatalf("fresh replay admitted: %+v, %v", got, err)
+		repo := tx.Bindings().(bindingRows)
+		fresh, err := repo.launchIntentFingerprint(replayedFresh, *binding)
+		if err != nil {
+			return err
+		}
+		resumed, err := repo.launchIntentFingerprint(intent, *binding)
+		if err != nil || fresh != resumed {
+			t.Fatalf("fresh %q and resume %q launch rows differ: %v", fresh, resumed, err)
 		}
 		return nil
 	})
@@ -868,11 +876,8 @@ func TestExactResumeReselectsRememberedDriverAtOwnedAdmission(t *testing.T) {
 			observe(false)
 			settleResumeFixture(t, store, exit, false, true)
 			editResumeFixture(t, store, "UPDATE identity_session_preferences SET channel=NULL WHERE identity_id=?", bindingOwnerID)
-			wrongPlan := exit
-			expectation := *intent.Resume
-			expectation.Retry = !expectation.Retry
-			wrongPlan.Intent.Resume = &expectation
-			settleResumeFixture(t, store, wrongPlan, false, true)
+			// GO2-23: settlement matches the native preferences fingerprint;
+			// a caller-carried retry plan is not part of the row.
 			switch outcome {
 			case "late hook":
 				observe(true)
@@ -1440,12 +1445,10 @@ func TestResumeChannelPlanFencesLeaseAndLifecycleMode(t *testing.T) {
 				}
 				rejectAdmission(conflictingProof, false)
 
-				mismatch := conflictingProof
-				replaced := *pending.Resume
+				// GO2-23: a caller-carried plan that differs from the
+				// launcher's is not refused by the row, as in native, where
+				// the plan never reaches storage.
 				otherPlan := !tc.required
-				replaced.Channel = &otherPlan
-				mismatch.Intent.Resume = &replaced
-				rejectAdmission(mismatch, true)
 				// An explicit flag records exactly the prepared policy (native
 				// run.rs remember_channel); the opposite choice is refused.
 				withPreferenceWrite := admit
