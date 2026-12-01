@@ -25,6 +25,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -89,7 +90,11 @@ func TestCodexFreshLeasePinsOriginalChildAndThreadAfterAdmission(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = supervisor.Close() })
+			t.Cleanup(func() {
+				if err := supervisor.Close(); err != nil {
+					t.Errorf("close and reap fixture channel supervisor: %v", err)
+				}
+			})
 			if enrolled, err := CodexEnrolled(in.Root, in.Binding.ID); err != nil || !enrolled {
 				t.Fatalf("pending enrollment = %t, %v", enrolled, err)
 			}
@@ -282,7 +287,11 @@ func fixtureOwnedCodexEndpoint(t *testing.T, root, mode string) ports.ProcessSpe
 	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "TMPDIR="+os.TempDir(), "HOME="+t.TempDir(),
+	fixtureHome, err := invoke.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "TMPDIR="+os.TempDir(), "HOME="+fixtureHome,
 		home.EnvHome+"="+root, "PATH="+clitest.ToolPath, "CODEX_HOME="+filepath.Join(root, "fake-provider-home")))
 	return ports.ProcessSpec{Path: path, Env: env}
 }

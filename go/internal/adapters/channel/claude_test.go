@@ -282,7 +282,15 @@ func fixtureEnrollment(t *testing.T) ClaudeEnrollment {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Errorf("remove channel fixture root: %v", err)
+		}
+	})
+	return enrollmentFixtureAt(home.Root{Dir: root})
+}
+
+func enrollmentFixtureAt(root home.Root) ClaudeEnrollment {
 	identity := core.Identity{ID: testIdentity, Name: "member", CanonicalName: "member"}
 	start := testStart
 	binding := core.Binding{ID: testBinding, IdentityID: identity.ID, PaneID: "%7", PanePID: 1234, PaneIncarnation: &start,
@@ -291,7 +299,7 @@ func fixtureEnrollment(t *testing.T) ClaudeEnrollment {
 	probe := core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server,
 		Panes: []core.PaneObservation{{ID: binding.PaneID, PID: binding.PanePID, Incarnation: &start, Marker: &marker}}}
 	return ClaudeEnrollment{
-		Root: home.Root{Dir: root}, Identity: identity, Binding: binding, Probe: probe,
+		Root: root, Identity: identity, Binding: binding, Probe: probe,
 		LaunchOwner: core.ProcessIncarnation{PID: 4321, StartIdentity: start}, TMTExecutable: "/fixture/tmt-go",
 		Command: ports.ProcessSpec{Path: "/fixture/claude", Args: []string{"--model", "sonnet"}, Env: []string{"EXAMPLE=1"}},
 	}

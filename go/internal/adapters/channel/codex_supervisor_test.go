@@ -115,12 +115,13 @@ func TestCodexSupervisorReapsOnAbruptLauncherDeath(t *testing.T) {
 	}()
 	type ready struct {
 		Generation string
+		Supervisor processRecord
 		Endpoint   processRecord
 	}
 	line, err := bufio.NewReader(stdout).ReadBytes('\n')
 	var observed ready
 	if err != nil || json.Unmarshal(line, &observed) != nil || !core.ValidUUID(observed.Generation) ||
-		!observed.Endpoint.incarnation().Valid() {
+		!observed.Supervisor.incarnation().Valid() || !observed.Endpoint.incarnation().Valid() {
 		t.Fatalf("launcher fixture did not publish readiness: %q, %v", line, err)
 	}
 	if err := launcher.Process.Kill(); err != nil {
@@ -129,17 +130,20 @@ func TestCodexSupervisorReapsOnAbruptLauncherDeath(t *testing.T) {
 	_ = launcher.Wait()
 	reaped = true
 
-	// Observe the separate helper's cleanup. No launcher code ran after kill.
+	// The helper removes the generation before it finishes exiting. Prove
+	// the exact supervisor has exited before the parent can remove the root.
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
 	generation := filepath.Join(ClaudeDirectory(root), codexDirectory, observed.Generation)
+	observer := runtime.Observer{Process: process.Runner{}}
 	for {
-		if _, err := os.Lstat(generation); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(generation); errors.Is(err, fs.ErrNotExist) &&
+			processState(ctx, observer, observed.Supervisor) == runtime.Gone {
 			break
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatal("launcher death left the app-server generation behind")
+			t.Fatal("launcher death did not settle the exact supervisor and app-server generation")
 		case <-tick.C:
 		}
 	}
@@ -168,8 +172,9 @@ func assertSupervisorCleanup(t *testing.T, root home.Root, generation string, en
 
 func startSupervisorFixture(t *testing.T, root home.Root, args ...string) *CodexLaunchLease {
 	t.Helper()
-	fixture := fixtureEnrollment(t)
-	fixture.Root = root
+	// The launcher can be killed before its test cleanups run. Its parent
+	// owns this root, so building the enrollment must allocate no other root.
+	fixture := enrollmentFixtureAt(root)
 	fixture.Binding.Server.ID = "40000000-0000-4000-8000-000000000001"
 	fixture.Probe.Server = fixture.Binding.Server
 	marker := fixture.Binding.Marker(fixture.Identity)
@@ -199,7 +204,11 @@ func startSupervisorFixture(t *testing.T, root home.Root, args ...string) *Codex
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = supervisor.Close() })
+	t.Cleanup(func() {
+		if err := supervisor.Close(); err != nil {
+			t.Errorf("close and reap fixture channel supervisor: %v", err)
+		}
+	})
 	if supervisor.lease.server != nil || supervisor.lease.endpointProcess.PID == uint64(supervisor.process.Pid) {
 		t.Fatal("launcher obtained the worker's app-server handle or wrong process proof")
 	}
@@ -249,8 +258,15 @@ func TestCodexLauncherFixtureProcess(t *testing.T) {
 	}
 	clitest.RequireEnvironment(t, os.Environ())
 	supervisor := startSupervisorFixture(t, root)
+	observer := runtime.Observer{Process: process.Runner{}}
+	child, err := observer.ObserveOwnedChild(t.Context(), supervisor.process)
+	if err != nil || child.State != runtime.Alive {
+		t.Fatalf("fixture supervisor incarnation = %+v, %v", child, err)
+	}
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
-		"generation": supervisor.lease.record.Generation, "endpoint": supervisor.lease.endpointProcess,
+		"generation": supervisor.lease.record.Generation,
+		"supervisor": processRecord{PID: uint64(child.Incarnation.PID), Start: child.Incarnation.Start},
+		"endpoint":   supervisor.lease.endpointProcess,
 	}); err != nil {
 		t.Fatal(err)
 	}
