@@ -191,7 +191,12 @@ func digestWorkerEmptyBoundary(ctx context.Context, store ports.DigestStore, id 
 	return digestDueUnclaimable
 }
 
-func writeDigestWorkerHandoff(ctx context.Context, out *os.File, handoff hookDigestHandoff) error {
+func writeDigestWorkerHandoff(ctx context.Context, out *os.File, closeStore func() error, handoff hookDigestHandoff) error {
+	// Native closes storage before encoding private handoff bytes. A failed
+	// close leaves the sealed claim to the existing recovery path.
+	if err := closeStore(); err != nil {
+		return digestWorkerStageFailure("close", err)
+	}
 	data, err := json.Marshal(handoff)
 	if err != nil {
 		return hookDigestRefusal("worker:serialize")

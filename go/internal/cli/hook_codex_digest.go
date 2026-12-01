@@ -126,7 +126,7 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 			if err != nil || claim == nil {
 				return err
 			}
-			return writeDigestWorkerHandoff(ctx, out, hookDigestHandoff{
+			return writeDigestWorkerHandoff(ctx, out, closeStore, hookDigestHandoff{
 				Launch: launch, Runtime: &evidence.main, Session: event.Session,
 				ChecklistID: claim.Batch.ID, AttemptToken: claim.Batch.AttemptToken, Digest: claim.Text,
 			})

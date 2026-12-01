@@ -177,7 +177,7 @@ func (app application) prepareClaudeDigestHandoff(ctx context.Context, root home
 			OwnerPID: capture.Owner.PID, OwnerStart: capture.Owner.StartIdentity, StartupInput: capture.StartupInput},
 		ChecklistID: claim.Batch.ID, AttemptToken: claim.Batch.AttemptToken, Digest: claim.Text,
 	}
-	return writeDigestWorkerHandoff(ctx, out, handoff)
+	return writeDigestWorkerHandoff(ctx, out, closeStore, handoff)
 }
 
 // observeClaudeStop completes an ordinary or continuation Stop without

@@ -2439,8 +2439,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   capture, open, ingest, fitting, claim, render and handoff failures, and
   native `digest.rs::empty_boundary` evidence after the existing claim path.
   `TestDigestWorkerReportsProvedEmptyBoundary` pins exact stdout and claim
-  counts, and suppresses stdout when close fails, as in
-  `digest_hook_command.rs`. `TestIsBusyRecognizesRawSQLiteAndWrappedErrors`
+  counts. Empty and freshly rendered handoffs both close storage before
+  encoding, as in `digest_hook_command.rs`.
+  `TestDigestWorkerClosesBeforeEncodingFreshHandoff` pins the success bytes,
+  close-before-output and fixed failure tokens. `TestIsBusyRecognizesRawSQLiteAndWrappedErrors`
   pins native BUSY and LOCKED classification. The storage-only
   `DigestLearningStore.RecordDigestOutcome` now records fixed evidence on
   the exact admitted launch row. `TestDigestOutcomeMatchesNativeDiagnosticBytes`

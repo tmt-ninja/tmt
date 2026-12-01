@@ -278,6 +278,58 @@ func TestDigestWorkerNamesOnlyExactLaunchFenceRefusals(t *testing.T) {
 	}
 }
 
+func TestDigestWorkerClosesBeforeEncodingFreshHandoff(t *testing.T) {
+	handoff := hookDigestHandoff{
+		Launch: core.HookCaptureLaunch{IdentityID: "11111111-1111-4111-8111-111111111111",
+			BindingID: "22222222-2222-4222-8222-222222222222", OwnerPID: 7, OwnerStart: "owner"},
+		ChecklistID: "33333333-3333-4333-8333-333333333333", AttemptToken: "44444444-4444-4444-8444-444444444444",
+		Digest: "private checklist",
+	}
+	const wire = `{"launch":{"identity_id":"11111111-1111-4111-8111-111111111111","binding_id":"22222222-2222-4222-8222-222222222222","owner_pid":7,"owner_start":"owner"},"checklist_id":"33333333-3333-4333-8333-333333333333","attempt_token":"44444444-4444-4444-8444-444444444444","digest":"private checklist"}`
+	for _, tc := range []struct {
+		name, wantStdout, wantStderr string
+		closeErr                     error
+		badUTF8                      bool
+	}{
+		{name: "success", wantStdout: wire},
+		{name: "failed close", closeErr: errors.New("private close detail"), wantStderr: "worker:close:error"},
+		{name: "busy close takes precedence over serialization", closeErr: &storage.BusyError{}, badUTF8: true, wantStderr: "worker:close:busy"},
+		{name: "successful close with serialization failure", badUTF8: true, wantStderr: "worker:serialize"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), hookBudget)
+			defer cancel()
+			out, err := os.Create(filepath.Join(t.TempDir(), "worker-stdout"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			value := handoff
+			if tc.badUTF8 {
+				value.Digest = string([]byte{0xff})
+			}
+			closes := 0
+			err = writeDigestWorkerHandoff(ctx, out, func() error {
+				closes++
+				info, err := out.Stat()
+				if err != nil || info.Size() != 0 {
+					t.Fatalf("stdout was written before storage closed: %v", err)
+				}
+				return tc.closeErr
+			}, value)
+			var stderr bytes.Buffer
+			if err != nil {
+				reportDigestWorkerFailure(&stderr, err)
+			}
+			got, readErr := os.ReadFile(out.Name())
+			if closes != 1 || (err != nil) != (tc.wantStderr != "") || readErr != nil ||
+				stderr.String() != tc.wantStderr || string(got) != tc.wantStdout {
+				t.Fatalf("closes = %d, stdout = %q, stderr = %q, errors = %v, %v", closes, got, stderr.String(), err, readErr)
+			}
+		})
+	}
+}
+
 func TestDigestWorkerEmitsOnlyFixedRefusalTokens(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
@@ -286,7 +338,7 @@ func TestDigestWorkerEmitsOnlyFixedRefusalTokens(t *testing.T) {
 		{err: digestWorkerStageFailure("ingest", errors.New("private backend detail")), want: "worker:ingest:error"},
 		{err: digestWorkerStageFailure("open", &storage.BusyError{}), want: "worker:open:busy"},
 		{err: hookDigestRefusal("capture_failed"), want: "capture_failed"},
-		{err: writeDigestWorkerHandoff(t.Context(), nil, hookDigestHandoff{}), want: "worker:output"},
+		{err: writeDigestWorkerHandoff(t.Context(), nil, func() error { return nil }, hookDigestHandoff{}), want: "worker:output"},
 		{err: errors.New("worker:claim:error")},
 		{err: hookDigestRefusal("worker:claim:error\n")},
 		{err: digestWorkerTimeout},
