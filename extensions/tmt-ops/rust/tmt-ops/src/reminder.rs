@@ -13,7 +13,7 @@ use nix::{
     unistd::{getpgrp, getpid},
 };
 use std::{
-    io::{self, Write},
+    io::Write,
     sync::{Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -37,7 +37,7 @@ impl Trace {
         if self.enabled() {
             let age = cache_age_ms.map_or_else(|| "unknown".into(), |age| age.to_string());
             let _ = writeln!(
-                io::stderr().lock(),
+                tmt_cli_style::stream::stderr(),
                 "ops reminder gate={gate} cache_age_ms={age} claim={claim}"
             );
         }
