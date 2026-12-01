@@ -527,7 +527,8 @@ test('the list keeps its filter in the address and restores it on reload', async
 
 test('Work List keeps the page list and applies an old /all link’s search', async ({ page }) => {
   await mount(page);
-  await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveText('List');
+  await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
+  await expect(app(page).locator('.colab-catalog-title')).toHaveText('All pages');
   await expect(app(page).getByRole('navigation', { name: 'Home views' })).toHaveCount(0);
   await expect(
     app(page).getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ }),
@@ -1615,7 +1616,13 @@ test('rename is one request for every page in the project, archived included, an
   await dialog.getByRole('button', { name: 'Close Manage projects' }).click();
   // The renamed project keeps every page in the project filter.
   await scopeTo(page, 'current');
-  await expect(app(page).locator('[data-page-list-count]')).toHaveText('130 pages in this view');
+  await expect(app(page).locator('[data-page-list-count]')).toHaveCount(0);
+  await expect(app(page).getByRole('tab', { name: 'All, 99+', exact: true })).toBeVisible();
+  const list = app(page).locator('[data-page-list]');
+  for (const expected of [100, 130]) {
+    await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
+    await expect(rows(page)).toHaveCount(expected);
+  }
 });
 
 test('renaming onto an existing project says it merges', async ({ page }) => {
@@ -1811,7 +1818,7 @@ async function insideViewport(page: Page) {
   const report = await page.evaluate(() => {
     const width = document.documentElement.clientWidth;
     const column = document
-      .querySelector('#list-fixture .page-list-controls')!
+      .querySelector('#list-fixture .page-stage-tabs [data-slot="tabs"]')!
       .getBoundingClientRect();
     const outside = [...document.querySelectorAll('#list-fixture *, [role="listbox"]')]
       // Tab strips (the list's views, the phone module menu) scroll inside; their tabs may pass the
@@ -2147,31 +2154,26 @@ for (const width of [1440, 390, 320])
         const entry = menuProject(page, name);
         await entry.scrollIntoViewIfNeeded();
         await entry.click();
-        const heading = app(page).locator('.tmt-ui-topbar-title-current');
-        await expect(heading).toHaveText('List');
+        // Work List is a top view: no top-bar crumb (#7113); the catalogue heading names the scope.
+        await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
         const scope = app(page).locator('.colab-work-list-scope');
         await expect(scope).toHaveText(name);
         await expect(scope).toHaveAttribute('title', name);
+        await expect(app(page).locator('.colab-catalog-title')).toHaveText(name);
         const create = app(page)
           .locator('.page-list-create')
           .getByRole('button', { name: 'New page' });
         await expect(create).toBeVisible();
         const bar = await page.evaluate(() => {
-          const title = document.querySelector('#list-fixture .tmt-ui-topbar-title-current')!;
-          const controls = document.querySelector('#list-fixture .tmt-ui-topbar-controls')!;
           const button = document.querySelector(
             '#list-fixture .page-list-create button',
           ) as HTMLElement;
-          const box = title.getBoundingClientRect();
           const action = button.getBoundingClientRect();
           return {
-            // One line that ends before the bar's controls (cut with an ellipsis when it must).
-            oneLine: box.height < 40,
-            beforeControls: box.right <= controls.getBoundingClientRect().left + 0.5,
             actionInside: action.left >= 0 && action.right <= document.documentElement.clientWidth,
           };
         });
-        expect(bar).toMatchObject({ oneLine: true, beforeControls: true, actionInside: true });
+        expect(bar).toMatchObject({ actionInside: true });
         await insideViewport(page);
         await page.screenshot({
           path: await capturePath(`5144-heading-${kind}-${width}-${theme}.png`),

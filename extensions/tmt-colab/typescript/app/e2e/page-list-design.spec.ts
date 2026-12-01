@@ -166,16 +166,33 @@ for (const width of [390, 1440])
         'border-top-left-radius',
         '14px',
       );
-      expect(
-        await root
-          .locator('.tmt-page-list-tabs-row')
-          .evaluate((node) =>
-            Math.abs(
-              node.getBoundingClientRect().width -
-                node.parentElement!.getBoundingClientRect().width,
+      if (width === 1440) {
+        // Stage tabs and Filter/search share the row at 1440 (#7113): tabs on left, controls flush right.
+        const layout = await root.locator('.page-stage-tabs').evaluate((node) => {
+          const parent = node.querySelector('[data-slot="tabs"]')!.getBoundingClientRect();
+          const tabs = node.querySelector('.tmt-page-list-tabs-row')!.getBoundingClientRect();
+          const controls = node.querySelector('.page-list-controls')!.getBoundingClientRect();
+          return {
+            leftGap: Math.abs(tabs.left - parent.left),
+            rightGap: Math.abs(controls.right - parent.right),
+            clear: controls.left >= tabs.right - 1,
+          };
+        });
+        expect(layout.leftGap).toBeLessThanOrEqual(1);
+        expect(layout.rightGap).toBeLessThanOrEqual(1);
+        expect(layout.clear).toBe(true);
+      } else {
+        expect(
+          await root
+            .locator('.tmt-page-list-tabs-row')
+            .evaluate((node) =>
+              Math.abs(
+                node.getBoundingClientRect().width -
+                  node.parentElement!.getBoundingClientRect().width,
+              ),
             ),
-          ),
-      ).toBeLessThanOrEqual(1);
+        ).toBeLessThanOrEqual(1);
+      }
       await expect(
         root.locator('.page-list-filter-menu svg.lucide-list-filter:visible'),
       ).toHaveCount(1);

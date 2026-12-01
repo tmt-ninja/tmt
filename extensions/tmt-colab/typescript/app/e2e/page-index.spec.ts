@@ -102,11 +102,10 @@ for (const width of [1440, 390])
         document.documentElement.dataset.theme = theme;
       }, theme);
       const rows = page.locator('#index-fixture .page-list-table [data-page-id]');
-      const count = page.locator('#index-fixture [data-page-list-count]').first();
       const list = page.locator('#index-fixture [data-page-list]');
       const search = page.locator('#index-fixture .page-list-search');
       await expect(rows).toHaveCount(50);
-      await expect(count).toHaveText('200 pages in this view');
+      await expect(page.locator('#index-fixture [data-page-list-count]')).toHaveCount(0);
       await expect(rows.first().getByRole('link')).toHaveText('Page 001');
       await expect(rows.first()).toHaveCSS('box-shadow', 'none');
       await expect(rows.nth(1)).toHaveCSS('border-top-width', '1px');
@@ -117,7 +116,6 @@ for (const width of [1440, 390])
         await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
         await expect(rows).toHaveCount(drawn);
       }
-      await expect(count).toHaveText('200 pages in this view');
       await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
       await expect(rows.last().getByRole('link')).toBeInViewport();
       await expect(rows.last().getByRole('link')).toHaveText('Page 200');

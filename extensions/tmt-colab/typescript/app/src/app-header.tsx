@@ -66,7 +66,7 @@ export function AppHeader({
       title={
         workView === undefined ? title : text.workHome[workView === 'home' ? 'homeTab' : 'listTab']
       }
-      titleVisible={workView === 'home' ? false : titleVisible}
+      titleVisible={workView !== undefined ? false : titleVisible}
       page={page || workView !== undefined}
       headerRef={headerRef}
       remote={remote}

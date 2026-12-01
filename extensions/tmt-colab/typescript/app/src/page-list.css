@@ -92,6 +92,78 @@
   padding-top: 0;
 }
 
+/* Keep stage tabs and Filter/search controls on one row on wide screens, wrapping below on narrow
+   screens (#7113). */
+@media (min-width: 761px) {
+  .home .page-stage-tabs [data-slot='tabs'] {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--tmt-ui-space-m);
+    column-gap: var(--tmt-ui-space-s);
+    align-items: center;
+  }
+  .home .page-stage-tabs [data-slot='tabs'] > [data-slot='tabs-content']:not([hidden]) {
+    display: contents;
+  }
+  .home .page-stage-tabs .tmt-page-list-tabs-row {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .home .page-stage-tabs .page-list-controls-boundary {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    align-self: start;
+  }
+  .home .page-stage-tabs .page-list-controls {
+    grid-column: 2;
+    grid-row: 1;
+    margin-block: 0;
+  }
+  .home:not([data-compact]) .page-stage-tabs .page-list-controls {
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+  .home .page-stage-tabs .page-list-controls .page-list-search {
+    flex: 0 1 180px;
+    min-width: 136px;
+  }
+  .home[data-compact] .page-stage-tabs .page-list-controls {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .home[data-compact] .page-stage-tabs .page-list-controls .page-list-search {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .home
+    .page-stage-tabs
+    [data-slot='tabs']
+    > [data-slot='tabs-content']
+    > :not(.page-list-controls):not(.page-list-controls-boundary) {
+    grid-column: 1 / -1;
+  }
+}
+.home .tmt-data-table-sub {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.page-list-subpages {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-field-details + .page-list-subpages::before,
+.page-list-todos + .page-list-subpages::before {
+  content: '\00a0·\00a0';
+}
+.page-list-todos:has(+ .page-list-subpages) {
+  margin-inline-end: 0;
+}
+
 .page-list-controls {
   display: flex;
   flex-wrap: nowrap;
@@ -829,6 +901,7 @@
 /* Its to-dos (#6997): one continuous bar and the count. */
 .page-list-todos {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
   margin-inline-end: var(--tmt-ui-space-s);

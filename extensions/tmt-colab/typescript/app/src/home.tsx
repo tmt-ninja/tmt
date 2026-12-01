@@ -929,9 +929,6 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
       </p>
       {pages.length ? (
         <div className="page-list-scroll">
-          <p className="tmt-page-list-result-count" data-page-list-count>
-            {pages.length} {pages.length === 1 ? 'page' : 'pages'} in this view
-          </p>
           <UiTheme theme={theme}>
             <PageListTable
               className="page-list-table"
@@ -1029,9 +1026,11 @@ export function Home({ routeId }: { routeId: '/' | '/work/list' }) {
                         </span>
                       )}
                       <WorkFieldDetails fields={page.summary?.fields} />
-                      {page.summary?.work && page.summary.work.total > 0
-                        ? t.subpagesDone(page.summary.work.done, page.summary.work.total)
-                        : null}
+                      {page.summary?.work && page.summary.work.total > 0 && (
+                        <span className="page-list-subpages">
+                          {t.subpagesDone(page.summary.work.done, page.summary.work.total)}
+                        </span>
+                      )}
                     </>
                   ),
                   updated: updated.label,

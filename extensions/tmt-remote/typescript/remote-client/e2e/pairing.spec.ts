@@ -1661,15 +1661,15 @@ test('browser pages consume shared presentation in both schemes and fit desktop 
               JSON.stringify(iconEvidence, null, 2),
             );
           }
-          await expect(
-            page.locator(state === 'landing' ? '.tmt-ui-topbar-title-current' : '.header-title'),
-          ).toHaveText(
-            state === 'error'
-              ? 'Page unavailable'
-              : state === 'landing'
-                ? 'Overview'
-                : 'Pair a browser',
-          );
+          if (state === 'landing') {
+            // Remote Overview is a top view: no top-bar crumb; the page heading says Remote (#7113).
+            await expect(page.locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
+            await expect(page.locator('#remote-overview-head h2')).toHaveText('Remote');
+          } else {
+            await expect(page.locator('.header-title')).toHaveText(
+              state === 'error' ? 'Page unavailable' : 'Pair a browser',
+            );
+          }
           if (state === 'error') {
             await expect(page.locator('#notice')).toContainText(
               'This page is unavailable. Open it again from the machine. Your pairing is unchanged.',

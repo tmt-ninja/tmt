@@ -101,6 +101,17 @@ export async function remoteApp(
   frame.id = 'remote-context';
   frame.className = `tmt-page remote-context ${c.tabs}`;
   frame.dataset.shellContentColumn = 'padded';
+  const overviewHead = document.createElement('div');
+  overviewHead.id = 'remote-overview-head';
+  overviewHead.className = 'remote-overview-head';
+  const overviewTitle = document.createElement('h2');
+  overviewTitle.id = 'remote-overview-title';
+  overviewTitle.className = 'tmt-ui-page-title';
+  overviewTitle.textContent = 'Remote';
+  const overviewSubtitle = document.createElement('p');
+  overviewSubtitle.id = 'remote-overview-subtitle';
+  overviewSubtitle.className = 'tmt-ui-page-subtitle';
+  overviewHead.append(overviewTitle, overviewSubtitle);
   const needsYou = document.createElement('p');
   needsYou.id = 'remote-needs-you';
   needsYou.hidden = true;
@@ -194,7 +205,7 @@ export async function remoteApp(
   const request = document.createElement('div');
   locked.append(lockTitle, lockReason, request);
   let requestText = '';
-  frame.append(designation, needsYou, strip);
+  frame.append(overviewHead, designation, needsYou, strip);
   main.prepend(frame, globalPanel, ...panels.values());
 
   function keepTabVisible(): void {
@@ -230,14 +241,20 @@ export async function remoteApp(
           : `${reportedNeeds} ${reportedNeeds === 1 ? 'item needs' : 'items need'} your attention.`;
     const global = ['remotes', 'create', 'join'].includes(shown.id);
     frame.hidden = global;
-    shell.setTitle(
-      shown.title,
-      global
-        ? []
-        : [
-            `${observed?.current.name ?? 'This machine'} · ${observed?.current.roleLabel ?? 'Role unknown'}`,
-          ],
-    );
+    overviewHead.hidden = shown.id !== 'overview';
+    overviewSubtitle.textContent = `${observed?.current.name ?? 'This machine'} · ${observed?.current.roleLabel ?? 'Role unknown'}`;
+    if (shown.id === 'overview') {
+      shell.setTitle('', [], shown.title);
+    } else {
+      shell.setTitle(
+        shown.title,
+        global
+          ? []
+          : [
+              `${observed?.current.name ?? 'This machine'} · ${observed?.current.roleLabel ?? 'Role unknown'}`,
+            ],
+      );
+    }
     designation.textContent =
       role === 'owner'
         ? 'This browser manages this Remote.'

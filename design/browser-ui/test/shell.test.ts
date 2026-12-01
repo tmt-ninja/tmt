@@ -331,3 +331,12 @@ it('draws a remembered menu geometry only when every part of it is well formed (
   ])
     expect(rememberedMenu(stored, 'colab')).toBeUndefined();
 });
+
+it('passes machineName from the shell answer onto the rail model for the pill menu header', () => {
+  expect(
+    shellRail({ ...answer, machineName: 'ben-macbook' }, { origin, href: `${origin}/` })
+      .machineName,
+  ).toBe('ben-macbook');
+  expect(shellRail(answer, { origin, href: `${origin}/` }).machineName).toBeUndefined();
+  expect(shellRail(undefined, { origin, href: `${origin}/` }).machineName).toBeUndefined();
+});

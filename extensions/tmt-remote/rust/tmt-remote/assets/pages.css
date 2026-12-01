@@ -77,6 +77,9 @@ body:not(:has(.tmt-ui-shell)) {
 .tmt-ui-notice-mark {
   margin-bottom: 12px;
 }
+.tmt-ui-notice-mark > .state-mark:empty {
+  display: none;
+}
 .state-mark {
   font: 400 18px/1.5 var(--tmt-ui-font-mono);
 }
@@ -293,6 +296,25 @@ body:not(:has(.tmt-ui-shell)) {
 .tmt-page.remote-overview-page,
 [data-remote-view='overview'] .tmt-page.remote-context {
   width: min(100% - 32px, 880px);
+}
+.remote-overview-head {
+  margin-bottom: var(--tmt-ui-space-m);
+}
+.remote-overview-head[hidden] {
+  display: none;
+}
+/* Place the pairing status card and guidance card side by side on wide screens (#7113, n7). */
+@media (min-width: 761px) {
+  .remote-overview-page:has(> #notice:not([hidden])):has(> [data-view='overview'] > #remote-guidance:not([hidden])) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--tmt-ui-space-m);
+    align-items: start;
+  }
+  .remote-overview-page:has(> #notice:not([hidden])):has(> [data-view='overview'] > #remote-guidance:not([hidden]))
+    #remote-guidance {
+    margin-block-start: 0;
+  }
 }
 .remote-overview-page :is(#notice, #remote-guidance) {
   --tmt-ui-host-notice-heading-size: var(--tmt-ui-type-h3-size);

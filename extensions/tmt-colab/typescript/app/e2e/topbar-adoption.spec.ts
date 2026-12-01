@@ -105,9 +105,8 @@ test('the page actions belong to the route: they appear on a page and leave with
   await mount(page, 'page');
   await expect(bar(page).getByRole('navigation', { name: 'Page actions' })).toBeVisible();
   await (await openShellMenu(page)).getByRole('link', { name: /^All pages(?: · .+)?$/ }).click();
-  await expect(
-    page.locator('#root, body').getByRole('heading', { level: 1 }).first(),
-  ).toBeVisible();
+  await expect(page.locator('.colab-catalog-title')).toHaveText('All pages');
+  await expect(bar(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
   await expect(bar(page).getByRole('navigation', { name: 'Page actions' })).toHaveCount(0);
   // The bar itself, with its pill, stays.
   await expect(shellPill(page)).toBeVisible();

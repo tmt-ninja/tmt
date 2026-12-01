@@ -303,7 +303,7 @@ test('the Shell example can opt into a flat top bar in both themes', async ({ pa
     await expect(bar.locator('.tmt-ui-topbar')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe('none');
     expect(await defaultBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
-      '""',
+      'none',
     );
     expect((await bar.boundingBox())?.height).toBe((await defaultBar.boundingBox())?.height);
     await expect(bar.getByRole('button', { name: 'Module action' })).toBeVisible();
