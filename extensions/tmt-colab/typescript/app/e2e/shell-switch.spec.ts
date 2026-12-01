@@ -44,7 +44,7 @@ for (const width of [1440, 390])
           headings: [...root.querySelectorAll('h1')].filter(
             (node) => (node as HTMLElement).getClientRects().length > 0,
           ).length,
-          titles: [...root.querySelectorAll('.tmt-ui-topbar-title-current')]
+          titles: [...root.querySelectorAll('.tmt-ui-topbar-title-current, .colab-catalog-title')]
             .filter((node) => (node as HTMLElement).getClientRects().length > 0)
             .map((node) => node.textContent?.trim() ?? '')
             .filter(Boolean),

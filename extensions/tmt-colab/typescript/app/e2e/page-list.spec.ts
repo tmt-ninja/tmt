@@ -2148,31 +2148,26 @@ for (const width of [1440, 390, 320])
         const entry = menuProject(page, name);
         await entry.scrollIntoViewIfNeeded();
         await entry.click();
-        const heading = app(page).locator('.tmt-ui-topbar-title-current');
-        await expect(heading).toHaveText('List');
+        // Work List is a top view: no top-bar crumb (#7113); the catalogue heading names the scope.
+        await expect(app(page).locator('.tmt-ui-topbar-title-current')).toHaveCount(0);
         const scope = app(page).locator('.colab-work-list-scope');
         await expect(scope).toHaveText(name);
         await expect(scope).toHaveAttribute('title', name);
+        await expect(app(page).locator('.colab-catalog-title')).toHaveText(name);
         const create = app(page)
           .locator('.page-list-create')
           .getByRole('button', { name: 'New page' });
         await expect(create).toBeVisible();
         const bar = await page.evaluate(() => {
-          const title = document.querySelector('#list-fixture .tmt-ui-topbar-title-current')!;
-          const controls = document.querySelector('#list-fixture .tmt-ui-topbar-controls')!;
           const button = document.querySelector(
             '#list-fixture .page-list-create button',
           ) as HTMLElement;
-          const box = title.getBoundingClientRect();
           const action = button.getBoundingClientRect();
           return {
-            // One line that ends before the bar's controls (cut with an ellipsis when it must).
-            oneLine: box.height < 40,
-            beforeControls: box.right <= controls.getBoundingClientRect().left + 0.5,
             actionInside: action.left >= 0 && action.right <= document.documentElement.clientWidth,
           };
         });
-        expect(bar).toMatchObject({ oneLine: true, beforeControls: true, actionInside: true });
+        expect(bar).toMatchObject({ actionInside: true });
         await insideViewport(page);
         await page.screenshot({
           path: await capturePath(`5144-heading-${kind}-${width}-${theme}.png`),

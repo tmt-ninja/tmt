@@ -321,7 +321,10 @@ test('Structured page chrome keeps the live count and title readable at desktop 
     await expect(shellBar).toHaveAttribute('data-surface-test', 'same-shell');
     await expect(shellBar).not.toHaveAttribute('data-flat-topbar');
     await expect(shellBar).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe('""');
+    // The shell top bar stays flat (no resting hairline) on every route (#7113).
+    expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+      'none',
+    );
 
     await page.goBack();
     await expect(titleRow).toBeVisible();

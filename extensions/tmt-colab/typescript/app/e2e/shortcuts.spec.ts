@@ -628,7 +628,8 @@ test('the side menu lists the shortcuts, selects exactly one row and opens the l
   await expect(page).not.toHaveURL(/shortcut=/);
   await expect(selected(page)).toHaveCount(1);
   await expect(selected(page)).toHaveAttribute('data-id', 'all');
-  await expect(page.locator('#list-fixture .tmt-ui-topbar-title-current')).toHaveText('List');
+  await expect(page.locator('#list-fixture .tmt-ui-topbar-title-current')).toHaveCount(0);
+  await expect(page.locator('#list-fixture .colab-catalog-title')).toHaveText('All pages');
   // The shortcut row opens the list with it.
   await openWideMenu(page);
   await railShortcuts(page).click();
@@ -1003,10 +1004,17 @@ for (const width of [390, 1440])
       // Filter stays on the field's first line.
       const fieldTop = (await field.boundingBox())!.y;
       expect(Math.abs((await filter.boundingBox())!.y - fieldTop)).toBeLessThanOrEqual(1);
-      if (width === 1440)
-        expect(
-          (await page.locator('#list-fixture .page-list-search-box').boundingBox())!.width,
-        ).toBeGreaterThan(500);
+      if (width === 1440) {
+        const searchBox = (await page
+          .locator('#list-fixture .page-list-search-box')
+          .boundingBox())!;
+        const tabsBox = (await page
+          .locator('#list-fixture .page-stage-tabs [role="tablist"]')
+          .boundingBox())!;
+        // Search shares the row with stage tabs at 1440 (#7113).
+        expect(searchBox.width).toBeGreaterThanOrEqual(150);
+        expect(Math.abs(searchBox.y - tabsBox.y)).toBeLessThanOrEqual(12);
+      }
       await page.screenshot({ path: info.outputPath('list-filter.png') });
       // Its x removes the condition at once: the menu and the field read the same set.
       await page.getByRole('button', { name: 'Remove state:To do' }).click();

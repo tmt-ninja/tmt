@@ -237,17 +237,25 @@ for (const width of [1440, 390, 320])
           });
           expect(current.height).toBe(headerHeight);
           if (shelled) {
-            // An open page puts its heading in the content and keeps a short bar label.
-            // Other screens keep their single heading in the bar.
-            const heading = page.locator(
-              screen === 'page'
-                ? '.tmt-ui-topbar:visible .colab-topbar-label'
-                : '.tmt-ui-topbar:visible .tmt-ui-topbar-title h1',
-            );
-            await expect(heading).toHaveCount(1);
-            await expect(heading).toHaveCSS('font-size', tokens.header['title-size']);
+            // Top views of a module (Work List: pages/archived) omit the top-bar crumb (#7113)
+            // and keep a visually hidden h1 landmark; other screens show their bar title.
+            const topView = screen === 'pages' || screen === 'archived';
+            if (topView) {
+              await expect(
+                page.locator('.tmt-ui-topbar:visible .tmt-ui-topbar-title-current'),
+              ).toHaveCount(0);
+              await expect(page.locator('.colab-catalog-title:visible')).toHaveCount(1);
+            } else {
+              const heading = page.locator(
+                screen === 'page'
+                  ? '.tmt-ui-topbar:visible .colab-topbar-label'
+                  : '.tmt-ui-topbar:visible .tmt-ui-topbar-title h1',
+              );
+              await expect(heading).toHaveCount(1);
+              await expect(heading).toHaveCSS('font-size', tokens.header['title-size']);
+              await expect(page.locator('#chrome-fixture h1:visible')).toHaveCount(1);
+            }
             await expect(page.locator('.colab-title-row')).toHaveCount(0);
-            await expect(page.locator('#chrome-fixture h1:visible')).toHaveCount(1);
             await expect(page.locator('.tmt-ui-topbar:visible .tmt-ui-wordmark')).toHaveCount(0);
           } else {
             expect(title?.size).toBe(tokens.header['title-size']);
