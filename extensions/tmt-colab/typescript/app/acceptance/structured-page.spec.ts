@@ -4597,6 +4597,7 @@ for (const task of ['heading actions', 'annotation'] as const)
         const select = page.getByRole('button', { name: 'Selection mode', exact: true });
         await tabTo(page, select);
         await page.keyboard.press('Enter');
+        await expect(select).toHaveAttribute('aria-pressed', 'true');
         await expect(page.locator('[data-selected]')).toHaveCount(0);
         // The blocks come right before the rail (Chat, Comments, Selection mode; #7026): back from
         // its first tool is the last block, then block by block, a to-do one stop (#6675).

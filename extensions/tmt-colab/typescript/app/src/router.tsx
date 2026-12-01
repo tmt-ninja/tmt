@@ -249,6 +249,7 @@ function PageFloatingActions({
   tidy,
   canSelect,
   selectPending,
+  selectQueued,
   backToPage,
   usable,
   scope,
@@ -274,8 +275,10 @@ function PageFloatingActions({
   toggleComments(): void;
   tidy?: { disabled: boolean; send(button: HTMLButtonElement): void };
   canSelect: boolean;
-  /** The button's place while the threads are unverified: fenced, not greyed. */
+  /** The page is visible, but discussion has not finished verifying. */
   selectPending: boolean;
+  /** A press already requested Selection mode and is waiting for verification. */
+  selectQueued: boolean;
   /** Shift+Tab from the Selection mode button: focus the page's last block; false when none. */
   backToPage?(): boolean;
 }) {
@@ -328,7 +331,6 @@ function PageFloatingActions({
       shortLabel: text.selectionModeShort,
       icon: <MousePointer2 />,
       pressed: enabled,
-      busy: selectPending,
       ariaKeyShortcuts: enabled ? 'c Escape' : 'c',
       onActivate: (event) => {
         if (event.isTrusted) toggle();
@@ -354,7 +356,13 @@ function PageFloatingActions({
       callout={{
         item: 'select',
         content:
-          enabled && panel !== 'chat' && panel !== 'comments' ? text.selectionModeHint : undefined,
+          panel === 'chat' || panel === 'comments'
+            ? undefined
+            : selectQueued
+              ? text.discussionPending
+              : enabled
+                ? text.selectionModeHint
+                : undefined,
       }}
     />
   );
@@ -1875,7 +1883,7 @@ function OpenPage({
     view.pageType === 'blocks' && (endedError ? endedAction !== 'pages' : archived);
   const ownerDraftStore = draftEligible ? snapshot.binding?.blockDrafts : undefined;
   const wasOwner = !!ownerDraftStore?.recoveryOwner?.();
-  const ownerReadable = !endedError && ownerDraftStore?.canOpenOwnerDrafts?.();
+  const ownerReadable = !endedError && ownerDraftStore?.ownerDraftSession?.();
   const draftStore = draftEligible
     ? ((ownerReadable ? ownerDraftStore : undefined) ?? transport.blockDrafts)
     : undefined;
@@ -2010,7 +2018,7 @@ function OpenPage({
   }, [design]);
   binding.current = snapshot.binding;
   const {
-    selectionMode,
+    selectionMode: selectionRequested,
     setSelectionMode,
     selector,
     currentSelector,
@@ -2189,6 +2197,15 @@ function OpenPage({
     closeWhenSettled.current = false;
     if (annotationRef.current) closeRef.current(false);
   }, [sidePanelOpen, changingStatus, annotationRef, closeRef]);
+  // Author loading does not block discussion: sends use the captured quote.
+  const discussionBlocked =
+    archived || !!liveError || state === 'failed' || state === 'navigation' || discussionPending;
+  const selectable =
+    view.pageType !== 'shell' &&
+    (!!snapshot.binding?.discussion || !!ensureDiscussion) &&
+    state === 'ready';
+  const canSelect = selectable && !discussionBlocked;
+  const selectionMode = canSelect && selectionRequested;
   // The Annotate control shows for a selection when no window is open.
   const annotationControl =
     !annotation && !!snapshot.binding?.ask && !selectionMode && !liveError && state === 'ready';
@@ -2224,14 +2241,6 @@ function OpenPage({
     renderer.current?.scrollAnchor(`${thread.ref.writer}:${thread.ref.id}`);
   }, [showThread, state, snapshot.id, view.threads]);
 
-  // Author loading does not block discussion: sends use the captured quote.
-  const discussionBlocked =
-    archived || !!liveError || state === 'failed' || state === 'navigation' || discussionPending;
-  const selectable =
-    view.pageType !== 'shell' &&
-    (!!snapshot.binding?.discussion || !!ensureDiscussion) &&
-    state === 'ready';
-  const canSelect = selectable && !discussionBlocked;
   const tidyCreator = creatorTarget(view);
   const tidyAvailable =
     !discussionBlocked && !recoveryRequired && !!pageBinding?.discussion && !!pageBinding.ask;
@@ -2281,7 +2290,7 @@ function OpenPage({
     else if (annotationRef.current) closeRef.current(true);
     else if (panel === 'comments') {
       if (!statusBusy.current) closeComments();
-    } else if (canSelect) setSelectionMode(false);
+    } else if (selectionRequested) setSelectionMode(false);
   };
   toggleSelectionMode.current = () => {
     if (!canSelect) return;
@@ -2290,8 +2299,8 @@ function OpenPage({
     else setSelectionMode((enabled) => !enabled);
   };
   useEffect(() => {
-    renderer.current?.selectionMode(canSelect && selectionMode);
-  }, [canSelect, selectionMode]);
+    renderer.current?.selectionMode(selectionMode);
+  }, [selectionMode]);
   /** Reports a block, or text in it, as the selection, placed at `rect` (#6449, #6611). */
   const selectBlock = (value: string | undefined, block: HTMLElement, rect: DOMRect) => {
     const surface = host.current?.parentElement;
@@ -2406,7 +2415,7 @@ function OpenPage({
         event.key === 'Escape' &&
         !panelsRef.current.panel &&
         !annotationRef.current &&
-        !selectionMode
+        !selectionRequested
       )
         return;
       event.preventDefault();
@@ -2416,7 +2425,15 @@ function OpenPage({
     };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
-  }, [canSelect, selectionMode, annotate, annotationRef, currentSelector, currentRectangle]);
+  }, [
+    canSelect,
+    selectionMode,
+    selectionRequested,
+    annotate,
+    annotationRef,
+    currentSelector,
+    currentRectangle,
+  ]);
   const { read: readingHint, anchor } = search;
   const {
     readings,
@@ -3210,7 +3227,7 @@ function OpenPage({
   );
   // The rail's Chat and Comments buttons, and the panel's tabs, open the same way (#7026).
   const toggleChat = () => {
-    if (selectionMode) setSelectionMode(false);
+    if (selectionRequested) setSelectionMode(false);
     if (ensureDiscussion && !snapshot.binding?.discussion) {
       void ensureDiscussion();
       return;
@@ -3233,7 +3250,7 @@ function OpenPage({
     if (thread) snapshot.binding?.markThreadStatusSeen?.(thread.ref);
   }
   const toggleComments = () => {
-    if (selectionMode) setSelectionMode(false);
+    if (selectionRequested) setSelectionMode(false);
     discussionMarkerOpener.current = null;
     const selected = (view.threads ?? []).find(
       (thread) => !thread.deleted && !isChatThread(thread) && threadKey(thread) === activeThread,
@@ -3985,7 +4002,7 @@ function OpenPage({
                       button.focus();
                     }
                   }}
-                  data-annotation-mode={(canSelect && selectionMode) || undefined}
+                  data-annotation-mode={selectionMode || undefined}
                 >
                   <LazyStructuredPage
                     key={snapshot.id}
@@ -3996,7 +4013,7 @@ function OpenPage({
                     blocks={view.blocks}
                     todoNumbers={view.todoNumbers}
                     seq={view.seq}
-                    annotationMode={canSelect && selectionMode}
+                    annotationMode={selectionMode}
                     sections={sectionsById}
                     annotations={blockAnchors}
                     onOpenAnnotation={(id) => {
@@ -4110,7 +4127,10 @@ function OpenPage({
           return !!last;
         }}
         panel={panel === 'reference' ? null : panel}
-        toggle={() => toggleSelectionMode.current()}
+        toggle={() => {
+          if (selectPending) setSelectionMode(true);
+          else toggleSelectionMode.current();
+        }}
         chatUnread={notifications.chatUnread}
         chatButton={floatingChat}
         toggleChat={toggleChat}
@@ -4125,7 +4145,7 @@ function OpenPage({
                 send(button) {
                   if (chatBusy.current || !tidyAvailable || !draftsReady || tidySend || chatUnsent)
                     return;
-                  if (selectionMode) setSelectionMode(false);
+                  if (selectionRequested) setSelectionMode(false);
                   chatOpener.current = button;
                   const id = crypto.randomUUID();
                   setTidySend({
@@ -4148,6 +4168,7 @@ function OpenPage({
         }
         canSelect={canSelect}
         selectPending={selectPending}
+        selectQueued={selectPending && selectionRequested}
       />
       {pageBinding?.discussion && annotationControl && (
         <SelectionAnnotation

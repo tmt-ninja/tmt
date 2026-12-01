@@ -41,6 +41,51 @@ const bandIn = (details: Locator) => details.getByRole('region', { name: 'Work o
 
 test.afterEach(disposeActiveWorlds);
 
+test('checkbox confirmation names only a unique preceding heading shown in the outline', async () => {
+  await withWorld(async (world) => {
+    const source = `
+      <style>.private-heading { display: none }</style>
+      <h2>Prepare</h2><label><input type="checkbox"> Visible task</label>
+      <h2 class="private-heading">Internal draft</h2>
+      <label><input type="checkbox"> Hidden-heading task</label>
+      <h2>Publish</h2><p>Publish notes.</p>
+      <h2>Publish</h2><label><input type="checkbox"> Duplicate-heading task</label>
+      <h2>Notes</h2><p>Final notes.</p>`;
+    const created = createPage(world, 'Checkbox outline match', source);
+    const door = await startDoor(world);
+    const browser = await pairBrowser(world, 'checkbox-outline-owner');
+    const page = await openPage(door, browser, created);
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+
+    const outline = page.getByRole('navigation', { name: 'Page outline' });
+    await outline.locator('.page-outline-strip').click();
+    await expect(outline.getByRole('button', { name: /^Prepare/ })).toBeVisible();
+    await expect(outline.getByRole('button', { name: /^Internal draft/ })).toHaveCount(0);
+    await expect(outline.getByRole('button', { name: /^Publish/ })).toHaveCount(2);
+    await page.keyboard.press('Escape');
+
+    const frame = page.frameLocator('iframe');
+    const dialog = page.getByRole('dialog', { name: 'Check saved checkbox?' });
+    for (const [label, preview] of [
+      ['Visible task', 'Visible task · Prepare'],
+      ['Hidden-heading task', 'Hidden-heading task'],
+      ['Duplicate-heading task', 'Duplicate-heading task'],
+    ]) {
+      const checkbox = frame.getByRole('checkbox', { name: label, exact: true });
+      await checkbox.click();
+      await expect(dialog.locator('.task-checkbox-label')).toHaveText(preview);
+      await expect(dialog.getByRole('button', { name: 'Check and save' })).toBeEnabled();
+      await dialog.getByRole('button', { name: 'Close checkbox confirmation' }).click();
+      await expect(checkbox).not.toBeChecked();
+    }
+    const saved = JSON.parse(
+      run(world, world.binaries.colab, ['page', 'read', created.pageId, '--json']),
+    );
+    expect(saved.source).toBe(source);
+  });
+});
+
 test('HTML checklists supply saved section progress to Work and the outline', async () => {
   await withWorld(async (world) => {
     const unchecked = '<input type="checkbox" id="review">';

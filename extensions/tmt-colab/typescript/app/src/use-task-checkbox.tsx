@@ -1,7 +1,7 @@
 import { BrowserAction, BrowserIconAction } from '@tmt/browser-ui/react';
 import { X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import type { SelectionRect } from './renderer.js';
+import type { OutlineEntry, SelectionRect } from './renderer.js';
 import { SaveRefused, saveMessage } from './save.js';
 import { text } from './strings.js';
 import type { PageBinding, PageView } from './transport.js';
@@ -13,7 +13,7 @@ const excluded =
 const forms = 'form,fieldset,tmt-question,tmt-questions';
 const t = text.taskCheckbox;
 
-function task(source: string, ordinal: number) {
+function task(source: string, ordinal: number, precedingOutline: readonly OutlineEntry[]) {
   // Parsing in a template keeps author code and custom elements outside the trusted dialog.
   const template = document.createElement('template');
   template.innerHTML = source;
@@ -34,12 +34,12 @@ function task(source: string, ordinal: number) {
       !!(node.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING),
   );
   if (!heading) return;
-  const bounded = (value: string | null | undefined) =>
+  const normalize = (value: string | null | undefined) =>
     value
       ?.replace(/[\p{Cc}\p{Cf}]/gu, ' ')
       .replace(/\s+/gu, ' ')
-      .trim()
-      .slice(0, 120);
+      .trim();
+  const bounded = (value: string | null | undefined) => normalize(value)?.slice(0, 120);
   // The template's inert document does not expose associations through input.labels.
   const labels = [...template.content.querySelectorAll('label')].filter((label) =>
     label.hasAttribute('for')
@@ -51,10 +51,18 @@ function task(source: string, ordinal: number) {
   const label =
     bounded(input.getAttribute('aria-label')) ||
     bounded(labels.map((label) => label.textContent).join(' '));
+  const title = normalize(heading.textContent);
+  const level = heading.localName === 'h2' ? 2 : 3;
+  const section =
+    title &&
+    precedingOutline.filter((entry) => entry.level === level && normalize(entry.text) === title)
+      .length === 1
+      ? title.slice(0, 120)
+      : undefined;
   return {
     label,
     location: t.location(ordinal),
-    section: bounded(heading.textContent),
+    section,
     checked: !input.defaultChecked,
   };
 }
@@ -128,9 +136,14 @@ export function useTaskCheckbox(view: PageView, binding?: PageBinding) {
     !!binding.metadata &&
     !!binding.metadataRevision;
 
-  function nominate(source: string, ordinal: number, anchor: Proposal['anchor']) {
+  function nominate(
+    source: string,
+    ordinal: number,
+    anchor: Proposal['anchor'],
+    precedingOutline: readonly OutlineEntry[],
+  ) {
     if (!enabled || source !== view.source || active.current) return;
-    const target = task(source, ordinal);
+    const target = task(source, ordinal, precedingOutline);
     if (!target) return;
     const next = { target, source, ordinal, anchor };
     active.current = next;

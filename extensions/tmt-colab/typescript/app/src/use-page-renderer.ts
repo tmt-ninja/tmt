@@ -227,8 +227,8 @@ export function usePageRenderer({
         ),
       viewportBottom: () => bottom.current?.() ?? 0,
       taskCheckboxes: !!current.current.onTaskCheckbox,
-      onTaskCheckbox: (source, ordinal, anchor) =>
-        current.current.onTaskCheckbox?.(source, ordinal, anchor),
+      onTaskCheckbox: (source, ordinal, anchor, precedingOutline) =>
+        current.current.onTaskCheckbox?.(source, ordinal, anchor, precedingOutline),
       onSelection: (_value, quote, rect) => current.current.onSelection(quote, rect),
       onAnchors: (ids, checked = false) => {
         setResolved(ids);

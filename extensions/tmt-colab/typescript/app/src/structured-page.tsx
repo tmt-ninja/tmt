@@ -825,14 +825,13 @@ function Blocks({
         rest.onAnnotateBlock?.(block.text?.trim() || undefined, event.currentTarget, true);
       }}
       ref={(node: HTMLDivElement | null) => {
-        if (
-          !node ||
-          rest.annotationMode ||
-          rest.selectionFocus !== block.id ||
-          node.contains(document.activeElement)
-        )
-          return;
+        if (!node || rest.annotationMode || rest.selectionFocus !== block.id) return;
         const active = document.activeElement;
+        if (node.contains(active)) {
+          // The outline can focus this block before its selection is drawn.
+          pointer.focus.applied = block.id;
+          return;
+        }
         const lost = !active || active === document.body;
         if (pointer.focus.applied !== block.id || (lost && pointer.focus.inBlocks)) {
           pointer.focus.applied = block.id;
