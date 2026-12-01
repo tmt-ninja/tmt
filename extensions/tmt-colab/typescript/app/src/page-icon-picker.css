@@ -13,51 +13,50 @@
   color: inherit;
   font: 36px / 1 var(--tmt-ui-font-body);
 }
-button.page-icon-tile {
+button.page-icon-tile,
+.page-icon-bar {
   cursor: pointer;
 }
 button.page-icon-tile:hover {
   background: var(--tmt-ui-surface-rule-soft);
 }
-button.page-icon-tile:focus-visible,
-.page-icon-add:focus-visible,
-.page-icon-choice:focus-visible {
-  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
-  /* One focus frame: inside the box, as every control draws it. */
-  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
+button.page-icon-tile[data-placeholder] {
+  border: var(--tmt-ui-rule-width) dashed var(--tmt-ui-color-edge);
+  background: transparent;
+  color: var(--tmt-ui-color-secondary);
 }
-/* The owner's way to a first icon: a quiet action that shows with the title row's hover or focus. */
-.page-icon-add {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--tmt-ui-space-xs);
-  padding: 2px 6px;
+button.page-icon-tile[data-placeholder]:hover,
+.page-icon-bar:hover {
+  background: var(--tmt-ui-surface-hover);
+  color: var(--tmt-ui-color-text);
+}
+.page-icon-tile > svg {
+  width: 24px;
+  height: 24px;
+}
+.page-icon-bar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 0;
   border-radius: var(--tmt-ui-radius-field);
   background: transparent;
   color: var(--tmt-ui-color-secondary);
-  font: 500 var(--tmt-ui-caption-size) / 1.4 var(--tmt-ui-font-body);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
+  font: 15px / 1 var(--tmt-ui-font-body);
 }
-.page-icon-add > svg {
-  width: 14px;
-  height: 14px;
+.page-icon-bar > svg {
+  width: 16px;
+  height: 16px;
 }
-.page-icon-add:hover {
-  background: var(--tmt-ui-surface-hover);
-  color: var(--tmt-ui-color-text);
-}
-.page-mobile-title:is(:hover, :focus-within) .page-icon-add,
-.page-icon-add[aria-expanded='true'],
-.page-icon-add:focus-visible {
-  opacity: 1;
-}
-@media (hover: none) {
-  .page-icon-add {
-    opacity: 1;
-  }
+button.page-icon-tile:focus-visible,
+.page-icon-bar:focus-visible,
+.page-icon-choice:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  /* One focus frame: inside the box, as every control draws it. */
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
 }
 .page-icon-picker {
   display: grid;

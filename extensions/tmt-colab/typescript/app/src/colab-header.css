@@ -331,7 +331,10 @@ button.colab-work-number:focus-visible {
    title there. */
 @media (min-width: 901px) {
   .colab-topbar-identity[data-title-away] .tmt-ui-topbar-title-current,
-  .colab-topbar-identity[data-title-away] .colab-crumb-group > .colab-title-divider:last-child {
+  .colab-topbar-identity[data-title-away]
+    .colab-topbar-label:not(:has(.page-icon-bar))
+    .colab-crumb-group
+    > .colab-title-divider:last-child {
     display: none;
   }
 }

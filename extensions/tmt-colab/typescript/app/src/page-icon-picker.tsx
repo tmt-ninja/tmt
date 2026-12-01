@@ -1,4 +1,4 @@
-import { useId, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useId, useRef, useState, useSyncExternalStore } from 'react';
 import { SmilePlus } from 'lucide-react';
 import { BrowserAction } from '@tmt/browser-ui/react';
 import { Popover, PopoverContent, PopoverTrigger, UiTheme } from '@tmt/browser-ui/ui';
@@ -46,47 +46,27 @@ export const PAGE_ICON_CHOICES = [
 /** Saves the page's icon, or clears it with null; resolves to the reason it was not saved. */
 export type PageIconChange = (icon: string | null) => Promise<string | undefined>;
 
-/**
- * The page's icon (#6997) before its title: a 64px tile with the emoji. On the owner's device the
- * tile opens the picker; a page without an icon offers "Add icon" there instead.
- */
+/** Readers see the page's saved emoji. Owners keep a tile even before choosing one. */
 export function PageIconTile({ icon, onChange }: { icon?: string; onChange?: PageIconChange }) {
-  if (!onChange)
-    return icon ? (
-      <span className="page-icon-tile" role="img" aria-label={text.pageIcon.label(icon)}>
-        {icon}
-      </span>
-    ) : null;
-  return (
-    <PageIconPicker icon={icon} onChange={onChange}>
-      {icon ? (
-        <button
-          type="button"
-          className="page-icon-tile"
-          aria-label={text.pageIcon.change(icon)}
-          title={text.pageIcon.changeHint}
-        >
-          {icon}
-        </button>
-      ) : (
-        <button type="button" className="page-icon-add" title={text.pageIcon.add}>
-          <SmilePlus aria-hidden="true" />
-          <span>{text.pageIcon.add}</span>
-        </button>
-      )}
-    </PageIconPicker>
-  );
+  if (onChange) return <PageIconButton icon={icon} onChange={onChange} placement="tile" />;
+  return icon ? (
+    <span className="page-icon-tile" role="img" aria-label={text.pageIcon.label(icon)}>
+      {icon}
+    </span>
+  ) : null;
 }
 
-function PageIconPicker({
+export function PageIconButton({
   icon,
   onChange,
-  children,
+  placement,
 }: {
   icon?: string;
   onChange: PageIconChange;
-  children: ReactNode;
+  placement: 'tile' | 'bar';
 }) {
+  const label = icon ? text.pageIcon.change : text.pageIcon.add;
+  const trigger = useRef<HTMLButtonElement>(null);
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState('');
@@ -124,8 +104,24 @@ function PageIconPicker({
           }
         }}
       >
-        <PopoverTrigger asChild>{children}</PopoverTrigger>
-        <PopoverContent className="page-icon-picker" align="start" aria-label={text.pageIcon.title}>
+        <PopoverTrigger asChild>
+          <button
+            ref={trigger}
+            type="button"
+            className={placement === 'tile' ? 'page-icon-tile' : 'page-icon-bar'}
+            data-placeholder={icon ? undefined : ''}
+            aria-label={label}
+            title={label}
+          >
+            {icon ?? <SmilePlus aria-hidden="true" />}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          className="page-icon-picker"
+          align="start"
+          aria-label={text.pageIcon.title}
+          returnFocus={() => trigger.current}
+        >
           <div className="page-icon-choices" role="group" aria-label={text.pageIcon.choices}>
             {PAGE_ICON_CHOICES.map((choice) => (
               <button

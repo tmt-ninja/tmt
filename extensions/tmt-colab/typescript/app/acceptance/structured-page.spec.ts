@@ -104,11 +104,11 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
           }),
         )
         .toBe(0);
-      // The separate heading below the bar stays aligned with the page's block text.
+      // The title row, including its owner icon tile, starts at the block text inset.
       await expect
         .poll(() =>
           stage.evaluate((node) => {
-            const bodyTitle = document.querySelector('.page-mobile-title h1')!;
+            const bodyTitle = document.querySelector('.page-mobile-title .page-title-row')!;
             return bodyTitle.getBoundingClientRect().left - node.getBoundingClientRect().left;
           }),
         )
@@ -306,7 +306,9 @@ test('the collapsed desktop board uses one centered column for all block types a
         return {
           strip: edge('.structured-layout > .page-outline[data-strip]'),
           stage: edge('.structured-page-stage[data-shell-content-column]'),
+          titleRow: edge('.page-mobile-title .page-title-row'),
           title: edge('.page-mobile-title h1'),
+          tile: edge('.page-mobile-title .page-icon-tile'),
           crumb: edge('.tmt-ui-topbar-title-prefix .colab-crumb-group'),
           image: edge('.structured-page-stage .tmt-block-images img'),
           blocks,
@@ -321,7 +323,7 @@ test('the collapsed desktop board uses one centered column for all block types a
           contentType: 'application/json',
         });
       }
-      const { stage: track, strip, title, crumb, image, blocks } = rects;
+      const { stage: track, strip, titleRow, title, tile, crumb, image, blocks } = rects;
       // The track starts 80px in, where it started beside the old pill (style.css, #7026).
       const lane = 80;
       const center = (lane + strip.left) / 2;
@@ -336,7 +338,11 @@ test('the collapsed desktop board uses one centered column for all block types a
         near(box.left, content.left, `${type} left`);
         near(box.right, content.right, `${type} right`);
       }
-      near(title.left, content.left, 'H1 start');
+      near(titleRow.left, content.left, 'title row start');
+      near(titleRow.right, content.right, 'title row end');
+      near(tile.left, content.left, 'icon tile start');
+      near(tile.right - tile.left, 64, 'icon tile width');
+      near(title.left, tile.right + 16, 'H1 start after the icon tile');
       near(title.right, content.right, 'H1 end');
       near(crumb.left, content.left, 'crumb start');
       near(image.left, content.left, 'image left');
@@ -455,8 +461,8 @@ for (const media of ['image', 'mockup'] as const) {
             };
           })
           .toEqual({ width: 390, height: 390, sameBox: true, noGutter: true });
-        const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
-        expect((await frame.boundingBox())!.x).toBe(title.x);
+        const titleRow = (await page.locator('.page-mobile-title .page-title-row').boundingBox())!;
+        expect((await frame.boundingBox())!.x).toBe(titleRow.x);
         await stage.getByRole('button', { name: 'Open at full size', exact: true }).click();
         const dialog = page.getByRole('dialog', { name: 'tmt-gui mockup at full size' });
         await expect(dialog).toBeVisible();
@@ -4742,12 +4748,16 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
     const tile = page.locator('.page-mobile-title .page-icon-tile');
     await expect(tile).toHaveText('🚀');
     await expect(page.locator('.tmt-ui-topbar .page-bar-status-count')).toHaveText('1/2');
-    await tile.click();
+    const mark = page.locator('.tmt-ui-topbar').getByRole('button', { name: 'Change page icon' });
+    await expect(mark).toHaveText('🚀');
+    await mark.click();
     await page
       .locator('.page-icon-picker')
       .getByRole('button', { name: '🧭', exact: true })
       .click();
     await expect(tile).toHaveText('🧭');
+    await expect(mark).toHaveText('🧭');
+    await expect(mark).toBeFocused();
     await expect.poll(() => summary()?.icon, { timeout: 15_000 }).toBe('🧭');
     await backToPageList(page);
     await showAllPages(page);
@@ -4755,7 +4765,8 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
     // The CLI clears it; the page follows.
     await page.goto(new URL(created.path, door.origin).href);
     cli(['page', 'icon', created.pageId, '--clear']);
-    await expect(tile).toHaveCount(0);
+    await expect(tile).toHaveAccessibleName('Add page icon');
+    await expect(tile).toHaveCSS('border-top-style', 'dashed');
     expect(summary()?.icon).toBeUndefined();
   });
 });

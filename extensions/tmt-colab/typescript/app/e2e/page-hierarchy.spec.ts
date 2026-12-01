@@ -375,6 +375,9 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
     .filter({ hasText: 'Release plan' });
   const h1 = row.locator('h1');
   const chip = h1.locator('.page-title-number .colab-work-number');
+  await expect(
+    page.getByText('Review the release and confirm the remaining work.', { exact: true }),
+  ).toBeVisible();
   // The heading still names the page by its number.
   await expect(h1).toHaveText(/^COLAB-128\s+Release plan$/);
   const titleLine = () =>
@@ -384,13 +387,11 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
       const lines = [...range.getClientRects()];
       return { top: lines[0]!.top, bottom: lines[0]!.bottom };
     });
-  // No icon: the chip, then the title 8px under it.
   const chipBox = (await chip.boundingBox())!;
-  expect(
-    Math.abs((await h1.locator('.page-title-number').boundingBox())!.y - chipBox.y),
-  ).toBeLessThan(1);
+  await expect(h1.locator('.page-title-number')).toBeVisible();
   const line = await titleLine();
-  expect(line.top - (chipBox.y + chipBox.height)).toBeGreaterThanOrEqual(7);
+  expect(line.top).toBeGreaterThan(chipBox.y + chipBox.height);
+  const titleBounds = await h1.boundingBox();
   await expect(chip).toHaveCSS('border-radius', '999px');
   const headingSize = await h1.evaluate((node) =>
     getComputedStyle(node).getPropertyValue('--tmt-ui-type-h1-size').trim(),
@@ -402,10 +403,9 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
       .filter({ hasText: 'Release plan' })
       .locator('.page-meta-line'),
   ).toHaveText(/Ben Hsieh\s*·\s*Updated /);
-  // The owner adds an icon from the title row's picker.
-  await h1.hover();
-  await page.getByRole('button', { name: 'Add icon', exact: true }).click();
-  const picker = page.locator('.page-icon-picker');
+  const tile = row.getByRole('button', { name: 'Add page icon', exact: true });
+  await tile.press('Enter');
+  const picker = page.getByRole('dialog', { name: 'Page icon', exact: true });
   await expect(picker).toBeVisible();
   await picker.getByRole('button', { name: '🚀', exact: true }).click();
   await expect(picker).toBeHidden();
@@ -414,9 +414,11 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
     expect.objectContaining({ body: { icon: '🚀' } }),
   ]);
   // The tile is 64px beside both lines: its top at the chip's, its bottom at the title's first line.
-  const tile = row.locator('.page-icon-tile');
-  await expect(tile).toHaveText('🚀');
-  const tileBox = (await tile.boundingBox())!;
+  const changedTile = row.getByRole('button', { name: 'Change page icon', exact: true });
+  await expect(changedTile).toHaveText('🚀');
+  await expect(changedTile).toBeFocused();
+  expect(await h1.boundingBox()).toEqual(titleBounds);
+  const tileBox = (await changedTile.boundingBox())!;
   expect([tileBox.width, tileBox.height]).toEqual([64, 64]);
   const placed = (await chip.boundingBox())!;
   expect(Math.abs(tileBox.y - placed.y)).toBeLessThanOrEqual(1);
@@ -424,19 +426,26 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
     1.5,
   );
   // Text that is not one emoji is refused in the picker and never sent.
-  await tile.click();
+  await changedTile.click();
   await picker.getByRole('textbox', { name: 'Any emoji' }).fill('ok');
   await picker.getByRole('button', { name: 'Use', exact: true }).click();
   await expect(picker.getByRole('alert')).toHaveText('Use one emoji.');
   expect((await calls()).filter((call) => call.action === 'page.icon')).toHaveLength(1);
   await picker.getByRole('button', { name: 'Remove icon', exact: true }).click();
-  await expect(tile).toHaveCount(0);
+  await expect(tile).toHaveCSS('border-top-style', 'dashed');
+  await expect(tile).toBeFocused();
+  expect(await h1.boundingBox()).toEqual(titleBounds);
   expect((await calls()).filter((call) => call.action === 'page.icon').at(-1)).toMatchObject({
     body: { icon: null },
   });
-  await page.getByRole('button', { name: 'Add icon', exact: true }).click({ force: true });
+  const markOpener = page.locator('.tmt-ui-topbar .page-icon-bar');
+  await expect(markOpener).toHaveAccessibleName('Add page icon');
+  await markOpener.click();
+  await expect(picker).toBeVisible();
   await picker.getByRole('button', { name: '🧭', exact: true }).click();
-  await expect(tile).toHaveText('🧭');
+  await expect(changedTile).toHaveText('🧭');
+  await expect(markOpener).toBeFocused();
+  await expect(markOpener).toHaveAccessibleName('Change page icon');
 
   // D3: the status chip carries the page's to-dos (two of four checked) and the bar's bottom edge
   // their share; at rest the bar leaves the title to the heading.
@@ -474,9 +483,82 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
   await page.evaluate(() => window.scrollTo(0, 600));
   await expect(current).toBeVisible();
   await expect(path).toBeVisible();
-  await expect(current.locator('.colab-topbar-icon')).toHaveText('🧭');
+  await expect(markOpener).toHaveText('🧭');
+  await markOpener.press('Space');
+  await expect(picker).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
+  await expect(markOpener).toBeFocused();
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(current).toBeHidden();
+});
+
+for (const width of [1440, 390])
+  for (const colorScheme of ['light', 'dark'] as const)
+    test(`the page icon placeholder is visible at rest at ${width}px ${colorScheme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme });
+      await mount(page, 'work-fields');
+      const row = page.locator('.page-title-row').filter({
+        has: page.getByRole('button', { name: /^(Add|Change) page icon$/ }),
+      });
+      const tile = row.getByRole('button', { name: 'Add page icon' });
+      await expect(tile).toBeVisible();
+      await expect(tile).toHaveCSS('opacity', '1');
+      await expect(tile).toHaveCSS('border-top-style', 'dashed');
+      const edge = await tile.evaluate((node) => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--tmt-ui-color-edge)';
+        node.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      });
+      await expect(tile).toHaveCSS('border-top-color', edge);
+      const size = width === 390 ? '48px' : '64px';
+      await expect(tile).toHaveCSS('width', size);
+      await expect(tile).toHaveCSS('height', size);
+      const title = row.locator('h1');
+      const gap = () =>
+        title.evaluate((node) => {
+          const icon = node.parentElement!.querySelector('.page-icon-tile')!;
+          return node.getBoundingClientRect().left - icon.getBoundingClientRect().right;
+        });
+      await expect.poll(gap).toBeCloseTo(16, 0);
+      await expect(tile.locator('svg')).toBeVisible();
+      await expect(
+        page.getByText('Review the release and confirm the remaining work.', { exact: true }),
+      ).toBeVisible();
+      await page.screenshot({
+        path: await capturePath(`7065-page-icon-${width}-${colorScheme}.png`),
+      });
+      if (width === 390) {
+        await tile.click();
+        await page
+          .getByRole('dialog', { name: 'Page icon', exact: true })
+          .getByRole('button', { name: '🚀', exact: true })
+          .click();
+        const changedTile = row.getByRole('button', { name: 'Change page icon', exact: true });
+        await expect(changedTile).toHaveText('🚀');
+        await expect(changedTile).toHaveCSS('width', size);
+        await expect(changedTile).toHaveCSS('height', size);
+        await expect(changedTile).toHaveCSS('font-size', '28px');
+        await expect.poll(gap).toBeCloseTo(16, 0);
+        await page.screenshot({
+          path: await capturePath(`7065-page-icon-filled-${width}-${colorScheme}.png`),
+        });
+      }
+    });
+
+test('a reader has no page icon picker entry point', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, 'work-fields', false, true);
+  await expect(page.getByRole('button', { name: /^(Add|Change) page icon$/ })).toHaveCount(0);
+  await page.getByText('Plan paragraph.', { exact: true }).last().scrollIntoViewIfNeeded();
+  await expect(page.locator('.tmt-ui-topbar-title-current[title="Release plan"]')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^(Add|Change) page icon$/ })).toHaveCount(0);
 });
 
 test('a phone keeps the status and the labels on a second bar row', async ({ page }) => {

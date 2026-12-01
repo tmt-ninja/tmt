@@ -1767,10 +1767,9 @@ export const text = {
   /** Renaming a page in its title row (#6709). */
   pageIcon: {
     title: 'Page icon',
-    add: 'Add icon',
+    add: 'Add page icon',
     label: (icon: string) => `Page icon ${icon}`,
-    change: (icon: string) => `Page icon ${icon}, change it`,
-    changeHint: 'Change the icon',
+    change: 'Change page icon',
     choices: 'Icons',
     custom: 'Any emoji',
     use: 'Use',
