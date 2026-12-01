@@ -2422,8 +2422,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   bounded eligible main Stop and produces the exact continue payload.
   The read-only adapter proof checks the exact endpoint, main-in-pane
   ancestry, admitted runtime and live original owner without a PID
-  environment override. Remembered-session selection, capture, claim,
-  delivery and notices still require admission review.
+  environment override. The read-only CLI proof joins the exact endpoint
+  binding and remembered Agy conversation in one snapshot before observing
+  the actual callback process. Capture, claim, delivery and notices remain
+  gated.
 - [x] `CLI-49b`. Decode private Digest worker reports. Native
   `digest_hook_command.rs::empty_report` and `worker_refusal` map to one
   typed supervisor result. Only the 44 exact native failed-worker tokens
