@@ -340,9 +340,6 @@ a.work-row-title:hover {
     font-size: var(--tmt-ui-type-h2-size);
     letter-spacing: var(--tmt-ui-type-h2-tracking);
   }
-  .workspace:has(> .canvas-structured) .page-title-row {
-    gap: var(--tmt-ui-space-s);
-  }
 }
 /* Ben's C1 (#6997): the ticket number is a chip on its own line above the title; an icon is a
    64px tile beside both lines, its top at the chip's and its bottom at the title's first line. */
