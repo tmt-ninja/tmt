@@ -7,7 +7,7 @@ use crate::checklist::{
 };
 
 fn store(f: &Fixture) -> Store {
-    Store::new(&f.root, id(ROOM), None, "ops").unwrap()
+    Store::new(&f.root, id(ROOM), None).unwrap()
 }
 /// One change by LEAD at `at_ms`, logged the way the service logs it.
 fn change(store: &Store, request: &Request, at_ms: u64) -> Result<(), Error> {
@@ -204,7 +204,7 @@ fn a_read_pages_by_cursor_and_creates_nothing() {
 fn a_conversation_list_logs_under_its_own_key_with_its_member() {
     let f = Fixture::new();
     let room = store(&f);
-    let member = Store::new(&f.root, id(ROOM), Some(id(WORKER)), "ops").unwrap();
+    let member = Store::new(&f.root, id(ROOM), Some(id(WORKER))).unwrap();
     change(
         &room,
         &create(&item(1), InventoryExpectation::Absent, None),

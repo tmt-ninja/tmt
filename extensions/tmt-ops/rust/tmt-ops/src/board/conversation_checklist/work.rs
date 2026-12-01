@@ -8,7 +8,6 @@ use crate::{
             Action, Confirmation, Edit, Id, InventoryExpectation, ItemContent, Mutation, Request,
         },
     },
-    config::Config,
     core::Core,
 };
 
@@ -74,21 +73,18 @@ pub(in crate::board) fn complete(core: &Core, task: Task) -> Completed {
 }
 
 fn service(core: &Core, key: &Key) -> Result<Service, Error> {
-    let config = Config::load(core).map_err(|error| invalid(error.message))?;
     let room = Id::parse(&key.room)?;
     match key.member() {
-        Some(member) => Service::for_conversation(core, &config, room, Id::parse(member)?),
-        None => Service::new(core, &config, room),
+        Some(member) => Service::for_conversation(core, room, Id::parse(member)?),
+        None => Service::new(core, room),
     }
 }
 
 /// A read admitted by the caller or Core's configured person, which creates nobody; with
 /// neither the board shows the list as unknown.
 fn reader(core: &Core, key: &Key) -> Result<Service, Error> {
-    let config = Config::load(core).map_err(|error| invalid(error.message))?;
     let member = key.member().map(Id::parse).transpose()?;
-    Service::reading(core, &config, Id::parse(&key.room)?, member)?
-        .ok_or_else(crate::checklist::no_person)
+    Service::reading(core, Id::parse(&key.room)?, member)?.ok_or_else(crate::checklist::no_person)
 }
 
 fn read(core: &Core, key: &Key) -> Result<Preview, Error> {

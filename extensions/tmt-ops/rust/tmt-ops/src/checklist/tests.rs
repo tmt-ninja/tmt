@@ -306,7 +306,7 @@ fn exact_room_rename_and_orphan_access_never_follow_recreated_name() {
             .room
             .available
     );
-    let successor = Service::new(&f.core, &f.config, id(OTHER)).unwrap();
+    let successor = Service::new(&f.core, id(OTHER)).unwrap();
     assert!(
         successor
             .list(&Filter::default())
@@ -323,10 +323,7 @@ fn ambiguous_caller_retired_actor_and_retired_recorded_uuid_refuse_without_fallb
     let f = Fixture::new();
     f.change(|m| m["caller"] = json!("ambiguous"));
     assert_eq!(
-        Service::new(&f.core, &f.config, id(ROOM))
-            .err()
-            .unwrap()
-            .code,
+        Service::new(&f.core, id(ROOM)).err().unwrap().code,
         Code::Forbidden
     );
     f.change(|m| m["caller"] = json!(WORKER));
@@ -346,10 +343,7 @@ fn ambiguous_caller_retired_actor_and_retired_recorded_uuid_refuse_without_fallb
             .push(json!({"id":OTHER,"name":"Ben","lifetime":"saved"}));
     });
     assert_eq!(
-        Service::new(&f.core, &f.config, id(ROOM))
-            .err()
-            .unwrap()
-            .code,
+        Service::new(&f.core, id(ROOM)).err().unwrap().code,
         Code::Forbidden
     );
     assert!(!f.root.join("ops").exists());
@@ -632,9 +626,8 @@ fn a_retired_user_leaves_no_actor_and_a_same_name_member_is_never_adopted() {
             .push(json!({"id":OTHER,"name":"Ben","lifetime":"saved"}));
         m["caller"] = serde_json::Value::Null;
     });
-    let config = Config::read(f.config.path().into()).unwrap();
     assert_eq!(
-        Service::new(&f.core, &config, id(ROOM)).err().unwrap().code,
+        Service::new(&f.core, id(ROOM)).err().unwrap().code,
         Code::Forbidden
     );
 }

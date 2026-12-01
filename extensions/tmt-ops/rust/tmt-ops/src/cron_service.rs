@@ -118,15 +118,14 @@ pub enum Change {
 }
 
 pub fn root(core: &Core) -> Result<PathBuf, SquadError> {
-    crate::migration::state_root(core)
+    crate::paths::state_root(core)
 }
-fn store(core: &Core) -> Result<(Store, crate::migration::LegacyGuard), SquadError> {
-    let guard = crate::migration::state_guard(core)?;
+fn store(core: &Core) -> Result<Store, SquadError> {
     let store = Store::new(&root(core)?)?;
     if store.frozen_for_core()?.is_none() && store.needs_v1_migration()? {
         store.migrate_v1(&migration_rooms(core)?)?;
     }
-    Ok((store, guard))
+    Ok(store)
 }
 
 fn migration_rooms(core: &Core) -> Result<Vec<(String, String)>, SquadError> {
@@ -152,7 +151,6 @@ pub(crate) fn prepare_rename_repair(
     new: &str,
     room_id: &str,
 ) -> Result<(), SquadError> {
-    let _guard = crate::migration::state_guard(core)?;
     let store = Store::new(&root(core)?)?;
     if store.frozen_for_core()?.is_none() && store.needs_v1_migration()? {
         let mut rooms = migration_rooms(core)?;
@@ -170,7 +168,7 @@ pub(crate) fn prepare_rename_repair(
 
 /// Prepare the exact legacy cutover before any public job operation.
 pub(crate) fn ready(core: &Core) -> Result<(), SquadError> {
-    let (store, _migration) = store(core)?;
+    let store = store(core)?;
     adoption::ensure(core, &store)
 }
 
@@ -339,7 +337,7 @@ fn project_with_owner(
 }
 /// Migrate any legacy timers before the room name can change.
 pub(crate) fn prepare_rename(core: &Core) -> Result<(), SquadError> {
-    let (_store, _migration) = store(core)?;
+    store(core)?;
     Ok(())
 }
 
@@ -388,68 +386,12 @@ fn migration_warning(core: &Core, store: &Store) -> Result<Option<SquadError>, S
     }
 }
 
-/// Deferred path migration keeps the old authority readable, without retirement
-/// writes, ownership pauses or Core import. Frozen/adopted sources never fall back.
-fn deferred_jobs(
-    core: &Core,
-    scope: Option<&str>,
-    count: usize,
-    now_ms: i64,
-) -> Result<Option<Vec<JobView>>, SquadError> {
-    if !crate::migration::paths(core, None)?.legacy {
-        return Ok(None);
-    }
-    let _guard = crate::migration::state_guard(core)?;
-    let store = Store::new(&root(core)?)?;
-    if store.frozen_for_core()?.is_some() {
-        return Ok(None);
-    }
-    let squads = if let Some(name) = scope {
-        vec![Squad::resolve(core, Some(name))?]
-    } else {
-        Squad::list(core)?
-    };
-    let source = store.read_before_cutover(&migration_rooms(core)?)?;
-    let mut views = Vec::new();
-    for squad in squads {
-        let roster = squad.roster(core)?;
-        for job in source
-            .jobs()
-            .iter()
-            .filter(|job| job.room_id == squad.room_id)
-        {
-            let name = job
-                .owner_id
-                .as_deref()
-                .map(|id| owners::observe(core, &roster, id))
-                .transpose()?
-                .flatten();
-            let missing = name.is_none();
-            views.push(project_with_owner(
-                job.clone(),
-                squad.name.clone(),
-                name,
-                missing,
-                if missing { 0 } else { count },
-                now_ms,
-            )?);
-        }
-    }
-    Ok(Some(views))
-}
-
 pub fn list_jobs(
     core: &Core,
     config: &Config,
     scope: Option<&str>,
     now_ms: i64,
 ) -> Result<List, SquadError> {
-    if let Some(jobs) = deferred_jobs(core, scope, 1, now_ms)? {
-        return Ok(List {
-            jobs,
-            warnings: vec![],
-        });
-    }
     ready(core)?;
     let mut warnings = drain_retired(core, config, now_ms)?;
     let squads = if let Some(name) = scope {
@@ -461,7 +403,7 @@ pub fn list_jobs(
     for squad in squads {
         jobs.extend(owners::project_jobs(core, &squad, 1, now_ms)?);
     }
-    let (store, _migration) = store(core)?;
+    let store = store(core)?;
     warnings.extend(migration_warning(core, &store)?);
     Ok(List { jobs, warnings })
 }
@@ -471,17 +413,6 @@ pub fn show_job(
     key: &JobKey,
     now_ms: i64,
 ) -> Result<JobView, SquadError> {
-    if let Some(jobs) = deferred_jobs(core, None, 3, now_ms)? {
-        return jobs
-            .into_iter()
-            .find(|view| view.job.room_id == key.room_id && view.job.id() == key.id)
-            .ok_or_else(|| {
-                failure(
-                    "SQUAD_CRON_NOT_FOUND",
-                    "The job does not exist in this squad room.",
-                )
-            });
-    }
     ready(core)?;
     let warnings = drain_retired(core, config, now_ms)?;
     let squad = room(core, &key.room_id)?;
@@ -495,7 +426,7 @@ pub fn show_job(
             )
         })?;
     view.warnings.extend(warnings);
-    let (store, _migration) = store(core)?;
+    let store = store(core)?;
     view.warnings.extend(migration_warning(core, &store)?);
     Ok(view)
 }
@@ -674,7 +605,7 @@ pub fn apply(
         }
     };
     match store(core) {
-        Ok((store, _migration)) => match migration_warning(core, &store) {
+        Ok(store) => match migration_warning(core, &store) {
             Ok(warning) => warnings.extend(warning),
             Err(error) => warnings.push(error),
         },

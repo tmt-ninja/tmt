@@ -151,7 +151,7 @@ pub(in crate::board) fn complete(core: &Core, task: Task) -> Completed {
             owner,
         } => person(core).and_then(|person| {
             crate::digest_owner::assign(
-                &crate::migration::state_root(core)?,
+                &crate::paths::state_root(core)?,
                 *expected_revision,
                 owner.clone(),
                 &person,
@@ -169,7 +169,7 @@ pub(in crate::board) fn complete(core: &Core, task: Task) -> Completed {
                 crate::digest_owner::State::Dismissed
             };
             crate::digest_owner::settle(
-                &crate::migration::state_root(core)?,
+                &crate::paths::state_root(core)?,
                 id,
                 state,
                 &person,

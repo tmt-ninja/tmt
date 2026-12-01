@@ -10,7 +10,6 @@ impl Fixture {
         ));
         fs::create_dir(&path).unwrap();
         fs::write(path.join("ops.toml"), "# authored preferences\n").unwrap();
-        fs::write(path.join(".ops-paths-v1"), "{}").unwrap();
         let payload = r#"import json,sys
 from pathlib import Path
 root=Path(__file__).parent

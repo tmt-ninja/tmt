@@ -175,7 +175,6 @@ pub(in crate::board) enum BoardEvent {
         revision: u64,
         cancellation: crate::runner::Cancellation,
     },
-    Migration(Option<String>),
     CronMigration(String),
     /// The host could not say which agent runs the board, once at startup; the
     /// text is core's own error, shown instead of a bare sender prompt.
@@ -343,7 +342,6 @@ impl BoardEvent {
         match self {
             Self::Standalone(_) => "Standalone",
             Self::ProviderAnswer(_) => "ProviderAnswer",
-            Self::Migration(_) => "Migration",
             Self::CronMigration(_) => "CronMigration",
             Self::CallerFailed(_) => "CallerFailed",
             Self::Recovery(_) => "Recovery",
@@ -835,7 +833,7 @@ fn execute(core: &Core, request: Request) -> Result<ActionOutcome, String> {
             });
         }
         Request::MemberPlacement(save) => {
-            let result = crate::migration::state_root(core)
+            let result = crate::paths::state_root(core)
                 .map_err(|error| error.message)
                 .and_then(|root| save.write(&root));
             return Ok(ActionOutcome::MemberPlacement(Box::new((*save, result))));
@@ -1399,11 +1397,6 @@ fn session(
                     last_input = Instant::now();
                 }
                 let effect = match received {
-                    Ok(BoardEvent::Migration(notice)) => {
-                        app.migration_notice = notice;
-                        dirty = true;
-                        Effect::None
-                    }
                     Ok(BoardEvent::CronMigration(notice)) => {
                         app.set_notice(Some(notice), false);
                         dirty = true;
@@ -2474,7 +2467,7 @@ pub fn run(
             .ok()
             .and_then(|path| path.into_os_string().into_string().ok()),
     );
-    let placement = crate::migration::state_root(&core)
+    let placement = crate::paths::state_root(&core)
         .map_err(|error| error.message)
         .and_then(|root| workspace::placement::Placements::load(&root));
     let placement_notice = match placement {
@@ -2515,12 +2508,10 @@ pub fn run(
     app.workspace.visibility.scope = scope.into_iter().map(|squad| squad.room_id).collect();
     app.timing = trace.map(timing::Ui::new);
     app.navigation_trace = timing::Trace::navigation_from_env(&timing_reports);
-    app.migration_notice = core.paths.board_notice();
     app.set_notice(
-        crate::migration::paths(&core, None)?
-            .notice
-            .filter(|_| app.migration_notice.is_none())
-            .or_else(|| config.obsolete_work_notice().map(str::to_owned))
+        config
+            .obsolete_work_notice()
+            .map(str::to_owned)
             .or_else(|| config.obsolete_board_notice().map(str::to_owned))
             .or(startup_notice)
             .or(placement_notice),

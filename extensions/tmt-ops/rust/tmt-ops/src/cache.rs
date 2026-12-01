@@ -64,7 +64,7 @@ pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
 }
 
 /// Publishes in an existing directory, rechecking cancellation before rename.
-/// Never recreates a missing parent owned by migration.
+/// Never recreates a missing parent directory.
 pub(crate) fn replace_if(
     path: &Path,
     contents: &[u8],

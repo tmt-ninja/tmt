@@ -776,7 +776,7 @@ fn an_active_drag_defers_exec_reload_until_release() {
 }
 
 #[test]
-fn resize_footer_keeps_authored_help_quit_and_migration_notice_priority() {
+fn resize_footer_keeps_authored_help_and_quit() {
     use crate::board::shell::OpsTab;
     let mut app = app(OpsTab::Agents);
     crate::board::app::tests::configure_workspace(
@@ -806,10 +806,6 @@ fn resize_footer_keeps_authored_help_quit_and_migration_notice_priority() {
         " ",
         "the shared footer keeps its one-cell gutter"
     );
-    app.migration_notice = Some("Retired binding requires migration.".into());
-    let shown = footer(&paint(&mut app, 160, 51));
-    assert!(shown.contains("Retired binding requires migration."));
-    assert!(!shown.contains("drag to resize"));
 }
 
 #[test]

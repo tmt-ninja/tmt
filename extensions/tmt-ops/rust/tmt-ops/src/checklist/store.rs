@@ -21,12 +21,7 @@ pub(super) struct Store {
     member_id: Option<Id>,
 }
 impl Store {
-    pub(super) fn new(
-        root: &Path,
-        room_id: Id,
-        member_id: Option<Id>,
-        subtree: &'static str,
-    ) -> Result<Self, Error> {
+    pub(super) fn new(root: &Path, room_id: Id, member_id: Option<Id>) -> Result<Self, Error> {
         if !root.is_absolute() {
             return Err(Error::storage(
                 "storage.root must return an absolute dataRoot.",
@@ -40,7 +35,7 @@ impl Store {
             Err(e) => return Err(Error::storage(e)),
         };
         Ok(Self {
-            extension_root: root.join(subtree),
+            extension_root: root.join("ops"),
             room_id,
             member_id,
         })

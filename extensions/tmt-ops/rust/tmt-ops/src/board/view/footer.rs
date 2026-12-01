@@ -829,7 +829,6 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         && !app.searching
         && app.shown_notice().is_none()
         && app.error.is_none()
-        && app.migration_notice.is_none()
         && let Some(hint) = app.pane_resize.hint()
     {
         let area = Rect::new(
@@ -852,11 +851,11 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         footer.width,
         u16::from(footer.height > 0),
     );
-    // Persistent migration/acquisition failures retain their existing priority.
+    // Persistent acquisition failures retain their existing priority.
     // Fit whole key hints into the remaining width before any text is painted.
     let hint_area = app
         .shown_notice()
-        .filter(|_| app.migration_notice.is_none() && app.error.is_none())
+        .filter(|_| app.error.is_none())
         .map_or(last_row, |text| {
             crate::board::notice::paint_links(frame, app, last_row, text, app.notice_clock.failed)
         });
@@ -864,7 +863,6 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         && app.focused() == crate::config::Pane::Replies
         && app.notes_overlay.is_some()
         && app.error.is_none()
-        && app.migration_notice.is_none()
     {
         let form = app
             .notes_overlay
@@ -925,7 +923,7 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         );
         return;
     }
-    let legend = if footer.height > 0 && app.error.is_none() && app.migration_notice.is_none() {
+    let legend = if footer.height > 0 && app.error.is_none() {
         agents_line(
             app,
             usize::from(hint_area.width.saturating_sub(u16::from(
@@ -1004,8 +1002,6 @@ pub(super) fn render(frame: &mut Frame, app: &App, footer: Rect, look: crate::lo
         Line::from(spans)
     } else if app.searching {
         Line::styled("↑↓ move · ⏎ done · Esc clear", look.role(Role::Text))
-    } else if let Some(notice) = app.migration_notice.as_ref() {
-        Line::from(Span::styled(notice.as_str(), look.role(Role::Waiting)))
     } else if let Some(error) = &app.error {
         Line::from(Span::styled(error.as_str(), look.role(Role::Blocked)))
     } else if app.modal_open() {

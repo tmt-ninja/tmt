@@ -1164,9 +1164,7 @@ impl Config {
     /// so TMT alone owns path discovery. A missing file is an empty document.
     pub fn load(core: &Core) -> Result<Self, SquadError> {
         let shown = core.config_show()?;
-        let path = crate::migration::paths(core, Some(&shown))?.config;
-        let _migration = crate::migration::config_write_guard(&path)?;
-        let mut config = Self::read(path)?;
+        let mut config = Self::read(crate::paths::config(core, Some(&shown))?)?;
         config.global_theme(&shown);
         Ok(config)
     }
@@ -1195,9 +1193,9 @@ impl Config {
         });
     }
 
-    /// The invocation-selected config path, including a deferred cutover.
+    /// The invocation's config path.
     pub fn locate(core: &Core) -> Result<PathBuf, SquadError> {
-        Ok(crate::migration::paths(core, None)?.config)
+        crate::paths::config(core, None)
     }
 
     pub fn read(path: PathBuf) -> Result<Self, SquadError> {
@@ -2761,7 +2759,6 @@ impl Config {
                 ),
             )
         };
-        let _migration = crate::migration::config_write_guard(&self.path)?;
         let mut next = self.document.clone();
         edit(&mut next);
         let bytes = next.to_string().into_bytes();
@@ -3114,13 +3111,11 @@ period = "week"
     }
 
     #[test]
-    fn legacy_byte_cas_alone_refuses_archival_without_recreating_old_config() {
-        let (_scratch, path) = temp("legacy-cas");
-        let path = path.with_file_name("squad.toml");
+    fn byte_cas_refuses_a_moved_away_config_without_recreating_it() {
+        let (_scratch, path) = temp("moved-cas");
         fs::write(&path, "[board.theme]\nbase='tmt'\n").unwrap();
         let mut old = Config::read(path.clone()).unwrap();
-        // No completion marker: exercise the byte CAS used by the old binary.
-        fs::rename(&path, path.with_extension("toml.migrated-100")).unwrap();
+        fs::rename(&path, path.with_extension("toml.moved")).unwrap();
         assert_eq!(
             old.set_theme_base(&crate::theme::ThemeScope::Board, tmt_cli_style::Base::Mono)
                 .unwrap_err()

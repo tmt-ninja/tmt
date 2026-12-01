@@ -748,29 +748,6 @@ fn delete_facts_are_separate_from_choices_and_body_preview_has_no_literal_newlin
 }
 
 #[test]
-fn configuration_read_failure_is_storage_error_in_the_worker_lane() {
-    let f = Fixture::new();
-    std::fs::write(f.root.join("ops.toml"), "invalid [").unwrap();
-    let mut lane = load::Lane::default();
-    let completed = lane.complete(
-        &f.core,
-        load::Task {
-            key: load::Key {
-                controller: 1,
-                serial: 1,
-                room: Some(id(ROOM)),
-            },
-            job: load::Job::Read,
-        },
-    );
-    let load::Outcome::Read(Err(error)) = completed.outcome else {
-        panic!("fixture refuses config lookup")
-    };
-    assert_eq!(error.code, Code::StorageError);
-    assert!(error.current.is_none());
-}
-
-#[test]
 fn the_squad_checklist_follows_the_close_rule() {
     let f = Fixture::new();
     let open = || {

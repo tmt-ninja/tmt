@@ -388,8 +388,7 @@ owns current definitions, admission, run evidence and the shared clock; Ops is a
   Jiff zones, interval anchors, gap/fold rules and five-field cron semantics have one owner.
   Board schedule reviews remain local previews. A job row's first next slot comes from the
   Core read, including an explicit absence; additional dates are schedule previews.
-- **Cutover.** `cron_service::ready` holds the existing migration guard and requires the
-  old Ops clock to be quiescent, including absence of its advisory JSON. It converts v1
+- **Cutover.** `cron_service::ready` requires the old Ops clock to be quiescent, including absence of its advisory JSON. It converts v1
   names using recorded room UUIDs before taking an exact v2 source. Conflicts keep their
   source bytes in a private export before commit and one CLI and one board notice; the
   board worker forwards the latter. Core preflights a bounded immutable file
@@ -433,8 +432,6 @@ owns current definitions, admission, run evidence and the shared clock; Ops is a
   backing off consecutive failures to at most one attempt per five minutes. Slot receipts
   fence repeated work; unconfirmed cleanup remains fatal. Public `tick.status` supplies
   the unchanged Running/NoClock/Unknown board projection.
-  During deferred path migration, list/show project the unfrozen legacy source without
-  conversion, owner-pause writes or Core import; frozen/adopted sources never fall back.
 - **Idle alerts.** The cancellable Ops worker runs `idle_alert::Watch` independently of
   Core clock competition and without lease-renew callbacks. Its config, readiness rule and
   deterministic episode IDs are unchanged. A timer-only Core clock runs no Ops idle alerts.

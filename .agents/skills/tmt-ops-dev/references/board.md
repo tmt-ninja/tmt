@@ -43,9 +43,8 @@ scope names resolve active rooms through the existing `rooms.roster` snapshot po
 before terminal admission; a valid ephemeral reload handoff
 uses its carried UUID scope and does not resolve the original argv names again.
 Configuration and worker setup follow the admitted placeholder.
-The admitted board selects structured migration notices before entry: the shared
-migration decision feeds the App footer rather than writing untracked stderr
-cells. CLI invocations retain their once-per-invocation warning stream.
+The admitted board shows its notices in the App footer rather than writing untracked
+stderr cells. CLI invocations retain their once-per-invocation warning stream.
 
 `board::view::render_frame` resets frame-local hits, input placement and scroll
 regions once. Current painted strip hits activate on either tab, behind the
