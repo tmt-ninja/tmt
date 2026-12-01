@@ -99,26 +99,33 @@ fn canceled_and_subagent_agy_stops_grant_no_final_or_digest_input() {
     }
 }
 
-#[test]
-fn digest_does_not_enable_provider_capture_when_answer_hooks_are_not_installed() {
-    blocking_digest(
-        "agy",
-        false,
-        &[(false, false), (true, false), (true, true)],
-        CaptureScenario::Normal,
-    );
-    blocking_digest(
-        "claude",
-        false,
-        &[(false, false), (true, false), (true, true)],
-        CaptureScenario::Normal,
-    );
-    blocking_digest(
-        "codex",
-        false,
-        &[(false, false), (true, false), (true, true)],
-        CaptureScenario::Normal,
-    );
+/// One case per driver, so the three drivers' worlds run side by side.
+mod digest_does_not_enable_provider_capture_when_answer_hooks_are_not_installed {
+    use super::*;
+
+    fn case(driver: &'static str) {
+        blocking_digest(
+            driver,
+            false,
+            &[(false, false), (true, false), (true, true)],
+            CaptureScenario::Normal,
+        );
+    }
+
+    #[test]
+    fn agy() {
+        case("agy");
+    }
+
+    #[test]
+    fn claude() {
+        case("claude");
+    }
+
+    #[test]
+    fn codex() {
+        case("codex");
+    }
 }
 
 #[test]

@@ -116,6 +116,8 @@ async function main() {
     const scope = [
       ...(files === '' ? [] : ['--env', `TMT_E2E_FILES=${files}`]),
       ...(adapterTests === '' ? [] : ['--env', `TMT_E2E_ADAPTER_TESTS=${adapterTests}`]),
+      // Opt-in fixture phase timing (#7091); only the exact value 1 enables it.
+      ...(process.env.TMT_E2E_TIMING === '1' ? ['--env', 'TMT_E2E_TIMING=1'] : []),
     ];
     const testStatus = await run('docker', [
       'run',

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { expect } from 'vite-plus/test';
 import { TMUX_COMMAND_INSPECTION } from '../tmux-command-inspection.js';
 import { resolveCliExecutables, type CliExecutables } from '../../support/cli-executable.mjs';
 import {
@@ -1073,16 +1074,35 @@ exit ${'$'}status
   }
 }
 
+/** Opt-in phase timing (#7091): with `TMT_E2E_TIMING=1`, one `[e2e-timing]` JSON line
+ * per fixture gives its start, scenario and stop milliseconds. It only reads the clock. */
+const TIMING = process.env.TMT_E2E_TIMING === '1';
+
 export async function withE2EFixture<T>(
   callback: (fixture: E2EFixture) => Promise<T> | T,
   options: E2EFixtureOptions = {}
 ): Promise<T> {
   const fixture = new E2EFixture(options);
+  const phases: Record<string, number> = {};
+  let since = performance.now();
+  const mark = (phase: 'start' | 'scenario' | 'stop'): void => {
+    const now = performance.now();
+    phases[phase] = Math.round(now - since);
+    since = now;
+  };
+  const report = (outcome: 'passed' | 'failed'): void => {
+    if (!TIMING) return;
+    const test = expect.getState().currentTestName ?? 'unknown';
+    console.error(`[e2e-timing] ${JSON.stringify({ test, outcome, ...phases })}`);
+  };
   let result: T;
   try {
     await fixture.start(options);
+    mark('start');
     result = await callback(fixture);
+    mark('scenario');
   } catch (primary) {
+    mark('start' in phases ? 'scenario' : 'start');
     // The scenario's own failure is the diagnosis; a cleanup failure is reported
     // beside it and never replaces it.
     try {
@@ -1090,8 +1110,12 @@ export async function withE2EFixture<T>(
     } catch (cleanup) {
       console.error(cleanup);
     }
+    mark('stop');
+    report('failed');
     throw primary;
   }
   await fixture.stop();
+  mark('stop');
+  report('passed');
   return result;
 }
