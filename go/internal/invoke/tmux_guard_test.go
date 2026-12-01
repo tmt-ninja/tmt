@@ -70,3 +70,44 @@ func TestTmuxGuardComparesPhysicalHostDirectories(t *testing.T) {
 		t.Fatalf("physical host directory = %v", err)
 	}
 }
+
+// The host check behind the guard's conditional TMUX drop must treat every
+// alias of a recorded host directory as host: the /tmp alias in either
+// direction and a symlinked directory. A truly private socket is not host.
+func TestTmuxTestHostSocketCanonicalizesAliases(t *testing.T) {
+	physicalTmp, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uidDir := "tmux-" + strconv.Itoa(os.Getuid())
+	private := t.TempDir()
+	linkedHost := filepath.Join(private, "real-host")
+	if err := os.Mkdir(linkedHost, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(private, "link-to-host")
+	if err := os.Symlink(linkedHost, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, root, socket string
+		host               bool
+	}{
+		{"alias root, physical socket", filepath.Join("/tmp", uidDir), filepath.Join(physicalTmp, uidDir, "default"), true},
+		{"physical root, alias socket", filepath.Join(physicalTmp, uidDir), filepath.Join("/tmp", uidDir, "default"), true},
+		{"symlinked socket directory", linkedHost, filepath.Join(link, "default"), true},
+		{"not yet created socket under host", filepath.Join("/tmp", uidDir), filepath.Join("/tmp", uidDir, "missing", "s"), true},
+		{"private socket", filepath.Join("/tmp", uidDir), filepath.Join(private, "s"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "marker")
+			if err := InitTmuxGuard(marker, []string{tc.root}); err != nil {
+				t.Fatal(err)
+			}
+			host, err := IsTmuxTestHostSocket(marker, tc.socket)
+			if err != nil || host != tc.host {
+				t.Fatalf("IsTmuxTestHostSocket(%q under %q) = %v, %v; want %v", tc.socket, tc.root, host, err, tc.host)
+			}
+		})
+	}
+}
