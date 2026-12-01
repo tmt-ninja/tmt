@@ -72,7 +72,7 @@ func TestGuardInsertsBeforeTheFirstNonPrivateEntry(t *testing.T) {
 }
 
 func TestStubReportsTheBlockAndExits97(t *testing.T) {
-	dir, err := stubDir([]string{"claude"})
+	dir, err := stubDir([]string{"claude"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,5 +92,41 @@ func TestPrivateIsTheProcessTempTree(t *testing.T) {
 		if private(entry) {
 			t.Fatalf("%q counted as private", entry)
 		}
+	}
+}
+
+func TestChildReusesInheritedBlockerAndCleanupRemovesOnlyOwnDirs(t *testing.T) {
+	privateRoot := t.TempDir()
+	t.Cleanup(OverridePrivateRoots(privateRoot))
+	system := fakeBin(t, "codex") // outside privateRoot: counts as host
+	parent, err := Guard(system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := filepath.SplitList(parent)[0]
+	// A child process starts with an empty cache and the parent's PATH.
+	mu.Lock()
+	clear(stubs)
+	ownedBefore := created
+	created = nil
+	mu.Unlock()
+	child, err := Guard(parent)
+	if err != nil || child != parent {
+		t.Fatalf("child Guard = %q, %v; want the inherited %q", child, err, parent)
+	}
+	if err := Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(block); err != nil {
+		t.Fatalf("child cleanup removed the inherited blocker: %v", err)
+	}
+	mu.Lock()
+	created = ownedBefore
+	mu.Unlock()
+	if err := Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(block); !os.IsNotExist(err) {
+		t.Fatalf("owner cleanup left %s: %v", block, err)
 	}
 }

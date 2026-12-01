@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/test/providerblock"
 )
 
 type guardNamespace struct {
@@ -29,6 +30,9 @@ var privateGuard = sync.OnceValues(func() (guardNamespace, error) {
 	if err != nil {
 		return guardNamespace{}, err
 	}
+	// Record which process created this namespace, so a namespace left
+	// behind by a process that never ran its guard's cleanup can be traced.
+	_ = os.WriteFile(filepath.Join(root, "creator"), []byte(fmt.Sprintf("%s pid=%d ppid=%d\n", os.Args[0], os.Getpid(), os.Getppid())), 0o600)
 	marker := filepath.Join(root, "host-refusals")
 	dirs := []string{filepath.Dir(HostDefaultSocket()), "/tmp/tmux-" + strconv.Itoa(os.Getuid())}
 	if socket, _, _ := strings.Cut(os.Getenv("TMUX"), ","); filepath.IsAbs(socket) {
@@ -66,7 +70,7 @@ func BeginGuard() (func() error, error) {
 		if guard.owned {
 			err = errors.Join(err, os.RemoveAll(guard.root))
 		}
-		return err
+		return errors.Join(err, providerblock.Cleanup())
 	}, nil
 }
 

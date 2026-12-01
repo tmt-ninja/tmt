@@ -13,6 +13,7 @@
 package providerblock
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,8 +31,9 @@ const ExitCode = 97
 const dirPrefix = "tmt-go-provider-block-"
 
 var (
-	mu    sync.Mutex
-	stubs = map[string]string{}
+	mu      sync.Mutex
+	stubs   = map[string]string{}
+	created []string
 )
 
 // Guard returns path with a blocker directory inserted before its first
@@ -39,8 +41,13 @@ var (
 func Guard(path string) (string, error) {
 	// Drop any earlier blocker: it may sit after a host entry by now, and the
 	// guard is recomputed for this exact PATH.
+	var inherited []string
 	entries := slices.DeleteFunc(filepath.SplitList(path), func(entry string) bool {
-		return strings.HasPrefix(filepath.Base(entry), dirPrefix)
+		if strings.HasPrefix(filepath.Base(entry), dirPrefix) {
+			inherited = append(inherited, entry)
+			return true
+		}
+		return false
 	})
 	first := slices.IndexFunc(entries, func(entry string) bool { return !private(entry) })
 	if first < 0 {
@@ -58,7 +65,7 @@ func Guard(path string) (string, error) {
 	if len(blocked) == 0 {
 		return strings.Join(entries, string(os.PathListSeparator)), nil
 	}
-	dir, err := stubDir(blocked)
+	dir, err := stubDir(blocked, inherited)
 	if err != nil {
 		return "", err
 	}
@@ -66,12 +73,20 @@ func Guard(path string) (string, error) {
 	return strings.Join(out, string(os.PathListSeparator)), nil
 }
 
-func stubDir(names []string) (string, error) {
+func stubDir(names []string, inherited []string) (string, error) {
 	key := strings.Join(names, ",")
 	mu.Lock()
 	defer mu.Unlock()
 	if dir, ok := stubs[key]; ok {
 		return dir, nil
+	}
+	// A child test process reuses its parent's blocker when it already holds
+	// exactly these stubs, so re-executed processes create no directory.
+	for _, dir := range inherited {
+		if hasExactStubs(dir, names) {
+			stubs[key] = dir
+			return dir, nil
+		}
 	}
 	dir, err := os.MkdirTemp("", dirPrefix)
 	if err != nil {
@@ -84,7 +99,36 @@ func stubDir(names []string) (string, error) {
 		}
 	}
 	stubs[key] = dir
+	created = append(created, dir)
 	return dir, nil
+}
+
+func hasExactStubs(dir string, names []string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != len(names) {
+		return false
+	}
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !strings.Contains(string(data), "blocked real provider "+name) {
+			return false
+		}
+	}
+	return true
+}
+
+// Cleanup removes the blocker directories this process created. A test
+// process calls it once, after its last child has exited.
+func Cleanup() error {
+	mu.Lock()
+	defer mu.Unlock()
+	var errs []error
+	for _, dir := range created {
+		errs = append(errs, os.RemoveAll(dir))
+	}
+	created = nil
+	clear(stubs)
+	return errors.Join(errs...)
 }
 
 // private reports whether entry lies under the process temp directory, where
