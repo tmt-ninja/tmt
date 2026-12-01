@@ -482,14 +482,7 @@ func TestAgyPromptContextKeepsNativeExtensionQuotesAndBounds(t *testing.T) {
 }
 
 func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
-	world := t.TempDir()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-	launcher, fake := filepath.Join(world, flavor.Binary), filepath.Join(world, "agy")
-	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
-	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	for _, tc := range []agyAdoptionFixture{
+	checkPrivateAgyAdoptionFixtures(t, []agyAdoptionFixture{
 		{name: "child first"},
 		{name: "exec pane first", execPane: true, preferred: new("codex"), channel: new(false)},
 		{name: "promptless", preferred: new("codex"), channel: new(true)},
@@ -519,7 +512,33 @@ func TestPrivateAgyInitialPromptAdoptionMatchesNative(t *testing.T) {
 		{name: "exec pane interrupt", stop: "adopt-stop-interrupt", execPane: true, seedTurn: true},
 		{name: "missing pane marker", stop: "adopt-stop", skipStop: true, missingMarker: true},
 		{name: "stored pane-start drift with intact marker", stop: "adopt-stop", stalePaneStart: true},
-	} {
+	})
+}
+
+func TestPrivateAgyStartupSelectionsMatchNative(t *testing.T) {
+	checkPrivateAgyAdoptionFixtures(t, []agyAdoptionFixture{
+		{name: "Agy starts without current selection", replacement: &agyReplacementFixture{old: "none", selection: "empty"}},
+		{name: "Agy replaces without current selection", replacement: &agyReplacementFixture{old: "gone", selection: "empty"}},
+		{name: "Agy restores retained selection", replacement: &agyReplacementFixture{old: "none", selection: "retained"}},
+		{name: "Agy refuses another current driver despite retained selection", replacement: &agyReplacementFixture{old: "live", selection: "foreign", refusal: "driver_mismatch"}},
+		{name: "Agy refuses another preferred driver despite retained selection", replacement: &agyReplacementFixture{old: "none", selection: "preferred", refusal: "driver_mismatch"}},
+		{name: "Agy replaces gone plain program", replacement: &agyReplacementFixture{old: "gone", plain: true, selection: "foreign"}},
+		{name: "Agy replaces live ended plain program", replacement: &agyReplacementFixture{old: "ended", plain: true, selection: "foreign"}},
+		{name: "Agy refuses live plain program", replacement: &agyReplacementFixture{old: "live", plain: true, selection: "foreign", refusal: "admission_refused"}},
+		{name: "Agy refuses pane process over plain program", execPane: true, replacement: &agyReplacementFixture{old: "gone", plain: true, selection: "foreign", refusal: "pane_process"}},
+	})
+}
+
+func checkPrivateAgyAdoptionFixtures(t *testing.T, fixtures []agyAdoptionFixture) {
+	t.Helper()
+	world := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	launcher, fake := filepath.Join(world, flavor.Binary), filepath.Join(world, "agy")
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	native := os.Getenv("TMT_GO_PARITY_NATIVE")
+	for _, tc := range fixtures {
 		t.Run(tc.name, func(t *testing.T) {
 			var goRows string
 			t.Run("Go", func(t *testing.T) {
@@ -686,7 +705,7 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		send(stage)
 		return read(stage)
 	}
-	if f.execPane {
+	if f.execPane && (f.replacement == nil || !f.replacement.plain) {
 		var runtimePID, session *string
 		since := hookNowMs()
 		if out := callback("adopt-session-start"); out != "{}" {
@@ -907,6 +926,8 @@ func (f agyAdoptionFixture) stopRows(t *testing.T, ctx context.Context, db *sql.
 type agyReplacementFixture struct {
 	old, callback, want string
 	failPrompt          bool
+	plain               bool
+	selection, refusal  string
 }
 
 func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tmuxtest.Server,
@@ -1005,6 +1026,9 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 	candidate, err := observer.Observe(ctx, candidatePID)
 	if err != nil || candidate.State != runtime.Alive || !candidate.Incarnation.Valid() {
 		t.Fatalf("private Agy candidate = %+v: %v", candidate, err)
+	}
+	if f.selection != "" {
+		return f.checkSelectionStart(t, ctx, binding, db, candidate.Incarnation, old, state, transition, callback, read, write)
 	}
 	same := strings.HasPrefix(f.old, "same-")
 	var ownerPID any = binding.PanePID
@@ -1129,6 +1153,99 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 		t.Fatalf("replacement rows = %s, want %s", rows, want)
 	}
 	return out + "\n" + rows
+}
+
+// checkSelectionStart compares native launched(Agy) followed by remember.
+// PID and start differ by fixture, so compare them to the proved process.
+func (f agyReplacementFixture) checkSelectionStart(t *testing.T, ctx context.Context, binding core.Binding, db *sql.DB,
+	candidate, old runtime.Incarnation, state, transition string, callback, read func(string) string, write func(string, ...any),
+) string {
+	t.Helper()
+	const session = "agy-fixture-session"
+	if f.old != "none" {
+		var plain, previous any = nil, "old-session"
+		if f.plain {
+			plain, previous = "sh", nil
+		}
+		write(`UPDATE bindings SET runtime_state=?,last_transition=?,runtime_pid=?,runtime_start_identity=?,
+			observed_provider_session_id=?,launch_owner_pid=?,launch_owner_start_identity=?,plain_program=? WHERE id=?`,
+			state, transition, old.PID, old.Start, previous, binding.PanePID, *binding.PaneIncarnation, plain, binding.ID)
+		write(`INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+			VALUES ('previous',?,?,'agy','old-session',?,?,?)`, binding.IdentityID, binding.ID, old.PID, old.Start, hookNowMs())
+		now := hookNowMs()
+		write(`INSERT INTO focus_checklists(id,identity_id,attempt_token,through_sequence,state,created_at_ms,
+			projection,opportunity,sealed_count,settled_at_ms)
+			VALUES ('previous',?,'previous',1,'delivered',?,'full','turn_boundary',1,?)`, binding.IdentityID, now, now)
+	}
+	if f.selection == "foreign" {
+		write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel,remembered_harness,
+			runtime_mode,provider_session_id,driver_state_version,driver_state,stale_at_ms,resume_pending_at_ms)
+			VALUES (?,'codex',1,'codex','embedded','codex-old',1,'{"model":"gpt-old"}',11,12)`, binding.IdentityID)
+	}
+	if f.selection == "preferred" {
+		write(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel)
+			VALUES (?,'codex',1)`, binding.IdentityID)
+	}
+	if f.selection != "empty" {
+		write(`INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id,
+			driver_state_version,driver_state,stale_at_ms,resume_pending_at_ms,channel)
+			VALUES (?,'agy','default','agy-retained',1,'{"model":"gemini-retained"}',13,14,0)`, binding.IdentityID)
+	}
+	write(`INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id,
+		driver_state_version,driver_state,stale_at_ms,resume_pending_at_ms,channel)
+		VALUES (?,'pi','default','pi-retained',1,'{"model":"pi-old"}',15,16,1)`, binding.IdentityID)
+	snapshot := func() string {
+		t.Helper()
+		var rows string
+		err := db.QueryRowContext(ctx, `SELECT json_array(b.runtime_state,b.last_transition,
+			COALESCE(b.runtime_pid=? AND b.runtime_start_identity=?,0),b.observed_provider_session_id,
+			b.launch_owner_pid IS NULL,b.plain_program,
+			p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,
+			p.driver_state_version,p.driver_state,p.stale_at_ms,p.resume_pending_at_ms,
+			json((SELECT json_group_array(json_array(harness,runtime_mode,provider_session_id,
+				driver_state_version,driver_state,stale_at_ms,resume_pending_at_ms,channel))
+				FROM (SELECT * FROM identity_resume_records ORDER BY harness))),
+			(SELECT closed_ms IS NOT NULL FROM capture_batches WHERE id='previous'),
+			(SELECT confirmed_at_ms IS NOT NULL FROM focus_checklists WHERE id='previous'))
+			FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`,
+			candidate.PID, candidate.Start).Scan(&rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	before := snapshot()
+	since := hookNowMs()
+	out := callback("adopt-session-start")
+	after := snapshot()
+	if f.refusal != "" {
+		assertAgyStartRefusal(t, ctx, db, read("adopt-session-start-stderr"), f.refusal, since)
+		if after != before || out != "{}" {
+			t.Fatalf("Agy refusal changed coordinates or history: %s -> %s, output %s", before, after, out)
+		}
+		return out + "\n" + after
+	}
+	if !strings.HasPrefix(out, `{"injectSteps":[{"systemMessage":{"systemMessage":`) || read("adopt-session-start-stderr") != "" {
+		t.Fatalf("Agy selection start did not return exact bound context: %q", out)
+	}
+	channel, document := "null", "null,null"
+	if f.selection != "empty" {
+		channel, document = "0", fmt.Sprintf("1,%q", `{"model":"gemini-retained"}`)
+	}
+	history := fmt.Sprintf(`["pi","default","pi-retained",1,%q,15,16,1]`, `{"model":"pi-old"}`)
+	if f.selection == "foreign" {
+		history = fmt.Sprintf(`["codex","embedded","codex-old",1,%q,11,12,1],%s`, `{"model":"gpt-old"}`, history)
+	}
+	closed := "1,1"
+	if f.old == "none" {
+		closed = "null,null"
+	}
+	want := fmt.Sprintf(`["running","started",1,%q,1,null,"agy",%s,"agy","default",%q,%s,null,null,[%s],%s]`,
+		session, channel, session, document, history, closed)
+	if after != want {
+		t.Fatalf("Agy selection rows = %s, want %s", after, want)
+	}
+	return out + "\n" + after
 }
 
 func assertAgyStartRefusal(t *testing.T, ctx context.Context, db *sql.DB, stderr, reason string, since uint64) string {

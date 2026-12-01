@@ -125,9 +125,22 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		return false, err
 	}
 	var previous *decodedDriverState
+	var selection *core.ResumeSnapshot
 	sessionChanged := false
-	if remembered := preferences.Selected; remembered != nil {
-		if event.InitialAdoption || remembered.Driver != agyDriver || remembered.Mode != "default" {
+	remembered := preferences.Selected
+	plain := replacement && old.PlainProgram != nil
+	switch {
+	case event.InitialAdoption:
+		if remembered != nil {
+			return false, nil
+		}
+		var retained bool
+		err = r.one("SELECT EXISTS(SELECT 1 FROM identity_resume_records WHERE identity_id=?)", expected.IdentityID).Scan(&retained)
+		if err != nil || retained {
+			return false, err
+		}
+	case remembered != nil && remembered.Driver == agyDriver:
+		if remembered.Mode != "default" {
 			return false, nil
 		}
 		if sameStart {
@@ -143,15 +156,19 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 			return false, nil
 		}
 		previous = readDriverState(remembered.State)
-	} else {
-		if sameStart || replacement || event.FirstPreInvocation ||
-			!event.InitialAdoption && preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver {
+	default:
+		if sameStart || event.FirstPreInvocation || !plain &&
+			(remembered != nil || preferences.PreferredDriver != nil && *preferences.PreferredDriver != agyDriver) {
 			return false, nil
 		}
-		var retained bool
-		err = r.one("SELECT EXISTS(SELECT 1 FROM identity_resume_records WHERE identity_id=?)", expected.IdentityID).Scan(&retained)
-		if err != nil || retained {
+		// Native launched(Agy) restores any retained Agy state and channel
+		// before remember replaces the admitted session coordinates.
+		selection, err = r.readResumeDriverChoice(preferences.Identity, agyDriver)
+		if err != nil {
 			return false, err
+		}
+		if selection.Selected != nil {
+			previous = readDriverState(selection.Selected.State)
 		}
 	}
 	state, version, err := agyStartDocument(event, previous)
@@ -164,7 +181,7 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	}
 	ok, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running',last_transition=?,
 		runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=?,runtime_start_refusal=NULL,
-		launch_owner_pid=NULL,launch_owner_start_identity=NULL WHERE id=?`,
+		launch_owner_pid=NULL,launch_owner_start_identity=NULL,plain_program=NULL WHERE id=?`,
 		transition, event.Runtime.PID, event.Runtime.StartIdentity, event.Session, expected.ID))
 	if err := requiredMutation(ok, err, "binding changed during Antigravity startup"); err != nil {
 		return false, err
@@ -192,6 +209,11 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 			driver_state=NULL,driver_state_version=NULL,stale_at_ms=NULL,resume_pending_at_ms=NULL`,
 			expected.IdentityID, event.Session))
 		return ok, requiredMutation(ok, err, "Antigravity preferences changed during initial adoption")
+	}
+	if selection != nil {
+		if err := r.selectRememberedDriver(expected.IdentityID, agyDriver, selection.PreferredChannel); err != nil {
+			return false, err
+		}
 	}
 	err = r.rememberDriverSession(expected.IdentityID, agyDriver, "default", event.Session, state, version)
 	return err == nil, err
@@ -240,7 +262,7 @@ func (r bindingRows) RecordAgyStartRefusal(event ports.AgyStartRefusalObservatio
 func validAgyReplacement(event ports.AgyStartupObservation) bool {
 	binding := event.Target.Binding
 	old := binding.Session
-	if event.Owner != nil || event.InitialAdoption || old.PlainProgram != nil ||
+	if event.Owner != nil || event.InitialAdoption || old.PlainProgram != nil && event.FirstPreInvocation ||
 		old.Runtime == nil || *old.Runtime == event.Runtime || event.Runtime.PID == binding.PanePID {
 		return false
 	}

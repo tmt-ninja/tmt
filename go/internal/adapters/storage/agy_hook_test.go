@@ -775,6 +775,70 @@ func TestAgySameIncarnationTurnoverFencesAndRollsBack(t *testing.T) {
 	}
 }
 
+func TestAgyPlainStartupFencesSelectionAndRollsBack(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name, mutation string
+		writeFailure   bool
+	}{
+		{name: "plain binding drift", mutation: "UPDATE bindings SET plain_program='changed'"},
+		{name: "retained choice drift", mutation: "UPDATE identity_resume_records SET channel=1"},
+		{name: "selection failure", writeFailure: true, mutation: `CREATE TRIGGER fail_agy_selection
+			BEFORE DELETE ON identity_resume_records WHEN OLD.harness='agy'
+			BEGIN SELECT RAISE(ABORT,'fixture: selection failed'); END`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, key := piHookFixture(t)
+			editResumeFixture(t, store, `UPDATE bindings SET runtime_state='running',last_transition='started',
+				runtime_pid=120,runtime_start_identity='plain-runtime',plain_program='sh',
+				launch_owner_pid=121,launch_owner_start_identity='old-owner'`)
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,
+				remembered_harness,runtime_mode,provider_session_id,channel)
+				SELECT identity_id,'codex','codex','embedded','old-session',1 FROM bindings`)
+			editResumeFixture(t, store, `INSERT INTO identity_resume_records(identity_id,harness,
+				runtime_mode,provider_session_id,channel) SELECT identity_id,'agy','default','retained-agy',0 FROM bindings`)
+			editResumeFixture(t, store, `INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,
+				runtime_pid,runtime_start,created_ms) SELECT 'prior',identity_id,id,'codex','old-session',120,'plain-runtime',100 FROM bindings`)
+			handOverDigestContinuation(t, store, digestTestChecklist, digestTestToken, core.DigestStateDelivered)
+			var target *ports.AgyHookTarget
+			if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				target, err = tx.Bindings().ReadAgyHookTarget(key)
+				return err
+			}); err != nil || target == nil {
+				t.Fatalf("plain startup target = %+v: %v", target, err)
+			}
+			editResumeFixture(t, store, tc.mutation)
+			before, cursor := agyStartupRows(t, store), roomFixtureCursor(t, store)
+			err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{
+					Target: *target, Runtime: core.ProcessIncarnation{PID: 125, StartIdentity: "agy-runtime"},
+					IncumbentEvidence: ports.RuntimeIncumbentGone, Session: "next-session", ObservedAtMs: 10_000,
+				})
+				if ok {
+					t.Error("plain startup admitted despite drift or failure")
+				}
+				return err
+			})
+			if tc.writeFailure {
+				if err == nil || !strings.Contains(err.Error(), "fixture: selection failed") {
+					t.Fatalf("plain startup error = %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			var closed *uint64
+			if err := store.db.QueryRowContext(t.Context(), "SELECT closed_ms FROM capture_batches WHERE id='prior'").Scan(&closed); err != nil {
+				t.Fatal(err)
+			}
+			if closed != nil || agyStartupRows(t, store) != before || roomFixtureCursor(t, store) != cursor {
+				t.Fatal("refused or rolled-back plain startup changed durable state")
+			}
+			assertDigestContinuation(t, store, true)
+		})
+	}
+}
+
 func TestAgyStartRefusalFencesDiagnosticAndNativeHousekeeping(t *testing.T) {
 	parallelStorageFixture(t)
 	for _, tc := range []struct {

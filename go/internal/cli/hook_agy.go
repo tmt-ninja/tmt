@@ -217,7 +217,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	var expected *core.BindingSessionState
-	if owner == nil && binding.Session.Runtime != nil {
+	if owner == nil {
 		expected = &core.BindingSessionState{RuntimeState: "running", Runtime: &incarnation,
 			ProviderSessionID: &startup.Session, LastTransition: new(string(core.LaunchTransitionStarted))}
 	}
@@ -235,7 +235,8 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 ) (attempt bool, evidence ports.RuntimeIncumbentEvidence, reason ports.AgyStartRefusalReason) {
 	binding := target.Binding
 	old := binding.Session
-	if old.PlainProgram != nil {
+	plain := old.PlainProgram != nil
+	if plain && (firstPrompt || old.Runtime == nil || *old.Runtime == candidate) {
 		return
 	}
 	var preferences *core.ResumeSnapshot
@@ -277,7 +278,7 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 	if remembered != nil {
 		recorded = &remembered.Driver
 	}
-	if recorded != nil && *recorded != core.DriverAgy {
+	if !plain && recorded != nil && *recorded != core.DriverAgy {
 		return false, evidence, ports.AgyStartDriverMismatch
 	}
 	if sameProcess {
@@ -298,7 +299,7 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 		return false, evidence, ports.AgyStartPaneProcess
 	}
 	ended := old.LastTransition != nil && *old.LastTransition == "ended"
-	if old.Runtime != nil {
+	if !plain && old.Runtime != nil {
 		if evidence == ports.RuntimeIncumbentUnproved {
 			return false, evidence, ports.AgyStartPreviousUnknown
 		}
@@ -311,11 +312,12 @@ func classifyAgyStart(ctx context.Context, store ports.Store, observer runtime.O
 	if err != nil || (core.ProcessIncarnation{PID: uint64(current.PID), StartIdentity: current.Start}) != candidate {
 		return false, evidence, ports.AgyStartProcessUnverified
 	}
-	if evidence == ports.RuntimeIncumbentAlive && !ended {
+	if old.Runtime != nil && (evidence == ports.RuntimeIncumbentUnproved ||
+		evidence == ports.RuntimeIncumbentAlive && !ended) {
 		return false, evidence, ports.AgyStartAdmissionRefused
 	}
-	if remembered != nil && remembered.Mode != "default" || old.Runtime != nil && remembered == nil {
-		return // These otherwise admissible native cases are outside this port.
+	if remembered != nil && remembered.Driver == core.DriverAgy && remembered.Mode != "default" {
+		return
 	}
 	return true, evidence, ""
 }

@@ -1932,8 +1932,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   refusal and turnover, including capture and continuation state.
   `TestAgySameIncarnationTurnoverFencesAndRollsBack` pins binding and
   preference drift and rollback in the same transaction.
-  Remaining: first PreInvocation and managed same-incarnation paths,
-  plain-program, unremembered and retained-selection replacement.
+  Independent SessionStart also admits exact non-pane replacements over
+  plain programs and when no current session is remembered. It applies
+  native `SessionPreferences::launched` before remembering the new session,
+  restoring the retained Agy model and channel while preserving other
+  history. `TestPrivateAgyStartupSelectionsMatchNative` compares the native
+  admissions and refusals, and `TestAgyPlainStartupFencesSelectionAndRollsBack`
+  pins the binding and retained-selection CAS and rollback.
+  Remaining: first PreInvocation, managed same-incarnation paths and
+  same-process plain exec.
 - [ ] `CLI-29b`. Agy built-in PTY and remaining host callbacks.
   Match the native caller and owner proofs for startup, prompts, tools and
   Stop. Keep Digest handoff admission in CLI-49f.
