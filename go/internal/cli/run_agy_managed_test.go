@@ -23,6 +23,15 @@ import (
 )
 
 func TestManagedAgyLaunchMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"startup", "prompt", "promptless", "keep", "failed turn", "tools", "stop"})
+}
+
+func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{"replay working", "replay expired", "replay missing"})
+}
+
+func checkManagedAgyLaunches(t *testing.T, scenarios []string) {
+	t.Helper()
 	world := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
@@ -31,7 +40,7 @@ func TestManagedAgyLaunchMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	for _, scenario := range []string{"startup", "prompt", "promptless", "keep", "failed turn", "tools", "stop"} {
+	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
 			var goRows string
 			t.Run("Go", func(t *testing.T) {
@@ -250,9 +259,11 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			t.Fatalf("sessionless Antigravity launch preset = %s", got)
 		}
 	}
+	replay := strings.HasPrefix(scenario, "replay ")
+	unreadyReplay := replay && scenario != "replay working"
 	stage := "managed-first"
 	switch scenario {
-	case "startup":
+	case "startup", "replay expired", "replay missing":
 		stage = "startup"
 	case "promptless":
 		stage = "managed-promptless"
@@ -265,7 +276,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	response := normalize(callback(stage))
 	running := snapshot()
 	transition := "resumed"
-	if scenario == "startup" {
+	if scenario == "startup" || unreadyReplay {
 		transition = "started"
 	}
 	if scenario == "failed turn" {
@@ -283,7 +294,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	if scenario != "failed turn" && (!strings.Contains(response, "systemMessage") || !strings.Contains(response, "member-uuid")) {
 		t.Fatalf("Antigravity startup context = %q", response)
 	}
-	noTurn := scenario == "startup" || scenario == "failed turn"
+	noTurn := scenario == "startup" || scenario == "failed turn" || unreadyReplay
 	if !strings.Contains(running, `"running","`+transition+`","agy-fixture-session",1,1,1,1,"agy",0,"agy","default","agy-fixture-session",`) ||
 		!strings.Contains(running, `"admitted",null,null`) ||
 		!strings.Contains(running, `"noStartupIdle":{"session":"agy-fixture-session"}`) && noTurn ||
@@ -301,6 +312,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		if !strings.HasSuffix(running, `,[["agy","agy-fixture-session",1,1,null,1,`+keep+`]]]`) {
 			t.Fatalf("owned first prompt batch = %s", running)
 		}
+	}
+	if replay {
+		return managedAgyReplayEvidence(t, ctx, db, scenario, normalize, callback, preset, write)
 	}
 	evidence := sessionless + "\n" + running + "\n" + response
 	if scenario == "startup" {
@@ -432,6 +446,88 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 // Native commits the activity before best-effort form storage. Compare form
 // documents across the two runtimes and pin replay identity and timestamps
 // independently for each private run.
+func managedAgyReplayEvidence(t *testing.T, ctx context.Context, db *sql.DB, scenario string,
+	normalize, callback func(string) string, preset func() string, write func(string, ...any),
+) string {
+	t.Helper()
+	row := func(query string) string {
+		t.Helper()
+		var value string
+		if err := db.QueryRowContext(ctx, query).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	// Keep exact process-bound state and capture rows in the local comparison.
+	activity := func() string {
+		return row(`SELECT COALESCE(json_extract(driver_state,'$.activity'),'null') FROM identity_session_preferences`)
+	}
+	idleMarker := func() string {
+		return row(`SELECT COALESCE(json_extract(driver_state,'$.noStartupIdle'),'null') FROM identity_session_preferences`)
+	}
+	bound := func() string {
+		return row(`SELECT json_array(runtime_state,last_transition,runtime_pid,runtime_start_identity,
+			launch_owner_pid,launch_owner_start_identity,observed_provider_session_id) FROM bindings`)
+	}
+	capture := func() string {
+		return row(`SELECT json_group_array(json_array(id,session_id,runtime_pid,runtime_start,created_ms,closed_ms))
+			FROM (SELECT * FROM capture_batches ORDER BY id)`)
+	}
+	snapshot := func() string {
+		return bound() + "\n" + capture() + "\n" + preset() + "\n" +
+			row("SELECT driver_state FROM identity_session_preferences")
+	}
+	before := snapshot()
+	for _, stage := range []string{"managed-foreign-start", "managed-forged-replay"} {
+		if got := callback(stage); got != "{}" || snapshot() != before {
+			t.Fatalf("%s changed admitted coordinates, state, preset or capture: %q", stage, got)
+		}
+	}
+	switch scenario {
+	case "replay expired":
+		write(`UPDATE launch_observations SET expires_at_ms=created_at_ms+1,preferences_fingerprint=?,
+			status='settled',step='storage',reason='launch_ended'`, strings.Repeat("a", 64))
+	case "replay missing":
+		write("DELETE FROM launch_observations")
+	}
+	now := hookNowMs()
+	write(`INSERT INTO focus_checklists(id,identity_id,attempt_token,through_sequence,state,created_at_ms,
+		projection,opportunity,sealed_count,settled_at_ms)
+		SELECT 'replay',id,'replay',1,'delivered',?,'full','turn_boundary',1,? FROM identities`, now, now)
+	priorActivity, priorCapture, wantIdleMarker := activity(), capture(), idleMarker()
+	if out := normalize(callback("managed-start-replay")); !strings.Contains(out, "systemMessage") ||
+		!strings.Contains(out, "member-uuid") {
+		t.Fatalf("named replay context = %q", out)
+	}
+	result := row(`SELECT json_array(b.runtime_state,b.last_transition,b.observed_provider_session_id,
+		p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,
+		p.stale_at_ms,p.resume_pending_at_ms,json_extract(p.driver_state,'$.model'),
+		json_extract(p.driver_state,'$.observed.model'),json_extract(p.driver_state,'$.activity.state'),
+		json_extract(p.driver_state,'$.noStartupIdle.session'),
+		(SELECT status FROM launch_observations),(SELECT confirmed_at_ms IS NULL FROM focus_checklists WHERE id='replay'))
+		FROM bindings b JOIN identity_session_preferences p ON p.identity_id=b.identity_id`)
+	phase, noIdle, status := "null", `"agy-fixture-session"`, `"admitted"`
+	if scenario == "replay working" {
+		phase, noIdle, wantIdleMarker = `"working"`, "null", "null"
+	}
+	if scenario == "replay missing" {
+		status = "null"
+	}
+	want := `["running","started","agy-fixture-session","agy",0,"agy","default","agy-fixture-session",null,null,"gemini-next","gemini-next",` +
+		phase + "," + noIdle + "," + status + ",1]"
+	const wantPreset = `{"executable":"agy","model":"gemini-next","effort":null,"env":{},"binding":"binding","owner_pid":0,"owner_start":"owner","harness":"agy","session":"agy-fixture-session"}`
+	if result != want || activity() != priorActivity || idleMarker() != wantIdleMarker || capture() != priorCapture || preset() != wantPreset {
+		t.Fatalf("replay rows = %s, want %s; activity %s -> %s, capture intact=%t preset=%s",
+			result, want, priorActivity, activity(), capture() == priorCapture, preset())
+	}
+	write("UPDATE bindings SET runtime_state='ended',last_transition='ended'")
+	before = snapshot()
+	if got := callback("managed-ended-replay"); got != "{}" || snapshot() != before {
+		t.Fatalf("ended runtime replay changed coordinates or state: %q", got)
+	}
+	return result + "\n" + preset()
+}
+
 func managedAgyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native bool,
 	callback func(string) string, write func(string, ...any),
 ) string {

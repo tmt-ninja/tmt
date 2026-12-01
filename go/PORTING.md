@@ -1947,8 +1947,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   successor reread. `TestPrivateAgySameChildFirstPromptMatchesNative`
   compares ordinary prompts, recovery, refused starts and prompt rollback,
   including the capture and continuation before the prompt transaction.
-  Remaining: managed Running SessionStart replay, managed Unknown awaiting
-  continuation and same-process plain exec.
+  Managed Running SessionStart replay verifies the exact named process
+  and live owner, then uses the current binding and preferences fence.
+  Native `Learning::defer` and `commit_session` let this path refresh a
+  model and preset even when its launch observation has expired or been
+  pruned. `TestManagedAgySessionStartReplayMatchesNative` compares preserved
+  Working activity and captures, the no-startup-Idle marker, refusals and
+  optional settlement. `TestManagedAgyReplayFencesCurrentSnapshot` pins
+  drift and settlement rollback.
+  Remaining: managed Unknown awaiting continuation and same-process plain
+  exec.
 - [ ] `CLI-29b`. Agy built-in PTY and remaining host callbacks.
   Match the native caller and owner proofs for startup, prompts, tools and
   Stop. Keep Digest handoff admission in CLI-49f.

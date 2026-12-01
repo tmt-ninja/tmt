@@ -152,6 +152,12 @@ func runAgyDigestFixture(dir, executable string) error {
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart"}`
 		case "startup", "managed-forged":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart","modelName":"Gemini 2.5 Pro (High)"}`
+		case "managed-start-replay", "managed-foreign-start", "managed-forged-replay", "managed-ended-replay":
+			thread := session
+			if kind == "managed-foreign-start" {
+				thread = "other-session"
+			}
+			body = fmt.Sprintf(`{"conversationId":%q,"hookEventName":"SessionStart","modelName":"gemini-next"}`, thread)
 		case "adopt-stop", "adopt-stop-only":
 			if kind == "adopt-stop-only" {
 				args = append(args, "--activity-only")

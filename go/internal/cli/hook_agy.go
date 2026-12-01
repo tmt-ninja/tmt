@@ -216,12 +216,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	if !admitted || owner != nil && binding.Session.RuntimeState != "running" {
 		return hookReport{}
 	}
-	var expected *core.BindingSessionState
-	if owner == nil {
-		expected = &core.BindingSessionState{RuntimeState: "running", Runtime: &incarnation,
-			ProviderSessionID: &startup.Session, LastTransition: new(string(core.LaunchTransitionStarted))}
-	}
-	text, ok := hookStartContextTextWithSession(ctx, root, binding, startup.Session, probe, false, expected)
+	expected := core.BindingSessionState{RuntimeState: "running", Runtime: &incarnation, LaunchOwner: owner,
+		ProviderSessionID: &startup.Session, LastTransition: new(string(core.LaunchTransitionStarted))}
+	text, ok := hookStartContextTextWithSession(ctx, root, binding, startup.Session, probe, false, &expected)
 	if !ok {
 		return hookReport{}
 	}

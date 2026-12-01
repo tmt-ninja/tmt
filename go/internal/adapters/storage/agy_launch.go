@@ -12,12 +12,21 @@ func (r bindingRows) observeManagedAgyStartup(event ports.AgyStartupObservation,
 	if !safeTime(owner.PID) || !validStart(owner.StartIdentity) || owner.PID == event.Runtime.PID {
 		return false, nil
 	}
+	session := binding.Session
+	foreground := session.RuntimeState == "running" && session.LaunchOwner != nil && *session.LaunchOwner == owner &&
+		session.Runtime != nil && *session.Runtime == event.Runtime && session.PlainProgram == nil
+	named := foreground && session.ProviderSessionID != nil
+	if named && (event.FirstPreInvocation || *session.ProviderSessionID != event.Session) {
+		return false, nil
+	}
 	intent, err := r.findLaunchIntent(ports.LaunchIntent{Expected: binding, Owner: owner})
-	if err != nil || intent == nil || intent.driver != agyDriver || intent.digest != digest ||
-		event.ObservedAtMs < intent.starts || event.ObservedAtMs >= intent.expires {
+	// Native defers only before foreground admission. The live, exact
+	// owner and named child are already admitted, even if the old row
+	// expired, its preferences advanced, or the row was pruned.
+	if err != nil || !named && (intent == nil || intent.driver != agyDriver || intent.digest != digest ||
+		event.ObservedAtMs < intent.starts || event.ObservedAtMs >= intent.expires) {
 		return false, err
 	}
-	session := binding.Session
 	early := session.RuntimeState != "running" && (session.Runtime == nil || *session.Runtime != event.Runtime)
 	if early && event.FirstPreInvocation {
 		return false, nil
@@ -29,12 +38,8 @@ func (r bindingRows) observeManagedAgyStartup(event ports.AgyStartupObservation,
 		ok, err := r.settleProviderLaunchIntent(binding.ID, owner, "settled", new("storage"), new("conflict"))
 		return false, requiredMutation(ok, err, "Antigravity intent changed during startup conflict")
 	}
-	if intent.status != "intent" {
-		return false, nil
-	}
-	if !early && (session.RuntimeState != "running" || session.LaunchOwner == nil || *session.LaunchOwner != owner ||
-		session.Runtime == nil || *session.Runtime != event.Runtime || session.ProviderSessionID != nil || session.PlainProgram != nil ||
-		session.LastTransition == nil || *session.LastTransition != string(core.LaunchTransitionStarted)) {
+	if !named && (intent.status != "intent" || !early && (!foreground || session.ProviderSessionID != nil ||
+		session.LastTransition == nil || *session.LastTransition != string(core.LaunchTransitionStarted))) {
 		return false, nil
 	}
 	prefs, err := r.readResumeSelection(core.Identity{ID: binding.IdentityID})
@@ -42,8 +47,23 @@ func (r bindingRows) observeManagedAgyStartup(event ports.AgyStartupObservation,
 		return false, err
 	}
 	var previous *decodedDriverState
+	var selection *core.ResumeSnapshot
 	if prior := prefs.Selected; prior != nil && prior.Driver == agyDriver {
 		previous = readDriverState(prior.State)
+	} else if named {
+		// Native refused_start bypasses driver mismatch for this exact
+		// owner and key when Agy is already the preferred driver.
+		preferredAgy := prefs.PreferredDriver != nil && *prefs.PreferredDriver == agyDriver
+		if !preferredAgy && (prior != nil || prefs.PreferredDriver != nil) {
+			return false, nil
+		}
+		selection, err = r.readResumeDriverChoice(prefs.Identity, agyDriver)
+		if err != nil {
+			return false, err
+		}
+		if selection.Selected != nil {
+			previous = readDriverState(selection.Selected.State)
+		}
 	}
 	state, version, err := agyStartDocument(event, previous)
 	if err != nil {
@@ -65,8 +85,15 @@ func (r bindingRows) observeManagedAgyStartup(event ports.AgyStartupObservation,
 	if err := requiredMutation(ok, err, "Antigravity foreground changed during session learning"); err != nil {
 		return false, err
 	}
-	if err := r.closeBindingCapture(binding.ID, event.ObservedAtMs); err != nil {
-		return false, err
+	if !named {
+		if err := r.closeBindingCapture(binding.ID, event.ObservedAtMs); err != nil {
+			return false, err
+		}
+	}
+	if selection != nil {
+		if err := r.selectRememberedDriver(binding.IdentityID, agyDriver, selection.PreferredChannel); err != nil {
+			return false, err
+		}
 	}
 	if err := r.rememberDriverSession(binding.IdentityID, agyDriver, "default", event.Session, state, version); err != nil {
 		return false, err
@@ -74,7 +101,11 @@ func (r bindingRows) observeManagedAgyStartup(event ports.AgyStartupObservation,
 	if err := r.AssociateLaunchPreset(binding.IdentityID, binding.ID, owner, nil); err != nil {
 		return false, err
 	}
-	return r.settleProviderLaunchIntent(binding.ID, owner, "admitted", nil, nil)
+	if intent == nil {
+		return true, nil
+	}
+	settled, err := r.settleProviderLaunchIntent(binding.ID, owner, "admitted", nil, nil)
+	return settled, requiredMutation(settled, err, "Antigravity intent changed during session learning")
 }
 
 func matchesAgyPending(intent storedLaunchIntent, child core.ProcessIncarnation) bool {

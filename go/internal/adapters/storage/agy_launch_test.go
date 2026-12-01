@@ -159,6 +159,64 @@ func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 	}
 }
 
+func TestManagedAgyReplayFencesCurrentSnapshot(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name, mutation string
+		writeFailure   bool
+	}{
+		{name: "binding drift", mutation: "UPDATE bindings SET pane_incarnation='changed'"},
+		{name: "preference drift", mutation: "UPDATE identity_session_preferences SET channel=1"},
+		{name: "settlement failure", writeFailure: true, mutation: `CREATE TRIGGER fail_agy_replay
+			BEFORE UPDATE ON launch_observations BEGIN SELECT RAISE(ABORT,'fixture: settle failed'); END`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, key := piHookFixture(t)
+			editResumeFixture(t, store, `UPDATE bindings SET runtime_state='running',last_transition='resumed',
+				runtime_pid=120,runtime_start_identity='agy-child',observed_provider_session_id='agy-test',
+				launch_owner_pid=42,launch_owner_start_identity='owner'`)
+			editResumeFixture(t, store, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,
+				remembered_harness,runtime_mode,provider_session_id,channel)
+				SELECT identity_id,'agy','agy','default','agy-test',0 FROM bindings`)
+			editResumeFixture(t, store, `INSERT INTO launch_observations(binding_id,preferences_fingerprint,
+				owner_pid,owner_start,driver,created_at_ms,expires_at_ms,status)
+				SELECT id,?,42,'owner','agy',100,200,'admitted' FROM bindings`, strings.Repeat("a", 64))
+			var target *ports.AgyHookTarget
+			if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				target, err = tx.Bindings().ReadAgyHookTarget(key)
+				return err
+			}); err != nil || target == nil {
+				t.Fatalf("named replay target = %+v: %v", target, err)
+			}
+			editResumeFixture(t, store, tc.mutation)
+			before, observations, cursor := agyStartupRows(t, store),
+				piStoredRow(t, store, "launch_observations"), roomFixtureCursor(t, store)
+			err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+				ok, err := tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{
+					Target: *target, Owner: target.Binding.Session.LaunchOwner, Runtime: *target.Binding.Session.Runtime,
+					Session: "agy-test", ObservedAtMs: 10_000, Model: new("gemini-next"),
+				})
+				if ok {
+					t.Error("replay admitted despite drift or failure")
+				}
+				return err
+			})
+			if tc.writeFailure {
+				if err == nil || !strings.Contains(err.Error(), "fixture: settle failed") {
+					t.Fatalf("settlement error = %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if agyStartupRows(t, store) != before || piStoredRow(t, store, "launch_observations") != observations ||
+				roomFixtureCursor(t, store) != cursor {
+				t.Fatal("refused or rolled-back replay changed durable rows")
+			}
+		})
+	}
+}
+
 func testOwnedAgyActivityFence(t *testing.T, store *Storage, target func() ports.AgyHookTarget, startup ports.AgyStartupObservation) {
 	t.Helper()
 	valid := ports.AgyPreInvocationObservation{Target: target(), Runtime: startup.Runtime, Owner: startup.Owner,
