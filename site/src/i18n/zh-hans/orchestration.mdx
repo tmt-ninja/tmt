@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/orchestration.mdx
-sourceRevision: a2d8054a9d19600e3e72f3a4db52fed21ca5ba0a
+sourceRevision: baba60b403460048b2788974d2a22a6443e7d8da
 title: Orchestration：计划、消息与任务
 ---
 
@@ -56,7 +56,7 @@ $ tmt orch focus worker-1 off
 
 <Mdx.h3 id="receiving-and-wake-up">接收与唤醒</Mdx.h3>
 
-被保留的请求仍在 inbox 中。限制解除后，Digest 可用 `you have N messages, K urgent: tmt inbox` 这样的一行提示唤醒已就绪的 agent，由 agent 读取自己的 inbox。从 sleep 切到 focus 时，可放行紧急消息并继续保留普通消息。唤醒间隔至少一秒；离线、忙碌或等待批准的 agent 继续等待。通知本身不回答请求。持续保留和放行消息需要安装 Digest 并运行其 tick。
+保留的请求仍在 inbox 中。限制解除后，Digest 可以唤醒符合条件的 agent。对于未使用 channel 且处于空闲状态的 Claude Code 或 Codex，prompt hook 会将输入的 `▚ TMT Digest · <n> items waiting · <id>` 展开成清单。在该轮读取清单，并使用原有 receipt。由 sleep 切到 focus 可以放行紧急消息，同时继续保留普通消息。唤醒至少间隔一秒。agent 离线、忙碌或等待批准而无法接收时，请求继续等待投递。唤醒提示本身不会回复请求。要持续保留和放行请求，请保持 Digest tick 运行。
 
 <Callout title="计划不是中断指令。">
   保存计划不会停止正在进行的工作，也不会让忙碌的 agent
@@ -96,4 +96,4 @@ $ tmt tick timer preview
 
 <Mdx.h3 id="in-ops">在 Ops 中使用</Mdx.h3>
 
-打开终端 Ops 看板的 **Orchestration** 标签页，检查时段、计划、成员策略和路由。变更会显示预览供确认。CLI 也提供文本和 `--json`，便于脚本使用。
+在终端 Ops 看板中打开 **Activity**（`2`）。**Rules** 显示计划和生效设置，路由矩阵显示发送策略或流量。确认更改前，请查看 Core 的预览。CLI 也提供文本和 `--json`，便于脚本使用。

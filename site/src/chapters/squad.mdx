@@ -22,6 +22,8 @@ Choosing a lead also offers to publish the current Ops leads to Core's orchestra
 
 Ops uses your configured user identity for the board. `tmt ops squad me` shows it; `tmt ops squad me ben` sets the same global name as `tmt config set user.name ben --global`. This is independent of which agent leads a squad.
 
+In Agents, `m` picks up a member for a move. Use the arrows to choose the position or squad, then review a cross-squad move before applying it. On a squad row, `x` previews deletion. Confirming moves its agents to Common pool without stopping them.
+
 ### The workspace
 
 **Agents** shows a full-width Usage band above a squad/member tree and the selected conversation. Select a squad to inspect its members, or a member for **Talk**, **Measure** and **Checklist**. The Common pool contains identities with no Ops squad membership; a pool member has no squad conversation checklist. **Activity**, the second tab, holds usage, Digest, Core's routing rules and squad jobs; see [Orchestration](/working/orchestration) for the policy model.
@@ -63,13 +65,17 @@ Activity has no conversation pane. It stacks usage and allowance, the agent usag
 
 The Digest line shows the global switch as `● on` or `○ off`, with a warning when no tick has run recently. Its `all` row is read-only: change the global switch with `tmt digest global`, or select an agent to set its Digest mode.
 
+In Agents, click the held-message indicator to inspect the selected member’s Digest batch.
+
 ### Talk without losing your place
 
 Enter sends from the composer. Alt+Enter or Ctrl+J inserts a newline; Shift+Enter also works when the terminal reports enhanced keys. Esc leaves the editor with its draft kept. You can switch views without losing a draft, but restarting the board clears it.
 
 Reading older output pauses follow. **Jump to latest** or End returns to the newest messages. Replies and pane output are labeled separately. If delivery is uncertain, inspect the request before sending again.
 
-Submit `!command` in Talk to run a shell command in that member's verified directory. `!!` is an alias. Output appears live in **Run command** and is never attached to the next message. A command's **Run…** action in the transcript opens the same window with the command filled in; review the target before running it.
+Submit `!command` in Talk to run a shell command in that member’s verified directory. `!!` is an alias. Output appears live in **Run command**. After a run finishes, press `s` to send the command, status and up to the last 200 captured lines to the original member as a separate Talk message. Your draft stays in the editor. A command’s **Run…** action opens the same window with the command filled in.
+
+In one-to-one Talk, use **Keep reply** when composing or select an existing reply with `K`. Find kept replies in the member’s Talk view.
 
 When a member has a waiting provider form, **◆ form** marks it. Press `f` or choose **Answer form** to answer a complete form that Core supports. Only people answer these forms. Truncated, stale or terminal-only forms stay read-only; use the member's terminal for terminal-only answers. Check an unconfirmed send there before doing anything else; Ops never resends it.
 
@@ -122,6 +128,8 @@ Activity's **Est. ctx avoided** is an estimate of context input avoided by batch
 
 The browser Digest page adds allowance runway, **Usage share** by model and seat, and usage trends. Runway projects recent readings toward the reset; it is not a guarantee. API-equivalent costs use dated list prices for uncached input, cache reads, cache writes and output. Missing prices stay unavailable and incomplete estimates are labeled as lower bounds. These figures are separate from subscription allowance and your bill. `tmt digest usage report --since 7d --json` reads the report from the command line.
 
+Use `tmt digest usage report --from <RFC3339> --json` for list-price spend by billing provider from a start within the last 32 days. The report marks incomplete coverage and leaves totals unavailable when it cannot price the evidence.
+
 ### Make it yours
 
 Press `,` for Settings. **New member** and the member and squad edit forms let you review the proposed commands or changes before applying them.
@@ -134,6 +142,8 @@ $ tmt ops squad config show --squad product
 `}</Cmd>
 
 Repeat `--squad` to limit this board session without rewriting saved hidden squads. A named `--view` keeps an independent destination, selection, search and pane layout. **Reset view** clears that layer; it does not remove squad members or their work. In-place reload keeps the current view and position.
+
+The terminal chip by the online count shows the terminal and its return key. Click it to inspect or change Terminal keys. If no keys are configured, the first launch offers setup.
 
 ### Layout: rows, lines and panes
 

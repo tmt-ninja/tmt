@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/settings.mdx
-sourceRevision: 8ebeb12ce2a45ce41c3cd9d4a15e0ab2eb9cf7b5
+sourceRevision: 8707730b6aa8afa3e82b753a9bbbf420bc8bdf54
 title: 設定與疑難排解
 ---
 
@@ -63,6 +63,8 @@ $ tmt upgrade --unpin                # follow the channel again
 `--yes` 會核准元件更新及缺少的官方擴充套件與附帶 skill，但不會核准新 provider 的 hook 或 Core skill 設定範圍。請以互動方式核准這些範圍，或使用顯示的 setup 命令。JSON、管線與 agent 執行不會詢問：未加 `--yes` 時，CLI 更新與先前已記錄的整合更新仍可進行，但擴充套件變更需要同意，缺少項目只會回報。
 
 結果以 `updated`、`needs approval` 或 `failed` 等標籤顯示已變更或需要處理的元件，將已是最新的元件歸在 **Up to date:** 下，並在 **Next:** 列出後續操作。某個獨立擴充套件失敗不會撤銷已完成的更新；重試前請檢查結果。應用程式資料會保留，skill 警告與需要核准的整合項目也會繼續顯示。
+
+互動式升級會在同一個進度畫面依計畫順序列出元件。多個擴充套件可同時下載，各自下載完成後便可啟用。
 
 <Mdx.h3 id="shell-completion">Shell 補完</Mdx.h3>
 

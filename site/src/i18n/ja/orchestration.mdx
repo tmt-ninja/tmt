@@ -1,6 +1,6 @@
 ---
 source: site/src/chapters/orchestration.mdx
-sourceRevision: a2d8054a9d19600e3e72f3a4db52fed21ca5ba0a
+sourceRevision: baba60b403460048b2788974d2a22a6443e7d8da
 title: Orchestration：プラン、メッセージ、ジョブ
 ---
 
@@ -56,7 +56,7 @@ $ tmt orch focus worker-1 off
 
 <Mdx.h3 id="receiving-and-wake-up">受信と通知</Mdx.h3>
 
-保留されたリクエストは inbox に残ります。制限が解除されると、Digest は準備のできた agent に `you have N messages, K urgent: tmt inbox` のような1行を送り、agent が自分の inbox を読みます。sleep から focus への変更では、通常のメッセージを保留したまま緊急メッセージだけを解放できます。通知間隔は最低1秒で、オフライン、処理中、承認待ちの agent は引き続き待機します。通知自体はリクエストへの回答ではありません。継続して保留と解放を行うには、Digest をインストールし、その tick を動かす必要があります。
+保留されたリクエストは inbox に残ります。制限が解除されると、Digest は条件を満たす agent を起こせます。channel を使っていない待機中の Claude Code や Codex では、入力された `▚ TMT Digest · <n> items waiting · <id>` を prompt hook が展開し、チェックリストを渡します。そこで項目を読み、元の receipt を使います。sleep から focus に変わると、通常のメッセージを保留したまま緊急のものを解放できます。起動通知の間隔は最低1秒です。agent がオフライン、処理中、承認待ちなどで配信できないとき、リクエストは保留のままです。起動通知だけではリクエストに回答したことにはなりません。保留と解放を継続するには Digest の tick を動かしてください。
 
 <Callout title="プランは割り込みではありません。">
   プランを保存しても実行中の仕事は止まらず、処理中の agent
@@ -96,4 +96,4 @@ $ tmt tick timer preview
 
 <Mdx.h3 id="in-ops">Ops で使う</Mdx.h3>
 
-端末の Ops ボードの **Orchestration** タブで時間枠、プラン、メンバーの方針、経路を確認します。変更は確認用のプレビューを表示します。CLI はスクリプト向けにテキストと `--json` も提供します。
+端末の Ops ボードで **Activity**（`2`）を開きます。**Rules** にはプランと有効な設定が表示され、経路マトリクスでは送信方針や通信量を確認できます。変更を確定する前に Core のプレビューを確認してください。CLI はスクリプト向けにテキストと `--json` も提供します。
