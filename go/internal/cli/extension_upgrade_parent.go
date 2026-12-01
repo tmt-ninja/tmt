@@ -200,6 +200,163 @@ func applyExtensionUpgradeChildPlan(ctx context.Context, runner ports.Process, e
 	return bytes.Clone(out.Stdout), nil
 }
 
+var errCompleteApplyUnconfirmed = errors.New("The apply outcome is unconfirmed; effects may have completed. Inspect before retrying. No apply was replayed.")
+var errCompleteApplyProgress = errors.New("Invalid progress report; inspect before retrying. No apply was replayed.")
+var errCompleteApplyReport = errors.New("Invalid apply report; inspect before retrying. No apply was replayed.")
+
+type completeExtensionChildOutcome struct {
+	Products    []json.RawMessage `json:"products"`
+	Providers   []json.RawMessage `json:"providers"`
+	Interrupted bool              `json:"interrupted"`
+}
+
+// applyCompleteExtensionChildPlan runs the already-approved, revalidated v2
+// selection once. Negotiation and any legacy apply decision stay with the caller.
+func applyCompleteExtensionChildPlan(ctx context.Context, runner ports.Process, env []string,
+	revalidated completeExtensionChildPlan, display *upgradeProgress) (completeExtensionChildOutcome, error) {
+	defer display.close()
+	if flavor.Trial {
+		return completeExtensionChildOutcome{}, install.ErrTrialInstallation
+	}
+	approved := decodeCompleteExtensionUpgradePlan(revalidated.document)
+	if approved == nil || revalidated.legacy != nil {
+		return completeExtensionChildOutcome{}, errInvalidExtensionUpgradeReport
+	}
+	var progress extensionProgressDecoder
+	out, err := runExtensionUpgradeChild(ctx, runner, revalidated.active, ports.ProcessSpec{
+		Args: []string{"__native-upgrade-extensions", "--json", "--yes", "--progress", "--complete"},
+		Env:  env, Stdin: revalidated.document, Timeout: extensionUpgradeBudget(approved.installed.Pending),
+		MaxStderr: extensionProgressLimit,
+		ObserveStderr: func(chunk []byte) {
+			progress.feed(chunk, func(record extensionProgressRecord) {
+				verb := "Upgrading"
+				if slices.ContainsFunc(approved.missing, func(row map[string]any) bool {
+					return row["product"] == record.Product && row["action"] == "install"
+				}) {
+					verb = "Installing"
+				}
+				display.observeExtensionWithVerb(record, verb)
+			})
+		},
+	})
+	if err != nil {
+		return completeExtensionChildOutcome{}, fmt.Errorf("%w: %w", errCompleteApplyUnconfirmed, err)
+	}
+	if out.ExitCode != 0 && out.ExitCode != 1 && out.ExitCode != 130 {
+		return completeExtensionChildOutcome{}, errCompleteApplyUnconfirmed
+	}
+	// A completed Run joins the progress observer. An uncertain Run returns
+	// above without inspecting its decoder, which may still have a callback.
+	if !progress.complete() || progress.received != len(out.Stderr) {
+		return completeExtensionChildOutcome{}, errCompleteApplyProgress
+	}
+	result, valid := parseCompleteExtensionChildResult(out.Stdout, out.ExitCode, approved)
+	if !valid {
+		return completeExtensionChildOutcome{}, errCompleteApplyReport
+	}
+	return result, nil
+}
+
+// parseCompleteExtensionChildResult follows native complete.rs::parse_results.
+// Rows retain their worker representation after the approval checks.
+func parseCompleteExtensionChildResult(body []byte, status int, approved *completeExtensionUpgradePlan) (completeExtensionChildOutcome, bool) {
+	var result completeExtensionChildOutcome
+	var doc map[string]jsontext.Value
+	duplicates := jsontext.AllowDuplicateNames(true)
+	if len(body) > extensionUpgradePlanLimit || !completePlanDepthAllowed(body) ||
+		jsonv2.Unmarshal(body, &doc, duplicates) != nil || len(doc) != 3 ||
+		doc["products"].Kind() != '[' || doc["providers"].Kind() != '[' ||
+		(doc["interrupted"].Kind() != 't' && doc["interrupted"].Kind() != 'f') ||
+		jsonv2.Unmarshal(doc["products"], &result.Products, duplicates) != nil ||
+		jsonv2.Unmarshal(doc["providers"], &result.Providers, duplicates) != nil {
+		return completeExtensionChildOutcome{}, false
+	}
+	result.Interrupted = doc["interrupted"].Kind() == 't'
+
+	products := make(map[string]string, len(approved.installed.Products)+len(approved.installed.Pending)+len(approved.missing))
+	for _, row := range approved.installed.Products {
+		products[row.Product] = ""
+	}
+	for _, row := range approved.installed.Pending {
+		products[row.Product] = row.Selected
+	}
+	for _, row := range approved.missing {
+		version, _ := row["version"].(string)
+		if row["selected"] != true {
+			version = ""
+		}
+		products[row["product"].(string)] = version
+	}
+	if len(products) != len(result.Products) || len(approved.providers) != len(result.Providers) {
+		return completeExtensionChildOutcome{}, false
+	}
+
+	failed := false
+	for _, raw := range result.Products {
+		var row map[string]jsontext.Value
+		if jsonv2.Unmarshal(raw, &row, duplicates) != nil || row["product"].Kind() != '"' {
+			return completeExtensionChildOutcome{}, false
+		}
+		name := extensionPlanString(row["product"])
+		version, expected := products[name]
+		if !expected {
+			return completeExtensionChildOutcome{}, false
+		}
+		delete(products, name)
+		switch extensionPlanString(row["status"]) {
+		case "changed":
+			if version == "" || extensionPlanString(row["version"]) != version {
+				return completeExtensionChildOutcome{}, false
+			}
+		case "unchanged", "skippedPinned", "consentRequired":
+		case "failed":
+			failed = true
+		default:
+			return completeExtensionChildOutcome{}, false
+		}
+	}
+
+	providers := make(map[string]bool, len(approved.providers))
+	for _, row := range approved.providers {
+		providers[row["provider"].(string)] = row["selected"] == true
+	}
+	for _, raw := range result.Providers {
+		var row map[string]jsontext.Value
+		if jsonv2.Unmarshal(raw, &row, duplicates) != nil || row["provider"].Kind() != '"' {
+			return completeExtensionChildOutcome{}, false
+		}
+		name := extensionPlanString(row["provider"])
+		selected, expected := providers[name]
+		if !expected {
+			return completeExtensionChildOutcome{}, false
+		}
+		delete(providers, name)
+		switch extensionPlanString(row["status"]) {
+		case "changed":
+			if !selected {
+				return completeExtensionChildOutcome{}, false
+			}
+		case "consentRequired", "needsApproval", "skipped":
+		case "failed":
+			failed = true
+		default:
+			return completeExtensionChildOutcome{}, false
+		}
+	}
+
+	expectedStatus := 0
+	switch {
+	case result.Interrupted:
+		expectedStatus = 130
+	case failed:
+		expectedStatus = 1
+	}
+	if status != expectedStatus {
+		return completeExtensionChildOutcome{}, false
+	}
+	return result, true
+}
+
 type extensionUpgradeTarget struct {
 	status, version, selected string
 }

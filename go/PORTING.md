@@ -2282,8 +2282,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   trial. The read-only parent revalidates through the exact activated
   executable, checks the v2 capability and `Plan::same_scope`, and keeps
   the original approved selections. Only clean exit 2 allows v1 planning
-  with the installed portion of the approved plan. Public consent and
-  apply composition are pending.
+  with the installed portion of the approved plan. The parent sends
+  one revalidated v2 apply and follows `complete.rs::parse_results` for
+  exact row coverage, approved changed versions, and exits 0/1/130.
+  Bounded progress and report errors, timeout, and uncertain cleanup
+  never trigger replay or fallback. Public consent and apply composition
+  are pending.
   The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock

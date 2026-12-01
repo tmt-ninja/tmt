@@ -67,6 +67,10 @@ func newUpgradeProgressScreen(writer io.Writer, json, extensions bool) *upgradeP
 }
 
 func (p *upgradeProgress) observeExtension(record extensionProgressRecord) {
+	p.observeExtensionWithVerb(record, "Upgrading")
+}
+
+func (p *upgradeProgress) observeExtensionWithVerb(record extensionProgressRecord, verb string) {
 	if p == nil {
 		return
 	}
@@ -75,7 +79,7 @@ func (p *upgradeProgress) observeExtension(record extensionProgressRecord) {
 	if p.closed {
 		return
 	}
-	title := "Upgrading " + record.Product
+	title := verb + " " + record.Product
 	block := p.products[record.Product]
 	if block == nil {
 		block = &upgradeProgressBlock{view: p.region.Add(title), started: p.now()}
