@@ -5,7 +5,8 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { text } from './strings.js';
 import { useMedia } from './use-media.js';
 import type { SectionSummary } from './bootstrap.js';
-import { sectionProgress, sectionTotals } from './section-view.js';
+import { sectionProgress } from './section-view.js';
+import { OUTLINE_DEFAULT_BAR_HEIGHT, outlineBarTop } from './frame-geometry.js';
 
 /** A page's visible headings (structured blocks or HTML), kept in the trusted parent; the page view
  * and the shared reader (#6470) render it. */
@@ -30,10 +31,35 @@ export function PageOutline({
   waiting?: number;
 }) {
   const bySection = new Map((sections ?? []).map((section) => [section.id, section]));
-  const totals = sections?.length ? sectionTotals(sections) : undefined;
+  const hasSections = Boolean(sections?.length);
   const phone = useMedia('(max-width: 640px)');
   const wide = useMedia('(min-width: 901px)');
   const strip = collapsedRail && wide;
+  // Derive the outline's sticky top from the shell's live bar height (#7108), not a literal.
+  const [liveBarTop, setLiveBarTop] = useState<number>(() => {
+    const bar = document.querySelector<HTMLElement>('.tmt-ui-shell-bar, .tmt-ui-header');
+    const height = bar?.getBoundingClientRect().height;
+    return height ? outlineBarTop(height) : OUTLINE_DEFAULT_BAR_HEIGHT;
+  });
+  useEffect(() => {
+    const measure = () => {
+      const bar = document.querySelector<HTMLElement>('.tmt-ui-shell-bar, .tmt-ui-header');
+      if (!bar) return;
+      const height = bar.getBoundingClientRect().height;
+      if (height > 0) setLiveBarTop(outlineBarTop(height));
+    };
+    const bar = document.querySelector<HTMLElement>('.tmt-ui-shell-bar, .tmt-ui-header');
+    const observer =
+      bar && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : undefined;
+    if (bar && observer) observer.observe(bar);
+    window.addEventListener('resize', measure);
+    measure();
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
+  const outlineStyle = { '--colab-outline-bar-top': `${liveBarTop}px` } as CSSProperties;
   const [floating, setFloating] = useState(false);
   // A pinned panel (#6997) stays open until it is unpinned: a pointer leaving, a click outside and a
   // jump to a section leave it. The choice is remembered for the next page.
@@ -284,6 +310,7 @@ export function PageOutline({
     return (
       <nav
         className="page-outline"
+        style={outlineStyle}
         data-strip=""
         data-pinned={pinned ? '' : undefined}
         aria-label={text.pageOutline}
@@ -316,19 +343,10 @@ export function PageOutline({
           type="button"
           className="page-outline-strip"
           aria-expanded={open}
-          aria-label={
-            totals
-              ? `${text.outline}, ${text.sections.outlineSummary(totals.done, totals.total)}`
-              : text.outline
-          }
+          aria-label={text.outline}
           // A pointer's hover has opened it already; a key toggles it.
           onClick={(event) => setFloating(event.detail === 0 ? !floating : true)}
         >
-          {totals && (
-            <span className="page-outline-strip-total" aria-hidden="true">
-              {text.sections.count(totals.done, totals.total)}
-            </span>
-          )}
           {headings.map((heading, index) => (
             <OutlineBar
               key={heading.id}
@@ -341,14 +359,7 @@ export function PageOutline({
         {open && (
           <div className="page-outline-float">
             <div className="page-outline-float-head">
-              <span className="page-outline-float-title">
-                {text.outline}
-                {totals && (
-                  <span className="page-outline-progress">
-                    {text.sections.outlineSummary(totals.done, totals.total)}
-                  </span>
-                )}
-              </span>
+              <span className="page-outline-float-title">{text.outline}</span>
               <BrowserIconAction
                 type="button"
                 variant="text"
@@ -358,7 +369,6 @@ export function PageOutline({
                 onActivate={() => pin(!pinned)}
               />
             </div>
-            {totals && <PageMeter done={totals.done} total={totals.total} />}
             <WaitingLine count={waiting} />
             {rows()}
           </div>
@@ -367,7 +377,7 @@ export function PageOutline({
     );
   }
   return (
-    <nav className="page-outline" aria-label={text.pageOutline} ref={nav}>
+    <nav className="page-outline" style={outlineStyle} aria-label={text.pageOutline} ref={nav}>
       <button
         ref={toggle}
         type="button"
@@ -395,20 +405,12 @@ export function PageOutline({
         }}
       >
         <List className="page-outline-icon" aria-hidden="true" />
-        <span className="page-outline-desktop">
-          {text.outline}
-          {totals && (
-            <span className="page-outline-progress">
-              {' · '}
-              {text.sections.outlineSummary(totals.done, totals.total)}
-            </span>
-          )}
-        </span>
+        <span className="page-outline-desktop">{text.outline}</span>
         <span className="page-outline-phone">{headings[current]?.title}</span>
         {/* The phone bar says where the reader is: on a page of counted sections, the current
             section's progress (#6953); on any other page, the heading's place in the list. */}
         <span className="page-outline-count">
-          {totals ? (
+          {hasSections ? (
             <PhoneProgress section={bySection.get(headings[current]?.id ?? '')} />
           ) : (
             <>
@@ -418,14 +420,13 @@ export function PageOutline({
         </span>
         <ChevronDown className="page-outline-chevron" data-expanded={expanded} aria-hidden="true" />
       </button>
-      {expanded && totals && <PageMeter done={totals.done} total={totals.total} />}
       {expanded && <WaitingLine count={waiting} />}
       {expanded && rows()}
     </nav>
   );
 }
 
-/** How many of the page's questions wait on the reader (#6997), under the outline's meter. */
+/** How many of the page's questions wait on the reader (#6997), under the outline's title row. */
 function WaitingLine({ count }: { count: number }) {
   if (!count) return null;
   return (
@@ -435,19 +436,6 @@ function WaitingLine({ count }: { count: number }) {
       </span>
       {text.sections.questionsWaiting(count)}
     </p>
-  );
-}
-
-/** The page's share of done sections under the outline's title row (#6953). */
-function PageMeter({ done, total }: { done: number; total: number }) {
-  return (
-    <div
-      className="tmt-ui-meter page-outline-meter"
-      style={{ '--tmt-ui-meter-fill': Math.round((done / total) * 100) } as CSSProperties}
-      aria-hidden="true"
-    >
-      <div className="tmt-ui-meter-fill" />
-    </div>
   );
 }
 

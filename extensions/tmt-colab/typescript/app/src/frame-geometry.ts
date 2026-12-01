@@ -152,3 +152,32 @@ export function placeStructuredComments(
     action.style.setProperty('--colab-comment-bridge', `${bridge}px`);
   }
 }
+
+/** Top padding above `.page-mobile-title .page-title-row` (`--tmt-ui-space-l`, 24px). */
+export const OUTLINE_TITLE_GAP = 24;
+/** Fallback shell bar height when no live bar element is mounted (`--tmt-ui-header-wide-height`). */
+export const OUTLINE_DEFAULT_BAR_HEIGHT = 56;
+
+/** Derive the outline's sticky top (`px`) from the shell's live bar height (#7108). */
+export function outlineBarTop(barHeight: number): number {
+  if (!Number.isFinite(barHeight) || barHeight <= 0) return 0;
+  return Math.round(barHeight);
+}
+
+/** Derive the outline content's top (`px`) aligned with the page title row (#7108). */
+export function outlineContentTop(barHeight: number, titleGap = OUTLINE_TITLE_GAP): number {
+  return outlineBarTop(barHeight) + Math.max(0, Math.round(titleGap));
+}
+
+/** Derive the outline's available height (`px`) between the live bar and viewport bottom (#7108). */
+export function outlineMaxHeight(
+  viewportHeight: number,
+  barHeight: number,
+  bottomInset = 0,
+): number {
+  if (!Number.isFinite(viewportHeight) || viewportHeight <= 0) return 0;
+  return Math.max(
+    0,
+    Math.round(viewportHeight - outlineBarTop(barHeight) - Math.max(0, bottomInset)),
+  );
+}

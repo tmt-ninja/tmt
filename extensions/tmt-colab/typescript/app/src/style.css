@@ -2875,9 +2875,6 @@ p.question-history,
   padding-inline-end: 6px;
   background: var(--tmt-ui-surface-sheet);
 }
-.html-outline .page-outline-strip-total {
-  margin-inline-end: -6px;
-}
 /* Plain headings still need a visible tick on the page-themed sheet. */
 .html-outline .page-outline-bar[data-plain] {
   background: var(--tmt-ui-color-secondary);

@@ -1061,9 +1061,9 @@ for (const width of [900, 390])
       const control = (await toggle.boundingBox())!;
       // The outline starts level with the page title row, not with the first block (#6470).
       const title = (await page.locator('.page-mobile-title h1').boundingBox())!;
-      // Sections are progress (#6619): each counted heading has its mark and count, and the title
-      // row counts done sections.
-      await expect(toggle).toContainText('Outline · 1/3 done');
+      // Sections are progress (#6619): each counted heading keeps its mark and count; total count
+      // and page meter are removed (#7108).
+      await expect(toggle).toHaveText('Outline');
       // Each counted row has one continuous bar and its count (#6997), the word for a screen reader
       // when it says more; the waiting section keeps its real count beside its "? 1".
       await expect(outline.locator('.page-outline-section-count')).toHaveText([
@@ -1073,7 +1073,8 @@ for (const width of [900, 390])
       ]);
       await expect(outline.locator('.page-outline-list .tmt-ui-progress-bar')).toHaveCount(3);
       await expect(outline.locator('.page-outline-list .page-outline-questions')).toHaveCount(1);
-      await expect(outline.locator('.page-outline-meter')).toBeVisible();
+      await expect(outline.locator('.page-outline-meter')).toHaveCount(0);
+      await expect(outline.locator('.page-outline-progress')).toHaveCount(0);
       expect(Math.abs(control.y - title.y)).toBeLessThanOrEqual(4);
       expect(control.x + control.width).toBeLessThanOrEqual(title.x);
       // The page counts its sections from its own blocks (#6687): a to-do checked and a heading
@@ -1083,13 +1084,11 @@ for (const width of [900, 390])
       await change(901, { checked: true });
       // Progress is mechanical (#6997): every to-do checked says 4/4 and names Done in words.
       await expect(outline.locator('.page-outline-section-count').first()).toHaveText('4/4, Done');
-      await expect(toggle).toContainText('Outline · 2/3 done');
       // A heading an older page marked done by hand counts nothing (#6997): progress is counted.
       await change(105, { progress: 'done' });
       await expect(outline.locator('.page-outline-section-count').last()).toHaveText(
         '0/1, Needs you',
       );
-      await expect(toggle).toContainText('Outline · 2/3 done');
       await change(901, { checked: false });
       await change(105, { progress: null });
       await expect(toggle).toContainText('Outline · 1/3 done');
@@ -1513,11 +1512,15 @@ for (const width of [1440, 390])
     ).toBeVisible();
     await expect(strip).toHaveAttribute('aria-expanded', 'false');
     // Overview has three of four complete, Details is complete, and Decisions waits for a person:
-    // each bar fills to its share under the page's done sections, and the waiting one keeps its real
-    // progress with a "?" beside it (#6997).
-    await expect(strip.locator('.page-outline-strip-total')).toHaveText('1/3');
+    // each bar fills to its share, the waiting one keeps its real progress with a "?" beside it,
+    // and the top total count is removed (#7108).
+    await expect(strip.locator('.page-outline-strip-total')).toHaveCount(0);
     const bars = strip.locator('.page-outline-bar');
     await expect(bars).toHaveCount(3);
+    // The strip's first tick aligns with the page title row within 4px (#7108).
+    const titleRowTop = (await page.locator('.page-mobile-title .page-title-row').boundingBox())!.y;
+    const firstTickTop = (await bars.first().boundingBox())!.y;
+    expect(Math.abs(firstTickTop - titleRowTop)).toBeLessThanOrEqual(4);
     const share = (at: number) =>
       bars.nth(at).evaluate((node) => node.style.getPropertyValue('--page-outline-share'));
     await expect(bars.nth(0)).toHaveAttribute('data-current', '');
@@ -1564,7 +1567,12 @@ for (const width of [1440, 390])
     await expect(decisionsRow.locator('.page-outline-questions')).toContainText('? 1');
     await expect(decisionsRow.locator('.tmt-ui-progress-bar')).toHaveCount(1);
     await expect(float.locator('.tmt-ui-segments')).toHaveCount(0);
-    // One inset: the head, the meter and the rows' text start at one x, the current row's marker
+    // Popover top aligns with the page title row within 4px, with no total count or meter (#7108).
+    const floatTop = (await float.boundingBox())!.y;
+    expect(Math.abs(floatTop - titleRowTop)).toBeLessThanOrEqual(4);
+    await expect(float.locator('.page-outline-progress')).toHaveCount(0);
+    await expect(float.locator('.page-outline-meter')).toHaveCount(0);
+    // One inset: the head and the rows' text start at one x, the current row's marker
     // sits inside the panel, and the last row ends above a bottom pad.
     const inset = await float.evaluate((panel) => {
       const box = panel.getBoundingClientRect();
@@ -1574,14 +1582,12 @@ for (const width of [1440, 390])
       const rows = [...panel.querySelectorAll('.page-outline-list li')];
       return {
         head: x('.page-outline-float-title'),
-        meter: x('.page-outline-meter'),
         row: x('.page-outline-list .page-outline-title'),
         marker: current.getBoundingClientRect().left + parseFloat(marker.left) - box.left,
         bottom: box.bottom - rows.at(-1)!.getBoundingClientRect().bottom,
       };
     });
     expect(Math.abs(inset.head - inset.row)).toBeLessThanOrEqual(1);
-    expect(Math.abs(inset.meter - inset.row)).toBeLessThanOrEqual(1);
     expect(inset.marker).toBeGreaterThanOrEqual(8);
     expect(inset.bottom).toBeGreaterThanOrEqual(8);
     // Details, not the last heading: the page cannot scroll the last section up to the bar, so the
@@ -1684,19 +1690,10 @@ for (const width of [1440, 390])
     await page.keyboard.press('Escape');
     await expect(float).toBeHidden();
     await expect(strip).toBeFocused();
-    // Two-digit totals fit the 40px lane unclipped: 12 of 14 sections done.
+    // No total-count element appears on a long 14-section strip (#7108).
     await run(page, 'mount', { structuredOutline: true, outlineSections: 14, outlineTodos: true });
-    const total = page.locator('.page-outline-strip-total');
-    await expect(total).toHaveText('12/14');
-    const fits = await total.evaluate((node) => {
-      const lane = node.closest('.page-outline-strip')!.getBoundingClientRect();
-      const box = node.getBoundingClientRect();
-      return {
-        inside: box.left >= lane.left && box.right <= lane.right,
-        unclipped: node.scrollWidth <= node.clientWidth,
-      };
-    });
-    expect(fits).toEqual({ inside: true, unclipped: true });
+    await expect(page.locator('.page-outline-strip-total')).toHaveCount(0);
+    await expect(page.locator('.page-outline-bar')).toHaveCount(14);
   });
 
 test('a collapsed HTML page uses the outline strip when the right gutter fits', async ({
