@@ -100,7 +100,13 @@ func (r bindingRows) ObservePiHook(event ports.PiHookObservation) (bool, error) 
 	}
 	if late {
 		ok, err := r.settleProviderLaunchIntent(event.Expected.ID, *event.Owner, "admitted", nil, nil)
-		return ok, requiredMutation(ok, err, "Pi intent changed during late startup")
+		if err := requiredMutation(ok, err, "Pi intent changed during late startup"); err != nil {
+			return ok, err
+		}
+	}
+	// provider_hook_command.rs:1789-1806: a starting commit associates the preset.
+	if err := r.associateCurrentLaunch(binding.IdentityID, nil); err != nil {
+		return false, err
 	}
 	return true, nil
 }

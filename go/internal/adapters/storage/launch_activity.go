@@ -137,7 +137,11 @@ func (r bindingRows) adoptLateLaunchSession(observation ports.LaunchActivityObse
 	}
 	mode := "default"
 	stored.mode, stored.session, stored.driverState, stored.version = &mode, &observation.ProviderSession, &encoded, &next
-	err = r.rememberLaunch(binding.IdentityID, core.DriverClaude, *stored)
+	if err = r.rememberLaunch(binding.IdentityID, core.DriverClaude, *stored); err != nil {
+		return false, err
+	}
+	// provider_hook_command.rs:1789-1806: a starting commit associates the preset.
+	err = r.associateCurrentLaunch(binding.IdentityID, nil)
 	return err == nil, err
 }
 

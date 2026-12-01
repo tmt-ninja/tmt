@@ -141,6 +141,12 @@ func (r bindingRows) admitPlainPi(admission ports.LaunchAdmission, binding core.
 	} else if err := r.keepPiLateIntent(admission, binding); err != nil {
 		return nil, err
 	}
+	// run.rs:900-912: the admitted session takes this launch's preset.
+	if session != nil {
+		if err := r.associateCurrentLaunch(binding.IdentityID, session); err != nil {
+			return nil, err
+		}
+	}
 	return r.FindByIdentity(binding.IdentityID)
 }
 

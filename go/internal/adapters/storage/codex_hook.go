@@ -189,7 +189,11 @@ func (r bindingRows) observeAdmittedCodexHook(event ports.CodexHookObservation, 
 	}
 	ok, err := affectedOne(r.exec(`UPDATE launch_observations SET preferences_fingerprint=?, step=NULL, reason=NULL, detail=NULL
 		WHERE binding_id=? AND owner_pid=? AND owner_start=?`, digest, binding.ID, event.Owner.PID, event.Owner.StartIdentity))
-	err = requiredMutation(ok, err, "launch changed during Codex observation")
+	if err = requiredMutation(ok, err, "launch changed during Codex observation"); err != nil {
+		return false, err
+	}
+	// provider_hook_command.rs:1789-1806: a starting commit associates the preset.
+	err = r.associateCurrentLaunch(binding.IdentityID, nil)
 	return err == nil, err
 }
 

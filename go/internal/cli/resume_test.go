@@ -174,12 +174,14 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 		t.Fatalf("stale resume was launched or misreported: %q", diagnostic)
 	}
 	change(`UPDATE identity_session_preferences SET stale_at_ms=NULL WHERE identity_id=?`, id)
-	if out, diagnostic := run(17, "run", "--resume", string(id)); out != "" || diagnostic != "" ||
+	// Native run.rs:312-319: a resumed session without a launch preset warns.
+	noPreset := "warning: " + flavor.Binary + ": no launch preset is associated with this session; using its registered driver command\n"
+	if out, diagnostic := run(17, "run", "--resume", string(id)); out != "" || diagnostic != noPreset ||
 		len(launches) != 1 || launches[0].provider != "codex" || !slices.Equal(launches[0].command.Args, []string{"resume", session, "--no-daemon"}) {
 		t.Fatalf("Codex resume = %+v, %q, %q", launches, out, diagnostic)
 	}
 	change(`UPDATE identity_session_preferences SET remembered_harness='claude',runtime_mode='default' WHERE identity_id=?`, id)
-	if out, diagnostic := run(17, "resume", "--model", "test-model"); out != "" || diagnostic != "" ||
+	if out, diagnostic := run(17, "resume", "--model", "test-model"); out != "" || diagnostic != noPreset ||
 		len(launches) != 2 || launches[1].provider != "claude" ||
 		!slices.Equal(launches[1].command.Args, []string{"--resume", session, "--model", "test-model"}) {
 		t.Fatalf("Claude resume = %+v, %q, %q", launches, out, diagnostic)
@@ -211,7 +213,7 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 	if out, diagnostic := run(0, "resume", "--forget-launch"); out != "Forgot Worker's launch preset.\n" || diagnostic != "" {
 		t.Fatalf("implicit forget-launch stdout=%q stderr=%q", out, diagnostic)
 	}
-	if out, diagnostic := run(17, "resume", "--forget"); out != "" || diagnostic != "" ||
+	if out, diagnostic := run(17, "resume", "--forget"); out != "" || diagnostic != noPreset ||
 		len(launches) != 4 || launches[3].resume.ProviderSession != session {
 		t.Fatalf("nameless --forget did not take native's ordinary resume path: %+v, %q, %q", launches, out, diagnostic)
 	}
@@ -425,7 +427,7 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	}
 	run := func(inv invocation, path string, args []string) ports.ProcessSpec {
 		t.Helper()
-		plan, failure := prepareExactResume(t.Context(), root, inv, &snapshot, core.ResumePlan{})
+		plan, failure := prepareExactResume(t.Context(), root, inv, &snapshot, core.ResumePlan{}, io.Discard)
 		if failure != nil || plan.command.Path != path || !slices.Equal(plan.command.Args, args) {
 			t.Fatalf("resume launch = %+v, failure = %+v", plan.command, failure)
 		}
@@ -452,7 +454,7 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	snapshot.ReplayPreset.Executable = "./fixture-wrapper"
 	run(invocation{}, dir+"/./fixture-wrapper", []string{"--resume", session, "--model", presetModel, "--effort", effort})
 	snapshot.ReplayPreset.Executable = "./missing-wrapper"
-	if _, failure := prepareExactResume(t.Context(), root, invocation{}, &snapshot, core.ResumePlan{}); failure == nil || failure.Code != "LAUNCH_FAILED" {
+	if _, failure := prepareExactResume(t.Context(), root, invocation{}, &snapshot, core.ResumePlan{}, io.Discard); failure == nil || failure.Code != "LAUNCH_FAILED" {
 		t.Fatalf("missing saved executable fallback: %+v", failure)
 	}
 	snapshot.LaunchPreset = &core.ResumeLaunchPreset{

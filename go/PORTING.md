@@ -327,9 +327,23 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     (`resumeChannelFailure` on `--driver`), an explicit `--channel` failure
     stays unchanged, and channel_refusal follows only a successful preflight.
     Paired by the channel case of `TestResumeDriverSwitchMatchesNative`.
-    (3) Ordinary `tmt resume`
-    without a replay preset lacks native's "no launch preset is associated
-    with this session" warning (run.rs:318); only the switch path prints it.
+    (3) Landed (go-2, 12-02) with (3a): every resume without a replay preset
+    prints native's run.rs:312-319 warning before its channel step
+    (`warnUnassociatedResume` in prepareExactResume and preparePiResume).
+    (3a) Go now records launch presets like native: LaunchPreset::capture
+    after the spawn (the launcher as typed, `runPlan.launcher`; the
+    registry-order flag parsers; only CLAUDE_AUTOCOMPACT_PCT_OVERRIDE and
+    CLAUDE_MINI_PCT by value), remember or clear (run.rs:756-813, with
+    switch_driver::rebound_preset via `runPlan.rebound`), retain at a handoff
+    (run.rs:473-484), and associate inside the commit that remembers the
+    session: AdmitLaunch and admitPlainPi (run.rs:900-912), Claude late
+    adoption, Codex and Pi starting hooks (provider_hook_command.rs:1789-1806).
+    Antigravity's association (ObserveAgyStartup, admitPlainAgy) is go-1's,
+    through the exported `AssociateLaunchPreset`.
+    `TestResumeChannelPolicyMatchesNative` pins the bare-word launcher, the
+    associated resume.launch rows on both runtimes and the warning only
+    without a preset; `TestLaunchPresetStoresOnlyBoundedAllowlistedEnvLikeNative`
+    pins the env allowlist, bounds, association fences and retention.
     (4) Landed (go-2, 12-02): native launch_failure by LaunchEffect
     (run_command.rs:219, move_session.rs:28-66) is `switchLaunchFailure` /
     `moveLaunchFailure`; a switch is BoundHere after its bind (run.rs:497)
@@ -341,9 +355,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
     `TestLaunchForegroundRoutesSwitchRefusals` drives the real
     launchForeground. A post-spawn end-to-end refusal has no deterministic
     trigger: a failed admission leaves no observable state, so a fake cannot
-    know to stay alive until it happens. (3) is blocked on step 3a, launch
-    preset capture, association and retention (WIP
-    origin/go-2/go1-15-preset-wip).
+    know to stay alive until it happens; a FIFO-held fake follow-up is next.
     (5) CLI-01 host effects: another pane (move_binding with a marked-pane
     refusal and request_handoff's 30 s notes request), `--move`, `--new`.
     (6) Found by `TestInboxLimitBoundsMatchNative` (which pins `inbox

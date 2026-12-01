@@ -179,6 +179,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		return refuse(failure)
 	}
 	processSpawned = true
+	app.recordLaunchPreset(ctx, store, *entry.binding, intent.Owner, plan, stderr)
 	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
 	defer cancel()
 	// Capture the exact owned child before Wait can reap it. An early

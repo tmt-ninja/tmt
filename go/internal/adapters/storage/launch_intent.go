@@ -261,6 +261,12 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "launch intent changed during runtime admission")
 	}
+	// run.rs:900-912: the admitted session takes this launch's preset.
+	if session != nil {
+		if err := r.associateCurrentLaunch(binding.IdentityID, session); err != nil {
+			return nil, err
+		}
+	}
 	return r.FindByIdentity(binding.IdentityID)
 }
 

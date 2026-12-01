@@ -49,6 +49,15 @@ type BindingRepo interface {
 	ReconcileResume(expected *core.ResumeSnapshot) (*core.ResumeSnapshot, []core.PurgedResumeSession, error)
 	ForgetResume(expected core.Identity) (*core.DriverName, error)
 	ForgetResumeLaunch(expected core.Identity) error
+	// RecordLaunchPreset is native run.rs:756-813 after a spawn: it remembers
+	// a valid captured launch preset (launch_preset::remember), or, with clear
+	// and no valid preset, forgets the launch preset (launch_preset::clear).
+	// remembered reports which branch ran.
+	RecordLaunchPreset(identity core.IdentityID, preset *LaunchPresetCapture, clear bool) (bool, error)
+	// RetainLaunchPreset is native launch_preset::retain at a handoff
+	// (run.rs:473-484): the remembered session's matching preset is kept under
+	// its driver's key.
+	RetainLaunchPreset(identity core.IdentityID) error
 
 	FindReservationByIdentity(core.IdentityID) (*core.BindingReservation, error)
 	FindReservationByEndpoint(core.EndpointKey) (*core.BindingReservation, error)
@@ -352,4 +361,16 @@ type LaunchEnd struct {
 	Expected       core.Binding
 	Owner, Runtime core.ProcessIncarnation
 	ObservedAtMs   uint64
+}
+
+// LaunchPresetCapture is native runtime/launch_preset.rs LaunchPreset as a
+// launch records it: the launcher, its driver-parsed model and effort, the
+// allowlisted environment values, and the binding and owner that launched it.
+// Storage associates it with a session only through that exact owner.
+type LaunchPresetCapture struct {
+	Executable    string
+	Model, Effort *string
+	Env           map[string]string
+	Binding       core.BindingID
+	Owner         core.ProcessIncarnation
 }

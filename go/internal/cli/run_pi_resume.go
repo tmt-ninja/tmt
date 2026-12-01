@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
@@ -18,7 +19,7 @@ import (
 // thinking effort, each replacing an earlier flag. Storage already omits a
 // placeholder state model (native concrete_model).
 func preparePiResume(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot,
-	selected core.ResumePlan, executable, dir string,
+	selected core.ResumePlan, executable, dir string, stderr io.Writer,
 ) (runPlan, *output.Failure) {
 	session := snapshot.Selected
 	// Native first_party_resume: first-party Pi sessions are UUIDs.
@@ -54,6 +55,7 @@ func preparePiResume(ctx context.Context, root home.Root, inv invocation, snapsh
 	if preset := snapshot.ReplayPreset; preset != nil {
 		plan.command.Env = resumeEnvironment(plan.command.Env, preset.Env)
 	}
+	warnUnassociatedResume(stderr, snapshot)
 	required := selected.Channel != nil && *selected.Channel
 	// Native remember_channel: a flagless resume never writes the choice.
 	plan.channelChoice = resumeChannelChoice(inv, required)

@@ -41,9 +41,23 @@ type runPlan struct {
 	// launchFailure reports a refusal of a resume --driver with its launch
 	// effect (spawned: the new agent started); nil for every other launch.
 	launchFailure func(failure *output.Failure, spawned bool) *output.Failure
+	// launcher is the agent command as typed, which native LaunchPreset::capture
+	// records; command.Path stays the resolved executable that runs.
+	launcher string
+	// rebound is native switch_driver::rebound_preset for a resume --driver of
+	// a remembered record (nil otherwise); it returns nil with no replayed preset.
+	rebound func(core.BindingID, core.ProcessIncarnation) *ports.LaunchPresetCapture
 }
 
 func prepareRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *output.Failure) {
+	plan, failure := prepareAgentRun(ctx, root, inv)
+	if failure == nil {
+		plan.launcher = inv.operands[1]
+	}
+	return plan, failure
+}
+
+func prepareAgentRun(ctx context.Context, root home.Root, inv invocation) (runPlan, *output.Failure) {
 	if inv.has("channel") {
 		settings, err := loadSettings(root)
 		if err != nil {

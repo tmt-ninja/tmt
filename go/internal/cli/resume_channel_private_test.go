@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -53,23 +54,39 @@ func TestResumeChannelPolicyMatchesNative(t *testing.T) {
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{
-			"claude":       resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake, "", ""),
-			"codex":        resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake, "--no-channel", ""),
-			"codex exited": resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake, "--no-channel", "1"),
+			"claude":              resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake, "", ""),
+			"codex":               resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake, "--no-channel", ""),
+			"codex exited":        resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake, "--no-channel", "1"),
+			"claude unassociated": resumeChannelOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake, "--no-channel", "forget"),
 		}
 		t.Logf("%s: %v", rt.name, results[rt.name])
 	}
 	if got := results["go"]["claude"]; !strings.HasPrefix(got, "status=1 ") ||
-		!strings.Contains(got, "resume without it: <tmt> resume --no-channel -- Worker") || !strings.HasSuffix(got, " channel=1") {
+		!strings.Contains(got, "resume without it: <tmt> resume --no-channel -- Worker") || !strings.Contains(got, " channel=1 presets=") {
 		t.Fatalf("Go flagless resume of a saved Claude channel = %s", got)
 	}
-	if got := results["go"]["codex"]; !strings.HasPrefix(got, "status=0 ") || !strings.HasSuffix(got, " channel=0") {
+	if got := results["go"]["codex"]; !strings.HasPrefix(got, "status=0 ") || !strings.Contains(got, " channel=0 presets=") {
 		t.Fatalf("Go --no-channel resume of a saved Codex channel = %s", got)
 	}
 	// GO1-17b: a resumed provider that exits before admission still records
 	// the explicit choice (native admission.rs:173 and :295).
-	if got := results["go"]["codex exited"]; !strings.HasPrefix(got, "status=0 ") || !strings.HasSuffix(got, " channel=0") {
+	if got := results["go"]["codex exited"]; !strings.HasPrefix(got, "status=0 ") || !strings.Contains(got, " channel=0 presets=") {
 		t.Fatalf("Go --no-channel resume whose provider exits at once = %s", got)
+	}
+	// GO1-15 step 3: a resumed session with no launch preset launches the
+	// registered driver command with native's run.rs:312-319 warning.
+	if got := results["go"]["claude unassociated"]; !strings.HasPrefix(got, "status=0 warning: "+flavor.Binary+": no launch preset is associated with this session; using its registered driver command channel=0 presets=") {
+		t.Fatalf("Go resume of a Claude session without its launch preset = %s", got)
+	}
+	// GO1-15 step 3a: native LaunchPreset::capture records the launcher as
+	// typed (a bare word resolving to the fake), then associate ties it to the
+	// learned session in the starting commit.
+	for provider, got := range results["go"] {
+		driver := strings.Fields(provider)[0]
+		if !strings.Contains(got, `presets=resume.launch={"executable":"`+driver+`","model":null,"effort":null,"env":{},`+
+			`"binding":"<binding>","owner_pid":<pid>,"owner_start":"<start>","harness":"`+driver+`","session":"`) {
+			t.Fatalf("Go %s launch preset = %s", provider, got)
+		}
 	}
 	if native, ok := results["native"]; ok {
 		for provider, got := range results["go"] {
@@ -85,7 +102,8 @@ func TestResumeChannelPolicyMatchesNative(t *testing.T) {
 // flags and returns the resume status, stderr and recorded choice.
 //
 // exitAtResume "1" makes the fake exit as soon as it is resumed, so the
-// resumed launch ends before admission.
+// resumed launch ends before admission; "forget" first removes the launch
+// preset with the runtime's own resume --forget-launch.
 func resumeChannelOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin, fake, flags, exitAtResume string) string {
 	t.Helper()
 	provider := filepath.Base(fake)
@@ -125,7 +143,8 @@ PATH="$8"; export PATH
 # The resume looks the provider up on PATH: it must be the fake, never a real one.
 [ "$(command -v "$9")" = "$2" ] || { printf '97\n' > "$3"; exit 97; }
 /bin/stty -echo || exit
-"$1" run --save Worker "$2"
+# The launcher is typed as a bare word; the preset must record that word.
+"$1" run --save Worker "$9"
 printf '%s\n' "$?" > "$3.tmp" && /bin/mv "$3.tmp" "$3"
 until [ -e "$4" ]; do /bin/sleep 0.02; done
 [ "${10}" = 1 ] && { TMT_GO_CODEX_EXIT_ON_RESUME=1; export TMT_GO_CODEX_EXIT_ON_RESUME; }
@@ -212,14 +231,22 @@ IFS= read -r keep
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
+	presets := launchPresetRows(t, ctx, root)
 	prepareSavedResumeChannel(t, ctx, root, env, executable)
+	if exitAtResume == "forget" {
+		cmd := exec.CommandContext(ctx, executable, "resume", "--forget-launch", "Worker")
+		cmd.Env = clitest.RequireEnvironment(t, env)
+		if out, err := clitest.Output(cmd); err != nil {
+			t.Fatalf("forget the launch preset: %v %s", err, out)
+		}
+	}
 	if err := os.Remove(filepath.Join(fixture, ready)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(gate, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if flags != "" && exitAtResume == "" {
+	if flags != "" && exitAtResume != "1" {
 		// The plain resumed provider starts; once its foreground is admitted
 		// (where an explicit choice is recorded), end it like the first run.
 		wait(filepath.Join(fixture, ready))
@@ -246,7 +273,45 @@ IFS= read -r keep
 		}
 	}
 	text := strings.ReplaceAll(strings.Join(lines, ""), filepath.Base(executable)+" ", "<tmt> ")
-	return "status=" + status + " " + strings.TrimSpace(text) + " channel=" + savedPiChannel(t, ctx, root)
+	return "status=" + status + " " + strings.TrimSpace(text) + " channel=" + savedPiChannel(t, ctx, root) + " presets=" + presets
+}
+
+// launchPresetRows waits for the first run's launch preset to be associated
+// with its learned session (native associates right after the starting
+// commit) and returns the resume.* metadata rows with the launch's binding
+// and owner elided.
+func launchPresetRows(t *testing.T, ctx context.Context, root home.Root) string {
+	t.Helper()
+	ids := regexp.MustCompile(`"binding":"[0-9a-f-]{36}","owner_pid":[0-9]+,"owner_start":"[^"]*"`)
+	for {
+		db, err := sql.Open("sqlite", piSnapshotDSN(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := db.QueryContext(ctx, "SELECT key, value FROM identity_metadata WHERE key GLOB 'resume.*' ORDER BY key")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []string
+		for rows.Next() {
+			var key, value string
+			if err := rows.Scan(&key, &value); err != nil {
+				t.Fatal(err)
+			}
+			found = append(found, key+"="+ids.ReplaceAllString(value, `"binding":"<binding>","owner_pid":<pid>,"owner_start":"<start>"`))
+		}
+		_ = rows.Close()
+		_ = db.Close()
+		text := strings.Join(found, ";")
+		if strings.Contains(text, `"harness":"`) {
+			return text
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("launch preset never associated: %q", text)
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 }
 
 // prepareSavedResumeChannel remembers a channel for the preferred driver and

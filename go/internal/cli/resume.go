@@ -129,7 +129,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if app.launch == nil {
 		return fail(bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the foreground launch. No agent was launched.", 1))
 	}
-	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected)
+	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected, stderr)
 	if failure != nil {
 		return fail(failure)
 	}
@@ -553,7 +553,7 @@ func resumeSessionPresenceFailure(ctx context.Context, snapshot *core.ResumeSnap
 	return failure
 }
 
-func prepareExactResume(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan) (runPlan, *output.Failure) {
+func prepareExactResume(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan, stderr io.Writer) (runPlan, *output.Failure) {
 	session := snapshot.Selected
 	if session == nil {
 		return runPlan{}, resumeConflict()
@@ -576,7 +576,7 @@ func prepareExactResume(ctx context.Context, root home.Root, inv invocation, sna
 		}
 	}
 	if session.Driver == "pi" {
-		return preparePiResume(ctx, root, inv, snapshot, selected, executable, dir)
+		return preparePiResume(ctx, root, inv, snapshot, selected, executable, dir, stderr)
 	}
 	var driver ports.Driver
 	switch session.Driver {
@@ -599,6 +599,7 @@ func prepareExactResume(ctx context.Context, root home.Root, inv invocation, sna
 			Fence: snapshot.Fence, ResumePlan: selected,
 		},
 	}
+	warnUnassociatedResume(stderr, snapshot)
 	required := selected.Channel != nil && *selected.Channel
 	plan.channelChoice = resumeChannelChoice(inv, required)
 	if required {
@@ -633,6 +634,15 @@ func prepareExactResume(ctx context.Context, root home.Root, inv invocation, sna
 		plan.command, plan.channelNote, plan.claudeChannel = command, note, true
 	}
 	return plan, nil
+}
+
+// warnUnassociatedResume is native run.rs:312-319: a resumed session with no
+// replay preset launches the registered driver command, after its resume
+// settings and before the channel preflight.
+func warnUnassociatedResume(stderr io.Writer, snapshot *core.ResumeSnapshot) {
+	if snapshot.ReplayPreset == nil {
+		_ = warn(stderr, flavor.Binary+": no launch preset is associated with this session; using its registered driver command.")
+	}
 }
 
 func inheritedResumeChannelFailure(name core.Name, failure *output.Failure) *output.Failure {

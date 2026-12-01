@@ -9,7 +9,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
-	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -74,7 +73,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 	}
 	// run.rs:454: a same-pane switch found the old agent ended (OldEnded).
 	effect = effectOldEnded
-	return app.launchSwitch(ctx, root, store, bindings, claim, choice, driver, plan, closeStore, fail, wrap, &effect, stdout, stderr)
+	return app.launchSwitch(ctx, root, store, bindings, claim, choice, driver, request, plan, closeStore, fail, wrap, &effect, stdout, stderr)
 }
 
 // prepareRecordedSwitch is select_command on D's remembered record
@@ -96,14 +95,10 @@ func (app application) prepareRecordedSwitch(ctx context.Context, root home.Root
 	if failure != nil {
 		return runPlan{}, failure
 	}
-	if choice.ReplayPreset == nil {
-		// run.rs:318, before the channel and the move.
-		_ = warn(stderr, flavor.Binary+": no launch preset is associated with this session; using its registered driver command.")
-	}
 	// run.rs:400-413: the channel preflight runs before the move; its failure
 	// keeps resumeChannelFailure's remedy, and only a channel that would be
 	// used is refused, since a handoff cannot travel through it.
-	plan, failure := prepareExactResume(ctx, root, inv, choice, selected)
+	plan, failure := prepareExactResume(ctx, root, inv, choice, selected, stderr)
 	if failure != nil {
 		return runPlan{}, failure
 	}
@@ -164,7 +159,7 @@ func switchLaunchUnavailable() *output.Failure {
 // ended: the handoff context as D's initial message, the bind, then
 // switch_driver::activate before the launch.
 func (app application) launchSwitch(ctx context.Context, root home.Root, store ports.Store, bindings bindingCLI,
-	claim callerClaim, choice *core.ResumeSnapshot, driver core.DriverName, plan runPlan, closeStore func() error,
+	claim callerClaim, choice *core.ResumeSnapshot, driver core.DriverName, request switchRequest, plan runPlan, closeStore func() error,
 	fail func(*output.Failure) int, wrap func(*output.Failure, launchEffect) *output.Failure, effect *launchEffect,
 	stdout, stderr io.Writer,
 ) int {
@@ -185,6 +180,21 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 	}
 	plan.command.Args = args
 	plan.closeStore = closeStore
+	// run.rs:473-484: the old session's preset stays under its driver's key.
+	if err := store.Write(ctx, func(tx ports.StoreTx) error {
+		return tx.Bindings().RetainLaunchPreset(choice.Identity.ID)
+	}); err != nil {
+		return fail(resumeOutputFailure(err))
+	}
+	if choice.Selected != nil {
+		replay, sessionModel := choice.ReplayPreset, choice.ResumeModel
+		plan.rebound = func(binding core.BindingID, owner core.ProcessIncarnation) *ports.LaunchPresetCapture {
+			if replay == nil {
+				return nil
+			}
+			return reboundPreset(*replay, binding, owner, sessionModel, request.model, request.effort, app.caller.lookup)
+		}
+	}
 	// The selection is a projection until activation, so the bind carries the
 	// identity alone and activation proves the binding and record unchanged.
 	unresumed := plan.binding
