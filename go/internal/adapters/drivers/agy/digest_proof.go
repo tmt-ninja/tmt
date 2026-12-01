@@ -1,0 +1,65 @@
+//go:build darwin || linux
+
+package agy
+
+import (
+	"context"
+	"math"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+)
+
+type digestProcessObserver interface {
+	MainInPane(context.Context, int, int, string) (runtime.Incarnation, error)
+	Observe(context.Context, int) (runtime.Observation, error)
+}
+
+// ProveDigestStop verifies an independent Antigravity caller in the exact
+// admitted pane using its actual callback PID. Native Agy host evidence has
+// no provider PID override. Remembered-session selection belongs to the caller.
+func ProveDigestStop(ctx context.Context, observer digestProcessObserver, callerPID int, identity core.Identity,
+	binding core.Binding, probe core.EndpointProbe, sessionID string, owner core.ProcessIncarnation,
+) (core.ProcessIncarnation, error) {
+	if err := ctx.Err(); err != nil {
+		return core.ProcessIncarnation{}, err
+	}
+	session := binding.Session
+	if observer == nil || callerPID <= 0 || callerPID > math.MaxInt32 || sessionID == "" ||
+		binding.ID == "" || binding.PaneID == "" || binding.PanePID == 0 || binding.PanePID > math.MaxInt32 ||
+		identity.ID == "" || binding.IdentityID != identity.ID || binding.Server.ID == "" ||
+		binding.Server.PID == 0 || binding.Server.StartTime == "" || binding.Server.Host == "" || binding.Server.Socket == "" ||
+		session.RuntimeState != "running" || session.PlainProgram != nil || session.ProviderSessionID == nil ||
+		*session.ProviderSessionID != sessionID || session.Runtime == nil || session.LaunchOwner == nil || *session.LaunchOwner != owner {
+		return core.ProcessIncarnation{}, nil
+	}
+	expected := digestIncarnation(*session.Runtime)
+	originalOwner := digestIncarnation(owner)
+	if !expected.Valid() || !originalOwner.Valid() {
+		return core.ProcessIncarnation{}, nil
+	}
+	state, pane := core.EvaluateBinding(identity, &binding, probe)
+	if state != core.BindingActive || pane == nil || pane.Incarnation == nil || binding.PaneIncarnation == nil ||
+		*pane.Incarnation == "" || *pane.Incarnation != *binding.PaneIncarnation {
+		return core.ProcessIncarnation{}, nil
+	}
+	main, err := observer.MainInPane(ctx, callerPID, int(binding.PanePID), "agy")
+	if err != nil || main != expected {
+		return core.ProcessIncarnation{}, err
+	}
+	liveOwner, err := observer.Observe(ctx, originalOwner.PID)
+	if err != nil || liveOwner.Match(originalOwner) != runtime.Alive {
+		return core.ProcessIncarnation{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return core.ProcessIncarnation{}, err
+	}
+	return *session.Runtime, nil
+}
+
+func digestIncarnation(process core.ProcessIncarnation) runtime.Incarnation {
+	if process.PID == 0 || process.PID > math.MaxInt32 {
+		return runtime.Incarnation{}
+	}
+	return runtime.Incarnation{PID: int(process.PID), Start: process.StartIdentity}
+}

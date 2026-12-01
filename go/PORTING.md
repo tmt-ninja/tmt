@@ -2420,8 +2420,10 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   pins `{}` on the provider stream, no private worker output and no root
   provisioning on either binary. The pure Agy codec recognizes native's
   bounded eligible main Stop and produces the exact continue payload.
-  Port activity and capture proof through the approved provider owner
-  before enabling delivery or notices.
+  The read-only adapter proof checks the exact endpoint, main-in-pane
+  ancestry, admitted runtime and live original owner without a PID
+  environment override. Remembered-session selection, capture, claim,
+  delivery and notices still require admission review.
 - [x] `CLI-49b`. Decode private Digest worker reports. Native
   `digest_hook_command.rs::empty_report` and `worker_refusal` map to one
   typed supervisor result. Only the 44 exact native failed-worker tokens
