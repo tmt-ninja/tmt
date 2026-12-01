@@ -363,6 +363,8 @@ export async function mount(
     ticketReferences?: 'owner' | 'reader';
     /** A long structured page with headings for the outline. */
     structuredOutline?: boolean;
+    /** Enable the owner’s keyboard block selection without allowing a fixture write. */
+    selectOutlineBlocks?: boolean;
     /** The page's sections: fewer than three, or more than the window holds after the first three. */
     outlineSections?: number;
     /** The same sections' blocks without their headings: a page with no outline (#6951). */
@@ -1164,6 +1166,11 @@ export async function mount(
       })
     : undefined;
   const binding: PageBinding = {
+    ...(options.selectOutlineBlocks && {
+      async blocks() {
+        throw new Error('Unexpected block write in the outline selection fixture');
+      },
+    }),
     get ask() {
       return presentationClient;
     },
