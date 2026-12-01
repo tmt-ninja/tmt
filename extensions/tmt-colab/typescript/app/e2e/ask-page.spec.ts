@@ -1979,6 +1979,122 @@ test('HTML outline uses the strip beside a column page and takes no width from a
   expect((await main.boundingBox())!.width).toBe(2200 - 56);
 });
 
+test('HTML compact outline sits at the right edge below the bar and never covers the pill or crumb (#7023)', async ({
+  page,
+}) => {
+  const intersects = (
+    a: { x: number; y: number; width: number; height: number },
+    b: { x: number; y: number; width: number; height: number },
+  ) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+  const assertBelowBarAndClear = async (
+    control: ReturnType<typeof page.locator>,
+    frame: ReturnType<typeof page.locator>,
+  ) => {
+    await expect(control).toBeVisible();
+    const controlBox = (await control.boundingBox())!;
+    const barBox = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
+    const frameBox = (await frame.boundingBox())!;
+    expect(controlBox.y).toBeGreaterThanOrEqual(barBox.y + barBox.height - 0.5);
+    expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
+    const pill = page.locator('.tmt-ui-shell-open:visible');
+    if ((await pill.count()) > 0) {
+      const pillBox = (await pill.first().boundingBox())!;
+      expect(intersects(controlBox, pillBox)).toBe(false);
+    }
+    const title = page.locator('.tmt-ui-topbar-title:visible');
+    if ((await title.count()) > 0) {
+      const titleBox = (await title.first().boundingBox())!;
+      expect(intersects(controlBox, titleBox)).toBe(false);
+    }
+    return { controlBox, frameBox };
+  };
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.mouse.move(720, 450);
+  await run(page, 'mount');
+  await run(page, 'setLayout', { layout: 'column' });
+  await run(
+    page,
+    'authored',
+    '<h2>Overview</h2><p style="min-height:240px">Review the release checklist.</p><h2>Decisions</h2><p style="min-height:240px">Pick the launch layout.</p><h2>Next steps</h2><p style="min-height:240px">Publish the release notes.</p>',
+  );
+  const frame = page.locator('#ask-page-fixture iframe');
+  const outline = page.getByRole('navigation', { name: 'Page outline' });
+  const toggle = outline.locator('.page-outline-toggle');
+  const list = outline.locator('.page-outline-list');
+
+  // 1440px with side panel (Chat) open: compact trigger sits at the right edge below the bar.
+  await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
+  await expect(page.locator('.tmt-side-panel:not([hidden])')).toBeVisible();
+  await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
+  const panelAt1440 = await assertBelowBarAndClear(toggle, frame);
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1440-panel-light.png`,
+    });
+  }
+  await toggle.click();
+  await expect(list).toBeVisible();
+  const list1440 = (await list.boundingBox())!;
+  expect(list1440.y).toBeGreaterThanOrEqual(
+    panelAt1440.controlBox.y + panelAt1440.controlBox.height,
+  );
+  expect(list1440.x).toBeGreaterThanOrEqual(0);
+  expect(list1440.x + list1440.width).toBeLessThanOrEqual(
+    panelAt1440.frameBox.x + panelAt1440.frameBox.width + 1,
+  );
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1440-panel-open-light.png`,
+    });
+  }
+  await toggle.click();
+  await expect(list).toBeHidden();
+
+  // 1440px with the left shell rail expanded and the side panel open: still below the bar and clear.
+  const pill = page.locator('.tmt-ui-shell-open').first();
+  await pill.click();
+  await expect(page.locator('.tmt-ui-rail')).toBeVisible();
+  await assertBelowBarAndClear(toggle, frame);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.tmt-ui-rail')).toBeHidden();
+
+  // Close side panel and shrink to 1024px with rail collapsed: compact trigger stays below the bar.
+  if ((await page.locator('.tmt-side-panel:not([hidden])').count()) > 0) {
+    await page.locator('.tmt-side-rail').getByRole('button', { name: /^Chat/ }).click();
+  }
+  await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect(page.locator('.html-outline[data-compact]')).toBeVisible();
+  const at1024 = await assertBelowBarAndClear(toggle, frame);
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1024-collapsed-light.png`,
+    });
+  }
+  await toggle.click();
+  await expect(list).toBeVisible();
+  const list1024 = (await list.boundingBox())!;
+  expect(list1024.y).toBeGreaterThanOrEqual(at1024.controlBox.y + at1024.controlBox.height);
+  expect(list1024.x).toBeGreaterThanOrEqual(0);
+  expect(list1024.x + list1024.width).toBeLessThanOrEqual(
+    at1024.frameBox.x + at1024.frameBox.width + 1,
+  );
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1024-collapsed-open-light.png`,
+    });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.screenshot({
+      path: `${process.env.COLAB_CAPTURE_DIR}/7023-1024-collapsed-open-dark.png`,
+    });
+    await page.emulateMedia({ colorScheme: 'light' });
+  }
+  await toggle.click();
+  await expect(list).toBeHidden();
+});
+
 test('a structured block opens the normal annotation and sends its quoted comment', async ({
   page,
 }) => {
