@@ -619,10 +619,17 @@ for (const width of [1440, 390])
       await expect(picker.getByRole('button', { name: 'Clear search' })).toBeVisible();
       await capture('search');
       await picker.getByRole('button', { name: 'Flags', exact: true }).click();
-      await expect(picker.getByRole('button', { name: 'Flags', exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
+      const flags = picker.getByRole('button', { name: 'Flags', exact: true });
+      await expect(flags).toHaveAttribute('aria-pressed', 'true');
+      const ink = await flags.evaluate((button) => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--tmt-ui-color-text)';
+        button.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      });
+      await expect(flags).toHaveCSS('background-color', ink);
       await expect(
         picker
           .getByRole('region', { name: 'Flags', exact: true })

@@ -34,9 +34,11 @@ button {
 /* The shell's rail and module menu, and list-row titles, keep the design system's neutral hover. */
 button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(.tmt-ui-tab):not(
     .question-line
-  ):not(.needs-filter-button):not(.work-row-button):not(.tmt-ui-rail *, .tmt-ui-shell-open):not(
-    :disabled
-  ):hover,
+  ):not(.needs-filter-button):not(.work-row-button):not(
+    .tmt-ui-rail *,
+    .tmt-ui-shell-open,
+    .tmt-emoji-picker *
+  ):not(:disabled):hover,
 a:not(
     .tmt-ui-action,
     .tmt-ui-rail *,
@@ -46,11 +48,14 @@ a:not(
   ):hover {
   color: var(--c-accent);
 }
-/* DS block parts draw their own pressed state (the mockup toolbar's segments), as Work home's
-   filters and parts do (#6474). */
+/* The mockup toolbar, emoji categories and Work Home controls draw their own pressed state. */
 button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
     .needs-filter-button
-  ):not(.tmt-block-segments > button):not(.work-home *)[aria-pressed='true'] {
+  ):not(
+    .tmt-block-segments > button,
+    .work-home *,
+    .tmt-emoji-picker-categories > button
+  )[aria-pressed='true'] {
   border-color: var(--tmt-ui-color-accent);
   background: var(--tmt-ui-surface-selection);
 }
