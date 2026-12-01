@@ -108,8 +108,7 @@ func reportDigestWorkerFailure(stderr io.Writer, err error) int {
 }
 
 func digestWorkerStageFailure(stage string, err error) hookDigestRefusal {
-	var busy *storage.BusyError
-	if errors.As(err, &busy) {
+	if storage.IsBusy(err) {
 		return hookDigestRefusal("worker:" + stage + ":busy")
 	}
 	return hookDigestRefusal("worker:" + stage + ":error")
@@ -120,7 +119,7 @@ type digestEmptyReport struct {
 }
 
 func claimDigestWorkerChecklist(ctx context.Context, out *os.File, store ports.DigestStore,
-	input digest.ClaimInput,
+	closeStore func() error, input digest.ClaimInput,
 ) (*digest.ClaimedChecklist, error) {
 	claim, stage, err := digest.ClaimChecklistWithStage(ctx, store, input)
 	if err != nil {
@@ -135,7 +134,11 @@ func claimDigestWorkerChecklist(ctx context.Context, out *os.File, store ports.D
 	if claim == nil {
 		// Native digest.rs::empty_boundary uses advisory reads after the
 		// existing attempt. Failure here holds silently and spends no claim.
-		if empty := digestWorkerEmptyBoundary(ctx, store, input.IdentityID, stage); empty != "" {
+		empty := digestWorkerEmptyBoundary(ctx, store, input.IdentityID, stage)
+		if err := closeStore(); err != nil {
+			return nil, digestWorkerStageFailure("close", err)
+		}
+		if empty != "" {
 			data, err := json.Marshal(digestEmptyReport{Empty: empty})
 			if err == nil {
 				_, _ = process.WriteHandoff(ctx, out, data)

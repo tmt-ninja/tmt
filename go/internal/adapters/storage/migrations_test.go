@@ -20,6 +20,8 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func testRoot(t testing.TB) home.Root {
@@ -163,6 +165,61 @@ func TestConcurrentFreshOpen(t *testing.T) {
 	var count int
 	if err := store.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM _migrations").Scan(&count); err != nil || count != SchemaVersion {
 		t.Fatalf("migration count = %d, %v", count, err)
+	}
+}
+
+// Native storage/errors.rs maps both SQLite BUSY and LOCKED to Busy.
+func TestIsBusyRecognizesRawSQLiteAndWrappedErrors(t *testing.T) {
+	ctx := t.Context()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "contention.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, "CREATE TABLE sample(n); INSERT INTO sample VALUES (1), (2)"); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	if _, err := holder.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer holder.ExecContext(ctx, "ROLLBACK")
+	_, busy := db.ExecContext(ctx, "INSERT INTO sample VALUES (3)")
+	rows, err := holder.QueryContext(ctx, "SELECT n FROM sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatalf("active SQLite statement has no row: %v", rows.Err())
+	}
+	_, locked := holder.ExecContext(ctx, "DROP TABLE sample")
+	_, unrelated := holder.ExecContext(ctx, "SELECT * FROM missing_table")
+
+	for _, tc := range []struct {
+		err  error
+		code int
+		want bool
+	}{
+		{err: busy, code: sqlite3.SQLITE_BUSY, want: true},
+		{err: locked, code: sqlite3.SQLITE_LOCKED, want: true},
+		{err: unrelated, code: sqlite3.SQLITE_ERROR},
+	} {
+		var raw *sqlite.Error
+		if !errors.As(tc.err, &raw) || raw.Code()&0xff != tc.code {
+			t.Fatalf("raw SQLite result = %v, want code %d", tc.err, tc.code)
+		}
+		if got := IsBusy(tc.err); got != tc.want {
+			t.Errorf("IsBusy(SQLite code %d) = %t, want %t", tc.code, got, tc.want)
+		}
+	}
+	if !IsBusy(fmt.Errorf("open: %w", &BusyError{cause: context.DeadlineExceeded})) ||
+		IsBusy(context.DeadlineExceeded) || IsBusy(errors.New("database is locked")) || IsBusy(nil) {
+		t.Fatal("IsBusy did not distinguish a wrapped BusyError from unrelated errors")
 	}
 }
 

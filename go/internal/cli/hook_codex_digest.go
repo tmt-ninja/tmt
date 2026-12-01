@@ -108,7 +108,7 @@ func (app application) prepareCodexDigestHandoff(ctx context.Context, root home.
 			if err := app.drainHookCapturesForDigest(ctx, root, store, launch.IdentityID); err != nil {
 				return digestWorkerStageFailure("ingest", err)
 			}
-			claim, err := claimDigestWorkerChecklist(ctx, out, store, digest.ClaimInput{
+			claim, err := claimDigestWorkerChecklist(ctx, out, store, closeStore, digest.ClaimInput{
 				IdentityID: launch.IdentityID, Opportunity: core.DigestOpportunityTurnBoundary,
 				Launch: &core.DigestLaunchFence{
 					Expected: evidence.expected, ProviderSession: event.Session, Driver: core.DriverCodex,

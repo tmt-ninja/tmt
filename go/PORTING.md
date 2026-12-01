@@ -2439,9 +2439,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   capture, open, ingest, fitting, claim, render and handoff failures, and
   native `digest.rs::empty_boundary` evidence after the existing claim path.
   `TestDigestWorkerReportsProvedEmptyBoundary` pins exact stdout and claim
-  counts. Next recover typed launch and SQLite contention evidence at
-  their source, cover native's close refusal, and port
-  `digest_hook_command.rs::record_outcome` for verified launch coordinates.
+  counts, and suppresses stdout when close fails, as in
+  `digest_hook_command.rs`. `TestIsBusyRecognizesRawSQLiteAndWrappedErrors`
+  pins native BUSY and LOCKED classification. Next recover typed launch
+  refusals and port `digest_hook_command.rs::record_outcome` for verified
+  launch coordinates.
 - [ ] `CLI-49e`. Legacy `__focus-hook` restart notice. Preserve the original
   alias through dispatch and claim native's one bounded notice for the
   proved session, including optional merge with a successful Digest.

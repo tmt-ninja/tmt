@@ -168,6 +168,12 @@ func setBusyTimeout(ctx context.Context, conn *sql.Conn, wait time.Duration) err
 	return nil
 }
 
+// IsBusy reports SQLite contention, including a bounded wait wrapped in BusyError.
+func IsBusy(err error) bool {
+	var busy *BusyError
+	return errors.As(err, &busy) || isBusy(err)
+}
+
 func isBusy(err error) bool {
 	var failure *sqlite.Error
 	if !errors.As(err, &failure) {

@@ -23,16 +23,18 @@ type hookDigestStore interface {
 	ports.CaptureStore
 }
 
-func (app application) openDigestStore(ctx context.Context, root home.Root) (hookDigestStore, func(), error) {
+func (app application) openDigestStore(ctx context.Context, root home.Root) (hookDigestStore, func() error, error) {
 	if app.store != nil {
 		store, _ := app.store.(hookDigestStore)
-		return store, func() {}, nil
+		return store, func() error { return nil }, nil
 	}
 	store, err := openExistingHookStore(ctx, root)
 	if err != nil || store == nil {
 		return nil, nil, err
 	}
-	return store, func() { _ = store.Close() }, nil
+	// Storage.Close is idempotent. Workers can close before an empty report
+	// while still deferring cleanup for all other paths.
+	return store, store.Close, nil
 }
 
 // runDigestHook is the hidden provider callback. Only a supervised worker
@@ -155,7 +157,7 @@ func (app application) prepareClaudeDigestHandoff(ctx context.Context, root home
 	if err := app.drainHookCapturesForDigest(ctx, root, store, capture.Identity.ID); err != nil {
 		return digestWorkerStageFailure("ingest", err)
 	}
-	claim, err := claimDigestWorkerChecklist(ctx, out, store, digest.ClaimInput{
+	claim, err := claimDigestWorkerChecklist(ctx, out, store, closeStore, digest.ClaimInput{
 		IdentityID: capture.Identity.ID, Opportunity: core.DigestOpportunityTurnBoundary,
 		Launch:          &core.DigestLaunchFence{Expected: capture.Binding, ProviderSession: stop.Session, Driver: core.DriverClaude},
 		RequireFirstFit: true, NowMs: hookNowMs(),

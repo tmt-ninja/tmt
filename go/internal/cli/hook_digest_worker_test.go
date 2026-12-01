@@ -169,11 +169,15 @@ func TestDigestWorkerReportsProvedEmptyBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		name                      string
 		fitted, held, active, due bool
-		statsErr                  error
+		statsErr, closeErr        error
+		wantRefusal               hookDigestRefusal
 		empty                     hookDigestEmpty
 		wantReads                 int
 	}{
 		{name: "nothing held"},
+		{name: "close fails with nothing held", closeErr: errors.New("private close detail"), wantRefusal: "worker:close:error"},
+		{name: "busy close suppresses active claim report", held: true, active: true, closeErr: &storage.BusyError{}, wantRefusal: "worker:close:busy"},
+		{name: "close fails after fitted claim", fitted: true, held: true, due: true, closeErr: errors.New("private close detail"), wantRefusal: "worker:close:error", wantReads: 1},
 		{name: "not due", held: true, wantReads: 1},
 		{name: "active before due", held: true, active: true, empty: digestActiveClaim},
 		{name: "unfitted due", held: true, due: true, empty: digestDueUnclaimable, wantReads: 1},
@@ -209,9 +213,26 @@ func TestDigestWorkerReportsProvedEmptyBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer out.Close()
-			claim, err := claimDigestWorkerChecklist(ctx, out, store, digest.ClaimInput{IdentityID: id, RequireFirstFit: true})
-			if err != nil || claim != nil || store.claims != wantClaims || store.statsReads != tc.wantReads {
-				t.Fatalf("claim = %v, error = %v, claims = %d, stats reads = %d", claim, err, store.claims, store.statsReads)
+			closes := 0
+			closeStore := func() error {
+				closes++
+				info, err := out.Stat()
+				if err != nil || info.Size() != 0 || store.statsReads != tc.wantReads {
+					t.Fatalf("empty worker must finish diagnostic reads and close storage before writing stdout")
+				}
+				return tc.closeErr
+			}
+			claim, err := claimDigestWorkerChecklist(ctx, out, store, closeStore, digest.ClaimInput{IdentityID: id, RequireFirstFit: true})
+			if claim != nil || store.claims != wantClaims || closes != 1 {
+				t.Fatalf("claim = %v, error = %v, claims = %d, closes = %d", claim, err, store.claims, closes)
+			}
+			if tc.wantRefusal != "" {
+				var stderr bytes.Buffer
+				if status := reportDigestWorkerFailure(&stderr, err); status != 1 || stderr.String() != string(tc.wantRefusal) {
+					t.Fatalf("close failure = %v, status = %d, stderr = %q", err, status, stderr.String())
+				}
+			} else if err != nil {
+				t.Fatal(err)
 			}
 			got, err := os.ReadFile(path)
 			want := ""
@@ -231,7 +252,10 @@ func TestDigestWorkerDoesNotNameAmbiguousClaimRefusal(t *testing.T) {
 		items:      []core.DigestItem{{DigestItemEvidence: core.DigestItemEvidence{Sequence: 7}}},
 		claimError: failure,
 	}
-	claim, err := claimDigestWorkerChecklist(t.Context(), nil, store, digest.ClaimInput{RequireFirstFit: true})
+	claim, err := claimDigestWorkerChecklist(t.Context(), nil, store, func() error {
+		t.Fatal("claim refusal reached the empty boundary close")
+		return nil
+	}, digest.ClaimInput{RequireFirstFit: true})
 	var stderr bytes.Buffer
 	if claim != nil || err != failure || reportDigestWorkerFailure(&stderr, err) != 1 ||
 		stderr.Len() != 0 || store.claims != 1 || store.statsReads != 0 {
