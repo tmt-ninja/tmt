@@ -139,6 +139,7 @@ export function ColabHeader({
   onTitleIcon,
   titleAway = false,
   structuredPage = false,
+  scrolled = false,
   pillSummary,
 }: {
   title: string;
@@ -182,6 +183,7 @@ export function ColabHeader({
   titleAway?: boolean;
   /** Mounted block pages let content scroll beneath their transparent shared bar. */
   structuredPage?: boolean;
+  scrolled?: boolean;
   pillSummary?: ShellPillSummary;
 }) {
   const remoteAvailable = useRemoteHeaderAvailable();
@@ -276,7 +278,7 @@ export function ColabHeader({
     // Routes with a content heading use a short bar label; other routes keep their heading here.
     return (
       <BrowserTopBar
-        surface={structuredPage ? 'flat' : undefined}
+        surface={structuredPage ? (scrolled ? 'flat-backed' : 'flat') : undefined}
         pillTitle={
           structuredPage && !titleAway
             ? { title, icon: titleIcon, ticket: workNumber, summary: pillSummary }

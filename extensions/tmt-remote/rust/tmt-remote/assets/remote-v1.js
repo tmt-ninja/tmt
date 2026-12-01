@@ -3947,7 +3947,9 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 				status: statusSlot,
 				setPillTitle,
 				setSurface(surface) {
-					if (header.parentNode === bar) bar.toggleAttribute("data-flat-topbar", surface === "flat");
+					if (header.parentNode !== bar) return;
+					if (surface === "flat" || surface === "flat-backed") bar.setAttribute("data-flat-topbar", surface);
+					else bar.removeAttribute("data-flat-topbar");
 				}
 			},
 			dispose() {
@@ -6999,7 +7001,7 @@ function startShellHost(root, routes, options = {}) {
 			area,
 			focus,
 			nodes: areas().map((place) => [place, [...place.childNodes].filter((node) => !node.matches?.(".tmt-ui-topbar"))]),
-			topBar: bar.querySelector(":scope > .tmt-ui-topbar") ? bar.hasAttribute("data-flat-topbar") ? "flat" : "standard" : void 0,
+			topBar: bar.querySelector(":scope > .tmt-ui-topbar") ? bar.getAttribute("data-flat-topbar") ?? "standard" : void 0,
 			menu,
 			select,
 			title: document.title,

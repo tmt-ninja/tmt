@@ -879,10 +879,13 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   background: var(--tmt-ui-color-secondary);
 }
 /* BEGIN app shell */
-/* The page surface shows through a flat route bar. */
-.tmt-ui-shell-bar[data-flat-topbar],
-.tmt-ui-shell-bar[data-flat-topbar] > .tmt-ui-topbar {
+/* At rest the flat bar shares the page canvas; when backed it covers scrolling content. */
+.tmt-ui-shell-bar[data-flat-topbar='flat'],
+.tmt-ui-shell-bar[data-flat-topbar='flat'] > .tmt-ui-topbar {
   background: transparent;
+}
+.tmt-ui-shell-bar[data-flat-topbar='flat-backed'] > .tmt-ui-topbar {
+  background: var(--tmt-ui-surface-paper);
 }
 .tmt-ui-shell-bar[data-flat-topbar]::after {
   content: none;
@@ -974,10 +977,9 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
     display: none;
   }
 }
-/* Below a phone’s usual width, the mark and chevron already name the menu.
-   Its module word yields before the route identity or task count. */
+/* At the narrowest widths, give the title room alongside the task count. */
 @media (max-width: 360px) {
-  .tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open-module {
+  .tmt-ui-topbar[data-pill-title] :is(.tmt-ui-shell-open-module, .tmt-ui-shell-pill-ticket) {
     display: none;
   }
 }

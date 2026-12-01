@@ -235,6 +235,7 @@ for (const width of [390, 320])
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const joined = bar.locator('.tmt-ui-shell-pill-title');
     await expect(joined).toBeVisible();
+    expect((await joined.boundingBox())!.width).toBeGreaterThanOrEqual(16);
     expect(await joined.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
     await expect(joined).toHaveCSS('text-overflow', 'ellipsis');
     const capsule = bar.locator('.tmt-ui-shell-open');
@@ -579,17 +580,69 @@ for (const width of [1440, 390])
       await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await frame('top');
 
+      const shell = page.locator('.tmt-ui-shell').filter({ has: bar });
+      const shellBar = shell.locator('.tmt-ui-shell-bar').filter({ has: bar });
+      const phoneRow = shell.locator('.structured-layout > .page-outline');
+      const paper = await shell.evaluate((node) => getComputedStyle(node).backgroundColor);
+      expect(paper).toMatch(/^rgb\(/u);
+      const expectBackedChrome = async () => {
+        await expect(bar).toHaveCSS('background-color', paper);
+        await expect(shellBar).toHaveCSS('background-color', paper);
+        await expect(bar).toHaveCSS('box-shadow', 'none');
+        expect(await shellBar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
+          'none',
+        );
+        if (width === 390) {
+          await expect(phoneRow).toBeVisible();
+          await expect(phoneRow).toHaveCSS('background-color', paper);
+          await expect(phoneRow).toHaveCSS('box-shadow', 'none');
+        }
+        // Text can scroll behind opaque chrome. Check whether any intersecting text is exposed.
+        const exposed = await shell.evaluate((root, mobile) => {
+          const chrome = [
+            root.querySelector('.tmt-ui-shell-bar')!,
+            ...(mobile ? [root.querySelector('.structured-layout > .page-outline')!] : []),
+          ];
+          const range = document.createRange();
+          const exposed = [];
+          for (const content of root.querySelectorAll(
+            '.page-mobile-title, .structured-page-stage',
+          )) {
+            const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+            for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+              if (!text.textContent?.trim() || !text.parentElement) continue;
+              range.selectNodeContents(text);
+              for (const line of range.getClientRects()) {
+                for (const surface of chrome) {
+                  const bounds = surface.getBoundingClientRect();
+                  const left = Math.max(0, line.left, bounds.left);
+                  const right = Math.min(innerWidth, line.right, bounds.right);
+                  const top = Math.max(0, line.top, bounds.top);
+                  const bottom = Math.min(innerHeight, line.bottom, bounds.bottom);
+                  if (left >= right || top >= bottom) continue;
+                  const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+                  if (hit && content.contains(hit)) exposed.push(text.textContent);
+                }
+              }
+            }
+          }
+          return exposed;
+        }, width === 390);
+        expect(exposed).toEqual([]);
+      };
+      await page.evaluate(() => window.scrollTo(0, 1));
+      await expectBackedChrome();
+      await expect(capsule).toHaveCount(0);
+
       const mid = await h1.evaluate((node) => {
         const bar = node.closest('.tmt-ui-shell')?.querySelector('.tmt-ui-shell-bar');
-        return Math.max(
-          1,
-          Math.floor(
-            (node.getBoundingClientRect().bottom - (bar?.getBoundingClientRect().bottom ?? 0)) / 2,
-          ),
-        );
+        const titleBottom = window.scrollY + node.getBoundingClientRect().bottom;
+        const barBottom = bar?.getBoundingClientRect().bottom ?? 0;
+        return Math.max(1, Math.floor((titleBottom - barBottom) / 2));
       });
       await page.evaluate((y) => window.scrollTo(0, y), mid);
       await expect(capsule).toHaveCount(0);
+      await expectBackedChrome();
       await frame('mid');
 
       if (width === 1440) {
@@ -631,13 +684,9 @@ for (const width of [1440, 390])
 
       await expect(path).toBeHidden();
       await expect(bar.locator('.tmt-ui-topbar-title')).toBeHidden();
-      await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expectBackedChrome();
       const fill = await pill.evaluate((node) => getComputedStyle(node).backgroundColor);
       expect(fill).not.toBe('rgba(0, 0, 0, 0)');
-      const rule = await bar.evaluate(
-        (node) => getComputedStyle(node.parentElement!, '::after').content,
-      );
-      expect(rule).toBe('none');
       const bounds = (await pill.boundingBox())!;
       const text = (await label.boundingBox())!;
       expect(text.width).toBeGreaterThan(0);
@@ -655,6 +704,7 @@ for (const width of [1440, 390])
       await page.evaluate(() => window.scrollTo(0, 0));
       await expect(capsule).toHaveCount(0);
       if (width === 1440) await expect(path).toBeVisible();
+      await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       if (width === 1440 && colorScheme === 'light') {
         await page.evaluate(async () => {
           const path = '/test/work-page-browser.tsx';

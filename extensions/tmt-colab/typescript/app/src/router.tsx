@@ -2796,6 +2796,14 @@ function OpenPage({
   );
   // The flat shell takes the block identity only after its heading has scrolled above the bar.
   const [headingInView, setHeadingInView] = useState(true);
+  const [scrolled, setScrolled] = useState(false);
+  useLayoutEffect(() => {
+    if (!mountedBlockPage) return;
+    const update = () => setScrolled(window.scrollY > 0);
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    return () => window.removeEventListener('scroll', update);
+  }, [mountedBlockPage]);
   useEffect(() => {
     const heading = workspace.current?.querySelector<HTMLElement>('.page-mobile-title h1');
     if (!heading) {
@@ -3301,6 +3309,7 @@ function OpenPage({
           barRef={toolbar}
           page
           structuredPage={mountedBlockPage}
+          scrolled={scrolled}
           pillSummary={
             barStatus ? { status: pageStatusIdentity(ownFacts), progress: pageTodos } : undefined
           }
@@ -3927,7 +3936,10 @@ function OpenPage({
           )}
           <div className="frame-host" ref={host} hidden={view.pageType === 'blocks'} />
           {view.pageType === 'blocks' && view.blocks && (
-            <div className="structured-layout">
+            <div
+              className="structured-layout"
+              data-chrome-scrolled={mountedBlockPage && scrolled ? '' : undefined}
+            >
               <Suspense fallback={null}>
                 <PageOutline
                   headings={outlineHeadings}

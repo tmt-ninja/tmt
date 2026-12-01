@@ -108,6 +108,9 @@
     border-block: 0;
     background: transparent;
   }
+  .structured-layout[data-chrome-scrolled] > .page-outline {
+    background: var(--tmt-ui-surface-paper);
+  }
   .page-outline-toggle {
     min-height: 40px;
   }

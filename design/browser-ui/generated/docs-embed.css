@@ -5371,9 +5371,12 @@ tmt-tui-frame,
 @scope (.tmt-design-docs) {
 
 
-.tmt-ui-shell-bar[data-flat-topbar],
-.tmt-ui-shell-bar[data-flat-topbar] > .tmt-ui-topbar {
+.tmt-ui-shell-bar[data-flat-topbar='flat'],
+.tmt-ui-shell-bar[data-flat-topbar='flat'] > .tmt-ui-topbar {
   background: transparent;
+}
+.tmt-ui-shell-bar[data-flat-topbar='flat-backed'] > .tmt-ui-topbar {
+  background: var(--tmt-ui-surface-paper);
 }
 .tmt-ui-shell-bar[data-flat-topbar]::after {
   content: none;
@@ -5467,7 +5470,7 @@ tmt-tui-frame,
 }
 
 @media (max-width: 360px) {
-  .tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open-module {
+  .tmt-ui-topbar[data-pill-title] :is(.tmt-ui-shell-open-module, .tmt-ui-shell-pill-ticket) {
     display: none;
   }
 }
