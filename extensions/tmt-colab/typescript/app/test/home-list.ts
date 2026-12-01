@@ -17,13 +17,12 @@ export async function showAllPages(page: Page) {
  * the pill's head (#6997). A pick, a press outside or a dialog closes it, so a case opens it again
  * before it acts on the menu once more. */
 export async function openModuleNavigation(page: Page, scope: Locator = page.locator('body')) {
-  // The bar's `tmt · <module>` pill opens the menu at every width (#7026).
-  const open = scope
-    .getByRole('button', { name: /^tmt · / })
-    .locator('visible=true')
-    .first();
+  // Both accessible names belong to the same shell menu button, including after the page joins it.
+  const open = scope.locator('button.tmt-ui-shell-open[aria-controls]:visible');
+  await expect(open).toHaveCount(1);
   await expect(open).toBeVisible();
   if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click();
+  await expect(open).toHaveAttribute('aria-expanded', 'true');
   const menu = scope.locator('.tmt-ui-rail-sub:visible');
   await expect(menu).toBeVisible();
   return menu;

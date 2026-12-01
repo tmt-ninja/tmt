@@ -14,6 +14,7 @@ import {
   type ShellView,
   type ShellCommonControls,
   type ShellTopBar,
+  type ShellPillTitle,
   type ShellTopBarSurface,
 } from './shell.js';
 import { createPortal } from 'react-dom';
@@ -41,13 +42,14 @@ const TopBar = createContext<(() => ShellTopBar) | null>(null);
 export interface BrowserTopBarProps {
   /** Flat keeps the normal bar geometry with a transparent surface and no rule. */
   surface?: ShellTopBarSurface;
+  pillTitle?: ShellPillTitle;
   title?: ReactNode;
   actions?: ReactNode;
   status?: ReactNode;
 }
 
 /** Route presentation portals into the one native shell renderer; common controls stay root-owned. */
-export function BrowserTopBar({ surface, title, actions, status }: BrowserTopBarProps) {
+export function BrowserTopBar({ surface, pillTitle, title, actions, status }: BrowserTopBarProps) {
   const adopt = useContext(TopBar);
   const [slot, setSlot] = useState<ShellTopBar | null>(null);
   useLayoutEffect(() => {
@@ -56,6 +58,25 @@ export function BrowserTopBar({ surface, title, actions, status }: BrowserTopBar
     next.setSurface?.(surface);
     setSlot(next);
   }, [adopt, surface]);
+  const { title: pillName, icon, ticket, summary } = pillTitle ?? {};
+  const { label: stateLabel, tone } = summary?.status ?? {};
+  const { done, total } = summary?.progress ?? {};
+  useLayoutEffect(() => {
+    slot?.setPillTitle?.(
+      pillName === undefined
+        ? undefined
+        : {
+            title: pillName,
+            icon,
+            ticket,
+            summary: {
+              status: stateLabel !== undefined && tone ? { label: stateLabel, tone } : undefined,
+              progress: done !== undefined && total !== undefined ? { done, total } : undefined,
+            },
+          },
+    );
+  }, [slot, pillName, icon, ticket, stateLabel, tone, done, total]);
+  useLayoutEffect(() => () => slot?.setPillTitle?.(), [slot]);
   return slot ? (
     <>
       {createPortal(title, slot.title)}

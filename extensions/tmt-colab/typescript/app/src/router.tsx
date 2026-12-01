@@ -10,7 +10,7 @@ import { MobileWorkTitle, renameOnOpen } from './work-band.js';
 import { useMedia } from './use-media.js';
 import { Sheet, SheetContent, SheetTitle, UiTheme } from '@tmt/browser-ui/ui';
 import { PageStatusDetails } from './page-status-details.js';
-import { PageBarSummary } from './page-bar-summary.js';
+import { PageBarSummary, pageStatusIdentity } from './page-bar-summary.js';
 import { PageOutline } from './page-outline.js';
 import { AskTodoContext, askTodoProgress } from './ask-todo-line.js';
 import { usePageWorkflow } from './use-page-workflow.js';
@@ -2794,8 +2794,16 @@ function OpenPage({
     () => new Set(waitingKey ? waitingKey.split('\n') : []),
     [waitingKey],
   );
-  // Ben's D3 (#6997): while the page's own heading is in view, a wide bar leaves the title to it.
+  // The flat shell takes the block identity only after its heading has scrolled above the bar.
   const [headingInView, setHeadingInView] = useState(true);
+  const [scrolled, setScrolled] = useState(false);
+  useLayoutEffect(() => {
+    if (!mountedBlockPage) return;
+    const update = () => setScrolled(window.scrollY > 0);
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    return () => window.removeEventListener('scroll', update);
+  }, [mountedBlockPage]);
   useEffect(() => {
     const heading = workspace.current?.querySelector<HTMLElement>('.page-mobile-title h1');
     if (!heading) {
@@ -2804,12 +2812,15 @@ function OpenPage({
     }
     const top = Math.round(toolbar.current?.getBoundingClientRect().bottom ?? 0);
     const observer = new IntersectionObserver(
-      ([entry]) => setHeadingInView(entry!.isIntersecting),
+      ([entry]) =>
+        setHeadingInView(
+          mountedBlockPage ? entry!.boundingClientRect.bottom > top : entry!.isIntersecting,
+        ),
       { rootMargin: `-${top}px 0px 0px 0px` },
     );
     observer.observe(heading);
     return () => observer.disconnect();
-  }, [snapshot.id, view.title, renaming]);
+  }, [snapshot.id, view.title, renaming, mountedBlockPage]);
   // The page summary counts its to-dos from the visible block projection.
   const pageTodos = useMemo(
     () => (view.pageType === 'blocks' ? pageTodoCount(drawnBlocks ?? structuredBlocks) : undefined),
@@ -3298,6 +3309,10 @@ function OpenPage({
           barRef={toolbar}
           page
           structuredPage={mountedBlockPage}
+          scrolled={scrolled}
+          pillSummary={
+            barStatus ? { status: pageStatusIdentity(ownFacts), progress: pageTodos } : undefined
+          }
           titleIcon={view.icon}
           onTitleIcon={canSetIcon ? setPageIcon : undefined}
           titleAway={headingInView}
@@ -3921,7 +3936,10 @@ function OpenPage({
           )}
           <div className="frame-host" ref={host} hidden={view.pageType === 'blocks'} />
           {view.pageType === 'blocks' && view.blocks && (
-            <div className="structured-layout">
+            <div
+              className="structured-layout"
+              data-chrome-scrolled={mountedBlockPage && scrolled ? '' : undefined}
+            >
               <Suspense fallback={null}>
                 <PageOutline
                   headings={outlineHeadings}

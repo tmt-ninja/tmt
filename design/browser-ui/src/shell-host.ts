@@ -565,9 +565,7 @@ export function startShellHost(
         [...place.childNodes].filter((node) => !(node as Element).matches?.('.tmt-ui-topbar')),
       ]),
       topBar: bar.querySelector(':scope > .tmt-ui-topbar')
-        ? bar.hasAttribute('data-flat-topbar')
-          ? 'flat'
-          : 'standard'
+        ? ((bar.getAttribute('data-flat-topbar') as ShellTopBarSurface | null) ?? 'standard')
         : undefined,
       menu,
       select,

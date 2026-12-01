@@ -71,7 +71,12 @@ non-archived page the viewer can write), Agent status (writers only; the read-on
 observations return focus to More on close), Files (count; while the page holds a file or the viewer can add
 one), Source, Export page, a rule, then Manage page, Theme: Light/Dark/System and About this page.
 Mounted Structured pages opt into the [shared flat bar surface](../../../../design/browser-ui/README.md#shared-top-bar). The pill leads
-the crumbs. The title metadata carries the existing computed state and live to-do count,
+the crumbs. When the page heading passes above the bar, Colab reports the
+visibility change and the shell joins the page icon, ticket and title into the
+backed menu pill. The capsule reuses the meta line’s computed state and live
+to-do count. On a phone, it shows their dot and number. The crumbs return when
+the heading comes back into view.
+The title metadata carries the existing computed state and live to-do count,
 then quiet project labels. The state word opens status details. More → Projects… opens the
 existing project picker when the viewer can write. Section counts sit beside their headings;
 progress marks remain in the outline.
