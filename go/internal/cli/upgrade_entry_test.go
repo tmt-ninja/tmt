@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -437,7 +438,7 @@ func (s fixtureCoreUpgradeSource) Acquire(context.Context, release.NativeUpgrade
 	return s.acquire()
 }
 
-func TestPublicUpgradeComposesOnlyConsentedInstalledExtensions(t *testing.T) {
+func TestPublicUpgradeComposesCompleteNoninteractivePlan(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("the trial refuses before installation inspection")
 	}
@@ -474,27 +475,51 @@ func TestPublicUpgradeComposesOnlyConsentedInstalledExtensions(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name, product, status           string
-		yes, drift, failCore, uncertain bool
+		name, opsStatus, digestStatus                                               string
+		yes, drift, providerDrift, failCore, uncertain, interrupted, legacy, pinned bool
 	}{
-		{name: "noninteractive refusal", product: "ops", status: "consentRequired"},
-		{name: "installed apply", product: "ops", status: "changed", yes: true},
-		{name: "target drift", product: "extensions", status: "failed", yes: true, drift: true},
+		{name: "no consent", opsStatus: "consentRequired", digestStatus: "consentRequired"},
+		{name: "v2 installed and missing apply", opsStatus: "changed", digestStatus: "changed", yes: true},
+		{name: "target drift", opsStatus: "failed", digestStatus: "failed", yes: true, drift: true},
+		{name: "provider scope drift during Core acquisition", opsStatus: "failed", digestStatus: "failed", yes: true, providerDrift: true},
 		{name: "Core acquisition failure", yes: true, failCore: true},
-		{name: "uncertain apply", product: "ops", status: "failed", yes: true, uncertain: true},
+		{name: "uncertain apply", opsStatus: "failed", digestStatus: "failed", yes: true, uncertain: true},
+		{name: "interrupted extension report", opsStatus: "failed", digestStatus: "failed", yes: true, interrupted: true},
+		{name: "legacy installed-only apply", opsStatus: "changed", digestStatus: "consentRequired", yes: true, legacy: true},
+		{name: "pinned Core stays offline", opsStatus: "notChecked", yes: true, pinned: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stage := t.TempDir()
-			stage, err := filepath.EvalSymlinks(stage)
+			stage, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
-			for key, value := range installProviderFixture(t, stage) {
+			t.Chdir(stage)
+			env := installProviderFixture(t, stage)
+			if !flavor.NativeCompatible {
+				env[flavor.EnvHome] = filepath.Join(stage, "go-state")
+			}
+			for key, value := range env {
 				t.Setenv(key, value)
 			}
 			t.Setenv("TMPDIR", stage)
+			if err := os.WriteFile(filepath.Join(env["PATH"], "codex"), []byte("#!/bin/sh\nexit 99\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(env["CODEX_HOME"], 0700); err != nil {
+				t.Fatal(err)
+			}
+			providerSettings := filepath.Join(env["CODEX_HOME"], "hooks.json")
+			const fakeSettings = "{}\n"
+			const driftedSettings = "{\"fixture\":true}\n"
+			if err := os.WriteFile(providerSettings, []byte(fakeSettings), 0600); err != nil {
+				t.Fatal(err)
+			}
 			prefix := filepath.Join(stage, "managed")
-			launcher := writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", executable)
+			var pin string
+			if tc.pinned {
+				pin = previous
+			}
+			launcher := writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, pin, executable)
 			ops := writeExtensionPlanRelease(t, prefix, "ops", "tmt-ops", "", []byte("private predecessor"))
 			old, err := install.InspectNativeInstallation(launcher)
 			if err != nil {
@@ -502,24 +527,25 @@ func TestPublicUpgradeComposesOnlyConsentedInstalledExtensions(t *testing.T) {
 			}
 			opsTree := filepath.Join(prefix, "lib", "tmt-ops")
 			opsBefore := snapshotInstallFixture(t, opsTree)
+
 			var calls []string
-			var plan []byte
+			var v2Input []byte
+			var discoveryLock sync.Mutex
+			discovered := make(map[string]bool)
 			child := application{
-				extensionLatest: func(_ context.Context, product string, channel release.NativeChannel) (string, error) {
-					calls = append(calls, "extension metadata")
-					if product != "ops" || channel != release.NativeAlpha {
-						t.Fatalf("extension discovery %s %s", product, channel)
-					}
-					return selected, nil
+				extensionLatest: func(context.Context, string, release.NativeChannel) (string, error) {
+					t.Fatal("revalidating child repeated discovery")
+					return "", nil
 				},
 				extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
 					_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
-					calls = append(calls, "extension acquire")
-					if product != "ops" || channel != release.NativeAlpha || exact != selected || gotTarget != target {
+					calls = append(calls, "acquire "+product)
+					if (product != "ops" && product != "digest") || tc.legacy && product != "ops" ||
+						channel != release.NativeAlpha || exact != selected || gotTarget != target {
 						t.Fatalf("extension acquisition %s %s %s %s", product, channel, exact, gotTarget)
 					}
-					name := "tmt-ops-" + target + ".tar.gz"
-					manifest, archive := privateOpsExtensionArchive(t, name, target, selected, "")
+					name := "tmt-" + product + "-" + target + ".tar.gz"
+					manifest, archive := privateExtensionArchive(t, product, name, target, selected, "")
 					evidence := release.NativeReleaseEvidence{Version: exact, Channel: channel, Target: gotTarget, ArchiveName: name, ReleaseID: 53,
 						ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
 					return evidence, checks.Verify(evidence, manifest, archive)
@@ -527,6 +553,20 @@ func TestPublicUpgradeComposesOnlyConsentedInstalledExtensions(t *testing.T) {
 			}
 			app := application{
 				hookFlusherExecutable: launcher,
+				extensionLatest: func(_ context.Context, product string, channel release.NativeChannel) (string, error) {
+					discoveryLock.Lock()
+					defer discoveryLock.Unlock()
+					if tc.pinned || channel != release.NativeAlpha || discovered[product] {
+						t.Errorf("unexpected discovery %s %s", product, channel)
+					}
+					discovered[product] = true
+					switch product {
+					case "ops", "digest":
+						return selected, nil
+					default:
+						return "", errors.New("private release unavailable")
+					}
+				},
 				upgradeSource: fixtureCoreUpgradeSource{
 					metadata: func() (release.NativeUpgradeMetadata, error) {
 						calls = append(calls, "Core metadata")
@@ -534,8 +574,16 @@ func TestPublicUpgradeComposesOnlyConsentedInstalledExtensions(t *testing.T) {
 					},
 					acquire: func() (release.NativeCandidate, error) {
 						calls = append(calls, "Core acquire")
+						if len(discovered) != 4 {
+							t.Fatalf("acquisition preceded the complete frozen preview: %v", discovered)
+						}
 						if tc.failCore {
 							return release.NativeCandidate{}, errors.New("private acquisition refusal")
+						}
+						if tc.providerDrift {
+							if err := os.WriteFile(providerSettings, []byte(driftedSettings), 0600); err != nil {
+								t.Fatal(err)
+							}
 						}
 						return candidate, nil
 					},
@@ -549,36 +597,42 @@ func TestPublicUpgradeComposesOnlyConsentedInstalledExtensions(t *testing.T) {
 						}
 						return clitest.RunSpec(ctx, spec)
 					}
+					active, err := filepath.EvalSymlinks(launcher)
+					if err != nil || spec.Path != active || active == old.Executable() {
+						t.Fatalf("worker did not use the elected Core: %s (%v)", spec.Path, err)
+					}
 					if spec.Args[0] != "__native-upgrade-extensions" {
-						active, err := filepath.EvalSymlinks(launcher)
-						if err != nil || spec.Path != active || active == old.Executable() {
-							t.Fatalf("advisory worker did not use the activated Core: %s (%v)", spec.Path, err)
-						}
 						return clitest.RunSpec(ctx, spec)
 					}
+					complete := slices.Contains(spec.Args, "--complete")
+					planning := slices.Contains(spec.Args, "--plan")
 					switch {
-					case len(spec.Stdin) == 0:
-						calls = append(calls, "preview")
-						if spec.Path != old.Executable() || !slices.Contains(spec.Args, "--plan") {
-							t.Fatalf("preview worker: %q %v", spec.Path, spec.Args)
-						}
-					case slices.Contains(spec.Args, "--plan"):
+					case planning && complete:
 						calls = append(calls, "revalidate")
-						if !bytes.Equal(spec.Stdin, plan) {
-							t.Fatalf("revalidation received a changed plan: %s", spec.Stdin)
+						decoded := decodeCompleteExtensionUpgradePlan(spec.Stdin)
+						if decoded == nil || len(decoded.providers) != 1 || decoded.providers[0]["selected"] != false ||
+							len(decoded.installed.Pending) != 1 || decoded.installed.Pending[0].Selected != selected {
+							t.Fatalf("probe lost frozen consent or scope: %s", spec.Stdin)
 						}
-					default:
+						v2Input = bytes.Clone(spec.Stdin)
+						if tc.legacy {
+							return ports.Bounded{ExitCode: 2, Stderr: []byte("unknown option --complete\n")}, nil
+						}
+					case planning && tc.legacy:
+						calls = append(calls, "legacy plan")
+						if decodeExtensionUpgradePlan(spec.Stdin) == nil {
+							t.Fatalf("legacy probe received new scopes: %s", spec.Stdin)
+						}
+					case !planning && slices.Contains(spec.Args, "--yes"):
 						calls = append(calls, "apply")
-						if !slices.Contains(spec.Args, "--yes") {
-							t.Fatalf("apply missing consent: %v", spec.Args)
+						if complete == tc.legacy || complete && !bytes.Equal(spec.Stdin, v2Input) {
+							t.Fatalf("apply did not use the approved protocol and bytes: %v %s", spec.Args, spec.Stdin)
 						}
 						if tc.uncertain {
 							return ports.Bounded{}, errors.New("private worker completion unknown")
 						}
-					}
-					active, err := filepath.EvalSymlinks(launcher)
-					if err != nil || spec.Path != active || len(spec.Stdin) != 0 && spec.Path == old.Executable() {
-						t.Fatalf("extension worker did not use the elected Core: %s (%v)", spec.Path, err)
+					default:
+						t.Fatalf("unexpected worker: %v", spec.Args)
 					}
 					input, err := os.CreateTemp(stage, "worker-input-")
 					if err != nil {
@@ -594,10 +648,13 @@ func TestPublicUpgradeComposesOnlyConsentedInstalledExtensions(t *testing.T) {
 					}
 					child.stdin, child.hookFlusherExecutable = input, active
 					var stdout, stderr bytes.Buffer
+					if tc.interrupted && !planning {
+						childContext, cancel := context.WithCancel(ctx)
+						cancel()
+						ctx = childContext
+					}
 					exit := child.run(ctx, spec.Args, &stdout, &stderr)
-					if len(spec.Stdin) == 0 {
-						plan = bytes.Clone(stdout.Bytes())
-					} else if tc.drift && slices.Contains(spec.Args, "--plan") {
+					if tc.drift && planning {
 						return ports.Bounded{
 							Stdout: bytes.Replace(stdout.Bytes(), []byte(selected), []byte("1.2.3-alpha.6"), 1),
 							Stderr: stderr.Bytes(), ExitCode: exit,
@@ -615,54 +672,123 @@ func TestPublicUpgradeComposesOnlyConsentedInstalledExtensions(t *testing.T) {
 			}
 			var stdout, stderr bytes.Buffer
 			status := app.run(t.Context(), args, &stdout, &stderr)
+			type productRow struct {
+				Product, Status, Version, AvailableVersion, Hint, Message string
+				Selected                                                  *bool
+			}
 			var result struct {
-				Version  string
-				Changed  bool
-				Products []struct {
-					Product, Status, Version, AvailableVersion, Hint string
-					Error                                            *upgradeFailure
+				Version       string
+				Changed       bool
+				Products      []productRow
+				ProviderSetup []struct {
+					Provider, Status, Hint string
+					Selected               bool
 				}
 			}
 			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || stderr.Len() != 0 {
 				t.Fatalf("upgrade exit %d, stdout %s, stderr %s: %v", status, &stdout, &stderr, err)
 			}
-			wantCalls := []string{"Core metadata", "preview", "extension metadata", "Core acquire"}
-			if tc.yes && !tc.failCore {
+			wantCalls := []string{"Core metadata", "Core acquire"}
+			if tc.pinned {
+				wantCalls = nil
+			} else if tc.yes && !tc.failCore {
 				wantCalls = append(wantCalls, "revalidate")
-				if !tc.drift {
+				if !tc.drift && !tc.providerDrift {
+					if tc.legacy {
+						wantCalls = append(wantCalls, "legacy plan")
+					}
 					wantCalls = append(wantCalls, "apply")
-					if !tc.uncertain {
-						wantCalls = append(wantCalls, "extension acquire")
+					if !tc.uncertain && !tc.interrupted {
+						wantCalls = append(wantCalls, "acquire ops")
+						if !tc.legacy {
+							wantCalls = append(wantCalls, "acquire digest")
+						}
 					}
 				}
 			}
 			if !slices.Equal(calls, wantCalls) {
 				t.Fatalf("upgrade order %v, want %v, report %s", calls, wantCalls, &stdout)
 			}
+			body, readErr := os.ReadFile(providerSettings)
+			wantSettings := fakeSettings
+			if tc.providerDrift {
+				wantSettings = driftedSettings
+			}
+			if readErr != nil || string(body) != wantSettings {
+				t.Fatalf("--yes modified provider settings: %q (%v)", body, readErr)
+			}
+			if _, err := os.Lstat(filepath.Join(env[flavor.EnvHome], "setup-record.json")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected consent record: %v", err)
+			}
 			if tc.failCore {
-				if status != 1 || result.Changed || len(result.Products) != 1 || result.Products[0].Status != "failed" {
+				if status != 1 || result.Changed || len(result.Products) != 1 || result.Products[0].Status != "failed" || len(result.ProviderSetup) != 0 {
 					t.Fatalf("failed Core result: %d %s", status, &stdout)
 				}
-			} else {
-				if status != 0 || !result.Changed || result.Version != selected || len(result.Products) != 2 {
-					t.Fatalf("successful Core result: %d %s", status, &stdout)
+				return
+			}
+			if len(result.ProviderSetup) != 1 || result.ProviderSetup[0].Provider != "codex" ||
+				result.ProviderSetup[0].Status != "consentRequired" || result.ProviderSetup[0].Selected ||
+				result.ProviderSetup[0].Hint != "tmt setup codex" {
+				t.Fatalf("provider outcome changed consent: %s", &stdout)
+			}
+			products := make(map[string]productRow)
+			for _, row := range result.Products {
+				if _, dup := products[row.Product]; dup {
+					t.Fatalf("duplicate public product: %s", &stdout)
 				}
-				row := result.Products[1]
-				if row.Product != tc.product || row.Status != tc.status ||
-					tc.status == "consentRequired" && (row.Version != previous || row.AvailableVersion != selected || row.Hint != flavor.Binary+" upgrade --yes") ||
-					tc.status == "failed" && (row.Error == nil || row.Error.Code != "EXTENSION_UPGRADE_FAILED") ||
-					tc.status == "changed" && row.Version != selected {
-					t.Fatalf("unexpected extension result: %s", &stdout)
+				products[row.Product] = row
+			}
+			opsRow, digest := products["ops"], products["digest"]
+			if tc.pinned {
+				if status != 0 || result.Changed || result.Version != previous || len(products) != 2 || opsRow.Status != tc.opsStatus {
+					t.Fatalf("pinned result: %d %s", status, &stdout)
+				}
+				return
+			}
+			wantExit := 0
+			if tc.drift || tc.providerDrift || tc.uncertain {
+				wantExit = 1
+			}
+			if tc.interrupted {
+				wantExit = 130
+			}
+			if status != wantExit || !result.Changed || result.Version != selected || len(products) != 5 ||
+				opsRow.Status != tc.opsStatus || digest.Status != tc.digestStatus ||
+				opsRow.Status == "consentRequired" && (opsRow.Version != previous || opsRow.AvailableVersion != selected || opsRow.Hint != "tmt upgrade --yes") ||
+				tc.legacy && !strings.Contains(digest.Message, "does not support missing-item") {
+				t.Fatalf("complete upgrade result: %d %s", status, &stdout)
+			}
+			for _, product := range []string{"remote", "colab"} {
+				row := products[product]
+				if row.Status != "failed" || row.Selected == nil || *row.Selected {
+					t.Fatalf("unselected discovery failure: %s", &stdout)
 				}
 			}
-			if tc.status == "changed" {
+			if tc.interrupted && digest.Message != "Upgrade interrupted; no later item was changed." {
+				t.Fatalf("interruption outcome: %s", &stdout)
+			}
+			if tc.uncertain && (!strings.Contains(opsRow.Message, "No apply was replayed.") || !strings.Contains(digest.Message, "No apply was replayed.")) {
+				t.Fatalf("uncertain outcomes were overstated: %s", &stdout)
+			}
+			if (tc.drift || tc.providerDrift) && opsRow.Message != errCompleteUpgradeScopeChanged.Error() {
+				t.Fatalf("scope drift outcome: %s", &stdout)
+			}
+			if tc.opsStatus == "changed" {
 				active, err := filepath.EvalSymlinks(ops)
 				evidence, readErr := os.ReadFile(filepath.Join(filepath.Dir(active), "receipt.json"))
 				if err != nil || readErr != nil || !bytes.Contains(evidence, []byte(selected)) || !bytes.Contains(evidence, []byte("github-release")) {
 					t.Fatalf("extension was not activated from selected archive: %s (%v, %v)", evidence, err, readErr)
 				}
 			} else if !reflect.DeepEqual(opsBefore, snapshotInstallFixture(t, opsTree)) {
-				t.Fatal("extension changed without a confirmed successful apply")
+				t.Fatal("installed extension changed without a confirmed successful apply")
+			}
+			missing := install.ReadExtensionInstallation(prefix, "digest", Version)
+			if tc.digestStatus == "changed" {
+				if missing.Version == nil || *missing.Version != selected || missing.Pinned != nil {
+					t.Fatalf("frozen missing release was not installed unpinned: %+v", missing)
+				}
+			} else if !missing.Missing {
+				t.Fatal("missing extension was installed outside confirmed v2 apply")
 			}
 		})
 	}

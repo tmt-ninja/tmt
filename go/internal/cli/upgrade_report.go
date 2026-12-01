@@ -28,6 +28,7 @@ type upgradeReport struct {
 	databaseRename     *upgradeRenameReport
 	databaseCompaction *upgradeCompactionReport
 	extensions         []json.RawMessage
+	providers          []json.RawMessage
 	failure            *upgradeFailure
 	exitStatus         int
 }
@@ -107,6 +108,24 @@ func failedUpgrade(err error) upgradeReport {
 	return upgradeReport{failure: failure, exitStatus: status}
 }
 
+func (r *upgradeReport) recordCompleteUpgrade(result completeExtensionChildOutcome) {
+	r.extensions, r.providers = result.Products, result.Providers
+	if result.Interrupted {
+		r.exitStatus = 130
+		return
+	}
+	failed := func(data json.RawMessage) bool {
+		var row struct {
+			Status   string
+			Selected *bool
+		}
+		return json.Unmarshal(data, &row) == nil && row.Status == "failed" && (row.Selected == nil || *row.Selected)
+	}
+	if slices.ContainsFunc(r.extensions, failed) || slices.ContainsFunc(r.providers, failed) {
+		r.exitStatus = 1
+	}
+}
+
 func (r upgradeReport) ExitStatus() int { return r.exitStatus }
 
 func (r upgradeReport) HumanStream() output.Stream {
@@ -135,8 +154,12 @@ func (r upgradeReport) JSON() any {
 	for _, row := range r.extensions {
 		products = append(products, row)
 	}
+	providers := r.providers
+	if providers == nil {
+		providers = []json.RawMessage{}
+	}
 	doc := map[string]any{
-		"changed": r.changed, "providerSetup": []string{}, "skills": r.skills,
+		"changed": r.changed, "providerSetup": providers, "skills": r.skills,
 		"integrations": nil, "integrationRefreshWarning": nil,
 		"pathWarning": r.pathWarning(), "products": products,
 	}
@@ -220,16 +243,40 @@ func (r upgradeReport) Human(w io.Writer) error {
 		}
 		switch row.Status {
 		case "failed":
-			if err := clistyle.WriteWarning(w, terminal, row.Error.Message, row.Hint); err != nil {
+			message := row.Message
+			if row.Error != nil {
+				message = row.Error.Message
+			}
+			if err := clistyle.WriteWarning(w, terminal, message, row.Hint); err != nil {
 				return err
 			}
 		case "consentRequired":
-			if _, err := fmt.Fprintf(w, "  tmt-%s  %s → %s  (%s)\n", row.Product, row.Version, row.AvailableVersion, row.Hint); err != nil {
+			if row.AvailableVersion == "" {
+				if _, err := fmt.Fprintf(w, "  tmt-%s  approval required (%s)\n", row.Product, row.Hint); err != nil {
+					return err
+				}
+			} else if _, err := fmt.Fprintf(w, "  tmt-%s  %s → %s  (%s)\n", row.Product, row.Version, row.AvailableVersion, row.Hint); err != nil {
 				return err
 			}
 		case "changed":
 			updates++
 			if _, err := fmt.Fprintf(w, "  tmt-%s  %s  updated\n", row.Product, row.Version); err != nil {
+				return err
+			}
+		}
+	}
+	for _, data := range r.providers {
+		var row struct{ Provider, Status, Message, Hint string }
+		if json.Unmarshal(data, &row) != nil {
+			continue
+		}
+		switch row.Status {
+		case "consentRequired":
+			if _, err := fmt.Fprintf(w, "  %s integration: approval required (%s)\n", row.Provider, row.Hint); err != nil {
+				return err
+			}
+		case "failed", "needsApproval":
+			if err := clistyle.WriteWarning(w, terminal, row.Message, row.Hint); err != nil {
 				return err
 			}
 		}

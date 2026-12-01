@@ -2286,8 +2286,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   one revalidated v2 apply and follows `complete.rs::parse_results` for
   exact row coverage, approved changed versions, and exits 0/1/130.
   Bounded progress and report errors, timeout, and uncertain cleanup
-  never trigger replay or fallback. Public consent and apply composition
-  are pending.
+  never trigger replay or fallback. Public noninteractive upgrade now
+  follows the complete flow: freeze offers before Core acquisition,
+  default new provider scopes off even with `--yes`, and apply only
+  after Core success and exact activated-child revalidation. Native
+  no-consent and uncertain rows keep their original selections, and
+  an unselected failed offer does not change the exit status. Clean
+  exit 2 runs only the installed v1 portion. Private injected Core
+  fixtures pin successful and refused phases, both protocols, provider
+  drift and pinned offline behavior. The interactive chooser is pending.
   The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock
@@ -2613,6 +2620,11 @@ both runtimes after receiving sync was added.
   `TestWorkspacePostRunUsesCallerAncestry` checks on native and Go that the
   same child status survives with or without ancestry, and only the verified
   caller publishes the topology changed during the foreground run.
+  The post-run and failed external-exec capture fixtures reproduced on
+  `c6ec52d481`. The external-exec trace showed two full process-table
+  reads consuming the 200 ms capture budget. Capture now shares one
+  bounded ancestry table across the caller and foreground command proofs,
+  preserving exact chain, process-start and terminal checks.
   The dispatch allowlist in `workspace_command.rs` selects ordinary command
   refresh after output. It uses the same tmux caller ancestry proof and the
   global interval, tested under the publication lock. Interval zero is event

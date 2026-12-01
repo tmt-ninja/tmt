@@ -488,6 +488,125 @@ func finishInstalledExtensionUpgrade(ctx context.Context, runner ports.Process, 
 	return append(rows, extensionUpgradeProductRows(body)...)
 }
 
+// finishCompleteExtensionUpgrade owns the noninteractive post-activation
+// phase. Only the read-only protocol probe may select the installed-only path.
+func finishCompleteExtensionUpgrade(ctx context.Context, runner ports.Process, env []string, executable, prefix string,
+	approved *completeExtensionUpgradePlan, consent bool, stdout io.Writer, asJSON bool) completeExtensionChildOutcome {
+	if ctx.Err() != nil {
+		return failedCompleteUpgrade(approved, "Upgrade interrupted before extension apply; no later item was changed.", true)
+	}
+	if !consent || !completeUpgradeHasActions(approved) {
+		return completeUpgradeWithoutConsent(approved)
+	}
+	active, err := install.InspectNativeInstallation(executable)
+	if err != nil {
+		return failedCompleteUpgrade(approved, errCompleteUpgradeUnconfirmed.Error(), false)
+	}
+	if active.Prefix() != prefix {
+		return failedCompleteUpgrade(approved, errCompleteUpgradeScopeChanged.Error(), false)
+	}
+	revalidated, err := revalidateCompleteExtensionChildPlan(ctx, runner, active, env, approved)
+	if err != nil {
+		message := errCompleteUpgradeUnconfirmed.Error()
+		if errors.Is(err, errCompleteUpgradeScopeChanged) {
+			message = errCompleteUpgradeScopeChanged.Error()
+		}
+		return failedCompleteUpgrade(approved, message, ctx.Err() != nil)
+	}
+	if revalidated.legacy != nil {
+		return finishCompleteUpgradeLegacy(ctx, runner, env, approved, *revalidated.legacy, stdout, asJSON)
+	}
+	result, err := applyCompleteExtensionChildPlan(ctx, runner, env, revalidated, newExtensionUpgradeProgress(stdout, asJSON))
+	if err != nil {
+		message := errCompleteApplyUnconfirmed.Error()
+		for _, outcome := range []error{errCompleteApplyProgress, errCompleteApplyReport} {
+			if errors.Is(err, outcome) {
+				message = outcome.Error()
+			}
+		}
+		return failedCompleteUpgrade(approved, message, ctx.Err() != nil)
+	}
+	result.Interrupted = result.Interrupted || ctx.Err() != nil
+	return result
+}
+
+func completeUpgradeHasActions(approved *completeExtensionUpgradePlan) bool {
+	selected := func(row map[string]any) bool { return row["status"] == "pending" && row["selected"] == true }
+	return len(approved.installed.Pending) != 0 ||
+		slices.ContainsFunc(approved.missing, selected) || slices.ContainsFunc(approved.providers, selected)
+}
+
+func finishCompleteUpgradeLegacy(ctx context.Context, runner ports.Process, env []string,
+	approved *completeExtensionUpgradePlan, legacy extensionUpgradeChildPlan, stdout io.Writer, asJSON bool) completeExtensionChildOutcome {
+	products := extensionUpgradeProductRows(legacy.document)
+	input, err := jsonv2.Marshal(approved.installedDocument())
+	if err == nil {
+		var body []byte
+		body, err = applyExtensionUpgradeChildPlan(ctx, runner, env, input, legacy, newExtensionUpgradeProgress(stdout, asJSON))
+		if err == nil {
+			products = append(products, extensionUpgradeProductRows(body)...)
+		}
+	}
+	if err != nil {
+		for _, row := range legacy.plan.Pending {
+			products = append(products, extensionUpgradePhaseFailure(row.Product, err))
+		}
+	}
+	missing, providers := approved.orderedOffers()
+	for _, row := range missing {
+		row.requireConsent()
+		row = row.set("message", "This CLI does not support missing-item upgrade plans; rerun from a newer CLI.")
+		products = append(products, completeUpgradeRow(row))
+	}
+	for _, row := range providers {
+		row.requireConsent()
+	}
+	return completeExtensionChildOutcome{Products: products, Providers: completeUpgradeRows(providers), Interrupted: ctx.Err() != nil}
+}
+
+func completeUpgradeWithoutConsent(approved *completeExtensionUpgradePlan) completeExtensionChildOutcome {
+	result := approved.withoutConsent()
+	return completeExtensionChildOutcome{Products: completeUpgradeRows(result.Products), Providers: completeUpgradeRows(result.Providers)}
+}
+
+func failedCompleteUpgrade(approved *completeExtensionUpgradePlan, message string, interrupted bool) completeExtensionChildOutcome {
+	products, missing, providers := approved.orderedRows()
+	for _, pending := range approved.installed.Pending {
+		products = append(products, skippedCompleteProduct(pending.Product, message))
+	}
+	products = approved.excludeMissingProducts(products)
+	for _, row := range missing {
+		row.set("status", "failed")
+		products = append(products, row.set("message", message))
+	}
+	for i, row := range providers {
+		status := "consentRequired"
+		if row.get("selected") == true {
+			status = "failed"
+		}
+		row.set("status", status)
+		providers[i] = row.set("message", message)
+	}
+	return completeExtensionChildOutcome{Products: completeUpgradeRows(products), Providers: completeUpgradeRows(providers), Interrupted: interrupted}
+}
+
+func completeUpgradeRows[T any](rows []T) []json.RawMessage {
+	result := make([]json.RawMessage, len(rows))
+	for i, row := range rows {
+		result[i] = completeUpgradeRow(row)
+	}
+	return result
+}
+
+func completeUpgradeRow(row any) json.RawMessage {
+	// These rows come only from validated wire data or the local plan.
+	data, err := jsonv2.Marshal(row)
+	if err != nil {
+		return extensionUpgradePhaseFailure("extensions", err)
+	}
+	return data
+}
+
 func extensionUpgradeProductRows(document []byte) []json.RawMessage {
 	var report struct{ Products []json.RawMessage }
 	// Both planning and application validate the document before returning it.

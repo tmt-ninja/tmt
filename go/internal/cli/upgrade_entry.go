@@ -70,8 +70,16 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	if err != nil {
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 	}
+	noninteractive := app.upgradeInteraction(invocation, stdout, stderr).Prompt() != clistyle.Interactive
 	report := upgradeReport{launcher: current.Launcher(), state: current.State(), before: current.State().Version, skippedPinned: selection.SkippedPinned}
 	if selection.SkippedPinned {
+		if noninteractive {
+			plan, failure := app.preparePublicCompleteUpgrade(ctx, current.Prefix(), true, invocation.has("yes"))
+			if failure != nil {
+				return publish(stdout, stderr, failure, invocation.json)
+			}
+			report.recordCompleteUpgrade(completeUpgradeWithoutConsent(plan))
+		}
 		return publish(stdout, stderr, report, invocation.json)
 	}
 
@@ -96,25 +104,48 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 	}
 	changed := next != current.State() || current.RequiresLayoutMove() && next.Version == metadata.Version
 	explicit := channel != "" || exact != "" || unpin
-	frozen, planErr := readExtensionUpgradeChildPlan(ctx, runner, current, env, nil)
-	var pending []extensionUpgradePlanPending
-	if planErr == nil {
-		pending = frozen.plan.Pending
+	var complete *completeExtensionUpgradePlan
+	var frozen extensionUpgradeChildPlan
+	var planErr error
+	extensionConsent := invocation.has("yes")
+	if noninteractive {
+		var failure *output.Failure
+		complete, failure = app.preparePublicCompleteUpgrade(ctx, current.Prefix(), false, extensionConsent)
+		if failure != nil {
+			return publish(stdout, stderr, failure, invocation.json)
+		}
+	} else {
+		frozen, planErr = readExtensionUpgradeChildPlan(ctx, runner, current, env, nil)
+		if err := ctx.Err(); err != nil {
+			return publish(stdout, stderr, failedUpgrade(err), invocation.json)
+		}
+		var pending []extensionUpgradePlanPending
+		if planErr == nil {
+			pending = frozen.plan.Pending
+		}
+		var proceed bool
+		proceed, extensionConsent, err = app.approveUpgrade(invocation, stdout, stderr, current.State().Version, next.Version, changed || explicit, pending)
+		if err != nil {
+			return publish(stdout, stderr, failedUpgrade(err), invocation.json)
+		}
+		if !proceed {
+			return 0
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
 	}
-	approved, extensionConsent, err := app.approveUpgrade(invocation, stdout, stderr, current.State().Version, next.Version, changed || explicit, pending)
-	if err != nil {
-		return publish(stdout, stderr, failedUpgrade(err), invocation.json)
-	}
-	if !approved {
-		return 0
-	}
 	finish := func(progress *upgradeProgress, active string) int {
 		report.finishActivatedUpgrade(ctx, runner, progress, current.Executable(), active)
-		if report.failure == nil && ctx.Err() == nil {
-			report.extensions = finishInstalledExtensionUpgrade(ctx, runner, env, active, frozen, planErr, extensionConsent, stdout, stderr, invocation.json)
+		if report.failure == nil {
+			switch {
+			case complete != nil:
+				result := finishCompleteExtensionUpgrade(ctx, runner, env, active, current.Prefix(), complete,
+					extensionConsent, stdout, invocation.json)
+				report.recordCompleteUpgrade(result)
+			case ctx.Err() == nil:
+				report.extensions = finishInstalledExtensionUpgrade(ctx, runner, env, active, frozen, planErr, extensionConsent, stdout, stderr, invocation.json)
+			}
 		}
 		return publish(stdout, stderr, report, invocation.json)
 	}
@@ -152,6 +183,20 @@ func (app application) runUpgrade(ctx context.Context, invocation invocation, st
 		return publish(stdout, stderr, report, invocation.json)
 	}
 	return finish(progress, activation.ActiveExecutable)
+}
+
+func (app application) preparePublicCompleteUpgrade(ctx context.Context, prefix string, pinned, extensions bool) (*completeExtensionUpgradePlan, *output.Failure) {
+	root, failure := adapterRoot()
+	if failure != nil {
+		return nil, failure
+	}
+	latest := app.extensionLatest
+	if !pinned && latest == nil {
+		latest = defaultPublishedExtensionSource().LatestExtensionVersion
+	}
+	plan := prepareCompleteExtensionProducts(ctx, root, prefix, pinned, nil, latest)
+	plan.providers = prepareCompleteExtensionProviders(root, prefix)
+	return plan.withDefaults(extensions), nil
 }
 
 func (r *upgradeReport) finishActivatedUpgrade(ctx context.Context, runner ports.Process, progress *upgradeProgress, running, active string) {
@@ -202,12 +247,15 @@ func validUpgradePR(value string) bool {
 	return ok && err == nil && parsed > 0 && strconv.FormatUint(parsed, 10) == number
 }
 
-func (app application) approveUpgrade(inv invocation, stdout, stderr io.Writer, current, selected string, material bool,
-	pending []extensionUpgradePlanPending) (proceed, extensions bool, err error) {
+func (app application) upgradeInteraction(inv invocation, stdout, stderr io.Writer) clistyle.Interaction {
 	outputFile, _ := stdout.(*os.File)
 	diagnostic, _ := stderr.(*os.File)
-	interaction := clistyle.DetectInteraction(inv.json, app.stdin, outputFile, diagnostic)
-	if interaction.Prompt() != clistyle.Interactive || !material && len(pending) == 0 {
+	return clistyle.DetectInteraction(inv.json, app.stdin, outputFile, diagnostic)
+}
+
+func (app application) approveUpgrade(inv invocation, stdout, stderr io.Writer, current, selected string, material bool,
+	pending []extensionUpgradePlanPending) (proceed, extensions bool, err error) {
+	if app.upgradeInteraction(inv, stdout, stderr).Prompt() != clistyle.Interactive || !material && len(pending) == 0 {
 		return true, inv.has("yes"), nil
 	}
 	if _, err := fmt.Fprintf(stdout, "  %s  %s → %s\n", flavor.Binary, current, selected); err != nil {
