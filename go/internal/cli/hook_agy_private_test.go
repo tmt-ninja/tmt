@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -157,15 +159,108 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 		got.modelDocument != `{"model":"gemini-2.5-pro-high","observed":{"model":"gemini-2.5-pro-high","observedAtMs":0}}` {
 		t.Fatalf("started binding = %s, preferences = %s, model = %s", got.binding, got.prefs, got.modelDocument)
 	}
+	// The worker already owns a live binding. A delivered request is also
+	// unread, so both the prompt text effect and ephemeral count are visible.
+	const message = "hello agy"
+	const request = "req_22222222-2222-4222-8222-222222222222"
+	seedPrompt := func() {
+		preparedAt := hookNowMs()
+		execSQL(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,
+		wait_active,status,inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
+		message_text,message_bytes,message_expires_at_ms,wake_state,recipient_attention_revision)
+		VALUES ('33333333-3333-4333-8333-333333333333',?,'inbox',?,0,'queued',0,0,?,?,?,?,?,?,'sent',1)`,
+			request, identity.ID, preparedAt, preparedAt+60_000, preparedAt+60_000, message, len(message), preparedAt+60_000)
+	}
+	seedPrompt()
+	type promptSnapshot struct {
+		Output, State, Batches, Inputs, Turns, Wakes string
+	}
+	promptRun := func(prefix string) []promptSnapshot {
+		t.Helper()
+		var results []promptSnapshot
+		expected := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity '%s' --json\n"}]}`,
+			flavor.Binary, identity.ID)
+		for _, stage := range []string{"first", "foreign", "later-noop", "promptless", "later-waiting"} {
+			if stage == "later-waiting" {
+				execSQL("UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting') WHERE identity_id=?", identity.ID)
+			}
+			var beforeCursor uint64
+			if err := db.QueryRowContext(ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&beforeCursor); err != nil {
+				t.Fatal(err)
+			}
+			name := prefix + stage
+			send(name)
+			snapshot := promptSnapshot{Output: readStage(name)}
+			want := expected
+			if stage == "foreign" {
+				want = "{}"
+			}
+			if snapshot.Output != want {
+				t.Fatalf("%s output = %q, want %q", name, snapshot.Output, want)
+			}
+			for _, row := range []struct {
+				query string
+				out   *string
+			}{
+				{`SELECT json_array(driver_state_version,json_replace(driver_state,'$.activity.sinceMs',0,
+					'$.activity.lastActivityMs',0,'$.observed.observedAtMs',0)) FROM identity_session_preferences`, &snapshot.State},
+				{`SELECT json_group_array(json_array(driver,session_id,runtime_pid,runtime_start,provider_turn,
+					closed_ms IS NULL,kept_owner_identity_id)) FROM
+					(SELECT * FROM capture_batches ORDER BY closed_ms IS NULL,created_ms,id)`, &snapshot.Batches},
+				{`SELECT json_group_array(json_array(request_id,source,delivery,
+					(SELECT closed_ms IS NULL FROM capture_batches b WHERE b.id=e.batch_id))) FROM
+					(SELECT * FROM capture_entries ORDER BY sequence) e`, &snapshot.Inputs},
+				{`SELECT json_group_array(json_array(request_id,ended_ms IS NULL)) FROM request_turns`, &snapshot.Turns},
+				{`SELECT json_group_array(json_array(ended_ms IS NULL,baseline,measured)) FROM wake_turns`, &snapshot.Wakes},
+			} {
+				if err := db.QueryRowContext(ctx, row.query).Scan(row.out); err != nil {
+					t.Fatalf("%s projection: %v", name, err)
+				}
+			}
+			if stage == "foreign" || stage == "later-noop" {
+				var afterCursor uint64
+				if err := db.QueryRowContext(ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&afterCursor); err != nil ||
+					afterCursor != beforeCursor {
+					t.Fatalf("%s changed the cursor %d to %d: %v", name, beforeCursor, afterCursor, err)
+				}
+				previous := results[len(results)-1]
+				previous.Output = snapshot.Output
+				if snapshot != previous {
+					t.Fatalf("%s changed rows: %+v, prior %+v", name, snapshot, previous)
+				}
+			}
+			results = append(results, snapshot)
+		}
+		if first, last := results[0], results[len(results)-1]; !strings.Contains(first.State, `"state":"working"`) ||
+			first.Turns != `[["`+request+`",1]]` || first.Wakes != `[[1,null,0]]` ||
+			first.Inputs != `[["`+request+`","incoming","delivered",1]]` ||
+			!strings.Contains(last.State, `"model":"claude-opus-4-6"`) ||
+			!strings.Contains(last.Batches, `null,0,null],["agy"`) ||
+			last.Wakes != first.Wakes || last.Turns != first.Turns ||
+			last.Inputs != `[["`+request+`","incoming","delivered",0]]` {
+			t.Fatalf("first invocation or later boundary = %+v", results)
+		}
+		return results
+	}
+	prompts := promptRun("")
 	if native != "" {
 		execSQL(`UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,runtime_start_identity=NULL,
 			observed_provider_session_id=NULL WHERE id=?`, binding.ID)
 		execSQL("DELETE FROM identity_session_preferences WHERE identity_id=?", identity.ID)
+		execSQL("DELETE FROM capture_entries WHERE identity_id=?", identity.ID)
+		execSQL("DELETE FROM capture_batches WHERE identity_id=?", identity.ID)
+		execSQL("DELETE FROM request_turns WHERE request_id=?", request)
+		execSQL("DELETE FROM wake_turns WHERE identity_id=?", identity.ID)
+		execSQL("DELETE FROM request_attempts WHERE request_id=?", request)
 		want := run("native-startup")
 		if got != want {
 			t.Fatalf("Go startup = %+v\nnative startup = %+v", got, want)
 		}
-		t.Log("native startup output, binding and preferences matched")
+		seedPrompt()
+		if nativePrompts := promptRun("native-"); !slices.Equal(nativePrompts, prompts) {
+			t.Fatalf("Go PreInvocation = %+v\nnative = %+v", prompts, nativePrompts)
+		}
+		t.Log("native startup and PreInvocation output and rows matched")
 	} else {
 		t.Log("native pair not run: nativecompat and configured native oracle required")
 	}
@@ -173,4 +268,20 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		return strings.Contains(server.Run("capture-pane", "-p", "-t", pane.PaneID), "fixture-agy-exit=0\n"), nil
 	})
+}
+
+func TestAgyPromptContextKeepsNativeExtensionQuotesAndBounds(t *testing.T) {
+	item := exthooks.ContextContribution{Extension: "fixture", Summary: "line\nnext\u2028<value>"}
+	contents := agyPromptContext(core.CallerContextSnapshot{}, []exthooks.ContextContribution{item})
+	if contents != "Extension fixture (informational): \"line\\nnext\u2028<value>\"\n" {
+		t.Fatalf("native prompt context = %q", contents)
+	}
+	var items []exthooks.ContextContribution
+	for range 10 {
+		items = append(items, exthooks.ContextContribution{Extension: "fixture", Summary: strings.Repeat("世界", 100)})
+	}
+	contents = agyPromptContext(core.CallerContextSnapshot{}, items)
+	if !strings.HasSuffix(contents, "Context shortened to the output limit.\n") || len(contents) > hookContextLimit {
+		t.Fatalf("bounded prompt context has %d bytes", len(contents))
+	}
 }

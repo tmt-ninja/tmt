@@ -331,3 +331,50 @@ func (r bindingRows) observeAdmitted(observation ports.LaunchActivityObservation
 			AND driver_state IS ?6 AND driver_state_version IS ?7`,
 		encoded, next, observation.Expected.IdentityID, core.DriverClaude, observation.ProviderSession, old, version))
 }
+
+func runtimeActivityDocument(document map[string]json.RawMessage, next *launchActivity) (string, uint16, error) {
+	activity, err := jsonv2.Marshal(next)
+	if err != nil {
+		return "", 0, err
+	}
+	document["activity"] = activity
+	// Native Document::write preserves suppression across activity and drops
+	// optional evidence in order only when the resulting bytes exceed the bound.
+	for _, candidate := range []struct {
+		field   string
+		version uint16
+	}{{"noStartupIdle", 6}, {"observed", 5}} {
+		if document[candidate.field] != nil {
+			encoded, err := encodeRuntimeActivity(document)
+			if !errors.Is(err, errOversizedDriverState) {
+				return encoded, candidate.version, err
+			}
+			delete(document, candidate.field)
+		}
+	}
+	if document["consumption"] != nil {
+		encoded, err := fitDriverConsumption(document, encodeRuntimeActivity)
+		if !errors.Is(err, errOversizedDriverState) {
+			return encoded, 4, err
+		}
+		delete(document, "consumption")
+	}
+	encoded, err := encodeRuntimeActivity(document)
+	return encoded, 3, err
+}
+
+func encodeRuntimeActivity(document map[string]json.RawMessage) (string, error) {
+	// The native JSON object uses insertion order for its driver-state bytes.
+	encoded, err := jsonv2.Marshal(struct {
+		Model         json.RawMessage `json:"model,omitempty"`
+		Usage         json.RawMessage `json:"usage,omitempty"`
+		Activity      json.RawMessage `json:"activity"`
+		NoStartupIdle json.RawMessage `json:"noStartupIdle,omitempty"`
+		Observed      json.RawMessage `json:"observed,omitempty"`
+		Consumption   json.RawMessage `json:"consumption,omitempty"`
+	}{document["model"], document["usage"], document["activity"], document["noStartupIdle"], document["observed"], document["consumption"]})
+	if len(encoded) > 4096 {
+		return "", errOversizedDriverState
+	}
+	return string(encoded), err
+}

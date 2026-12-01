@@ -2,8 +2,6 @@ package storage
 
 import (
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
-	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -86,7 +84,7 @@ func (r bindingRows) writePiActivityState(event ports.PiActivityObservation, sta
 			return false, err
 		}
 	}
-	encoded, nextVersion, err := piActivityDocument(state.document, next)
+	encoded, nextVersion, err := runtimeActivityDocument(state.document, next)
 	if err != nil {
 		return false, err
 	}
@@ -122,51 +120,4 @@ func nextPiUIActivity(previous *launchActivity, event ports.PiActivityObservatio
 	}
 	return &launchActivity{Session: event.Session, PID: event.Runtime.PID, Start: event.Runtime.StartIdentity,
 		State: phase, SinceMs: event.ObservedAtMs, LastActivityMs: event.ObservedAtMs}
-}
-
-func piActivityDocument(document map[string]json.RawMessage, next *launchActivity) (string, uint16, error) {
-	activity, err := jsonv2.Marshal(next)
-	if err != nil {
-		return "", 0, err
-	}
-	document["activity"] = activity
-	// Native Document::write preserves suppression across activity and drops
-	// optional evidence in order only when the resulting bytes exceed the bound.
-	for _, candidate := range []struct {
-		field   string
-		version uint16
-	}{{"noStartupIdle", 6}, {"observed", 5}} {
-		if document[candidate.field] != nil {
-			encoded, err := encodePiActivityState(document)
-			if !errors.Is(err, errOversizedDriverState) {
-				return encoded, candidate.version, err
-			}
-			delete(document, candidate.field)
-		}
-	}
-	if document["consumption"] != nil {
-		encoded, err := fitDriverConsumption(document, encodePiActivityState)
-		if !errors.Is(err, errOversizedDriverState) {
-			return encoded, 4, err
-		}
-		delete(document, "consumption")
-	}
-	encoded, err := encodePiActivityState(document)
-	return encoded, 3, err
-}
-
-func encodePiActivityState(document map[string]json.RawMessage) (string, error) {
-	// The native JSON object uses insertion order for its driver-state bytes.
-	encoded, err := jsonv2.Marshal(struct {
-		Model         json.RawMessage `json:"model,omitempty"`
-		Usage         json.RawMessage `json:"usage,omitempty"`
-		Activity      json.RawMessage `json:"activity"`
-		NoStartupIdle json.RawMessage `json:"noStartupIdle,omitempty"`
-		Observed      json.RawMessage `json:"observed,omitempty"`
-		Consumption   json.RawMessage `json:"consumption,omitempty"`
-	}{document["model"], document["usage"], document["activity"], document["noStartupIdle"], document["observed"], document["consumption"]})
-	if len(encoded) > 4096 {
-		return "", errOversizedDriverState
-	}
-	return string(encoded), err
 }

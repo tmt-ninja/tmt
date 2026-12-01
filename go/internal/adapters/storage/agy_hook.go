@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -75,5 +76,83 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 		return false, err
 	}
 	err = r.rememberDriverSession(expected.IdentityID, agyDriver, "default", event.Session, state, version)
+	return err == nil, err
+}
+
+func (r bindingRows) ObserveAgyPreInvocation(event ports.AgyPreInvocationObservation) (bool, error) {
+	target := event.Target
+	expected := &target.Binding
+	session := expected.Session
+	if event.Invocation == 0 || expected.Server.Host != "tmux" || session.RuntimeState != "running" ||
+		session.LaunchOwner != nil || session.PlainProgram != nil || session.Runtime == nil || *session.Runtime != event.Runtime ||
+		session.ProviderSessionID == nil || *session.ProviderSessionID != event.Session ||
+		event.Runtime.PID == expected.PanePID || !safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
+		!validStart(event.Session) || !safeTime(event.ObservedAtMs) || event.Model != nil && !validHookModel(*event.Model) ||
+		event.Prompt != nil && (event.Invocation != 1 || *event.Prompt == "" || len(*event.Prompt) > 64*1024 || !utf8.ValidString(*event.Prompt)) {
+		return false, nil
+	}
+	current, err := r.FindByIdentity(expected.IdentityID)
+	if err != nil || !matchBinding(current, expected, false) {
+		return false, err
+	}
+	fingerprint, err := launchPreferencesFingerprint(r.records, expected.ID)
+	if err != nil || fingerprint != target.PreferencesFingerprint {
+		return false, err
+	}
+	var raw *string
+	var version *uint16
+	err = r.one(`SELECT driver_state,driver_state_version FROM identity_session_preferences
+		WHERE identity_id=? AND remembered_harness='agy' AND runtime_mode='default' AND provider_session_id=?`,
+		expected.IdentityID, event.Session).Scan(&raw, &version)
+	if isNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	readable := raw
+	if raw != nil && (version == nil || readDriverState(&core.ResumeDriverState{Version: *version, JSON: *raw}) == nil) {
+		readable = nil
+	}
+	document, previous, valid := loadActivityDocument(readable, version)
+	if !valid {
+		return false, nil
+	}
+	if previous != nil && (previous.Session != event.Session || previous.PID != event.Runtime.PID || previous.Start != event.Runtime.StartIdentity) {
+		previous = nil
+	}
+	// Native Activity::observe rejects clock rollback. A later invocation
+	// is ToolFinished and can only take a matching uncorrelated Waiting turn
+	// to Working. An exact no-op retains authority to render prompt context.
+	now := event.ObservedAtMs
+	if previous != nil && now < previous.LastActivityMs ||
+		event.Invocation > 1 && (previous == nil || previous.Turn != nil || previous.State != "waiting") {
+		return true, nil
+	}
+	if event.Model != nil {
+		if err := recordHookModel(document, *event.Model, now); err != nil {
+			return false, err
+		}
+	}
+	next := launchActivity{Session: event.Session, PID: event.Runtime.PID, Start: event.Runtime.StartIdentity,
+		State: "working", SinceMs: now, LastActivityMs: now}
+	encoded, nextVersion, err := runtimeActivityDocument(document, &next)
+	if err != nil {
+		return false, err
+	}
+	if raw != nil && version != nil && *raw == encoded && *version == nextVersion {
+		return true, nil
+	}
+	changed, err := affectedOne(r.exec(`UPDATE identity_session_preferences SET driver_state=?,driver_state_version=?
+		WHERE identity_id=? AND remembered_harness='agy' AND runtime_mode='default' AND provider_session_id=?`,
+		encoded, nextVersion, expected.IdentityID, event.Session))
+	if err := requiredMutation(changed, err, "Antigravity preferences changed during prompt"); err != nil {
+		return false, err
+	}
+	if event.Invocation == 1 {
+		err = recordPromptBoundary(r.records, promptBoundary{
+			binding: *expected, driver: agyDriver, runtime: event.Runtime, session: event.Session, now: now,
+		}, event.Prompt, event.KeepOwner)
+	}
 	return err == nil, err
 }

@@ -59,3 +59,91 @@ func TestAgyStartupRefusesBindingAndPreferenceDriftWithoutWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyPreInvocationFencesNoOpsAndBatchRollback(t *testing.T) {
+	store, key := piHookFixture(t)
+	ctx := t.Context()
+	runtime := core.ProcessIncarnation{PID: 120, StartIdentity: "agy-runtime"}
+	var target *ports.AgyHookTarget
+	read := func() {
+		t.Helper()
+		if err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			target, err = tx.Bindings().ReadAgyHookTarget(key)
+			return err
+		}); err != nil || target == nil {
+			t.Fatalf("target = %+v, %v", target, err)
+		}
+	}
+	read()
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{
+			Target: *target, Runtime: runtime, Session: "fixture-session", ObservedAtMs: 10_000,
+		})
+		requireBindingChange(t, got, err, true)
+		return nil
+	})
+	read()
+	event := ports.AgyPreInvocationObservation{
+		Target: *target, Runtime: runtime, Session: "fixture-session", Invocation: 1, ObservedAtMs: 12_000,
+	}
+	observe := func(event ports.AgyPreInvocationObservation, want bool) {
+		t.Helper()
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			got, err := tx.Bindings().ObserveAgyPreInvocation(event)
+			requireBindingChange(t, got, err, want)
+			return nil
+		})
+	}
+	countBatches := func(want uint64) {
+		t.Helper()
+		var got uint64
+		if err := store.db.QueryRowContext(ctx, "SELECT count(*) FROM capture_batches").Scan(&got); err != nil || got != want {
+			t.Fatalf("batches = %d, want %d: %v", got, want, err)
+		}
+	}
+	before := agyStartupRows(t, store)
+	foreign := event
+	foreign.Runtime.StartIdentity = "foreign-start"
+	observe(foreign, false)
+	foreign = event
+	foreign.Session = "foreign-session"
+	observe(foreign, false)
+	later := event
+	later.Invocation = 2
+	observe(later, true)
+	if got := agyStartupRows(t, store); got != before {
+		t.Fatalf("foreign and no-op callbacks changed storage: %s", got)
+	}
+	countBatches(0)
+
+	editResumeFixture(t, store, `CREATE TRIGGER fail_agy_prompt BEFORE INSERT ON capture_batches
+		BEGIN SELECT RAISE(ABORT,'fixture batch error'); END`)
+	beforeCursor := roomFixtureCursor(t, store)
+	err := store.Write(ctx, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().ObserveAgyPreInvocation(event)
+		if got {
+			t.Fatal("faulted prompt reported admission")
+		}
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "fixture batch error") ||
+		roomFixtureCursor(t, store) != beforeCursor || agyStartupRows(t, store) != before {
+		t.Fatalf("prompt rollback: %v", err)
+	}
+	countBatches(0)
+	editResumeFixture(t, store, "DROP TRIGGER fail_agy_prompt")
+	observe(event, true)
+	countBatches(1)
+	before = agyStartupRows(t, store)
+	observe(event, false)
+	read()
+	event.Target = *target
+	observe(event, true) // Equal state at the same clock grants context, without another batch.
+	event.ObservedAtMs--
+	observe(event, true) // Older activity does not change the current turn.
+	if got := agyStartupRows(t, store); got != before {
+		t.Fatalf("stale and no-op callbacks changed storage: %s", got)
+	}
+	countBatches(1)
+}

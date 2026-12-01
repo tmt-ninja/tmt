@@ -71,6 +71,7 @@ type BindingRepo interface {
 	ObserveCodexHook(CodexHookObservation) (bool, error)
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
 	ObserveAgyStartup(AgyStartupObservation) (bool, error)
+	ObserveAgyPreInvocation(AgyPreInvocationObservation) (bool, error)
 	ReadPiHookTarget(core.EndpointKey) (*PiHookTarget, error)
 	ObservePiHook(PiHookObservation) (bool, error)
 	ObservePiActivity(PiActivityObservation) (bool, error)
@@ -124,6 +125,19 @@ type AgyStartupObservation struct {
 	Runtime      core.ProcessIncarnation
 	Session      string
 	Model        *string
+	ObservedAtMs uint64
+}
+
+// AgyPreInvocationObservation carries the admitted independent turn boundary.
+// True covers an exact no-op as well as a committed activity transition.
+type AgyPreInvocationObservation struct {
+	Target       AgyHookTarget
+	Runtime      core.ProcessIncarnation
+	Session      string
+	Invocation   uint64
+	Model        *string
+	Prompt       *string
+	KeepOwner    *core.IdentityID
 	ObservedAtMs uint64
 }
 

@@ -117,24 +117,34 @@ func runAgyDigestFixture(dir, executable string) error {
 	for input.Scan() {
 		stage := input.Text()
 		binary := executable
-		args := []string{"__digest-hook", "agy", "--discover-launch"}
+		kind, native := strings.CutPrefix(stage, "native-")
+		if native {
+			binary = os.Getenv("TMT_GO_AGY_NATIVE_ORACLE")
+			if !privateReplyExecutable(binary) {
+				return errors.New("fake Antigravity requires an explicit native oracle")
+			}
+		}
+		args := []string{"__hook", "agy"}
 		const session = "agy-fixture-session"
 		var body string
-		switch stage {
+		switch kind {
 		case "quit":
 			return nil
-		case "startup", "native-startup":
-			if stage == "native-startup" {
-				binary = os.Getenv("TMT_GO_AGY_NATIVE_ORACLE")
-				if !privateReplyExecutable(binary) {
-					return errors.New("fake Antigravity requires an explicit native oracle")
-				}
-			}
-			args = []string{"__hook", "agy"}
+		case "startup":
 			body = `{"conversationId":"` + session + `","hookEventName":"SessionStart","modelName":"Gemini 2.5 Pro (High)"}`
+		case "first":
+			body = `{"conversationId":"` + session + `","hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":"hello agy"}`
+		case "promptless":
+			body = `{"conversationId":"` + session + `","invocationNum":1,"lastUserInput":""}`
+		case "later-noop", "later-waiting":
+			body = `{"conversationId":"` + session + `","invocationNum":2,"modelName":"claude-opus-4-6","lastUserInput":"ignored"}`
+		case "foreign":
+			body = `{"conversationId":"other-session","invocationNum":1,"lastUserInput":"other prompt"}`
 		case "digest", "repeat":
+			args = []string{"__digest-hook", "agy", "--discover-launch"}
 			body = `{"conversationId":"` + session + `","executionNum":1,"fullyIdle":true}`
 		case "drift":
+			args = []string{"__digest-hook", "agy", "--discover-launch"}
 			body = `{"conversationId":"other-session","executionNum":1,"fullyIdle":true}`
 		default:
 			return fmt.Errorf("unknown fake Antigravity stage %q", stage)

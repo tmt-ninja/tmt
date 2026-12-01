@@ -118,7 +118,7 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return hookReport{}
 	}
 	if provider == "agy" {
-		return app.runAgyStartupHook(ctx, root, body, ok)
+		return app.runAgyHook(ctx, root, body, ok)
 	}
 	if provider == "pi" {
 		var scope *hookCoordinates

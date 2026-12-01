@@ -369,7 +369,7 @@ func recordCaptureIdle(r records, c *core.HookPendingCapture) (bool, error) {
 	var encoded string
 	var next uint16
 	if c.Provider == string(piDriver) {
-		encoded, next, err = piActivityDocument(document, &activity)
+		encoded, next, err = runtimeActivityDocument(document, &activity)
 	} else {
 		encoded, next, err = activityDocument(document, activity)
 	}

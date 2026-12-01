@@ -1777,8 +1777,14 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Managed and replacement startup, unbound remembered rebinding and hint,
   ordinary Stop, tools/forms and PTY remain open. The pure PreInvocation
   decoder pins first versus later invocation and first-only prompt text
-  in `TestAgyPreInvocationMatchesNativePromptShape`. The verified prompt
-  callback integration is next.
+  in `TestAgyPreInvocationMatchesNativePromptShape`. An exact unowned
+  running tmux session now renders native incoming-only ephemeral context,
+  rechecks the selection after consented extensions render, and commits
+  the activity and prompt boundary together. The shared uncorrelated
+  capture path preserves Pi semantics. The private paired test covers
+  first, promptless, later Waiting-to-Working, foreign session and later
+  no-op callbacks. Binding/preferences drift and batch failure are pinned
+  in storage; first-session adoption and managed sampling remain open.
 - [ ] `CLI-30` Compose `api` over its stdio server and typed operations.
   Handoff. API is delegated to go-4. Use that section for pending wire operations and keep CLI registration shared.
 - [x] `CLI-32` Compose durable `room send` and `room broadcast` over the frozen roster and immutable receipt.

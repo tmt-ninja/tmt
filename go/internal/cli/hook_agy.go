@@ -5,20 +5,42 @@ package cli
 import (
 	"context"
 	json "encoding/json/v2"
+	"fmt"
 	"os"
+	"reflect"
+	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-func (app application) runAgyStartupHook(ctx context.Context, root home.Root, body []byte, scoped bool) hookReport {
-	event, ok := agy.DecodeStartup(body)
-	if !ok || event.Transition != agy.StartupStarted || scoped {
+func (app application) runAgyHook(ctx context.Context, root home.Root, body []byte, scoped bool) (report hookReport) {
+	if scoped {
 		return hookReport{}
+	}
+	prompt, isPrompt := agy.DecodePreInvocation(body)
+	var startup agy.Startup
+	if isPrompt {
+		// Native Agy requires an empty provider object for a recognized
+		// prompt that has no context, including an unmatched session.
+		defer func() {
+			if report.context == "" {
+				report.context = "{}"
+			}
+		}()
+	} else {
+		var ok bool
+		startup, ok = agy.DecodeStartup(body)
+		if !ok || startup.Transition != agy.StartupStarted {
+			return hookReport{}
+		}
 	}
 	claim, probe, failure := app.caller.observeHook(ctx)
 	if failure != nil || probe.Server.Host != "tmux" {
@@ -36,6 +58,42 @@ func (app application) runAgyStartupHook(ctx context.Context, root home.Root, bo
 	app.drainProviderSnapshot(ctx, root, store)
 
 	endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
+	target, identity, err := readAgyHookTarget(ctx, store, endpoint)
+	if err != nil || target == nil || identity == nil {
+		return hookReport{}
+	}
+	binding := target.Binding
+	if !isPrompt && binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
+		return hookReport{}
+	}
+	proved := proveAgyStartup(ctx, runtime.Observer{Process: process.Runner{}}, os.Getpid(), *identity, binding, probe)
+	if !proved.Valid() {
+		return hookReport{}
+	}
+	incarnation := core.ProcessIncarnation{PID: uint64(proved.PID), StartIdentity: proved.Start}
+	if isPrompt {
+		return publishAgyPrompt(ctx, root, store, *target, probe, incarnation, prompt)
+	}
+	var admitted bool
+	err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		var err error
+		admitted, err = tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{
+			Target: *target, Runtime: incarnation,
+			Session: startup.Session, Model: startup.Model, ObservedAtMs: hookNowMs(),
+		})
+		return err
+	})
+	if err != nil || !admitted {
+		return hookReport{}
+	}
+	text, ok := hookStartContextText(ctx, root, binding, startup.Session, probe, false)
+	if !ok {
+		return hookReport{}
+	}
+	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
+}
+
+func readAgyHookTarget(ctx context.Context, store ports.Store, endpoint core.EndpointKey) (*ports.AgyHookTarget, *core.Identity, error) {
 	var target *ports.AgyHookTarget
 	var identity *core.Identity
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
@@ -46,34 +104,7 @@ func (app application) runAgyStartupHook(ctx context.Context, root home.Root, bo
 		}
 		return err
 	})
-	if err != nil || target == nil || identity == nil {
-		return hookReport{}
-	}
-	binding := target.Binding
-	if binding.Session != (core.BindingSessionState{RuntimeState: "unknown"}) {
-		return hookReport{}
-	}
-	proved := proveAgyStartup(ctx, runtime.Observer{Process: process.Runner{}}, os.Getpid(), *identity, binding, probe)
-	if !proved.Valid() {
-		return hookReport{}
-	}
-	var admitted bool
-	err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
-		var err error
-		admitted, err = tx.Bindings().ObserveAgyStartup(ports.AgyStartupObservation{
-			Target: *target, Runtime: core.ProcessIncarnation{PID: uint64(proved.PID), StartIdentity: proved.Start},
-			Session: event.Session, Model: event.Model, ObservedAtMs: hookNowMs(),
-		})
-		return err
-	})
-	if err != nil || !admitted {
-		return hookReport{}
-	}
-	text, ok := hookStartContextText(ctx, root, binding, event.Session, probe, false)
-	if !ok {
-		return hookReport{}
-	}
-	return hookReport{context: encodeAgyStartContext(text)}
+	return target, identity, err
 }
 
 func proveAgyStartup(ctx context.Context, observer runtime.Observer, caller int,
@@ -97,15 +128,106 @@ func proveAgyStartup(ctx context.Context, observer runtime.Observer, caller int,
 	return main
 }
 
-func encodeAgyStartContext(text string) string {
+func encodeAgyContext(kind string, value any, text string) string {
 	if text == "" || len(text) > hookContextLimit {
 		return ""
 	}
 	payload, err := json.Marshal(map[string]any{"injectSteps": []any{
-		map[string]any{"systemMessage": map[string]string{"systemMessage": text}},
+		map[string]any{kind: value},
 	}})
 	if err != nil {
 		return ""
 	}
 	return string(payload)
+}
+
+func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
+	probe core.EndpointProbe, runtime core.ProcessIncarnation, event agy.PreInvocation,
+) hookReport {
+	binding := target.Binding
+	state := binding.Session
+	if state.RuntimeState != "running" || state.LaunchOwner != nil || state.PlainProgram != nil ||
+		state.Runtime == nil || *state.Runtime != runtime || state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
+		return hookReport{}
+	}
+	var displayed *core.RuntimeDisplay
+	err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		displayed, err = tx.Bindings().ReadRuntimeDisplay(binding.IdentityID)
+		return err
+	})
+	if err != nil || displayed == nil || displayed.Driver != "agy" || displayed.Mode != "default" || displayed.Session != event.Session {
+		return hookReport{}
+	}
+	snapshot, err := storage.ReadCallerContext(ctx, root, binding.EndpointKey(), hookNowMs())
+	if err != nil || snapshot == nil || !reflect.DeepEqual(snapshot.Binding, binding) {
+		return hookReport{}
+	}
+	if current, _ := core.EvaluateBinding(snapshot.Identity, &snapshot.Binding, probe); current != core.BindingActive {
+		return hookReport{}
+	}
+	render, cancel := renderContext(ctx)
+	contributions := exthooks.ContextContributions(render, root, process.Runner{}, snapshot.Identity.ID)
+	text := agyPromptContext(*snapshot, contributions)
+	cancel()
+
+	// A consented extension can run during rendering. Re-read the exact
+	// binding and preferences after it returns before trying the writer CAS.
+	current, identity, err := readAgyHookTarget(ctx, store, binding.EndpointKey())
+	if err != nil || current == nil || identity == nil || !reflect.DeepEqual(*current, target) {
+		return hookReport{}
+	}
+	if status, _ := core.EvaluateBinding(*identity, &current.Binding, probe); status != core.BindingActive {
+		return hookReport{}
+	}
+	observation := ports.AgyPreInvocationObservation{
+		Target: target, Runtime: runtime, Session: event.Session, Invocation: event.Invocation, Model: event.Model,
+		Prompt: event.Prompt, ObservedAtMs: hookNowMs(),
+	}
+	if event.Prompt != nil && core.HasKeepPromptPrefix(*event.Prompt) {
+		if setting, err := configuredUserNameResolver(root)(); err == nil {
+			if person, err := api.ReadConfiguredPerson(ctx, store, setting); err == nil && person != nil {
+				observation.KeepOwner = &person.ID
+			}
+		}
+	}
+	var admitted bool
+	err = hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		var err error
+		admitted, err = tx.Bindings().ObserveAgyPreInvocation(observation)
+		return err
+	})
+	if err != nil || !admitted || text == "" {
+		return hookReport{}
+	}
+	return hookReport{context: encodeAgyContext("ephemeralMessage", text, text)}
+}
+
+func agyPromptContext(snapshot core.CallerContextSnapshot, contributions []exthooks.ContextContribution) string {
+	var incoming string
+	if snapshot.Incoming != 0 {
+		hint := callerContextWork(snapshot.Identity.ID, "inbox", snapshot.Incoming)
+		incoming = fmt.Sprintf("Incoming X items: %d unacknowledged; pull with %s\n", hint.Count, hint.Inspect)
+	}
+	lines := make([]string, 0, len(contributions))
+	length := len(incoming)
+	for _, item := range contributions {
+		// Native serde JSON quotes the summary without escaping Unicode line separators.
+		summary, err := json.Marshal(item.Summary)
+		if err != nil {
+			continue
+		}
+		line := fmt.Sprintf("Extension %s (informational): %s\n", item.Extension, summary)
+		lines = append(lines, line)
+		length += len(line)
+	}
+	if length <= hookContextLimit {
+		return incoming + strings.Join(lines, "")
+	}
+	const shortened = "Context shortened to the output limit.\n"
+	for len(lines) != 0 && length+len(shortened) > hookContextLimit {
+		length -= len(lines[len(lines)-1])
+		lines = lines[:len(lines)-1]
+	}
+	return incoming + strings.Join(lines, "") + shortened
 }
