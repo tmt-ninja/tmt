@@ -1855,8 +1855,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   targets, manifest selection, archive verification order and release ID plus
   manifest SHA provenance. The release package test guard refuses construction
   of the default transport. Extension payload tests reuse the strict local
-  archive verifier. Published activation, online repair, upgrade, removal and
-  global skills remain open.
+  archive verifier. Fresh published activation uses the same consent,
+  absence and locked staging boundaries as local installation. The injected
+  CLI fixture pins latest alpha with a null pin, exact stable with a pin,
+  GitHub source evidence, an incompatible CLI floor and a concurrent winner
+  left current. Trial refuses before source construction. Published replay,
+  replacement, online repair, upgrade, removal and global skills remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

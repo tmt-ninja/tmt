@@ -317,6 +317,7 @@ var fixtureBuildCache = struct {
 }{results: make(map[string]fixtureBuildResult)}
 
 func TestMain(m *testing.M) {
+	blockPublishedExtensionTransportForTests()
 	finish, err := tmuxtest.BeginGuard()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

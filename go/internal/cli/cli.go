@@ -15,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
@@ -65,6 +66,7 @@ type application struct {
 	hookFlusherExecutable string
 	timerManager          tick.TimerManager
 	extensionLatest       extensionLatestVersion
+	extensionAcquire      release.ExtensionArchiveAcquirer
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -151,7 +153,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 
 	if len(invocation.path) == 2 && invocation.path[0] == "extension" && invocation.path[1] == "install" {
-		return app.runLocalExtensionInstall(ctx, invocation, stdout, stderr)
+		return app.runExtensionInstall(ctx, invocation, stdout, stderr)
 	}
 
 	if flavor.Trial {

@@ -322,9 +322,7 @@ func stagedNativeReceipt(current NativeInstallation, state release.NativeInstall
 	if err != nil {
 		return nativeInstallReceipt{}, err
 	}
-	source, err := json.Marshal(nativeInstallSource{
-		Kind: "github-release", Repository: "tmt-ninja/tmt", ReleaseID: evidence.ReleaseID, ManifestSHA256: evidence.ManifestSHA256,
-	})
+	source, err := nativePublishedReceiptSource(evidence)
 	if err != nil {
 		return nativeInstallReceipt{}, err
 	}
@@ -333,6 +331,12 @@ func stagedNativeReceipt(current NativeInstallation, state release.NativeInstall
 		PinnedVersion: pinned, Archive: evidence.ArchiveName, ArchiveSHA256: evidence.ArchiveSHA256,
 		Target: evidence.Target, FileSHA256: make(map[string]string), Source: source,
 	}, nil
+}
+
+func nativePublishedReceiptSource(evidence release.NativeReleaseEvidence) ([]byte, error) {
+	return json.Marshal(nativeInstallSource{
+		Kind: "github-release", Repository: "tmt-ninja/tmt", ReleaseID: evidence.ReleaseID, ManifestSHA256: evidence.ManifestSHA256,
+	})
 }
 
 func writeStagedNativeFile(root *os.Root, name string, payload []byte, mode fs.FileMode) error {

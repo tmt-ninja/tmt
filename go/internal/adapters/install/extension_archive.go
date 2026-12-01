@@ -26,6 +26,7 @@ const extensionArchiveLimit = 64 << 20
 type localExtensionArchive struct {
 	name, target, version, digest, requiresCLI string
 	files                                      map[string]extensionArchiveFile
+	provenance                                 *release.NativeReleaseEvidence
 }
 
 type extensionArchiveFile struct {
@@ -94,22 +95,33 @@ func verifyExtensionArchivePayload(product, binary, name, target, version, diges
 // acquirePublishedExtension preserves the acquisition provenance alongside the
 // same verified payload shape used by the local archive entry point.
 func acquirePublishedExtension(ctx context.Context,
-	acquire func(context.Context, string, release.NativeChannel, string, string, func(release.NativeProgress),
-		func(release.NativeReleaseEvidence, []byte, []byte) error) (release.NativeReleaseEvidence, error),
+	acquire release.ExtensionArchiveAcquirer,
 	product string, channel release.NativeChannel, exact, target string, observe func(release.NativeProgress)) (localExtensionArchive, release.NativeReleaseEvidence, error) {
 	var candidate localExtensionArchive
+	var verified release.NativeReleaseEvidence
 	evidence, err := acquire(ctx, product, channel, exact, target, observe, func(evidence release.NativeReleaseEvidence, manifest, archive []byte) error {
 		var err error
 		candidate, err = verifyPublishedExtensionArchive(product, evidence, manifest, archive)
+		if err == nil {
+			verified = evidence
+		}
 		return err
 	})
 	if err != nil {
 		return localExtensionArchive{}, release.NativeReleaseEvidence{}, err
 	}
+	if candidate.files == nil || evidence != verified {
+		return localExtensionArchive{}, release.NativeReleaseEvidence{}, errors.New("Published extension acquisition did not return the verified release.")
+	}
+
 	return candidate, evidence, nil
 }
 
 func verifyPublishedExtensionArchive(product string, evidence release.NativeReleaseEvidence, manifest, archive []byte) (localExtensionArchive, error) {
+	manifestDigest := sha256.Sum256(manifest)
+	if hex.EncodeToString(manifestDigest[:]) != evidence.ManifestSHA256 {
+		return localExtensionArchive{}, errors.New("Published extension manifest integrity does not match.")
+	}
 	binary := "tmt-" + product
 	if !validExtensionArchiveName(evidence.ArchiveName) {
 		return localExtensionArchive{}, errors.New("Invalid native archive filename.")

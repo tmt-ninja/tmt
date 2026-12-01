@@ -126,6 +126,11 @@ func (s *NativeSource) Acquire(ctx context.Context, metadata NativeUpgradeMetada
 	return candidate, nil
 }
 
+// ExtensionArchiveAcquirer is the verified published acquisition entry point
+// consumed by extension installation.
+type ExtensionArchiveAcquirer func(ctx context.Context, product string, channel NativeChannel, exact, target string,
+	observe func(NativeProgress), verify func(NativeReleaseEvidence, []byte, []byte) error) (NativeReleaseEvidence, error)
+
 // AcquireExtension follows the native published-extension acquisition sequence.
 // The verifier owns the strict product inventory and manifest checksum checks.
 func (s *NativeSource) AcquireExtension(ctx context.Context, product string, channel NativeChannel, exact, target string,

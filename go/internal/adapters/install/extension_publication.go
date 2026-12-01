@@ -85,16 +85,23 @@ func InstallLocalExtension(ctx context.Context, product, prefix, archive, manife
 	if err := admitLocalExtensionCLI(product, running, candidate); err != nil {
 		return LocalExtensionInstallation{}, err
 	}
-	version, _ := parseExtensionVersion(candidate.version)
-	if channel != release.NativeStable && channel != release.NativeAlpha ||
-		channel == release.NativeStable && len(version.pre) != 0 ||
-		channel == release.NativeAlpha && (len(version.pre) == 0 || version.pre[0] != "alpha") {
-		return LocalExtensionInstallation{}, errors.New("The selected version does not belong to the selected channel.")
+	if err := admitExtensionChannel(candidate.version, channel); err != nil {
+		return LocalExtensionInstallation{}, err
 	}
 	if selected != nil {
 		return updateLocalExtension(ctx, selected, product, binary, channel, candidate)
 	}
-	return publishFreshLocalExtension(ctx, product, prefix, channel, candidate)
+	return publishFreshExtension(ctx, product, prefix, channel, nil, candidate)
+}
+
+func admitExtensionChannel(text string, channel release.NativeChannel) error {
+	version, valid := parseExtensionVersion(text)
+	if !valid || channel != release.NativeStable && channel != release.NativeAlpha ||
+		channel == release.NativeStable && len(version.pre) != 0 ||
+		channel == release.NativeAlpha && (len(version.pre) == 0 || version.pre[0] != "alpha") {
+		return errors.New("The selected version does not belong to the selected channel.")
+	}
+	return nil
 }
 
 func admitLocalExtensionCLI(product, running string, candidate localExtensionArchive) error {
@@ -108,8 +115,68 @@ func admitLocalExtensionCLI(product, running string, candidate localExtensionArc
 	return nil
 }
 
-func publishFreshLocalExtension(ctx context.Context, product, prefix string, channel release.NativeChannel,
-	candidate localExtensionArchive) (LocalExtensionInstallation, error) {
+// InstallPublishedExtension installs a published archive into an absent
+// official product slot. The caller owns consent. The acquisition function
+// is called only after the trial, identity and slot checks.
+func InstallPublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
+	running string, acquire release.ExtensionArchiveAcquirer) (LocalExtensionInstallation, error) {
+	var result LocalExtensionInstallation
+	if flavor.Trial {
+		return result, ErrTrialInstallation
+	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	if !officialExtension(product) {
+		return result, errors.New("Unknown official extension.")
+	}
+	if prefix == "" {
+		return result, errors.New("Installation prefix must not be empty.")
+	}
+	if channel == "" {
+		channel = release.NativeAlpha
+	}
+	if channel != release.NativeAlpha && channel != release.NativeStable {
+		return result, errors.New("Published release channel required.")
+	}
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		return result, errors.New("No official extension artifact supports this platform.")
+	}
+	binary := "tmt-" + product
+	if err := requireFreshExtensionSlot(filepath.Join(prefix, "lib", binary, "current"), filepath.Join(prefix, "bin", binary)); err != nil {
+		return result, err
+	}
+	if acquire == nil {
+		return result, errors.New("Published extension acquisition is unavailable.")
+	}
+
+	candidate, evidence, err := acquirePublishedExtension(ctx, acquire, product, channel, exact, target, nil)
+	if err != nil {
+		return result, err
+	}
+	if evidence.Channel != channel || evidence.Target != target || candidate.target != target ||
+		evidence.ArchiveName != binary+"-"+target+".tar.gz" || evidence.ArchiveSHA256 != candidate.digest ||
+		evidence.ReleaseID == 0 || !nativeInstallDigest(evidence.ManifestSHA256) ||
+		exact != "" && candidate.version != exact {
+		return result, errors.New("Published extension candidate does not match the selected release.")
+	}
+	if err := admitExtensionChannel(candidate.version, channel); err != nil {
+		return result, err
+	}
+	if err := admitLocalExtensionCLI(product, running, candidate); err != nil {
+		return result, err
+	}
+	var pin *string
+	if exact != "" {
+		pin = &exact
+	}
+	candidate.provenance = &evidence
+	return publishFreshExtension(ctx, product, prefix, channel, pin, candidate)
+}
+
+func publishFreshExtension(ctx context.Context, product, prefix string, channel release.NativeChannel,
+	pin *string, candidate localExtensionArchive) (LocalExtensionInstallation, error) {
 	var result LocalExtensionInstallation
 	if err := ctx.Err(); err != nil {
 		return result, err
@@ -232,7 +299,7 @@ func publishFreshLocalExtension(ctx context.Context, product, prefix string, cha
 		}
 		return syncNativeDirectory(bin, ".")
 	}
-	result, err = publishLocalExtensionCandidate(ctx, root, control, canonical, product, binary, channel, nil, candidate, confirm, finalize)
+	result, err = publishLocalExtensionCandidate(ctx, root, control, canonical, product, binary, channel, pin, candidate, confirm, finalize)
 	result.Fresh = result.Changed
 	return result, err
 }
@@ -535,6 +602,14 @@ func writeLocalExtensionStage(ctx context.Context, stage *os.Root, prefix, binar
 	if err != nil {
 		return err
 	}
+	source := jsontext.Value(`"local-archive"`)
+	if candidate.provenance != nil {
+		source, err = nativePublishedReceiptSource(*candidate.provenance)
+		if err != nil {
+			return err
+		}
+	}
+
 	receipt := struct {
 		nativeInstallReceipt
 		RequiresCLI string `json:"requires_cli,omitempty"`
@@ -542,7 +617,7 @@ func writeLocalExtensionStage(ctx context.Context, stage *os.Root, prefix, binar
 		nativeInstallReceipt: nativeInstallReceipt{
 			SchemaVersion: 1, ReleaseID: id, Prefix: prefix, Version: candidate.version, Channel: channel,
 			PinnedVersion: pinned, Archive: candidate.name, ArchiveSHA256: candidate.digest,
-			Target: candidate.target, FileSHA256: make(map[string]string, len(candidate.files)), Source: jsontext.Value(`"local-archive"`),
+			Target: candidate.target, FileSHA256: make(map[string]string, len(candidate.files)), Source: source,
 		},
 		RequiresCLI: candidate.requiresCLI,
 	}

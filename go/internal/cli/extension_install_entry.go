@@ -17,7 +17,14 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
-func (app application) runLocalExtensionInstall(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
+var defaultPublishedExtensionSource = release.NewNativeSource
+
+func acquireDefaultPublishedExtension(ctx context.Context, product string, channel release.NativeChannel, exact, target string,
+	observe func(release.NativeProgress), verify func(release.NativeReleaseEvidence, []byte, []byte) error) (release.NativeReleaseEvidence, error) {
+	return defaultPublishedExtensionSource().AcquireExtension(ctx, product, channel, exact, target, observe, verify)
+}
+
+func (app application) runExtensionInstall(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
 	fail := func(code, message string, status int) int {
 		return publish(stdout, stderr, bindingFailure(code, message, status), inv.json)
 	}
@@ -29,11 +36,15 @@ func (app application) runLocalExtensionInstall(ctx context.Context, inv invocat
 		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name), 1)
 	}
 	repair := inv.has("repair")
-	if inv.has("to") || inv.has("skills") || !inv.has("archive") && !inv.has("manifest") {
-		return fail("UNSUPPORTED", "Go extension install supports local archives with --archive and --manifest.", 1)
+	local := inv.has("archive") || inv.has("manifest")
+	if inv.has("skills") || repair && !local {
+		return fail("UNSUPPORTED", "Go extension install supports local repair without global skill publication.", 1)
 	}
-	if !inv.has("archive") || !inv.has("manifest") {
+	if local && (!inv.has("archive") || !inv.has("manifest")) {
 		return fail("USAGE_ERROR", "Archive and manifest must be supplied together.", 1)
+	}
+	if inv.has("to") && (local || inv.options["to"] == "") {
+		return fail("USAGE_ERROR", "Select a valid exact published version with --to.", 1)
 	}
 	var channel release.NativeChannel
 	if inv.has("channel") {
@@ -80,8 +91,14 @@ func (app application) runLocalExtensionInstall(ctx context.Context, inv invocat
 		var repaired install.LocalExtensionRepair
 		repaired, err = install.RepairLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], Version)
 		result, retained = repaired.LocalExtensionInstallation, repaired.RetainedRelease
-	} else {
+	} else if local {
 		result, err = install.InstallLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], channel, Version)
+	} else {
+		acquire := app.extensionAcquire
+		if acquire == nil {
+			acquire = acquireDefaultPublishedExtension
+		}
+		result, err = install.InstallPublishedExtension(ctx, name, prefix, inv.options["to"], channel, Version, acquire)
 	}
 	if err != nil {
 		var required *install.LocalExtensionCLIRequired

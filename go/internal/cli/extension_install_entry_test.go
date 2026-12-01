@@ -4,8 +4,10 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +19,12 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
+
+func blockPublishedExtensionTransportForTests() {
+	defaultPublishedExtensionSource = func() *release.NativeSource {
+		panic("default published extension transport constructed in a CLI test")
+	}
+}
 
 func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T) {
 	if flavor.Trial {
@@ -48,40 +56,8 @@ func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T
 		t.Fatalf("refusal created prefix (%v)", err)
 	}
 	const version = "1.2.3"
-	var payload bytes.Buffer
-	gz := gzip.NewWriter(&payload)
-	tarball := tar.NewWriter(gz)
-	assets := []map[string]string{}
-	for _, leaf := range []string{"tmt-ops", "LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt"} {
-		body, mode := []byte("private extension fixture"), int64(0644)
-		if leaf == "tmt-ops" {
-			body, mode = []byte("#!/bin/sh\nexit 49\n"), 0755
-		}
-		if err := tarball.WriteHeader(&tar.Header{Name: archiveRoot + "/" + leaf, Size: int64(len(body)), Mode: mode}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tarball.Write(body); err != nil {
-			t.Fatal(err)
-		}
-		assets = append(assets, map[string]string{"path": leaf})
-	}
-	if err := tarball.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.Marshal(map[string]any{
-		"artifacts": map[string]any{name: map[string]any{
-			"kind": "executable-zip", "name": name, "target_triples": []string{target},
-			"checksums": map[string]string{"sha256": fmt.Sprintf("%x", sha256.Sum256(payload.Bytes()))}, "assets": assets,
-		}},
-		"releases": []map[string]any{{"app_name": "tmt-ops", "app_version": version, "artifacts": []string{name}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for path, content := range map[string][]byte{manifest: body, archive: payload.Bytes()} {
+	body, payload := privateOpsExtensionArchive(t, name, target, version, "")
+	for path, content := range map[string][]byte{manifest: body, archive: payload} {
 		if err := os.WriteFile(path, content, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -147,5 +123,190 @@ func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T
 	}
 	if _, err := os.Lstat(environment["TMT_HOME"]); !os.IsNotExist(err) {
 		t.Fatalf("extension install opened Core storage (%v)", err)
+	}
+}
+
+func privateOpsExtensionArchive(t *testing.T, name, target, version, requiresCLI string) (manifest, archive []byte) {
+	t.Helper()
+	archiveRoot := strings.TrimSuffix(name, ".tar.gz")
+	var payload bytes.Buffer
+	gz := gzip.NewWriter(&payload)
+	tarball := tar.NewWriter(gz)
+	assets := []map[string]string{}
+	leaves := []string{"tmt-ops", "LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt"}
+	if requiresCLI != "" {
+		leaves = append(leaves, "TMT-USES.json")
+	}
+	for _, leaf := range leaves {
+		body, mode := []byte("private extension fixture"), int64(0644)
+		switch leaf {
+		case "tmt-ops":
+			body, mode = []byte("#!/bin/sh\nexit 49\n"), 0755
+		case "TMT-USES.json":
+			body = []byte(fmt.Sprintf(`{"version":1,"uses":[],"requiresCli":%q}`, requiresCLI))
+		}
+		if err := tarball.WriteHeader(&tar.Header{Name: archiveRoot + "/" + leaf, Size: int64(len(body)), Mode: mode}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tarball.Write(body); err != nil {
+			t.Fatal(err)
+		}
+		assets = append(assets, map[string]string{"path": leaf})
+	}
+	if err := tarball.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]any{
+		"artifacts": map[string]any{name: map[string]any{
+			"kind": "executable-zip", "name": name, "target_triples": []string{target},
+			"checksums": map[string]string{"sha256": fmt.Sprintf("%x", sha256.Sum256(payload.Bytes()))}, "assets": assets,
+		}},
+		"releases": []map[string]any{{"app_name": "tmt-ops", "app_version": version, "artifacts": []string{name}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body, payload.Bytes()
+}
+
+func TestFreshPublishedExtensionInstallPinsOnlyExactAndFencesTheSlot(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("the trial has an unconditional published installation refusal test")
+	}
+	world := t.TempDir()
+	environment := installProviderFixture(t, world)
+	environment["TMT_GO_HOME"] = environment["TMT_HOME"]
+	for key, value := range environment {
+		t.Setenv(key, value)
+	}
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	for _, tc := range []struct {
+		name, version, exact, failure, minimum string
+		channel                                release.NativeChannel
+	}{
+		{name: "latest default alpha", version: "1.2.3-alpha.4", channel: release.NativeAlpha},
+		{name: "exact stable", version: "1.2.3", exact: "1.2.3", channel: release.NativeStable},
+		{name: "declined", version: "1.2.3-alpha.4", channel: release.NativeAlpha, failure: "EXTENSION_CONSENT_REQUIRED"},
+		{name: "bad evidence", version: "1.2.3-alpha.4", channel: release.NativeAlpha, failure: "Published extension manifest integrity does not match."},
+		{name: "CLI floor", version: "1.2.3-alpha.4", channel: release.NativeAlpha, minimum: ">=999.0.0", failure: "ops requires tmt 999.0.0 or newer"},
+		{name: "publisher failure", version: "1.2.3-alpha.4", channel: release.NativeAlpha, failure: "fixture acquisition failed"},
+		{name: "concurrent creator", version: "1.2.3-alpha.4", channel: release.NativeAlpha, failure: "EXTENSION_INSTALLATION_INVALID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prefix := filepath.Join(world, tc.name, "extension-prefix")
+			archiveName := "tmt-ops-" + target + ".tar.gz"
+			manifest, archive := privateOpsExtensionArchive(t, archiveName, target, tc.version, tc.minimum)
+			evidence := release.NativeReleaseEvidence{Version: tc.version, Channel: tc.channel, Target: target, ArchiveName: archiveName,
+				ReleaseID: 42, ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
+			args := []string{"extension", "install", "ops", "--prefix", prefix, "--json"}
+			if tc.name != "declined" {
+				args = append(args, "--yes")
+			}
+			if tc.exact != "" {
+				args = append(args, "--to", tc.exact, "--channel", string(tc.channel))
+			}
+			calls := 0
+			var winner string
+			app := application{extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
+				_ func(release.NativeProgress), verify func(release.NativeReleaseEvidence, []byte, []byte) error) (release.NativeReleaseEvidence, error) {
+				calls++
+				if product != "ops" || channel != tc.channel || exact != tc.exact || gotTarget != target {
+					t.Fatalf("acquisition selection = %q %q %q %q", product, channel, exact, gotTarget)
+				}
+				if _, err := os.Lstat(prefix); !os.IsNotExist(err) {
+					t.Fatalf("prefix already exists before acquisition (%v)", err)
+				}
+				switch tc.name {
+				case "bad evidence":
+					evidence.ManifestSHA256 = strings.Repeat("0", 64)
+				case "publisher failure":
+					return release.NativeReleaseEvidence{}, errors.New("fixture acquisition failed")
+				case "concurrent creator":
+					local := t.TempDir()
+					manifestPath, archivePath := filepath.Join(local, "manifest.json"), filepath.Join(local, archiveName)
+					for path, content := range map[string][]byte{manifestPath: manifest, archivePath: archive} {
+						if err := os.WriteFile(path, content, 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					var out, diagnostic bytes.Buffer
+					creator := application{}
+					createArgs := append(slices.Clone(args), "--archive", archivePath, "--manifest", manifestPath)
+					if code := creator.run(t.Context(), createArgs, &out, &diagnostic); code != 0 {
+						t.Fatalf("concurrent fixture failed: %d %s %s", code, &out, &diagnostic)
+					}
+					var err error
+					winner, err = os.Readlink(filepath.Join(prefix, "lib", "tmt-ops", "current"))
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				return evidence, verify(evidence, manifest, archive)
+			}}
+			var stdout, stderr bytes.Buffer
+			code := app.run(t.Context(), args, &stdout, &stderr)
+			expectedCalls := 1
+			if tc.name == "declined" {
+				expectedCalls = 0
+			}
+			if calls != expectedCalls {
+				t.Fatalf("acquisition calls = %d, want %d", calls, expectedCalls)
+			}
+			control := filepath.Join(prefix, "lib", "tmt-ops")
+			if tc.failure != "" {
+				if code != 1 || !strings.Contains(stdout.String(), tc.failure) {
+					t.Fatalf("published refusal = %d %s %s", code, &stdout, &stderr)
+				}
+				if winner == "" {
+					if _, err := os.Lstat(prefix); !os.IsNotExist(err) {
+						t.Fatalf("refusal created a prefix (%v)", err)
+					}
+				} else {
+					current, err := os.Readlink(filepath.Join(control, "current"))
+					releases, readErr := os.ReadDir(filepath.Join(control, "releases"))
+					if err != nil || readErr != nil || current != winner || len(releases) != 1 {
+						t.Fatalf("competing install changed the winner: %q %v (%v, %v)", current, releases, err, readErr)
+					}
+				}
+				return
+			}
+			var result struct {
+				Changed, Installed bool
+				Version            string
+			}
+			if code != 0 || stderr.Len() != 0 || json.Unmarshal(stdout.Bytes(), &result) != nil ||
+				!result.Changed || !result.Installed || result.Version != tc.version {
+				t.Fatalf("published install = %d %s %s", code, &stdout, &stderr)
+			}
+			receipt, err := os.ReadFile(filepath.Join(control, "current", "receipt.json"))
+			var installed struct {
+				Pinned           *string `json:"pinned_version"`
+				Version, Channel string
+				Source           struct {
+					Kind, Repository string
+					ReleaseID        uint64 `json:"release_id"`
+					ManifestSHA      string `json:"manifest_sha256"`
+				}
+			}
+			if err != nil || json.Unmarshal(receipt, &installed) != nil || installed.Version != tc.version ||
+				installed.Channel != string(tc.channel) || installed.Source.Kind != "github-release" ||
+				installed.Source.Repository != "tmt-ninja/tmt" || installed.Source.ReleaseID != evidence.ReleaseID ||
+				installed.Source.ManifestSHA != evidence.ManifestSHA256 ||
+				(tc.exact == "" && installed.Pinned != nil) || (tc.exact != "" && (installed.Pinned == nil || *installed.Pinned != tc.exact)) {
+				t.Fatalf("published receipt did not preserve pin and provenance: %s (%v)", receipt, err)
+			}
+			stdout.Reset()
+			stderr.Reset()
+			if code := app.run(t.Context(), args, &stdout, &stderr); code != 1 || calls != 1 ||
+				!strings.Contains(stdout.String(), "EXTENSION_INSTALLATION_INVALID") {
+				t.Fatalf("existing slot reached acquisition: %d %s %s, %d calls", code, &stdout, &stderr, calls)
+			}
+		})
 	}
 }
