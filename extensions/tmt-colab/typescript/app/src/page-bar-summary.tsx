@@ -29,6 +29,12 @@ import { projectTone } from './projects.js';
 import './page-projects.css';
 import './page-bar-summary.css';
 
+/** The same computed state words and tone for the page meta and the shell pill. */
+export function pageStatusIdentity(facts?: WorkFactView) {
+  const state = facts?.state ?? 'unknown';
+  return { label: computedLabel(state, facts), tone: computedTone(state) };
+}
+
 /** The labels the bar names before a count; the page header's picker names them all. */
 const LABELS = 3;
 
@@ -79,11 +85,12 @@ export function PageBarSummary({
 }) {
   const manualState = !facts && manual ? (manual.blocked ? 'blocked' : manual.state) : undefined;
   const state = manualState === undefined ? (facts?.state ?? 'unknown') : manualState;
+  const computed = pageStatusIdentity(facts);
   // The same word as the page's own status chip just under the bar; a reader's manual state in the
   // task words.
   const label =
     manualState === undefined
-      ? computedLabel(facts?.state ?? 'unknown', facts)
+      ? computed.label
       : manualState === 'blocked'
         ? computedLabel('blocked')
         : text.workBand.taskState[manualState];
@@ -128,7 +135,11 @@ export function PageBarSummary({
       <span
         className={ui.stateMark}
         data-shape="dot"
-        data-tone={computedTone(manualState === 'in-progress' ? 'working' : state)}
+        data-tone={
+          manualState === undefined
+            ? computed.tone
+            : computedTone(manualState === 'in-progress' ? 'working' : state)
+        }
         aria-hidden="true"
       />
       <span className="page-bar-status-label">{label}</span>

@@ -10,6 +10,7 @@ import {
   type RefCallback,
 } from 'react';
 import { BrowserHeader, BrowserMenu, BrowserTopBar, useShellBar } from '@tmt/browser-ui/react';
+import type { ShellPillSummary } from '@tmt/browser-ui/shell';
 import { createPortal } from 'react-dom';
 import { text } from './strings.js';
 import './colab-header.css';
@@ -138,6 +139,7 @@ export function ColabHeader({
   onTitleIcon,
   titleAway = false,
   structuredPage = false,
+  pillSummary,
 }: {
   title: string;
   /** Shown in the title's place in a phone's shared bar while a passing state lasts (Reconnecting…,
@@ -180,6 +182,7 @@ export function ColabHeader({
   titleAway?: boolean;
   /** Mounted block pages let content scroll beneath their transparent shared bar. */
   structuredPage?: boolean;
+  pillSummary?: ShellPillSummary;
 }) {
   const remoteAvailable = useRemoteHeaderAvailable();
   const deviceName = remote?.deviceName?.trim();
@@ -274,6 +277,11 @@ export function ColabHeader({
     return (
       <BrowserTopBar
         surface={structuredPage ? 'flat' : undefined}
+        pillTitle={
+          structuredPage && !titleAway
+            ? { title, icon: titleIcon, ticket: workNumber, summary: pillSummary }
+            : undefined
+        }
         title={
           // The connection identity names the title's group for assistive technology, as the
           // module's own header names itself; nothing of it shows.

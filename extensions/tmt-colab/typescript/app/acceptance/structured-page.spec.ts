@@ -274,7 +274,9 @@ test('Structured page chrome keeps the live count and title readable at desktop 
         if (process.env.COLAB_CAPTURE_DIR)
           await page.screenshot({ path: capturePath(`structured-n1-${width}-${colorScheme}.png`) });
         await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-        await expect(shellBar.locator('.tmt-ui-topbar-title-current')).toBeVisible();
+        const pill = shellBar.locator('.tmt-ui-shell-open');
+        await expect(pill.locator('.tmt-ui-shell-pill-title')).toHaveText(title);
+        await expect(shellBar.locator('.tmt-ui-topbar-title')).toBeHidden();
         await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         if (process.env.COLAB_CAPTURE_DIR)
           await page.screenshot({
@@ -4922,18 +4924,18 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
     const tile = page.locator('.page-mobile-title .page-icon-tile');
     await expect(tile).toHaveText('🚀');
     await expect(page.locator('.page-mobile-title:visible .page-meta-count')).toHaveText('1/2');
-    const mark = page.locator('.tmt-ui-topbar').getByRole('button', { name: 'Change page icon' });
-    await expect(mark).toHaveCount(0);
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    await expect(mark).toHaveText('🚀');
-    await mark.click();
+    const bar = page.locator('.tmt-ui-topbar');
+    await expect(bar.getByRole('button', { name: 'Change page icon' })).toHaveCount(0);
+    await tile.click();
     await page
       .locator('.page-icon-picker')
-      .getByRole('button', { name: '🧭', exact: true })
+      .getByRole('button', { name: /^🧭(?: |$)/ })
       .click();
     await expect(tile).toHaveText('🧭');
-    await expect(mark).toHaveText('🧭');
-    await expect(mark).toBeFocused();
+    await expect(tile).toBeFocused();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(bar.locator('.tmt-ui-shell-pill-icon')).toHaveText('🧭');
+    await expect(bar.getByRole('button', { name: 'Change page icon' })).toHaveCount(0);
     await expect.poll(() => summary()?.icon, { timeout: 15_000 }).toBe('🧭');
     await backToPageList(page);
     await showAllPages(page);

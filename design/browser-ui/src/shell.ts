@@ -16,6 +16,8 @@ import {
 import { applyTheme, setStoredTheme, type ThemeChoice } from './theme.js';
 export type {
   ShellCommonControls,
+  ShellPillTitle,
+  ShellPillSummary,
   ShellRemoteStatus,
   ShellTopBar,
   ShellTopBarSurface,

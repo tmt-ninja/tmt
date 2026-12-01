@@ -5379,4 +5379,91 @@ tmt-tui-frame,
   content: none;
 }
 
+.tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: min(620px, 100%);
+}
+.tmt-ui-topbar[data-pill-title] .tmt-ui-shell-open > :not(.tmt-ui-shell-pill-identity) {
+  flex-shrink: 0;
+}
+.tmt-ui-topbar[data-pill-title] .tmt-ui-topbar-title {
+  display: none;
+}
+.tmt-ui-shell-pill-identity {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+  gap: var(--tmt-ui-space-s);
+  padding-inline-start: var(--tmt-ui-space-s);
+  border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+.tmt-ui-shell-pill-icon,
+.tmt-ui-shell-pill-ticket {
+  flex: none;
+}
+.tmt-ui-shell-pill-ticket {
+  padding: var(--tmt-ui-space-xs);
+  border-radius: var(--tmt-ui-radius-field);
+  background: var(--tmt-ui-surface-command);
+  color: var(--tmt-ui-color-secondary);
+  font-family: var(--tmt-ui-font-mono);
+  font-size: var(--tmt-ui-caption-size);
+}
+.tmt-ui-shell-pill-title {
+  min-inline-size: 0;
+  max-inline-size: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.tmt-ui-shell-pill-summary {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  padding-inline-start: var(--tmt-ui-space-s);
+  border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.tmt-ui-shell-pill-summary .tmt-ui-state-mark {
+  inline-size: var(--tmt-ui-space-s);
+  block-size: var(--tmt-ui-space-s);
+}
+.tmt-ui-shell-pill-status:not([hidden]) + .tmt-ui-shell-pill-count:not([hidden])::before {
+  content: '·';
+  padding-inline-end: var(--tmt-ui-space-xs);
+}
+.tmt-ui-shell-pill-status {
+  color: var(--tmt-ui-color-text);
+  font-weight: 600;
+}
+.tmt-ui-shell-pill-count {
+  font-variant-numeric: tabular-nums;
+}
+.tmt-ui-shell-pill-meter {
+  position: relative;
+  inline-size: 44px;
+  block-size: 4px;
+  border-radius: var(--tmt-ui-radius-pill);
+  background: color-mix(in srgb, var(--tmt-ui-color-secondary) 30%, transparent);
+}
+.tmt-ui-shell-pill-meter > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--tmt-ui-color-text);
+}
+.tmt-ui-shell-pill-identity [hidden] {
+  display: none;
+}
+@media (max-width: 640px) {
+  .tmt-ui-shell-pill-status,
+  .tmt-ui-shell-pill-meter,
+  .tmt-ui-shell-pill-status:not([hidden]) + .tmt-ui-shell-pill-count:not([hidden])::before {
+    display: none;
+  }
+}
+
 }

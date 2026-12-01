@@ -3838,6 +3838,71 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 		const title = document.createElement("div");
 		title.className = "tmt-ui-topbar-title";
 		left.append(navigation, title);
+		const pill = document.createElement("span");
+		pill.className = "tmt-ui-shell-pill-identity";
+		const icon = document.createElement("span");
+		icon.className = "tmt-ui-shell-pill-icon";
+		icon.setAttribute("aria-hidden", "true");
+		const ticket = document.createElement("span");
+		ticket.className = "tmt-ui-shell-pill-ticket";
+		const pillTitle = document.createElement("span");
+		pillTitle.className = "tmt-ui-shell-pill-title";
+		const summary = document.createElement("span");
+		summary.className = "tmt-ui-shell-pill-summary";
+		summary.setAttribute("aria-hidden", "true");
+		const dot = document.createElement("span");
+		dot.className = "tmt-ui-state-mark";
+		dot.dataset.shape = "dot";
+		const status = document.createElement("span");
+		status.className = "tmt-ui-shell-pill-status";
+		const count = document.createElement("span");
+		count.className = "tmt-ui-shell-pill-count";
+		const meter = document.createElement("span");
+		meter.className = "tmt-ui-shell-pill-meter";
+		const fill = document.createElement("span");
+		meter.append(fill);
+		summary.append(dot, status, count, meter);
+		pill.append(icon, ticket, pillTitle, summary);
+		const openerLabel = navigation.getAttribute("aria-label");
+		const setPillTitle = (identity) => {
+			if (header.parentNode !== bar) return;
+			const restoreFocus = !!identity && title.contains(document.activeElement);
+			header.toggleAttribute("data-pill-title", !!identity);
+			title.hidden = !!identity;
+			if (identity) {
+				icon.hidden = !identity.icon;
+				icon.textContent = identity.icon ?? "";
+				ticket.hidden = !identity.ticket;
+				ticket.textContent = identity.ticket ?? "";
+				pillTitle.textContent = identity.title;
+				pillTitle.title = identity.title;
+				const state = identity.summary?.status;
+				const progress = identity.summary?.progress;
+				const hasProgress = !!progress && Number.isFinite(progress.done) && Number.isFinite(progress.total) && progress.total > 0;
+				summary.hidden = !state && !hasProgress;
+				dot.hidden = !state;
+				dot.dataset.tone = state?.tone ?? "muted";
+				status.hidden = !state;
+				status.textContent = state?.label ?? "";
+				count.hidden = !hasProgress;
+				count.textContent = hasProgress ? `${progress.done}/${progress.total}` : "";
+				meter.hidden = !hasProgress;
+				fill.style.width = hasProgress ? `${Math.max(0, Math.min(100, progress.done / progress.total * 100))}%` : "0%";
+				if (pill.parentNode !== navigation) navigation.append(pill);
+				navigation.setAttribute("aria-label", [
+					"TMT menu",
+					identity.ticket,
+					identity.title,
+					state?.label,
+					count.textContent
+				].filter(Boolean).join(" · "));
+				if (restoreFocus) navigation.focus({ preventScroll: true });
+			} else {
+				pill.remove();
+				if (openerLabel === null) navigation.removeAttribute("aria-label");
+				else navigation.setAttribute("aria-label", openerLabel);
+			}
+		};
 		const right = document.createElement("div");
 		right.className = "tmt-ui-topbar-controls";
 		const statusSlot = document.createElement("div");
@@ -3881,11 +3946,13 @@ function createShellTopBar(root, bar, navigation, railSearch, layerHost, onRemot
 				title,
 				actions,
 				status: statusSlot,
+				setPillTitle,
 				setSurface(surface) {
 					if (header.parentNode === bar) bar.toggleAttribute("data-flat-topbar", surface === "flat");
 				}
 			},
 			dispose() {
+				setPillTitle();
 				bar.removeAttribute("data-flat-topbar");
 				searchRound += 1;
 				searchExpanded(void 0);

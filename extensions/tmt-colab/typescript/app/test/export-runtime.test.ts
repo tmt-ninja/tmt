@@ -17,16 +17,18 @@ it('keeps app shell enhancements out of frame and export styles while styling au
       'utf8',
     ),
   ) as { classes: string[] };
-  // A page's authored shell keeps the app's pill and menu (#7026). The route-owned flat surface
-  // lives in the app-only section and must never reach an authored frame or standalone export.
+  // A page's authored shell keeps the app's pill and menu (#7026). The route-owned flat surface and pill identity
+  // live in the app-only section and must never reach an authored frame or standalone export.
   const start = '/* App shell rules */';
   const end = '/* App shell end */';
   const flatBar = '.tmt-ui-shell-bar[data-flat-topbar]';
   const appOnly = shared.slice(shared.indexOf(start) + start.length, shared.indexOf(end));
   expect(appOnly).toContain(flatBar);
+  expect(appOnly).toContain('.tmt-ui-topbar[data-pill-title]');
   for (const css of [staticCss, pageUiStyle]) {
     expect(css).not.toContain(start);
     expect(css).not.toContain('data-flat-topbar');
+    expect(css).not.toContain('data-pill-title');
     for (const rule of [
       '.tmt-ui-shell-open',
       '--tmt-ui-shell-open-width',

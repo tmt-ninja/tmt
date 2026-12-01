@@ -439,21 +439,21 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
     const browser = await pairBrowser(world, 'work-fields-owner');
     const page = await openPage(door, browser, created);
     // The page's heading carries the number (#6611). At rest a wide bar leaves the title and its
-    // number to the heading (#6997, Ben's D3); they join the bar once the heading scrolls under it.
+    // number to the heading (#6997, Ben's D3); they join the menu pill once the heading scrolls under it.
     await expect(page.getByRole('heading').locator('.colab-work-number')).toHaveText('COLAB-1');
-    await expect(page.getByRole('banner').locator('.colab-work-number:visible')).toHaveCount(0);
+    await expect(page.getByRole('banner').locator('.tmt-ui-shell-pill-ticket')).toHaveCount(0);
     // Scrolled under the bar, the heading hands the bar its number; the heading keeps it. This page
     // is short, so a wide window 200px tall makes it scroll.
     const size = page.viewportSize()!;
     await page.setViewportSize({ width: size.width, height: 200 });
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    await expect(page.getByRole('banner').locator('.colab-work-number:visible')).toHaveText(
+    await expect(page.getByRole('banner').locator('.tmt-ui-shell-pill-ticket')).toHaveText(
       'COLAB-1',
     );
     await expect(page.getByRole('heading').locator('.colab-work-number')).toHaveText('COLAB-1');
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.setViewportSize(size);
-    await expect(page.getByRole('banner').locator('.colab-work-number:visible')).toHaveCount(0);
+    await expect(page.getByRole('banner').locator('.tmt-ui-shell-pill-ticket')).toHaveCount(0);
     // The page metadata names the project; More still opens the editable picker.
     await expect(page.locator('.page-mobile-title:visible .page-meta-label')).toHaveText('#Colab');
     await page.getByRole('button', { name: 'More', exact: true }).click();
