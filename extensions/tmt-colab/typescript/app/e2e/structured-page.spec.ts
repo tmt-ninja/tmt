@@ -1458,13 +1458,13 @@ test('numbered lists count their runs, Tab indents, and a to-do ticks', async ({
   const host = await mountFixture(page, 'spec');
   const marker = (id: string) =>
     host.locator(`[data-block-id="${id}"] .tmt-block-list-marker`).textContent();
-  expect(await Promise.all(['n1', 'n2', 'n3', 'n4'].map(marker))).toEqual(['1.', '1.', '2.', '2.']);
+  expect(await Promise.all(['n1', 'n2', 'n3', 'n4'].map(marker))).toEqual(['1.', 'a.', 'b.', '2.']);
   // Shift+Tab takes n3 out to the top level: it becomes 2 and n4 becomes 3.
   await host.locator('[data-block-id="n3"]').click();
   await host.locator('[data-block-id="n3"] [contenteditable="true"]').press('Shift+Tab');
   await expect
     .poll(() => Promise.all(['n1', 'n2', 'n3', 'n4'].map(marker)))
-    .toEqual(['1.', '1.', '2.', '3.']);
+    .toEqual(['1.', 'a.', '2.', '3.']);
   await expect
     .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'props')))
     .toEqual([{ op: 'props', id: 'n3', set: {}, unset: ['indent'] }]);
@@ -1481,6 +1481,142 @@ test('numbered lists count their runs, Tab indents, and a to-do ticks', async ({
   await expect
     .poll(() => page.evaluate(() => window.sent))
     .toEqual([{ op: 'props', id: 't', set: { checked: true }, unset: [] }]);
+});
+
+for (const width of [1440, 390]) {
+  test(`nested list levels and shared indent at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const host = await mountFixture(page, 'spec');
+    const rows = ['n1', 'n2', 'n3', 'n4'].map((id) => host.locator(`[data-block-id="${id}"]`));
+    const [parent, child, next, sibling] = rows;
+    await child!.click();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Shift+ArrowDown');
+    await expect(child!).toHaveAttribute('data-selected', '');
+    await expect(next!).toHaveAttribute('data-selected', '');
+    await page.keyboard.press('Tab');
+    await expect(child!).toHaveAttribute('aria-level', '3');
+    await expect(next!).toHaveAttribute('aria-level', '3');
+    await expect(child!.locator('.tmt-block-list-marker')).toHaveText('i.');
+    await expect(next!.locator('.tmt-block-list-marker')).toHaveText('ii.');
+    await expect(sibling!.locator('.tmt-block-list-marker')).toHaveText('2.');
+    await expect(child!).toHaveAttribute('role', 'listitem');
+    const owners = await host
+      .locator('.structured-list-owner')
+      .evaluateAll((lists) =>
+        lists.map((node) => node.getAttribute('aria-owns')?.split(' ') ?? []),
+      );
+    const itemIds = await Promise.all(rows.map((row) => row.getAttribute('id')));
+    expect(owners).toContainEqual(itemIds);
+    expect(await host.ariaSnapshot()).toMatch(/listitem[^\n]*level=3/);
+    const insets = await Promise.all(
+      [parent!, child!].map((row) =>
+        row
+          .locator('.tmt-block-list')
+          .evaluate((node) => getComputedStyle(node).paddingInlineStart),
+      ),
+    );
+    expect(insets).toEqual(['0px', width === 390 ? '32px' : '48px']);
+    const captures = process.env.COLAB_LIST_CAPTURE_DIR;
+    if (captures) await page.screenshot({ path: `${captures}/list-levels-${width}.png` });
+
+    await page.keyboard.press('Shift+Tab');
+    await expect(child!).toHaveAttribute('aria-level', '2');
+    await expect(next!).toHaveAttribute('aria-level', '2');
+    await next!.click();
+    const editor = next!.locator('[contenteditable="true"]');
+    await editor.fill('');
+    await editor.press('Tab');
+    await expect(next!).toHaveAttribute('aria-level', '3');
+    await editor.press('Enter');
+    await expect(next!).toHaveAttribute('aria-level', '2');
+    await editor.press('Backspace');
+    await expect(next!).toHaveAttribute('aria-level', '1');
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveText('');
+  });
+}
+
+for (const [marker, style] of [
+  ['-', 'bullet'],
+  ['*', 'bullet'],
+  ['1.', 'number'],
+] as const) {
+  test(`typed ${marker} creates a ${style} list and Undo restores it as text`, async ({ page }) => {
+    const host = await mountFixture(page);
+    const row = host.locator('[data-block-id="p"]');
+    await row.click();
+    const editor = row.locator('[contenteditable="true"]');
+    await editor.press(process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home');
+    await editor.pressSequentially(marker + ' ');
+    await expect(row).toHaveAttribute('data-kind', 'list-item');
+    await expect(row.locator('.tmt-block-list')).toHaveAttribute('data-marker', style);
+    await expect(editor).toHaveText('Ship the stack.');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(row).toHaveAttribute('data-kind', 'text');
+    await expect
+      .poll(() => page.evaluate(() => window.serveText('p')))
+      .toBe(marker + ' Ship the stack.');
+  });
+}
+
+for (const [label, shortcut, style] of [
+  ['Bulleted list', '-', 'bullet'],
+  ['Numbered list', '1.', 'number'],
+] as const) {
+  test(`the insert menu creates a ${label.toLowerCase()}`, async ({ page }) => {
+    const host = await mountFixture(page);
+    await host.locator('[data-block-id="e"]').click();
+    const editor = host.locator('[data-block-id="e"] [contenteditable="true"]');
+    await editor.pressSequentially('/' + shortcut);
+    const menu = host.getByRole('listbox', { name: 'Insert a block' });
+    await expect(menu.getByRole('option', { selected: true })).toHaveText(new RegExp(label));
+    await editor.press('Enter');
+    await expect(menu).toHaveCount(0);
+    await expect(host.locator(`.tmt-block-list[data-marker="${style}"]`)).toHaveCount(1);
+    await expect
+      .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'insert')))
+      .toMatchObject([{ type: 'list', props: { style } }]);
+  });
+}
+
+test('nested HTML paste assigns a checkbox only to its own item', async ({ page }) => {
+  const host = await mountFixture(page);
+  const row = host.locator('[data-block-id="e"]');
+  await row.click();
+  const editor = row.locator('[contenteditable="true"]');
+  await editor.evaluate((element) => {
+    const data = new DataTransfer();
+    data.setData(
+      'text/html',
+      '<ul><li>Plan<ol><li>Links<ul><li><input type="checkbox" checked>Verify</li></ul></li></ol></li></ul>',
+    );
+    element.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(host.getByRole('listitem', { name: 'list: Plan' })).toHaveAttribute(
+    'aria-level',
+    '1',
+  );
+  await expect(host.getByRole('listitem', { name: 'list: Links' })).toHaveAttribute(
+    'aria-level',
+    '2',
+  );
+  const todo = host.getByRole('listitem', { name: 'todo: Verify' });
+  await expect(todo).toHaveAttribute('aria-level', '3');
+  await expect(todo.getByRole('checkbox', { name: 'Verify' })).toBeChecked();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.sent.filter((op) => op.op === 'insert').map(({ type, props }) => [type, props]),
+      ),
+    )
+    .toEqual([
+      ['list', { style: 'bullet' }],
+      ['list', { style: 'number', indent: 1 }],
+      ['todo', { checked: true, indent: 2 }],
+    ]);
 });
 
 test('a work bundle and page views draw owner data only while the page is owner-only', async ({

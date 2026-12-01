@@ -43,7 +43,7 @@ import {
   TEXT_MAX_WAIT_MS,
 } from './block-text-sync.js';
 import { marked, typedMarks } from './block-marks.js';
-import { indentBlock, pasteBlocks, retypeBlock, type TurnInto } from './block-ops.js';
+import { indentBlock, indentOf, pasteBlocks, retypeBlock, type TurnInto } from './block-ops.js';
 import { PASTE_BLOCKS, pasted, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
@@ -190,6 +190,12 @@ const VIEW_WAIT_MS = 5000;
 export const SAVE_SLOW_MS = 2000;
 
 /** The format keys with ⌘ (Ctrl elsewhere) on a selected range: each toggles its mark. */
+function insertProps(entry: string, type: string): Record<string, unknown> | undefined {
+  if (type === 'question') return newQuestionProps();
+  if (type === 'list') return { style: entry === 'numbered-list' ? 'number' : 'bullet' };
+  return undefined;
+}
+
 const FORMAT_KEYS: Readonly<Record<string, 'bold' | 'italic' | 'code'>> = {
   b: 'bold',
   i: 'italic',
@@ -1187,11 +1193,61 @@ export function useBlockEditing(
       await inflight.current;
       if (sync.current !== current) return;
       const ops = indentBlock(treeRef.current, current.id, by);
-      if (!ops.length) return;
+      if (!ops.length) {
+        if (current.pending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
+        return;
+      }
       history.current.record(treeRef.current, ops);
       await out(current, [...typedOps(current), ...ops]);
     },
-    [out, typedOps],
+    [flush, out, typedOps],
+  );
+  /** Space after a typed list marker converts the paragraph in place. Undo restores the literal
+   * marker and space as one step, even if the typing had not reached the page. */
+  const convertList = useCallback(
+    async (current: BlockTextSync, marker: string) => {
+      clearTimeout(timer.current);
+      await inflight.current;
+      if (sync.current !== current) return;
+      const block = treeRef.current.get(current.id);
+      const literal = current.text;
+      if (block?.type !== 'paragraph' || !literal.startsWith(marker)) {
+        flush();
+        return;
+      }
+      const text = literal.slice(marker.length);
+      const base = block.text ?? '';
+      const [before] = applyOps(
+        [block],
+        [current.operation(literal), ...typedMarks(current.id, base, literal, block.marks)],
+      );
+      if (!before || before.text !== literal) {
+        flush();
+        return;
+      }
+      const retype: BlockOp = {
+        op: 'retype',
+        id: current.id,
+        type: 'list',
+        props: { style: marker === '1. ' ? 'number' : 'bullet' },
+      };
+      history.current.record(new BlockTree([before]), [current.operation(text, literal), retype]);
+      current.typed(text);
+      const ops = [...typedOps(current, false), retype];
+      showRef.current(current, { text, caret: 0, from: literal, dropped: false });
+      if (!(await out(current, ops)) && sync.current === current) {
+        const shown = current.text;
+        const restored = marker + shown;
+        current.typed(restored);
+        showRef.current(current, {
+          text: restored,
+          caret: marker.length + caret.current,
+          from: shown,
+          dropped: false,
+        });
+      }
+    },
+    [flush, out, typedOps],
   );
   /** A URL pasted over a selected range links the range. */
   const pasteUrl = useCallback(
@@ -1331,7 +1387,7 @@ export function useBlockEditing(
             type,
             after: insert.after,
             ...(text && { text: '' }),
-            ...(type === 'question' && { props: newQuestionProps() }),
+            props: insertProps(entry, type),
           }),
         ];
         history.current.record(treeRef.current, ops);
@@ -1368,7 +1424,7 @@ export function useBlockEditing(
           type,
           after: current.id,
           ...(text && { text: '' }),
-          ...(question && { props: newQuestionProps() }),
+          props: insertProps(entry, type),
         }),
         { op: 'delete', id: current.id },
       ];
@@ -1652,6 +1708,29 @@ export function useBlockEditing(
       )
         // The slash is typed as usual; what follows it filters the menu.
         setMenuAt({ id, query: '/' });
+      if (event.key === ' ' && collapsed && block.type === 'paragraph' && !menu && !mention) {
+        const prefix = [...text].slice(0, at).join('');
+        if (prefix === '-' || prefix === '*' || prefix === '1.') {
+          const literal = prefix + ' ' + [...text].slice(at).join('');
+          if (byteLength(literal) <= BLOCK_TEXT_BYTES) {
+            current.typed(literal);
+            showRef.current(current, { text: literal, caret: at + 1, from: text, dropped: false });
+            void convertList(current, prefix + ' ');
+            return true;
+          }
+        }
+      }
+      if (
+        collapsed &&
+        !event.shiftKey &&
+        text === '' &&
+        (block.type === 'list' || block.type === 'todo') &&
+        indentOf(block) > 0 &&
+        (event.key === 'Enter' || (event.key === 'Backspace' && at === 0))
+      ) {
+        void indent(current, -1);
+        return true;
+      }
       // A plain block (code, a diagram's source) takes the line feed; a rich one splits.
       if (event.key === 'Enter' && !event.shiftKey && richType(block.type) && collapsed) {
         void split(current, at);
@@ -1664,7 +1743,19 @@ export function useBlockEditing(
       }
       return false;
     },
-    [split, join, pick, flush, settle, format, indent, mentionRows, pickMention, closePage],
+    [
+      split,
+      join,
+      pick,
+      flush,
+      settle,
+      format,
+      indent,
+      convertList,
+      mentionRows,
+      pickMention,
+      closePage,
+    ],
   );
 
   /** Take this tab's latest gesture back (or make it again), as a new batch that merges with what
@@ -1963,6 +2054,25 @@ export function useBlockEditing(
       }
       const action = blockKeyAction(event, selecting);
       if (!selection || !selecting) return false;
+      if (
+        event.key === 'Tab' &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        target instanceof HTMLElement &&
+        target.dataset.blockId === selection.focus
+      ) {
+        const tree = treeRef.current;
+        const items = selectedIds(tree, selection).filter((id) => {
+          const type = tree.get(id)?.type;
+          return type === 'list' || type === 'todo';
+        });
+        if (items.length) {
+          const step = event.shiftKey ? -1 : 1;
+          gesture(items.flatMap((id) => indentBlock(tree, id, step)));
+          return true;
+        }
+      }
       const ids = treeRef.current.flat().map((block) => block.id);
       switch (action) {
         case 'menu':
@@ -2033,6 +2143,7 @@ export function useBlockEditing(
       act,
       openBlockMenu,
       canComment,
+      gesture,
     ],
   );
   const selected = useMemo(() => selectedIds(tree, selection), [tree, selection]);

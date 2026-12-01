@@ -43,6 +43,8 @@ export const INSERT_TYPES: Readonly<Record<string, BlockType>> = {
   text: 'paragraph',
   heading: 'heading',
   table: 'table',
+  'bulleted-list': 'list',
+  'numbered-list': 'list',
   todo: 'todo',
   question: 'question',
   code: 'code',

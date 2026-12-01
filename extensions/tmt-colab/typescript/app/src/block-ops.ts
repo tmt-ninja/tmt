@@ -515,11 +515,11 @@ export function listNumber(tree: BlockTree, id: string): number {
   let number = 1;
   for (let at = tree.indexOf(id) - 1; at >= 0; at--) {
     const before = siblings[at]!;
-    if (before.type !== 'list') break;
+    if (before.type !== 'list' && before.type !== 'todo') break;
     const indent = indentOf(before);
     if (indent < level) break;
     if (indent > level) continue;
-    if (before.props.style !== 'number') break;
+    if (before.type !== 'list' || before.props.style !== 'number') break;
     number++;
   }
   return number;

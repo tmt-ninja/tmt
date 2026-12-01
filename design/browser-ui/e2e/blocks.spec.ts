@@ -160,6 +160,8 @@ test('the insert menu filters, moves with arrows, inserts on Enter and shows no 
   await page.getByRole('button', { name: 'Insert block' }).click();
   const menu = page.getByRole('listbox', { name: 'Insert block' });
   await expect(menu).toBeFocused();
+  await expect(menu.getByRole('option', { name: /Bulleted list/ })).toBeVisible();
+  await expect(menu.getByRole('option', { name: /Numbered list/ })).toBeVisible();
   await page.keyboard.press('ArrowDown');
   await expect(menu.getByRole('option', { selected: true })).toHaveText(/^Paragraph/);
   await page.keyboard.press('ArrowDown');

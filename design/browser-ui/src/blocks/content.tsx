@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { BrowserCheckbox } from '../checkbox.js';
 import { BrowserCommand } from '../command.js';
@@ -80,6 +80,29 @@ export interface ListItemBlockProps {
   children?: ReactNode;
 }
 
+const bulletMarkers = ['•', '◦', '▪'] as const;
+const romanDigits = [
+  ['', 'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'],
+  ['', 'x', 'xx', 'xxx', 'xl', 'l', 'lx', 'lxx', 'lxxx', 'xc'],
+  ['', 'c', 'cc', 'ccc', 'cd', 'd', 'dc', 'dcc', 'dccc', 'cm'],
+] as const;
+
+function numberedMarker(number: number, indent: 0 | 1 | 2): string {
+  if (!Number.isSafeInteger(number) || number < 1) return String(number);
+  if (indent === 1) {
+    let letters = '';
+    for (let rest = number; rest > 0; rest = Math.floor((rest - 1) / 26)) {
+      letters = String.fromCharCode(97 + ((rest - 1) % 26)) + letters;
+    }
+    return letters;
+  }
+  if (indent === 2 && number <= 3999) {
+    const roman = romanDigits.map((digits, place) => digits[Math.floor(number / 10 ** place) % 10]);
+    return 'm'.repeat(Math.floor(number / 1000)) + roman.reverse().join('');
+  }
+  return String(number);
+}
+
 /** One list item is one block, so each item moves and is mentioned on its own. */
 export function ListItemBlock({
   marker = 'bullet',
@@ -88,14 +111,9 @@ export function ListItemBlock({
   children,
 }: ListItemBlockProps) {
   return (
-    <div
-      data-slot="list-item"
-      className="tmt-block-list"
-      data-marker={marker}
-      style={indent ? ({ '--tmt-block-indent': indent } as CSSProperties) : undefined}
-    >
+    <div data-slot="list-item" className="tmt-block-list" data-marker={marker} data-indent={indent}>
       <span className="tmt-block-list-marker" aria-hidden="true">
-        {marker === 'number' ? `${number}.` : Number(indent) === 1 ? '◦' : '•'}
+        {marker === 'number' ? `${numberedMarker(number, indent)}.` : bulletMarkers[indent]}
       </span>
       <div className="tmt-block-list-text">{children}</div>
     </div>
@@ -136,7 +154,7 @@ export function TodoBlock({
       className="tmt-block-todo"
       data-checked={checked ? '' : undefined}
       data-overdue={overdue ? '' : undefined}
-      style={indent ? ({ '--tmt-block-indent': indent } as CSSProperties) : undefined}
+      data-indent={indent}
     >
       <BrowserCheckbox
         checked={checked}

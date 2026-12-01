@@ -8230,6 +8230,9 @@ no severity; `message` may change, `code` is stable). `page check` reports them 
 when none) and prints each as a `hint:` line on stderr; `page create` reports the same array as
 `hints` in its JSON result and prints the lines after its warnings. A hint never changes the exit
 code, never counts as a finding and `--strict` ignores it. For a JSON block batch, `page check` returns the `block-ops-input` hint explaining that it checks HTML.
+`page check` on a JSON block batch and a successful `block insert` or `block batch` report
+`list-marker-paragraph` when an inserted paragraph starts with a typed list marker. The hint
+recommends a list block and leaves the written text intact.
 The `own-style-only` hint means the
 page styles itself (a `<style>` element or a `style` attribute) and carries neither the page-style
 starter (`tmt-starter`, or both `--ink:` and `--paper:` of its earlier form) nor a design-system

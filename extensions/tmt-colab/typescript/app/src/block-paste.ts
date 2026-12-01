@@ -1,6 +1,8 @@
 import { linkHref } from '@tmt/browser-ui/blocks';
 import { richType, type Mark } from './blocks.js';
 import type { BlockType } from './block-model.js';
+import { MAX_INDENT } from './block-ops.js';
+import { parseMarkdown, type Block, type Inline } from './markdown.js';
 
 /** How many blocks one paste may make; a larger paste goes in as plain text (#6742). */
 export const PASTE_BLOCKS = 200;
@@ -68,13 +70,73 @@ export function pasted(into: BlockType, html: string, text: string): Paste {
 }
 
 function fromText(text: string): PastedBlock[] | undefined {
-  const parts = clean(text.replace(/\r\n?/g, '\n'))
+  const source = clean(text.replace(/\r\n?/g, '\n'));
+  const markdown = parseMarkdown(source, globalThis.location?.origin ?? '');
+  if (markdown.some((block) => block.kind === 'list')) {
+    const list = fromMarkdownLists(markdown);
+    if (list) return list;
+  }
+  const parts = source
     .split(/\n[ \t]*\n+/)
     .map((part) => part.replace(/^\n+|\n+$/g, ''))
     .filter((part) => part.trim());
   return parts.length > 1
     ? parts.map((part) => ({ type: 'paragraph', text: part, marks: [] }))
     : undefined;
+}
+
+function fromMarkdownLists(tree: Block[]): PastedBlock[] | undefined {
+  const out: PastedBlock[] = [];
+  const paragraph = (children: Inline[]): PastedBlock => {
+    const block: PastedBlock = { type: 'paragraph', text: '', marks: [] };
+    let length = 0;
+    const append = (part: Inline) => {
+      const from = length;
+      if ('value' in part) {
+        block.text += part.value;
+        length += [...part.value].length;
+      } else {
+        part.children.forEach(append);
+      }
+      if (from === length || part.kind === 'text') return;
+      if (part.kind === 'link') {
+        const value = linkHref(part.href);
+        if (value) block.marks.push({ from, to: length, mark: 'link', value });
+      } else {
+        const mark = part.kind === 'strong' ? 'bold' : part.kind === 'emphasis' ? 'italic' : 'code';
+        block.marks.push({ from, to: length, mark });
+      }
+    };
+    children.forEach(append);
+    return block;
+  };
+  const list = (block: Extract<Block, { kind: 'list' }>, indent: number): boolean => {
+    for (const item of block.items) {
+      if (out.length > PASTE_BLOCKS) return true;
+      const [head, ...rest] = item;
+      if (head?.kind !== 'paragraph') return false;
+      const value = paragraph(head.children);
+      value.type = 'list';
+      value.props = { style: block.ordered ? 'number' : 'bullet', ...(indent > 0 && { indent }) };
+      out.push(value);
+      for (const child of rest) {
+        // Only list descendants carry indentation in the block model.
+        if (child.kind !== 'list' || !list(child, Math.min(indent + 1, MAX_INDENT))) return false;
+      }
+    }
+    return true;
+  };
+  for (const block of tree) {
+    if (out.length > PASTE_BLOCKS) break;
+    if (block.kind === 'list') {
+      if (!list(block, 0)) return undefined;
+    } else if (block.kind === 'paragraph') {
+      out.push(paragraph(block.children));
+    } else {
+      return undefined;
+    }
+  }
+  return out;
 }
 
 function fromHtml(html: string): PastedBlock[] | undefined {
@@ -134,19 +196,35 @@ function fromHtml(html: string): PastedBlock[] | undefined {
       return;
     }
     if (tag === 'LI') {
-      const box = node.querySelector('input[type="checkbox"]');
+      const box = Array.from(node.querySelectorAll('input[type="checkbox"]')).find(
+        (input) => input.closest('li') === node,
+      );
       const ordered = node.parentElement?.tagName === 'OL';
+      let indent = 0;
+      for (
+        let outer = node.parentElement?.closest('li');
+        outer && indent < MAX_INDENT;
+        outer = outer.parentElement?.closest('li')
+      ) {
+        indent++;
+      }
+      const depth = indent > 0 ? { indent } : {};
       start(
         box
           ? {
               type: 'todo',
               text: '',
               marks: [],
-              ...((box as HTMLInputElement).hasAttribute('checked') && {
-                props: { checked: true },
+              ...((indent > 0 || box.hasAttribute('checked')) && {
+                props: { ...depth, ...(box.hasAttribute('checked') && { checked: true }) },
               }),
             }
-          : { type: 'list', text: '', marks: [], props: { style: ordered ? 'number' : 'bullet' } },
+          : {
+              type: 'list',
+              text: '',
+              marks: [],
+              props: { ...depth, style: ordered ? 'number' : 'bullet' },
+            },
       );
       for (const child of node.childNodes) {
         // A nested list is its own items, after this one.

@@ -175,6 +175,7 @@ export interface TodoProps {
   assignee?: string;
   due?: string;
   overdue?: boolean;
+  indent?: "0" | "1" | "2";
   children?: ReactNode;
 }
 

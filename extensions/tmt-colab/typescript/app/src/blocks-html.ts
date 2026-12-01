@@ -121,27 +121,37 @@ function item(block: Json): string {
   return `${rich(block.text)}${note.length === 0 ? '' : ` (${note.join(', ')})`}`;
 }
 
-/** Adjacent items as nested `ul`/`ol`: each level takes its first item's kind. */
+function startList(tag: 'ol' | 'ul', depth: number): string {
+  const type = tag === 'ol' ? ['', 'a', 'i'][depth] : ['', 'circle', 'square'][depth];
+  return type ? `<${tag} type="${type}">` : `<${tag}>`;
+}
+
+/** Adjacent items as nested `ul`/`ol`. A jump in depth gets markerless intermediate parents. */
 function listRun(run: Entry[]): string {
   let out = '';
   const open: string[] = [];
   for (const [, block] of run) {
     const props = obj(block.props);
     const indent = typeof props.indent === 'number' ? props.indent : 0;
-    const depth = Math.min(indent, 2);
+    const depth = Math.max(0, Math.min(Math.floor(indent), 2));
     const tag = block.type === 'list' && props.style === 'number' ? 'ol' : 'ul';
     while (open.length > depth + 1) out += `</li></${open.pop()}>`;
     if (open.length === depth + 1) {
       if (open[depth] === tag) {
         out += '</li>';
       } else {
-        out += `</li></${open[depth]}><${tag}>`;
+        out += `</li></${open[depth]}>${startList(tag, depth)}`;
         open[depth] = tag;
       }
     }
+    const carried = open.length;
     while (open.length < depth + 1) {
-      out += `<${tag}>`;
-      open.push(tag);
+      if (open.length > 0 && open.length > carried)
+        out += '<li class="list-indent-gap" role="presentation">';
+      const level = open.length;
+      const kind = level === depth ? tag : 'ul';
+      out += startList(kind, level);
+      open.push(kind);
     }
     const kind =
       block.type === 'todo'
@@ -388,7 +398,7 @@ function children(all: Json, parent: string, surface: Surface): string {
 /** The first line of a rendering: the starter layer's section rhythm, which also marks the page as
  * one that uses the design system, so Colab paints its plain elements with the editorial layer. */
 const STARTER =
-  '<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.todo{list-style-type:"\\2610  "}li.done{list-style-type:"\\2611  "}}</style>\n';
+  '<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.list-indent-gap{list-style:none}li.todo{list-style-type:"\\2610  "}li.done{list-style-type:"\\2611  "}}</style>\n';
 
 /** The page's live blocks as HTML, each block-level fragment on its own line; nothing for a page
  * without live blocks. */

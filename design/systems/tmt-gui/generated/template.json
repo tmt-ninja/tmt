@@ -1534,7 +1534,7 @@
    "examples": [
     {
      "title": "Bullets, nested",
-     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item>Post the plan on the issue first, then build each part with its catalog entry</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item indent=\"1\">Every pull request carries captures at 390 and 1440</tmt-ui-list-item></tmt-ui-block></tmt-ui-block-document>",
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item>Post the plan on the issue first, then build each part with its catalog entry</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item indent=\"1\">Every pull request carries captures at 390 and 1440</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item indent=\"2\">Review the browser proof</tmt-ui-list-item></tmt-ui-block></tmt-ui-block-document>",
      "widths": [
       1440,
       390
@@ -1542,7 +1542,7 @@
     },
     {
      "title": "Numbered",
-     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item marker=\"number\" number=\"1\">Plan on the issue</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item marker=\"number\" number=\"2\">Captures on every pull request</tmt-ui-list-item></tmt-ui-block></tmt-ui-block-document>",
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item marker=\"number\" number=\"1\">Plan on the issue</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item marker=\"number\" indent=\"1\">Show the first nested step</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item marker=\"number\" indent=\"2\">Check the deepest step</tmt-ui-list-item></tmt-ui-block><tmt-ui-block label=\"List item\" kind=\"list-item\"><tmt-ui-list-item marker=\"number\" number=\"2\">Captures on every pull request</tmt-ui-list-item></tmt-ui-block></tmt-ui-block-document>",
      "widths": [
       1440,
       390
@@ -1571,6 +1571,14 @@
     },
     "overdue": {
      "type": "boolean"
+    },
+    "indent": {
+     "enum": [
+      "0",
+      "1",
+      "2"
+     ],
+     "default": "0"
     }
    },
    "slots": [
@@ -1579,7 +1587,7 @@
    "examples": [
     {
      "title": "Done, open and overdue",
-     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo checked assignee=\"gui-3\" due=\"11-03\">Move the question card into the design system</tmt-ui-todo></tmt-ui-block><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo assignee=\"gui-2\" due=\"11-04\">Page-list view: filters, grouping and sub-page progress</tmt-ui-todo></tmt-ui-block><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo due=\"✗ Overdue 11-02\" overdue>Captures at 390 and 1440, light and dark</tmt-ui-todo></tmt-ui-block></tmt-ui-block-document>",
+     "markup": "<tmt-ui-block-document><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo checked assignee=\"gui-3\" due=\"11-03\">Move the question card into the design system</tmt-ui-todo></tmt-ui-block><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo indent=\"1\" assignee=\"gui-2\" due=\"11-04\">Page-list view: filters, grouping and sub-page progress</tmt-ui-todo></tmt-ui-block><tmt-ui-block label=\"To-do\" kind=\"todo\"><tmt-ui-todo indent=\"2\" due=\"✗ Overdue 11-02\" overdue>Captures at 390 and 1440, light and dark</tmt-ui-todo></tmt-ui-block></tmt-ui-block-document>",
      "widths": [
       1440,
       390
@@ -1589,7 +1597,7 @@
    "uiParts": [
     "TodoBlock"
    ],
-   "source": "export default ({ React, ui }) => function Todo({ checked, children, ...props }) {\n  const [value, setValue] = React.useState(checked);\n  React.useEffect(() => setValue(checked), [checked]);\n  return React.createElement(ui.TodoBlock, { ...props, checked: value, label: 'To-do', onCheckedChange: setValue }, children);\n};\n",
+   "source": "export default ({ React, ui }) => function Todo({ checked, children, indent, ...props }) {\n  const [value, setValue] = React.useState(checked);\n  React.useEffect(() => setValue(checked), [checked]);\n  return React.createElement(ui.TodoBlock, { ...props, indent: indent === undefined ? undefined : Number(indent), checked: value, label: 'To-do', onCheckedChange: setValue }, children);\n};\n",
    "css": ""
   },
   {

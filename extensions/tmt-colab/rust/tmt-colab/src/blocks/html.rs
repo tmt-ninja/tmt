@@ -123,7 +123,18 @@ fn item(block: &Value) -> String {
     format!("{}{note}", rich(&block["text"]))
 }
 
-/// Adjacent items as nested `ul`/`ol`: each level takes its first item's kind.
+fn start_list(tag: &str, depth: usize) -> &'static str {
+    match (tag, depth) {
+        ("ol", 0) => "<ol>",
+        ("ol", 1) => "<ol type=\"a\">",
+        ("ol", _) => "<ol type=\"i\">",
+        (_, 0) => "<ul>",
+        (_, 1) => "<ul type=\"circle\">",
+        (_, _) => "<ul type=\"square\">",
+    }
+}
+
+/// Adjacent items as nested `ul`/`ol`. A jump in depth gets markerless intermediate parents.
 fn list_run(out: &mut String, run: &[(&str, &Value)]) {
     let mut open: Vec<&str> = Vec::new();
     for (_, block) in run {
@@ -140,13 +151,20 @@ fn list_run(out: &mut String, run: &[(&str, &Value)]) {
             if open[depth] == tag {
                 out.push_str("</li>");
             } else {
-                out.push_str(&format!("</li></{}><{tag}>", open[depth]));
+                out.push_str(&format!("</li></{}>", open[depth]));
+                out.push_str(start_list(tag, depth));
                 open[depth] = tag;
             }
         }
+        let carried = open.len();
         while open.len() < depth + 1 {
-            out.push_str(&format!("<{tag}>"));
-            open.push(tag);
+            if !open.is_empty() && open.len() > carried {
+                out.push_str("<li class=\"list-indent-gap\" role=\"presentation\">");
+            }
+            let level = open.len();
+            let kind = if level == depth { tag } else { "ul" };
+            out.push_str(start_list(kind, level));
+            open.push(kind);
         }
         out.push_str(
             match (block["type"].as_str(), block["props"]["checked"] == true) {
@@ -505,7 +523,7 @@ fn children(out: &mut String, all: &Map<String, Value>, parent: &str) {
 
 /// The first line of a rendering: the starter layer's section rhythm, which also marks the page as
 /// one that uses the design system, so Colab paints its plain elements with the editorial layer.
-const STARTER: &str = "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n";
+const STARTER: &str = "<style>@layer tmt-starter{section{margin:0 0 16px}section>:last-child{margin-bottom:0}li.list-indent-gap{list-style:none}li.todo{list-style-type:\"\\2610  \"}li.done{list-style-type:\"\\2611  \"}}</style>\n";
 
 /// The page's live blocks as HTML, each block-level fragment on its own line; nothing for a page
 /// without live blocks.
@@ -671,6 +689,69 @@ mod tests {
                     (
                         8,
                         item(root, "c", "list", json!({"style": "number"}), "again"),
+                    ),
+                ]),
+            ),
+            (
+                "list depth gaps, numbering styles and restarts",
+                doc(vec![
+                    (
+                        1,
+                        item(
+                            root,
+                            "M",
+                            "list",
+                            json!({"style":"number","indent":2}),
+                            "Deep first",
+                        ),
+                    ),
+                    (
+                        2,
+                        item(root, "N", "list", json!({"style":"number"}), "Parent"),
+                    ),
+                    (
+                        3,
+                        item(
+                            root,
+                            "O",
+                            "list",
+                            json!({"style":"number","indent":1}),
+                            "Child",
+                        ),
+                    ),
+                    (
+                        4,
+                        item(
+                            root,
+                            "P",
+                            "todo",
+                            json!({"checked":true,"indent":2}),
+                            "Done",
+                        ),
+                    ),
+                    (
+                        5,
+                        item(
+                            root,
+                            "Q",
+                            "list",
+                            json!({"style":"number","indent":1}),
+                            "Another child",
+                        ),
+                    ),
+                    (
+                        6,
+                        item(root, "R", "list", json!({"style":"number"}), "New parent"),
+                    ),
+                    (
+                        7,
+                        item(
+                            root,
+                            "S",
+                            "list",
+                            json!({"style":"number","indent":1}),
+                            "Restart",
+                        ),
                     ),
                 ]),
             ),

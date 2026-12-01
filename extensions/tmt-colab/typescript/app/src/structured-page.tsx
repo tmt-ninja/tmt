@@ -6,6 +6,7 @@ import { sectionProgress } from './section-view.js';
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -728,14 +729,44 @@ function Blocks({
   ...rest
 }: StructuredPageProps & { parent: string; pointer: Pointer }): ReactNode {
   const drag = pointer.drag;
-  // One flat list keyed by block: nested arrays are keyed by their index, so a block inserted above
-  // would move every later block to another array and remount its text editor, losing the keys it
-  // took (#6221).
-  return tree.children(parent).flatMap((block) => [
+  const scope = useId();
+  const siblings = tree.children(parent);
+  const itemId = (id: string) => `${scope}-list-item-${id}`;
+  const lists = new Map<string, string[]>();
+  const indents = new Map<string, number>();
+  let run: string[] | undefined;
+  for (const block of siblings) {
+    if (block.type === 'list' || block.type === 'todo') {
+      if (!run) {
+        run = [];
+        lists.set(block.id, run);
+      }
+      run.push(itemId(block.id));
+      indents.set(block.id, indentOf(block) + 1);
+    } else {
+      run = undefined;
+    }
+  }
+  // Keep the focusable blocks keyed in one flat DOM run (#6221). ARIA ownership gives each
+  // consecutive list a semantic parent without reparenting or remounting its active editor.
+  return siblings.flatMap((block) => [
+    lists.has(block.id) && (
+      <div
+        key={`list-${block.id}`}
+        className="structured-list-owner"
+        role="list"
+        aria-owns={lists.get(block.id)!.join(' ')}
+      />
+    ),
     drag?.target?.lineBefore === block.id && <BlockDropLine key={`drop-${block.id}`} />,
     <Block
       key={block.id}
       data-block-id={block.id}
+      {...(indents.has(block.id) && {
+        id: itemId(block.id),
+        role: 'listitem',
+        'aria-level': indents.get(block.id),
+      })}
       data-deleted-draft={rest.drafts?.has(block.id) || undefined}
       label={blockLabel(block)}
       kind={KIND[block.type]}

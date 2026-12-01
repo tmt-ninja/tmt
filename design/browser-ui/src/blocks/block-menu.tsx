@@ -5,7 +5,9 @@ import {
   Code2,
   Heading2,
   ImageUp,
+  List,
   ListChecks,
+  ListOrdered,
   Table2,
   Text,
 } from 'lucide-react';
@@ -336,6 +338,20 @@ export const insertGroups: readonly {
         description: 'Columns and rows',
         shortcut: '/table',
         icon: <Table2 />,
+      },
+      {
+        id: 'bulleted-list',
+        label: 'Bulleted list',
+        description: 'Unordered items',
+        shortcut: '-',
+        icon: <List />,
+      },
+      {
+        id: 'numbered-list',
+        label: 'Numbered list',
+        description: 'Items in order',
+        shortcut: '1.',
+        icon: <ListOrdered />,
       },
       {
         id: 'todo',

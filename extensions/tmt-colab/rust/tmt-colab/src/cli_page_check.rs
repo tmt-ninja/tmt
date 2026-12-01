@@ -185,6 +185,9 @@ fn hint_message(code: &str) -> &'static str {
         "block-ops-input" => {
             "This command checks HTML. Apply block operations with tmt colab block batch PAGE --file FILE."
         }
+        "list-marker-paragraph" => {
+            "A paragraph begins with a list marker. Use a list block with style bullet or number; see tmt colab skill blocks."
+        }
         "space-design-unchecked" => {
             "Component checks were skipped. Run tmt colab serve and make sure the pinned draft or release is readable."
         }
@@ -419,28 +422,59 @@ pub fn warnings_json(findings: &[Finding]) -> Value {
     findings_json(findings)
 }
 
-fn is_block_batch(source: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<Value>(source) else {
-        return false;
-    };
-    let ops = value
-        .as_array()
-        .or_else(|| value.get("ops").and_then(Value::as_array));
-    ops.is_some_and(|ops| ops.iter().all(|op| op["op"].is_string()))
+fn block_batch(source: &str) -> Option<Value> {
+    let mut value: Value = serde_json::from_str(source).ok()?;
+    if !value.is_array() {
+        value = value.get_mut("ops")?.take();
+    }
+    value
+        .as_array()?
+        .iter()
+        .all(|op| op["op"].is_string())
+        .then_some(value)
+}
+
+/// Advice for both an explicit check of a block batch and a successful CLI write.
+pub(crate) fn block_batch_hints(ops: &Value) -> Vec<Hint> {
+    let marked_paragraph = ops.as_array().into_iter().flatten().any(|op| {
+        if op["op"] != "insert" || op["type"] != "paragraph" {
+            return false;
+        }
+        let Some((marker, _)) = op["text"].as_str().and_then(|text| text.split_once(' ')) else {
+            return false;
+        };
+        matches!(marker, "-" | "*" | "•")
+            || marker.strip_suffix('.').is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+            })
+            || marker.strip_suffix(')').is_some_and(|letter| {
+                letter.len() == 1 && letter.as_bytes()[0].is_ascii_alphabetic()
+            })
+    });
+    marked_paragraph
+        .then_some(Hint {
+            code: "list-marker-paragraph",
+        })
+        .into_iter()
+        .collect()
 }
 
 /// `tmt colab page check`; `store` is the local state, present only when `--page` needs it.
 pub fn run(state: Option<(&Store, &Keyring, &str, &mut Decoder)>, args: &ArgMatches) -> Result<()> {
     let file = args.get_one::<PathBuf>("file").expect("required file");
     let source = crate::page_source(file)?;
-    let report = match state {
-        _ if is_block_batch(&source) => Report {
-            hints: vec![Hint {
+    let report = match (block_batch(&source), state) {
+        (Some(ops), _) => {
+            let mut hints = vec![Hint {
                 code: "block-ops-input",
-            }],
-            ..Report::default()
-        },
-        Some((store, key, page, decoder)) => {
+            }];
+            hints.extend(block_batch_hints(&ops));
+            Report {
+                hints,
+                ..Report::default()
+            }
+        }
+        (None, Some((store, key, page, decoder))) => {
             let mut report = inspect(
                 &source,
                 Attachments::Page {
@@ -474,7 +508,7 @@ pub fn run(state: Option<(&Store, &Keyring, &str, &mut Decoder)>, args: &ArgMatc
             }
             report
         }
-        None => inspect(&source, Attachments::Unchecked)?,
+        (None, None) => inspect(&source, Attachments::Unchecked)?,
     };
     let name = if file.as_os_str() == "-" {
         "stdin".to_owned()
