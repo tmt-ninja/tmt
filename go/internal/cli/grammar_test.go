@@ -213,7 +213,7 @@ func TestDigestHookGrammarMatchesNative(t *testing.T) {
 					!slices.Equal(inv.operands, []string{fixture.provider}) {
 					t.Fatalf("parse %q = %+v, %v", args, inv, failure)
 				}
-				if inv.has("worker") != (budget != "") || inv.has("work-budget-ms") != (budget != "") ||
+				if inv.legacyDigest != (command == "__focus-hook") || inv.has("worker") != (budget != "") || inv.has("work-budget-ms") != (budget != "") ||
 					inv.options["work-budget-ms"] != budget {
 					t.Fatalf("parse %q lost worker option presence: %+v", args, inv)
 				}

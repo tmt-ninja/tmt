@@ -58,6 +58,20 @@ func run() error {
 			if err := report(fixture, step, out); err != nil {
 				return err
 			}
+		case "notice-current", "notice-legacy", "notice-repeat":
+			command := "__focus-hook"
+			if step == "notice-current" {
+				command = "__digest-hook"
+			}
+			out, err := invoke(binary, []string{command, "claude", "--launch", launch}, map[string]any{
+				"hook_event_name": "Stop", "stop_hook_active": false,
+			})
+			if err != nil {
+				return err
+			}
+			if err := report(fixture, step, out); err != nil {
+				return err
+			}
 		case "digest", "continued":
 			if err := turn(binary, fixture, launch, step); err != nil {
 				return err

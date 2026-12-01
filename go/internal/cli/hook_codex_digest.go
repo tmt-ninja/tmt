@@ -16,7 +16,7 @@ import (
 )
 
 func (app application) runCodexDigest(ctx context.Context, root home.Root, out *os.File, stderr io.Writer, body []byte,
-	scope *core.HookCaptureLaunch, worker bool,
+	scope *core.HookCaptureLaunch, worker, legacy bool,
 ) int {
 	session := codex.DigestHookSession(body)
 	if session == "" {
@@ -41,8 +41,19 @@ func (app application) runCodexDigest(ctx context.Context, root home.Root, out *
 	learning := report.learningOutcome()
 	defer func() { app.recordDigestOutcome(ctx, root, core.DriverCodex, scope, learning) }()
 	handoff := report.handoff
-	if handoff == nil || handoff.Runtime == nil || !validHookIncarnation(*handoff.Runtime) ||
-		handoff.Session != session {
+	if handoff == nil {
+		if legacy && report.refusal == "" {
+			proved := false
+			err := app.withCodexDigestLaunch(ctx, root, session, scope, process.Runner{},
+				func(core.HookCaptureLaunch, codexHookEvidence) error {
+					proved = true
+					return nil
+				})
+			learning = finishLegacyDigestNotice(ctx, root, out, core.DriverCodex, session, proved, err, learning)
+		}
+		return 0
+	}
+	if handoff.Runtime == nil || !validHookIncarnation(*handoff.Runtime) || handoff.Session != session {
 		return 0
 	}
 	store, closeStore, err := app.openDigestStore(ctx, root)

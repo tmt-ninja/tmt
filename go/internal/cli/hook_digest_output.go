@@ -2,9 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"os"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -91,4 +94,30 @@ func (app application) recordDigestOutcome(ctx context.Context, root home.Root, 
 func sameStopDigestClaim(current *core.DigestChecklist, batch core.DigestChecklist) bool {
 	return current != nil && current.IdentityID == batch.IdentityID && current.ID == batch.ID &&
 		current.AttemptToken == batch.AttemptToken && current.State == core.DigestStateClaimed
+}
+
+// Both Claude and Codex use the native systemMessage field.
+const legacyDigestNotice = `{"systemMessage":"tmt: This session was started by an older tmt. Restart it to use the current hooks."}`
+
+func finishLegacyDigestNotice(ctx context.Context, root home.Root, out *os.File, driver core.DriverName,
+	session string, proved bool, proofErr error, prior core.DigestLearningOutcome,
+) core.DigestLearningOutcome {
+	var refusal hookDigestRefusal
+	if errors.As(proofErr, &refusal) {
+		return core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: string(refusal)}
+	}
+	if proofErr != nil || !proved {
+		return prior
+	}
+	claimed, err := digest.ClaimLegacyNotice(ctx, root, driver, session)
+	if err != nil {
+		return core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: "notice_unavailable"}
+	}
+	if !claimed {
+		return prior
+	}
+	// The marker is spent before output, even if the write fails. An
+	// attempted notice suppresses the earlier empty diagnostic, as native does.
+	_, _ = process.WriteHandoff(ctx, out, []byte(legacyDigestNotice))
+	return core.DigestLearningOutcome{}
 }

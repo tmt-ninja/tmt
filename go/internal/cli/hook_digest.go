@@ -75,7 +75,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 		return 0
 	}
 	if inv.operands[0] == "codex" {
-		return app.runCodexDigest(ctx, root, out, stderr, body, launch, inv.has("worker"))
+		return app.runCodexDigest(ctx, root, out, stderr, body, launch, inv.has("worker"), inv.legacyDigest)
 	}
 	stop, ok := claude.DecodeStop(body)
 	if !ok || !stop.CanOfferDigest {
@@ -96,7 +96,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 	learning := report.learningOutcome()
 	defer func() { app.recordDigestOutcome(ctx, root, core.DriverClaude, launch, learning) }()
 	handoff := report.handoff
-	if handoff == nil {
+	if handoff == nil && (!inv.legacyDigest || report.refusal != "") {
 		return 0
 	}
 	store, closeStore, err := app.openDigestStore(ctx, root)
@@ -104,6 +104,11 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 		return 0
 	}
 	defer closeStore()
+	if handoff == nil {
+		_, main, err := app.proveClaudeStop(ctx, store, stop, launch, process.Runner{})
+		learning = finishLegacyDigestNotice(ctx, root, out, core.DriverClaude, stop.Session, main.PID != 0, err, learning)
+		return 0
+	}
 	claim := digest.ClaimedChecklist{
 		Batch: core.DigestChecklist{IdentityID: handoff.Launch.IdentityID, ID: handoff.ChecklistID, AttemptToken: handoff.AttemptToken},
 		Text:  handoff.Digest,

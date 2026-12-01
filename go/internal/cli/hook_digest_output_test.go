@@ -5,6 +5,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -167,5 +169,120 @@ func TestDigestWorkerLearningPreservesRefusalPrecedence(t *testing.T) {
 	}
 	if got := (hookDigestWorkerResult{handoff: &hookDigestHandoff{}}).learningOutcome(); got != (core.DigestLearningOutcome{}) {
 		t.Fatalf("private handoff alone granted learning evidence: %+v", got)
+	}
+}
+
+func TestLegacyDigestNoticeHasOneExclusivePrivateWinner(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	root := home.Root{Dir: t.TempDir()}
+	type result struct {
+		claimed bool
+		err     error
+	}
+	const contenders = 8
+	start := make(chan struct{})
+	results := make(chan result, contenders)
+	for range contenders {
+		go func() {
+			<-start
+			claimed, err := digest.ClaimLegacyNotice(ctx, root, core.DriverClaude, "abc")
+			results <- result{claimed, err}
+		}()
+	}
+	close(start)
+	winners := 0
+	for range contenders {
+		r := <-results
+		if r.err != nil {
+			t.Error(r.err)
+		}
+		if r.claimed {
+			winners++
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("notice had %d claimants", winners)
+	}
+	dir := filepath.Join(root.Dir, "hook-notices")
+	info, err := os.Stat(dir)
+	if err != nil || info.Mode().Perm() != 0700 {
+		t.Fatalf("notice directory = %v, %v", info, err)
+	}
+	name := "claude-ba7816bf8f01cfea414140de5dae2223"
+	info, err = os.Lstat(filepath.Join(dir, name))
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() != 0 {
+		t.Fatalf("notice marker = %v, %v", info, err)
+	}
+}
+
+func TestLegacyDigestNoticeRespectsProofDeadlineAndNoFollow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	root := home.Root{Dir: t.TempDir()}
+	const session = "abc"
+	dir := filepath.Join(root.Dir, "hook-notices")
+	prior := core.DigestLearningOutcome{Kind: core.DigestLearningEmpty, Name: "active_claim"}
+	if got := finishLegacyDigestNotice(ctx, root, nil, core.DriverCodex, session, false, nil, prior); got != prior {
+		t.Fatalf("unproved notice = %+v", got)
+	}
+	if got := finishLegacyDigestNotice(ctx, root, nil, core.DriverCodex, session, false, hookDigestRefusal("launch:session"), prior); got != (core.DigestLearningOutcome{Kind: core.DigestLearningRefused, Name: "launch:session"}) {
+		t.Fatalf("refused notice = %+v", got)
+	}
+	expired, end := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer end()
+	if claimed, err := digest.ClaimLegacyNotice(expired, root, core.DriverCodex, session); claimed || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expired claim = %t, %v", claimed, err)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("notice directory was provisioned: %v", err)
+	}
+	target := t.TempDir()
+	if err := os.Symlink(target, dir); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := digest.ClaimLegacyNotice(ctx, root, core.DriverCodex, session); claimed || err == nil {
+		t.Fatalf("linked directory claim = %t, %v", claimed, err)
+	}
+	if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
+		t.Fatalf("linked directory was written: %v, %v", entries, err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "codex-ba7816bf8f01cfea414140de5dae2223")
+	if err := os.Symlink(filepath.Join(target, "absent"), marker); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := digest.ClaimLegacyNotice(ctx, root, core.DriverCodex, session); claimed || err != nil {
+		t.Fatalf("occupied marker claim = %t, %v", claimed, err)
+	}
+	if _, err := os.Lstat(filepath.Join(target, "absent")); !os.IsNotExist(err) {
+		t.Fatalf("linked marker target was written: %v", err)
+	}
+}
+
+func TestLegacyDigestNoticeDoesNotRetryLostOutput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	root := home.Root{Dir: t.TempDir()}
+	prior := core.DigestLearningOutcome{Kind: core.DigestLearningEmpty, Name: "claim_nothing"}
+	if got := finishLegacyDigestNotice(ctx, root, nil, core.DriverClaude, "abc", true, nil, prior); got != (core.DigestLearningOutcome{}) {
+		t.Fatalf("failed output did not spend the notice: %+v", got)
+	}
+	out, err := os.Create(filepath.Join(t.TempDir(), "provider-stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	if got := finishLegacyDigestNotice(ctx, root, out, core.DriverClaude, "abc", true, nil, prior); got != prior {
+		t.Fatalf("retry replaced empty evidence: %+v", got)
+	}
+	info, err := out.Stat()
+	if err != nil || info.Size() != 0 {
+		t.Fatalf("retry wrote a notice: %v, %v", info, err)
 	}
 }

@@ -14,14 +14,15 @@ import (
 )
 
 type invocation struct {
-	path     []string
-	options  map[string]string
-	repeated map[string][]string
-	operands []string
-	json     bool
-	help     bool
-	version  bool
-	flow     exchangeFlowOptions
+	path         []string
+	legacyDigest bool
+	options      map[string]string
+	repeated     map[string][]string
+	operands     []string
+	json         bool
+	help         bool
+	version      bool
+	flow         exchangeFlowOptions
 }
 
 type argumentScan struct {
@@ -151,6 +152,9 @@ func scanArguments(args []string) (argumentScan, *commandSpec) {
 		default:
 			if len(scan.operands) == 0 {
 				if child := command.child(token); child != nil {
+					if command == &grammar && token == "__focus-hook" {
+						scan.legacyDigest = true
+					}
 					command = child
 					chain = append(chain, child)
 					scan.path = append(scan.path, child.name)

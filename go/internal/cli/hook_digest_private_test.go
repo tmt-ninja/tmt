@@ -153,6 +153,19 @@ func TestPrivateClaudeStopPublishesAndClosesExactContinuation(t *testing.T) {
 		})
 		return admitted, err
 	})
+	if raw := readStage("notice-current"); raw != "" {
+		t.Fatalf("current Digest hook produced an advisory: %q", raw)
+	}
+	if _, err := os.Lstat(filepath.Join(root.Dir, "hook-notices")); !os.IsNotExist(err) {
+		t.Fatalf("current Digest hook touched the advisory directory: %v", err)
+	}
+	const nativeNotice = `{"systemMessage":"tmt: This session was started by an older tmt. Restart it to use the current hooks."}`
+	if raw := readStage("notice-legacy"); raw != nativeNotice {
+		t.Fatalf("first legacy advisory = %q", raw)
+	}
+	if raw := readStage("notice-repeat"); raw != "" {
+		t.Fatalf("legacy hook repeated its advisory: %q", raw)
+	}
 	db, err := sql.Open("sqlite", root.Database)
 	if err != nil {
 		t.Fatal(err)
