@@ -1,7 +1,7 @@
 //! Changing the key of one workspace action: the `keys` group on the settings page and
 //! `config set keys.<action> <key>`. The stored form is `[bind] NEW = "<action>"`, plus for the old
 //! key `unbound` when it was a default or no entry when it was authored; one draft, one CAS write.
-use super::workspace::{OpsKeyScope, WorkspaceKeys, defaults};
+use super::workspace::{OpsKeyScope, WorkspaceKeys, default_bindings};
 use super::*;
 use crate::action::valid_event;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +15,7 @@ pub(super) struct KeyRow {
     pub keys: String,
     pub source: String,
     pub description: String,
+    pub editable: bool,
 }
 
 impl Config {
@@ -29,7 +30,7 @@ impl Config {
     fn rebindable() -> BTreeMap<String, crate::action::Action> {
         OpsKeyScope::ALL
             .into_iter()
-            .flat_map(|scope| defaults(scope).into_values())
+            .flat_map(|scope| default_bindings(scope).values().cloned())
             .map(|action| (action.text.clone(), action))
             .collect()
     }
@@ -54,6 +55,7 @@ impl Config {
             .into_values()
             .map(|action| {
                 let held = Self::holders(&scopes, &action.text);
+                let editable = Self::single_holder(&scopes, &action.text, &held).is_ok();
                 let sources: BTreeSet<_> = held.values().map(String::as_str).collect();
                 let source = match (held.len(), sources.len()) {
                     (0, _) => "unbound".to_owned(),
@@ -69,6 +71,7 @@ impl Config {
                     description: action.description(),
                     action: action.text,
                     source,
+                    editable,
                 }
             })
             .collect())
@@ -81,24 +84,32 @@ impl Config {
         }
         let scopes = self.scope_keys()?;
         let held = Self::holders(&scopes, action);
+        Self::single_holder(&scopes, action, &held).map(|key| key.map(str::to_owned))
+    }
+
+    fn single_holder<'a>(
+        scopes: &[(OpsKeyScope, WorkspaceKeys)],
+        action: &str,
+        held: &'a BTreeMap<String, String>,
+    ) -> Result<Option<&'a str>, SquadError> {
         if held.len() > 1 {
             return Err(invalid(format!(
                 "`{action}` has several keys; edit them in ops.toml."
             )));
         }
-        let Some(old) = held.into_keys().next() else {
+        let Some(old) = held.keys().next() else {
             return Ok(None);
         };
         if scopes.iter().any(|(_, keys)| {
             keys.bindings
-                .get(&old)
+                .get(old)
                 .is_some_and(|bound| bound.text != action)
         }) {
             return Err(invalid(format!(
                 "`{old}` runs different actions in different places; edit it in ops.toml."
             )));
         }
-        Ok(Some(old))
+        Ok(Some(old.as_str()))
     }
 
     /// The draft that moves `action` to `key`. Nothing is written here.
@@ -128,7 +139,7 @@ impl Config {
             }
             if OpsKeyScope::ALL
                 .into_iter()
-                .any(|scope| defaults(scope).contains_key(&old))
+                .any(|scope| default_bindings(scope).contains_key(&old))
             {
                 draft = draft.preview_binding(&global, &old, Some("unbound"))?;
             }
@@ -144,9 +155,9 @@ impl Config {
         }
         let default_keys: BTreeSet<String> = OpsKeyScope::ALL
             .into_iter()
-            .flat_map(defaults)
+            .flat_map(default_bindings)
             .filter(|(_, bound)| bound.text == action)
-            .map(|(key, _)| key)
+            .map(|(key, _)| key.clone())
             .collect();
         let global = BindingLocation::Global;
         let mut draft = self.clone();
@@ -222,6 +233,7 @@ mod tests {
             .find(|row| row.action == "member-checklist")
             .unwrap();
         assert_eq!((row.keys.as_str(), row.source.as_str()), ("J", "bind.J"));
+        assert!(row.editable);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -283,6 +295,7 @@ mod tests {
         let rows = config.key_rows().unwrap();
         let row = rows.iter().find(|row| row.action == "scroll-up").unwrap();
         assert_eq!(row.keys, "k, up");
+        assert!(!row.editable);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

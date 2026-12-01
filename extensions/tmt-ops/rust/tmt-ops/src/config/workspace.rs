@@ -3,6 +3,7 @@
 use super::*;
 use crate::action::{Action, OpsUiAction, Verb};
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 mod panels;
 pub use panels::{
@@ -366,6 +367,20 @@ pub struct WorkspaceKeys {
 }
 
 pub(crate) fn defaults(scope: OpsKeyScope) -> Bindings {
+    default_bindings(scope).clone()
+}
+
+pub(super) fn default_bindings(scope: OpsKeyScope) -> &'static Bindings {
+    static DEFAULTS: OnceLock<BTreeMap<OpsKeyScope, Bindings>> = OnceLock::new();
+    &DEFAULTS.get_or_init(|| {
+        OpsKeyScope::ALL
+            .into_iter()
+            .map(|scope| (scope, build_defaults(scope)))
+            .collect()
+    })[&scope]
+}
+
+fn build_defaults(scope: OpsKeyScope) -> Bindings {
     let mut entries = if scope == OpsKeyScope::Orchestration {
         vec![
             ("1", "agents"),
@@ -1208,7 +1223,7 @@ impl Config {
                 if !removed
                     && !OpsKeyScope::ALL
                         .iter()
-                        .any(|scope| defaults(*scope).contains_key(&key))
+                        .any(|scope| default_bindings(*scope).contains_key(&key))
                 {
                     notices.push(format!(
                         "`bind.{key}` = unbound: `{key}` has no default binding to remove."
