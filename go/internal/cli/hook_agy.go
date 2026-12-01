@@ -58,9 +58,19 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	if isStop && activityOnly && agy.HasSetupStopObserver() {
 		return hookReport{}
 	}
-	claim, probe, failure := app.observeAgyCaller(ctx, root, launch != nil)
+	independentStart := launch == nil && !isPrompt && !isStop && !isTool
+	claim, probe, failure := app.observeAgyCaller(ctx, root, launch != nil || independentStart)
 	if failure != nil {
 		return hookReport{}
+	}
+	independentPTY := independentStart && probe.Server.Host == "pty"
+	if independentPTY {
+		// Native host/pty.rs::resolve uses the recorded supervisor UUID,
+		// even when the marker already advertises one.
+		server, err := storage.ReadExternalDiscovery(ctx, root, probe.Server)
+		if err != nil || server.ServerID == nil || *server.ServerID != probe.Server.ID {
+			return hookReport{}
+		}
 	}
 	store := app.store
 	if store == nil {
@@ -83,7 +93,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	observer := runtime.Observer{Process: process.Runner{}}
 	callerPID := os.Getpid()
 	var original runtime.Incarnation
-	if target == nil && launch == nil && !isStop && !isPrompt && !isTool {
+	if target == nil && independentStart && probe.Server.Host == "tmux" {
 		pane := bindingPane(probe, claim.pane)
 		if pane == nil || pane.Marker != nil {
 			return hookReport{}
@@ -113,7 +123,13 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		recordAgyStartRefusal(ctx, store, *target, session, reason)
 		return app.hookFailed("agy", body, false)
 	}
-	independentStart := launch == nil && !isPrompt && !isStop && !isTool
+	if independentPTY {
+		session := binding.Session
+		session.StartRefusal = nil
+		if session != (core.BindingSessionState{RuntimeState: "unknown"}) {
+			return hookReport{}
+		}
+	}
 	proved, err := observer.MainInPane(ctx, callerPID, int(binding.PanePID), "agy")
 	if err != nil || !proved.Valid() {
 		if independentStart && binding.Session.PlainProgram == nil {
@@ -244,10 +260,9 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
 }
 
-// observeAgyCaller mirrors native observed_hook_pane for a scoped PTY
-// lifecycle, activity or Stop callback. Unscoped PTY and mixed claims
-// cannot select tmux here.
-func (app application) observeAgyCaller(ctx context.Context, root home.Root, managedPTY bool) (callerClaim, core.EndpointProbe, *output.Failure) {
+// observeAgyCaller mirrors native observed_hook_pane for a supported PTY
+// callback. Refused PTY locators and mixed claims cannot select tmux here.
+func (app application) observeAgyCaller(ctx context.Context, root home.Root, allowPTY bool) (callerClaim, core.EndpointProbe, *output.Failure) {
 	if app.caller.lookup == nil {
 		return callerClaim{}, core.EndpointProbe{}, identityRequired()
 	}
@@ -262,7 +277,7 @@ func (app application) observeAgyCaller(ctx context.Context, root home.Root, man
 	}
 	tmuxSocket, _ := app.caller.lookup("TMUX")
 	tmuxPane, _ := app.caller.lookup("TMUX_PANE")
-	if !managedPTY || id == "" || socket == "" || tmuxSocket != "" || tmuxPane != "" ||
+	if !allowPTY || id == "" || socket == "" || tmuxSocket != "" || tmuxPane != "" ||
 		host.ReadExternalApprovals(root).NamesExternalCaller(app.caller.lookup) {
 		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing()
 	}

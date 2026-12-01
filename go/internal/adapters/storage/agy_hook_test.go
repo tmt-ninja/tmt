@@ -190,6 +190,63 @@ func agyActiveCaptureFixture(t *testing.T) (*Storage, core.EndpointKey, ports.Ho
 	}
 }
 
+func TestAgyIndependentPTYStartupOnlyAdmitsEmptyBinding(t *testing.T) {
+	store, key := piHookFixture(t)
+	key.Host = "pty"
+	editResumeFixture(t, store, "UPDATE bindings SET transport='pty'")
+	target := func() ports.AgyHookTarget {
+		t.Helper()
+		var got *ports.AgyHookTarget
+		err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			var err error
+			got, err = tx.Bindings().ReadAgyHookTarget(key)
+			return err
+		})
+		if err != nil || got == nil {
+			t.Fatalf("read empty PTY Agy target = %+v: %v", got, err)
+		}
+		return *got
+	}
+	initial := target()
+	event := ports.AgyStartupObservation{Target: initial,
+		Runtime: core.ProcessIncarnation{PID: 120, StartIdentity: "agy-runtime"},
+		Session: "independent", ObservedAtMs: 10_000}
+	observe := func(event ports.AgyStartupObservation, want bool) {
+		t.Helper()
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			got, err := tx.Bindings().ObserveAgyStartup(event)
+			requireBindingChange(t, got, err, want)
+			return nil
+		})
+	}
+	before := noticeChanges(t, store)
+	pane := event
+	pane.Runtime = core.ProcessIncarnation{PID: initial.Binding.PanePID, StartIdentity: *initial.Binding.PaneIncarnation}
+	observe(pane, false)
+	other := event
+	other.IncumbentEvidence = ports.RuntimeIncumbentGone
+	observe(other, false)
+	requireNoNoticeWrites(t, store, before)
+	observe(event, true)
+	named := target()
+	if got := named.Binding.Session; got.RuntimeState != "running" || got.LaunchOwner != nil ||
+		got.Runtime == nil || *got.Runtime != event.Runtime || got.ProviderSessionID == nil || *got.ProviderSessionID != event.Session {
+		t.Fatalf("independent PTY session = %+v", got)
+	}
+	before = noticeChanges(t, store)
+	observe(event, false)
+	event.Target = named
+	observe(event, false)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		got, err := tx.Bindings().RecordAgyStartRefusal(ports.AgyStartRefusalObservation{
+			Target: named, Reason: ports.AgyStartPaneProcess, Session: event.Session, ObservedAtMs: 11_000,
+		})
+		requireBindingChange(t, got, err, false)
+		return nil
+	})
+	requireNoNoticeWrites(t, store, before)
+}
+
 func TestAgyPTYStopCaptureRequiresExactOwnedScope(t *testing.T) {
 	store, key, input := agyActiveCaptureFixture(t)
 	ctx := t.Context()

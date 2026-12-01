@@ -71,10 +71,9 @@ func TestManagedAgyStartupStagesAndFencesExactForeground(t *testing.T) {
 			requireNoNoticeWrites(t, store, before)
 			if builtin {
 				invalid := start
-				invalid.Owner = nil
-				observe(invalid, false)
-				invalid = start
 				invalid.FirstPreInvocation = true
+				observe(invalid, false)
+				invalid.Owner = nil
 				observe(invalid, false)
 				invalid.FirstPreInvocation, invalid.InitialAdoption = false, true
 				observe(invalid, false)

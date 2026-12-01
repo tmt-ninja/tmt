@@ -2040,7 +2040,7 @@ remove or keep (lead final gap review).
   checks the fake executable, pre-admission staging with a frozen private
   binding, late startup with context, exact v6 state and launch exit.
   `TestManagedAgyStartupStagesAndFencesExactForeground` pins early stage
-  consumption and refuses a mismatched child and unscoped PTY startup.
+  consumption and refuses a mismatched child and an unscoped prompt.
   Managed PTY PreInvocation and tool callbacks now reuse that proof and
   the native `observe_bound_main_event_with` writer boundaries. The first
   admitted prompt learns a session before a separate prompt transaction.
@@ -2059,8 +2059,17 @@ remove or keep (lead final gap review).
   queue write. `TestAgyPTYStopCaptureRequiresExactOwnedScope` pins an
   ownerless or changed binding, owner, runtime, session or selection
   and refuses other drivers using the Agy scope.
-  Next: independent PTY, then other and nested hosts. Keep Digest handoff
-  admission in CLI-49f and consented transcript/usage in CLI-29c.
+  Independent SessionStart now learns a named child on an already bound
+  empty PTY. It resolves the exact recorded supervisor UUID before admission,
+  matches the marker and both live starts, and keeps the new session unowned
+  per native `host/pty.rs::resolve` and `AgyObservation::propose`.
+  `TestIndependentAgyPTYSessionStartMatchesNative` pins the child, pane and
+  foreign-driver outcomes and rejects registry, marker and start drift.
+  `TestAgyIndependentPTYStartupOnlyAdmitsEmptyBinding` pins the empty
+  binding fence, including refusal to reuse a learned key in this slice.
+  Next: independent PTY prompt and Stop adoption, then remaining unmarked,
+  replacement and other/nested host cases. Keep Digest in CLI-49f and
+  consented transcript/usage in CLI-29c.
 - [ ] `CLI-29c`. Agy Stop transcript fallback and usage observations.
   Port the consented bounded transcript and usage-coordinates handoff for
   ordinary and BeforeDigest capture. Reuse GO1-43's queued usage worker.

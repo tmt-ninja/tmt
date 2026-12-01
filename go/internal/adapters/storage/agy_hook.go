@@ -85,15 +85,21 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	target := event.Target
 	expected := &target.Binding
 	old := expected.Session
+	session := old
+	if !event.InitialAdoption {
+		session.StartRefusal = nil
+	}
 	sameStart := event.Owner == nil && !event.InitialAdoption &&
 		old.LaunchOwner == nil && old.PlainProgram == nil && old.Runtime != nil && *old.Runtime == event.Runtime &&
 		old.ProviderSessionID != nil
 	samePlain := event.Owner == nil && !event.InitialAdoption && !event.FirstPreInvocation &&
 		event.IncumbentEvidence == ports.RuntimeIncumbentUnproved && expected.MatchesSessionlessPlainRuntime(event.Runtime)
 	allowPaneProcess := samePlain || event.InitialAdoption || event.FirstPreInvocation && sameStart
-	scopedPTY := expected.Server.Host == "pty" && event.Owner != nil &&
+	emptyPTYStart := event.Owner == nil && !event.FirstPreInvocation &&
+		session == (core.BindingSessionState{RuntimeState: "unknown"})
+	ptyStartup := expected.Server.Host == "pty" && (event.Owner != nil || emptyPTYStart) &&
 		!event.InitialAdoption && event.IncumbentEvidence == ports.RuntimeIncumbentUnproved
-	if (expected.Server.Host != "tmux" && !scopedPTY) || !event.IncumbentEvidence.Valid() ||
+	if (expected.Server.Host != "tmux" && !ptyStartup) || !event.IncumbentEvidence.Valid() ||
 		event.Runtime.PID == expected.PanePID && (!allowPaneProcess || expected.PaneIncarnation == nil ||
 			*expected.PaneIncarnation != event.Runtime.StartIdentity) ||
 		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
@@ -109,10 +115,6 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 	}
 	if samePlain && old.RuntimeState == "ended" {
 		return false, nil
-	}
-	session := old
-	if !event.InitialAdoption {
-		session.StartRefusal = nil
 	}
 	if event.Owner == nil && !replacement && !sameStart && !samePlain && session != (core.BindingSessionState{RuntimeState: "unknown"}) {
 		return false, nil
@@ -261,7 +263,10 @@ func (r bindingRows) ObserveAgyStartup(event ports.AgyStartupObservation) (bool,
 // RecordAgyStartRefusal mirrors native record_start_refusal and set_session_state.
 func (r bindingRows) RecordAgyStartRefusal(event ports.AgyStartRefusalObservation) (bool, error) {
 	expected := &event.Target.Binding
-	if expected.Server.Host != "tmux" || expected.PaneIncarnation == nil ||
+	session := expected.Session
+	session.StartRefusal = nil
+	emptyPTY := expected.Server.Host == "pty" && session == (core.BindingSessionState{RuntimeState: "unknown"})
+	if (expected.Server.Host != "tmux" && !emptyPTY) || expected.PaneIncarnation == nil ||
 		!event.Reason.Valid() || !validStart(event.Session) || !safeTime(event.ObservedAtMs) {
 		return false, nil
 	}

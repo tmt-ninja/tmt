@@ -17,7 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -49,6 +51,271 @@ func TestManagedAgyPTYPromptAndToolsMatchNative(t *testing.T) {
 func TestManagedAgyPTYStopMatchesNative(t *testing.T) {
 	checkManagedAgyPTYCallbacks(t, []string{"stop", "await stop same", "await stop next",
 		"await stop interrupt", "await stop capture failure", "await stop observer owns capture"})
+}
+
+func TestIndependentAgyPTYSessionStartMatchesNative(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	binaries := t.TempDir()
+	goBinary, fake := filepath.Join(binaries, flavor.Binary), filepath.Join(binaries, "agy")
+	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt-go")
+	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
+	for _, scenario := range []string{"child", "pane", "foreign"} {
+		t.Run(scenario, func(t *testing.T) {
+			var goEvidence string
+			t.Run("Go", func(t *testing.T) {
+				goEvidence = independentAgyPTYStart(t, ctx, goBinary, fake, scenario, false)
+			})
+			t.Run("Rust", func(t *testing.T) {
+				native := os.Getenv("TMT_GO_PARITY_NATIVE")
+				if !flavor.NativeCompatible || native == "" {
+					t.Skip("nativecompat and configured native oracle required")
+				}
+				if rust := independentAgyPTYStart(t, ctx, native, fake, scenario, true); rust != goEvidence {
+					t.Fatalf("independent PTY SessionStart differs\nGo:   %s\nRust: %s", goEvidence, rust)
+				}
+			})
+		})
+	}
+}
+
+func independentAgyPTYStart(t *testing.T, ctx context.Context, executable, fake, scenario string, native bool) string {
+	t.Helper()
+	t.Setenv("TMPDIR", "/tmp")
+	world, err := os.MkdirTemp("", "g1-ai-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(world); err != nil {
+			t.Error(err)
+		}
+	})
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	const pane = "pty_0123456789abcdef0123456789abcdef"
+	socket := filepath.Join(root.Dir, "pty", pane+".sock")
+	program := []string{fake}
+	if scenario != "pane" {
+		// Keep the shell as the program and make Agy a separate child on
+		// both macOS and Linux. The explicit exit prevents a tail exec.
+		program = []string{"/bin/sh", "-c", `"$1"; status=$?; exit "$status"`, "agy-fixture", fake}
+	}
+	args := append([]string{"__pty-serve", filepath.Dir(socket), pane, "80", "24"}, program...)
+	supervisor := exec.CommandContext(ctx, executable, args...)
+	supervisor.Dir = world
+	supervisor.Env = append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(world, "home"),
+		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), flavor.EnvHome+"="+root.Dir,
+		"PATH="+filepath.Dir(fake)+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
+		"TMT_GO_AGY_DIGEST_FIXTURE="+world, "TMT_GO_AGY_RECORD_ARGV=1", "TMT_GO_AGY_SPLIT_HOOK_OUTPUT=1",
+		"ANTIGRAVITY_APP_DATA_DIR="+filepath.Join(world, "agy-home"))
+	stdout, err := supervisor.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var diagnostics focusTerminalOutput
+	supervisor.Stderr = &diagnostics
+	if err := clitest.Start(supervisor); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if supervisor.ProcessState == nil {
+			_ = supervisor.Process.Kill()
+			_ = supervisor.Wait()
+		}
+	}()
+	ready, err := bufio.NewReader(stdout).ReadString('\n')
+	var programPID int
+	if _, scan := fmt.Sscanf(ready, "ready %d", &programPID); err != nil || scan != nil || programPID <= 0 {
+		t.Fatalf("independent PTY readiness = %q: %v, stderr: %s", ready, err, diagnostics.String())
+	}
+	read := func(name string) string {
+		t.Helper()
+		var data []byte
+		waitForPrivateFake(t, ctx, func() (bool, error) {
+			var err error
+			data, err = os.ReadFile(filepath.Join(world, name))
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+		return string(data)
+	}
+	var argv []string
+	if err := json.Unmarshal([]byte(read("argv")), &argv); err != nil || len(argv) != 1 {
+		t.Fatalf("independent fake argv = %q: %v", argv, err)
+	}
+	executed, err := filepath.EvalSymlinks(argv[0])
+	wantExecutable, wantErr := filepath.EvalSymlinks(fake)
+	if err != nil || wantErr != nil || executed != wantExecutable {
+		t.Fatalf("independent Agy executable = %q, want %q: %v, %v", executed, wantExecutable, err, wantErr)
+	}
+	var fakePID int
+	if _, err := fmt.Sscan(read("provider-ready"), &fakePID); err != nil || (fakePID == programPID) != (scenario == "pane") {
+		t.Fatalf("Agy PID %d, member PID %d, scenario %s: %v", fakePID, programPID, scenario, err)
+	}
+	child, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, fakePID)
+	if err != nil || child.State != runtime.Alive || !child.Incarnation.Valid() {
+		t.Fatalf("private Agy child = %+v: %v", child, err)
+	}
+	member, err := pty.ObserveMemberCaller(ctx, root, pane, socket, fakePID)
+	if err != nil || member == nil || member.Marker != nil || member.Program.PID != uint64(programPID) ||
+		member.Supervisor.PID != uint64(supervisor.Process.Pid) {
+		t.Fatalf("independent PTY peer = %+v: %v", member, err)
+	}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	identity := core.Identity{ID: "44444444-4444-4444-8444-444444444444", Name: "Member",
+		CanonicalName: "member", Lifetime: core.LifetimeSaved}
+	now := hookNowMs()
+	if err := store.Write(ctx, func(tx ports.StoreTx) error { return tx.Identities().Insert(identity, now) }); err != nil {
+		t.Fatal(err)
+	}
+	server := storage.HostServerIncarnation{Host: "pty", SocketPath: socket,
+		ServerPID: member.Supervisor.PID, ServerStartTime: member.Supervisor.StartIdentity}
+	serverID, err := store.HostServerID(ctx, server, now)
+	if err != nil || !core.ValidUUID(serverID) {
+		t.Fatalf("record fixture supervisor UUID = %q: %v", serverID, err)
+	}
+	binding := core.Binding{
+		ID: "55555555-5555-4555-8555-555555555555", IdentityID: identity.ID, PaneID: pane, PanePID: member.Program.PID,
+		PaneIncarnation: &member.Program.StartIdentity,
+		Server:          core.ServerEvidence{Host: "pty", ID: serverID, Socket: socket, PID: server.ServerPID, StartTime: server.ServerStartTime},
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	write := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row := func(query string, args ...any) string {
+		t.Helper()
+		var value string
+		if err := db.QueryRowContext(ctx, query, args...).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	write("PRAGMA busy_timeout=1000")
+	write(`INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
+		pane_pid,pane_incarnation,bound_at,last_verified_at) VALUES (?,?,'pty',?,?,?,?,?,?,?,'2100','2100')`,
+		binding.ID, identity.ID, pane, serverID, socket, server.ServerPID, server.ServerStartTime,
+		binding.PanePID, *binding.PaneIncarnation)
+	if scenario == "foreign" {
+		write("INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel) VALUES (?,'codex',1)", identity.ID)
+	}
+	applied, err := member.PublishBinding(ctx, root, binding, identity, nil)
+	if err != nil || !applied {
+		t.Fatalf("publish private independent marker = %t: %v", applied, err)
+	}
+	send := func(stage string) {
+		t.Helper()
+		if outcome, err := pty.DeliverMember(ctx, root, identity, binding, stage, 0); err != nil || outcome != ports.DeliveryDelivered {
+			t.Fatalf("deliver fake Agy stage %s = %v: %v", stage, outcome, err)
+		}
+	}
+	callback := func(stage string) (string, string) {
+		t.Helper()
+		send(stage)
+		out, diagnostic := strings.TrimSpace(read(stage)), read(stage+"-stderr")
+		for _, suffix := range []string{"", "-stderr"} {
+			if err := os.Remove(filepath.Join(world, stage+suffix)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out, diagnostic
+	}
+	snapshot := func() string {
+		return row(`SELECT json_array(b.id,b.server_id,b.pane_id,b.pane_pid,b.pane_incarnation,b.server_start_time,
+			b.runtime_state,b.last_transition,b.runtime_pid,b.runtime_start_identity,b.launch_owner_pid,b.launch_owner_start_identity,
+			b.observed_provider_session_id,b.runtime_start_refusal,p.preferred_harness,p.channel,p.provider_session_id,
+			p.driver_state_version,p.driver_state,(SELECT count(*) FROM host_servers),(SELECT count(*) FROM launch_observations),
+			(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM identities))
+			FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`)
+	}
+	refused := func(stage string) {
+		t.Helper()
+		before := snapshot()
+		out, _ := callback(stage)
+		if after := snapshot(); out != "{}" || after != before {
+			t.Fatalf("refused %s returned %q or changed rows: %s -> %s", stage, out, before, after)
+		}
+	}
+	if scenario == "child" {
+		if !native {
+			refused("pty-mixed")
+		}
+		refused("pty-wrong-socket")
+		mismatchedID := "77777777-7777-4777-8777-777777777777"
+		write("UPDATE host_servers SET server_id=? WHERE server_id=?", mismatchedID, serverID)
+		refused("startup")
+		write("UPDATE host_servers SET server_id=? WHERE server_id=?", serverID, mismatchedID)
+		write("DELETE FROM host_servers WHERE server_id=?", serverID)
+		refused("startup")
+		write("INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms) VALUES (?,'pty',?,?,?,?)",
+			serverID, socket, server.ServerPID, server.ServerStartTime, now)
+		for _, column := range []string{"id", "server_start_time", "pane_incarnation"} {
+			original := row("SELECT " + column + " FROM bindings")
+			replacement := "fixture-drift"
+			if column == "id" {
+				replacement = "66666666-6666-4666-8666-666666666666"
+			}
+			write("UPDATE bindings SET "+column+"=?", replacement)
+			refused("startup")
+			write("UPDATE bindings SET "+column+"=?", original)
+		}
+	}
+	since := hookNowMs()
+	out, diagnostic := callback("startup")
+	result := row(`SELECT json_array(b.runtime_state,b.last_transition,b.runtime_pid=?,b.runtime_start_identity=?,
+		b.launch_owner_pid,b.launch_owner_start_identity,b.observed_provider_session_id,
+		p.preferred_harness,p.channel,p.remembered_harness,p.runtime_mode,p.provider_session_id,p.driver_state_version,
+		json_remove(p.driver_state,'$.observed.observedAtMs'),(SELECT count(*) FROM launch_observations),
+		(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM host_servers))
+		FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id`, fakePID, child.Incarnation.Start)
+	switch scenario {
+	case "child":
+		const want = `["running","started",1,1,null,null,"agy-fixture-session","agy",null,"agy","default","agy-fixture-session",5,{"model":"gemini-2.5-pro-high","observed":{"model":"gemini-2.5-pro-high"}},0,0,1]`
+		if result != want || !strings.Contains(out, `"systemMessage"`) || !strings.Contains(out, string(identity.ID)) || diagnostic != "" {
+			t.Fatalf("independent member did not learn exactly: %s; stdout %q, stderr %q", result, out, diagnostic)
+		}
+		if !native {
+			refused("startup")
+		}
+	case "pane", "foreign":
+		reason := "pane_process"
+		if scenario == "foreign" {
+			reason = "driver_mismatch"
+		}
+		assertAgyStartRefusal(t, ctx, db, diagnostic, reason, since)
+		if out != "{}" || row(`SELECT runtime_pid IS NULL AND launch_owner_pid IS NULL AND observed_provider_session_id IS NULL FROM bindings`) != "1" {
+			t.Fatalf("refusal %s admitted a runtime: %q %s", reason, out, result)
+		}
+	}
+	send("quit")
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		terminal, err := pty.ReadTerminalState(ctx, root, identity, binding)
+		if errors.Is(err, pty.ErrTerminalUnverified) {
+			return false, nil
+		}
+		return terminal.Ended != nil && terminal.Ended.Kind == ptyprotocol.ExitCode && terminal.Ended.Value == 0, err
+	})
+	if err := pty.CloseVerifiedMember(ctx, root, identity, binding); err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.Wait(); err != nil {
+		t.Fatalf("independent supervisor exit: %v, stderr: %s", err, diagnostics.String())
+	}
+	return out + "\n" + result
 }
 
 func checkManagedAgyPTYCallbacks(t *testing.T, scenarios []string) {
