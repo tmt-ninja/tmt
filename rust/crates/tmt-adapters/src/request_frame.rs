@@ -29,7 +29,8 @@ pub fn request_with_reply(message: &str, sender: &str, request_id: &str, receipt
 /// What a request typed to a driver that captures replies says after its message (#7126):
 /// no reply command or receipt, because the final message of the turn this exact text starts
 /// is recorded as the reply.
-pub const CAPTURED_GUIDANCE: &str = "Answer in this turn: your final message is recorded as the reply. Do not run tmt reply.";
+pub const CAPTURED_GUIDANCE: &str =
+    "Answer in this turn: your final message is recorded as the reply. Do not run tmt reply.";
 
 /// A request for a driver that captures replies: the message, who sent it and
 /// [`CAPTURED_GUIDANCE`]. The whole text is what the reply capture binds by, so it is built

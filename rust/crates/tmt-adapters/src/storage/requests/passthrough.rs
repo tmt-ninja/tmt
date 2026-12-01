@@ -400,7 +400,12 @@ fn bound_requests(
 fn raise_originator_attention(db: &Connection, answered: &[Bound]) -> Result<(), StorageError> {
     let mut records = super::RequestRows(db, None, None, None);
     // A recorded reply raised its own attention; a reply that came first already had.
-    for Bound { request, originator, .. } in answered.iter().filter(|b| !b.records_reply) {
+    for Bound {
+        request,
+        originator,
+        ..
+    } in answered.iter().filter(|b| !b.records_reply)
+    {
         let Some(originator) = originator else {
             continue;
         };
