@@ -78,9 +78,9 @@ func repairExtension(ctx context.Context, product, prefix, running string,
 		return result, err
 	}
 	old := observed.receipt
-	result.Executable = filepath.Join(observed.prefix, "bin", binary)
-	result.Version = old.versionText
 	if observed.damage == nil {
+		result.LocalExtensionInstallation = observed.installation(binary)
+		result.Skills = nil // Preserve the healthy repair no-op report.
 		return result, nil
 	}
 	candidate, err := acquire(old)

@@ -351,6 +351,18 @@ type localExtensionSelection struct {
 	damage    *extensionReceiptDamage
 }
 
+func (selection *localExtensionSelection) executable(binary string) string {
+	return filepath.Join(selection.prefix, "lib", binary, "releases", selection.releaseID, binary)
+}
+
+func (selection *localExtensionSelection) installation(binary string) LocalExtensionInstallation {
+	return LocalExtensionInstallation{
+		Executable: filepath.Join(selection.prefix, "bin", binary), Version: selection.receipt.versionText,
+		Skills:           extensionSkillNames(maps.Keys(selection.receipt.fileDigests)),
+		activeExecutable: selection.executable(binary), activeReceipt: selection.receipt.fingerprint,
+	}
+}
+
 // observeLocalExtensionSelection verifies the installed release, and records the
 // exact directory, receipt and link identities for the lock-time reread.
 func observeLocalExtensionSelection(prefix, product, binary string) (*localExtensionSelection, error) {
@@ -550,7 +562,7 @@ func activateExtensionReplacement(ctx context.Context, expected *localExtensionS
 	if err := finalize(); err != nil {
 		return result, err
 	}
-	return LocalExtensionInstallation{Executable: path, Version: candidate.version, Skills: localExtensionSkills(candidate)}, nil
+	return expected.installation(binary), nil
 }
 
 // planLocalExtensionReplacement is the stable/alpha Preserve branch of

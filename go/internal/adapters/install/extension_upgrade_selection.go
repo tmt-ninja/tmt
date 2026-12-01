@@ -5,7 +5,6 @@ package install
 import (
 	"context"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -102,11 +101,8 @@ func upgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 		selection.Exact = frozen.selected
 	}
 	currentResult := PublishedExtensionUpgrade{
-		LocalExtensionInstallation: LocalExtensionInstallation{
-			Executable: filepath.Join(expected.prefix, "bin", binary), Version: receipt.versionText,
-			Skills: extensionSkillNames(maps.Keys(receipt.fileDigests)),
-		},
-		SkippedPinned: selection.SkippedPinned,
+		LocalExtensionInstallation: expected.installation(binary),
+		SkippedPinned:              selection.SkippedPinned,
 	}
 	currentResult.PreviousSkills = currentResult.Skills
 	if selection.SkippedPinned {

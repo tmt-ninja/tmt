@@ -1905,7 +1905,7 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   follows native `managed.rs::release_skills` under the existing product
   lock. It reads only receipt-listed skills through bounded no-follow opens,
   rehashes their bytes, and refuses the whole result on receipt or activation
-  drift. `TestReadExtensionReleaseSkillsReadsExactActiveTree` pins sorted exact
+  drift. `TestWithActiveSkillsReadsExactActiveTree` pins sorted exact
   and empty output, changed, linked and oversized files, and lock refusal.
   Explicit `extension install --skills` follows native split-root admission
   before activation, and reads the verified release before passing its skills
@@ -2225,8 +2225,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   uses private managed releases and injected acquisition to pin worker and
   acquisition order, explicit consent, target drift and uncertain apply with
   no replay. The trial fixture refuses even when both execution and acquisition
-  are injected. New offers, prefetch, worker skill publication, completion
-  protocol remain separate. The human parent renders bounded worker events
+  are injected. New offers, prefetch, and the completion protocol remain
+  separate. The installed worker shares explicit upgrade's owned-skill
+  settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
+  It pins the elected executable and receipt and holds the product lock
+  through bounded bundle reads and the existing no-force publication and
+  removal writers. A skill failure stays advisory and sets the settled
+  warning bit. `TestExtensionUpgradeWorkerRefreshesExactOwnedSkills` pins
+  refresh and retirement, preserves foreign ownership, and proves that
+  pointer drift after activation leaves the private skill home unchanged. The human parent renders bounded worker events
   through the existing progress blocks in one ordered region, and closes
   it before the report. JSON still emits only its final document. The
   success and failure text in `TestApplyExtensionUpgradeChildPlanUsesExactPrivateWorker`

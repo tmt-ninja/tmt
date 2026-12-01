@@ -338,6 +338,7 @@ func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix str
 		result, err := install.UpgradeSelectedPublishedExtension(ctx, row.Product, prefix, row.Version, row.Selected,
 			Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks(), observe)
 		applied := extensionUpgradeApplyRow{Product: row.Product, Status: "unchanged"}
+		var warning bool
 		if err != nil {
 			status = 1
 			applied.Status = "failed"
@@ -349,10 +350,9 @@ func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix str
 			}
 			details := localExtensionInstallReport{
 				product: row.Product, executable: result.Executable, version: result.Version, upgrade: true, changed: result.Changed,
-				publication: newExtensionSkillPublication(result.Skills), restartHint: result.RestartHint,
+				publication: refreshExtensionSkills(prefix, row.Product, result.LocalExtensionInstallation), restartHint: result.RestartHint,
 			}
-			// Worker skill publication remains pending separate authorization.
-			details.publication.skipped = true
+			warning = details.publication.warning != nil
 			if result.Changed {
 				switch row.Product {
 				case "ops":
@@ -363,7 +363,7 @@ func (app application) applyExtensionUpgradePlan(ctx context.Context, prefix str
 			}
 			applied.Details = details.JSON()
 		}
-		sender.settle(err != nil)
+		sender.settle(err != nil, warning)
 		report.Products = append(report.Products, applied)
 	}
 	return report, status

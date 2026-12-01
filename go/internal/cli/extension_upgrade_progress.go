@@ -75,13 +75,12 @@ func (s *extensionProgressSender) observeAt(progress release.NativeProgress, now
 	s.send(event)
 }
 
-func (s *extensionProgressSender) settle(failed bool) {
+func (s *extensionProgressSender) settle(failed, warning bool) {
 	s.flushDownload()
 	if failed {
 		s.send(extensionProgressEvent{Kind: "failed"})
 		return
 	}
-	warning := false
 	s.send(extensionProgressEvent{Kind: "settled", Warning: &warning})
 }
 

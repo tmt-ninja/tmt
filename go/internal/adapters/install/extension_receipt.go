@@ -181,27 +181,28 @@ func inspectExtensionReceipt(prefix, product string) (installedExtensionReceipt,
 	return result, nil
 }
 
-// ReadExtensionReleaseSkills reads the exact active release skill tree under
-// the product lock, following native managed.rs::release_skills.
-func ReadExtensionReleaseSkills(prefix, product string) ([]OwnedSkill, error) {
+// WithActiveSkills verifies the elected installation and holds its product
+// lock while the caller publishes or retires owned skills.
+func (i LocalExtensionInstallation) WithActiveSkills(prefix, product string, use func([]OwnedSkill)) error {
 	if !officialExtension(product) {
-		return nil, errors.New("Unknown official extension.")
+		return errors.New("Unknown official extension.")
 	}
 	if prefix == "" {
-		return nil, errors.New("Installation prefix must not be empty.")
+		return errors.New("Installation prefix must not be empty.")
 	}
 	binary := "tmt-" + product
-	var result []OwnedSkill
-	err := withLockedExtensionSlot(prefix, product, binary, os.O_RDONLY, extensionSlotOptions{},
+	return withLockedExtensionSlot(prefix, product, binary, os.O_RDONLY, extensionSlotOptions{},
 		func(control *os.Root, _ *os.File, selected *localExtensionSelection) error {
-			var err error
-			result, err = readSelectedExtensionSkills(control, product, binary, selected)
-			return err
+			if i.activeExecutable != selected.executable(binary) || i.activeReceipt != selected.receipt.fingerprint {
+				return errNativeReleaseChanged
+			}
+			bundle, err := readSelectedExtensionSkills(control, product, binary, selected)
+			if err != nil {
+				return err
+			}
+			use(bundle)
+			return nil
 		})
-	if err != nil {
-		return nil, err
-	}
-	return result, nil
 }
 
 var errExtensionSkillDigest = errors.New("An installed agent skill file has changed; TMT will not use or replace this release.")

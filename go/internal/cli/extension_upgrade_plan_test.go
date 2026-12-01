@@ -17,8 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -561,5 +563,144 @@ func TestExtensionUpgradeApplyBindsPredecessorAndFrozenTarget(t *testing.T) {
 	if got := run(approved, 1); !bytes.Contains(got, []byte("EXTENSION_UPGRADE_PLAN_INVALID")) ||
 		calls != 3 || !reflect.DeepEqual(after, snapshotInstallFixture(t, world)) {
 		t.Fatalf("replay reached acquisition or modified the install: %s, calls=%d", got, calls)
+	}
+}
+
+type extensionProgressWriter func([]byte) (int, error)
+
+func (f extensionProgressWriter) Write(data []byte) (int, error) { return f(data) }
+
+func TestExtensionUpgradeWorkerRefreshesExactOwnedSkills(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial refuses the worker before activation")
+	}
+	const previous, selected = "1.2.3-alpha.4", "1.2.3-alpha.5"
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	name := "tmt-ops-" + target + ".tar.gz"
+	oldManifest, oldArchive := privateExtensionArchive(t, "ops", name, target, previous, "", map[string]string{
+		"skills/updated/SKILL.md": "old bytes", "skills/retired/SKILL.md": "retired", "skills/foreign/SKILL.md": "old bundled bytes",
+	})
+	manifest, archive := privateExtensionArchive(t, "ops", name, target, selected, "", map[string]string{
+		"skills/updated/SKILL.md": "selected bytes", "skills/new/SKILL.md": "new",
+	})
+	for _, tc := range []struct{ name, status, warning string }{
+		{"owned refresh", "current", ""},
+		{"superseded release", "warning", "EXTENSION_INSTALLATION_INVALID"},
+		{"foreign target", "warning", "EXTENSION_SKILLS_FAILED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := installProviderFixture(t, world)
+			root := home.Root{Dir: filepath.Join(env["HOME"], "state")}
+			env[flavor.EnvHome] = root.Dir
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			for path, bytes := range map[string][]byte{name: oldArchive, "manifest.json": oldManifest} {
+				if err := os.WriteFile(filepath.Join(world, path), bytes, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			prefix := env["PREFIX"]
+			if _, err := install.InstallLocalExtension(t.Context(), "ops", prefix, filepath.Join(world, name),
+				filepath.Join(world, "manifest.json"), release.NativeAlpha, Version, nil); err != nil {
+				t.Fatal(err)
+			}
+			pointer := filepath.Join(prefix, "lib", "tmt-ops", "current")
+			before, err := os.Readlink(pointer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			owned := func(owner, name, content string) {
+				t.Helper()
+				_, err := install.InstallOwnedSkills(root, owner, []install.OwnedSkill{
+					{Name: name, Files: []install.SkillFile{{Path: "SKILL.md", Content: content}}},
+				}, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			owned("ops", "updated", "old bytes")
+			owned("ops", "retired", "retired")
+			owned("colab", "foreign", "owned by colab")
+			parent := filepath.Join(env["HOME"], ".agents", "skills")
+			if tc.name == "foreign target" {
+				owned("colab", "new", "keep colab bytes")
+			}
+			beforeHome := snapshotInstallFixture(t, env["HOME"])
+			app := application{extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
+				_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+				if product != "ops" || exact != selected || gotTarget != target || channel != release.NativeAlpha {
+					t.Fatalf("worker acquired %s %s %s %s", product, exact, gotTarget, channel)
+				}
+				evidence := release.NativeReleaseEvidence{Version: exact, Channel: channel, Target: target, ReleaseID: 42, ArchiveName: name,
+					ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
+				return evidence, checks.Verify(evidence, manifest, archive)
+			}}
+			var progress bytes.Buffer
+			writer := extensionProgressWriter(func(data []byte) (int, error) {
+				if tc.name == "superseded release" && bytes.Contains(data, []byte(`"kind":"activated"`)) {
+					active, err := os.Readlink(pointer)
+					if err != nil || active == before {
+						t.Fatalf("progress preceded activation: %s (%v)", active, err)
+					}
+					replacement := pointer + ".fixture"
+					if err := os.Symlink(before, replacement); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(replacement, pointer); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return progress.Write(data)
+			})
+			report, status := app.applyExtensionUpgradePlan(t.Context(), prefix, []extensionUpgradePlanPending{
+				{Product: "ops", Version: previous, Selected: selected},
+			}, writer)
+			if status != 0 || len(report.Products) != 1 || report.Products[0].Status != "changed" || report.Products[0].Version != selected {
+				t.Fatalf("skill settlement changed the release outcome: %d %+v", status, report)
+			}
+			row := report.Products[0]
+			document, err := json.Marshal(row.Details)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var details struct {
+				Skills struct {
+					Status  string
+					Warning struct{ Code string }
+					Removed []string
+				}
+			}
+			if err := json.Unmarshal(document, &details); err != nil || details.Skills.Status != tc.status ||
+				details.Skills.Warning.Code != tc.warning ||
+				!strings.HasSuffix(progress.String(), fmt.Sprintf("{\"version\":1,\"product\":\"ops\",\"event\":{\"kind\":\"settled\",\"warning\":%t}}\n", tc.warning != "")) {
+				t.Fatalf("details = %s, progress = %s (%v)", document, &progress, err)
+			}
+			if tc.warning != "" {
+				if len(details.Skills.Removed) != 0 || !reflect.DeepEqual(beforeHome, snapshotInstallFixture(t, env["HOME"])) {
+					t.Fatal("refused refresh modified the private skill home")
+				}
+				return
+			}
+			retired := filepath.Join(parent, "retired")
+			if !reflect.DeepEqual(details.Skills.Removed, []string{retired}) {
+				t.Fatalf("owned skill retirement = %s", document)
+			}
+			if _, err := os.Lstat(retired); !os.IsNotExist(err) {
+				t.Fatalf("retired skill remains: %v", err)
+			}
+			for name, want := range map[string]string{"new": "new", "updated": "selected bytes", "foreign": "owned by colab"} {
+				if got, err := os.ReadFile(filepath.Join(parent, name, "SKILL.md")); err != nil || string(got) != want {
+					t.Fatalf("skill %s = %q (%v)", name, got, err)
+				}
+			}
+		})
 	}
 }

@@ -1002,7 +1002,7 @@ func checkStaleLocalRepair(t *testing.T, prefix, product, binary, archive, manif
 	}
 }
 
-func TestReadExtensionReleaseSkillsReadsExactActiveTree(t *testing.T) {
+func TestWithActiveSkillsReadsExactActiveTree(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("creating the private fixture requires ordinary installation")
 	}
@@ -1020,7 +1020,8 @@ func TestReadExtensionReleaseSkillsReadsExactActiveTree(t *testing.T) {
 				}
 			}
 			archive, manifest := writeExtensionInstallInputs(t, world, binary, files...)
-			if _, err := InstallLocalExtension(t.Context(), product, prefix, archive, manifest, release.NativeAlpha, "1.2.3", nil); err != nil {
+			installed, err := InstallLocalExtension(t.Context(), product, prefix, archive, manifest, release.NativeAlpha, "1.2.3", nil)
+			if err != nil {
 				t.Fatal(err)
 			}
 			control := filepath.Join(prefix, "lib", binary)
@@ -1035,7 +1036,19 @@ func TestReadExtensionReleaseSkillsReadsExactActiveTree(t *testing.T) {
 						{Name: "demo-more", Files: []SkillFile{{Path: "SKILL.md", Content: "More\n"}}},
 					}
 				}
-				got, err := ReadExtensionReleaseSkills(prefix, product)
+				var got []OwnedSkill
+				err := installed.WithActiveSkills(prefix, product, func(bundle []OwnedSkill) {
+					got = bundle
+					dir, err := os.Open(control)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer dir.Close()
+					if lock, err := lockNativeInstallation(dir, os.O_RDWR); err == nil {
+						lock.Close()
+						t.Fatal("product publication lock was released before skill settlement")
+					}
+				})
 				if err != nil || !slices.EqualFunc(got, want, func(a, b OwnedSkill) bool {
 					return a.Name == b.Name && slices.Equal(a.Files, b.Files)
 				}) || !reflect.DeepEqual(before, snapshotExtensionPrefix(t, prefix)) {
@@ -1057,9 +1070,12 @@ func TestReadExtensionReleaseSkillsReadsExactActiveTree(t *testing.T) {
 					t.Fatal(err)
 				}
 				before := snapshotExtensionPrefix(t, prefix)
-				if got, err := ReadExtensionReleaseSkills(prefix, product); got != nil || err == nil ||
+				err := installed.WithActiveSkills(prefix, product, func([]OwnedSkill) {
+					t.Fatal("unavailable lock admitted skill settlement")
+				})
+				if err == nil ||
 					!reflect.DeepEqual(before, snapshotExtensionPrefix(t, prefix)) {
-					t.Fatalf("lock refusal = %+v (%v)", got, err)
+					t.Fatalf("lock refusal: %v", err)
 				}
 			default:
 				err := withLockedExtensionSlot(prefix, product, binary, os.O_RDONLY, extensionSlotOptions{},

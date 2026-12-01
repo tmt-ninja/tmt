@@ -209,41 +209,41 @@ func settleExtensionSkills(prefix, product string, root home.Root, userHome stri
 			return result
 		}
 	}
-	bundle, err := install.ReadExtensionReleaseSkills(prefix, product)
-	if err != nil {
-		result.warning = bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error(), 1)
-		return result
-	}
-	result.available = result.available[:0]
-	for _, skill := range bundle {
-		result.available = append(result.available, skill.Name)
-	}
-	if len(bundle) != 0 {
-		if err = install.EnsureSkillPublicationRoots(root.Dir, userHome); err == nil {
-			var published []install.OwnedPublication
-			published, err = install.InstallOwnedSkills(root, product, bundle, false)
-			if published != nil {
-				result.published = published
+	if err := installed.WithActiveSkills(prefix, product, func(bundle []install.OwnedSkill) {
+		result.available = result.available[:0]
+		for _, skill := range bundle {
+			result.available = append(result.available, skill.Name)
+		}
+		if len(bundle) != 0 {
+			err := install.EnsureSkillPublicationRoots(root.Dir, userHome)
+			if err == nil {
+				var published []install.OwnedPublication
+				published, err = install.InstallOwnedSkills(root, product, bundle, false)
+				if published != nil {
+					result.published = published
+				}
+			}
+			if err != nil {
+				result.warning = bindingFailure("EXTENSION_SKILLS_FAILED",
+					fmt.Sprintf("%s is installed, but its agent skills were not published: %s", product, err), 1)
+				return
 			}
 		}
-		if err != nil {
-			result.warning = bindingFailure("EXTENSION_SKILLS_FAILED",
-				fmt.Sprintf("%s is installed, but its agent skills were not published: %s", product, err), 1)
-			return result
+		var dropped []string
+		for _, name := range installed.PreviousSkills {
+			if owners[name].Owner == product && !slices.Contains(result.available, name) {
+				dropped = append(dropped, name)
+			}
 		}
-	}
-	var dropped []string
-	for _, name := range installed.PreviousSkills {
-		if owners[name].Owner == product && !slices.Contains(result.available, name) {
-			dropped = append(dropped, name)
+		if len(dropped) != 0 {
+			removal, err := install.RemoveOwnedSkills(root, product, &dropped)
+			result.removed = removal.Removed
+			if err != nil {
+				result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
+			}
 		}
-	}
-	if len(dropped) != 0 {
-		removal, err := install.RemoveOwnedSkills(root, product, &dropped)
-		result.removed = removal.Removed
-		if err != nil {
-			result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
-		}
+	}); err != nil {
+		result.warning = bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error(), 1)
 	}
 	return result
 }

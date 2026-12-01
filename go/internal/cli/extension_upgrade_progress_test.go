@@ -45,15 +45,15 @@ func TestExtensionProgressFlushesThrottleAndHonorsBounds(t *testing.T) {
 	const failed = "{\"version\":1,\"product\":\"ops\",\"event\":{\"kind\":\"failed\"}}\n"
 	out.Reset()
 	sender = extensionProgressSender{output: &out, product: "ops", written: extensionProgressLimit - len(failed)}
-	sender.settle(true)
-	sender.settle(true)
+	sender.settle(true, false)
+	sender.settle(true, false)
 	if out.String() != failed || !sender.disabled {
 		t.Fatalf("over-cap progress = %q, disabled=%v", &out, sender.disabled)
 	}
 	out.Reset()
 	sender = extensionProgressSender{output: &out, product: "ops"}
 	sender.observeAt(release.NativeProgress{Kind: "selected", Version: strings.Repeat("x", extensionProgressLineLimit)}, now)
-	sender.settle(true)
+	sender.settle(true, false)
 	if out.Len() != 0 || !sender.disabled {
 		t.Fatalf("over-bound frame did not disable progress: %d bytes, disabled=%v", out.Len(), sender.disabled)
 	}
