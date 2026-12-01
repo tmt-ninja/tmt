@@ -127,7 +127,7 @@ export function BrowserEmojiPicker({
   const searching = query.trim().length > 0;
   const categories: Group[] = [
     ...(suggested.length ? ['Suggested' as const] : []),
-    'Recent',
+    ...(preferences.recent.some(accepts) ? ['Recent' as const] : []),
     ...EMOJI_CATEGORIES,
   ];
   const collect = (group: GridGroup): EmojiEntry[] => {
@@ -302,7 +302,7 @@ export function BrowserEmojiPicker({
                   <button
                     type="button"
                     aria-label={group}
-                    aria-pressed={!searching && group === category}
+                    aria-current={!searching && group === category ? 'true' : undefined}
                     onClick={() => jump(group)}
                   >
                     <Icon aria-hidden="true" />
@@ -338,7 +338,6 @@ export function BrowserEmojiPicker({
             {groups && !visible.length && group === 'Emoji results' && (
               <p role="status">No emoji found.</p>
             )}
-            {!visible.length && group === 'Recent' && <p>No recent emoji.</p>}
             {visible.length > 0 && (
               <div role="grid" aria-labelledby={`${sectionId(group)}-label`}>
                 {Array.from({ length: Math.ceil(visible.length / COLUMNS) }, (_, row) => (

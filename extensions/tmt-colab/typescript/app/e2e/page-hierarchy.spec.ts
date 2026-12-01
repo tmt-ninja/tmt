@@ -594,6 +594,8 @@ for (const width of [1440, 390])
       const picker = page.getByRole('dialog', { name: 'Page icon', exact: true });
       const search = picker.getByRole('searchbox', { name: 'Search emoji' });
       await expect(search).toBeFocused();
+      await expect(picker.getByRole('button', { name: 'Recent', exact: true })).toHaveCount(0);
+      await expect(picker.getByRole('region', { name: 'Recent', exact: true })).toHaveCount(0);
       await expect(
         picker
           .getByRole('grid', { name: 'Suggested' })
@@ -620,16 +622,18 @@ for (const width of [1440, 390])
       await capture('search');
       await picker.getByRole('button', { name: 'Flags', exact: true }).click();
       const flags = picker.getByRole('button', { name: 'Flags', exact: true });
-      await expect(flags).toHaveAttribute('aria-pressed', 'true');
+      await expect(flags).toHaveAttribute('aria-current', 'true');
       const ink = await flags.evaluate((button) => {
         const probe = document.createElement('span');
-        probe.style.color = 'var(--tmt-ui-color-text)';
+        probe.style.backgroundColor = 'var(--tmt-ui-color-accent-fill)';
+        probe.style.color = 'var(--tmt-ui-color-on-accent)';
         button.append(probe);
-        const color = getComputedStyle(probe).color;
+        const { backgroundColor, color } = getComputedStyle(probe);
         probe.remove();
-        return color;
+        return { backgroundColor, color };
       });
-      await expect(flags).toHaveCSS('background-color', ink);
+      await expect(flags).toHaveCSS('background-color', ink.backgroundColor);
+      await expect(flags).toHaveCSS('color', ink.color);
       await expect(
         picker
           .getByRole('region', { name: 'Flags', exact: true })

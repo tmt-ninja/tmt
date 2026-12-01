@@ -101,14 +101,18 @@
   block-size: 16px;
 }
 
-.tmt-emoji-picker-categories > button[aria-pressed='true'] {
-  background: var(--tmt-ui-color-text);
-  color: var(--tmt-ui-surface-field);
+.tmt-emoji-picker-categories > button[aria-current='true'] {
+  background: var(--tmt-ui-color-accent-fill);
+  color: var(--tmt-ui-color-on-accent);
 }
 
 .tmt-emoji-picker button:not([data-slot='select-trigger']):focus-visible {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
   outline-offset: calc(-1 * var(--tmt-ui-focus-width));
+}
+
+.tmt-emoji-picker-categories > button[aria-current='true']:focus-visible {
+  outline-color: var(--tmt-ui-color-on-accent);
 }
 
 .tmt-emoji-picker-scroll {
