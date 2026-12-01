@@ -1933,8 +1933,13 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   path and receipt digest are reproved. Its deadline is 155 seconds, with the
   same token filter and stream cap. Unknown permits one status probe of the
   same executable. The guarded private restart fixture pins exact argv, native
-  outcomes, same-version refusal and superseded activation. CLI notice wiring
-  remains open.
+  outcomes, same-version refusal and superseded activation. CLI install and
+  upgrade bind status to the exact predecessor receipt before acquisition.
+  Actual replacement can finish once, with native `restartHint` on success or
+  a suggestion on an activated failure. The guarded CLI fixture pins
+  predecessor/replacement paths, ordering, and no process on pinned, fresh,
+  repair and other products. Bulk and hidden updater composition remain
+  separate.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`

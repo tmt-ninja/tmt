@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -33,6 +34,17 @@ func (app application) publishedExtensionAcquirer() release.ExtensionArchiveAcqu
 		return app.extensionAcquire
 	}
 	return acquireDefaultPublishedExtension
+}
+
+func (app application) remoteUpgradeHooks() *install.RemoteUpgradeHooks {
+	runner := app.extensionRemoteRunner
+	if runner == nil {
+		runner = process.Runner{}
+	}
+	return &install.RemoteUpgradeHooks{Runner: runner, ResolveRoot: func() (home.Root, bool) {
+		root, failure := adapterRoot()
+		return root, failure == nil
+	}}
 }
 
 func (app application) runExtensionInstall(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
@@ -114,9 +126,9 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 		}
 		result, retained = repaired.LocalExtensionInstallation, repaired.RetainedRelease
 	} else if local {
-		result, err = install.InstallLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], channel, Version)
+		result, err = install.InstallLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], channel, Version, app.remoteUpgradeHooks())
 	} else {
-		result, err = install.InstallPublishedExtension(ctx, name, prefix, inv.options["to"], channel, Version, app.publishedExtensionAcquirer())
+		result, err = install.InstallPublishedExtension(ctx, name, prefix, inv.options["to"], channel, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
 	}
 	if err != nil {
 		var required *install.LocalExtensionCLIRequired
@@ -133,10 +145,11 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 		if result.Executable == "" && errors.As(err, &occupied) {
 			code = "EXTENSION_INSTALLATION_INVALID"
 		}
-		return fail(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", status)
+		failure := bindingFailure(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", status)
+		return publish(stdout, stderr, retainRemoteRestartHint(failure, result.RestartHint), inv.json)
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
-		skills: result.Skills, changed: result.Changed, repair: repair, retained: retained}
+		skills: result.Skills, changed: result.Changed, repair: repair, retained: retained, restartHint: result.RestartHint}
 	if _, present := invoke.LookupEnv("TMUX"); result.Fresh && name == "ops" && present {
 		report.offer = "On tmux, Ops can add prefix keys: S opens the board, B opens it beside your pane, G goes back to it after a jump. See what would be written: " + flavor.Binary + " ops hotkeys install --print"
 	}
@@ -446,7 +459,7 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	if inv.has("channel") && channel != release.NativeAlpha && channel != release.NativeStable {
 		return fail("USAGE_ERROR", "Published release channel required.", 1)
 	}
-	result, err := install.UpgradePublishedExtension(ctx, name, prefix, exact, channel, unpin, Version, app.publishedExtensionAcquirer())
+	result, err := install.UpgradePublishedExtension(ctx, name, prefix, exact, channel, unpin, Version, app.publishedExtensionAcquirer(), app.remoteUpgradeHooks())
 	if err != nil {
 		if errors.Is(err, install.ErrExtensionNotInstalled) {
 			return fail("EXTENSION_NOT_INSTALLED", fmt.Sprintf("%s is not installed. Install it with: %s extension install %s", name, flavor.Binary, name), 1)
@@ -465,14 +478,25 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 		if errors.Is(err, context.Canceled) {
 			return fail(code, "Extension update interrupted before activation.", 130)
 		}
-		return fail(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", 1)
+		failure := bindingFailure(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", 1)
+		return publish(stdout, stderr, retainRemoteRestartHint(failure, result.RestartHint), inv.json)
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
-		upgrade: true, changed: result.Changed, pinnedUpgrade: result.SkippedPinned, affects: affects}
+		upgrade: true, changed: result.Changed, pinnedUpgrade: result.SkippedPinned, affects: affects, restartHint: result.RestartHint}
 	if !result.SkippedPinned {
 		report.publication = refreshExtensionSkills(prefix, name, result.LocalExtensionInstallation)
 	}
 	return publish(stdout, stderr, report, inv.json)
+}
+
+func retainRemoteRestartHint(failure *output.Failure, hint string) *output.Failure {
+	if hint != "" {
+		if failure.Suggestion != "" {
+			failure.Suggestion += " "
+		}
+		failure.Suggestion += hint
+	}
+	return failure
 }
 
 func extensionAffects(prefix, target, replacement string) []install.ExtensionAffectedUse {
@@ -501,11 +525,20 @@ type localExtensionInstallReport struct {
 	skills                                    []string
 	affects                                   []install.ExtensionAffectedUse
 	publication                               *extensionSkillPublication
+	restartHint                               string
 }
 
 func (r localExtensionInstallReport) ExitStatus() int            { return 0 }
 func (r localExtensionInstallReport) HumanStream() output.Stream { return output.Stdout }
 func (r localExtensionInstallReport) JSON() any {
+	document := r.installationDocument()
+	if r.restartHint != "" {
+		document["restartHint"] = r.restartHint
+	}
+	return document
+}
+
+func (r localExtensionInstallReport) installationDocument() map[string]any {
 	if r.upgrade {
 		document := map[string]any{"extension": r.product, "installed": true, "changed": r.changed,
 			"version": r.version, "executable": r.executable, "skippedPinned": r.pinnedUpgrade}
@@ -535,6 +568,17 @@ func (r localExtensionInstallReport) JSON() any {
 }
 
 func (r localExtensionInstallReport) Human(w io.Writer) error {
+	if err := r.writeInstallation(w); err != nil {
+		return err
+	}
+	if r.restartHint != "" {
+		_, err := fmt.Fprintln(w, r.restartHint)
+		return err
+	}
+	return nil
+}
+
+func (r localExtensionInstallReport) writeInstallation(w io.Writer) error {
 	if r.pinnedUpgrade {
 		_, err := fmt.Fprintf(w, "%s %s is pinned; nothing changed. Clear the pin with: %s extension upgrade %s --unpin\n",
 			r.product, r.version, flavor.Binary, r.product)

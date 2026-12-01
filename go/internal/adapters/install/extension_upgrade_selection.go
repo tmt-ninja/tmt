@@ -39,7 +39,7 @@ type publishedExtensionSelection struct {
 // UpgradePublishedExtension updates a verified managed stable/alpha release.
 // The caller owns consent and prefix resolution.
 func UpgradePublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
-	unpin bool, running string, acquire release.ExtensionArchiveAcquirer) (PublishedExtensionUpgrade, error) {
+	unpin bool, running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks) (PublishedExtensionUpgrade, error) {
 	var result PublishedExtensionUpgrade
 	if flavor.Trial {
 		return result, ErrTrialInstallation
@@ -90,6 +90,7 @@ func UpgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 	if acquire == nil {
 		return result, errors.New("Published extension acquisition is unavailable.")
 	}
+	finishRemote := remote.observe(ctx, product, expected)
 	candidate, err := acquirePublishedExtension(ctx, acquire, product, selection.Channel, selection.Exact, target,
 		func(evidence release.NativeReleaseEvidence) (bool, error) {
 			// native_install/upgrade.rs treats an implicit same-channel
@@ -131,6 +132,9 @@ func UpgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 		})
 	installed.PreviousSkills = currentResult.PreviousSkills
 	installed.previousVersion = receipt.versionText
+	if finishRemote != nil {
+		installed.RestartHint = finishRemote(installed)
+	}
 	return PublishedExtensionUpgrade{LocalExtensionInstallation: installed}, err
 }
 

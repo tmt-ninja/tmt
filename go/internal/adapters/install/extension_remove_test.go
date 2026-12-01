@@ -78,7 +78,7 @@ func TestDeactivateExtensionPreservesVerifiedRelease(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prefix := filepath.Join(world, tc.name, "prefix")
-			if _, err := InstallLocalExtension(t.Context(), product, prefix, archive, manifest, release.NativeAlpha, "1.2.3"); err != nil {
+			if _, err := InstallLocalExtension(t.Context(), product, prefix, archive, manifest, release.NativeAlpha, "1.2.3", nil); err != nil {
 				t.Fatal(err)
 			}
 			command := filepath.Join(prefix, "bin", binary)

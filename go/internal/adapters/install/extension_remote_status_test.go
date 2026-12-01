@@ -50,7 +50,7 @@ func TestObserveRemoteUpgradeStatusUsesOnlyVerifiedPrivateRelease(t *testing.T) 
 printf '%s\n' '{"running":true,"origin":"http://127.0.0.1","path":"/fixture","additive":true}'
 `
 	archive, manifest := writeExtensionArchiveInputs(t, world, "tmt-remote", script)
-	if _, err := InstallLocalExtension(t.Context(), "remote", prefix, archive, manifest, release.NativeAlpha, "1.2.3"); err != nil {
+	if _, err := InstallLocalExtension(t.Context(), "remote", prefix, archive, manifest, release.NativeAlpha, "1.2.3", nil); err != nil {
 		t.Fatal(err)
 	}
 	current := filepath.Join(prefix, "lib", "tmt-remote", "current")
@@ -180,7 +180,7 @@ printf '%s\n' '{"outcome":"restarted","reason":null}'
 	installFixture := func(version, executable string) LocalExtensionInstallation {
 		t.Helper()
 		archive, manifest := writeVersionedExtensionInputs(t, t.TempDir(), "tmt-remote", version, executable)
-		installed, err := InstallLocalExtension(t.Context(), "remote", prefix, archive, manifest, release.NativeAlpha, "1.2.3")
+		installed, err := InstallLocalExtension(t.Context(), "remote", prefix, archive, manifest, release.NativeAlpha, "1.2.3", nil)
 		if err != nil || !installed.Changed {
 			t.Fatalf("fixture installation = %+v (%v)", installed, err)
 		}

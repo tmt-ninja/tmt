@@ -143,7 +143,7 @@ func privateOpsExtensionArchive(t *testing.T, name, target, version, requiresCLI
 	return privateExtensionArchive(t, "ops", name, target, version, declaration)
 }
 
-func privateExtensionArchive(t *testing.T, product, name, target, version, declaration string, skillTrees ...map[string]string) (manifest, archive []byte) {
+func privateExtensionArchive(t *testing.T, product, name, target, version, declaration string, overrides ...map[string]string) (manifest, archive []byte) {
 	t.Helper()
 	binary := "tmt-" + product
 	archiveRoot := strings.TrimSuffix(name, ".tar.gz")
@@ -156,11 +156,17 @@ func privateExtensionArchive(t *testing.T, product, name, target, version, decla
 		leaves = append(leaves, "TMT-USES.json")
 	}
 	contents := map[string]string{}
-	for _, tree := range skillTrees {
+	for _, tree := range overrides {
 		maps.Copy(contents, tree)
 	}
-	leaves = append(leaves, slices.Sorted(maps.Keys(contents))...)
-	if len(contents) != 0 {
+	hasSkills := false
+	for _, path := range slices.Sorted(maps.Keys(contents)) {
+		if !slices.Contains(leaves, path) {
+			leaves = append(leaves, path)
+		}
+		hasSkills = hasSkills || strings.HasPrefix(path, "skills/")
+	}
+	if hasSkills {
 		assets = append(assets, map[string]string{"path": "skills"})
 	}
 	for _, leaf := range leaves {
@@ -170,10 +176,9 @@ func privateExtensionArchive(t *testing.T, product, name, target, version, decla
 			body, mode = []byte("#!/bin/sh\nexit 49\n"), 0755
 		case "TMT-USES.json":
 			body = []byte(declaration)
-		default:
-			if content, exists := contents[leaf]; exists {
-				body = []byte(content)
-			}
+		}
+		if content, exists := contents[leaf]; exists {
+			body = []byte(content)
 		}
 		if err := tarball.WriteHeader(&tar.Header{Name: archiveRoot + "/" + leaf, Size: int64(len(body)), Mode: mode}); err != nil {
 			t.Fatal(err)
@@ -704,7 +709,7 @@ func TestPublishedExtensionRepairRequiresExactRecordedSource(t *testing.T) {
 				verifies++
 				return evidence, checks.Verify(evidence, manifest, archive)
 			}
-			if _, err := install.InstallPublishedExtension(t.Context(), "ops", prefix, version, release.NativeAlpha, "1000.0.0", source); err != nil {
+			if _, err := install.InstallPublishedExtension(t.Context(), "ops", prefix, version, release.NativeAlpha, "1000.0.0", source, nil); err != nil {
 				t.Fatal(err)
 			}
 			calls, verifies = 0, 0
@@ -863,7 +868,7 @@ func TestExtensionAffectsNamesOnlyCurrentlyWorkingFeatures(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := install.InstallLocalExtension(t.Context(), product, prefix, archivePath, manifestPath, release.NativeAlpha, Version); err != nil {
+		if _, err := install.InstallLocalExtension(t.Context(), product, prefix, archivePath, manifestPath, release.NativeAlpha, Version, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -993,7 +998,7 @@ func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := install.InstallLocalExtension(t.Context(), "ops", prefix, archivePath, manifestPath, release.NativeAlpha, Version); err != nil {
+			if _, err := install.InstallLocalExtension(t.Context(), "ops", prefix, archivePath, manifestPath, release.NativeAlpha, Version, nil); err != nil {
 				t.Fatal(err)
 			}
 			run := func(command string, yes bool) (int, []byte) {
@@ -1408,7 +1413,7 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 				"skills/old/SKILL.md": "old", "skills/edited/SKILL.md": "edited",
 				"skills/same/SKILL.md": "same", "skills/transferred/SKILL.md": "transferred",
 			})
-			if _, err := install.InstallLocalExtension(t.Context(), "ops", prefix, oldArchive, oldManifest, release.NativeAlpha, Version); err != nil {
+			if _, err := install.InstallLocalExtension(t.Context(), "ops", prefix, oldArchive, oldManifest, release.NativeAlpha, Version, nil); err != nil {
 				t.Fatal(err)
 			}
 			active := filepath.Join(prefix, "lib", "tmt-ops", "current")
@@ -1616,5 +1621,196 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 				t.Fatalf("old skill remained (%v)", err)
 			}
 		})
+	}
+}
+
+type extensionTestRunner func(context.Context, ports.ProcessSpec) (ports.Bounded, error)
+
+func (run extensionTestRunner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	return run(ctx, spec)
+}
+
+func TestExtensionRemoteNoticeBindsExactReplacement(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("the trial refusal has its own fixture")
+	}
+	const beforeScript = `#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = status ] && [ "$2" = --json ] || exit 90
+printf '%s\n' '{"running":true,"origin":"http://127.0.0.1","path":"/fixture"}'
+`
+	const afterScript = `#!/bin/sh
+[ "$#" = 3 ] && [ "$1" = restart ] && [ "$2" = --json ] && [ "$3" = --no-open ] || exit 91
+printf '%s\n' '{"outcome":"restarted","reason":null}'
+`
+	const restartHint = "Remote upgraded and restarted in the background."
+	for _, tc := range []string{"published upgrade", "published install", "local replacement", "fresh", "pinned", "repair", "drift", "non-remote"} {
+		t.Run(tc, func(t *testing.T) {
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := installProviderFixture(t, world)
+			env["TMT_HOME"] = filepath.Join(world, "native-state")
+			env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
+			env["TMUX_TMPDIR"] = filepath.Join(world, "tmux")
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			product := "remote"
+			if tc == "non-remote" {
+				product = "ops"
+			}
+			binary, prefix := "tmt-"+product, env["PREFIX"]
+			control := filepath.Join(prefix, "lib", binary)
+			current := filepath.Join(control, "current")
+			target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+			if !ok {
+				t.Fatal("unsupported extension fixture target")
+			}
+			archiveName := binary + "-" + target + ".tar.gz"
+			writeArchive := func(version, executable string) (string, string, []byte, []byte) {
+				t.Helper()
+				manifest, archive := privateExtensionArchive(t, product, archiveName, target, version, "", map[string]string{binary: executable})
+				dir := t.TempDir()
+				manifestPath, archivePath := filepath.Join(dir, "manifest.json"), filepath.Join(dir, archiveName)
+				for path, bytes := range map[string][]byte{manifestPath: manifest, archivePath: archive} {
+					if err := os.WriteFile(path, bytes, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return manifestPath, archivePath, manifest, archive
+			}
+			const oldVersion, newVersion = "1.2.3-alpha.4", "1.2.4-alpha.1"
+			oldManifest, oldArchive, _, _ := writeArchive(oldVersion, beforeScript)
+			var predecessor string
+			if tc != "fresh" {
+				if _, err := install.InstallLocalExtension(t.Context(), product, prefix, oldArchive, oldManifest, release.NativeAlpha, Version, nil); err != nil {
+					t.Fatal(err)
+				}
+				link, err := os.Readlink(current)
+				if err != nil {
+					t.Fatal(err)
+				}
+				predecessor = filepath.Join(control, link, binary)
+				if tc == "pinned" {
+					receipt := filepath.Join(filepath.Dir(predecessor), "receipt.json")
+					data, err := os.ReadFile(receipt)
+					var fields map[string]json.RawMessage
+					if err != nil || json.Unmarshal(data, &fields) != nil {
+						t.Fatalf("pinned receipt fixture: %v", err)
+					}
+					fields["pinned_version"] = json.RawMessage(fmt.Sprintf("%q", oldVersion))
+					data, err = json.Marshal(fields)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(receipt, data, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			manifestPath, archivePath, manifest, archive := writeArchive(newVersion, afterScript)
+			wantReplacement := tc == "published upgrade" || tc == "published install" || tc == "local replacement"
+			var commands []string
+			app := application{
+				extensionRemoteRunner: extensionTestRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					relative, err := filepath.Rel(prefix, spec.Path)
+					if err != nil || !filepath.IsLocal(relative) || filepath.Base(spec.Path) != binary || len(spec.Args) == 0 {
+						t.Fatalf("guard refused Remote process outside fixture: %s", spec.Path)
+					}
+					switch spec.Args[0] {
+					case "status":
+						if (!wantReplacement && tc != "drift") || spec.Path != predecessor ||
+							!slices.Equal(spec.Args, []string{"status", "--json"}) {
+							t.Fatalf("wrong status executable or arguments: %s %q", spec.Path, spec.Args)
+						}
+					case "restart":
+						link, err := os.Readlink(current)
+						if err != nil || !wantReplacement || spec.Path == predecessor ||
+							spec.Path != filepath.Join(control, link, binary) ||
+							!slices.Equal(spec.Args, []string{"restart", "--json", "--no-open"}) {
+							t.Fatalf("wrong replacement restart: %s %q (%v)", spec.Path, spec.Args, err)
+						}
+					default:
+						t.Fatalf("unexpected fixture command: %q", spec.Args)
+					}
+					commands = append(commands, spec.Args[0])
+					spec.Dir = world
+					return clitest.RunSpec(ctx, spec)
+				}),
+				extensionAcquire: func(_ context.Context, gotProduct string, channel release.NativeChannel, exact, gotTarget string,
+					_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+					if gotProduct != product || tc == "pinned" || gotTarget != target || channel != release.NativeAlpha || exact != "" {
+						t.Fatalf("unexpected acquisition %s %s %q %s", gotProduct, channel, exact, gotTarget)
+					}
+					if (wantReplacement || tc == "drift") && !slices.Equal(commands, []string{"status"}) {
+						t.Fatalf("status did not precede acquisition: %v", commands)
+					}
+					if tc == "drift" {
+						receipt := filepath.Join(filepath.Dir(predecessor), "receipt.json")
+						body, err := os.ReadFile(receipt)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(receipt, append(body, '\n'), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					evidence := release.NativeReleaseEvidence{Channel: channel, Version: newVersion, Target: target, ArchiveName: archiveName, ReleaseID: 42,
+						ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archive)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifest))}
+					if checks.SkipVerification != nil {
+						if skip, err := checks.SkipVerification(evidence); skip || err != nil {
+							t.Fatalf("acquisition preflight = %v (%v)", skip, err)
+						}
+					}
+					return evidence, checks.Verify(evidence, manifest, archive)
+				},
+			}
+			args := []string{"extension", "upgrade", product, "--prefix", prefix, "--yes", "--json"}
+			switch tc {
+			case "published install", "fresh":
+				args[1] = "install"
+			case "local replacement":
+				args[1] = "install"
+				args = append(args, "--archive", archivePath, "--manifest", manifestPath)
+			case "repair":
+				args[1] = "install"
+				args = append(args, "--repair", "--archive", oldArchive, "--manifest", oldManifest)
+			}
+			var stdout, stderr bytes.Buffer
+			code := app.run(t.Context(), args, &stdout, &stderr)
+			if tc == "drift" {
+				if code != 1 || strings.Contains(stdout.String(), "restartHint") || !slices.Equal(commands, []string{"status"}) {
+					t.Fatalf("drifted replacement = %d %s %s, commands %v", code, &stdout, &stderr, commands)
+				}
+				return
+			}
+			var report struct {
+				RestartHint   string
+				Changed       bool
+				SkippedPinned bool
+			}
+			if code != 0 || stderr.Len() != 0 || json.Unmarshal(stdout.Bytes(), &report) != nil ||
+				report.SkippedPinned != (tc == "pinned") || report.Changed != (tc != "pinned" && tc != "repair") {
+				t.Fatalf("extension result = %d %s %s", code, &stdout, &stderr)
+			}
+			if wantReplacement {
+				if report.RestartHint != restartHint || !slices.Equal(commands, []string{"status", "restart"}) {
+					t.Fatalf("replacement notice = %q, commands %v", report.RestartHint, commands)
+				}
+			} else if report.RestartHint != "" || len(commands) != 0 {
+				t.Fatalf("ineligible notice = %q, commands %v", report.RestartHint, commands)
+			}
+		})
+	}
+}
+
+func TestRemoteRestartHintPreservesActivatedFailure(t *testing.T) {
+	failure := bindingFailure("EXTENSION_UPGRADE_FAILED", "installation finalization failed", 1)
+	failure.Suggestion = "Existing recovery."
+	got := retainRemoteRestartHint(failure, "Remote restart notice.")
+	if got.Code != "EXTENSION_UPGRADE_FAILED" || got.Status != 1 || got.Message != "installation finalization failed" ||
+		got.Suggestion != "Existing recovery. Remote restart notice." {
+		t.Fatalf("failure projection = %+v", got)
 	}
 }

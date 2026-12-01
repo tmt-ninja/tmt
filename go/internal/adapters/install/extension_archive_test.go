@@ -172,7 +172,7 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 			}
 			goPrefix := filepath.Join(world, "go-prefix")
 			if !flavor.Trial {
-				result, installErr := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, release.NativeAlpha, "1.2.3")
+				result, installErr := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, release.NativeAlpha, "1.2.3", nil)
 				if tc.detail != "" {
 					if installErr == nil || installErr.Error() != tc.detail {
 						t.Fatalf("installation error = %v, want %q", installErr, tc.detail)
@@ -186,7 +186,7 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 					}
 					checkFreshExtensionRefusals(t, world, product, binary, archive, manifest)
 					before := snapshotExtensionPrefix(t, goPrefix)
-					replayed, err := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, "", "1.2.3")
+					replayed, err := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, "", "1.2.3", nil)
 					if err != nil || replayed.Changed || replayed.Version != version || !reflect.DeepEqual(before, snapshotExtensionPrefix(t, goPrefix)) {
 						t.Fatalf("exact replay changed the installation: %+v (%v)", replayed, err)
 					}
@@ -208,7 +208,7 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 							result, err := RepairLocalExtension(t.Context(), product, repairPrefix, archive, manifest, "1.2.3")
 							return localRepairProbeResult{Changed: &result.Changed, Version: result.Version, RetainedRelease: result.RetainedRelease}, err
 						}
-						result, err := InstallLocalExtension(t.Context(), product, repairPrefix, archive, manifest, "", "1.2.3")
+						result, err := InstallLocalExtension(t.Context(), product, repairPrefix, archive, manifest, "", "1.2.3", nil)
 						return localRepairProbeResult{Changed: &result.Changed, Version: result.Version}, err
 					}
 					goRepair = checkLocalArchiveRepair(t, repairPrefix, binary, archive, manifest, run, func() {
@@ -365,7 +365,7 @@ func privateExtensionReceipt(t *testing.T, prefix, binary string) map[string]any
 func checkFreshExtensionRefusals(t *testing.T, world, product, binary, archive, manifest string) {
 	t.Helper()
 	install := func(prefix, running string) error {
-		_, err := InstallLocalExtension(t.Context(), product, prefix, archive, manifest, release.NativeAlpha, running)
+		_, err := InstallLocalExtension(t.Context(), product, prefix, archive, manifest, release.NativeAlpha, running, nil)
 		return err
 	}
 	incompatible := filepath.Join(world, "incompatible")
@@ -454,7 +454,7 @@ func checkPairedLocalExtensionReplay(t *testing.T, spec ports.ProcessSpec, prefi
 	if !flavor.Trial {
 		version := seedExtensionReplayReceipt(t, goPrefix, binary)
 		goBefore = snapshotExtensionPrefix(t, goPrefix)
-		replay, err := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, "", "1.2.3")
+		replay, err := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, "", "1.2.3", nil)
 		if err != nil || replay.Changed || replay.Version != version || !reflect.DeepEqual(goBefore, snapshotExtensionPrefix(t, goPrefix)) {
 			t.Fatalf("Go pinned replay changed the prefix: %+v (%v)", replay, err)
 		}
@@ -504,7 +504,7 @@ func checkPairedLocalExtensionReplay(t *testing.T, spec ports.ProcessSpec, prefi
 
 	if !flavor.Trial {
 		const message = "Installed target or equal-version artifact integrity does not match."
-		if _, err := InstallLocalExtension(t.Context(), product, goPrefix, newArchive, newManifest, "", "1.2.3"); err == nil || err.Error() != message {
+		if _, err := InstallLocalExtension(t.Context(), product, goPrefix, newArchive, newManifest, "", "1.2.3", nil); err == nil || err.Error() != message {
 			t.Fatalf("Go changed archive = %v, want %q", err, message)
 		}
 		if after := snapshotExtensionPrefix(t, goPrefix); !reflect.DeepEqual(after, goBefore) {
@@ -516,7 +516,7 @@ func checkPairedLocalExtensionReplay(t *testing.T, spec ports.ProcessSpec, prefi
 			t.Fatal(err)
 		}
 		goBefore = snapshotExtensionPrefix(t, goPrefix)
-		_, err := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, "", "1.2.3")
+		_, err := InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, "", "1.2.3", nil)
 		var conflict *LocalExtensionSlotConflict
 		if !errors.As(err, &conflict) || !strings.Contains(err.Error(), "has an activation but no command link") ||
 			!reflect.DeepEqual(goBefore, snapshotExtensionPrefix(t, goPrefix)) {
@@ -526,7 +526,7 @@ func checkPairedLocalExtensionReplay(t *testing.T, spec ports.ProcessSpec, prefi
 			t.Fatal(err)
 		}
 		goBefore = snapshotExtensionPrefix(t, goPrefix)
-		_, err = InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, "", "1.2.3")
+		_, err = InstallLocalExtension(t.Context(), product, goPrefix, archive, manifest, "", "1.2.3", nil)
 		if !errors.As(err, &conflict) || !strings.Contains(err.Error(), "Refusing to replace") ||
 			!reflect.DeepEqual(goBefore, snapshotExtensionPrefix(t, goPrefix)) {
 			t.Fatalf("Go foreign command = %v", err)
@@ -806,7 +806,7 @@ func checkGoExtensionReplacement(t *testing.T, world, product, binary, archive, 
 	prefix := filepath.Join(world, "go-replacement")
 	install := func(version string) (LocalExtensionInstallation, error) {
 		t.Helper()
-		return InstallLocalExtension(t.Context(), product, prefix, archive, extensionManifestVersion(t, manifest, version), "", "1.2.3")
+		return InstallLocalExtension(t.Context(), product, prefix, archive, extensionManifestVersion(t, manifest, version), "", "1.2.3", nil)
 	}
 	activate := func(version string) string {
 		t.Helper()
@@ -1020,7 +1020,7 @@ func TestReadExtensionReleaseSkillsReadsExactActiveTree(t *testing.T) {
 				}
 			}
 			archive, manifest := writeExtensionInstallInputs(t, world, binary, files...)
-			if _, err := InstallLocalExtension(t.Context(), product, prefix, archive, manifest, release.NativeAlpha, "1.2.3"); err != nil {
+			if _, err := InstallLocalExtension(t.Context(), product, prefix, archive, manifest, release.NativeAlpha, "1.2.3", nil); err != nil {
 				t.Fatal(err)
 			}
 			control := filepath.Join(prefix, "lib", binary)

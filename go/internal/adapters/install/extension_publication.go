@@ -27,6 +27,7 @@ type LocalExtensionInstallation struct {
 	Executable, Version string
 	Skills              []string
 	PreviousSkills      []string
+	RestartHint         string
 	Changed, Fresh      bool
 	previousVersion     string
 	activeExecutable    string
@@ -49,7 +50,7 @@ func (e *LocalExtensionSlotConflict) Error() string { return e.message }
 // or into an exact existing installation, subject to installed version policy.
 // The caller owns consent and selection of the install prefix.
 func InstallLocalExtension(ctx context.Context, product, prefix, archive, manifest string,
-	channel release.NativeChannel, running string) (LocalExtensionInstallation, error) {
+	channel release.NativeChannel, running string, remote *RemoteUpgradeHooks) (LocalExtensionInstallation, error) {
 	if flavor.Trial {
 		return LocalExtensionInstallation{}, ErrTrialInstallation
 	}
@@ -83,6 +84,7 @@ func InstallLocalExtension(ctx context.Context, product, prefix, archive, manife
 			channel = release.NativeChannel(selected.receipt.channel)
 		}
 	}
+	finishRemote := remote.observe(ctx, product, selected)
 	candidate, err := verifyLocalExtensionArchive(product, manifest, archive, target)
 	if err != nil {
 		return LocalExtensionInstallation{}, err
@@ -97,6 +99,9 @@ func InstallLocalExtension(ctx context.Context, product, prefix, archive, manife
 		result, err := updateLocalExtension(ctx, selected, product, binary, channel, candidate)
 		result.PreviousSkills = extensionSkillNames(maps.Keys(selected.receipt.fileDigests))
 		result.previousVersion = selected.receipt.versionText
+		if finishRemote != nil {
+			result.RestartHint = finishRemote(result)
+		}
 		return result, err
 	}
 	return publishFreshExtension(ctx, product, prefix, channel, nil, candidate)
@@ -127,7 +132,7 @@ func admitLocalExtensionCLI(product, running string, candidate localExtensionArc
 // slot or updates an existing installation through the published upgrade
 // policy. The caller owns consent.
 func InstallPublishedExtension(ctx context.Context, product, prefix, exact string, channel release.NativeChannel,
-	running string, acquire release.ExtensionArchiveAcquirer) (LocalExtensionInstallation, error) {
+	running string, acquire release.ExtensionArchiveAcquirer, remote *RemoteUpgradeHooks) (LocalExtensionInstallation, error) {
 	var result LocalExtensionInstallation
 	if flavor.Trial {
 		return result, ErrTrialInstallation
@@ -144,7 +149,7 @@ func InstallPublishedExtension(ctx context.Context, product, prefix, exact strin
 	binary := "tmt-" + product
 	command := filepath.Join(prefix, "bin", binary)
 	if link, err := os.Readlink(command); err == nil && link == localExtensionCommandTarget(binary) {
-		upgrade, err := UpgradePublishedExtension(ctx, product, prefix, exact, channel, false, running, acquire)
+		upgrade, err := UpgradePublishedExtension(ctx, product, prefix, exact, channel, false, running, acquire, remote)
 		return upgrade.LocalExtensionInstallation, err
 	}
 	if err := requireFreshExtensionSlot(filepath.Join(prefix, "lib", binary, "current"), command); err != nil {

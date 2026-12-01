@@ -67,6 +67,7 @@ type application struct {
 	timerManager          tick.TimerManager
 	extensionLatest       extensionLatestVersion
 	extensionAcquire      release.ExtensionArchiveAcquirer
+	extensionRemoteRunner ports.Process
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {

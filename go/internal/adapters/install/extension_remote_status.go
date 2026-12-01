@@ -39,6 +39,34 @@ const (
 	remoteUpgradeUnknownHint   = "Remote was upgraded, but its door status could not be confirmed. Finish active pairing and held approvals, then restart if running: tmt remote stop && tmt remote serve."
 )
 
+// RemoteUpgradeHooks supply the CLI's lazy Core callback root and runner
+// for one consented replacement. Fresh and pinned paths never resolve them.
+type RemoteUpgradeHooks struct {
+	ResolveRoot func() (home.Root, bool)
+	Runner      ports.Process
+}
+
+func (hooks *RemoteUpgradeHooks) observe(ctx context.Context, product string,
+	selected *localExtensionSelection) func(LocalExtensionInstallation) string {
+	if hooks == nil || product != "remote" || selected == nil {
+		return nil
+	}
+	root, available := hooks.ResolveRoot()
+	before := RemoteUpgradeUnknown
+	if available {
+		executable, err := captureRemoteUpgradeExecutable(selected.prefix)
+		if err == nil && selected.matches(executable.selection) {
+			before = observeRemoteUpgradeExecutable(ctx, executable, root, hooks.Runner)
+		}
+	}
+	return func(result LocalExtensionInstallation) string {
+		if !isRemoteVersionReplacement(result) {
+			return ""
+		}
+		return CompleteRemoteUpgrade(ctx, selected.prefix, root, hooks.Runner, before, result)
+	}
+}
+
 // ObserveRemoteUpgradeStatus runs the native post-upgrade predecessor probe
 // through the exact verified release path captured from the managed product
 // slot. The product lock is released before the bounded status command.
@@ -50,6 +78,10 @@ func ObserveRemoteUpgradeStatus(ctx context.Context, prefix string, root home.Ro
 	if err != nil {
 		return RemoteUpgradeUnknown
 	}
+	return observeRemoteUpgradeExecutable(ctx, executable, root, runner)
+}
+
+func observeRemoteUpgradeExecutable(ctx context.Context, executable remoteUpgradeExecutable, root home.Root, runner ports.Process) RemoteUpgradeStatus {
 	environment, err := remoteUpgradeEnvironment(root)
 	if err != nil {
 		return RemoteUpgradeUnknown
@@ -61,13 +93,17 @@ func ObserveRemoteUpgradeStatus(ctx context.Context, prefix string, root home.Ro
 	return decodeRemoteUpgradeStatus(result.ExitCode, result.Stdout)
 }
 
+func isRemoteVersionReplacement(installed LocalExtensionInstallation) bool {
+	return installed.Changed && installed.previousVersion != "" && installed.Version != installed.previousVersion &&
+		filepath.Base(installed.activeExecutable) == "tmt-remote"
+}
+
 // CompleteRemoteUpgrade applies native post_upgrade.rs::observe after a
 // recorded Remote version change. Its return value is the restart notice, if
 // any. Unknown outcomes permit one status probe of the same executable.
 func CompleteRemoteUpgrade(ctx context.Context, prefix string, root home.Root, runner ports.Process,
 	before RemoteUpgradeStatus, installed LocalExtensionInstallation) string {
-	if !installed.Changed || installed.previousVersion == "" || installed.Version == installed.previousVersion ||
-		installed.activeExecutable == "" || filepath.Base(installed.activeExecutable) != "tmt-remote" {
+	if !isRemoteVersionReplacement(installed) {
 		return ""
 	}
 	switch before {
@@ -107,6 +143,7 @@ type remoteUpgradeExecutable struct {
 	path, version string
 	info          os.FileInfo
 	receipt       [sha256.Size]byte
+	selection     *localExtensionSelection
 }
 
 func captureRemoteUpgradeExecutable(prefix string) (remoteUpgradeExecutable, error) {
@@ -122,6 +159,7 @@ func captureRemoteUpgradeExecutable(prefix string) (remoteUpgradeExecutable, err
 			executable.path = filepath.Join(selected.prefix, "lib", binary, "releases", selected.releaseID, binary)
 			executable.version = selected.receipt.versionText
 			executable.receipt = selected.receipt.fingerprint
+			executable.selection = selected
 			executable.info, err = os.Lstat(executable.path)
 			if err != nil {
 				return err
