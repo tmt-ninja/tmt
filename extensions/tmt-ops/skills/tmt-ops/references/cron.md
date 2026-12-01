@@ -61,11 +61,7 @@ to the user. Add accepts `--paused`; edit accepts the same schedule flags or
 `--message`. Reassignment clears no owner but retains its pause; resume separately.
 
 Messages must be nonempty and are retained exactly, without substitution. Jobs
-live in Core's canonical job store, separate from `ops.toml`. Existing Ops jobs are
-adopted from an exact frozen source before the legacy commands forward to that store.
-An unconfirmed import stays frozen. A later invocation reads the exact receipt;
-confirmed absence resumes the same source ID, digest and retained bytes. An uncertain
-read never proves absence. Never recreate jobs to get past an unconfirmed import. IDs are never reused. Fixed local times skip daylight-saving gaps and use the first repeated
+live in Core's canonical job store, separate from `ops.toml`. IDs are never reused. Fixed local times skip daylight-saving gaps and use the first repeated
 time; intervals keep elapsed duration. Schedule edits retain the stored zone.
 Change notices are best-effort announcements to the owner; reassignment notifies
 old/new owners, and the actor's own notice is suppressed. A committed change can

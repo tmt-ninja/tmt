@@ -158,8 +158,6 @@ if a[0]=='api':
   out=previous['receipt']
  else: fail('API_INPUT_INVALID')
  save(m); print(json.dumps(out))
-elif a[:2]==['orch','job']:
- out=job_import(a);save(m);print(json.dumps(out))
 elif a[0]=='config': print(json.dumps({'paths':{'global':str(p/'config.toml')}}))
 elif a[0]=='room' and a[1]=='leave':
  m['calls'].append({'command':a})
@@ -301,30 +299,6 @@ else: fail('UNKNOWN_COMMAND')
         let temporary = self.directory.join("model.rust.tmp");
         fs::write(&temporary, m.to_string()).unwrap();
         fs::rename(temporary, self.directory.join("model.json")).unwrap();
-    }
-    /// Legacy input setup happens before adoption, never by thawing a redirect.
-    pub(crate) fn seed_legacy(&self, bytes: &[u8]) {
-        let store = Store::new(&self.directory.join("ops")).unwrap();
-        store
-            .update(|jobs| {
-                jobs.insert(Job::new(
-                    ROOM.into(),
-                    WORKER.into(),
-                    "seed".into(),
-                    Schedule::parse(
-                        ScheduleInput::Every {
-                            duration: "30m",
-                            from: None,
-                        },
-                        "UTC",
-                        0,
-                    )
-                    .unwrap(),
-                ))?;
-                Ok(())
-            })
-            .unwrap();
-        crate::test_support::replace_stored_jobs(&self.directory, bytes);
     }
     /// Current authority in this public-port model. The private Ops document is
     /// separately inspected when asserting freeze/redirect/retained-source bytes.

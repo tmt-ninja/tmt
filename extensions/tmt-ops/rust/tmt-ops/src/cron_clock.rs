@@ -261,7 +261,6 @@ fn serve(
     continuous: bool,
     clock: &mut impl FnMut() -> i64,
 ) -> Result<Value, SquadError> {
-    service::ready(core)?;
     let mut feed = None;
     let mut restart = Restart::default();
     let mut idle = idle_alert::Watch::new();

@@ -4,7 +4,7 @@ use crate::checklist::{
     test_support::*,
 };
 use std::{
-    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
+    os::unix::fs::{PermissionsExt, symlink},
     sync::{Arc, Barrier, mpsc},
     time::{Duration, Instant},
 };
@@ -33,32 +33,6 @@ fn complete(store: &Store, item: &str, revision: u64) -> Result<(), Error> {
 }
 fn store(f: &Fixture) -> Store {
     Store::new(&f.root, id(ROOM), None).unwrap()
-}
-/// Ops creates its state directories private; so does the fixture for a legacy tree.
-fn legacy_directory(f: &Fixture) {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(f.directory())
-        .unwrap();
-}
-/// Archived copies of the legacy document, sorted by name.
-fn archived(f: &Fixture) -> Vec<PathBuf> {
-    let mut found: Vec<_> = fs::read_dir(f.directory())
-        .map(|entries| {
-            entries
-                .map(|entry| entry.unwrap().path())
-                .filter(|path| {
-                    path.file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .starts_with("items.json.migrated-")
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    found.sort();
-    found
 }
 fn item(n: u64) -> String {
     format!("{n:08x}-0000-4000-8000-000000000000")
@@ -410,47 +384,27 @@ fn eight_parallel_edits_to_different_items_all_land() {
 }
 
 #[test]
-fn the_first_use_after_an_upgrade_imports_items_json_and_keeps_the_old_file_renamed() {
-    let f = Fixture::new();
-    let seeded = {
-        let store = store(&f);
-        insert(&store).unwrap();
-        complete(&store, ITEM, 1).unwrap();
-        f.bytes()
-    };
-    // Rewind to the previous release: the document lives in items.json and no database exists.
-    for name in ["ops.db", "ops.db-wal", "ops.db-shm"] {
-        let _ = fs::remove_file(f.root.join("ops").join(name));
-    }
-    legacy_directory(&f);
-    fs::write(f.directory().join("items.json"), &seeded).unwrap();
-    let store = store(&f);
-    let read = store.read().unwrap().unwrap();
-    assert_eq!(read.items[0].revision, 2);
-    assert_eq!(f.bytes(), seeded);
-    assert!(!f.directory().join("items.json").exists());
-    let archive = archived(&f);
-    assert_eq!(archive.len(), 1, "{archive:?}");
-    assert_eq!(fs::read(&archive[0]).unwrap(), seeded);
-    // The import carried the document's revisions: the next edit continues from them.
-    store
-        .update(|d| {
-            model::apply(d, &mutate(ITEM, 2, Mutation::Archive), None, &stamp())
-                .map(|outcome| ((), outcome.event))
-        })
-        .unwrap();
-    assert_eq!(archived(&f), archive);
-}
-
-#[test]
 fn a_version_1_document_is_read_as_stored_and_the_first_write_stores_version_2() {
     let f = Fixture::new();
     let v1 = serde_json::json!({"version":1,"roomId":ROOM,"checklistId":CHECKLIST,"inventoryRevision":1,
         "items":[{"id":ITEM,"revision":1,"title":"Before provenance","body":null,"reference":null,
             "assignee":null,"completion":"open","archived":false}],"deleted":[]});
-    legacy_directory(&f);
     let seeded = serde_json::to_vec(&v1).unwrap();
-    fs::write(f.directory().join("items.json"), &seeded).unwrap();
+    // A document an earlier Ops stored at version 1.
+    let slot = tmt_ops::state::Slot {
+        kind: "checklist",
+        key: ROOM.into(),
+        limit: 1024 * 1024,
+    };
+    tmt_ops::state::Database::open(&f.root.join("ops"))
+        .unwrap()
+        .update(
+            &slot,
+            |_| Ok::<_, String>((Some(seeded.clone()), ())),
+            |(), _| Ok(()),
+        )
+        .map_err(|_| ())
+        .unwrap();
     let store = store(&f);
     // Reads decode it with every stamp unknown and write nothing.
     let read = store.read().unwrap().unwrap();
@@ -476,104 +430,4 @@ fn a_version_1_document_is_read_as_stored_and_the_first_write_stores_version_2()
         store.read().unwrap().unwrap().items[0].last_changed,
         Some(stamp())
     );
-}
-
-#[test]
-fn a_corrupt_or_foreign_legacy_document_refuses_and_stays_where_it_is() {
-    let f = Fixture::new();
-    legacy_directory(&f);
-    let path = f.directory().join("items.json");
-    let other_room = {
-        // A well-formed document that belongs to another room.
-        let other = Fixture::new();
-        let store = Store::new(&other.root, id(OTHER), None).unwrap();
-        store
-            .update(|d| {
-                let mut request = create(ITEM, InventoryExpectation::Absent, None);
-                request.room_id = id(OTHER);
-                model::apply(d, &request, None, &stamp()).map(|outcome| ((), outcome.event))
-            })
-            .unwrap();
-        other
-            .database()
-            .query_row("SELECT body FROM documents", [], |row| {
-                row.get::<_, Vec<u8>>(0)
-            })
-            .unwrap()
-    };
-    for bytes in [b"not json".to_vec(), other_room] {
-        fs::write(&path, &bytes).unwrap();
-        let store = store(&f);
-        assert_eq!(store.read().unwrap_err().code, Code::StorageError);
-        assert_eq!(insert(&store).unwrap_err().code, Code::StorageError);
-        assert_eq!(fs::read(&path).unwrap(), bytes);
-        assert!(archived(&f).is_empty());
-        let rows: i64 = f
-            .database()
-            .query_row("SELECT COUNT(*) FROM documents", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(rows, 0);
-    }
-}
-
-#[test]
-fn a_crash_between_the_commit_and_the_rename_finishes_the_rename_and_trusts_the_store() {
-    let f = Fixture::new();
-    let store = store(&f);
-    insert(&store).unwrap();
-    let committed = f.bytes();
-    // The row exists and the old file does too, even holding different bytes.
-    legacy_directory(&f);
-    fs::write(f.directory().join("items.json"), b"stale old document").unwrap();
-    assert_eq!(store.read().unwrap().unwrap().items.len(), 1);
-    assert_eq!(f.bytes(), committed);
-    assert!(!f.directory().join("items.json").exists());
-    let archive = archived(&f);
-    assert_eq!(archive.len(), 1);
-    assert_eq!(fs::read(&archive[0]).unwrap(), b"stale old document");
-}
-
-#[test]
-fn eight_processes_importing_at_once_leave_one_document_and_one_archive() {
-    let f = Fixture::new();
-    let seeded = {
-        let store = store(&f);
-        insert(&store).unwrap();
-        let bytes = f.bytes();
-        for name in ["ops.db", "ops.db-wal", "ops.db-shm"] {
-            let _ = fs::remove_file(f.root.join("ops").join(name));
-        }
-        bytes
-    };
-    legacy_directory(&f);
-    fs::write(f.directory().join("items.json"), &seeded).unwrap();
-    let barrier = Arc::new(Barrier::new(8));
-    let threads: Vec<_> = (0..8)
-        .map(|n| {
-            let (root, barrier) = (f.root.clone(), barrier.clone());
-            std::thread::spawn(move || {
-                let store = Store::new(&root, id(ROOM), None).unwrap();
-                barrier.wait();
-                if n % 2 == 0 {
-                    store.read().map(|d| d.unwrap().items.len())
-                } else {
-                    complete(&store, ITEM, 1).map(|()| 1)
-                }
-            })
-        })
-        .collect();
-    let mut completions = 0;
-    for thread in threads {
-        match thread.join().unwrap() {
-            Ok(_) => completions += 1,
-            Err(error) => assert_eq!(error.code, Code::Conflict, "{error}"),
-        }
-    }
-    assert!(completions >= 4);
-    let archive = archived(&f);
-    assert_eq!(archive.len(), 1, "{archive:?}");
-    assert_eq!(fs::read(&archive[0]).unwrap(), seeded);
-    let stored = store(&f).read().unwrap().unwrap();
-    assert_eq!(stored.items.len(), 1);
-    assert_eq!(stored.items[0].revision, 2);
 }

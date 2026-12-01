@@ -24,7 +24,7 @@ delivery authority.
 
 [Data and state](references/data-and-state.md) owns Core-room membership,
 `ops.db`, locked byte-preserving migration and checklist transactions. Core owns
-jobs/runs; Ops imports legacy ones once. Confirmed lead changes offer the global
+jobs/runs. Confirmed lead changes offer the global
 squad-lead union through Core's preview, consent and CAS, never an Ops-owned list.
 `ops.toml` remains user-owned and Ops writes use CAS. No Ops configuration or
 checklist state enters Core storage. [Board home](references/board-home.md) and

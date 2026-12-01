@@ -31,11 +31,7 @@ import {
   type Sandbox,
 } from '../support/cli-process.js';
 import { install } from '../support/native-installation.js';
-import {
-  legacyCronSource,
-  retainedCronSource,
-  seedCompletedOpsKeySetup,
-} from '../support/ops-state.js';
+import { seedCompletedOpsKeySetup } from '../support/ops-state.js';
 import { assertPrivateSocket, locateTmux, privateTmux } from '../support/private-tmux.js';
 
 // Scenario-local selector: the built squad extension, never an installed copy.
@@ -3435,8 +3431,6 @@ sys.exit(subprocess.run([${JSON.stringify(sandbox.cli.executable)}]+args,input=b
   it('retains every accepted concurrent job write, refuses stale previews, and lands independent checklist edits', async () => {
     await withSandbox(async (sandbox) => {
       await squadWithWorker(sandbox);
-      // Complete adoption before racing independent configuration CAS operations.
-      expect((await squad(sandbox, ['cron', 'ls', '--squad', 'product'])).status).toBe(0);
       const adds = await Promise.all(
         Array.from({ length: 8 }, (_, n) =>
           squad(sandbox, ['cron', 'add', 'product', 'worker', '--every', '1h', `reminder ${n}`])
@@ -3503,7 +3497,7 @@ sys.exit(subprocess.run([${JSON.stringify(sandbox.cli.executable)}]+args,input=b
     });
   }, 120_000);
 
-  it('imports the previous release files on first use and keeps them renamed, never deleted', async () => {
+  it('refuses a database written by a newer Ops with an upgrade hint and changes nothing', async () => {
     await withSandbox(async (sandbox) => {
       await squadWithWorker(sandbox);
       const root = await dataRoot(sandbox);
@@ -3511,78 +3505,23 @@ sys.exit(subprocess.run([${JSON.stringify(sandbox.cli.executable)}]+args,input=b
       const room = parseWholeStdout(
         await runCli(sandbox, ['room', 'show', 'squad-product', '--json'])
       ).room as { id: string };
-      const checklist = '55555555-5555-4555-8555-555555555555';
-      const item = '66666666-6666-4666-8666-666666666666';
+      const create = (title: string, item: string) => [
+        'checklist',
+        'create',
+        title,
+        '--room',
+        room.id,
+        '--checklist',
+        '55555555-5555-4555-8555-555555555555',
+        '--item',
+        item,
+        '--expect-inventory',
+        'absent',
+      ];
       expect(
-        (
-          await squad(sandbox, [
-            'checklist',
-            'create',
-            'Kept item',
-            '--room',
-            room.id,
-            '--checklist',
-            checklist,
-            '--item',
-            item,
-            '--expect-inventory',
-            'absent',
-          ])
-        ).status
+        (await squad(sandbox, create('one', '66666666-6666-4666-8666-666666666666'))).status
       ).toBe(0);
-      const worker = (
-        parseWholeStdout(await runCli(sandbox, ['identity', 'show', 'worker', '--json']))
-          .identity as { id: string }
-      ).id;
-      const jobBytes = legacyCronSource(room.id, worker, 'kept reminder');
-      const checklistBytes = storedDocument(database, 'checklist', room.id);
-
-      // Rewind to the previous release: both documents are files and no database exists.
-      for (const name of ['ops.db', 'ops.db-wal', 'ops.db-shm']) {
-        rmSync(path.join(root, 'ops', name), { force: true });
-      }
-      const cron = path.join(root, 'ops', 'cron');
-      const room_ = path.join(root, 'ops', 'checklist', room.id);
-      mkdirSync(cron, { recursive: true, mode: 0o700 });
-      mkdirSync(room_, { recursive: true, mode: 0o700 });
-      writeFileSync(path.join(cron, 'jobs.json'), jobBytes, { mode: 0o600 });
-      writeFileSync(path.join(room_, 'items.json'), checklistBytes, { mode: 0o600 });
-
-      const listed = await squad(sandbox, ['cron', 'ls', '--squad', 'product']);
-      expect(listed.status, JSON.stringify(listed.body)).toBe(0);
-      expect(listed.body.jobs).toHaveLength(1);
-      expect(listed.body.jobs[0]).toMatchObject({ id: 'c1', message: 'kept reminder' });
-      const retained = await squad(sandbox, ['checklist', 'ls', '--room', room.id]);
-      expect(retained.status, JSON.stringify(retained.body)).toBe(0);
-      expect(retained.body.current.items).toMatchObject([{ id: item, title: 'Kept item' }]);
-
-      expect(retainedCronSource(database)).toEqual(jobBytes);
-      expect(storedDocument(database, 'checklist', room.id)).toEqual(checklistBytes);
-      expect(existsSync(path.join(cron, 'jobs.json'))).toBe(false);
-      expect(existsSync(path.join(room_, 'items.json'))).toBe(false);
-      const archivedJobs = readdirSync(cron).filter((name) =>
-        name.startsWith('jobs.json.migrated-')
-      );
-      const archivedItems = readdirSync(room_).filter((name) =>
-        name.startsWith('items.json.migrated-')
-      );
-      expect(archivedJobs).toHaveLength(1);
-      expect(archivedItems).toHaveLength(1);
-      expect(archivedJobs[0]).toMatch(/^jobs\.json\.migrated-\d{4}-\d{2}-\d{2}$/);
-      expect(readFileSync(path.join(cron, archivedJobs[0]!))).toEqual(jobBytes);
-      expect(readFileSync(path.join(room_, archivedItems[0]!))).toEqual(checklistBytes);
-    });
-  }, 120_000);
-
-  it('refuses a database written by a newer Ops with an upgrade hint and changes nothing', async () => {
-    await withSandbox(async (sandbox) => {
-      await squadWithWorker(sandbox);
-      const root = await dataRoot(sandbox);
-      const database = opsDatabase(root);
-      expect(
-        (await squad(sandbox, ['cron', 'add', 'product', 'worker', '--every', '1h', 'one'])).status
-      ).toBe(0);
-      const before = storedDocument(database, 'cron');
+      const before = storedDocument(database, 'checklist', room.id);
       const newer = new Database(database);
       newer
         .prepare(
@@ -3591,15 +3530,15 @@ sys.exit(subprocess.run([${JSON.stringify(sandbox.cli.executable)}]+args,input=b
         .run();
       newer.close();
       for (const args of [
-        ['cron', 'ls', '--squad', 'product'],
-        ['cron', 'add', 'product', 'worker', '--every', '1h', 'two'],
+        ['checklist', 'ls', '--room', room.id],
+        create('two', '77777777-7777-4777-8777-777777777777'),
       ]) {
         const refused = await squad(sandbox, args);
         expect(refused.status).toBe(1);
-        expect(refused.body.error.code).toBe('SQUAD_CRON_STORE_NEWER');
+        expect(refused.body.error.code).toBe('CHECKLIST_STORAGE_ERROR');
         expect(refused.body.error.message).toContain('Upgrade Ops');
       }
-      expect(storedDocument(database, 'cron')).toEqual(before);
+      expect(storedDocument(database, 'checklist', room.id)).toEqual(before);
     });
   }, 120_000);
 });
@@ -3881,7 +3820,8 @@ describe('Squad cron management', () => {
       expect(
         (await canonicalJob(sandbox, (await canonicalJobs(sandbox))[0].jobId)).definition.message
       ).toBe(message);
-      expect(statSync(opsDatabase(root)).mode & 0o777).toBe(0o600);
+      // Jobs live in Core: cron commands never create the Ops database.
+      expect(existsSync(opsDatabase(root))).toBe(false);
       const config = path.join(sandbox.globalDir, 'ops.toml');
       const originalConfig = readOpsConfig(config);
       const denied = await squad(sandbox, [

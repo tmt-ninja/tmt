@@ -1,6 +1,5 @@
 use super::*;
 use crate::cron_service::{list_jobs, test_support::*};
-use crate::test_support::stored_jobs;
 
 const NOW: i64 = 1_700_000_000_000;
 
@@ -43,10 +42,9 @@ fn existing(
     }
 }
 
-// Observe both current authority and the immutable legacy redirect. A refusal
-// must leave both unchanged; the redirect alone cannot prove no Core mutation.
-fn observed_state(f: &Fixture) -> (serde_json::Value, Vec<u8>) {
-    (f.current_jobs().document(), stored_jobs(&f.directory))
+// Observe current authority: a refusal must leave Core's jobs unchanged.
+fn observed_state(f: &Fixture) -> serde_json::Value {
+    f.current_jobs().document()
 }
 
 #[test]

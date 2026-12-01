@@ -262,9 +262,6 @@ impl Worker {
                 CHECK_EVERY,
                 &read_generation.number,
                 |generation, automatic| {
-                    if let Some(notice) = core.paths.take_cron_notice() {
-                        let _ = events.send(super::BoardEvent::CronMigration(notice));
-                    }
                     if automatic {
                         let reader = core.cancellable(read_generation.cancellation(generation));
                         let seen =

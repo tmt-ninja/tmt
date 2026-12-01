@@ -6,9 +6,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use tmt_ops::cron::{self, Job, Pause, Schedule, ScheduleInput, Store};
+use tmt_ops::cron::{self, Job, Pause, Schedule, ScheduleInput};
 
-mod adoption;
 mod canonical;
 mod notices;
 mod owners;
@@ -18,9 +17,6 @@ pub use retirement::drain_retired;
 
 impl From<cron::Error> for SquadError {
     fn from(error: cron::Error) -> Self {
-        if error.code == cron::STORE_BUSY {
-            return Self::hinted(&error.code, &error.message, " ", cron::BUSY_RETRY);
-        }
         Self::new(&error.code, error.message)
     }
 }
@@ -120,58 +116,6 @@ pub enum Change {
 pub fn root(core: &Core) -> Result<PathBuf, SquadError> {
     crate::paths::state_root(core)
 }
-fn store(core: &Core) -> Result<Store, SquadError> {
-    let store = Store::new(&root(core)?)?;
-    if store.frozen_for_core()?.is_none() && store.needs_v1_migration()? {
-        store.migrate_v1(&migration_rooms(core)?)?;
-    }
-    Ok(store)
-}
-
-fn migration_rooms(core: &Core) -> Result<Vec<(String, String)>, SquadError> {
-    let squads = Squad::list(core)?;
-    let mut rooms = Vec::with_capacity(squads.len());
-    for squad in squads {
-        if !crate::config::uuid_like(&squad.room_id) {
-            return Err(failure(
-                "SQUAD_CRON_STORE_INVALID",
-                "Core returned an invalid squad room UUID; resolve the room and retry.",
-            ));
-        }
-        rooms.push((squad.name, squad.room_id));
-    }
-    Ok(rooms)
-}
-
-/// A validated in-progress rename journal can prove the former name of its
-/// already-renamed room. Any independently reused name remains ambiguous.
-pub(crate) fn prepare_rename_repair(
-    core: &Core,
-    old: &str,
-    new: &str,
-    room_id: &str,
-) -> Result<(), SquadError> {
-    let store = Store::new(&root(core)?)?;
-    if store.frozen_for_core()?.is_none() && store.needs_v1_migration()? {
-        let mut rooms = migration_rooms(core)?;
-        if !rooms.iter().any(|(name, id)| name == new && id == room_id) {
-            return Err(failure(
-                "SQUAD_CRON_STORE_INVALID",
-                "The renamed room is unavailable; resolve the squad room and retry.",
-            ));
-        }
-        rooms.push((old.into(), room_id.into()));
-        store.migrate_v1(&rooms)?;
-    }
-    Ok(())
-}
-
-/// Prepare the exact legacy cutover before any public job operation.
-pub(crate) fn ready(core: &Core) -> Result<(), SquadError> {
-    let store = store(core)?;
-    adoption::ensure(core, &store)
-}
-
 pub fn actor(core: &Core, explicit: Option<&str>) -> Result<CronActor, SquadError> {
     crate::management::actor(core, explicit, &crate::management::CRON)
 }
@@ -245,7 +189,6 @@ fn admitted_job(
     expected_revision: u64,
     actor: Option<&CronActor>,
 ) -> Result<(Job, String), SquadError> {
-    ready(core)?;
     let selected = room(core, &key.room_id)?;
     let roster = match actor {
         Some(actor) => admit(core, &selected, actor)?,
@@ -335,12 +278,6 @@ fn project_with_owner(
         warnings: vec![],
     })
 }
-/// Migrate any legacy timers before the room name can change.
-pub(crate) fn prepare_rename(core: &Core) -> Result<(), SquadError> {
-    store(core)?;
-    Ok(())
-}
-
 /// The membership service calls this before committing a leave/move. This is
 /// departure admission, not a manual pause command; it cannot resume any job.
 pub(crate) fn with_departure_pause<T>(
@@ -350,7 +287,6 @@ pub(crate) fn with_departure_pause<T>(
     now_ms: i64,
     leave_or_move: impl FnOnce() -> T,
 ) -> Result<(Vec<String>, T), SquadError> {
-    ready(core)?;
     let pause = || -> Result<Vec<String>, SquadError> {
         let mut paused = Vec::new();
         for current in canonical::list(core, Some(room_id))? {
@@ -370,30 +306,13 @@ pub(crate) fn with_departure_pause<T>(
     Ok((paused, effect))
 }
 
-fn migration_warning(core: &Core, store: &Store) -> Result<Option<SquadError>, SquadError> {
-    let board = core.paths.is_board();
-    let Some(path) = store.take_migration_notice(board)? else {
-        return Ok(None);
-    };
-    let message = format!(
-        "Conflicting timers were retained in {path}; review the export before recreating them."
-    );
-    if board {
-        core.paths.cron_notice(message);
-        Ok(None)
-    } else {
-        Ok(Some(failure("SQUAD_CRON_MIGRATION_CONFLICT", &message)))
-    }
-}
-
 pub fn list_jobs(
     core: &Core,
     config: &Config,
     scope: Option<&str>,
     now_ms: i64,
 ) -> Result<List, SquadError> {
-    ready(core)?;
-    let mut warnings = drain_retired(core, config, now_ms)?;
+    let warnings = drain_retired(core, config, now_ms)?;
     let squads = if let Some(name) = scope {
         vec![Squad::resolve(core, Some(name))?]
     } else {
@@ -403,8 +322,6 @@ pub fn list_jobs(
     for squad in squads {
         jobs.extend(owners::project_jobs(core, &squad, 1, now_ms)?);
     }
-    let store = store(core)?;
-    warnings.extend(migration_warning(core, &store)?);
     Ok(List { jobs, warnings })
 }
 pub fn show_job(
@@ -413,7 +330,6 @@ pub fn show_job(
     key: &JobKey,
     now_ms: i64,
 ) -> Result<JobView, SquadError> {
-    ready(core)?;
     let warnings = drain_retired(core, config, now_ms)?;
     let squad = room(core, &key.room_id)?;
     let mut view = owners::project_jobs(core, &squad, 3, now_ms)?
@@ -426,8 +342,6 @@ pub fn show_job(
             )
         })?;
     view.warnings.extend(warnings);
-    let store = store(core)?;
-    view.warnings.extend(migration_warning(core, &store)?);
     Ok(view)
 }
 fn candidate(job: &Job) -> Value {
@@ -449,7 +363,6 @@ pub fn apply(
     change: Change,
     now_ms: i64,
 ) -> Result<Applied, SquadError> {
-    ready(core)?;
     let mut warnings = drain_retired(core, config, now_ms)?;
     let room_id = match &change {
         Change::Add { room_id, .. } => room_id,
@@ -604,13 +517,6 @@ pub fn apply(
             }
         }
     };
-    match store(core) {
-        Ok(store) => match migration_warning(core, &store) {
-            Ok(warning) => warnings.extend(warning),
-            Err(error) => warnings.push(error),
-        },
-        Err(error) => warnings.push(error),
-    }
     Ok(Applied {
         job,
         changed,

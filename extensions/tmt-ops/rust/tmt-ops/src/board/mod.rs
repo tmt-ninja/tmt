@@ -175,7 +175,6 @@ pub(in crate::board) enum BoardEvent {
         revision: u64,
         cancellation: crate::runner::Cancellation,
     },
-    CronMigration(String),
     /// The host could not say which agent runs the board, once at startup; the
     /// text is core's own error, shown instead of a bare sender prompt.
     CallerFailed(String),
@@ -342,7 +341,6 @@ impl BoardEvent {
         match self {
             Self::Standalone(_) => "Standalone",
             Self::ProviderAnswer(_) => "ProviderAnswer",
-            Self::CronMigration(_) => "CronMigration",
             Self::CallerFailed(_) => "CallerFailed",
             Self::Recovery(_) => "Recovery",
             Self::Checklist(_) => "Checklist",
@@ -1397,11 +1395,6 @@ fn session(
                     last_input = Instant::now();
                 }
                 let effect = match received {
-                    Ok(BoardEvent::CronMigration(notice)) => {
-                        app.set_notice(Some(notice), false);
-                        dirty = true;
-                        Effect::None
-                    }
                     Ok(BoardEvent::CallerFailed(why)) => {
                         app.caller_failure = Some(why);
                         Effect::None
@@ -2363,7 +2356,6 @@ pub fn run(
     let startup = trace.as_ref().map(timing::Trace::startup);
     terminal::restore_before_panic_reports();
     let stop = terminal::stop_requested().map_err(failed)?;
-    core.paths.use_board_notices();
     // The state a reload left for this pid, consumed whether or not it is used.
     let now_ms = crate::status::now_ms();
     let resume = resume::directory()
