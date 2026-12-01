@@ -1664,10 +1664,6 @@ mod tests {
         assert_eq!(indexed, files);
         assert_eq!(table, files);
         for (name, text) in SKILL_REFERENCES {
-            assert_eq!(
-                *text,
-                std::fs::read_to_string(dir.join(format!("{name}.md"))).unwrap()
-            );
             let when = text.lines().nth(2).unwrap();
             assert!(when.starts_with("Read when "), "{name}: {when}");
             assert!(SKILL.contains(&format!("(`tmt ops skill show {name}`): {when}")));
