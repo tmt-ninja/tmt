@@ -457,6 +457,11 @@ pub(crate) const PRINTED_HINTS: &[crate::cli_style_tests::HintSpec] = &[
         &[""],
         &[],
     ),
+    crate::cli_style_tests::HintSpec::core(
+        "Install it with `tmt setup {driver}`, then send again.",
+        &["`"],
+        &[("{driver}", "agy")],
+    ),
 ];
 
 /// `RECIPIENT_NOT_AGENT`: the binding runs a plain program, so nothing is stored or pasted.

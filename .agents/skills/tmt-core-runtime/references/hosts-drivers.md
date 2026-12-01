@@ -46,6 +46,14 @@ Descriptors expose `driverSupport` as `full` (hooks/runtime) or `basic` (detecti
 Detection never starts agents; launches add no plugin arguments or persistent provider settings.
 Rules: [agent drivers](#agent-drivers).
 
+### Capture-only replies
+
+A driver descriptor that sets `captures_replies` (today `agy`, #7126) receives requests
+without a reply command. Core records the final of the turn the exact typed text started
+as the request's reply ([contract](../../../../contracts/request-response-v1.md#capture-only-replies)).
+Its Digest types one replyable request per idle paste and never continues a Stop.
+Delivery refuses with `REPLY_CAPTURE_UNAVAILABLE` until the person runs `tmt setup <driver>`.
+
 ### Provider channel port
 
 `tmt-adapters::runtime::channel` is the provider-neutral port; drivers own exact-launch
