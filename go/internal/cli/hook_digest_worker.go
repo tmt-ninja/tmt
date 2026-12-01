@@ -134,11 +134,21 @@ func claimDigestWorkerChecklist(ctx context.Context, out *os.File, store ports.D
 ) (*digest.ClaimedChecklist, error) {
 	claim, stage, err := digest.ClaimChecklistWithStage(ctx, store, input)
 	if err != nil {
-		// The current storage error merges launch refusal and claim conflicts.
-		// It does not prove any one native launch refusal.
-		var failure *core.RequestFailure
-		if stage == digest.ChecklistClaim && errors.As(err, &failure) && failure.Code == "DIGEST_ATTEMPT_MISMATCH" {
-			return nil, err
+		if stage == digest.ChecklistClaim {
+			var fence storage.DigestLaunchFenceFailure
+			if errors.As(err, &fence) {
+				switch fence {
+				case storage.DigestLaunchBindingChanged:
+					return nil, hookDigestRefusal("launch:binding")
+				case storage.DigestLaunchRememberedChanged:
+					return nil, hookDigestRefusal("launch:remembered")
+				}
+			}
+			// A plain attempt conflict names no launch check.
+			var failure *core.RequestFailure
+			if errors.As(err, &failure) && failure.Code == "DIGEST_ATTEMPT_MISMATCH" {
+				return nil, err
+			}
 		}
 		return nil, digestWorkerStageFailure(string(stage), err)
 	}

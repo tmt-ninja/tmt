@@ -246,21 +246,35 @@ func TestDigestWorkerReportsProvedEmptyBoundary(t *testing.T) {
 	}
 }
 
-func TestDigestWorkerDoesNotNameAmbiguousClaimRefusal(t *testing.T) {
-	failure := &core.RequestFailure{Code: "DIGEST_ATTEMPT_MISMATCH", Status: 5}
-	store := &digestWorkerBoundaryStore{
-		items:      []core.DigestItem{{DigestItemEvidence: core.DigestItemEvidence{Sequence: 7}}},
-		claimError: failure,
-	}
-	claim, err := claimDigestWorkerChecklist(t.Context(), nil, store, func() error {
-		t.Fatal("claim refusal reached the empty boundary close")
-		return nil
-	}, digest.ClaimInput{RequireFirstFit: true})
-	var stderr bytes.Buffer
-	if claim != nil || err != failure || reportDigestWorkerFailure(&stderr, err) != 1 ||
-		stderr.Len() != 0 || store.claims != 1 || store.statsReads != 0 {
-		t.Fatalf("conflict output = %q, claim = %v, error = %v, claims = %d, stats reads = %d",
-			stderr.String(), claim, err, store.claims, store.statsReads)
+func TestDigestWorkerNamesOnlyExactLaunchFenceRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		stderr string
+	}{
+		{name: "plain attempt conflict", err: &core.RequestFailure{Code: "DIGEST_ATTEMPT_MISMATCH", Status: 5}},
+		{name: "binding fence", err: storage.DigestLaunchBindingChanged, stderr: "launch:binding"},
+		{name: "remembered fence", err: storage.DigestLaunchRememberedChanged, stderr: "launch:remembered"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &digestWorkerBoundaryStore{
+				items:      []core.DigestItem{{DigestItemEvidence: core.DigestItemEvidence{Sequence: 7}}},
+				claimError: tc.err,
+			}
+			claim, err := claimDigestWorkerChecklist(t.Context(), nil, store, func() error {
+				t.Fatal("claim refusal reached the empty boundary close")
+				return nil
+			}, digest.ClaimInput{RequireFirstFit: true})
+			var stderr bytes.Buffer
+			if claim != nil || reportDigestWorkerFailure(&stderr, err) != 1 ||
+				stderr.String() != tc.stderr || store.claims != 1 || store.statsReads != 0 {
+				t.Fatalf("conflict output = %q, claim = %v, error = %v, claims = %d, stats reads = %d",
+					stderr.String(), claim, err, store.claims, store.statsReads)
+			}
+			if tc.stderr == "" && err != tc.err {
+				t.Fatalf("plain mismatch lost its original error: %v", err)
+			}
+		})
 	}
 }
 

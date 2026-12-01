@@ -2450,8 +2450,11 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   `digest_hook_command.rs::record_outcome`. The private Claude Stop test
   pins clearing a stored refusal after delivery. Claude names checked
   unbound endpoints, exhausted caller probes and mismatched launch bindings
-  in the worker and parent recheck. Next recover later launch verification
-  refusals, Codex evidence and the distinct storage claim-fence failures.
+  in the worker and parent recheck. The atomic claim now distinguishes
+  binding and remembered-session drift, following native
+  `storage/digest_hook.rs::LaunchClaim`. The original request failure and
+  one-shot claim behavior are preserved. Next recover later launch
+  verification refusals and Codex evidence.
 - [ ] `CLI-49e`. Legacy `__focus-hook` restart notice. Preserve the original
   alias through dispatch and claim native's one bounded notice for the
   proved session, including optional merge with a successful Digest.

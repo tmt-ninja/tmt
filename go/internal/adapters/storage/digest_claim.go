@@ -77,6 +77,21 @@ func (s *Storage) Claim(ctx context.Context, q core.DigestClaim) (*core.DigestCh
 	return claim, nil
 }
 
+// DigestLaunchFenceFailure is the exact authority check that refused a
+// launch claim. It preserves the existing request error for other consumers.
+type DigestLaunchFenceFailure uint8
+
+const (
+	DigestLaunchBindingChanged DigestLaunchFenceFailure = iota + 1
+	DigestLaunchRememberedChanged
+)
+
+func (failure DigestLaunchFenceFailure) Error() string { return failure.Unwrap().Error() }
+
+func (failure DigestLaunchFenceFailure) Unwrap() error {
+	return digestFailure("DIGEST_ATTEMPT_MISMATCH", 5)
+}
+
 func verifyDigestLaunch(r records, id core.IdentityID, fence core.DigestLaunchFence) error {
 	found, err := r.Bindings().FindByIdentity(id)
 	if err != nil {
@@ -86,14 +101,14 @@ func verifyDigestLaunch(r records, id core.IdentityID, fence core.DigestLaunchFe
 	if found == nil || expected.IdentityID != id || found.Session.RuntimeState != "running" ||
 		found.Session.Runtime == nil || found.Session.LaunchOwner == nil || found.Session.ProviderSessionID == nil ||
 		*found.Session.ProviderSessionID != fence.ProviderSession {
-		return digestFailure("DIGEST_ATTEMPT_MISMATCH", 5)
+		return DigestLaunchBindingChanged
 	}
 	// Lifecycle telemetry can change while the Stop hook prepares its payload.
 	expected.Session.LastTransition = found.Session.LastTransition
 	expected.Session.StartRefusal = found.Session.StartRefusal
 	expected.Session.PlainProgram = found.Session.PlainProgram
 	if !matchBinding(found, &expected, false) {
-		return digestFailure("DIGEST_ATTEMPT_MISMATCH", 5)
+		return DigestLaunchBindingChanged
 	}
 	var remembered bool
 	err = r.one(`SELECT EXISTS(SELECT 1 FROM identity_session_preferences WHERE identity_id=?
@@ -102,7 +117,7 @@ func verifyDigestLaunch(r records, id core.IdentityID, fence core.DigestLaunchFe
 		return err
 	}
 	if !remembered {
-		return digestFailure("DIGEST_ATTEMPT_MISMATCH", 5)
+		return DigestLaunchRememberedChanged
 	}
 	return nil
 }

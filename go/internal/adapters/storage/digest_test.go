@@ -442,16 +442,23 @@ func TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull(t *testing.T) {
 	// Native storage/digest_hook.rs::claim_digest_for_launch attempts the
 	// incoming summary and falls through to the fitted full prefix.
 	for _, tc := range []struct {
-		name        string
-		clock       uint64
-		changed     bool
-		withoutStop bool
-		unfitted    bool
-		want        core.DigestProjection
+		name         string
+		clock        uint64
+		fenceFailure DigestLaunchFenceFailure
+		changeFence  func(*core.DigestLaunchFence)
+		withoutStop  bool
+		unfitted     bool
+		want         core.DigestProjection
 	}{
 		{name: "summary before fitted full", want: core.DigestProjectionIncomingSummary},
 		{name: "wake clock blocks summary", clock: 13000, want: core.DigestProjectionFull},
-		{name: "changed launch", changed: true},
+		{name: "changed binding session", fenceFailure: DigestLaunchBindingChanged, changeFence: func(f *core.DigestLaunchFence) {
+			f.ProviderSession = "new-session"
+		}},
+		{name: "changed exact binding", fenceFailure: DigestLaunchBindingChanged, changeFence: func(f *core.DigestLaunchFence) {
+			f.Expected.PanePID++
+		}},
+		{name: "changed remembered session", fenceFailure: DigestLaunchRememberedChanged},
 		{name: "ordinary claim", withoutStop: true, want: core.DigestProjectionFull},
 		{name: "no fitted prefix", unfitted: true},
 	} {
@@ -486,8 +493,11 @@ func TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull(t *testing.T) {
 			q := core.DigestClaim{IdentityID: bindingOwnerID, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
 				Opportunity: core.DigestOpportunityTurnBoundary, Kind: core.DigestProjectionFull, NowMs: 12000,
 				Launch: &fence, ThroughLimit: &through}
-			if tc.changed {
+			if tc.fenceFailure == DigestLaunchRememberedChanged {
 				editResumeFixture(t, store, "UPDATE identity_session_preferences SET provider_session_id='new-session' WHERE identity_id=?", bindingOwnerID)
+			}
+			if tc.changeFence != nil {
+				tc.changeFence(&fence)
 			}
 			if tc.withoutStop {
 				q.Launch = nil
@@ -495,9 +505,28 @@ func TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull(t *testing.T) {
 			if tc.unfitted {
 				q.ThroughLimit = new(uint64(0))
 			}
+			totalWrites := func() int64 {
+				t.Helper()
+				// The storage pool has one connection. SQLite counts DML here
+				// even if the claim transaction ultimately rolls it back.
+				var count int64
+				if err := store.db.QueryRowContext(ctx, "SELECT total_changes()").Scan(&count); err != nil {
+					t.Fatal(err)
+				}
+				return count
+			}
+			before := totalWrites()
 			got, err := store.Claim(ctx, q)
-			if tc.changed {
-				requireRequestFailure(t, err, "DIGEST_ATTEMPT_MISMATCH", 5)
+			if tc.fenceFailure != 0 {
+				failure := requireRequestFailure(t, err, "DIGEST_ATTEMPT_MISMATCH", 5)
+				wantFailure := core.RequestFailure{
+					Code: "DIGEST_ATTEMPT_MISMATCH", Status: 5,
+					Message: "Digest operation refused; inspect the current policy or checklist before retrying.",
+				}
+				if err != tc.fenceFailure || *failure != wantFailure ||
+					err.Error() != failure.Error() || totalWrites() != before {
+					t.Fatalf("fence refusal = %T %v, want %d and no writes", err, err, tc.fenceFailure)
+				}
 			} else if err != nil {
 				t.Fatal(err)
 			}
@@ -528,8 +557,15 @@ func TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull(t *testing.T) {
 				t.Fatalf("durable claim = %t, %v", claimed, err)
 			}
 			if got != nil {
-				if replayed, err := store.Claim(ctx, q); err != nil || replayed != nil {
-					t.Fatalf("claim replay granted transport: %+v, %v", replayed, err)
+				before := totalWrites()
+				if replayed, err := store.Claim(ctx, q); err != nil || replayed != nil || totalWrites() != before {
+					t.Fatalf("claim replay wrote or granted transport: %+v, %v", replayed, err)
+				}
+				q.AttemptToken = digestTestNextToken
+				conflict, err := store.Claim(ctx, q)
+				failure := requireRequestFailure(t, err, "DIGEST_ATTEMPT_MISMATCH", 5)
+				if err != failure || conflict != nil || totalWrites() != before {
+					t.Fatalf("plain attempt conflict = %+v, %T %v, or wrote state", conflict, err, err)
 				}
 			}
 		})
