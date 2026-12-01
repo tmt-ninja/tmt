@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -212,6 +214,128 @@ func TestManagedAgyReplayFencesCurrentSnapshot(t *testing.T) {
 			if agyStartupRows(t, store) != before || piStoredRow(t, store, "launch_observations") != observations ||
 				roomFixtureCursor(t, store) != cursor {
 				t.Fatal("refused or rolled-back replay changed durable rows")
+			}
+		})
+	}
+}
+
+func TestAgyContinuationFencesScopeAndRemembersWithoutSelecting(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name, mutation, state, transition string
+		edit                              func(*ports.AgySessionContinuation)
+		admitted, writeFailure, unnamed   bool
+	}{
+		{name: "replace foreign current", admitted: true},
+		{name: "name an unnamed runtime with no current session", admitted: true, unnamed: true},
+		{name: "wrong owner", edit: func(event *ports.AgySessionContinuation) { event.Owner.StartIdentity = "wrong-owner" }},
+		{name: "wrong runtime", edit: func(event *ports.AgySessionContinuation) { event.Runtime.StartIdentity = "wrong-runtime" }},
+		{name: "running state", state: "running"},
+		{name: "ended state", state: "ended"},
+		{name: "unknown started transition", transition: "started"},
+		{name: "binding drift", mutation: "UPDATE bindings SET pane_incarnation='changed'"},
+		{name: "current drift", mutation: "UPDATE identity_session_preferences SET channel=0"},
+		{name: "retained drift", mutation: "UPDATE identity_resume_records SET channel=1"},
+		{name: "remember failure", writeFailure: true, mutation: `CREATE TRIGGER fail_agy_continue
+			BEFORE UPDATE ON identity_session_preferences BEGIN SELECT RAISE(ABORT,'fixture: remember failed'); END`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, key := piHookFixture(t)
+			state, transition := tc.state, tc.transition
+			if state == "" {
+				state = "unknown"
+			}
+			if transition == "" {
+				transition = "cleared"
+			}
+			var oldKey *string
+			if !tc.unnamed {
+				oldKey = new("old-key")
+			}
+			editResumeFixture(t, store, `UPDATE bindings SET runtime_state=?,last_transition=?,
+				runtime_pid=120,runtime_start_identity='agy-child',observed_provider_session_id=?,
+				launch_owner_pid=42,launch_owner_start_identity='owner'`, state, transition, oldKey)
+			if tc.unnamed {
+				editResumeFixture(t, store, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,channel)
+					SELECT identity_id,'codex',1 FROM bindings`)
+			} else {
+				editResumeFixture(t, store, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,
+					remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state,stale_at_ms,resume_pending_at_ms,channel)
+					SELECT identity_id,'codex','codex','embedded','codex-current',1,'{"model":"native"}',10,20,1 FROM bindings`)
+			}
+			editResumeFixture(t, store, `INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id,
+				driver_state_version,driver_state,channel)
+				SELECT identity_id,'agy','default','retained-agy',1,'{"model":"retained"}',0 FROM bindings`)
+			editResumeFixture(t, store, `INSERT INTO capture_batches(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms)
+				SELECT 'prior',identity_id,id,'agy','old-key',120,'agy-child',100 FROM bindings`)
+			handOverDigestContinuation(t, store, digestTestChecklist, digestTestToken, core.DigestStateDelivered)
+			var target *ports.AgyHookTarget
+			if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+				var err error
+				target, err = tx.Bindings().ReadAgyHookTarget(key)
+				return err
+			}); err != nil || target == nil {
+				t.Fatalf("continuation target = %+v: %v", target, err)
+			}
+			if tc.mutation != "" {
+				editResumeFixture(t, store, tc.mutation)
+			}
+			before, cursor := agyStartupRows(t, store), roomFixtureCursor(t, store)
+			event := ports.AgySessionContinuation{Target: *target, Owner: *target.Binding.Session.LaunchOwner,
+				Runtime: *target.Binding.Session.Runtime, Session: "new-key", ObservedAtMs: 10_000}
+			if tc.edit != nil {
+				tc.edit(&event)
+			}
+			err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+				got, err := tx.Bindings().ContinueAgySession(event)
+				if got != tc.admitted {
+					t.Errorf("continuation admitted=%t, want %t", got, tc.admitted)
+				}
+				return err
+			})
+			var closed *uint64
+			if scanErr := store.db.QueryRowContext(t.Context(), "SELECT closed_ms FROM capture_batches WHERE id='prior'").Scan(&closed); scanErr != nil {
+				t.Fatal(scanErr)
+			}
+			assertDigestContinuation(t, store, !tc.admitted || tc.unnamed)
+			if !tc.admitted {
+				if tc.writeFailure {
+					if err == nil || !strings.Contains(err.Error(), "fixture: remember failed") {
+						t.Fatalf("continuation error = %v", err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				if closed != nil || agyStartupRows(t, store) != before || roomFixtureCursor(t, store) != cursor {
+					t.Fatal("refused continuation changed durable rows")
+				}
+				return
+			}
+			if err != nil || closed == nil || *closed != event.ObservedAtMs {
+				t.Fatalf("continuation closure = %v, %v", closed, err)
+			}
+			wantBinding := target.Binding.Session
+			wantBinding.RuntimeState, wantBinding.ProviderSessionID = "running", &event.Session
+			if got := currentDigestBinding(t, store).Session; !reflect.DeepEqual(got, wantBinding) {
+				t.Fatalf("continued binding = %+v, want %+v", got, wantBinding)
+			}
+			var current, retained string
+			if err := store.db.QueryRowContext(t.Context(), `SELECT json_array(preferred_harness,channel,remembered_harness,
+				runtime_mode,provider_session_id,driver_state_version,driver_state,stale_at_ms,resume_pending_at_ms)
+				FROM identity_session_preferences`).Scan(&current); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.db.QueryRowContext(t.Context(), `SELECT json_group_array(json_array(harness,runtime_mode,provider_session_id,
+				driver_state_version,driver_state,stale_at_ms,resume_pending_at_ms,channel)) FROM identity_resume_records`).Scan(&retained); err != nil {
+				t.Fatal(err)
+			}
+			wantCurrent := `["codex",null,"agy","default","new-key",null,null,null,null]`
+			wantRetained := fmt.Sprintf(`[["codex","embedded","codex-current",1,%q,10,20,1]]`, `{"model":"native"}`)
+			if tc.unnamed {
+				wantCurrent, wantRetained = `["codex",1,"agy","default","new-key",null,null,null,null]`, "[]"
+			}
+			if current != wantCurrent || retained != wantRetained {
+				t.Fatalf("continued preferences = %s / %s, want %s / %s", current, retained, wantCurrent, wantRetained)
 			}
 		})
 	}

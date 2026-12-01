@@ -1968,8 +1968,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   Working activity and captures, the no-startup-Idle marker, refusals and
   optional settlement. `TestManagedAgyReplayFencesCurrentSnapshot` pins
   drift and settlement rollback.
-  Remaining: managed Unknown awaiting continuation and same-process plain
-  exec.
+  Managed prompt and eligible tool callbacks continue an exact owned
+  Unknown binding at a Cleared, Resumed or Ended boundary, then process
+  the callback against the reread successor. `ContinueAgySession` follows
+  native `continue_awaiting_session`: it remembers the reported session
+  without selecting a driver or changing the existing owner, transition
+  or provider document. The old capture closes on a key change; a known
+  previous key also confirms its continuation.
+  `TestManagedAgyAwaitingContinuationMatchesNative` compares the paired
+  callback paths and `TestAgyContinuationFencesScopeAndRemembersWithoutSelecting`
+  pins the writer. Remaining: use this continuation before ordinary Stop
+  and BeforeDigest, then same-process plain exec.
 - [ ] `CLI-29b`. Agy built-in PTY and remaining host callbacks.
   Match the native caller and owner proofs for startup, prompts, tools and
   Stop. Keep Digest handoff admission in CLI-49f.

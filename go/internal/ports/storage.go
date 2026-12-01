@@ -81,6 +81,7 @@ type BindingRepo interface {
 	ReadAgyHookTarget(core.EndpointKey) (*AgyHookTarget, error)
 	ReadAgyRememberedStart(session string) (*core.ResumeSnapshot, error)
 	ObserveAgyStartup(AgyStartupObservation) (bool, error)
+	ContinueAgySession(AgySessionContinuation) (bool, error)
 	RecordAgyStartRefusal(AgyStartRefusalObservation) (bool, error)
 	ObserveAgyPreInvocation(AgyPreInvocationObservation) (bool, error)
 	ObserveAgyToolActivity(AgyToolActivityObservation) (*uint64, error)
@@ -148,6 +149,15 @@ type AgyStartupObservation struct {
 	InitialAdoption    bool
 	// IncumbentEvidence applies only to Target.Binding.Session.Runtime.
 	IncumbentEvidence RuntimeIncumbentEvidence
+}
+
+// AgySessionContinuation carries the exact managed child and launch owner
+// proved by a callback on the active endpoint.
+type AgySessionContinuation struct {
+	Target         AgyHookTarget
+	Owner, Runtime core.ProcessIncarnation
+	Session        string
+	ObservedAtMs   uint64
 }
 
 // AgyStartRefusalReason is the bounded native diagnostic for an independent start.

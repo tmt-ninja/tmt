@@ -108,6 +108,67 @@ func (r bindingRows) observeManagedAgyStartup(event ports.AgyStartupObservation,
 	return settled, requiredMutation(settled, err, "Antigravity intent changed during session learning")
 }
 
+// ContinueAgySession mirrors native continue_awaiting_session. The callback
+// proves the endpoint and both live processes before entering this writer.
+func (r bindingRows) ContinueAgySession(event ports.AgySessionContinuation) (bool, error) {
+	expected := &event.Target.Binding
+	state := expected.Session
+	if expected.Server.Host != "tmux" || state.RuntimeState != "unknown" || state.LastTransition == nil ||
+		state.Runtime == nil || *state.Runtime != event.Runtime || state.LaunchOwner == nil || *state.LaunchOwner != event.Owner ||
+		event.Runtime.PID == expected.PanePID || event.Runtime.PID == event.Owner.PID ||
+		!safeTime(event.Owner.PID) || !validStart(event.Owner.StartIdentity) ||
+		!safeTime(event.Runtime.PID) || !validStart(event.Runtime.StartIdentity) ||
+		!validStart(event.Session) || !safeTime(event.ObservedAtMs) {
+		return false, nil
+	}
+	switch *state.LastTransition {
+	case "cleared", "resumed", "ended":
+	default:
+		return false, nil
+	}
+
+	current, err := r.FindByIdentity(expected.IdentityID)
+	if err != nil || !matchBinding(current, expected, false) {
+		return false, err
+	}
+	fingerprint, err := launchPreferencesFingerprint(r.records, expected.ID)
+	if err != nil || fingerprint != event.Target.PreferencesFingerprint {
+		return false, err
+	}
+	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state='running',observed_provider_session_id=?,
+		plain_program=NULL,runtime_start_refusal=NULL WHERE id=?`, event.Session, expected.ID))
+	if err := requiredMutation(changed, err, "Antigravity continuation binding changed"); err != nil {
+		return false, err
+	}
+	if state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
+		if state.ProviderSessionID != nil {
+			if err := endDigestContinuation(r.records, expected.IdentityID, event.ObservedAtMs); err != nil {
+				return false, err
+			}
+		}
+		if err := r.closeBindingCapture(expected.ID, event.ObservedAtMs); err != nil {
+			return false, err
+		}
+	}
+	// Native remember does not select a preferred driver or promote its
+	// retained row. Only current same-driver state carries forward.
+	if err := r.retainOtherLaunchDriver(expected.IdentityID, agyDriver); err != nil {
+		return false, err
+	}
+	if _, err := r.exec("DELETE FROM identity_resume_records WHERE identity_id=? AND harness='agy'", expected.IdentityID); err != nil {
+		return false, err
+	}
+	_, err = r.exec(`INSERT INTO identity_session_preferences(identity_id,remembered_harness,runtime_mode,provider_session_id)
+		VALUES (?,'agy','default',?)
+		ON CONFLICT(identity_id) DO UPDATE SET
+			channel=CASE WHEN remembered_harness IS NULL OR remembered_harness='agy' THEN channel END,
+			driver_state=CASE WHEN remembered_harness='agy' THEN driver_state END,
+			driver_state_version=CASE WHEN remembered_harness='agy' THEN driver_state_version END,
+			remembered_harness='agy',runtime_mode='default',provider_session_id=excluded.provider_session_id,
+			stale_at_ms=NULL,resume_pending_at_ms=NULL`, expected.IdentityID, event.Session)
+	return err == nil, err
+}
+
 func matchesAgyPending(intent storedLaunchIntent, child core.ProcessIncarnation) bool {
 	return intent.mode != nil && *intent.mode == "default" &&
 		intent.runtimePID != nil && *intent.runtimePID == child.PID &&

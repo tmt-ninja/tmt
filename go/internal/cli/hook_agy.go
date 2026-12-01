@@ -170,6 +170,17 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		app.captureAgyStop(ctx, root, store, *target, owner, incarnation, stop, activityOnly)
 		return hookReport{}
 	}
+	if owner != nil && (isPrompt || isTool) && agyAwaitingSession(binding.Session) {
+		session := prompt.Session
+		if isTool {
+			session = tool.Session
+		}
+		target = continueAgyHookSession(ctx, store, *target, probe, *owner, incarnation, session)
+		if target == nil {
+			return hookReport{}
+		}
+		binding = target.Binding
+	}
 	if isPrompt {
 		if owner != nil && binding.Session.ProviderSessionID == nil {
 			if prompt.Invocation != 1 {
@@ -223,6 +234,46 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	return hookReport{context: encodeAgyContext("systemMessage", map[string]string{"systemMessage": text}, text)}
+}
+
+func agyAwaitingSession(state core.BindingSessionState) bool {
+	if state.RuntimeState != "unknown" || state.Runtime == nil || state.LastTransition == nil {
+		return false
+	}
+	switch *state.LastTransition {
+	case "cleared", "resumed", "ended":
+		return true
+	default:
+		return false
+	}
+}
+
+func continueAgyHookSession(ctx context.Context, store ports.Store, target ports.AgyHookTarget, probe core.EndpointProbe,
+	owner, runtime core.ProcessIncarnation, session string,
+) *ports.AgyHookTarget {
+	var changed bool
+	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
+		var err error
+		changed, err = tx.Bindings().ContinueAgySession(ports.AgySessionContinuation{
+			Target: target, Owner: owner, Runtime: runtime, Session: session, ObservedAtMs: hookNowMs(),
+		})
+		return err
+	})
+	if err != nil || !changed {
+		return nil
+	}
+	expected := target.Binding
+	expected.Session.RuntimeState = "running"
+	expected.Session.ProviderSessionID = &session
+	expected.Session.PlainProgram, expected.Session.StartRefusal = nil, nil
+	fresh, identity, err := readAgyHookTarget(ctx, store, expected.EndpointKey())
+	if err != nil || fresh == nil || identity == nil || !reflect.DeepEqual(fresh.Binding, expected) {
+		return nil
+	}
+	if state, _ := core.EvaluateBinding(*identity, &fresh.Binding, probe); state != core.BindingActive {
+		return nil
+	}
+	return fresh
 }
 
 // classifyAgyStart mirrors refused_start for the supported independent

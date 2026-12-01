@@ -30,6 +30,13 @@ func TestManagedAgySessionStartReplayMatchesNative(t *testing.T) {
 	checkManagedAgyLaunches(t, []string{"replay working", "replay expired", "replay missing"})
 }
 
+func TestManagedAgyAwaitingContinuationMatchesNative(t *testing.T) {
+	checkManagedAgyLaunches(t, []string{
+		"await cleared same", "await resumed next", "await ended failed prompt",
+		"await tool form", "await tool shortcut",
+	})
+}
+
 func checkManagedAgyLaunches(t *testing.T, scenarios []string) {
 	t.Helper()
 	world := t.TempDir()
@@ -316,6 +323,9 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	if replay {
 		return managedAgyReplayEvidence(t, ctx, db, scenario, normalize, callback, preset, write)
 	}
+	if strings.HasPrefix(scenario, "await ") {
+		return managedAgyAwaitingEvidence(t, ctx, db, scenario, callback, preset, write)
+	}
 	evidence := sessionless + "\n" + running + "\n" + response
 	if scenario == "startup" {
 		const want = `{"executable":"agy","model":"gemini-2.5-pro-high","effort":null,"env":{},"binding":"binding","owner_pid":0,"owner_start":"owner","harness":"agy","session":"agy-fixture-session"}`
@@ -446,6 +456,107 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 // Native commits the activity before best-effort form storage. Compare form
 // documents across the two runtimes and pin replay identity and timestamps
 // independently for each private run.
+func managedAgyAwaitingEvidence(t *testing.T, ctx context.Context, db *sql.DB, scenario string,
+	callback func(string) string, preset func() string, write func(string, ...any),
+) string {
+	t.Helper()
+	row := func(query string) string {
+		t.Helper()
+		var result string
+		if err := db.QueryRowContext(ctx, query).Scan(&result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	const session = "agy-fixture-session"
+	transition, oldSession, stage := "cleared", session, "later-context"
+	switch scenario {
+	case "await resumed next":
+		transition, oldSession = "resumed", "prior-session"
+	case "await ended failed prompt":
+		transition, oldSession, stage = "ended", "prior-session", "managed-repeat"
+		write(`CREATE TRIGGER fail_awaiting_prompt BEFORE INSERT ON capture_batches
+			BEGIN SELECT RAISE(ABORT,'fixture: prompt after continuation failed'); END`)
+	case "await tool form":
+		stage = "tool-pre"
+	case "await tool shortcut":
+		stage = "tool-post"
+	}
+	refusal := fmt.Sprintf(`{"driver":"agy","session":%q,"reason":"admission_refused","atMs":%d}`, oldSession, hookNowMs())
+	write(`UPDATE bindings SET runtime_state='unknown',last_transition=?,observed_provider_session_id=?,
+		runtime_start_refusal=?`, transition, oldSession, refusal)
+	write(`UPDATE identity_session_preferences SET preferred_harness='codex',provider_session_id=?,stale_at_ms=11,
+		resume_pending_at_ms=12,driver_state=json_set(driver_state,'$.activity.session',?)`, oldSession, oldSession)
+	write("UPDATE capture_batches SET session_id=?", oldSession)
+	now := hookNowMs()
+	write(`INSERT INTO focus_checklists(id,identity_id,attempt_token,through_sequence,state,created_at_ms,
+		projection,opportunity,sealed_count,settled_at_ms)
+		SELECT 'await',id,'await',1,'delivered',?,'full','turn_boundary',1,? FROM identities`, now, now)
+	binding := func() string {
+		return row(`SELECT json_array(runtime_pid,runtime_start_identity,launch_owner_pid,launch_owner_start_identity) FROM bindings`)
+	}
+	preferences := func() string {
+		return row(`SELECT json_array(preferred_harness,channel,remembered_harness,runtime_mode,
+			provider_session_id,stale_at_ms,resume_pending_at_ms,driver_state_version,driver_state)
+			FROM identity_session_preferences`)
+	}
+	state := func() string {
+		return row(`SELECT json_array(runtime_state,last_transition,observed_provider_session_id,
+			(SELECT confirmed_at_ms IS NOT NULL FROM focus_checklists WHERE id='await'),
+			(SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL),
+			(SELECT count(*) FROM capture_batches WHERE closed_ms IS NOT NULL),
+			(SELECT count(*) FROM provider_forms))
+			FROM bindings`)
+	}
+	priorBinding, priorPrefs, priorState, priorPreset := binding(), preferences(), state(), preset()
+	if got := callback("managed-forged-later"); got != "{}" || preferences() != priorPrefs || binding() != priorBinding || state() != priorState {
+		t.Fatalf("forged continuation changed state: %q %s", got, state())
+	}
+	got := callback(stage)
+	if got != "{}" || binding() != priorBinding || preset() != priorPreset {
+		t.Fatalf("continuation changed process/owner, preset or emitted unexpected context: %q", got)
+	}
+	if scenario == "await tool shortcut" {
+		if state() != priorState || preferences() != priorPrefs {
+			t.Fatalf("not-Waiting tool finished continued the session: %s", state())
+		}
+		return state()
+	}
+	tail := "0,1,0,0"
+	if oldSession != session {
+		tail = "1,0,1,0"
+	}
+	if scenario == "await tool form" {
+		tail = "0,1,0,1"
+	}
+	want := fmt.Sprintf(`["running",%q,%q,%s]`, transition, session, tail)
+	if state() != want {
+		t.Fatalf("continuation rows = %s, want %s", state(), want)
+	}
+	if row(`SELECT runtime_start_refusal IS NULL FROM bindings`) != "1" {
+		t.Fatal("continued binding kept its start refusal")
+	}
+	driverState := row(`SELECT driver_state FROM identity_session_preferences`)
+	if scenario == "await tool form" {
+		if !strings.Contains(driverState, `"state":"waiting"`) ||
+			row(`SELECT provider_session FROM provider_forms`) != session {
+			t.Fatalf("eligible tool did not open the continued form: %s", driverState)
+		}
+	} else {
+		var prior []json.RawMessage
+		if err := json.Unmarshal([]byte(priorPrefs), &prior); err != nil {
+			t.Fatal(err)
+		}
+		wantPrefs := fmt.Sprintf(`["codex",0,"agy","default",%q,null,null,%s,%s]`, session, prior[7], prior[8])
+		if actual := preferences(); actual != wantPrefs {
+			t.Fatalf("continuation preferences = %s, want %s", actual, wantPrefs)
+		}
+	}
+	return state() + "\n" + row(`SELECT json_array(preferred_harness,channel,remembered_harness,provider_session_id,
+		json_extract(driver_state,'$.activity.session'),json_extract(driver_state,'$.activity.state'))
+		FROM identity_session_preferences`)
+}
+
 func managedAgyReplayEvidence(t *testing.T, ctx context.Context, db *sql.DB, scenario string,
 	normalize, callback func(string) string, preset func() string, write func(string, ...any),
 ) string {
