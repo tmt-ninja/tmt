@@ -75,6 +75,8 @@ const entries: Record<string, string> = {
   './list-table': 'Browser entry list',
   './chat': 'Components entry chat',
   './side-rail': 'Components entry side-rail',
+  './emoji-picker': 'Components entry emoji-picker',
+  './emoji-picker/catalogue': 'Lazy Unicode and CLDR data for emoji-picker',
   './rich-input': 'Components entry rich-input',
   './rich-input-control': 'Components entry rich-input (Core for host inputs)',
   './rich-input.css': 'Styles for the rich-input entry',

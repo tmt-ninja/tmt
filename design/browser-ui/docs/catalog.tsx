@@ -1,3 +1,4 @@
+import { BrowserEmojiPicker, type EmojiEntry } from '../src/emoji-picker/index.js';
 import { chatDoc } from './catalog-chat.js';
 import { sideRailDoc } from './catalog-side-rail.js';
 import { blockComponents } from './catalog-blocks.js';
@@ -101,6 +102,41 @@ function SwitchDemo() {
     </label>
   );
 }
+
+const emojiSample: EmojiEntry[][] = [
+  [{ emoji: '😀', name: 'grinning face', terms: 'smile 笑臉' }],
+  [{ emoji: '🤝', name: 'handshake', terms: 'agreement 握手' }],
+  [{ emoji: '🌱', name: 'seedling', terms: 'plant 幼苗' }],
+  [{ emoji: '🍵', name: 'teacup', terms: 'tea 茶' }],
+  [{ emoji: '🎯', name: 'direct hit', terms: 'target 飛鏢' }],
+  [{ emoji: '🚀', name: 'rocket', terms: 'launch 火箭' }],
+  [{ emoji: '📌', name: 'pushpin', terms: 'pin 圖釘' }],
+  [{ emoji: '✅', name: 'check mark button', terms: 'done 勾選' }],
+  [{ emoji: '🏁', name: 'chequered flag', terms: 'finish 方格旗' }],
+];
+const loadEmojiSample = async () => emojiSample;
+
+function EmojiPickerDemo() {
+  const [value, setValue] = useState<string>();
+  return (
+    <BrowserEmojiPicker
+      loadCatalogue={loadEmojiSample}
+      value={value}
+      suggested={['🚀', '✅', '📌', '🎯', '🤝']}
+      onSelect={setValue}
+      onRemove={() => setValue(undefined)}
+    />
+  );
+}
+
+const emojiPickerDoc: ComponentDoc = {
+  slug: 'emoji-picker',
+  name: 'Emoji picker',
+  description: 'Choose an emoji by category or search by English or Traditional Chinese keywords.',
+  preview: () => <EmojiPickerDemo />,
+  usage: "import { BrowserEmojiPicker } from '@tmt/browser-ui/emoji-picker';",
+  variants: [],
+};
 
 const baseComponents: ComponentDoc[] = [
   {
@@ -594,6 +630,7 @@ export const components: ComponentDoc[] = [
   ...moreComponents,
   chatDoc,
   sideRailDoc,
+  emojiPickerDoc,
   ...blockComponents,
   ...partBComponents,
 ];
