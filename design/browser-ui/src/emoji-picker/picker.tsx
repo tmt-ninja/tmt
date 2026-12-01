@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState, type KeyboardEvent, type Ref } from 'react';
 import { BrowserAction } from '../action.js';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select.js';
 import { EMOJI_CATEGORIES, searchEmoji, withEmojiTone, type EmojiEntry } from './model.js';
 import './emoji-picker.css';
 
@@ -181,24 +182,28 @@ export function BrowserEmojiPicker({
             }
           }}
         />
-        <select
-          aria-label="Skin tone"
-          value={preferences.tone}
-          onChange={(event) => {
-            const next = { ...preferences, tone: Number(event.currentTarget.value) };
+        <Select
+          value={String(preferences.tone)}
+          onValueChange={(value) => {
+            const next = { ...preferences, tone: Number(value) };
             setPreferences(next);
             writePreferences(next);
           }}
         >
-          {SWATCHES.map((swatch, tone) => (
-            <option key={swatch} value={tone}>
-              {swatch}{' '}
-              {tone === 0
-                ? 'Default'
-                : ['Light', 'Medium-light', 'Medium', 'Medium-dark', 'Dark'][tone - 1]}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger aria-label="Skin tone">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent aria-label="Skin tones">
+            {SWATCHES.map((swatch, tone) => (
+              <SelectItem key={swatch} value={String(tone)}>
+                {swatch}{' '}
+                {tone === 0
+                  ? 'Default'
+                  : ['Light', 'Medium-light', 'Medium', 'Medium-dark', 'Dark'][tone - 1]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
       <div className="tmt-emoji-picker-categories" role="group" aria-label="Emoji categories">
         {categories.map((group) => (

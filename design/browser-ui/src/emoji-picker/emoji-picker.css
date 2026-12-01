@@ -9,8 +9,8 @@
   gap: var(--tmt-ui-space-s);
 }
 
-.tmt-emoji-picker-search > input,
-.tmt-emoji-picker-search > select {
+.tmt-emoji-picker-search > input {
+  flex: 1;
   min-width: 0;
   padding: 6px 8px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
@@ -18,10 +18,6 @@
   background: var(--tmt-ui-surface-field);
   color: var(--tmt-ui-color-text);
   font: inherit;
-}
-
-.tmt-emoji-picker-search > input {
-  flex: 1;
 }
 
 .tmt-emoji-picker-categories {
@@ -52,7 +48,7 @@
   background: var(--tmt-ui-surface-hover);
 }
 
-.tmt-emoji-picker :is(button, input, select):focus-visible {
+.tmt-emoji-picker :is(button, input):not([data-slot='select-trigger']):focus-visible {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
   outline-offset: calc(-1 * var(--tmt-ui-focus-width));
 }
