@@ -1356,3 +1356,265 @@ func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
 		})
 	}
 }
+
+func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
+	if flavor.Trial {
+		t.Skip("trial refuses extension activation")
+	}
+	for _, tc := range []string{"pinned", "unowned", "changed", "unchanged", "explicit", "native explicit", "warning", "retire warning"} {
+		t.Run(tc, func(t *testing.T) {
+			native := os.Getenv("TMT_GO_PARITY_NATIVE")
+			if tc == "native explicit" && native == "" {
+				t.Skip("no explicit native tmt parity executable")
+			}
+			world, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := installProviderFixture(t, world)
+			env["TMT_HOME"] = filepath.Join(world, "native-state")
+			env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
+			global := filepath.Join(env["HOME"], "state")
+			env[flavor.EnvHome] = global
+			if tc == "native explicit" {
+				env["TMT_HOME"] = global
+				env["TMUX_TMPDIR"] = filepath.Join(world, "tmux")
+			}
+			for key, value := range env {
+				t.Setenv(key, value)
+			}
+			root := home.Root{Dir: global}
+			prefix := env["PREFIX"]
+			parent := filepath.Join(env["HOME"], ".agents", "skills")
+			target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+			if !ok {
+				t.Fatal("unsupported fixture target")
+			}
+			makeArchive := func(version string, files map[string]string) (string, string, []byte, []byte) {
+				t.Helper()
+				name := "tmt-ops-" + target + ".tar.gz"
+				manifest, archive := privateExtensionArchive(t, "ops", name, target, version, "", files)
+				dir := t.TempDir()
+				manifestPath, archivePath := filepath.Join(dir, "manifest.json"), filepath.Join(dir, name)
+				for path, body := range map[string][]byte{manifestPath: manifest, archivePath: archive} {
+					if err := os.WriteFile(path, body, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return manifestPath, archivePath, manifest, archive
+			}
+			const previous, next = "1.2.3-alpha.4", "1.2.4-alpha.1"
+			oldManifest, oldArchive, oldManifestBytes, oldArchiveBytes := makeArchive(previous, map[string]string{
+				"skills/old/SKILL.md": "old", "skills/edited/SKILL.md": "edited",
+				"skills/same/SKILL.md": "same", "skills/transferred/SKILL.md": "transferred",
+			})
+			if _, err := install.InstallLocalExtension(t.Context(), "ops", prefix, oldArchive, oldManifest, release.NativeAlpha, Version); err != nil {
+				t.Fatal(err)
+			}
+			active := filepath.Join(prefix, "lib", "tmt-ops", "current")
+			oldTarget, err := os.Readlink(active)
+			if err != nil {
+				t.Fatal(err)
+			}
+			own := func(owner string, names ...string) {
+				t.Helper()
+				var input []install.OwnedSkill
+				for _, name := range names {
+					input = append(input, install.OwnedSkill{Name: name, Files: []install.SkillFile{{Path: "SKILL.md", Content: name}}})
+				}
+				if _, err := install.InstallOwnedSkills(root, owner, input, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc != "pinned" && tc != "unowned" {
+				own("ops", "old", "edited", "same", "unrelated")
+				own("colab", "transferred")
+				if err := os.WriteFile(filepath.Join(parent, "edited", "SKILL.md"), []byte("local edit"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "pinned" {
+				if err := os.MkdirAll(global, 0700); err != nil {
+					t.Fatal(err)
+				}
+				// Any attempted ledger read would emit a skills warning.
+				if err := os.WriteFile(filepath.Join(global, skills.OwnersFile), []byte("broken"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				receipt := filepath.Join(active, "receipt.json")
+				body, err := os.ReadFile(receipt)
+				var fields map[string]json.RawMessage
+				if err != nil || json.Unmarshal(body, &fields) != nil {
+					t.Fatalf("private receipt: %v", err)
+				}
+				fields["pinned_version"] = json.RawMessage(fmt.Sprintf("%q", previous))
+				body, err = json.Marshal(fields)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(receipt, body, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "unchanged" {
+				if err := os.Remove(filepath.Join(parent, "same")); err != nil {
+					t.Fatal(err)
+				}
+				// The unchanged bundle includes edited; restore its owned bytes
+				// so this scenario tests replay rather than the refusal path.
+				if err := os.WriteFile(filepath.Join(parent, "edited", "SKILL.md"), []byte("edited"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				// That bundle includes transferred, so make it an existing ops
+				// claim for the unchanged scenario.
+				if _, err := install.RemoveOwnedSkills(root, "colab", nil); err != nil {
+					t.Fatal(err)
+				}
+				own("ops", "transferred")
+			}
+			if tc == "warning" {
+				if err := os.MkdirAll(filepath.Join(parent, "new"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(parent, "new", "SKILL.md"), []byte("unmanaged"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "retire warning" {
+				owners, err := skills.ReadOwners(global)
+				if err != nil {
+					t.Fatal(err)
+				}
+				old := owners["old"]
+				old.Targets = []string{filepath.Join(global, "skill-assets", "old")}
+				owners["old"] = old
+				body, err := skills.EncodeOwners(owners)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(global, skills.OwnersFile), body, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			manifest, archive, manifestBytes, archiveBytes := makeArchive(next, map[string]string{
+				"skills/same/SKILL.md": "updated", "skills/new/SKILL.md": "new",
+			})
+			version := next
+			if tc == "unchanged" {
+				version, archive, manifestBytes, archiveBytes = previous, oldArchive, oldManifestBytes, oldArchiveBytes
+			}
+			calls := 0
+			app := application{extensionAcquire: func(_ context.Context, product string, channel release.NativeChannel, exact, gotTarget string,
+				_ func(release.NativeProgress), checks release.ExtensionArchiveChecks) (release.NativeReleaseEvidence, error) {
+				calls++
+				if tc == "pinned" || product != "ops" || channel != release.NativeAlpha || exact != "" || gotTarget != target {
+					t.Fatalf("unexpected acquisition %s %s %s %s", product, channel, exact, gotTarget)
+				}
+				evidence := release.NativeReleaseEvidence{
+					Channel: channel, Version: version, Target: target, ArchiveName: filepath.Base(archive), ReleaseID: 42,
+					ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(archiveBytes)), ManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(manifestBytes)),
+				}
+				if skip, err := checks.SkipVerification(evidence); err != nil || skip {
+					t.Fatalf("candidate preflight = %v (%v)", skip, err)
+				}
+				return evidence, checks.Verify(evidence, manifestBytes, archiveBytes)
+			}}
+			args := []string{"extension", "upgrade", "ops", "--prefix", prefix, "--yes", "--json"}
+			explicit := tc == "explicit" || tc == "native explicit"
+			if explicit {
+				args[1] = "install"
+				args = append(args, "--archive", archive, "--manifest", manifest, "--skills")
+			}
+			var stdout, stderr bytes.Buffer
+			var code int
+			if tc == "native explicit" {
+				var processEnv []string
+				for key, value := range env {
+					processEnv = append(processEnv, key+"="+value)
+				}
+				out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: native, Dir: world, Args: args, Env: processEnv,
+					Timeout: 8 * time.Second, MaxOut: 32 << 10})
+				if err != nil {
+					t.Fatal(err)
+				}
+				code = out.ExitCode
+				stdout.Write(out.Stdout)
+				stderr.Write(out.Stderr)
+			} else {
+				code = app.run(t.Context(), args, &stdout, &stderr)
+			}
+			var report struct {
+				Changed, SkippedPinned bool
+				Skills                 *struct {
+					Status             string
+					Available, Removed []string
+					Published          []install.OwnedPublication
+				}
+			}
+			if code != 0 || stderr.Len() != 0 || json.Unmarshal(stdout.Bytes(), &report) != nil {
+				t.Fatalf("skill settlement = %d %s %s", code, &stdout, &stderr)
+			}
+			current, err := os.Readlink(active)
+			wantChanged := tc != "pinned" && tc != "unchanged"
+			if err != nil || (oldTarget != current) != wantChanged || report.Changed != wantChanged {
+				t.Fatalf("unexpected activation: %s -> %s %s (%v)", oldTarget, current, &stdout, err)
+			}
+			if tc == "pinned" {
+				if !report.SkippedPinned || report.Skills != nil || calls != 0 {
+					t.Fatalf("pinned no-op accessed the publisher or ledger: %s", &stdout)
+				}
+				return
+			}
+			if report.Skills == nil {
+				t.Fatalf("missing skills settlement: %s", &stdout)
+			}
+			if tc == "unowned" {
+				if report.Skills.Status != "skipped" || !slices.Equal(report.Skills.Available, []string{"new", "same"}) || len(report.Skills.Published) != 0 {
+					t.Fatalf("unowned upgrade published skills: %s", &stdout)
+				}
+				if _, err := os.Lstat(global); !os.IsNotExist(err) {
+					t.Fatalf("unowned upgrade created a global root (%v)", err)
+				}
+				return
+			}
+			if tc == "warning" {
+				if report.Skills.Status != "warning" || len(report.Skills.Removed) != 0 {
+					t.Fatalf("publication failure retired previous skills: %s", &stdout)
+				}
+				if _, err := os.Readlink(filepath.Join(parent, "old")); err != nil {
+					t.Fatalf("publication failure removed old skill: %v", err)
+				}
+				return
+			}
+			if tc == "retire warning" {
+				if report.Skills.Status != "warning" || len(report.Skills.Published) != 2 || len(report.Skills.Removed) != 0 ||
+					!strings.Contains(stdout.String(), "Skill target overlaps bundled source") {
+					t.Fatalf("retirement failure lost the publication result: %s", &stdout)
+				}
+				if _, err := os.Readlink(filepath.Join(parent, "old")); err != nil {
+					t.Fatalf("retirement failure touched an unrecorded target: %v", err)
+				}
+				return
+			}
+			if tc == "unchanged" {
+				if got, err := os.ReadFile(filepath.Join(parent, "same", "SKILL.md")); err != nil || string(got) != "same" ||
+					report.Skills.Status != "current" || len(report.Skills.Removed) != 0 {
+					t.Fatalf("unchanged refresh = %s (%v)", &stdout, err)
+				}
+				return
+			}
+			if report.Skills.Status != "current" || len(report.Skills.Published) != 2 ||
+				!slices.Equal(report.Skills.Removed, []string{filepath.Join(parent, "old")}) {
+				t.Fatalf("changed skill refresh = %s", &stdout)
+			}
+			for name, want := range map[string]string{"new": "new", "same": "updated", "edited": "local edit", "transferred": "transferred", "unrelated": "unrelated"} {
+				if got, err := os.ReadFile(filepath.Join(parent, name, "SKILL.md")); err != nil || string(got) != want {
+					t.Fatalf("skill %s = %q (%v)", name, got, err)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(parent, "old")); !os.IsNotExist(err) {
+				t.Fatalf("old skill remained (%v)", err)
+			}
+		})
+	}
+}

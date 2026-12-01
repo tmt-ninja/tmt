@@ -141,7 +141,7 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 		report.offer = "On tmux, Ops can add prefix keys: S opens the board, B opens it beside your pane, G goes back to it after a jump. See what would be written: " + flavor.Binary + " ops hotkeys install --print"
 	}
 	if inv.has("skills") {
-		report.publication = settleExplicitExtensionSkills(prefix, name, skillRoot, userHome)
+		report.publication = settleExtensionSkills(prefix, name, skillRoot, userHome, result, false)
 	} else if len(result.Skills) != 0 {
 		report.hint = "Publish its agent skills with: " + flavor.Binary + " extension install " + name + " --skills --yes"
 	}
@@ -151,38 +151,95 @@ func (app application) runExtensionInstall(ctx context.Context, inv invocation, 
 type extensionSkillPublication struct {
 	available []string
 	published []install.OwnedPublication
+	removed   []string
+	skipped   bool
 	warning   *output.Failure
 }
 
-func settleExplicitExtensionSkills(prefix, product string, root home.Root, userHome string) *extensionSkillPublication {
-	result := &extensionSkillPublication{available: []string{}, published: []install.OwnedPublication{}}
-	skills, err := install.ReadExtensionReleaseSkills(prefix, product)
+func newExtensionSkillPublication(available []string) *extensionSkillPublication {
+	return &extensionSkillPublication{available: append([]string{}, available...), published: []install.OwnedPublication{}, removed: []string{}}
+}
+
+func refreshExtensionSkills(prefix, product string, installed install.LocalExtensionInstallation) *extensionSkillPublication {
+	root, failure := adapterRoot()
+	if failure != nil {
+		result := newExtensionSkillPublication(installed.Skills)
+		result.warning = failure
+		return result
+	}
+	userHome, err := invoke.UserHomeDir()
+	if err != nil {
+		result := newExtensionSkillPublication(installed.Skills)
+		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
+		return result
+	}
+	return settleExtensionSkills(prefix, product, root, userHome, installed, true)
+}
+
+func settleExtensionSkills(prefix, product string, root home.Root, userHome string,
+	installed install.LocalExtensionInstallation, refreshOwned bool) *extensionSkillPublication {
+	result := newExtensionSkillPublication(installed.Skills)
+	owners, err := skills.ReadOwners(root.Dir)
+	if err != nil {
+		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
+		return result
+	}
+	if refreshOwned {
+		result.skipped = true
+		for _, record := range owners {
+			if record.Owner == product {
+				result.skipped = false
+				break
+			}
+		}
+		if result.skipped {
+			return result
+		}
+	}
+	bundle, err := install.ReadExtensionReleaseSkills(prefix, product)
 	if err != nil {
 		result.warning = bindingFailure("EXTENSION_INSTALLATION_INVALID", err.Error(), 1)
 		return result
 	}
-	if len(skills) == 0 {
-		return result
-	}
-	for _, skill := range skills {
+	result.available = result.available[:0]
+	for _, skill := range bundle {
 		result.available = append(result.available, skill.Name)
 	}
-	if err = install.EnsureSkillPublicationRoots(root.Dir, userHome); err == nil {
-		var published []install.OwnedPublication
-		published, err = install.InstallOwnedSkills(root, product, skills, false)
-		if published != nil {
-			result.published = published
+	if len(bundle) != 0 {
+		if err = install.EnsureSkillPublicationRoots(root.Dir, userHome); err == nil {
+			var published []install.OwnedPublication
+			published, err = install.InstallOwnedSkills(root, product, bundle, false)
+			if published != nil {
+				result.published = published
+			}
+		}
+		if err != nil {
+			result.warning = bindingFailure("EXTENSION_SKILLS_FAILED",
+				fmt.Sprintf("%s is installed, but its agent skills were not published: %s", product, err), 1)
+			return result
 		}
 	}
-	if err != nil {
-		result.warning = bindingFailure("EXTENSION_SKILLS_FAILED",
-			fmt.Sprintf("%s is installed, but its agent skills were not published: %s", product, err), 1)
+	var dropped []string
+	for _, name := range installed.PreviousSkills {
+		if owners[name].Owner == product && !slices.Contains(result.available, name) {
+			dropped = append(dropped, name)
+		}
+	}
+	if len(dropped) != 0 {
+		removal, err := install.RemoveOwnedSkills(root, product, &dropped)
+		result.removed = removal.Removed
+		if err != nil {
+			result.warning = bindingFailure("EXTENSION_SKILLS_FAILED", err.Error(), 1)
+		}
 	}
 	return result
 }
 
 func (r *extensionSkillPublication) document() map[string]any {
-	document := map[string]any{"status": "current", "available": r.available, "published": r.published, "removed": []string{}}
+	document := map[string]any{"status": "current", "available": r.available, "published": r.published, "removed": r.removed}
+	if r.skipped {
+		document["status"] = "skipped"
+	}
 	if r.warning != nil {
 		document["status"] = "warning"
 		document["warning"] = map[string]any{"code": r.warning.Code, "message": r.warning.Message}
@@ -200,6 +257,11 @@ func (r *extensionSkillPublication) human(w io.Writer) error {
 				return err
 			}
 		} else if _, err := fmt.Fprintf(w, "Kept current agent skill %s at %s\n", item.Name, item.Target); err != nil {
+			return err
+		}
+	}
+	for _, target := range r.removed {
+		if _, err := fmt.Fprintf(w, "Removed retired agent skill %s\n", target); err != nil {
 			return err
 		}
 	}
@@ -407,6 +469,9 @@ func (app application) runExtensionUpgrade(ctx context.Context, inv invocation, 
 	}
 	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
 		upgrade: true, changed: result.Changed, pinnedUpgrade: result.SkippedPinned, affects: affects}
+	if !result.SkippedPinned {
+		report.publication = refreshExtensionSkills(prefix, name, result.LocalExtensionInstallation)
+	}
 	return publish(stdout, stderr, report, inv.json)
 }
 
@@ -447,6 +512,9 @@ func (r localExtensionInstallReport) JSON() any {
 		if len(r.affects) != 0 {
 			document["affects"] = r.affects
 		}
+		if r.publication != nil {
+			document["skills"] = r.publication.document()
+		}
 		return document
 	}
 	document := map[string]any{"extension": r.product, "installed": true, "changed": r.changed, "version": r.version,
@@ -474,10 +542,13 @@ func (r localExtensionInstallReport) Human(w io.Writer) error {
 	}
 	if r.upgrade {
 		if r.changed {
-			return clistyle.WriteSuccess(w, outputTerminal(w), fmt.Sprintf("Updated %s to %s.", r.product, r.version))
+			if err := clistyle.WriteSuccess(w, outputTerminal(w), fmt.Sprintf("Updated %s to %s.", r.product, r.version)); err != nil {
+				return err
+			}
+		} else if _, err := fmt.Fprintf(w, "%s %s is current.\n", r.product, r.version); err != nil {
+			return err
 		}
-		_, err := fmt.Fprintf(w, "%s %s is current.\n", r.product, r.version)
-		return err
+		return r.publication.human(w)
 	}
 	if r.repair {
 		if !r.changed {

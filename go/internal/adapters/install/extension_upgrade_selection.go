@@ -79,6 +79,7 @@ func UpgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 		},
 		SkippedPinned: selection.SkippedPinned,
 	}
+	currentResult.PreviousSkills = currentResult.Skills
 	if selection.SkippedPinned {
 		return currentResult, nil
 	}
@@ -128,6 +129,7 @@ func UpgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 			samePin := receipt.pinned == nil && pin == nil || receipt.pinned != nil && pin != nil && *receipt.pinned == *pin
 			return receipt.versionText != candidate.version || receipt.channel != string(selection.Channel) || !samePin, nil
 		})
+	installed.PreviousSkills = currentResult.PreviousSkills
 	return PublishedExtensionUpgrade{LocalExtensionInstallation: installed}, err
 }
 

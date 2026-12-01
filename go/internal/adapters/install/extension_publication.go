@@ -26,6 +26,7 @@ import (
 type LocalExtensionInstallation struct {
 	Executable, Version string
 	Skills              []string
+	PreviousSkills      []string
 	Changed, Fresh      bool
 }
 
@@ -90,7 +91,9 @@ func InstallLocalExtension(ctx context.Context, product, prefix, archive, manife
 		return LocalExtensionInstallation{}, err
 	}
 	if selected != nil {
-		return updateLocalExtension(ctx, selected, product, binary, channel, candidate)
+		result, err := updateLocalExtension(ctx, selected, product, binary, channel, candidate)
+		result.PreviousSkills = extensionSkillNames(maps.Keys(selected.receipt.fileDigests))
+		return result, err
 	}
 	return publishFreshExtension(ctx, product, prefix, channel, nil, candidate)
 }

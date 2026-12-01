@@ -1914,8 +1914,16 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   replace an unmanaged skill directory. Go refuses that target using the
   approved writer, pending Ben authorization (release skill replacement).
   Private tests pin same-root and alias admission, outside-root no-write refusal,
-  guarded native publication, unmanaged retention and repair replay. Upgrade
-  skill refresh and post-upgrade notices remain open.
+  guarded native publication, unmanaged retention and repair replay. Upgrades
+  refresh only when the extension already holds a skill claim, with no ledger
+  access for pinned no-op. The previous names come from the exact starting
+  receipt for upgrade and explicit replacement. The shared no-force
+  publisher runs before the existing owned remover, which receives only
+  previous names still owned and absent from the verified new tree.
+  `TestExtensionUpgradeRefreshesOnlyOwnedSkills` pins unchanged refresh,
+  native explicit replacement, unrelated/edited/transferred retention and
+  partial warnings with activated bytes preserved. Post-upgrade notices
+  remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`
