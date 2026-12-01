@@ -1,0 +1,202 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
+)
+
+type completeExtensionUpgradePlan struct {
+	installed      *extensionUpgradePlan
+	failedVersions map[string]any
+	missing        []map[string]any
+	providers      []map[string]any
+}
+
+// decodeCompleteExtensionUpgradePlan follows upgrade_all/complete.rs::Plan::parse.
+// The installed part keeps its legacy decoder and v2 adds bounded offer rows.
+func decodeCompleteExtensionUpgradePlan(input []byte) *completeExtensionUpgradePlan {
+	var raw map[string]jsontext.Value
+	if len(input) == 0 || len(input) > extensionUpgradePlanLimit ||
+		jsonv2.Unmarshal(input, &raw, jsontext.AllowDuplicateNames(true)) != nil || len(raw) != 4 ||
+		!completePlanDepthAllowed(input) {
+		return nil
+	}
+	installed := decodeExtensionUpgradePlan(raw["installed"])
+	if installed == nil {
+		return nil
+	}
+	var doc map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	decoder.UseNumber()
+	if decoder.Decode(&doc) != nil {
+		return nil
+	}
+	if doc["version"] != json.Number("2") {
+		return nil
+	}
+	normalizeCompleteScopeValue(doc)
+	missing, ok := completePlanRows(doc["missing"], len(officialExtensions), "product", validCompleteMissingRow)
+	if !ok {
+		return nil
+	}
+	providers, ok := completePlanRows(doc["providers"], 16, "provider", validCompleteProviderRow)
+	if !ok {
+		return nil
+	}
+	failedVersions := make(map[string]any)
+	// The installed decoder has already checked products and their rows.
+	for _, value := range doc["installed"].(map[string]any)["products"].([]any) {
+		row := value.(map[string]any)
+		if row["status"] == "failed" {
+			failedVersions[row["product"].(string)] = row["version"]
+		}
+	}
+	return &completeExtensionUpgradePlan{installed, failedVersions, missing, providers}
+}
+
+func completePlanRows(value any, limit int, key string, valid func(map[string]any) bool) ([]map[string]any, bool) {
+	rows, ok := value.([]any)
+	if !ok || len(rows) > limit {
+		return nil, false
+	}
+	seen := make(map[string]bool, len(rows))
+	result := make([]map[string]any, 0, len(rows))
+	for _, value := range rows {
+		row, ok := value.(map[string]any)
+		name, named := row[key].(string)
+		_, selected := row["selected"].(bool)
+		_, hint := row["hint"].(string)
+		if !ok || !named || seen[name] || !selected || !hint || !valid(row) {
+			return nil, false
+		}
+		seen[name] = true
+		result = append(result, row)
+	}
+	return result, true
+}
+
+func validCompleteMissingRow(row map[string]any) bool {
+	for key := range row {
+		switch key {
+		case "product", "action", "version", "channel", "status", "selected", "hint", "message":
+		default:
+			return false
+		}
+	}
+	product, _ := row["product"].(string)
+	if !slices.ContainsFunc(officialExtensions, func(candidate extensionProduct) bool { return candidate.name == product }) ||
+		row["action"] != "install" && row["action"] != "skills" {
+		return false
+	}
+	switch row["status"] {
+	case "pending":
+		version, _ := row["version"].(string)
+		return validExtensionProtocolVersion(version) && (row["action"] == "skills" || row["channel"] == "alpha")
+	case "failed":
+		_, message := row["message"].(string)
+		return message && row["selected"] == false
+	default:
+		return false
+	}
+}
+
+func validCompleteProviderRow(row map[string]any) bool {
+	for key := range row {
+		switch key {
+		case "provider", "status", "selected", "skills", "hooks", "hint", "message":
+		default:
+			return false
+		}
+	}
+	switch row["status"] {
+	case "pending":
+		name, _ := row["provider"].(string)
+		names := drivers.NativeExecutables()
+		_, skills := row["skills"].([]any)
+		_, hooks := row["hooks"].([]any)
+		// Registry::find folds ASCII only. Duplicate names are tested separately
+		// against the exact spelling, as in the native decoder.
+		return skills && hooks && strings.IndexFunc(name, func(r rune) bool { return r > 127 }) == -1 &&
+			slices.Contains(names[:], strings.ToLower(name))
+	case "needsApproval", "skipped":
+		_, message := row["message"].(string)
+		return message && row["selected"] == false
+	default:
+		return false
+	}
+}
+
+// serde_json rejects the 128th nested container even in a value later
+// replaced by a duplicate key. Check the stream before using the decoded map.
+func completePlanDepthAllowed(input []byte) bool {
+	decoder := jsontext.NewDecoder(bytes.NewReader(input), jsontext.AllowDuplicateNames(true))
+	for {
+		if _, err := decoder.ReadToken(); err != nil || decoder.StackDepth() >= 128 {
+			return false
+		}
+		if decoder.StackDepth() == 0 {
+			return true
+		}
+	}
+}
+
+// Native enables serde_json arbitrary_precision. It preserves numeric
+// spellings except negative integer zero and the exponent marker and sign.
+func normalizeCompleteScopeValue(value any) any {
+	switch value := value.(type) {
+	case map[string]any:
+		for key, field := range value {
+			value[key] = normalizeCompleteScopeValue(field)
+		}
+	case []any:
+		for i, field := range value {
+			value[i] = normalizeCompleteScopeValue(field)
+		}
+	case json.Number:
+		text := string(value)
+		if text == "-0" {
+			return json.Number("0")
+		}
+		if exponent := strings.IndexAny(text, "eE"); exponent >= 0 {
+			tail := text[exponent+1:]
+			if tail[0] != '+' && tail[0] != '-' {
+				tail = "+" + tail
+			}
+			return json.Number(text[:exponent] + "e" + tail)
+		}
+	}
+	return value
+}
+
+// sameScope follows native Plan::same_scope. Selection and diagnostic wording
+// are presentation, while exact targets and provider scope are authorization.
+func (p *completeExtensionUpgradePlan) sameScope(other *completeExtensionUpgradePlan) bool {
+	return maps.EqualFunc(extensionUpgradePlanTargets(p.installed), extensionUpgradePlanTargets(other.installed),
+		func(a, b extensionUpgradeTarget) bool {
+			return a.status == b.status && a.selected == b.selected && (a.status == "failed" || a.version == b.version)
+		}) &&
+		reflect.DeepEqual(p.failedVersions, other.failedVersions) &&
+		slices.EqualFunc(p.missing, other.missing, func(a, b map[string]any) bool {
+			return equalCompleteScopeFields(a, b, "product", "action", "version", "status")
+		}) &&
+		slices.EqualFunc(p.providers, other.providers, func(a, b map[string]any) bool {
+			return equalCompleteScopeFields(a, b, "provider", "status", "skills", "hooks")
+		})
+}
+
+func equalCompleteScopeFields(a, b map[string]any, fields ...string) bool {
+	for _, field := range fields {
+		if !reflect.DeepEqual(a[field], b[field]) {
+			return false
+		}
+	}
+	return true
+}

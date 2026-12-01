@@ -2233,7 +2233,15 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   consumes each payload once, and never retries a refused download.
   Private fixtures pin plan order, receipt drift, the one-eligible fallback,
   and cancellation with no buffered result or filesystem change.
-  New offers and the completion protocol remain separate. The installed worker shares explicit upgrade's owned-skill
+  The v2 complete-plan decoder follows `upgrade_all/complete.rs::Plan::parse`
+  and reuses the installed decoder. Scope equality follows `Plan::same_scope`
+  and `setup_command/guided/upgrade.rs::same_scope`. The pure tests pin the
+  64 KiB input bound, product/provider row caps, exact versions, and the
+  native comparison of ordered rows, nested JSON, and arbitrary-precision
+  numbers. The probe compiles those Rust methods with the workspace serde_json
+  features to confirm the boundary and scope vectors. Negotiation, emission,
+  offer discovery, and apply are pending.
+  The installed worker shares explicit upgrade's owned-skill
   settlement, following `list_upgrade.rs` and `skills.rs::settle_publication`.
   It pins the elected executable and receipt and holds the product lock
   through bounded bundle reads and the existing no-force publication and
