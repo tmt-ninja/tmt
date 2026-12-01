@@ -28,14 +28,18 @@ func (app application) runLocalExtensionInstall(ctx context.Context, inv invocat
 	if !slices.ContainsFunc(officialExtensions, func(product extensionProduct) bool { return product.name == name }) {
 		return fail("EXTENSION_UNKNOWN", fmt.Sprintf("Unknown extension '%s'. Official extensions: ops, remote, colab, digest.", name), 1)
 	}
-	if inv.has("repair") || inv.has("to") || inv.has("skills") || !inv.has("archive") && !inv.has("manifest") {
-		return fail("UNSUPPORTED", "Go extension install supports fresh local archives with --archive and --manifest.", 1)
+	repair := inv.has("repair")
+	if inv.has("to") || inv.has("skills") || !inv.has("archive") && !inv.has("manifest") {
+		return fail("UNSUPPORTED", "Go extension install supports local archives with --archive and --manifest.", 1)
 	}
 	if !inv.has("archive") || !inv.has("manifest") {
 		return fail("USAGE_ERROR", "Archive and manifest must be supplied together.", 1)
 	}
 	var channel release.NativeChannel
 	if inv.has("channel") {
+		if repair {
+			return fail("USAGE_ERROR", "Repair uses the recorded release channel.", 1)
+		}
 		channel = release.NativeChannel(strings.ToLower(inv.options["channel"]))
 		if channel != release.NativeAlpha && channel != release.NativeStable {
 			return fail("USAGE_ERROR", "Local extension installation requires the stable or alpha channel.", 1)
@@ -43,6 +47,9 @@ func (app application) runLocalExtensionInstall(ctx context.Context, inv invocat
 	}
 	if !inv.has("yes") {
 		question := "Install the verified " + name + " extension"
+		if repair {
+			question = "Repair the " + name + " extension; retain the damaged release"
+		}
 		diagnostic, _ := stderr.(*os.File)
 		if app.stdin == nil || diagnostic == nil ||
 			clistyle.DetectInteraction(inv.json, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
@@ -64,11 +71,22 @@ func (app application) runLocalExtensionInstall(ctx context.Context, inv invocat
 			return fail("EXTENSION_INSTALL_FAILED", err.Error(), 1)
 		}
 	}
-	result, err := install.InstallLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], channel, Version)
+	var result install.LocalExtensionInstallation
+	var retained *string
+	var err error
+	code := "EXTENSION_INSTALL_FAILED"
+	if repair {
+		code = "EXTENSION_INSTALLATION_INVALID"
+		var repaired install.LocalExtensionRepair
+		repaired, err = install.RepairLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], Version)
+		result, retained = repaired.LocalExtensionInstallation, repaired.RetainedRelease
+	} else {
+		result, err = install.InstallLocalExtension(ctx, name, prefix, inv.options["archive"], inv.options["manifest"], channel, Version)
+	}
 	if err != nil {
 		var required *install.LocalExtensionCLIRequired
 		if errors.As(err, &required) {
-			failure := bindingFailure("EXTENSION_INSTALL_FAILED", err.Error(), 1)
+			failure := bindingFailure(code, err.Error(), 1)
 			failure.Suggestion = flavor.Binary + " upgrade"
 			return publish(stdout, stderr, failure, inv.json)
 		}
@@ -76,14 +94,14 @@ func (app application) runLocalExtensionInstall(ctx context.Context, inv invocat
 		if errors.Is(err, context.Canceled) {
 			status = 130
 		}
-		code := "EXTENSION_INSTALL_FAILED"
 		var occupied *install.LocalExtensionSlotConflict
 		if result.Executable == "" && errors.As(err, &occupied) {
 			code = "EXTENSION_INSTALLATION_INVALID"
 		}
 		return fail(code, err.Error()+" Inspect with: "+flavor.Binary+" extension ls", status)
 	}
-	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version, skills: result.Skills, changed: result.Changed}
+	report := localExtensionInstallReport{product: name, executable: result.Executable, version: result.Version,
+		skills: result.Skills, changed: result.Changed, repair: repair, retained: retained}
 	if _, present := invoke.LookupEnv("TMUX"); result.Fresh && name == "ops" && present {
 		report.offer = "On tmux, Ops can add prefix keys: S opens the board, B opens it beside your pane, G goes back to it after a jump. See what would be written: " + flavor.Binary + " ops hotkeys install --print"
 	}
@@ -94,7 +112,8 @@ func (app application) runLocalExtensionInstall(ctx context.Context, inv invocat
 }
 
 type localExtensionInstallReport struct {
-	changed                                   bool
+	changed, repair                           bool
+	retained                                  *string
 	product, executable, version, offer, hint string
 	skills                                    []string
 }
@@ -102,6 +121,10 @@ type localExtensionInstallReport struct {
 func (r localExtensionInstallReport) ExitStatus() int            { return 0 }
 func (r localExtensionInstallReport) HumanStream() output.Stream { return output.Stdout }
 func (r localExtensionInstallReport) JSON() any {
+	if r.repair {
+		return map[string]any{"extension": r.product, "installed": true, "changed": r.changed, "version": r.version,
+			"executable": r.executable, "retainedRelease": r.retained}
+	}
 	skills := map[string]any{"status": "skipped", "available": r.skills, "published": []string{}, "removed": []string{}}
 	if r.hint != "" {
 		skills["hint"] = r.hint
@@ -110,6 +133,20 @@ func (r localExtensionInstallReport) JSON() any {
 		"executable": r.executable, "skills": skills}
 }
 func (r localExtensionInstallReport) Human(w io.Writer) error {
+	if r.repair {
+		if !r.changed {
+			_, err := fmt.Fprintf(w, "%s %s is already verified.\n", r.product, r.version)
+			return err
+		}
+		if err := clistyle.WriteSuccess(w, outputTerminal(w), fmt.Sprintf("Repaired %s %s.", r.product, r.version)); err != nil {
+			return err
+		}
+		if r.retained != nil {
+			_, err := fmt.Fprintf(w, "Kept damaged release at %s\n", *r.retained)
+			return err
+		}
+		return nil
+	}
 	if r.changed {
 		text := fmt.Sprintf("Installed %s %s at %s.", r.product, r.version, r.executable)
 		if err := clistyle.WriteSuccess(w, outputTerminal(w), text); err != nil {

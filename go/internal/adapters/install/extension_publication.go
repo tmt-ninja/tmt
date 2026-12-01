@@ -82,12 +82,8 @@ func InstallLocalExtension(ctx context.Context, product, prefix, archive, manife
 	if err != nil {
 		return LocalExtensionInstallation{}, err
 	}
-	if requirement := candidate.requiresCLI; requirement != "" {
-		minimum, _ := parseExtensionMinimum(requirement)
-		current, valid := parseExtensionVersion(running)
-		if !valid || current.compareMinimum(minimum) < 0 {
-			return LocalExtensionInstallation{}, &LocalExtensionCLIRequired{Product: product, Requirement: requirement, Running: running}
-		}
+	if err := admitLocalExtensionCLI(product, running, candidate); err != nil {
+		return LocalExtensionInstallation{}, err
 	}
 	version, _ := parseExtensionVersion(candidate.version)
 	if channel != release.NativeStable && channel != release.NativeAlpha ||
@@ -99,6 +95,17 @@ func InstallLocalExtension(ctx context.Context, product, prefix, archive, manife
 		return updateLocalExtension(ctx, selected, product, binary, channel, candidate)
 	}
 	return publishFreshLocalExtension(ctx, product, prefix, channel, candidate)
+}
+
+func admitLocalExtensionCLI(product, running string, candidate localExtensionArchive) error {
+	if requirement := candidate.requiresCLI; requirement != "" {
+		minimum, _ := parseExtensionMinimum(requirement)
+		current, valid := parseExtensionVersion(running)
+		if !valid || current.compareMinimum(minimum) < 0 {
+			return &LocalExtensionCLIRequired{Product: product, Requirement: requirement, Running: running}
+		}
+	}
+	return nil
 }
 
 func publishFreshLocalExtension(ctx context.Context, product, prefix string, channel release.NativeChannel,
@@ -225,15 +232,15 @@ func publishFreshLocalExtension(ctx context.Context, product, prefix string, cha
 		}
 		return syncNativeDirectory(bin, ".")
 	}
-	result, err = publishLocalExtensionCandidate(ctx, root, control, canonical, product, binary, channel, candidate, confirm, finalize)
+	result, err = publishLocalExtensionCandidate(ctx, root, control, canonical, product, binary, channel, nil, candidate, confirm, finalize)
 	result.Fresh = result.Changed
 	return result, err
 }
 
 func publishLocalExtensionCandidate(ctx context.Context, root *os.Root, control *os.File, prefix, product, binary string,
-	channel release.NativeChannel, candidate localExtensionArchive, confirm, finalize func() error) (LocalExtensionInstallation, error) {
+	channel release.NativeChannel, pin *string, candidate localExtensionArchive, confirm, finalize func() error) (LocalExtensionInstallation, error) {
 	write := func(stage *os.Root, id string) error {
-		return writeLocalExtensionStage(ctx, stage, prefix, binary, id, channel, candidate)
+		return writeLocalExtensionStage(ctx, stage, prefix, binary, id, channel, pin, candidate)
 	}
 	verify := func(stage *os.Root) error {
 		directory, err := stage.Open(".")
@@ -259,14 +266,20 @@ func localExtensionCommandTarget(binary string) string {
 }
 
 type localExtensionSelection struct {
-	prefix  string
-	entries map[string]fs.FileInfo
-	receipt installedExtensionReceipt
+	prefix    string
+	entries   map[string]fs.FileInfo
+	receipt   installedExtensionReceipt
+	releaseID string
+	damage    *extensionReceiptDamage
 }
 
 // observeLocalExtensionSelection verifies the installed release, and records the
 // exact directory, receipt and link identities for the lock-time reread.
 func observeLocalExtensionSelection(prefix, product, binary string) (*localExtensionSelection, error) {
+	return observeLocalExtension(prefix, product, binary, false)
+}
+
+func observeLocalExtension(prefix, product, binary string, repair bool) (*localExtensionSelection, error) {
 	prefix, err := filepath.Abs(prefix)
 	if err != nil {
 		return nil, err
@@ -286,6 +299,9 @@ func observeLocalExtensionSelection(prefix, product, binary string) (*localExten
 	if err != nil || !ok || !core.ValidUUID(id) {
 		return nil, errors.New("Native current pointer is not an owned release.")
 	}
+	if repair && !extensionRepairLayoutSafe(canonical, binary, id) {
+		return nil, errors.New("Repair refused: an installation entry has unsafe ownership, type or permissions.")
+	}
 	command := filepath.Join(canonical, "bin", binary)
 	paths := []string{canonical, filepath.Dir(namespace), namespace, filepath.Dir(command),
 		filepath.Join(namespace, "releases"), filepath.Join(namespace, target),
@@ -293,29 +309,55 @@ func observeLocalExtensionSelection(prefix, product, binary string) (*localExten
 	entries := make(map[string]fs.FileInfo, len(paths))
 	for _, path := range paths {
 		info, err := os.Lstat(path)
+		if repair && path == command && errors.Is(err, fs.ErrNotExist) {
+			entries[path] = nil
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
 		entries[path] = info
 	}
 	link, err := os.Readlink(command)
-	if err != nil || link != localExtensionCommandTarget(binary) || !os.SameFile(entries[canonical], original) {
+	missing := repair && entries[command] == nil && errors.Is(err, fs.ErrNotExist)
+	if !missing && (err != nil || link != localExtensionCommandTarget(binary)) {
+		return nil, extensionForeignCommand(command)
+	}
+	if !os.SameFile(entries[canonical], original) {
 		return nil, errNativeReleaseChanged
 	}
 	if live, err := os.Readlink(pointer); err != nil || live != target {
 		return nil, errNativeReleaseChanged
 	}
 	receipt, err := inspectExtensionReceipt(canonical, product)
-	if err != nil {
+	var damage *extensionReceiptDamage
+	if err != nil && !(repair && errors.As(err, &damage)) {
 		return nil, err
 	}
 	for path, expected := range entries {
 		live, err := os.Lstat(path)
-		if err != nil || !os.SameFile(live, expected) {
+		if expected == nil && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil || expected == nil || !os.SameFile(live, expected) {
 			return nil, errNativeReleaseChanged
 		}
 	}
-	return &localExtensionSelection{prefix: canonical, entries: entries, receipt: receipt}, nil
+	return &localExtensionSelection{prefix: canonical, entries: entries, receipt: receipt, releaseID: id, damage: damage}, nil
+}
+
+func (selection *localExtensionSelection) matches(live *localExtensionSelection) bool {
+	if live.receipt.fingerprint != selection.receipt.fingerprint || len(live.entries) != len(selection.entries) {
+		return false
+	}
+	for entry, previous := range selection.entries {
+		current, present := live.entries[entry]
+		if !present || (current == nil || previous == nil) && current != previous ||
+			current != nil && previous != nil && !os.SameFile(current, previous) {
+			return false
+		}
+	}
+	return true
 }
 
 func updateLocalExtension(ctx context.Context, expected *localExtensionSelection, product, binary string,
@@ -359,14 +401,8 @@ func updateLocalExtension(ctx context.Context, expected *localExtensionSelection
 		if err != nil {
 			return err
 		}
-		if live.receipt.fingerprint != expected.receipt.fingerprint || len(live.entries) != len(expected.entries) {
+		if !expected.matches(live) {
 			return errNativeReleaseChanged
-		}
-		for entry, previous := range expected.entries {
-			current, present := live.entries[entry]
-			if !present || !os.SameFile(current, previous) {
-				return errNativeReleaseChanged
-			}
 		}
 		return nil
 	}
@@ -400,7 +436,7 @@ func updateLocalExtension(ctx context.Context, expected *localExtensionSelection
 	if changed {
 		// A different pinned version is refused by the plan. Every admitted
 		// replacement is therefore unpinned. All prior generations are kept.
-		return publishLocalExtensionCandidate(ctx, control, directory, expected.prefix, product, binary, channel, candidate, confirm, finalize)
+		return publishLocalExtensionCandidate(ctx, control, directory, expected.prefix, product, binary, channel, nil, candidate, confirm, finalize)
 	}
 	if err := finalize(); err != nil {
 		return result, err
@@ -494,14 +530,18 @@ func createNativePrefixAncestors(path string) error {
 }
 
 func writeLocalExtensionStage(ctx context.Context, stage *os.Root, prefix, binary, id string, channel release.NativeChannel,
-	candidate localExtensionArchive) error {
+	pin *string, candidate localExtensionArchive) error {
+	pinned, err := json.Marshal(pin)
+	if err != nil {
+		return err
+	}
 	receipt := struct {
 		nativeInstallReceipt
 		RequiresCLI string `json:"requires_cli,omitempty"`
 	}{
 		nativeInstallReceipt: nativeInstallReceipt{
 			SchemaVersion: 1, ReleaseID: id, Prefix: prefix, Version: candidate.version, Channel: channel,
-			PinnedVersion: jsontext.Value("null"), Archive: candidate.name, ArchiveSHA256: candidate.digest,
+			PinnedVersion: pinned, Archive: candidate.name, ArchiveSHA256: candidate.digest,
 			Target: candidate.target, FileSHA256: make(map[string]string, len(candidate.files)), Source: jsontext.Value(`"local-archive"`),
 		},
 		RequiresCLI: candidate.requiresCLI,

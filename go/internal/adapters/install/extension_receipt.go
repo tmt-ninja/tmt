@@ -168,7 +168,7 @@ func inspectExtensionReceipt(prefix, product string) (installedExtensionReceipt,
 			if ownedLink && extensionRepairLayoutSafe(canonical, binary, id) {
 				damage.repairPrefix = canonical
 			}
-			return installedExtensionReceipt{}, damage
+			return result, damage
 		}
 		// A failure within an active receipt is damage, not product absence
 		// for the extension-use API that also consumes this verifier.
@@ -219,8 +219,13 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 			return result, errInvalidExtensionReceipt
 		}
 	}
+	receipt.installation.archiveName = extensionReceiptText(receipt.fields["archive"])
+	receipt.installation.archiveSHA256 = extensionReceiptText(receipt.fields["archive_sha256"])
+	receipt.installation.target = extensionReceiptText(receipt.fields["target"])
+	receipt.installation.fileDigests = digests
+	receipt.installation.fingerprint = sha256.Sum256(body)
 	if err := verifyExtensionInventory(active, "", tree, digests, binary); err != nil {
-		return result, extensionDamage(err, receipt.fields["source"])
+		return receipt.installation, extensionDamage(err, receipt.fields["source"])
 	}
 	var declaration extensionDeclaration
 	if expected, present := digests[extensionUsesFile]; present {
@@ -231,18 +236,13 @@ func readExtensionReceipt(active *os.File, prefix, id, product, binary string) (
 		}
 		declaration, err = parseExtensionDeclaration(product, body)
 		if err != nil {
-			return result, err
+			return receipt.installation, &extensionReceiptDamage{detail: err.Error(), requiresArchive: extensionReceiptText(receipt.fields["source"]) == "local-archive"}
 		}
 	}
 	if declaration.RequiresCLI != required {
-		return result, extensionDamage(errExtensionRequirementChanged, receipt.fields["source"])
+		return receipt.installation, extensionDamage(errExtensionRequirementChanged, receipt.fields["source"])
 	}
 	receipt.installation.declaration = declaration
-	receipt.installation.archiveName = extensionReceiptText(receipt.fields["archive"])
-	receipt.installation.archiveSHA256 = extensionReceiptText(receipt.fields["archive_sha256"])
-	receipt.installation.target = extensionReceiptText(receipt.fields["target"])
-	receipt.installation.fileDigests = digests
-	receipt.installation.fingerprint = sha256.Sum256(body)
 	return receipt.installation, nil
 }
 

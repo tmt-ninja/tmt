@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -104,6 +105,45 @@ func TestFreshLocalExtensionInstallRequiresConsentBeforeAcquisition(t *testing.T
 	if code := app.run(t.Context(), append(args, "--yes"), &stdout, &stderr); code != 0 || stderr.Len() != 0 ||
 		json.Unmarshal(stdout.Bytes(), &report) != nil || report.Changed || report.Version != version {
 		t.Fatalf("replay should inherit stable and report unchanged: %d %s %s", code, &stdout, &stderr)
+	}
+	repair := append(slices.Clone(args), "--repair")
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.run(t.Context(), repair, &stdout, &stderr); code != 1 ||
+		!strings.Contains(stdout.String(), "EXTENSION_CONSENT_REQUIRED") || !strings.Contains(stdout.String(), "retain the damaged release") {
+		t.Fatalf("repair consent = %d %s %s", code, &stdout, &stderr)
+	}
+	missing := append(slices.Clone(repair), "--yes")
+	missing[4] = filepath.Join(world, "missing.tar.gz")
+	missing[6] = filepath.Join(world, "missing.json")
+	stdout.Reset()
+	stderr.Reset()
+	var repairReport map[string]json.RawMessage
+	if code := app.run(t.Context(), missing, &stdout, &stderr); code != 0 || stderr.Len() != 0 ||
+		json.Unmarshal(stdout.Bytes(), &repairReport) != nil || string(repairReport["retainedRelease"]) != "null" ||
+		string(repairReport["changed"]) != "false" || repairReport["skills"] != nil {
+		t.Fatalf("verified repair = %d %s %s", code, &stdout, &stderr)
+	}
+	previous, err := filepath.EvalSymlinks(filepath.Join(prefix, "lib", "tmt-ops", "current"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldBinary := filepath.Join(previous, "tmt-ops")
+	if err := os.WriteFile(oldBinary, []byte("damaged fixture"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.run(t.Context(), append(repair, "--yes"), &stdout, &stderr); code != 0 || stderr.Len() != 0 ||
+		json.Unmarshal(stdout.Bytes(), &repairReport) != nil || string(repairReport["changed"]) != "true" {
+		t.Fatalf("damaged repair = %d %s %s", code, &stdout, &stderr)
+	}
+	var retained string
+	if json.Unmarshal(repairReport["retainedRelease"], &retained) != nil || retained != previous {
+		t.Fatalf("repair returned the wrong retained release: %s", &stdout)
+	}
+	if old, err := os.ReadFile(oldBinary); err != nil || string(old) != "damaged fixture" {
+		t.Fatalf("repair changed old payload %q (%v)", old, err)
 	}
 	if _, err := os.Lstat(environment["TMT_HOME"]); !os.IsNotExist(err) {
 		t.Fatalf("extension install opened Core storage (%v)", err)

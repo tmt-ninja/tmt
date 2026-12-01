@@ -1844,8 +1844,12 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   refuse mismatched artifacts, GitHub provenance and unsafe linked entries.
   Exact local repair preserves version, pin and damaged bytes, publishes a
   new UUID, reports `retainedRelease` and restores a missing owned command.
-  Go local repair awaits writer scope review. Network installation, upgrade,
-  removal and global skills remain open.
+  Go local repair applies the same two lock observations, rechecks exact
+  receipt and safe layout before activation, and keeps the damaged UUID.
+  The paired fixture compares normalized repaired receipts and pins refusals
+  for a wrong archive, repository provenance, a linked entry and stale receipt.
+  The CLI fixture verifies consent and the JSON retained path or null.
+  Online repair, network installation, upgrade, removal and global skills remain open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`
