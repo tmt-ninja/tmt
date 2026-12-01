@@ -4627,8 +4627,10 @@ for (const [width, theme] of [
         });
     });
     await page.fill('#name', 'Keyboard browser');
-    await page.locator('#pair button').focus();
-    await page.locator('#pair button').press('Enter');
+    const pairButton = page.locator('#pair button');
+    await expect(pairButton).toBeEnabled();
+    await pairButton.focus();
+    await pairButton.press('Enter');
     await expect(page.locator('#comparison')).toBeVisible();
     await expect(page.locator('#comparison')).toBeFocused();
     await expect(page.locator('#comparison')).toHaveAccessibleName('Four words to compare');
@@ -4674,8 +4676,10 @@ for (const [width, theme] of [
     const movedPage = await movedContext.newPage();
     await movedPage.goto(secondOffer.link as string);
     await movedPage.fill('#name', 'Moved focus browser');
-    await movedPage.locator('#pair button').focus();
-    await movedPage.locator('#pair button').press('Enter');
+    const movedPairButton = movedPage.locator('#pair button');
+    await expect(movedPairButton).toBeEnabled();
+    await movedPairButton.focus();
+    await movedPairButton.press('Enter');
     await expect(movedPage.locator('#comparison')).toBeFocused();
     await secondEvents.next();
     await movedPage.evaluate(() => {
