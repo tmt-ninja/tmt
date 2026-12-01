@@ -63,7 +63,7 @@ func UpgradePublishedExtension(ctx context.Context, product, prefix, exact strin
 		return result, ErrExtensionNotInstalled
 	}
 	// Verified pinned or lagging releases do not need a writer lock.
-	expected, err := observeExtensionSlot(prefix, product, binary, false, true)
+	expected, err := observeExtensionSlot(prefix, product, binary, extensionSlotOptions{missingLockOK: true})
 	if err != nil {
 		return result, &LocalExtensionSlotConflict{err.Error()}
 	}

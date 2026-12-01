@@ -343,10 +343,14 @@ func observeLocalExtensionSelection(prefix, product, binary string) (*localExten
 }
 
 func observeLocalExtension(prefix, product, binary string, repair bool) (*localExtensionSelection, error) {
-	return observeExtensionSlot(prefix, product, binary, repair, false)
+	return observeExtensionSlot(prefix, product, binary, extensionSlotOptions{repair: repair, missingCommandOK: repair})
 }
 
-func observeExtensionSlot(prefix, product, binary string, repair, missingLockOK bool) (*localExtensionSelection, error) {
+type extensionSlotOptions struct {
+	repair, missingCommandOK, missingLockOK bool
+}
+
+func observeExtensionSlot(prefix, product, binary string, options extensionSlotOptions) (*localExtensionSelection, error) {
 	prefix, err := filepath.Abs(prefix)
 	if err != nil {
 		return nil, err
@@ -366,7 +370,7 @@ func observeExtensionSlot(prefix, product, binary string, repair, missingLockOK 
 	if err != nil || !ok || !core.ValidUUID(id) {
 		return nil, errors.New("Native current pointer is not an owned release.")
 	}
-	if repair && !extensionRepairLayoutSafe(canonical, binary, id) {
+	if options.repair && !extensionRepairLayoutSafe(canonical, binary, id) {
 		return nil, errors.New("Repair refused: an installation entry has unsafe ownership, type or permissions.")
 	}
 	command := filepath.Join(canonical, "bin", binary)
@@ -377,7 +381,7 @@ func observeExtensionSlot(prefix, product, binary string, repair, missingLockOK 
 	entries := make(map[string]fs.FileInfo, len(paths))
 	for _, path := range paths {
 		info, err := os.Lstat(path)
-		if (repair && path == command || missingLockOK && path == lock) && errors.Is(err, fs.ErrNotExist) {
+		if (options.missingCommandOK && path == command || options.missingLockOK && path == lock) && errors.Is(err, fs.ErrNotExist) {
 			entries[path] = nil
 			continue
 		}
@@ -387,7 +391,7 @@ func observeExtensionSlot(prefix, product, binary string, repair, missingLockOK 
 		entries[path] = info
 	}
 	link, err := os.Readlink(command)
-	missing := repair && entries[command] == nil && errors.Is(err, fs.ErrNotExist)
+	missing := options.missingCommandOK && entries[command] == nil && errors.Is(err, fs.ErrNotExist)
 	if !missing && (err != nil || link != localExtensionCommandTarget(binary)) {
 		return nil, extensionForeignCommand(command)
 	}
@@ -399,7 +403,7 @@ func observeExtensionSlot(prefix, product, binary string, repair, missingLockOK 
 	}
 	receipt, err := inspectExtensionReceipt(canonical, product)
 	var damage *extensionReceiptDamage
-	if err != nil && !(repair && errors.As(err, &damage)) {
+	if err != nil && !(options.repair && errors.As(err, &damage)) {
 		return nil, err
 	}
 	for path, expected := range entries {
@@ -466,7 +470,7 @@ func activateExtensionReplacement(ctx context.Context, expected *localExtensionS
 	lockPath := filepath.Join(namespace, "install.lock")
 	flags := os.O_RDWR
 	if expected.entries[lockPath] == nil {
-		live, err := observeExtensionSlot(expected.prefix, product, binary, false, true)
+		live, err := observeExtensionSlot(expected.prefix, product, binary, extensionSlotOptions{missingLockOK: true})
 		if err != nil || !expected.matches(live) {
 			return result, errNativeReleaseChanged
 		}

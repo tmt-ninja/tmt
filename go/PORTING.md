@@ -1882,8 +1882,17 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
   local-archive and unsupported PR cases make no online source calls.
   `TestPublishedExtensionRepairRequiresExactRecordedSource` pins those cases,
   consent, CLI compatibility and locked drift refusal, and checks that success
-  preserves the pin and the damaged generation. Removal, post-upgrade notices
-  and global skills remain open.
+  preserves the pin and the damaged generation. The deactivation adapter
+  maps native `remove.rs::uninstall_extension` to the existing product lock
+  and receipt verifier. It checks the exact symlink and target before each
+  unlink, syncs bin before removing current, and retains the release tree.
+  An empty slot stays unchanged, and an active slot with a missing lock
+  refuses rather than creating any new entry. Trial refuses before touching
+  the prefix. Private tests pin repeat and partial-missing removal, foreign
+  and substituted entries, contention, and the retained tree. The guarded
+  native fixture confirms matched deactivation and replay. CLI rm, including
+  owned skill removal and affects reporting, and post-upgrade notices remain
+  open.
 - [ ] `CLI-42` Compose driver approval, removal and registry verification for `driver ls` and host routing.
   Read-only `driver ls` inventories recorded host and runtime approvals and
   checks the fixed path and digest. Native `driver_command.rs::list_approved`
